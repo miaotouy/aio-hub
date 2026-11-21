@@ -56,7 +56,8 @@ export interface ChatOrchestrationPorts {
     agent: ToolContext["agent"],
     delegationDepth: number | undefined,
     modelBinding: ToolContext["modelBinding"],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    referenceImageAssetIds?: readonly string[]
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
     results: ToolCallCycleResult["executionResults"],
@@ -160,6 +161,7 @@ export async function runChatOrchestration(
       iterationCount++;
 
       let responseContent: string;
+      let referenceImageAssetIds: readonly string[] | undefined;
 
       // 压缩等内部准备阶段与真正的模型请求使用不同的等待标签。
       currentAssistantNode.metadata ??= {};
@@ -225,7 +227,7 @@ export async function runChatOrchestration(
         }
 
         abortController.signal.throwIfAborted();
-        const { response } = await executeSingleNode({
+        const result = await executeSingleNode({
           session,
           assistantNode: currentAssistantNode,
           currentPathToUserNode,
@@ -247,8 +249,9 @@ export async function runChatOrchestration(
         // 节点完成后立即从生成集合中移除
         generatingNodes.delete(currentAssistantNode.id);
 
-        if (!response) break;
-        responseContent = response.content;
+        if (!result.response) break;
+        responseContent = result.response.content;
+        referenceImageAssetIds = result.referenceImageAssetIds;
       }
 
       abortController.signal.throwIfAborted();
@@ -403,7 +406,8 @@ export async function runChatOrchestration(
           },
           delegationDepth,
           { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
-          abortController.signal
+          abortController.signal,
+          referenceImageAssetIds
         );
 
         await Promise.all(statusCheckpoints);

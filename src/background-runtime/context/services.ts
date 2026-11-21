@@ -6,6 +6,7 @@ import type { SlicerConfig, ImageBlock } from "../../shared/ocr/types";
 import { NodeContextPdf } from "./pdf";
 import path from "node:path";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
+import { assetPath } from "../host/asset-path";
 import { NodeContextAttachments } from "./attachments";
 import { NodeContextImages } from "./images";
 import { NodeTokenCalculator } from "./token-calculator";
@@ -118,6 +119,10 @@ export class BackgroundContextServices {
         return {
           ...imageScope,
           tokens: calculator,
+          resolveAssetPath: (relative: string) =>
+            owner.observe(async () =>
+              assetPath(await this.host.getAssetRoot(signal), relative)
+            ),
           invalidateTranscriptions: () =>
             attachments.invalidateTranscriptions(),
           convertPdfToImages: (

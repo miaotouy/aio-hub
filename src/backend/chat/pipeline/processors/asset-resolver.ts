@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  agentImageUnavailable,
+  isAgentImageDelivery,
+} from "../../image-references";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type {
@@ -231,6 +235,21 @@ export function createAssetResolver({
 
         // 2. 处理附件
         for (const asset of msg._attachments) {
+          // Keep a receipt when the receiver needs image text and the pipeline did not supply it.
+          const transcription = context.settings.transcription;
+          if (
+            isAgentImageDelivery(asset) &&
+            (!context.capabilities?.vision ||
+              (asset.agentImageResult === "auto" &&
+                transcription.enabled &&
+                transcription.strategy === "always"))
+          ) {
+            newContentParts.push({
+              type: "text",
+              text: agentImageUnavailable(asset.name),
+            });
+            continue;
+          }
           try {
             if (
               asset.type !== "image" &&
@@ -294,7 +313,13 @@ export function createAssetResolver({
             newContentParts.push(...parts);
             processedCount++;
           } catch (error) {
-            if (error instanceof ContextDependencyError) throw error;
+            if (isAgentImageDelivery(asset)) {
+              context.signal?.throwIfAborted();
+              newContentParts.push({
+                type: "text",
+                text: agentImageUnavailable(asset.name),
+              });
+            } else if (error instanceof ContextDependencyError) throw error;
             context.signal?.throwIfAborted();
             errorCount++;
             if (asset.source.kind === "local-file") {

@@ -6,6 +6,7 @@ import { useBackendToolSettings } from "@/composables/useBackendToolSettings";
 import { toolCatalog } from "@/services/tool-catalog";
 import {
   MEDIA_AGENT_KINDS,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
   type MediaAgentKind,
@@ -77,6 +78,20 @@ async function save(kind: MediaAgentKind, value: string) {
   config.value.settings[kind] = value;
   if (await state.save()) void toolCatalog.refresh().catch(() => {});
 }
+const autoReturnImages = computed(
+  () => config.value.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false
+);
+async function saveImageReturn(value: boolean) {
+  if (
+    !ready.value ||
+    busy.value ||
+    hasPendingSave.value ||
+    autoReturnImages.value === value
+  )
+    return;
+  config.value.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] = value;
+  await state.save();
+}
 async function retry() {
   if (await state.retry()) void toolCatalog.refresh().catch(() => {});
 }
@@ -99,37 +114,57 @@ onMounted(state.initialize);
       >
       <el-button size="small" @click="state.refresh(true)">重新加载</el-button>
     </div>
-    <el-form-item
-      v-for="kind in MEDIA_AGENT_KINDS"
-      :key="kind"
-      :label="MEDIA_AGENT_MODELS[kind].label"
-    >
-      <LlmModelSelector
-        :model-value="selection(kind)"
-        :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
-        :clearable="false"
-        :disabled="busy || !ready || hasPendingSave"
-        placeholder="未绑定"
-        @update:model-value="save(kind, $event)"
-      />
-      <el-button
-        text
-        :disabled="busy || hasPendingSave || !selection(kind)"
-        @click="save(kind, '')"
-        >清空</el-button
-      >
-      <el-button
-        v-if="legacyCandidates[kind]"
-        text
-        :disabled="busy || !ready || hasPendingSave"
-        @click="save(kind, legacyCandidates[kind]!.value)"
-        >沿用旧模型：{{ legacyCandidates[kind]!.label }}</el-button
-      >
-    </el-form-item>
+    <template v-for="kind in MEDIA_AGENT_KINDS" :key="kind">
+      <el-form-item :label="MEDIA_AGENT_MODELS[kind].label">
+        <LlmModelSelector
+          :model-value="selection(kind)"
+          :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
+          :clearable="false"
+          :disabled="busy || !ready || hasPendingSave"
+          placeholder="未绑定"
+          @update:model-value="save(kind, $event)"
+        />
+        <el-button
+          text
+          :disabled="busy || hasPendingSave || !selection(kind)"
+          @click="save(kind, '')"
+          >清空</el-button
+        >
+        <el-button
+          v-if="legacyCandidates[kind]"
+          text
+          :disabled="busy || !ready || hasPendingSave"
+          @click="save(kind, legacyCandidates[kind]!.value)"
+          >沿用旧模型：{{ legacyCandidates[kind]!.label }}</el-button
+        >
+      </el-form-item>
+      <el-form-item v-if="kind === 'image'" label="图片回送">
+        <el-switch
+          :model-value="autoReturnImages"
+          :disabled="busy || !ready || hasPendingSave"
+          aria-label="自动将生成图片发给 Agent"
+          @change="saveImageReturn($event === true)"
+        />
+        <span class="image-return-label">自动将生成图片发给 Agent</span>
+        <p class="image-return-hint">
+          关闭后，成品照常显示在聊天中。角色启用「查看图片」后，Agent 可用结果
+          ID 按需看图。
+        </p>
+      </el-form-item>
+    </template>
   </div>
 </template>
 
 <style scoped>
+.image-return-label {
+  margin-inline-start: 8px;
+}
+.image-return-hint {
+  flex-basis: 100%;
+  line-height: 1.5;
+  margin: 0;
+  color: var(--el-text-color-secondary);
+}
 .media-agent-hint {
   margin: 0 0 16px;
   color: var(--el-text-color-secondary);

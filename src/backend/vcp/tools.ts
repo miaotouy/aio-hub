@@ -15,9 +15,17 @@ import { transferSourceLabel } from "../../shared/file-operator/transfers";
 export interface VcpCallbackCaller {
   agent: Required<ToolAgentReference>;
   owner: ToolTaskOwner;
+  referenceImageAssetIds?: readonly string[];
   recentUserMessage?: string;
 }
+export type VcpImageResultProjection = (
+  value: unknown,
+  signal: AbortSignal,
+  readText: (path: string) => Promise<string>
+) => Promise<{ value: unknown; assetIds: string[] }>;
+
 export interface VerifiedVcpCallback extends VcpCallbackCaller {
+  projectImageResult?: VcpImageResultProjection;
   signal: AbortSignal;
   assertActive(): void;
 }
@@ -139,6 +147,7 @@ export class BackendVcpTools {
           ? {
               agent,
               owner: callback!.owner,
+              referenceImageAssetIds: callback!.referenceImageAssetIds,
               recentUserMessage: callback!.recentUserMessage,
             }
           : {}),

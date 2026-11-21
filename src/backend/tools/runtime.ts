@@ -90,6 +90,7 @@ export interface DistributedTaskBoundary {
   /** Set only by a verified backend conversation callback. */
   agent?: ToolAgentReference;
   owner?: ToolTaskOwner;
+  referenceImageAssetIds?: readonly string[];
   recentUserMessage?: string;
   identity: JsonValue;
   source: NonNullable<ToolTaskSnapshot["source"]>;
@@ -554,7 +555,8 @@ export class BackendToolRuntime {
       "vcp",
       boundary.owner,
       boundary.recentUserMessage?.slice(0, 8192),
-      boundary
+      boundary,
+      boundary.referenceImageAssetIds
     );
   }
   /** Trusted domain requests may target private approval methods while retaining external provenance. */
@@ -575,7 +577,8 @@ export class BackendToolRuntime {
   submitOwnedAgent(
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
-    recentUserMessage?: string
+    recentUserMessage?: string,
+    referenceImageAssetIds?: readonly string[]
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
     this.validateOwner(owner);
@@ -583,7 +586,9 @@ export class BackendToolRuntime {
       command,
       "agent",
       structuredClone(owner),
-      recentUserMessage?.slice(0, 8192)
+      recentUserMessage?.slice(0, 8192),
+      undefined,
+      referenceImageAssetIds
     );
   }
   private validateAgentCommand(command: ToolAgentTaskCommand) {
@@ -618,7 +623,8 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
-    boundary?: DistributedTaskBoundary
+    boundary?: DistributedTaskBoundary,
+    referenceImageAssetIds?: readonly string[]
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     if (
@@ -631,6 +637,8 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("INVALID_COMMAND", "工具调用参数无效");
     validateArguments(command.args);
     const input = structuredClone(command);
+    const referenceScope =
+      owner && referenceImageAssetIds ? [...referenceImageAssetIds] : undefined;
     // Capture the caller's input before initialization or storage can yield.
     await this.initialize();
     await this.flushResults().catch(() => {});
@@ -801,6 +809,7 @@ export class BackendToolRuntime {
           caller,
           admission,
           boundary,
+          referenceScope,
           releaseRequest
         );
     }
@@ -813,6 +822,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
+    referenceImageAssetIds?: readonly string[],
     releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
@@ -838,7 +848,8 @@ export class BackendToolRuntime {
       settings,
       caller,
       admission,
-      boundary
+      boundary,
+      referenceImageAssetIds
     ).finally(async () => {
       clearTimeout(timer);
       await this.registry.drainTask(id);
@@ -908,7 +919,8 @@ export class BackendToolRuntime {
     settings: ToolArguments,
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
-    boundary?: DistributedTaskBoundary
+    boundary?: DistributedTaskBoundary,
+    referenceImageAssetIds?: readonly string[]
   ) {
     const policy = admission?.policy;
     let outcome: Partial<ToolTaskSnapshot>;
@@ -925,6 +937,7 @@ export class BackendToolRuntime {
           taskId: id,
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
+          referenceImageAssetIds,
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),

@@ -57,6 +57,14 @@ export const ANCHOR_IDS = {
  * 统一的消息类型（用于管道处理）
  */
 export interface ProcessableMessage {
+  /** Ordered library image references for this message, independent of transcription. */
+  _imageReferences?: Array<{
+    id: string;
+    name: string;
+    position: number;
+    receipt?: boolean;
+  }>;
+
   /** 有效历史的原始角色，工具结果转为 User 后仍保留。 */
   _historyRole?: "system" | "user" | "assistant" | "tool";
   presetContributingParts?: PresetContribution[];

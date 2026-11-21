@@ -8,7 +8,12 @@ import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
 import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
 import type { VcpToolCommand } from "../../shared/vcp/tools";
-import type { VcpCallbackCaller, VerifiedVcpCallback } from "./tools";
+import type {
+  VcpCallbackCaller,
+  VcpImageResultProjection,
+  VerifiedVcpCallback,
+} from "./tools";
+import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
 import { requiresVcpAgentContext } from "./tools";
 import type { VcpToolApprovalRequest } from "../../shared/vcp/distributed";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
@@ -115,7 +120,12 @@ export class VcpRuntime {
   private sockets = new Map<VcpEndpoint, Slot>();
   private agentCallbacks = new Map<
     string,
-    { slot: Slot; caller: VcpCallbackCaller; signal: AbortSignal }
+    {
+      slot: Slot;
+      caller: VcpCallbackCaller;
+      signal: AbortSignal;
+      projectImageResult?: VcpImageResultProjection;
+    }
   >();
   private retired = new Set<Slot>();
   private retries = new Map<VcpEndpoint, ReturnType<typeof setTimeout>>();
@@ -215,7 +225,8 @@ export class VcpRuntime {
   bindAgentCallback(
     url: string,
     caller: VcpCallbackCaller,
-    signal: AbortSignal
+    signal: AbortSignal,
+    projectImageResult?: VcpImageResultProjection
   ) {
     const slot = this.sockets.get("distributed"),
       node = slot?.callbackNodeId;
@@ -239,6 +250,7 @@ export class VcpRuntime {
       slot,
       caller: structuredClone(caller),
       signal,
+      projectImageResult,
     });
     const dispose = () => {
       signal.removeEventListener("abort", dispose);
@@ -264,7 +276,25 @@ export class VcpRuntime {
         );
     };
     assertActive();
-    return { ...lease!.caller, signal: lease!.signal, assertActive };
+    const current = lease!;
+    return {
+      ...current.caller,
+      signal: current.signal,
+      assertActive,
+      projectImageResult:
+        current.projectImageResult &&
+        (async (...args) => {
+          const projected = await current.projectImageResult!(...args);
+          assertActive();
+          current.caller.referenceImageAssetIds = [
+            ...new Set([
+              ...(current.caller.referenceImageAssetIds ?? []),
+              ...projected.assetIds,
+            ]),
+          ];
+          return projected;
+        }),
+    };
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     try {
@@ -578,7 +608,7 @@ export class VcpRuntime {
       serverId,
       {
         logger,
-        execute: (command, { signal, callbackToken }) => {
+        execute: async (command, { signal, callbackToken }) => {
           if (
             !requiresVcpAgentContext(command.toolId) ||
             !callbackToken ||
@@ -586,7 +616,7 @@ export class VcpRuntime {
           )
             return execute.execute(command, { signal });
           const verified = this.resolveAgentCallback(callbackToken, slot);
-          return createVcpToolClient(
+          const value = await createVcpToolClient(
             {
               call: (_method, payload) =>
                 this.ports.submitCallback!(payload, verified),
@@ -595,6 +625,29 @@ export class VcpRuntime {
           ).execute(command, {
             signal: AbortSignal.any([signal, verified.signal]),
           });
+          if (
+            command.toolId !== MEDIA_AGENT_TOOL_ID ||
+            !verified.projectImageResult
+          )
+            return value;
+          const callbackSignal = AbortSignal.any([signal, verified.signal]);
+          return (
+            await verified.projectImageResult(
+              value,
+              callbackSignal,
+              async (path) => {
+                const file = await files.read(
+                  {
+                    operationId: randomUUID(),
+                    path,
+                    source: { type: "vcp", ...command.source },
+                  },
+                  { signal: callbackSignal }
+                );
+                return Buffer.from(file.fileData, "base64").toString("utf8");
+              }
+            )
+          ).value;
         },
         readFile: (command, observer) => files.read(command, observer),
         approve: (data, signal) =>

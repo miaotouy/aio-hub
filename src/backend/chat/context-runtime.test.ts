@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { pngFixture } from "../../../electron/fixtures/raster-image";
 import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
@@ -511,11 +512,15 @@ it("uses persisted transcription metadata and text without starting a transcript
   const filename = path.join(root, "assets/derived/result.txt");
   await fs.mkdir(path.dirname(filename), { recursive: true });
   await fs.writeFile(filename, "Saved transcription content", "utf8");
+  await fs.writeFile(
+    path.join(root, "assets/reference.png"),
+    new Uint8Array(pngFixture(1, 1, () => [17, 51, 102, 255]).buffer)
+  );
   const asset = {
     id: "transcribed",
     type: "image",
     name: "image.png",
-    path: "images/unread.png",
+    path: "reference.png",
     mimeType: "image/png",
     size: 100,
     sourceModule: "llm-chat",
@@ -529,10 +534,34 @@ it("uses persisted transcription metadata and text without starting a transcript
     },
   } satisfies Asset;
   lookup = async () => asset;
-  const result = await preview({ pendingInput: { attachments: [asset] } });
-  expect(JSON.stringify(result.finalMessages)).toContain(
-    "Saved transcription content"
+  const pendingInput = { text: "Draft", attachments: [asset] };
+  const owner = runtime.backend!;
+  const stored = (await owner.sessions.get("session"))!;
+  const saved = { ...stored.index, ...stored.detail };
+  saved.nodes.user.attachments = [asset];
+  await owner.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: stored.index.repositoryRevision!,
+    session: saved,
+  });
+  const messages = (await preview({ pendingInput })).finalMessages;
+  const modelText = JSON.stringify(messages.map(({ content }) => content));
+  expect(modelText).toContain("Saved transcription content");
+  expect(modelText.match(/asset_id: transcribed/g)).toHaveLength(2);
+  expect(
+    (await owner.sessions.get("session"))!.detail.nodes.user.content
+  ).toEqual(textMessageParts("Saved history"));
+  await put("llm-chat/chat-settings.json", {
+    transcription: { enabled: false },
+  });
+  const withoutTranscription = JSON.stringify(
+    (await preview({ pendingInput })).finalMessages.map(({ content }) => content)
   );
+  expect(withoutTranscription.match(/asset_id: transcribed/g)).toHaveLength(2);
+  expect(withoutTranscription).not.toContain("Saved transcription content");
+  await put("llm-chat/chat-settings.json", {
+    transcription: { enabled: true },
+  });
   await fs.rm(filename);
   expect(
     await call(

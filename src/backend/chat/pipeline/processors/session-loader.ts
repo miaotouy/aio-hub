@@ -20,6 +20,12 @@ import {
 } from "../../../../shared/chat/content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import TurndownService from "turndown";
+import {
+  agentImageUnavailable,
+  isAgentImageDelivery,
+  imageReferences,
+  imageReferenceList,
+} from "../../image-references";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
 import type {
@@ -268,11 +274,23 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         const hasState = artifacts?.some(
           (artifact) => artifact.replayPolicy !== "never"
         );
-        const hasAttachments = !!(
-          node.attachments?.length ||
-          node.virtualAttachments?.length ||
-          node.localMedia?.length
-        );
+        const libraryAttachments = [
+          ...(node.attachments?.map(fromAsset) ?? []),
+          ...(node.localMedia?.map(fromLocalMedia) ?? []),
+        ];
+        const refs = imageReferences(libraryAttachments);
+        const attachments = [
+          ...libraryAttachments.filter((attachment) => {
+            if (attachment.agentImageResult === "receipt") return false;
+            return !(
+              isAgentImageDelivery(attachment) &&
+              !context.capabilities?.vision &&
+              !context.settings.transcription.enabled
+            );
+          }),
+          ...(node.virtualAttachments?.map(fromVirtualTextAttachment) ?? []),
+        ];
+        const hasAttachments = attachments.length > 0;
         let finalContent = body;
 
         // Conversion settings decide eligibility on every build, even when output is cached.
@@ -317,12 +335,35 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           finalContent = `\n[上下文摘要]\n${formatFencedText(finalContent)}\n`;
         }
 
+        const visibleRefs = refs.filter((ref) => !ref.receipt);
+        const missingReceiptIds = refs
+          .filter((ref) => ref.receipt && !finalContent.includes(ref.id))
+          .map((ref) => ref.id);
+        if (missingReceiptIds.length)
+          finalContent +=
+            "\n\n" +
+            JSON.stringify({
+              success: true,
+              count: missingReceiptIds.length,
+              assetIds: missingReceiptIds,
+            });
+        finalContent += imageReferenceList(visibleRefs);
+        if (
+          !context.capabilities?.vision &&
+          !context.settings.transcription.enabled
+        ) {
+          for (const attachment of libraryAttachments) {
+            if (isAgentImageDelivery(attachment))
+              finalContent += agentImageUnavailable(attachment.name);
+          }
+        }
+
         let role = node.role;
         if (
           role === "tool" &&
           (convertToolRoleToUser ||
-            node.attachments?.length ||
-            node.localMedia?.length ||
+            hasAttachments ||
+            refs.length ||
             node.metadata?.vcpResponse?.kind === "tool")
         ) {
           role = "user";
@@ -369,11 +410,8 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
             (finalContent !== body && !!artifacts?.length) || undefined,
           sourceType: "session_history",
           sourceId: node.id,
-          _attachments: [
-            ...(node.attachments?.map(fromAsset) ?? []),
-            ...(node.localMedia?.map(fromLocalMedia) ?? []),
-            ...(node.virtualAttachments?.map(fromVirtualTextAttachment) ?? []),
-          ],
+          _attachments: attachments,
+          _imageReferences: refs.length ? refs : undefined,
           metadata: node.metadata,
         };
         messages.push(processableMessage);
@@ -391,17 +429,20 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
       if (pendingInput) {
         const { VIRTUAL_NODE_PREFIX } =
           await import("../../../../shared/chat/context");
+        const attachments = pendingInput.attachments?.map(fromAsset) ?? [];
+        const refs = imageReferences(attachments);
         messages.push({
           role: "user",
-          content: pendingInput.text,
+          content: (pendingInput.text ?? "") + imageReferenceList(refs),
           sourceType: "session_history",
           sourceId: `${VIRTUAL_NODE_PREFIX}${Date.now()}`,
           _attachments: [
-            ...(pendingInput.attachments?.map(fromAsset) ?? []),
+            ...attachments,
             ...(pendingInput.virtualAttachments?.map(
               fromVirtualTextAttachment
             ) ?? []),
           ],
+          _imageReferences: refs.length ? refs : undefined,
           _originalContent: pendingInput.originalText, // 用于预览 diff
         });
       }

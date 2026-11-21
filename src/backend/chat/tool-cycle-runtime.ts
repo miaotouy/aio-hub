@@ -87,53 +87,55 @@ export class ChatToolCycleRuntime {
           controller.abort(error);
         });
     };
-    const executeRequests = createToolRequestExecutor({
-      submitUser: async () => {
-        throw new Error("聊天工具调用需要已接受的智能体身份");
-      },
-      submitAgent: (command) => {
-        signal.throwIfAborted();
-        const task = this.tools
-          .submitOwnedAgent(
-            command,
-            {
-              kind: "chatGeneration",
-              sessionId: owner.receipt.sessionId,
-              generationId: owner.receipt.id,
-            },
-            getMessageText(
-              executionNodes
-                .getNodePath(owner.session, owner.receipt.assistantNodeId)
-                .reverse()
-                .find((node) => node.role === "user") ?? { content: [] }
-            ) || undefined
-          )
-          .then(async (receipt) => {
-            taskIds.add(receipt.id);
-            if (signal.aborted) await this.tools.cancelAndDrain(receipt.id);
-            return receipt;
-          })
-          .finally(() => submissions.delete(task));
-        submissions.add(task);
-        return task;
-      },
-      waitForTask: async (id, observer) => {
-        try {
-          return await this.waitForTask(id, {
-            ...observer,
-            signal: observer?.signal
-              ? AbortSignal.any([signal, observer.signal])
-              : signal,
-            onProgress: (task) => {
-              setWaiting(id, task.status === "waitingApproval");
-              observer?.onProgress?.(task);
-            },
-          });
-        } finally {
-          setWaiting(id, false);
-        }
-      },
-    });
+    const createExecutor = (referenceImageAssetIds?: readonly string[]) =>
+      createToolRequestExecutor({
+        submitUser: async () => {
+          throw new Error("聊天工具调用需要已接受的智能体身份");
+        },
+        submitAgent: (command) => {
+          signal.throwIfAborted();
+          const task = this.tools
+            .submitOwnedAgent(
+              command,
+              {
+                kind: "chatGeneration",
+                sessionId: owner.receipt.sessionId,
+                generationId: owner.receipt.id,
+              },
+              getMessageText(
+                executionNodes
+                  .getNodePath(owner.session, owner.receipt.assistantNodeId)
+                  .reverse()
+                  .find((node) => node.role === "user") ?? { content: [] }
+              ) || undefined,
+              referenceImageAssetIds
+            )
+            .then(async (receipt) => {
+              taskIds.add(receipt.id);
+              if (signal.aborted) await this.tools.cancelAndDrain(receipt.id);
+              return receipt;
+            })
+            .finally(() => submissions.delete(task));
+          submissions.add(task);
+          return task;
+        },
+        waitForTask: async (id, observer) => {
+          try {
+            return await this.waitForTask(id, {
+              ...observer,
+              signal: observer?.signal
+                ? AbortSignal.any([signal, observer.signal])
+                : signal,
+              onProgress: (task) => {
+                setWaiting(id, task.status === "waitingApproval");
+                observer?.onProgress?.(task);
+              },
+            });
+          } finally {
+            setWaiting(id, false);
+          }
+        },
+      });
     const parseRequests = (text: string): ParsedToolRequest[] => {
       const requests = protocol.parseToolRequests(text);
       for (const request of requests) {
@@ -144,19 +146,20 @@ export class ChatToolCycleRuntime {
       }
       return requests;
     };
-    const processCycle = createToolCallCycle({
-      parseRequests,
-      refresh: async () => {
-        await this.ready();
-        signal.throwIfAborted();
-        catalog = await this.registry.describe(undefined, signal);
-      },
-      validateRequest: (request) =>
-        validateToolRequest(request, (id) =>
-          catalog.find((tool) => tool.id === id)
-        ),
-      executeRequests,
-    });
+    const createCycle = (referenceImageAssetIds?: readonly string[]) =>
+      createToolCallCycle({
+        parseRequests,
+        refresh: async () => {
+          await this.ready();
+          signal.throwIfAborted();
+          catalog = await this.registry.describe(undefined, signal);
+        },
+        validateRequest: (request) =>
+          validateToolRequest(request, (id) =>
+            catalog.find((tool) => tool.id === id)
+          ),
+        executeRequests: createExecutor(referenceImageAssetIds),
+      });
     const flush = async () => {
       await statusWrites;
       if (statusError) throw statusError;
@@ -182,13 +185,14 @@ export class ChatToolCycleRuntime {
         _agent,
         delegationDepth,
         modelBinding,
-        externalSignal
+        externalSignal,
+        referenceImageAssetIds
       ) => {
         signal.throwIfAborted();
         externalSignal?.throwIfAborted();
         const abortCycle = () => controller.abort(externalSignal?.reason);
         externalSignal?.addEventListener("abort", abortCycle, { once: true });
-        const operation = processCycle(text, {
+        const operation = createCycle(referenceImageAssetIds)(text, {
           protocol,
           config,
           agent: {

@@ -57,6 +57,7 @@ export function singleNodeFixture(
     buildEffectiveParameters: () => ({}),
     getAvailableAnchors: () => [],
     loadWorldbooks: async () => undefined,
+    getAssetById: async () => null,
     ensureTranscriptions: async (assets) =>
       new Map(assets.map((asset) => [asset.id, asset])),
     executePipeline: async () => {},

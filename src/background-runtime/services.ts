@@ -218,6 +218,13 @@ export class BackgroundRuntimeServices {
             .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
+      const getImageAsset = async (id: string, signal: AbortSignal) => {
+        const asset = await context?.getAssetById?.(id, signal);
+        signal.throwIfAborted();
+        return asset?.type === "image" && asset.mimeType.startsWith("image/")
+          ? asset
+          : null;
+      };
       this.backend = new BackendServices({
         root,
         loadPolicy: context
@@ -259,6 +266,7 @@ export class BackgroundRuntimeServices {
         mediaAgent:
           network && this.assets
             ? {
+                getImageAsset,
                 profiles: async (signal) => {
                   signal.throwIfAborted();
                   return (await this.configuration!.load()).profiles;
@@ -293,6 +301,28 @@ export class BackgroundRuntimeServices {
                     if (error instanceof ChannelTaskError)
                       throw new ToolRuntimeError(error.code, error.message);
                     throw error;
+                  }
+                },
+                readReferenceImage: async (id, signal) => {
+                  const asset = await getImageAsset(id, signal);
+                  if (!asset) return null;
+                  try {
+                    const base64 = await this.assets!.run("get_asset_base64", {
+                      relativePath: asset.path,
+                    });
+                    signal.throwIfAborted();
+                    if (typeof base64 !== "string" || !base64) return null;
+                    return {
+                      type: "image",
+                      id: asset.id,
+                      name: asset.name,
+                      mimeType: asset.mimeType,
+                      size: asset.size,
+                      b64: `data:${asset.mimeType};base64,${base64}`,
+                    };
+                  } catch {
+                    signal.throwIfAborted();
+                    return null;
                   }
                 },
                 resolveAssetPath: async (relative, signal) => {

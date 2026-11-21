@@ -16,6 +16,7 @@ import { waitForKeyOperation } from "../configuration/keyOperation";
 import { getEmbeddingInput } from "../embedding-input";
 import { getTranscriptionInput } from "../transcription-input";
 import type {
+  LlmMessageContent,
   LlmRequestOptions,
   LlmResponse,
   MediaGenerationOptions,
@@ -364,6 +365,42 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           executionOperation: operation,
           routeSource: execution.routeSource,
         });
+      }
+
+      // A logical image request may select a chat-style physical member. Build
+      // its multimodal message here, after routing, without changing fallback.
+      const media = options as MediaGenerationOptions;
+      if (
+        media.mediaOperation === "image" &&
+        operation === "chat" &&
+        effectiveProfile.type !== "openai-responses" &&
+        !options.messages?.length &&
+        media.prompt
+      ) {
+        const content: LlmMessageContent[] = [
+          { type: "text", text: media.prompt },
+        ];
+        for (const attachment of media.inputAttachments ?? []) {
+          if (attachment.type !== "image") continue;
+          if (attachment.b64)
+            content.push({ type: "image", imageBase64: attachment.b64 });
+          else if (attachment.url)
+            content.push({ type: "image", imageBase64: attachment.url });
+          else
+            throw new Error(
+              "当前对话式生图渠道需要可发送的参考图内容，请重新选择图片"
+            );
+        }
+        options = {
+          ...media,
+          messages: [
+            {
+              role: "user",
+              content: content.length > 1 ? content : media.prompt,
+            },
+          ],
+          inputAttachments: undefined,
+        } as MediaGenerationOptions;
       }
 
       // 根据 Provider 和 Model 能力智能过滤参数

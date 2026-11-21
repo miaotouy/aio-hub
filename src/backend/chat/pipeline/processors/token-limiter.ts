@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { imageReferenceList } from "../../image-references";
 import {
   requestReasoning,
   requestText,
@@ -182,10 +183,29 @@ export function createTokenLimiter({
           });
         } else {
           // 预算不足，尝试截断保留开头
-          const truncatedContent =
+          const referenceList = imageReferenceList(
+            msg._imageReferences?.filter((ref) => !ref.receipt)
+          );
+          const withoutList = (text: string) =>
+            referenceList ? text.replace(referenceList, "") : text;
+          const body =
+            typeof msg.content === "string"
+              ? withoutList(msg.content)
+              : msg.content.map((part) =>
+                  part.type === "text"
+                    ? { ...part, text: withoutList(part.text) }
+                    : part
+                );
+          let truncatedContent =
             retainedCharacters > 0 && !hasReplayArtifacts(msg)
-              ? truncateRequestContent(msg.content, retainedCharacters)
+              ? truncateRequestContent(body, retainedCharacters)
               : undefined;
+          if (truncatedContent !== undefined && referenceList) {
+            truncatedContent =
+              typeof truncatedContent === "string"
+                ? truncatedContent + referenceList
+                : [...truncatedContent, { type: "text", text: referenceList }];
+          }
           if (truncatedContent !== undefined) {
             const retainedReasoning = requestReasoning(truncatedContent);
             const retainedText = requestText({
@@ -215,6 +235,9 @@ export function createTokenLimiter({
                 reasoningArtifacts: undefined,
                 tokenCount: truncatedTokens,
                 charCount: retainedText.length,
+                _imageReferences: msg._imageReferences?.filter(
+                  (ref) => !ref.receipt
+                ),
                 isTruncated: true, // 标记已被截断
               };
 

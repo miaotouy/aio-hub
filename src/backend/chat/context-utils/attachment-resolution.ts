@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  agentImageUnavailable,
+  isAgentImageDelivery,
+} from "../image-references";
 import { formatVirtualTextAttachment } from "../../../shared/chat/virtual-attachments";
 import { shouldUseFailedTranscriptionFallback } from "../../../shared/chat/transcription-retry-policy";
 import {
@@ -137,6 +141,14 @@ export function createAttachmentResolution(ports: AttachmentResolutionPorts) {
     const transcriptionManager = ports.getTranscriptionManager();
     const transcriptionAsset = await getTranscriptionAsset(asset);
 
+    let needsGeneratedImageText = false;
+    const unavailableImage = (): ResolvedAttachment<TAttachment> => ({
+      type: "text",
+      content: agentImageUnavailable(attachment.name),
+      rawText: "",
+      asset,
+      source: "transcription",
+    });
     try {
       // 优先处理纯文本文件
       if (
@@ -243,6 +255,11 @@ export function createAttachmentResolution(ports: AttachmentResolutionPorts) {
         shouldTranscribe = true;
       }
 
+      needsGeneratedImageText =
+        isAgentImageDelivery(attachment) && shouldTranscribe;
+      if (isAgentImageDelivery(attachment) && !shouldTranscribe)
+        return { type: "media", asset };
+
       // 尝试获取转写内容
       const transcriptionText =
         await transcriptionManager.getTranscriptionText(transcriptionAsset);
@@ -261,6 +278,8 @@ export function createAttachmentResolution(ports: AttachmentResolutionPorts) {
           source: "transcription",
         };
       }
+
+      if (needsGeneratedImageText) return unavailableImage();
 
       const transcriptionStatus =
         transcriptionManager.getTranscriptionStatus(transcriptionAsset);
@@ -296,6 +315,7 @@ export function createAttachmentResolution(ports: AttachmentResolutionPorts) {
         asset,
       };
     } catch (error) {
+      if (needsGeneratedImageText) return unavailableImage();
       if (error instanceof ContextDependencyError) throw error;
       logger.error("解析附件内容出错", error, { assetId: attachment.id });
       // 出错时降级为媒体附件，避免阻断流程

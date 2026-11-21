@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Asset } from "../../types/asset-management";
 
+export const MEDIA_AGENT_IMAGE_RETURN_SETTING = "autoReturnImages";
+export const MEDIA_AGENT_INSPECT_IMAGE = "inspect_image";
 export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
 export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
 export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
@@ -18,7 +20,8 @@ export type MediaOperation =
 export function requiresExplicitMediaMethod(toolId: string, method: string) {
   return (
     toolId === MEDIA_AGENT_TOOL_ID &&
-    MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`)
+    (method === MEDIA_AGENT_INSPECT_IMAGE ||
+      MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`))
   );
 }
 

@@ -23,6 +23,8 @@ export interface ChatTranscriptionPreparationOptions {
   settings: ChatSettings;
   profiles: LlmProfile[];
   forceAssetIds?: Set<string>;
+  /** Generated result images may fall back to a receipt while an asset task continues. */
+  optionalAssetIds?: Set<string>;
   signal?: AbortSignal;
 }
 /** Observes asset-owned work. A chat timeout or cancellation never revokes accepted transcription. */
@@ -61,69 +63,72 @@ export class ChatTranscriptionPreparation {
     const model = input.profiles
       .find((profile) => profile.id === input.profileId)
       ?.models.find((model) => model.id === input.modelId);
+    const prepare = async (original: Asset) => {
+      let task = await observe(() => this.tasks.activeForAsset(original.id));
+      const asset = await read(original.id);
+      if (
+        !task &&
+        (input.forceAssetIds?.has(asset.id) ||
+          needsTranscription(asset, input.settings.transcription, model)) &&
+        persistedTranscriptionStatus(asset) === "none"
+      ) {
+        const selected = transcriptionModelIdentifier(
+          asset,
+          input.settings,
+          input
+        );
+        // Offline OCR and DOCX text extraction can execute with no selected model.
+        const config = structuredClone(input.settings.transcription);
+        const {
+          enabled: _enabled,
+          strategy: _strategy,
+          forceTranscriptionAfter: _depth,
+          autoInsertPlaceholder: _placeholder,
+          smartPrioritizeTranscription: _prioritize,
+          ...override
+        } = config;
+        const overrideConfig: TranscriptionConfig = {
+          ...override,
+          modelIdentifier: selected,
+          image: { ...override.image, modelIdentifier: selected },
+          audio: { ...override.audio, modelIdentifier: selected },
+          video: { ...override.video, modelIdentifier: selected },
+          document: { ...override.document, modelIdentifier: selected },
+        };
+        task = await observe(() =>
+          this.tasks.admitOrObserve({
+            operationId:
+              "chat-" +
+              createHash("sha256")
+                .update(JSON.stringify([input.operationId, asset.id]))
+                .digest("hex"),
+            assetId: asset.id,
+            overrideConfig,
+          })
+        );
+      }
+      if (task) {
+        const terminal = await this.tasks.wait(task.id, signal);
+        if (
+          terminal.status === "cancelled" ||
+          terminal.status === "interrupted"
+        )
+          throw Error("附件转写已停止，请重新发起转写");
+      }
+      await read(original.id);
+    };
     try {
       await Promise.all(
         [...assets.values()]
           .filter(supportsTranscription)
-          .map(async (original) => {
-            let task = await observe(() =>
-              this.tasks.activeForAsset(original.id)
-            );
-            const asset = await read(original.id);
-            if (
-              !task &&
-              (input.forceAssetIds?.has(asset.id) ||
-                needsTranscription(
-                  asset,
-                  input.settings.transcription,
-                  model
-                )) &&
-              persistedTranscriptionStatus(asset) === "none"
-            ) {
-              const selected = transcriptionModelIdentifier(
-                asset,
-                input.settings,
-                input
-              );
-              // Offline OCR and DOCX text extraction can execute with no selected model.
-              const config = structuredClone(input.settings.transcription);
-              const {
-                enabled: _enabled,
-                strategy: _strategy,
-                forceTranscriptionAfter: _depth,
-                autoInsertPlaceholder: _placeholder,
-                smartPrioritizeTranscription: _prioritize,
-                ...override
-              } = config;
-              const overrideConfig: TranscriptionConfig = {
-                ...override,
-                modelIdentifier: selected,
-                image: { ...override.image, modelIdentifier: selected },
-                audio: { ...override.audio, modelIdentifier: selected },
-                video: { ...override.video, modelIdentifier: selected },
-                document: { ...override.document, modelIdentifier: selected },
-              };
-              task = await observe(() =>
-                this.tasks.admitOrObserve({
-                  operationId:
-                    "chat-" +
-                    createHash("sha256")
-                      .update(JSON.stringify([input.operationId, asset.id]))
-                      .digest("hex"),
-                  assetId: asset.id,
-                  overrideConfig,
-                })
-              );
+          .map(async (asset) => {
+            try {
+              await prepare(asset);
+            } catch (error) {
+              input.signal?.throwIfAborted();
+              if (!input.optionalAssetIds?.has(asset.id)) throw error;
+              // Context rendering reports missing generated-image content using the receipt.
             }
-            if (task) {
-              const terminal = await this.tasks.wait(task.id, signal);
-              if (
-                terminal.status === "cancelled" ||
-                terminal.status === "interrupted"
-              )
-                throw Error("附件转写已停止，请重新发起转写");
-            }
-            await read(original.id);
           })
       );
       return assets;

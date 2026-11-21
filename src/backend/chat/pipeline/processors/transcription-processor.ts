@@ -238,10 +238,12 @@ export function createTranscriptionProcessor({
           continue;
         }
 
+        const hasVision = context.capabilities?.vision === true;
+        const bypassTranscription = (attachment: PipelineAttachment) =>
+          attachment.source.kind === "local-file" ||
+          (hasVision && attachment.agentImageResult === "inspect");
         const remainingAttachments: PipelineAttachment[] =
-          msg._attachments.filter(
-            (attachment) => attachment.source.kind === "local-file"
-          );
+          msg._attachments.filter(bypassTranscription);
         let contentModified = false;
 
         // 用于存储转写结果
@@ -250,14 +252,18 @@ export function createTranscriptionProcessor({
         // 预先处理所有附件，获取转写结果
         // 使用预处理阶段获取的最新 Asset，避免重复异步调用
         let assetsToProcess = msg._attachments
-          .filter((attachment) => attachment.source.kind !== "local-file")
+          .filter((attachment) => !bypassTranscription(attachment))
           .map((asset) => {
             const updatedAsset = updatedAssetsMap.get(asset.id);
-            return updatedAsset ? fromAsset(updatedAsset) : asset;
+            return updatedAsset
+              ? {
+                  ...fromAsset(updatedAsset),
+                  agentImageResult: asset.agentImageResult,
+                }
+              : asset;
           });
 
         // ─── DOCX 插图拆分：主模型支持视觉时，将内嵌图片直接作为多模态发送 ───
-        const hasVision = context.capabilities?.vision === true;
         if (hasVision) {
           const nonDocxAssets: PipelineAttachment[] = [];
 

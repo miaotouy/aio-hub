@@ -124,7 +124,8 @@ export const siliconFlowImageAdapter: SyncMediaProviderAdapter = {
     const images = (request.inputs ?? []).filter(
       (input) => input.type === "image"
     );
-    images.slice(0, 3).forEach((input, index) => {
+    if (images.length > 3) throw new Error("SiliconFlow 最多接收 3 张参考图");
+    images.forEach((input, index) => {
       body[index === 0 ? "image" : `image${index + 1}`] = mediaSourceToJson(
         input.source
       );

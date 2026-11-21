@@ -253,6 +253,23 @@ describe("VcpNodeProtocol backend tool execution", () => {
       expect(wire.result.localMedia).toBeUndefined();
     }
   );
+  it("returns generated image receipts without reading or uploading the image", async () => {
+    const ref = { ...media(), agentImageResult: "receipt" };
+    executeTool.mockResolvedValueOnce({
+      success: true,
+      count: 1,
+      assetIds: [ref.id],
+      localMedia: [ref],
+    });
+    const wire = await run({ command: "read_file", path: ref.path });
+    expect(readTransfer).not.toHaveBeenCalled();
+    expect(wire.result.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ success: true, count: 1, assetIds: [ref.id] }),
+      },
+    ]);
+  });
   it("combines text and enveloped media batches in order", async () => {
     const ref = media();
     executeTool.mockResolvedValueOnce("body").mockResolvedValueOnce({

@@ -458,6 +458,7 @@ export class VcpNodeProtocol {
       ]),
     ];
     for (const reference of media ?? []) {
+      if (reference.agentImageResult === "receipt") continue;
       // 外传独立检查当前规则并审批，消息引用中的本地授权仅供本地发送管道使用。
       const file = await this.readExternalFile(
         requestId,

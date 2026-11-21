@@ -78,6 +78,7 @@ import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
+import ToolResultImages from "./ToolResultImages.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
@@ -488,7 +489,17 @@ const {
   expanded: () => !isCollapsed.value && !isEditing.value,
   streaming: () => resultIsStreaming.value,
 });
+const resultImages = computed(() =>
+  (props.message.localMedia ?? []).filter(
+    (media) =>
+      media.type === "image" &&
+      media.assetPath &&
+      media.agentImageResult !== "inspect"
+  )
+);
 const resultPreview = computed(() => {
+  if (resultImages.value.length)
+    return `生成了 ${resultImages.value.length} 张图片`;
   const display = vcpDisplay.value;
   if (!display) return rawResultPreview.value;
   const values = [
@@ -835,7 +846,11 @@ defineExpose({
             >{{ vcpStatusLabel }}</span
           >
           <span
-            v-if="toolCalls.length === 1 && !message.metadata?.vcpResponse"
+            v-if="
+              toolCalls.length === 1 &&
+              !message.metadata?.vcpResponse &&
+              !resultImages.length
+            "
             class="request-id"
           >
             <Hash :size="10" />
@@ -1269,6 +1284,11 @@ defineExpose({
           </div>
         </div>
       </transition>
+
+      <ToolResultImages
+        v-if="resultImages.length && !isEditing"
+        :images="resultImages"
+      />
 
       <!-- 折叠时的简短预览 -->
       <div

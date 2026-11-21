@@ -21,6 +21,8 @@ export interface LocalMediaReference {
   path: string;
   /** Relative catalog path for a generated asset; the chat pipeline reads it as a library attachment. */
   assetPath?: string;
+  /** Model delivery for image tool results. An explicit inspection has no separate chat gallery. */
+  agentImageResult?: "auto" | "receipt" | "inspect";
   mimeType: string;
   size: number;
   /** 原始工具调用已对该文件完成审批。 */

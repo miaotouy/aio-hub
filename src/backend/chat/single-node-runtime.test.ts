@@ -52,13 +52,14 @@ import type {
 } from "../../shared/knowledge/types";
 import {
   MEDIA_AGENT_TOOL_ID,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
   LEGACY_MEDIA_AGENT_TOOL_ID,
 } from "../../shared/runtime/media-generation";
 let knowledgeInvoke: ContextKnowledgePort;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
-let imageReply: (() => Promise<string>) | undefined;
+let imageReply: ((request: WireRequest) => Promise<string>) | undefined;
 let maintenanceReply: (() => Promise<string>) | undefined;
 let asrReply: (() => Promise<string>) | undefined;
 const frame = (
@@ -83,8 +84,8 @@ const send: LlmTransport["send"] = async (request, options) => {
   const payload = streaming
     ? frames(options)
     : (async function* () {
-        if (request.url.includes("/images/generations") && imageReply) {
-          yield await imageReply();
+        if ((request.url.includes("/images/") || request.url.endsWith("/responses") || (request.body?.kind === "json" && Object(request.body.value).model === "picture")) && imageReply) {
+          yield await imageReply(request);
           return;
         }
         if (request.url.includes("/audio/transcriptions") && asrReply) {
@@ -475,7 +476,8 @@ it("limits the saved Agent callback grant to the active chat transport", async (
           generationId: owner.receipt.id,
         },
       }),
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      expect.any(Function)
     );
     expect(dispose).toHaveBeenCalledOnce();
     expect(
@@ -775,124 +777,357 @@ it("runs the complete production model/tool/model loop with durable task ownersh
     (await backend.sessions.readSnapshots("session"))?.attempts
   ).toHaveLength(2);
 });
-it("generates an image in the saved chat tool loop and returns the asset from the shared library", async () => {
-  await runtime.shutdown();
-  runtime = createRuntime(true);
-  const backend = runtime.backend!;
-  const agent = (await backend.agents.get("agent"))!;
-  const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
-  agent.toolCallConfig = {
-    ...agent.toolCallConfig!,
-    enabled: true,
-    defaultToolEnabled: true,
-    defaultAutoApprove: true,
-    toolToggles: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
-    autoApproveTools: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
-  };
-  const saveAgent = () =>
-    backend.agents.save({
-      agent,
-      expectedRevision: agent.repositoryRevision!,
-      operationId: crypto.randomUUID(),
+it.each([
+  { input: "prompt", delivery: "image" },
+  { input: "edits", delivery: "receipt" },
+  { input: "responses", delivery: "image" },
+  { input: "chat", delivery: "image" },
+  { input: "sibling", delivery: "blocked" },
+  { input: "sibling", delivery: "inspect-blocked" },
+  { input: "prompt", delivery: "inspect" },
+  { input: "prompt", delivery: "inspect-text" },
+  { input: "prompt", delivery: "transcription" },
+  { input: "prompt", delivery: "unavailable" },
+])(
+  "generates in the saved chat tool loop ($input, $delivery)",
+  async ({ input, delivery }) => {
+    await runtime.shutdown();
+    runtime = createRuntime(true);
+    const backend = runtime.backend!;
+    const agent = (await backend.agents.get("agent"))!;
+    const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
+    const inspectKey = `${MEDIA_AGENT_TOOL_ID}_inspect_image`;
+    const inspectsGeneratedImage = ["inspect", "inspect-text"].includes(delivery);
+    const inspectBlocked = delivery === "inspect-blocked";
+    const usesTranscription = ["transcription", "inspect-text"].includes(delivery);
+    agent.toolCallConfig = {
+      ...agent.toolCallConfig!,
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: true,
+      toolToggles: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
+      autoApproveTools: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
+    };
+    const saveAgent = () =>
+      backend.agents.save({
+        agent,
+        expectedRevision: agent.repositoryRevision!,
+        operationId: crypto.randomUUID(),
+      });
+    const saved = await saveAgent();
+    agent.repositoryRevision = saved.revision;
+    const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
+    await backend.tools.saveToolSettings({
+      toolId: settings.toolId,
+      expectedRevision: settings.revision,
+      schemaRevision: settings.schemaRevision,
+      settings: {
+        image:
+          input === "responses"
+            ? "virtual-picture:logical-picture"
+            : "profile:picture",
+        ...(delivery === "receipt" || inspectsGeneratedImage
+          ? { [MEDIA_AGENT_IMAGE_RETURN_SETTING]: false }
+          : {}),
+      },
     });
-  const saved = await saveAgent();
-  agent.repositoryRevision = saved.revision;
-  const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
-  await backend.tools.saveToolSettings({
-    toolId: settings.toolId,
-    expectedRevision: settings.revision,
-    schemaRevision: settings.schemaRevision,
-    settings: { image: "profile:picture" },
-  });
-  const configuration = await runtime.configuration!.load();
-  const profile = configuration.profiles[0];
-  profile.models[0].capabilities = { vision: true };
-  profile.models.push({
-    id: "picture",
-    name: "Fixture image",
-    capabilities: { imageGeneration: true, videoGeneration: true },
-    mediaGenParams: { batchSize: { supported: true, max: 2 } },
-  });
-  await runtime.configuration!.save(
-    configuration.profiles,
-    configuration.revision
-  );
-  const hidden = await backend.createAgentMacroScope({ id: agent.id });
-  expect(await hidden.processText("{{tools}}")).not.toContain("generate_image");
-  await hidden.dispose();
-  agent.toolCallConfig.methodToggles = { [methodKey]: true };
-  await saveAgent();
-  const visible = await backend.createAgentMacroScope({ id: agent.id });
-  const definitions = await visible.processText("{{tools}}");
-  expect(definitions).toContain("generate_image");
-  expect(definitions).not.toContain("generate_video");
-  await visible.dispose();
+    const configuration = await runtime.configuration!.load();
+    const profile = configuration.profiles[0];
+    profile.models[0].capabilities = {
+      vision: ["image", "inspect", "blocked", "inspect-blocked"].includes(delivery),
+    };
+    profile.models.push({
+      id: "picture",
+      name: "Fixture image",
+      capabilities: { imageGeneration: true, videoGeneration: true, ...(input === "chat" ? { preferChat: true, vision: true } : {}) },
+      mediaGenParams: { batchSize: { supported: true, max: 2 } },
+    });
+    if (usesTranscription)
+      profile.models.push({
+        id: "ocr-reader",
+        name: "Fixture visual OCR",
+        capabilities: { vision: true },
+      });
+    if (input === "responses")
+      configuration.profiles.push(
+        {
+          ...profile,
+          id: "responses-picture",
+          type: "openai-responses",
+          models: [profile.models.find(({ id }) => id === "picture")!],
+        },
+        {
+          ...profile,
+          id: "virtual-picture",
+          type: "virtual",
+          apiKeys: [],
+          virtualChannel: {
+            mode: "failover",
+            members: ["responses-picture"],
+            maxAttempts: 1,
+            totalTimeoutMs: 30000,
+          },
+          models: [
+            {
+              id: "logical-picture",
+              name: "Virtual image",
+              capabilities: { imageGeneration: true },
+              virtualBindings: {
+                image: [{ profileId: "responses-picture", modelId: "picture" }],
+              },
+            },
+          ],
+        }
+      );
+    await runtime.configuration!.save(
+      configuration.profiles,
+      configuration.revision
+    );
+    const hidden = await backend.createAgentMacroScope({ id: agent.id });
+    expect(await hidden.processText("{{tools}}")).not.toContain(
+      "generate_image"
+    );
+    await hidden.dispose();
+    agent.toolCallConfig.methodToggles = {
+      [methodKey]: true,
+      ...(inspectsGeneratedImage || inspectBlocked ? { [inspectKey]: true } : {}),
+    };
+    await saveAgent();
+    const visible = await backend.createAgentMacroScope({ id: agent.id });
+    const definitions = await visible.processText("{{tools}}");
+    expect(definitions).toContain("generate_image");
+    expect(definitions).not.toContain("generate_video");
+    await visible.dispose();
 
-  const png = Buffer.from(
-    pngFixture(1, 1, () => [0, 0, 0, 255]).buffer
-  ).toString("base64");
-  imageReply = async () => JSON.stringify({ data: [{ b64_json: png }] });
-  let round = 0;
-  frames = async function* () {
-    const content =
-      ++round === 1
-        ? `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」\n<<<[END_TOOL_REQUEST]>>>`
-        : "Image is ready";
-    yield frame(`chatcmpl-media-${round}`, { content }, "stop");
-    yield "data: [DONE]\n\n";
-  };
-  const { owner, executor, pipeline } = await scope();
-  let approved = 0;
-  const result = await executor.orchestrate(
-    {
-      session: owner.session,
-      assistantNode: owner.session.nodes.answer,
-      pathToUserNode: [owner.session.nodes.user],
-      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-      executionAgent: pipeline.agent,
-      effectiveUserProfile: null,
-      abortControllers: new Map(),
-      generatingNodes: new Set(),
-      consumeTextCallsLocally: true,
-    },
-    async () => {
-      approved++;
-      return "approved";
+    const png = Buffer.from(
+      pngFixture(1, 1, () => [0, 0, 0, 255]).buffer
+    ).toString("base64");
+    imageReply = async (request) =>
+      JSON.stringify(
+        request.url.endsWith("/responses")
+          ? {
+              id: "response-image-fixture",
+              status: "completed",
+              output: [{ type: "image_generation_call", result: png }],
+            }
+          : input === "chat"
+            ? { choices: [{ message: { role: "assistant", content: `![generated](data:image/png;base64,${png})` }, finish_reason: "stop" }] }
+            : { data: [{ b64_json: png }] }
+      );
+    const refs = await Promise.all(
+      (input === "prompt" ? [] : ["first", "second"]).map(
+        async (name, index) => {
+          const bytes = Buffer.from(
+            pngFixture(1, 1, () => [index * 150, 100, 220, 255]).buffer
+          );
+          const asset = (await runtime.assets!.run("import_asset_from_bytes", {
+            bytes,
+            originalName: `${name}.png`,
+            options: { sourceModule: "llm-chat" },
+          })) as Asset;
+          return { asset, bytes };
+        }
+      )
+    );
+    const referenceArgument = refs.length
+      ? `,\nreference_asset_ids:「始」${JSON.stringify(refs.map(({ asset }) => asset.id).reverse())}「末」`
+      : "";
+    const question = "Does the picture show a black pixel?";
+    const inspect = (id: string) => `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」inspect_image「末」,\nasset_id:「始」${id}「末」,\nquestion:「始」${question}「末」\n<<<[END_TOOL_REQUEST]>>>`;
+    const modelRequests: WireRequest[] = [];
+    let round = 0;
+    frames = async function* () {
+      modelRequests.push(requests[requests.length - 1]);
+      const generation = inspectsGeneratedImage && round === 1
+        ? (await backend.tools.list()).find((task) => task.method === "generate_image")
+        : undefined;
+      const content =
+        ++round === 1
+          ? inspectBlocked ? inspect(refs[1].asset.id) : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}\n<<<[END_TOOL_REQUEST]>>>`
+          : generation ? inspect((generation.result as { assetIds: string[] }).assetIds[0]) : "Image is ready";
+      yield frame(`chatcmpl-media-${round}`, { content }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, executor, pipeline } = await scope();
+    pipeline.settings.transcription.enabled = [
+      "transcription",
+      "receipt",
+      "inspect",
+      "inspect-text",
+    ].includes(delivery);
+    if (delivery === "inspect") pipeline.settings.transcription.strategy = "always";
+    if (usesTranscription) {
+      pipeline.settings.transcription.image.modelIdentifier =
+        "profile:ocr-reader";
+      maintenanceReply = async () => "recognized generated picture";
     }
-  );
-  expect(approved).toBe(1);
-  expect(result).toMatchObject({ status: "complete", iterations: 2 });
-  const imageRequest = requests.find((request) =>
-    request.url.includes("/images/generations")
-  );
-  expect(imageRequest?.body).toMatchObject({
-    kind: "json",
-    value: { model: "picture", prompt: "Draw a pixel", n: 1 },
-  });
-  const [task] = await backend.tools.list();
-  expect(task).toMatchObject({
-    status: "completed",
-    owner: { sessionId: "session", generationId: owner.receipt.id },
-  });
-  const output = task.result as { assetIds: string[] };
-  const [assetId] = output.assetIds;
-  const asset = (await runtime.assets!.run("get_asset_by_id", {
-    assetId,
-  })) as Asset;
-  expect(asset).toMatchObject({
-    type: "image",
-    mimeType: "image/png",
-    sourceModule: "media-generator",
-  });
-  const session = (await backend.sessions.get("session"))!;
-  expect(
-    Object.values(session.detail.nodes).flatMap((node) => node.localMedia ?? [])
-  ).toContainEqual(expect.objectContaining({ id: assetId, type: "image" }));
-  const nextModelRequest = JSON.stringify(requests[requests.length - 1]?.body);
-  expect(nextModelRequest).toContain(assetId);
-  expect(nextModelRequest).toContain("data:image/png;base64,");
-  expect(nextModelRequest).not.toContain("assetPath");
-});
+    const user = owner.session.nodes.user;
+    const pathToUserNode = [user];
+    if (refs.length) {
+      const earlier = {
+        ...user,
+        id: "earlier",
+        childrenIds: [user.id],
+        attachments: [refs[0].asset],
+      };
+      owner.session.nodes.root.childrenIds = [earlier.id];
+      user.parentId = earlier.id;
+      owner.session.nodes[earlier.id] = earlier;
+      pathToUserNode.unshift(earlier);
+      if (input === "sibling") {
+        owner.session.nodes.sibling = {
+          ...user,
+          id: "sibling",
+          childrenIds: [],
+          attachments: [refs[1].asset],
+        };
+        earlier.childrenIds.push("sibling");
+      } else user.attachments = [refs[1].asset];
+    }
+    let approved = 0;
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode,
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+        consumeTextCallsLocally: true,
+      },
+      async () => {
+        approved++;
+        return "approved";
+      }
+    );
+    expect(approved).toBe(inspectsGeneratedImage ? 2 : 1);
+    expect(result).toMatchObject({ status: "complete", iterations: inspectsGeneratedImage ? 3 : 2 });
+    const imageRequest = requests.find((request) =>
+      /\/images\/|\/responses$/.test(request.url) ||
+      (request.body?.kind === "json" && Object(request.body.value).model === "picture")
+    );
+    const tasks = await backend.tools.list();
+    const inspectionTask = tasks.find((task) => task.method === "inspect_image");
+    const task = tasks.find((task) => task.method === "generate_image");
+    if (delivery === "blocked" || inspectBlocked) {
+      expect(imageRequest).toBeUndefined();
+      expect((inspectBlocked ? inspectionTask : task)?.error?.code).toBe("REFERENCE_NOT_IN_CONTEXT");
+      return;
+    }
+    if (!task) throw Error("missing generation task");
+    if (input === "edits") {
+      expect(imageRequest?.url).toMatch(/\/images\/edits$/);
+      const body = imageRequest?.body;
+      expect(body?.kind).toBe("multipart");
+      if (body?.kind !== "multipart") throw Error("missing image edit body");
+      expect(
+        body.parts
+          .filter(({ name }) => name === "image[]")
+          .map(({ body }) =>
+            body.kind === "bytes" ? Buffer.from(body.value) : body
+          )
+      ).toEqual([refs[1].bytes, refs[0].bytes]);
+    } else if (input === "chat") {
+      expect(imageRequest?.url).toMatch(/\/chat\/completions$/);
+      expect(imageRequest?.body).toMatchObject({ kind: "json", value: { messages: [{ role: "user", content: [
+        { type: "text", text: "Draw a pixel" },
+        ...[...refs].reverse().map(({ bytes }) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${bytes.toString("base64")}` } })),
+      ] }] } });
+    } else if (input === "responses") {
+      expect(imageRequest?.url).toMatch(/\/responses$/);
+      expect(imageRequest?.body).toMatchObject({
+        kind: "json",
+        value: {
+          input: [
+            {
+              role: "user",
+              content: [
+                { type: "input_text", text: "Draw a pixel" },
+                ...[...refs]
+                  .reverse()
+                  .map(({ bytes }) => ({
+                    type: "input_image",
+                    image_url: `data:image/png;base64,${bytes.toString("base64")}`,
+                  })),
+              ],
+            },
+          ],
+        },
+      });
+    } else {
+      expect(imageRequest?.url).toMatch(/\/images\/generations$/);
+      expect(imageRequest?.body).toMatchObject({
+        kind: "json",
+        value: { model: "picture", prompt: "Draw a pixel", n: 1 },
+      });
+    }
+    expect(task).toMatchObject({
+      status: "completed",
+      owner: { sessionId: "session", generationId: owner.receipt.id },
+    });
+    const output = task.result as { assetIds: string[] };
+    const [assetId] = output.assetIds;
+    const asset = (await runtime.assets!.run("get_asset_by_id", {
+      assetId,
+    })) as Asset;
+    expect(asset).toMatchObject({
+      type: "image",
+      mimeType: "image/png",
+      sourceModule: "media-generator",
+    });
+    const session = (await backend.sessions.get("session"))!;
+    expect(
+      Object.values(session.detail.nodes).flatMap(
+        (node) => node.localMedia ?? []
+      )
+    ).toContainEqual(expect.objectContaining({ id: assetId, type: "image" }));
+    const nextModelRequest = JSON.stringify(
+      requests[requests.length - 1]?.body
+    );
+    expect(nextModelRequest).toContain(assetId);
+    const jobs = await runtime.chatTranscriptionTasks!.list();
+    if (inspectsGeneratedImage) {
+      expect(inspectionTask?.status).toBe("completed");
+      const initialReceipt = JSON.stringify(modelRequests[1].body);
+      expect(initialReceipt).toContain(assetId);
+      expect(initialReceipt).not.toContain("data:image/");
+      expect(initialReceipt).not.toContain("recognized generated picture");
+      expect(nextModelRequest).toContain(question);
+      if (delivery === "inspect") {
+        expect(nextModelRequest.match(/data:image\/png;base64,/g)).toHaveLength(1);
+        expect(jobs).toHaveLength(0);
+      } else {
+        expect(nextModelRequest).not.toContain("data:image/");
+        expect(nextModelRequest).toContain("recognized generated picture");
+        expect(jobs.find((job) => job.assetId === assetId)?.status).toBe("completed");
+      }
+      expect(nextModelRequest).not.toContain("assetPath");
+      return;
+    }
+    const nextBody = requests[requests.length - 1]?.body;
+    if (nextBody?.kind !== "json") throw Error("missing chat request");
+    const { messages } = nextBody.value as { messages: Array<{ content: unknown }> };
+    const resultMessage = JSON.stringify(
+      messages.find(({ content }) => JSON.stringify(content).includes(assetId))
+    );
+    if (delivery === "image")
+      expect(resultMessage).toContain("data:image/png;base64,");
+    else expect(resultMessage).not.toContain("data:image/png;base64,");
+    if (delivery === "receipt")
+      expect(jobs.find((job) => job.assetId === assetId)).toBeUndefined();
+    if (delivery === "transcription") {
+      expect(resultMessage).toContain("recognized generated picture");
+      expect(jobs.find((job) => job.assetId === assetId)?.status).toBe(
+        "completed"
+      );
+    }
+    if (delivery === "unavailable")
+      expect(resultMessage).toContain("本轮没有可供模型查看的图片内容");
+    expect(nextModelRequest).not.toContain("assetPath");
+  }
+);
 
 it("waits for asset-owned production STT and refreshes cached metadata and transcript bytes before sending", async () => {
   const saved = await runtime.configuration!.load();

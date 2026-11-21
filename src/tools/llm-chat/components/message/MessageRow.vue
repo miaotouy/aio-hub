@@ -19,6 +19,7 @@ import { getMessageStatusPresentation } from "../../../../shared/chat/message-st
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";
+import ToolResultImages from "./ToolResultImages.vue";
 import MessageExternalAvatar from "./MessageExternalAvatar.vue";
 import MessageHeader from "./MessageHeader.vue";
 import MessageGroupFooter from "./MessageGroupFooter.vue";
@@ -45,6 +46,13 @@ const props = defineProps<{
   characterCounts: Map<string, number>;
   actions?: Record<string, (...args: any[]) => unknown>;
 }>();
+const inlineResultImages = computed(() =>
+  props.message.role === "assistant"
+    ? (props.message.localMedia ?? []).filter(
+        (image) => image.agentImageResult && image.assetPath
+      )
+    : []
+);
 const compact = computed(() => props.bubbleLayout.mode === "compact");
 const hideHeader = computed(
   () => props.outsideHeader || (compact.value && !props.presentation.first)
@@ -161,6 +169,10 @@ const common = computed(() => ({
         :hide-statistics="compact && presentation.grouped"
         :compact-actions="compact"
         v-on="forwardedActions"
+      />
+      <ToolResultImages
+        v-if="inlineResultImages.length"
+        :images="inlineResultImages"
       />
       <MessageGroupFooter
         v-if="compact && presentation.grouped && presentation.last"

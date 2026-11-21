@@ -12,6 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { LocalMediaReference } from "../../../types/local-media";
+import {
+  collectImageReferenceIds,
+  isAgentImageDelivery,
+} from "../image-references";
 import type { MessagePartEvent } from "@aiohub/llm-core";
 import type { SnapshotEpoch } from "../../../shared/chat/types/requestSnapshot";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
@@ -57,15 +62,21 @@ export interface SingleNodeExecutionPorts {
   buildEffectiveParameters(parameters: LlmParameters): Record<string, any>;
   getAvailableAnchors(): unknown[];
   loadWorldbooks(ids: string[]): Promise<unknown[] | undefined>;
+  getAssetById(id: string): Promise<Asset | null>;
+  getVcpImageResults?(): LocalMediaReference[];
   ensureTranscriptions(
     assets: Asset[],
     modelId: string,
     profileId: string,
-    forceAssetIds?: Set<string>
+    forceAssetIds?: Set<string>,
+    generatedAssetIds?: Set<string>
   ): Promise<Map<string, Asset>>;
   executePipeline(context: PipelineContext): Promise<unknown>;
   /** Keep the host's existing channel selection, fallback and request capture. */
-  sendRequest(options: LlmRequestOptions): Promise<LlmResponse>;
+  sendRequest(
+    options: LlmRequestOptions,
+    referenceImageAssetIds: readonly string[]
+  ): Promise<LlmResponse>;
   handleStreamUpdate(
     session: ChatSessionDetail,
     nodeId: string,
@@ -258,55 +269,76 @@ export async function executeSingleNode(
   }
 
   // 处理转写任务预处理
-  const allAttachments = currentPathToUserNode.flatMap(
-    (node) => node.attachments || []
-  );
-
-  if (allAttachments.length > 0) {
-    try {
-      const forceAssetIds = new Set<string>();
-      const config = ports.getSettings().transcription;
-
-      if (
-        config.enabled &&
-        config.strategy === "smart" &&
-        config.forceTranscriptionAfter > 0
-      ) {
-        for (let i = 0; i < currentPathToUserNode.length; i++) {
-          const node = currentPathToUserNode[i];
-          const nodeDepth = currentPathToUserNode.length - 1 - i;
-
-          if (nodeDepth >= config.forceTranscriptionAfter && node.attachments) {
-            for (const asset of node.attachments) {
-              if (
-                asset.type === "image" ||
-                asset.type === "audio" ||
-                asset.type === "video"
-              ) {
-                forceAssetIds.add(asset.id);
-              }
-            }
-          }
-        }
+  const transcription = pipelineContext.settings.transcription;
+  if (transcription.enabled) {
+    const allAttachments = new Map<string, Asset>();
+    const generatedIds = new Set<string>();
+    const optionalAssetIds = new Set<string>();
+    const forceAssetIds = new Set<string>();
+    for (const [index, node] of currentPathToUserNode.entries()) {
+      const depth = currentPathToUserNode.length - 1 - index;
+      const force =
+        transcription.strategy === "smart" &&
+        transcription.forceTranscriptionAfter > 0 &&
+        depth >= transcription.forceTranscriptionAfter;
+      for (const asset of node.attachments ?? []) {
+        allAttachments.set(asset.id, asset);
+        if (force && ["image", "audio", "video"].includes(asset.type))
+          forceAssetIds.add(asset.id);
       }
+      if (
+        node.isEnabled === false ||
+        (capabilities.vision && !force && transcription.strategy !== "always")
+      )
+        continue;
+      for (const image of node.localMedia ?? []) {
+        if (
+          image.type !== "image" ||
+          !image.assetPath ||
+          !isAgentImageDelivery(image) ||
+          (image.agentImageResult === "inspect" && capabilities.vision)
+        )
+          continue;
+        generatedIds.add(image.id);
+        if (force) forceAssetIds.add(image.id);
+      }
+    }
 
-      const updatedAssetsMap = await ports.ensureTranscriptions(
-        allAttachments,
-        agentConfig.modelId,
-        agentConfig.profileId,
-        forceAssetIds.size > 0 ? forceAssetIds : undefined
-      );
+    try {
+      for (const id of generatedIds) {
+        if (allAttachments.has(id)) continue;
+        try {
+          const asset = await ports.getAssetById(id);
+          if (asset?.type === "image") {
+            allAttachments.set(id, asset);
+            optionalAssetIds.add(id);
+          }
+        } catch (error) {
+          throwIfCancelled();
+          logger.warn("生成图片的资产记录无法读取", error);
+        }
+        throwIfCancelled();
+      }
+      const updatedAssetsMap = allAttachments.size
+        ? await ports.ensureTranscriptions(
+            [...allAttachments.values()],
+            agentConfig.modelId,
+            agentConfig.profileId,
+            forceAssetIds.size > 0 ? forceAssetIds : undefined,
+            optionalAssetIds.size > 0 ? optionalAssetIds : undefined
+          )
+        : allAttachments;
       throwIfCancelled();
       pipelineContext.sharedData.set("updatedAssetsMap", updatedAssetsMap);
     } catch (error) {
       throwIfCancelled();
-      if (error instanceof ContextDependencyError) throw error;
+      if (
+        error instanceof ContextDependencyError &&
+        allAttachments.size !== optionalAssetIds.size
+      )
+        throw error;
       logger.warn("等待转写任务完成时出错或超时", error);
-      const fallbackMap = new Map<string, Asset>();
-      for (const asset of allAttachments) {
-        fallbackMap.set(asset.id, asset);
-      }
-      pipelineContext.sharedData.set("updatedAssetsMap", fallbackMap);
+      pipelineContext.sharedData.set("updatedAssetsMap", allAttachments);
     }
   }
 
@@ -315,6 +347,7 @@ export async function executeSingleNode(
   await ports.executePipeline(pipelineContext);
   throwIfCancelled();
   const messages = pipelineContext.messages;
+  const referenceImageAssetIds = collectImageReferenceIds(messages);
 
   const snapshotSources =
     snapshotEpoch !== undefined
@@ -631,7 +664,7 @@ export async function executeSingleNode(
       try {
         throwIfCancelled();
         activeAttempt = attempt;
-        response = await ports.sendRequest({
+        const request: LlmRequestOptions = {
           profileId: agentConfig.profileId,
           modelId: agentConfig.modelId,
           requestId: assistantNode.id,
@@ -706,7 +739,8 @@ export async function executeSingleNode(
                 node.metadata.partialImagePreviews = previews;
               }
             : undefined,
-        });
+        };
+        response = await ports.sendRequest(request, referenceImageAssetIds);
         activeAttempt = undefined;
         throwIfCancelled();
         break;
@@ -801,6 +835,18 @@ export async function executeSingleNode(
 
     try {
       if (response) {
+        // Match upstream text only against images delivered by this verified callback.
+        // With unsplit history, the receiving assistant message owns the images.
+        for (const image of ports.getVcpImageResults?.() ?? []) {
+          const toolSegments =
+            segmenter?.segments.filter(({ kind }) => kind === "tool") ?? [];
+          const segment =
+            toolSegments.find(({ content }) => content.includes(image.id)) ??
+            (toolSegments.length === 1 ? toolSegments[0] : undefined);
+          const node =
+            (segment && segmentNodes.get(segment.index)) || activeStreamNode;
+          node.localMedia = [...(node.localMedia ?? []), image];
+        }
         if (segmenter?.segments.length) {
           await Promise.all(
             [...segmentUsageUpdates.values()].map((update) => update.promise)
@@ -896,6 +942,7 @@ export async function executeSingleNode(
     return {
       response,
       messagesForRequest,
+      referenceImageAssetIds,
     };
   } finally {
     await snapshotRecorder?.flush();

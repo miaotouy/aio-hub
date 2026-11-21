@@ -27,6 +27,10 @@ import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { executionNodes } from "./execution-nodes";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { LocalMediaReference } from "../../types/local-media";
+import type { VcpImageResultProjection } from "../vcp/tools";
+import { agentImageUnavailable } from "./image-references";
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { fail, sessionIndex } from "./document";
@@ -81,6 +85,10 @@ export class ChatSingleNodeRuntime {
       background = new Set<Promise<unknown>>();
     let failure: unknown, disposed: Promise<void> | undefined;
     let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
+    const requestContext = new AsyncLocalStorage<{
+      referenceImageAssetIds: readonly string[];
+      projectImageResult: VcpImageResultProjection;
+    }>();
     let executing = false,
       sealing = false;
     const executions = new Set<Promise<unknown>>();
@@ -166,6 +174,8 @@ export class ChatSingleNodeRuntime {
                   sessionId: owner.receipt.sessionId,
                   generationId: owner.receipt.id,
                 },
+                referenceImageAssetIds:
+                  requestContext.getStore()?.referenceImageAssetIds,
                 recentUserMessage:
                   getMessageText(
                     executionNodes
@@ -174,7 +184,8 @@ export class ChatSingleNodeRuntime {
                       .find((node) => node.role === "user") ?? { content: [] }
                   ).slice(0, 8192) || undefined,
               },
-              requestSignal
+              requestSignal,
+              requestContext.getStore()?.projectImageResult
             ),
           headers: {
             appName: "AIO Hub",
@@ -238,6 +249,7 @@ export class ChatSingleNodeRuntime {
           "请求需要使用本次生成的会话与消息"
         );
       executing = true;
+      const vcpImages = new Map<string, LocalMediaReference>();
       const task = (async () => {
         try {
           const upkeep = await waitForOwnerOperation(() => maintenance, signal);
@@ -251,11 +263,13 @@ export class ChatSingleNodeRuntime {
             buildEffectiveParameters,
             getAvailableAnchors: () => CONTEXT_ANCHORS,
             loadWorldbooks: (ids) => pipeline.loadWorldbooks(ids),
+            getAssetById: (id) => pipeline.attachments.getAssetById(id),
             ensureTranscriptions: async (
               assets,
               modelId,
               profileId,
-              forceAssetIds
+              forceAssetIds,
+              generatedAssetIds
             ) => {
               try {
                 return await this.transcriptions.ensure({
@@ -264,6 +278,7 @@ export class ChatSingleNodeRuntime {
                   modelId,
                   profileId,
                   forceAssetIds,
+                  optionalAssetIds: generatedAssetIds,
                   settings: pipeline.settings,
                   profiles: pipeline.profiles,
                   signal,
@@ -344,15 +359,123 @@ export class ChatSingleNodeRuntime {
               }
               if (updated) await owner.persistSession(owner.session);
             },
-            sendRequest: async (request) => {
+            sendRequest: async (request, referenceImageAssetIds) => {
               const model = await waitForOwnerOperation(getModels, signal);
-              return model.sendRequest({
-                ...request,
-                signal: request.signal
-                  ? AbortSignal.any([request.signal, signal])
-                  : signal,
-              });
+              const projectImageResult: VcpImageResultProjection = async (
+                value,
+                callbackSignal,
+                readText
+              ) => {
+                const result = value as
+                  | { localMedia?: LocalMediaReference[]; question?: string }
+                  | undefined;
+                const images =
+                  result?.localMedia?.filter(
+                    (image) => image.agentImageResult && image.assetPath
+                  ) ?? [];
+                if (!images.length) return { value, assetIds: [] };
+                const { modelId, profileId } = request;
+                const receiver = pipeline.profiles
+                  .find((profile) => profile.id === profileId)
+                  ?.models.find((model) => model.id === modelId);
+                const assetIds = images.map((image) => image.id);
+                // Inspections refer to existing results; keep their original gallery as the only one.
+                for (const image of images)
+                  if (image.agentImageResult !== "inspect")
+                    vcpImages.set(image.id, image);
+                const remaining = new Set(result!.localMedia);
+                const notes: string[] = [];
+                for (const image of images) {
+                  if (image.agentImageResult === "receipt") continue;
+                  const config = pipeline.settings.transcription;
+                  if (
+                    receiver?.capabilities?.vision &&
+                    (image.agentImageResult === "inspect" ||
+                      !config.enabled ||
+                      (config.strategy !== "always" &&
+                        !config.smartPrioritizeTranscription))
+                  )
+                    continue;
+                  let note: string | undefined;
+                  try {
+                    if (config.enabled) {
+                      const asset = await pipeline.attachments.getAssetById(
+                        image.id
+                      );
+                      if (
+                        asset &&
+                        !pipeline.attachments.transcription.computeWillUseTranscription(
+                          asset,
+                          modelId,
+                          profileId
+                        )
+                      )
+                        continue;
+                      if (asset) {
+                        const updated = await this.transcriptions.ensure({
+                          operationId: owner.snapshot.id,
+                          assets: [asset],
+                          modelId,
+                          profileId,
+                          settings: pipeline.settings,
+                          profiles: pipeline.profiles,
+                          signal: callbackSignal,
+                        });
+                        await pipeline.attachments.invalidateAssets([asset.id]);
+                        const relative = updated.get(image.id)?.metadata
+                          ?.derived?.transcription?.path;
+                        if (relative) {
+                          const text = await readText(
+                            await pipeline.resolveAssetPath(relative)
+                          );
+                          if (text.trim())
+                            note = `\n[转写: ${image.name}]\n${text}\n`;
+                        }
+                      }
+                    }
+                  } catch (error) {
+                    callbackSignal.throwIfAborted();
+                    logger.warn("VCP 生成图片转写未送达", error);
+                  }
+                  remaining.delete(image);
+                  notes.push(note ?? agentImageUnavailable(image.name));
+                }
+                return {
+                  assetIds,
+                  value: notes.length
+                    ? {
+                        ...result,
+                        localMedia: [...remaining],
+                        content: [
+                          {
+                            type: "text",
+                            text:
+                              JSON.stringify({
+                                success: true,
+                                count: assetIds.length,
+                                assetIds,
+                                ...(result?.question
+                                  ? { question: result.question }
+                                  : {}),
+                              }) + notes.join(""),
+                          },
+                        ],
+                      }
+                    : value,
+                };
+              };
+              return requestContext.run(
+                { referenceImageAssetIds, projectImageResult },
+                () =>
+                  model.sendRequest({
+                    ...request,
+                    signal: request.signal
+                      ? AbortSignal.any([request.signal, signal])
+                      : signal,
+                  })
+              );
             },
+            getVcpImageResults: () => [...vcpImages.values()],
             handleStreamUpdate: (session, id, chunk, reasoning) => {
               registerNode(id);
               streamed.add(id);

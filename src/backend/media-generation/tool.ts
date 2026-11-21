@@ -5,9 +5,12 @@ import {
   type MediaGenerationOptions,
 } from "../../llm-apis/types";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
+import type { Asset } from "../../types/asset-management";
 import type { LocalMediaReference } from "../../types/local-media";
 import {
   MEDIA_AGENT_KINDS,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
+  MEDIA_AGENT_INSPECT_IMAGE,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
   type MediaAgentKind,
@@ -23,6 +26,7 @@ import { useMediaGenParamRules } from "../../tools/media-generator/composables/u
 import {
   ToolRuntimeError,
   type ToolService,
+  type ToolMethod,
   type ToolCallContext,
 } from "../tools/types";
 
@@ -34,29 +38,160 @@ export interface MediaAgentPorts {
     kind: MediaAgentKind,
     context: ToolCallContext
   ): Promise<MediaAssetResult>;
+  getImageAsset(id: string, signal: AbortSignal): Promise<Asset | null>;
+  readReferenceImage(
+    id: string,
+    signal: AbortSignal
+  ): Promise<ReferenceImage | null>;
   resolveAssetPath(relative: string, signal: AbortSignal): Promise<string>;
+}
+
+type ReferenceImage = NonNullable<
+  MediaGenerationOptions["inputAttachments"]
+>[number];
+const referenceIdsField = "reference_asset_ids";
+
+async function prepareReferenceImages(
+  value: JsonValue | undefined,
+  context: ToolCallContext,
+  readReferenceImage: MediaAgentPorts["readReferenceImage"]
+): Promise<ReferenceImage[] | undefined> {
+  if (value === undefined) return;
+  if (
+    !Array.isArray(value) ||
+    value.some((id) => typeof id !== "string" || !id.trim())
+  )
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      "参考图 ID 必须是字符串数组"
+    );
+  const ids = value as string[];
+  assertChatImages(ids, context);
+  const images: ReferenceImage[] = [];
+  const prepared = new Map<string, ReferenceImage>();
+  for (const id of ids) {
+    context.signal.throwIfAborted();
+    let image = prepared.get(id);
+    if (!image) {
+      image = (await readReferenceImage(id, context.signal)) ?? undefined;
+      if (!image)
+        throw new ToolRuntimeError(
+          "REFERENCE_IMAGE_UNAVAILABLE",
+          `参考图已移除或无法读取（${id}），请重新选择图片`
+        );
+      prepared.set(id, image);
+    }
+    images.push(image);
+  }
+  return images.length ? images : undefined;
+}
+
+function assertChatImages(ids: readonly string[], context: ToolCallContext) {
+  if (!context.chatSessionId || !context.referenceImageAssetIds)
+    throw new ToolRuntimeError(
+      "REFERENCE_CHAT_REQUIRED",
+      "请在聊天中使用消息附件或生成结果中的图片 ID"
+    );
+  const allowed = new Set(context.referenceImageAssetIds);
+  if (ids.some((id) => !allowed.has(id)))
+    throw new ToolRuntimeError(
+      "REFERENCE_NOT_IN_CONTEXT",
+      "该图片不在本轮聊天上下文中，请重新发送该图片"
+    );
+}
+
+function inspectImage(ports: MediaAgentPorts): ToolMethod {
+  return {
+    metadata: {
+      name: MEDIA_AGENT_INSPECT_IMAGE,
+      displayName: "查看图片",
+      description:
+        "按 asset_id 查看当前聊天中的一张图片，包括仅返回 ID 的生成结果。可写明要核对的细节。收到图片后再判断；如果只有转写，请说明依据。",
+      agentCallable: true,
+      executionMode: "sync",
+      parameters: [
+        {
+          name: "asset_id",
+          type: "string",
+          required: true,
+          description: "图片附件清单或生成回执中的图片 ID",
+        },
+        {
+          name: "question",
+          type: "string",
+          description: "需要核对的细节，例如：招牌上是否写着 OPEN？",
+        },
+      ],
+      returnType: "object",
+    },
+    async invoke(args, context) {
+      const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
+      if (!id)
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请选择要查看的图片 ID"
+        );
+      assertChatImages([id], context);
+      const asset = await ports.getImageAsset(id, context.signal);
+      if (!asset)
+        throw new ToolRuntimeError(
+          "REFERENCE_IMAGE_UNAVAILABLE",
+          "图片已移除或无法读取，请重新发送图片"
+        );
+      const path = await ports.resolveAssetPath(asset.path, context.signal);
+      const question =
+        typeof args.question === "string" ? args.question.trim() : "";
+      const localMedia: LocalMediaReference[] = [
+        {
+          id: asset.id,
+          type: "image",
+          name: asset.name,
+          mimeType: asset.mimeType,
+          size: asset.size,
+          path,
+          assetPath: asset.path,
+          agentImageResult: "inspect",
+        },
+      ];
+      return {
+        success: true,
+        assetIds: [id],
+        ...(question ? { question } : {}),
+        localMedia,
+      } as unknown as JsonValue;
+    },
+  };
 }
 
 const { sanitizeParams, usesAspectRatioMode, buildXaiSizeParams } =
   useMediaGenParamRules();
 
 export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
+  const inspect = inspectImage(ports);
   return {
     id: MEDIA_AGENT_TOOL_ID,
     name: "媒体生成",
     description: "使用已为 Agent 绑定的渠道和模型生成媒体，完成后返回资产。",
-    settingsFields: MEDIA_AGENT_KINDS.map((kind) => ({
-      name: kind,
-      type: "string",
-      label: MEDIA_AGENT_MODELS[kind].label,
-    })),
-    methods: [],
+    settingsFields: [
+      ...MEDIA_AGENT_KINDS.map((kind) => ({
+        name: kind,
+        type: "string" as const,
+        label: MEDIA_AGENT_MODELS[kind].label,
+      })),
+      {
+        name: MEDIA_AGENT_IMAGE_RETURN_SETTING,
+        type: "boolean",
+        label: "自动将生成图片发给 Agent",
+      },
+    ],
+    defaultSettings: { [MEDIA_AGENT_IMAGE_RETURN_SETTING]: true },
+    methods: [inspect],
     async getMethods(signal) {
       const settings = await ports.settings();
-      if (!MEDIA_AGENT_KINDS.some((kind) => settings[kind])) return [];
+      if (!MEDIA_AGENT_KINDS.some((kind) => settings[kind])) return [inspect];
       const profiles = await ports.profiles(signal);
       signal.throwIfAborted();
-      return MEDIA_AGENT_KINDS.flatMap((kind) => {
+      const generationMethods = MEDIA_AGENT_KINDS.flatMap((kind) => {
         const spec = MEDIA_AGENT_MODELS[kind];
         const selected = profiles
           .flatMap((profile) =>
@@ -79,7 +214,7 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
             metadata: {
               name: `generate_${kind}`,
               displayName: `生成${spec.label}`,
-              description: `通过 ${profile.name} 的 ${model.name || model.id} 生成${spec.label}，完成并入库后返回资产。`,
+              description: `通过 ${profile.name} 的 ${model.name || model.id} 生成${spec.label}，完成并入库后返回资产。${kind === "image" ? "如需继续改图，从消息附件清单或生成结果选择 asset_id，按需传入 reference_asset_ids。如果只收到结果 ID 且需要看图，可调用已启用的 inspect_image。" : ""}`,
               agentCallable: true,
               executionMode: "sync" as const,
               parameters,
@@ -107,11 +242,23 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
                 model,
                 prompt
               );
+              if (kind === "image") {
+                const attachments = await prepareReferenceImages(
+                  args[referenceIdsField],
+                  context,
+                  ports.readReferenceImage
+                );
+                if (attachments)
+                  (options as MediaGenerationOptions).inputAttachments =
+                    attachments;
+              }
               const { assets, assetIds } = await ports.generate(
                 options,
                 kind,
                 context
               );
+              const returnImages =
+                context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
               const localMedia: LocalMediaReference[] = [];
               for (const asset of assets) {
                 if (
@@ -132,18 +279,25 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
                   size: asset.size,
                   path,
                   assetPath: asset.path,
+                  ...(kind === "image" && asset.type === "image"
+                    ? { agentImageResult: returnImages ? "auto" : "receipt" }
+                    : {}),
                 });
               }
               return {
                 success: true,
                 type: kind,
-                assets: assets.map((asset) => ({
-                  id: asset.id,
-                  name: asset.name,
-                  type: asset.type,
-                  mimeType: asset.mimeType,
-                  path: `appdata://${asset.path}`,
-                })),
+                ...(kind === "image" && !returnImages
+                  ? { count: assetIds.length }
+                  : {
+                      assets: assets.map((asset) => ({
+                        id: asset.id,
+                        name: asset.name,
+                        type: asset.type,
+                        mimeType: asset.mimeType,
+                        path: `appdata://${asset.path}`,
+                      })),
+                    }),
                 assetIds,
                 localMedia,
               } as unknown as JsonValue;
@@ -151,6 +305,7 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
           },
         ];
       });
+      return [...generationMethods, inspect];
     },
   };
 }
@@ -180,7 +335,12 @@ function buildOptions(
 ): ChannelTaskChatOptions {
   const params: ToolArguments = {};
   for (const { name } of parameters) {
-    if (name === "prompt" || args[name] === undefined) continue;
+    if (
+      name === "prompt" ||
+      name === referenceIdsField ||
+      args[name] === undefined
+    )
+      continue;
     params[requestFields[name as keyof typeof requestFields] ?? name] =
       args[name];
   }
@@ -211,10 +371,6 @@ function buildOptions(
     maxRetries: 0,
     stream: false,
     ...(kind === "music" ? { params: clean } : {}),
-    ...(kind === "image" &&
-    (model.capabilities?.preferChat || profile.type === "openai-responses")
-      ? { messages: [{ role: "user", content: prompt }] }
-      : {}),
     ...(kind === "speech"
       ? {
           audioConfig: {
@@ -243,6 +399,13 @@ function generationParameters(
       description: kind === "speech" ? "待朗读的文字" : "生成提示词",
     },
   ];
+  if (kind === "image")
+    result.push({
+      name: referenceIdsField,
+      type: "array",
+      description:
+        "从本轮聊天上下文取得的图片 asset_id 字符串数组；按数组顺序使用原图。省略则仅按文字生成。",
+    });
   const add = (
     name: string,
     type: string,

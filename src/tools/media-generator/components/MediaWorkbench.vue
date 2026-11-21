@@ -204,17 +204,6 @@ watch(
       <div class="panel-container">
         <ParameterPanel />
       </div>
-      <div
-        class="collapse-trigger"
-        @click="
-          leftCollapsed = !leftCollapsed;
-          store.settings.leftCollapsed = leftCollapsed;
-        "
-      >
-        <el-icon
-          ><ChevronLeft v-if="!leftCollapsed" /><ChevronRight v-else
-        /></el-icon>
-      </div>
     </div>
     <!-- 中间：生成流 (核心对话/任务区) -->
     <div class="main-content">
@@ -225,6 +214,24 @@ watch(
           'batch-mode-active': store.isBatchMode && workbenchMode === 'session',
         }"
       >
+        <button
+          type="button"
+          class="sidebar-toggle sidebar-toggle-left"
+          aria-label="参数面板"
+          :title="leftCollapsed ? '展开参数面板' : '收起参数面板'"
+          :aria-expanded="!leftCollapsed"
+          @click="
+            leftCollapsed = !leftCollapsed;
+            store.settings.leftCollapsed = leftCollapsed;
+          "
+        >
+          <component
+            :is="leftCollapsed ? ChevronRight : ChevronLeft"
+            :size="14"
+            aria-hidden="true"
+          />
+        </button>
+
         <!-- 左侧：模式切换 + 标题 -->
         <div class="header-left-section">
           <div class="mode-selector">
@@ -390,6 +397,24 @@ watch(
             </div>
           </template>
         </div>
+
+        <button
+          type="button"
+          class="sidebar-toggle sidebar-toggle-right"
+          aria-label="生成历史"
+          :title="rightCollapsed ? '展开生成历史' : '收起生成历史'"
+          :aria-expanded="!rightCollapsed"
+          @click="
+            rightCollapsed = !rightCollapsed;
+            store.settings.rightCollapsed = rightCollapsed;
+          "
+        >
+          <component
+            :is="rightCollapsed ? ChevronLeft : ChevronRight"
+            :size="14"
+            aria-hidden="true"
+          />
+        </button>
       </div>
 
       <div class="content-body">
@@ -410,17 +435,6 @@ watch(
     <div class="side-panel right" :class="{ collapsed: rightCollapsed }">
       <div class="panel-container">
         <AssetGallery />
-      </div>
-      <div
-        class="collapse-trigger"
-        @click="
-          rightCollapsed = !rightCollapsed;
-          store.settings.rightCollapsed = rightCollapsed;
-        "
-      >
-        <el-icon
-          ><ChevronRight v-if="!rightCollapsed" /><ChevronLeft v-else
-        /></el-icon>
       </div>
     </div>
   </div>
@@ -484,12 +498,14 @@ watch(
 }
 
 .workbench-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   z-index: 20;
+  flex-shrink: 0;
   height: 48px;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -503,6 +519,39 @@ watch(
   border-bottom: 1px solid
     color-mix(in srgb, var(--el-color-primary), transparent 80%);
   backdrop-filter: blur(var(--ui-blur));
+}
+
+.sidebar-toggle {
+  position: absolute;
+  inset-block: 4px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background-color: var(--sidebar-bg);
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
+.sidebar-toggle-left {
+  left: 0;
+}
+
+.sidebar-toggle-right {
+  right: 0;
+}
+
+.sidebar-toggle:hover {
+  color: var(--el-color-primary);
+  background-color: var(--el-fill-color-light);
+}
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
 }
 
 .header-left-section {
@@ -652,38 +701,5 @@ watch(
 .workbench-footer {
   padding: 0 24px 24px;
   z-index: 10;
-}
-
-.collapse-trigger {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 48px;
-  background-color: var(--sidebar-bg);
-  border: var(--border-width) solid var(--border-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 10;
-  transition: all 0.2s;
-}
-
-.side-panel.left .collapse-trigger {
-  right: -16px;
-  border-left: none;
-  border-radius: 0 4px 4px 0;
-}
-
-.side-panel.right .collapse-trigger {
-  left: -16px;
-  border-right: none;
-  border-radius: 4px 0 0 4px;
-}
-
-.collapse-trigger:hover {
-  background-color: rgba(var(--el-color-primary-rgb), 0.1);
-  color: var(--el-color-primary);
 }
 </style>

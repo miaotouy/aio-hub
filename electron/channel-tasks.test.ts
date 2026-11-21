@@ -8,7 +8,11 @@ import type {
   ChannelTaskSubmit,
 } from "../src/background-runtime/channel-task-protocol";
 import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
-import type { LlmRequestOptions, LlmResponse } from "../src/llm-apis/types";
+import type {
+  LlmRequestOptions,
+  LlmResponse,
+  MediaProgressUpdate,
+} from "../src/llm-apis/types";
 
 type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
 const runtimes: ChannelTaskRuntime[] = [];
@@ -231,6 +235,90 @@ it("cancels running work and distinguishes a deadline while retaining sanitized 
     task: { status: "failed" },
     error: { code: "TASK_TIMEOUT" },
   });
+});
+
+it("shares the media slot through import and cancels queued work before provider dispatch", async () => {
+  const f = fixture();
+  const firstImport = deferred<void>();
+  const generated = { assetIds: ["stored"], assets: [] };
+  const importGeneratedMedia = vi.fn(async (output: { taskId: string }) => {
+    if (output.taskId === "workbench") await firstImport.promise;
+    return generated;
+  });
+  const runtime = new ChannelTaskRuntime(
+    {
+      createScope: f.createScope,
+      importGeneratedMedia,
+      loadMediaConcurrency: async () => 1,
+    },
+    { maxActive: 1 }
+  );
+  runtimes.push(runtime);
+  const workbench = (taskId: string) => ({
+    ...f.input(),
+    ownerId: runtime.ownerId,
+    request: {
+      kind: "chat" as const,
+      options: {
+        profileId: "p",
+        modelId: "m",
+        prompt: taskId,
+        mediaOperation: "image" as const,
+      },
+    },
+    mediaOutput: { taskId, type: "image" as const },
+  });
+  const first = workbench("workbench");
+  const cancelled = workbench("cancelled");
+  const ordinary = { ...f.input(), ownerId: runtime.ownerId };
+  const progress = vi.fn<(value: MediaProgressUpdate) => void>();
+  f.output.resolve({ content: "answer" });
+  runtime.submit(first);
+  const agent = runtime
+    .runMedia(
+      { ...first.request.options, prompt: "agent", timeout: 100 },
+      { taskId: "agent", type: "image" },
+      first.scope,
+      new AbortController().signal,
+      progress
+    )
+    .then(
+      (result) => ({ result }),
+      (error) => ({ error })
+    );
+  try {
+    runtime.submit(cancelled);
+    runtime.submit(ordinary);
+    await vi.waitFor(() => {
+      expect(importGeneratedMedia).toHaveBeenCalledOnce();
+      expect(progress).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "queued" })
+      );
+      expect(runtime.read(cancelled).events).toContainEqual(
+        expect.objectContaining({
+          type: "media-progress",
+          value: expect.objectContaining({ status: "queued" }),
+        })
+      );
+    });
+    runtime.cancel(cancelled);
+    expect((await terminal(runtime, cancelled)).task.status).toBe("cancelled");
+    expect((await terminal(runtime, ordinary)).task.status).toBe("succeeded");
+    // The Agent's channel timeout must not run while the workbench is importing.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(
+      f.sendRequest.mock.calls
+        .map(([options]) => options.prompt)
+        .filter(Boolean)
+    ).toEqual(["workbench"]);
+  } finally {
+    firstImport.resolve();
+    expect(await agent).toEqual({ result: generated });
+  }
+  expect((await terminal(runtime, first)).task.status).toBe("succeeded");
+  expect(
+    f.sendRequest.mock.calls.map(([options]) => options.prompt).filter(Boolean)
+  ).toEqual(["workbench", "agent"]);
 });
 
 it("cancels the channel run owned by a synchronous media tool", async () => {

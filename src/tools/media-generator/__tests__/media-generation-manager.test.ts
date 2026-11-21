@@ -2,12 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { MediaTask } from "../types";
 
-const { sendRequest, mockProfiles, importAssetFromBytes } = vi.hoisted(() => ({
-  sendRequest: vi.fn(),
-  importAssetFromBytes: vi.fn(),
-  mockProfiles: { value: [] },
-}));
+const { sendRequest, mockProfiles, importAssetFromBytes, desktop } = vi.hoisted(
+  () => ({
+    sendRequest: vi.fn(),
+    importAssetFromBytes: vi.fn(),
+    mockProfiles: { value: [] },
+    desktop: { available: false },
+  })
+);
 
+vi.mock("@/platform/core/capabilities", () => ({
+  getHostCapability: () => desktop,
+}));
 vi.mock("@/composables/useLlmRequest", () => ({
   useLlmRequest: () => ({ sendRequest }),
 }));
@@ -183,6 +189,48 @@ describe("media generation queue", () => {
     await manager.executeGeneration(task);
 
     expect(sendRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits both desktop jobs immediately and cancels a backend-queued job", async () => {
+    const first = makeTask("desktop-active");
+    const second = makeTask("desktop-waiting");
+    const taskManager = useMediaTaskManager();
+    taskManager.addTask(first);
+    taskManager.addTask(second);
+    desktop.available = true;
+    const manager = useMediaGenerationManager();
+    sendRequest.mockReset();
+    sendRequest.mockImplementation(async (options) => {
+      options.onMediaProgress({
+        status: options.prompt === first.id ? "generating" : "queued",
+      });
+      return new Promise((_, reject) => {
+        options.signal.addEventListener(
+          "abort",
+          () => reject(options.signal.reason),
+          { once: true }
+        );
+      });
+    });
+    const one = manager.executeGeneration(first, undefined, {
+      maxConcurrentTasks: 1,
+    });
+    const two = manager.executeGeneration(second, undefined, {
+      maxConcurrentTasks: 1,
+    });
+    try {
+      expect(sendRequest).toHaveBeenCalledTimes(2);
+      expect(taskManager.getTask(first.id)?.status).toBe("processing");
+      expect(taskManager.getTask(second.id)?.status).toBe("pending");
+      manager.abortTask(second.id);
+      await two;
+      expect(taskManager.getTask(second.id)?.status).toBe("cancelled");
+      expect(taskManager.getTask(first.id)?.status).toBe("processing");
+    } finally {
+      manager.abortAll();
+      await Promise.all([one, two]);
+      desktop.available = false;
+    }
   });
 
   it("uses the asset returned by the desktop task without importing it again", async () => {

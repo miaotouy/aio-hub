@@ -41,13 +41,18 @@ import type {
   MediaGenerationConfig,
 } from "../types";
 import { DEFAULT_MEDIA_GENERATOR_SETTINGS } from "../config";
+import {
+  MEDIA_SETTINGS_FILE,
+  MEDIA_SETTINGS_MODULE,
+  normalizeMediaConcurrency,
+} from "../../../shared/runtime/media-concurrency";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const logger = createModuleLogger("media-generator/storage");
 const errorHandler = createModuleErrorHandler("media-generator/storage");
 
-const MODULE_NAME = "media-generator";
+const MODULE_NAME = MEDIA_SETTINGS_MODULE;
 const SESSIONS_SUBDIR = "sessions";
 const INDEX_VERSION = "1.0.0";
 
@@ -92,7 +97,7 @@ const tasksManager = createConfigManager<TasksData>({
  */
 const settingsManager = createConfigManager<MediaGeneratorSettings>({
   moduleName: MODULE_NAME,
-  fileName: "settings.json",
+  fileName: MEDIA_SETTINGS_FILE,
   version: "1.0.0",
   createDefault: () => DEFAULT_MEDIA_GENERATOR_SETTINGS,
 });
@@ -476,7 +481,13 @@ export function useMediaStorage() {
    * 加载全局设置
    */
   async function loadSettings(): Promise<MediaGeneratorSettings> {
-    return await settingsManager.load();
+    const settings = await settingsManager.load();
+    return {
+      ...settings,
+      maxConcurrentTasks: normalizeMediaConcurrency(
+        settings.maxConcurrentTasks
+      ),
+    };
   }
 
   /**

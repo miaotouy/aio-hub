@@ -28,6 +28,7 @@ import {
   type AssetHostMethod,
 } from "./assets/private-protocol";
 import { createMediaAssetImporter } from "./media-generation";
+import { readMediaConcurrency } from "./host/media-settings";
 import { llmHttpFetch } from "./host/network/node-fetch";
 import { ChatPipelineSettingsRepository } from "../backend/chat/pipeline-settings";
 import { ChatSettingsRepository } from "../backend/chat/settings-repository";
@@ -505,6 +506,7 @@ export class BackgroundRuntimeServices {
               )
             : undefined,
           records: new ChannelTaskRecords(new NodeTaskRecordStorage(root)),
+          loadMediaConcurrency: () => readMediaConcurrency(root),
           createScope: (options) => this.models!.createScope(options),
           createProbeScope: (id, options) =>
             this.models!.createProbeScope(options, this.probeDrafts.take(id)),

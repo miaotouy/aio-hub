@@ -26,6 +26,10 @@ import {
   MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
   MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
 } from "../../shared/runtime/media-generation";
+import {
+  DEFAULT_MEDIA_CONCURRENCY,
+  MAX_MEDIA_CONCURRENCY,
+} from "../../shared/runtime/media-concurrency";
 import type { SettingsSection } from "@/types/settings-renderer";
 import type {
   MediaGeneratorSettings,
@@ -188,7 +192,7 @@ export function normalizePromptOptimizationConfig(
 export const DEFAULT_MEDIA_GENERATOR_SETTINGS: MediaGeneratorSettings = {
   autoCleanCompleted: false,
   autoOpenAsset: false,
-  maxConcurrentTasks: 6,
+  maxConcurrentTasks: DEFAULT_MEDIA_CONCURRENCY,
   enableNotifications: true,
   panelRepeatClickAction: "close",
   topicNaming: {
@@ -521,9 +525,9 @@ export const mediaGeneratorSettingsConfig: SettingsSection<MediaGeneratorSetting
           id: "maxConcurrentTasks",
           label: "最大并发任务数 ({{ localSettings.maxConcurrentTasks }})",
           component: "SliderWithInput",
-          props: { min: 1, max: 50, step: 1 },
+          props: { min: 1, max: MAX_MEDIA_CONCURRENCY, step: 1 },
           modelPath: "maxConcurrentTasks",
-          hint: "同时进行的生成任务数量",
+          hint: "桌面工作台与 Agent 共用的生成并发数",
           keywords: "concurrent task 并发 任务",
         },
         {

@@ -15,6 +15,7 @@ import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
 import { appendResponseFrame } from "./channel-response-frames";
 import { ChannelDiagnosticJournal } from "./channel-diagnostics";
+import { MediaTaskQueue } from "./media-task-queue";
 import { hashApiKey, isApiKeyHash } from "../utils/llm-secret/apiKeyHash";
 import { createHash, randomUUID } from "node:crypto";
 import type { ChannelExecution } from "@aiohub/llm-core";
@@ -40,6 +41,7 @@ import type {
 type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
 type Ports = Pick<ChannelModelServices, "createScope"> & {
   records?: ChannelTaskRecords;
+  loadMediaConcurrency?: () => Promise<unknown>;
   importGeneratedMedia?: ReturnType<typeof createMediaAssetImporter>;
   createProbeScope?(
     id: string,
@@ -139,9 +141,10 @@ function identity(value: unknown): ChannelTaskRef {
 function submitInput(
   value: unknown,
   limit: number
-): { input: ChannelTaskSubmit; fingerprint: string } {
+): { input: ChannelTaskSubmit; fingerprint: string; requestBytes: number } {
   const json = canonical(value);
-  if (Buffer.byteLength(json, "utf8") > limit)
+  const requestBytes = Buffer.byteLength(json, "utf8");
+  if (requestBytes > limit)
     throw new ChannelTaskError(
       "TASK_REQUEST_TOO_LARGE",
       "请求内容过大，请减少输入内容"
@@ -323,11 +326,13 @@ function submitInput(
   return {
     input,
     fingerprint: createHash("sha256").update(json).digest("hex"),
+    requestBytes,
   };
 }
 type Task = {
   metadata: ChannelTaskMetadata;
   fingerprint: string;
+  media: boolean;
   abort: AbortController;
   sequence: number;
   resetBefore: number;
@@ -353,6 +358,9 @@ export class ChannelTaskRuntime {
   readonly ownerId = randomUUID();
   private tasks = new Map<string, Task>();
   private pending = new Set<Promise<void>>();
+  private ordinaryActive = 0;
+  private mediaRequestBytes = 0;
+  private mediaQueue: MediaTaskQueue;
   private archive = new RepositoryOwnerScope(
     () => this.pending.size > 0,
     "REPOSITORY_CHANNELS_ACTIVE",
@@ -393,6 +401,7 @@ export class ChannelTaskRuntime {
     private now = Date.now
   ) {
     this.limits = { ...defaults, ...limits };
+    this.mediaQueue = new MediaTaskQueue(ports.loadMediaConcurrency);
     this.previews = new ChannelPreviewAssets(
       this.limits.previewBytes,
       this.limits.previewTotalBytes,
@@ -549,7 +558,11 @@ export class ChannelTaskRuntime {
         "RUNTIME_STOPPED",
         "后台服务正在退出，请稍后重试"
       );
-    const { input, fingerprint } = submitInput(value, this.limits.requestBytes);
+    const { input, fingerprint, requestBytes } = submitInput(
+      value,
+      this.limits.requestBytes
+    );
+    const media = input.mediaOutput !== undefined;
     this.assertOwner(input);
     if (input.mediaOutput && !this.ports.importGeneratedMedia)
       throw new ChannelTaskError(
@@ -575,18 +588,35 @@ export class ChannelTaskRuntime {
         "TASK_SUBMISSION_EXPIRED",
         "请求提交时间已过期，请确认执行记录后重新操作"
       );
+    const retained = [...this.tasks.values()].filter(
+      (task) => task.metadata.status !== "released"
+    );
+    // Media may wait for a slot; reserve space for ordinary channel requests.
+    const maxMediaTasks = Math.max(
+      1,
+      this.limits.maxTasks - this.limits.maxActive
+    );
     if (
       this.tasks.size >= this.limits.maxRetainedIds ||
-      [...this.tasks.values()].filter(
-        (task) => task.metadata.status !== "released"
-      ).length >= this.limits.maxTasks ||
-      this.pending.size >= this.limits.maxActive
+      retained.length >= this.limits.maxTasks ||
+      (media
+        ? retained.filter((task) => task.media).length >= maxMediaTasks
+        : this.ordinaryActive >= this.limits.maxActive)
     )
       throw new ChannelTaskError(
         "TASK_CAPACITY_REACHED",
         "后台请求数量已达上限，请稍后重试或释放已完成记录"
       );
     let executionInput = input;
+    let executionBytes = requestBytes;
+    const checkMediaCapacity = (stagedBytes = 0) => {
+      executionBytes = requestBytes + stagedBytes;
+      if (this.mediaRequestBytes + executionBytes > this.limits.inputTotalBytes)
+        throw new ChannelTaskError(
+          "TASK_CAPACITY_REACHED",
+          "媒体任务的附件或上下文已达容量上限，请等待现有任务完成后重试"
+        );
+    };
     if (input.inputId) {
       if (
         input.request.kind !== "chat" ||
@@ -595,7 +625,11 @@ export class ChannelTaskRuntime {
         )
       )
         throw invalid();
-      const options = this.inputs.take(input, input.inputId);
+      const options = this.inputs.take(
+        input,
+        input.inputId,
+        media ? checkMediaCapacity : undefined
+      );
       executionInput = submitInput(
         { ...input, inputId: undefined, request: { kind: "chat", options } },
         this.limits.inputBytes
@@ -607,7 +641,7 @@ export class ChannelTaskRuntime {
         executionInput.request.options.modelId !== input.request.options.modelId
       )
         throw invalid();
-    }
+    } else if (media) checkMediaCapacity();
     const metadata: ChannelTaskMetadata = {
       ownerId: this.ownerId,
       requestId: input.requestId,
@@ -624,6 +658,7 @@ export class ChannelTaskRuntime {
     const task: Task = {
       metadata,
       fingerprint,
+      media,
       onMediaProgress,
       abort: new AbortController(),
       sequence: 0,
@@ -641,12 +676,16 @@ export class ChannelTaskRuntime {
     };
     this.tasks.set(input.requestId, task);
     if (this.ports.records) task.admitted = this.record(metadata);
+    if (media) this.mediaRequestBytes += executionBytes;
+    else this.ordinaryActive++;
     task.done = this.execute(task, executionInput);
     this.pending.add(task.done);
-    void task.done.then(
-      () => this.pending.delete(task.done!),
-      () => this.pending.delete(task.done!)
-    );
+    const settled = () => {
+      this.pending.delete(task.done!);
+      if (media) this.mediaRequestBytes -= executionBytes;
+      else this.ordinaryActive--;
+    };
+    void task.done.then(settled, settled);
     return structuredClone(metadata);
   }
   private event(task: Task, payload: ChannelTaskEventPayload) {
@@ -740,10 +779,14 @@ export class ChannelTaskRuntime {
   }
   private async execute(task: Task, input: ChannelTaskSubmit) {
     const { signal } = task.abort;
-    const timer = setTimeout(
-      () => task.abort.abort(new DOMException("后台请求超时", "TimeoutError")),
-      input.request.options.timeout ?? 60_000
-    );
+    const startTimer = () =>
+      setTimeout(
+        () =>
+          task.abort.abort(new DOMException("后台请求超时", "TimeoutError")),
+        input.request.options.timeout ?? 60_000
+      );
+    let timer = task.media ? undefined : startTimer();
+    let releaseMediaSlot: (() => void) | undefined;
     let scope: Scope | undefined;
     let executionError: unknown;
     let operation: Promise<NonNullable<ChannelTaskRead["result"]>> | undefined;
@@ -751,6 +794,23 @@ export class ChannelTaskRuntime {
     try {
       if (task.admitted) await task.admitted;
       signal.throwIfAborted();
+      if (task.media) {
+        this.event(task, {
+          type: "media-progress",
+          value: { status: "queued", progress: 0, statusText: "等待生成…" },
+        });
+        releaseMediaSlot = await this.mediaQueue.acquire(signal);
+        signal.throwIfAborted();
+        timer = startTimer();
+        this.event(task, {
+          type: "media-progress",
+          value: {
+            status: "generating",
+            progress: 30,
+            statusText: "正在生成…",
+          },
+        });
+      }
       const scopeOptions: ModelScopeOptions = {
         ...input.scope,
         onEmbeddingCapture: (route) => task.diagnostics?.capture(route),
@@ -1097,6 +1157,7 @@ export class ChannelTaskRuntime {
           this.limits.admissionWindowMs +
           1
       );
+      releaseMediaSlot?.();
     }
   }
   private sanitizeExecution(execution?: ChannelExecution) {

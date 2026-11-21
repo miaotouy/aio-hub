@@ -173,13 +173,10 @@ export interface LlmMessage {
   prefix?: boolean;
 }
 
-/**
- * 异步媒体任务（视频/音乐轮询型生成）的进度快照。
- * 由适配器在每次轮询后上报，进度未知的 provider 允许只带 statusText。
- */
+/** 后台媒体队列和供应商轮询共用的进度快照。 */
 export interface MediaProgressUpdate {
-  /** 任务状态：queued/running 归一为 generating，succeeded 归一为 finishing */
-  status: "generating" | "finishing";
+  /** queued 表示仍在等待本地后台槽位。 */
+  status: "queued" | "generating" | "finishing";
   /** 0-100 进度百分比，provider 未提供时为 undefined */
   progress?: number;
   /** 面向用户的进度说明文本 */

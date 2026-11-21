@@ -111,13 +111,18 @@ export class ChannelInputAssets {
     entry.offset += chunk.length;
     return { nextOffset: entry.offset };
   }
-  take(ref: ChannelTaskRef, id: string): unknown {
+  take(
+    ref: ChannelTaskRef,
+    id: string,
+    checkCapacity?: (byteLength: number) => void
+  ): unknown {
     const entry = this.get(ref, id);
     if (entry.offset !== entry.buffer.length)
       throw new ChannelTaskError(
         "TASK_INPUT_INCOMPLETE",
         "请求输入尚未传输完成，请重新提交"
       );
+    checkCapacity?.(entry.buffer.length);
     this.remove(id);
     try {
       return JSON.parse(entry.buffer.toString("utf8"));

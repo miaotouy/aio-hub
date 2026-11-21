@@ -83,7 +83,7 @@ Root (system)
 
 桌面同步图片、语音生成及视频/音乐任务通过 `useLlmRequest → background-channel-client → ChannelTaskRuntime` 执行，由应用级 Worker 持有渠道快照、凭据选择、请求、回退与取消。Blob 参考图/遮罩按需分块交接，文件引用由宿主读取；较大预览通过独立任务资源分块恢复后交给原预览回调；连续帧合并为最新预览，缓存紧张时沿用上一帧。终态媒体通过任务资源引用分块取回，并恢复原 Base64 / ArrayBuffer 契约。刷新提交窗口后，已接受的模型请求继续执行。
 
-本工具的会话树、全局任务池、排队、结果资产导入与持久化仍由现有 `useMediaTaskManager` 等消费者管理。后台渠道任务和媒体工具任务池具有各自生命周期。
+工作台维护会话树、参考资产准备和任务卡持久化。桌面生成携带 `mediaOutput` 提交后台，共用媒体队列并在后台入库；浏览器回退使用本地队列和入库流程。
 
 Suno 和 MiniMax 音乐执行由同一后台持有，Suno 返回全部音频/视频/封面，MiniMax 保留歌词生成、器乐、翻唱及 URL / hex 音频。Suno 收到上游任务回执后固定成员；MiniMax 成功生成歌词后固定成员，后续合成失败停止。
 
@@ -131,14 +131,14 @@ sequenceDiagram
     participant Asset as 后台资产目录
 
     Store ->> Manager: executeGeneration(task, contextMessages, config)
-    Manager ->> Manager: 放入全局并发队列
-    Manager ->> Manager: 获得槽位后创建 AbortController (支持中断)
+    Manager ->> Manager: 创建 AbortController (支持中断)
     Manager ->> Manager: 处理参考图 (Asset → Base64)
     Manager ->> Rules: sanitizeParams(params, rules)
     Rules -->> Manager: 清洁后的参数
     Manager ->> Manager: applyContextRules(contextMessages, task)
     Manager ->> Manager: 构造请求参数
     Manager ->> LLM: sendRequest(options, mediaOutput)
+    LLM ->> LLM: 等待共享媒体槽位 (支持取消)
     LLM ->> LLM: 生成并等待上游结果
     LLM ->> LLM: 下载或解码媒体，写入文件元数据
     LLM ->> Asset: 导入文件并关联生成参数
@@ -349,12 +349,12 @@ graph TD
 
 - **能力**:
   - `buildTask(options, type, translatedPrompt?)`: 构建任务对象（纯函数）
-  - `executeGeneration(task, contextMessages?, config?)`: 进入全局并发队列并执行生成（核心方法）
+  - `executeGeneration(task, contextMessages?, config?)`: 准备请求并提交后台；浏览器使用本地队列
   - `startGenerationWithTask(task)`: 直接从现有 Task 启动（用于重试）
   - `abortTask(taskId)` / `abortAll()`: 取消排队任务或中止运行中任务
   - 以后台返回的资产引用更新任务结果
 
-生成队列由模块级状态维护，所有媒体工作区实例共享 `maxConcurrentTasks` 上限。设置变化会动态唤醒队列；`autoCleanCompleted` 开启时，已完成任务在 5 分钟后从全局任务池移除，但会话树中的结果节点保留。应用启动时，持久化的 `pending` / `processing` 任务会恢复为 `error`，因为远程媒体请求不支持跨进程续接。
+桌面 Worker 从 `media-generator/settings.json` 读取 `maxConcurrentTasks`（默认 6，范围 1–10），工作台与 Agent 共享。队列等待期间会重新读取设置；降低上限会让后续任务等空位，已有任务照常执行。每个槽位从启动渠道请求持有到资产入库与任务收尾，普通渠道请求有独立的运行额度。`autoCleanCompleted` 开启时，已完成任务在 5 分钟后从全局任务池移除，但会话树中的结果节点保留。应用启动时，持久化的 `pending` / `processing` 任务会恢复为 `error`，因为远程媒体请求不支持跨进程续接。
 
 #### 3.2.5. `useMediaTaskManager` (任务池管理器)
 
@@ -363,7 +363,7 @@ graph TD
 - **全局单例**: `globalTasks` 是一个模块级 `ref`，确保跨组件共享
 - **自动持久化**: 通过 `watch(globalTasks, ...)` 自动触发防抖保存
 - **能力**: 添加/更新/移除/获取任务、统计信息
-- **运行时控制**: 同步最大并发数；完成任务按 5 分钟延迟自动清理；重启时将未恢复的 pending/processing 任务落为 error
+- **运行时控制**: 为浏览器回退同步最大并发数；完成任务按 5 分钟延迟自动清理；重启时将未恢复的 pending/processing 任务落为 error
 
 #### 3.2.6. `useMediaGenInputManager` (输入管理器)
 
@@ -430,7 +430,7 @@ graph TD
 
 后台 `media-generator:agent` 按「Agent 调用」设置发布 `generate_image`、`generate_video`、`generate_speech`、`generate_music`。每类单独绑定渠道和模型；留空或绑定失效时隐藏该方法。参数取自绑定模型和渠道，运行请求由渠道层处理。角色需显式开启对应方法，旧方法开关和全局免审批默认值不会授权新方法。
 
-工作台和 Agent 都提交到同一后台渠道任务服务。Agent 等入库后收到 `assets`、`assetIds`；聊天通过 `localMedia` 将媒体作为资产库附件读入上下文。VCP 回调仍需可信会话、节点暴露和媒体外传检查，单次调用期限沿用现有设置。工作台会话树、参考资产准备和工作台并发槽仍在展示层。
+工作台和 Agent 都提交到同一后台渠道任务服务。Agent 等入库后收到 `assets`、`assetIds`；聊天通过 `localMedia` 将媒体作为资产库附件读入上下文。VCP 回调仍需可信会话、节点暴露和媒体外传检查，单次调用期限沿用现有设置。工作台会话树与参考资产准备留在展示层。
 
 此外，通过 `getAssetSidecarActions` 在资产管理器中注册了"查看生成参数"的右键操作：
 

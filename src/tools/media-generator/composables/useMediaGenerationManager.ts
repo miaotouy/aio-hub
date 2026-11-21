@@ -19,6 +19,7 @@ import { v4 as uuidv4 } from "uuid";
 import { findLastIndex } from "lodash-es";
 import { writeTextFile, mkdir } from "@/platform/native/fs";
 import { fetch as tauriFetch } from "@/platform/native/http";
+import { getHostCapability } from "@/platform/core/capabilities";
 import {
   getMediaTaskRuntimeSettings,
   setMediaTaskRuntimeSettingsListener,
@@ -75,18 +76,15 @@ type MediaGenerationConfig = {
 type GenerationJob = {
   task: MediaTask;
   taskManager: ReturnType<typeof useMediaTaskManager>;
-  contextMessages?: MediaMessage[];
-  config?: MediaGenerationConfig;
   run: () => Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
 };
 
-// useMediaGenerationManager 会被工作区、任务列表和 Store 多次实例化，
-// 调度状态必须放在模块级，才能真正限制整个媒体生成器的并发数。
+// 浏览器回退使用本地队列。桌面端直接向后台提交，模块状态只用于投影与取消。
 const queuedJobs: GenerationJob[] = [];
 const runningTaskIds = new Set<string>();
-const runningTaskCount = ref(0);
+const activeTaskCount = ref(0);
 const activeAbortControllers = new Map<string, AbortController>();
 
 const pumpGenerationQueue = () => {
@@ -101,13 +99,11 @@ const pumpGenerationQueue = () => {
     }
 
     runningTaskIds.add(job.task.id);
-    runningTaskCount.value += 1;
     void job
       .run()
       .then(job.resolve, job.reject)
       .finally(() => {
         runningTaskIds.delete(job.task.id);
-        runningTaskCount.value = Math.max(0, runningTaskCount.value - 1);
         pumpGenerationQueue();
       });
   }
@@ -145,7 +141,7 @@ export function useMediaGenerationManager() {
     usesAspectRatioMode,
     buildXaiSizeParams,
   } = useMediaGenParamRules();
-  const isGenerating = computed(() => runningTaskCount.value > 0);
+  const isGenerating = computed(() => activeTaskCount.value > 0);
 
   const resolveModelSelection = (
     profileId: string | undefined,
@@ -468,6 +464,7 @@ export function useMediaGenerationManager() {
 
     const controller = new AbortController();
     activeAbortControllers.set(taskId, controller);
+    activeTaskCount.value++;
 
     try {
       if (
@@ -666,11 +663,17 @@ export function useMediaGenerationManager() {
         };
       }
 
-      // 轮询型媒体任务（视频/音乐）进度透传：上游每次 poll 后刷新任务进度。
-      // 未携带百分比时以 30 为底线缓慢推进，避免进度条长时间静止。
+      // 投影后台排队和供应商轮询进度。
       let lastReportedProgress = 30;
       (finalOptions as any).onMediaProgress = (update: MediaProgressUpdate) => {
         if (controller.signal.aborted) return;
+        if (update.status === "queued") {
+          taskManager.updateTaskStatus(taskId, "pending", {
+            statusText: update.statusText || "等待生成…",
+            progress: 0,
+          });
+          return;
+        }
         const progress =
           typeof update.progress === "number"
             ? Math.max(lastReportedProgress, Math.min(89, update.progress))
@@ -682,10 +685,17 @@ export function useMediaGenerationManager() {
         });
       };
 
-      taskManager.updateTaskStatus(taskId, "processing", {
-        statusText: "正在生成中...",
-        progress: 30,
-      });
+      if (getHostCapability("backgroundJsRuntime").available) {
+        taskManager.updateTaskStatus(taskId, "pending", {
+          statusText: "等待生成…",
+          progress: 0,
+        });
+      } else {
+        taskManager.updateTaskStatus(taskId, "processing", {
+          statusText: "正在生成中...",
+          progress: 30,
+        });
+      }
 
       const downloadTimeout = normalizeMediaAssetDownloadTimeout(
         config?.assetDownloadTimeout
@@ -768,11 +778,12 @@ export function useMediaGenerationManager() {
       });
     } finally {
       activeAbortControllers.delete(taskId);
+      activeTaskCount.value--;
     }
   };
 
   /**
-   * 将任务放入全局并发队列。只有获得槽位后才会创建 AbortController 并发送远程请求。
+   * 桌面端立即准备并提交任务；浏览器在本地槽位空闲时启动。
    */
   const executeGeneration = (
     task: MediaTask,
@@ -790,18 +801,20 @@ export function useMediaGenerationManager() {
     }
 
     if (
+      activeAbortControllers.has(task.id) ||
       runningTaskIds.has(task.id) ||
       queuedJobs.some((job) => job.task.id === task.id)
     ) {
       return Promise.resolve();
     }
 
+    if (getHostCapability("backgroundJsRuntime").available)
+      return runGeneration(task, contextMessages, config);
+
     return new Promise<void>((resolve, reject) => {
       queuedJobs.push({
         task,
         taskManager,
-        contextMessages,
-        config,
         run: () => runGeneration(task, contextMessages, config),
         resolve,
         reject,
@@ -1069,7 +1082,7 @@ export function useMediaGenerationManager() {
 
   return {
     isGenerating,
-    activeTaskCount: computed(() => runningTaskCount.value),
+    activeTaskCount: computed(() => activeTaskCount.value),
     buildTask,
     executeGeneration,
     startGenerationWithTask,

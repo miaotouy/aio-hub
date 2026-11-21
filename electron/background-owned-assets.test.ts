@@ -134,23 +134,44 @@ const importText = (value: string) =>
     originalName: "fixture.txt",
     options: {},
   }) as Promise<Asset>;
-it("returns the stored image from the Worker after downloading provider output", async () => {
+it("reloads the media concurrency setting while waiting and returns stored images from the Worker", async () => {
+  const settingsDir = path.join(root, "media-generator");
+  const saveLimit = (maxConcurrentTasks: number) =>
+    fs.writeFile(
+      path.join(settingsDir, "settings.json"),
+      JSON.stringify({ maxConcurrentTasks }),
+      "utf8"
+    );
+  await fs.mkdir(settingsDir, { recursive: true });
+  await saveLimit(1);
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     "base64"
   );
+  const secondPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQt88HAAFmANaTQCvhAAAAAElFTkSuQmCC",
+    "base64"
+  );
   let origin: string;
+  let generationRequests = 0;
+  let finishFirstDownload: (() => void) | undefined;
   const server = createServer((req, res) => {
     req.resume();
-    if (req.url === "/v1/images/generations")
+    if (req.url === "/v1/images/generations") {
+      const id = ++generationRequests;
       res
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ data: [{ url: origin + "/download" }] }));
-    else if (req.url === "/download")
-      res.writeHead(302, { location: "/pixel.png" }).end();
-    else if (req.url === "/pixel.png")
-      res.writeHead(200, { "content-type": "image/png" }).end(png);
-    else res.writeHead(404).end();
+        .end(JSON.stringify({ data: [{ url: `${origin}/download/${id}` }] }));
+    } else if (req.url?.startsWith("/download/")) {
+      res
+        .writeHead(302, { location: req.url.replace("/download/", "/pixel/") })
+        .end();
+    } else if (req.url === "/pixel/1") {
+      finishFirstDownload = () =>
+        res.writeHead(200, { "content-type": "image/png" }).end(png);
+    } else if (req.url === "/pixel/2") {
+      res.writeHead(200, { "content-type": "image/png" }).end(secondPng);
+    } else res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
@@ -194,14 +215,38 @@ it("returns the stored image from the Worker after downloading provider output",
         },
       }),
     });
-    const result = await channels.sendRequest(
-      {
-        profileId: "local-image",
-        modelId: "image",
-        prompt: "test pixel",
-      },
-      { taskId: "fixture-image", type: "image" }
+    const options = {
+      profileId: "local-image",
+      modelId: "image",
+      prompt: "test pixel",
+    };
+    const first = channels.sendRequest(options, {
+      taskId: "fixture-image",
+      type: "image",
+    });
+    // Observe rejections even if a precondition fails before the normal await.
+    void first.catch(() => {});
+    await vi.waitFor(() => expect(finishFirstDownload).toBeDefined(), {
+      timeout: 3000,
+    });
+    const progress = vi.fn();
+    const second = channels.sendRequest(
+      { ...options, onMediaProgress: progress },
+      { taskId: "second-image", type: "image" }
     );
+    void second.catch(() => {});
+    await vi.waitFor(() =>
+      expect(progress).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "queued" })
+      )
+    );
+    expect(generationRequests).toBe(1);
+    await saveLimit(2);
+    const secondResult = await second;
+    expect(secondResult.generatedAssets?.assetIds).toHaveLength(1);
+    finishFirstDownload!();
+    finishFirstDownload = undefined;
+    const result = await first;
     const stored = result.generatedAssets!;
     expect(stored.assetIds).toEqual([stored.assets[0].id]);
     expect(result.images).toBeUndefined();
@@ -227,6 +272,7 @@ it("returns the stored image from the Worker after downloading provider output",
     const storedBytes = Buffer.from(encoded, "base64");
     expect(storedBytes.subarray(0, 33)).toEqual(png.subarray(0, 33));
   } finally {
+    finishFirstDownload?.();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

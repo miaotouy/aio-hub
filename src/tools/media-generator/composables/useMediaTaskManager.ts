@@ -16,6 +16,10 @@ import { ref, computed, watch } from "vue";
 import type { MediaTask, MediaTaskStatus, MediaTaskType } from "../types";
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaStorage } from "./useMediaStorage";
+import {
+  DEFAULT_MEDIA_CONCURRENCY,
+  normalizeMediaConcurrency,
+} from "../../../shared/runtime/media-concurrency";
 
 export const MEDIA_TASK_AUTO_CLEAN_DELAY_MS = 5 * 60 * 1000;
 
@@ -25,7 +29,7 @@ export interface MediaTaskRuntimeSettings {
 }
 
 const runtimeSettings: MediaTaskRuntimeSettings = {
-  maxConcurrentTasks: 3,
+  maxConcurrentTasks: DEFAULT_MEDIA_CONCURRENCY,
   autoCleanCompleted: false,
 };
 
@@ -39,12 +43,6 @@ export function setMediaTaskRuntimeSettingsListener(listener: () => void) {
 export function getMediaTaskRuntimeSettings(): MediaTaskRuntimeSettings {
   return { ...runtimeSettings };
 }
-
-const normalizeMaxConcurrentTasks = (value: number | undefined) => {
-  const normalized = Number(value);
-  if (!Number.isFinite(normalized)) return runtimeSettings.maxConcurrentTasks;
-  return Math.max(1, Math.min(10, Math.floor(normalized)));
-};
 
 const logger = createModuleLogger("media-generator/task-manager");
 
@@ -167,8 +165,9 @@ export function useMediaTaskManager() {
   const configureRuntimeSettings = (
     settings: Partial<MediaTaskRuntimeSettings>
   ) => {
-    runtimeSettings.maxConcurrentTasks = normalizeMaxConcurrentTasks(
-      settings.maxConcurrentTasks
+    runtimeSettings.maxConcurrentTasks = normalizeMediaConcurrency(
+      settings.maxConcurrentTasks,
+      runtimeSettings.maxConcurrentTasks
     );
     if (settings.autoCleanCompleted !== undefined) {
       runtimeSettings.autoCleanCompleted = settings.autoCleanCompleted === true;

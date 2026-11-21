@@ -374,6 +374,21 @@ it("accepts background work immediately, queues continuation, and appends guidan
     })
   );
   expect(second.childSessionId).toBe(first.childSessionId);
+  expect(
+    await call("subAgents.getTask", { taskId: first.taskId })
+  ).not.toHaveProperty("request");
+  expect(
+    await call("subAgents.getTask", {
+      taskId: first.taskId,
+      includeRequest: true,
+    })
+  ).toHaveProperty("request", "first");
+  expect(
+    await call("subAgents.getTask", {
+      taskId: second.taskId,
+      includeRequest: true,
+    })
+  ).toHaveProperty("request", "second");
   expect(requests).toHaveLength(1);
   const operationId = crypto.randomUUID();
   const guidance = call("subAgents.sendMessage", {

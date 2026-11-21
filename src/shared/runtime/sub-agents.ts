@@ -74,8 +74,8 @@ export interface SubAgentRpc {
     result: SubAgentHistoryPage;
   };
   "subAgents.getTask": {
-    params: { taskId: string };
-    result: SubAgentTaskSnapshot;
+    params: { taskId: string; includeRequest?: boolean };
+    result: SubAgentTaskSnapshot & { request?: string };
   };
   "subAgents.clearTaskResult": {
     params: { taskId: string };
@@ -113,7 +113,8 @@ export function createSubAgentClient(transport: {
     list: () => transport.call("subAgents.listTasks", null),
     history: (query: SubAgentHistoryQuery) =>
       transport.call("subAgents.taskHistory", query),
-    get: (taskId: string) => transport.call("subAgents.getTask", { taskId }),
+    get: (taskId: string, includeRequest?: boolean) =>
+      transport.call("subAgents.getTask", { taskId, includeRequest }),
     clearResult: (taskId: string) =>
       transport.call("subAgents.clearTaskResult", { taskId }),
     cancel: (taskId: string) =>

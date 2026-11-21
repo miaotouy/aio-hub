@@ -9,11 +9,15 @@ import {
   onScopeDispose,
   type MaybeRefOrGetter,
 } from "vue";
-import { subAgentTasks } from "@/services/backend-sub-agents-client";
+import {
+  backendSubAgentsClient,
+  subAgentTasks,
+} from "@/services/backend-sub-agents-client";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import type { SubAgentTaskSnapshot } from "@/shared/runtime/sub-agents";
-import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import { readCompanionResult } from "./companionTaskResult";
 
 /** Each view observes its explicit child and task; main-chat selection stays independent. */
 export function useCompanionSessionContent(
@@ -21,9 +25,10 @@ export function useCompanionSessionContent(
 ) {
   const store = useLlmChatStore();
   const taskSnapshot = shallowRef<SubAgentTaskSnapshot | null>(null);
+  const generation = shallowRef<ChatGenerationSnapshot>();
+  const taskRequest = ref<string>();
   const isLoading = ref(false);
   const errorMessage = ref<string | null>(null);
-  const taskNodeIds = ref<string[]>([]);
   const childSessionId = computed(() => toValue(context).childSessionId);
   const sessionIndex = computed(() =>
     store.getSessionIndexById(childSessionId.value)
@@ -31,18 +36,20 @@ export function useCompanionSessionContent(
   const sessionDetail = computed(() =>
     store.getSessionDetailById(childSessionId.value)
   );
-  const messages = computed<ChatMessageNode[]>(() => {
-    const nodes = sessionDetail.value?.nodes;
-    const leaf = [...taskNodeIds.value].reverse().find((id) => nodes?.[id]);
-    if (!nodes || !leaf)
+  const result = computed(() =>
+    readCompanionResult(generation.value, sessionDetail.value?.nodes)
+  );
+  const messages = computed(() => {
+    if (!toValue(context).taskId)
       return store.getActivePathBySessionId(childSessionId.value);
-    const path: ChatMessageNode[] = [];
-    let node: ChatMessageNode | undefined = nodes[leaf];
-    while (node) {
-      path.unshift(node);
-      node = node.parentId ? nodes[node.parentId] : undefined;
-    }
-    return path.filter((item) => item.id !== sessionDetail.value?.rootNodeId);
+    const nodes = sessionDetail.value?.nodes;
+    const run = generation.value;
+    if (!run || !nodes) return [];
+    return [
+      ...new Set([...(run.userNodeId ? [run.userNodeId] : []), ...run.nodeIds]),
+    ]
+      .map((id) => nodes[id])
+      .filter((node) => !!node);
   });
   let version = 0;
   let disposed = false;
@@ -50,27 +57,40 @@ export function useCompanionSessionContent(
   async function refresh() {
     const ticket = ++version;
     const { childSessionId: id, taskId } = toValue(context);
-    isLoading.value = !store.getSessionDetailById(id);
+    isLoading.value = taskId
+      ? !taskSnapshot.value
+      : !store.getSessionDetailById(id);
     errorMessage.value = null;
     try {
-      if (taskId && !subAgentTasks.getSnapshot(taskId))
-        await subAgentTasks.ensure(taskId).catch(() => {});
-      const snapshot = taskId
-        ? (subAgentTasks.getSnapshot(taskId) ?? null)
-        : null;
+      const task =
+        taskId && taskRequest.value === undefined
+          ? await backendSubAgentsClient.get(taskId, true)
+          : undefined;
+      if (disposed || ticket !== version) return;
+      const observed = taskId ? subAgentTasks.getSnapshot(taskId) : undefined;
+      const known = task ?? taskSnapshot.value;
+      const snapshot =
+        observed && (!known || observed.seq >= known.seq) ? observed : known;
+      if (snapshot && snapshot.childSessionId !== id)
+        throw new Error("找不到该子会话中的任务");
       const [detail, generations] = await Promise.all([
         store.refreshObservedSession(id),
-        snapshot?.generationId
+        snapshot?.generationId &&
+        !(
+          generation.value?.id === snapshot.generationId &&
+          taskSnapshot.value?.state === "completed"
+        )
           ? backendChatGenerationClient.list(id)
-          : Promise.resolve([]),
+          : Promise.resolve(null),
       ]);
       if (disposed || ticket !== version) return;
+      if (task) taskRequest.value = task.request ?? "";
+      if (generations)
+        generation.value = generations.find(
+          (item) => item.id === snapshot?.generationId
+        );
       taskSnapshot.value = snapshot;
-      const generation = generations.find(
-        (item) => item.id === snapshot?.generationId
-      );
-      taskNodeIds.value = generation?.nodeIds ?? [];
-      if (!detail)
+      if (!detail && !snapshot)
         errorMessage.value = "子会话数据加载失败，请重试或打开完整会话";
     } catch (error) {
       if (!disposed && ticket === version)
@@ -84,7 +104,8 @@ export function useCompanionSessionContent(
     () => {
       const taskId = toValue(context).taskId;
       const snapshot = taskId ? subAgentTasks.getSnapshot(taskId) : null;
-      if (snapshot?.seq === taskSnapshot.value?.seq || refreshTimer) return;
+      if (!snapshot || snapshot.seq === taskSnapshot.value?.seq || refreshTimer)
+        return;
       refreshTimer = setTimeout(() => {
         refreshTimer = undefined;
         void refresh();
@@ -96,9 +117,13 @@ export function useCompanionSessionContent(
     }
   );
   watch(
-    () => [childSessionId.value, toValue(context).taskId],
+    [childSessionId, () => toValue(context).taskId],
     () => {
-      taskNodeIds.value = [];
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+      taskSnapshot.value = null;
+      taskRequest.value = undefined;
+      generation.value = undefined;
       void refresh();
     },
     { immediate: true }
@@ -112,9 +137,11 @@ export function useCompanionSessionContent(
   return {
     childSessionId,
     taskSnapshot,
+    taskRequest,
     sessionIndex,
     sessionDetail,
     messages,
+    result,
     isLoading,
     errorMessage,
     refresh,

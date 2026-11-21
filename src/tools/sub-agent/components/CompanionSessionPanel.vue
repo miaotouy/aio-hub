@@ -4,6 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ExternalLink, PictureInPicture2, X } from "lucide-vue-next";
 import Avatar from "@/components/common/Avatar.vue";
+import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import MessageList from "@/tools/llm-chat/components/message/MessageList.vue";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatWorkspace } from "@/tools/llm-chat/composables/ui/useChatWorkspace";
@@ -25,6 +26,8 @@ const props = withDefaults(
 const {
   childSessionId,
   taskSnapshot,
+  taskRequest,
+  result,
   sessionIndex,
   sessionDetail,
   messages,
@@ -56,11 +59,35 @@ const statePresentation = computed(() =>
 const stateSummary = computed(() =>
   taskSnapshot.value ? getTaskSummary(taskSnapshot.value) : ""
 );
+const taskTitle = computed(
+  () => taskRequest.value?.trim().split(/\r?\n/, 1)[0] || "子任务"
+);
+const view = ref<"result" | "process" | null>(null);
+const processScrollTop = ref<number>();
+const completed = computed(() => taskSnapshot.value?.state === "completed");
+watch([childSessionId, () => props.panel.taskId], () => {
+  view.value = null;
+  processScrollTop.value = undefined;
+});
+watch(taskSnapshot, (task) => {
+  if (task && task.taskId === props.panel.taskId && !view.value)
+    view.value =
+      task.state === "completed" && result.value.kind !== "empty"
+        ? "result"
+        : "process";
+});
+function showResult() {
+  processScrollTop.value =
+    messageListRef.value?.getScrollElement()?.scrollTop ??
+    processScrollTop.value;
+  view.value = "result";
+}
 const closeCompanion = () =>
   workspace.closePanel(props.panel.id, props.panel.sourceSessionId);
 function readPosition() {
   return (
     messageListRef.value?.getScrollElement()?.scrollTop ??
+    processScrollTop.value ??
     props.panel.scrollTop ??
     0
   );
@@ -91,16 +118,13 @@ watch(
       element.scrollTop = props.panel.scrollTop;
   }
 );
-watch(
-  () => !!messageListRef.value,
-  async (ready) => {
-    if (!ready) return;
-    await nextTick();
-    const element = messageListRef.value?.getScrollElement();
-    if (element && props.panel.scrollTop !== undefined)
-      element.scrollTop = props.panel.scrollTop;
-  }
-);
+watch(messageListRef, async (list) => {
+  if (!list) return;
+  await nextTick();
+  const element = messageListRef.value?.getScrollElement();
+  const top = processScrollTop.value ?? props.panel.scrollTop;
+  if (element && top !== undefined) element.scrollTop = top;
+});
 function movePanel() {
   workspace.run({
     kind: "place",
@@ -175,6 +199,36 @@ async function jumpToFullSession() {
       </div>
     </header>
 
+    <div
+      v-if="taskSnapshot"
+      :key="taskSnapshot.taskId"
+      class="companion-task-controls"
+    >
+      <details>
+        <summary :title="taskTitle">{{ taskTitle }}</summary>
+        <div class="companion-request">
+          {{ taskRequest || "原始要求暂不可用" }}
+        </div>
+      </details>
+      <div class="companion-views" role="group" aria-label="任务内容">
+        <button
+          v-if="completed"
+          type="button"
+          :aria-pressed="view === 'result'"
+          @click="showResult"
+        >
+          结果
+        </button>
+        <button
+          type="button"
+          :aria-pressed="view !== 'result'"
+          @click="view = 'process'"
+        >
+          过程
+        </button>
+      </div>
+    </div>
+
     <div class="companion-body">
       <div v-if="isLoading" class="companion-placeholder">加载子会话中…</div>
       <div
@@ -186,20 +240,55 @@ async function jumpToFullSession() {
           重试
         </button>
       </div>
-      <div v-else-if="messages.length === 0" class="companion-placeholder">
-        暂无消息
+      <div
+        v-else-if="view === 'result' && completed"
+        :key="panel.taskId"
+        class="companion-result"
+      >
+        <RichTextRenderer
+          v-if="result.kind === 'available'"
+          :content="result.text"
+          :enable-enter-animation="false"
+        />
+        <template v-else>
+          <p>
+            {{
+              result.kind === "missing"
+                ? "原始全文已不可用。"
+                : "这次任务没有交付正文。"
+            }}
+          </p>
+          <p v-if="result.kind === 'missing' && taskSnapshot?.result?.summary">
+            {{ taskSnapshot.result.summary }}
+          </p>
+        </template>
       </div>
-      <MessageList
-        ref="messageListRef"
-        v-else
-        :session-index="sessionIndex"
-        :session-detail="sessionDetail"
-        :messages="messages"
-        :is-sending="false"
-        :scope-session-id="childSessionId"
-        :screenshot-mode="true"
-        :readonly="true"
-      />
+      <template v-else>
+        <p v-if="taskSnapshot?.error" class="companion-task-error">
+          {{ taskSnapshot.error.message }}
+        </p>
+        <p
+          v-else-if="completed && result.kind === 'empty'"
+          class="companion-empty-result"
+        >
+          这次任务没有交付正文。
+        </p>
+        <div v-if="messages.length === 0" class="companion-placeholder">
+          暂无消息
+        </div>
+        <MessageList
+          ref="messageListRef"
+          v-else
+          :key="panel.taskId ?? childSessionId"
+          :session-index="sessionIndex"
+          :session-detail="sessionDetail"
+          :messages="messages"
+          :is-sending="false"
+          :scope-session-id="childSessionId"
+          :screenshot-mode="true"
+          :readonly="true"
+        />
+      </template>
     </div>
 
     <footer class="companion-footer">
@@ -348,6 +437,73 @@ async function jumpToFullSession() {
 .companion-icon-btn:hover {
   background-color: var(--fill-color);
   color: var(--text-color);
+}
+
+/* ---------- 任务内容 ---------- */
+.companion-task-controls {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+
+.companion-task-controls summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.companion-request {
+  max-height: 25vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.companion-views {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.companion-views button {
+  cursor: pointer;
+  border: none;
+  border-radius: 4px;
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--text-color-secondary);
+}
+
+.companion-views button:hover,
+.companion-views button[aria-pressed="true"] {
+  background: var(--fill-color);
+  color: var(--text-color);
+}
+
+.companion-result {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.companion-task-error,
+.companion-empty-result {
+  max-height: 25vh;
+  overflow: auto;
+  flex-shrink: 0;
+  margin: 8px 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-task-error {
+  color: var(--danger-color);
 }
 
 /* ---------- 消息区 ---------- */

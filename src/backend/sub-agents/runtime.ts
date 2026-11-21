@@ -826,12 +826,14 @@ export class SubAgentRuntime {
       };
     });
   }
-  async get(taskId: string, context?: ToolCallContext) {
+  async get(taskId: string, context?: ToolCallContext, includeRequest = false) {
     await this.ready();
     const record = await this.journal.get(taskId);
     await this.access(record, await this.caller(context));
     this.deliver(record);
-    return record.snapshot;
+    return includeRequest && record.source !== "legacy"
+      ? { ...record.snapshot, request: record.message }
+      : record.snapshot;
   }
   async clearResult(taskId: string) {
     identity(taskId);
@@ -946,7 +948,8 @@ export class SubAgentRuntime {
         ? items.filter((item) => item.approval.status !== "pending")
         : items;
     }
-    if (method === "subAgents.getTask") return this.get(value.taskId);
+    if (method === "subAgents.getTask")
+      return this.get(value.taskId, undefined, value.includeRequest === true);
     if (method === "subAgents.clearTaskResult") {
       if (Object.keys(value).length !== 1)
         throw new ToolRuntimeError(

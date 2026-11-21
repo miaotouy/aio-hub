@@ -92,6 +92,7 @@ const dispatchAvatarLayoutStyle = computed(() => ({
 
 /** 派遣卡片渲染项：优先来自 后台实时快照，缺失时回落工具节点内嵌快照。 */
 interface DispatchDisplayTask {
+  title?: string;
   parentSessionId: string | null;
   taskId: string;
   childSessionId: string;
@@ -108,6 +109,7 @@ interface DispatchDisplayTask {
 
 /** 从工具节点解析出的任务关系；旧消息可能只有 taskId/childSessionId。 */
 interface TaskLink {
+  title?: string;
   taskId: string;
   childSessionId: string;
   snapshot?: BackgroundTaskLinkSnapshot;
@@ -162,7 +164,12 @@ const links = computed(() => {
       typeof candidate.taskId === "string" &&
       typeof candidate.childSessionId === "string"
     ) {
+      const request = call.rawArgs?.message;
       unique.set(candidate.taskId, {
+        title:
+          typeof request === "string"
+            ? request.trim().split(/\r?\n/, 1)[0]
+            : undefined,
         taskId: candidate.taskId,
         childSessionId: candidate.childSessionId,
         snapshot: isLinkSnapshot(candidate) ? candidate : undefined,
@@ -179,6 +186,7 @@ function refresh(): void {
     const live = subAgentTasks.getSnapshot(link.taskId);
     if (live && live.childSessionId === link.childSessionId) {
       next.push({
+        title: link.title,
         taskId: live.taskId,
         childSessionId: live.childSessionId,
         parentSessionId: live.parentSessionId,
@@ -196,6 +204,7 @@ function refresh(): void {
     // 实时快照不可用（历史消息、任务已被淘汰、后台尚未连接）时降级展示
     if (link.snapshot) {
       next.push({
+        title: link.title,
         taskId: link.snapshot.taskId,
         childSessionId: link.snapshot.childSessionId,
         parentSessionId: link.snapshot.parentSessionId,
@@ -425,6 +434,9 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
               {{ getTaskStatePresentation(task.state).label }}
             </span>
           </div>
+          <div v-if="task.title" class="dispatch-title" :title="task.title">
+            {{ task.title }}
+          </div>
           <div class="dispatch-summary">{{ getTaskSummary(task) }}</div>
 
           <!-- 活动 Ticker：单行摘要，点击向下展开微抽屉时间轴 -->
@@ -472,11 +484,17 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
               type="button"
               class="dispatch-action dispatch-peek"
               :class="{ 'action-btn-active': isPeekActive(task, 'sheet') }"
-              title="在右侧只读伴生栏中透视子会话"
+              title="在侧栏查看对应任务"
               @click="handlePeek(task, 'sheet')"
             >
               <PanelRight :size="12" />
-              <span>侧栏透视</span>
+              <span>{{
+                isPeekActive(task, "sheet")
+                  ? "收起侧栏"
+                  : task.state === "completed"
+                    ? "查看完整结果"
+                    : "查看过程"
+              }}</span>
             </button>
             <button
               type="button"
@@ -666,6 +684,14 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   .dispatch-state-active .dispatch-state-dot {
     animation: none;
   }
+}
+
+.dispatch-title {
+  color: var(--text-color);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dispatch-summary {

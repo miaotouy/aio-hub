@@ -1648,7 +1648,7 @@ export class BackendServices {
       }
     }
     if ((AGENT_REPOSITORY_METHODS as readonly string[]).includes(method)) {
-      if (method === "agents.list") return this.agents.list();
+      if (method === "agents.list") return this.agents.list(true);
       if (!payload || typeof payload !== "object" || Array.isArray(payload))
         throw new AgentRepositoryError(
           "INVALID_AGENT_COMMAND",

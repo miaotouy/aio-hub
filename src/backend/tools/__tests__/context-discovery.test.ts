@@ -119,31 +119,50 @@ describe("accepted Agent context discovery", () => {
       owner.client.describeAgent({ ...input, agent: { id: agent.id } })
     ).rejects.toMatchObject({ code: "AGENT_NOT_FOUND" });
   });
-  it("gives saved retired bindings an actionable error for context and execution", async () => {
-    const owner = await setup(tool());
-    for (const id of ["json-formatter", "dir-search", "directory-janitor"]) {
-      const agent = owner.saveAgent({
-        toolCallConfig: { ...config(), toolToggles: { [id]: true } },
-      });
-      await expect(
-        owner.client.describeAgent({
-          agent: { id: agent.id },
+  it("skips old bindings during assembly but rejects explicitly requested retired tools", async () => {
+    const owner = await setup(
+      tool("probe", { getExtraPromptContext: () => "probe context" })
+    );
+    const agent = owner.saveAgent({
+      toolCallConfig: {
+        ...config(),
+        toolToggles: { probe: true, "json-formatter": true },
+      },
+      extensionConfig: {
+        ...DEFAULT_AGENT_EXTENSION_CONFIG,
+        enabled: true,
+        extensionToggles: { "directory-tree": true },
+      },
+    });
+    const reference = { id: agent.id };
+    expect(
+      (
+        await owner.client.describeAgent({
+          agent: reference,
           kind: "definitions",
         })
-      ).rejects.toMatchObject({
-        code: "TOOL_RETIRED",
-        message: expect.stringContaining("智能体设置"),
-      });
-      await expect(
-        owner.client.submitAgent({
-          operationId: crypto.randomUUID(),
-          toolId: id,
-          method: "old",
-          args: {},
-          agent: { id: agent.id },
-        })
-      ).rejects.toMatchObject({ code: "TOOL_RETIRED" });
-    }
+      ).text
+    ).toContain("command:「始」read「末」");
+    expect(
+      (await owner.client.describeAgent({ agent: reference, kind: "context" }))
+        .text
+    ).toContain("probe context");
+    await expect(
+      owner.client.describeAgent({
+        agent: reference,
+        kind: "context",
+        includeToolIds: ["directory-tree"],
+      })
+    ).rejects.toMatchObject({ code: "TOOL_RETIRED" });
+    await expect(
+      owner.client.submitAgent({
+        operationId: crypto.randomUUID(),
+        toolId: "json-formatter",
+        method: "old",
+        args: {},
+        agent: reference,
+      })
+    ).rejects.toMatchObject({ code: "TOOL_RETIRED" });
   });
   it("takes a fresh registry snapshot and explicit inclusion exposes definitions without enabling execution", async () => {
     const owner = await setup(tool());

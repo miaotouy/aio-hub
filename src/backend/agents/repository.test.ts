@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { AgentRepository } from "./repository";
 import { BackendServices } from "../services";
 import {
@@ -13,7 +14,10 @@ import {
 } from "../../shared/agents/types";
 
 let root: string;
-const fixture = (id = "agent-1"): ChatAgent => ({
+const fixture = (
+  id = "agent-1"
+): ChatAgent &
+  Required<Pick<ChatAgent, "toolCallConfig" | "extensionConfig">> => ({
   id,
   name: "Agent",
   profileId: "profile",
@@ -103,6 +107,124 @@ describe("Agent authoritative repository", () => {
     });
     expect(await fs.readFile(filename, "utf8")).toBe(original);
   });
+  it("cleans accepted and legacy bindings once and reports one startup summary", async () => {
+    const existing = fixture();
+    const legacy = fixture("legacy-agent");
+    const override = { enabled: true, description: "keep description" };
+    existing.toolCallConfig = {
+      ...existing.toolCallConfig,
+      toolToggles: { "directory-tree": true, "missing-plugin": true },
+      autoApproveTools: { "directory-tree": true },
+      methodToggles: {
+        "directory-tree_read": false,
+        "missing-plugin_read": true,
+      },
+      autoApproveMethods: { "directory-tree_read": true },
+      toolSettings: {
+        "directory-tree": { depth: 2 },
+        "missing-plugin": { keep: true },
+      },
+      overrides: {
+        "directory-tree": override,
+        "directory-tree:read": override,
+        "media-generator:generate_image": override,
+        "media-generator:agent": override,
+        "media-generator:agent:generate_image": override,
+      },
+    };
+    legacy.extensionConfig.extensionToggles = {
+      "directory-tree": true,
+      "missing-plugin": false,
+    };
+    const currentRaw = JSON.stringify(existing);
+    const currentFile = await put(
+      "agent-manager/agents/agent-1/agent.json",
+      currentRaw
+    );
+    const currentHash = createHash("sha256").update(currentRaw).digest("hex");
+    await put("agent-manager/repository/agent-1.json", {
+      schema: 1,
+      id: existing.id,
+      revision: 3,
+      document: existing,
+      projection: { before: null, after: currentHash },
+      operations: {},
+    });
+    const legacyFile = await put(
+      "llm-chat/agents/legacy-agent/agent.json",
+      legacy
+    );
+    const repository = new AgentRepository(root);
+    const cleaned = await repository.get(existing.id);
+    expect(cleaned?.repositoryRevision).toBe(4);
+    expect(cleaned?.toolCallConfig).toEqual({
+      ...existing.toolCallConfig,
+      toolToggles: { "missing-plugin": true },
+      autoApproveTools: {},
+      methodToggles: { "missing-plugin_read": true },
+      autoApproveMethods: {},
+      toolSettings: { "missing-plugin": { keep: true } },
+      overrides: {
+        "media-generator:agent": override,
+        "media-generator:agent:generate_image": override,
+      },
+    });
+    expect(
+      JSON.parse(await fs.readFile(currentFile, "utf8")).toolCallConfig
+    ).toEqual(cleaned?.toolCallConfig);
+    expect(
+      (await repository.get(legacy.id))?.extensionConfig?.extensionToggles
+    ).toEqual({ "missing-plugin": false });
+    expect(JSON.parse(await fs.readFile(legacyFile, "utf8"))).toEqual(legacy);
+    await repository.list(); // Internal readers leave the notification for a window.
+    expect((await repository.list(true)).retiredBindingsCleanup).toEqual({
+      agentCount: 2,
+      toolNames: expect.arrayContaining(["目录树", "媒体生成（旧模型方法）"]),
+    });
+    expect(
+      (await repository.list(true)).retiredBindingsCleanup
+    ).toBeUndefined();
+    const restarted = new AgentRepository(root);
+    expect(await restarted.get(existing.id)).toEqual(cleaned);
+    expect((await restarted.list(true)).retiredBindingsCleanup).toBeUndefined();
+  });
+
+  it("cleans new saves and external refreshes while keeping unrelated edits", async () => {
+    const repository = new AgentRepository(root);
+    const agent = fixture();
+    agent.toolCallConfig.autoApproveTools = { "directory-tree": true };
+    const receipt = await save(repository, agent);
+    expect(
+      (await repository.get(agent.id))?.toolCallConfig?.autoApproveTools
+    ).toEqual({});
+    expect(
+      (await repository.list(true)).retiredBindingsCleanup?.toolNames
+    ).toEqual(["目录树"]);
+    const file = await put("agent-manager/agents/agent-1/agent.json", {
+      ...agent,
+      name: "Renamed externally",
+      toolCallConfig: {
+        ...agent.toolCallConfig,
+        autoApproveTools: {},
+        toolToggles: { "json-formatter": true },
+      },
+    });
+    const refreshed = await repository.refreshFile({
+      operationId: crypto.randomUUID(),
+      id: agent.id,
+      expectedRevision: receipt.revision,
+    });
+    expect(refreshed.agent?.name).toBe("Renamed externally");
+    expect(refreshed.agent?.toolCallConfig?.toolToggles).toEqual({});
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({
+      name: "Renamed externally",
+      toolCallConfig: { toolToggles: {} },
+    });
+    expect(
+      (await repository.list(true)).retiredBindingsCleanup?.toolNames
+    ).toEqual(["JSON 格式化"]);
+  });
+
   it("uses the current module before historical copies and keeps unreadable indexed entities visible as issues", async () => {
     await put("agent-manager/agents/agent-1.json", {
       ...fixture(),

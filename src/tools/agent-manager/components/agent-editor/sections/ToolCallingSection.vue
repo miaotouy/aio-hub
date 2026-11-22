@@ -79,22 +79,16 @@ const unavailableBindings = computed(() => {
       descriptor.methods.some((method) => method.agentCallable)
     )
       return [];
-    const retired = descriptor ? undefined : retiredAgentToolName(id);
-    if (!retired && enabled !== true) return [];
+    if (enabled !== true || (!descriptor && retiredAgentToolName(id)))
+      return [];
     return [
       {
         id,
         name:
-          retired ??
           descriptor?.name ??
           toolPresentationRegistry.get(id)?.toolConfig?.name ??
           id,
-        status: retired
-          ? "已退役"
-          : descriptor
-            ? "当前不可用"
-            : "待接入或未加载",
-        retired: Boolean(retired),
+        status: descriptor ? "当前不可用" : "待接入或未加载",
       },
     ];
   });
@@ -109,22 +103,9 @@ async function refreshCatalog() {
     refreshingCatalog.value = false;
   }
 }
-function removeUnavailableBinding(id: string, retired: boolean) {
+function disableUnavailableBinding(id: string) {
   ensureConfig();
-  const config = editForm.toolCallConfig;
-  if (!retired) {
-    config.toolToggles[id] = false;
-    return;
-  }
-  delete config.toolToggles[id];
-  delete config.autoApproveTools[id];
-  delete config.toolSettings[id];
-  for (const flags of [config.methodToggles, config.autoApproveMethods]) {
-    for (const key of Object.keys(flags))
-      if (key.startsWith(`${id}_`)) delete flags[key];
-  }
-  for (const key of Object.keys(config.overrides))
-    if (key === id || key.startsWith(`${id}:`)) delete config.overrides[key];
+  editForm.toolCallConfig.toolToggles[id] = false;
 }
 onMounted(refreshCatalog);
 
@@ -592,9 +573,9 @@ const pasteAllToolSettings = async () => {
                 <span>{{ tool.name }} · {{ tool.status }}</span>
                 <el-button
                   size="small"
-                  @click="removeUnavailableBinding(tool.id, tool.retired)"
+                  @click="disableUnavailableBinding(tool.id)"
                 >
-                  {{ tool.retired ? "移除绑定" : "停用绑定" }}
+                  停用绑定
                 </el-button>
               </div>
             </div>

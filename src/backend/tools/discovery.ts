@@ -9,6 +9,7 @@ import {
   type SkillCatalogEntry,
 } from "../../shared/runtime/skills";
 import { isToolId } from "../../shared/runtime/tool-id";
+import { retiredAgentToolName } from "../../shared/runtime/retired-agent-tools";
 import type {
   ToolAgentReference,
   ToolDescriptor,
@@ -122,7 +123,11 @@ export class BackendToolDiscovery {
           : []),
       ];
       for (const [id, selected] of bindings) {
-        if (selected === true && !catalog.some((tool) => tool.id === id))
+        if (
+          selected === true &&
+          !retiredAgentToolName(id) &&
+          !catalog.some((tool) => tool.id === id)
+        )
           throw unavailableTool(id);
       }
     };

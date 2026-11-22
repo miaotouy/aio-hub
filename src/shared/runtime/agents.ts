@@ -21,10 +21,15 @@ export interface AgentRepositoryIssue {
   id: string;
   message: string;
 }
+export interface RetiredAgentBindingsCleanup {
+  agentCount: number;
+  toolNames: string[];
+}
 export interface AgentRepositorySnapshot {
   agents: ChatAgent[];
   indexedCount: number;
   issues: AgentRepositoryIssue[];
+  retiredBindingsCleanup?: RetiredAgentBindingsCleanup;
 }
 export interface AgentRepositoryRpc {
   "agents.list": { params: null; result: AgentRepositorySnapshot };

@@ -29,6 +29,8 @@ import { useModelMetadataStore } from "./modelMetadataStore";
 import { runMetadataSourceAutoUpdate } from "@/services/modelMetadataSourceService";
 import { initAppContext } from "@/config/appContext";
 import { initializeUpgradeFlow } from "@/flows/upgrade";
+import { hasNativeRuntimeMarker } from "@/platform/core/env";
+import { backendAgentsClient } from "@/services/backend-agents-client";
 
 const logger = createModuleLogger("stores/appInitStore");
 const errorHandler = createModuleErrorHandler("stores/appInitStore");
@@ -113,6 +115,12 @@ export const useAppInitStore = defineStore("appInit", () => {
       logger.info("主应用初始化成功");
 
       schedulePostReadyTask("初始化版本升级引导", initializeUpgradeFlow);
+
+      if (hasNativeRuntimeMarker()) {
+        schedulePostReadyTask("维护智能体配置", async () => {
+          await backendAgentsClient.list();
+        });
+      }
 
       schedulePostReadyTask("加载模型元数据", async () => {
         const modelMetadataStore = useModelMetadataStore();

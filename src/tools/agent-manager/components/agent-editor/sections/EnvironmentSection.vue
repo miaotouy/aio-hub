@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { retiredAgentToolName } from "@/shared/runtime/retired-agent-tools";
 import { inject, computed, onMounted, ref } from "vue";
 import { toolCatalog } from "@/services/tool-catalog";
 import { toolPresentationRegistry } from "@/presentation/tools";
@@ -40,7 +41,9 @@ const unavailableBindings = computed(() => {
   return Object.entries(editForm?.extensionConfig?.extensionToggles ?? {})
     .filter(
       ([id, enabled]) =>
-        enabled === true && !available.some((tool) => tool.id === id)
+        enabled === true &&
+        !retiredAgentToolName(id) &&
+        !available.some((tool) => tool.id === id)
     )
     .map(([id]) => ({
       id,

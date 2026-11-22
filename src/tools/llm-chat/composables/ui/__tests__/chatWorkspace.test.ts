@@ -107,12 +107,14 @@ describe("聊天工作区视图状态", () => {
       "companion:a",
     ]);
   });
-  it("布局宽度夹取到可调范围，收起保持偏好与标签", () => {
+  it("保留宽屏下设定的功能区宽度，并校正无效或过窄的宽度", () => {
     const state = createWorkspaceUi();
     applyWorkspaceAction(state, { kind: "width", width: 150 });
     expect(state.preferredWidth).toBe(360);
     applyWorkspaceAction(state, { kind: "width", width: 1200 });
-    expect(state.preferredWidth).toBe(720);
+    expect(state.preferredWidth).toBe(1200);
+    applyWorkspaceAction(state, { kind: "expand", expanded: false });
+    expect(state.preferredWidth).toBe(1200);
     applyWorkspaceAction(state, { kind: "width", width: Number.NaN });
     expect(state.preferredWidth).toBe(420);
   });

@@ -6,13 +6,14 @@ import { VueDraggableNext } from "vue-draggable-next";
 import { Home, Plus, X, PanelRightClose, GripVertical } from "lucide-vue-next";
 import { useResizable } from "@/composables/useResizable";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
+import { MIN_PANE_WIDTH } from "../../types/workspace";
 import { chatPanelDefinitions } from "./panelDefinitions";
 import ChatSidePaneStartPage from "./ChatSidePaneStartPage.vue";
 const props = defineProps<{
   visible: boolean;
   overlay: boolean;
   width: number;
-  hostWidth: number;
+  maxWidth: number;
 }>();
 const workspace = useChatWorkspace();
 const root = ref<HTMLElement>();
@@ -29,28 +30,23 @@ const orderedTabs = computed({
     }),
 });
 const resizeWidth = ref(props.width);
-watch(
-  () => props.width,
-  (width) => {
-    if (!isResizing.value) resizeWidth.value = width;
-  }
-);
-const size = computed({
-  get: () => resizeWidth.value,
-  set: (width) => (resizeWidth.value = Math.min(width, props.hostWidth - 480)),
-});
 const { isResizing, startResize } = useResizable({
-  size,
-  minSize: 360,
-  maxSize: 720,
+  size: resizeWidth,
+  minSize: MIN_PANE_WIDTH,
+  maxSize: Infinity,
   direction: "right",
 });
+function startPaneResize(event: MouseEvent) {
+  resizeWidth.value = props.width;
+  startResize(event);
+}
+const dragWidth = computed(() => Math.min(resizeWidth.value, props.maxWidth));
 watch(isResizing, (value, previous) => {
-  if (previous && !value)
-    workspace.run({ kind: "width", width: resizeWidth.value });
+  if (previous && !value && !props.overlay && dragWidth.value !== props.width)
+    workspace.run({ kind: "width", width: dragWidth.value });
 });
 const shownWidth = computed(() =>
-  isResizing.value ? resizeWidth.value : props.width
+  isResizing.value ? dragWidth.value : props.width
 );
 let returnFocus: HTMLElement | null = null;
 watch(
@@ -125,7 +121,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
       role="separator"
       aria-label="调整功能区宽度"
       aria-orientation="vertical"
-      @mousedown="startResize"
+      @mousedown="startPaneResize"
     />
     <header class="pane-toolbar">
       <button

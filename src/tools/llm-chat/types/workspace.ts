@@ -41,6 +41,7 @@ export type ChatWorkspaceAction =
   | { kind: "reading"; sessionId: string; panelId: string; scrollTop: number };
 
 export const START_VIEW = "start";
+export const MIN_PANE_WIDTH = 360;
 export const panelId = (type: ChatPanelType, childSessionId?: string) =>
   type === "parameters" ? "parameters" : `companion:${childSessionId}`;
 export const createWorkspaceUi = (): ChatWorkspaceUi => ({
@@ -50,7 +51,7 @@ export const createWorkspaceUi = (): ChatWorkspaceUi => ({
   revealRequest: 0,
 });
 export const clampPaneWidth = (width: number) =>
-  Number.isFinite(width) ? Math.min(720, Math.max(360, width)) : 420;
+  Number.isFinite(width) ? Math.max(MIN_PANE_WIDTH, width) : 420;
 
 /** Changes describe views only. Closing a view never touches a session or task. */
 export function applyWorkspaceAction(

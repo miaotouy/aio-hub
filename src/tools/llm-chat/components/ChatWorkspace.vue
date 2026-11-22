@@ -24,6 +24,7 @@ const workspace = useChatWorkspace();
 const containerRef = ref<HTMLElement>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
 const { width } = useElementSize(containerRef);
+const minChatWidth = 380;
 const canSplit = computed(() => width.value >= 840);
 const overlayOpen = ref(workspace.workspaceUi.value.revealRequest > 0);
 watch(canSplit, () => {
@@ -40,13 +41,11 @@ const paneVisible = computed(
     workspace.workspaceUi.value.expanded &&
     (canSplit.value || overlayOpen.value)
 );
+const maxPaneWidth = computed(() =>
+  canSplit.value ? width.value - minChatWidth : Math.max(0, width.value - 24)
+);
 const paneWidth = computed(() =>
-  canSplit.value
-    ? Math.min(workspace.workspaceUi.value.preferredWidth, width.value - 480)
-    : Math.min(
-        workspace.workspaceUi.value.preferredWidth,
-        Math.max(0, width.value - 24)
-      )
+  Math.min(workspace.workspaceUi.value.preferredWidth, maxPaneWidth.value)
 );
 function revealPane() {
   overlayOpen.value = true;
@@ -166,7 +165,7 @@ const handleDetach = async () => {
       :visible="paneVisible"
       :overlay="!canSplit"
       :width="paneWidth"
-      :host-width="width"
+      :max-width="maxPaneWidth"
     />
     <div
       v-if="isDetached"

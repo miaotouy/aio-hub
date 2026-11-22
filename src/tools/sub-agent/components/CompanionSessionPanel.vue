@@ -64,10 +64,12 @@ const taskTitle = computed(
 );
 const view = ref<"result" | "process" | null>(null);
 const processScrollTop = ref<number>();
+const keepResultMounted = ref(false);
 const completed = computed(() => taskSnapshot.value?.state === "completed");
 watch([childSessionId, () => props.panel.taskId], () => {
   view.value = null;
   processScrollTop.value = undefined;
+  keepResultMounted.value = false;
 });
 watch(taskSnapshot, (task) => {
   if (task && task.taskId === props.panel.taskId && !view.value)
@@ -81,6 +83,10 @@ function showResult() {
     messageListRef.value?.getScrollElement()?.scrollTop ??
     processScrollTop.value;
   view.value = "result";
+}
+function showProcess() {
+  if (view.value === "result") keepResultMounted.value = true;
+  view.value = "process";
 }
 const closeCompanion = () =>
   workspace.closePanel(props.panel.id, props.panel.sourceSessionId);
@@ -222,7 +228,7 @@ async function jumpToFullSession() {
         <button
           type="button"
           :aria-pressed="view !== 'result'"
-          @click="view = 'process'"
+          @click="showProcess"
         >
           过程
         </button>
@@ -240,54 +246,59 @@ async function jumpToFullSession() {
           重试
         </button>
       </div>
-      <div
-        v-else-if="view === 'result' && completed"
-        :key="panel.taskId"
-        class="companion-result"
-      >
-        <RichTextRenderer
-          v-if="result.kind === 'available'"
-          :content="result.text"
-          :enable-enter-animation="false"
-        />
-        <template v-else>
-          <p>
-            {{
-              result.kind === "missing"
-                ? "原始全文已不可用。"
-                : "这次任务没有交付正文。"
-            }}
-          </p>
-          <p v-if="result.kind === 'missing' && taskSnapshot?.result?.summary">
-            {{ taskSnapshot.result.summary }}
-          </p>
-        </template>
-      </div>
       <template v-else>
-        <p v-if="taskSnapshot?.error" class="companion-task-error">
-          {{ taskSnapshot.error.message }}
-        </p>
-        <p
-          v-else-if="completed && result.kind === 'empty'"
-          class="companion-empty-result"
+        <div
+          v-if="completed && (view === 'result' || keepResultMounted)"
+          v-show="view === 'result'"
+          :key="panel.taskId"
+          class="companion-result"
         >
-          这次任务没有交付正文。
-        </p>
-        <div v-if="messages.length === 0" class="companion-placeholder">
-          暂无消息
+          <RichTextRenderer
+            v-if="result.kind === 'available'"
+            :content="result.text"
+            :enable-enter-animation="false"
+          />
+          <template v-else>
+            <p>
+              {{
+                result.kind === "missing"
+                  ? "原始全文已不可用。"
+                  : "这次任务没有交付正文。"
+              }}
+            </p>
+            <p
+              v-if="result.kind === 'missing' && taskSnapshot?.result?.summary"
+            >
+              {{ taskSnapshot.result.summary }}
+            </p>
+          </template>
         </div>
-        <MessageList
-          ref="messageListRef"
-          v-else
-          :key="panel.taskId ?? childSessionId"
-          :session-index="sessionIndex"
-          :session-detail="sessionDetail"
-          :messages="messages"
-          :is-sending="false"
-          :scope-session-id="childSessionId"
-          :screenshot-mode="true"
-          :readonly="true"
-        />
+        <template v-if="view !== 'result' || !completed">
+          <p v-if="taskSnapshot?.error" class="companion-task-error">
+            {{ taskSnapshot.error.message }}
+          </p>
+          <p
+            v-else-if="completed && result.kind === 'empty'"
+            class="companion-empty-result"
+          >
+            这次任务没有交付正文。
+          </p>
+          <div v-if="messages.length === 0" class="companion-placeholder">
+            暂无消息
+          </div>
+          <MessageList
+            ref="messageListRef"
+            v-else
+            :key="panel.taskId ?? childSessionId"
+            :session-index="sessionIndex"
+            :session-detail="sessionDetail"
+            :messages="messages"
+            :is-sending="false"
+            :scope-session-id="childSessionId"
+            :screenshot-mode="true"
+            :readonly="true"
+          />
+        </template>
       </template>
     </div>
 

@@ -1,0 +1,22 @@
+.preview-download-notice {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--card-bg, Canvas);
+  color: var(--text-color, CanvasText);
+  font:
+    14px system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.preview-download-notice a {
+  color: var(--primary-color, LinkText);
+}
+.preview-download-notice button {
+  margin-inline-start: auto;
+  cursor: pointer;
+}

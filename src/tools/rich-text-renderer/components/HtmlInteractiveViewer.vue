@@ -197,7 +197,7 @@
 
 <script setup lang="ts">
 import { getLocalAssetCspSources, getAssetProtocolCspSource } from "@/platform/modules/assets";
-import { getBrowserClipboard, openBrowserWindow } from "@/platform/browser";
+import { getBrowserClipboard } from "@/platform/browser";
 
 import { useHtmlStreamStardust } from "../composables/useHtmlStreamStardust";
 import { observeIframeContentHeight } from "../utils/iframeAutoHeight";
@@ -209,6 +209,10 @@ import {
   AlertCircle,
   Copy,
 } from "lucide-vue-next";
+import { installPreviewDownloads } from "../utils/preview-download-host.js";
+import { withDownloadBridge } from "../utils/previewDownloadBridge";
+import "../utils/preview-download.css";
+import { openStandaloneHtmlPreview } from "../utils/openStandaloneHtmlPreview";
 import { localizeCdnLinks } from "../utils/cdnLocalizer";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
@@ -279,6 +283,9 @@ const isBorderVisible = computed(() => props.bordered && !props.seamless);
 const loading = ref(true);
 const contentHeight = ref(40);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
+watch(iframeRef, (frame, _, onCleanup) => {
+  if (frame) onCleanup(installPreviewDownloads(frame));
+});
 const htmlStreamEffects = useHtmlStreamStardust(
   iframeRef,
   () => context?.streamEffect?.value ?? "none",
@@ -295,7 +302,6 @@ interface IframeError {
 }
 const iframeErrors = ref<IframeError[]>([]);
 const MAX_IFRAME_ERRORS = 200;
-let openInBrowserRevokeTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 检查 HTML 内容是否足够稳定以进行渲染
 const isContentStable = (html: string): boolean => {
@@ -373,7 +379,7 @@ const cspContent = computed(() => {
     // 允许外部脚本时，放开限制
     return `default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; media-src * 'self' ${getLocalAssetCspSources()} blob: data:; img-src * 'self' ${getLocalAssetCspSources()} data: blob:; frame-src *; script-src * 'unsafe-inline' 'unsafe-eval' blob: data:;`;
   } else {
-    return `default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ${getLocalAssetCspSources()}; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: ${getAssetProtocolCspSource()}; style-src 'self' 'unsafe-inline' ${getAssetProtocolCspSource()}; img-src 'self' data: blob: ${getLocalAssetCspSources()}; media-src 'self' data: blob: ${getLocalAssetCspSources()}; connect-src 'self' ${getLocalAssetCspSources()}; frame-src 'self';`;
+    return `default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ${getLocalAssetCspSources()}; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: ${getAssetProtocolCspSource()}; style-src 'self' 'unsafe-inline' ${getAssetProtocolCspSource()}; img-src 'self' data: blob: ${getLocalAssetCspSources()}; media-src 'self' data: blob: ${getLocalAssetCspSources()}; connect-src 'self' blob: data: ${getLocalAssetCspSources()}; frame-src 'self';`;
   }
 });
 
@@ -467,7 +473,7 @@ const logCaptureScript = `
 <\/script>
 `;
 
-const srcDoc = computed(() => {
+const previewDocument = computed(() => {
   let content = themedContent.value;
   if (!content) return "";
 
@@ -531,6 +537,10 @@ const srcDoc = computed(() => {
     `;
   }
 });
+
+const srcDoc = computed(() =>
+  previewDocument.value ? withDownloadBridge(previewDocument.value) : ""
+);
 
 const handleIframeMessage = (event: MessageEvent) => {
   if (!event.data || !iframeRef.value) return;
@@ -611,11 +621,6 @@ onMounted(() => {
 onUnmounted(() => {
   clearScheduledContentUpdate();
   window.removeEventListener("message", handleIframeMessage);
-  if (openInBrowserRevokeTimer) {
-    clearTimeout(openInBrowserRevokeTimer);
-    openInBrowserRevokeTimer = null;
-  }
-
   // 主动卸载 iframe 文档，释放其中脚本、观察器、图片解码缓存和 WebGL/Canvas 等资源
   if (iframeRef.value) {
     iframeRef.value.srcdoc = "";
@@ -660,16 +665,14 @@ const copyAllErrors = () => {
   customMessage.success("已复制全部错误");
 };
 
-const openInBrowser = () => {
+const openInBrowser = async () => {
   try {
-    const blob = new Blob([srcDoc.value], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    openBrowserWindow(url, "_blank");
-    if (openInBrowserRevokeTimer) clearTimeout(openInBrowserRevokeTimer);
-    openInBrowserRevokeTimer = setTimeout(() => {
-      URL.revokeObjectURL(url);
-      openInBrowserRevokeTimer = null;
-    }, 10000);
+    await openStandaloneHtmlPreview(
+      themedContent.value,
+      title.value,
+      cspContent.value,
+      cdnLocalizerEnabled.value
+    );
   } catch (error) {
     errorHandler.error(error, "在浏览器打开失败");
   }

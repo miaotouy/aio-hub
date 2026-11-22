@@ -185,6 +185,29 @@ it("lists only bound, available skills while retaining one assembly snapshot", a
   await configure({ enabled: false });
   expect(await methods()).toEqual([]);
 });
+it("carries forward explicit standalone skill selections without granting script execution", async () => {
+  await setup();
+  const agent = owner.saveAgent({
+    toolCallConfig: {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      toolToggles: { [id]: true, "skill:demo": true },
+      autoApproveTools: { "skill:demo": true },
+    },
+  });
+  const scope = await owner.discovery.createScope({ id: agent.id });
+  expect(scope.getSkillList()).toContain("demo：Brief demo");
+  expect(scope.generatePrompt()).toContain("skill_get");
+  expect(await execute(agent, "skill_get", { skill_id: "demo" })).toContain(
+    "PRIVATE INSTRUCTION demo"
+  );
+  await expect(
+    execute(agent, "skill_run_script", {
+      skill_id: "demo",
+      script_name: "nested/run.js",
+    })
+  ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
+});
 it("enforces the same skill bindings for instructions, files, and scripts", async () => {
   await setup();
   let agent = savedAgent({ toolToggles: {} });

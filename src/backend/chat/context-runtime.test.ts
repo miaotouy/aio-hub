@@ -30,6 +30,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../shared/agents/types";
 import type { SessionDocument } from "../../shared/runtime/sessions";
+import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type { ContextPreviewData } from "../../shared/chat/context";
 import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
@@ -250,6 +251,26 @@ it("assembles saved history and Agent/persona macros with transient raw input, l
     "Saved Agent greets Saved persona",
     "Saved history",
   ]);
+});
+
+it("counts context for a saved Agent with a legacy standalone skill binding", async () => {
+  const agents = runtime.backend!.agents;
+  const agent = (await agents.get("agent"))!;
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        toolToggles: { [SKILL_AGENT_TOOL_ID]: true, "skill:old-demo": true },
+        skillAccess: { bindings: {} },
+      },
+    },
+  });
+  const result = await preview({ purpose: "statistics" });
+  expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
 });
 
 it("rejects stale saved identities and renderer-prepared authority before assembling", async () => {
@@ -555,7 +576,9 @@ it("uses persisted transcription metadata and text without starting a transcript
     transcription: { enabled: false },
   });
   const withoutTranscription = JSON.stringify(
-    (await preview({ pendingInput })).finalMessages.map(({ content }) => content)
+    (await preview({ pendingInput })).finalMessages.map(
+      ({ content }) => content
+    )
   );
   expect(withoutTranscription.match(/asset_id: transcribed/g)).toHaveLength(2);
   expect(withoutTranscription).not.toContain("Saved transcription content");

@@ -54,11 +54,7 @@ export class ContextFilePolicyReader {
       !!value &&
       !value.includes("\0") &&
       path.isAbsolute(value);
-    if (
-      !Array.isArray(directories) ||
-      directories.length > 4096 ||
-      !directories.every(validPath)
-    )
+    if (!Array.isArray(directories) || directories.length > 4096)
       throw new Error("文件白名单目录无效");
     const rules =
       loaded.blackListRules === undefined ? [] : loaded.blackListRules;
@@ -86,7 +82,9 @@ export class ContextFilePolicyReader {
     // Matches the file tool: the application-owned workspace remains available in whitelist mode.
     const allowedDirectories = [
       ...new Map(
+        // Previous defaults used relative directory names, which grant no access.
         directories
+          .filter(validPath)
           .filter((value) => key(value) !== workKey)
           .map((value) => [key(value), value])
       ).values(),

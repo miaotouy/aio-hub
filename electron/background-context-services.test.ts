@@ -162,6 +162,22 @@ describe("current application file policy", () => {
     expect(custom.sandboxMode).toBe("blacklist");
     expect(custom).not.toHaveProperty("approvalGranted");
   });
+  it("keeps valid legacy whitelist grants and block rules without trusting relative entries", async () => {
+    const allowed = path.join(root, "allowed");
+    const blocked = path.join(allowed, "blocked");
+    const saved = {
+      allowedDirectories: ["Desktop", "Documents", "Downloads", allowed],
+      blackListRules: [{ path: blocked, type: "block" }],
+      sandboxMode: "whitelist",
+    };
+    await savePolicy(saved);
+    const reader = new ContextFilePolicyReader(root, async () => [root]);
+    expect(await reader.load()).toMatchObject({
+      allowedDirectories: [allowed, path.join(root, "workspace")],
+      blackListRules: saved.blackListRules,
+      sandboxMode: saved.sandboxMode,
+    });
+  });
   it("preserves and rejects malformed or oversized policy documents and reads mounted storage", async () => {
     await savePolicy({});
     const target = path.join(root, "aio-file-operator/config.json");

@@ -57,7 +57,21 @@ export function migrateSkillAgentConfig(
   const overrides = Object.keys(config.overrides ?? {}).filter((key) =>
     key.startsWith(`${id}:activate_`)
   );
-  let changed = Boolean(methods.length || approvals.length || overrides.length);
+  // Before the aggregate skill tool, each skill had its own tool switch.
+  const standalone = Object.entries(config.toolToggles ?? {}).flatMap(
+    ([toolId, enabled]) => {
+      const skill = toolId.slice("skill:".length);
+      return toolId !== id &&
+        toolId.startsWith("skill:") &&
+        isSkillBindingId(skill) &&
+        typeof enabled === "boolean"
+        ? [{ toolId, skill, enabled }]
+        : [];
+    }
+  );
+  let changed = Boolean(
+    methods.length || approvals.length || overrides.length || standalone.length
+  );
   const active =
     config.enabled === true &&
     (config.toolToggles?.[id] ?? config.defaultToolEnabled) === true;
@@ -96,14 +110,33 @@ export function migrateSkillAgentConfig(
       const methodToggles = (config.methodToggles ??= {});
       methodToggles[`${id}_skill_run_script`] ??= true;
     }
+    for (const { toolId, skill, enabled } of standalone) {
+      if (grants.has(skill)) continue;
+      const activate = `${toolId}_activate`;
+      grants.set(skill, {
+        enabled: enabled && config.methodToggles?.[activate] !== false,
+        autoApprove:
+          config.mode === "auto" &&
+          (config.autoApproveTools?.[toolId] === true ||
+            config.autoApproveMethods?.[activate] === true),
+      });
+    }
     config.skillAccess = {
       bindings: Object.fromEntries(grants),
-      reviewLegacy: active,
+      reviewLegacy: active || standalone.length > 0,
     };
     changed = true;
   }
   for (const [key] of methods) delete config.methodToggles![key];
   for (const key of approvals) delete config.autoApproveMethods![key];
   for (const key of overrides) delete config.overrides![key];
+  for (const { toolId } of standalone) {
+    delete config.toolToggles[toolId];
+    delete config.autoApproveTools?.[toolId];
+    delete config.methodToggles?.[toolId + "_activate"];
+    delete config.autoApproveMethods?.[toolId + "_activate"];
+    delete config.overrides?.[toolId];
+    delete config.overrides?.[toolId + ":activate"];
+  }
   return changed;
 }

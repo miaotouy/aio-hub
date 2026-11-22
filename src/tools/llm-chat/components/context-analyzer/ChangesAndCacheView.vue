@@ -1,5 +1,12 @@
 <template>
   <section class="changes-view" aria-label="实发请求变化与缓存">
+    <TrajectoryList
+      v-if="branchEntries.length"
+      :entries="branchEntries"
+      :nodes="sessionDetail!.nodes"
+      :selected-id="selectedId"
+      @select="selectedId = $event"
+    />
     <!-- ========== 顶部：对比导航栏 ========== -->
     <header class="compare-bar">
       <div class="compare-flow">
@@ -39,8 +46,9 @@
         <label class="selector-field">
           <span class="field-label">本次请求</span>
           <el-select
-            v-model="selectedId"
-            placeholder="选择已记录请求"
+            :model-value="selected?.attemptId"
+            @update:model-value="selectedId = $event"
+            :placeholder="archived ? '仅存轨迹摘要' : '选择已记录请求'"
             clearable
             :loading="loading"
             class="select-control"
@@ -150,7 +158,7 @@
               摘要记录结构、来源与用量；文本预览从开启后的新请求生效，可读内容仍可能包含私人语境。
             </p>
             <p class="settings-meta">
-              每个会话保留最近 10 次发送，最多 4 MiB。
+              轨迹摘要随会话保留。详细快照最多保留 10 次发送，共 4 MiB。
             </p>
             <p class="settings-path">请求记录随会话备份保存</p>
             <el-button
@@ -183,7 +191,15 @@
     />
 
     <!-- ========== 无可比对记录时的引导 ========== -->
-    <InfoCard v-if="!selected" class="empty-card">
+    <InfoCard v-if="archived && !selected">
+      <template #header>请求摘要 · {{ archived.model }}</template>
+      <p>{{ archived.summary }}</p>
+      <p class="muted">
+        {{ formatTime(archived.startedAt) }} ·
+        {{ statusLabel(archived.status) }}。此请求仅保留轨迹摘要。
+      </p>
+    </InfoCard>
+    <InfoCard v-else-if="!selected" class="empty-card">
       <template #header>
         <div class="card-head">
           <span class="card-title">尚未记录实发请求</span>
@@ -336,7 +352,14 @@
               缓存共享范围未知，渠道配置身份仅作线索。
             </p>
           </template>
-          <p v-else class="muted">选择一条对照请求以查看变化诊断。</p>
+          <p v-else class="muted">
+            {{
+              archived?.baselineId &&
+              !attempts.some((a) => a.attemptId === archived?.baselineId)
+                ? `${archived.summary}。原对照请求仅剩摘要，可另选近期请求比较。`
+                : "选择一条对照请求以查看变化诊断。"
+            }}
+          </p>
         </InfoCard>
 
         <InfoCard class="usage-card">
@@ -690,11 +713,13 @@ import {
   Connection,
 } from "@element-plus/icons-vue";
 import { diffLines, diffWordsWithSpace, type Change } from "diff";
+import TrajectoryList from "./TrajectoryList.vue";
 import InfoCard from "@/components/common/InfoCard.vue";
 import { customMessage } from "@/utils/customMessage";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type {
   ChatRequestAttemptSnapshot,
+  ContextTrajectoryEntry,
   SnapshotSource,
 } from "../../../../shared/chat/types/requestSnapshot";
 import {
@@ -738,6 +763,43 @@ const diffMode = ref<"inline" | "split">("inline");
 const focusKey = ref<string | null>(null);
 let refreshGeneration = 0;
 
+const entries = ref<ContextTrajectoryEntry[]>([]);
+const archived = computed(() =>
+  entries.value.find((e) => e.attemptId === selectedId.value)
+);
+const branchEntries = computed(() => {
+  const detail = props.sessionDetail;
+  if (!detail) return [];
+  let tip = detail.activeLeafId;
+  let path = ancestorNodeIds(detail, tip);
+  if (props.nodeId && !path.has(props.nodeId)) {
+    tip = props.nodeId;
+    path = ancestorNodeIds(detail, tip);
+  }
+  return entries.value
+    .filter(
+      (e) =>
+        path.has(e.requestId) ||
+        e.assistantNodeIds.some((id) => path.has(id)) ||
+        (e.triggerNodeId && e.triggerNodeId === tip)
+    )
+    .sort(
+      (a, b) => a.startedAt - b.startedAt || a.attemptIndex - b.attemptIndex
+    );
+});
+function automaticBaseline() {
+  if (!selected.value) return "";
+  if (archived.value)
+    return attempts.value.some(
+      (r) => r.attemptId === archived.value?.baselineId
+    )
+      ? archived.value.baselineId!
+      : "";
+  return (
+    defaultSnapshotBaseline(attempts.value, selected.value, props.sessionDetail)
+      ?.attemptId ?? ""
+  );
+}
 const selected = computed(() =>
   attempts.value.find((attempt) => attempt.attemptId === selectedId.value)
 );
@@ -1337,6 +1399,7 @@ async function refresh() {
   const generation = ++refreshGeneration;
   if (!id) {
     attempts.value = [];
+    entries.value = [];
     selectedId.value = "";
     baselineId.value = "";
     return;
@@ -1345,17 +1408,29 @@ async function refresh() {
   localError.value = "";
   try {
     await loadSnapshotSettings();
-    const records = await requestSnapshots.list(id);
+    const history = await requestSnapshots.history(id);
     if (generation !== refreshGeneration) return;
+    const records = history.attempts;
+    entries.value = history.entries;
     attempts.value = records;
-    if (!records.some((attempt) => attempt.attemptId === selectedId.value))
+    if (
+      !records.some((a) => a.attemptId === selectedId.value) &&
+      !archived.value
+    ) {
+      const matching = branchEntries.value.filter(
+        (e) =>
+          e.requestId === props.nodeId ||
+          e.triggerNodeId === props.nodeId ||
+          e.assistantNodeIds.some((id) => id === props.nodeId)
+      );
       selectedId.value =
-        defaultSnapshot(records, props.nodeId)?.attemptId ?? "";
-    if (!records.some((attempt) => attempt.attemptId === baselineId.value))
-      baselineId.value = selected.value
-        ? (defaultSnapshotBaseline(records, selected.value, props.sessionDetail)
-            ?.attemptId ?? "")
-        : "";
+        matching[matching.length - 1]?.attemptId ??
+        defaultSnapshot(records, props.nodeId)?.attemptId ??
+        branchEntries.value[branchEntries.value.length - 1]?.attemptId ??
+        "";
+    }
+    if (!records.some((a) => a.attemptId === baselineId.value))
+      baselineId.value = automaticBaseline();
   } catch (error) {
     localError.value = "读取请求记录失败，请刷新或清空当前会话记录后重试";
     errorHandler.handle(error as Error, {
@@ -1368,13 +1443,7 @@ async function refresh() {
 }
 
 watch(selectedId, () => {
-  baselineId.value = selected.value
-    ? (defaultSnapshotBaseline(
-        attempts.value,
-        selected.value,
-        props.sessionDetail
-      )?.attemptId ?? "")
-    : "";
+  baselineId.value = automaticBaseline();
 });
 
 watch(
@@ -1396,6 +1465,10 @@ watch(
     ) {
       selectedId.value = "";
       baselineId.value = "";
+      if (old[1] !== props.sessionDetail?.id) {
+        entries.value = [];
+        attempts.value = [];
+      }
     }
     void refresh();
   },
@@ -1431,7 +1504,7 @@ async function clearRecords() {
   if (!id) return;
   try {
     await ElMessageBox.confirm(
-      "清空当前会话的请求摘要和文本预览？",
+      "清空当前会话的全部轨迹摘要、详细快照和文本预览？",
       "清空请求记录",
       {
         confirmButtonText: "清空",

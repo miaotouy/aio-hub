@@ -1580,6 +1580,8 @@ export class BackendServices {
             ),
             (payload.session as { id?: string })?.id
           );
+        case "sessions.readSnapshotHistory":
+          return this.sessions.readSnapshotHistory(payload.id as string);
         case "sessions.readSnapshots":
           return this.sessions.readSnapshots(payload.id as string);
         case "sessions.prepareSnapshotCapture":

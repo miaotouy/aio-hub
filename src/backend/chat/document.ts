@@ -192,3 +192,57 @@ export function sessionIndex(session: SessionDocument, revision: number) {
     repositoryRevision: revision,
   };
 }
+
+/** Accept only the portable summary fields; the ordinary editor never owns these records. */
+export function normalizePortableDocument(
+  input: SessionDocument,
+  repairLegacy = false
+): SessionDocument {
+  const document = normalizeDocument(input, repairLegacy);
+  if (input.contextTrajectory === undefined) return document;
+  const rows = input.contextTrajectory;
+  if (!Array.isArray(rows)) fail("INVALID_SESSION", "会话轨迹格式无效");
+  document.contextTrajectory = rows.map((r) => {
+    if (
+      !r ||
+      ![r.attemptId, r.requestId, r.model, r.summary].every(
+        (v) => typeof v === "string"
+      ) ||
+      !Array.isArray(r.assistantNodeIds) ||
+      !r.assistantNodeIds.every((v) => typeof v === "string") ||
+      !Number.isFinite(r.startedAt) ||
+      !Number.isSafeInteger(r.attemptIndex) ||
+      r.attemptIndex < 1 ||
+      !["completed", "aborted", "error"].includes(r.status) ||
+      [r.triggerNodeId, r.baselineId].some(
+        (v) => v !== undefined && typeof v !== "string"
+      )
+    )
+      fail("INVALID_SESSION", "会话轨迹记录无效");
+    const {
+      attemptId,
+      requestId,
+      model,
+      summary,
+      assistantNodeIds,
+      startedAt,
+      attemptIndex,
+      status,
+      triggerNodeId,
+      baselineId,
+    } = r;
+    return {
+      attemptId,
+      requestId,
+      model,
+      summary,
+      assistantNodeIds,
+      startedAt,
+      attemptIndex,
+      status,
+      ...(triggerNodeId ? { triggerNodeId } : {}),
+      ...(baselineId ? { baselineId } : {}),
+    };
+  });
+  return document;
+}

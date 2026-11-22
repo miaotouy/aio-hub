@@ -1,3 +1,4 @@
+import { compareInputShape } from "../../../shared/chat/contextTrajectory";
 import type { TokenUsage } from "@aiohub/llm-core";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
@@ -137,60 +138,16 @@ export function compareRequestSnapshots(
   before: ChatRequestAttemptSnapshot,
   after: ChatRequestAttemptSnapshot
 ) {
-  const configurationChanges: string[] = [];
-  if (before.route.actualModelId !== after.route.actualModelId)
-    configurationChanges.push("实际模型变化");
-  if (before.route.actualProfileId !== after.route.actualProfileId)
-    configurationChanges.push("渠道配置身份变化");
-  if (
-    before.route.adapterId !== after.route.adapterId ||
-    before.route.providerType !== after.route.providerType
-  )
-    configurationChanges.push("请求协议变化");
-  if (before.route.cacheScopeFingerprint !== after.route.cacheScopeFingerprint)
-    configurationChanges.push("缓存范围配置变化");
-  const toolsChanged =
-    before.nativeToolsDigest?.schemaHash !==
-    after.nativeToolsDigest?.schemaHash;
-  const systemChanged =
-    before.topLevelSystem?.wireHash !== after.topLevelSystem?.wireHash;
-  const optionsChanged = before.promptOptionsHash !== after.promptOptionsHash;
-  if (toolsChanged) configurationChanges.push("工具定义变化");
-  if (optionsChanged) configurationChanges.push("输入配置变化");
-  let firstDiffIndex = 0;
-  while (
-    firstDiffIndex < Math.min(before.messages.length, after.messages.length) &&
-    before.messages[firstDiffIndex].role ===
-      after.messages[firstDiffIndex].role &&
-    before.messages[firstDiffIndex].wireHash ===
-      after.messages[firstDiffIndex].wireHash
-  )
-    firstDiffIndex++;
-  const boundaryEqual =
-    firstDiffIndex === before.messages.length &&
-    firstDiffIndex === after.messages.length;
-  const leadingEqual =
-    !toolsChanged &&
-    !systemChanged &&
-    !optionsChanged &&
-    configurationChanges.length === 0;
-  const summaryOnly =
-    before.captureQuality === "summaryOnly" ||
-    after.captureQuality === "summaryOnly";
-  const kind =
-    before.inputHash === after.inputHash
-      ? "equal"
-      : summaryOnly
-        ? "summary"
-        : leadingEqual &&
-            firstDiffIndex === before.messages.length &&
-            after.messages.length > before.messages.length
-          ? "append"
-          : leadingEqual &&
-              firstDiffIndex === after.messages.length &&
-              before.messages.length > after.messages.length
-            ? "shorten"
-            : "changed";
+  const {
+    kind,
+    firstDiffIndex,
+    boundaryEqual,
+    configurationChanges,
+    systemChanged,
+    toolsChanged,
+    optionsChanged,
+    summaryOnly,
+  } = compareInputShape(before, after);
   const left: SnapshotMessageItem | undefined = before.messages[firstDiffIndex];
   const right: SnapshotMessageItem | undefined = after.messages[firstDiffIndex];
   const partDiff = systemChanged

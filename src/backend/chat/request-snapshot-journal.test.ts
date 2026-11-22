@@ -261,3 +261,125 @@ it("bounds records on the backend and recovers corrupt legacy data through clear
   expect((await owner.readSnapshots("legacy"))!.attempts).toEqual([]);
   expect(await owner.snapshots.prepare("legacy")).toBeTruthy();
 });
+
+it("keeps branch-relative summaries after detail eviction, restart and portable import while ordinary edits preserve the capture owner's history", async () => {
+  const original = document();
+  for (const [id, parentId, role] of [
+    ["u", "root", "user"],
+    ["a", "u", "assistant"],
+    ["other", "u", "assistant"],
+    ["next", "a", "user"],
+    ["reply", "next", "assistant"],
+  ] as const) {
+    original.nodes[id] = {
+      ...original.nodes.root,
+      id,
+      parentId,
+      role,
+      childrenIds: [],
+    };
+    original.nodes[parentId].childrenIds.push(id);
+  }
+  const edit = await owner.save({
+    session: original,
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+  });
+  const epoch = await owner.snapshots.prepare("session");
+  const capture = (
+    id: string,
+    request: string,
+    trigger: string,
+    hash: string,
+    time: number,
+    index = 1
+  ) =>
+    owner.snapshots.save(
+      attempt(id, {
+        requestId: request,
+        triggerNodeId: trigger,
+        assistantNodeIds: [request],
+        startedAt: time,
+        attemptIndex: index,
+        inputHash: hash,
+        messages: [
+          {
+            role: "user",
+            wireHash: hash,
+            sourceKeys: ["s"],
+            parts: [
+              {
+                kind: "text",
+                contentHash: hash,
+                textPreview: "private preview",
+                sourceKeys: ["s"],
+              },
+            ],
+          },
+        ],
+        sources: [
+          {
+            sourceKey: "s",
+            occurrence: 0,
+            sourceType: "recall",
+            sourceId: "memory",
+            sourceName: "写作约定",
+            contentHash: hash,
+            charLength: 7,
+          },
+        ],
+      }),
+      epoch
+    );
+  await capture("base", "a", "u", "old", 1);
+  await capture("sibling", "other", "u", "new", 2);
+  await capture("changed", "reply", "next", "new", 3);
+  await capture("retry", "reply", "next", "new", 4, 2);
+  for (let n = 0; n < 11; n++)
+    await capture("later" + n, "other", "u", "new", 5 + n, 2 + n);
+  await owner.save({
+    session: { ...original, name: "编辑后" },
+    expectedRevision: edit.revision,
+    operationId: crypto.randomUUID(),
+  });
+  await owner.close();
+  owner = new SessionRepository(root);
+  const { entries, attempts } = await owner.readSnapshotHistory("session");
+  expect(attempts).toHaveLength(10);
+  expect(entries).toHaveLength(15);
+  expect(entries.find((e) => e.attemptId === "changed")).toMatchObject({
+    baselineId: "base",
+    summary: "记忆变化 1 处：写作约定",
+  });
+  expect(entries.find((e) => e.attemptId === "retry")).toMatchObject({
+    baselineId: "changed",
+    summary: "输入相同",
+  });
+  expect(JSON.stringify(entries)).not.toContain("private preview");
+  const saved = (await owner.get("session"))!;
+  expect(saved.detail.contextTrajectory).toEqual(entries);
+  const copy = JSON.parse(
+    await fs.readFile(await owner.materialize("session"), "utf8")
+  );
+  await owner.importSession({
+    session: { ...copy, id: "copy" },
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  expect(await owner.readSnapshotHistory("copy")).toEqual({
+    entries,
+    attempts: [],
+  });
+  const resumed = await owner.snapshots.prepare("session");
+  expect(await owner.snapshots.reserve("session", "reply", resumed)).toBe(3);
+  await owner.snapshots.clear("session");
+  await owner.save({
+    session: { ...saved.index, ...saved.detail, name: "再次编辑" },
+    expectedRevision: saved.index.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  expect(await owner.readSnapshotHistory("session")).toEqual({
+    entries: [],
+    attempts: [],
+  });
+});

@@ -46,6 +46,7 @@ import {
   fingerprint,
   identity,
   normalizeDocument,
+  normalizePortableDocument,
   sessionIndex,
 } from "./document";
 import type {
@@ -117,7 +118,12 @@ export class SessionRepository {
       database: () => this.database,
       atomic: (action) => this.atomic(action),
       track: (action) => this.track(action),
-      exists: (id) => !!this.row(id)?.document_json,
+      exists: (id) =>
+        !!this.database
+          .prepare(
+            "SELECT 1 FROM sessions WHERE id=? AND document_json IS NOT NULL"
+          )
+          .get(id),
       read: (id) => this.readSnapshots(id),
     });
     const ports: import("./generation-journal").GenerationJournalPorts = {
@@ -485,7 +491,7 @@ export class SessionRepository {
         try {
           const value = JSON.parse(raw);
           if (value.id !== id) throw new Error("identity mismatch");
-          source.document = normalizeDocument(value, true);
+          source.document = normalizePortableDocument(value, true);
         } catch {
           source.error = "历史会话内容或消息树无效，原文已保留";
         }
@@ -543,7 +549,7 @@ export class SessionRepository {
       });
       return;
     }
-    this.put(source.document, 1);
+    this.put(source.document, 1, true);
     this.database
       .prepare("DELETE FROM issues WHERE source=?")
       .run(source.relative);
@@ -553,21 +559,24 @@ export class SessionRepository {
   }
   private put(
     document: SessionDocument,
-    revision: number
+    revision: number,
+    replaceTrajectory = false
   ): SessionWriteReceipt {
+    const { contextTrajectory, ...editable } = document;
     this.searchIndex.invalidate(document.id);
-    const hash = fingerprint(document),
+    const hash = fingerprint(editable),
       index = sessionIndex(document, revision);
     this.database
       .prepare(
-        "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,index_json=excluded.index_json,document_json=excluded.document_json,content_hash=excluded.content_hash"
+        "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,index_json=excluded.index_json,document_json=CASE WHEN ? AND json_type(sessions.document_json, '$.contextTrajectory')='array' THEN json_set(excluded.document_json, '$.contextTrajectory', json_extract(sessions.document_json, '$.contextTrajectory')) ELSE excluded.document_json END,content_hash=excluded.content_hash"
       )
       .run(
         document.id,
         revision,
         JSON.stringify(index),
-        JSON.stringify(document),
-        hash
+        JSON.stringify(replaceTrajectory ? document : editable),
+        hash,
+        replaceTrajectory ? 0 : 1
       );
     return { id: document.id, revision, deleted: false, contentHash: hash };
   }
@@ -837,7 +846,9 @@ export class SessionRepository {
   /** Parse first, then commit the entire imported set and its operation receipt together. */
   importBatch(command: SessionImportBatch): Promise<SessionImportResult> {
     const input = structuredClone(command);
-    const documents = input.sessions.map((value) => normalizeDocument(value));
+    const documents = input.sessions.map((value) =>
+      normalizePortableDocument(value)
+    );
     const seen = new Set<string>();
     for (const document of documents) {
       if (seen.has(document.id))
@@ -904,7 +915,7 @@ export class SessionRepository {
                 "UPDATE request_snapshots SET revision=0,body_json=NULL WHERE id=?"
               )
               .run(document.id);
-          this.put(document, Number(previous?.revision ?? 0) + 1);
+          this.put(document, Number(previous?.revision ?? 0) + 1, true);
           result.ids.push(document.id);
           result.importedCount++;
         }
@@ -922,7 +933,9 @@ export class SessionRepository {
     assertArguments(command);
     assertArguments(command.session);
     const input = structuredClone(command);
-    let document = normalizeDocument(input.session);
+    let document = importing
+      ? normalizePortableDocument(input.session)
+      : normalizeDocument(input.session);
     await this.ensureInitialized();
     return this.accepted(input, importing ? "importSession" : "save", () => {
       const previous = this.expected(
@@ -939,8 +952,14 @@ export class SessionRepository {
       }
       if (importing) this.snapshots.invalidateNow(document.id);
       if (
+        (!importing ||
+          !previous?.document_json ||
+          fingerprint(
+            JSON.parse(String(previous.document_json)).contextTrajectory ?? []
+          ) === fingerprint(document.contextTrajectory ?? [])) &&
         previous?.document_json !== null &&
-        previous?.content_hash === fingerprint(document)
+        previous?.content_hash ===
+          fingerprint(importing ? normalizeDocument(document) : document)
       )
         return {
           id: document.id,
@@ -955,7 +974,7 @@ export class SessionRepository {
           )
           .run(document.id);
       }
-      return this.put(document, Number(previous?.revision ?? 0) + 1);
+      return this.put(document, Number(previous?.revision ?? 0) + 1, importing);
     });
   }
   async updateIndex(
@@ -1146,6 +1165,22 @@ export class SessionRepository {
         "请求记录损坏或过大，请清空当前会话记录"
       );
     return structuredClone(value) as unknown as SessionRequestSnapshotFile;
+  }
+  async readSnapshotHistory(id: string) {
+    const file = await this.readSnapshots(id);
+    const row = this.database
+      .prepare(
+        "SELECT json_extract(document_json, '$.contextTrajectory') AS entries FROM sessions WHERE id=?"
+      )
+      .get(id);
+    return {
+      attempts: file?.attempts ?? [],
+      entries: row?.entries
+        ? (JSON.parse(String(row.entries)) as NonNullable<
+            SessionDocument["contextTrajectory"]
+          >)
+        : [],
+    };
   }
   readSnapshots(id: string): Promise<SessionRequestSnapshotFile | null> {
     identity(id);
@@ -1351,7 +1386,7 @@ export class SessionRepository {
               revision: Number(row.revision),
               document: null,
             };
-          const document = normalizeDocument(
+          const document = normalizePortableDocument(
             JSON.parse(String(row.document_json))
           );
           if (document.id !== row.id)
@@ -1429,7 +1464,7 @@ export class SessionRepository {
               sourceRevision: value.revision,
               revision,
             });
-            if (value.document) this.put(value.document, revision);
+            if (value.document) this.put(value.document, revision, true);
             else {
               this.searchIndex.invalidate(value.id);
               db.prepare(

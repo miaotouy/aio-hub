@@ -252,6 +252,8 @@ export function visitSessionMessageNodes(
 /** Strip client reading position and transport metadata from authoritative content. */
 export function sessionContent(value: SessionDocument): SessionDocument {
   const session = structuredClone(value);
+  // Capture history has its own writer and never participates in editing baselines.
+  delete session.contextTrajectory;
   delete session.repositoryRevision;
   delete (session as unknown as Record<string, unknown>)._persistence;
   delete (session as unknown as Record<string, unknown>)._repositoryRevision;

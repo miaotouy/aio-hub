@@ -1,0 +1,237 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  ChatRequestAttemptSnapshot,
+  SnapshotSource,
+  ContextTrajectoryEntry,
+} from "./types/requestSnapshot";
+import type { ChatSessionDetail } from "./session";
+export function compareInputShape(
+  before: ChatRequestAttemptSnapshot,
+  after: ChatRequestAttemptSnapshot
+) {
+  const configurationChanges: string[] = [];
+  if (before.route.actualModelId !== after.route.actualModelId)
+    configurationChanges.push("实际模型变化");
+  if (before.route.actualProfileId !== after.route.actualProfileId)
+    configurationChanges.push("渠道配置身份变化");
+  if (
+    before.route.adapterId !== after.route.adapterId ||
+    before.route.providerType !== after.route.providerType
+  )
+    configurationChanges.push("请求协议变化");
+  if (before.route.cacheScopeFingerprint !== after.route.cacheScopeFingerprint)
+    configurationChanges.push("缓存范围配置变化");
+  const toolsChanged =
+    before.nativeToolsDigest?.schemaHash !==
+    after.nativeToolsDigest?.schemaHash;
+  const systemChanged =
+    before.topLevelSystem?.wireHash !== after.topLevelSystem?.wireHash;
+  const optionsChanged = before.promptOptionsHash !== after.promptOptionsHash;
+  if (toolsChanged) configurationChanges.push("工具定义变化");
+  if (optionsChanged) configurationChanges.push("输入配置变化");
+  let firstDiffIndex = 0;
+  while (
+    firstDiffIndex < Math.min(before.messages.length, after.messages.length) &&
+    before.messages[firstDiffIndex].role ===
+      after.messages[firstDiffIndex].role &&
+    before.messages[firstDiffIndex].wireHash ===
+      after.messages[firstDiffIndex].wireHash
+  )
+    firstDiffIndex++;
+  const boundaryEqual =
+    firstDiffIndex === before.messages.length &&
+    firstDiffIndex === after.messages.length;
+  const leadingEqual =
+    !toolsChanged &&
+    !systemChanged &&
+    !optionsChanged &&
+    configurationChanges.length === 0;
+  const summaryOnly =
+    before.captureQuality === "summaryOnly" ||
+    after.captureQuality === "summaryOnly";
+  const kind =
+    before.inputHash === after.inputHash
+      ? "equal"
+      : summaryOnly
+        ? "summary"
+        : leadingEqual &&
+            firstDiffIndex === before.messages.length &&
+            after.messages.length > before.messages.length
+          ? "append"
+          : leadingEqual &&
+              firstDiffIndex === after.messages.length &&
+              before.messages.length > after.messages.length
+            ? "shorten"
+            : "changed";
+  return {
+    kind,
+    firstDiffIndex,
+    boundaryEqual,
+    configurationChanges,
+    systemChanged,
+    toolsChanged,
+    optionsChanged,
+    summaryOnly,
+  } as const;
+}
+
+type Anchor = Pick<
+  ChatRequestAttemptSnapshot,
+  "attemptId" | "requestId" | "attemptIndex" | "assistantNodeIds" | "startedAt"
+>;
+export function trajectoryBaseline<T extends Anchor>(
+  records: T[],
+  current: Anchor & { triggerNodeId?: string },
+  nodes: ChatSessionDetail["nodes"]
+): T | undefined {
+  const eligible = records.filter(
+    (r) => r.attemptId !== current.attemptId && r.startedAt <= current.startedAt
+  );
+  const newest = (rows: T[]) =>
+    rows.reduce<T | undefined>(
+      (best, r) =>
+        !best ||
+        r.startedAt > best.startedAt ||
+        (r.startedAt === best.startedAt && r.attemptIndex > best.attemptIndex)
+          ? r
+          : best,
+      undefined
+    );
+  const retry = newest(
+    eligible.filter(
+      (r) =>
+        r.requestId === current.requestId &&
+        r.attemptIndex < current.attemptIndex
+    )
+  );
+  if (retry) return retry;
+  const byNode = new Map<string, T>();
+  for (const r of eligible)
+    if (r.requestId !== current.requestId)
+      for (const id of [r.requestId, ...r.assistantNodeIds]) {
+        const prev = byNode.get(id);
+        byNode.set(id, prev ? newest([prev, r])! : r);
+      }
+  const seen = new Set<string>();
+  for (
+    let id = current.triggerNodeId;
+    id && !seen.has(id);
+    id = nodes[id]?.parentId ?? undefined
+  ) {
+    const base = byNode.get(id);
+    if (base) return base;
+    seen.add(id);
+  }
+}
+
+export function trajectorySummary(
+  before: ChatRequestAttemptSnapshot,
+  after: ChatRequestAttemptSnapshot
+): string {
+  const shape = compareInputShape(before, after);
+  const notes = [...shape.configurationChanges];
+  if (shape.summaryOnly)
+    return [
+      ...notes,
+      before.inputHash === after.inputHash
+        ? "输入相同"
+        : "输入有变化，仅保留整体摘要",
+    ].join(" · ");
+  const systemFingerprint = (r: ChatRequestAttemptSnapshot) =>
+    r.messages
+      .filter((m) => m.role === "system" || m.role === "developer")
+      .map((m) => m.wireHash)
+      .join(":");
+  if (
+    shape.systemChanged ||
+    systemFingerprint(before) !== systemFingerprint(after)
+  )
+    notes.push("系统提示词变化");
+  const identity = (s: SnapshotSource) =>
+    JSON.stringify([s.sourceType, s.sourceId, s.occurrence]);
+  if (
+    before.captureQuality === "complete" &&
+    after.captureQuality === "complete"
+  ) {
+    const left = new Map(before.sources.map((s) => [identity(s), s]));
+    const right = new Set(after.sources.map(identity));
+    const removed = before.sources.filter(
+      (s) => s.sourceType === "session_history" && !right.has(identity(s))
+    ).length;
+    if (removed) notes.push(`移出 ${removed} 条历史消息`);
+    for (const [kind, label] of [
+      ["recall", "记忆"],
+      ["worldbook", "世界书"],
+    ] as const) {
+      const changes = after.sources.filter(
+        (s) =>
+          s.sourceType === kind &&
+          left.get(identity(s))?.contentHash !== s.contentHash
+      );
+      changes.push(
+        ...before.sources.filter(
+          (s) => s.sourceType === kind && !right.has(identity(s))
+        )
+      );
+      if (changes.length) {
+        const names = [
+          ...new Set(
+            changes
+              .map((s) => String(s.sourceName || s.sourceId || "").slice(0, 64))
+              .filter(Boolean)
+          ),
+        ].slice(0, 2);
+        notes.push(
+          `${label}变化 ${changes.length} 处${names.length ? "：" + names.join("、") : ""}`
+        );
+      }
+    }
+  }
+  if (shape.kind === "append")
+    notes.push(`追加 ${after.messages.length - before.messages.length} 条消息`);
+  else if (shape.kind === "shorten")
+    notes.push(
+      `末尾减少 ${before.messages.length - after.messages.length} 条消息`
+    );
+  else if (!shape.boundaryEqual && !notes.length)
+    notes.push(`第 ${shape.firstDiffIndex + 1} 条消息起有变化`);
+  return (
+    notes.join(" · ") || (shape.kind === "equal" ? "输入相同" : "输入有变化")
+  );
+}
+
+export function makeTrajectoryEntry(
+  attempt: ChatRequestAttemptSnapshot,
+  entries: ContextTrajectoryEntry[],
+  recent: ChatRequestAttemptSnapshot[],
+  nodes: ChatSessionDetail["nodes"]
+): ContextTrajectoryEntry {
+  const prior = entries.find((e) => e.attemptId === attempt.attemptId);
+  const known = new Map<string, Anchor>(recent.map((r) => [r.attemptId, r]));
+  for (const r of entries) known.set(r.attemptId, r);
+  const baselineId = prior
+    ? prior.baselineId
+    : trajectoryBaseline([...known.values()], attempt, nodes)?.attemptId;
+  const base = recent.find((r) => r.attemptId === baselineId);
+  return {
+    attemptId: attempt.attemptId,
+    requestId: attempt.requestId,
+    triggerNodeId: attempt.triggerNodeId,
+    assistantNodeIds: attempt.assistantNodeIds.filter(
+      (id) => id !== attempt.requestId
+    ),
+    attemptIndex: attempt.attemptIndex,
+    startedAt: attempt.startedAt,
+    model: attempt.route.actualModelId,
+    status: attempt.status,
+    ...(baselineId ? { baselineId } : {}),
+    summary:
+      prior?.summary ??
+      (base
+        ? trajectorySummary(base, attempt)
+        : baselineId
+          ? "对照请求仅剩摘要"
+          : "无可对照的请求"),
+  };
+}

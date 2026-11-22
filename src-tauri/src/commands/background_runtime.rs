@@ -856,6 +856,7 @@ pub async fn background_runtime_call(
             | "subAgents.sendMessage"
             | "sessions.list"
             | "sessions.readSnapshots"
+            | "sessions.readSnapshotHistory"
             | "sessions.prepareSnapshotCapture"
             | "sessions.reserveSnapshotAttempt"
             | "sessions.saveSnapshotAttempt"

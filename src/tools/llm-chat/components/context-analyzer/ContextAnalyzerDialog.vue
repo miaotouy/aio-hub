@@ -53,7 +53,7 @@
             />
           </el-tab-pane>
 
-          <el-tab-pane label="变化与缓存" name="changes">
+          <el-tab-pane label="上下文轨迹" name="changes">
             <ChangesAndCacheView
               :session-detail="sessionDetail"
               :node-id="nodeId"

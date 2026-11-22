@@ -53,6 +53,13 @@ export interface SessionRepositoryRpc {
     params: SessionCommand & { mutation: SessionTreeMutation };
     result: SessionTreeResult;
   };
+  "sessions.readSnapshotHistory": {
+    params: { id: string };
+    result: {
+      attempts: ChatRequestAttemptSnapshot[];
+      entries: NonNullable<ChatSessionDetail["contextTrajectory"]>;
+    };
+  };
   "sessions.readSnapshots": {
     params: { id: string };
     result: SessionRequestSnapshotFile | null;
@@ -107,6 +114,7 @@ export interface SessionRepositoryRpc {
 export const SESSION_REPOSITORY_METHODS = [
   "sessions.mutateTree",
   "sessions.readSnapshots",
+  "sessions.readSnapshotHistory",
   "sessions.prepareSnapshotCapture",
   "sessions.reserveSnapshotAttempt",
   "sessions.saveSnapshotAttempt",
@@ -139,6 +147,8 @@ export function createSessionRepositoryClient(
     mutateTree: (
       command: SessionRepositoryRpc["sessions.mutateTree"]["params"]
     ) => transport.call("sessions.mutateTree", command),
+    readSnapshotHistory: (id: string) =>
+      transport.call("sessions.readSnapshotHistory", { id }),
     readSnapshots: (id: string) =>
       transport.call("sessions.readSnapshots", { id }),
     prepareSnapshotCapture: (id: string) =>

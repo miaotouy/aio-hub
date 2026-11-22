@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { makeTrajectoryEntry } from "../../shared/chat/contextTrajectory";
+import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { SessionDatabase } from "./database";
 import type {
   SnapshotEpoch,
@@ -137,6 +139,13 @@ export class RequestSnapshotJournal {
         let state = this.indices.get(id);
         if (state?.epoch !== epoch) {
           state = { epoch, requests: new Map() };
+          // A restored process can resume a request whose heavy snapshots have been evicted.
+          for (const row of this.db
+            .prepare(
+              "SELECT json_extract(value, '$.requestId') AS request, max(json_extract(value, '$.attemptIndex')) AS idx FROM sessions, json_each(document_json, '$.contextTrajectory') WHERE sessions.id=? GROUP BY request"
+            )
+            .all(id))
+            state.requests.set(String(row.request), Number(row.idx));
           this.indices.set(id, state);
         }
         const file = this.readNow(id);
@@ -242,6 +251,29 @@ export class RequestSnapshotJournal {
             a.attemptId.localeCompare(b.attemptId)
         );
         while (attempts.length > SNAPSHOT_LIMITS.attempts) attempts.shift();
+        const row = this.db
+          .prepare("SELECT document_json FROM sessions WHERE id=?")
+          .get(frozen.sessionId)!;
+        const document = JSON.parse(
+          String(row.document_json)
+        ) as SessionDocument;
+        const entries = document.contextTrajectory ?? [];
+        const entry = makeTrajectoryEntry(
+          attempt,
+          entries,
+          previous,
+          document.nodes
+        );
+        const position = entries.findIndex(
+          (r) => r.attemptId === entry.attemptId
+        );
+        if (position < 0) entries.push(entry);
+        else entries[position] = entry;
+        this.db
+          .prepare(
+            "UPDATE sessions SET document_json=json_set(document_json, '$.contextTrajectory', json(?)) WHERE id=?"
+          )
+          .run(JSON.stringify(entries), frozen.sessionId);
         this.writeNow(frozen.sessionId, attempts);
       });
     });
@@ -276,6 +308,11 @@ export class RequestSnapshotJournal {
       this.ports.accepted({ id, operationId }, "clearRequestSnapshots", () => {
         this.exists(id);
         const epoch = this.invalidateNow(id);
+        this.db
+          .prepare(
+            "UPDATE sessions SET document_json=json_remove(document_json, '$.contextTrajectory') WHERE id=?"
+          )
+          .run(id);
         this.writeNow(id, []);
         return { id, epoch };
       });

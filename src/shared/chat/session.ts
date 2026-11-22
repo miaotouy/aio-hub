@@ -64,6 +64,7 @@ export interface ChatSessionIndex {
  * 聊天会话详情（重量级，包含完整消息树和历史记录）
  */
 export interface ChatSessionDetail {
+  contextTrajectory?: import("./types/requestSnapshot").ContextTrajectoryEntry[];
   repositoryRevision?: number;
   /**
    * 会话 ID，与索引中的 id 对应

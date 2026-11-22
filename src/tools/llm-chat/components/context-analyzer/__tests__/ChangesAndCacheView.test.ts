@@ -11,7 +11,7 @@ const { list } = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("../../../services/requestSnapshots", async () => {
   const { ref } = await import("vue");
   return {
-    requestSnapshots: { list },
+    requestSnapshots: { history: list },
     loadSnapshotSettings: vi.fn(),
     saveSnapshotSettings: vi.fn(),
     snapshotSettings: ref({ enabled: true, saveTextPreview: true }),
@@ -99,7 +99,7 @@ async function render(
 }
 
 async function renderSnapshots(records: ChatRequestAttemptSnapshot[]) {
-  list.mockResolvedValue(records);
+  list.mockResolvedValue({ attempts: records, entries: [] });
   const wrapper = mount(ChangesAndCacheView, {
     props: { sessionDetail, nodeId: "after-assistant", isActive: true },
     global: {

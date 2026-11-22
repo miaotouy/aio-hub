@@ -63,10 +63,10 @@ async function changed(operation: Promise<unknown>) {
   snapshotRevision.value++;
 }
 export const requestSnapshots = {
-  list: async (id: string) =>
+  history: async (id: string) =>
     inNative()
-      ? ((await backendSessionsClient.readSnapshots(id))?.attempts ?? [])
-      : browserSnapshots.list(id),
+      ? backendSessionsClient.readSnapshotHistory(id)
+      : { attempts: await browserSnapshots.list(id), entries: [] },
   prepare: (id: string): Promise<SnapshotEpoch> =>
     inNative()
       ? backendSessionsClient.prepareSnapshotCapture(id)

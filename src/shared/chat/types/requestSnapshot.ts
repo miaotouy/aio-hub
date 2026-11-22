@@ -77,6 +77,18 @@ export interface ChatRequestAttemptSnapshot {
   estimatedUsage?: TokenUsage;
   processingScope?: "server";
 }
+export interface ContextTrajectoryEntry {
+  attemptId: string;
+  requestId: string;
+  triggerNodeId?: string;
+  assistantNodeIds: string[];
+  attemptIndex: number;
+  startedAt: number;
+  model: string;
+  status: ChatRequestAttemptSnapshot["status"];
+  baselineId?: string;
+  summary: string;
+}
 export interface SessionRequestSnapshotFile {
   schemaVersion: 1;
   sessionId: string;

@@ -36,7 +36,7 @@ export async function prepareBackgroundRuntime(options: {
     output,
     cache,
   });
-  const inputs = await buildBackgroundWorkers(output);
+  const { inputs } = await buildBackgroundWorkers(output);
   await prepareNativePluginRuntime(output, target);
   await prepareDistilleryRuntime(output);
   return { bunVersion, target, inputs };
@@ -44,7 +44,7 @@ export async function prepareBackgroundRuntime(options: {
 
 export async function buildBackgroundWorkers(
   output: string
-): Promise<string[]> {
+): Promise<{ inputs: string[]; changed: boolean }> {
   const worker = await Bun.build({
     entrypoints: [path.join(root, "src", "background-runtime", "worker.ts")],
     metafile: true,
@@ -97,13 +97,19 @@ export async function buildBackgroundWorkers(
     throw new AggregateError(native.logs, "原生插件 Worker 构建失败");
   const results = [worker, javascript, native];
   // Publish only after all entrypoints compile, leaving the running backend intact on syntax errors.
-  for (const result of results)
-    for (const artifact of result.outputs)
-      await Bun.write(
-        path.join(output, path.basename(artifact.path)),
-        artifact
-      );
-  return [
+  let changed = false;
+  for (const result of results) {
+    for (const artifact of result.outputs) {
+      const filename = path.join(output, path.basename(artifact.path));
+      const previous = Bun.file(filename);
+      const bytes = Buffer.from(await artifact.arrayBuffer());
+      if ((await previous.exists()) && bytes.equals(await previous.bytes()))
+        continue;
+      await Bun.write(filename, bytes);
+      changed = true;
+    }
+  }
+  const inputs = [
     ...new Set(
       results.flatMap((result) =>
         Object.keys(result.metafile!.inputs).map((input) =>
@@ -112,4 +118,5 @@ export async function buildBackgroundWorkers(
       )
     ),
   ].filter((input) => !input.includes(path.sep + "node_modules" + path.sep));
+  return { inputs, changed };
 }

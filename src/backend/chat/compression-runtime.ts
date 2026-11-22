@@ -270,7 +270,7 @@ export class ChatCompressionRuntime {
     if (task.status === "cancelled") this.jobs.get(task.id)?.controller.abort();
     return task;
   }
-  shutdown() {
+  shutdown(reason?: "restart") {
     if (this.stopped) return this.stopped;
     this.closing = true;
     return (this.stopped = (async () => {
@@ -280,7 +280,10 @@ export class ChatCompressionRuntime {
         await this.backend.sessions.compressions.update(id, {
           status: "interrupted",
           result: { success: false, failureReason: "cancelled" },
-          error: "应用退出时压缩尚未完成，请重新发起",
+          error:
+            reason === "restart"
+              ? "后台重启时压缩尚未完成，请重新发起"
+              : "应用退出时压缩尚未完成，请重新发起",
         });
         job.controller.abort();
       }

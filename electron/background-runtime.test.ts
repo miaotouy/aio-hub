@@ -687,7 +687,10 @@ it("restarts once, drains the old process, and admits calls on the new generatio
   expect(runtime.restart()).toBe(restarting);
   const later = runtime.call(10, "runtime.ping", null);
   await flush();
-  expect(workers[0]!.postMessage).toHaveBeenCalledWith({ type: "shutdown" });
+  expect(workers[0]!.postMessage).toHaveBeenCalledWith({
+    type: "shutdown",
+    reason: "restart",
+  });
   expect(workers).toHaveLength(2);
   workers[1]!.ready();
   expect((await restarting).generation).toBe(2);

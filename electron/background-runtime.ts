@@ -621,9 +621,9 @@ export class BackgroundRuntime {
       pending.reject(error);
     }
   }
-  private stop(instance: Instance, graceful = false): Promise<void> {
+  private stop(instance: Instance, reason?: "restart" | "exit"): Promise<void> {
     if (instance.stopping) return instance.stopping;
-    const requestShutdown = graceful && instance.ready;
+    const requestShutdown = reason && instance.ready;
     instance.stopping = (async () => {
       this.rejectInstance(
         instance,
@@ -648,7 +648,11 @@ export class BackgroundRuntime {
       };
       if (requestShutdown) {
         try {
-          instance.worker.postMessage({ type: "shutdown" });
+          instance.worker.postMessage(
+            reason === "restart"
+              ? { type: "shutdown", reason }
+              : { type: "shutdown" }
+          );
           if (await wait(true)) return;
         } catch {
           /* Fall through to process termination. */
@@ -699,7 +703,7 @@ export class BackgroundRuntime {
       return Promise.reject(failure("RUNTIME_STOPPED", "应用正在退出"));
     if (this.restarting) return this.restarting;
     const task = (async () => {
-      if (this.instance) await this.stop(this.instance, true);
+      if (this.instance) await this.stop(this.instance, "restart");
       await this.ensure(true);
       return this.getStatus();
     })().finally(() => {
@@ -918,7 +922,7 @@ export class BackgroundRuntime {
     this.owners.clear();
     this.shutdownPromise = (async () => {
       try {
-        if (this.instance) await this.stop(this.instance, true);
+        if (this.instance) await this.stop(this.instance, "exit");
       } finally {
         try {
           await this.recovery;

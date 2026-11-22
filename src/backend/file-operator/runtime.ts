@@ -115,11 +115,18 @@ export function createFileOperatorTool(
   async function entries(
     directory: string,
     access: FileAccess,
-    context: ToolCallContext
+    context: ToolCallContext,
+    candidate?: (name: string, isDirectory: boolean) => boolean
   ) {
     await access.guard([directory]);
     const items = [];
-    for (const name of (await fs.readdir(directory)).sort()) {
+    // Discard names that cannot be returned or traversed before resolving their security policy.
+    const names = candidate
+      ? (await fs.readdir(directory, { withFileTypes: true }))
+          .filter((entry) => candidate(entry.name, entry.isDirectory()))
+          .map((entry) => entry.name)
+      : await fs.readdir(directory);
+    for (const name of names.sort()) {
       context.signal.throwIfAborted();
       const filename = path.join(directory, name);
       if (!(await access.security.allowsChild(filename))) continue;
@@ -482,10 +489,17 @@ export function createFileOperatorTool(
               "i"
             );
           const hits: JsonValue[] = [];
+          const candidate = (name: string, isDirectory: boolean) =>
+            (recursive && isDirectory) || expression.test(name);
           const stack = [real];
           while (stack.length && hits.length < limit) {
             const directory = stack.pop()!;
-            for (const entry of await entries(directory, access, context)) {
+            for (const entry of await entries(
+              directory,
+              access,
+              context,
+              candidate
+            )) {
               if (expression.test(entry.name))
                 hits.push({
                   name: entry.name,

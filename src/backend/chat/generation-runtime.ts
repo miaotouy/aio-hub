@@ -446,12 +446,12 @@ export class ChatGenerationRuntime {
       value.cursor as unknown as ChatGenerationCursor | undefined
     );
   }
-  shutdown(): Promise<void> {
+  shutdown(reason?: "restart"): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
     this.unsubscribe();
     return (this.stopping = (async () => {
-      await this.singleNodes.shutdown();
+      await this.singleNodes.shutdown(reason);
       await Promise.allSettled(this.accepting);
       await this.pumping;
       await Promise.allSettled(

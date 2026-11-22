@@ -647,14 +647,20 @@ export class ChatGenerationSessionRuntime {
       }
     }).then(() => lane.disposed);
   }
-  shutdown(): Promise<void> {
+  shutdown(reason?: "restart"): Promise<void> {
     if (this.stopping) return this.stopping;
     this.lifetime.abort();
     return (this.stopping = (async () => {
       // Capture terminal drafts before abort handlers can close partial nodes as complete.
       // Already admitted writes remain ordered ahead of these terminal checkpoints.
       const interrupt = (lane: Lane) =>
-        this.settle(lane, "interrupted", "应用已退出，本次生成已中断");
+        this.settle(
+          lane,
+          "interrupted",
+          reason === "restart"
+            ? "后台已重启，本次生成已中断"
+            : "应用已退出，本次生成已中断"
+        );
       const settling = Promise.allSettled(
         [...this.lanes.values()].map(interrupt)
       );

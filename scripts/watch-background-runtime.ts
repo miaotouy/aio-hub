@@ -66,10 +66,10 @@ export function watchBackgroundRuntime(
     }
     for (const [directory, recursive] of directories) {
       if (watchers.has(directory)) continue;
-      const watcher = watch(directory, { recursive }, (_event, filename) => {
+      const watcher = watch(directory, { recursive }, (event, filename) => {
         if (filename) {
-          if (!recursive && !inputs.has(path.resolve(directory, filename)))
-            return;
+          const knownInput = inputs.has(path.resolve(directory, filename));
+          if (!recursive && !knownInput) return;
           const parts = filename.split(/[\\/]/);
           if (
             parts.some((part) =>
@@ -86,9 +86,12 @@ export function watchBackgroundRuntime(
           )
             return;
           if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(filename)) return;
+          // Bun on Windows reports readdir as a change to the directory itself.
+          // Keep directory renames so moving a tree or restoring missing imports still rebuilds.
           if (
-            path.extname(filename) &&
-            !/\.(?:[cm]?[jt]sx?|json)$/.test(filename)
+            !knownInput &&
+            !/\.(?:[cm]?[jt]sx?|json)$/.test(filename) &&
+            (event !== "rename" || path.extname(filename))
           )
             return;
         }
@@ -104,9 +107,10 @@ export function watchBackgroundRuntime(
     building = true;
     dirty = false;
     try {
-      const next = await buildBackgroundWorkers(output);
+      const { inputs: next, changed } = await buildBackgroundWorkers(output);
       if (!closed) {
         updateWatchers(next);
+        if (!changed) return;
         await Bun.write(path.join(output, ".dev-revision"), String(Date.now()));
         console.info("[Backend] 构建完成，正在重启后端");
       }

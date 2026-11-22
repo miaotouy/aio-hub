@@ -88,7 +88,7 @@ export type BackgroundWorkerMessage =
   | HostServiceRequest;
 export type BackgroundHostMessage =
   | HostServiceResponse
-  | { type: "shutdown" }
+  | { type: "shutdown"; reason?: "restart" }
   | {
       type: "request";
       request: BackgroundJsRuntimeRequest;

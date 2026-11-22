@@ -1547,7 +1547,7 @@ export class BackgroundRuntimeServices {
       );
     }
   }
-  shutdown(): Promise<void> {
+  shutdown(reason?: "restart"): Promise<void> {
     return (this.stopping ??= (async () => {
       // Release held archive file scopes before draining operations queued behind their asset owner.
       await this.backend?.repositoryArchives.shutdown();
@@ -1555,9 +1555,9 @@ export class BackgroundRuntimeServices {
       this.probeDrafts.clear();
       await this.http?.shutdown();
       await this.subAgents?.shutdown();
-      await this.chatCompressions?.shutdown();
-      await this.chatGenerations?.shutdown();
-      await this.chatSingleNodes?.shutdown();
+      await this.chatCompressions?.shutdown(reason);
+      await this.chatGenerations?.shutdown(reason);
+      await this.chatSingleNodes?.shutdown(reason);
       await this.chatContexts?.shutdown();
       await this.chatAttachmentText?.shutdown();
       await this.chatTokens?.shutdown();
@@ -1574,7 +1574,7 @@ export class BackgroundRuntimeServices {
       await Promise.all([
         this.tasks?.shutdown(),
         this.contexts?.shutdown(),
-        this.backend?.shutdown(),
+        this.backend?.shutdown(reason),
         this.assets?.shutdown(),
       ]);
       // Import/export tasks drain before their shared worldbook repository closes.

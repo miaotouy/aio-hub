@@ -656,11 +656,11 @@ export class ChatSingleNodeRuntime {
       handleNodeError: response.handleNodeError,
     };
   }
-  shutdown() {
+  shutdown(reason?: "restart") {
     if (this.stopping) return this.stopping;
     for (const flush of this.scopes.values()) flush();
     return (this.stopping = (async () => {
-      await this.backend.chatSessions.shutdown();
+      await this.backend.chatSessions.shutdown(reason);
       await Promise.all([...this.scopes.keys()].map((dispose) => dispose()));
     })());
   }

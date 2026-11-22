@@ -1811,7 +1811,7 @@ export class BackendServices {
       }
     }
   }
-  async shutdown() {
+  async shutdown(reason?: "restart") {
     this.contextLifetime.abort();
     this.repositoryAccess.stop();
     const failures: unknown[] = [];
@@ -1826,7 +1826,7 @@ export class BackendServices {
       () => this.startup.shutdown(),
       () => this.vcpRuntime.shutdown(),
       () => this.vcpEmoticons.shutdown(),
-      () => this.chatSessions.shutdown(),
+      () => this.chatSessions.shutdown(reason),
       () => this.tools.shutdown(),
       () => this.distilleryExecution.shutdown(),
       () => this.distilleryCloud.shutdown(),

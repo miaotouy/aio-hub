@@ -281,13 +281,14 @@ it("cancels after admitted deltas drain and disposes resources outside the sessi
   b.scope.publishDelta(partStart("b"));
   b.scope.publishDelta(delta("b", "survived"));
   await b.scope.flush();
-  await runtime.shutdown();
+  await runtime.shutdown("restart");
   const result = await saved();
   expect(result.nodes.a).toMatchObject({
     content: textMessageParts("partial"),
     status: "error",
   });
   expect(result.nodes.b).toMatchObject({
+    metadata: { error: "后台已重启，本次生成已中断" },
     content: textMessageParts("survived"),
     status: "error",
   });

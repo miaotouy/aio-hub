@@ -193,7 +193,7 @@ const heartbeat = setInterval(
   () => write({ type: "heartbeat", at: Date.now() }),
   BACKGROUND_HEARTBEAT_INTERVAL_MS
 );
-function shutdown(code = 0): Promise<void> {
+function shutdown(code = 0, reason?: "restart"): Promise<void> {
   if (stopping) return stopping;
   closing = true;
   clearInterval(heartbeat);
@@ -201,7 +201,7 @@ function shutdown(code = 0): Promise<void> {
   changedRuns.clear();
   stopping = (async () => {
     try {
-      await services?.shutdown();
+      await services?.shutdown(reason);
     } catch {
       code = 1;
     }
@@ -222,7 +222,7 @@ function receive(message: unknown) {
     throw new TypeError("Invalid worker frame");
   const frame = message as Record<string, unknown>;
   if (frame.type === "shutdown") {
-    void shutdown();
+    void shutdown(0, frame.reason === "restart" ? "restart" : undefined);
     return;
   }
   if (frame.type === "host-response") {

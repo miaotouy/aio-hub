@@ -98,6 +98,12 @@ export interface FileSearchHit {
   size: number;
 }
 
+export type FileContentMatch = {
+  relativePath: string;
+  lineNumber: number;
+  snippet: string;
+};
+
 /** 搜索文件参数 */
 export interface SearchFilesParams {
   directoryPath: string;

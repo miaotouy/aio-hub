@@ -298,3 +298,51 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     agentCallable: true,
   },
 ] satisfies ToolMethodDescriptor[];
+
+/** Methods available from the shared desktop backend, beyond the compatibility registry. */
+export const backendFileOperatorMethods: ToolMethodDescriptor[] = [
+  ...fileOperatorMethods,
+  {
+    name: "search_content",
+    displayName: "搜索文件内容",
+    description:
+      "递归搜索目录内的 UTF-8 文本，按字面匹配并返回相对路径、行号和片段。默认遵循 .gitignore，跳过隐藏项、依赖目录和二进制。优先选择具体目录或扩展名；达到扫描或结果上限时会提示。",
+    parameters: [
+      {
+        name: "directoryPath",
+        type: "string",
+        required: true,
+        description: "搜索起始目录的绝对路径",
+      },
+      {
+        name: "query",
+        type: "string",
+        required: true,
+        description: "单行字面文本（1–256 字符），正则符号按原样匹配",
+      },
+      {
+        name: "extensions",
+        type: "array",
+        description:
+          '可选文件扩展名列表，例如 ["ts", "vue"]；省略时搜索所有文本类型',
+      },
+      {
+        name: "caseSensitive",
+        type: "boolean",
+        description: "区分大小写，默认 false",
+      },
+      {
+        name: "includeHidden",
+        type: "boolean",
+        description: "包含隐藏文件和目录，仍遵循忽略规则，默认 false",
+      },
+      {
+        name: "maxResults",
+        type: "number",
+        description: "最大返回匹配行数（1–100），默认 40",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+];

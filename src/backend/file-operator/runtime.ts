@@ -15,7 +15,7 @@ import {
 import type { ToolCallContext, ToolService } from "../tools/types";
 import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
-import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
+import { backendFileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
 import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
@@ -30,6 +30,7 @@ import {
 } from "./file-access";
 import { relocate, publishFile } from "./transfer";
 import { createDirectory } from "./directory";
+import { searchFileContent } from "./search-content";
 import { FileReplacementJournals } from "./transfer-journal";
 import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
@@ -450,6 +451,15 @@ export function createFileOperatorTool(
             method === "copy_file" ? "文件复制已完成" : "文件移动已完成",
             { sourcePath: filename, targetPath: targets[1] }
           );
+        case "search_content": {
+          const search = await searchFileContent(
+            real,
+            args,
+            access,
+            context.signal
+          );
+          return result(`正文搜索命中 ${search.matches.length} 行`, search);
+        }
         case "search_files": {
           const pattern = text(args.pattern, "搜索模式").trim();
           if (!pattern) fail("INVALID_ARGUMENTS", "请输入搜索模式");
@@ -511,7 +521,7 @@ export function createFileOperatorTool(
         if (!ports.replacementJournals) await replacementJournals.close();
       }
     },
-    methods: fileOperatorMethods.map((metadata) => ({
+    methods: backendFileOperatorMethods.map((metadata) => ({
       metadata: {
         ...metadata,
         ...(metadata.name === "read_file"

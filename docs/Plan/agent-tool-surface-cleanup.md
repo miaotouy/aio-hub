@@ -10,7 +10,7 @@
 
 | 待办 | 旧入口 | 去向与保留项 |
 | --- | --- | --- |
-| [x] | `directory-tree`、`dir-search` | 目录结构和内容检索用文件工具或已授权的搜索命令。跨文件替换保留手动预览；Agent 使用已有补丁能力逐项修改。 |
+| [x] | `directory-tree`、`dir-search` | 目录结构和文件名查询使用本地文件操作器；跨文件正文查询使用后台 `search_content`，沿用文件访问权限。跨文件替换保留手动预览；Agent 使用已有补丁能力逐项修改。 |
 | [x] | `git-analyzer` | 分支、作者提交、提交详情与 diff 交给受管 Git 命令；图形分析工作台保留。提交、推送不随只读能力迁移授权。 |
 | [x] | `ffmpeg-tools` | 通用 FFmpeg 命令、管道和 ffprobe 查询退出 Agent 专用目录。确认目标环境中可执行程序的可用性；应用自带的媒体处理、产物入库和手动预设继续由原业务负责。 |
 | [x] | `content-deduplicator`、`directory-janitor` | 查重、扫描可用只读脚本；交互筛选、清理预览和回收留工作台。旧 `scanAndCleanup` 退役，批量删除不转写成默认 Shell 动作。 |

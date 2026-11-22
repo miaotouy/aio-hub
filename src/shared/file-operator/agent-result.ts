@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { formatBytes } from "../../utils/fileUtils";
 import { formatDateTime } from "../../utils/time";
-import type { FileEntry, FileOperationResult, FileSearchHit } from "./types";
+import type {
+  FileContentMatch,
+  FileEntry,
+  FileOperationResult,
+  FileSearchHit,
+} from "./types";
 
 const cell = (value: string) =>
   value.replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ↵ ");
@@ -70,6 +75,19 @@ export function presentFileOperationResult(
               " | " +
               date(entry.modified) +
               " |"
+          )
+        );
+    } else if (Array.isArray(data.matches)) {
+      lines.push("搜索目录：" + data.directoryPath);
+      if (!data.matches.length) lines.push("未找到匹配行。");
+      else
+        lines.push(
+          "",
+          "| 路径 | 行号 | 匹配片段 |",
+          "| --- | --- | --- |",
+          ...data.matches.map(
+            (hit: FileContentMatch) =>
+              `| ${cell(hit.relativePath)} | ${hit.lineNumber} | ${cell(hit.snippet)} |`
           )
         );
     } else if (Array.isArray(data.hits)) {

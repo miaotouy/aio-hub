@@ -7,7 +7,7 @@ import type {
 } from "../../shared/runtime/tools";
 import type { OperationLogEntry } from "../../shared/file-operator/types";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
-import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
+import { backendFileOperatorMethods } from "../../shared/tools/file-operator-methods";
 
 /** Clearing hides only records settled in that snapshot; in-flight calls remain observable. */
 export interface FileTaskAuditPosition {
@@ -17,7 +17,7 @@ export interface FileTaskAuditPosition {
 const settled = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
 const labels = new Map(
-  fileOperatorMethods.map((method) => [
+  backendFileOperatorMethods.map((method) => [
     method.name,
     method.displayName ?? method.name,
   ])

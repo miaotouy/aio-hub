@@ -199,6 +199,97 @@ it("filters blocked or unapproved descendants in directory reads and bounded rec
     "visible.txt",
   ]);
 });
+it("searches literal text with file and ignore filters and presents read_file locations to the agent", async () => {
+  await fs.mkdir(file("sub"));
+  await fs.mkdir(file("node_modules"));
+  for (const [name, data] of [
+    [".gitignore", "*.omit.ts\n"],
+    ["sub/.gitignore", "!keep.omit.ts\n"],
+    ["sub/keep.omit.ts", "first\r\nA+B? | yes\r\n"],
+    ["sub/skip.omit.ts", "a+b?"],
+    ["node_modules/dependency.ts", "a+b?"],
+    ["unrelated.ts", "abbb"],
+    ["picture.ts", "a+b?\0"],
+    [".hidden.ts", "a+b?"],
+    ["note.md", "a+b?"],
+  ])
+    await fs.writeFile(file(name), data);
+  const search = { directoryPath: allowed, query: "a+b?", extensions: [".TS"] };
+  const result = await invoke("search_content", search);
+  expect(result.data).toMatchObject({
+    directoryPath: allowed,
+    matches: [
+      {
+        relativePath: "sub/keep.omit.ts",
+        lineNumber: 2,
+        snippet: "A+B? | yes",
+      },
+    ],
+    stopReason: null,
+  });
+  expect(result.content[0].text).toContain(
+    "| sub/keep.omit.ts | 2 | A+B? \\| yes |"
+  );
+  const exact = await invoke("search_content", {
+    ...search,
+    caseSensitive: true,
+    includeHidden: true,
+  });
+  expect(exact.data.matches).toEqual([
+    { relativePath: ".hidden.ts", lineNumber: 1, snippet: "a+b?" },
+  ]);
+});
+it("filters restricted descendants and links, while allowing an explicitly approved search root", async () => {
+  await fs.mkdir(file("private"));
+  await fs.writeFile(file("private/hit.txt"), "needle private");
+  await fs.writeFile(file("hidden.txt"), "needle blocked");
+  await fs.writeFile(file("public.txt"), "needle public");
+  const outside = path.join(root, "other");
+  await fs.mkdir(outside);
+  await fs.writeFile(path.join(outside, "outside.txt"), "needle outside");
+  policy.allowedDirectories.push(outside);
+  await fs.symlink(outside, file("link"), "junction");
+  policy.blackListRules = [
+    { path: file("private"), type: "approve" },
+    { path: file("hidden.txt"), type: "block" },
+  ];
+  const result = await invoke("search_content", {
+    directoryPath: allowed,
+    query: "needle",
+  });
+  expect(result.data.matches).toEqual([
+    { relativePath: "public.txt", lineNumber: 1, snippet: "needle public" },
+  ]);
+  expect(approval).not.toHaveBeenCalled();
+  const approved = await invoke("search_content", {
+    directoryPath: file("private"),
+    query: "needle",
+  });
+  expect(approval).toHaveBeenCalledTimes(1);
+  expect(approved.data.matches[0].snippet).toBe("needle private");
+});
+it("reports partial content results and caps reads even for a search with no matches", async () => {
+  await fs.writeFile(file("hits.txt"), "needle\nneedle\n");
+  const search = { directoryPath: allowed, query: "needle", maxResults: 1 };
+  const partial = await invoke("search_content", search);
+  expect(partial.data).toMatchObject({
+    matches: [{ relativePath: "hits.txt", lineNumber: 1 }],
+    stopReason: "results",
+  });
+  expect(partial.data.warnings).toHaveLength(1);
+
+  const MiB = 1024 ** 2;
+  policy.maxFileSize = 2 * MiB;
+  await fs.writeFile(file("first.dat"), Buffer.alloc(2 * MiB, "x"));
+  for (let index = 0; index < 32; index++)
+    await fs.link(file("first.dat"), file(`copy-${index}.dat`));
+  const empty = await invoke("search_content", {
+    ...search,
+    extensions: ["dat"],
+  });
+  expect(empty.data).toMatchObject({ matches: [], stopReason: "bytes" });
+  expect(empty.data.warnings).toHaveLength(1);
+});
 it("copies directories, moves files and rejects blocked nested paths before publishing a destination", async () => {
   await fs.mkdir(file("source"));
   await fs.writeFile(file("source/note.txt"), "original");

@@ -13,6 +13,13 @@ type Tools = Pick<
 >;
 export function createBackendCanvasProjectsClient(tools: Tools) {
   return {
+    emptyTrash: (operationIds: string[]) =>
+      tools.execute<number>(
+        "web-canvas",
+        "empty_canvas_trash",
+        { operationIds },
+        { operationId: crypto.randomUUID() }
+      ),
     recoveryLocation: (taskId: string) =>
       tools.query<string | null>(
         "web-canvas",

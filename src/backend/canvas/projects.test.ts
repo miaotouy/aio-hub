@@ -104,6 +104,48 @@ it("creates all binary template files, an initial checkpoint and durable exactly
     )
   ).rejects.toMatchObject({ code: "CANVAS_OPERATION_CONFLICT" });
 });
+it("empties only confirmed deletions and keeps a restored project and a later deletion", async () => {
+  const { projects } = owner();
+  async function discard() {
+    const {
+      receipt: { canvasId },
+    } = await create(projects);
+    const deletion = crypto.randomUUID();
+    await projects.change(
+      deletion,
+      {
+        canvasId,
+        action: "delete",
+        expectedRevision: (await projects.read(canvasId)).revision,
+      },
+      signal()
+    );
+    return { canvasId, deletion };
+  }
+  const a = await discard(),
+    b = await discard(),
+    c = await discard();
+  const location = (await projects.recoveryLocation(a.deletion))!;
+  const bRecord = (await projects.list()).recovery.find(
+    (r) => r.operationId === b.deletion
+  )!;
+  await projects.restore(
+    crypto.randomUUID(),
+    { operationId: b.deletion, expectedRevision: bRecord.revision! },
+    signal()
+  );
+  expect(await projects.emptyTrash([a.deletion, b.deletion], signal())).toBe(1);
+  await expect(fs.stat(location)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await fs.readFile(path.join(projectPath(b.canvasId), "main.html"), "utf8")
+  ).toContain("test.bin");
+  expect((await projects.list()).recovery.map((r) => r.operationId)).toContain(
+    c.deletion
+  );
+  expect(
+    (await projects.list()).recovery.map((r) => r.operationId)
+  ).not.toContain(a.deletion);
+});
 it("distinguishes template sources and rejects same-byte replacements at the selected template version", async () => {
   await template(path.join(root, "canvases/templates/user"));
   const o = owner(),

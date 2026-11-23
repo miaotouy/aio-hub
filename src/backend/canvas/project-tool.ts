@@ -84,6 +84,34 @@ export function canvasProjectMethods(projects: CanvasProjects): ToolMethod[] {
       },
       invoke: async (args) => wire(await projects.read(text(args, "canvasId"))),
     },
+    {
+      completionBound: true,
+      metadata: {
+        name: "empty_canvas_trash",
+        displayName: "清空画布回收站",
+        agentCallable: false,
+        parameters: [{ name: "operationIds", type: "array", required: true }],
+        returnType: "number",
+      },
+      summarizeRequest: () => null,
+      invoke: async (args, context) => {
+        if (context.agent)
+          throw new ToolRuntimeError(
+            "CANVAS_USER_ACTION_REQUIRED",
+            "请在画布回收站确认清空"
+          );
+        const ids = args.operationIds;
+        if (
+          !Array.isArray(ids) ||
+          !ids.every((id): id is string => typeof id === "string")
+        )
+          throw new ToolRuntimeError(
+            "CANVAS_ARGUMENT_INVALID",
+            "请选择已删除的画布"
+          );
+        return projects.emptyTrash(ids, context.signal);
+      },
+    },
     ...[
       "create_canvas_project",
       "change_canvas_project",

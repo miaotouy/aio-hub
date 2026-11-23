@@ -25,7 +25,6 @@ import type { CanvasTemplateOption } from "@/shared/canvas/projects";
 import type { CanvasMetadata } from "../../../../shared/canvas/metadata";
 import { reportCanvasError } from "@/tools/web-canvas/utils/reportError";
 import { customMessage } from "@/utils/customMessage";
-import { formatDateTime } from "@/utils/time";
 
 const visible = defineModel<boolean>({ required: true });
 
@@ -65,10 +64,12 @@ const filteredTemplates = computed(() => {
   return templates.value.filter((t) => t.category === activeCategory.value);
 });
 
+const nameEdited = ref(false);
+function selectTemplate(template: CanvasTemplateOption) {
+  selectedTemplateId.value = template.key;
+  if (!nameEdited.value) title.value = store.suggestCanvasName(template.name);
+}
 const handleOpen = async () => {
-  if (!title.value)
-    title.value = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
-
   // 加载模板
   try {
     const result = await backendCanvasProjectsClient.templates();
@@ -91,6 +92,10 @@ const handleOpen = async () => {
   ) {
     selectedTemplateId.value = templates.value[0].key;
   }
+  const selected = templates.value.find(
+    (item) => item.key === selectedTemplateId.value
+  );
+  if (selected && !store.pendingCreation) selectTemplate(selected);
 
   nextTick(() => {
     titleInputRef.value?.focus();
@@ -126,6 +131,7 @@ const handleCreate = async () => {
       emit("created", metadata);
       visible.value = false;
       title.value = "";
+      nameEdited.value = false;
     }
   } catch (error) {
     reportCanvasError(error, "创建画布失败");
@@ -162,6 +168,7 @@ const handleCreate = async () => {
         <el-input
           ref="titleInputRef"
           v-model="title"
+          @input="nameEdited = !!title.trim()"
           :disabled="isCreating || !!store.pendingCreation"
           placeholder="输入画布标题..."
           @keyup.enter="handleCreate"
@@ -191,9 +198,7 @@ const handleCreate = async () => {
             class="template-card"
             :class="{ active: selectedTemplateId === template.key }"
             @click="
-              !isCreating &&
-              !store.pendingCreation &&
-              (selectedTemplateId = template.key)
+              !isCreating && !store.pendingCreation && selectTemplate(template)
             "
           >
             <div class="template-icon">
@@ -298,7 +303,7 @@ const handleCreate = async () => {
 
 .template-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   max-height: 400px;
   overflow-y: auto;
@@ -354,6 +359,7 @@ const handleCreate = async () => {
 }
 
 .template-name {
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 500;
   color: var(--el-text-color-primary);
@@ -369,9 +375,7 @@ const handleCreate = async () => {
 .template-desc {
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .check-mark {

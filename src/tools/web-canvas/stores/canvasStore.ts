@@ -26,6 +26,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { Command } from "@/platform/native/shell";
 import { revealItemInDir } from "@/platform/native/opener";
+import { openCanvasPreviewWindow } from "../composables/useCanvasWindowManager";
 import { useCanvasStorage } from "../composables/useCanvasStorage";
 
 import { backendCanvasProjectsClient } from "@/services/backend-canvas-projects-client";
@@ -297,7 +298,13 @@ export const useCanvasStore = defineStore("canvas", () => {
     await loadCanvasList();
   }
 
-  async function createCanvas(title: string, template?: CanvasTemplateOption) {
+  function suggestCanvasName(templateName: string) {
+    const names = new Set(canvasList.value.map((item) => item.metadata.name));
+    let name = templateName;
+    for (let n = 2; names.has(name); n++) name = `${templateName} ${n}`;
+    return name;
+  }
+  async function createCanvas(title?: string, template?: CanvasTemplateOption) {
     if (!pendingCreation.value) {
       const selected =
         template ??
@@ -306,7 +313,7 @@ export const useCanvasStore = defineStore("canvas", () => {
         );
       if (!selected) throw new Error("默认模板缺失，请在画布面板检查模板资源");
       pendingCreation.value = {
-        name: title,
+        name: title ?? suggestCanvasName(selected.name),
         templateKey: selected.key,
         templateRevision: selected.revision,
       };
@@ -387,13 +394,7 @@ export const useCanvasStore = defineStore("canvas", () => {
       await openCanvas(canvasId);
     }
 
-    // 2. 发送总线事件
-    window.dispatchEvent(
-      new CustomEvent("canvas:request-window", {
-        detail: { canvasId },
-      })
-    );
-    logger.info("已请求打开预览窗口", { canvasId });
+    await openCanvasPreviewWindow(canvasId);
   }
 
   /**
@@ -403,7 +404,7 @@ export const useCanvasStore = defineStore("canvas", () => {
     const snapshot = await backendCanvasProjectsClient.read(canvasId);
     try {
       await ElMessageBox.confirm(
-        `删除画布「${snapshot.metadata.name}」？项目将保留在恢复目录。`,
+        `将画布「${snapshot.metadata.name}」移到回收站？`,
         "删除画布",
         {
           confirmButtonText: "删除",
@@ -550,6 +551,32 @@ export const useCanvasStore = defineStore("canvas", () => {
     await refreshProjectsAfterReceipt();
     return true;
   }
+  async function emptyTrash() {
+    const ids =
+      projectCatalog.value?.recovery
+        .filter((item) => item.status === "deleted")
+        .map((item) => item.operationId) ?? [];
+    if (!ids.length) return 0;
+    try {
+      await ElMessageBox.confirm(
+        `永久删除回收站中的 ${ids.length} 个画布及其文件？清空后无法恢复。`,
+        "清空回收站",
+        {
+          lockScroll: false,
+          type: "warning",
+          confirmButtonText: "永久删除",
+          cancelButtonText: "取消",
+        }
+      );
+    } catch {
+      return 0;
+    }
+    try {
+      return await backendCanvasProjectsClient.emptyTrash(ids);
+    } finally {
+      await loadCanvasList();
+    }
+  }
   async function inspectRecovery(recovery: CanvasProjectRecovery) {
     const location = await backendCanvasProjectsClient.recoveryLocation(
       recovery.operationId
@@ -621,6 +648,8 @@ export const useCanvasStore = defineStore("canvas", () => {
     loadCanvasList,
     projectCatalog,
     pendingCreation,
+    suggestCanvasName,
+    emptyTrash,
     restoreProject,
     inspectRecovery,
     rebuildIndex,

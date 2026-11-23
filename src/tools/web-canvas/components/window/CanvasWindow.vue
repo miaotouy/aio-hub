@@ -59,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, useAttrs, computed } from "vue";
+import { ref, watch, onMounted, computed } from "vue";
 import { getCurrentWebviewWindow } from "@/platform/native/webview-window";
 import { useCanvasStore } from "../../stores/canvasStore";
 import { useCanvasStateConsumer } from "../../composables/useCanvasStateConsumer";
@@ -76,47 +76,21 @@ import { backendCanvasRuntimeClient } from "@/services/backend-canvas-runtime-cl
 import type { CanvasPreviewMessage } from "./CanvasPreviewPane.vue";
 
 const logger = createModuleLogger("Canvas/Window");
-const attrs = useAttrs();
+const props = defineProps<{ canvasId: string }>();
 const previewOwner = crypto.randomUUID();
 let reportSequence = 0,
   reportsInFlight = 0;
 const runtimeReportError = ref("");
 
 // 1. 状态同步消费者
-const activeCanvasId = ref<string | null>(
-  (attrs["canvas-id"] as string) || null
-);
+const activeCanvasId = computed(() => props.canvasId);
 const {
   error: fileStateError,
   refresh: refreshFiles,
-  activeCanvasId: syncedId,
-  lastFileChangeTimestamp,
   previewOverrides,
   previewRevision,
   previewEntryFile,
 } = useCanvasStateConsumer(() => activeCanvasId.value);
-
-// 调试日志：检查状态来源
-onMounted(() => {
-  logger.info("CanvasWindow 挂载检查", {
-    attrs: attrs,
-    syncedId: syncedId.value,
-    canvasIdAttr: attrs["canvas-id"],
-  });
-});
-
-// 优先使用同步 ID，如果没有则尝试从 attrs 获取（兼容嵌入模式）
-watch(
-  [syncedId, () => attrs["canvas-id"]],
-  ([sId, aId]) => {
-    const finalId = (aId as string) || sId || null;
-    if (finalId !== activeCanvasId.value) {
-      logger.info("CanvasWindow ID 更新", { sId, aId, finalId });
-      activeCanvasId.value = finalId;
-    }
-  },
-  { immediate: true }
-);
 
 // 2. 存储访问
 const storage = useCanvasStorage();
@@ -221,9 +195,9 @@ watch(
   { immediate: true }
 );
 
-// 监听文件变更通知，自动刷新预览
-watch(lastFileChangeTimestamp, () => {
-  refreshPreview();
+// 文件通知由所有窗口共享；仅当前项目版本变化时重新载入 iframe。
+watch(previewRevision, (revision) => {
+  if (revision) refreshPreview();
 });
 
 function handleConsoleMessage(payload: CanvasPreviewMessage) {

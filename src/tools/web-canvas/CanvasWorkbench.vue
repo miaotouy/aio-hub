@@ -15,8 +15,9 @@
 -->
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import { computed, ref, onMounted, onUnmounted } from "vue";
 import {
+  Trash2,
   Plus,
   Search,
   LayoutGrid,
@@ -88,7 +89,7 @@ const handleOpenCanvas = async (id: string) => {
 const handleDeleteCanvas = async (id: string) => {
   try {
     if (await store.deleteCanvas(id))
-      customMessage.success("画布已删除，可在恢复记录中找回");
+      customMessage.success("画布已移到回收站");
   } catch (error) {
     reportCanvasError(error, "删除画布失败");
   }
@@ -147,6 +148,32 @@ const handleInspectRecovery = async (recovery: CanvasProjectRecovery) => {
     reportCanvasError(error, "查看恢复文件失败");
   }
 };
+const recoveryGroups = computed(() => {
+  const records = store.projectCatalog?.recovery ?? [];
+  return [
+    {
+      title: "已删除的画布",
+      items: records.filter((r) => r.status === "deleted"),
+    },
+    {
+      title: "其他恢复记录",
+      items: records.filter((r) => r.status !== "deleted"),
+    },
+  ];
+});
+const clearingTrash = ref(false);
+async function handleEmptyTrash() {
+  if (clearingTrash.value) return;
+  clearingTrash.value = true;
+  try {
+    const removed = await store.emptyTrash();
+    if (removed) customMessage.success(`已永久删除 ${removed} 个画布`);
+  } catch (error) {
+    reportCanvasError(error, "清空回收站失败");
+  } finally {
+    clearingTrash.value = false;
+  }
+}
 const handleRebuildIndex = async () => {
   try {
     if (await store.rebuildIndex()) customMessage.success("项目索引已重建");
@@ -212,6 +239,66 @@ const handleRebuildIndex = async () => {
             </el-radio-button>
           </el-radio-group>
           <el-divider direction="vertical" />
+          <el-popover
+            trigger="click"
+            placement="bottom-end"
+            width="min(380px, 88vw)"
+          >
+            <template #reference>
+              <el-button
+                :icon="Trash2"
+                circle
+                aria-label="画布回收站"
+                title="画布回收站"
+              />
+            </template>
+            <div class="recovery-heading">
+              <strong>回收站</strong>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :disabled="!recoveryGroups[0].items.length || clearingTrash"
+                @click="handleEmptyTrash"
+                >清空回收站</el-button
+              >
+            </div>
+            <div class="recovery-list">
+              <p
+                v-if="!store.projectCatalog?.recovery.length"
+                class="recovery-empty"
+              >
+                暂无恢复记录
+              </p>
+              <template v-for="group in recoveryGroups" :key="group.title">
+                <section v-if="group.items.length">
+                  <h4>{{ group.title }} · {{ group.items.length }}</h4>
+                  <div
+                    v-for="item in group.items"
+                    :key="item.operationId"
+                    class="project-recovery-row"
+                  >
+                    <strong>{{ item.name }}</strong>
+                    <p>{{ item.message }}</p>
+                    <div class="recovery-actions">
+                      <el-button
+                        v-if="item.canInspect"
+                        link
+                        @click="handleInspectRecovery(item)"
+                        >查看保留文件</el-button
+                      >
+                      <el-button
+                        v-if="item.canRestore"
+                        size="small"
+                        @click="handleRestoreProject(item)"
+                        >恢复项目</el-button
+                      >
+                    </div>
+                  </div>
+                </section>
+              </template>
+            </div>
+          </el-popover>
           <el-tooltip content="画布设置" placement="top">
             <el-button
               :icon="Settings"
@@ -223,13 +310,7 @@ const handleRebuildIndex = async () => {
         </div>
       </header>
 
-      <div
-        v-if="
-          store.projectCatalog?.issues.length ||
-          store.projectCatalog?.recovery.length
-        "
-        class="project-notices"
-      >
+      <div v-if="store.projectCatalog?.issues.length" class="project-notices">
         <el-alert
           v-for="issue in store.projectCatalog?.issues"
           :key="issue"
@@ -243,33 +324,6 @@ const handleRebuildIndex = async () => {
           @click="handleRebuildIndex"
           >重建项目索引</el-button
         >
-        <details v-if="store.projectCatalog?.recovery.length">
-          <summary>
-            恢复记录 · {{ store.projectCatalog.recovery.length }}
-          </summary>
-          <div
-            v-for="recovery in store.projectCatalog.recovery"
-            :key="recovery.operationId"
-            class="project-recovery-row"
-          >
-            <div>
-              <strong>{{ recovery.name }}</strong>
-              <p>{{ recovery.message }}</p>
-            </div>
-            <el-button
-              v-if="recovery.canInspect"
-              link
-              @click="handleInspectRecovery(recovery)"
-              >查看保留文件</el-button
-            >
-            <el-button
-              v-if="recovery.canRestore"
-              size="small"
-              @click="handleRestoreProject(recovery)"
-              >恢复项目</el-button
-            >
-          </div>
-        </details>
       </div>
       <main class="workbench-main">
         <CanvasSettings v-if="isSettingsVisible" />
@@ -305,21 +359,36 @@ const handleRebuildIndex = async () => {
   overflow: auto;
   border-bottom: var(--border-width) solid var(--border-color);
   color: var(--el-text-color-primary);
-  summary {
-    cursor: pointer;
-  }
 }
-.project-recovery-row {
+.recovery-heading,
+.recovery-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
+}
+.recovery-list {
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.recovery-list h4,
+.recovery-empty {
+  margin: 12px 0 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.project-recovery-row {
   padding: 10px 0;
-  p {
-    margin: 4px 0 0;
-    color: var(--el-text-color-secondary);
-    font-size: 12px;
-  }
+  border-top: var(--border-width) solid var(--border-color);
+}
+.project-recovery-row p {
+  margin: 3px 0 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.recovery-actions {
+  justify-content: flex-end;
 }
 .canvas-workbench {
   width: 100%;

@@ -2,23 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ref, onMounted, onUnmounted, watch, type WatchStopHandle } from "vue";
 import { listen } from "@/platform/native/events";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
-import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
-/** Preview content is a Bun projection; the bus only supplies a legacy reading selection. */
-export function useCanvasStateConsumer(selected?: () => string | null) {
-  const activeCanvasId = ref<string | null>(null);
-  const lastFileChangeTimestamp = ref(0);
+export function useCanvasStateConsumer(id: () => string | null) {
   const previewOverrides = ref<Record<string, string>>({});
   const previewRevision = ref("");
   const previewEntryFile = ref("index.html");
   const error = ref("");
-  let cleanupBus: (() => void) | undefined;
+  let unlistenFiles: (() => void) | undefined;
   let stop: WatchStopHandle | undefined;
-  let engine: ReturnType<typeof useStateSyncEngine> | undefined;
   let initialized = false,
     generation = 0;
-  const id = () => (selected ? selected() : activeCanvasId.value);
   async function refresh() {
     const current = id(),
       request = ++generation;
@@ -33,7 +26,6 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
       previewRevision.value = state.revision;
       previewEntryFile.value = state.metadata?.entryFile || "index.html";
       error.value = "";
-      lastFileChangeTimestamp.value = Date.now();
     } catch (failure) {
       if (initialized && request === generation) {
         previewOverrides.value = {};
@@ -47,15 +39,6 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
   async function initialize() {
     if (initialized) return;
     initialized = true;
-    if (!selected) {
-      engine = useStateSyncEngine(activeCanvasId, {
-        stateKey: "canvas:active-id" as any,
-        autoPush: false,
-        autoReceive: true,
-        enableDelta: true,
-      });
-      useWindowSyncBus().requestInitialState();
-    }
     try {
       const unlisten = await listen(
         "canvas-files://changed",
@@ -65,7 +48,7 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
         unlisten();
         return;
       }
-      cleanupBus = unlisten;
+      unlistenFiles = unlisten;
       stop = watch(
         id,
         () => {
@@ -85,22 +68,17 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
   function cleanup() {
     initialized = false;
     ++generation;
-    cleanupBus?.();
-    cleanupBus = undefined;
+    unlistenFiles?.();
+    unlistenFiles = undefined;
     stop?.();
-    engine?.cleanup();
   }
   onMounted(initialize);
   onUnmounted(cleanup);
   return {
-    activeCanvasId,
-    lastFileChangeTimestamp,
     previewOverrides,
     previewRevision,
     previewEntryFile,
     error,
     refresh,
-    initialize,
-    cleanup,
   };
 }

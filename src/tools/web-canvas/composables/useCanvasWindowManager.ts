@@ -26,6 +26,17 @@ export interface CanvasWindowInfo {
 const openWindows = ref<Map<string, CanvasWindowInfo>>(new Map());
 let isInitialized = false;
 
+/** Open or focus the canvas from any workspace, including chat. */
+export function openCanvasPreviewWindow(
+  canvasId: string,
+  title?: string
+): Promise<string> {
+  return invoke<string>("create_canvas_window", {
+    canvasId,
+    title: title ?? `画布预览 - ${canvasId}`,
+  });
+}
+
 export function useCanvasWindowManager() {
   /**
    * 初始化监听器（仅执行一次）
@@ -53,26 +64,7 @@ export function useCanvasWindowManager() {
     listen<CanvasWindowInfo>("canvas-window-closed", (event) => {
       openWindows.value.delete(event.payload.canvasId);
     });
-
-    // 监听 DOM 事件请求（来自 Store 或 Registry）
-    window.addEventListener("canvas:request-window", (e: any) => {
-      const { canvasId } = e.detail;
-      openPreviewWindow(canvasId);
-    });
   };
-
-  /**
-   * 打开预览窗口
-   */
-  async function openPreviewWindow(
-    canvasId: string,
-    title?: string
-  ): Promise<string> {
-    return invoke<string>("create_canvas_window", {
-      canvasId,
-      title: title ?? `画布预览 - ${canvasId}`,
-    });
-  }
 
   /**
    * 关闭指定画布窗口
@@ -107,7 +99,7 @@ export function useCanvasWindowManager() {
 
   return {
     openWindows: readonly(openWindows),
-    openPreviewWindow,
+    openPreviewWindow: openCanvasPreviewWindow,
     closePreviewWindow,
     closeAllWindows,
     isWindowOpen,

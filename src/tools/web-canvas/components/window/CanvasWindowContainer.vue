@@ -22,7 +22,6 @@ import { createModuleLogger } from "@/utils/logger";
 import { useAppInitStore } from "@/stores/appInitStore";
 import { useRootInit } from "@/composables/useRootInit";
 import GlobalProviders from "@/components/GlobalProviders.vue";
-import { useCanvasStateConsumer } from "../../composables/useCanvasStateConsumer";
 import CanvasWindow from "./CanvasWindow.vue";
 
 const logger = createModuleLogger("CanvasWindowContainer");
@@ -38,9 +37,6 @@ useRootInit({ isDetachedComponent: true });
 
 const canvasId = ref<string>("");
 
-// 提前初始化状态消费者（在同步阶段，避免 lifecycle 警告）
-const { initialize: initStateConsumer } = useCanvasStateConsumer();
-
 onMounted(async () => {
   // 从 URL 路径直接获取 canvasId（因为作为根组件挂载时 route.params 为空）
   const pathParts = window.location.pathname.split("/");
@@ -48,9 +44,6 @@ onMounted(async () => {
 
   // 初始化应用环境（确保 Pinia 等 Store 可用）
   await appInitStore.initDetachedApp("canvas");
-
-  // 手动启动状态消费者
-  initStateConsumer();
 
   logger.info("CanvasWindowContainer 初始化完成", { canvasId: canvasId.value });
 });

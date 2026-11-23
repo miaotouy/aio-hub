@@ -20,12 +20,11 @@ import { useRouter } from "vue-router";
 import { ElSelect, ElOption, ElButton } from "element-plus";
 import { Plus, Eye, FolderOpen, X } from "lucide-vue-next";
 import { useCanvasStore } from "@/tools/web-canvas/stores/canvasStore";
-import { formatDateTime } from "@/utils/time";
 import { useToolsStore } from "@/stores/tools";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { openCanvasPreviewWindow } from "@/tools/web-canvas/composables/useCanvasWindowManager";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 
 import { reportCanvasError } from "@/tools/web-canvas/utils/reportError";
@@ -34,7 +33,6 @@ const logger = createModuleLogger("llm-chat/MiniCanvasControl");
 const router = useRouter();
 const agentStore = useAgentStore();
 const toolsStore = useToolsStore();
-const bus = useWindowSyncBus();
 
 // 安全获取 canvasStore
 const getCanvasStore = () => {
@@ -69,10 +67,8 @@ const pendingChangesCount = computed(() => {
 /**
  * 绑定画布到当前 Agent
  */
-function bindCanvas(canvasId: string | null) {
-  const agent = currentAgentId.value
-    ? agentStore.getAgentById(currentAgentId.value)
-    : null;
+function bindCanvas(canvasId: string | null, agentId = currentAgentId.value) {
+  const agent = agentId ? agentStore.getAgentById(agentId) : null;
   if (!agent) return;
 
   if (!agent.toolCallConfig) {
@@ -98,13 +94,13 @@ function bindCanvas(canvasId: string | null) {
  * 新建画布并绑定
  */
 async function handleCreateCanvas() {
-  if (!canvasStore || creatingCanvas.value) return;
+  const agentId = currentAgentId.value;
+  if (!agentId || !canvasStore || creatingCanvas.value) return;
   creatingCanvas.value = true;
   try {
-    const title = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
-    const metadata = await canvasStore.createCanvas(title);
+    const metadata = await canvasStore.createCanvas();
     if (metadata) {
-      bindCanvas(metadata.id);
+      bindCanvas(metadata.id, agentId);
     }
   } catch (error) {
     reportCanvasError(error, "创建画布失败");
@@ -116,9 +112,16 @@ async function handleCreateCanvas() {
 /**
  * 预览当前画布
  */
-function handlePreview() {
-  if (!boundCanvasId.value) return;
-  bus.requestAction("canvas:open-window", { canvasId: boundCanvasId.value });
+async function handlePreview() {
+  const id = boundCanvasId.value;
+  if (!id) return;
+  const name = canvasList.value.find((item) => item.metadata.id === id)
+    ?.metadata.name;
+  try {
+    await openCanvasPreviewWindow(id, name ? `画布预览 - ${name}` : undefined);
+  } catch (error) {
+    reportCanvasError(error, "打开画布预览失败");
+  }
 }
 
 /**
@@ -177,6 +180,7 @@ onMounted(() => {
         <el-button
           size="small"
           :loading="creatingCanvas"
+          :disabled="!currentAgentId"
           @click="handleCreateCanvas"
         >
           <template #icon><Plus :size="14" /></template>
@@ -199,12 +203,12 @@ onMounted(() => {
     <div v-if="!boundCanvasId || pendingChangesCount > 0" class="canvas-status">
       <div v-if="!boundCanvasId" class="hint-text">
         <div class="dot"></div>
-        <span>首次工具调用写入时将自动创建</span>
+        <span>选择已有画布，或新建画布绑定到当前智能体</span>
       </div>
 
       <div v-if="pendingChangesCount > 0" class="pending-status">
         <div class="dot warning"></div>
-        <span>{{ pendingChangesCount }} 个待定更改</span>
+        <span>{{ pendingChangesCount }} 个未提交文件</span>
       </div>
     </div>
   </div>

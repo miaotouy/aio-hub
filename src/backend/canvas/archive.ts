@@ -122,6 +122,7 @@ export function prepareCanvasProjectRestore(
         "prepared",
         "applied",
         "deleted",
+        "purged",
         "checkpoint",
         "restored",
         "interrupted",

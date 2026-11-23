@@ -966,6 +966,48 @@ export class CanvasProjects {
     }
     return null;
   }
+  emptyTrash(operationIds: string[], signal: AbortSignal) {
+    return this.run(async () => {
+      let removed = 0;
+      try {
+        for (const id of new Set(operationIds)) {
+          signal.throwIfAborted();
+          const row = this.row(id);
+          if (row?.status !== "deleted") continue;
+          const canvasId = row.canvas_id;
+          assertCanvasId(canvasId);
+          // Derive the destination from the deletion identity; neither the caller nor archived plan paths select it.
+          const recycle = applicationPath(this.root, "canvases/recycle");
+          const slot = applicationPath(recycle, hash(id));
+          for (const dir of [recycle, slot]) {
+            const stat = await fs
+              .lstat(dir)
+              .catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== "ENOENT") throw error;
+                return null;
+              });
+            if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
+              fail("CANVAS_RECYCLE_CHANGED", "回收目录已变化，请检查保留文件");
+          }
+          await fs.rm(applicationPath(slot, canvasId), {
+            recursive: true,
+            force: true,
+          });
+          await fs.rmdir(slot).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY")
+              throw error;
+          });
+          this.db!.prepare(
+            "UPDATE canvas_project_operations SET status='purged' WHERE id=?"
+          ).run(id);
+          removed++;
+        }
+      } finally {
+        this.notify();
+      }
+      return removed;
+    });
+  }
   recoveryLocation(taskId: string) {
     return this.run(() => this.recoveryPath(taskId));
   }

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import { computed, markRaw, ref } from "vue";
 import { ElSwitch, ElEmpty, ElIcon, ElTooltip, ElInput } from "element-plus";
 import {
@@ -134,6 +135,13 @@ const toggleAutoMode = (val: boolean | string | number) => {
   agentStore.persistAgent(currentAgent.value);
 };
 
+const toggleParallel = (val: boolean | string | number) => {
+  if (!currentAgent.value) return;
+  ensureConfig();
+  currentAgent.value.toolCallConfig!.parallelExecution = val === true;
+  agentStore.persistAgent(currentAgent.value);
+};
+
 const toggleShowMethodsCount = (val: boolean | string | number) => {
   if (!currentAgent.value) return;
   ensureConfig();
@@ -229,6 +237,15 @@ const effectiveIsVcp = computed(() => {
             :model-value="config.mode === 'auto'"
             aria-label="自动批准工具调用"
             @update:model-value="toggleAutoMode"
+            size="small"
+          />
+        </div>
+        <div class="settings-toggle">
+          <ParallelExecutionLabel />
+          <el-switch
+            :model-value="config.parallelExecution"
+            aria-label="并行执行工具调用"
+            @update:model-value="toggleParallel"
             size="small"
           />
         </div>

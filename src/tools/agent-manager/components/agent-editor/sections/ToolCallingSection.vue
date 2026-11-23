@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import { inject, computed, ref, onMounted, type Ref } from "vue";
 import {
   CopyDocument,
@@ -26,6 +27,7 @@ import {
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue";
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
+import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { getDecisionChannelSettings } from "@/services/decision-arbiter/channelConfig";
 import {
@@ -51,10 +53,10 @@ const activeTab = inject<Ref<string>>("active-tab");
 // 宏检查
 const isToolsMacroMissing = computed(() => {
   if (!editForm.toolCallConfig?.enabled) return false;
-  const messages = editForm.presetMessages || [];
-  // 扫描所有启用的消息（如果未定义 enabled 则默认视为启用）
-  return !messages.some(
-    (m: any) => m.enabled !== false && m.content?.includes("{{tools}}")
+  return !someEnabledPresetText(
+    editForm.presetMessages ?? [],
+    editForm.presetGroups ?? [],
+    (text) => /\{\{\s*tools\s*(?:::[^{}]*)?\}\}/.test(text)
   );
 });
 
@@ -383,7 +385,11 @@ const pasteAllToolSettings = async () => {
             </el-form-item>
 
             <el-form-item label="并行执行">
-              <el-switch v-model="editForm.toolCallConfig.parallelExecution" />
+              <template #label><ParallelExecutionLabel /></template>
+              <el-switch
+                aria-label="并行执行工具调用"
+                v-model="editForm.toolCallConfig.parallelExecution"
+              />
             </el-form-item>
 
             <el-form-item label="最大迭代">

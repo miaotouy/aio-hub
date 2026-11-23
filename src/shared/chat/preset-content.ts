@@ -25,6 +25,23 @@ export function materializePresetMessage<T extends ChatMessageNode>(
   };
 }
 
+/** Inspect the selected bodies of enabled presets without changing the editor draft. */
+export function someEnabledPresetText(
+  messages: readonly ChatMessageNode[],
+  groups: readonly { id: string; enabled?: boolean }[],
+  matches: (text: string) => boolean
+): boolean {
+  const disabledGroups = new Set(
+    groups.filter((group) => group.enabled === false).map((group) => group.id)
+  );
+  return messages.some(
+    (message) =>
+      message.isEnabled !== false &&
+      !(message.groupId && disabledGroups.has(message.groupId)) &&
+      matches(getMessageText(materializePresetMessage(message)))
+  );
+}
+
 export function importPresetMessage<T extends ChatMessageNode>(
   message: T,
   map?: (text: string) => string

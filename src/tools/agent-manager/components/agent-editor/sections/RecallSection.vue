@@ -40,6 +40,7 @@ import type {
   RecallPresetId,
   RecallPresetSummary,
 } from "@/shared/recall/types/pipeline";
+import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import type { RecallBinding } from "@/shared/agents/types";
 import type { SettingItem } from "@/types/settings-renderer";
 import { getProfileId, getPureModelId } from "@/utils/modelIdUtils";
@@ -201,17 +202,15 @@ function scheduleCapabilityPreflight() {
 // 宏检查
 const isRecallMacroMissing = computed(() => {
   if (!editForm.recallConfig?.enabled) return false;
-  const messages = editForm.presetMessages || [];
-  return !messages.some((m: any) => {
-    if (m.enabled === false || !m.content) return false;
-    const content = m.content;
-    return (
+  return !someEnabledPresetText(
+    editForm.presetMessages ?? [],
+    editForm.presetGroups ?? [],
+    (content) =>
       content.includes("{{recall}}") ||
       content.includes("{{recall::") ||
       content.includes("{{recall_list}}") ||
       content.includes("【recall")
-    );
-  });
+  );
 });
 
 const switchToPersonality = () => {

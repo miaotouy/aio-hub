@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyWorkspaceAction,
   createWorkspaceUi,
+  visibleWorkspace,
   type ChatPanelDescriptor,
 } from "../../../types/workspace";
 const panel = (
@@ -19,6 +20,40 @@ const panel = (
   placement: "pane",
 });
 describe("聊天工作区视图状态", () => {
+  it("打开参数后随会话切换，关闭后各会话仍保留自己的任务标签", () => {
+    const state = createWorkspaceUi();
+    applyWorkspaceAction(state, { kind: "open", panel: panel("child") });
+    applyWorkspaceAction(state, {
+      kind: "open",
+      panel: {
+        id: "parameters",
+        type: "parameters",
+        placement: "pane",
+        sourceSessionId: "other",
+      },
+    });
+    for (const session of ["other", "parent", "draft", "parent"]) {
+      const view = visibleWorkspace(state, session);
+      expect(view.activeView).toBe("parameters");
+      expect(view.panels.map((p) => p.id)).toEqual(
+        session === "parent"
+          ? ["parameters", "companion:child"]
+          : ["parameters"]
+      );
+    }
+    applyWorkspaceAction(state, {
+      kind: "close",
+      sessionId: "parent",
+      panelId: "parameters",
+    });
+    expect(visibleWorkspace(state, "other")).toEqual({
+      panels: [],
+      activeView: "start",
+    });
+    expect(visibleWorkspace(state, "parent").activeView).toBe(
+      "companion:child"
+    );
+  });
   it("同一子会话去重，更新任务定位，同时保留其他标签与来源会话选择", () => {
     const state = createWorkspaceUi();
     applyWorkspaceAction(state, { kind: "open", panel: panel("a") });

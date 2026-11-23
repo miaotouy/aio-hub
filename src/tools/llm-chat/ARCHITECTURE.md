@@ -493,7 +493,7 @@ Token 限制器位于注入组装器之后（priority 600）、消息格式化�
 - **悬浮与外置操作栏**: 消息操作栏（`MessageMenubar`）采用外置独立渲染（外层通过 `display: flow-root` 触发独立 BFC），不再作为气泡内部 DOM 元素。彻底消除了气泡模式下的常驻空位占位，并杜绝了因圆角剪切（`overflow: hidden`）导致的操作菜单边框裁切问题。
 - **工作区与导航**：`LlmChat` 左侧为 `ChatNavigationSidebar`，承接会话列表与智能体管理；右侧 `ChatWorkspace` 包含聊天正文和 `ChatSidePane` 多功能标签区。标签区提供固定起始页、参数页与多个子会话实例，内容定义统一登记在 `components/workspace/panelDefinitions.ts`。
   +- **布局与分离**：`ChatWorkspace` 使用实际可用宽度为聊天保留至少 380px、功能区保留至少 360px，其拖动上限随工作区宽度变化。缩窗仅收窄实际显示宽度，放大后恢复用户设定的宽度。窄窗主动展开时使用同一个内容宿主覆盖显示。`llm-chat:chat-area` 注册完整工作区，拖拽测量、外框、壁纸和缩放手柄都由外壳管理。输入框继续支持单独分离。
-  +- **工作区状态与参数保存**：窗口根 `SyncServiceProvider` 持有唯一 Chat 同步服务。上游持有 `WORKSPACE_UI`，分离组件经 `llm-chat:workspace-ui` 提交语义动作；标签按来源主会话分组，只保存布局偏好到 Chat UI 配置 2.0。参数及嵌套编辑器通过 `useChatParameterActions` 等待后台保存回执，模型参数侧栏提交变动字段和开关差量，同一字段发生并发冲突时提示重新编辑；单条预设保留修订合并语义，模型保存携带目标与渠道基线。子会话内容按显式子会话/任务身份读取，PiP 与标签间移交阅读位置。
+  +- **工作区状态与参数保存**：窗口根 `SyncServiceProvider` 持有唯一 Chat 同步服务。上游持有 `WORKSPACE_UI`，分离组件经 `llm-chat:workspace-ui` 提交语义动作；参数页在会话间共享并跟随当前 Agent，子会话标签按来源主会话分组，只保存布局偏好到 Chat UI 配置 2.0。参数及嵌套编辑器通过 `useChatParameterActions` 等待后台保存回执，模型参数侧栏提交变动字段和开关差量，同一字段发生并发冲突时提示重新编辑；单条预设保留修订合并语义，模型保存携带目标与渠道基线。子会话内容按显式子会话/任务身份读取，PiP 与标签间移交阅读位置。
   +- **气泡布局模式**: 支持在**卡片模式**和**气泡模式**之间无缝切换，通过 `BubbleLayoutConfig` 配置驱动。
 
 详见 [`chat-area-ui.md`](./docs/architecture/chat-area-ui.md)。

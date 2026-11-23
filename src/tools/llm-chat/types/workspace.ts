@@ -18,6 +18,7 @@ export interface ChatSessionWorkspace {
   activeView: string;
 }
 export interface ChatWorkspaceUi {
+  parameters: { active: boolean; index: number } | null;
   revealRequest: number;
   sessions: Record<string, ChatSessionWorkspace>;
   expanded: boolean;
@@ -45,6 +46,7 @@ export const MIN_PANE_WIDTH = 360;
 export const panelId = (type: ChatPanelType, childSessionId?: string) =>
   type === "parameters" ? "parameters" : `companion:${childSessionId}`;
 export const createWorkspaceUi = (): ChatWorkspaceUi => ({
+  parameters: null,
   sessions: {},
   expanded: false,
   preferredWidth: 420,
@@ -52,6 +54,31 @@ export const createWorkspaceUi = (): ChatWorkspaceUi => ({
 });
 export const clampPaneWidth = (width: number) =>
   Number.isFinite(width) ? Math.max(MIN_PANE_WIDTH, width) : 420;
+
+export function visibleWorkspace(
+  state: ChatWorkspaceUi,
+  sessionId: string
+): ChatSessionWorkspace {
+  const session = state.sessions[sessionId] ?? {
+    panels: [],
+    activeView: START_VIEW,
+  };
+  if (!state.parameters) return session;
+  const panels = [...session.panels];
+  const before = panels.filter((p) => p.placement === "pane")[
+    state.parameters.index
+  ];
+  panels.splice(before ? panels.indexOf(before) : panels.length, 0, {
+    id: "parameters",
+    type: "parameters",
+    sourceSessionId: sessionId,
+    placement: "pane",
+  });
+  return {
+    panels,
+    activeView: state.parameters.active ? "parameters" : session.activeView,
+  };
+}
 
 /** Changes describe views only. Closing a view never touches a session or task. */
 export function applyWorkspaceAction(
@@ -93,6 +120,25 @@ export function applyWorkspaceAction(
   }
   const sessionId =
     action.kind === "open" ? action.panel.sourceSessionId : action.sessionId;
+  if (action.kind === "open" && action.panel.type === "parameters") {
+    state.parameters ??= {
+      active: true,
+      index:
+        state.sessions[sessionId]?.panels.filter((p) => p.placement === "pane")
+          .length ?? 0,
+    };
+    state.parameters.active = true;
+    state.expanded = true;
+    return;
+  }
+  if ("panelId" in action && action.panelId === "parameters") {
+    if (action.kind === "close") state.parameters = null;
+    if (action.kind === "activate" && state.parameters) {
+      state.parameters.active = true;
+      state.expanded = true;
+    }
+    return;
+  }
   const session = (state.sessions[sessionId] ??= {
     panels: [],
     activeView: START_VIEW,
@@ -108,13 +154,17 @@ export function applyWorkspaceAction(
       Object.assign(existing, incoming);
     } else session.panels.push(incoming);
     if (incoming.placement === "pane") {
+      if (state.parameters) state.parameters.active = false;
       session.activeView = incoming.id;
       state.expanded = true;
     }
   } else if (action.kind === "start") {
+    if (state.parameters) state.parameters.active = false;
     session.activeView = START_VIEW;
     state.expanded = true;
   } else if (action.kind === "reorder") {
+    const index = action.panelIds.indexOf("parameters");
+    if (state.parameters && index >= 0) state.parameters.index = index;
     const order = new Map(action.panelIds.map((id, index) => [id, index]));
     session.panels.sort(
       (a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity)
@@ -125,6 +175,7 @@ export function applyWorkspaceAction(
     if (!panel) return;
     if (action.kind === "close") session.panels.splice(index, 1);
     if (action.kind === "activate" && panel.placement === "pane") {
+      if (state.parameters) state.parameters.active = false;
       session.activeView = panel.id;
       state.expanded = true;
     }
@@ -134,6 +185,7 @@ export function applyWorkspaceAction(
       panel.windowLabel = action.windowLabel;
       if (action.scrollTop !== undefined) panel.scrollTop = action.scrollTop;
       if (panel.placement === "pane") {
+        if (state.parameters) state.parameters.active = false;
         session.activeView = panel.id;
         state.expanded = true;
       }

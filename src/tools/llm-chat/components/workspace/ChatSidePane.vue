@@ -199,6 +199,16 @@ function navigateTabs(event: KeyboardEvent, index: number) {
     </header>
     <div class="pane-body">
       <ChatSidePaneStartPage v-show="workspace.activeView.value === 'start'" />
+      <div
+        v-if="workspace.workspaceUi.value.parameters"
+        v-show="workspace.activeView.value === 'parameters'"
+        class="panel-content"
+        role="tabpanel"
+        :id="`panel-${workspace.sessionId.value}-parameters`"
+        :aria-labelledby="`tab-${workspace.sessionId.value}-parameters`"
+      >
+        <component :is="chatPanelDefinitions.parameters.component" />
+      </div>
       <template
         v-for="(session, sourceId) in workspace.workspaceUi.value.sessions"
         :key="sourceId"

@@ -151,7 +151,7 @@
 
 -
 
-+`llm-chat:chat-area` 注册 `ChatWorkspace`。窗口根持有唯一 `useLlmChatSync`，发布按来源主会话分组的 `WORKSPACE_UI`，消费者保持 `autoPush: false`。`llm-chat:workspace-ui` 承接打开、关闭、激活、排序、起始页、展开、宽度和 PiP 移交动作；显式回收等待本窗口待受理动作及阅读定位。参数保存经 `llm-chat:parameters` 返回真实回执及已接受 Agent 投影，模型仅传目标、草稿和编辑基线。+
++`llm-chat:chat-area` 注册 `ChatWorkspace`。窗口根持有唯一 `useLlmChatSync`，通过 `WORKSPACE_UI` 共享参数标签的打开与选中状态，子会话标签按来源主会话分组，消费者保持 `autoPush: false`。`llm-chat:workspace-ui` 承接打开、关闭、激活、排序、起始页、展开、宽度和 PiP 移交动作；显式回收等待本窗口待受理动作及阅读定位。参数保存经 `llm-chat:parameters` 返回真实回执及已接受 Agent 投影，模型仅传目标、草稿和编辑基线。+
 
 `ChatArea` 支持被"拽出"成为独立的浮动窗口，以适应多任务场景。核心通信层为 [`useWindowSyncBus`](../../../../composables/useWindowSyncBus.ts)（全局单例），LLM Chat 业务侧的同步引擎为 [`useLlmChatSync`](../../composables/chat/useLlmChatSync.ts)。
 

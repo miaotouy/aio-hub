@@ -9,7 +9,7 @@ import {
   applyWorkspaceAction,
   createWorkspaceUi,
   panelId,
-  START_VIEW,
+  visibleWorkspace,
   type ChatWorkspaceAction,
   type ChatPanelDescriptor,
   type ChatPanelType,
@@ -26,13 +26,16 @@ export function useChatWorkspace() {
   const store = useLlmChatStore();
   const preferences = useLlmChatUiState();
   const sessionId = computed(() => store.currentSessionId ?? "draft");
-  const current = computed(() => workspaceUi.value.sessions[sessionId.value]);
-  const panels = computed(() => current.value?.panels ?? []);
-  const activeView = computed(() => current.value?.activeView ?? START_VIEW);
+  const current = computed(() =>
+    visibleWorkspace(workspaceUi.value, sessionId.value)
+  );
+  const panels = computed(() => current.value.panels);
+  const activeView = computed(() => current.value.activeView);
 
   async function acceptNow(action: ChatWorkspaceAction) {
     if (
       action.kind === "open" &&
+      action.panel.type === "companion" &&
       action.panel.placement === "pane" &&
       action.panel.sourceSessionId !== sessionId.value &&
       action.panel.sourceSessionId !== "draft"

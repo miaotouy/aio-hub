@@ -254,7 +254,7 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 
 #### `generatePrompt({ agent, includeToolIds? })`
 
-通过 `tools.describeAgent` 取得工具定义。`agent` 携带已保存的 ID 和可选预期版本；Bun 从仓储读取工具开关、方法开关和展示覆盖，结合本次注册表快照生成文本。每次读取使用当前配置；过期版本返回冲突，显式引用的缺失或停用工具返回可行动错误。显式包含列表只影响定义展示，调用任务仍由后台权限检查。
+通过 `tools.describeAgent` 取得工具定义。Bun 按 Agent ID 读取当前保存的工具开关、方法开关和展示覆盖，结合本次注册表快照生成文本。显式引用缺失或停用的工具时返回错误；显式包含列表只影响定义展示，工具执行仍检查保存的开关和审批。
 
 VCP 定义与使用说明的序列化位于无宿主依赖的 `core/protocols/vcp-definitions.ts`，后台发现与现有协议类复用同一实现。
 
@@ -278,7 +278,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 1. 为调用分配客户端 `operationId`；模型的 `request_id` 继续用于消息关联。复用同一请求对象重试时沿用回执，不同轮次独立提交。
 2. 将 JSON 参数和已保存 Agent 标识提交给 `tools.submitAgent`；工具测试的显式用户操作走 `tools.submitUser`。
-3. 后台读取 Agent 权威配置，校验工具可用性、方法开放、绑定和审批配置；调用方显式固定版本时同时校验版本。VCP 字符串按方法元数据转换为参数类型。
+3. 后台按 Agent ID 读取最新已保存配置，校验工具可用性、方法开放、绑定和审批配置。聊天生成期间的修改从下一次工具提交生效，聊天循环也会在工具批次和续轮前重读编排设置。VCP 字符串按方法元数据转换为参数类型。
 4. 后台在租约内生成常规审批。领域方法声明 `approval: "always"` 后自行生成精确权限请求；通用进程在此分支解析实际程序、参数及目录，再应用本机保存的智能体进程权限。
 5. 客户端持续观察快照。审批回调带失效信号；另一窗口完成审批、任务结束或观察者离开时，当前提示失效。
 6. 终态映射为协议结果；保留 `ToolMethodResult` 元数据、本地媒体和持久任务引用。后台领域错误通过 `ToolRuntimeError.code` 进入 `failureType`。

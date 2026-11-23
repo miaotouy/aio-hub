@@ -68,6 +68,7 @@ export interface ToolAgentReference {
   expectedRevision?: number;
 }
 export interface ToolAgentTaskCommand extends ToolTaskCommand {
+  /** New invocations use the saved Agent by ID. Legacy revisions only affect receipt matching. */
   agent: ToolAgentReference;
 }
 export interface ToolApprovalPrompt {

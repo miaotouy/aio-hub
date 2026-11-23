@@ -661,12 +661,7 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
       revision: receipt.revision,
     });
     expect(description.text).toContain("command:「始」read_file「末」");
-    await expect(
-      toolClient.describeAgent({
-        agent: { id: command.agent.id, expectedRevision: receipt.revision + 1 },
-        kind: "context",
-      })
-    ).rejects.toMatchObject({ code: "AGENT_VERSION_CONFLICT" });
+
     const workspace = path.join(data, "workspace");
     await fs.mkdir(workspace, { recursive: true });
     const invocation = {

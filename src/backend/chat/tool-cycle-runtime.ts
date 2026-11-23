@@ -195,10 +195,7 @@ export class ChatToolCycleRuntime {
         const operation = createCycle(referenceImageAssetIds)(text, {
           protocol,
           config,
-          agent: {
-            id: binding.agentId,
-            repositoryRevision: binding.agentRevision,
-          },
+          agent: { id: binding.agentId },
           signal: externalSignal
             ? AbortSignal.any([signal, externalSignal])
             : signal,

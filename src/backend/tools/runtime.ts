@@ -697,7 +697,7 @@ export class BackendToolRuntime {
           ? (input as ToolAgentTaskCommand).agent
           : boundary?.agent;
       if (agentReference)
-        admission = await admitSavedAgent(this.agents, agentReference);
+        admission = await admitSavedAgent(this.agents, agentReference.id);
       if (admission && input.toolId === "process" && !boundary) {
         const permissions = this.savedProcessPermissions(admission.agent.id);
         if (permissions)

@@ -857,6 +857,12 @@ it("authorizes callbacks against the originating Agent and the saved node exposu
       Boolean
     );
   try {
+    const current = (await services.agents.get(reader.id))!;
+    const edited = await services.agents.save({
+      agent: { ...current, name: "Renamed during callback" },
+      expectedRevision: current.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
     send("bound", token);
     const pending = await until(
       async () =>
@@ -867,7 +873,7 @@ it("authorizes callbacks against the originating Agent and the saved node exposu
       Boolean
     );
     expect(pending).toMatchObject({
-      agent: { id: "reader" },
+      agent: { id: "reader", revision: edited.revision },
       owner: caller(reader).owner,
       approval: { policyOwner: "backend", details: { 技能: "demo" } },
     });

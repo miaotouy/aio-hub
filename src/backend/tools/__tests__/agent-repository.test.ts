@@ -104,7 +104,7 @@ afterEach(async () => {
 });
 
 describe("saved Agent tool authority", () => {
-  it("rejects missing, stale, disabled and caller-supplied authority before any effects", async () => {
+  it("uses current saved permissions and rejects missing or caller-supplied authority", async () => {
     const { owner, client } = await setup();
     const original = draft();
     await save(owner, original);
@@ -126,16 +126,9 @@ describe("saved Agent tool authority", () => {
       toolCallConfig: { ...accepted.toolCallConfig!, enabled: false },
     });
     await expect(client.submitAgent(command(accepted))).rejects.toMatchObject({
-      code: "AGENT_VERSION_CONFLICT",
-    });
-    const current = (await owner.agents.get(accepted.id))!;
-    await expect(client.submitAgent(command(current))).rejects.toMatchObject({
       code: "AGENT_TOOL_DISABLED",
     });
-    // Callers without a projected revision still resolve the latest saved policy.
-    await expect(
-      client.submitAgent({ ...command(current), agent: { id: current.id } })
-    ).rejects.toMatchObject({ code: "AGENT_TOOL_DISABLED" });
+    const current = (await owner.agents.get(accepted.id))!;
     await save(owner, {
       ...current,
       toolCallConfig: {

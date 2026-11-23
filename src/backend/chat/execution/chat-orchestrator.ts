@@ -36,6 +36,7 @@ export type { OrchestrateParams } from "./types";
 
 /** Host ports for the existing Agent loop; no store, window, or UI ownership here. */
 export interface ChatOrchestrationPorts {
+  readToolConfig?(): Promise<ToolCallConfig | undefined>;
   executeSingleNode(
     params: SingleNodeExecuteParams
   ): Promise<SingleNodeExecuteResult>;
@@ -147,18 +148,24 @@ export async function runChatOrchestration(
   let iterationCount = 0;
   let activeToolNodeId: string | undefined;
   let stopReason: ChatOrchestrationResult["stopReason"];
-  const maxIterations =
-    executionAgent.toolCallConfig?.maxIterations ??
-    DEFAULT_TOOL_CALL_CONFIG.maxIterations;
+  const readToolConfig = async () =>
+    (ports.readToolConfig
+      ? await ports.readToolConfig()
+      : executionAgent.toolCallConfig) ?? DEFAULT_TOOL_CALL_CONFIG;
 
   // 速率限制状态
   let lastRequestStartTime = 0;
   let lastStreamEndTime = 0;
 
   try {
-    while (iterationCount < maxIterations) {
+    let toolConfig = await readToolConfig();
+    while (
+      iterationCount <
+      (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+    ) {
       abortController.signal.throwIfAborted();
       iterationCount++;
+      const requestToolConfig = toolConfig;
 
       let responseContent: string;
       let referenceImageAssetIds: readonly string[] | undefined;
@@ -178,10 +185,8 @@ export async function runChatOrchestration(
         }
 
         // --- 速率限制等待逻辑 ---
-        const rateLimitEnabled =
-          executionAgent.toolCallConfig?.rateLimitEnabled ?? false;
-        const rateLimitInterval =
-          executionAgent.toolCallConfig?.rateLimitInterval ?? 0;
+        const rateLimitEnabled = requestToolConfig.rateLimitEnabled ?? false;
+        const rateLimitInterval = requestToolConfig.rateLimitInterval ?? 0;
 
         if (rateLimitInterval > 0) {
           let delayMs = 0;
@@ -256,7 +261,12 @@ export async function runChatOrchestration(
 
       abortController.signal.throwIfAborted();
       // 3. 工具调用检测与执行
-      if (executionAgent.toolCallConfig?.enabled && consumeTextCallsLocally) {
+      if (consumeTextCallsLocally) toolConfig = await readToolConfig();
+      abortController.signal.throwIfAborted();
+      if (
+        consumeTextCallsLocally &&
+        (toolConfig.enabled || requestToolConfig.enabled)
+      ) {
         let toolNode: ChatMessageNode | null = null;
         const statusCheckpoints: Promise<void>[] = [];
 
@@ -329,7 +339,7 @@ export async function runChatOrchestration(
         // --- 提前解析并创建节点 ---
         const preParsedRequests = ports.parseRequests(
           responseContent,
-          executionAgent.toolCallConfig?.protocol || "vcp"
+          requestToolConfig.protocol || "vcp"
         );
 
         if (preParsedRequests.length > 0) {
@@ -345,7 +355,7 @@ export async function runChatOrchestration(
         abortController.signal.throwIfAborted();
         const cycleResult = await processCycle(
           responseContent,
-          executionAgent.toolCallConfig,
+          toolConfig,
           ports.requestApproval
             ? async (request, security) => {
                 abortController.signal.throwIfAborted();
@@ -421,7 +431,7 @@ export async function runChatOrchestration(
         if (cycleResult.hasToolRequests) {
           const toolResultText = formatCycleResults(
             cycleResult.executionResults,
-            executionAgent.toolCallConfig.protocol
+            requestToolConfig.protocol
           );
 
           if (toolNode) {
@@ -493,8 +503,12 @@ export async function runChatOrchestration(
             break;
           }
 
+          toolConfig = await readToolConfig();
           abortController.signal.throwIfAborted();
-          if (iterationCount >= maxIterations) {
+          if (
+            iterationCount >=
+            (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+          ) {
             stopReason = "iteration-limit";
             break;
           }

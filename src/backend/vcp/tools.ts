@@ -13,7 +13,7 @@ import type { VcpToolCommand } from "../../shared/vcp/tools";
 import { readVcpDistributedConfig } from "./config";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
 export interface VcpCallbackCaller {
-  agent: Required<ToolAgentReference>;
+  agent: Pick<ToolAgentReference, "id">;
   owner: ToolTaskOwner;
   referenceImageAssetIds?: readonly string[];
   recentUserMessage?: string;
@@ -138,7 +138,6 @@ export class BackendVcpTools {
           ...(agent
             ? {
                 agent: agent.id,
-                revision: agent.expectedRevision,
                 generation: callback!.owner.generationId,
               }
             : {}),

@@ -94,13 +94,10 @@ describe("accepted Agent context discovery", () => {
       ...agent,
       toolCallConfig: { ...config(), methodToggles: { probe_read: false } },
     });
-    await expect(owner.client.describeAgent(input)).rejects.toMatchObject({
-      code: "AGENT_VERSION_CONFLICT",
+    expect(await owner.client.describeAgent(input)).toEqual({
+      agent: { id: next.id, revision: next.repositoryRevision },
+      text: "",
     });
-    expect(
-      (await owner.client.describeAgent({ ...input, agent: { id: next.id } }))
-        .text
-    ).toBe("");
     await expect(
       owner.client.describeAgent({
         ...input,

@@ -25,6 +25,7 @@ import {
   admitAgentSnapshot,
   isAgentMethodEnabled,
   resolveSavedAgent,
+  validateAgentReference,
   type ToolAgentRepository,
 } from "./agent-policy";
 import { assertArguments, ToolRuntimeError } from "./types";
@@ -297,7 +298,8 @@ export class BackendToolDiscovery {
       );
     validateSelection(input);
     input = structuredClone(input);
-    const scope = await this.createScope(input.agent);
+    validateAgentReference(input.agent);
+    const scope = await this.createScope({ id: input.agent.id });
     const text =
       input.kind === "definitions"
         ? scope.generatePrompt(input)

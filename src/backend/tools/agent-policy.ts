@@ -108,9 +108,9 @@ export async function resolveSavedAgent(
 }
 export async function admitSavedAgent(
   repository: ToolAgentRepository | undefined,
-  reference: ToolAgentReference
+  id: string
 ): Promise<AgentToolAdmission> {
-  return admitAgentSnapshot(await resolveSavedAgent(repository, reference));
+  return admitAgentSnapshot(await resolveSavedAgent(repository, { id }));
 }
 export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
   const revision = agent.repositoryRevision!;

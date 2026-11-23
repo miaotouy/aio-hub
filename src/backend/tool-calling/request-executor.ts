@@ -152,14 +152,7 @@ async function executeSingle(
         ? await client.submitUser(command)
         : await client.submitAgent({
             ...command,
-            agent: {
-              id: options.agent!.id,
-              ...(options.agent!.repositoryRevision === undefined
-                ? {}
-                : {
-                    expectedRevision: options.agent!.repositoryRevision,
-                  }),
-            },
+            agent: { id: options.agent!.id },
           });
     const task = await client.waitForTask(receipt.id, {
       signal: options.signal,

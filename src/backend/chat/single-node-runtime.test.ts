@@ -469,7 +469,7 @@ it("limits the saved Agent callback grant to the active chat transport", async (
     expect(bind).toHaveBeenCalledWith(
       "https://fixture.invalid/v1/chat/completions",
       expect.objectContaining({
-        agent: { id: "agent", expectedRevision: 1 },
+        agent: { id: "agent" },
         owner: {
           kind: "chatGeneration",
           sessionId: "session",
@@ -704,20 +704,9 @@ it.each(["cancel", "shutdown"] as const)(
   }
 );
 
-it("runs the complete production model/tool/model loop with durable task ownership and saved context", async () => {
+it("uses saved tool changes during an active model/tool/model loop", async () => {
   const backend = runtime.backend!;
   const agent = (await backend.agents.get("agent"))!;
-  agent.toolCallConfig = {
-    ...agent.toolCallConfig!,
-    enabled: true,
-    defaultToolEnabled: true,
-    defaultAutoApprove: true,
-  };
-  await backend.agents.save({
-    agent,
-    expectedRevision: agent.repositoryRevision!,
-    operationId: crypto.randomUUID(),
-  });
   await backend.registry.register({
     id: "generation-echo",
     name: "Echo",
@@ -736,8 +725,24 @@ it("runs the complete production model/tool/model loop with durable task ownersh
   });
   let round = 0;
   frames = async function* () {
+    if (++round === 1) {
+      await backend.agents.save({
+        agent: {
+          ...agent,
+          name: "Renamed while streaming",
+          toolCallConfig: {
+            ...agent.toolCallConfig!,
+            enabled: true,
+            defaultToolEnabled: true,
+            defaultAutoApprove: true,
+          },
+        },
+        expectedRevision: agent.repositoryRevision!,
+        operationId: crypto.randomUUID(),
+      });
+    }
     const content =
-      ++round === 1
+      round === 1
         ? "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」from tool「末」\n<<<[END_TOOL_REQUEST]>>>"
         : "final answer";
     yield frame("chatcmpl-round-" + round, { content }, "stop");
@@ -767,6 +772,7 @@ it("runs the complete production model/tool/model loop with durable task ownersh
   expect(tasks).toHaveLength(1);
   expect(tasks[0]).toMatchObject({
     status: "completed",
+    agent: { id: agent.id, revision: agent.repositoryRevision! + 1 },
     owner: { generationId: owner.receipt.id, sessionId: "session" },
   });
   expect(JSON.stringify(requests[1].body)).toContain("from tool");

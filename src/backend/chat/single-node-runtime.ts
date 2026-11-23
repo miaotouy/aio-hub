@@ -165,10 +165,7 @@ export class ChatSingleNodeRuntime {
             this.backend.vcpRuntime.bindAgentCallback(
               url,
               {
-                agent: {
-                  id: binding.agentId,
-                  expectedRevision: binding.agentRevision,
-                },
+                agent: { id: binding.agentId },
                 owner: {
                   kind: "chatGeneration",
                   sessionId: owner.receipt.sessionId,
@@ -583,6 +580,8 @@ export class ChatSingleNodeRuntime {
           },
           {
             executeSingleNode: execute,
+            readToolConfig: async () =>
+              (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
             ...tools,
             requestApproval,
             waitForContextCompression: async (id, callerSignal) => {

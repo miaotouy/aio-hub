@@ -1,0 +1,8 @@
+:root { font: 16px/1.6 system-ui, sans-serif; color: #2b382e; background: #f5f2e9; }
+main { max-width: 46rem; margin: 5vh auto; padding: clamp(14px, 3vw, 32px); background: #fffef9; border-top: 6px solid #36624c; }
+h1 { margin: 0 0 1.2rem; } small, label { color: #536356; }
+select, button { font: inherit; color: inherit; background: #fff; border: 1px solid #b2bdb4; border-radius: 4px; }
+select { padding: .25em .5em; } button { min-width: 2em; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; margin: 1.25rem 0; } th, td { padding: .55em .25em; border-bottom: 1px solid #d9dfd5; text-align: right; }
+th:first-child, td:first-child { text-align: left; } td span { display: inline-block; min-width: 2ch; text-align: center; }
+footer { display: flex; justify-content: space-between; font-weight: 700; }

@@ -431,3 +431,7 @@ Android UI 自动化优先使用稳定 `data-testid`、可访问名称、系统 
 首页、空会话、真实复杂会话与外观配置的内存采样使用 `bun run perf:memory`。先通过 `bun run perf:memory:corpus` 在本机处理真实会话，再用 `--list` 预览页面和配置矩阵；正式采样使用 `bun run build:perf` 生成的性能构建与隔离数据目录。
 
 场景选择、样本处理边界、指标口径和运行示例见[桌面应用内存用量测试](../Plan/app-memory-workload-matrix.md)。
+
+## 11. 桌面实操题
+
+[周末市集备货单](../../tests/scenarios/web-canvas/market-order/README.md)：从带有两处可复现故障的 Web Canvas 内置模板开题，在真实聊天中让 Agent 修复，实际核对候选审批、重新打开后的预览和第二轮需求。

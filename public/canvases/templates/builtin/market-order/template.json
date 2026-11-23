@@ -1,0 +1,8 @@
+{
+  "id": "market-order",
+  "name": "周末市集 · 备货单",
+  "description": "Agent 修复练习：接手市集备货单，通过摊位筛选和数量调整核对账目。",
+  "version": "0.1.0",
+  "category": "tool",
+  "entryFile": "index.html"
+}

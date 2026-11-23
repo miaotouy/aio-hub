@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>周末市集 · 备货单</title><link rel="stylesheet" href="style.css">
+</head>
+<body><main>
+  <header><small>周六 / 河岸市集</small><h1>出摊备货单</h1></header>
+  <label for="stall">查看摊位</label>
+  <select id="stall"><option>全部</option><option>茶摊</option><option>烘焙</option></select>
+  <table><thead><tr><th>商品</th><th>单价</th><th>数量</th><th>小计</th></tr></thead><tbody id="lines"></tbody></table>
+  <footer>整单合计 <output id="total" aria-live="polite"></output></footer>
+</main><script src="order.js"></script><script src="view.js"></script></body>
+</html>

@@ -485,9 +485,13 @@ defineExpose({ headerRef: chatAreaHeaderRef });
           </template>
         </div>
 
-        <!-- 工具调用确认栏 -->
+        <!-- 工具调用确认栏：后台与窗口请求共享处理入口 -->
         <ToolCallingApprovalBar
-          v-if="isInputVisible"
+          :show-window-requests="isInputVisible"
+          :waiting="
+            llmChatStore.currentSessionWaitingApproval ||
+            (isDetached && finalIsSending)
+          "
           :style="contentWidthStyle"
         />
 

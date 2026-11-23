@@ -1,6 +1,9 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount } from "vue";
+import { ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue";
+const RichCodeEditor = defineAsyncComponent(
+  () => import("@/components/common/RichCodeEditor.vue")
+);
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
 import type {
   CanvasCandidate,
@@ -51,26 +54,26 @@ watch(() => props.candidateId, load, { immediate: true });
       >
         文件已在其他位置更新，请对照当前内容确认。审批中的旧候选需要重新发起编辑。
       </p>
-      <div class="diff-columns">
-        <label
-          >{{ compareCurrent ? "文件当前内容" : "编辑前"
-          }}<textarea
-            readonly
-            :aria-label="compareCurrent ? '文件当前内容' : '编辑前'"
-            :value="
-              (compareCurrent ? current?.content : candidate.before.content) ??
-              ''
-            "
-          />
-        </label>
-        <label
-          >候选内容<textarea
-            readonly
-            aria-label="候选内容"
-            :value="candidate.after"
-          />
-        </label>
-      </div>
+      <RichCodeEditor
+        diff
+        read-only
+        class="diff-editor"
+        :language="candidate.path.split('.').pop()"
+        :original="
+          (compareCurrent ? current?.content : candidate.before.content) ?? ''
+        "
+        :modified="candidate.after"
+        :options="{
+          renderSideBySide: false,
+          minimap: { enabled: false },
+          wordWrap: 'on',
+          hideUnchangedRegions: {
+            enabled: true,
+            contextLineCount: 3,
+            minimumLineCount: 5,
+          },
+        }"
+      />
     </template>
     <p v-else>正在读取完整差异…</p>
   </section>
@@ -87,32 +90,8 @@ watch(() => props.candidateId, load, { immediate: true });
 .diff-warning {
   color: var(--warning-color);
 }
-.diff-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.diff-columns label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-textarea {
+.diff-editor {
   width: 100%;
-  box-sizing: border-box;
-  height: 200px;
-  resize: vertical;
-  padding: 8px;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  font: 12px/1.6 monospace;
-  white-space: pre;
-}
-@media (max-width: 700px) {
-  .diff-columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  height: clamp(180px, 38vh, 420px);
 }
 </style>

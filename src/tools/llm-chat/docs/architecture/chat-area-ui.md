@@ -10,7 +10,7 @@
 - **头部 (`.chat-header`)**: 由 [`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue) 渲染，**使用 `position: absolute; top: 0; z-index: 10`**——头部是悬浮在容器最顶部的层，**不参与 Flex 文档流的高度分配**。`min-height: 64px`，并通过 `mask-image: linear-gradient(to bottom, black 60%, transparent 100%)` 让底部 40% 高度向下虚化淡出（[`ChatAreaHeader.vue:268`](../../components/ChatAreaHeader.vue:268)），与下方消息列表形成"消息从头部下方淡入"的视觉效果。
 - **主内容区 (`.main-content` → `.chat-content`)**: 占据剩余空间（`flex: 1; min-height: 0`），内部又是 `flex-direction: column`，按顺序排列三个子元素：
   - **消息列表容器 (`.message-list-wrapper`)**: `flex: 1 1 0%; height: 0; overflow: hidden`，关键是同时使用 `flex-basis: 0%` 和 `height: 0` 强制让浏览器把剩余空间分配给它，同时不会因内容增长撑大父容器（这是 Flex 滚动容器的标准做法）。内部根据 `viewMode` 渲染 `MessageList` 或 `FlowTreeGraph`。顶部还通过 `::before` 伪元素叠加一道 60px 高度的渐变遮罩（避免 mask 与 backdrop-filter 冲突，[`ChatArea.vue:656`](../../components/ChatArea.vue:656)）。
-  - **工具调用确认栏 (`ToolCallingApprovalBar`)**: `flex-shrink: 0` 自然占位。
+  - **工具调用确认栏 (`ToolCallingApprovalBar`)**: 当前会话的后台待审任务与窗口请求共用确认栏、逐项和批量操作；画布写入可按文件展开差异。批量决定只覆盖当时列出的请求。
   - **输入框 (`.chat-message-input`)**: 显式 `flex-shrink: 0`（[`ChatArea.vue:676`](../../components/ChatArea.vue:676)），**关键防止被消息列表挤压消失**——这是处理"输入框区域不能被压缩"这一硬约束的核心方式。
 - **工作区外壳**：`ChatWorkspace` 在正文外承载多功能区，负责分离根元素、壁纸、圆角、阴影与右下角缩放手柄。标题手柄的几何配置向外传递，测量范围覆盖正文及功能区。`ChatArea` 内保留输入框分离判断与正文交互。
   +- **多功能区**：`ChatSidePane` 提供唯一功能起始页和可关闭标签，参数页跟随当前 Agent，子会话以显式身份独立观察。标签切换保留已挂载内容，关闭时释放内容观察。小于 840px 的工作区自动收起，主动展开采用内部覆盖层，恢复宽度继续并排布局。

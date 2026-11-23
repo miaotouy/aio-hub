@@ -973,7 +973,7 @@ export class BackendToolRuntime {
                     id,
                     {
                       kind: "tool",
-                      title: "调用工具：" + tool.name,
+                      title: `${tool.name} · ${method.displayName || method.name}`,
                       details: {
                         toolId: command.toolId,
                         method: command.method,

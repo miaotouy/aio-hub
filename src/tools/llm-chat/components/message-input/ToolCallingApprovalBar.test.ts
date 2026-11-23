@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 const fixture = vi.hoisted(() => ({
+  listApprovals: vi.fn(),
+  resolveApproval: vi.fn(),
   pendingRequests: [] as any[],
   approveByIds: vi.fn(),
   rejectByIds: vi.fn(),
@@ -11,6 +13,9 @@ const fixture = vi.hoisted(() => ({
   windowType: "main",
   requestAction: vi.fn(),
   error: vi.fn(),
+}));
+vi.mock("@/services/backend-tools-client", () => ({
+  backendToolsClient: fixture,
 }));
 vi.mock("../../stores/toolCallingStore", () => ({
   useToolCallingStore: () => fixture,
@@ -38,6 +43,10 @@ function open() {
     global: {
       stubs: {
         ElButton: { template: '<button><slot/><slot name="icon"/></button>' },
+        CanvasCandidateDiff: {
+          props: ["candidateId"],
+          template: "<output>{{candidateId}}</output>",
+        },
         ElButtonGroup: { template: "<div><slot/></div>" },
         ElTooltip: { template: "<div><slot/></div>" },
       },
@@ -65,6 +74,7 @@ function pending(id: string, sessionId: string, externalId?: string) {
 afterEach(() => wrapper?.unmount());
 beforeEach(() => {
   vi.clearAllMocks();
+  fixture.listApprovals.mockReset().mockResolvedValue([]);
   fixture.windowType = "main";
   fixture.requestAction.mockResolvedValue(undefined);
   fixture.pendingRequests = [
@@ -141,4 +151,46 @@ describe("window tool approval commands", () => {
       2
     );
   });
+});
+
+it("reviews a parallel canvas batch in the same bar and bulk settles only the displayed approvals", async () => {
+  const row = (file: string, sessionId = "current") => ({
+    id: "task-" + file,
+    method: "write_canvas_file",
+    owner: { sessionId },
+    approval: {
+      id: "approval-" + file,
+      title: file,
+      status: "pending",
+      details: { type: "canvasFileEdit", candidateId: file },
+    },
+  });
+  const files = ["index.html", "style.css", "order.js", "view.js"];
+  fixture.listApprovals
+    .mockResolvedValueOnce([
+      ...files.map((f) => row(f)),
+      row("foreign", "other-session"),
+    ])
+    .mockResolvedValue([row("later")]);
+  const view = open();
+  await flushPromises();
+  expect(view.findAll('[data-testid="approval-request-item"]')).toHaveLength(6);
+  await view
+    .get('[data-request-id="approval-view.js"] button')
+    .trigger("click");
+  expect(view.get("output").text()).toBe("view.js");
+  await view
+    .findAll("button")
+    .find((b) => b.text() === "全部允许")!
+    .trigger("click");
+  await flushPromises();
+  expect(fixture.approveByIds).toHaveBeenCalledWith(["local", "external"]);
+  expect(fixture.resolveApproval.mock.calls.map((c) => c[0])).toEqual(
+    files.map((f) => ({
+      taskId: "task-" + f,
+      approvalId: "approval-" + f,
+      decision: "approve",
+    }))
+  );
+  expect(view.find('[data-request-id="approval-later"]').exists()).toBe(true);
 });

@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
+import { useSessionTaskApprovals } from "../../composables/chat/useSessionTaskApprovals";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Play,
@@ -65,11 +66,34 @@ function formatApprovalWait(expiresAt: number | null): string {
   return seconds > 0 ? `剩余 ${seconds} 秒 · 超时将自动拒绝` : "正在超时拒绝";
 }
 
-const currentSessionPendingRequests = computed(() => {
-  return toolCallingStore.pendingRequests.filter(
-    (r) => r.sessionId === llmChatStore.currentSessionId || !!r.externalId
-  );
-});
+const props = withDefaults(
+  defineProps<{ waiting?: boolean; showWindowRequests?: boolean }>(),
+  { waiting: false, showWindowRequests: true }
+);
+const backend = useSessionTaskApprovals(
+  () => llmChatStore.currentSessionId,
+  () => props.waiting
+);
+const windowRequests = computed(() =>
+  props.showWindowRequests
+    ? toolCallingStore.pendingRequests.filter(
+        (r) => r.sessionId === llmChatStore.currentSessionId || !!r.externalId
+      )
+    : []
+);
+const currentSessionPendingRequests = computed(() => [
+  ...windowRequests.value,
+  ...backend.requests.value,
+]);
+const expandedDiffs = ref(new Set<string>());
+function toggleDiff(id: string) {
+  if (expandedDiffs.value.has(id)) expandedDiffs.value.delete(id);
+  else expandedDiffs.value.add(id);
+}
+watch(
+  () => llmChatStore.currentSessionId,
+  () => expandedDiffs.value.clear()
+);
 
 // ----- JEV 仲裁建议展示（§3.1：仅 escalate 后出现，默认折叠） -----
 const expandedArbiterIds = ref<Set<string>>(new Set());
@@ -80,7 +104,8 @@ const expandedArbiterIds = ref<Set<string>>(new Set());
  */
 function getPresentation(requestId: string) {
   const presentation = describeArbitration(
-    toolCallingStore.getAuditRecord?.(requestId)
+    backend.requests.value.find((r) => r.request.requestId === requestId)
+      ?.approval.audit ?? toolCallingStore.getAuditRecord?.(requestId)
   );
   return presentation?.kind === "jev" || presentation?.kind === "llm"
     ? presentation
@@ -161,19 +186,34 @@ async function settleRequests(
   decision: "approved" | "rejected"
 ) {
   if (!ids.length) return;
+  const visible = new Set(ids);
+  const localIds = windowRequests.value
+    .filter((r) => visible.has(r.id))
+    .map((r) => r.id);
+  const tasks = backend.requests.value.filter((r) => visible.has(r.id));
   try {
-    if (bus.windowType === "detached-component") {
-      await bus.requestAction(
-        decision === "approved"
-          ? "llm-chat:approve-tool-calls-by-ids"
-          : "llm-chat:reject-tool-calls-by-ids",
-        { ids }
-      );
-    } else if (decision === "approved") toolCallingStore.approveByIds(ids);
-    else toolCallingStore.rejectByIds(ids);
+    await Promise.all([
+      backend.settle(tasks, decision === "approved" ? "approve" : "deny"),
+      settleWindowRequests(localIds, decision),
+    ]);
   } catch (error) {
     errorHandler.error(error, "提交审批决定失败，请重试");
   }
+}
+async function settleWindowRequests(
+  ids: string[],
+  decision: "approved" | "rejected"
+) {
+  if (!ids.length) return;
+  if (bus.windowType === "detached-component") {
+    await bus.requestAction(
+      decision === "approved"
+        ? "llm-chat:approve-tool-calls-by-ids"
+        : "llm-chat:reject-tool-calls-by-ids",
+      { ids }
+    );
+  } else if (decision === "approved") toolCallingStore.approveByIds(ids);
+  else toolCallingStore.rejectByIds(ids);
 }
 const handleApprove = (id: string) => settleRequests([id], "approved");
 const handleReject = (id: string) => settleRequests([id], "rejected");
@@ -193,7 +233,7 @@ const handleRejectAll = () =>
 <template>
   <transition name="slide-up">
     <div
-      v-if="hasRequests"
+      v-if="hasRequests || (waiting && backend.loadFailed.value)"
       class="tool-approval-bar"
       data-testid="tool-approval-bar"
     >
@@ -217,9 +257,10 @@ const handleRejectAll = () =>
             </el-button>
           </el-button-group>
 
-          <div class="divider"></div>
+          <div v-if="windowRequests.length" class="divider"></div>
 
           <el-tooltip
+            v-if="windowRequests.length"
             :content="
               isSilent
                 ? '静默模式：执行完后停止循环'
@@ -243,6 +284,10 @@ const handleRejectAll = () =>
         </div>
       </div>
 
+      <div v-if="backend.loadFailed.value" role="alert">
+        读取待审批请求失败
+        <el-button link @click="backend.refresh">重试</el-button>
+      </div>
       <div class="request-list">
         <div
           v-for="item in currentSessionPendingRequests"
@@ -338,13 +383,35 @@ const handleRejectAll = () =>
                 {{ item.request.validation.reason || "解析或验证错误" }}
               </div>
             </div>
-            <CanvasCandidateDiff
+            <template
               v-if="
                 item.request.args?.type === 'canvasFileEdit' &&
                 typeof item.request.args.candidateId === 'string'
               "
-              :candidate-id="item.request.args.candidateId"
-            />
+            >
+              <el-button
+                link
+                :aria-expanded="expandedDiffs.has(item.id)"
+                @click="toggleDiff(item.id)"
+                >{{
+                  expandedDiffs.has(item.id) ? "收起差异" : "查看差异"
+                }}</el-button
+              >
+              <CanvasCandidateDiff
+                v-if="expandedDiffs.has(item.id)"
+                :candidate-id="item.request.args.candidateId"
+              />
+            </template>
+            <details v-else-if="'approval' in item">
+              <summary>请求详情</summary>
+              <pre>{{
+                JSON.stringify(
+                  item.approval.details.args ?? item.approval.details,
+                  null,
+                  2
+                )
+              }}</pre>
+            </details>
             <div class="item-args" v-else-if="item.request.args">
               <ChevronRight :size="12" />
               <span class="args-preview">
@@ -455,6 +522,8 @@ const handleRejectAll = () =>
                 size="small"
                 circle
                 type="warning"
+                aria-label="允许"
+                :disabled="backend.busy.has(item.id)"
                 data-testid="approval-allow"
                 @click="handleApprove(item.id)"
               >
@@ -466,6 +535,8 @@ const handleRejectAll = () =>
                 size="small"
                 circle
                 type="primary"
+                aria-label="允许"
+                :disabled="backend.busy.has(item.id)"
                 data-testid="approval-allow"
                 @click="handleApprove(item.id)"
               >
@@ -478,6 +549,8 @@ const handleRejectAll = () =>
                 size="small"
                 circle
                 type="danger"
+                aria-label="拒绝"
+                :disabled="backend.busy.has(item.id)"
                 data-testid="approval-reject"
                 @click="handleReject(item.id)"
               >
@@ -580,11 +653,15 @@ const handleRejectAll = () =>
   border: 1px solid rgba(var(--el-color-primary-rgb), 0.1);
 }
 
+.item-info pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .request-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 180px;
+  max-height: min(40vh, 420px);
   overflow-y: auto;
   padding-right: 4px;
 }

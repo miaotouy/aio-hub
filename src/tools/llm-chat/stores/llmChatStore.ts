@@ -110,7 +110,14 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     currentSessionId,
   });
   const bus = useWindowSyncBus();
+  const waitingGenerationSessions = ref(new Map<string, string>());
+  const currentSessionWaitingApproval = computed(() =>
+    [...waitingGenerationSessions.value.values()].some(
+      (id) => id === currentSessionId.value
+    )
+  );
   const backendGenerations = createBackendGenerationManager({
+    waitingGenerationSessions,
     sessionIndexMap,
     sessionDetailMap,
     generatingNodes,
@@ -917,6 +924,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       logger.debug("已批量同步会话列表索引", { count: sessions.length });
     },
     isCurrentSessionGenerating,
+    currentSessionWaitingApproval,
     currentActivePath,
     currentActivePathWithPresets,
     llmContext,

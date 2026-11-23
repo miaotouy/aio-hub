@@ -31,6 +31,7 @@ export function createBackendGenerationManager(state: {
   sessionIndexMap: Ref<Map<string, ChatSessionIndex>>;
   sessionDetailMap: Ref<Map<string, ChatSessionDetail>>;
   generatingNodes: Ref<Set<string>>;
+  waitingGenerationSessions: Ref<Map<string, string>>;
 }) {
   const storage = useChatStorageSeparated();
   const applied = new WeakMap<ChatSessionDetail, number>();
@@ -60,6 +61,9 @@ export function createBackendGenerationManager(state: {
         )
       ),
     ownership: (run) => {
+      if (run.status === "waitingApproval")
+        state.waitingGenerationSessions.value.set(run.id, run.sessionId);
+      else state.waitingGenerationSessions.value.delete(run.id);
       for (const id of run.nodeIds) {
         if (generationIsActive(run) && !run.awaitingStart)
           state.generatingNodes.value.add(id);

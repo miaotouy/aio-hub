@@ -23,6 +23,7 @@ pub struct ControlStatus {
     connected: bool,
     pid: u32,
     host: &'static str,
+    dev_build: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +70,7 @@ impl Inner {
             connected: enabled && !self.ready.lock().unwrap().is_empty(),
             pid: std::process::id(),
             host: "tauri",
+            dev_build: cfg!(debug_assertions),
         }
     }
     fn descriptor(&self) -> PathBuf {
@@ -107,12 +109,18 @@ fn private_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|mut f| f.write_all(bytes))
         .map_err(|e| e.to_string())
 }
+fn control_enabled(debug_build: bool, saved: bool) -> bool {
+    // 开发构建恒开接管；持久化开关只决定正式版是否在启动时开启。
+    debug_build || saved
+}
+
 pub fn setup(app: &tauri::App) {
     let data_dir = crate::get_app_data_dir(app.config());
-    let enabled = std::fs::read(data_dir.join("control-settings.json"))
+    let saved = std::fs::read(data_dir.join("control-settings.json"))
         .ok()
         .and_then(|v| serde_json::from_slice::<Value>(&v).ok())
         .is_some_and(|v| v["enabled"] == true);
+    let enabled = control_enabled(cfg!(debug_assertions), saved);
     let discovery_dir = dirs_next::home_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join(".aiohub")
@@ -403,6 +411,11 @@ pub async fn agent_control_configure(
 ) -> Result<ControlStatus, String> {
     let inner = &state.0;
     let _guard = inner.changing.lock().await;
+    // 开发构建不响应关闭请求，也不改动正式版的使用偏好。
+    if !enabled && cfg!(debug_assertions) {
+        let _ = app.emit("agent-control:status", inner.status());
+        return Ok(inner.status());
+    }
     if enabled {
         start(inner, &app).await?;
     } else {
@@ -431,4 +444,21 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             }
         })
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::control_enabled;
+
+    #[test]
+    fn debug_builds_always_enable_control() {
+        assert!(control_enabled(true, false));
+        assert!(control_enabled(true, true));
+    }
+
+    #[test]
+    fn release_builds_follow_saved_preference() {
+        assert!(control_enabled(false, true));
+        assert!(!control_enabled(false, false));
+    }
 }

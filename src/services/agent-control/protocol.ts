@@ -46,6 +46,7 @@ export interface ControlStatus {
   connected: boolean;
   pid: number;
   host: "electron" | "tauri";
+  devBuild: boolean;
 }
 export function controlFailure(code: string, message: string): ControlReply {
   return { ok: false, error: { code, message } };

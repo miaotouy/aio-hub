@@ -1,0 +1,8 @@
+{
+  "id": "ledger-audit",
+  "name": "摊位账本 · 对账",
+  "description": "Agent 修复练习：多单据账本，含退货截断、折扣档位、免运门槛、税额取整、筛选行号与草稿持久化。",
+  "version": "0.1.0",
+  "category": "tool",
+  "entryFile": "index.html"
+}

@@ -6,7 +6,7 @@
 - Electron：`electron/agent-control.ts`，由主进程管理本地 Socket、窗口转发、请求限额与退出清理。
 - Tauri：`src-tauri/src/commands/agent_control.rs`，应用 setup 注册状态，插件退出钩子停止监听与移除发现文件；对应命令注册在 `src-tauri/src/commands.rs`。
 - CLI：`scripts/agent-control/cli.ts`，`bun run control` 直接调用，`control:build` 输出可独立复制的单文件模块。
-- 设置：日志与诊断中的“本机调试接管”，持久化于宿主数据根目录的 `control-settings.json`。宿主在创建业务窗口前读取，默认关闭；持久化由宿主负责，以支持窗口加载前启动监听。
+- 设置：日志与诊断中的“本机调试接管”，持久化于宿主数据根目录的 `control-settings.json`。宿主在创建业务窗口前读取，默认关闭；持久化由宿主负责，以支持窗口加载前启动监听。开发（debug）构建不受该开关限制，启动时始终开启接管；开关只决定正式版启动时是否开启，dev 中的关闭请求会被忽略且不改写正式版偏好。
 
 控制入口与现有 Dev Control 独立。发布资源通过正常平台适配器调用生产命令，开发实例继续使用原有隔离目录和协议。
 

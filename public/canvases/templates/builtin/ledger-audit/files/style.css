@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light dark;
+  --ink: #1f2328;
+  --paper: #f7f5f0;
+  --line: #d8d2c6;
+  --accent: #7a5c2e;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 860px; margin: 0 auto; }
+header small { color: var(--accent); letter-spacing: 1px; }
+h1 { margin: 4px 0 16px; font-size: 24px; font-weight: 600; }
+#orders { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+#orders button { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; cursor: pointer; }
+#orders button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+select, label { font: inherit; }
+table { width: 100%; margin-top: 12px; border-collapse: collapse; }
+th, td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; }
+th { font-size: 12px; color: #6b6459; font-weight: 500; }
+td button { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+footer { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 16px; font-variant-numeric: tabular-nums; }
+footer output { font-weight: 600; }
+#notice { min-height: 1.6em; color: var(--accent); }

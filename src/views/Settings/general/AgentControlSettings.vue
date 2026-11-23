@@ -77,7 +77,7 @@ async function capture() {
       </div>
       <el-switch
         :model-value="status?.enabled ?? false"
-        :disabled="!status || busy"
+        :disabled="!status || busy || status.devBuild"
         :loading="busy"
         aria-label="启用本机调试接管"
         @change="toggle"
@@ -90,7 +90,9 @@ async function capture() {
             ? "桌面服务连接失败，请重新打开此页面"
             : "正在连接桌面服务…"
           : status.enabled
-            ? "已开启 · 现场记录中"
+            ? status.devBuild
+              ? "已开启 · 开发构建常驻"
+              : "已开启 · 现场记录中"
             : "已关闭"
       }}</span>
       <el-button :disabled="!status?.enabled" @click="capture"
@@ -98,8 +100,11 @@ async function capture() {
       >
     </div>
     <p class="control-hint">
-      出现界面跳动时，按 Ctrl+Alt+Shift+D 即可保存现场，也可通过 CLI
-      导出。接管开关会在下次启动时沿用；关闭后停止记录并断开 CLI。
+      {{
+        status?.devBuild
+          ? "开发构建始终开启本机调试接管，不受此开关影响；开关只决定正式版下次启动时是否开启。"
+          : "出现界面跳动时，按 Ctrl+Alt+Shift+D 即可保存现场，也可通过 CLI 导出。接管开关会在下次启动时沿用；关闭后停止记录并断开 CLI。"
+      }}
     </p>
   </section>
 </template>

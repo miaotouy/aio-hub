@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>摊位账本 · 对账</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header><small>河岸市集 · 当日流水</small><h1>摊位账本对账</h1></header>
+    <nav id="orders" aria-label="单据"></nav>
+    <label for="stall">查看摊位</label>
+    <select id="stall">
+      <option>全部</option><option>茶摊</option><option>烘焙</option><option>杂货</option>
+    </select>
+    <label><input type="checkbox" id="compact"> 合并同款</label>
+    <table>
+      <thead><tr><th>商品</th><th>单价</th><th>数量</th><th>小计</th><th>锁定</th></tr></thead>
+      <tbody id="lines"></tbody>
+    </table>
+    <footer>
+      <span>当前摊位 <output id="stall-total"></output></span>
+      <span>整单合计 <output id="order-total"></output></span>
+      <span>含折扣 · 运费 · 税 <output id="settle"></output></span>
+    </footer>
+    <p id="notice" role="status"></p>
+  </main>
+  <script src="ledger-data.js"></script>
+  <script src="pricing.js"></script>
+  <script src="view.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

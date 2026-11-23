@@ -630,13 +630,14 @@ export class ChatGenerationSessionRuntime {
       try {
         for (const id of this.nodeIds(lane, draft)) {
           const node = draft.nodes[id];
-          if (!node) continue;
-          if (["waiting", "generating", "queued"].includes(node.status ?? ""))
+          if (!node || node.status === "complete") continue;
+          if (["waiting", "generating", "queued"].includes(node.status ?? "")) {
             node.status = status === "completed" ? "complete" : "error";
-          if (status !== "completed") {
-            (node.metadata ??= {}).error = error ?? "已取消";
-            settleGenerationToolCalls(node, status, error ?? "已取消");
+            if (status !== "completed")
+              (node.metadata ??= {}).error = error ?? "已取消";
           }
+          if (status !== "completed")
+            settleGenerationToolCalls(node, status, error ?? "已取消");
         }
         await this.save(lane, draft, status, error);
       } catch (failure) {

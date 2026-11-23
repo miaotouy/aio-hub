@@ -596,7 +596,7 @@ graph TD
 
 [`runChatOrchestration`](../../backend/chat/execution/chat-orchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`core/execution/types.ts`](../../backend/chat/execution/types.ts)；执行契约测试直接覆盖共享核心。
 
-- 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。
+- 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。取消只标记仍在等待、排队或生成的消息，保留已完成的助手回复和工具结果。
 - 工具请求先挂载并保存等待审批的节点，再进入执行。安全上下文、Agent 权限、派发深度和模型绑定沿现有审批/工具链透传；异步状态保存串行完成后才进入下一轮模型请求。
 - 工具输出、本地媒体和会话分支沿既有格式保存。拒绝、静默或轮次耗尽在工具结果处结束；新一轮响应清空上一轮的推理、token 和请求时间元数据。
 - 核心返回完成、取消或错误结果。审批取消即使以拒绝结果结算，仍按运行信号标记为取消，并保留工具审计。

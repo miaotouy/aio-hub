@@ -1949,7 +1949,7 @@ it("retains a concurrent saved edit when input preparation loses its expected se
     release.resolve();
   }
 });
-async function heldToolLoop() {
+async function heldToolLoop(followUp?: typeof frames) {
   const backend = runtime.backend!,
     agent = (await backend.agents.get("agent"))!;
   agent.toolCallConfig = {
@@ -1982,7 +1982,7 @@ async function heldToolLoop() {
   const entered = deferred<void>(),
     release = deferred<void>();
   let round = 0;
-  frames = async function* () {
+  frames = async function* (options) {
     const current = ++round;
     if (current === 1) {
       yield frame("tool-parent", {
@@ -1991,6 +1991,9 @@ async function heldToolLoop() {
       });
       entered.resolve();
       await release.promise;
+    } else if (current === 2 && followUp) {
+      yield* followUp(options);
+      return;
     } else
       yield frame(
         "tool-round-" + current,
@@ -2003,6 +2006,43 @@ async function heldToolLoop() {
   };
   return { entered, release };
 }
+it("cancels only the unfinished reply in a model/tool/model loop", async () => {
+  const followUp = heldFrames();
+  const held = await heldToolLoop(frames);
+  try {
+    const receipt = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    held.release.resolve();
+    await expect
+      .poll(async () => (await generations.read(receipt.id)).snapshot.nodeIds)
+      .toHaveLength(3);
+    const [firstReplyId, toolId, followUpId] = (
+      await generations.read(receipt.id)
+    ).snapshot.nodeIds;
+    await waitForPartialCheckpoint(followUpId);
+
+    expect(await generations.cancel(receipt.id)).toMatchObject({
+      status: "cancelled",
+    });
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[firstReplyId].status).toBe("complete");
+    expect(nodes[firstReplyId].metadata?.error).toBeUndefined();
+    expect(nodes[toolId]).toMatchObject({
+      status: "complete",
+      metadata: { toolCalls: [{ status: "success" }] },
+    });
+    expect(nodes[toolId].metadata?.error).toBeUndefined();
+    expect(getMessageText(nodes[toolId])).toContain("Accepted tool evidence");
+    expect(nodes[followUpId]).toMatchObject({
+      status: "error",
+      metadata: { error: "已取消" },
+    });
+    expect(getMessageText(nodes[followUpId])).toBe("partial ");
+  } finally {
+    held.release.resolve();
+    followUp.release.resolve();
+  }
+});
 it("anchors a queued follow-up after the completed tool loop and preserves its full result context", async () => {
   const held = await heldToolLoop();
   try {

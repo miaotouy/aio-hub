@@ -52,8 +52,8 @@ describe("Platform Modules (Node / Test Fallback)", () => {
     expect(text).toBe("");
   });
 
-  it("writeClipboardText 在无环境时不抛出致命异常", async () => {
-    await expect(writeClipboardText("hello")).resolves.toBeUndefined();
+  it("剪贴板不可用时报告写入失败", async () => {
+    await expect(writeClipboardText("hello")).rejects.toThrow("剪贴板不可用");
   });
 
   it("openExternalUrl 在浏览器降级时隔离新窗口的 opener", async () => {

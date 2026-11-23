@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { getMessageText } from "../../../../shared/chat/content";
-import { getBrowserClipboard } from "@/platform/browser";
+import { writeClipboardText } from "@/platform";
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
@@ -29,7 +29,7 @@ import {
   onBeforeUnmount,
   defineAsyncComponent,
 } from "vue";
-import { useResizeObserver } from "@vueuse/core";
+import { useResizeObserver, useTimeoutFn } from "@vueuse/core";
 import { ElMessageBox, ElTooltip, ElPopover } from "element-plus";
 import BranchSelector from "./BranchSelector.vue";
 import {
@@ -90,7 +90,6 @@ interface Props {
   sessionIndex?: ChatSessionIndex | null;
 }
 interface Emits {
-  (e: "copy"): void;
   (e: "edit"): void;
   (e: "create-branch"): void;
   (e: "delete"): void;
@@ -154,6 +153,13 @@ const scopedFullSession = computed(() => {
 
 // 复制状态
 const copied = ref(false);
+const { start: resetCopyFeedback } = useTimeoutFn(
+  () => {
+    copied.value = false;
+  },
+  2000,
+  { immediate: false }
+);
 
 // 导出对话框
 const showExportDialog = ref(false);
@@ -176,15 +182,19 @@ const hasVariables = computed(() => !!sessionVariableSnapshot.value);
 
 // 复制消息
 const copyMessage = async () => {
+  copied.value = false;
+  const text = getMessageText(props.message);
+  if (!text) {
+    customMessage.info("这条消息没有可复制的正文");
+    return;
+  }
   try {
-    await getBrowserClipboard().writeText(getMessageText(props.message));
-    emit("copy");
+    await writeClipboardText(text);
     copied.value = true;
-    setTimeout(() => {
-      copied.value = false;
-    }, 2000);
+    resetCopyFeedback();
   } catch (error) {
     logger.error("复制失败", error);
+    customMessage.error("复制失败，请重试");
   }
 };
 // 其他操作

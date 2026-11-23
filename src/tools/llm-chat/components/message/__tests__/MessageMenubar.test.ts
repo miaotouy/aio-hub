@@ -5,6 +5,10 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
+import {
+  closeAllFloatingMessages,
+  floatingMessages,
+} from "@/utils/customMessage";
 import MessageMenubar from "../MessageMenubar.vue";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
@@ -360,4 +364,44 @@ it("紧凑呈现保留固定操作偏好，并把其他动作放进更多菜单"
   expect(JSON.stringify(settings.value.uiPreferences.messageToolbar)).toBe(
     original
   );
+});
+
+it("copies the current message body and reports a rejected write", async () => {
+  const writeText = vi
+    .fn<Clipboard["writeText"]>()
+    .mockResolvedValueOnce(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    const { currentMessage, bar } = mountMenubar();
+    const copy = bar.get('[data-action-id="copy"]');
+    const text = "**正文**\n第二行";
+    currentMessage.value = {
+      ...message(),
+      content: [
+        { id: "r", type: "reasoning", text: "思考" },
+        ...textMessageParts(text),
+      ],
+    };
+    await nextTick();
+    await copy.trigger("click");
+    expect(writeText.mock.calls).toEqual([[text]]);
+    await vi.waitFor(() => expect(copy.classes()).toContain("menu-btn-active"));
+
+    writeText.mockRejectedValueOnce(
+      new DOMException("Denied", "NotAllowedError")
+    );
+    await copy.trigger("click");
+    await vi.waitFor(() => {
+      expect(floatingMessages.some((item) => item.type === "error")).toBe(true);
+      expect(copy.classes()).not.toContain("menu-btn-active");
+    });
+  } finally {
+    closeAllFloatingMessages();
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });

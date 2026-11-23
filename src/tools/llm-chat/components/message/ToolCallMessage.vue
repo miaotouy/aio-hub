@@ -117,7 +117,6 @@ interface Emits {
   (e: "switch-branch", nodeId: string): void;
   (e: "toggle-enabled"): void;
   (e: "edit", newContent: string, attachments?: Asset[]): void;
-  (e: "copy"): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
   (e: "create-branch"): void;
@@ -1361,7 +1360,6 @@ defineExpose({
           :session-index="props.sessionIndex"
           @delete="emit('delete')"
           @edit="startEdit"
-          @copy="emit('copy')"
           @regenerate="onRegenerate"
           @toggle-enabled="emit('toggle-enabled')"
           @switch="onSwitchSibling"

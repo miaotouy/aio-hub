@@ -39,21 +39,6 @@ defineEmits<{ retry: [] }>();
 </script>
 
 <template>
-  <div
-    v-if="error || loading"
-    class="stats-feedback"
-    :class="{ failed: error }"
-    role="status"
-  >
-    <template v-if="error">
-      <strong>上下文统计失败</strong>
-      <span>{{ error }}</span>
-      <el-button size="small" :disabled="loading" @click="$emit('retry')"
-        >重新统计</el-button
-      >
-    </template>
-    <span v-else>正在统计上下文…</span>
-  </div>
   <div v-if="stats" class="context-stats-card">
     <!-- 核心指标卡片 -->
     <div class="summary-card">
@@ -245,7 +230,7 @@ defineEmits<{ retry: [] }>();
         </div>
       </div>
 
-      <!-- 后处理消耗 -->
+      <!-- 后处理 Token 变化 -->
       <div
         class="breakdown-item"
         v-if="
@@ -258,12 +243,17 @@ defineEmits<{ retry: [] }>();
         </div>
         <div class="item-content">
           <div class="item-header">
-            <span class="item-label">后处理消耗</span>
+            <span class="item-label">{{
+              stats.postProcessingTokenCount < 0 ? "后处理节省" : "后处理消耗"
+            }}</span>
             <span class="item-value">
-              {{ stats.postProcessingTokenCount.toLocaleString() }}
+              {{ Math.abs(stats.postProcessingTokenCount).toLocaleString() }}
             </span>
           </div>
-          <div class="progress-bg" v-if="stats.totalTokenCount">
+          <div
+            v-if="stats.totalTokenCount && stats.postProcessingTokenCount > 0"
+            class="progress-bg"
+          >
             <div
               class="progress-bar post-process-bar"
               :style="{
@@ -302,6 +292,23 @@ defineEmits<{ retry: [] }>();
         </div>
       </div>
     </div>
+  </div>
+  <div
+    v-if="error || (loading && !stats)"
+    class="stats-feedback"
+    :class="{ failed: error }"
+    role="status"
+  >
+    <template v-if="error">
+      <strong>{{
+        stats ? "统计更新失败 · 保留上次结果" : "上下文统计失败"
+      }}</strong>
+      <span>{{ error }}</span>
+      <el-button size="small" :disabled="loading" @click="$emit('retry')"
+        >重新统计</el-button
+      >
+    </template>
+    <span v-else>正在统计上下文…</span>
   </div>
 </template>
 

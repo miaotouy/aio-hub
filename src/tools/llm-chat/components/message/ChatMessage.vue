@@ -16,7 +16,6 @@
 
 <script setup lang="ts">
 import { getMessageText } from "../../../../shared/chat/content";
-import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, computed, inject, defineAsyncComponent } from "vue";
 const PresetCompositionSourceEditor = defineAsyncComponent(
@@ -79,7 +78,6 @@ interface Emits {
     newContent: ChatMessageNode["content"],
     attachments?: Asset[]
   ): void;
-  (e: "copy"): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
   (e: "create-branch"): void;
@@ -215,16 +213,6 @@ const cancelEdit = () => {
 
 // 暴露给虚拟列表用于精确测量的 ref
 const getElement = () => messageRef.value;
-
-// 复制消息
-const copyMessage = async () => {
-  try {
-    await getBrowserClipboard().writeText(getMessageText(props.message));
-    emit("copy");
-  } catch (error) {
-    console.error("复制失败", error);
-  }
-};
 
 // 翻译消息
 const handleTranslate = async (targetLang?: string) => {
@@ -393,7 +381,6 @@ defineExpose({
         :button-visibility="props.buttonVisibility"
         :session-detail="props.sessionDetail"
         :session-index="props.sessionIndex"
-        @copy="copyMessage"
         @edit="startEdit"
         @delete="emit('delete')"
         @regenerate="onRegenerate"

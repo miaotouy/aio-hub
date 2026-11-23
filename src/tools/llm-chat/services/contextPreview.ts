@@ -32,7 +32,9 @@ export function createChatContextPreview() {
         session.nodes[targetNodeId]?.metadata?.agentId ||
         useLlmChatUiState().currentAgentId.value;
       if (!selected) return null;
-      const agent = useAgentStore().getAgentById(selected);
+      // Automatic counts read the saved branch through generation and metadata
+      // commits. Only the explicit analyzer pins the window's revisions.
+      const statistics = options?.purpose === "statistics";
       const draft = useLlmChatStore().newSessionDraft;
       const draftDocument =
         draft?.index.id === session.id
@@ -42,11 +44,16 @@ export function createChatContextPreview() {
         requestId,
         sessionId: session.id,
         targetNodeId,
-        expectedSessionRevision: draftDocument
-          ? undefined
-          : session.repositoryRevision,
+        expectedSessionRevision:
+          draftDocument || statistics ? undefined : session.repositoryRevision,
         ...(draftDocument ? { draft: draftDocument } : {}),
-        agent: { id: selected, expectedRevision: agent?.repositoryRevision },
+        agent: statistics
+          ? { id: selected }
+          : {
+              id: selected,
+              expectedRevision:
+                useAgentStore().getAgentById(selected)?.repositoryRevision,
+            },
         parameterOverrides: options?.parameterOverrides,
         pendingInput: options?.pendingInput,
         purpose: options?.purpose,

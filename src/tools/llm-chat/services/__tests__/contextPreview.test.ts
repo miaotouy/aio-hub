@@ -52,7 +52,6 @@ describe("context preview command boundary", () => {
       {
         parameterOverrides: { temperature: 0.6 },
         pendingInput,
-        purpose: "statistics",
       }
     );
     expect(result).toBe(response);
@@ -68,8 +67,28 @@ describe("context preview command boundary", () => {
       agent: { id: "agent", expectedRevision: 7 },
       parameterOverrides: { temperature: 0.6 },
       pendingInput,
+    });
+  });
+  it("uses the latest saved revisions for automatic statistics while keeping the selected branch and agent", async () => {
+    mocks.preview.mockImplementation(async (command) => {
+      if (
+        command.expectedSessionRevision === 3 ||
+        command.agent.expectedRevision === 7
+      )
+        throw new Error("会话或智能体刚刚更新");
+      return { statistics: { totalTokenCount: 23 } };
+    });
+    const result = await createChatContextPreview()(session, "user", "agent", {
       purpose: "statistics",
     });
+    expect(result?.statistics.totalTokenCount).toBe(23);
+    expect(mocks.preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "session",
+        targetNodeId: "user",
+        agent: { id: "agent" },
+      })
+    );
   });
   it("cancels superseded requests and suppresses an older response even when cancellation loses the race", async () => {
     let resolve!: (value: unknown) => void;

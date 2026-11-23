@@ -20,7 +20,7 @@ import { isNativeRuntime } from "../core/env";
 import { PlatformError } from "../core/errors";
 
 /**
- * 将文本写入系统剪贴板
+ * 将文本写入系统剪贴板；无法写入时由调用方处理失败。
  */
 export async function writeClipboardText(text: string): Promise<void> {
   if (isNativeRuntime()) {
@@ -30,21 +30,17 @@ export async function writeClipboardText(text: string): Promise<void> {
     } catch (err) {
       throw new PlatformError("写入剪贴板失败", {
         command: "plugin-clipboard-manager:writeText",
-        args: { text },
         cause: err,
       });
     }
   }
 
-  // 纯浏览器 Fallback
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // 降级失败
-    }
+  const clipboard =
+    typeof navigator === "undefined" ? null : navigator.clipboard;
+  if (!clipboard?.writeText) {
+    throw new PlatformError("剪贴板不可用");
   }
+  await clipboard.writeText(text);
 }
 
 /**

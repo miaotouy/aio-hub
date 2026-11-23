@@ -881,7 +881,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   } = useChatContextStats(
     currentSession,
     currentSessionDetail,
-    currentSessionId
+    currentSessionId,
+    isCurrentSessionGenerating
   );
 
   // ==================== 返回 ====================

@@ -171,7 +171,7 @@ const unbindCanvas = () => {
       :disabled="props.contextStatsLoading"
       @click="emit('retry-context-stats')"
     >
-      上下文统计失败 · 重试
+      {{ props.contextStats ? "统计更新失败 · 重试" : "上下文统计失败 · 重试" }}
     </button>
     <span
       v-else-if="
@@ -197,7 +197,9 @@ const unbindCanvas = () => {
     >
       <template #content>
         <div style="text-align: left; line-height: 1.6">
-          <div style="font-weight: 600; margin-bottom: 4px">历史上下文统计</div>
+          <div style="font-weight: 600; margin-bottom: 4px">
+            {{ props.contextStatsError ? "上次上下文统计" : "历史上下文统计" }}
+          </div>
           <div style="font-size: 12px">
             <div>
               总计:

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectScope, reactive, ref, type EffectScope } from "vue";
+import { effectScope, ref, type EffectScope } from "vue";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
@@ -9,17 +9,17 @@ import type {
 import type { ContextPreviewData } from "../../../../../shared/chat/context";
 
 const probe = vi.hoisted(() => ({
-  chat: { isSending: false },
   input: { temporaryModel: { value: null as unknown } },
   calls: [] as Array<{
     session: string;
+    leaf: string;
     resolve: (value: ContextPreviewData | null) => void;
     reject: (error: Error) => void;
   }>,
   preview: vi.fn(
-    (detail: ChatSessionDetail) =>
+    (detail: ChatSessionDetail, leaf: string) =>
       new Promise<ContextPreviewData | null>((resolve, reject) => {
-        probe.calls.push({ session: detail.id, resolve, reject });
+        probe.calls.push({ session: detail.id, leaf, resolve, reject });
       })
   ),
 }));
@@ -28,9 +28,6 @@ vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
 }));
 vi.mock("@/tools/llm-chat/services/contextPreview", () => ({
   createChatContextPreview: () => probe.preview,
-}));
-vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
-  useLlmChatStore: () => probe.chat,
 }));
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({ getAgentById: () => ({ modelId: "fixture" }) }),
@@ -54,7 +51,14 @@ function fixture() {
   } satisfies ChatSessionIndex);
   const detail = ref({ id: "A", activeLeafId: "a" } as ChatSessionDetail);
   const id = ref<string | null>("A");
-  const stats = scope.run(() => useChatContextStats(index, detail, id))!;
+  const generating = ref(false);
+  const stats = scope.run(() =>
+    useChatContextStats(index, detail, id, generating)
+  )!;
+  const project = (leaf: string, revision: number) => {
+    detail.value.activeLeafId = leaf;
+    detail.value.repositoryRevision = revision;
+  };
   const select = (session: string) => {
     index.value = {
       ...index.value,
@@ -67,7 +71,7 @@ function fixture() {
     } as ChatSessionDetail;
     id.value = session;
   };
-  return { ...stats, select };
+  return { ...stats, select, generating, project };
 }
 function finish(index: number, count: number) {
   probe.calls[index].resolve({
@@ -78,7 +82,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   probe.calls = [];
   probe.preview.mockClear();
-  probe.chat = reactive({ isSending: false });
   probe.input = { temporaryModel: ref(null) };
   scope = effectScope();
 });
@@ -89,7 +92,7 @@ afterEach(() => {
 });
 
 describe("context statistics scheduling", () => {
-  it("刷新失败清除旧统计并暴露原因，重试成功恢复计数", async () => {
+  it("刷新或重试时保留上次计数，重试成功后更新计数并移除错误", async () => {
     const stats = fixture();
     const first = stats.refreshContextStats();
     await vi.advanceTimersByTimeAsync(1);
@@ -99,12 +102,13 @@ describe("context statistics scheduling", () => {
     await vi.advanceTimersByTimeAsync(1);
     probe.calls[1].reject(new Error("附件读取失败"));
     await failed;
-    expect(stats.contextStats.value).toBeNull();
+    expect(stats.contextStats.value?.totalTokenCount).toBe(42);
     expect(stats.contextStatsError.value).toBe("附件读取失败");
     expect(stats.isLoadingContextStats.value).toBe(false);
     const retry = stats.refreshContextStats("retry");
     await vi.advanceTimersByTimeAsync(1);
-    expect(stats.contextStatsError.value).toBeNull();
+    expect(stats.contextStatsError.value).toBe("附件读取失败");
+    expect(stats.contextStats.value?.totalTokenCount).toBe(42);
     finish(2, 84);
     await retry;
     expect(stats.contextStats.value?.totalTokenCount).toBe(84);
@@ -161,17 +165,33 @@ describe("context statistics scheduling", () => {
     expect(stats.isLoadingContextStats.value).toBe(false);
   });
 
-  it("发送结束取消待执行的防抖刷新", async () => {
-    probe.chat.isSending = true;
+  it("生成时保留计数，最终只统计一次完成后的分支", async () => {
     const stats = fixture();
-    await vi.advanceTimersByTimeAsync(100);
-    probe.chat.isSending = false;
+    const initial = stats.refreshContextStats();
     await vi.advanceTimersByTimeAsync(1);
-    expect(probe.calls).toHaveLength(1);
     finish(0, 42);
+    await initial;
+    stats.project("user", 1);
+    await vi.advanceTimersByTimeAsync(100);
+    stats.generating.value = true;
+    stats.project("assistant", 2);
+    await vi.advanceTimersByTimeAsync(600);
+    stats.project("assistant", 3);
     await vi.advanceTimersByTimeAsync(600);
     expect(probe.calls).toHaveLength(1);
     expect(stats.contextStats.value?.totalTokenCount).toBe(42);
+    expect(stats.isLoadingContextStats.value).toBe(false);
+
+    stats.project("final", 4);
+    stats.generating.value = false;
+    await vi.advanceTimersByTimeAsync(100);
+    stats.project("final", 5);
+    await vi.advanceTimersByTimeAsync(501);
+    expect(probe.calls.map((call) => call.leaf)).toEqual(["a", "final"]);
+    finish(1, 84);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(probe.calls).toHaveLength(2);
+    expect(stats.contextStats.value?.totalTokenCount).toBe(84);
   });
 
   it("临时模型改变使在途结果失效，异常后仍可刷新，销毁后停止回写和排队", async () => {

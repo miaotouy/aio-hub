@@ -19,7 +19,6 @@
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { onScopeDispose, ref, watch, type Ref } from "vue";
-import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createChatContextPreview } from "../../services/contextPreview";
 import { useChatInputManager } from "../input/useChatInputManager";
@@ -35,10 +34,12 @@ const logger = createModuleLogger("llm-chat/useChatContextStats");
 export function useChatContextStats(
   currentSessionIndex: Ref<ChatSessionIndex | null>,
   currentSessionDetail: Ref<ChatSessionDetail | null>,
-  currentSessionId: Ref<string | null>
+  currentSessionId: Ref<string | null>,
+  isCurrentSessionGenerating: Readonly<Ref<boolean>>
 ) {
   const { currentAgentId } = useLlmChatUiState();
   const getLlmContextForPreview = createChatContextPreview();
+  const { temporaryModel } = useChatInputManager();
   const contextStats = ref<ContextPreviewData["statistics"] | null>(null);
   const isLoadingContextStats = ref(false);
   const contextStatsError = ref<string | null>(null);
@@ -71,14 +72,18 @@ export function useChatContextStats(
           sessionId: index?.id,
           leafId,
         });
-        if (!index || !detail || !leafId) {
+        if (
+          !index ||
+          !detail ||
+          !leafId ||
+          detail.id !== currentSessionId.value ||
+          index.id !== detail.id
+        ) {
           contextStats.value = null;
           contextStatsError.value = null;
           continue;
         }
         try {
-          const { temporaryModel } = useChatInputManager();
-
           const previewData = await getLlmContextForPreview(
             detail,
             leafId,
@@ -90,13 +95,12 @@ export function useChatContextStats(
                 : undefined,
             }
           );
-          if (!disposed && requestGeneration === generation) {
-            contextStats.value = previewData?.statistics ?? null;
+          if (previewData && !disposed && requestGeneration === generation) {
+            contextStats.value = previewData.statistics;
             contextStatsError.value = null;
           }
         } catch (error) {
           if (!disposed && requestGeneration === generation) {
-            contextStats.value = null;
             contextStatsError.value =
               error instanceof Error ? error.message : "上下文统计失败，请重试";
             logger.warn("获取上下文统计失败", error);
@@ -114,7 +118,6 @@ export function useChatContextStats(
     if (disposed) return Promise.resolve();
     generation++;
     queuedReason = reason;
-    contextStatsError.value = null;
     isLoadingContextStats.value = true;
     running ??= drainRefreshes();
     return running;
@@ -141,16 +144,10 @@ export function useChatContextStats(
       currentSessionId,
       () => currentSessionDetail.value?.activeLeafId,
       () => currentSessionIndex.value?.updatedAt,
-      () => {
-        const chatStore = useLlmChatStore();
-        return chatStore.isSending;
-      },
+      isCurrentSessionGenerating,
       () => currentAgentId.value,
-      () => {
-        const inputManager = useChatInputManager();
-        // 监听临时模型的变化，确保统计口径同步
-        return JSON.stringify(inputManager.temporaryModel.value);
-      },
+      () => JSON.stringify(temporaryModel.value),
+      () => currentSessionDetail.value?.repositoryRevision,
       () => {
         const agentStore = useAgentStore();
         if (!currentAgentId.value) return null;
@@ -158,6 +155,8 @@ export function useChatContextStats(
 
         // 仅监听影响上下文计算的核心配置
         return JSON.stringify({
+          repositoryRevision: agent?.repositoryRevision,
+          profileId: agent?.profileId,
           modelId: agent?.modelId,
           contextCacheOptimization: agent?.parameters?.contextCacheOptimization,
           contextManagement: agent?.parameters?.contextManagement,
@@ -167,55 +166,21 @@ export function useChatContextStats(
       },
     ],
     (newValues, oldValues) => {
-      generation++; // Invalidate immediately, including the debounce waiting period.
-      const [newSessionId, newLeafId, newUpdatedAt, isSending] = newValues;
-      const [oldSessionId, oldLeafId, oldUpdatedAt, oldIsSending] =
-        oldValues || [];
+      generation++; // Invalidate in-flight results before scheduling a new refresh.
+      const [sessionId, , , generating] = newValues;
+      const [previousSessionId] = oldValues;
 
-      if (newSessionId !== oldSessionId) {
+      if (sessionId !== previousSessionId) {
         contextStats.value = null;
         contextStatsError.value = null;
       }
 
-      logger.debug(`[ContextStats] Watch 触发`, {
-        isSending,
-        oldIsSending,
-        newLeafId,
-        oldLeafId,
-        newUpdatedAt,
-        newUpdatedAtChanged: newUpdatedAt !== oldUpdatedAt,
-        newSessionId,
-      });
-
-      // 1. 如果正在发送/生成中
-      if (isSending) {
-        // 特殊情况：如果是 activeLeafId 变了（说明新消息上屏了，或者切换了分支）
-        // 这种情况下即使正在发送（刚开始发送），也应该触发一次刷新，以包含最新的用户消息
-        if (newLeafId !== oldLeafId || newSessionId !== oldSessionId) {
-          logger.debug(
-            `[ContextStats] 发送期间检测到 LeafId 变化，触发防抖刷新`
-          );
-          debouncedRefreshContextStats();
-          return;
-        }
-
-        // 其他情况（如流式输出导致的 updatedAt 变化），在发送期间跳过刷新，避免卡顿
-        return;
-      }
-
-      // 2. 如果是从发送状态刚结束（isSending 从 true 变为 false），立即刷新，不要防抖
-      // 这样可以确保在发送完毕后第一时间更新 Token 统计，且此时状态是最新的
-      if (oldIsSending === true && isSending === false) {
-        logger.debug(`[ContextStats] 检测到发送结束，立即刷新`);
-        refreshContextStats("send_end");
-        return;
-      }
-
-      // 3. 其他非发送状态下的内容变化，使用防抖刷新
-      logger.debug(`[ContextStats] 非发送状态变化，防抖刷新`);
-      debouncedRefreshContextStats();
+      // Background checkpoints advance throughout the turn. Keep the last
+      // completed count until the projection and follow-up saves have settled.
+      if (generating) cancelDebounce();
+      else debouncedRefreshContextStats();
     },
-    { deep: true, immediate: true, flush: "sync" }
+    { immediate: true }
   );
 
   return {

@@ -110,3 +110,29 @@ describe("Git 仓库持久身份", () => {
     await nextTick();
   });
 });
+
+describe("提交信息提示词升级", () => {
+  it("更新内置提示词并保留仓库自定义提示词", async () => {
+    const state = await import("./useGitCommitterState");
+    const path = "/repos/custom";
+    storage.data = {
+      systemPrompt: state.LEGACY_DEFAULT_SYSTEM_PROMPT,
+      repositories: [{ path, name: "custom", systemPrompt: "每行 72 个字符" }],
+    };
+    await state.loadRepositories();
+
+    expect(state.getSystemPromptForRepo("/repos/inherit")).toBe(
+      state.DEFAULT_SYSTEM_PROMPT
+    );
+    expect(state.getSystemPromptForRepo(path)).toBe("每行 72 个字符");
+  });
+
+  it("保留已编辑的全局提示词", async () => {
+    const custom = "提交标题须包含工单编号";
+    storage.data = { systemPrompt: custom };
+    const state = await import("./useGitCommitterState");
+    await state.loadRepositories();
+
+    expect(state.getSystemPromptForRepo("/repos/inherit")).toBe(custom);
+  });
+});

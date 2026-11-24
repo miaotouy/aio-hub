@@ -45,6 +45,14 @@ const logger = createModuleLogger("git-committer/state");
 export const LEGACY_DEFAULT_SYSTEM_PROMPT =
   "你是一个专业的 Git 提交信息生成助手。请根据提供的代码差异（diff），生成符合 Conventional Commits 规范的提交信息。请直接输出提交信息，不要包含任何解释或 Markdown 标记。";
 
+const PREVIOUS_COMMIT_BODY_RULES = `- 简单改动只输出标题
+- 复杂改动可在空行后补充 body，解释变更目的和关键要点，而不是逐文件复述实现
+- body 每行不超过 72 个字符`;
+
+const COMMIT_BODY_RULES = `- 简单改动只写标题；需要补充时，在标题后留一个空行，再写变更目的和关键要点
+- 正文用简短的要点，每条以「- 」开头并单独占一行，条目之间不留空行
+- 写完一个要点再换行；条目内部不按固定列宽折行`;
+
 export const DEFAULT_SYSTEM_PROMPT = `# 角色
 你是资深的 Git 提交信息生成专家，严格遵循 Conventional Commits 规范。
 
@@ -87,10 +95,8 @@ export const DEFAULT_SYSTEM_PROMPT = `# 角色
 - 避免“更新代码”“修改文件”等空泛表述
 
 # Body 与 Footer
-- 简单改动只输出标题
-- 复杂改动可在空行后补充 body，解释变更目的和关键要点，而不是逐文件复述实现
-- body 每行不超过 72 个字符
-- 存在不兼容变更时，在 footer 输出 BREAKING CHANGE: <描述>
+${COMMIT_BODY_RULES}
+- 存在不兼容变更时，另起一段写 BREAKING CHANGE: <描述>
 
 # 最终校验
 - 纯文档变更不得标记为 feat
@@ -101,6 +107,14 @@ export const DEFAULT_SYSTEM_PROMPT = `# 角色
 - 仅输出一条最终提交信息`;
 
 const PREVIOUS_DEFAULT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT.replace(
+  COMMIT_BODY_RULES,
+  PREVIOUS_COMMIT_BODY_RULES
+).replace(
+  "- 存在不兼容变更时，另起一段写 BREAKING CHANGE: <描述>",
+  "- 存在不兼容变更时，在 footer 输出 BREAKING CHANGE: <描述>"
+);
+
+const PREVIOUS_CHINESE_SYSTEM_PROMPT = PREVIOUS_DEFAULT_SYSTEM_PROMPT.replace(
   `使用 ${COMMIT_LANGUAGE_MACRO} 生成准确、简洁的 Git 提交信息。`,
   "生成准确、简洁的中文 Git 提交信息。"
 ).replace(
@@ -247,7 +261,11 @@ export async function loadRepositories(): Promise<void> {
   systemPrompt.value = resolvePersistedPrompt(
     config.systemPrompt,
     DEFAULT_SYSTEM_PROMPT,
-    [LEGACY_DEFAULT_SYSTEM_PROMPT, PREVIOUS_DEFAULT_SYSTEM_PROMPT]
+    [
+      LEGACY_DEFAULT_SYSTEM_PROMPT,
+      PREVIOUS_CHINESE_SYSTEM_PROMPT,
+      PREVIOUS_DEFAULT_SYSTEM_PROMPT,
+    ]
   );
   enableAutoRefresh.value = config.enableAutoRefresh ?? true;
   autoRefreshInterval.value = config.autoRefreshInterval ?? 10;

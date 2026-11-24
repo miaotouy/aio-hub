@@ -43,7 +43,8 @@ export class ChatSettingsRepository {
     // A complete saved layout owns these choices; older partial layouts may still import window preferences.
     const complete =
       dataObject(toolbar) &&
-      toolbar.version === 1 &&
+      typeof toolbar.version === "number" &&
+      toolbar.version >= 1 &&
       Array.isArray(toolbar.pinnedActionIds) &&
       Array.isArray(toolbar.statusIds) &&
       typeof toolbar.groupQuickActionsBySet === "boolean";

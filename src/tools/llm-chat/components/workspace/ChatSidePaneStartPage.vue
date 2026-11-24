@@ -9,17 +9,22 @@ import { chatPanelDefinitions } from "./panelDefinitions";
 import {
   getOriginDisplayName,
   getTaskStatePresentation,
+  isActiveTaskState,
 } from "@/tools/sub-agent/components/backgroundTaskPresentation";
 const workspace = useChatWorkspace();
 const taskVersion = ref(0);
 onUnmounted(subAgentTasks.subscribe(() => taskVersion.value++));
-const children = computed(() => {
+const taskList = computed(() => {
   void taskVersion.value;
-  const tasks = subAgentTasks
-    .listTasks({})
-    .filter(
-      (t) => t.parentSessionId === workspace.sessionId.value && t.childSessionId
-    );
+  return subAgentTasks.listTasks();
+});
+const activeTaskCount = computed(
+  () => taskList.value.filter((task) => isActiveTaskState(task.state)).length
+);
+const children = computed(() => {
+  const tasks = taskList.value.filter(
+    (t) => t.parentSessionId === workspace.sessionId.value && t.childSessionId
+  );
   return tasks.filter(
     (task, index) =>
       tasks.findIndex(
@@ -40,6 +45,23 @@ const children = computed(() => {
       <span
         ><strong>{{ chatPanelDefinitions.parameters.title }}</strong
         ><small>{{ chatPanelDefinitions.parameters.description }}</small></span
+      >
+      <ChevronRight :size="16" />
+    </button>
+    <button
+      class="launcher"
+      type="button"
+      @click="workspace.openPanel('tasks')"
+    >
+      <component :is="chatPanelDefinitions.tasks.icon" :size="19" />
+      <span
+        ><strong>{{ chatPanelDefinitions.tasks.title }}</strong
+        ><small
+          >{{ chatPanelDefinitions.tasks.description
+          }}<template v-if="activeTaskCount > 0">
+            · 进行中 {{ activeTaskCount }}</template
+          ></small
+        ></span
       >
       <ChevronRight :size="16" />
     </button>

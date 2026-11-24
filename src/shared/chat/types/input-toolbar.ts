@@ -8,6 +8,8 @@ export type InputToolbarActionId =
   | "knowledge"
   | "sessions"
   | "new-session"
+  | "search"
+  | "agent-parameters"
   | "temporary-model"
   | "tool-settings"
   | "input-settings"
@@ -30,9 +32,16 @@ export type InputToolbarStatusId =
   | "context-tokens"
   | "input-tokens";
 
+/**
+ * 布局版本。
+ * v2：聊天搜索与 Agent 参数从聊天区头部迁入输入框工具栏，
+ * 升级时把这两个入口补进旧版已保存的固定动作列表。
+ */
+export const INPUT_TOOLBAR_LAYOUT_VERSION = 2;
+
 /** Layout preferences for input actions, statuses and quick actions. */
 export interface InputToolbarLayout {
-  version: 1;
+  version: typeof INPUT_TOOLBAR_LAYOUT_VERSION;
   /** Unknown IDs are retained for forward/backward compatibility. */
   pinnedActionIds: string[];
   /** Enabled statuses, in display order. Unknown IDs are retained. */

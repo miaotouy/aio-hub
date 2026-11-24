@@ -103,6 +103,10 @@ interface Props {
   disabled: boolean;
   isSending: boolean;
   isDetached?: boolean; // 是否在悬浮窗中
+  /** 聊天搜索面板是否打开；由 ChatArea 提供 */
+  searchOpen?: boolean;
+  /** 宿主是否提供聊天搜索；独立分离的输入框窗口不提供 */
+  searchAvailable?: boolean;
 }
 
 interface Emits {
@@ -126,6 +130,7 @@ interface Emits {
   (e: "select-continuation-model"): void;
   (e: "clear-continuation-model"): void;
   (e: "open-agent-settings", tab?: string): void;
+  (e: "toggle-search"): void;
 }
 
 const props = defineProps<Props>();
@@ -775,6 +780,8 @@ const handleDragStart = (e: MouseEvent) => {
             :input-text="inputText"
             :is-processing-attachments="attachmentManager.isProcessing.value"
             :has-attachments="attachmentManager.hasAttachments.value"
+            :search-open="props.searchOpen"
+            :search-available="props.searchAvailable"
             :translation-enabled="settings.translation.enabled"
             :is-compressing="inputStore.isCompressing"
             :is-input-height-locked="isCustomHeightLocked"
@@ -783,6 +790,7 @@ const handleDragStart = (e: MouseEvent) => {
             @toggle-expand="toggleExpand"
             @unlock-input-height="resetCustomHeight"
             @open-agent-settings="handleOpenAgentSettings"
+            @toggle-search="emit('toggle-search')"
           />
         </div>
       </div>

@@ -48,6 +48,8 @@ import {
   visibleToolbarActionCount,
 } from "../../../../shared/chat/input-toolbar";
 import { useActiveQuickActionSets } from "../../composables/input/useActiveQuickActionSets";
+import { CHAT_WORKSPACE_CONTEXT } from "../../types/workspaceContext";
+import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useCanvasStore } from "@/tools/web-canvas/stores/canvasStore";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
@@ -58,6 +60,7 @@ import { useMessageInputStore } from "../../stores/messageInputStore";
 
 import {
   computed,
+  inject,
   ref,
   onMounted,
   onBeforeUnmount,
@@ -89,6 +92,8 @@ interface Props {
   isCompressing?: boolean;
   isCompleting?: boolean;
   isInputHeightLocked?: boolean;
+  searchOpen?: boolean;
+  searchAvailable?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -97,6 +102,8 @@ const props = withDefaults(defineProps<Props>(), {
   isCompressing: false,
   isCompleting: false,
   isInputHeightLocked: false,
+  searchOpen: false,
+  searchAvailable: false,
 });
 
 const emit = defineEmits<{
@@ -106,6 +113,7 @@ const emit = defineEmits<{
   (e: "toggle-expand"): void;
   (e: "unlock-input-height"): void;
   (e: "open-agent-settings", tab?: string): void;
+  (e: "toggle-search"): void;
 }>();
 
 const context = useChatContext();
@@ -119,6 +127,8 @@ const { moreMenuVisible, toolbarCustomizeVisible } = storeToRefs(inputStore);
 const { currentAgentId } = useLlmChatUiState();
 const quickActionStore = useQuickActionStore();
 const agentStore = useAgentStore();
+const workspace = useChatWorkspace();
+const workspaceContext = inject(CHAT_WORKSPACE_CONTEXT, null);
 const toolbarErrorHandler = createModuleErrorHandler("InputToolbar");
 const bus = useWindowSyncBus();
 const { settings: chatSettings } = useChatSettings();
@@ -279,6 +289,11 @@ const actions = computed(() =>
     temporaryModelName: inputStore.temporaryModelInfo?.modelName,
     continuationModelName: inputStore.continuationModelInfo?.modelName,
     openPanel: openPanel.value,
+    searchOpen: props.searchOpen,
+    searchAvailable: props.searchAvailable,
+    parametersOpen:
+      workspaceContext?.paneVisible.value &&
+      workspace.activeView.value === "parameters",
   }).map((action) =>
     action.kind === "panel"
       ? {
@@ -363,6 +378,14 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
     switch (action.id) {
       case "new-session":
         if (inputStore.handleNewSession()) panel.close();
+        break;
+      case "search":
+        panel.close();
+        emit("toggle-search");
+        break;
+      case "agent-parameters":
+        panel.close();
+        workspace.openPanel("parameters");
         break;
       case "streaming":
         emit("toggle-streaming");

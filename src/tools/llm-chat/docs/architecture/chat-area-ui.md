@@ -32,20 +32,20 @@
 
 ### 2.2 左侧 `.agent-model-info`（智能体 + 模型）
 
-- **智能体点击 / 长按**: 点击触发 [`handleAgentInfoClick`](../../components/ChatAreaHeader.vue:87) → context 中的 `handleEditAgent(tab?, section?)` → 打开 [`EditAgentDialog`](../../../agent-manager/components/management/EditAgentDialog.vue)（[`ChatArea.vue:545`](../../components/ChatArea.vue:545)）；长按 500ms 触发 [`onLongPress`](../../components/ChatAreaHeader.vue:62) → 弹出 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue) 列出所有智能体快捷切换。两个手势用 `isLongPressConsumed` 标记互斥（长按后松手的 click 事件被 `e.preventDefault() + e.stopImmediatePropagation()` 拦截）。
+- **智能体切换与编辑**：点击头像打开 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue)，可切换智能体，也可从菜单进入当前智能体的编辑器。
 - **模型点击**: 触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts:121) → `useModelSelectDialog().open()` 弹出**全局模型选择器**（不是 EditAgentDialog 的"模型"标签页，是 `@/composables/useModelSelectDialog` 提供的独立 Dialog），选择后通过 `useChatParameterActions.updateAgent` 等待后台接受，并更新上游 Agent 投影；分离组件使用同一参数客户端代理。
 - **模型失效降级**: 当 `currentModel` 找不到时（profile 被删 / model id 改了），显示 `AlertCircle` 警告图标 + "未选择模型"占位文案 + 黄色虚线边框（`.model-info.model-invalid` 样式 [`ChatAreaHeader.vue:353`](../../components/ChatAreaHeader.vue:353)），点击同样进入模型选择器但提示"模型未选择或已失效，点击重新选择"。
 
-### 2.3 右侧 `.header-actions`（用户档案 + 视图切换 + 搜索 + 设置）
+### 2.3 用户档案与右侧操作区
 
 - **用户档案点击**: 触发 context 中的 [`handleEditUserProfile`](../../composables/useChatAreaContext.ts:204) → 打开 [`EditUserProfileDialog`](../../../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)（[`ChatArea.vue:557`](../../components/ChatArea.vue:557)），显示的是 `getEffectiveProfile(agent.userProfileId)` 计算出的"智能体绑定优先于全局默认"的生效档案。
 - **视图切换器 (`ViewModeSwitcher`) 的持久化字段**: 状态字段为 [`LlmChatUiState.viewMode: "linear" | "force-graph"`](../../composables/ui/useLlmChatUiState.ts:45)，持久化到 `{appConfigDir}/llm-chat/ui-state.json`，由 [`createConfigManager`](../../../../utils/configManager.ts) 管理，**防抖 300ms** 自动保存（[`useLlmChatUiState.ts:79`](../../composables/ui/useLlmChatUiState.ts:79)），与侧边栏宽度、参数面板折叠态等 17 项 UI 偏好共用同一份 JSON。`viewMode === "linear"` 时渲染 `MessageList`，`"force-graph"` 时渲染 `FlowTreeGraph`。
-- **搜索按钮**: 切换 `showSearchPanel` 显示/隐藏 [`ChatSearchPanel`](../../components/search/ChatSearchPanel.vue)（**纯前端搜索**当前会话消息，与跨会话搜索不同），快捷键 `Ctrl+F` 全局触发（[`handleKeyDown`](../../components/ChatArea.vue:352)），CodeMirror 编辑器内的 `Ctrl+F` 不被拦截（让编辑器自己的搜索面板处理）。
 - **设置按钮**: 打开 [`ChatSettingsDialog`](../../components/settings/ChatSettingsDialog.vue) 全局聊天设置弹窗（[`ChatArea.vue:565`](../../components/ChatArea.vue:565)）。
+- **功能区**：打开右侧功能区，从起始页选择「后台任务」可查看列表并进入任务中心。输入框工具栏提供「搜索聊天记录」和「Agent 参数」；搜索也可通过 `Ctrl+F` 开关。
 
 ### 2.4 响应式收缩策略
 
-通过 [`useElementSize(containerRef)`](../../components/ChatArea.vue:74) 持续监测容器宽度，并将 `containerWidth` 传入 `ChatAreaHeader`。头部内四个 computed 阈值控制文本显隐（[`ChatAreaHeader.vue:104`](../../components/ChatAreaHeader.vue:104)）：`showViewModeText > 700px` / `showModelName > 560px` / `showProfileName > 300px` / `showAgentName > 200px`，依次让视图切换器文字、模型名、档案名、智能体名在窄屏下逐级隐藏，保住头像/图标/关键操作。视图切换器额外用 `flex-shrink: 10` 拿到极高收缩优先级，最先被压缩。
+[`ChatArea`](../../components/ChatArea.vue) 测量聊天内容区的实际宽度。头部给视图切换、设置和功能区按钮保留空间，智能体、模型、用户档案共享余下宽度；长名称以省略号收尾，头像和图标保留点击区域。聊天区逐渐变窄时，依次隐藏视图文字（≤700px）、模型名（≤560px）、档案名（≤420px）和智能体名（≤300px）。420px 及以下同时收紧按钮间距；仅余图标且一行放不下时，右侧操作整体换行。
 
 ### 2.5 动态毛玻璃样式
 

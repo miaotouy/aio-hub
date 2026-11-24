@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-export type ChatPanelType = "parameters" | "companion";
+export type ChatPanelType = "parameters" | "companion" | "tasks";
 export interface ChatPanelDescriptor {
   id: string;
   type: ChatPanelType;
@@ -44,7 +44,7 @@ export type ChatWorkspaceAction =
 export const START_VIEW = "start";
 export const MIN_PANE_WIDTH = 360;
 export const panelId = (type: ChatPanelType, childSessionId?: string) =>
-  type === "parameters" ? "parameters" : `companion:${childSessionId}`;
+  type === "companion" ? `companion:${childSessionId}` : type;
 export const createWorkspaceUi = (): ChatWorkspaceUi => ({
   parameters: null,
   sessions: {},

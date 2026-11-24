@@ -52,8 +52,14 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
     requestSettings: { timeout: 90000 },
     continuation: { mode: "prompt" },
     plugins: { demo: { prefix: "saved" } },
-    uiPreferences: { inputToolbar: { pinnedActionIds: [], statusIds: [] } },
+    uiPreferences: {
+      inputToolbar: {
+        pinnedActionIds: ["search", "agent-parameters"],
+        statusIds: [],
+      },
+    },
   });
+  expect(before.legacy).toBeUndefined();
   const command = {
     operationId: "save",
     expectedRevision: before.revision,
@@ -61,7 +67,9 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
   };
   command.settings.worldbookIds = ["book"];
   const receipt = await repository.save(command);
-  expect((await store().read()).revision).toBe(receipt.revision);
+  const reopened = await store().read();
+  expect(reopened.revision).toBe(receipt.revision);
+  expect(reopened.legacy).toBeUndefined();
   expect(await new ChatContextConfiguration(root).loadSettings()).toEqual(
     (await repository.read()).settings
   );

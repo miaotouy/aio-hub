@@ -15,22 +15,17 @@
 -->
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, ref } from "vue";
 import { ElTooltip, ElIcon } from "element-plus";
 import {
   Settings2,
-  Search,
   AlertCircle,
   ChevronDown,
-  Activity,
   PanelRight,
-  SlidersHorizontal,
 } from "lucide-vue-next";
 import ComponentHeader from "@/components/ComponentHeader.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
-import { subAgentTasks } from "@/services/backend-sub-agents-client";
-import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
 import {
   useThemeAppearance,
   getBlendedBackgroundColor,
@@ -82,7 +77,6 @@ const {
   userProfileAvatarSrc,
   sortedAgents,
   showChatSettings,
-  showSearchPanel,
   handleEditAgent,
   handleSelectModel,
   handleQuickSwitchAgent,
@@ -115,8 +109,8 @@ const handleAgentSwitchSelect = async (agentId: string) => {
 
 const showViewModeText = computed(() => props.containerWidth > 700);
 const showModelName = computed(() => props.containerWidth > 560);
-const showProfileName = computed(() => props.containerWidth > 300);
-const showAgentName = computed(() => props.containerWidth > 200);
+const showProfileName = computed(() => props.containerWidth > 420);
+const showAgentName = computed(() => props.containerWidth > 300);
 
 const chatHeaderStyle = computed(() => {
   const opacity = settings.value.uiPreferences.headerBackgroundOpacity ?? 0.7;
@@ -128,36 +122,19 @@ const chatHeaderStyle = computed(() => {
   };
 });
 
-// ==================== 后台任务入口 ====================
-// 入口按钮只负责打开：与标题栏活动胶囊共享 useBackgroundTaskCenter 的
-// 单例可见性状态，任务中心组件由 TitleBar 唯一挂载。
-const { openTaskCenter } = useBackgroundTaskCenter();
-const runningTaskCount = ref(0);
-
-function refreshRunningTaskCount(): void {
-  runningTaskCount.value = subAgentTasks.listTasks({
-    states: ["running"],
-  }).length;
-}
-
-let unsubscribeTaskCount: (() => void) | undefined;
-
-onMounted(() => {
-  refreshRunningTaskCount();
-  unsubscribeTaskCount = subAgentTasks.subscribe(refreshRunningTaskCount);
-});
-
-onBeforeUnmount(() => {
-  unsubscribeTaskCount?.();
-  unsubscribeTaskCount = undefined;
-});
-
 defineExpose({ headerRef });
 </script>
 
 <template>
   <div
-    :class="['chat-header', { 'detached-mode': props.isDetached }]"
+    :class="[
+      'chat-header',
+      {
+        'detached-mode': props.isDetached,
+        compact: props.containerWidth <= 420,
+        'icons-only': !showAgentName,
+      },
+    ]"
     :style="chatHeaderStyle"
   >
     <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
@@ -250,9 +227,7 @@ defineExpose({ headerRef });
           </span>
         </div>
       </el-tooltip>
-    </div>
 
-    <div class="header-actions">
       <el-tooltip
         v-if="effectiveUserProfile"
         content="点击编辑用户档案"
@@ -271,33 +246,10 @@ defineExpose({ headerRef });
           />
         </div>
       </el-tooltip>
+    </div>
 
+    <div class="header-actions">
       <ViewModeSwitcher :show-label="showViewModeText" />
-
-      <el-tooltip content="后台任务中心" placement="bottom">
-        <div
-          class="header-action-button task-center-button"
-          @click="openTaskCenter"
-        >
-          <el-icon :size="18">
-            <Activity />
-          </el-icon>
-          <span v-if="runningTaskCount > 0" class="task-count-badge">
-            {{ runningTaskCount > 99 ? "99+" : runningTaskCount }}
-          </span>
-        </div>
-      </el-tooltip>
-
-      <el-tooltip content="搜索聊天记录 (Ctrl+F)" placement="bottom">
-        <div
-          class="header-action-button"
-          @click="showSearchPanel = !showSearchPanel"
-        >
-          <el-icon :size="18">
-            <Search />
-          </el-icon>
-        </div>
-      </el-tooltip>
 
       <el-tooltip content="聊天设置" placement="bottom">
         <div class="header-action-button" @click="showChatSettings = true">
@@ -305,16 +257,6 @@ defineExpose({ headerRef });
             <Settings2 />
           </el-icon>
         </div>
-      </el-tooltip>
-      <el-tooltip content="Agent 参数" placement="bottom">
-        <button
-          type="button"
-          class="header-action-button"
-          aria-label="Agent 参数"
-          @click="workspace.openPanel('parameters')"
-        >
-          <SlidersHorizontal :size="18" />
-        </button>
       </el-tooltip>
       <el-tooltip content="功能区" placement="bottom">
         <span
@@ -358,25 +300,18 @@ defineExpose({ headerRef });
 }
 
 .agent-model-info {
-  flex: 4;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
-  min-width: 120px;
+  min-width: 0;
 }
 
 .header-actions {
-  flex: 3;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  flex-shrink: 1;
   min-width: 0;
   justify-content: flex-end;
-}
-
-.header-actions :deep(.view-mode-switcher) {
-  flex-shrink: 10;
-  min-width: 0;
-  overflow: hidden;
 }
 
 .agent-info,
@@ -393,7 +328,7 @@ defineExpose({ headerRef });
 .model-info.clickable,
 .user-profile-info {
   height: 32px;
-  padding: 0 8px;
+  padding: 0 var(--chip-padding, 8px);
   display: flex;
   align-items: center;
   border-radius: 6px;
@@ -402,6 +337,34 @@ defineExpose({ headerRef });
   -webkit-app-region: no-drag;
   border: 1px solid transparent;
   box-sizing: border-box;
+}
+
+/* Leave room for each icon even when a long neighboring label shrinks. */
+.agent-info {
+  min-width: calc(44px + 2 * var(--chip-padding, 8px));
+}
+.model-info {
+  min-width: calc(22px + 2 * var(--chip-padding, 8px));
+}
+.user-profile-info {
+  margin-inline-start: auto;
+  min-width: calc(30px + 2 * var(--chip-padding, 8px));
+}
+.chat-header.compact {
+  --chip-padding: 2px;
+  gap: 4px;
+  padding-inline: 4px;
+}
+
+.chat-header.icons-only {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.icons-only .agent-model-info {
+  min-width: min-content;
+}
+.icons-only .header-actions {
+  margin-inline-start: auto;
 }
 
 .agent-info.clickable:hover,
@@ -465,31 +428,6 @@ defineExpose({ headerRef });
   transform: translateY(0);
 }
 
-/* 后台任务入口：运行中任务数角标 */
-.task-center-button {
-  position: relative;
-}
-
-.task-count-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  font-size: 10px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: #fff;
-  background-color: var(--danger-color);
-  pointer-events: none;
-}
-
 .dropdown-icon {
   color: var(--text-color-secondary);
   opacity: 0.5;
@@ -544,7 +482,7 @@ defineExpose({ headerRef });
 
 .agent-info :deep(.avatar-container:hover),
 .user-profile-info :deep(.avatar-container:hover) {
-  transform: scale(1.6);
+  transform: scale(1.08);
 }
 
 .detachable-handle {

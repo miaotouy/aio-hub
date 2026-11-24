@@ -9,6 +9,8 @@ import {
   Type,
   MessageSquare,
   MessageSquarePlus,
+  Search,
+  SlidersHorizontal,
   Wrench,
   Settings,
   Maximize2,
@@ -95,6 +97,21 @@ export const INPUT_TOOLBAR_ACTIONS: ToolbarActionDefinition[] = [
     testId: "chat-toolbar-new-session",
   },
   {
+    id: "search",
+    label: "搜索聊天记录",
+    kind: "toggle",
+    icon: Search,
+    group: "会话与显示",
+    testId: "chat-toolbar-search",
+  },
+  {
+    id: "agent-parameters",
+    label: "Agent 参数",
+    icon: SlidersHorizontal,
+    group: "会话与显示",
+    testId: "chat-toolbar-agent-parameters",
+  },
+  {
     id: "tool-settings",
     label: "工具调用设置",
     icon: Wrench,
@@ -175,6 +192,12 @@ export interface ToolbarActionState {
   temporaryModelName?: string;
   continuationModelName?: string;
   openPanel?: string;
+  /** 聊天搜索面板是否已打开；仅在宿主提供搜索能力时生效 */
+  searchOpen?: boolean;
+  /** 宿主是否提供聊天搜索（独立分离的输入框窗口没有搜索面板） */
+  searchAvailable?: boolean;
+  /** 功能区是否正停留在 Agent 参数视图 */
+  parametersOpen?: boolean;
 }
 
 /** Both toolbar and menu consume this same state projection and execute through one dispatcher. */
@@ -214,6 +237,15 @@ export function resolveInputToolbarActions(
         action.tooltip = state.isStreamingEnabled
           ? "流式输出：实时显示生成内容"
           : "非流式输出：等待完整响应";
+        break;
+      case "search":
+        action.visible = state.searchAvailable === true;
+        action.active = state.searchOpen === true;
+        action.tooltip = "搜索聊天记录 (Ctrl+F)";
+        break;
+      case "agent-parameters":
+        action.active = state.parametersOpen === true;
+        action.tooltip = "Agent 参数";
         break;
       case "tool-settings":
         action.active ||= state.toolCallingEnabled;

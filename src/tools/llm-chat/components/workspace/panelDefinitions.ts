@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { defineAsyncComponent, markRaw } from "vue";
-import { SlidersHorizontal, MessagesSquare } from "lucide-vue-next";
+import { SlidersHorizontal, MessagesSquare, Activity } from "lucide-vue-next";
 import type { ChatPanelType } from "../../types/workspace";
 
 export const chatPanelDefinitions = {
@@ -22,5 +22,14 @@ export const chatPanelDefinitions = {
       () => import("@/tools/sub-agent/components/CompanionSessionPanel.vue")
     ),
     instanceKey: (childSessionId: string) => `companion:${childSessionId}`,
+  },
+  tasks: {
+    title: "后台任务",
+    description: "查看后台任务与子会话执行状态，定位任务详情",
+    icon: markRaw(Activity),
+    component: defineAsyncComponent(
+      () => import("./BackgroundTaskPanePanel.vue")
+    ),
+    instanceKey: () => "tasks",
   },
 } satisfies Record<ChatPanelType, unknown>;

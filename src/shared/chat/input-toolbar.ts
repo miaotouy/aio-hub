@@ -4,6 +4,7 @@ import type {
   InputToolbarLayout,
   InputToolbarStatusId,
 } from "./types/input-toolbar";
+import { INPUT_TOOLBAR_LAYOUT_VERSION } from "./types/input-toolbar";
 
 export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
   "attachment",
@@ -14,6 +15,8 @@ export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
   "streaming",
   "sessions",
   "new-session",
+  "search",
+  "agent-parameters",
   "tool-settings",
   "complete",
   "continuation-model",
@@ -46,15 +49,21 @@ function defaultStatusLayout() {
 
 export function createCompactToolbarLayout(): InputToolbarLayout {
   return {
-    version: 1,
+    version: INPUT_TOOLBAR_LAYOUT_VERSION,
     ...defaultStatusLayout(),
-    pinnedActionIds: ["attachment", "temporary-model", "knowledge"],
+    pinnedActionIds: [
+      "attachment",
+      "temporary-model",
+      "knowledge",
+      "search",
+      "agent-parameters",
+    ],
   };
 }
 
 export function createLegacyToolbarLayout(): InputToolbarLayout {
   return {
-    version: 1,
+    version: INPUT_TOOLBAR_LAYOUT_VERSION,
     ...defaultStatusLayout(),
     pinnedActionIds: [
       "streaming",
@@ -64,6 +73,8 @@ export function createLegacyToolbarLayout(): InputToolbarLayout {
       "sessions",
       "temporary-model",
       "tool-settings",
+      "search",
+      "agent-parameters",
       "input-settings",
       "expand",
     ],
@@ -72,7 +83,7 @@ export function createLegacyToolbarLayout(): InputToolbarLayout {
 
 export function createFullToolbarLayout(): InputToolbarLayout {
   return {
-    version: 1,
+    version: INPUT_TOOLBAR_LAYOUT_VERSION,
     ...defaultStatusLayout(),
     pinnedActionIds: [...INPUT_TOOLBAR_ACTION_IDS],
   };
@@ -82,6 +93,14 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+/** v2 新增的固定入口：仅补进 v1 及更早版本保存的布局，用户之后的显式移除不会被撤销。 */
+const V2_PINNED_ACTIONS = ["search", "agent-parameters"];
+
+function upgradePinnedActions(ids: string[], sourceVersion: number): string[] {
+  if (sourceVersion >= 2) return ids;
+  return [...new Set([...ids, ...V2_PINNED_ACTIONS])];
 }
 
 export function normalizeInputToolbarLayout(
@@ -96,12 +115,14 @@ export function normalizeInputToolbarLayout(
       )
     ),
   ];
+  const sourceVersion = typeof source.version === "number" ? source.version : 1;
+  const pinnedActionIds = normalizeIds(
+    source.pinnedActionIds,
+    fallback.pinnedActionIds
+  );
   return {
-    version: 1,
-    pinnedActionIds: normalizeIds(
-      source.pinnedActionIds,
-      fallback.pinnedActionIds
-    ),
+    version: INPUT_TOOLBAR_LAYOUT_VERSION,
+    pinnedActionIds: upgradePinnedActions(pinnedActionIds, sourceVersion),
     statusIds: normalizeIds(source.statusIds, fallback.statusIds),
     groupQuickActionsBySet:
       typeof source.groupQuickActionsBySet === "boolean"

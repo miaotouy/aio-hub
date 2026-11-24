@@ -31,6 +31,7 @@ import { useDetachedPreview } from "../composables/useDetachedPreview";
 import DetachPreviewHint from "../components/common/DetachPreviewHint.vue";
 import GlobalProviders from "../components/GlobalProviders.vue";
 import { createModuleErrorHandler, ErrorLevel } from "../utils/errorHandler";
+import BackgroundTaskCenterHost from "@/tools/sub-agent/components/BackgroundTaskCenterHost.vue";
 import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionHost.vue";
 
 const logger = createModuleLogger("DetachedComponentContainer");
@@ -174,9 +175,10 @@ onMounted(async () => {
             </p>
             <p v-else>未指定要加载的组件ID。</p>
           </div>
-          <CompanionSessionHost
-            v-if="currentComponentId === 'llm-chat:chat-area'"
-          />
+          <template v-if="currentComponentId === 'llm-chat:chat-area'">
+            <CompanionSessionHost />
+            <BackgroundTaskCenterHost />
+          </template>
 
           <!-- 预览模式提示 -->
           <DetachPreviewHint :visible="isPreview" />

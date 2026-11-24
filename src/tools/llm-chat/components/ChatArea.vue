@@ -507,6 +507,9 @@ defineExpose({ headerRef: chatAreaHeaderRef });
           @select-continuation-model="emit('select-continuation-model')"
           @clear-continuation-model="emit('clear-continuation-model')"
           @open-agent-settings="handleEditAgent"
+          :search-open="showSearchPanel"
+          :search-available="true"
+          @toggle-search="showSearchPanel = !showSearchPanel"
           :style="contentWidthStyle"
         />
       </div>

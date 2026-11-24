@@ -18,7 +18,7 @@
  * 这里只承载“任务中心是否可见”的轻量 UI 状态，避免两处各自维护开关、
  * 导致同时挂载两个 BackgroundTaskCenter 实例。
  *
- * 任务中心组件本身只在 TitleBar 中挂载一次，其它入口通过 openTaskCenter()
+ * 常规窗口在标题栏、分离聊天组件在窗口容器挂载任务中心。其它入口通过 openTaskCenter()
  * 触发打开；不涉及任何任务数据或服务层语义。
  */
 import { ref } from "vue";

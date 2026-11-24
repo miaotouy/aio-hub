@@ -65,6 +65,7 @@ import {
   useResolvedProfileAvatar,
   resolveProfileAvatarPath,
 } from "@/tools/user-profile-manager/utils/profileAssetUtils";
+import BackgroundTaskCenterHost from "@/tools/sub-agent/components/BackgroundTaskCenterHost.vue";
 import LazyPanelHost from "@/components/common/LazyPanelHost.vue";
 import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
@@ -83,8 +84,7 @@ import {
 
 const loadProfileManager = () =>
   import("@/tools/user-profile-manager/components/UserProfileManagerDialog.vue");
-const loadTaskCenter = () =>
-  import("@/tools/sub-agent/components/BackgroundTaskCenter.vue");
+
 
 // 接收可选的标题和图标 prop（用于分离窗口）
 const props = defineProps<{
@@ -189,11 +189,7 @@ const useDefaultIcon = computed(() => {
 const logoSrc = computed(() => (isDark.value ? iconWhite : iconBlack));
 
 // ==================== 后台任务活动胶囊 ====================
-// Level 3 全局托底（设计文档 §6.3）：有活动任务时在标题栏显示轻量胶囊，
-// 点击打开任务中心；任务中心组件在本组件内唯一挂载，与 ChatAreaHeader 入口
-// 共享 useBackgroundTaskCenter 的打开状态。
-const { isTaskCenterOpen, focusTaskInCenter, openTaskCenter } =
-  useBackgroundTaskCenter();
+const { focusTaskInCenter, openTaskCenter } = useBackgroundTaskCenter();
 const chatStore = useLlmChatStore();
 const { openTaskPanel } = useChatPanelActions();
 
@@ -565,13 +561,7 @@ watch(
     />
 
     <!-- 后台任务与子智能体中心：全应用唯一挂载点，由标题栏胶囊 / 聊天区入口共同打开 -->
-    <LazyPanelHost
-      :open="isTaskCenterOpen"
-      :loader="loadTaskCenter"
-      title="任务与子智能体中心"
-      v-model="isTaskCenterOpen"
-      @close="isTaskCenterOpen = false"
-    />
+    <BackgroundTaskCenterHost />
 
     <!-- 侧边栏抽屉 -->
     <el-drawer

@@ -22,6 +22,8 @@ describe("input toolbar user layout", () => {
       "attachment",
       "temporary-model",
       "knowledge",
+      "search",
+      "agent-parameters",
     ]);
     expect(mergeInputToolbarLayout(undefined)).toEqual(
       createLegacyToolbarLayout()
@@ -30,10 +32,34 @@ describe("input toolbar user layout", () => {
       pinnedActionIds: [],
     });
     expect(mergeInputToolbarLayout(empty)).toEqual(empty);
-    expect(empty.pinnedActionIds).toEqual([]);
+    expect(empty.pinnedActionIds).toEqual(["search", "agent-parameters"]);
     const changed = createCompactToolbarLayout();
     changed.pinnedActionIds.push("macro");
-    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(3);
+    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(5);
+  });
+
+  // v2 仅补一次新入口；用户之后显式移除不得被再次加回。
+  it("adds the migrated core actions only to layouts saved before layout version 2", () => {
+    const legacy = normalizeInputToolbarLayout({
+      version: 1,
+      pinnedActionIds: ["attachment"],
+    });
+    expect(legacy.pinnedActionIds).toEqual([
+      "attachment",
+      "search",
+      "agent-parameters",
+    ]);
+    const current = normalizeInputToolbarLayout({
+      version: 2,
+      pinnedActionIds: ["attachment"],
+    });
+    expect(current.pinnedActionIds).toEqual(["attachment"]);
+    expect(current.version).toBe(2);
+    const already = normalizeInputToolbarLayout({
+      version: 1,
+      pinnedActionIds: ["search", "agent-parameters"],
+    });
+    expect(already.pinnedActionIds).toEqual(["search", "agent-parameters"]);
   });
 
   it("preserves system choices when migrating saved shortcut layout preferences", () => {
@@ -48,10 +74,15 @@ describe("input toolbar user layout", () => {
         ],
       },
     });
-    expect(layout.pinnedActionIds).toEqual(["macro", "future-action"]);
+    expect(layout.pinnedActionIds).toEqual([
+      "macro",
+      "future-action",
+      "search",
+      "agent-parameters",
+    ]);
     expect(layout).toEqual({
       ...createCompactToolbarLayout(),
-      pinnedActionIds: ["macro", "future-action"],
+      pinnedActionIds: ["macro", "future-action", "search", "agent-parameters"],
     });
     expect(normalizeInputToolbarLayout(null)).toEqual(
       createCompactToolbarLayout()
@@ -67,7 +98,12 @@ describe("input toolbar user layout", () => {
         groupQuickActionsBySet: true,
       }
     );
-    expect(layout.pinnedActionIds).toEqual(["macro", "attachment"]);
+    expect(layout.pinnedActionIds).toEqual([
+      "macro",
+      "attachment",
+      "search",
+      "agent-parameters",
+    ]);
     expect(layout.statusIds).toEqual([
       "continuation-model",
       "temporary-model",
@@ -106,7 +142,7 @@ describe("input toolbar user layout", () => {
       "future-status",
     ]);
     expect(layout.groupQuickActionsBySet).toBe(false);
-    expect(layout.pinnedActionIds).toEqual([]);
+    expect(layout.pinnedActionIds).toEqual(["search", "agent-parameters"]);
     expect(
       mergeInputToolbarLayout(
         { ...saved, statusIds: [] },

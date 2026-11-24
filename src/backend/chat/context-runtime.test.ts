@@ -314,6 +314,30 @@ it("uses historical models until a temporary input model is selected", async () 
   );
 });
 
+it("counts the next send with the selected model after the historical channel is removed", async () => {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  saved.detail.nodes.user.metadata = {
+    profileId: "retired-channel",
+    modelId: "retired-model",
+  };
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: { ...saved.index, ...saved.detail },
+  });
+  for (const [temporaryModel, name] of [
+    [undefined, "Saved model"],
+    [{ profileId: "profile", modelId: "temporary" }, "Temporary model"],
+  ] as const) {
+    const result = await preview({
+      purpose: "statistics",
+      pendingInput: { text: "{{modelName}}", temporaryModel },
+    });
+    expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
+    expect(result.finalMessages?.slice(-1)[0]?.content).toContain(name);
+  }
+});
+
 it("loads saved worldbooks and processor selection on each preview", async () => {
   await put("llm-chat/chat-settings.json", { worldbookIds: ["book"] });
   await put("st-worldbook-manager/worldbooks-index.json", {

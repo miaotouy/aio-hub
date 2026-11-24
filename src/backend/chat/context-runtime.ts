@@ -148,30 +148,25 @@ export class ChatContextRuntime {
       target.metadata?.agentId ??
       session.index.displayAgentId;
     if (!agentId) return null;
+    // Toolbar counts follow the next send; the analyzer inspects the saved node.
+    const statistics = command.purpose === "statistics";
+    const pending = command.pendingInput;
+    const binding =
+      pending?.temporaryModel ?? (statistics ? undefined : target.metadata);
     const scope = await this.pipelines.createScope({
       agent: command.agent ?? { id: agentId },
       themeVariables,
-      profileId:
-        command.pendingInput?.temporaryModel?.profileId ||
-        target.metadata?.profileId,
-      statistics: command.purpose === "statistics",
+      profileId: binding?.profileId,
+      statistics,
       signal,
     });
     try {
-      const { settings, profiles, macros } = scope;
+      const { settings, profile, macros } = scope;
       const agent = macros.agent;
-      const pending = command.pendingInput;
-      const profileId =
-        pending?.temporaryModel?.profileId ||
-        target.metadata?.profileId ||
-        agent.profileId;
-      const modelId =
-        pending?.temporaryModel?.modelId ||
-        target.metadata?.modelId ||
-        agent.modelId;
-      const profile = profiles.find((profile) => profile.id === profileId);
-      const model = profile?.models.find((model) => model.id === modelId);
-      if (!profile || !model)
+      const profileId = profile.id;
+      const modelId = binding?.modelId || agent.modelId;
+      const model = profile.models.find((model) => model.id === modelId);
+      if (!model)
         throw new ContextDependencyError(
           "预览使用的模型或渠道已变化，请在智能体或消息中重新选择模型"
         );

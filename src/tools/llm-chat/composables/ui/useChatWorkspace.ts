@@ -70,15 +70,15 @@ export function useChatWorkspace() {
     return operation;
   }
   function run(action: ChatWorkspaceAction) {
-    void dispatch(action).catch((error) =>
-      errors.error(error, "更新聊天功能区失败")
-    );
+    const operation = dispatch(action);
+    void operation.catch((error) => errors.error(error, "更新聊天功能区失败"));
+    return operation;
   }
   function openPanel(
     type: ChatPanelType,
     context: Partial<ChatPanelDescriptor> = {}
   ) {
-    run({
+    return run({
       kind: "open",
       panel: {
         ...context,

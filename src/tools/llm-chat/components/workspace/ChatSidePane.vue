@@ -6,7 +6,12 @@ import { VueDraggableNext } from "vue-draggable-next";
 import { Home, Plus, X, PanelRightClose, GripVertical } from "lucide-vue-next";
 import { useResizable } from "@/composables/useResizable";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
-import { MIN_PANE_WIDTH } from "../../types/workspace";
+import {
+  MIN_PANE_WIDTH,
+  type ChatPanelDescriptor,
+} from "../../types/workspace";
+import { useLlmChatStore } from "../../stores/llmChatStore";
+import { sessionNavigationTitle } from "../../composables/sidebar/sessionNavigation";
 import { chatPanelDefinitions } from "./panelDefinitions";
 import ChatSidePaneStartPage from "./ChatSidePaneStartPage.vue";
 const props = defineProps<{
@@ -16,6 +21,16 @@ const props = defineProps<{
   maxWidth: number;
 }>();
 const workspace = useChatWorkspace();
+const store = useLlmChatStore();
+function tabTitle(tab: ChatPanelDescriptor) {
+  const child =
+    tab.childSessionId && store.getSessionIndexById(tab.childSessionId);
+  return (
+    (child && sessionNavigationTitle(child)) ||
+    tab.title ||
+    chatPanelDefinitions[tab.type].title
+  );
+}
 const root = ref<HTMLElement>();
 const tabs = computed(() =>
   workspace.panels.value.filter((p) => p.placement === "pane")
@@ -161,16 +176,16 @@ function navigateTabs(event: KeyboardEvent, index: number) {
                   ? 0
                   : -1
               "
-              :title="tab.title || chatPanelDefinitions[tab.type].title"
+              :title="tabTitle(tab)"
               @click="workspace.activatePanel(tab.id)"
               @keydown="navigateTabs($event, index)"
             >
-              {{ tab.title || chatPanelDefinitions[tab.type].title }}
+              {{ tabTitle(tab) }}
             </button>
             <button
               type="button"
               class="tab-close"
-              :aria-label="`关闭${tab.title || chatPanelDefinitions[tab.type].title}`"
+              :aria-label="`关闭${tabTitle(tab)}`"
               @click="workspace.closePanel(tab.id)"
             >
               <X :size="12" />

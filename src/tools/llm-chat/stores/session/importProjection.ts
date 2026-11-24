@@ -31,6 +31,19 @@ export function createSessionImportProjection(
         for (const index of catalog.sessions) {
           const local = state.sessionIndexMap.value.get(index.id),
             detail = state.sessionDetailMap.value.get(index.id);
+          // Navigation can advance on acceptance before the session content changes.
+          if (
+            local &&
+            (local.subAgent?.latestTaskId !== index.subAgent?.latestTaskId ||
+              local.subAgent?.parentSessionId !==
+                index.subAgent?.parentSessionId ||
+              local.subAgent?.parentTaskId !== index.subAgent?.parentTaskId ||
+              local.subAgent?.agentId !== index.subAgent?.agentId ||
+              local.subAgent?.defaultName !== index.subAgent?.defaultName ||
+              local.subAgent?.title !== index.subAgent?.title ||
+              local.subAgent?.lastUsedAt !== index.subAgent?.lastUsedAt)
+          )
+            local.subAgent = index.subAgent;
           if (
             detail &&
             local &&

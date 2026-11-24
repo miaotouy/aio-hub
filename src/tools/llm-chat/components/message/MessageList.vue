@@ -899,7 +899,8 @@ defineExpose({
   contain: size layout paint;
   /* 为末条消息下方的浮层操作栏保留完整空间。 */
   --message-list-bottom-space: 64px;
-  padding: 120px 20px var(--message-list-bottom-space) 28px;
+  padding: var(--chat-message-top-space, 120px) 20px
+    var(--message-list-bottom-space) 28px;
 }
 
 .messages-container {

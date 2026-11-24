@@ -426,7 +426,7 @@ async function handleCancelTask(): Promise<void> {
           @click="props.task && emit('open-child', props.task)"
         >
           <ExternalLink :size="14" />
-          <span>打开子会话</span>
+          <span>在聊天中查看</span>
         </button>
 
         <button

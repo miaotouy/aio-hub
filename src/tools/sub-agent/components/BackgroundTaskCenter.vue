@@ -35,6 +35,12 @@ import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useChatPanelActions } from "../composables/useChatPanelActions";
+import {
+  buildSessionNavigation,
+  sessionRootId,
+} from "@/tools/llm-chat/composables/sidebar/sessionNavigation";
+import { customMessage } from "@/utils/customMessage";
 import { useBackgroundTaskCenter } from "../composables/useBackgroundTaskCenter";
 import { Bot, Activity } from "lucide-vue-next";
 import { isActiveTaskState } from "./backgroundTaskPresentation";
@@ -55,6 +61,7 @@ const errorHandler = createModuleErrorHandler(
   "sub-agent/background-task-center"
 );
 const store = useLlmChatStore();
+const { openTaskPanel } = useChatPanelActions();
 const agentStore = useAgentStore();
 const { activeTab, setActiveTab, focusedTaskId, clearFocusedTask } =
   useBackgroundTaskCenter();
@@ -177,13 +184,24 @@ function handleSelect(taskId: string): void {
   selectedTaskId.value = taskId;
 }
 
-/** 打开子会话：切换聊天区会话后关闭任务中心 */
+/** 在来源会话的工作区打开对应任务。 */
 async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
   if (!task.childSessionId) {
     return;
   }
   try {
-    await store.switchSession(task.childSessionId);
+    const navigation = buildSessionNavigation(store.sessions);
+    const parent = task.parentSessionId;
+    if (!parent || !navigation.byId.has(parent)) {
+      customMessage.info("来源会话不可用，可在这里查看任务详情");
+      return;
+    }
+    const root = sessionRootId(navigation, parent);
+    await openTaskPanel({
+      taskId: task.taskId,
+      childSessionId: task.childSessionId,
+      sourceSessionId: root,
+    });
     emit("update:modelValue", false);
     logger.info("已从任务中心打开子会话", {
       taskId: task.taskId,

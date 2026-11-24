@@ -558,7 +558,9 @@ export function createSessionLifecycleManager(
           state.sessionIndexMap.value.values()
         ).filter((session) => !isSessionVolatile(session.id));
         const emptySessionIds = sessionIndexes
-          .filter((session) => (session.messageCount ?? 0) === 0)
+          .filter(
+            (session) => !session.subAgent && (session.messageCount ?? 0) === 0
+          )
           .map((session) => session.id);
 
         if (emptySessionIds.length === 0) return 0;
@@ -998,6 +1000,7 @@ export function createSessionLifecycleManager(
           throw new Error("会话已删除或暂时无法读取，请刷新后重试");
         if (
           detail &&
+          !index.subAgent &&
           !managers.runtime.isSessionGenerating(detail.id) &&
           (detail.history === undefined ||
             detail.historyIndex === undefined ||
@@ -1009,6 +1012,7 @@ export function createSessionLifecycleManager(
 
         if (
           detail &&
+          !index.subAgent &&
           index.displayAgentId &&
           !managers.runtime.isSessionGenerating(detail.id)
         ) {

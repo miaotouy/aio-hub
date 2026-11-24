@@ -73,6 +73,16 @@
             />
           </el-select>
 
+          <el-select
+            v-model="sessionKind"
+            class="toolbar-kind"
+            aria-label="会话类型"
+          >
+            <el-option label="全部会话" value="all" />
+            <el-option label="主会话" value="main" />
+            <el-option label="子会话" value="child" />
+          </el-select>
+
           <el-button :icon="Upload" @click="handleImport" :loading="importing">
             导入
           </el-button>
@@ -157,6 +167,12 @@
                       <span v-else>{{ part.text }}</span>
                     </template>
                   </button>
+                  <div
+                    v-if="filteredSessions[virtualItem.index].subAgent"
+                    class="session-owner"
+                  >
+                    {{ getSessionOwner(filteredSessions[virtualItem.index]) }}
+                  </div>
                   <div
                     v-if="
                       getSessionMatches(filteredSessions[virtualItem.index].id)
@@ -287,6 +303,7 @@
 </template>
 
 <script setup lang="ts">
+import { sessionNavigationTitle } from "../../composables/sidebar/sessionNavigation";
 import { computed, nextTick, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
@@ -342,6 +359,13 @@ const listRef = ref<HTMLElement | null>(null);
 const searchQuery = ref("");
 const folderFilter = ref("__all");
 const agentFilter = ref("__all");
+const sessionKind = ref<"all" | "main" | "child">("all");
+const getSessionOwner = (session: ChatSessionIndex) => {
+  const parentId = session.subAgent?.parentSessionId;
+  if (!parentId) return "无所属会话";
+  const parent = llmChatStore.getSessionIndexById(parentId);
+  return parent ? `所属：${sessionNavigationTitle(parent)}` : "父会话不可用";
+};
 const moveTargetFolderId = ref("__uncategorized");
 const selectedSessionIds = ref<Set<string>>(new Set());
 const exporting = ref(false);
@@ -364,6 +388,11 @@ const isInSearchMode = computed(() => searchQuery.value.trim().length >= 2);
 
 const applyFilters = (sessions: ChatSessionIndex[]) =>
   sessions
+    .filter(
+      (session) =>
+        sessionKind.value === "all" ||
+        !!session.subAgent === (sessionKind.value === "child")
+    )
     .filter((session) => {
       if (folderFilter.value === "__all") return true;
       if (folderFilter.value === "__not_favorite") return !session.isFavorite;
@@ -374,8 +403,9 @@ const applyFilters = (sessions: ChatSessionIndex[]) =>
     })
     .filter((session) => {
       if (agentFilter.value === "__all") return true;
-      if (agentFilter.value === "__none") return !session.displayAgentId;
-      return session.displayAgentId === agentFilter.value;
+      const id = session.subAgent?.agentId ?? session.displayAgentId;
+      if (agentFilter.value === "__none") return !id;
+      return id === agentFilter.value;
     });
 
 const sortByUpdatedAt = (sessions: ChatSessionIndex[]) =>
@@ -387,7 +417,7 @@ const locallyFilteredSessions = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
   const sessions = llmChatStore.sessions.filter((session) => {
     if (!query) return true;
-    return session.name.toLowerCase().includes(query);
+    return sessionNavigationTitle(session).toLowerCase().includes(query);
   });
   return sortByUpdatedAt(applyFilters(sessions));
 });
@@ -444,10 +474,12 @@ const titleMatchesMap = computed(() => {
 const getSessionMatches = (sessionId: string) =>
   searchMatchesMap.value.get(sessionId) ?? [];
 
-const getSessionTitleParts = (session: ChatSessionIndex): HighlightPart[] =>
-  titleMatchesMap.value.get(session.id) ?? [
-    { text: session.name || "未命名会话", isMatch: false },
-  ];
+const getSessionTitleParts = (session: ChatSessionIndex): HighlightPart[] => {
+  const title = sessionNavigationTitle(session);
+  const matches =
+    title === session.name ? titleMatchesMap.value.get(session.id) : undefined;
+  return matches ?? [{ text: title || "未命名会话", isMatch: false }];
+};
 
 const virtualizer = useMeasuredVirtualizer(filteredSessions, {
   getItemKey: (session) => session.id,
@@ -541,14 +573,15 @@ const formatDate = (value?: string) => {
 };
 
 const getAgentName = (session: ChatSessionIndex) => {
-  if (!session.displayAgentId) return "未关联";
-  const agent = agentStore.getAgentById(session.displayAgentId);
+  const id = session.subAgent?.agentId ?? session.displayAgentId;
+  if (!id) return "未关联";
+  const agent = agentStore.getAgentById(id);
   return agent ? agent.displayName || agent.name : "未知智能体";
 };
 
 const getSessionDisplayAgent = (session: ChatSessionIndex) => {
-  if (!session.displayAgentId) return null;
-  return agentStore.getAgentById(session.displayAgentId) || null;
+  const id = session.subAgent?.agentId ?? session.displayAgentId;
+  return id ? (agentStore.getAgentById(id) ?? null) : null;
 };
 
 const getAgentInitial = (session: ChatSessionIndex) => {
@@ -765,7 +798,17 @@ const handleBatchDelete = async () => {
 }
 
 .toolbar-select {
-  width: 170px;
+  width: 150px;
+}
+.toolbar-kind {
+  width: 108px;
+}
+.session-owner {
+  font-size: 11px;
+  color: var(--text-color-secondary, var(--text-color-light));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sessions-table {

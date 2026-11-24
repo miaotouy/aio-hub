@@ -4,12 +4,15 @@ import { useRouter } from "vue-router";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useChatWorkspace } from "@/tools/llm-chat/composables/ui/useChatWorkspace";
 import { subAgentTasks } from "@/services/backend-sub-agents-client";
+import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
+import { sessionNavigationTitle } from "@/tools/llm-chat/composables/sidebar/sessionNavigation";
 import { panelId } from "@/tools/llm-chat/types/workspace";
 export type ChatPanelMode = "sheet" | "pip";
 export function useChatPanelActions() {
   const workspace = useChatWorkspace();
   const bus = useWindowSyncBus();
   const router = useRouter();
+  const store = useLlmChatStore();
   function isPanelActive(taskId: string, mode: ChatPanelMode): boolean {
     return Object.values(workspace.workspaceUi.value.sessions).some((session) =>
       session.panels.some(
@@ -33,7 +36,8 @@ export function useChatPanelActions() {
     if (placement === "pane" && bus.windowType !== "detached-component")
       await router.push("/llm-chat");
     const task = subAgentTasks.getSnapshot(options.taskId);
-    workspace.openPanel("companion", {
+    const child = store.getSessionIndexById(options.childSessionId);
+    await workspace.openPanel("companion", {
       childSessionId: options.childSessionId,
       taskId: options.taskId,
       sourceSessionId:
@@ -41,6 +45,7 @@ export function useChatPanelActions() {
         task?.parentSessionId ??
         workspace.sessionId.value,
       title:
+        (child && sessionNavigationTitle(child)) ||
         task?.targetAgent.actorDisplayName ||
         task?.targetAgent.actorName ||
         "子会话",
@@ -59,7 +64,7 @@ export function useChatPanelActions() {
           panelId("companion", options.childSessionId),
           source[0]
         );
-    } else void openTaskPanel(options);
+    } else void openTaskPanel(options).catch(() => {});
   }
   return { openTaskPanel, toggleTaskPanel, isPanelActive };
 }

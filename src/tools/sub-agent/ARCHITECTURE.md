@@ -35,6 +35,8 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 任务及子对话分别保存在会话 SQLite 的 `sub_agent_tasks`、`sub_agent_conversations`。首次创建子会话与接受任务共用事务；生成使用确定的操作身份，回执丢失后可按操作关联找回。每次任务快照变化递增 `seq`。
 
+子对话绑定保留首次派发的父会话、父任务和创建标题。会话目录随索引投影这些字段及最新任务；派发提交后通知桌面窗口刷新目录。左栏用归属关系显示会话树，状态提示仍取活动任务。完整子会话通过主区只读查看，任务操作在右栏标签处理。
+
 任务使用 `BackgroundTaskSnapshot` 的数据结构，并增加 `generationId`。状态从共享生成投影：
 
 ```text

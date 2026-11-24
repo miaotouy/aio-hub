@@ -46,8 +46,16 @@
     </div>
 
     <!-- 悬浮操作栏 -->
+    <button
+      v-if="readonly && isMenubarMounted"
+      type="button"
+      class="readonly-details"
+      @click.stop="handleViewDetail"
+    >
+      查看详情
+    </button>
     <GraphNodeMenubar
-      v-if="isMenubarMounted"
+      v-else-if="isMenubarMounted"
       :message-id="id"
       :is-enabled="data.isEnabled"
       :is-active-leaf="data.isActiveLeaf"
@@ -116,6 +124,7 @@ interface Props {
   id: string;
   data: NodeData;
   isConnecting: boolean;
+  readonly?: boolean;
   isTarget: boolean;
   isTargetValid: boolean;
 }
@@ -212,6 +221,17 @@ const handleCreateBranch = () => emit("create-branch");
 </script>
 
 <style scoped>
+.readonly-details {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-end: 0;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
 .node-wrapper {
   position: relative;
 }

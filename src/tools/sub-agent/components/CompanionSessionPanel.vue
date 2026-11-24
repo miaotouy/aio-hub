@@ -145,6 +145,7 @@ async function jumpToFullSession() {
   try {
     await chatStore.switchSession(childSessionId.value);
     closeCompanion();
+    if (props.panel.placement === "pane") workspace.setExpanded(false);
   } catch {
     customMessage.error("打开子会话失败，请从任务中心重试");
   }

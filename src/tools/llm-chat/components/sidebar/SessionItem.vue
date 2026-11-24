@@ -42,11 +42,21 @@ import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { formatRelativeTime } from "@/utils/time";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import {
+  sessionNavigationTitle,
+  type ChildActivity,
+} from "../../composables/sidebar/sessionNavigation";
 
 interface Props {
   session: ChatSessionIndex;
   active: boolean;
   compact?: boolean;
+  secondaryActive?: boolean;
+  allowOpenFullSession?: boolean;
+  pathOnly?: boolean;
+  depth?: number;
+  childCount?: number;
+  childActivity?: ChildActivity;
   isGenerating: boolean;
   matches?: MatchDetail[];
   getFieldLabel: (field: any) => string;
@@ -99,9 +109,13 @@ const agentStore = useAgentStore();
 const { formatMatchContext } = useLlmSearch();
 
 const displayAgent = computed(() => {
-  if (!props.session.displayAgentId) return null;
-  return agentStore.getAgentById(props.session.displayAgentId);
+  const id = props.session.subAgent?.agentId ?? props.session.displayAgentId;
+  return id ? agentStore.getAgentById(id) : null;
 });
+const title = computed(() => sessionNavigationTitle(props.session));
+const agentName = computed(
+  () => displayAgent.value?.displayName || displayAgent.value?.name
+);
 
 const messageCount = computed(() => {
   return props.session.messageCount ?? 0;
@@ -129,10 +143,21 @@ const handleToggleFavorite = () => {
 
 <template>
   <div
-    :class="['session-item', { active, compact, 'menu-open': menuVisible }]"
+    :class="[
+      'session-item',
+      {
+        active,
+        compact,
+        'secondary-active': secondaryActive,
+        'path-only': pathOnly,
+        'menu-open': menuVisible,
+      },
+    ]"
     data-testid="chat-session-item"
     :data-session-id="session.id"
     :data-session-active="active"
+    :aria-current="active ? true : undefined"
+    :aria-description="secondaryActive ? '右栏当前子会话' : undefined"
     role="button"
     tabindex="0"
     @click="emit('click', session)"
@@ -160,15 +185,27 @@ const handleToggleFavorite = () => {
           </el-tooltip>
         </template>
         <el-tooltip
-          :content="session.name"
+          :content="title"
           placement="top"
           :show-after="1000"
-          :disabled="!session.name"
+          :disabled="!title"
         >
           <span :class="['title-text', { generating: isGenerating }]">
-            {{ session.name }}
+            {{ title }}
           </span>
         </el-tooltip>
+      </div>
+
+      <div v-if="childCount" class="child-summary">
+        <span v-if="childCount" class="child-count"
+          >{{ childCount }} 个子会话</span
+        >
+        <span v-if="childActivity?.running" class="child-running"
+          >{{ childActivity.running }} 运行中</span
+        >
+        <span v-if="childActivity?.approvals" class="child-approval"
+          >{{ childActivity.approvals }} 待审批</span
+        >
       </div>
 
       <!-- 搜索匹配详情 -->
@@ -195,7 +232,16 @@ const handleToggleFavorite = () => {
       </div>
 
       <div class="session-info">
-        <span class="message-count">{{ messageCount }} 条</span>
+        <span v-if="(depth ?? 0) > 2" class="session-depth"
+          >{{ depth }} 级</span
+        >
+        <span
+          v-if="session.subAgent && agentName"
+          class="session-agent"
+          :title="agentName"
+          >{{ agentName }}</span
+        >
+        <span v-else class="message-count">{{ messageCount }} 条</span>
         <span class="session-time">{{
           formatRelativeTime(session.updatedAt)
         }}</span>
@@ -226,6 +272,13 @@ const handleToggleFavorite = () => {
           </div>
           <template #dropdown>
             <el-dropdown-menu>
+              <el-dropdown-item
+                v-if="allowOpenFullSession && session.subAgent"
+                command="open-full-session"
+                :icon="Operation"
+              >
+                打开完整会话
+              </el-dropdown-item>
               <el-dropdown-item
                 command="generate-name"
                 :icon="MagicStick"
@@ -307,6 +360,39 @@ const handleToggleFavorite = () => {
 .session-item.active {
   background-color: rgba(var(--primary-color-rgb), 0.1);
   border-color: var(--primary-color);
+}
+
+.session-item.secondary-active:not(.active) {
+  background-color: rgba(var(--primary-color-rgb), 0.08);
+  border-color: rgba(var(--primary-color-rgb), 0.35);
+}
+.session-item.path-only:not(:hover):not(:focus-within):not(.active) {
+  opacity: 0.65;
+}
+.session-agent {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+}
+.child-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 11px;
+  color: var(--text-color-secondary, var(--text-color-light));
+}
+.session-depth,
+.child-count,
+.child-running,
+.child-approval {
+  white-space: nowrap;
+}
+.child-running {
+  color: var(--primary-color);
+}
+.child-approval {
+  color: var(--el-color-warning);
 }
 
 .session-content {

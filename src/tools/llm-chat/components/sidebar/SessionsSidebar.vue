@@ -16,7 +16,21 @@
 
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { ref, computed } from "vue";
+import { ref, computed, watch, nextTick, onScopeDispose } from "vue";
+import { ChevronDown, ChevronRight } from "lucide-vue-next";
+import { useChatPanelActions } from "@/tools/sub-agent/composables/useChatPanelActions";
+import { isActiveTaskState } from "@/tools/sub-agent/components/backgroundTaskPresentation";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
+import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import {
+  buildSessionNavigation,
+  CHILD_PAGE_SIZE,
+  flattenSessionNavigation,
+  sessionAncestors,
+  sessionRootId,
+  type ChildActivity,
+} from "../../composables/sidebar/sessionNavigation";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import {
   Plus,
@@ -64,6 +78,8 @@ const {
   searchQuery,
   showLoadingIndicator,
   displaySessions,
+  sortedSessions,
+  isFiltering,
   isInSearchMode,
   matchMode,
   sortBy,
@@ -121,48 +137,157 @@ const sessionActionsRef = ref<InstanceType<typeof SessionActionDialogs> | null>(
 const favoriteManagerVisible = ref(false);
 const batchManagerVisible = ref(false);
 
-// 虚拟滚动列表
+const navigation = computed(() => buildSessionNavigation(props.sessions));
+const expanded = ref(new Set<string>());
+const limits = ref(new Map<string, number>());
+const childActivity = ref(new Map<string, ChildActivity>());
+function updateActivity() {
+  const next = new Map<string, ChildActivity>();
+  for (const task of subAgentTasks.listTasks()) {
+    if (!task.childSessionId || !isActiveTaskState(task.state)) continue;
+    const total = next.get(task.childSessionId) ?? { running: 0, approvals: 0 };
+    if (task.state === "awaiting_approval") total.approvals++;
+    else total.running++;
+    next.set(task.childSessionId, total);
+  }
+  if (
+    next.size !== childActivity.value.size ||
+    [...next].some(([id, value]) => {
+      const previous = childActivity.value.get(id);
+      return (
+        previous?.running !== value.running ||
+        previous.approvals !== value.approvals
+      );
+    })
+  )
+    childActivity.value = next;
+}
+onScopeDispose(subAgentTasks.subscribe(updateActivity));
+updateActivity();
+
+const tree = computed(() =>
+  flattenSessionNavigation({
+    navigation: navigation.value,
+    sortedSessions: sortedSessions.value,
+    matches: new Set(displaySessions.value.map((session) => session.id)),
+    filtering: isFiltering.value,
+    expanded: expanded.value,
+    limits: limits.value,
+    activity: childActivity.value,
+  })
+);
+const rows = computed(() => tree.value.rows);
 const parentRef = ref<HTMLElement | null>(null);
-const virtualizer = useMeasuredVirtualizer(displaySessions, {
-  getItemKey: (session) => session.id,
+const virtualizer = useMeasuredVirtualizer(rows, {
+  getItemKey: (row) => row.key,
   getScrollElement: () => parentRef.value,
-  estimateSize: () => 71,
+  estimateSize: (index) => {
+    const row = rows.value[index];
+    return row?.kind === "more" ? 31 : row?.depth ? 53 : 71;
+  },
   overscan: 10,
 });
-
 const virtualItems = computed(() => virtualizer.value.getVirtualItems());
 const totalSize = computed(() => virtualizer.value.getTotalSize());
 
-// 定位到当前激活的会话
-const scrollToCurrentSession = () => {
-  if (!props.currentSessionId) return;
-  const index = displaySessions.value.findIndex(
-    (s) => s.id === props.currentSessionId
+function toggleBranch(id: string) {
+  if (expanded.value.has(id)) expanded.value.delete(id);
+  else expanded.value.add(id);
+}
+function showMore(id: string) {
+  limits.value.set(
+    id,
+    (limits.value.get(id) ?? CHILD_PAGE_SIZE) + CHILD_PAGE_SIZE
   );
-  if (index !== -1) {
-    virtualizer.value.scrollToIndex(index, { align: "center" });
-  } else {
-    customMessage.info("当前会话在当前筛选条件下不可见");
-  }
-};
+}
 
-const { selectAgent } = useLlmChatUiState();
-
-// 处理会话点击
-const handleSessionClick = (session: ChatSessionIndex) => {
-  if (
-    settings.value.uiPreferences.autoSwitchAgentOnSessionChange &&
-    session.displayAgentId
-  ) {
-    const agent = agentStore.getAgentById(session.displayAgentId);
-    if (agent) {
-      selectAgent(session.displayAgentId, {
-        syncCurrentSessionGreetings: false,
-      });
+const workspace = useChatWorkspace();
+const { openTaskPanel } = useChatPanelActions();
+const activeChildId = computed(() =>
+  workspace.workspaceUi.value.expanded
+    ? workspace.panels.value.find(
+        (panel) =>
+          panel.id === workspace.activeView.value && panel.placement === "pane"
+      )?.childSessionId
+    : undefined
+);
+async function revealSession(id: string, align: "center" | "auto" = "center") {
+  if (!isFiltering.value) {
+    const ancestors = sessionAncestors(navigation.value, id);
+    for (const owner of ancestors) expanded.value.add(owner);
+    // Reveal from the root so each parent is visible before locating its child.
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      const owner = ancestors[i];
+      const target = ancestors[i - 1] ?? id;
+      while (
+        !rows.value.some(
+          (row) => row.kind === "session" && row.session.id === target
+        ) &&
+        (limits.value.get(owner) ?? CHILD_PAGE_SIZE) <
+          (navigation.value.children.get(owner)?.length ?? 0)
+      )
+        showMore(owner);
     }
   }
-  emit("switch", session.id);
+  await nextTick();
+  const index = rows.value.findIndex(
+    (row) => row.kind === "session" && row.session.id === id
+  );
+  if (index < 0) return false;
+  virtualizer.value.scrollToIndex(index, { align });
+  return true;
+}
+
+const scrollToCurrentSession = async () => {
+  const id = activeChildId.value ?? props.currentSessionId;
+  if (id && !(await revealSession(id)))
+    customMessage.info("当前会话在当前筛选条件下不可见");
 };
+watch(
+  [activeChildId, () => props.currentSessionId],
+  ([child, selected]) => {
+    const id = child ?? selected;
+    if (id && navigation.value.parent.has(id)) void revealSession(id, "auto");
+  },
+  { flush: "post", immediate: true }
+);
+
+const { selectAgent } = useLlmChatUiState();
+const errors = createModuleErrorHandler("llm-chat/sidebar-navigation");
+function selectSessionAgent(session: ChatSessionIndex) {
+  if (
+    settings.value.uiPreferences.autoSwitchAgentOnSessionChange &&
+    session.displayAgentId &&
+    agentStore.getAgentById(session.displayAgentId)
+  )
+    selectAgent(session.displayAgentId, { syncCurrentSessionGreetings: false });
+}
+function handleSessionClick(session: ChatSessionIndex) {
+  const rootId = sessionRootId(navigation.value, session.id);
+  const taskId = session.subAgent?.latestTaskId;
+  const root =
+    rootId !== session.id ? navigation.value.byId.get(rootId) : undefined;
+  if (!root || !taskId) {
+    if (session.subAgent) workspace.setExpanded(false);
+    else selectSessionAgent(session);
+    emit("switch", session.id);
+    return;
+  }
+  selectSessionAgent(root);
+  void openTaskPanel({
+    taskId,
+    childSessionId: session.id,
+    sourceSessionId: root.id,
+  }).catch((error) =>
+    errors.handle(error, { userMessage: "打开子会话失败，请重试" })
+  );
+}
+function handleRowCommand(command: string, session: ChatSessionIndex) {
+  if (command === "open-full-session") {
+    workspace.setExpanded(false);
+    emit("switch", session.id);
+  } else sessionActionsRef.value?.handleMenuCommand(command, session);
+}
 
 const handleBatchManagerSwitch = (sessionId: string) => {
   const session = props.sessions.find((item) => item.id === sessionId);
@@ -286,6 +411,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
           >
             <el-button
               :icon="Files"
+              aria-label="批量管理会话"
               @click="batchManagerVisible = true"
               circle
               size="small"
@@ -322,6 +448,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
           >
             <el-button
               :icon="Delete"
+              aria-label="清理空会话"
               @click="confirmClearEmptySessions"
               circle
               size="small"
@@ -341,6 +468,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
           >
             <el-button
               :icon="Position"
+              aria-label="定位当前会话"
               @click="scrollToCurrentSession"
               circle
               size="small"
@@ -350,7 +478,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
         </div>
 
         <div class="session-count">
-          {{ displaySessions.length }} / {{ sessions.length }}
+          {{ tree.matchingRoots }} / {{ tree.totalRoots }}
         </div>
       </div>
     </div>
@@ -367,7 +495,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
         </p>
       </div>
 
-      <div v-else-if="displaySessions.length === 0" class="empty-state">
+      <div v-else-if="rows.length === 0" class="empty-state">
         <p>未找到匹配的会话</p>
         <p class="hint" v-if="isInSearchMode">尝试其他搜索关键词</p>
       </div>
@@ -382,7 +510,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
       >
         <div
           v-for="virtualItem in virtualItems"
-          :key="displaySessions[virtualItem.index].id"
+          :key="rows[virtualItem.index].key"
           :data-index="virtualItem.index"
           :ref="(el) => virtualizer.measureElement(el as HTMLElement)"
           :style="{
@@ -393,19 +521,63 @@ const handleBatchManagerSwitch = (sessionId: string) => {
             transform: `translateY(${virtualItem.start}px)`,
           }"
         >
-          <SessionItem
-            :session="displaySessions[virtualItem.index]"
-            :active="displaySessions[virtualItem.index].id === currentSessionId"
-            :is-generating="isGenerating(displaySessions[virtualItem.index].id)"
-            :matches="
-              searchMatchesMap.get(displaySessions[virtualItem.index].id)
-            "
-            :get-field-label="getFieldLabel"
-            :get-role-label="getRoleLabel"
-            @click="handleSessionClick"
-            @command="sessionActionsRef?.handleMenuCommand"
-            @toggle-favorite="sessionActionsRef?.handleToggleFavorite"
-          />
+          <template v-for="row in [rows[virtualItem.index]]" :key="row.key">
+            <div
+              class="navigation-row"
+              :style="{
+                '--session-indent': `${Math.min(row.depth, 2) * 12}px`,
+              }"
+            >
+              <template v-if="row.kind === 'session'">
+                <button
+                  v-if="row.childCount && !isFiltering"
+                  type="button"
+                  class="branch-toggle"
+                  :aria-expanded="row.expanded"
+                  :aria-label="row.expanded ? '收起子会话' : '展开子会话'"
+                  @click="toggleBranch(row.session.id)"
+                >
+                  <ChevronDown v-if="row.expanded" :size="14" />
+                  <ChevronRight v-else :size="14" />
+                </button>
+                <span
+                  v-else-if="navigation.parent.size"
+                  class="branch-spacer"
+                  aria-hidden="true"
+                />
+                <SessionItem
+                  :session="row.session"
+                  :active="row.session.id === currentSessionId"
+                  :secondary-active="row.session.id === activeChildId"
+                  :path-only="row.pathOnly"
+                  :compact="row.depth > 0"
+                  allow-open-full-session
+                  :depth="row.depth"
+                  :child-count="row.childCount"
+                  :child-activity="row.activity"
+                  :is-generating="isGenerating(row.session.id)"
+                  :matches="
+                    row.pathOnly
+                      ? undefined
+                      : searchMatchesMap.get(row.session.id)
+                  "
+                  :get-field-label="getFieldLabel"
+                  :get-role-label="getRoleLabel"
+                  @click="handleSessionClick"
+                  @command="handleRowCommand"
+                  @toggle-favorite="sessionActionsRef?.handleToggleFavorite"
+                />
+              </template>
+              <button
+                v-else
+                type="button"
+                class="more-children"
+                @click="showMore(row.parentId)"
+              >
+                还有 {{ row.remaining }} 项
+              </button>
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -478,6 +650,46 @@ const handleBatchManagerSwitch = (sessionId: string) => {
   font-size: 11px;
   color: var(--text-color-light);
   opacity: 0.8;
+}
+
+.navigation-row {
+  display: flex;
+  align-items: flex-start;
+  padding-inline-start: var(--session-indent);
+  gap: 2px;
+}
+.navigation-row :deep(.session-item) {
+  flex: 1;
+  min-width: 0;
+}
+.branch-toggle,
+.more-children {
+  color: var(--text-color);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.branch-toggle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 28px;
+  margin-top: 4px;
+  flex: none;
+}
+.branch-spacer {
+  width: 22px;
+  flex: none;
+}
+.more-children {
+  flex: 1;
+  text-align: start;
+  padding: 5px 9px 5px 33px;
+}
+.branch-toggle:hover,
+.more-children:hover {
+  background: var(--hover-bg);
 }
 
 .sessions-list {

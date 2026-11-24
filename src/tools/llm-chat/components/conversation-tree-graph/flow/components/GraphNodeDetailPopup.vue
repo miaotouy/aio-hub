@@ -44,6 +44,7 @@ interface Props {
   llmThinkRules?: LlmThinkRule[];
   richTextStyleOptions?: RichTextRendererStyleOptions;
   visible: boolean;
+  readonly?: boolean;
   initialPosition?: { x: number; y: number };
 }
 
@@ -260,7 +261,7 @@ const chatMessageProps = computed(() => {
       </div>
       <div class="detail-popup-content">
         <el-button
-          v-if="structuredSource"
+          v-if="!readonly && structuredSource"
           size="small"
           @click="sourceEditorOpen = true"
           >编辑组合消息来源</el-button
@@ -270,6 +271,7 @@ const chatMessageProps = computed(() => {
             :session-index="sessionIndex"
             :session-detail="sessionDetail"
             :message="message"
+            :readonly="readonly"
             @toggle-enabled="handleToggleEnabled"
             @delete="handleDelete"
             @update-content="(content) => handleEdit(content)"
@@ -280,6 +282,7 @@ const chatMessageProps = computed(() => {
           <ChatMessage
             v-if="chatMessageProps"
             v-bind="chatMessageProps"
+            :readonly="readonly"
             @edit="handleEdit"
             @save-to-branch="handleSaveToBranch"
             @regenerate="handleRegenerate"
@@ -287,7 +290,7 @@ const chatMessageProps = computed(() => {
         </template>
       </div>
       <PresetCompositionSourceEditor
-        v-if="message && structuredSource"
+        v-if="!readonly && message && structuredSource"
         v-model:visible="sourceEditorOpen"
         :agent-id="sourceAgentId"
         :message-id="message.id"

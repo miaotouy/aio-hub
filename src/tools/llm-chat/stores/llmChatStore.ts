@@ -166,21 +166,25 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       refresh: refreshObservedSession,
     }
   );
-  let stopImportEvents: (() => void) | undefined;
-  let importEventsDisposed = false;
-  void listen(SESSION_IMPORTS_CHANGED_EVENT, () => {
-    void refreshImportedSessions().catch((error) =>
-      logger.warn("导入会话投影刷新失败，请重新加载列表", error)
-    );
-  })
-    .then((stop) => {
-      if (importEventsDisposed) stop();
-      else stopImportEvents = stop;
+  const stopCatalogEvents: (() => void)[] = [];
+  let catalogEventsDisposed = false;
+  for (const event of [
+    SESSION_IMPORTS_CHANGED_EVENT,
+    "sub-agent-navigation://changed",
+  ])
+    void listen(event, () => {
+      void refreshImportedSessions().catch((error) =>
+        logger.warn("会话目录刷新失败，请重新加载列表", error)
+      );
     })
-    .catch((error) => logger.warn("会话导入同步连接失败", error));
+      .then((stop) => {
+        if (catalogEventsDisposed) stop();
+        else stopCatalogEvents.push(stop);
+      })
+      .catch((error) => logger.warn("会话目录同步连接失败", error));
   onScopeDispose(() => {
-    importEventsDisposed = true;
-    stopImportEvents?.();
+    catalogEventsDisposed = true;
+    stopCatalogEvents.forEach((stop) => stop());
   });
   const sessionRuntime = createSessionRuntimeManager({
     backend: {
@@ -405,11 +409,14 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   });
 
   // ==================== 历史记录管理 ====================
+  function isSubAgentSession(id = currentSessionId.value) {
+    return !!(id && sessionIndexMap.value.get(id)?.subAgent);
+  }
   const historyManager = {
-    undo: () => sessionHistory.undo().catch(() => {}),
-    redo: () => sessionHistory.redo().catch(() => {}),
+    undo: () => undo(),
+    redo: () => redo(),
     clearHistory: () => sessionHistory.clearHistory(),
-    jumpToState: (index: number) => sessionHistory.jumpToHistory(index),
+    jumpToState: (index: number) => jumpToHistory(index),
     canUndo: sessionHistory.canUndo,
     canRedo: sessionHistory.canRedo,
     historyStack: computed(
@@ -579,14 +586,17 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   }
 
   function undo(sessionId?: string) {
+    if (isSubAgentSession(sessionId)) return Promise.resolve();
     return sessionHistory.undo(sessionId).catch(() => {});
   }
 
   function redo(sessionId?: string) {
+    if (isSubAgentSession(sessionId)) return Promise.resolve();
     return sessionHistory.redo(sessionId).catch(() => {});
   }
 
   function jumpToHistory(index: number, sessionId?: string) {
+    if (isSubAgentSession(sessionId)) return Promise.resolve();
     return sessionHistory.jumpToHistory(index, sessionId).catch(() => {});
   }
 
@@ -631,6 +641,10 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   }
 
   // ==================== 发送/生成操作 ====================
+  function requireMainSessionInput(sessionId = currentSessionId.value) {
+    if (isSubAgentSession(sessionId))
+      throw new Error("完整子会话为只读，请在右栏子会话标签中继续对话");
+  }
 
   /**
    * 发送消息（历史断点）
@@ -650,6 +664,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       delegationDepth?: number;
     }
   ): Promise<void> {
+    requireMainSessionInput(options?.sessionId);
     let targetOptions = options;
     const draftSessionId = newSessionDraft.value?.index.id;
     // ChatArea 会把当前会话 ID 一并传入发送参数。虚拟新会话此时仍然
@@ -689,6 +704,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     content: string,
     options?: { modelId?: string; profileId?: string; sessionId?: string }
   ): Promise<void> {
+    requireMainSessionInput(options?.sessionId);
     return sessionGeneration.completeInput(content, options);
   }
 

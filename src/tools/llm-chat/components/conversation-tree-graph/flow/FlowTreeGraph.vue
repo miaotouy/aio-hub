@@ -28,6 +28,7 @@
       :min-zoom="0.2"
       :max-zoom="4"
       fit-view-on-init
+      :nodes-connectable="!readonly"
       @connect="handleEdgeConnect"
       @connect-start="handleConnectionStart"
       @connect-end="handleConnectionEnd"
@@ -59,6 +60,7 @@
         <GraphNode
           :id="id"
           :data="data"
+          :readonly="readonly"
           :is-connecting="connectionPreviewState.isConnecting"
           :is-target="connectionPreviewState.targetNodeId === id"
           :is-target-valid="connectionPreviewState.isTargetValid"
@@ -153,6 +155,7 @@
 
           <!-- 撤销按钮 -->
           <el-tooltip
+            v-if="!readonly"
             :content="undoTooltip"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
           >
@@ -161,6 +164,7 @@
 
           <!-- 重做按钮 -->
           <el-tooltip
+            v-if="!readonly"
             :content="redoTooltip"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
           >
@@ -169,6 +173,7 @@
 
           <!-- 历史记录按钮 -->
           <el-tooltip
+            v-if="!readonly"
             content="查看操作历史"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
           >
@@ -419,6 +424,7 @@
 
     <!-- 右键上下文菜单 -->
     <ContextMenu
+      v-if="!readonly"
       v-model:visible="contextMenu.visible"
       :x="contextMenu.x"
       :y="contextMenu.y"
@@ -430,6 +436,7 @@
       <GraphNodeDetailPopup
         v-if="session && sessionIndex"
         :session-index="sessionIndex"
+        :readonly="readonly"
         :session-detail="session"
         :visible="detailPopupState.visible"
         :message="selectedNodeForDetail"
@@ -592,6 +599,7 @@ import "@vue-flow/minimap/dist/style.css";
 
 interface Props {
   session: ChatSessionDetail | null;
+  readonly?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -792,7 +800,10 @@ const handleJumpToHistory = (index: number) => {
 // 包装右键菜单处理器以适配 Vue Flow 的事件参数
 const handleNodeContextMenu = (event: any) => {
   const mouseEvent = event.event as MouseEvent;
-  onNodeContextMenu(mouseEvent, event.node.id);
+  if (props.readonly) {
+    mouseEvent.preventDefault();
+    onNodeViewDetail(event.node.id, mouseEvent);
+  } else onNodeContextMenu(mouseEvent, event.node.id);
 };
 
 // 包装查看详情处理器，从 GraphNode 的事件中获取 MouseEvent

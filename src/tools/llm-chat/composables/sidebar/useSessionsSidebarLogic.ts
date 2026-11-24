@@ -31,6 +31,8 @@ import type {
   TimeFilter,
 } from "../../components/sidebar/FilterPanel.vue";
 
+import { sessionNavigationTitle } from "./sessionNavigation";
+
 interface SidebarEmits {
   (e: "switch", sessionId: string): void;
   (e: "delete", sessionId: string): void;
@@ -110,9 +112,8 @@ export function useSessionsSidebarLogic({
   const availableAgents = computed(() => {
     const agentIds = new Set<string>();
     props.sessions.forEach((session) => {
-      if (session.displayAgentId) {
-        agentIds.add(session.displayAgentId);
-      }
+      const id = session.subAgent?.agentId ?? session.displayAgentId;
+      if (id) agentIds.add(id);
     });
     return Array.from(agentIds)
       .map((id) => agentStore.getAgentById(id))
@@ -146,7 +147,9 @@ export function useSessionsSidebarLogic({
   const filterByAgent = (sessions: ChatSessionIndex[]) => {
     if (filterAgent.value === "all") return sessions;
     return sessions.filter(
-      (session) => session.displayAgentId === filterAgent.value
+      (session) =>
+        (session.subAgent?.agentId ?? session.displayAgentId) ===
+        filterAgent.value
     );
   };
 
@@ -181,7 +184,10 @@ export function useSessionsSidebarLogic({
           comparison = (b.messageCount ?? 0) - (a.messageCount ?? 0);
           break;
         case "name":
-          comparison = a.name.localeCompare(b.name, "zh-CN");
+          comparison = sessionNavigationTitle(a).localeCompare(
+            sessionNavigationTitle(b),
+            "zh-CN"
+          );
           break;
       }
       return sortOrder.value === "desc" ? comparison : -comparison;
@@ -191,9 +197,9 @@ export function useSessionsSidebarLogic({
   const filteredSessions = computed(() => {
     let sessions = props.sessions;
     if (searchQuery.value.trim()) {
-      const query = searchQuery.value.toLowerCase();
+      const query = searchQuery.value.trim().toLowerCase();
       sessions = sessions.filter((session) =>
-        session.name.toLowerCase().includes(query)
+        sessionNavigationTitle(session).toLowerCase().includes(query)
       );
     }
     sessions = applyStateFilters(sessions);
@@ -205,11 +211,16 @@ export function useSessionsSidebarLogic({
     if (!isInSearchMode.value) return [];
     const sessions: ChatSessionIndex[] = [];
     const sessionMap = new Map(props.sessions.map((s) => [s.id, s]));
-    for (const result of sessionResults.value) {
-      const session = sessionMap.get(result.id);
-      if (session) {
+    const query = searchQuery.value.trim().toLowerCase();
+    const resultIds = new Set(sessionResults.value.map((result) => result.id));
+    for (const session of sessionMap.values()) {
+      if (
+        resultIds.has(session.id) ||
+        (session.subAgent &&
+          sessionNavigationTitle(session) !== session.name &&
+          sessionNavigationTitle(session).toLowerCase().includes(query))
+      )
         sessions.push(session);
-      }
     }
     return sortSessions(applyStateFilters(sessions));
   });
@@ -224,6 +235,15 @@ export function useSessionsSidebarLogic({
     return filteredSessions.value;
   });
 
+  const isFiltering = computed(
+    () =>
+      !!searchQuery.value.trim() ||
+      filterAgent.value !== "all" ||
+      filterTime.value !== "all" ||
+      filterFavorite.value !== "all"
+  );
+  const sortedSessions = computed(() => sortSessions(props.sessions));
+
   const hasActiveFilters = computed(() => {
     return (
       sortBy.value !== "updatedAt" ||
@@ -235,8 +255,9 @@ export function useSessionsSidebarLogic({
   });
 
   const emptySessionsCount = computed(() => {
-    return props.sessions.filter((session) => (session.messageCount ?? 0) === 0)
-      .length;
+    return props.sessions.filter(
+      (session) => !session.subAgent && (session.messageCount ?? 0) === 0
+    ).length;
   });
 
   const resetFilters = () => {
@@ -276,6 +297,8 @@ export function useSessionsSidebarLogic({
     isSearching,
     showLoadingIndicator,
     displaySessions,
+    sortedSessions,
+    isFiltering,
     isInSearchMode,
     matchMode,
     sortBy,

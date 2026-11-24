@@ -33,6 +33,11 @@ import { useDetachedManager } from "@/composables/useDetachedManager";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ChatAreaHeader from "./ChatAreaHeader.vue";
+import {
+  buildSessionNavigation,
+  sessionNavigationTitle,
+} from "../composables/sidebar/sessionNavigation";
+import { customMessage } from "@/utils/customMessage";
 import MessageList from "./message/MessageList.vue";
 import MessageInput from "./message-input/MessageInput.vue";
 import ToolCallingApprovalBar from "./message-input/ToolCallingApprovalBar.vue";
@@ -189,6 +194,25 @@ const handleContainerScroll = (e: Event) => {
   if (el.scrollTop !== 0) el.scrollTop = 0;
   if (el.scrollLeft !== 0) el.scrollLeft = 0;
 };
+
+const fullChild = computed(() =>
+  llmChatStore.currentSession?.subAgent ? llmChatStore.currentSession : null
+);
+const parentSession = computed(() => {
+  const child = fullChild.value;
+  if (!child) return undefined;
+  const navigation = buildSessionNavigation(llmChatStore.sessions);
+  const parent = navigation.parent.get(child.id);
+  return parent ? navigation.byId.get(parent) : undefined;
+});
+async function returnToParent() {
+  if (!parentSession.value) return;
+  try {
+    await llmChatStore.switchSession(parentSession.value.id);
+  } catch {
+    customMessage.error("父会话暂时无法打开，请刷新后重试");
+  }
+}
 
 const isInputVisible = computed(() => {
   // 只要输入框被独立分离出去，无论 ChatArea 在主窗口还是悬浮窗，都应隐藏内部的输入框。
@@ -429,7 +453,11 @@ defineExpose({ headerRef: chatAreaHeaderRef });
     <!-- 主内容区 -->
     <div class="main-content">
       <!-- 对话内容区 -->
-      <div ref="chatContentRef" class="chat-content">
+      <div
+        ref="chatContentRef"
+        class="chat-content"
+        :class="{ 'has-child-session': fullChild }"
+      >
         <ChatAreaHeader
           ref="chatAreaHeaderRef"
           :container-width="chatContentWidth"
@@ -437,6 +465,23 @@ defineExpose({ headerRef: chatAreaHeaderRef });
           @drag-start="emit('drag-start', $event)"
           @detach="emit('detach')"
         />
+
+        <div v-if="fullChild" class="child-session-banner">
+          <el-button
+            v-if="parentSession"
+            text
+            size="small"
+            @click="returnToParent"
+            >返回父会话</el-button
+          >
+          <span v-else class="child-session-owner">父会话不可用</span>
+          <span
+            class="child-session-title"
+            :title="sessionNavigationTitle(fullChild)"
+          >
+            子会话 · {{ sessionNavigationTitle(fullChild) }}
+          </span>
+        </div>
 
         <!-- 消息列表容器 - 用于弹性布局 -->
         <div class="message-list-wrapper">
@@ -449,6 +494,7 @@ defineExpose({ headerRef: chatAreaHeaderRef });
               :session-detail="llmChatStore.currentSessionDetail"
               :messages="finalMessages"
               :is-sending="finalIsSending"
+              :readonly="!!fullChild"
               :llm-think-rules="stableLlmThinkRules"
               :rich-text-style-options="stableMessageStyleOptions"
               :user-rich-text-style-options="stableUserRichTextStyleOptions"
@@ -478,6 +524,7 @@ defineExpose({ headerRef: chatAreaHeaderRef });
           <template v-else-if="viewMode === 'force-graph'">
             <div class="force-graph-container conversation-tree-graph-box">
               <FlowTreeGraph
+                :readonly="!!fullChild"
                 :session="llmChatStore.currentSessionDetail"
                 @screenshot="handleScreenshot"
               />
@@ -487,6 +534,7 @@ defineExpose({ headerRef: chatAreaHeaderRef });
 
         <!-- 工具调用确认栏：后台与窗口请求共享处理入口 -->
         <ToolCallingApprovalBar
+          v-if="!fullChild"
           :show-window-requests="isInputVisible"
           :waiting="
             llmChatStore.currentSessionWaitingApproval ||
@@ -497,7 +545,7 @@ defineExpose({ headerRef: chatAreaHeaderRef });
 
         <!-- 输入框 -->
         <MessageInput
-          v-if="isInputVisible"
+          v-if="isInputVisible && !fullChild"
           class="chat-message-input"
           :disabled="finalDisabled"
           :is-sending="finalIsSending"
@@ -570,6 +618,36 @@ defineExpose({ headerRef: chatAreaHeaderRef });
 </template>
 
 <style scoped>
+.has-child-session {
+  --chat-message-top-space: 24px;
+}
+.has-child-session :deep(.chat-header) {
+  position: relative;
+  flex: none;
+  margin-inline: -12px;
+}
+.has-child-session .message-list-wrapper::before {
+  height: 22px;
+}
+.child-session-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+}
+.child-session-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.child-session-owner {
+  flex: none;
+  color: var(--text-color-secondary, var(--text-color-light));
+}
+
 .chat-area-container {
   position: relative;
   display: flex;

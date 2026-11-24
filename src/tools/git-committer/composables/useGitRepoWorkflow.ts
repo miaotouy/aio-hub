@@ -27,6 +27,25 @@ import {
   updateRepoCommitDraft,
 } from "./useGitCommitterState";
 
+export async function generateRepoCommitDraft(path: string) {
+  if (!path) return;
+  const state = getRepoWorkflowState(path);
+  if (state.isGenerating) return;
+  state.isGenerating = true;
+  updateRepoCommitDraft(path, "");
+  try {
+    const generatedMessage = await generateCommitMessage(path, (chunk) => {
+      const current = repoSessions.value[path]?.commitDraft || "";
+      updateRepoCommitDraft(path, current + chunk);
+    });
+    if (generatedMessage !== null) {
+      updateRepoCommitDraft(path, generatedMessage);
+    }
+  } finally {
+    state.isGenerating = false;
+  }
+}
+
 export function useGitRepoWorkflow(repoPath: Ref<string>) {
   // 运行态按仓库读取，切换仓库后各仓库互不影响
   const isPulling = computed(
@@ -82,27 +101,8 @@ export function useGitRepoWorkflow(repoPath: Ref<string>) {
     }
   };
 
-  // AI 生成提交信息
-  const generateMsg = async () => {
-    const path = repoPath.value;
-    if (!path) return;
-    const state = getRepoWorkflowState(path);
-    if (state.isGenerating) return;
-    state.isGenerating = true;
-    // 整个生成过程始终写回发起生成的仓库，避免切换仓库后内容串台
-    updateRepoCommitDraft(path, "");
-    try {
-      const generatedMessage = await generateCommitMessage(path, (chunk) => {
-        const current = repoSessions.value[path]?.commitDraft || "";
-        updateRepoCommitDraft(path, current + chunk);
-      });
-      if (generatedMessage !== null) {
-        updateRepoCommitDraft(path, generatedMessage);
-      }
-    } finally {
-      state.isGenerating = false;
-    }
-  };
+  // 生成过程始终写回发起生成的仓库。
+  const generateMsg = () => generateRepoCommitDraft(repoPath.value);
 
   // 中止当前仓库的 AI 生成
   const abortGenerateMsg = () => {

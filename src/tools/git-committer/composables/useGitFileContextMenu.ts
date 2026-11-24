@@ -18,7 +18,8 @@ import { useGitContextMenu } from "./useGitContextMenu";
 import { errorHandler } from "./useGitCommitterErrorHandler";
 import { buildFileContextMenuItems } from "../contextMenus";
 import { copyTextToClipboard, getFileName, joinRepoPath } from "../utils";
-import { currentRepoPath } from "./useGitCommitterState";
+import type { RepoTabSession } from "../types";
+import { currentRepoPath, currentSession } from "./useGitCommitterState";
 import {
   openDiffTab,
   openFileTab,
@@ -37,24 +38,30 @@ export function useGitFileContextMenu() {
   const showFileMenu = (
     file: { path: string; status: string },
     isStaged: boolean,
-    event: MouseEvent
+    event: MouseEvent,
+    repoPath = currentRepoPath.value,
+    tabSession: RepoTabSession = currentSession.value
   ) => {
     contextMenu.show(event, buildFileContextMenuItems(file, isStaged), {
-      dispatch: (itemId) => handleFileMenuAction(itemId, file, isStaged),
+      dispatch: (itemId) =>
+        handleFileMenuAction(itemId, file, isStaged, repoPath, tabSession),
     });
   };
 
-  const revealFile = async (relativePath: string) => {
+  const revealFile = async (repoPath: string, relativePath: string) => {
     await errorHandler.wrapAsync(
       () =>
         invoke<void>("open_file_directory", {
-          filePath: joinRepoPath(currentRepoPath.value, relativePath),
+          filePath: joinRepoPath(repoPath, relativePath),
         }),
       { userMessage: "无法在资源管理器中显示该文件" }
     );
   };
 
-  const discardWithConfirm = async (file: { path: string; status: string }) => {
+  const discardWithConfirm = async (
+    repoPath: string,
+    file: { path: string; status: string }
+  ) => {
     const isUntracked = file.status === "A";
     const title = isUntracked ? "删除文件" : "放弃更改";
     const message = isUntracked
@@ -73,24 +80,26 @@ export function useGitFileContextMenu() {
     } catch {
       return; // 用户取消
     }
-    await discardFile(currentRepoPath.value, file.path);
+    await discardFile(repoPath, file.path);
   };
 
   const handleFileMenuAction = async (
     itemId: string,
     file: { path: string; status: string },
-    isStaged: boolean
+    isStaged: boolean,
+    repoPath: string,
+    tabSession: RepoTabSession
   ) => {
     switch (itemId) {
       case "file:open-diff":
-        openDiffTab(file.path, isStaged);
+        openDiffTab(file.path, isStaged, undefined, tabSession);
         break;
       case "file:open-file":
-        openFileTab(file.path);
+        openFileTab(file.path, false, undefined, tabSession);
         break;
       case "file:copy-path":
         await copyTextToClipboard(
-          joinRepoPath(currentRepoPath.value, file.path),
+          joinRepoPath(repoPath, file.path),
           "已复制完整路径"
         );
         break;
@@ -98,16 +107,16 @@ export function useGitFileContextMenu() {
         await copyTextToClipboard(file.path, "已复制相对路径");
         break;
       case "file:reveal":
-        await revealFile(file.path);
+        await revealFile(repoPath, file.path);
         break;
       case "file:stage":
-        await stageFile(currentRepoPath.value, file.path);
+        await stageFile(repoPath, file.path);
         break;
       case "file:unstage":
-        await unstageFile(currentRepoPath.value, file.path);
+        await unstageFile(repoPath, file.path);
         break;
       case "file:discard":
-        await discardWithConfirm(file);
+        await discardWithConfirm(repoPath, file);
         break;
     }
   };

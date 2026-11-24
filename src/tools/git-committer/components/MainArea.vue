@@ -16,11 +16,7 @@
 
 <template>
   <div class="git-committer-main-area" ref="mainAreaRef">
-    <!-- 全景模式看板 -->
-    <PanoramaDashboard v-if="currentRepoPath === '__panorama__'" />
-
-    <!-- 单仓库模式 -->
-    <template v-else>
+    <template v-if="session.openTabs.length > 0 || !tabSession">
       <!-- 顶部：多 Tab 文件标签栏 -->
       <div v-if="session.openTabs.length > 0" class="tabs-header">
         <div
@@ -38,12 +34,16 @@
             }"
             :title="tab.isPreview ? `${tab.path}（预览，双击固定）` : undefined"
             @click="session.activeTabPath = buildTabKey(tab)"
-            @dblclick="keepDiffTab(tab)"
+            @dblclick="keepDiffTab(tab, session)"
             @contextmenu.prevent="showTabMenu(tab, tabIndex, $event)"
           >
             <template v-if="isPromptTab(tab.path)">
               <MessageSquareText :size="12" class="tab-prompt-icon" />
               <span class="tab-name">AI 提示词</span>
+            </template>
+            <template v-else-if="isCommitMessageTab(tab.path)">
+              <FilePenLine :size="12" class="tab-prompt-icon" />
+              <span class="tab-name">提交信息</span>
             </template>
             <template v-else-if="isRepoOverviewTab(tab)">
               <Gauge :size="12" class="tab-commit-icon" />
@@ -94,7 +94,7 @@
             </template>
             <span
               class="tab-close"
-              @click.stop="closeDiffTab(tab)"
+              @click.stop="closeDiffTab(tab, session)"
               @dblclick.stop
             >
               <X :size="12" />
@@ -105,20 +105,28 @@
 
       <!-- 中部：Diff 编辑器或空状态 -->
       <div class="main-content">
-        <RepoPromptEditor v-if="isPromptTabActive" />
+        <CommitMessageEditor
+          v-if="isCommitMessageTab(activeTabInfo?.path)"
+          :key="repoPath"
+          :repo-path="repoPath"
+        />
+
+        <RepoPromptEditor v-else-if="isPromptTabActive" />
 
         <RepoOverviewView v-else-if="isRepoOverviewTabActive" />
 
         <CommitDiffView
           v-else-if="isCommitViewTabActive"
-          :repo-path="currentRepoPath"
+          :repo-path="repoPath"
           :commit-hash="activeTabInfo?.commitHash || ''"
         />
 
         <ChangesDiffView
           v-else-if="isChangesViewTabActive"
-          :repo-path="currentRepoPath"
+          :key="`${repoPath}:${session.activeTabPath}`"
+          :repo-path="repoPath"
           :is-staged="activeTabInfo?.isStaged || false"
+          :tab-session="session"
         />
 
         <template v-else-if="activeTab">
@@ -131,7 +139,7 @@
 
           <GitMediaDiffPreview
             v-else-if="activeTab.isBinary"
-            :repo-path="currentRepoPath"
+            :repo-path="repoPath"
             :diff="activeTab"
           >
             <template v-if="!activeTab.commitHash" #actions>
@@ -283,6 +291,7 @@ import {
 import {
   X,
   FileDiff,
+  FilePenLine,
   FileText,
   FileWarning,
   GitCommitHorizontal,
@@ -296,16 +305,15 @@ import {
 } from "lucide-vue-next";
 import { Loading } from "@element-plus/icons-vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
-import PanoramaDashboard from "./PanoramaDashboard.vue";
+import CommitMessageEditor from "./CommitMessageEditor.vue";
 import RepoPromptEditor from "./RepoPromptEditor.vue";
 import RepoOverviewView from "./RepoOverviewView.vue";
 import CommitDiffView from "./CommitDiffView.vue";
 import ChangesDiffView from "./ChangesDiffView.vue";
 import GitMediaDiffPreview from "./GitMediaDiffPreview.vue";
 import {
-  currentRepoPath,
-  currentSession as session,
-  currentStatus,
+  currentSession,
+  repoStatuses,
   hideUnchangedRegions,
   diffWordWrap,
 } from "../composables/useGitCommitterState";
@@ -327,7 +335,7 @@ import { useGitContextMenu } from "../composables/useGitContextMenu";
 import { buildTabContextMenuItems } from "../contextMenus";
 import { copyTextToClipboard, joinRepoPath } from "../utils";
 import { invoke } from "@/platform/native/core";
-import type { DiffTab, DiffTabRef } from "../types";
+import type { DiffTab, DiffTabRef, RepoTabSession } from "../types";
 import type * as monaco from "@/utils/monaco";
 import {
   buildTabKey,
@@ -339,13 +347,18 @@ import {
   isFileViewTab,
   isRepoOverviewTab,
   REPO_PROMPT_TAB_PATH,
+  COMMIT_MESSAGE_TAB_PATH,
 } from "../utils";
 
 const props = defineProps<{
-  sidebarWidth: number;
-  rightSidebarWidth: number;
-  isRightSidebarExpanded: boolean;
+  repoPath: string;
+  tabSession?: RepoTabSession;
+  sidebarWidth?: number;
+  rightSidebarWidth?: number;
+  isRightSidebarExpanded?: boolean;
 }>();
+
+const session = computed(() => props.tabSession ?? currentSession.value);
 
 const mainAreaRef = ref<HTMLElement | null>();
 const tabsScrollContainerRef = ref<HTMLElement | null>(null);
@@ -457,6 +470,8 @@ const diffPositionLabel = computed(() => {
 const isPromptTab = (filePath: string): boolean => {
   return filePath === REPO_PROMPT_TAB_PATH;
 };
+
+const isCommitMessageTab = (path?: string) => path === COMMIT_MESSAGE_TAB_PATH;
 
 const shortHashOf = (hash?: string): string =>
   hash ? hash.substring(0, 7) : "";
@@ -570,8 +585,12 @@ const toggleDiffWordWrap = () => {
 
 // ===== 监听激活 Tab 变化，加载 Diff 内容 =====
 watch(
-  () => session.value.activeTabPath,
-  async (newKey) => {
+  [() => props.repoPath, () => session.value.activeTabPath],
+  async ([repoPath, newKey], _, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
     scrollActiveTabIntoView();
     diffUpdateDisposable?.dispose();
     diffUpdateDisposable = null;
@@ -590,6 +609,7 @@ watch(
     if (
       !tabInfo ||
       isPromptTab(tabInfo.path) ||
+      isCommitMessageTab(tabInfo.path) ||
       isRepoOverviewTab(tabInfo) ||
       isCommitViewTab(tabInfo) ||
       isChangesViewTab(tabInfo)
@@ -611,25 +631,18 @@ watch(
 
     // 文件内容视图始终读取工作区当前内容
     const diff = isFileViewTab(tabInfo)
-      ? await loadFileDiff(currentRepoPath.value, tabInfo.path, false)
+      ? await loadFileDiff(repoPath, tabInfo.path, false)
       : tabInfo.commitHash
-        ? await loadCommitFileDiff(
-            currentRepoPath.value,
-            tabInfo.commitHash,
-            tabInfo.path
-          )
-        : await loadFileDiff(
-            currentRepoPath.value,
-            tabInfo.path,
-            tabInfo.isStaged
-          );
-    if (diff && session.value.activeTabPath === newKey) {
+        ? await loadCommitFileDiff(repoPath, tabInfo.commitHash, tabInfo.path)
+        : await loadFileDiff(repoPath, tabInfo.path, tabInfo.isStaged);
+    if (!current) return;
+    if (diff) {
       activeTab.value = {
         ...diff,
         viewMode: tabInfo.viewMode,
       };
       triggerEditorLayout();
-    } else if (session.value.activeTabPath === newKey) {
+    } else {
       const notFoundMessage = isFileViewTab(tabInfo)
         ? "无法读取文件当前内容，文件可能已不存在"
         : "加载文件差异失败，文件可能已不存在";
@@ -651,17 +664,19 @@ watch(
 
 // ===== 暂存/取消暂存操作 =====
 const handleStageFile = async (path: string) => {
-  await stageFile(currentRepoPath.value, path);
+  await stageFile(props.repoPath, path);
 };
 
 const handleUnstageFile = async (path: string) => {
-  await unstageFile(currentRepoPath.value, path);
+  await unstageFile(props.repoPath, path);
 };
 
 // ===== 标签页右键菜单 =====
 const contextMenu = useGitContextMenu();
 
 const showTabMenu = (tab: DiffTabRef, tabIndex: number, event: MouseEvent) => {
+  const tabSession = session.value;
+  const repoPath = props.repoPath;
   contextMenu.show(
     event,
     buildTabContextMenuItems(tab, {
@@ -669,43 +684,49 @@ const showTabMenu = (tab: DiffTabRef, tabIndex: number, event: MouseEvent) => {
       tabsAfter: session.value.openTabs.length - 1 - tabIndex,
     }),
     {
-      dispatch: (itemId) => handleTabMenuAction(itemId, tab),
+      dispatch: (itemId) =>
+        handleTabMenuAction(itemId, tab, tabSession, repoPath),
     }
   );
 };
 
-const handleTabMenuAction = async (itemId: string, tab: DiffTabRef) => {
+const handleTabMenuAction = async (
+  itemId: string,
+  tab: DiffTabRef,
+  tabSession: RepoTabSession,
+  repoPath: string
+) => {
   switch (itemId) {
     case "tab:keep-open":
-      keepDiffTab(tab);
+      keepDiffTab(tab, tabSession);
       break;
     case "tab:close":
-      closeDiffTab(tab);
+      closeDiffTab(tab, tabSession);
       break;
     case "tab:close-others":
-      closeOtherDiffTabs(tab);
+      closeOtherDiffTabs(tab, tabSession);
       break;
     case "tab:close-right":
-      closeDiffTabsToRight(tab);
+      closeDiffTabsToRight(tab, tabSession);
       break;
     case "tab:close-all":
-      closeAllDiffTabs();
+      closeAllDiffTabs(tabSession);
       break;
     case "tab:open-diff":
-      openDiffTab(tab.path, tab.isStaged);
+      openDiffTab(tab.path, tab.isStaged, undefined, tabSession);
       break;
     case "tab:open-file":
-      openFileTab(tab.path, tab.isStaged);
+      openFileTab(tab.path, tab.isStaged, undefined, tabSession);
       break;
     case "tab:stage":
-      await handleStageFile(tab.path);
+      await stageFile(repoPath, tab.path);
       break;
     case "tab:unstage":
-      await handleUnstageFile(tab.path);
+      await unstageFile(repoPath, tab.path);
       break;
     case "tab:copy-path":
       await copyTextToClipboard(
-        joinRepoPath(currentRepoPath.value, tab.path),
+        joinRepoPath(repoPath, tab.path),
         "已复制完整路径"
       );
       break;
@@ -721,7 +742,7 @@ const handleTabMenuAction = async (itemId: string, tab: DiffTabRef) => {
       await errorHandler.wrapAsync(
         () =>
           invoke<void>("open_file_directory", {
-            filePath: joinRepoPath(currentRepoPath.value, tab.path),
+            filePath: joinRepoPath(repoPath, tab.path),
           }),
         { userMessage: "无法在资源管理器中显示该文件" }
       );
@@ -731,9 +752,8 @@ const handleTabMenuAction = async (itemId: string, tab: DiffTabRef) => {
 
 // ===== 辅助函数 =====
 const getFileStatus = (path: string, isStaged: boolean): string => {
-  const list = isStaged
-    ? currentStatus.value?.staged
-    : currentStatus.value?.unstaged;
+  const status = repoStatuses.value[props.repoPath];
+  const list = isStaged ? status?.staged : status?.unstaged;
   const file = list?.find((f) => f.path === path);
   return file?.status || "M";
 };

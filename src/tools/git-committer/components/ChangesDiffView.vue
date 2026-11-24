@@ -38,7 +38,9 @@
           <div
             class="cdv-file-header"
             @click="toggleFile(file)"
-            @contextmenu.prevent="showFileMenu(file, isStaged, $event)"
+            @contextmenu.prevent="
+              showFileMenu(file, isStaged, $event, repoPath, tabSession)
+            "
           >
             <ChevronRight
               :size="14"
@@ -59,6 +61,17 @@
             <span class="cdv-file-status" :class="file.status.toLowerCase()">{{
               file.status
             }}</span>
+            <el-button
+              text
+              size="small"
+              title="在标签页中打开差异"
+              :aria-label="`在标签页中打开 ${getFileName(file.path)} 的差异`"
+              @click.stop="
+                openDiffTab(file.path, isStaged, undefined, tabSession)
+              "
+            >
+              <ExternalLink :size="14" />
+            </el-button>
           </div>
 
           <div v-if="isExpanded(file.path)" class="cdv-file-body">
@@ -95,28 +108,30 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { ChevronRight, FileWarning } from "lucide-vue-next";
+import { ChevronRight, ExternalLink, FileWarning } from "lucide-vue-next";
 import { Loading } from "@element-plus/icons-vue";
 import { diffLines } from "diff";
 import FileIcon from "@/components/common/FileIcon.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import GitMediaDiffPreview from "./GitMediaDiffPreview.vue";
 import {
-  currentStatus,
+  repoStatuses,
   hideUnchangedRegions,
   diffWordWrap,
 } from "../composables/useGitCommitterState";
 import { useGitFileContextMenu } from "../composables/useGitFileContextMenu";
 import {
   loadFileDiff,
+  openDiffTab,
   refreshStatus,
 } from "../composables/useGitCommitterRunner";
 import { getFileName, getFileDir, getFileLanguage } from "../utils";
-import type { DiffTab, FileStatus } from "../types";
+import type { DiffTab, FileStatus, RepoTabSession } from "../types";
 
 const props = defineProps<{
   repoPath: string;
   isStaged: boolean;
+  tabSession?: RepoTabSession;
 }>();
 
 const rootRef = ref<HTMLElement | null>(null);
@@ -126,9 +141,8 @@ const fileDiffs = ref<Record<string, DiffTab>>({});
 const containerWidth = ref(1000);
 
 const files = computed<FileStatus[]>(() => {
-  const group = props.isStaged
-    ? currentStatus.value?.staged
-    : currentStatus.value?.unstaged;
+  const status = repoStatuses.value[props.repoPath];
+  const group = props.isStaged ? status?.staged : status?.unstaged;
   return group || [];
 });
 

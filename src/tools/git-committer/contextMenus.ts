@@ -50,6 +50,7 @@ import type { DiffTabRef, RepositoryConfig } from "./types";
 import {
   CHANGES_VIEW_TAB_PATH,
   COMMIT_VIEW_TAB_PATH,
+  COMMIT_MESSAGE_TAB_PATH,
   REPO_PROMPT_TAB_PATH,
   REPO_OVERVIEW_TAB_PATH,
 } from "./utils";
@@ -133,7 +134,7 @@ export function buildTabContextMenuItems(
     closeGroup.unshift({ id: "tab:keep-open", label: "固定标签页", icon: Pin });
   }
 
-  // 提交总览 / 更改总览 / AI 提示词：只有关闭组与（提交总览的）复制哈希
+  // 非文件标签页仅提供关闭操作；提交总览也可复制哈希。
   if (!isFileTab(tab)) {
     const items = [...closeGroup];
     if (tab.commitHash) {
@@ -182,6 +183,7 @@ export function buildTabContextMenuItems(
 /** 是否为实际对应某个文件路径的标签页（区别于总览/提示词虚拟 Tab） */
 function isFileTab(tab: DiffTabRef): boolean {
   if (tab.path === REPO_PROMPT_TAB_PATH) return false;
+  if (tab.path === COMMIT_MESSAGE_TAB_PATH) return false;
   if (tab.path === COMMIT_VIEW_TAB_PATH) return false;
   if (tab.path === CHANGES_VIEW_TAB_PATH) return false;
   if (tab.path === REPO_OVERVIEW_TAB_PATH) return false;

@@ -70,6 +70,17 @@
           type="primary"
           size="small"
           class="action-btn"
+          @click="$emit('open-changes', true)"
+          aria-label="查看暂存的更改"
+        >
+          查看
+        </el-button>
+        <el-button
+          v-if="stagedCount > 0"
+          link
+          type="primary"
+          size="small"
+          class="action-btn"
           @click="handleUnstageAllFiles"
         >
           全部取消
@@ -84,6 +95,17 @@
         >
           {{ unstagedCount }}
         </el-tag>
+        <el-button
+          v-if="unstagedCount > 0"
+          link
+          type="primary"
+          size="small"
+          class="action-btn"
+          @click="$emit('open-changes', false)"
+          aria-label="查看工作区更改"
+        >
+          查看
+        </el-button>
         <el-button
           v-if="unstagedCount > 0"
           link
@@ -107,20 +129,31 @@
     <div class="commit-section">
       <div class="input-header">
         <span class="section-title">提交信息</span>
-        <el-button
-          link
-          type="primary"
-          size="small"
-          @click="handleAiButtonClick"
-          :disabled="!isGenerating && !canGenerateMessage"
-        >
-          <SquareStop v-if="isGenerating" :size="12" class="ai-icon" />
-          <Sparkles v-else :size="12" class="ai-icon" />
-          {{ isGenerating ? "中止" : "AI 生成" }}
-        </el-button>
+        <div class="draft-actions">
+          <el-button
+            link
+            size="small"
+            aria-label="展开编辑提交信息"
+            @click="$emit('open-draft')"
+          >
+            <Maximize2 :size="12" class="ai-icon" />展开编辑
+          </el-button>
+          <el-button
+            link
+            type="primary"
+            size="small"
+            @click="handleAiButtonClick"
+            :disabled="!isGenerating && !canGenerateMessage"
+          >
+            <SquareStop v-if="isGenerating" :size="12" class="ai-icon" />
+            <Sparkles v-else :size="12" class="ai-icon" />
+            {{ isGenerating ? "中止" : "AI 生成" }}
+          </el-button>
+        </div>
       </div>
       <el-input
         v-model="draft"
+        :readonly="isGenerating"
         type="textarea"
         :autosize="{ minRows: 3, maxRows: 10 }"
         placeholder="输入提交信息... (Ctrl+Enter 提交)"
@@ -152,6 +185,7 @@ import {
   RefreshCw,
   Sparkles,
   SquareStop,
+  Maximize2,
 } from "lucide-vue-next";
 import type { RepositoryConfig } from "../types";
 import RepoActionsMenu from "./RepoActionsMenu.vue";
@@ -168,6 +202,11 @@ import { useGitRepoWorkflow } from "../composables/useGitRepoWorkflow";
 
 const props = defineProps<{
   repo: RepositoryConfig;
+}>();
+
+defineEmits<{
+  "open-draft": [];
+  "open-changes": [isStaged: boolean];
 }>();
 
 const repoPath = toRef(props.repo, "path");
@@ -360,6 +399,16 @@ const handleCommit = async () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .section-title {

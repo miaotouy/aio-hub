@@ -34,6 +34,7 @@ vi.mock("../composables/useGitCommitterRunner", () => ({
   openFileTab: vi.fn(),
   openChangesTab: vi.fn(),
   openRepoPromptTab: vi.fn(),
+  openCommitMessageTab: vi.fn(),
 }));
 vi.mock("../composables/useGitRepoWorkflow", () => ({
   useGitRepoWorkflow: () => ({

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { DiffTabRef, RepoSession } from "../types";
+import type { DiffTabRef, RepoTabSession } from "../types";
 import { buildTabKey } from "../utils";
 
 export interface OpenTabOptions {
@@ -29,7 +29,7 @@ export function shouldPreviewFile(
 
 /** 同一会话只有一个预览位；固定标签再次预览时保持固定。 */
 export function openSessionTab(
-  session: RepoSession,
+  session: RepoTabSession,
   tab: DiffTabRef,
   { preview = false }: OpenTabOptions = {}
 ): void {
@@ -56,7 +56,7 @@ export function openSessionTab(
 }
 
 /** 固定会话中实际打开的标签，保持原有顺序与激活项。 */
-export function keepSessionTab(session: RepoSession, tab: DiffTabRef): void {
+export function keepSessionTab(session: RepoTabSession, tab: DiffTabRef): void {
   const key = buildTabKey(tab);
   const existing = session.openTabs.find((item) => buildTabKey(item) === key);
   if (existing) delete existing.isPreview;

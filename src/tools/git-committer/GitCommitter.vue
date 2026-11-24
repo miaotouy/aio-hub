@@ -59,8 +59,10 @@
         <!-- 中间主区域 (MainArea) -->
         <div class="main-content-wrapper">
           <SettingsPanel v-if="showSettings" @close="showSettings = false" />
+          <PanoramaDashboard v-else-if="currentRepoPath === '__panorama__'" />
           <MainArea
             v-else
+            :repo-path="currentRepoPath"
             :sidebar-width="sidebarWidth"
             :right-sidebar-width="rightSidebarWidth"
             :is-right-sidebar-expanded="isRightSidebarExpanded"
@@ -127,6 +129,7 @@ import RepoBar from "./components/RepoBar.vue";
 import GitHeaderBar from "./components/GitHeaderBar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import MainArea from "./components/MainArea.vue";
+import PanoramaDashboard from "./components/PanoramaDashboard.vue";
 import RightSidebar from "./components/RightSidebar.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import GitContextMenu from "./components/GitContextMenu.vue";

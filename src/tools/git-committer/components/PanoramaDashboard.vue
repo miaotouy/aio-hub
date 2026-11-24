@@ -92,25 +92,54 @@
       </span>
     </div>
 
-    <!-- 仓库卡片网格 -->
-    <div class="dashboard-content">
-      <div v-if="visibleRepos.length === 0" class="empty-state">
-        <CheckCircle2 :size="64" class="text-success empty-icon" />
-        <h3 class="empty-title">{{ emptyTitle }}</h3>
-        <p class="text-secondary empty-desc">
-          {{ emptyDescription }}
-        </p>
+    <div class="dashboard-body">
+      <div class="dashboard-content">
+        <div v-if="visibleRepos.length === 0" class="empty-state">
+          <CheckCircle2 :size="64" class="text-success empty-icon" />
+          <h3 class="empty-title">{{ emptyTitle }}</h3>
+          <p class="text-secondary empty-desc">
+            {{ emptyDescription }}
+          </p>
+        </div>
+
+        <div v-else class="repo-grid">
+          <RepoCard
+            v-for="repo in visibleRepos"
+            :key="repo.path"
+            :repo="repo"
+            @open-draft="showRepoDetail(repo.path)"
+            @open-changes="showRepoDetail(repo.path, $event)"
+          />
+        </div>
       </div>
 
-      <div v-else class="repo-grid">
-        <RepoCard v-for="repo in visibleRepos" :key="repo.path" :repo="repo" />
-      </div>
+      <aside
+        v-if="detailRepo && detailSession?.openTabs.length"
+        class="repo-detail"
+        aria-label="仓库详情"
+      >
+        <header class="repo-detail-header">
+          <span class="repo-detail-title" :title="detailRepo.path">{{
+            detailRepo.alias || detailRepo.name
+          }}</span>
+          <el-button
+            text
+            size="small"
+            aria-label="关闭仓库详情"
+            title="关闭仓库详情"
+            @click="detailRepoPath = ''"
+          >
+            <X :size="16" />
+          </el-button>
+        </header>
+        <MainArea :repo-path="detailRepo.path" :tab-session="detailSession" />
+      </aside>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, reactive } from "vue";
 import {
   LayoutGrid,
   Plus,
@@ -119,6 +148,7 @@ import {
   ArrowUp,
   RefreshCw,
   CheckCircle2,
+  X,
 } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
 import {
@@ -127,16 +157,37 @@ import {
   repoSessions,
   isRefreshing,
   aiIncludeUnstaged,
-  updateRepoCommitDraft,
 } from "../composables/useGitCommitterState";
 import {
   refreshAllStatuses,
   executeCommit,
   stageAllRepos,
   pushAllRepos,
-  generateCommitMessage,
+  openChangesTab,
+  openCommitMessageTab,
 } from "../composables/useGitCommitterRunner";
+import { generateRepoCommitDraft } from "../composables/useGitRepoWorkflow";
+import type { RepoTabSession } from "../types";
+import MainArea from "./MainArea.vue";
 import RepoCard from "./RepoCard.vue";
+
+const detailRepoPath = ref("");
+const detailRepo = computed(() =>
+  repositories.value.find((repo) => repo.path === detailRepoPath.value)
+);
+const detailTabs = reactive<Record<string, RepoTabSession>>({});
+const detailSession = computed(() => detailTabs[detailRepoPath.value]);
+
+function showRepoDetail(path: string, isStaged?: boolean) {
+  detailTabs[path] ??= { openTabs: [], activeTabPath: "" };
+  const session = detailTabs[path];
+  if (isStaged === undefined) {
+    openCommitMessageTab(session);
+  } else {
+    openChangesTab(isStaged, session);
+  }
+  detailRepoPath.value = path;
+}
 
 type RepoFilter = "all" | "changes" | "staged" | "ahead" | "clean";
 
@@ -241,17 +292,6 @@ const handleStageAllRepos = async () => {
   }
 };
 
-const handleGenerateMessageForRepo = async (path: string) => {
-  updateRepoCommitDraft(path, "");
-  const generatedMessage = await generateCommitMessage(path, (chunk) => {
-    const currentDraft = repoSessions.value[path]?.commitDraft || "";
-    updateRepoCommitDraft(path, currentDraft + chunk);
-  });
-  if (generatedMessage !== null) {
-    updateRepoCommitDraft(path, generatedMessage);
-  }
-};
-
 const handleGenerateAllMessages = async () => {
   isGlobalGenerating.value = true;
   try {
@@ -259,9 +299,7 @@ const handleGenerateAllMessages = async () => {
     await Promise.all(
       batchRepos.value
         .filter((repo) => canGenerateMessage(repo.path))
-        .map((repo) =>
-          handleGenerateMessageForRepo(repo.path).catch(() => null)
-        )
+        .map((repo) => generateRepoCommitDraft(repo.path).catch(() => null))
     );
     customMessage.success("一键 AI 生成完成");
   } finally {
@@ -406,11 +444,67 @@ const handlePushAllRepos = async () => {
 }
 
 /* 看板内容区 */
+.dashboard-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+}
+
 .dashboard-content {
+  min-width: 0;
   flex: 1;
   overflow-y: auto;
   padding: 20px;
   background-color: var(--card-bg);
+}
+
+/* 全景详情保留卡片工作区，窄窗时在内容区内展开。 */
+.repo-detail {
+  display: flex;
+  flex: 0 0 clamp(410px, 57%, 1200px);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--container-bg);
+  border-left: var(--border-width) solid var(--border-color);
+}
+
+.repo-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  background: var(--sidebar-bg);
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+
+.repo-detail-title {
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-detail :deep(.git-committer-main-area) {
+  flex: 1;
+  min-height: 0;
+}
+
+@container (max-width: 760px) {
+  .repo-detail {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: var(--el-bg-color);
+    border-left: 0;
+  }
 }
 
 /* 空状态 */

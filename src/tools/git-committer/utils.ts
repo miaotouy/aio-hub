@@ -122,6 +122,9 @@ export function getAvatarTextColor(backgroundColor: string): string {
 /** 仓库 AI 提示词编辑标签页使用的保留路径 */
 export const REPO_PROMPT_TAB_PATH = "__repo_prompt__";
 
+/** 提交信息编辑标签页；文件相对路径不会以 / 开头。 */
+export const COMMIT_MESSAGE_TAB_PATH = "/__commit_message__";
+
 /** 仓库全景概览仪表盘标签页使用的保留路径 */
 export const REPO_OVERVIEW_TAB_PATH = "__repo_overview__";
 

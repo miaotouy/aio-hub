@@ -47,12 +47,16 @@ export interface DiffTabRef {
   isPreview?: boolean;
 }
 
-/** 单个仓库的会话记忆 */
-export interface RepoSession {
+/** 一个仓库工作区的标签页。 */
+export interface RepoTabSession {
   /** 已打开的 Diff 标签页 */
   openTabs: DiffTabRef[];
   /** 当前激活的 Tab 文件路径 */
   activeTabPath: string;
+}
+
+/** 单个仓库的会话记忆 */
+export interface RepoSession extends RepoTabSession {
   /** Commit Message 草稿 */
   commitDraft: string;
 }

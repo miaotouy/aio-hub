@@ -30,6 +30,17 @@
             <MessageSquareText :size="14" />
           </el-button>
         </el-tooltip>
+        <el-tooltip content="展开编辑提交信息" placement="top">
+          <el-button
+            circle
+            size="small"
+            class="expand-draft-btn"
+            aria-label="展开编辑提交信息"
+            @click="openCommitMessageTab()"
+          >
+            <Maximize2 :size="14" />
+          </el-button>
+        </el-tooltip>
         <el-tooltip
           :content="isGenerating ? '中止生成' : 'AI 生成提交信息'"
           placement="top"
@@ -51,6 +62,7 @@
       <div class="commit-input-wrapper">
         <el-input
           v-model="commitMessage"
+          :readonly="isGenerating"
           type="textarea"
           :autosize="{ minRows: 4, maxRows: 12 }"
           placeholder="输入提交信息... (Ctrl+Enter 提交)"
@@ -312,6 +324,7 @@ import {
   FileDiff,
   Eye,
   MessageSquareText,
+  Maximize2,
 } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
@@ -334,6 +347,7 @@ import {
   openFileTab,
   openChangesTab,
   openRepoPromptTab,
+  openCommitMessageTab,
 } from "../composables/useGitCommitterRunner";
 import {
   commitAmend,
@@ -622,7 +636,8 @@ const unstageAll = async () => {
   min-width: 0;
 }
 
-.ai-btn {
+.ai-btn,
+.expand-draft-btn {
   margin-left: 0;
   flex-shrink: 0;
 }

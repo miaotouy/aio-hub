@@ -50,7 +50,7 @@
           {{ isSuccess ? "成功" : "失败" }}
         </el-tag>
         <el-tag
-          v-else-if="command"
+          v-else-if="command && !commandInDetails"
           size="small"
           type="success"
           effect="light"
@@ -128,14 +128,14 @@
       </div>
 
       <!-- 参数列表 -->
-      <div v-if="hasArgs" class="vcp-body">
+      <div v-if="displayArgs.length" class="vcp-body">
         <div class="args-list">
-          <div v-for="(value, key, index) in args" :key="key" class="arg-item">
+          <div v-for="([key, value], index) in displayArgs" :key="key" class="arg-item">
             <span class="arg-key">{{ key }}:</span>
-            <span class="arg-value">
+            <span class="arg-value" :class="{ 'command-value': key === 'command' }">
               {{ value
               }}<span
-                v-if="!closed && index === Object.keys(args).length - 1"
+                v-if="!closed && index === displayArgs.length - 1"
                 class="streaming-cursor"
               ></span>
             </span>
@@ -230,7 +230,18 @@ const statusIcon = computed(() => {
   return Settings;
 });
 
-const hasArgs = computed(() => Object.keys(props.args).length > 0);
+// VCP 的 command 既可表示操作名，也可携带完整脚本。
+const commandInDetails = computed(() =>
+  !props.isResult && !!props.command && (
+    props.tool_name === "ServerPowerShellExecutor" ||
+    !/^[\p{L}\p{N}_.:-]{1,40}$/u.test(props.command)
+  )
+);
+const displayArgs = computed(() => {
+  const entries = Object.entries(props.args);
+  if (commandInDetails.value) entries.unshift(["command", props.command]);
+  return entries;
+});
 
 const parsedJson = computed(() => {
   if (!props.resultContent) return null;
@@ -405,7 +416,9 @@ const copyContent = async () => {
   gap: 8px;
   font-weight: 500;
   color: var(--el-text-color-primary);
-  flex-shrink: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .vcp-icon {
@@ -489,6 +502,7 @@ const copyContent = async () => {
 }
 
 .header-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -632,6 +646,13 @@ const copyContent = async () => {
   white-space: pre-wrap;
   flex-grow: 1;
   position: relative;
+}
+
+.command-value {
+  min-width: 0;
+  font-family: var(--el-font-family-mono, monospace);
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .streaming-cursor {

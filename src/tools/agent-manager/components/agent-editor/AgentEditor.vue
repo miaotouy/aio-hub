@@ -101,11 +101,12 @@ const activeTab = computed({
   },
 });
 
+const visitedTabs = ref(new Set([activeTab.value]));
+watch(activeTab, (tab) => visitedTabs.value.add(tab));
+
 const searchQuery = ref("");
 const highlightedItemId = ref("");
-const parameterSection = ref<InstanceType<typeof ModelConfigSection> | null>(
-  null
-);
+const parameterSections = ref<InstanceType<typeof ModelConfigSection>[]>([]);
 const { currentModel, currentProviderType } = useAgentModelContext(
   () => props.modelValue
 );
@@ -216,10 +217,14 @@ onBeforeUnmount(clearHighlight);
 const locateSetting = async (settingId: string) => {
   await nextTick();
   const targetId = settingId.startsWith("parameters.")
-    ? ((await parameterSection.value?.revealSetting(settingId)) ?? settingId)
+    ? ((await parameterSections.value
+        .find((section) => section.$props.page === activeTab.value)
+        ?.revealSetting(settingId)) ?? settingId)
     : settingId;
   const target = Array.from(
-    containerRef.value?.querySelectorAll<HTMLElement>("[data-setting-id]") || []
+    containerRef.value?.querySelectorAll<HTMLElement>(
+      ".editor-content:not([hidden]) [data-setting-id]"
+    ) || []
   ).find((element) => element.dataset.settingId === targetId);
   if (!target) return;
   clearHighlight();
@@ -309,32 +314,36 @@ defineExpose({
         </div>
       </div>
 
-      <div class="editor-content">
-        <el-form
-          :model="modelValue"
-          :label-width="formLabelWidth"
-          :label-position="formLabelPosition"
-          @submit.prevent
+      <el-form
+        class="editor-form"
+        :model="modelValue"
+        :label-width="formLabelWidth"
+        :label-position="formLabelPosition"
+        @submit.prevent
+      >
+        <div
+          v-for="tab in visitedTabs"
+          :hidden="activeTab !== tab"
+          :key="tab"
+          class="editor-content"
         >
-          <BasicInfoSection v-show="activeTab === 'basic'" />
-          <PersonalitySection v-show="activeTab === 'personality'" />
+          <BasicInfoSection v-if="tab === 'basic'" />
+          <PersonalitySection v-else-if="tab === 'personality'" />
           <ModelConfigSection
-            v-if="activeTab === 'model' || activeTab === 'context'"
-            ref="parameterSection"
-            :page="activeTab === 'context' ? 'context' : 'model'"
+            v-else-if="tab === 'model' || tab === 'context'"
+            ref="parameterSections"
+            :page="tab"
           />
-          <CapabilitiesSection v-show="activeTab === 'capabilities'" />
-          <SessionVariableSection v-show="activeTab === 'variables'" />
-          <RecallSection v-if="activeTab === 'recall'" />
-          <KnowledgeLibrarySection v-if="activeTab === 'knowledge'" />
-          <SkillSection v-if="activeTab === 'skills'" />
-          <ToolCallingSection v-show="activeTab === 'tool-calling'" />
-          <EnvironmentSection
-            v-show="activeTab === 'environment-enhancement'"
-          />
-          <OutputDisplaySection v-show="activeTab === 'output'" />
-        </el-form>
-      </div>
+          <CapabilitiesSection v-else-if="tab === 'capabilities'" />
+          <SessionVariableSection v-else-if="tab === 'variables'" />
+          <RecallSection v-else-if="tab === 'recall'" />
+          <KnowledgeLibrarySection v-else-if="tab === 'knowledge'" />
+          <SkillSection v-else-if="tab === 'skills'" />
+          <ToolCallingSection v-else-if="tab === 'tool-calling'" />
+          <EnvironmentSection v-else-if="tab === 'environment-enhancement'" />
+          <OutputDisplaySection v-else-if="tab === 'output'" />
+        </div>
+      </el-form>
     </div>
 
     <!-- 弹窗集成 -->
@@ -439,6 +448,12 @@ defineExpose({
 
 .sidebar-item .el-icon {
   font-size: 18px;
+}
+
+.editor-form {
+  display: flex;
+  flex: 1;
+  min-width: 0;
 }
 
 .editor-content {

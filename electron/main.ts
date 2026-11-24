@@ -309,6 +309,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onAssetSettingsChanged: () => publish('asset-settings://changed', null),
   onRequestSnapshotSettingsChanged: () => publish('request-snapshot-settings://changed', null),
   onSessionImportsChanged: () => publish('session-imports://changed', null),
+  onSubAgentNavigationChanged: () => publish('sub-agent-navigation://changed', null),
   onTranscriptionSettingsChanged: () => publish('transcription-settings://changed', null),
   onDistillerySettingsChanged: () => publish('distillery-settings://changed', null),
   onDistilleryRecipesChanged: () => publish('distillery-recipes://changed', null),

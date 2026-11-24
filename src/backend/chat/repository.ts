@@ -71,6 +71,7 @@ interface FolderState {
 interface RepositoryMetadata {
   migrationComplete: boolean;
   subAgentsMigrationComplete: boolean;
+  subAgentNavigationBackfilled: boolean;
   terminalGenerationEventsRetired: boolean;
   folders: FolderState;
   legacySelection: string | null;
@@ -308,6 +309,11 @@ export class SessionRepository {
       });
     }
     await this.migrateLegacySubAgents();
+    if (!this.meta("subAgentNavigationBackfilled"))
+      this.atomic(() => {
+        this.subAgents.backfillNavigationNow();
+        this.setMeta("subAgentNavigationBackfilled", true);
+      });
     if (!this.meta("terminalGenerationEventsRetired"))
       this.atomic(() => {
         this.generations.retireTerminalEventsNow();
@@ -642,13 +648,18 @@ export class SessionRepository {
     await this.ensureInitialized();
     return this.atomic(() => {
       const folders = this.meta("folders")!;
+      const navigation = this.subAgents.navigationNow();
       return {
         sessions: this.database
           .prepare(
             "SELECT index_json FROM sessions WHERE document_json IS NOT NULL ORDER BY json_extract(index_json,'$.updatedAt') DESC"
           )
           .all()
-          .map((row) => JSON.parse(String(row.index_json))),
+          .map((row) => {
+            const index = JSON.parse(String(row.index_json));
+            const subAgent = navigation.get(index.id);
+            return subAgent ? { ...index, subAgent } : index;
+          }),
         favoriteFolders: folders.folders,
         folderRevision: folders.revision,
         legacySelection: this.meta("legacySelection"),
@@ -693,8 +704,10 @@ export class SessionRepository {
           b.id.localeCompare(a.id)
       );
     detail.activeLeafId = leaves[0]?.id ?? detail.rootNodeId;
+    const index = JSON.parse(String(row.index_json));
+    const subAgent = this.subAgents.sessionNavigationNow(value.id);
     return {
-      index: JSON.parse(String(row.index_json)),
+      index: subAgent ? { ...index, subAgent } : index,
       detail: { ...detail, repositoryRevision: Number(row.revision) },
       contentHash: String(row.content_hash),
     };
@@ -1525,6 +1538,7 @@ export class SessionRepository {
             !input.merge
           );
           restoreSubAgentsNow(db, importedIds, !input.merge);
+          this.subAgents.backfillNavigationNow();
           for (const operation of operations) {
             const current = db
               .prepare("SELECT fingerprint FROM operations WHERE id=?")

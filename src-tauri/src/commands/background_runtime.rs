@@ -172,6 +172,7 @@ enum WorkerFrame {
     AssetSettingsChanged {},
     RequestSnapshotSettingsChanged {},
     SessionImportsChanged {},
+    SubAgentNavigationChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
     DistilleryCookiesChanged {},
@@ -538,6 +539,9 @@ async fn start_locked(
                 Ok(WorkerFrame::SessionImportsChanged {}) => {
                     let _ = reader_app.emit("session-imports://changed", ());
                 }
+                Ok(WorkerFrame::SubAgentNavigationChanged {}) => {
+                    let _ = reader_app.emit("sub-agent-navigation://changed", ());
+                }
                 Ok(WorkerFrame::RequestSnapshotSettingsChanged {}) => {
                     let _ = reader_app.emit("request-snapshot-settings://changed", ());
                 }
@@ -666,6 +670,7 @@ async fn start_locked(
                 | WorkerFrame::AssetSettingsChanged {}
                 | WorkerFrame::RequestSnapshotSettingsChanged {}
                 | WorkerFrame::SessionImportsChanged {}
+                | WorkerFrame::SubAgentNavigationChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::DistilleryCookiesChanged {}

@@ -113,7 +113,12 @@ function readConversation(row: Record<string, unknown>): SubAgentConversation {
   identity(value.conversationId);
   identity(value.agentId);
   identity(value.sessionId);
+  if (value.parentSessionId != null) identity(value.parentSessionId);
+  if (value.parentTaskId !== undefined) identity(value.parentTaskId);
   if (
+    (value.title !== undefined && typeof value.title !== "string") ||
+    (value.defaultName !== undefined &&
+      typeof value.defaultName !== "string") ||
     value.conversationId !== row.id ||
     !date(value.createdAt) ||
     !date(value.lastUsedAt)
@@ -125,6 +130,16 @@ function readConversation(row: Record<string, unknown>): SubAgentConversation {
     sessionId: value.sessionId,
     createdAt: value.createdAt,
     lastUsedAt: value.lastUsedAt,
+    ...(value.parentSessionId !== undefined
+      ? { parentSessionId: value.parentSessionId }
+      : {}),
+    ...(value.parentTaskId !== undefined
+      ? { parentTaskId: value.parentTaskId }
+      : {}),
+    ...(typeof value.title === "string" ? { title: value.title } : {}),
+    ...(typeof value.defaultName === "string"
+      ? { defaultName: value.defaultName }
+      : {}),
   };
 }
 const acceptedIdentity = (record: SubAgentRecord) =>

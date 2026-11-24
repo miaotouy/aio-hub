@@ -290,6 +290,17 @@ it("persists the dispatch on the parent tool message while the foreground child 
       childSessionId: link.childSessionId,
       parentSessionId: saved.detail.id,
     });
+    const catalog = await runtime.backend!.sessions.list();
+    expect(
+      catalog.sessions.find((entry) => entry.id === link.childSessionId)
+    ).toMatchObject({
+      name: "investigate",
+      subAgent: {
+        parentSessionId: saved.detail.id,
+        title: "investigate",
+        latestTaskId: link.taskId,
+      },
+    });
     release.resolve();
     await until(
       () => runtime.backend!.sessions.generations.get(receipt.id),
@@ -374,6 +385,16 @@ it("accepts background work immediately, queues continuation, and appends guidan
     })
   );
   expect(second.childSessionId).toBe(first.childSessionId);
+  expect(
+    (await runtime.backend!.sessions.get(first.childSessionId))?.index
+  ).toMatchObject({
+    name: "first",
+    subAgent: {
+      title: "first",
+      defaultName: "first",
+      latestTaskId: second.taskId,
+    },
+  });
   expect(
     await call("subAgents.getTask", { taskId: first.taskId })
   ).not.toHaveProperty("request");
@@ -821,6 +842,14 @@ it("links nested delegations to their accepted parent and permits ancestor task 
     (record) => record.snapshot.parentTaskId === top.taskId
   )!;
   expect(nested).toBeTruthy();
+  expect(
+    (await runtime.backend!.sessions.get(nested.snapshot.childSessionId))?.index
+      .subAgent
+  ).toMatchObject({
+    parentSessionId: top.childSessionId,
+    parentTaskId: top.taskId,
+    title: "nested child work",
+  });
   const run = await runtime.backend!.sessions.generations.get(
     nested.generationId!
   );

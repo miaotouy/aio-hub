@@ -18,12 +18,26 @@ import {
   fingerprint,
   normalizeDocument,
 } from "../chat/document";
+import type { SubAgentSessionNavigation } from "../../shared/chat/session";
+
+export function subAgentSessionTitle(message: string, fallback: string) {
+  const firstLine = message.trim().split(/\r?\n/, 1)[0].trim();
+  const characters = Array.from(firstLine);
+  return characters.length > 40
+    ? `${characters.slice(0, 40).join("")}…`
+    : firstLine || fallback;
+}
+
 export interface SubAgentConversation {
   conversationId: string;
   agentId: string;
   sessionId: string;
   createdAt: string;
   lastUsedAt: string;
+  parentSessionId?: string | null;
+  parentTaskId?: string;
+  title?: string;
+  defaultName?: string;
 }
 export interface SubAgentExecutionRecord {
   epoch?: string;
@@ -61,6 +75,7 @@ CREATE TABLE IF NOT EXISTS sub_agent_archives(task_id TEXT PRIMARY KEY,archived_
 CREATE TRIGGER IF NOT EXISTS sub_agent_reheat AFTER UPDATE OF body_json ON sub_agent_tasks BEGIN DELETE FROM sub_agent_archives WHERE task_id=NEW.id; END;
 CREATE INDEX IF NOT EXISTS sub_agent_history ON sub_agent_tasks(json_extract(body_json,'$.snapshot.createdAt') DESC,id DESC) WHERE json_valid(body_json);
 CREATE INDEX IF NOT EXISTS sub_agent_conversation ON sub_agent_tasks(json_extract(body_json,'$.snapshot.conversationId')) WHERE json_valid(body_json);
+CREATE INDEX IF NOT EXISTS sub_agent_session ON sub_agent_conversations(json_extract(body_json,'$.sessionId'));
 CREATE INDEX IF NOT EXISTS sub_agent_generation ON sub_agent_tasks(json_extract(body_json,'$.generationId')) WHERE json_valid(body_json);
 CREATE INDEX IF NOT EXISTS sub_agent_generation_operation ON sub_agent_tasks(json_extract(body_json,'$.generationOperationId')) WHERE json_valid(body_json);`;
 export const subAgentTerminal = (state: string) =>
@@ -77,6 +92,10 @@ export interface SubAgentJournalPorts extends GenerationJournalPorts {
 /** Subtask admission and its new child session share the session transaction. */
 export class SubAgentJournal {
   constructor(private ports: SubAgentJournalPorts) {}
+  private navigationChanged?: () => void;
+  onNavigationChanged(listener: () => void) {
+    this.navigationChanged = listener;
+  }
   private get db() {
     return this.ports.database();
   }
@@ -232,12 +251,102 @@ export class SubAgentJournal {
   async conversation(id: string) {
     identity(id);
     await this.ports.ready();
+    return this.conversationNow(id);
+  }
+  private conversationNow(id: string) {
     const row = this.db
       .prepare("SELECT body_json FROM sub_agent_conversations WHERE id=?")
       .get(id);
     return row
       ? (JSON.parse(String(row.body_json)) as SubAgentConversation)
       : undefined;
+  }
+  private navigationSql = `SELECT c.body_json, (
+    SELECT t.id FROM sub_agent_tasks t
+    WHERE json_valid(t.body_json)
+      AND json_extract(t.body_json,'$.snapshot.conversationId')=c.id
+    ORDER BY t.rowid DESC LIMIT 1
+  ) AS latest_task_id FROM sub_agent_conversations c`;
+  private navigation(
+    row: Record<string, unknown>
+  ): [string, SubAgentSessionNavigation] {
+    const value = JSON.parse(String(row.body_json)) as SubAgentConversation;
+    return [
+      value.sessionId,
+      {
+        parentSessionId: value.parentSessionId ?? null,
+        ...(value.parentTaskId ? { parentTaskId: value.parentTaskId } : {}),
+        title: value.title ?? "",
+        defaultName: value.defaultName ?? "",
+        agentId: value.agentId,
+        ...(typeof row.latest_task_id === "string"
+          ? { latestTaskId: row.latest_task_id }
+          : {}),
+        lastUsedAt: value.lastUsedAt,
+      },
+    ];
+  }
+  navigationNow(): Map<string, SubAgentSessionNavigation> {
+    return new Map(
+      this.db
+        .prepare(this.navigationSql)
+        .all()
+        .map((row) => this.navigation(row))
+    );
+  }
+  sessionNavigationNow(id: string) {
+    const row = this.db
+      .prepare(
+        `${this.navigationSql} WHERE json_extract(c.body_json,'$.sessionId')=?`
+      )
+      .get(id);
+    return row ? this.navigation(row)[1] : undefined;
+  }
+  backfillNavigationNow() {
+    const rows = this.db
+      .prepare(
+        `SELECT c.body_json,
+      json_extract(s.index_json,'$.name') AS session_name,
+      json_extract(t.body_json,'$.snapshot.parentSessionId') AS parent_session_id,
+      json_extract(t.body_json,'$.snapshot.parentTaskId') AS parent_task_id,
+      json_extract(t.body_json,'$.snapshot.targetAgent.actorDisplayName') AS agent_name,
+      substr(json_extract(t.body_json,'$.message'),1,41) AS message
+      FROM sub_agent_conversations c
+      LEFT JOIN sessions s ON s.id=json_extract(c.body_json,'$.sessionId')
+      LEFT JOIN sub_agent_tasks t ON t.rowid=(
+        SELECT MIN(first.rowid) FROM sub_agent_tasks first
+        WHERE json_valid(first.body_json)
+          AND json_extract(first.body_json,'$.snapshot.conversationId')=c.id
+      )
+      WHERE json_type(c.body_json,'$.parentSessionId') IS NULL
+         OR json_type(c.body_json,'$.defaultName') IS NULL
+         OR json_type(c.body_json,'$.title') IS NULL`
+      )
+      .all();
+    const update = this.db.prepare(
+      "UPDATE sub_agent_conversations SET body_json=? WHERE id=?"
+    );
+    for (const row of rows) {
+      const value = JSON.parse(String(row.body_json)) as SubAgentConversation;
+      const name =
+        typeof row.session_name === "string" ? row.session_name : "子会话";
+      if (value.parentSessionId === undefined)
+        value.parentSessionId =
+          typeof row.parent_session_id === "string"
+            ? row.parent_session_id
+            : null;
+      value.parentTaskId ??=
+        typeof row.parent_task_id === "string" ? row.parent_task_id : undefined;
+      value.defaultName ??=
+        typeof row.agent_name === "string" && row.agent_name
+          ? `子智能体：${row.agent_name}`
+          : name;
+      value.title ??= subAgentSessionTitle(
+        typeof row.message === "string" ? row.message : "",
+        name
+      );
+      update.run(JSON.stringify(value), value.conversationId);
+    }
   }
   accept(
     record: SubAgentExecutionRecord,
@@ -246,7 +355,7 @@ export class SubAgentJournal {
   ) {
     return this.ports.track(async () => {
       await this.ports.ready();
-      return this.ports.atomic(() => {
+      const accepted = this.ports.atomic(() => {
         const previous = this.db
           .prepare("SELECT body_json FROM sub_agent_tasks WHERE operation_id=?")
           .get(record.operationId);
@@ -256,18 +365,33 @@ export class SubAgentJournal {
           ) as SubAgentExecutionRecord;
           if (saved.requestHash !== record.requestHash)
             fail("SUB_AGENT_OPERATION_CONFLICT", "同一派发操作已用于其他输入");
-          return saved;
+          return { record: saved, changed: false };
         }
-        if (child) this.ports.put(normalizeDocument(child), 1);
-        else this.ports.latest(conversation.sessionId);
+        if (child) {
+          this.ports.put(normalizeDocument(child), 1);
+          conversation = {
+            ...conversation,
+            parentSessionId: record.snapshot.parentSessionId,
+            parentTaskId: record.snapshot.parentTaskId,
+            title: child.name,
+            defaultName: child.name,
+          };
+        } else {
+          this.ports.latest(conversation.sessionId);
+          const existing = this.conversationNow(conversation.conversationId);
+          if (existing)
+            conversation = { ...existing, lastUsedAt: conversation.lastUsedAt };
+        }
         this.db
           .prepare(
             "INSERT INTO sub_agent_conversations(id,body_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body_json=excluded.body_json"
           )
           .run(conversation.conversationId, JSON.stringify(conversation));
         this.write(record);
-        return structuredClone(record);
+        return { record: structuredClone(record), changed: true };
       });
+      if (accepted.changed) this.navigationChanged?.();
+      return accepted.record;
     });
   }
   patch(

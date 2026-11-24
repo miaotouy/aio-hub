@@ -185,6 +185,9 @@ const initialize = (
     () => write({ type: "session-imports-changed" })
   );
   services.backend?.sessions.generations.onChanged(generationChanged);
+  services.backend?.sessions.subAgents.onNavigationChanged(() => {
+    if (!closing) write({ type: "sub-agent-navigation-changed" });
+  });
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });
   write({ type: "agents-changed" });

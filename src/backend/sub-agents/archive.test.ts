@@ -161,6 +161,12 @@ it("restores task histories, audits and handles while fencing pre-restore callba
     approvals: [{ requestId: "approval", decision: "approved" }],
   });
   expect(record.snapshot.seq).toBeGreaterThan(live.snapshot.seq);
+  expect((await owner.get("child"))?.index.subAgent).toMatchObject({
+    parentSessionId: "parent",
+    title: "child",
+    defaultName: "child",
+    latestTaskId: "task",
+  });
   expect(
     await owner.subAgents.conversation("conversation-child")
   ).toMatchObject({ sessionId: "child", agentId: "worker" });
@@ -362,6 +368,27 @@ it("rejects identity-conflicting or malformed task archives atomically and permi
   expect((await target.subAgents.get("collision")).snapshot.state).toBe(
     "interrupted"
   );
+});
+it("recovers old navigation from the first dispatch using the original target snapshot and source", async () => {
+  const source = await repository("source"),
+    target = await repository("target");
+  await admit(source, "first", "child", "parent");
+  await admit(source, "second", "child", "other-parent");
+  const filename = await source.exportRepository();
+  const archive = await openSessionDatabase(filename);
+  archive.exec(`UPDATE sub_agent_conversations
+    SET body_json=json_remove(body_json,'$.parentSessionId','$.title','$.defaultName');
+    UPDATE sub_agent_tasks SET body_json=json_set(body_json,'$.message','First task' || char(10) || 'details') WHERE id='first';`);
+  archive.close();
+  await restore(target, filename);
+  expect(
+    (await target.list()).sessions.find(({ id }) => id === "child")?.subAgent
+  ).toMatchObject({
+    parentSessionId: "parent",
+    defaultName: "子智能体：Worker",
+    title: "First task",
+    latestTaskId: "second",
+  });
 });
 it("accepts older archives without sub-agent tables while invalidating the replaced runtime's tasks", async () => {
   const source = await repository("source"),

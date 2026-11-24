@@ -159,6 +159,10 @@ export type BackgroundRequestSnapshotSettingsChangedEvent = {
   type: "request-snapshot-settings-changed";
 };
 
+export type BackgroundSubAgentNavigationChangedEvent = {
+  type: "sub-agent-navigation-changed";
+};
+
 export type BackgroundSessionImportsChangedEvent = {
   type: "session-imports-changed";
 };

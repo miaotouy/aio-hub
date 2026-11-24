@@ -16,12 +16,24 @@ import type { HistoryEntry } from "./types/history";
 import type { LlmParameters } from "./llm";
 import type { ChatMessageNode } from "./types/message";
 
+export interface SubAgentSessionNavigation {
+  parentSessionId: string | null;
+  parentTaskId?: string;
+  title: string;
+  defaultName: string;
+  agentId: string;
+  latestTaskId?: string;
+  lastUsedAt: string;
+}
+
 /**
  * 聊天会话索引（轻量级，用于列表展示）
  */
 export interface ChatSessionIndex {
   /** Bun 仓储的已接受版本；编辑副本各自保留版本基线。 */
   repositoryRevision?: number;
+  /** Backend-owned navigation, projected from the sub-agent conversation binding. */
+  subAgent?: SubAgentSessionNavigation;
   /**
    * 聊天会话的唯一标识符
    */

@@ -347,6 +347,7 @@ it.each([
   ["chat-settings-changed", "onChatSettingsChanged"],
   ["request-snapshot-settings-changed", "onRequestSnapshotSettingsChanged"],
   ["session-imports-changed", "onSessionImportsChanged"],
+  ["sub-agent-navigation-changed", "onSubAgentNavigationChanged"],
   ["quick-actions-changed", "onQuickActionsChanged"],
   ["worldbooks-changed", "onWorldbooksChanged"],
   ["recall-workspace-changed", "onRecallWorkspaceChanged"],

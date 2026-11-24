@@ -13,6 +13,7 @@ import {
   SessionRepositoryError,
 } from "../chat/document";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
+import { subAgentSessionTitle } from "./journal";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
   BackgroundTaskApprovalRecord,
@@ -286,7 +287,13 @@ export class SubAgentRuntime {
         }
         const child = conversation
           ? undefined
-          : this.childSession(target.displayName || target.name, now);
+          : this.childSession(
+              subAgentSessionTitle(
+                message,
+                `子智能体：${target.displayName || target.name}`
+              ),
+              now
+            );
         conversation ??= {
           conversationId: crypto.randomUUID(),
           agentId,
@@ -473,7 +480,7 @@ export class SubAgentRuntime {
       rootId = crypto.randomUUID();
     return {
       id,
-      name: `子智能体：${name}`,
+      name,
       createdAt: now,
       updatedAt: now,
       messageCount: 0,

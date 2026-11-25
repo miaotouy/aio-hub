@@ -25,6 +25,7 @@ import {
   getCurrentWebviewWindow,
   WebviewWindow,
 } from "@/platform/native/webview-window";
+import { usePageActivity } from "@/composables/usePageActivity";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -58,6 +59,7 @@ const router = useRouter();
 const tools = useToolsStore();
 const detached = useDetachedManager();
 const root = ref<HTMLElement>();
+const pageActive = usePageActivity();
 const { width } = useElementSize(root);
 const inline = computed(() => width.value >= 1000);
 const tab = ref<"logs" | "dashboard">("logs");
@@ -750,7 +752,7 @@ onMounted(() => void refresh());
         />
       </aside>
       <el-drawer
-        v-else
+        v-else-if="pageActive && width > 0"
         v-model="drawer"
         append-to-body
         title="调用详情"

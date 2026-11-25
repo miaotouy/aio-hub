@@ -335,7 +335,7 @@ ol {
 li {
   padding: 9px;
   border: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-extra-light);
+  background: rgba(var(--text-color-rgb), calc(var(--card-opacity) * 0.04));
   border-radius: 5px;
 }
 p {

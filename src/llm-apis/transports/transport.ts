@@ -37,19 +37,18 @@ export function createLlmTransport(
       request: WireRequest,
       options: TransportOptions
     ): Promise<WireResponse> {
-      const startedAt = Date.now();
-      options.observer?.onRequest?.({
-        requestId: options.requestId,
-        request,
-        startedAt,
-      });
-
       try {
         const { body, hasLocalFile, proxyBodyKind } = await serializeBody(
           request.body,
           dependencies.serializeJson
         );
         const strategy = options.network?.strategy;
+        const startedAt = Date.now();
+        options.observer?.onRequest?.({
+          requestId: options.requestId,
+          request,
+          startedAt,
+        });
         const response = await dependencies.fetch(
           request.url,
           {
@@ -67,8 +66,6 @@ export function createLlmTransport(
           options.timeoutMs,
           options.signal
         );
-        await dependencies.ensureResponseOk(response);
-
         const headers = responseHeadersToRecord(response.headers);
         options.observer?.onResponseStart?.({
           requestId: options.requestId,
@@ -77,6 +74,8 @@ export function createLlmTransport(
           headers,
           startedAt,
         });
+
+        await dependencies.ensureResponseOk(response);
 
         return {
           status: response.status ?? 200,

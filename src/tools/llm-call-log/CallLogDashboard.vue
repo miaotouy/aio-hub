@@ -245,7 +245,7 @@ const completed = computed(
   padding: 14px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  background: var(--el-bg-color);
+  background: rgba(var(--card-bg-rgb), var(--card-opacity));
 }
 .metrics article {
   display: grid;
@@ -378,7 +378,7 @@ const completed = computed(
   align-content: center;
   justify-items: center;
   gap: 6px;
-  background: var(--el-fill-color-extra-light);
+  background: rgba(var(--text-color-rgb), calc(var(--card-opacity) * 0.04));
   border-radius: 6px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
@@ -399,10 +399,10 @@ const completed = computed(
   overflow: hidden;
   padding: 6px 8px;
   font-size: 12px;
-  background: var(--el-fill-color-extra-light);
+  background: rgba(var(--text-color-rgb), calc(var(--card-opacity) * 0.04));
 }
 .groups button:hover {
-  background: var(--el-fill-color-light);
+  background: rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.1));
 }
 .groups span {
   overflow: hidden;

@@ -28,8 +28,7 @@ import type { EmbeddingResponse } from "../embedding-types";
 
 export interface CallLogPort {
   start(record: CallRecord): boolean;
-  attempt(callId: string, attempt: CallAttempt): void;
-  finish(record: CallRecord, lastAttempt?: CallAttempt): void;
+  save(record: CallRecord, lastAttempt?: CallAttempt): void;
 }
 export const usageKeys = [
   "input",
@@ -281,6 +280,8 @@ export class CallObservation {
     let stagedUsage: TokenUsage | undefined;
     let firstRequest: number | undefined;
     const secrets = new Set<string>();
+    const credentialName =
+      /authorization|key|token|secret|cookie|password|credential|signature/i;
     const upstreamId = (value: unknown) => {
       const id = safeId(value);
       if (!id) return;
@@ -303,13 +304,17 @@ export class CallObservation {
         attempt.httpStatus = undefined;
         attempt.upstreamRequestId = undefined;
         for (const [key, value] of Object.entries(event.request.headers)) {
-          if (/authorization|key|token|secret|cookie/i.test(key)) {
+          if (credentialName.test(key)) {
             secrets.add(value);
             secrets.add(value.replace(/^(Bearer|Basic)\s+/i, ""));
           }
         }
         try {
-          attempt.endpointOrigin = new URL(event.request.url).origin;
+          const url = new URL(event.request.url);
+          attempt.endpointOrigin = url.origin;
+          for (const [key, value] of url.searchParams) {
+            if (credentialName.test(key)) secrets.add(value);
+          }
         } catch {
           /* Invalid URLs have no origin. */
         }
@@ -457,16 +462,10 @@ export class CallObservation {
   private persistPrevious(previous: CallAttempt) {
     if (previous.attemptIndex <= this.persisted) return;
     this.persisted = previous.attemptIndex;
-    this.port.attempt(this.record.callId, { ...previous });
+    this.port.save(this.summary(previous), { ...previous });
   }
 
-  finish(signal: AbortSignal | undefined, result?: Result, error?: unknown) {
-    if (this.settled) return;
-    const failure =
-      result === undefined ? errorDetails(error, signal) : undefined;
-    this.stopAttempt?.(failure, result);
-    this.settled = true;
-    const last = this.attempts[this.attempts.length - 1];
+  private summary(last?: CallAttempt): CallRecord {
     const rows = this.attempts.flatMap((attempt) =>
       attempt.usage ? [attempt.usage] : []
     );
@@ -481,21 +480,33 @@ export class CallObservation {
       usage.status = "reported";
     else if (rows.some((row) => row.status !== "missing"))
       usage.status = "partial";
+    return {
+      ...this.record,
+      attemptCount: this.attempts.length,
+      lastTarget: last?.target,
+      usage,
+    };
+  }
+
+  finish(signal: AbortSignal | undefined, result?: Result, error?: unknown) {
+    if (this.settled) return;
+    const failure =
+      result === undefined ? errorDetails(error, signal) : undefined;
+    this.stopAttempt?.(failure, result);
+    this.settled = true;
+    const last = this.attempts[this.attempts.length - 1];
     const now = Date.now();
-    this.port.finish(
+    this.port.save(
       {
-        ...this.record,
+        ...this.summary(last),
         status: failure?.status ?? "succeeded",
         errorCode: failure?.code,
         finishedAt: now,
         durationMs: now - this.record.startedAt,
-        attemptCount: this.attempts.length,
-        lastTarget: last?.target,
         finishReason:
           result && "content" in result
             ? callLogLabel(result.finishReason)
             : undefined,
-        usage,
         resultUsage: result !== undefined ? last?.usage : undefined,
       },
       last

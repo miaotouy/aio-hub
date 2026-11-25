@@ -7,7 +7,8 @@ import path from "node:path";
 import type { LlmTransport } from "@aiohub/llm-core";
 import { CallLogService } from "./service";
 import { ChannelModelServices } from "../../llm-apis/execution/modelServices";
-import { LlmApiError } from "../../llm-apis/errors";
+import { createLlmTransport } from "../../llm-apis/transports/transport";
+import { ensureResponseOk, LlmApiError } from "../../llm-apis/errors";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { CallRecord } from "../../shared/runtime/call-logs";
 
@@ -185,7 +186,15 @@ function models(callLogs = logs, transport = reply) {
 }
 
 it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates the selected physical channel", async () => {
-  const service = models();
+  let duringRetry: CallRecord | undefined;
+  const service = models(logs, async (wire, options) => {
+    if (options.requestId === `${request.requestId}:channel:2`) {
+      [duringRetry] = (
+        await logs.list({ filter: { ...query(), profileId: "a" } })
+      ).rows;
+    }
+    return reply(wire, options);
+  });
   const scope = await service.createScope({ headers });
   try {
     await Promise.all([
@@ -205,6 +214,12 @@ it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates
     ]);
     const all = await logs.list({
       filter: { ...query(), requestId: request.requestId },
+    });
+    expect(duringRetry).toMatchObject({
+      status: "running",
+      attemptCount: 1,
+      lastTarget: { profileId: "a" },
+      usage: { input: 10, output: null, status: "partial" },
     });
     expect(all.rows).toHaveLength(2);
     expect(all.rows[0].callId).not.toBe(all.rows[1].callId);
@@ -250,6 +265,62 @@ it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates
     });
     expect(await logs.facets({ filter, upperId: all.upperId })).toMatchObject({
       channels: [{ id: "a" }, { id: "b" }],
+    });
+  } finally {
+    await service.shutdown();
+  }
+});
+
+it("counts dispatched requests and keeps only safe upstream IDs on HTTP failure", async () => {
+  let preparationFails = true;
+  const queryKey = "fixture-query-credential";
+  let upstreamId = "request-on-429";
+  const transport = createLlmTransport({
+    serializeJson: async (value) => {
+      if (preparationFails) throw new Error("serialization failed");
+      return JSON.stringify(value);
+    },
+    fetch: async () =>
+      new Response("rate limited", {
+        status: 429,
+        headers: { "x-request-id": upstreamId },
+      }),
+    ensureResponseOk,
+  });
+  const service = models(logs, (wire, options) => {
+    const url = new URL(wire.url);
+    url.searchParams.set("access_token", queryKey);
+    return transport.send({ ...wire, url: url.href }, options);
+  });
+  const scope = await service.createScope({ headers });
+  const attempt = async (requestId: string) => {
+    await expect(
+      scope.sendRequest({
+        ...request,
+        requestId,
+        profileId: "b",
+        modelId: "b-model",
+      })
+    ).rejects.toThrow();
+    const [row] = (await logs.list({ filter: { ...query(), requestId } })).rows;
+    return (await logs.get({ callId: row.callId }))!.attempts[0];
+  };
+  try {
+    expect(await attempt("before-fetch")).toMatchObject({
+      httpRequestCount: 0,
+    });
+    preparationFails = false;
+    expect(await attempt("upstream-error")).toMatchObject({
+      httpRequestCount: 1,
+      httpStatus: 429,
+      upstreamRequestId: upstreamId,
+    });
+    upstreamId = queryKey;
+    const echoed = await attempt("echoed-credential");
+    expect(echoed.httpStatus).toBe(429);
+    expect(echoed.upstreamRequestId).toBeUndefined();
+    expect(await logs.stats({ filter: query() })).toMatchObject({
+      completedHttpAttempts: 2,
     });
   } finally {
     await service.shutdown();
@@ -313,7 +384,7 @@ it("keeps admitted calls through a capture toggle and finds interrupted history 
   logs.start(running);
   await logs.updateSettings({ enabled: false, retentionDays: 7 });
   logs.start(record());
-  logs.finish({ ...admitted, status: "succeeded" });
+  logs.save({ ...admitted, status: "succeeded" });
   expect((await logs.list({ filter: query() })).rows).toHaveLength(2);
   expect(await logs.clear({ range: query() })).toEqual({ deleted: 1 });
   await logs.shutdown();
@@ -362,7 +433,7 @@ it("exports the fixed query over multiple batches and treats spreadsheet formula
       context: { sourceKind: "business" },
     };
     logs.start(record);
-    logs.finish({ ...record, status: "succeeded" });
+    logs.save({ ...record, status: "succeeded" });
   };
   for (let i = 0; i < 401; i++) await add(i === 5 ? "=SUM(1,2)" : `row-${i}`);
   const filter = query();

@@ -271,17 +271,7 @@ export class CallLogService implements CallLogPort {
     });
     return true;
   }
-  attempt(callId: string, attempt: CallAttempt) {
-    this.write((db) =>
-      transaction(db, () => {
-        writeAttempt(db, callId, attempt);
-        db.prepare(
-          `UPDATE ai_calls SET summary=json_set(summary, '$.attemptCount', ?, '$.lastTarget', json(?)) WHERE call_id = ? AND status = 'running'`
-        ).run(attempt.attemptIndex, JSON.stringify(attempt.target), callId);
-      })
-    );
-  }
-  finish(record: CallRecord, lastAttempt?: CallAttempt) {
+  save(record: CallRecord, lastAttempt?: CallAttempt) {
     this.write((db) =>
       transaction(db, () => {
         if (lastAttempt) writeAttempt(db, record.callId, lastAttempt);

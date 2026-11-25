@@ -5,6 +5,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
 import { useElementSize } from "@vueuse/core";
 import {
   ArrowDownToLine,
+  CircleAlert,
   ChevronLeft,
   ChevronRight,
   ListFilter,
@@ -76,6 +77,7 @@ const pageIndex = ref(0);
 const loading = ref(false);
 const error = ref("");
 const statsError = ref("");
+const facetsError = ref("");
 const health = shallowRef<CallLogHealth>();
 const selected = ref("");
 const detail = shallowRef<CallLogDetail>();
@@ -89,9 +91,16 @@ const draft = ref<CallLogSettings>({ enabled: true, retentionDays: 30 });
 let listVersion = 0;
 let detailVersion = 0;
 let statsVersion = 0;
+const listNotice = computed(
+  () => (snapshot.value || tab.value === "dashboard") && error.value
+);
 const rows = computed(() => snapshot.value?.page.rows ?? []);
 const safeMessage = (value: unknown, fallback: string) => {
   const e = value as { code?: string; message?: string };
+  if (e?.code === "METHOD_NOT_IMPLEMENTED")
+    return "当前后台尚未提供调用日志，请重启应用后再试";
+  if (e?.code === "PROTOCOL_VERSION_MISMATCH")
+    return "应用与后台版本不一致，请重启应用后再试";
   return /^(CALL_LOG_|EXPORT_)/.test(e?.code ?? "") && e.message
     ? e.message
     : fallback;
@@ -153,6 +162,18 @@ async function loadStats(current = snapshot.value) {
       statsError.value = safeMessage(failure, "暂时无法读取统计，请重试");
   }
 }
+async function loadFacets(current: NonNullable<typeof snapshot.value>) {
+  try {
+    const options = await bridge.call<CallLogFacets>("callLogs.facets", {
+      filter: current.filter,
+      upperId: current.page.upperId,
+    });
+    if (snapshot.value?.filter === current.filter) facets.value = options;
+  } catch (failure) {
+    if (snapshot.value?.filter === current.filter)
+      facetsError.value = safeMessage(failure, "暂时无法读取筛选选项，请重试");
+  }
+}
 async function refresh(exact?: CallLogFilter) {
   const filter = exact ?? desired();
   if (!filter) return;
@@ -164,9 +185,11 @@ async function refresh(exact?: CallLogFilter) {
   if (!same) {
     snapshot.value = undefined;
     stats.value = undefined;
+    facets.value = undefined;
     closeDetail();
   }
   ++statsVersion;
+  facetsError.value = "";
   statsError.value = "";
   const version = ++listVersion;
   loading.value = true;
@@ -180,11 +203,7 @@ async function refresh(exact?: CallLogFilter) {
     pageIndex.value = 0;
     reconcileDetails();
     void loadStats();
-    const options = await bridge.call<CallLogFacets>("callLogs.facets", {
-      filter,
-      upperId: page.upperId,
-    });
-    if (version === listVersion) facets.value = options;
+    void loadFacets(snapshot.value);
   } catch (failure) {
     if (version === listVersion)
       error.value = safeMessage(failure, "暂时无法读取调用日志，请重试");
@@ -555,12 +574,18 @@ onMounted(() => void refresh());
       >
     </div>
     <div
-      v-if="error || health?.saveWarning || health?.settings.enabled === false"
+      v-if="
+        listNotice ||
+        facetsError ||
+        health?.saveWarning ||
+        health?.settings.enabled === false
+      "
       class="notices"
       aria-live="polite"
     >
-      <div v-if="error" class="notice danger">
-        {{ error }} <el-button size="small" @click="refresh()">重试</el-button>
+      <div v-if="listNotice || facetsError" class="notice danger">
+        {{ listNotice || facetsError }}
+        <el-button size="small" @click="refresh()">重试</el-button>
       </div>
       <div v-if="health?.saveWarning" class="notice danger">
         日志保存异常，请检查应用数据目录权限和剩余空间。
@@ -589,7 +614,7 @@ onMounted(() => void refresh());
       <section class="list-pane" aria-label="使用日志" :aria-busy="loading">
         <div class="pane-heading">
           <h2>调用记录</h2>
-          <span>{{
+          <span v-if="loading || snapshot">{{
             loading
               ? "正在读取…"
               : `第 ${pageIndex + 1} 页 · 本页 ${rows.length} 条`
@@ -673,20 +698,20 @@ onMounted(() => void refresh());
             </tbody>
           </table>
           <div v-if="!rows.length" class="empty">
-            <ListFilter :size="24" /><strong>{{
-              loading
-                ? "正在读取调用记录"
-                : error
-                  ? "暂时无法显示记录"
-                  : "此范围暂无记录"
-            }}</strong
-            ><el-button
-              v-if="!loading && !error"
-              size="small"
-              text
-              @click="reset"
-              >重置筛选</el-button
-            >
+            <template v-if="error && !snapshot && !loading">
+              <CircleAlert :size="22" class="danger" />
+              <strong role="status">{{ error }}</strong>
+              <el-button size="small" text @click="refresh()">重试</el-button>
+            </template>
+            <template v-else>
+              <ListFilter :size="24" />
+              <strong>{{
+                loading ? "正在读取调用记录" : "此范围暂无记录"
+              }}</strong>
+              <el-button v-if="!loading" size="small" text @click="reset"
+                >重置筛选</el-button
+              >
+            </template>
           </div>
         </div>
         <footer class="pagination">
@@ -807,7 +832,7 @@ onMounted(() => void refresh());
   min-height: 0;
   min-width: 0;
   color: var(--el-text-color-primary);
-  background: var(--el-bg-color-page);
+  background: transparent;
   container-type: inline-size;
 }
 .toolbar {
@@ -818,7 +843,7 @@ onMounted(() => void refresh());
   align-items: center;
   padding: 9px 12px 0;
   border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
+  background: transparent;
 }
 .toolbar nav,
 .toolbar-actions {
@@ -858,7 +883,7 @@ onMounted(() => void refresh());
   gap: 8px;
   align-items: flex-end;
   padding: 10px 12px;
-  background: var(--el-bg-color);
+  background: transparent;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .filters label {
@@ -888,13 +913,15 @@ onMounted(() => void refresh());
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
-  background: var(--el-color-warning-light-9);
+  --notice-rgb: var(--el-color-warning-rgb);
+  background: rgba(var(--notice-rgb), calc(var(--card-opacity) * 0.12));
+  border-inline-start: 2px solid rgba(var(--notice-rgb), 0.65);
   border-radius: 5px;
   color: var(--el-text-color-primary);
   font-size: 12px;
 }
 .notice.danger {
-  background: var(--el-color-danger-light-9);
+  --notice-rgb: var(--el-color-danger-rgb);
 }
 .danger {
   color: var(--el-color-danger);
@@ -923,7 +950,7 @@ onMounted(() => void refresh());
   border-radius: 8px;
   min-width: 0;
   min-height: 0;
-  background: var(--el-bg-color);
+  background: rgba(var(--card-bg-rgb), var(--card-opacity));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -972,7 +999,8 @@ td:first-child {
 th {
   position: sticky;
   top: 0;
-  background: var(--el-fill-color-light);
+  background: rgba(var(--card-bg-rgb), var(--card-opacity));
+  backdrop-filter: blur(var(--ui-blur));
   color: var(--el-text-color-secondary);
   font-weight: 600;
   white-space: nowrap;
@@ -997,7 +1025,7 @@ tbody tr {
 }
 tbody tr:hover,
 tbody tr.current {
-  background: var(--el-color-primary-light-9);
+  background: rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.14));
 }
 .row-link {
   display: inline-flex;
@@ -1013,15 +1041,21 @@ tbody tr.current {
   padding: 2px 5px;
   border-radius: 4px;
   display: inline-block;
-  background: var(--el-fill-color);
+  background: rgba(var(--text-color-rgb), calc(var(--card-opacity) * 0.07));
 }
 .state.succeeded {
   color: var(--el-color-success);
-  background: var(--el-color-success-light-9);
+  background: rgba(
+    var(--el-color-success-rgb),
+    calc(var(--card-opacity) * 0.12)
+  );
 }
 .state.failed {
   color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
+  background: rgba(
+    var(--el-color-danger-rgb),
+    calc(var(--card-opacity) * 0.12)
+  );
 }
 .state.running {
   color: var(--el-color-primary);

@@ -519,8 +519,7 @@ export function buildCommitPromptMessages(
     },
     {
       role: "user",
-      content:
-        "请综合上述上下文、文件列表和变更差异，生成最能概括本次改动的一条提交信息。仅输出最终 Conventional Commit 纯文本。",
+      content: "请根据以上变更生成一条提交信息。",
     },
   ];
 }

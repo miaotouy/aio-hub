@@ -84,7 +84,7 @@ describe("git-committer prompt construction", () => {
 
   it("separates instructions, repository context, diff data, and final task", () => {
     const messages = buildCommitPromptMessages({
-      systemPrompt: `  write in ${COMMIT_LANGUAGE_MACRO}  `,
+      systemPrompt: `  Write an unprefixed title in ${COMMIT_LANGUAGE_MACRO}  `,
       language: "English",
       branch: "main",
       files: [
@@ -98,7 +98,7 @@ describe("git-committer prompt construction", () => {
     expect(messages).toHaveLength(4);
     expect(messages[0]).toEqual({
       role: "system",
-      content: "write in English",
+      content: "Write an unprefixed title in English",
     });
     expect(messages[1].content).toContain("当前分支：main");
     expect(messages[1].content).toContain("变更来源：暂存区");
@@ -106,7 +106,7 @@ describe("git-committer prompt construction", () => {
     expect(messages[1].content).not.toContain("+const enabled = true;");
     expect(messages[2].content).toContain("<git_diff>");
     expect(messages[2].content).toContain("+const enabled = true;");
-    expect(messages[3].content).toContain("仅输出最终 Conventional Commit");
+    expect(messages[3].content).not.toContain("Conventional Commit");
   });
 
   it("labels unstaged changes explicitly", () => {

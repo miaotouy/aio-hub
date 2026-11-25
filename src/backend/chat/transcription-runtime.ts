@@ -241,7 +241,11 @@ export class ChatTranscriptionRuntime {
         },
         sendRequest: (request) => {
           signal.throwIfAborted();
-          return modelScope!.sendRequest(request);
+          return modelScope!.sendRequest(request, {
+            toolId: "transcription",
+            purpose: "transcription",
+            taskId: options.execution?.id,
+          });
         },
         getProfileById: (id) => profiles.find((profile) => profile.id === id),
         getNetworkStrategy: () => "background",
@@ -288,9 +292,7 @@ export class ChatTranscriptionRuntime {
           runOcr,
           sliceImage: async (
             buffer: ArrayBuffer,
-            config: Partial<
-              import("../../shared/ocr/types").SlicerConfig
-            > = {},
+            config: Partial<import("../../shared/ocr/types").SlicerConfig> = {},
             imageId = "default"
           ) =>
             rasterScope!.sliceImage(

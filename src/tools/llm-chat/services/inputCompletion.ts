@@ -5,7 +5,7 @@ import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 /** Only saved identity, text and an optional model selection cross the boundary. */
 export function completeChatInput(
   text: string,
-  options?: { profileId?: string; modelId?: string },
+  options?: { profileId?: string; modelId?: string; sessionId?: string },
   requestId: string = crypto.randomUUID()
 ) {
   const id =
@@ -15,6 +15,7 @@ export function completeChatInput(
   return backendChatInputClient.complete({
     requestId,
     text,
+    ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
     ...(id ? { agent: { id } } : {}),
     ...(options?.profileId || options?.modelId
       ? {

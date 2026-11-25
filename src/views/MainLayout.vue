@@ -82,6 +82,7 @@ const getToolIdFromPath = (path: string): string => {
 
 // 存储事件处理函数的引用，用于清理
 let unlisten: (() => void) | null = null;
+let unlistenChatSource: (() => void) | null = null;
 let unlistenDetached: (() => void) | null = null;
 let unlistenAttached: (() => void) | null = null;
 let unlistenCloseConfirmation: (() => void) | null = null;
@@ -94,6 +95,22 @@ onMounted(async () => {
       const { sectionId } = event.payload;
       logger.info("收到来自分离窗口的导航请求", { sectionId });
       router.push({ path: "/settings", query: { section: sectionId } });
+    }
+  );
+
+  unlistenChatSource = await listen<{ sessionId: string; nodeId?: string }>(
+    "open-chat-call-source",
+    ({ payload }) => {
+      if (typeof payload?.sessionId !== "string") return;
+      toolsStore.openTool("/llm-chat");
+      void router.push({
+        path: "/llm-chat",
+        query: {
+          sessionId: payload.sessionId,
+          nodeId:
+            typeof payload.nodeId === "string" ? payload.nodeId : undefined,
+        },
+      });
     }
   );
 
@@ -167,6 +184,7 @@ watch(
 
 onUnmounted(() => {
   if (unlisten) unlisten();
+  unlistenChatSource?.();
   if (unlistenDetached) unlistenDetached();
   if (unlistenAttached) unlistenAttached();
   if (unlistenCloseConfirmation) unlistenCloseConfirmation();

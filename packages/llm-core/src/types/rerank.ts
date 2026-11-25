@@ -20,6 +20,7 @@ export interface RerankResult {
 export interface RerankResponse {
   results: RerankResult[];
   usage?: { totalTokens?: number };
+  providerUsage?: import("./response").TokenUsage;
 }
 
 export interface RerankProviderAdapter {

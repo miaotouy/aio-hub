@@ -110,12 +110,16 @@ export function createBackendRecallScope(options: {
               });
             }
             const scope = await modelScope;
-            const response = await scope.sendEmbedding(profileId, {
-              modelId,
-              input: query,
-              signal,
-              timeout: config.embeddingRequestSettings.timeout,
-            });
+            const response = await scope.sendEmbedding(
+              profileId,
+              {
+                modelId,
+                input: query,
+                signal,
+                timeout: config.embeddingRequestSettings.timeout,
+              },
+              { toolId: "recall", purpose: "embedding" }
+            );
             vector = response.data?.[0]?.embedding ?? null;
             if (!validVector(vector))
               throw new ContextDependencyError(

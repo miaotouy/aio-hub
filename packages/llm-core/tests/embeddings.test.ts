@@ -62,6 +62,13 @@ describe("shared Embedding providers", () => {
       data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2] }],
       model: "embedding-model-v2",
       usage: { promptTokens: 3, totalTokens: 3 },
+      providerUsage: {
+        providerUsageStatus: "partial",
+        reportedUsageFields: { prompt_tokens: 3, total_tokens: 3 },
+        promptTokens: 3,
+        completionTokens: 0,
+        totalTokens: 3,
+      },
     });
   });
 

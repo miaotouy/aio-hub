@@ -6,6 +6,11 @@ import {
   type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
+import {
+  observeModelAttempt,
+  snapshotTarget,
+  type CallObservation,
+} from "./callObservation";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
 import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
 import type { LlmProfile } from "../../types/llm-profiles";
@@ -91,11 +96,29 @@ export async function sendChannelRequest(
     requiredCapabilities?: readonly string[];
     allowDisabledProfile?: boolean;
   }) => Promise<ChannelCandidateResolution>,
-  onExecution?: (execution: ChannelExecution) => void
+  onExecution?: (execution: ChannelExecution) => void,
+  observation?: CallObservation
 ): Promise<LlmResponse> {
   const profile = getProfiles().find((p) => p.id === options.profileId);
   if (!profile || profile.type !== "virtual") {
-    if (!profile || !onExecution) return sendPhysical(options);
+    if (!profile) return sendPhysical(options);
+    const run = () =>
+      observation &&
+      (profile.enabled || options.allowDisabledProfile) &&
+      profile.models.some(({ id }) => id === options.modelId)
+        ? observeModelAttempt(
+            observation,
+            snapshotTarget(
+              profile.id,
+              options.modelId,
+              profile,
+              getRequestOperation(options, profile)
+            ),
+            options,
+            sendPhysical
+          )
+        : sendPhysical(options);
+    if (!onExecution) return run();
     const operation = getRequestOperation(options, profile);
     const model = profile.models.find(
       (item) => item.id === options.modelId
@@ -129,7 +152,7 @@ export async function sendChannelRequest(
       }
     };
     try {
-      const response = await sendPhysical(options);
+      const response = await run();
       publish("success");
       return { ...response, channelExecution: execution };
     } catch (error) {
@@ -173,7 +196,12 @@ export async function sendChannelRequest(
   const logicalRequestId = options.requestId ?? crypto.randomUUID();
   const result = await executeChannelRequest({
     pinnedTarget,
-    onExecution,
+    onExecution: observation
+      ? (execution) => {
+          observation.route(execution, options.signal);
+          onExecution?.(execution);
+        }
+      : onExecution,
     profile,
     modelId: options.modelId,
     operation,
@@ -192,79 +220,84 @@ export async function sendChannelRequest(
       attempt,
     }) => {
       const active = () => !signal.aborted;
-      return sendPhysical({
-        ...options,
-        _forceChatMode: operation === "chat",
-        requestId: logicalRequestId + ":channel:" + attempt,
-        profileId: member.id,
-        modelId: model.id,
-        signal,
-        timeout: timeoutMs,
-        // Authentication and network policy always belong to the selected member.
-        apiKey: undefined,
-        forceProxy: undefined,
-        relaxIdCerts: undefined,
-        http1Only: undefined,
-        networkStrategy: undefined,
-        inspectorContext: {
-          ...options.inspectorContext,
-          logicalProfileId: options.profileId,
-          logicalModelId: options.modelId,
-          logicalRequestId,
-          channelAttempt: attempt,
-        },
-        transportObserver: {
-          ...options.transportObserver,
-          onResponseChunk: (event) => {
+      return observeModelAttempt(
+        observation,
+        snapshotTarget(member.id, model.id, member, operation),
+        {
+          ...options,
+          _forceChatMode: operation === "chat",
+          requestId: logicalRequestId + ":channel:" + attempt,
+          profileId: member.id,
+          modelId: model.id,
+          signal,
+          timeout: timeoutMs,
+          // Authentication and network policy always belong to the selected member.
+          apiKey: undefined,
+          forceProxy: undefined,
+          relaxIdCerts: undefined,
+          http1Only: undefined,
+          networkStrategy: undefined,
+          inspectorContext: {
+            ...options.inspectorContext,
+            logicalProfileId: options.profileId,
+            logicalModelId: options.modelId,
+            logicalRequestId,
+            channelAttempt: attempt,
+          },
+          transportObserver: {
+            ...options.transportObserver,
+            onResponseChunk: (event) => {
+              if (active()) {
+                if (operation === "chat") markOutput();
+                options.transportObserver?.onResponseChunk?.(event);
+              }
+            },
+          },
+          onStream: (chunk) => {
+            if (active() && chunk) {
+              markOutput();
+              options.onStream?.(chunk);
+            }
+          },
+          onReasoningStream: (chunk) => {
+            if (active() && chunk) {
+              markOutput();
+              options.onReasoningStream?.(chunk);
+            }
+          },
+          onMessagePart: options.onMessagePart
+            ? (event) => {
+                if (active()) {
+                  // Once a part is published, its identity is bound to this attempt.
+                  markOutput();
+                  options.onMessagePart?.(event);
+                }
+              }
+            : undefined,
+          onResponseChunk: options.onResponseChunk
+            ? (chunk) => {
+                if (active()) {
+                  if (chunk.content || chunk.reasoningContent) markOutput();
+                  options.onResponseChunk?.(chunk);
+                }
+              }
+            : undefined,
+          onPartialImage: (image, index) => {
             if (active()) {
-              if (operation === "chat") markOutput();
-              options.transportObserver?.onResponseChunk?.(event);
+              markOutput();
+              options.onPartialImage?.(image, index);
+            }
+          },
+          // A submitted asynchronous job stays on its physical channel.
+          onMediaProgress: (progress) => {
+            if (active()) {
+              markOutput();
+              options.onMediaProgress?.(progress);
             }
           },
         },
-        onStream: (chunk) => {
-          if (active() && chunk) {
-            markOutput();
-            options.onStream?.(chunk);
-          }
-        },
-        onReasoningStream: (chunk) => {
-          if (active() && chunk) {
-            markOutput();
-            options.onReasoningStream?.(chunk);
-          }
-        },
-        onMessagePart: options.onMessagePart
-          ? (event) => {
-              if (active()) {
-                // Once a part is published, its identity is bound to this attempt.
-                markOutput();
-                options.onMessagePart?.(event);
-              }
-            }
-          : undefined,
-        onResponseChunk: options.onResponseChunk
-          ? (chunk) => {
-              if (active()) {
-                if (chunk.content || chunk.reasoningContent) markOutput();
-                options.onResponseChunk?.(chunk);
-              }
-            }
-          : undefined,
-        onPartialImage: (image, index) => {
-          if (active()) {
-            markOutput();
-            options.onPartialImage?.(image, index);
-          }
-        },
-        // A submitted asynchronous job stays on its physical channel.
-        onMediaProgress: (progress) => {
-          if (active()) {
-            markOutput();
-            options.onMediaProgress?.(progress);
-          }
-        },
-      });
+        sendPhysical
+      );
     },
   });
   return {

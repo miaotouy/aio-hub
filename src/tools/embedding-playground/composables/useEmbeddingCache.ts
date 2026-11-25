@@ -109,11 +109,15 @@ export function useEmbeddingCache() {
     if (textsToEmbed.length > 0) {
       const startTime = Date.now();
       try {
-        response = await callEmbeddingApi(target.profile, {
-          ...options,
-          modelId: target.modelId,
-          input: textsToEmbed,
-        });
+        response = await callEmbeddingApi(
+          target.profile,
+          {
+            ...options,
+            modelId: target.modelId,
+            input: textsToEmbed,
+          },
+          { toolId: "embedding-playground", purpose: "embedding" }
+        );
         executionTime = Date.now() - startTime;
       } catch (error) {
         errorHandler.error(error, `Embedding 请求失败: ${target.label}`);

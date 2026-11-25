@@ -1,3 +1,4 @@
+import { usageReport } from "../usage";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type { ProviderProfile } from "../types/provider";
 import type {
@@ -72,11 +73,25 @@ export async function parseRerankResponse(
       },
     ];
   });
+  const rawUsage =
+    asObject(root.usage) ?? asObject(asObject(root.meta)?.billed_units);
+  const report = usageReport(rawUsage ?? {}, "input_tokens", "output_tokens", [
+    "total_tokens",
+  ]);
+  const promptTokens = readNumber(rawUsage?.input_tokens) ?? 0;
+  const completionTokens = readNumber(rawUsage?.output_tokens) ?? 0;
   return {
     results,
-    usage: parseUsage(
-      asObject(root.usage) ?? asObject(asObject(root.meta)?.billed_units)
-    ),
+    usage: parseUsage(rawUsage),
+    ...(report.providerUsageStatus !== "missing" && {
+      providerUsage: {
+        ...report,
+        promptTokens,
+        completionTokens,
+        totalTokens:
+          readNumber(rawUsage?.total_tokens) ?? promptTokens + completionTokens,
+      },
+    }),
   };
 }
 

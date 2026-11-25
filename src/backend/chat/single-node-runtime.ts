@@ -464,12 +464,25 @@ export class ChatSingleNodeRuntime {
               return requestContext.run(
                 { referenceImageAssetIds, projectImageResult },
                 () =>
-                  model.sendRequest({
-                    ...request,
-                    signal: request.signal
-                      ? AbortSignal.any([request.signal, signal])
-                      : signal,
-                  })
+                  model.sendRequest(
+                    {
+                      ...request,
+                      signal: request.signal
+                        ? AbortSignal.any([request.signal, signal])
+                        : signal,
+                    },
+                    {
+                      toolId: "llm-chat",
+                      purpose: owner.snapshot.delegationDepth
+                        ? "sub-agent"
+                        : "chat",
+                      sessionId: owner.session.id,
+                      nodeId: params.assistantNode.id,
+                      agentId: pipeline.agent.id,
+                      agentName: pipeline.agent.name,
+                      taskId: owner.snapshot.id,
+                    }
+                  )
               );
             },
             getVcpImageResults: () => [...vcpImages.values()],

@@ -15,7 +15,19 @@
 -->
 
 <script setup lang="ts">
-import { onMounted, computed, ref, watch, defineAsyncComponent } from "vue";
+import {
+  onMounted,
+  onUnmounted,
+  onActivated,
+  onDeactivated,
+  nextTick,
+  computed,
+  ref,
+  watch,
+  defineAsyncComponent,
+} from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { listen } from "@/platform/native/events";
 import { useMessageInputStore } from "./stores/messageInputStore";
 import { useLlmChatStore } from "./stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -117,6 +129,76 @@ const { isDetached } = useDetachedManager();
 // 对话区域是否已分离的状态
 const workspace = useChatWorkspace();
 const isChatAreaDetached = computed(() => isDetached("llm-chat:chat-area"));
+const route = useRoute();
+const router = useRouter();
+const chatWorkspace = ref<InstanceType<typeof ChatWorkspace>>();
+const pendingSource = ref<{ sessionId: string; nodeId?: string }>();
+const active = ref(true);
+onActivated(() => {
+  active.value = true;
+});
+onDeactivated(() => {
+  active.value = false;
+});
+let sourceListener: (() => void) | undefined;
+if (isInDetachedToolWindow) {
+  onMounted(async () => {
+    sourceListener = await listen<{ sessionId: string; nodeId?: string }>(
+      "open-chat-call-source",
+      ({ payload }) => {
+        pendingSource.value = payload;
+      }
+    );
+  });
+  onUnmounted(() => sourceListener?.());
+}
+watch(
+  () => [route.path, route.query.sessionId, route.query.nodeId] as const,
+  ([path, sessionId, nodeId]) => {
+    if (path === "/llm-chat" && typeof sessionId === "string")
+      pendingSource.value = {
+        sessionId,
+        nodeId: typeof nodeId === "string" ? nodeId : undefined,
+      };
+  },
+  { immediate: true }
+);
+watch(
+  [pendingSource, isLoading, active],
+  async ([target, loading, available]) => {
+    if (!target || loading || !available) return;
+    try {
+      await store.switchSession(target.sessionId);
+      if (
+        pendingSource.value !== target ||
+        store.currentSessionId !== target.sessionId
+      )
+        return;
+      const id = target.nodeId;
+      if (id && store.currentSessionDetail?.nodes[id]) {
+        if (!store.currentActivePathWithPresets.some((node) => node.id === id))
+          store.switchBranch(id, target.sessionId);
+        await nextTick();
+        if (pendingSource.value === target)
+          chatWorkspace.value?.scrollToMessage(id);
+      }
+    } catch (error) {
+      errorHandler.error(error, "无法打开来源会话，请稍后重试");
+    } finally {
+      if (pendingSource.value === target) {
+        pendingSource.value = undefined;
+        if (
+          route.path === "/llm-chat" &&
+          route.query.sessionId === target.sessionId
+        ) {
+          const { sessionId: _session, nodeId: _node, ...query } = route.query;
+          void router.replace({ path: route.path, query });
+        }
+      }
+    }
+  },
+  { flush: "post" }
+);
 // 组件挂载时的初始化逻辑
 onMounted(async () => {
   isLoading.value = true;
@@ -605,6 +687,7 @@ useStateSyncEngine(parametersToSync, {
           <!-- ChatArea 组件 - 仅在未分离时显示 -->
           <ChatWorkspace
             v-if="!isChatAreaDetached"
+            ref="chatWorkspace"
             :messages="store.currentActivePathWithPresets"
             :is-sending="store.isCurrentSessionGenerating"
             :disabled="

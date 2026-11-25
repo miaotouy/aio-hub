@@ -13,6 +13,7 @@ import type {
 } from "../src/shared/runtime/asset-manager-settings";
 import type { ApprovalSettingsSnapshot } from "../src/shared/runtime/approval-settings";
 import type { TranscriptionSettingsSnapshot } from "../src/shared/transcription/settings";
+import { getMessageText } from "../src/shared/chat/content";
 import type { ContextPreviewData } from "../src/shared/chat/context";
 import os from "node:os";
 import path from "node:path";
@@ -406,7 +407,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       targetNodeId: "user",
       agent: { id: "preview-agent" },
     });
-    expect(projection.sessionDetail?.nodes.other.content.length).toBe(
+    expect(getMessageText(projection.sessionDetail!.nodes.other).length).toBe(
       largeSize
     );
     expect(projection.finalMessages?.map((message) => message.content)).toEqual(
@@ -541,6 +542,28 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     expect(recovered.engine).toBe("bun");
     expect(recovered.pid).not.toBe(info.pid);
+    const history = await call<
+      import("../src/shared/runtime/call-logs").CallLogPage
+    >("callLogs.list", {
+      filter: {
+        from: taskInfo.serverTime - 1000,
+        to: Date.now() + 1,
+        sourceKind: "business",
+      },
+    });
+    expect(history.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          requestId: completed.requestId,
+          status: "succeeded",
+          attemptCount: 1,
+        }),
+        expect.objectContaining({
+          requestId: interrupted.requestId,
+          status: "interrupted",
+        }),
+      ])
+    );
 
     expect(await call("transcriptionSettings.read", null)).toMatchObject({
       config: { timeout: 240 },

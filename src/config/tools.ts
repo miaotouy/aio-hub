@@ -62,6 +62,7 @@ export const DEFAULT_TOOLS_ORDER = [
 
   // 开发工具
   "/api-tester",
+  "/llm-call-log",
   "/llm-inspector",
   "/git-analyzer",
   "/git-committer",

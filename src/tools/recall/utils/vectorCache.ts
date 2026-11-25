@@ -141,10 +141,14 @@ export class VectorCacheManager {
       query: query.substring(0, 20) + "...",
     });
     const startTime = Date.now();
-    const response = await callEmbeddingApi(profile, {
-      modelId: modelId,
-      input: query,
-    });
+    const response = await callEmbeddingApi(
+      profile,
+      {
+        modelId: modelId,
+        input: query,
+      },
+      { toolId: "recall", purpose: "embedding" }
+    );
     const duration = Date.now() - startTime;
 
     const vector = response.data?.[0]?.embedding;

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { callTaskContext, type CallContext } from "../shared/runtime/call-logs";
 import { RepositoryOwnerScope } from "../shared/runtime/repository-owner";
 import type { createMediaAssetImporter } from "./media-generation";
 import type { ChannelTaskRecords } from "./channel-task-records";
@@ -887,47 +888,76 @@ export class ChannelTaskRuntime {
       task.metadata.status = "running";
       if (this.ports.records) await this.record(task.metadata);
       signal.throwIfAborted();
+      const callContext: CallContext = {
+        ...callTaskContext(input.callContext),
+        taskId:
+          input.mediaOutput?.taskId ??
+          (input.probeId
+            ? (input.request.options.requestId ?? input.requestId)
+            : input.requestId),
+        sourceKind:
+          input.probeId || input.request.kind === "models"
+            ? "diagnostic"
+            : "business",
+      };
+      if (callContext.sourceKind === "diagnostic") {
+        callContext.toolId ??= "llm-settings";
+        callContext.purpose ??=
+          input.request.kind === "models" ? "model-list" : "probe";
+      } else if (input.request.kind === "embedding")
+        callContext.purpose ??= "embedding";
       operation = Promise.resolve().then<
         NonNullable<ChannelTaskRead["result"]>
       >(() =>
         input.request.kind === "models"
-          ? scope!.sendModelList(input.request.profileId, {
-              ...input.request.options,
-              requestId: input.request.options.requestId ?? input.requestId,
-              signal,
-              requestCapture: task.diagnostics?.capture,
-            })
-          : input.request.kind === "chat"
-            ? scope!.sendRequest({
+          ? scope!.sendModelList(
+              input.request.profileId,
+              {
                 ...input.request.options,
                 requestId: input.request.options.requestId ?? input.requestId,
-                apiKey: explicitKey,
+                signal,
                 requestCapture: task.diagnostics?.capture,
-                signal,
-                onStream: (value) =>
-                  this.event(task, { type: "content", value }),
-                onReasoningStream: (value) =>
-                  this.event(task, { type: "reasoning", value }),
-                onResponseChunk: (value) =>
-                  this.event(task, { type: "response-chunk", value }),
-                onPartialImage: (base64, index) => {
-                  if (!active(task) || signal.aborted) return;
-                  this.previews.project(
-                    task.metadata.requestId,
-                    base64,
-                    index,
-                    (value) =>
-                      this.event(task, { type: "partial-image", value })
-                  );
+              },
+              callContext
+            )
+          : input.request.kind === "chat"
+            ? scope!.sendRequest(
+                {
+                  ...input.request.options,
+                  requestId: input.request.options.requestId ?? input.requestId,
+                  apiKey: explicitKey,
+                  requestCapture: task.diagnostics?.capture,
+                  signal,
+                  onStream: (value) =>
+                    this.event(task, { type: "content", value }),
+                  onReasoningStream: (value) =>
+                    this.event(task, { type: "reasoning", value }),
+                  onResponseChunk: (value) =>
+                    this.event(task, { type: "response-chunk", value }),
+                  onPartialImage: (base64, index) => {
+                    if (!active(task) || signal.aborted) return;
+                    this.previews.project(
+                      task.metadata.requestId,
+                      base64,
+                      index,
+                      (value) =>
+                        this.event(task, { type: "partial-image", value })
+                    );
+                  },
+                  onMediaProgress: (value) =>
+                    this.event(task, { type: "media-progress", value }),
                 },
-                onMediaProgress: (value) =>
-                  this.event(task, { type: "media-progress", value }),
-              })
-            : scope!.sendEmbedding(input.request.profileId, {
-                ...input.request.options,
-                requestId: input.request.options.requestId ?? input.requestId,
-                signal,
-              })
+                callContext
+              )
+            : scope!.sendEmbedding(
+                input.request.profileId,
+                {
+                  ...input.request.options,
+                  requestId: input.request.options.requestId ?? input.requestId,
+                  signal,
+                },
+                callContext
+              )
       );
       void operation.catch((error) => {
         executionError = error;

@@ -4,6 +4,7 @@ import type {
   EmbeddingResponse,
   EmbeddingTaskType,
 } from "../types/embedding";
+import { usageReport } from "../usage";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type { ProviderProfile } from "../types/provider";
 import type { WireRequest, WireResponse } from "../types/transport";
@@ -41,10 +42,24 @@ export async function parseOpenAiEmbeddingResponse(
   const root = await readJsonObject(response, "OpenAI Embedding");
   throwProviderError(root, "OpenAI Embedding");
   const usage = asObject(root.usage);
+  const report = usageReport(
+    usage ?? {},
+    "prompt_tokens",
+    "completion_tokens",
+    ["total_tokens"]
+  );
   return {
     object: "list",
     data: parseEmbeddingData(root.data),
     model: readString(root.model) ?? request.model,
+    ...(report.providerUsageStatus !== "missing" && {
+      providerUsage: {
+        ...report,
+        promptTokens: readNumber(usage?.prompt_tokens) ?? 0,
+        completionTokens: readNumber(usage?.completion_tokens) ?? 0,
+        totalTokens: readNumber(usage?.total_tokens) ?? 0,
+      },
+    }),
     usage: {
       promptTokens: readNumber(usage?.prompt_tokens) ?? 0,
       totalTokens: readNumber(usage?.total_tokens) ?? 0,
@@ -205,7 +220,8 @@ export async function parseCohereEmbeddingResponse(
   const format = request.encodingFormat ?? "float";
   const meta = asObject(root.meta);
   const billedUnits = asObject(meta?.billed_units);
-  const tokens = readNumber(billedUnits?.input_tokens) ?? 0;
+  const reported = readNumber(billedUnits?.input_tokens);
+  const tokens = reported ?? 0;
   return {
     object: "list",
     data: (readArray(embeddings?.[format]) ?? []).map((value, index) => ({
@@ -215,6 +231,15 @@ export async function parseCohereEmbeddingResponse(
     })),
     model: request.model,
     usage: { promptTokens: tokens, totalTokens: tokens },
+    ...(reported !== undefined && {
+      providerUsage: {
+        providerUsageStatus: "partial",
+        reportedUsageFields: { "billed_units.input_tokens": reported },
+        promptTokens: tokens,
+        completionTokens: 0,
+        totalTokens: tokens,
+      },
+    }),
   };
 }
 

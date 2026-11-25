@@ -526,6 +526,24 @@ it("publishes generated titles through the generation owner without overwriting 
   expect((await runtime.backend!.sessions.get("session"))!.index.name).toBe(
     "Saved execution title"
   );
+  const history = await runtime.callLogs!.list({
+    filter: {
+      from: Date.now() - 60_000,
+      to: Date.now() + 1,
+      sessionId: "session",
+      purpose: "regen-title",
+    },
+  });
+  expect(history.rows).toMatchObject([
+    {
+      status: "succeeded",
+      context: {
+        toolId: "llm-chat",
+        purpose: "regen-title",
+        sessionId: "session",
+      },
+    },
+  ]);
 });
 
 it("persists assistant-role compression summaries without claiming historical nodes as streamed outputs", async () => {

@@ -19,6 +19,7 @@ import type {
   MediaGenerationOptions,
 } from "../llm-apis/types";
 import { useLlmProfiles } from "./useLlmProfiles";
+import type { CallTaskContext } from "../shared/runtime/call-logs";
 import type { MediaAssetOutput } from "../shared/runtime/media-generation";
 
 /** Desktop requests belong to the application Worker. Browser execution loads on demand. */
@@ -42,13 +43,16 @@ export function useLlmRequest() {
   return {
     async sendRequest(
       options: LlmRequestOptions | MediaGenerationOptions,
-      mediaOutput?: MediaAssetOutput
+      mediaOutput?: MediaAssetOutput,
+      callContext?: CallTaskContext
     ) {
       options.signal?.throwIfAborted();
       if (getHostCapability("backgroundJsRuntime").available)
-        return mediaOutput
-          ? background.sendRequest(options, mediaOutput)
-          : background.sendRequest(options);
+        return callContext
+          ? background.sendRequest(options, mediaOutput, callContext)
+          : mediaOutput
+            ? background.sendRequest(options, mediaOutput)
+            : background.sendRequest(options);
       return (await getBrowser()).sendRequest(options);
     },
     getNetworkStrategy: (profileId: string) =>

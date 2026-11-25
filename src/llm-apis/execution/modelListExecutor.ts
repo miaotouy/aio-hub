@@ -4,6 +4,8 @@ import { executeModelListRequest, modelListAdapter } from "@aiohub/llm-core";
 import { getProviderTypeInfo } from "../../config/llm-providers";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { LlmRequestOptions, LlmResponse } from "../types";
+import type { TransportObserver } from "@aiohub/llm-core";
+import { combineTransportObservers } from "./callObservation";
 import type { ChatAdapterPorts } from "./chatAdapterPorts";
 
 export type ModelListExecutionOptions = Pick<
@@ -15,7 +17,8 @@ export type ModelListExecutionOptions = Pick<
 export async function executeModelList(
   profile: LlmProfile,
   options: ModelListExecutionOptions,
-  ports: ChatAdapterPorts
+  ports: ChatAdapterPorts,
+  observer?: TransportObserver
 ): Promise<LlmResponse> {
   const info = getProviderTypeInfo(profile.type);
   if (!info?.supportsModelList || !info.modelListEndpoint)
@@ -55,7 +58,9 @@ export async function executeModelList(
         requestId: options.requestId ?? crypto.randomUUID(),
         timeoutMs: options.timeout ?? 60_000,
         signal: options.signal,
-        observer: capture?.observer,
+        observer: observer
+          ? combineTransportObservers(observer, capture?.observer)
+          : capture?.observer,
         network: {
           strategy: "proxy",
           relaxInvalidCerts: profile.relaxIdCerts,

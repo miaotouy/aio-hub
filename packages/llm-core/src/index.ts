@@ -52,3 +52,5 @@ export * from "./llm-error-context";
 export * from "./virtual-channel";
 
 export { readWireResponseJson } from "./utils/wire-response";
+
+export { mergeTokenUsage } from "./usage";

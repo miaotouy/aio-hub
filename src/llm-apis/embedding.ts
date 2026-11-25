@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { LlmProfile } from "../types/llm-profiles";
+import type { CallTaskContext } from "../shared/runtime/call-logs";
 import type { EmbeddingRequestOptions } from "./embedding-types";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
@@ -20,10 +21,15 @@ import { createDesktopChannelClient } from "../services/desktop-channel-client";
 /** Unified Embedding entry point over shared model and channel routing. */
 export async function callEmbeddingApi(
   profile: LlmProfile,
-  options: EmbeddingRequestOptions
+  options: EmbeddingRequestOptions,
+  callContext?: CallTaskContext
 ) {
   return getHostCapability("backgroundJsRuntime").available
-    ? createDesktopChannelClient().sendEmbedding(profile.id, options)
+    ? createDesktopChannelClient().sendEmbedding(
+        profile.id,
+        options,
+        callContext
+      )
     : (
         await import("../services/browser-embedding-client")
       ).sendBrowserEmbedding(profile, options);

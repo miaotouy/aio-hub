@@ -74,6 +74,13 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
       signal.throwIfAborted();
       const profiles = scope.getProfiles();
       const modelScope = scope;
+      const callContext = {
+        toolId: task.toolId,
+        purpose: "decision",
+        sessionId: task.owner?.sessionId,
+        agentId: admission.agent.id,
+        taskId: task.id,
+      };
       const arbiter = createDecisionArbiter({
         state: this.state,
         logger: {
@@ -84,22 +91,25 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
         getChannelSettings: () => settings,
         getArbitrationConfig: () => admission.policy.decisionArbitration!,
         getProfileById: (id) => profiles.find((profile) => profile.id === id),
-        callLlm: (options) => modelScope.sendRequest(options),
+        callLlm: (options) => modelScope.sendRequest(options, callContext),
         callSystemOne: async (profile, options) => {
-          const response = await modelScope.sendRequest({
-            profileId: profile.id,
-            modelId: options.model,
-            requestId: options.requestId,
-            decisionInput: {
-              state: options.state,
-              questions: options.questions,
-              assets: options.assets,
-              longContext: options.longContext,
-              extensions: options.extensions,
+          const response = await modelScope.sendRequest(
+            {
+              profileId: profile.id,
+              modelId: options.model,
+              requestId: options.requestId,
+              decisionInput: {
+                state: options.state,
+                questions: options.questions,
+                assets: options.assets,
+                longContext: options.longContext,
+                extensions: options.extensions,
+              },
+              timeout: options.timeoutMs,
+              signal: options.signal,
             },
-            timeout: options.timeoutMs,
-            signal: options.signal,
-          });
+            callContext
+          );
           if (!response.decision) throw new Error("审批模型未返回结构化决策");
           return {
             ...response.decision,

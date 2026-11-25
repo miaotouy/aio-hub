@@ -98,6 +98,8 @@ import { NodeTaskRecordStorage } from "./host/task-record-storage";
 import { ChannelProbeDrafts } from "./probe-drafts";
 import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
+import { CallLogService } from "../backend/llm-call-log/service";
+import { callLogMethods } from "../shared/runtime/call-logs";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import type {
   BackgroundModelHostCapabilities,
@@ -149,6 +151,7 @@ export class BackgroundRuntimeServices {
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
+  readonly callLogs?: CallLogService;
   readonly tasks?: ChannelTaskRuntime;
   private probeDrafts = new ChannelProbeDrafts();
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
@@ -513,7 +516,9 @@ export class BackgroundRuntimeServices {
       if (network) {
         if (network.resolveProxy)
           this.http = new BackgroundHttpRequests(network.resolveProxy);
+        this.callLogs = new CallLogService(root);
         this.models = new ChannelModelServices({
+          callLogs: this.callLogs,
           loadConfiguration: () => this.configuration!.load(),
           loadPreferences: (signal) =>
             new NodeModelPreferences(root).load(signal),
@@ -675,6 +680,7 @@ export class BackgroundRuntimeServices {
       [
         "runtime.ping",
         "runtime.getInfo",
+        ...callLogMethods,
         "sessions.importRepository",
         ...REPOSITORY_ARCHIVE_METHODS,
       ].includes(request.method)
@@ -702,6 +708,49 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (callLogMethods as readonly string[]).includes(request.method)
+    ) {
+      if (!this.callLogs)
+        return this.failure(
+          request,
+          "CALL_LOG_UNAVAILABLE",
+          "调用日志尚未连接，请重启应用"
+        );
+      try {
+        const p = request.payload;
+        const logs = this.callLogs;
+        const handlers = {
+          "callLogs.list": () => logs.list(p),
+          "callLogs.get": () => logs.get(p),
+          "callLogs.stats": () => logs.stats(p),
+          "callLogs.facets": () => logs.facets(p),
+          "callLogs.getSettings": () => logs.getSettings(),
+          "callLogs.updateSettings": () => logs.updateSettings(p),
+          "callLogs.clear": () => logs.clear(p),
+          "callLogs.export": () => logs.export(p),
+        } satisfies Record<(typeof callLogMethods)[number], () => unknown>;
+        const result =
+          await handlers[request.method as (typeof callLogMethods)[number]]();
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ToolRuntimeError ? error.code : "CALL_LOG_FAILED",
+          error instanceof ToolRuntimeError
+            ? error.message
+            : request.method === "callLogs.export"
+              ? "导出失败，请检查目标目录权限和剩余空间后重试"
+              : "无法访问调用日志，请检查应用数据目录权限和剩余空间后重试"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (TRANSCRIPTION_METHODS as readonly string[]).includes(request.method)
@@ -1580,7 +1629,9 @@ export class BackgroundRuntimeServices {
       // Import/export tasks drain before their shared worldbook repository closes.
       await this.worldbooks?.shutdown();
       await this.models?.shutdown();
+      this.callLogs?.stopExports();
       await Promise.allSettled([...this.pending]);
+      await this.callLogs?.shutdown();
       await Promise.all([
         this.configuration?.shutdown(),
         this.keys?.shutdown(),

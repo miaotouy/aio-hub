@@ -39,11 +39,15 @@ function command(value: unknown): ChatInputCompletionCommand {
   if (
     !object(value) ||
     Object.keys(value).some(
-      (key) => !["requestId", "text", "agent", "modelOverride"].includes(key)
+      (key) =>
+        !["requestId", "text", "agent", "modelOverride", "sessionId"].includes(
+          key
+        )
     )
   )
     invalid();
   requestId(value.requestId);
+  if (value.sessionId !== undefined && !isEntityId(value.sessionId)) invalid();
   if (
     typeof value.text !== "string" ||
     !value.text.trim() ||
@@ -172,26 +176,36 @@ export class ChatInputCompletionRuntime {
     try {
       const response = await waitForOwnerOperation(
         () =>
-          scope.sendRequest({
-            profileId,
-            modelId,
-            signal,
-            stream: false,
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are a helpful writing assistant. Complete the user's text naturally. Do not repeat the input. Output ONLY the completion part.",
+          scope.sendRequest(
+            {
+              profileId,
+              modelId,
+              signal,
+              stream: false,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "You are a helpful writing assistant. Complete the user's text naturally. Do not repeat the input. Output ONLY the completion part.",
+                },
+                { role: "user", content: input.text },
+              ],
+              inspectorContext: {
+                toolName: "llm-chat",
+                purpose: "complete-input",
               },
-              { role: "user", content: input.text },
-            ],
-            inspectorContext: {
-              toolName: "llm-chat",
-              purpose: "complete-input",
+              temperature: 0.3,
+              maxTokens: 200,
             },
-            temperature: 0.3,
-            maxTokens: 200,
-          }),
+            {
+              toolId: "llm-chat",
+              purpose: "complete-input",
+              sessionId: input.sessionId,
+              agentId: agent?.id,
+              agentName: agent?.name,
+              taskId: input.requestId,
+            }
+          ),
         signal
       );
       signal.throwIfAborted();

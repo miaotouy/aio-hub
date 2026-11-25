@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  callTaskContext,
+  type CallTaskContext,
+} from "../shared/runtime/call-logs";
+import {
   sendChannelInput,
   serializeMediaReferences,
 } from "./channel-input-sender";
@@ -80,7 +84,8 @@ export function createBackgroundChannelClient(
       embedding?: EmbeddingRequestOptions,
       probeId?: string,
       modelList = false,
-      mediaOutput?: MediaAssetOutput
+      mediaOutput?: MediaAssetOutput,
+      callContext?: CallTaskContext
     ): Promise<LlmResponse | EmbeddingResponse> {
       options.signal?.throwIfAborted();
       const [info, scope] = await Promise.all([
@@ -109,7 +114,14 @@ export function createBackgroundChannelClient(
             : {}),
         })
       ) as typeof request;
+      const source = callTaskContext({
+        toolId: options.inspectorContext?.toolName,
+        purpose: options.inspectorContext?.purpose,
+        sessionId: options.inspectorContext?.sessionId,
+        ...callContext,
+      });
       const input: ChannelTaskSubmit = {
+        ...(Object.keys(source).length ? { callContext: source } : {}),
         ownerId: info.ownerId,
         requestId: `${info.serverTime}:${crypto.randomUUID()}`,
         scope: JSON.parse(JSON.stringify(scope)),
@@ -516,16 +528,22 @@ export function createBackgroundChannelClient(
       ),
     sendRequest: (
       options: LlmRequestOptions | MediaGenerationOptions,
-      mediaOutput?: MediaAssetOutput
+      mediaOutput?: MediaAssetOutput,
+      callContext?: CallTaskContext
     ) =>
       tasks.execute(
         options,
         undefined,
         undefined,
         false,
-        mediaOutput
+        mediaOutput,
+        callContext
       ) as Promise<LlmResponse>,
-    sendEmbedding: (profileId: string, options: EmbeddingRequestOptions) =>
+    sendEmbedding: (
+      profileId: string,
+      options: EmbeddingRequestOptions,
+      callContext?: CallTaskContext
+    ) =>
       tasks.execute(
         {
           profileId,
@@ -534,7 +552,11 @@ export function createBackgroundChannelClient(
           requestId: options.requestId,
           transportObserver: options.transportObserver,
         },
-        options
+        options,
+        undefined,
+        false,
+        undefined,
+        callContext
       ) as Promise<EmbeddingResponse>,
   };
 }

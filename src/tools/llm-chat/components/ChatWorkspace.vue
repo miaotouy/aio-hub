@@ -23,6 +23,9 @@ const { settings } = useChatSettings();
 const workspace = useChatWorkspace();
 const containerRef = ref<HTMLElement>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
+defineExpose({
+  scrollToMessage: (id: string) => chatAreaRef.value?.scrollToMessage(id),
+});
 const { width } = useElementSize(containerRef);
 const minChatWidth = 380;
 const canSplit = computed(() => width.value >= 840);

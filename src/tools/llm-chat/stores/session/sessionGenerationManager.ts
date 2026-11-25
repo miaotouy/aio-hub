@@ -306,7 +306,11 @@ export function createSessionGenerationManager(
       completions.set(sessionId, requestId);
       if (previous) void cancelChatInputCompletion(previous).catch(() => {});
       try {
-        const completion = await completeChatInput(content, options, requestId);
+        const completion = await completeChatInput(
+          content,
+          { ...options, sessionId },
+          requestId
+        );
         if (
           completions.get(sessionId) === requestId &&
           drafts.getDraftSnapshot(sessionId).text === content &&

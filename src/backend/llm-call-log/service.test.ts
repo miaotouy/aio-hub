@@ -1,0 +1,386 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { LlmTransport } from "@aiohub/llm-core";
+import { CallLogService } from "./service";
+import { ChannelModelServices } from "../../llm-apis/execution/modelServices";
+import { LlmApiError } from "../../llm-apis/errors";
+import type { LlmProfile } from "../../types/llm-profiles";
+import type { CallRecord } from "../../shared/runtime/call-logs";
+
+const secrets = "fixture-secret";
+const primary: LlmProfile = {
+  id: "a",
+  name: "A",
+  baseUrl: `https://a.example/v1?key=${secrets}`,
+  enabled: true,
+  type: "openai-compatible",
+  apiKeys: [secrets],
+  models: [{ id: "a-model", name: "A model" }],
+};
+const backup: LlmProfile = {
+  ...primary,
+  id: "b",
+  name: "B",
+  baseUrl: "https://b.example/v1",
+  models: [{ id: "b-model", name: "B model" }],
+};
+const virtual: LlmProfile = {
+  ...primary,
+  id: "v",
+  name: "Virtual",
+  baseUrl: "",
+  apiKeys: [],
+  type: "virtual",
+  virtualChannel: {
+    mode: "failover",
+    members: ["a", "b"],
+    maxAttempts: 2,
+    totalTimeoutMs: 5000,
+  },
+  models: [
+    {
+      id: "v-model",
+      name: "Virtual model",
+      virtualBindings: {
+        chat: [primary, backup].map((profile) => ({
+          profileId: profile.id,
+          modelId: profile.models[0].id,
+        })),
+      },
+    },
+  ],
+};
+const headers = {
+  appName: "fixture",
+  appVersion: "1",
+  userAgent: "fixture",
+  secChUa: "",
+  secChUaPlatform: "",
+  acceptLanguage: "zh-CN",
+};
+const request = {
+  profileId: "v",
+  modelId: "v-model",
+  requestId: "repeatable-request",
+  messages: [{ role: "user" as const, content: secrets }],
+  stream: true,
+  onStream() {},
+};
+const usage = (input: number, output: number) => ({
+  prompt_tokens: input,
+  completion_tokens: output,
+  total_tokens: input + output,
+  prompt_tokens_details: { cached_tokens: 0 },
+});
+const frame = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+const reply: LlmTransport["send"] = async (wire, { requestId, observer }) => {
+  observer?.onRequest?.({ requestId, request: wire, startedAt: Date.now() });
+  const isPrimary = new URL(wire.url).hostname === "a.example";
+  const responseHeaders = {
+    "x-request-id": "test-upstream",
+    authorization: secrets,
+  };
+  observer?.onResponseStart?.({
+    requestId,
+    status: isPrimary ? 429 : 200,
+    statusText: "",
+    startedAt: Date.now(),
+    headers: responseHeaders,
+  });
+  if (isPrimary) {
+    observer?.onUsage?.({
+      requestId,
+      usage: {
+        promptTokens: 10,
+        completionTokens: 0,
+        totalTokens: 0,
+        providerUsageStatus: "partial",
+        reportedUsageFields: { prompt_tokens: 10 },
+      },
+    });
+    throw new LlmApiError(secrets, 429, "Rate limited", secrets);
+  }
+  async function* body() {
+    let text: string;
+    if (/embeddings\/?$/.test(new URL(wire.url).pathname)) {
+      text = JSON.stringify({
+        object: "list",
+        model: "fixture-model",
+        data: [{ object: "embedding", index: 0, embedding: [1, 2, 3] }],
+        usage: { prompt_tokens: 0, total_tokens: 0 },
+      });
+    } else if (wire.url.includes("/models")) {
+      text = JSON.stringify({ data: [{ id: "fixture-model" }] });
+    } else if (!wire.streaming) {
+      text = JSON.stringify({
+        choices: [
+          {
+            message: { role: "assistant", content: "fixture body" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: usage(20, 3),
+      });
+    } else {
+      text =
+        frame({ id: "response", choices: [], usage: usage(12, 0) }) +
+        frame({
+          id: "response",
+          choices: [
+            {
+              index: 0,
+              delta: { content: "fixture body" },
+              finish_reason: "stop",
+            },
+          ],
+        }) +
+        frame({ id: "response", choices: [], usage: usage(20, 3) }) +
+        "data: [DONE]\n\n";
+    }
+    const chunk = new TextEncoder().encode(text);
+    observer?.onResponseChunk?.({ requestId, chunk, receivedAt: Date.now() });
+    yield chunk;
+  }
+  return {
+    headers: responseHeaders,
+    status: 200,
+    statusText: "",
+    body: body(),
+  };
+};
+
+let tmp: string, root: string, logs: CallLogService;
+const query = () => ({ from: Date.now() - 60_000, to: Date.now() + 1000 });
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), "aio-call-log-"));
+  root = path.join(tmp, "private");
+  logs = new CallLogService(root);
+});
+afterEach(async () => {
+  await logs.shutdown();
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+function models(callLogs = logs, transport = reply) {
+  return new ChannelModelServices({
+    callLogs,
+    loadConfiguration: async () => ({
+      revision: "fixture",
+      profiles: [primary, backup, virtual],
+    }),
+    keys: {
+      pickKey: async (p) => p.apiKeys[0],
+      reportSuccess: async () => {},
+      reportFailure: async () => {},
+    },
+    createTransport: () => ({ send: transport, dispose() {} }),
+    diagnostics: {
+      logger: { debug() {}, info() {}, warn() {} },
+      errors: { error() {}, warn() {} },
+    },
+  });
+}
+
+it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates the selected physical channel", async () => {
+  const service = models();
+  const scope = await service.createScope({ headers });
+  try {
+    await Promise.all([
+      scope.sendRequest(request, {
+        toolId: "translator",
+        purpose: "translate",
+      }),
+      scope.sendRequest(
+        { ...request, profileId: "b", modelId: "b-model" },
+        {
+          toolId: "llm-chat",
+          sessionId: "chat",
+          nodeId: "node",
+          purpose: "regen-title",
+        }
+      ),
+    ]);
+    const all = await logs.list({
+      filter: { ...query(), requestId: request.requestId },
+    });
+    expect(all.rows).toHaveLength(2);
+    expect(all.rows[0].callId).not.toBe(all.rows[1].callId);
+    const filter = { ...query(), profileId: "a" };
+    const filtered = await logs.list({ filter, upperId: all.upperId });
+    expect(filtered.rows).toMatchObject([
+      {
+        status: "succeeded",
+        attemptCount: 2,
+        context: { toolId: "translator" },
+        usage: { input: 30, output: 3, status: "partial" },
+        resultUsage: { input: 20, output: 3 },
+      },
+    ]);
+    const detail = await logs.get({ callId: filtered.rows[0].callId });
+    expect(detail?.attempts).toMatchObject([
+      {
+        attemptIndex: 1,
+        requestId: "repeatable-request:channel:1",
+        status: "failed",
+        retryAction: "retry",
+        errorCode: "HTTP_429",
+        endpointOrigin: "https://a.example",
+        usage: { input: 10, output: null },
+      },
+      {
+        attemptIndex: 2,
+        status: "succeeded",
+        httpStatus: 200,
+        upstreamRequestId: "test-upstream",
+        usage: { input: 20, output: 3, cacheRead: 0 },
+      },
+    ]);
+    expect(JSON.stringify(detail)).not.toContain(secrets);
+    expect(JSON.stringify(detail)).not.toContain("fixture body");
+    expect(await logs.stats({ filter, upperId: all.upperId })).toMatchObject({
+      counts: { succeeded: 1, failed: 0 },
+      usage: { input: 10, output: null },
+      completedHttpAttempts: 1,
+      reportedAttempts: 0,
+      channels: [{ id: "a", count: 1, failed: 1 }],
+      cache: { comparable: 0, knownInput: 1 },
+    });
+    expect(await logs.facets({ filter, upperId: all.upperId })).toMatchObject({
+      channels: [{ id: "a" }, { id: "b" }],
+    });
+  } finally {
+    await service.shutdown();
+  }
+});
+
+it("records diagnostic discovery and distinguishes upstream zero from missing Embedding output", async () => {
+  const service = models();
+  const scope = await service.createScope({ headers });
+  try {
+    await scope.sendEmbedding(
+      "b",
+      { modelId: "b-model", input: "fixture" },
+      { toolId: "knowledge-base" }
+    );
+    const probe = await service.createProbeScope({ headers }, backup);
+    await probe.sendModelList("b", { requestId: "discovery" });
+    const business = await logs.list({
+      filter: { ...query(), sourceKind: "business" },
+    });
+    expect(business.rows).toMatchObject([
+      {
+        operation: "embedding",
+        context: { toolId: "knowledge-base" },
+        usage: { input: 0, output: null, total: 0 },
+      },
+    ]);
+    const diagnostic = await logs.list({
+      filter: { ...query(), sourceKind: "diagnostic" },
+    });
+    expect(diagnostic.rows).toMatchObject([
+      {
+        operation: "models",
+        requested: { profileId: "b" },
+        status: "succeeded",
+        usage: { status: "missing" },
+      },
+    ]);
+    expect(diagnostic.rows[0].requested.modelId).toBeUndefined();
+  } finally {
+    await service.shutdown();
+  }
+});
+
+it("keeps admitted calls through a capture toggle and finds interrupted history after reopening", async () => {
+  const record = (fields: Partial<CallRecord> = {}): CallRecord => ({
+    id: 0,
+    callId: crypto.randomUUID(),
+    startedAt: Date.now(),
+    status: "running",
+    operation: "chat",
+    attemptCount: 0,
+    outputObserved: false,
+    requested: { profileId: "a" },
+    context: { sourceKind: "business" },
+    ...fields,
+  });
+  const admitted = record();
+  const running = record();
+  logs.start(admitted);
+  logs.start(running);
+  await logs.updateSettings({ enabled: false, retentionDays: 7 });
+  logs.start(record());
+  logs.finish({ ...admitted, status: "succeeded" });
+  expect((await logs.list({ filter: query() })).rows).toHaveLength(2);
+  expect(await logs.clear({ range: query() })).toEqual({ deleted: 1 });
+  await logs.shutdown();
+  logs = new CallLogService(root);
+  expect(await logs.getSettings()).toEqual({
+    settings: { enabled: false, retentionDays: 7 },
+    saveWarning: false,
+  });
+  expect((await logs.list({ filter: query() })).rows).toMatchObject([
+    { callId: running.callId, status: "interrupted" },
+  ]);
+  expect(
+    (await logs.get({ callId: running.callId }))?.call.finishedAt
+  ).toBeUndefined();
+});
+
+it("keeps model execution available when log storage cannot be opened", async () => {
+  const failedRoot = path.join(tmp, "file-instead-of-directory");
+  await fs.writeFile(failedRoot, "unrelated");
+  const failedLogs = new CallLogService(failedRoot);
+  const service = models(failedLogs);
+  const scope = await service.createScope({ headers });
+  try {
+    await expect(
+      scope.sendRequest({ ...request, profileId: "b", modelId: "b-model" })
+    ).resolves.toMatchObject({ content: "fixture body" });
+    expect(await failedLogs.getSettings()).toMatchObject({ saveWarning: true });
+  } finally {
+    await service.shutdown();
+    await failedLogs.shutdown();
+  }
+});
+
+it("exports the fixed query over multiple batches and treats spreadsheet formulas as text", async () => {
+  const startedAt = Date.now();
+  const add = async (label: string) => {
+    const record: CallRecord = {
+      id: 0,
+      callId: crypto.randomUUID(),
+      startedAt,
+      status: "running",
+      operation: "chat",
+      attemptCount: 0,
+      outputObserved: false,
+      requested: { profileId: "a", profileName: label },
+      context: { sourceKind: "business" },
+    };
+    logs.start(record);
+    logs.finish({ ...record, status: "succeeded" });
+  };
+  for (let i = 0; i < 401; i++) await add(i === 5 ? "=SUM(1,2)" : `row-${i}`);
+  const filter = query();
+  const first = await logs.list({ filter });
+  expect(first.rows).toHaveLength(50);
+  await add("inserted-after-snapshot");
+  const next = await logs.list({
+    filter,
+    upperId: first.upperId,
+    cursor: first.next,
+  });
+  expect(next.rows[0].id).toBe(first.rows[49].id - 1);
+  const destination = path.join(tmp, "export.csv");
+  expect(
+    await logs.export({ destination, filter, upperId: first.upperId })
+  ).toEqual({ count: 401 });
+  const output = await fs.readFile(destination, "utf8");
+  expect(output.split("\r\n").filter(Boolean)).toHaveLength(402);
+  expect(output).toContain(`"'=SUM(1,2)"`);
+  expect(output).not.toContain("inserted-after-snapshot");
+});

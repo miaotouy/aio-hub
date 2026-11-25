@@ -48,7 +48,10 @@ export function useEmbeddingRunner() {
         inputType: typeof options.input,
       });
 
-      const response = await callEmbeddingApi(profile, options);
+      const response = await callEmbeddingApi(profile, options, {
+        toolId: "embedding-playground",
+        purpose: "embedding",
+      });
 
       executionTime.value = Date.now() - startTime;
       lastResponse.value = response;

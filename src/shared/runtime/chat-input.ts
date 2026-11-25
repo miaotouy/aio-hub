@@ -5,6 +5,7 @@ import type { ToolAgentReference } from "./tools";
 export interface ChatInputCompletionCommand {
   requestId: string;
   text: string;
+  sessionId?: string;
   agent?: ToolAgentReference;
   modelOverride?: { profileId?: string; modelId?: string };
 }

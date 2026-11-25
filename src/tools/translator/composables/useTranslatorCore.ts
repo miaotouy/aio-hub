@@ -57,36 +57,40 @@ export function useTranslatorCore() {
     let streamedContent = "";
     let streamedReasoning = "";
 
-    const response = await sendRequest({
-      profileId: channel.profileId,
-      modelId: channel.modelId,
-      messages: [{ role: "user", content: prompt }],
-      inspectorContext: {
-        toolName: "translator",
-        sessionId: channel.id,
-        purpose: "translate",
+    const response = await sendRequest(
+      {
+        profileId: channel.profileId,
+        modelId: channel.modelId,
+        messages: [{ role: "user", content: prompt }],
+        inspectorContext: {
+          toolName: "translator",
+          sessionId: channel.id,
+          purpose: "translate",
+        },
+        temperature: options.temperature ?? channel.temperature ?? 0.3,
+        maxTokens:
+          options.maxTokens ?? channel.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+        thinkingEnabled: options.thinking?.thinkingEnabled,
+        thinkingBudget: options.thinking?.thinkingBudget,
+        reasoningEffort: options.thinking?.reasoningEffort,
+        stream: !!(options.onStream || options.onReasoningStream),
+        onStream: options.onStream
+          ? (chunk) => {
+              streamedContent += chunk;
+              options.onStream?.(chunk);
+            }
+          : undefined,
+        onReasoningStream: options.onReasoningStream
+          ? (chunk) => {
+              streamedReasoning += chunk;
+              options.onReasoningStream?.(chunk);
+            }
+          : undefined,
+        signal: options.signal,
       },
-      temperature: options.temperature ?? channel.temperature ?? 0.3,
-      maxTokens:
-        options.maxTokens ?? channel.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      thinkingEnabled: options.thinking?.thinkingEnabled,
-      thinkingBudget: options.thinking?.thinkingBudget,
-      reasoningEffort: options.thinking?.reasoningEffort,
-      stream: !!(options.onStream || options.onReasoningStream),
-      onStream: options.onStream
-        ? (chunk) => {
-            streamedContent += chunk;
-            options.onStream?.(chunk);
-          }
-        : undefined,
-      onReasoningStream: options.onReasoningStream
-        ? (chunk) => {
-            streamedReasoning += chunk;
-            options.onReasoningStream?.(chunk);
-          }
-        : undefined,
-      signal: options.signal,
-    });
+      undefined,
+      { toolId: "translator", purpose: "translate", sessionId: channel.id }
+    );
 
     // 选择更长的版本：有的适配器最终 content 比流式累积短（或反之）
     const responseContent = response.content.trim();

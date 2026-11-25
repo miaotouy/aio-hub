@@ -179,13 +179,13 @@ export class ChatMaintenanceRuntime {
         };
         const sendRequest: Parameters<
           typeof createTopicNamer
-        >[0]["sendRequest"] = async (request) => {
+        >[0]["sendRequest"] = async (request, context) => {
           const combined = request.signal
             ? AbortSignal.any([signal, request.signal])
             : signal;
           const model = await awaitWithSignal(getModels(), combined);
           return awaitWithSignal(
-            model.sendRequest({ ...request, signal: combined }),
+            model.sendRequest({ ...request, signal: combined }, context),
             combined
           );
         };

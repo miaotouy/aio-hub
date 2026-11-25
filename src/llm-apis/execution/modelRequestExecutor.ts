@@ -50,6 +50,8 @@ import {
   prepareContinuationMessages,
 } from "../continuation";
 
+import type { CallObservation } from "./callObservation";
+
 export interface ModelRequestPorts {
   onChannelExecution?: (
     execution: import("@aiohub/llm-core").ChannelExecution
@@ -444,6 +446,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       const combinedObserver:
         import("@aiohub/llm-core").TransportObserver | undefined = capture
         ? {
+            onOutput: () => options.transportObserver?.onOutput?.(),
             onUsage: (event) => {
               options.transportObserver?.onUsage?.(event);
               notifyCapture(() => capture?.observer.onUsage?.(event));
@@ -604,6 +607,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         });
         response = {
           content: `[Embedding] 已成功生成向量，维度: ${result.data?.[0]?.embedding?.length || "未知"}`,
+          providerUsage: result.providerUsage,
           usage: {
             promptTokens: result.usage.promptTokens,
             completionTokens: 0,
@@ -931,7 +935,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
   };
 
   const sendRequest = async (
-    options: LlmRequestOptions | MediaGenerationOptions
+    options: LlmRequestOptions | MediaGenerationOptions,
+    observation?: CallObservation
   ) => {
     options.signal?.throwIfAborted();
     // Persisted profile DTOs are JSON data; this also unwraps Renderer reactive proxies.
@@ -945,7 +950,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       (request) => sendPhysicalRequest(request, profiles),
       ports.getVcpWsUrl,
       ports.resolveChannelCandidates,
-      ports.onChannelExecution
+      ports.onChannelExecution,
+      observation
     );
   };
 

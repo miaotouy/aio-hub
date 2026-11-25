@@ -450,13 +450,17 @@ export async function vectorizeKnowledgeLibrary(
       attempt += 1
     ) {
       try {
-        response = await callEmbeddingApi(embeddingProfile, {
-          modelId,
-          input: batch.map((chunk) => chunk.content),
-          dimensions: config.embedding.requestedDimensions,
-          taskType: config.embedding.documentTaskType,
-          encodingFormat: config.embedding.encodingFormat,
-        });
+        response = await callEmbeddingApi(
+          embeddingProfile,
+          {
+            modelId,
+            input: batch.map((chunk) => chunk.content),
+            dimensions: config.embedding.requestedDimensions,
+            taskType: config.embedding.documentTaskType,
+            encodingFormat: config.embedding.encodingFormat,
+          },
+          { toolId: "knowledge-base", purpose: "embedding" }
+        );
         break;
       } catch (error) {
         lastError = error;

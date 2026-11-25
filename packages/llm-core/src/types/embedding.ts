@@ -31,6 +31,7 @@ export interface EmbeddingObject {
 }
 
 export interface EmbeddingResponse {
+  providerUsage?: import("./response").TokenUsage;
   data: EmbeddingObject[];
   model: string;
   usage: {

@@ -9,6 +9,11 @@ import type {
   EmbeddingRequestOptions,
   EmbeddingResponse,
 } from "../embedding-types";
+import {
+  combineTransportObservers,
+  snapshotTarget,
+  type CallObservation,
+} from "./callObservation";
 import type { ConfiguredChannelExecutor } from "./configuredChannelExecutor";
 
 export type EmbeddingAdapter = (
@@ -37,7 +42,8 @@ export function createEmbeddingRequestExecutor(ports: {
   async function sendEmbedding(
     profile: LlmProfile,
     options: EmbeddingRequestOptions,
-    physical = false
+    physical = false,
+    observation?: CallObservation
   ): Promise<EmbeddingResponse> {
     if (
       profile.type === "virtual" ||
@@ -49,7 +55,9 @@ export function createEmbeddingRequestExecutor(ports: {
         operation: "embedding",
         signal: options.signal,
         timeoutMs: options.timeout,
-        execute: (member, modelId, signal, timeout) =>
+        observation,
+        requestId: options.requestId,
+        execute: (member, modelId, signal, timeout, observer) =>
           sendEmbedding(
             member,
             {
@@ -57,6 +65,9 @@ export function createEmbeddingRequestExecutor(ports: {
               modelId,
               signal,
               timeout,
+              transportObserver: observer
+                ? combineTransportObservers(observer, options.transportObserver)
+                : options.transportObserver,
               forceProxy: undefined,
               relaxIdCerts: member.relaxIdCerts,
               http1Only: member.http1Only,
@@ -64,6 +75,25 @@ export function createEmbeddingRequestExecutor(ports: {
             true
           ),
       });
+    if (observation && !physical) {
+      return observation.attempt(
+        snapshotTarget(profile.id, options.modelId, profile, "embedding"),
+        options.requestId,
+        options.signal,
+        ({ observer }) =>
+          sendEmbedding(
+            profile,
+            {
+              ...options,
+              transportObserver: combineTransportObservers(
+                observer,
+                options.transportObserver
+              ),
+            },
+            true
+          )
+      );
+    }
     const model = profile.models.find(
       (item) => item.id === options.modelId
     ) ?? {
@@ -102,7 +132,7 @@ export function createEmbeddingRequestExecutor(ports: {
         adapterId: execution.adapterId,
       });
     });
-    const notify = <K extends keyof TransportObserver>(
+    const notify = <K extends Exclude<keyof TransportObserver, "onOutput">>(
       method: K,
       event: Parameters<NonNullable<TransportObserver[K]>>[0]
     ) => {

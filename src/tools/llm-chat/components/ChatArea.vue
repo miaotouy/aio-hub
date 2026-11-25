@@ -439,7 +439,10 @@ onMounted(async () => {
     { immediate: true }
   );
 });
-defineExpose({ headerRef: chatAreaHeaderRef });
+defineExpose({
+  headerRef: chatAreaHeaderRef,
+  scrollToMessage: handleSearchSelect,
+});
 </script>
 
 <template>

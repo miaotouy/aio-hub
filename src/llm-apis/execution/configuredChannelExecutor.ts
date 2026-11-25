@@ -8,6 +8,8 @@ import {
   type LlmOperation,
   type ChannelExecution,
 } from "@aiohub/llm-core";
+import { snapshotTarget, type CallObservation } from "./callObservation";
+import type { TransportObserver } from "@aiohub/llm-core";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { ModelRequestPorts } from "./modelRequestExecutor";
 
@@ -17,11 +19,14 @@ export interface ConfiguredChannelRequest<R extends object> {
   operation: LlmOperation;
   signal?: AbortSignal;
   timeoutMs?: number;
+  observation?: CallObservation;
+  requestId?: string;
   execute: (
     profile: LlmProfile,
     modelId: string,
     signal: AbortSignal,
-    timeoutMs: number
+    timeoutMs: number,
+    observer?: TransportObserver
   ) => Promise<R>;
 }
 
@@ -41,37 +46,56 @@ export async function executeConfiguredChannelRequest<R extends object>(
   const result = await executeChannelRequest({
     ...input,
     getProfiles: ports.getProfiles,
-    onExecution: ports.onChannelExecution,
+    onExecution: input.observation
+      ? (execution) => {
+          input.observation?.route(execution, input.signal);
+          ports.onChannelExecution?.(execution);
+        }
+      : ports.onChannelExecution,
     resolveCandidates: ports.resolveChannelCandidates,
-    execute: async ({ profile, model, signal, timeoutMs }) => {
-      const key = await waitForKeyOperation(() => pickKey(profile), signal);
-      signal.throwIfAborted();
-      try {
-        const response = await input.execute(
-          { ...profile, apiKeys: key ? [key] : [] },
-          model.id,
-          signal,
-          timeoutMs
-        );
-        if (key) await reportSuccess(profile.id, key);
-        return response;
-      } catch (error) {
-        const action = getKeyHealthActionForError(error, signal);
-        if (key && action !== "ignore" && action !== "success")
-          await reportFailure(
-            profile.id,
-            key,
-            error,
-            action === "authentication-failure"
-              ? { forceBroken: true }
-              : action === "transient-failure"
-                ? { treatRateLimitAsImmediateBreak: false }
-                : action === "record-only"
-                  ? { allowAutoDisable: false, countTowardThreshold: false }
-                  : undefined
+    execute: ({ profile, model, signal, timeoutMs }) => {
+      const run = async (observer?: TransportObserver) => {
+        const key = await waitForKeyOperation(() => pickKey(profile), signal);
+        signal.throwIfAborted();
+        try {
+          const response = await input.execute(
+            { ...profile, apiKeys: key ? [key] : [] },
+            model.id,
+            signal,
+            timeoutMs,
+            observer
           );
-        throw error;
-      }
+          if (key) await reportSuccess(profile.id, key);
+          return response;
+        } catch (error) {
+          const action = getKeyHealthActionForError(error, signal);
+          if (key && action !== "ignore" && action !== "success")
+            await reportFailure(
+              profile.id,
+              key,
+              error,
+              action === "authentication-failure"
+                ? { forceBroken: true }
+                : action === "transient-failure"
+                  ? { treatRateLimitAsImmediateBreak: false }
+                  : action === "record-only"
+                    ? { allowAutoDisable: false, countTowardThreshold: false }
+                    : undefined
+            );
+          throw error;
+        }
+      };
+      return input.observation
+        ? input.observation.attempt(
+            snapshotTarget(profile.id, model.id, profile, input.operation),
+            input.requestId,
+            signal,
+            ({ observer }) =>
+              run(observer) as Promise<
+                R & import("../embedding-types").EmbeddingResponse
+              >
+          )
+        : run();
     },
   });
   return { ...result.response, channelExecution: result.execution };

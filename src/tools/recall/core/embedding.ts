@@ -111,10 +111,14 @@ export async function generateVectors(params: VectorGenerationParams) {
 
   const response = await executeWithRetry(
     () =>
-      callEmbeddingApi(profile, {
-        modelId,
-        input,
-      }),
+      callEmbeddingApi(
+        profile,
+        {
+          modelId,
+          input,
+        },
+        { toolId: "recall", purpose: "embedding" }
+      ),
     {
       requestSettings,
       label,
@@ -136,10 +140,14 @@ export async function detectDimension(params: {
   modelId: string;
 }) {
   const { profile, modelId } = params;
-  const response = await callEmbeddingApi(profile, {
-    modelId,
-    input: "dimension_test",
-  });
+  const response = await callEmbeddingApi(
+    profile,
+    {
+      modelId,
+      input: "dimension_test",
+    },
+    { toolId: "recall", purpose: "embedding" }
+  );
 
   if (response.data?.[0]?.embedding) {
     return response.data[0].embedding.length;

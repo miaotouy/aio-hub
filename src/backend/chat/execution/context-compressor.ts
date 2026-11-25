@@ -25,7 +25,10 @@ export interface ContextCompressionPorts {
   getNodePath(detail: ChatSessionDetail, leaf: string): ChatMessageNode[];
   createNode(config: CreateNodeConfig): ChatMessageNode;
   addNodeToSession(detail: ChatSessionDetail, node: ChatMessageNode): void;
-  sendRequest(options: LlmRequestOptions): Promise<LlmResponse>;
+  sendRequest(
+    options: LlmRequestOptions,
+    context?: import("../../../shared/runtime/call-logs").CallContext
+  ): Promise<LlmResponse>;
   getAgentBinding(
     agentId?: string
   ): { profileId: string; modelId: string } | undefined;
@@ -181,7 +184,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     agentId?: string,
     previousSummary?: string,
     callerBinding?: { profileId: string; modelId: string },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionId?: string
   ): Promise<string> => {
     logger.info("开始生成摘要", {
       messageCount: messages.length,
@@ -247,22 +251,25 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     // 4. 发送请求
     signal?.throwIfAborted();
     const response = await awaitWithSignal(
-      sendRequest({
-        signal,
-        profileId,
-        modelId,
-        messages: [{ role: "user", content: prompt }], // 摘要任务通常作为单次 Prompt
-        inspectorContext: {
-          toolName: "llm-chat",
-          purpose: "context-compress",
+      sendRequest(
+        {
+          signal,
+          profileId,
+          modelId,
+          messages: [{ role: "user", content: prompt }], // 摘要任务通常作为单次 Prompt
+          inspectorContext: {
+            toolName: "llm-chat",
+            purpose: "context-compress",
+          },
+          temperature:
+            config.summaryTemperature ??
+            DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryTemperature,
+          maxTokens:
+            config.summaryMaxTokens ??
+            DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens,
         },
-        temperature:
-          config.summaryTemperature ??
-          DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryTemperature,
-        maxTokens:
-          config.summaryMaxTokens ??
-          DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens,
-      }),
+        { toolId: "llm-chat", purpose: "context-compress", sessionId, agentId }
+      ),
       signal
     );
 
@@ -623,7 +630,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
           ? getMessageText(previousCompressionNode)
           : undefined,
         callerBinding,
-        signal
+        signal,
+        detail.id
       );
       signal.throwIfAborted();
 

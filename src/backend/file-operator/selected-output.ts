@@ -18,7 +18,7 @@ export async function prepareSelectedFile(
   root: string,
   target: string,
   maxBytes: number,
-  context: ToolCallContext
+  context: Pick<ToolCallContext, "signal">
 ) {
   const destination = absoluteFilePath(target),
     directory = path.dirname(destination),
@@ -60,15 +60,23 @@ export async function prepareSelectedFile(
   if (initial && !initial.isFile()) invalid("请选择普通文件作为导出目标");
   return {
     destination,
-    publish(bytes: Uint8Array) {
-      if (bytes.byteLength > maxBytes)
-        throw new ToolRuntimeError(
-          "EXPORT_TOO_LARGE",
-          "导出内容超过大小限制，请分批导出"
-        );
+    publish(bytes: Uint8Array | AsyncIterable<Uint8Array>) {
+      let size = 0;
+      const check = (chunk: Uint8Array) => {
+        size += chunk.byteLength;
+        if (size > maxBytes)
+          throw new ToolRuntimeError(
+            "EXPORT_TOO_LARGE",
+            "导出内容超过大小限制，请分批导出"
+          );
+        return chunk;
+      };
+      async function* checked(chunks: AsyncIterable<Uint8Array>) {
+        for await (const chunk of chunks) yield check(chunk);
+      }
       return publishGeneratedFile(
         destination,
-        bytes,
+        bytes instanceof Uint8Array ? check(bytes) : checked(bytes),
         initial ? version(initial) : null,
         guard,
         context.signal

@@ -10,6 +10,13 @@ import {
 } from "./modelRequestExecutor";
 import { createDeepSeekToolExecutor } from "./deepseekToolExecutor";
 import type { DeepSeekSearchOptions } from "../adapters/deepseek/tool-protocol";
+import {
+  observeCall,
+  snapshotTarget,
+  type CallLogPort,
+} from "./callObservation";
+import { getRequestOperation } from "./channelRequestExecutor";
+import type { CallContext } from "../../shared/runtime/call-logs";
 import { executeModelList } from "./modelListExecutor";
 import { createChatAdapters } from "./chatAdapters";
 import {
@@ -56,6 +63,7 @@ export interface ModelServicePorts {
     signal: AbortSignal;
   }): LlmTransport & { dispose(): void };
   diagnostics: Diagnostics;
+  callLogs?: CallLogPort;
 }
 export class ChannelModelServices {
   private scopes = new Set<() => Promise<void>>();
@@ -337,7 +345,8 @@ export class ChannelModelServices {
           revision: snapshot.revision,
           getProfiles: () => structuredClone(profiles),
           sendRequest: (
-            request: LlmRequestOptions | MediaGenerationOptions
+            request: LlmRequestOptions | MediaGenerationOptions,
+            callContext?: CallContext
           ) => {
             if (disposed)
               return Promise.reject(
@@ -346,8 +355,26 @@ export class ChannelModelServices {
             const combined = request.signal
               ? AbortSignal.any([signal, request.signal])
               : signal;
+            const options = { ...request, signal: combined };
+            const profile = profiles.find(({ id }) => id === request.profileId);
+            const operation = getRequestOperation(options, profile);
             return track(
-              executor.sendRequest({ ...request, signal: combined })
+              observeCall(
+                this.ports.callLogs,
+                {
+                  operation,
+                  requested: snapshotTarget(
+                    request.profileId,
+                    request.modelId,
+                    profile
+                  ),
+                  configurationRevision: snapshot.revision,
+                },
+                options,
+                callContext,
+                !!draft,
+                (observation) => executor.sendRequest(options, observation)
+              )
             );
           },
           fetchDeepSeek: (
@@ -392,46 +419,100 @@ export class ChannelModelServices {
           },
           sendModelList: (
             profileId: string,
-            request: import("./modelListExecutor").ModelListExecutionOptions
+            request: import("./modelListExecutor").ModelListExecutionOptions,
+            callContext?: CallContext
           ) => {
             if (disposed)
               return Promise.reject(
                 new DOMException("后台任务已释放", "AbortError")
               );
             const profile = profiles.find((item) => item.id === profileId);
-            if (!profile)
-              return Promise.reject(Error(`模型渠道不存在: ${profileId}`));
+            const missingProfile = () => Error(`模型渠道不存在: ${profileId}`);
             const combined = request.signal
               ? AbortSignal.any([signal, request.signal])
               : signal;
+            const options = { ...request, signal: combined };
+            const target = snapshotTarget(
+              profileId,
+              undefined,
+              profile,
+              "models"
+            );
             return track(
-              executeModelList(
-                profile,
-                { ...request, signal: combined },
+              observeCall(
+                this.ports.callLogs,
                 {
-                  transport: native,
-                  resolveCustomHeaders: (headers) =>
-                    resolveHeaderTemplates(headers, input.headers),
+                  operation: "models",
+                  requested: target,
+                  configurationRevision: snapshot.revision,
+                },
+                options,
+                callContext,
+                true,
+                async (observation) => {
+                  combined.throwIfAborted();
+                  if (!profile) throw missingProfile();
+                  const execute = (
+                    observer?: import("@aiohub/llm-core").TransportObserver
+                  ) =>
+                    executeModelList(
+                      profile,
+                      options,
+                      {
+                        transport: native,
+                        resolveCustomHeaders: (headers) =>
+                          resolveHeaderTemplates(headers, input.headers),
+                      },
+                      observer
+                    );
+                  return observation
+                    ? observation.attempt(
+                        target,
+                        options.requestId,
+                        combined,
+                        ({ observer }) => execute(observer)
+                      )
+                    : execute();
                 }
               )
             );
           },
           sendEmbedding: (
             profileId: string,
-            request: EmbeddingRequestOptions
+            request: EmbeddingRequestOptions,
+            callContext?: CallContext
           ) => {
             if (disposed)
               return Promise.reject(
                 new DOMException("后台任务已释放", "AbortError")
               );
             const profile = profiles.find((item) => item.id === profileId);
-            if (!profile)
-              return Promise.reject(Error(`模型渠道不存在: ${profileId}`));
+            const missingProfile = () => Error(`模型渠道不存在: ${profileId}`);
             const combined = request.signal
               ? AbortSignal.any([signal, request.signal])
               : signal;
+            const options = { ...request, signal: combined };
             return track(
-              sendEmbedding(profile, { ...request, signal: combined })
+              observeCall(
+                this.ports.callLogs,
+                {
+                  operation: "embedding",
+                  requested: snapshotTarget(
+                    profileId,
+                    options.modelId,
+                    profile
+                  ),
+                  configurationRevision: snapshot.revision,
+                },
+                options,
+                callContext,
+                !!draft,
+                async (observation) => {
+                  combined.throwIfAborted();
+                  if (!profile) throw missingProfile();
+                  return sendEmbedding(profile, options, false, observation);
+                }
+              )
             );
           },
           dispose,

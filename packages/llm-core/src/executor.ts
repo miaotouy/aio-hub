@@ -93,6 +93,20 @@ export async function executeProviderWireRequest(
   const emit = (events: LlmStreamEvent[]) => {
     for (const event of events) {
       if (event.type === "usage") notifyUsage(event.usage);
+      if (
+        event.type === "partial-image" ||
+        (event.type === "part-start" && event.part.text) ||
+        ((event.type === "text-delta" ||
+          event.type === "reasoning-delta" ||
+          event.type === "part-delta") &&
+          event.delta)
+      ) {
+        try {
+          options.transportOptions.observer?.onOutput?.();
+        } catch {
+          /* diagnostic only */
+        }
+      }
       options.onEvent?.(event);
       if (event.type === "completed") completedResponse = event.response;
     }

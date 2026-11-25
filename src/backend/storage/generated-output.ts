@@ -40,7 +40,7 @@ function changed(): never {
 /** New generated output takes its directory's default permissions; only the selected target is replaced. */
 export function publishGeneratedFile(
   destination: string,
-  bytes: Uint8Array,
+  bytes: Uint8Array | AsyncIterable<Uint8Array>,
   expectedVersion: string | null,
   guard: Guard,
   signal: AbortSignal
@@ -58,7 +58,13 @@ export function publishGeneratedFile(
       const file = await fs.open(temp, "wx");
       created = true;
       try {
-        await file.writeFile(bytes);
+        if (bytes instanceof Uint8Array) await file.writeFile(bytes);
+        else
+          for await (const chunk of bytes) {
+            signal.throwIfAborted();
+            // writeFile completes partial writes before advancing the file position.
+            await file.writeFile(chunk);
+          }
         await file.sync();
       } finally {
         await file.close();

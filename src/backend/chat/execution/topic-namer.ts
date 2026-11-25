@@ -28,7 +28,10 @@ export interface TopicNamingPorts {
   getProfileById(id: string): LlmProfile | undefined;
   getThinkTagNames(): string[];
   getNodePath(session: ChatSessionDetail, leaf: string): ChatMessageNode[];
-  sendRequest(options: LlmRequestOptions): Promise<LlmResponse>;
+  sendRequest(
+    options: LlmRequestOptions,
+    context?: import("../../../shared/runtime/call-logs").CallContext
+  ): Promise<LlmResponse>;
   updateSession(
     id: string,
     updates: { name: string },
@@ -223,20 +226,27 @@ export function createTopicNamer(ports: TopicNamingPorts) {
           });
 
           const response = await awaitWithSignal(
-            sendRequest({
-              ...requestOptions,
-              signal,
-              suppressErrorLog: useStructuredOutput,
-              inspectorContext: {
-                toolName: "llm-chat",
+            sendRequest(
+              {
+                ...requestOptions,
+                signal,
+                suppressErrorLog: useStructuredOutput,
+                inspectorContext: {
+                  toolName: "llm-chat",
+                  sessionId: session.id,
+                  purpose: "regen-title",
+                },
+                messages: [
+                  { role: "system", content: TOPIC_NAMING_SYSTEM_PROMPT },
+                  { role: "user", content: finalPrompt },
+                ],
+              },
+              {
+                toolId: "llm-chat",
                 sessionId: session.id,
                 purpose: "regen-title",
-              },
-              messages: [
-                { role: "system", content: TOPIC_NAMING_SYSTEM_PROMPT },
-                { role: "user", content: finalPrompt },
-              ],
-            }),
+              }
+            ),
             signal
           );
 

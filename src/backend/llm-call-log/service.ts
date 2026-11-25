@@ -12,6 +12,8 @@ import {
   type CallLogPort,
 } from "../../llm-apis/execution/callObservation";
 import {
+  callLogRankingDimensions,
+  callLogRankingMetrics,
   callStatuses,
   retentionDays,
   type CallAttempt,
@@ -21,6 +23,9 @@ import {
   type CallLogFilter,
   type CallLogHealth,
   type CallLogPage,
+  type CallLogRanking,
+  type CallLogRankingDimension,
+  type CallLogRankingMetric,
   type CallLogSettings,
   type CallLogStats,
   type CallRecord,
@@ -141,6 +146,21 @@ function selection(query: CallLogFilter, upperId: number) {
     params.push(query.profileId);
   }
   return { where, params };
+}
+function aggregateSelection(query: CallLogFilter, upperId: number) {
+  const { where, params } = selection(query, upperId);
+  const calls = `WITH calls AS (SELECT c.* FROM ai_calls c WHERE ${where.join(" AND ")})`;
+  const attempts = `${calls}, attempts AS (
+    SELECT a.*, c.started_at AS call_start, c.model_id, c.model_name, c.tool_id
+    FROM ai_call_attempts a JOIN calls c USING(call_id)
+    ${query.profileId ? "WHERE a.profile_id = ?" : ""}
+  )`;
+  return {
+    calls,
+    attempts,
+    params,
+    attemptParams: query.profileId ? [...params, query.profileId] : params,
+  };
 }
 function view(row: Record<string, SqliteValue>): CallRecord {
   return {
@@ -365,12 +385,10 @@ export class CallLogService implements CallLogPort {
     const input = object(raw);
     const query = filter(input.filter);
     return this.run((db) => {
-      const { where, params } = selection(query, this.upper(db, input.upperId));
-      const calls = `WITH calls AS (SELECT c.* FROM ai_calls c WHERE ${where.join(" AND ")})`;
-      const attempts = `${calls}, attempts AS (SELECT a.*, c.started_at AS call_start FROM ai_call_attempts a JOIN calls c USING(call_id) ${query.profileId ? "WHERE a.profile_id = ?" : ""})`;
-      const attemptParams = query.profileId
-        ? [...params, query.profileId]
-        : params;
+      const { calls, attempts, params, attemptParams } = aggregateSelection(
+        query,
+        this.upper(db, input.upperId)
+      );
       const counts = Object.fromEntries(
         callStatuses.map((status) => [status, 0])
       ) as CallLogStats["counts"];
@@ -459,6 +477,57 @@ export class CallLogService implements CallLogPort {
           comparable: Number(totals.cache_comparable),
           knownInput: Number(totals.cache_base),
         },
+      };
+    });
+  }
+  rankings(raw: unknown): Promise<CallLogRanking> {
+    const input = object(raw);
+    const query = filter(input.filter);
+    const dimension = input.dimension as CallLogRankingDimension;
+    const metric = input.metric as CallLogRankingMetric;
+    if (
+      !callLogRankingDimensions.includes(dimension) ||
+      !callLogRankingMetrics.includes(metric)
+    )
+      throw badInput();
+    const { key, label } = {
+      modelId: { key: "model_id", label: "max(model_name)" },
+      toolId: { key: "tool_id", label: "NULL" },
+      profileId: { key: "profile_id", label: "max(profile_name)" },
+    }[dimension];
+    const usesAttempts = metric === "tokens" || dimension === "profileId";
+    // Prefer the canonical total; if it is absent, count only the known components.
+    const value =
+      metric === "count"
+        ? "count(*)"
+        : `SUM(COALESCE(total_tokens,
+      CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL
+        THEN COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) END))`;
+    return this.run((db) => {
+      const { calls, attempts, params, attemptParams } = aggregateSelection(
+        query,
+        this.upper(db, input.upperId)
+      );
+      const result = db
+        .prepare(
+          `
+        ${usesAttempts ? attempts : calls}, grouped AS (
+          SELECT ${key} AS id, ${label} AS label, ${value} AS value
+          FROM ${usesAttempts ? "attempts" : "calls"}
+          GROUP BY ${key} HAVING value IS NOT NULL
+        )
+        SELECT *, SUM(value) OVER () AS total FROM grouped
+        ORDER BY value DESC, id LIMIT 20
+      `
+        )
+        .all(...(usesAttempts ? attemptParams : params));
+      return {
+        rows: result.map((row) => ({
+          id: row.id as string | null,
+          label: row.label as string | null,
+          value: Number(row.value),
+        })),
+        total: result.length ? Number(result[0].total) : null,
       };
     });
   }

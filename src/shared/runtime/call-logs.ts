@@ -192,6 +192,22 @@ export interface CallLogStats {
     avgDurationMs: number | null;
   }>;
 }
+export const callLogRankingDimensions = [
+  "modelId",
+  "toolId",
+  "profileId",
+] as const;
+export const callLogRankingMetrics = ["tokens", "count"] as const;
+export type CallLogRankingDimension = (typeof callLogRankingDimensions)[number];
+export type CallLogRankingMetric = (typeof callLogRankingMetrics)[number];
+export interface CallLogRankingQuery extends CallLogQuery {
+  dimension: CallLogRankingDimension;
+  metric: CallLogRankingMetric;
+}
+export interface CallLogRanking {
+  rows: Array<{ id: string | null; label: string | null; value: number }>;
+  total: number | null;
+}
 export interface CallLogFacets {
   tools: Array<{ id: string; label?: string }>;
   models: Array<{ id: string; label?: string }>;
@@ -202,6 +218,7 @@ export const callLogMethods = [
   "callLogs.list",
   "callLogs.get",
   "callLogs.stats",
+  "callLogs.rankings",
   "callLogs.facets",
   "callLogs.getSettings",
   "callLogs.updateSettings",

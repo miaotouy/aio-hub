@@ -263,12 +263,103 @@ it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates
       channels: [{ id: "a", count: 1, failed: 1 }],
       cache: { comparable: 0, knownInput: 1 },
     });
+    const rankingQuery = { filter: query(), upperId: all.upperId };
+    expect(
+      await logs.rankings({
+        ...rankingQuery,
+        dimension: "modelId",
+        metric: "tokens",
+      })
+    ).toMatchObject({
+      total: 56,
+      rows: [
+        { id: "v-model", value: 33 },
+        { id: "b-model", value: 23 },
+      ],
+    });
+    expect(
+      await logs.rankings({
+        ...rankingQuery,
+        dimension: "profileId",
+        metric: "count",
+      })
+    ).toMatchObject({
+      total: 3,
+      rows: [
+        { id: "b", value: 2 },
+        { id: "a", value: 1 },
+      ],
+    });
+    expect(
+      await logs.rankings({
+        ...rankingQuery,
+        dimension: "toolId",
+        metric: "count",
+      })
+    ).toMatchObject({
+      total: 2,
+      rows: [
+        { id: "llm-chat", value: 1 },
+        { id: "translator", value: 1 },
+      ],
+    });
+    expect(
+      await logs.rankings({
+        ...rankingQuery,
+        filter,
+        dimension: "toolId",
+        metric: "tokens",
+      })
+    ).toMatchObject({
+      total: 10,
+      rows: [{ id: "translator", value: 10 }],
+    });
     expect(await logs.facets({ filter, upperId: all.upperId })).toMatchObject({
       channels: [{ id: "a" }, { id: "b" }],
     });
   } finally {
     await service.shutdown();
   }
+});
+
+it("ranks only the selected snapshot and uses the full total for a capped leaderboard", async () => {
+  const startedAt = Date.now();
+  const filter = { from: startedAt, to: startedAt + 1, sourceKind: "business" };
+  const add = (
+    i: number,
+    at = startedAt,
+    sourceKind: "business" | "diagnostic" = "business"
+  ) => {
+    logs.start({
+      id: 0,
+      callId: `call-${i}`,
+      context: { sourceKind },
+      requested: {
+        profileId: "fixture",
+        modelId: `model-${String(i).padStart(2, "0")}`,
+      },
+      operation: "chat",
+      startedAt: at,
+      outputObserved: false,
+      status: "running",
+      attemptCount: 0,
+    });
+  };
+  for (let i = 0; i < 21; i++) add(i);
+  add(21, filter.to);
+  add(22, startedAt, "diagnostic");
+  const { upperId } = await logs.list({ filter });
+  add(23);
+  const result = await logs.rankings({
+    filter,
+    upperId,
+    dimension: "modelId",
+    metric: "count",
+  });
+  expect(result.total).toBe(21);
+  expect(result.rows.map(({ id }) => id)).toEqual(
+    Array.from({ length: 20 }, (_, i) => `model-${String(i).padStart(2, "0")}`)
+  );
 });
 
 it("counts dispatched requests and keeps only safe upstream IDs on HTTP failure", async () => {
@@ -340,6 +431,16 @@ it("records diagnostic discovery and distinguishes upstream zero from missing Em
     await probe.sendModelList("b", { requestId: "discovery" });
     const business = await logs.list({
       filter: { ...query(), sourceKind: "business" },
+    });
+    expect(
+      await logs.rankings({
+        filter: query(),
+        dimension: "toolId",
+        metric: "tokens",
+      })
+    ).toEqual({
+      total: 0,
+      rows: [{ id: "knowledge-base", label: null, value: 0 }],
     });
     expect(business.rows).toMatchObject([
       {

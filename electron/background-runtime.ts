@@ -28,6 +28,7 @@ import {
   CHAT_SEARCH_METHODS,
   type ChatSearchEvent,
 } from "../src/shared/runtime/chat-search";
+import { callLogMethods } from "../src/shared/runtime/call-logs";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
 import { WORLDBOOK_METHODS } from "../src/shared/runtime/worldbooks";
 import { RECALL_WORKSPACE_METHODS } from "../src/shared/runtime/recall-workspace";
@@ -789,14 +790,7 @@ export class BackgroundRuntime {
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",
-        "callLogs.list",
-        "callLogs.get",
-        "callLogs.stats",
-        "callLogs.facets",
-        "callLogs.getSettings",
-        "callLogs.updateSettings",
-        "callLogs.clear",
-        "callLogs.export",
+        ...callLogMethods,
         "channels.getTaskInfo",
         "channels.submit",
         "channels.read",

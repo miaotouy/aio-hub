@@ -725,6 +725,7 @@ export class BackgroundRuntimeServices {
           "callLogs.list": () => logs.list(p),
           "callLogs.get": () => logs.get(p),
           "callLogs.stats": () => logs.stats(p),
+          "callLogs.rankings": () => logs.rankings(p),
           "callLogs.facets": () => logs.facets(p),
           "callLogs.getSettings": () => logs.getSettings(),
           "callLogs.updateSettings": () => logs.updateSettings(p),

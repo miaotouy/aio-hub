@@ -542,15 +542,22 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     expect(recovered.engine).toBe("bun");
     expect(recovered.pid).not.toBe(info.pid);
+    const callLogFilter = {
+      from: taskInfo.serverTime - 1000,
+      to: Date.now() + 1,
+      sourceKind: "business",
+    };
     const history = await call<
       import("../src/shared/runtime/call-logs").CallLogPage
-    >("callLogs.list", {
-      filter: {
-        from: taskInfo.serverTime - 1000,
-        to: Date.now() + 1,
-        sourceKind: "business",
-      },
-    });
+    >("callLogs.list", { filter: callLogFilter });
+    expect(
+      await call("callLogs.rankings", {
+        filter: { ...callLogFilter, requestId: completed.requestId },
+        upperId: history.upperId,
+        dimension: "modelId",
+        metric: "count",
+      })
+    ).toEqual({ total: 1, rows: [{ id: "m", label: "m", value: 1 }] });
     expect(history.rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

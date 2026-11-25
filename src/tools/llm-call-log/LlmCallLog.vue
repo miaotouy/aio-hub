@@ -1,7 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import {
   ArrowDownToLine,
@@ -38,6 +38,10 @@ import {
   type CallLogFilter,
   type CallLogHealth,
   type CallLogPage,
+  type CallLogRanking,
+  type CallLogRankingDimension,
+  type CallLogRankingMetric,
+  type CallLogRankingQuery,
   type CallLogSettings,
   type CallLogStats,
   type CallRecord,
@@ -45,6 +49,7 @@ import {
 } from "@/shared/runtime/call-logs";
 import CallLogDashboard from "./CallLogDashboard.vue";
 import CallLogDetails from "./CallLogDetails.vue";
+import CallLogRankings from "./CallLogRankings.vue";
 import {
   duration,
   number,
@@ -62,9 +67,22 @@ const root = ref<HTMLElement>();
 const pageActive = usePageActivity();
 const { width } = useElementSize(root);
 const inline = computed(() => width.value >= 1000);
-const tab = ref<"logs" | "dashboard">("logs");
-const preset = ref<"24h" | "7d" | "custom">("24h");
-const custom = ref<[number, number]>();
+type CallLogView = "logs" | "dashboard" | "rankings";
+type TimeSelection =
+  { preset: "24h" | "7d" } | { preset: "custom"; range: [number, number] };
+const defaultTime = (view: CallLogView): TimeSelection => ({
+  preset: view === "rankings" ? "7d" : "24h",
+});
+const tab = ref<CallLogView>("logs");
+const logTime = shallowRef(defaultTime("logs"));
+const rankingTime = shallowRef(defaultTime("rankings"));
+const activeTime = computed(() =>
+  tab.value === "rankings" ? rankingTime : logTime
+);
+const time = computed({
+  get: () => activeTime.value.value,
+  set: (value: TimeSelection) => (activeTime.value.value = value),
+});
 const source = ref<"business" | "diagnostic" | "all">("business");
 const tool = ref("");
 const model = ref("");
@@ -74,6 +92,11 @@ const purpose = ref("");
 const snapshot = shallowRef<{ filter: CallLogFilter; page: CallLogPage }>();
 const facets = shallowRef<CallLogFacets>();
 const stats = shallowRef<CallLogStats>();
+const rankingDimension = ref<CallLogRankingDimension>("modelId");
+const rankingMetric = ref<CallLogRankingMetric>("tokens");
+const ranking = shallowRef<CallLogRanking>();
+const rankingLoading = ref(false);
+const rankingError = ref("");
 const pageStack = ref<Array<CallLogCursor | undefined>>([undefined]);
 const pageIndex = ref(0);
 const loading = ref(false);
@@ -93,14 +116,15 @@ const draft = ref<CallLogSettings>({ enabled: true, retentionDays: 30 });
 let listVersion = 0;
 let detailVersion = 0;
 let statsVersion = 0;
+let rankingVersion = 0;
 const listNotice = computed(
-  () => (snapshot.value || tab.value === "dashboard") && error.value
+  () => (snapshot.value || tab.value !== "logs") && error.value
 );
 const rows = computed(() => snapshot.value?.page.rows ?? []);
 const safeMessage = (value: unknown, fallback: string) => {
   const e = value as { code?: string; message?: string };
   if (e?.code === "METHOD_NOT_IMPLEMENTED")
-    return "当前后台尚未提供调用日志，请重启应用后再试";
+    return "当前后台尚未提供此功能，请重启应用后再试";
   if (e?.code === "PROTOCOL_VERSION_MISMATCH")
     return "应用与后台版本不一致，请重启应用后再试";
   return /^(CALL_LOG_|EXPORT_)/.test(e?.code ?? "") && e.message
@@ -109,10 +133,11 @@ const safeMessage = (value: unknown, fallback: string) => {
 };
 function desired(): CallLogFilter | undefined {
   const now = Date.now();
+  const selected = time.value;
   const range =
-    preset.value === "custom"
-      ? custom.value
-      : [now - (preset.value === "24h" ? 1 : 7) * 86_400_000, now + 1];
+    selected.preset === "custom"
+      ? selected.range
+      : [now - (selected.preset === "24h" ? 1 : 7) * 86_400_000, now + 1];
   if (!range || range[1] <= range[0]) return;
   return {
     from: range[0],
@@ -164,6 +189,47 @@ async function loadStats(current = snapshot.value) {
       statsError.value = safeMessage(failure, "暂时无法读取统计，请重试");
   }
 }
+async function loadRankings() {
+  const current = snapshot.value;
+  if (!current) return;
+  const version = ++rankingVersion;
+  rankingLoading.value = true;
+  rankingError.value = "";
+  try {
+    const query: CallLogRankingQuery = {
+      filter: current.filter,
+      upperId: current.page.upperId,
+      dimension: rankingDimension.value,
+      metric: rankingMetric.value,
+    };
+    const result = await bridge.call<CallLogRanking>(
+      "callLogs.rankings",
+      query
+    );
+    if (version === rankingVersion) ranking.value = result;
+  } catch (failure) {
+    if (version === rankingVersion)
+      rankingError.value = safeMessage(failure, "暂时无法读取排行榜，请重试");
+  } finally {
+    if (version === rankingVersion) rankingLoading.value = false;
+  }
+}
+watch(
+  [tab, () => snapshot.value?.filter, rankingDimension, rankingMetric],
+  (
+    [view, filter, dimension, metric],
+    [, , previousDimension, previousMetric]
+  ) => {
+    if (!filter || dimension !== previousDimension || metric !== previousMetric)
+      ranking.value = undefined;
+    if (view === "rankings" && filter) void loadRankings();
+    else {
+      ++rankingVersion;
+      rankingLoading.value = false;
+      rankingError.value = "";
+    }
+  }
+);
 async function loadFacets(current: NonNullable<typeof snapshot.value>) {
   try {
     const options = await bridge.call<CallLogFacets>("callLogs.facets", {
@@ -183,7 +249,7 @@ async function refresh(exact?: CallLogFilter) {
   const same =
     previous &&
     filterIdentity(previous) === filterIdentity(filter) &&
-    (preset.value !== "custom" || previous.from === filter.from);
+    (time.value.preset !== "custom" || previous.from === filter.from);
   if (!same) {
     snapshot.value = undefined;
     stats.value = undefined;
@@ -276,9 +342,13 @@ function select(row: CallRecord) {
   selected.value = row.callId;
   void loadDetail(row.callId);
 }
+function switchView(view: CallLogView) {
+  const previous = time.value;
+  tab.value = view;
+  if (time.value !== previous) void refresh();
+}
 function reset() {
-  preset.value = "24h";
-  custom.value = undefined;
+  time.value = defaultTime(tab.value);
   source.value = "business";
   tool.value = model.value = channel.value = status.value = purpose.value = "";
   void refresh();
@@ -286,27 +356,33 @@ function reset() {
 function drill(update: Partial<CallLogFilter>) {
   const current = snapshot.value?.filter;
   if (!current) return;
+  const selectedTime = time.value;
   tab.value = "logs";
-  if (update.from !== undefined && update.to !== undefined) {
-    preset.value = "custom";
-    custom.value = [update.from, update.to];
-  }
+  time.value =
+    update.from !== undefined && update.to !== undefined
+      ? { preset: "custom", range: [update.from, update.to] }
+      : selectedTime;
   if (update.toolId !== undefined) tool.value = update.toolId;
   if (update.modelId !== undefined) model.value = update.modelId;
   if (update.profileId !== undefined) channel.value = update.profileId;
   if (update.status !== undefined) status.value = update.status;
   void refresh({ ...current, ...update });
 }
-function changeTime(value: typeof preset.value) {
-  const initial = snapshot.value?.filter ?? desired();
-  preset.value = value;
-  if (value === "custom") {
-    if (initial) custom.value = [initial.from, initial.to];
-  } else void refresh();
+function changeTime(preset: TimeSelection["preset"]) {
+  if (preset === "custom") {
+    const initial = snapshot.value?.filter ?? desired();
+    if (initial) time.value = { preset, range: [initial.from, initial.to] };
+  } else {
+    time.value = { preset };
+    void refresh();
+  }
 }
 function setCustom(value: unknown) {
   if (!Array.isArray(value) || value.length !== 2) return;
-  custom.value = [Number(value[0]), Number(value[1])];
+  time.value = {
+    preset: "custom",
+    range: [Number(value[0]), Number(value[1])],
+  };
   void refresh();
 }
 async function openManager() {
@@ -430,15 +506,22 @@ onMounted(() => void refresh());
         <button
           :class="{ active: tab === 'logs' }"
           :aria-pressed="tab === 'logs'"
-          @click="tab = 'logs'"
+          @click="switchView('logs')"
         >
           使用日志</button
         ><button
           :class="{ active: tab === 'dashboard' }"
           :aria-pressed="tab === 'dashboard'"
-          @click="tab = 'dashboard'"
+          @click="switchView('dashboard')"
         >
           数据看板
+        </button>
+        <button
+          :class="{ active: tab === 'rankings' }"
+          :aria-pressed="tab === 'rankings'"
+          @click="switchView('rankings')"
+        >
+          排行榜
         </button>
       </nav>
       <div class="toolbar-actions">
@@ -458,7 +541,7 @@ onMounted(() => void refresh());
     <div class="filters">
       <label
         >时间范围<el-select
-          :model-value="preset"
+          :model-value="time.preset"
           size="small"
           aria-label="时间范围"
           @change="changeTime"
@@ -468,9 +551,9 @@ onMounted(() => void refresh());
             label="自定义范围"
             value="custom" /></el-select
       ></label>
-      <label v-if="preset === 'custom'" class="dates"
+      <label v-if="time.preset === 'custom'" class="dates"
         >起止时间<el-date-picker
-          :model-value="custom?.map(String) as [string, string] | undefined"
+          :model-value="[String(time.range[0]), String(time.range[1])]"
           type="datetimerange"
           value-format="x"
           range-separator="至"
@@ -606,10 +689,23 @@ onMounted(() => void refresh());
       <CallLogDashboard
         :stats="stats"
         :channel-filtered="!!channel"
-        @logs="tab = 'logs'"
+        @logs="switchView('logs')"
         @status="(status) => drill({ status })"
         @time="(from, to) => drill({ from, to })"
         @group="(key, value) => drill({ [key]: value })"
+      />
+    </div>
+    <div v-else-if="tab === 'rankings'" class="dashboard-scroll">
+      <div v-if="rankingError" class="notice danger">
+        {{ rankingError }}
+        <el-button size="small" @click="loadRankings()">重试</el-button>
+      </div>
+      <CallLogRankings
+        v-model:dimension="rankingDimension"
+        v-model:metric="rankingMetric"
+        :ranking="ranking"
+        :loading="rankingLoading || loading"
+        @group="(key, id) => drill({ [key]: id })"
       />
     </div>
     <div v-else class="workspace" :class="{ inline }">

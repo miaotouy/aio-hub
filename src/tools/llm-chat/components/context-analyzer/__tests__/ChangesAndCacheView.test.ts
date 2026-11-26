@@ -269,6 +269,13 @@ describe("limited snapshot details", () => {
       ];
       const left = records[0].messages[0].parts[0];
       const right = records[1].messages[0].parts[0];
+      if (state === "redacted") {
+        // Existing snapshots retain the preview saved at request time.
+        for (const part of [left, right]) {
+          part.textState = "redacted";
+          part.textPreview = "name: [邮箱]";
+        }
+      }
       expect(left.contentHash).not.toBe(right.contentHash);
       expect(left.textState).toBe(state);
       expect(left.textPreview).toBe(right.textPreview);

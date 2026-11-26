@@ -615,7 +615,7 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 ## 7. 数据持久化
 
-请求记录的采集开关与去敏文本预览设置由 Bun 的 `RequestSnapshotSettingsRepository` 保存；分析器使用版本化编辑投影，跨窗口更新保留未保存草稿，冲突时提供原命令重试和重新加载。正式模型执行从同一仓储读取已保存配置，设置文件随配置归档协调。详见 [`data-persistence.md`](./docs/architecture/data-persistence.md#4-请求记录与采集设置)。
+请求记录的采集开关与文本预览设置由 Bun 的 `RequestSnapshotSettingsRepository` 保存；分析器使用版本化编辑投影，跨窗口更新保留未保存草稿，冲突时提供原命令重试和重新加载。正式模型执行从同一仓储读取已保存配置，设置文件随配置归档协调。详见 [`data-persistence.md`](./docs/architecture/data-persistence.md#4-请求记录与采集设置)。
 
 为了性能和数据安全，聊天会话、智能体配置和用户档案均采用**分离式存储策略**，但它们的存储所有者不同。
 

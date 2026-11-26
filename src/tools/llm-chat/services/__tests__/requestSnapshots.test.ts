@@ -142,20 +142,28 @@ describe("request projections and comparison", () => {
     expect(JSON.stringify(before)).not.toContain("private text");
     expect(JSON.stringify(before)).not.toContain("AAAA");
   });
-  it("redacts recognised private content before applying UTF-8 preview limits", async () => {
+  it("preserves message text verbatim and keeps long previews bounded", async () => {
     const text =
-      "Bearer test.secret abc@example.com C:\\Users\\Owner\\secret.txt https://name:password@example.com?api_key=private&keep=yes";
+      "abc@example.com +1 (202) 555-0142 C:\\Users\\Owner\\notes.txt https://EXAMPLE.com";
+    const protocolLikeText =
+      "Bearer test.secret https://name:password@example.com?api_key=private&keep=yes data:image/png;base64,YWJj";
     const projected = await projectSnapshot(
-      wire({ messages: [{ role: "user", content: text }] }),
+      wire({
+        messages: [
+          { role: "user", content: text },
+          { role: "assistant", content: protocolLikeText },
+        ],
+      }),
       true
     );
-    const part = projected.messages[0].parts[0];
-    expect(part.textState).toBe("redacted");
-    expect(part.textPreview).toContain("[邮箱]");
-    expect(part.textPreview).toContain("[本机路径]");
-    expect(part.textPreview).not.toContain("test.secret");
-    expect(part.textPreview).not.toContain("name:password");
-    expect(part.textPreview).not.toContain("api_key=private");
+    expect(projected.messages[0].parts[0]).toMatchObject({
+      textState: "full",
+      textPreview: text,
+    });
+    expect(projected.messages[1].parts[0]).toMatchObject({
+      textState: "full",
+      textPreview: protocolLikeText,
+    });
     const long = await projectSnapshot(
       wire({ messages: [{ role: "user", content: "汉".repeat(40000) }] }),
       true

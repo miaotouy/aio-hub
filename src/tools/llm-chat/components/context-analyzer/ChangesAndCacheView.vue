@@ -118,7 +118,7 @@
             />
             <el-switch
               v-model="snapshotSettings.saveTextPreview"
-              active-text="保存去敏文本预览"
+              active-text="保存文本预览"
               :disabled="
                 savingSettings ||
                 !snapshotSettingsState.ready.value ||
@@ -155,7 +155,7 @@
               >
             </div>
             <p class="settings-desc">
-              摘要记录结构、来源与用量；文本预览从开启后的新请求生效，可读内容仍可能包含私人语境。
+              文本预览保留发送给模型的正文，用于差异对比。设置从下次发送生效。
             </p>
             <p class="settings-meta">
               轨迹摘要随会话保留。详细快照最多保留 10 次发送，共 4 MiB。
@@ -655,9 +655,9 @@
         <div v-else-if="previewMissing" class="preview-guide">
           <el-icon class="guide-icon"><InfoFilled /></el-icon>
           <div class="guide-text">
-            <p class="guide-title">已精确定位变化位置，但未保存具体文本</p>
-            <p class="guide-desc">
-              当前内容块的文本预览未留存。开启「保存去敏文本预览」后，新发送的请求可在此高亮显示具体差异。
+            <p class="guide-title">当前内容块没有可用的文本预览</p>
+            <p v-if="!snapshotSettings.saveTextPreview" class="guide-desc">
+              开启文本预览后，新请求可在此对比正文。
             </p>
             <el-button
               v-if="!snapshotSettings.saveTextPreview"
@@ -1292,7 +1292,7 @@ const previewNotice = computed(() => {
   if (states.includes("truncated"))
     notes.push("预览已截断，差异仅覆盖留存文本");
   if (states.includes("redacted"))
-    notes.push("预览已去敏，部分原始差异可能已隐藏");
+    notes.push("预览中有内容被隐藏，差异以可见文本为准");
   if ((part.left?.textPreview ?? "") === (part.right?.textPreview ?? ""))
     notes.push("内容块已变化，当前留存预览一致");
   return notes.join("；");

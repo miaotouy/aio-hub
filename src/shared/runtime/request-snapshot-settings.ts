@@ -6,7 +6,7 @@ export interface RequestSnapshotSettings {
 }
 export const defaultRequestSnapshotSettings = (): RequestSnapshotSettings => ({
   enabled: true,
-  saveTextPreview: false,
+  saveTextPreview: true,
 });
 export function normalizeRequestSnapshotSettings(
   value: unknown,

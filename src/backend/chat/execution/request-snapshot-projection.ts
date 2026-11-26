@@ -30,7 +30,7 @@ export async function snapshotHash(value: unknown): Promise<string> {
   ).join("");
 }
 
-/** Apply to every human-readable persisted field. Full hashes always precede this step. */
+/** Filter diagnostic labels, macro output and structured previews. */
 export function redactSnapshotText(text: string): string {
   return text
     .replace(/data:[^\s;]+;base64,[a-z0-9+/=]+/gi, "[媒体内容]")
@@ -76,15 +76,16 @@ export function limitUtf8(text: string, bytes: number): string {
 }
 function preview(
   text: string,
-  enabled: boolean
+  enabled: boolean,
+  isMessageText: boolean
 ): Pick<SnapshotContentPart, "textPreview" | "textState"> {
   if (!enabled) return { textState: "omitted" };
-  const redacted = redactSnapshotText(text);
+  const projected = isMessageText ? text : redactSnapshotText(text);
   const truncated = utf8.encode(text).byteLength > 64 * 1024;
   return {
-    textPreview: truncated ? limitUtf8(redacted, 16 * 1024) : redacted,
+    textPreview: truncated ? limitUtf8(projected, 16 * 1024) : projected,
     textState:
-      redacted !== text ? "redacted" : truncated ? "truncated" : "full",
+      projected !== text ? "redacted" : truncated ? "truncated" : "full",
   };
 }
 function object(value: unknown): Record<string, unknown> {
@@ -147,7 +148,7 @@ async function parts(
             : typeof obj.thinking === "string"
               ? obj.thinking
               : undefined;
-      // Tool/reasoning JSON is shown only through the same privacy filter; binary blocks stay digests.
+      // Structured tool/reasoning data uses the diagnostic filter; binary blocks stay digests.
       const readable =
         text ??
         (/tool|function|reasoning/.test(kind)
@@ -160,7 +161,7 @@ async function parts(
         ...(readable !== undefined
           ? {
               charLength: (text ?? stableJson(item)).length,
-              ...preview(readable, enabled),
+              ...preview(readable, enabled, text !== undefined),
               ...(text === undefined && stableJson(item) !== readable && enabled
                 ? { textState: "redacted" as const }
                 : {}),

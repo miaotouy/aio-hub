@@ -33,9 +33,10 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 it("reads defaults without a settings write and preserves exact legacy bytes and unknown fields on first accepted edit", async () => {
-  expect((await repository.read()).config).toEqual(config());
+  expect((await repository.read()).config).toEqual(config(true, true));
   await expect(fs.stat(file())).rejects.toMatchObject({ code: "ENOENT" });
-  const raw = '\uFEFF{ "enabled":false, "future":{"keep":true} }\r\n';
+  const raw =
+    '\uFEFF{ "enabled":false, "saveTextPreview":false, "future":{"keep":true} }\r\n';
   await fs.mkdir(path.dirname(file()), { recursive: true });
   await fs.writeFile(file(), raw);
   expect((await repository.read()).config).toEqual(config(false));
@@ -55,7 +56,7 @@ it("serializes concurrent editors and deduplicates live retries before reopening
       other.save({
         ...input,
         operationId: crypto.randomUUID(),
-        config: config(true, true),
+        config: config(true, false),
       }),
     ]);
     expect(edits[0].status).toBe("fulfilled");
@@ -64,7 +65,7 @@ it("serializes concurrent editors and deduplicates live retries before reopening
       reason: { code: "REQUEST_SNAPSHOT_SETTINGS_CONFLICT" },
     });
     const receipt = await repository.save(input);
-    await repository.save(await command(config(true, true)));
+    await repository.save(await command(config(true, false)));
     expect(await repository.save(input)).toEqual(receipt);
     await expect(
       repository.save({ ...input, config: config() })
@@ -76,7 +77,7 @@ it("serializes concurrent editors and deduplicates live retries before reopening
     await expect(repository.save(input)).rejects.toMatchObject({
       code: "REQUEST_SNAPSHOT_SETTINGS_CONFLICT",
     });
-    expect((await repository.read()).config).toEqual(config(true, true));
+    expect((await repository.read()).config).toEqual(config(true, false));
   } finally {
     await other.shutdown();
   }

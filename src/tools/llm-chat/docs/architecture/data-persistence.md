@@ -53,7 +53,7 @@
 
 ## 4. 请求记录与采集设置
 
-- **采集配置**：Bun 的 `RequestSnapshotSettingsRepository` 持有 `llm-chat/request-snapshot-settings.json`，通过 `snapshotSettings.read`／`snapshotSettings.save` 提供摘要采集与去敏文本预览开关。缺失字段采用现有默认值，读取过程保持原文件；首次接受保存前备份完整旧字节，保留未知兼容字段。损坏文件保留原样并返回可处理错误。
+- **采集配置**：Bun 的 `RequestSnapshotSettingsRepository` 持有 `llm-chat/request-snapshot-settings.json`，通过 `snapshotSettings.read`／`snapshotSettings.save` 提供请求记录与文本预览开关。两项默认开启，已保存的选择继续生效。缺失字段采用默认值，读取过程保持原文件；首次接受保存前备份完整旧字节，保留未知兼容字段。损坏文件保留原样并返回可处理错误。
 - **保存与投影**：保存携带预期修订与操作身份，串行校验并原子发布；重复命令返回原回执，旧修订提示重新加载。`request-snapshot-settings://changed` 由两种宿主广播。分析器先订阅再读取，干净投影跟随已保存配置；未保存编辑和待确认命令保留原修订。保存错误在设置面板内展示，可重试原命令或重新加载。
 - **正式执行**：生产单节点执行从同一后台仓储读取采集设置；窗口草稿在保存接受后才进入新请求。关闭记录时跳过新的诊断采集，已保存的会话记录继续由 Session 仓储管理。
 - **备份与恢复**：采集设置加入通用配置文件归档作用域，导入期间排空文件操作并校验还原内容，恢复后广播失效通知。后台退出等待文件队列收尾。

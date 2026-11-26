@@ -398,10 +398,7 @@ export function parseGoogleGenerateContentResponseValue(
   throwGoogleError(root);
   const candidate = asObject(readArray(root.candidates)?.[0]);
   if (!candidate) {
-    const feedback = asObject(root.promptFeedback);
-    const blockReason = readString(feedback?.blockReason);
-    if (blockReason)
-      throw new Error(`Google GenerateContent blocked: ${blockReason}`);
+    throwIfGooglePromptBlocked(root);
     throw new Error("Google GenerateContent response has no candidate");
   }
 
@@ -599,7 +596,10 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
       events.push({ type: "usage", usage: this.usage! });
     }
     const candidate = asObject(readArray(root.candidates)?.[0]);
-    if (!candidate) return events;
+    if (!candidate) {
+      throwIfGooglePromptBlocked(root);
+      return events;
+    }
     const finishReason = readString(candidate.finishReason);
     if (finishReason) this.finishReason = mapGoogleFinishReason(finishReason);
     const annotations = parseGroundingAnnotations(candidate.groundingMetadata);
@@ -725,6 +725,11 @@ function mapGoogleFinishReason(reason: string | undefined) {
     OTHER: "stop",
   };
   return map[reason] ?? "stop";
+}
+
+function throwIfGooglePromptBlocked(root: JsonObject): void {
+  const reason = readString(asObject(root.promptFeedback)?.blockReason);
+  if (reason) throw new Error(`Google GenerateContent blocked: ${reason}`);
 }
 
 function throwGoogleError(root: JsonObject): void {

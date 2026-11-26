@@ -27,6 +27,17 @@ function createRequest(overrides: Partial<LlmRequest> = {}): LlmRequest {
 }
 
 describe("Google GenerateContent provider adapter", () => {
+  it("reports a blocked prompt from a candidate-free SSE event", () => {
+    const decoder = new GoogleGenerateContentStreamDecoder();
+    const blocked = { promptFeedback: { blockReason: "SAFETY" } };
+    const bytes = new TextEncoder().encode(
+      `data: ${JSON.stringify(blocked)}\n\n`
+    );
+    expect(() => decoder.push(bytes)).toThrow(
+      "Google GenerateContent blocked: SAFETY"
+    );
+  });
+
   it.each(["gemini", "vertexai"] as const)(
     "sends Gemini 4 reasoning effort as thinkingLevel through %s",
     (provider) => {
@@ -515,6 +526,8 @@ describe("Google GenerateContent provider adapter", () => {
             finishReason: "STOP",
           },
         ],
+      },
+      {
         usageMetadata: {
           promptTokenCount: 5,
           candidatesTokenCount: 3,
@@ -537,6 +550,16 @@ describe("Google GenerateContent provider adapter", () => {
 
     expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "分析" },
+      { type: "text-delta", delta: "结果" },
+      { type: "tool-output" },
+      {
+        type: "tool-call",
+        toolCall: {
+          id: "server-call-2",
+          type: "function",
+          function: { name: "lookup", arguments: '{"q":"aio"}' },
+        },
+      },
       {
         type: "usage",
         usage: {
@@ -549,16 +572,6 @@ describe("Google GenerateContent provider adapter", () => {
           promptTokens: 5,
           completionTokens: 3,
           totalTokens: 8,
-        },
-      },
-      { type: "text-delta", delta: "结果" },
-      { type: "tool-output" },
-      {
-        type: "tool-call",
-        toolCall: {
-          id: "server-call-2",
-          type: "function",
-          function: { name: "lookup", arguments: '{"q":"aio"}' },
         },
       },
       {

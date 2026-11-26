@@ -152,6 +152,8 @@ export interface AgentRecallSettings {
  * 工具调用配置
  */
 export interface ToolCallConfig {
+  /** Format used to deliver enabled tools to the model. Unset keeps VCP text. */
+  formatMode?: import("../chat/tool-delivery").ChatToolFormatMode;
   enabled: boolean;
   skillAccess?: import("../skills/agent-access").AgentSkillAccess;
   /**

@@ -373,6 +373,12 @@ sequenceDiagram
 3. **迭代循环**: 如果存在工具调用，将结果格式化后追加到上下文，再次请求 LLM，直到无工具调用或达到 `maxIterations`。
 4. **元数据记录**: 工具调用的请求和结果会记录在消息节点的 `metadata.toolCallsRequested` 和 `metadata.toolCall` 中；来源、实际策略、降级原因等审计信息写入 `resultMetadata`。
 
+桌面聊天的「模型原生」覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini generateContent。后台从同一份已启用的方法目录生成函数声明，模型返回结构化调用后转入共用的审批与执行链。调用、结果和 Provider 重放数据成组保存在工具节点上；同一渠道和模型重新打开会话后按原顺序回传。启用方式及后续协议范围见[原生工具调用计划](../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md#第-1-批实现记录)。
+
+### 工具投递与执行归属
+
+桌面聊天在受理生成时固定本轮投递方式，上下文预览使用同一解析器。「自动」优先在已确认归属、适配器支持续轮且模型启用工具能力的物理渠道上投递原生工具。VCP 文本后端收到 AIO 的文本定义后负责解析与分派；选择「上游自管」时只保留预设中的上游占位符。手工加入的厂商工具声明字段在文本与上游自管路径收起，避免同轮投递两套调用格式。工具宏与本轮决策可在上下文分析器核对。
+
 ## 7. 测试界面 (ToolCallingTester)
 
 [`ToolCallingTester.vue`](ToolCallingTester.vue) 提供三个调试面板：

@@ -1,7 +1,7 @@
 # LLM 原生工具调用适配修补与编排设计
 
-> 状态：渠道工具处理声明、Azure 与 Provider Adapter A1–A3 codec/config/diagnostics 修补已完成；`llm-chat` 原生工具编排后置至下一版本周期
-> 更新日期：2026-08-09
+> 状态：桌面第 3 批已实现。OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini generateContent 支持原生调用和会话重放；已接入自动投递和请求预览，待真实渠道走查。
+> 更新日期：2026-11-26
 > 影响范围：`packages/llm-core`、`src/llm-apis`、`src/tools/llm-chat`、`src/tools/tool-calling`、`src/tools/agent-manager`
 
 ## 1. 背景
@@ -115,13 +115,11 @@ VCP Connector 还支持 AIO 与 VCP 服务器双向暴露工具和 WebSocket `ex
 
 ### 4.3. 聊天层断点
 
-当前最直接的断点如下：
+2026-11-26 开工前复核：桌面 Facade 已能传递 `tool` 角色和调用 ID。以下为开工前的后台聊天链路断点，第 1 批处理第 1、3 项，会话重放留在第 2 批：
 
-1. `useToolCallOrchestrator` 只把 `response.content` 交给工具周期，不消费 `response.toolCalls`。
-2. 会话上下文仍以文本工具调用为中心，没有为原生 assistant tool call 和 tool result 建立完整重放契约。
-3. 桌面 `LlmMessage.role` 只允许 `system | user | assistant`，而共享 Core 已允许 `tool`。
-4. 原生调用只有诊断，没有审批、执行、状态更新和续轮入口。
-5. Adapter 单测覆盖 wire format，但没有 `llm-chat` 原生工具端到端编排测试。
+1. `src/backend/chat/execution/chat-orchestrator.ts` 通过 `parseRequests` 从正文取调用，`src/backend/chat/tool-cycle-runtime.ts` 接入 VCP 文本解析。只有结构化 `toolCalls` 的响应还进不了这条审批和执行链。
+2. `src/backend/chat/pipeline/processors/session-loader.ts` 从会话节点恢复发送历史。原生调用还需要把 assistant 调用、逐项结果与 Provider 重放数据一并还原，重新打开会话后才能接着聊。
+3. 现有 Adapter 契约测试覆盖协议编解码；后台从模型响应走到工具执行、再发第二次请求的行为仍待接通。
 
 ### 4.4. VCP 后端 + AIO 前端的实际工具链
 
@@ -602,12 +600,45 @@ interface UnifiedToolResult {
 
 - **已完成：Azure OpenAI 运行时 Adapter 修补。** Azure 已注册到桌面 Adapter 分发，覆盖 deployment URL、`api-version`、`api-key` 鉴权和 Chat / Embedding facade；对应变更已在此前的 `28d48741e` 提交中完成。
 - **已完成：渠道工具处理声明。** `LlmProfile.toolHandling` 已可持久化、导入导出和在设置页编辑；`llm-chat` 以显式声明优先、同主机启发式兼容旧 Profile 的方式，决定文本工具调用是否由 AIO 本地消费。该实现只解决路由归属，不替代 Provider codec 或原生多轮编排。
-- **完成：A1 统一契约与诊断。** 桌面 `LlmMessage` 已对齐 Core 的 `developer` / `tool` 角色、`name`、`toolCallId`、消息 metadata 和工具结果函数名；OpenAI、Responses、Anthropic、Gemini、Cohere Facade 会将这些字段传入 Core。Inspector 现以**最终编码后的上游请求 JSON**记录是否实际携带原生工具和声明数，保留完整原始响应（包括停止原因与原始调用字段），并展示 Adapter 归一化后的停止原因、函数调用和正文 VCP 标记；共享 Core 还提供跨 OpenAI、Anthropic、Gemini、Cohere 的 Tool IR fixture 与编码契约测试。Provider replay state 的聊天会话承载属于下述工作线二，已后置。
+- **完成：A1 统一契约与诊断。** 桌面 `LlmMessage` 已对齐 Core 的 `developer` / `tool` 角色、`name`、`toolCallId`、消息 metadata 和工具结果函数名；OpenAI、Responses、Anthropic、Gemini、Cohere Facade 会将这些字段传入 Core。Inspector 现以**最终编码后的上游请求 JSON**记录是否实际携带原生工具和声明数，保留完整原始响应（包括停止原因与原始调用字段），并展示 Adapter 归一化后的停止原因、函数调用和正文 VCP 标记；共享 Core 还提供跨 OpenAI、Anthropic、Gemini、Cohere 的 Tool IR fixture 与编码契约测试。Provider replay state 的聊天会话承载列入工作线二第 2 批。
 - **完成：A2 codec/config 修补。** OpenAI Chat 已能编码 assistant `tool_calls` 与顶层 `role: "tool"` 续轮；OpenAI Responses 已能将顶层工具结果编码为 `function_call_output`，且不会覆盖调用方 metadata。Ollama 现明确使用 OpenAI-Compatible Chat / Completions / Embeddings 端点和 URL 预览，保留原生 `api/tags` 模型发现，并声明 `tools` / `toolChoice` 能力与模型负向能力过滤测试；聊天层执行—结果续轮仍属于工作线二。
 - **部分完成：A3 codec 修补。** Gemini 已在工具调用与结果回传中同时保留函数调用 ID 和函数名，流式聚合不再覆盖上游真实 ID；Cohere 已能编码 assistant `tool_calls` 以及并行调用逐条对应的 `role: "tool"` 结果消息。Gemini、Cohere、Anthropic 和 Vertex 的相关 Adapter 回归测试已通过；完整原生多轮端到端验证仍待工作线二。
-- **后置：工作线二与 A4。** 用户明确决定将 `llm-chat` 的原生 Tool Call 检测、审批、执行、结果续轮、多轮会话 replay state，以及 Gemini Interactions / Bedrock Converse 评估一并留到**下一版本周期**；本次在 A1 完成后停止，不进入聊天编排改造。
+- **2026-08-09 阶段收口：** 当时暂停聊天编排；本期顺序如下。A4 的两个新协议仍按渠道需求单独评估。
 
 ## 11. 工作线二：原生工具编排
+
+### 本期施工顺序（2026-11-26）
+
+| 批次 | 交付内容 | 可观察结果 |
+| --- | --- | --- |
+| 1 · OpenAI Chat 纵向闭环 | 先接显式 `native`：从 Agent 已启用的方法生成声明并映射回工具／方法；依据渠道声明和模型能力选择唯一格式。在后台生成链传递结构化调用，复用工具周期的审批、执行和轮次上限，把结果交给现有 Chat codec 续轮。 | 用一个只读工具走通：模型只返回调用 → 按 Agent 策略审批 → 执行一次 → 下一请求按原调用 ID 带回结果 → 得到最终正文。拒绝时工具不会运行；已有 VCP 会话沿用原路径。 |
+| 2 · 历史重放与协议覆盖 | 将调用、结果和必要的 Provider 重放数据接入会话节点及历史装配；接通 Responses、Anthropic、Gemini，按实际差异补 codec。 | 同轮的正文与调用都保留；并行结果按调用 ID 配对；保存并重新打开会话后，继续对话能还原调用顺序和签名。 |
+| 3 · 自动选择与预览 | 按 §8 接入 `auto`、渠道冲突提示和实发预览，沿用 VCP 分布式与上游自管的执行归属。 | 能看清所选格式及冲突处理方式；同一轮只投递一种工具格式，已由上游消费的调用不会再次在本地执行。 |
+
+#### 第 1 批实现记录
+
+- 在「智能体 → 工具调用 → 工具投递」选择「模型原生」。模型需启用工具调用能力，渠道需走 Chat Completions，并在「工具调用通道」中选择「透明代理，AIO 消费原生调用」。原有智能体继续默认使用 VCP 文本。上游消费工具的渠道与显式原生模式冲突时会在发起模型请求前提示调整。
+- 原生声明沿用后台工具发现和方法开关。发送时收起 `{{tools}}`、`{{tool_usage}}` 的文本定义与协议说明，保留 `{{tool_context}}` 的实时上下文。手写进角色设定的 VCP 调用说明需自行移除。
+- 同一次生成内，后台将模型返回的调用交给现有审批和工具执行链。后续请求按调用 ID 带回结果；仅有调用的 assistant 消息使用 `content: null`。全部拒绝时沿用现有停止策略。聊天节点保留正文与工具状态供查看，本批验证覆盖文本工具结果；持久化的原生历史重放和更完整的结果格式列入第 2 批。
+
+#### 第 2 批进展：OpenAI Responses
+
+- 沿用「模型原生」选项。模型使用 Responses 协议，启用工具调用能力，并将渠道设置为「透明代理，AIO 消费原生调用」。
+- 同一次生成的后续请求按原顺序回传 `response.output` 中的正文、推理状态和函数调用，再逐项附上以 `call_id` 配对的 `function_call_output`。关闭服务端存储时，请求携带 `reasoning.encrypted_content` 以供续轮；函数声明使用 `strict: false`，保留工具参数原有的可选性。
+
+#### 第 2 批收口：会话重放、Anthropic 与 Gemini
+
+- 工具结果节点保存成组的调用、结果和 Provider 重放数据。以同一渠道、模型和协议重新打开会话后，请求按历史位置恢复完整组；上下文裁剪以整组为单位。切换目标、修改正文或缺少配对节点时，保留可发送的文本历史。
+- Anthropic 回传有序内容块及签名，多个 `tool_result` 置于同一条 user 消息。Gemini 保留原始 `functionCall` 部分及 `thoughtSignature`，按原顺序回传 `functionResponse`；模型提供的 ID 原样回传，缺省 ID 时按调用顺序配对。
+- 「模型原生」沿用渠道的显式声明和模型工具能力开关。VCP 文本仍为默认投递方式。
+
+#### 第 3 批实现记录：自动投递与请求预览
+
+- 「智能体 → 工具调用 → 工具投递」增加「自动」「上游自管」。自动模式在已声明由 AIO 消费调用的直连或透明代理上，根据协议续轮支持和模型工具能力选择原生。尚未确认归属的渠道沿用 VCP 文本并提示确认；虚拟渠道沿用成员归属一致性检查，暂走文本投递。
+- VCP 文本后端保留 AIO 文本提示，VCP 负责解析和分派，聊天端跳过本地工具循环。显式选择文本或自动时，需在「渠道与模型」确认本轮所用工具和方法全部注册。旧智能体未设置投递方式且注册情况未确认时，保留文本路由并提示核对；明确部分注册或未注册时提示修正。只使用上游工具时选择「上游自管」，预设里的 VCP 占位符照常发送。
+- 发送与预览使用同一份投递决策。渠道冲突在受理发送前提示；上下文分析器的「请求预览」显示执行归属、决策依据和标准化的原生声明，实发轨迹随请求快照保存本轮决策。厂商字段编码仍由各自适配器负责。
+- 文本保底提示使用 `{{tool_prompt}}` 汇总工具定义和用法说明；实时上下文继续沿用现有放置策略。旧预设的 `{{tools}}` 与 `{{tool_usage}}` 继续可用。切到原生时收起 AIO 的文本工具定义和格式说明，保留运行时上下文。
+- 注册状态本批采用渠道里的用户确认；自动探测、与 VCP 握手校验具体方法以及扩展 Provider 协议留待后续。
 
 ### 11.1. 目标架构
 

@@ -1,0 +1,155 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ToolCallConfig } from "../../../shared/agents/types";
+import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
+import type { ChatToolDelivery } from "../../../shared/chat/tool-delivery";
+import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
+import type { LlmProfile } from "../../../types/llm-profiles";
+import { validateVirtualChatTools } from "../../../utils/llm-virtual-profile";
+import {
+  createNativeToolPlan,
+  resolveNativeToolAdapter,
+  type NativeToolPlan,
+} from "./native-tools";
+
+export interface ChatToolPlan {
+  delivery: ChatToolDelivery;
+  isVcpTextChannel: boolean;
+  native?: NativeToolPlan;
+}
+
+/** Resolve once against the accepted target. Preview uses the same decision and declarations. */
+export function resolveChatToolPlan({
+  profile,
+  profiles,
+  modelId,
+  config,
+  vcpWsUrl,
+  discover,
+}: {
+  profile: LlmProfile;
+  profiles: LlmProfile[];
+  modelId: string;
+  config?: ToolCallConfig;
+  vcpWsUrl?: string;
+  discover: () => ToolDefinitionInput[];
+}): ChatToolPlan {
+  const channel = resolveChannelToolHandling(profile, vcpWsUrl);
+  const { isVcpTextChannel, handling, source } = channel;
+  const reason = channel.evidence.join("；");
+  const plan = (
+    transport: ChatToolDelivery["transport"],
+    detail?: Pick<ChatToolDelivery, "warning" | "conflict">
+  ): ChatToolPlan => ({
+    delivery: { transport, reason, ...detail },
+    isVcpTextChannel,
+  });
+  const blocked = (conflict: string) => plan("disabled", { conflict });
+  if (!config?.enabled) return plan("disabled");
+
+  const mode = config.formatMode ?? "text";
+  const aioOwnsCalls = handling.callConsumer === "aio";
+  const canForwardCalls =
+    handling.upstreamProtocol === "transparent" ||
+    handling.upstreamProtocol === "none";
+  if (aioOwnsCalls !== canForwardCalls)
+    return blocked(
+      "渠道的调用消费方与工具协议冲突，请重新选择模型渠道的「工具调用通道」。"
+    );
+  const legacyVcp =
+    config.formatMode === undefined &&
+    (handling.aioDistributedExposure === undefined ||
+      handling.aioDistributedExposure === "unknown");
+  if (profile.type === "virtual") {
+    try {
+      validateVirtualChatTools(profile, modelId, profiles, (member) => {
+        const { handling } = resolveChannelToolHandling(member, vcpWsUrl);
+        if (
+          !legacyVcp &&
+          (mode === "text" || mode === "auto") &&
+          isVcpTextChannel &&
+          handling.aioDistributedExposure !== "complete"
+        )
+          throw new Error(
+            "请在虚拟渠道及其成员中确认本轮工具的 VCP 分布式注册，或改用「上游自管」。"
+          );
+        return handling;
+      });
+    } catch (error) {
+      return blocked(
+        error instanceof Error
+          ? error.message
+          : "请检查虚拟渠道成员的工具设置。"
+      );
+    }
+  }
+
+  if (mode === "upstream") {
+    return handling.callConsumer === "upstream"
+      ? plan("upstream_managed")
+      : blocked(
+          "请在模型渠道的「工具调用通道」中选择由上游消费的协议，或修改智能体的工具投递方式。"
+        );
+  }
+  if (handling.callConsumer === "upstream") {
+    if (isVcpTextChannel && mode !== "native") {
+      if (handling.aioDistributedExposure === "complete")
+        return plan("vcp_distributed_text");
+      // Old agents retain the text route until a delivery mode is explicitly selected.
+      if (legacyVcp)
+        return plan("vcp_distributed_text", {
+          warning:
+            "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。",
+        });
+      return blocked(
+        "当前渠道由 VCP 消费文本调用。请注册智能体启用的工具及方法，并在模型渠道确认分布式注册齐全；只用 VCP 自有工具时请选择「上游自管」。"
+      );
+    }
+    return blocked(
+      "当前渠道由上游消费工具调用。请改用「上游自管」，或选择由 AIO 消费对应工具格式的渠道。"
+    );
+  }
+
+  if (mode === "text") return plan("local_text");
+  if (source !== "explicit") {
+    if (mode === "native")
+      return blocked(
+        "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"
+      );
+    return plan(
+      "local_text",
+      source === "default"
+        ? {
+            warning:
+              "渠道未确认原生调用的消费方，当前使用 VCP 文本。若由上游处理工具，请先声明渠道归属。",
+          }
+        : undefined
+    );
+  }
+
+  const adapterId = resolveNativeToolAdapter(profile, modelId);
+  const model = profile.models.find((entry) => entry.id === modelId);
+  const unavailable = (warning: string) =>
+    mode === "native" ? blocked(warning) : plan("local_text", { warning });
+  if (!adapterId)
+    return unavailable(
+      "当前渠道缺少原生工具续轮支持。请使用支持的物理渠道，或改用 VCP 文本。"
+    );
+  if (model?.capabilities?.toolUse !== true)
+    return unavailable(
+      "当前模型未启用工具调用能力。请检查模型能力设置，或改用 VCP 文本。"
+    );
+
+  const native = createNativeToolPlan(adapterId, discover());
+  return {
+    isVcpTextChannel,
+    delivery: {
+      transport: "local_native",
+      reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,
+      adapterId,
+      declarationCount: native.declarations.length,
+    },
+    native,
+  };
+}

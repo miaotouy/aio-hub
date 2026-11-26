@@ -141,7 +141,7 @@ async function executeSingle(
         "agent-tool:" + crypto.randomUUID()),
       toolId: request.toolId,
       method: request.methodName,
-      args: args as ToolArguments,
+      args: request.nativeArgs ?? (args as ToolArguments),
     };
     if (options.caller !== "user" && !options.agent?.id)
       throw Object.assign(new Error("请选择已保存的智能体后调用工具"), {

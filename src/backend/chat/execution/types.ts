@@ -44,7 +44,8 @@ export interface OrchestrateParams {
   abortControllers: Map<string, AbortController>;
   generatingNodes: Set<string>;
   /** 当前渠道是否允许 AIO 在本地消费文本工具调用。 */
-  consumeTextCallsLocally: boolean;
+  consumeTextCallsLocally?: boolean;
+  toolPlan?: import("./tool-plan").ChatToolPlan;
   splitVcpResponses?: boolean;
   /** 是否为重新解析模式（跳过第一轮 LLM 请求，直接解析现有内容） */
   isReparse?: boolean;
@@ -53,6 +54,17 @@ export interface OrchestrateParams {
 }
 
 export interface SingleNodeExecuteParams {
+  toolDelivery?: import("../../../shared/chat/tool-delivery").ChatToolDelivery;
+  nativeTools?: {
+    adapterId: NonNullable<
+      import("@/llm-apis/types").LlmRequestOptions["managedNativeTools"]
+    >;
+    declarations: NonNullable<
+      import("@/llm-apis/types").LlmRequestOptions["tools"]
+    >;
+    replay: readonly LlmMessage[];
+    replayNodeIds: ReadonlySet<string>;
+  };
   toolFollowup?: boolean;
   session: ChatSessionDetail;
   assistantNode: ChatMessageNode;

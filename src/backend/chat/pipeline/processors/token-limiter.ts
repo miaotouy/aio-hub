@@ -182,6 +182,7 @@ export function createTokenLimiter({
             final: msg,
           });
         } else {
+          if (msg.nativeToolExchange) break;
           // 预算不足，尝试截断保留开头
           const referenceList = imageReferenceList(
             msg._imageReferences?.filter((ref) => !ref.receipt)

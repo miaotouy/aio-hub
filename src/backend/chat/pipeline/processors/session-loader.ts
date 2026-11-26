@@ -265,12 +265,55 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
 
       for (let i = 0; i < historyCount; i++) {
         const node = historyNodes[i];
+        const nativeTurn = context.nativeToolTurn;
+        if (nativeTurn?.replayNodeIds.has(node.id)) continue;
         const body = getMessageText(node);
+        const resultNode = historyNodes[i + 1];
+        const exchange = resultNode?.metadata?.nativeToolExchange;
+        if (
+          nativeTurn &&
+          exchange &&
+          node.role === "assistant" &&
+          node.status === "complete" &&
+          node.isEnabled !== false &&
+          resultNode.role === "tool" &&
+          resultNode.status === "complete" &&
+          resultNode.isEnabled !== false &&
+          resultNode.parentId === node.id &&
+          exchange.target?.adapterId === nativeTurn.target.adapterId &&
+          exchange.target.profileId === nativeTurn.target.profileId &&
+          exchange.target.modelId === nativeTurn.target.modelId &&
+          exchange.display?.assistant === body &&
+          exchange.display.result === getMessageText(resultNode) &&
+          exchange.messages?.length >= 2 &&
+          exchange.messages[0]?.role === "assistant" &&
+          exchange.messages
+            .slice(1)
+            .every((message) => message?.role === "tool")
+        ) {
+          // One slot keeps depth injection, role merging and truncation outside the group.
+          messages.push({
+            role: "tool",
+            _historyRole: "tool",
+            sourceType: "session_history",
+            sourceId: resultNode.id,
+            content: [body, exchange.display.result]
+              .filter(Boolean)
+              .join("\n\n"),
+            nativeToolExchange: exchange,
+          });
+          i++;
+          continue;
+        }
         const parts = normalizeMessageParts(
           node.content,
           getMessageReasoning(node)
         );
-        const artifacts = node.metadata?.reasoningArtifacts;
+        // Legacy, edited or foreign-model exchanges fall back to display history.
+        const isNativeToolHistory = node.metadata?.toolCallFormat === "native";
+        const artifacts = isNativeToolHistory
+          ? undefined
+          : node.metadata?.reasoningArtifacts;
         const hasState = artifacts?.some(
           (artifact) => artifact.replayPolicy !== "never"
         );
@@ -361,7 +404,8 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         let role = node.role;
         if (
           role === "tool" &&
-          (convertToolRoleToUser ||
+          (isNativeToolHistory ||
+            convertToolRoleToUser ||
             hasAttachments ||
             refs.length ||
             node.metadata?.vcpResponse?.kind === "tool")
@@ -381,7 +425,9 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           });
         const hasToolCalls = !!node.metadata?.toolCallsRequested?.length;
         const keepReasoning =
-          role === "assistant" && (hasToolCalls || hasUpstreamToolResult);
+          role === "assistant" &&
+          !isNativeToolHistory &&
+          (hasToolCalls || hasUpstreamToolResult);
         const selected = replaceMessageText(
           parts.filter((part) => part.type === "text" || keepReasoning),
           "text",

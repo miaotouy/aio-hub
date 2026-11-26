@@ -509,7 +509,8 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     session: ChatSessionDetail,
     nodeId: string,
     response: any,
-    agentId: string
+    agentId: string,
+    consumesNativeToolCalls?: boolean
   ): Promise<void> => {
     signal.throwIfAborted();
     const streamState = outputs.get(nodeId);
@@ -765,17 +766,20 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       });
     }
 
-    const emptyResponseDiagnostic = buildEmptyResponseDiagnostic({
-      response,
-      visibleText: [
-        getMessageText(finalNode),
-        getMessageReasoning(finalNode),
-        finalNode.metadata.translation?.content,
-      ]
-        .filter((part) => typeof part === "string")
-        .join("\n"),
-      attachmentCount: finalNode.attachments?.length || 0,
-    });
+    const emptyResponseDiagnostic =
+      consumesNativeToolCalls && response.toolCalls?.length
+        ? undefined
+        : buildEmptyResponseDiagnostic({
+            response,
+            visibleText: [
+              getMessageText(finalNode),
+              getMessageReasoning(finalNode),
+              finalNode.metadata.translation?.content,
+            ]
+              .filter((part) => typeof part === "string")
+              .join("\n"),
+            attachmentCount: finalNode.attachments?.length || 0,
+          });
     if (emptyResponseDiagnostic) {
       finalNode.metadata.emptyResponseDiagnostic = emptyResponseDiagnostic;
       logger.warn("检测到成功但正文为空的 LLM 响应", {

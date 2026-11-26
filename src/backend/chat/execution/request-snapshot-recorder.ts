@@ -29,6 +29,7 @@ export interface SnapshotRecorderContext {
   logicalModelId: string;
   sources: Promise<SnapshotSource[]>;
   transformations?: Promise<SnapshotTransformation[]>;
+  toolDelivery?: ChatRequestAttemptSnapshot["toolDelivery"];
   assistantNodeIds: () => string[];
   saveTextPreview: boolean;
   epoch: SnapshotEpoch;
@@ -142,6 +143,7 @@ export function createPortableSnapshotRecorder(
             sources,
             transformations,
             providerUsageStatus: "missing",
+            toolDelivery: context.toolDelivery,
           }));
           // Install a rejection handler immediately; networking may stay pending for a long time.
           void active.catch(() => {});

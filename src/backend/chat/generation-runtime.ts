@@ -16,7 +16,8 @@ import type {
   ChatGenerationCursor,
 } from "../../shared/runtime/chat-generation";
 import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
-import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
+import { resolveChatToolPlan, type ChatToolPlan } from "./execution/tool-plan";
+import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { executionNodes } from "./execution-nodes";
 import { prepareMessageInput } from "./message-input";
 import {
@@ -36,6 +37,7 @@ interface Job {
   command: ChatGenerationCommand;
   owner: ChatGenerationSessionScope;
   pipeline: ChatPipelineScope;
+  toolPlan: ChatToolPlan;
   running?: Promise<void>;
 }
 /** Accepted generation owner. Request/observer lifetimes never own an accepted run. */
@@ -79,6 +81,7 @@ export class ChatGenerationRuntime {
     parentGenerationId?: string
   ) {
     let pipeline: ChatPipelineScope | undefined;
+    let toolPlan: ChatToolPlan | undefined;
     const receipt = await this.backend.chatSessions.accept(
       command,
       async (session, context) => {
@@ -142,6 +145,24 @@ export class ChatGenerationRuntime {
             },
           },
         };
+        toolPlan = resolveChatToolPlan({
+          profile,
+          profiles: pipeline.profiles,
+          modelId,
+          config: pipeline.agent.toolCallConfig,
+          vcpWsUrl: pipeline.vcpWsUrl,
+          discover: pipeline.macros.getToolDefinitions,
+        });
+        if (toolPlan.delivery.conflict)
+          fail("CHAT_TOOL_DELIVERY_CONFLICT", toolPlan.delivery.conflict);
+        if (
+          command.mode === "reparse" &&
+          toolPlan.delivery.transport !== "local_text"
+        )
+          fail(
+            "CHAT_TOOL_DELIVERY_CONFLICT",
+            "当前工具投递方式无法重新解析文本调用，请重新生成回复。"
+          );
         const queueMode =
           command.mode === "send"
             ? (command.queueMode ??
@@ -173,7 +194,8 @@ export class ChatGenerationRuntime {
                 command.targetNodeId,
                 command.input!,
                 pipeline,
-                combined?.inputNodeIds?.[combined.inputNodeIds.length - 1]
+                combined?.inputNodeIds?.[combined.inputNodeIds.length - 1],
+                suppressedToolMacros(toolPlan.delivery)
               )
             : undefined;
         let assistant = target;
@@ -269,10 +291,15 @@ export class ChatGenerationRuntime {
         : undefined
     );
     // A replay is resolved before preparing mutable state and never restarts work.
-    if (pipeline && !pipeline.signal.aborted && !this.jobs.has(receipt.id)) {
+    if (
+      pipeline &&
+      toolPlan &&
+      !pipeline.signal.aborted &&
+      !this.jobs.has(receipt.id)
+    ) {
       const owner = this.backend.chatSessions.getScope(receipt.id);
       if (owner && !terminal(owner.snapshot.status)) {
-        this.jobs.set(receipt.id, { owner, pipeline, command });
+        this.jobs.set(receipt.id, { owner, pipeline, command, toolPlan });
         this.wake();
       }
     }
@@ -354,7 +381,7 @@ export class ChatGenerationRuntime {
       void job.running.catch((error) => logger.error("生成收尾失败", error));
     }
   }
-  private async execute({ owner, pipeline, command }: Job) {
+  private async execute({ owner, pipeline, command, toolPlan }: Job) {
     try {
       await owner.start();
       owner.signal.throwIfAborted();
@@ -375,10 +402,6 @@ export class ChatGenerationRuntime {
         const index = path.map((node) => node.role).lastIndexOf("user");
         if (index >= 0) path = path.slice(0, index + 1);
       }
-      const handling = resolveChannelToolHandling(
-        pipeline.profile,
-        pipeline.vcpWsUrl
-      );
       const execution = this.singleNodes.createScope(owner, { pipeline });
       await execution.orchestrate({
         session: owner.session,
@@ -395,10 +418,7 @@ export class ChatGenerationRuntime {
         },
         abortControllers: new Map(),
         generatingNodes: new Set(),
-        consumeTextCallsLocally:
-          command.mode === "reparse" ||
-          handling.handling.callConsumer === "aio",
-        splitVcpResponses: handling.isVcpTextChannel,
+        toolPlan,
         delegationDepth: owner.snapshot.delegationDepth,
       });
     } catch (error) {

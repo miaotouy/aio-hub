@@ -17,6 +17,7 @@ vi.mock("../../context-utils/macro", () => ({
       .replace("{{user}}", "Alice")
       .replace("{{tools}}", "definitions")
       .replace("{{tool_usage}}", "usage")
+      .replace("{{tool_prompt}}", "definitions\nusage")
       .replace("{{tool_context}}", macroState.toolContext),
 }));
 vi.mock("../../context-utils/token-calculator", () => ({
@@ -66,7 +67,7 @@ function context(
     timestamp: 0,
     index: {},
     detail,
-    settings: {},
+    settings: { transcription: { enabled: false } },
   } as unknown as PipelineContext;
 }
 const dynamic = (

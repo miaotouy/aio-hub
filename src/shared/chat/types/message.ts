@@ -27,9 +27,27 @@ import type {
   MessageWaitingPhase,
 } from "./common";
 import type { SessionVariableSnapshot } from "./sessionVariable";
-import type { LlmReasoningArtifact } from "@/llm-apis/common";
+import type {
+  LlmMessage,
+  LlmReasoningArtifact,
+  LlmRequestOptions,
+} from "@/llm-apis/common";
+
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { MessageOrigin } from "@/services/background-tasks";
+
+export interface NativeToolReplayTarget {
+  profileId: string;
+  modelId: string;
+  adapterId: NonNullable<LlmRequestOptions["managedNativeTools"]>;
+}
+
+/** Stored on the completed tool node; its parent is the assistant call. */
+export interface NativeToolExchange {
+  target: NativeToolReplayTarget;
+  display: { assistant: string; result: string };
+  messages: LlmMessage[];
+}
 
 /**
  * 预设消息附件引用
@@ -418,6 +436,8 @@ export interface ChatMessageNode {
       resultMetadata?: Record<string, unknown>;
     }>;
     /** AI 请求的工具调用列表（用于 role: "assistant" 的节点） */
+    toolCallFormat?: "native";
+    nativeToolExchange?: NativeToolExchange;
     toolCallsRequested?: Array<{
       requestId: string;
       toolName: string;

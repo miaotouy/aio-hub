@@ -143,6 +143,7 @@ export function createRegexProcessor({ logger }: { logger: ContextLogger }) {
       // 2. 遍历每条消息应用规则
       for (let i = 0; i < totalMessages; i++) {
         const message = messages[i];
+        if (message.nativeToolExchange) continue;
         const depth = totalMessages - 1 - i; // 0 = 最新消息
 
         // 3. 根据角色和深度过滤规则

@@ -11,7 +11,8 @@ export async function prepareMessageInput(
   parentId: string,
   input: ChatMessageInput,
   pipeline: ChatPipelineScope,
-  macroParentId = parentId
+  macroParentId = parentId,
+  suppressTools?: "definitions" | "all"
 ) {
   const model = pipeline.profile.models.find(
     (item) => item.id === pipeline.agent.modelId
@@ -49,6 +50,7 @@ export async function prepareMessageInput(
           modelName: model.name,
           profileId: pipeline.profile.id,
           profileName: pipeline.profile.name,
+          suppressTools,
         });
   pipeline.signal.throwIfAborted();
   const profile = pipeline.userProfile;

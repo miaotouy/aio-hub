@@ -48,6 +48,7 @@ export function createMessageFormatters({
   // --- 1. 核心处理逻辑 ---
 
   const hasReplayArtifacts = (msg: ProcessableMessage): boolean =>
+    !!msg.nativeToolExchange ||
     !!msg.reasoningArtifacts?.some(
       (artifact) => artifact.replayPolicy !== "never"
     );

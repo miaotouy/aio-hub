@@ -254,6 +254,17 @@ const toolHandlingPreset = computed<ToolHandlingPreset>({
   },
 });
 
+const distributedExposure = computed({
+  get: () => editForm.value.toolHandling?.aioDistributedExposure ?? "unknown",
+  set: (exposure: NonNullable<ChannelToolHandling["aioDistributedExposure"]>) => {
+    if (toolHandlingPreset.value === "vcp-text" && editForm.value.toolHandling)
+      editForm.value.toolHandling = {
+        ...editForm.value.toolHandling,
+        aioDistributedExposure: exposure,
+      };
+  },
+});
+
 const selectPresetIcon = (icon: any) => {
   editForm.value.icon = icon.path;
   showPresetIconDialog.value = false;
@@ -844,7 +855,7 @@ const networkSettingSummary = computed(() => {
               <el-form-item label="工具调用通道">
                 <el-select v-model="toolHandlingPreset" style="width: 100%">
                   <el-option label="自动检测（兼容旧配置）" value="auto" />
-                  <el-option label="AIO 本地消费调用" value="aio-local" />
+                  <el-option label="直连，AIO 消费工具调用" value="aio-local" />
                   <el-option
                     label="透明代理，AIO 消费原生调用"
                     value="transparent-native"
@@ -858,6 +869,21 @@ const networkSettingSummary = computed(() => {
                 <div class="form-hint">
                   明确调用消费方和上游协议。自动检测仅为旧渠道保留 API 地址与
                   VCP WebSocket 同主机的兼容期启发式；显式声明会优先覆盖它。
+                </div>
+              </el-form-item>
+
+              <el-form-item
+                v-if="toolHandlingPreset === 'vcp-text'"
+                label="AIO 工具分布式注册"
+              >
+                <el-select v-model="distributedExposure" style="width: 100%">
+                  <el-option label="尚未确认" value="unknown" />
+                  <el-option label="已确认所用工具与方法全部注册" value="complete" />
+                  <el-option label="仅部分注册" value="partial" />
+                  <el-option label="未注册" value="none" />
+                </el-select>
+                <div class="form-hint">
+                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP 自有工具时，在智能体中选「上游自管」。
                 </div>
               </el-form-item>
 

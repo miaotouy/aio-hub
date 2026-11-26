@@ -228,6 +228,7 @@
     </InfoCard>
 
     <template v-else>
+      <ToolDeliverySummary v-if="selected.toolDelivery" :delivery="selected.toolDelivery" />
       <!-- ========== 概览区：诊断 + 缓存账单 ========== -->
       <div class="overview-grid">
         <InfoCard class="diagnosis-card">
@@ -722,6 +723,7 @@ import type {
   ContextTrajectoryEntry,
   SnapshotSource,
 } from "../../../../shared/chat/types/requestSnapshot";
+import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import {
   requestSnapshots,
   loadSnapshotSettings,

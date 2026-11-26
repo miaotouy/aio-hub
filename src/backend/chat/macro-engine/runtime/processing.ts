@@ -33,6 +33,7 @@ import type { MacroProcessor } from "./processor";
 import type { ContextServicePorts } from "../../../../shared/chat/pipeline/ports";
 
 export interface MacroContextData {
+  suppressTools?: "definitions" | "all";
   signal?: AbortSignal;
   index?: ChatSessionIndex;
   detail?: ChatSessionDetail;
@@ -91,6 +92,7 @@ export function createMacroProcessingFunctions({
       Object.assign(baseContext, extractedContext);
     }
 
+    baseContext.suppressTools = data.suppressTools;
     if (data.input !== undefined) {
       baseContext.input = data.input;
     }

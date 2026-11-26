@@ -53,6 +53,34 @@ export function registerToolMacros(
 ): void {
   const toolMacros: MacroDefinition[] = [
     {
+      name: "tool_prompt",
+      type: MacroType.VALUE,
+      phase: MacroPhase.SUBSTITUTE,
+      description: "注入当前智能体的文本工具定义与调用说明",
+      acceptsArgs: false,
+      priority: 95,
+      supported: true,
+      contextFree: false,
+      execute: async (context) => {
+        if (context.suppressTools) return "";
+        const definitions = await requiredContext(() =>
+          toolDiscovery.generatePrompt({
+            agent: {
+              id: context.agent?.id ?? "",
+              expectedRevision: context.agent?.repositoryRevision,
+            },
+          })
+        );
+        if (!definitions.trim()) return "";
+        const instructions = await requiredContext(() =>
+          toolDiscovery.getInstructions(
+            context.agent?.toolCallConfig?.protocol || "vcp"
+          )
+        );
+        return [definitions, instructions].filter(Boolean).join("\n");
+      },
+    },
+    {
       name: "skill_list",
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
@@ -62,7 +90,10 @@ export function registerToolMacros(
       priority: 91,
       supported: true,
       contextFree: false,
-      execute: () => toolDiscovery.getSkillList?.() ?? "",
+      execute: (context) =>
+        context.suppressTools === "all"
+          ? ""
+          : (toolDiscovery.getSkillList?.() ?? ""),
     },
     {
       name: "tools",
@@ -76,6 +107,7 @@ export function registerToolMacros(
       supported: true,
       contextFree: false,
       execute: async (context, args) => {
+        if (context.suppressTools) return "";
         const includeToolIds =
           args && args.length > 0
             ? args.map((a) => a.trim()).filter(Boolean)
@@ -103,6 +135,7 @@ export function registerToolMacros(
       supported: true,
       contextFree: false,
       execute: async (context) => {
+        if (context.suppressTools) return "";
         const config = context.agent?.toolCallConfig;
         return requiredContext(() =>
           toolDiscovery.getInstructions(config?.protocol || "vcp")
@@ -122,6 +155,7 @@ export function registerToolMacros(
       supported: true,
       contextFree: false,
       execute: async (context, args) => {
+        if (context.suppressTools === "all") return "";
         const includeToolIds =
           args && args.length > 0
             ? args.map((a) => a.trim()).filter(Boolean)

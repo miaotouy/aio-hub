@@ -44,19 +44,28 @@ import { toolPresentationRegistry } from "@/presentation/tools";
 
 // 宏示例常量（避免格式化工具添加空格）
 const toolsMacro = "{{tools}}";
-const toolUsageMacro = "{{tool_usage}}";
+const toolPromptMacro = "{{tool_prompt}}";
 const toolsParamMacro = "{{tools::id}}";
 
 const editForm = inject<any>("agent-edit-form");
 const activeTab = inject<Ref<string>>("active-tab");
 
+const canUseTextToolPrompt = computed(() => {
+  const mode = editForm.toolCallConfig?.formatMode;
+  return mode !== "native" && mode !== "upstream";
+});
+
 // 宏检查
 const isToolsMacroMissing = computed(() => {
-  if (!editForm.toolCallConfig?.enabled) return false;
+  if (
+    !editForm.toolCallConfig?.enabled ||
+    !canUseTextToolPrompt.value
+  )
+    return false;
   return !someEnabledPresetText(
     editForm.presetMessages ?? [],
     editForm.presetGroups ?? [],
-    (text) => /\{\{\s*tools\s*(?:::[^{}]*)?\}\}/.test(text)
+    (text) => /\{\{\s*(?:tools|tool_prompt)\s*(?:::[^{}]*)?\}\}/.test(text)
   );
 });
 
@@ -294,6 +303,7 @@ const pasteAllToolSettings = async () => {
           />
         </div>
         <el-switch
+          aria-label="启用工具调用"
           v-model="editForm.toolCallConfig.enabled"
           @change="ensureConfig"
         />
@@ -304,18 +314,12 @@ const pasteAllToolSettings = async () => {
         class="tool-settings-tabs"
       >
         <el-tab-pane label="工具配置" name="tools">
-          <div class="form-hint">
-            允许智能体在对话中使用 AIO 内部工具。启用后，你可以通过
-            <code style="color: var(--el-color-primary)">{{ toolsMacro }}</code>
-            获取定义，通过
-            <code style="color: var(--el-color-primary)">{{
-              toolUsageMacro
-            }}</code>
-            获取协议说明，或使用
-            <code style="color: var(--el-color-primary)">{{
-              toolsParamMacro
-            }}</code>
-            精确注入指定工具。
+          <div v-if="canUseTextToolPrompt" class="form-hint">
+            使用文本投递时，可在角色设定中通过
+            <code>{{ toolPromptMacro }}</code>
+            加入工具定义和调用说明，或通过
+            <code>{{ toolsParamMacro }}</code>
+            指定工具。
           </div>
 
           <!-- 宏缺失警告 -->
@@ -376,6 +380,21 @@ const pasteAllToolSettings = async () => {
           </transition>
 
           <div class="tool-config-grid">
+            <el-form-item label="工具投递">
+              <el-select
+                v-model="editForm.toolCallConfig.formatMode"
+                placeholder="VCP 文本"
+              >
+                <el-option label="VCP 文本" value="text" />
+                <el-option label="模型原生" value="native" />
+                <el-option label="自动" value="auto" />
+                <el-option label="上游自管" value="upstream" />
+              </el-select>
+              <div v-if="editForm.toolCallConfig.formatMode === 'auto'" class="form-hint">
+                按渠道与模型能力选择，可在聊天的上下文分析器核对。
+              </div>
+            </el-form-item>
+
             <el-form-item label="自动批准">
               <el-switch
                 v-model="editForm.toolCallConfig.mode"
@@ -409,7 +428,10 @@ const pasteAllToolSettings = async () => {
               />
             </el-form-item>
 
-            <el-form-item label="角色转换">
+            <el-form-item
+              v-if="canUseTextToolPrompt"
+              label="角色转换"
+            >
               <template #label>
                 <el-tooltip
                   content="开启后，工具执行结果将以“用户”身份发送给模型。适用于不支持工具角色的纯文本协议（如 VCP）。"
@@ -426,10 +448,13 @@ const pasteAllToolSettings = async () => {
               />
             </el-form-item>
 
-            <el-form-item label="保底注入">
+            <el-form-item
+              v-if="canUseTextToolPrompt"
+              label="保底注入"
+            >
               <template #label>
                 <el-tooltip
-                  content="开启后，如果提示词中未手动添加 {{tools}} 宏，系统会自动将工具定义注入到对话历史之前。"
+                  content="使用文本投递时，若预设没有工具宏，自动在对话历史前加入工具提示。"
                   placement="top"
                 >
                   <div style="display: flex; align-items: center; gap: 4px">

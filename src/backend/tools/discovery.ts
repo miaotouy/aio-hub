@@ -153,6 +153,62 @@ export class BackendToolDiscovery {
       }
       return catalog.filter((tool) => tool.enabled);
     };
+    const getToolDefinitions = (
+      options: Selection = {}
+    ): ToolDefinitionInput[] => {
+      const available = select(options);
+      const explicit = options.includeToolIds?.length
+        ? new Set(options.includeToolIds)
+        : undefined;
+      if (!policy.enabled && !explicit) return [];
+      if (!explicit) assertRegisteredBindings(false);
+      return available
+        .filter((tool) =>
+          explicit
+            ? explicit.has(tool.id)
+            : enabled(policy.toolToggles, tool.id, policy.defaultToolEnabled)
+        )
+        .map((tool) => {
+          const override = agent.toolCallConfig!.overrides?.[tool.id];
+          return {
+            toolId: tool.id,
+            toolName: override?.enabled
+              ? override.displayName || tool.name
+              : tool.name,
+            toolDescription: override?.enabled
+              ? override.description || tool.description
+              : tool.description,
+            methods: tool.methods
+              .filter(
+                (method) =>
+                  method.agentCallable === true &&
+                  (tool.id !== SKILL_AGENT_TOOL_ID ||
+                    skillMethodAvailable(method.name)) &&
+                  isAgentMethodEnabled(policy, tool.id, method.name)
+              )
+              .map((method) => {
+                const override =
+                  agent.toolCallConfig!.overrides?.[
+                    `${tool.id}:${method.name}`
+                  ];
+                const result = { ...method };
+                if (override?.enabled) {
+                  result.displayName =
+                    override.displayName || result.displayName;
+                  result.description =
+                    override.description || result.description;
+                  result.example = override.example || result.example;
+                }
+                if (result.executionMode === "async") {
+                  const seconds = result.asyncConfig?.estimatedDuration;
+                  result.description =
+                    `[长任务] 后台持有执行与进度，完成后返回结果${seconds ? ` (预计耗时: ${seconds}秒)` : ""}\n${result.description || ""}`.trim();
+                }
+                return result;
+              }),
+          };
+        });
+    };
     return {
       agent: structuredClone(agent),
       getSkillList(): string {
@@ -171,61 +227,10 @@ export class BackendToolDiscovery {
           ),
         ].join("\n");
       },
+      getToolDefinitions,
       generatePrompt(options: Selection = {}): string {
         assertProtocol();
-        const available = select(options);
-        const explicit = options.includeToolIds?.length
-          ? new Set(options.includeToolIds)
-          : undefined;
-        if (!policy.enabled && !explicit) return "";
-        if (!explicit) assertRegisteredBindings(false);
-        const definitions: ToolDefinitionInput[] = available
-          .filter((tool) =>
-            explicit
-              ? explicit.has(tool.id)
-              : enabled(policy.toolToggles, tool.id, policy.defaultToolEnabled)
-          )
-          .map((tool) => {
-            const override = agent.toolCallConfig!.overrides?.[tool.id];
-            return {
-              toolId: tool.id,
-              toolName: override?.enabled
-                ? override.displayName || tool.name
-                : tool.name,
-              toolDescription: override?.enabled
-                ? override.description || tool.description
-                : tool.description,
-              methods: tool.methods
-                .filter(
-                  (method) =>
-                    method.agentCallable === true &&
-                    (tool.id !== SKILL_AGENT_TOOL_ID ||
-                      skillMethodAvailable(method.name)) &&
-                    isAgentMethodEnabled(policy, tool.id, method.name)
-                )
-                .map((method) => {
-                  const override =
-                    agent.toolCallConfig!.overrides?.[
-                      `${tool.id}:${method.name}`
-                    ];
-                  const result = { ...method };
-                  if (override?.enabled) {
-                    result.displayName =
-                      override.displayName || result.displayName;
-                    result.description =
-                      override.description || result.description;
-                    result.example = override.example || result.example;
-                  }
-                  if (result.executionMode === "async") {
-                    const seconds = result.asyncConfig?.estimatedDuration;
-                    result.description =
-                      `[长任务] 后台持有执行与进度，完成后返回结果${seconds ? ` (预计耗时: ${seconds}秒)` : ""}\n${result.description || ""}`.trim();
-                  }
-                  return result;
-                }),
-            };
-          });
-        return generateVcpToolDefinitions(definitions);
+        return generateVcpToolDefinitions(getToolDefinitions(options));
       },
       getInstructions(): string {
         signal?.throwIfAborted();

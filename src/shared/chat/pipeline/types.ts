@@ -45,6 +45,12 @@ export interface PipelineContext {
   readonly capabilities?: ModelCapabilities;
   /** The current request target consumes VCP text tool calls upstream. */
   readonly isVcpTextChannel?: boolean;
+  readonly toolDelivery?: import("../tool-delivery").ChatToolDelivery;
+  /** Target for saved groups; live pairs are carried directly to the follow-up. */
+  readonly nativeToolTurn?: {
+    target: import("../types/message").NativeToolReplayTarget;
+    replayNodeIds: ReadonlySet<string>;
+  };
   readonly timestamp: number;
 
   /** Optional, isolated diagnostic trace around each processor. */

@@ -15,7 +15,10 @@
 import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
-import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type {
+  ChatMessageNode,
+  NativeToolExchange,
+} from "../../../shared/chat/types/message";
 import type { ChatAgent } from "../../../shared/agents/types";
 import type { ToolCallConfig } from "../../../shared/agents/types";
 import type {
@@ -31,6 +34,8 @@ import type {
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,
 } from "./types";
+import type { LlmMessage, LlmResponse } from "../../../llm-apis/types";
+import { nativeToolReplay } from "./native-tools";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
 export type { OrchestrateParams } from "./types";
 
@@ -45,7 +50,7 @@ export interface ChatOrchestrationPorts {
     protocol: ToolCallConfig["protocol"]
   ): ParsedToolRequest[];
   processCycle(
-    text: string,
+    input: string | ParsedToolRequest[],
     config: ToolCallConfig,
     approve:
       | ((
@@ -113,7 +118,7 @@ export async function runChatOrchestration(
     effectiveUserProfile,
     abortControllers,
     generatingNodes,
-    consumeTextCallsLocally,
+    toolPlan,
     isReparse = false,
     delegationDepth,
   } = params;
@@ -158,6 +163,16 @@ export async function runChatOrchestration(
   let lastStreamEndTime = 0;
 
   try {
+    const delivery = toolPlan?.delivery;
+    if (delivery?.conflict) throw new Error(delivery.conflict);
+    const consumeTextCallsLocally = delivery
+      ? delivery.transport === "local_text"
+      : params.consumeTextCallsLocally;
+    const nativePlan = toolPlan?.native;
+    if (isReparse && delivery && !consumeTextCallsLocally)
+      throw new Error("当前工具投递方式无法重新解析文本调用，请重新生成回复。");
+    const nativeReplay: LlmMessage[] = [];
+    const nativeReplayNodeIds = new Set<string>();
     let toolConfig = await readToolConfig();
     while (
       iterationCount <
@@ -168,6 +183,7 @@ export async function runChatOrchestration(
       const requestToolConfig = toolConfig;
 
       let responseContent: string;
+      let nativeResponse: LlmResponse | undefined;
       let referenceImageAssetIds: readonly string[] | undefined;
 
       // 压缩等内部准备阶段与真正的模型请求使用不同的等待标签。
@@ -242,7 +258,14 @@ export async function runChatOrchestration(
           executionAgent,
           effectiveUserProfile,
           abortController,
-          splitVcpResponses: params.splitVcpResponses,
+          splitVcpResponses: toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
+          toolDelivery: delivery,
+          nativeTools: nativePlan && {
+            adapterId: nativePlan.adapterId,
+            declarations: nativePlan.declarations,
+            replay: nativeReplay,
+            replayNodeIds: nativeReplayNodeIds,
+          },
           onResponseNode: (node) => {
             generatingNodes.delete(currentAssistantNode.id);
             currentAssistantNode = node;
@@ -257,16 +280,31 @@ export async function runChatOrchestration(
 
         if (!result.response) break;
         responseContent = result.response.content;
+        if (nativePlan) {
+          if (nativePlan.declarations.length > 0)
+            nativeResponse = result.response;
+          if (responseContent.includes("<<<[TOOL_REQUEST]>>>"))
+            logger.warn("原生工具回复包含 VCP 文本调用标记");
+        } else if (
+          consumeTextCallsLocally &&
+          result.response.toolCalls?.length
+        ) {
+          logger.warn("VCP 文本工具回复包含结构化调用");
+        }
         referenceImageAssetIds = result.referenceImageAssetIds;
       }
 
       abortController.signal.throwIfAborted();
       // 3. 工具调用检测与执行
-      if (consumeTextCallsLocally) toolConfig = await readToolConfig();
+      const nativeCalls = nativeResponse?.toolCalls ?? [];
+      if (nativePlan ? nativeCalls.length > 0 : consumeTextCallsLocally)
+        toolConfig = await readToolConfig();
       abortController.signal.throwIfAborted();
       if (
-        consumeTextCallsLocally &&
-        (toolConfig.enabled || requestToolConfig.enabled)
+        nativePlan
+          ? nativeCalls.length > 0
+          : consumeTextCallsLocally &&
+            (toolConfig.enabled || requestToolConfig.enabled)
       ) {
         let toolNode: ChatMessageNode | null = null;
         const statusCheckpoints: Promise<void>[] = [];
@@ -295,6 +333,7 @@ export async function runChatOrchestration(
           // 1. 更新助手节点的元数据，记录请求
           currentAssistantNode.metadata = {
             ...currentAssistantNode.metadata,
+            ...(nativePlan ? { toolCallFormat: "native" as const } : {}),
             toolCallsRequested: parsedRequests.map((req) => ({
               requestId: req.requestId,
               toolName: req.toolName,
@@ -315,6 +354,7 @@ export async function runChatOrchestration(
             metadata: {
               agentId: executionAgent.id,
               isReparse: isReparse || undefined,
+              ...(nativePlan ? { toolCallFormat: "native" as const } : {}),
               // 提前注入工具调用信息，初始状态为等待审批
               toolCalls: parsedRequests.map((req) => ({
                 requestId: req.requestId,
@@ -338,10 +378,12 @@ export async function runChatOrchestration(
         };
 
         // --- 提前解析并创建节点 ---
-        const preParsedRequests = ports.parseRequests(
-          responseContent,
-          requestToolConfig.protocol || "vcp"
-        );
+        const preParsedRequests = nativePlan
+          ? nativePlan.parseCalls(nativeCalls)
+          : ports.parseRequests(
+              responseContent,
+              requestToolConfig.protocol || "vcp"
+            );
 
         if (preParsedRequests.length > 0) {
           await ensureNodesCreated(
@@ -355,7 +397,7 @@ export async function runChatOrchestration(
 
         abortController.signal.throwIfAborted();
         const cycleResult = await processCycle(
-          responseContent,
+          nativePlan ? preParsedRequests : responseContent,
           toolConfig,
           ports.requestApproval
             ? async (request, security) => {
@@ -430,10 +472,35 @@ export async function runChatOrchestration(
         await Promise.all(statusCheckpoints);
 
         if (cycleResult.hasToolRequests) {
-          const toolResultText = formatCycleResults(
-            cycleResult.executionResults,
-            requestToolConfig.protocol
-          );
+          const toolResultText = nativePlan
+            ? cycleResult.executionResults
+                .map((result) => `${result.toolName}\n${result.result}`)
+                .join("\n\n")
+            : formatCycleResults(
+                cycleResult.executionResults,
+                requestToolConfig.protocol
+              );
+
+          const nativeExchange: NativeToolExchange | undefined =
+            nativePlan && nativeResponse && toolNode
+              ? {
+                  target: {
+                    adapterId: nativePlan.adapterId,
+                    profileId: agentConfig.profileId,
+                    modelId: agentConfig.modelId,
+                  },
+                  display: {
+                    assistant: getMessageText(currentAssistantNode),
+                    result: toolResultText,
+                  },
+                  messages: nativeToolReplay(
+                    nativePlan.adapterId,
+                    nativeResponse,
+                    nativeCalls,
+                    cycleResult.executionResults
+                  ),
+                }
+              : undefined;
 
           if (toolNode) {
             const node = toolNode as ChatMessageNode;
@@ -453,6 +520,9 @@ export async function runChatOrchestration(
               status: "complete",
               metadata: {
                 ...node.metadata,
+                ...(nativeExchange
+                  ? { nativeToolExchange: nativeExchange }
+                  : {}),
                 toolCalls: cycleResult.executionResults.map((res, idx) => ({
                   requestId: res.requestId,
                   toolName: res.toolName,
@@ -513,6 +583,11 @@ export async function runChatOrchestration(
             stopReason = "iteration-limit";
             break;
           }
+          if (nativeExchange && toolNode) {
+            nativeReplay.push(...nativeExchange.messages);
+            nativeReplayNodeIds.add(currentAssistantNode.id);
+            nativeReplayNodeIds.add((toolNode as ChatMessageNode).id);
+          }
           // 创建下一个助手节点
           const nextAssistantNode: ChatMessageNode = {
             id: `assistant-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
@@ -541,6 +616,7 @@ export async function runChatOrchestration(
               usage: undefined,
               contentTokens: undefined,
               toolCallsRequested: undefined,
+              toolCallFormat: undefined,
             },
           };
 

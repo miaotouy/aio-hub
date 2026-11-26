@@ -17,6 +17,7 @@ import {
   type ChatOrchestrationPorts,
 } from "./execution/chat-orchestrator";
 import type { SingleNodeExecuteParams } from "./execution/types";
+import { resolveChatToolPlan } from "./execution/tool-plan";
 import {
   executeSingleNode,
   type SingleNodeExecutionPorts,
@@ -586,6 +587,14 @@ export class ChatSingleNodeRuntime {
         const result = await runChatOrchestration(
           {
             ...params,
+            toolPlan: params.toolPlan ?? resolveChatToolPlan({
+              profile: pipeline.profile,
+              profiles: pipeline.profiles,
+              modelId: binding.modelId,
+              config: pipeline.agent.toolCallConfig,
+              vcpWsUrl: pipeline.vcpWsUrl,
+              discover: pipeline.macros.getToolDefinitions,
+            }),
             session: owner.session,
             executionAgent: pipeline.agent,
             effectiveUserProfile: pipeline.userProfile ?? null,

@@ -63,10 +63,13 @@ export interface ToolCallCyclePorts {
 /** Production parsing, validation and execution order, with host-owned services. */
 export function createToolCallCycle(ports: ToolCallCyclePorts) {
   return async function processToolCallCycle(
-    assistantText: string,
+    input: string | ParsedToolRequest[],
     options: ToolCallEngineOptions
   ): Promise<ToolCallCycleResult> {
-    const requests = ports.parseRequests(assistantText, options.protocol);
+    const requests =
+      typeof input === "string"
+        ? ports.parseRequests(input, options.protocol)
+        : input;
     if (requests.length === 0)
       return {
         hasToolRequests: false,

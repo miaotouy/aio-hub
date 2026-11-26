@@ -28,6 +28,7 @@ import type { UserProfile } from "../../user-profiles/types";
  * 包含所有宏可能需要访问的数据
  */
 export interface MacroContext {
+  suppressTools?: "definitions" | "all";
   /** Optional execution-owner cancellation. */
   signal?: AbortSignal;
 

@@ -28,6 +28,8 @@ export interface ParsedToolRequest {
   toolName: string;
   rawBlock: string;
   args: Record<string, string>;
+  /** JSON values from a native model call; args remains the display projection. */
+  nativeArgs?: import("../runtime/tools").ToolArguments;
   validation?: {
     isValid: boolean;
     reason?: string;

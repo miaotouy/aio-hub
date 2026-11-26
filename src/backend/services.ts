@@ -958,6 +958,7 @@ export class BackendServices {
       this.contextScopes.add(dispose);
       return {
         ...scope,
+        getToolDefinitions: discovery.getToolDefinitions,
         agent: structuredClone(discovery.agent),
         userProfile: userProfile ? structuredClone(userProfile) : undefined,
         dispose,

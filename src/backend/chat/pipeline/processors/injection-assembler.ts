@@ -1,3 +1,4 @@
+import { suppressedToolMacros } from "../../../../shared/chat/tool-delivery";
 import {
   getMessageText,
   textMessageParts,
@@ -275,13 +276,24 @@ export function createInjectionAssembler({
         (msg: ChatMessageNode) => msg.isEnabled !== false
       );
 
-      // 1. 检查是否需要保底注入工具相关宏 (tools, tool_usage, tool_context)，兼容带参数的宏调用
+      // 保留显式宏的放置，缺少时再补工具提示与运行时上下文。
+      const toolMacrosForCleanup = /\{\{\s*(?:tools|tool_prompt|tool_usage|tool_context|skill_list)\s*(?:\}\}|::)/i;
       const toolCallConfig = agentConfig.toolCallConfig;
-      if (toolCallConfig?.enabled && toolCallConfig.autoInjectIfMacroMissing) {
-        const toolMacros = ["{{tools", "{{tool_usage", "{{tool_context"];
+      const suppressTools = suppressedToolMacros(context.toolDelivery);
+      if (suppressTools) {
+        context.logs.push({
+          processorId: "primary:injection-assembler",
+          level: "info",
+          message: suppressTools === "definitions"
+            ? "本轮使用原生工具声明，已收起文本定义与调用说明。"
+            : "本轮无需投递 AIO 工具提示，已收起工具宏。",
+        });
+      }
+      if (toolCallConfig?.enabled && toolCallConfig.autoInjectIfMacroMissing && suppressTools !== "all") {
+        const toolMacros = /\{\{\s*(?:tools|tool_prompt|tool_usage|tool_context)\s*(?:\}\}|::)/i;
         const hasToolMacros = activePresetMessages.some(
           (msg: ChatMessageNode) =>
-            toolMacros.some((macro) => getMessageText(msg).includes(macro))
+            toolMacros.test(getMessageText(msg))
         );
 
         if (!hasToolMacros) {
@@ -290,8 +302,8 @@ export function createInjectionAssembler({
             id: runtimePlacement ? "auto-tool-static" : "auto-tool-macro",
             role: "system",
             content: runtimePlacement
-              ? "{{tools}}\n{{tool_usage}}"
-              : "{{tools}}\n{{tool_usage}}\n{{tool_context}}",
+              ? "{{tool_prompt}}"
+              : "{{tool_prompt}}\n{{tool_context}}",
             isEnabled: true,
             injectionStrategy: {
               type: "anchor",
@@ -308,7 +320,7 @@ export function createInjectionAssembler({
           activePresetMessages.push(autoMacroMsg);
 
           logger.info(
-            "已自动追加工具宏消息进行保底注入 (tools, tool_usage, tool_context)"
+            "已追加工具提示与运行时上下文"
           );
         }
       }
@@ -317,6 +329,7 @@ export function createInjectionAssembler({
       let autoSkillMessage: ChatMessageNode | undefined;
       if (
         toolCallConfig?.enabled &&
+        suppressTools !== "all" &&
         skillAccess?.autoInject !== false &&
         Object.values(skillAccess?.bindings ?? {}).some(
           (binding) => binding?.enabled === true
@@ -369,6 +382,7 @@ export function createInjectionAssembler({
         profileId: agentConfig.profileId,
         profileName: profileInfo?.name, // 使用配置名称
         providerType: profileInfo?.type || modelInfo?.provider,
+        suppressTools,
       });
       const timeWindow =
         agentConfig.parameters?.contextCacheOptimization?.timeWindowMinutes;
@@ -550,9 +564,18 @@ export function createInjectionAssembler({
           agentId,
           agentAssets
         );
+        const content = processedContents.get(msg.id) ?? getMessageText(msg);
+        if (
+          (suppressTools || msg.id === "auto-tool-static" || msg.id === "auto-tool-macro") &&
+          toolMacrosForCleanup.test(getMessageText(msg)) &&
+          processedContents.has(msg.id) &&
+          !content.trim() &&
+          !resolved.length
+        )
+          return;
         finalMessages.push({
           role: msg.role,
-          content: processedContents.get(msg.id) ?? getMessageText(msg),
+          content,
           sourceType: "agent_preset",
           sourceId: msg.id,
           presetContributingParts: msg.presetContributingParts,

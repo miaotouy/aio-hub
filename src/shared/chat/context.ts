@@ -57,6 +57,8 @@ export const ANCHOR_IDS = {
  * 统一的消息类型（用于管道处理）
  */
 export interface ProcessableMessage {
+  /** A complete assistant/result group occupying one history slot. */
+  nativeToolExchange?: import("./types/message").NativeToolExchange;
   /** Ordered library image references for this message, independent of transcription. */
   _imageReferences?: Array<{
     id: string;
@@ -192,6 +194,10 @@ export interface GetContextPreviewOptions {
  * 上下文预览分析结果
  */
 export interface ContextPreviewData {
+  toolDelivery?: import("./tool-delivery").ChatToolDelivery;
+  nativeToolDeclarations?: import("../../llm-apis/types").LlmRequestOptions["tools"];
+  /** Normalized native request messages, including call/result history groups. */
+  nativeRequestMessages?: import("../../llm-apis/types").LlmMessage[];
   /** 预设消息部分（包含 system/user/assistant 等所有预设） */
   presetMessages: Array<{
     role: "system" | "user" | "assistant";

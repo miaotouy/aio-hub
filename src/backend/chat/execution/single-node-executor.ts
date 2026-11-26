@@ -19,7 +19,11 @@ import {
 } from "../image-references";
 import type { MessagePartEvent } from "@aiohub/llm-core";
 import type { SnapshotEpoch } from "../../../shared/chat/types/requestSnapshot";
-import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
+import type {
+  LlmMessage,
+  LlmRequestOptions,
+  LlmResponse,
+} from "../../../llm-apis/common";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { Asset } from "../../../types/asset-management";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
@@ -102,7 +106,8 @@ export interface SingleNodeExecutionPorts {
     session: ChatSessionDetail,
     nodeId: string,
     response: any,
-    agentId: string
+    agentId: string,
+    consumesNativeToolCalls?: boolean
   ): Promise<void>;
   checkAndCompress(
     index: ChatSessionIndex,
@@ -230,6 +235,15 @@ export async function executeSingleNode(
     settings: ports.getSettings(),
     capabilities,
     isVcpTextChannel: params.splitVcpResponses,
+    toolDelivery: params.toolDelivery,
+    nativeToolTurn: params.nativeTools && {
+      target: {
+        adapterId: params.nativeTools.adapterId,
+        profileId: agentConfig.profileId,
+        modelId: agentConfig.modelId,
+      },
+      replayNodeIds: params.nativeTools.replayNodeIds,
+    },
     timestamp: Date.now(),
     sharedData: new Map<string, any>(),
     logs: [],
@@ -372,18 +386,28 @@ export async function executeSingleNode(
   ) {
     continuationIndex = messages.length - 1;
   }
-  const messagesForRequest = messages.map((msg, index) => {
-    return {
-      role: msg.role as any,
-      ...(snapshotSources
-        ? { sourceKeys: snapshotSources.messageKeys[index] }
-        : {}),
-      content: msg.content,
-      reasoningContent: msg.reasoningContent,
-      reasoningArtifacts: msg.reasoningArtifacts,
-      prefix: index === continuationIndex ? true : undefined,
-    };
+  const messagesForRequest = messages.flatMap((msg, index): LlmMessage[] => {
+    const sourceKeys = snapshotSources?.messageKeys[index];
+    if (msg.nativeToolExchange) {
+      return msg.nativeToolExchange.messages.map((message) => ({
+        ...message,
+        sourceKeys,
+      }));
+    }
+    return [
+      {
+        role: msg.role,
+        ...(sourceKeys ? { sourceKeys } : {}),
+        content: msg.content,
+        reasoningContent: msg.reasoningContent,
+        reasoningArtifacts: msg.reasoningArtifacts,
+        prefix: index === continuationIndex ? true : undefined,
+      },
+    ];
   });
+
+  // Keep each live call/result group adjacent, outside text rewriting and truncation.
+  if (params.nativeTools) messagesForRequest.push(...params.nativeTools.replay);
 
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryInterval = ports.getSettings().requestSettings.retryInterval;
@@ -636,6 +660,7 @@ export async function executeSingleNode(
           logicalModelId: agentConfig.modelId,
           sources: snapshotSources.sources,
           transformations: snapshotTrace?.finish(),
+          toolDelivery: params.toolDelivery,
           epoch: snapshotEpoch,
           saveTextPreview: snapshotPreview,
           assistantNodeIds: () => [
@@ -666,6 +691,14 @@ export async function executeSingleNode(
             purpose: "chat",
           },
           ...effectiveParams,
+          managedNativeTools: params.nativeTools?.adapterId,
+          omitNativeToolParameters: !!params.toolDelivery && !params.nativeTools,
+          ...(params.nativeTools && {
+            messages: messagesForRequest,
+            tools: params.nativeTools.declarations.length
+              ? params.nativeTools.declarations
+              : undefined,
+          }),
           continuation: isContinuation ? continuationSettings : undefined,
           requestCapture: snapshotRecorder?.capture,
           ...(splitVcpResponses
@@ -832,6 +865,9 @@ export async function executeSingleNode(
 
     try {
       if (response) {
+        const consumesNativeToolCalls = Boolean(
+          params.nativeTools?.declarations.length && response.toolCalls?.length
+        );
         // Match upstream text only against images delivered by this verified callback.
         // With unsplit history, the receiving assistant message owns the images.
         for (const image of ports.getVcpImageResults?.() ?? []) {
@@ -906,7 +942,8 @@ export async function executeSingleNode(
             session,
             assistantNode.id,
             response,
-            executionAgent.id
+            executionAgent.id,
+            ...(consumesNativeToolCalls ? [true as const] : [])
           );
         }
 
@@ -915,7 +952,7 @@ export async function executeSingleNode(
 
         try {
           const sessionIndex = ports.getSessionIndex(session.id);
-          if (sessionIndex) {
+          if (sessionIndex && !consumesNativeToolCalls) {
             // 摘要任务独立于本次流式回复收尾；下一次请求在编排层等待。
             void ports
               .checkAndCompress(sessionIndex, session)

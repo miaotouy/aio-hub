@@ -1,11 +1,12 @@
 # LLM Chat 计划索引
 
-> 更新：2026-11-21。跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
+> 更新：2026-11-26。跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
 
 ## 仍需推进
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [原生工具调用闭环](../../../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md) | 本期 P1：已接通 OpenAI Chat Completions、Responses、Anthropic、Gemini 的原生工具闭环及历史重放，自动投递与请求预览已接入，待真实渠道走查。 |
 | [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 宿主与示例插件已接线；在真实 Tauri 验证启停、设置、持久化、上下文改写与日志。 |
 | [有序消息内容](./ordered-message-content.md) | 桌面首轮已完成，真实渠道样本见[复测记录](../../../../../docs/Plan/llm-agent-ordered-shell-retest.md)；其余供应商和数据兼容证据见专项。 |
 | [动态消息注入锚点](./dynamic-message-injection-anchors-todo.md) | 桌面与移动共用定位逻辑，桌面窗口走查通过；移动原生界面待走查。 |
@@ -24,6 +25,6 @@
 
 ## 相关专项
 
-- [模型元数据](../../../../../docs/Plan/model-metadata-system-optimization-plan.md)与[原生工具调用](../../../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md)
+- [模型元数据](../../../../../docs/Plan/model-metadata-system-optimization-plan.md)
 - [Knowledge](../../../knowledge-base/docs/Plan/README.md)与[Recall](../../../recall/docs/Plan/recall-retrieval-pipeline-modularization-plan.md)
 - [Agent 模型参数规则草案](../../../agent-manager/docs/Plan/agent-model-parameter-rules-draft.md)

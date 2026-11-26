@@ -17,7 +17,8 @@ import {
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
-import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
+import { resolveChatToolPlan } from "./execution/tool-plan";
+import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
@@ -186,6 +187,14 @@ export class ChatContextRuntime {
           },
         },
       };
+      const toolPlan = resolveChatToolPlan({
+        profile,
+        profiles: scope.profiles,
+        modelId,
+        config: executionAgent.toolCallConfig,
+        vcpWsUrl: scope.vcpWsUrl,
+        discover: macros.getToolDefinitions,
+      });
       const path: ChatMessageNode[] = [];
       for (
         let node: ChatMessageNode | undefined = target;
@@ -204,8 +213,12 @@ export class ChatContextRuntime {
         userProfile: macros.userProfile,
         settings,
         capabilities: model.capabilities ?? {},
-        isVcpTextChannel: resolveChannelToolHandling(profile, scope.vcpWsUrl)
-          .isVcpTextChannel,
+        isVcpTextChannel: toolPlan.isVcpTextChannel,
+        toolDelivery: toolPlan.delivery,
+        nativeToolTurn: toolPlan.native && {
+          target: { profileId, modelId, adapterId: toolPlan.native.adapterId },
+          replayNodeIds: new Set(),
+        },
         timestamp: Number.isFinite(time) ? time : Date.now(),
         logs: [],
         sharedData: new Map([
@@ -241,6 +254,7 @@ export class ChatContextRuntime {
                   modelName: model.name,
                   profileId,
                   profileName: profile.name,
+                  suppressTools: suppressedToolMacros(toolPlan.delivery),
                 })
               )
             : input;
@@ -274,6 +288,23 @@ export class ChatContextRuntime {
       signal.throwIfAborted();
       return {
         ...preview,
+        ...(!statistics && {
+          toolDelivery: toolPlan.delivery,
+          ...(toolPlan.native && {
+            nativeToolDeclarations: toolPlan.native.declarations,
+            nativeRequestMessages: context.messages.flatMap(
+              (message) =>
+                message.nativeToolExchange?.messages ?? [
+                  {
+                    role: message.role,
+                    content: message.content,
+                    reasoningContent: message.reasoningContent,
+                    reasoningArtifacts: message.reasoningArtifacts,
+                  },
+                ]
+            ),
+          }),
+        }),
         finalMessages: context.messages.filter(
           (
             message

@@ -16,6 +16,10 @@
 
 <template>
   <div class="raw-request-view">
+    <ToolDeliverySummary
+      v-if="contextData.toolDelivery"
+      :delivery="contextData.toolDelivery"
+    />
     <DocumentViewer
       :content="formattedJson"
       :file-name="dynamicFileName"
@@ -29,6 +33,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
+import { omitNativeToolParameters } from "@/llm-apis/tool-parameters";
+import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 
 const props = defineProps<{
@@ -104,9 +110,16 @@ const formattedJson = computed(() => {
 
   const requestBody: Record<string, any> = {
     model: props.contextData.agentInfo.modelId,
-    ...filteredParams,
-    messages: cleanMessages,
+    ...(props.contextData.toolDelivery
+      ? omitNativeToolParameters(filteredParams)
+      : filteredParams),
+    messages: props.contextData.nativeRequestMessages ?? cleanMessages,
   };
+
+  // This view shows normalized messages and declarations. The wire encoding is adapter-specific.
+  const declarations = props.contextData.nativeToolDeclarations;
+  if (declarations)
+    requestBody.tools = declarations.length ? declarations : undefined;
 
   // 注意：不再单独添加 system 字段
   // finalMessages 已经包含了所有处理后的消息（包括 system 角色）
@@ -123,5 +136,11 @@ const formattedJson = computed(() => {
   width: 100%;
   padding: 10px;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.raw-request-view :deep(.document-viewer) {
+  flex: 1;
+  min-height: 0;
 }
 </style>

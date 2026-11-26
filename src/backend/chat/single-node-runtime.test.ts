@@ -75,9 +75,7 @@ const send: LlmTransport["send"] = async (request, options) => {
     request,
     startedAt: Date.now(),
   });
-  const streaming =
-    request.body?.kind === "json" &&
-    (request.body.value as Record<string, unknown>).stream === true;
+  const streaming = request.streaming === true;
   const headers = {
     "content-type": streaming ? "text/event-stream" : "application/json",
   };
@@ -343,7 +341,7 @@ function createRuntime(ownedAssets = false) {
   );
 }
 
-async function scope(split = false) {
+async function scope(split = false, resumed?: { parentId: string }) {
   const backend = runtime.backend!;
   const pipeline = await runtime.chatPipelines!.createScope({
     agent: { id: "agent" },
@@ -353,20 +351,36 @@ async function scope(split = false) {
   pipeline.settings.uiPreferences.isStreaming = true;
   pipeline.settings.uiPreferences.splitVcpResponses = true;
   const current = (await backend.sessions.get("session"))!;
+  const answerId = resumed ? "resumed-answer" : "answer";
+  const userId = resumed ? "resumed-user" : "user";
   const receipt = await backend.chatSessions.accept(
     {
       operationId: crypto.randomUUID(),
       sessionId: "session",
-      targetNodeId: "user",
+      targetNodeId: resumed?.parentId ?? "user",
       expectedSessionRevision: current.index.repositoryRevision!,
-      mode: "reply",
+      ...(resumed
+        ? { mode: "send" as const, input: { text: "Next question" } }
+        : { mode: "reply" as const }),
       agent: { id: "agent" },
     },
     async (draft) => {
-      draft.nodes.user.childrenIds.push("answer");
-      draft.nodes.answer = {
-        id: "answer",
-        parentId: "user",
+      if (resumed) {
+        draft.activeLeafId = userId;
+        draft.nodes[resumed.parentId].childrenIds.push(userId);
+        draft.nodes[userId] = {
+          id: userId,
+          parentId: resumed.parentId,
+          childrenIds: [],
+          role: "user",
+          content: textMessageParts("Next question"),
+          status: "complete",
+        };
+      }
+      draft.nodes[userId].childrenIds.push(answerId);
+      draft.nodes[answerId] = {
+        id: answerId,
+        parentId: userId,
         childrenIds: [],
         role: "assistant",
         content: [],
@@ -378,7 +392,8 @@ async function scope(split = false) {
       };
       return {
         session: draft,
-        assistantNodeId: "answer",
+        assistantNodeId: answerId,
+        ...(resumed ? { userNodeId: userId } : {}),
         binding: {
           agentId: "agent",
           agentRevision: pipeline.agent.repositoryRevision!,
@@ -408,8 +423,9 @@ async function scope(split = false) {
       effectiveUserProfile: null,
       splitVcpResponses: split,
     });
-  return { owner, executor, execute, pipeline };
+  return { owner, executor, execute, pipeline, answerId, userId };
 }
+
 it("executes the production saved pipeline and model stream, persisting offsets before incremental checkpoints and draining diagnostics", async () => {
   frames = async function* () {
     yield frame("chatcmpl-answer", { reasoning_content: "thinking" });
@@ -729,9 +745,467 @@ it.each(["cancel", "shutdown"] as const)(
   }
 );
 
+it.each([
+  ["Chat Completions", "approved"],
+  ["Chat Completions", "rejected"],
+  ["Chat Completions", "upstream"],
+  ["Responses", "approved"],
+  ["Anthropic", "approved"],
+  ["Gemini", "approved"],
+] as const)(
+  "runs the %s native path with %s handling",
+  async (protocol, decision) => {
+    const useResponses = protocol === "Responses";
+    const useAnthropic = protocol === "Anthropic";
+    const useGemini = protocol === "Gemini";
+    const backend = runtime.backend!;
+    const invoke = vi.fn((args) => `count: ${args.count}`);
+    const fixture = {
+      id: "native-fixture",
+      name: "Read fixture",
+      methods: ["read", "hidden"].map((name) => ({
+        metadata: {
+          name,
+          returnType: "string",
+          agentCallable: true,
+          parameters: [{ name: "count", type: "number", required: true }],
+        },
+        invoke,
+      })),
+    } satisfies Parameters<typeof backend.registry.register>[0];
+    await backend.registry.register(fixture);
+    const config = await runtime.configuration!.load();
+    const profile = config.profiles.find(({ id }) => id === "profile")!;
+    await runtime.configuration!.save(
+      [
+        {
+          ...profile,
+          type: useResponses
+            ? "openai-responses"
+            : useAnthropic
+              ? "claude"
+              : useGemini
+                ? "gemini"
+                : "openai-compatible",
+          toolHandling:
+            decision === "upstream"
+              ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
+              : { callConsumer: "aio", upstreamProtocol: "transparent" },
+          models: profile.models.map((model) => ({
+            ...model,
+            capabilities: { toolUse: true },
+            ...(useResponses && {
+              customParameters: {
+                responsesStore: false,
+                previous_response_id: "resp_unrelated",
+                extraBody: {
+                  input: "unrelated",
+                  tools: [{ type: "web_search" }],
+                },
+              },
+            }),
+          })),
+        },
+      ],
+      config.revision
+    );
+    const agent = (await backend.agents.get("agent"))!;
+    await backend.agents.save({
+      expectedRevision: agent.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+      agent: {
+        ...agent,
+        presetMessages: agent.presetMessages?.map((message) =>
+          message.id === "preset"
+            ? {
+                ...message,
+                content: textMessageParts("{{tools}}\n{{tool_usage}}"),
+              }
+            : message
+        ),
+        toolCallConfig: {
+          ...agent.toolCallConfig!,
+          enabled: true,
+          formatMode: "native",
+          mode: "manual",
+          defaultToolEnabled: false,
+          toolToggles: { "native-fixture": true },
+          methodToggles: { "native-fixture_hidden": false },
+        },
+      },
+    });
+    let round = 0;
+    let declaredName: string | undefined;
+    const rawArgs = '{ "count": 3 }';
+    let firstOutput: object[] = [];
+    const sse = (payload: object) => `data: ${JSON.stringify(payload)}\n\n`;
+    const geminiFrame = (parts: object[]) =>
+      sse({
+        candidates: [
+          { content: { role: "model", parts }, finishReason: "STOP" },
+        ],
+      });
+    const responseMessage = (id: string, text: string) => ({
+      id,
+      type: "message",
+      status: "completed",
+      role: "assistant",
+      content: [{ type: "output_text", text, annotations: [] }],
+    });
+    const responseFrame = (id: string, output: object[]) =>
+      `data: ${JSON.stringify({ type: "response.completed", response: { id, status: "completed", output } })}\n\n`;
+    frames = async function* () {
+      const body = requests[requests.length - 1].body;
+      if (++round === 1 && body?.kind === "json") {
+        const tool = (
+          body.value as {
+            tools?: Array<{
+              name?: string;
+              function?: { name: string };
+              functionDeclarations?: { name: string }[];
+            }>;
+          }
+        ).tools?.[0];
+        declaredName =
+          tool?.functionDeclarations?.[0]?.name ??
+          tool?.name ??
+          tool?.function?.name;
+      }
+      if (useResponses) {
+        if (round === 1) {
+          firstOutput = [
+            {
+              id: "rs_1",
+              type: "reasoning",
+              summary: [],
+              encrypted_content: "opaque-state",
+            },
+            responseMessage("msg_1", "Reading fixtures"),
+            ...[rawArgs, '{"count":4}'].map((args, index) => ({
+              type: "function_call",
+              id: `fc_${index}`,
+              call_id: `call_${index}`,
+              name: declaredName ?? "missing",
+              arguments: args,
+              status: "completed",
+            })),
+          ];
+          yield responseFrame("resp_1", firstOutput);
+        } else {
+          yield responseFrame("resp_2", [
+            responseMessage("msg_2", "Final native answer"),
+          ]);
+        }
+      } else if (useAnthropic) {
+        const blocks =
+          round === 1
+            ? [
+                {
+                  type: "thinking",
+                  thinking: "Consider the fixture",
+                  signature: "signed-thinking",
+                },
+                { type: "text", text: "Reading fixtures" },
+                ...[3, 4].map((count) => ({
+                  type: "tool_use",
+                  id: `toolu_${count}`,
+                  name: declaredName,
+                  input: { count },
+                })),
+              ]
+            : [{ type: "text", text: "Final native answer" }];
+        if (round === 1) firstOutput = blocks;
+        for (const [index, content_block] of blocks.entries()) {
+          yield sse({ type: "content_block_start", index, content_block });
+          yield sse({ type: "content_block_stop", index });
+        }
+        yield sse({ type: "message_stop" });
+      } else if (useGemini) {
+        if (round === 1) {
+          firstOutput = [
+            { text: "Reading fixtures" },
+            {
+              functionCall: {
+                id: "call_real",
+                name: declaredName,
+                args: { count: 3 },
+              },
+              thoughtSignature: "signed-call",
+            },
+            { functionCall: { name: declaredName, args: { count: 4 } } },
+          ];
+        }
+        yield geminiFrame(
+          round === 1 ? firstOutput : [{ text: "Final native answer" }]
+        );
+      } else if (round === 1) {
+        yield frame("native-first", {
+          tool_calls: [
+            {
+              index: 0,
+              id: "call-original",
+              type: "function",
+              function: {
+                name: declaredName ?? "missing",
+                arguments: rawArgs.slice(0, 6),
+              },
+            },
+          ],
+        });
+        yield frame(
+          "native-first",
+          {
+            tool_calls: [
+              { index: 0, function: { arguments: rawArgs.slice(6) } },
+            ],
+          },
+          "tool_calls"
+        );
+      } else {
+        yield frame(
+          "native-followup",
+          { content: "Final native answer" },
+          "stop"
+        );
+      }
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, executor, pipeline } = await scope();
+    const approve = vi.fn(async () =>
+      decision === "approved" ? ("approved" as const) : ("rejected" as const)
+    );
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode: [owner.session.nodes.user],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+        consumeTextCallsLocally: decision !== "upstream",
+      },
+      approve
+    );
+    if (decision === "upstream") {
+      expect(result.status).toBe("error");
+      expect(requests).toHaveLength(0);
+      expect(approve).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+      return;
+    }
+    expect(declaredName).toMatch(/^native-fixture__read/);
+    const checkReopened = async (key: string, expected: object[]) => {
+      // Start a new owner from disk; no live replay buffer or runtime task is reused.
+      await runtime.shutdown();
+      runtime = createRuntime();
+      await runtime.backend!.registry.register(fixture);
+      const resumed = await scope(false, { parentId: result.nodeId });
+      const completed = await resumed.executor.orchestrate(
+        {
+          session: resumed.owner.session,
+          assistantNode: resumed.owner.session.nodes[resumed.answerId],
+          pathToUserNode: [resumed.owner.session.nodes[resumed.userId]],
+          agentConfig: {
+            profileId: "profile",
+            modelId: "model",
+            parameters: {},
+          },
+          executionAgent: resumed.pipeline.agent,
+          effectiveUserProfile: null,
+          abortControllers: new Map(),
+          generatingNodes: new Set(),
+          consumeTextCallsLocally: true,
+        },
+        approve
+      );
+      expect(completed).toMatchObject({ status: "complete", iterations: 1 });
+      const wire = requests[2].body;
+      if (wire?.kind !== "json") throw new Error("Expected a JSON follow-up");
+      const messages = (wire.value as Record<string, unknown>)[key] as object[];
+      expect(messages.slice(1, 1 + expected.length)).toEqual(expected);
+      expect(JSON.stringify(messages[messages.length - 1])).toContain(
+        "Next question"
+      );
+    };
+    if (useAnthropic || useGemini) {
+      expect(result).toMatchObject({ status: "complete", iterations: 2 });
+      expect(getMessageText(owner.session.nodes.answer)).toBe(
+        "Reading fixtures"
+      );
+      expect(getMessageText(owner.session.nodes[result.nodeId])).toBe(
+        "Final native answer"
+      );
+      const key = useAnthropic ? "messages" : "contents";
+      const group = useAnthropic
+        ? [
+            { role: "assistant", content: firstOutput },
+            {
+              role: "user",
+              content: [3, 4].map((count) => ({
+                type: "tool_result",
+                tool_use_id: `toolu_${count}`,
+                content: `count: ${count}`,
+              })),
+            },
+          ]
+        : [
+            { role: "model", parts: firstOutput },
+            {
+              role: "user",
+              parts: [3, 4].map((count) => ({
+                functionResponse: {
+                  ...(count === 3 ? { id: "call_real" } : {}),
+                  name: declaredName,
+                  response: { result: `count: ${count}` },
+                },
+              })),
+            },
+          ];
+      const body = requests[1].body;
+      if (body?.kind !== "json") throw new Error("Expected JSON tool results");
+      expect((body.value as Record<string, unknown>)[key]).toEqual([
+        useAnthropic
+          ? { role: "user", content: "Saved history" }
+          : { role: "user", parts: [{ text: "Saved history" }] },
+        ...group,
+      ]);
+      await checkReopened(key, group);
+      expect(approve).toHaveBeenCalledTimes(2);
+      expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
+      return;
+    }
+    if (useResponses) {
+      expect(result).toMatchObject({ status: "complete", iterations: 2 });
+      expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+        "/v1/responses",
+        "/v1/responses",
+      ]);
+      expect(requests[0].body).toMatchObject({
+        value: {
+          input: "Saved history",
+          tools: [
+            {
+              type: "function",
+              name: declaredName,
+              strict: false,
+              parameters: { required: ["count"] },
+            },
+          ],
+          store: false,
+          include: ["reasoning.encrypted_content"],
+        },
+      });
+      expect(
+        requests[1].body?.kind === "json" && requests[1].body.value
+      ).not.toHaveProperty("previous_response_id");
+      expect(requests[1].body).toMatchObject({
+        value: {
+          input: [
+            { role: "user", content: "Saved history" },
+            ...firstOutput,
+            {
+              type: "function_call_output",
+              call_id: "call_0",
+              output: "count: 3",
+            },
+            {
+              type: "function_call_output",
+              call_id: "call_1",
+              output: "count: 4",
+            },
+          ],
+        },
+      });
+      await checkReopened("input", [
+        ...firstOutput,
+        { type: "function_call_output", call_id: "call_0", output: "count: 3" },
+        { type: "function_call_output", call_id: "call_1", output: "count: 4" },
+      ]);
+      expect(approve).toHaveBeenCalledTimes(2);
+      expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
+      expect(getMessageText(owner.session.nodes.answer)).toBe(
+        "Reading fixtures"
+      );
+      expect(getMessageText(owner.session.nodes[result.nodeId])).toBe(
+        "Final native answer"
+      );
+      return;
+    }
+    expect(requests[0].body).toMatchObject({
+      value: {
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: declaredName,
+              parameters: { properties: { count: { type: "number" } } },
+            },
+          },
+        ],
+        messages: [{ role: "user", content: "Saved history" }],
+      },
+    });
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(
+      owner.session.nodes.answer.metadata?.emptyResponseDiagnostic
+    ).toBeUndefined();
+    if (decision === "rejected") {
+      expect(result).toMatchObject({
+        status: "complete",
+        stopReason: "denied",
+      });
+      expect(invoke).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(1);
+    } else {
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke.mock.calls[0][0]).toMatchObject({ count: 3 });
+      expect(result).toMatchObject({ status: "complete", iterations: 2 });
+      const group = [
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call-original",
+              type: "function",
+              function: { name: declaredName, arguments: rawArgs },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-original", content: "count: 3" },
+      ];
+      expect(requests[1].body).toMatchObject({
+        value: {
+          messages: [{ role: "user", content: "Saved history" }, ...group],
+        },
+      });
+      await checkReopened("messages", group);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(getMessageText(owner.session.nodes[result.nodeId])).toBe(
+        "Final native answer"
+      );
+    }
+  }
+);
+
 it("uses saved tool changes during an active model/tool/model loop", async () => {
   const backend = runtime.backend!;
-  const agent = (await backend.agents.get("agent"))!;
+  let agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        defaultToolEnabled: false,
+      },
+    },
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  agent = (await backend.agents.get("agent"))!;
   await backend.registry.register({
     id: "generation-echo",
     name: "Echo",
@@ -1356,6 +1830,152 @@ async function completed(id: string) {
     .toBe("completed");
   return (await generations.read(id)).snapshot;
 }
+it.each([
+  { mode: "auto", channel: "direct", transport: "local_native", text: false },
+  { mode: "auto", channel: "unknown", transport: "local_text", text: true },
+  {
+    mode: "auto",
+    channel: "complete",
+    transport: "vcp_distributed_text",
+    text: true,
+  },
+  { mode: "text", channel: "partial", transport: "disabled", text: false },
+  { mode: "auto", channel: "off", transport: "disabled", text: false },
+  {
+    mode: "upstream",
+    channel: "partial",
+    transport: "upstream_managed",
+    text: false,
+  },
+] as const)(
+  "previews and sends the same $transport tool delivery ($channel)",
+  async ({ mode, channel, transport, text }) => {
+    const backend = runtime.backend!;
+    const invoke = vi.fn(() => "Tool result");
+    await backend.registry.register({
+      id: "delivery-fixture",
+      name: "Delivery fixture",
+      methods: [
+        {
+          metadata: {
+            name: "read",
+            returnType: "string",
+            agentCallable: true,
+            parameters: [],
+          },
+          invoke,
+        },
+      ],
+    });
+    const config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      config.profiles.map((profile) => ({
+        ...profile,
+        toolHandling:
+          channel === "unknown" || channel === "off"
+            ? undefined
+            : channel === "direct"
+              ? { callConsumer: "aio", upstreamProtocol: "none" }
+              : {
+                  callConsumer: "upstream",
+                  upstreamProtocol: "vcp-text",
+                  aioDistributedExposure: channel,
+                },
+        models: profile.models.map((model) => ({
+          ...model,
+          capabilities: { toolUse: true },
+          customParameters: { extraBody: { tools: [{ type: "web_search" }] } },
+        })),
+      })),
+      config.revision
+    );
+    const agent = (await backend.agents.get("agent"))!;
+    await backend.agents.save({
+      expectedRevision: agent.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+      agent: {
+        ...agent,
+        presetMessages: agent.presetMessages?.map((message) =>
+          message.id === "preset"
+            ? {
+                ...message,
+                content: textMessageParts(
+                  "{{VarToolList}}\n{{tool_prompt}}\n{{tools}}\n{{tool_usage}}"
+                ),
+              }
+            : message
+        ),
+        toolCallConfig: {
+          ...agent.toolCallConfig!,
+          enabled: channel !== "off",
+          formatMode: mode,
+          defaultToolEnabled: false,
+          toolToggles: { "delivery-fixture": true },
+          defaultAutoApprove: true,
+        },
+      },
+    });
+    const preview = await runtime.chatContexts!.preview({
+      requestId: crypto.randomUUID(),
+      sessionId: "session",
+      targetNodeId: "user",
+      agent: { id: "agent" },
+    });
+    expect(preview?.toolDelivery).toMatchObject({ transport });
+    const command = await generationCommand();
+    if (channel === "partial" && mode === "text") {
+      expect(preview?.toolDelivery?.conflict).toContain("分布式注册");
+      await expect(generations.submit(command)).rejects.toMatchObject({
+        code: "CHAT_TOOL_DELIVERY_CONFLICT",
+        message: preview!.toolDelivery!.conflict,
+      });
+      expect(requests).toHaveLength(0);
+      return;
+    }
+    // An upstream text marker in the reply must not start a second local loop.
+    if (
+      transport === "vcp_distributed_text" ||
+      transport === "upstream_managed"
+    ) {
+      frames = async function* () {
+        yield frame(
+          "chatcmpl-upstream",
+          {
+            content:
+              "<<<[TOOL_REQUEST]>>>\ntool_name:「始」delivery-fixture「末」,\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>",
+          },
+          "stop"
+        );
+        yield "data: [DONE]\n\n";
+      };
+    }
+    await completed((await generations.submit(command)).id);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+    const wire = requests[0].body;
+    if (wire?.kind !== "json") throw new Error("Expected a JSON chat request");
+    const body = wire.value as Record<string, unknown>;
+    const previewText = (preview?.finalMessages ?? [])
+      .map((entry) => entry.content)
+      .join("\n");
+    const wireText = JSON.stringify(body.messages);
+    for (const content of [previewText, wireText]) {
+      expect(content.includes("delivery-fixture")).toBe(text);
+      expect(content.includes("<<<[TOOL_REQUEST]>>>")).toBe(text);
+      expect(content).toContain("{{VarToolList}}");
+    }
+    expect(JSON.stringify(body)).not.toContain("web_search");
+    if (transport === "local_native") {
+      expect(preview?.toolDelivery?.declarationCount).toBe(1);
+      expect(body.tools).toEqual(preview?.nativeToolDeclarations);
+    } else {
+      expect(body.tools).toBeUndefined();
+    }
+    const history = await backend.sessions.readSnapshots("session");
+    expect(history?.attempts[0]?.toolDelivery).toEqual(preview?.toolDelivery);
+  }
+);
+
 async function editSession(edit: (value: SessionDocument) => void) {
   const saved = (await runtime.backend!.sessions.get("session"))!;
   const document = { ...saved.index, ...saved.detail };

@@ -19,6 +19,34 @@ const profile: ProviderProfile = {
 };
 
 describe("OpenAI Responses provider adapter", () => {
+  it("sends a flat text format and keeps stop sequences separate from truncation", () => {
+    const format = {
+      name: "topic_title",
+      schema: { type: "object", properties: { title: { type: "string" } } },
+      strict: true,
+    };
+    const request: LlmRequest = {
+      model: "example",
+      messages: [{ role: "user", content: "Title?" }],
+      responseFormat: { type: "json_schema", json_schema: format },
+      stop: ["END"],
+    };
+    expect(buildOpenAiResponsesRequest(profile, request).body).toEqual({
+      kind: "json",
+      value: {
+        model: "example",
+        input: "Title?",
+        text: { format: { type: "json_schema", ...format } },
+      },
+    });
+    expect(
+      buildOpenAiResponsesRequest(profile, {
+        ...request,
+        extraBody: { truncation: "auto" },
+      }).body
+    ).toMatchObject({ value: { truncation: "auto" } });
+  });
+
   it.each(["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol"])(
     "builds a valid reasoning Responses payload for %s",
     (model) => {

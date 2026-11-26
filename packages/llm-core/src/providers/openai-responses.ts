@@ -121,7 +121,14 @@ export function buildOpenAiResponsesBody(
   }
   assignDefined(body, "parallel_tool_calls", request.parallelToolCalls);
   if (request.responseFormat !== undefined) {
-    body.text = { format: request.responseFormat };
+    const format = asObject(request.responseFormat);
+    const schema =
+      format?.type === "json_schema" && asObject(format.json_schema);
+    body.text = {
+      format: schema
+        ? { ...schema, type: "json_schema" }
+        : request.responseFormat,
+    };
   }
   if (request.reasoningEffort) {
     body.reasoning = { effort: request.reasoningEffort };
@@ -141,9 +148,6 @@ export function buildOpenAiResponsesBody(
   if (include.size > 0) body.include = [...include];
   assignDefined(body, "store", request.store);
   assignDefined(body, "metadata", request.metadata);
-  if (request.stop !== undefined) {
-    body.truncation = request.stop === "auto" ? "auto" : "disabled";
-  }
 
   Object.assign(body, request.extraBody, request.extensions);
 

@@ -409,7 +409,6 @@ const providerDefinitions: ProviderTypeInfo[] = [
       temperature: true,
       maxTokens: true,
       topP: true,
-      stop: true,
       // 高级参数
       responseFormat: true,
       tools: true,

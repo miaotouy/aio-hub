@@ -168,7 +168,6 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     maxCompletionTokens: options.maxCompletionTokens,
     temperature: options.temperature,
     topP: options.topP,
-    stop: options.stop,
     tools: options.tools?.map((tool) => ({
       type: "function",
       function: {

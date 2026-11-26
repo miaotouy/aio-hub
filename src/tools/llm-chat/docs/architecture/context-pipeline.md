@@ -444,4 +444,4 @@ export interface ProcessorConfigField {
 
 ### VCP 记忆上下文
 
-`primary:vcp-context-processor` 默认在消息格式化与附件解析后运行，通过后台工具任务调用 `vcp:AIOContextBridge/ResolveContext`。本次完整消息以 OpenAI 格式交给 VCP 原生 RAG 调度器处理，返回的整组消息回填本次上下文，涵盖正文修改和 Base64Memo 图片。AIO 的上下文预算按原配置执行。已走 VCP 上游预处理的渠道跳过本地步骤。使用方法与失败处理见 [VCP 连接器架构](../../../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。
+`primary:vcp-context-processor` 默认在消息格式化与附件解析后运行，通过后台工具任务调用 `vcp:AIOContextBridge/ResolveContext`。本次完整消息以 OpenAI 格式交给 VCP 原生 RAG 调度器处理，返回的整组消息回填本次上下文，涵盖正文修改和 Base64Memo 图片。AIO 的上下文预算按原配置执行。当前代码遇到 `isVcpTextChannel` 就跳过记忆桥。这个标记看的是工具归谁执行，代码没有检查上游是否处理了日记占位符。使用方法与失败处理见 [VCP 连接器架构](../../../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。

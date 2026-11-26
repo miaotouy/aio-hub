@@ -41,6 +41,8 @@ export interface LlmToolUseContent {
   id: string;
   name: string;
   input: JsonValue;
+  /** Original function argument string, when an exact replay is needed. */
+  rawArguments?: string;
 }
 
 export interface LlmToolResultContent {
@@ -112,6 +114,8 @@ export interface LlmRequest {
   topLogprobs?: number;
   reasoningEffort?: string;
   tools?: LlmToolDefinition[];
+  /** Managed tool schemas use Google's JSON Schema field rather than OpenAPI Schema. */
+  googleToolJsonSchema?: boolean;
   toolChoice?: LlmToolChoice;
   parallelToolCalls?: boolean;
   responseFormat?: JsonValue;

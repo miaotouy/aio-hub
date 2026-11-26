@@ -335,7 +335,9 @@ function buildGoogleTools(request: LlmRequest): JsonValue[] | undefined {
         ...(tool.function.description
           ? { description: tool.function.description }
           : {}),
-        parameters: tool.function.parameters,
+        ...(request.googleToolJsonSchema
+          ? { parametersJsonSchema: tool.function.parameters }
+          : { parameters: tool.function.parameters }),
       })),
     });
   }
@@ -478,10 +480,10 @@ function parseGoogleParts(
     const functionCall = asObject(part.functionCall);
     const name = readString(functionCall?.name);
     if (functionCall && name) {
+      const id = readString(functionCall.id);
       const toolCall: LlmToolCall = {
-        id:
-          readString(functionCall.id) ??
-          `call_${toolCallOffset + toolCalls.length}`,
+        id: id ?? `call_${toolCallOffset + toolCalls.length}`,
+        ...(id === undefined ? { syntheticId: true } : {}),
         type: "function",
         function: {
           name,

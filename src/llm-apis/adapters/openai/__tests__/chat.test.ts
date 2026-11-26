@@ -206,7 +206,7 @@ describe("OpenAI Adapter - Chat", () => {
     expect(JSON.parse(fetchOptions.body).messages).toEqual([
       {
         role: "assistant",
-        content: [],
+        content: null,
         tool_calls: [
           {
             id: "call_weather_1",

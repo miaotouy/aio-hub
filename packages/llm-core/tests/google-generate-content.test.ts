@@ -404,6 +404,7 @@ describe("Google GenerateContent provider adapter", () => {
         toolCalls: [
           {
             id: "call_0",
+            syntheticId: true,
             type: "function",
             function: { name: "lookup", arguments: '{"q":"aio"}' },
           },

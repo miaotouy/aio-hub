@@ -70,6 +70,7 @@ export interface ParsedMessageContent {
     id: string;
     name: string;
     input: Record<string, any>;
+    rawArguments?: string;
   }>;
   /** 所有工具结果部分 */
   toolResultParts: Array<{
@@ -132,6 +133,7 @@ export function parseMessageContents(
             id: msg.toolUseId,
             name: msg.toolName,
             input: msg.toolInput || {},
+            rawArguments: msg.rawArguments,
           });
         }
         break;
@@ -1042,6 +1044,8 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "responseFormat",
 
   // 工具调用相关
+  "managedNativeTools",
+  "omitNativeToolParameters",
   "tools",
   "toolChoice",
   "parallelToolCalls",

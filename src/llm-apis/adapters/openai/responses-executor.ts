@@ -119,7 +119,24 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   applyCustomParameters(extensions, options);
   cleanPayload(extensions);
 
+  const extraBody = toJsonObject(options.extraBody);
+  if (options.managedNativeTools) {
+    // The chat loop supplies the complete input and the tools it can execute.
+    for (const key of [
+      "input",
+      "tools",
+      "tool_choice",
+      "parallel_tool_calls",
+      "previous_response_id",
+      "conversation",
+    ]) {
+      delete extensions[key];
+      if (extraBody) delete extraBody[key];
+    }
+  }
+
   if (
+    !options.managedNativeTools &&
     !options.tools &&
     (options.modelId.includes("image") || mediaOptions.prompt)
   ) {
@@ -174,7 +191,7 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     store,
     include,
     metadata: toJsonObject(options.metadata),
-    extraBody: toJsonObject(options.extraBody),
+    extraBody,
     extensions,
   };
 }
@@ -236,6 +253,7 @@ function toCoreContents(
         id: part.id,
         name: part.name,
         input: toJsonValue(part.input) ?? {},
+        rawArguments: part.rawArguments,
       })),
       ...parsed.toolResultParts.map((part) => ({
         type: "tool_result" as const,

@@ -32,7 +32,10 @@ export function extractGeminiReasoningArtifacts(
   parts: unknown
 ): LlmReasoningArtifact[] | undefined {
   if (!Array.isArray(parts) || parts.length === 0) return undefined;
-  if (!parts.some(hasGeminiReasoningState)) return undefined;
+  if (
+    !parts.some((part) => hasGeminiReasoningState(part) || part?.functionCall)
+  )
+    return undefined;
 
   const visibleText = parts
     .filter((part) => part?.thought === true && typeof part.text === "string")

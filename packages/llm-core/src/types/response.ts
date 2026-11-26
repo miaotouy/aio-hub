@@ -25,6 +25,7 @@ export interface TokenUsage {
 
 export interface LlmToolCall {
   id: string;
+  syntheticId?: true;
   type: "function";
   function: {
     name: string;

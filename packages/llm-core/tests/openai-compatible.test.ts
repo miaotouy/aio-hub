@@ -189,7 +189,7 @@ describe("OpenAI-compatible provider adapter", () => {
           },
           {
             role: "assistant",
-            content: [],
+            content: null,
             tool_calls: [
               {
                 id: "call-1",

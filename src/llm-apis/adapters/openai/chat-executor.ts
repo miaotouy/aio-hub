@@ -167,6 +167,22 @@ function buildCoreRequest(
     extensions.extra_body = explicitExtraBody;
   }
 
+  if (options.managedNativeTools) {
+    for (const key of [
+      "messages",
+      "tools",
+      "tool_choice",
+      "parallel_tool_calls",
+      "functions",
+      "function_call",
+    ]) {
+      delete extensions[key];
+      const extra = extensions.extra_body;
+      if (extra && typeof extra === "object" && !Array.isArray(extra))
+        delete extra[key];
+    }
+  }
+
   return {
     model: options.modelId,
     messages: (options.messages ?? []).map((message) =>
@@ -346,6 +362,7 @@ function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
       id: content.toolUseId,
       name: content.toolName,
       input: toJsonValue(content.toolInput) ?? {},
+      rawArguments: content.rawArguments,
     };
   }
   return {

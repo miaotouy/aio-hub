@@ -495,7 +495,13 @@ function buildOpenAiMessage(message: LlmMessage): OpenAiCompatibleBody {
       }
     }
 
-    if (!("content" in result)) result.content = content;
+    if (!("content" in result)) {
+      // Chat accepts null for a tool-only assistant message, but content arrays must be non-empty.
+      result.content =
+        message.role === "assistant" && toolCalls.length && !content.length
+          ? null
+          : content;
+    }
     if (toolCalls.length > 0) result.tool_calls = toolCalls;
   }
 
@@ -572,7 +578,7 @@ function mapOpenAiContent(part: LlmMessageContent): {
           type: "function",
           function: {
             name: part.name,
-            arguments: JSON.stringify(part.input),
+            arguments: part.rawArguments ?? JSON.stringify(part.input),
           },
         },
       };

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { omitNativeToolParameters } from "../tool-parameters";
 import { waitForKeyOperation } from "../configuration/keyOperation";
 import { getEmbeddingInput } from "../embedding-input";
 import { getTranscriptionInput } from "../transcription-input";
@@ -501,6 +502,23 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           ...model.customParameters,
           ...filteredOptions,
         };
+      }
+
+      if (options.omitNativeToolParameters)
+        filteredOptions = omitNativeToolParameters(filteredOptions);
+
+      if (options.managedNativeTools) {
+        if (
+          execution.adapterId !== options.managedNativeTools ||
+          (options.tools?.length && filteredOptions.tools !== options.tools)
+        )
+          throw new Error(
+            "当前模型渠道无法发送原生工具。请检查渠道设置后重试。"
+          );
+        filteredOptions.managedNativeTools = options.managedNativeTools;
+        filteredOptions.tools = options.tools;
+        filteredOptions.toolChoice = undefined;
+        filteredOptions.parallelToolCalls = undefined;
       }
 
       // 注入渠道的代理行为配置

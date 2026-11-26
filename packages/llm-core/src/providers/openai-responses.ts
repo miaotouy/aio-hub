@@ -684,7 +684,7 @@ function buildResponsesInputItems(message: LlmMessage): WireJsonValue[] {
         type: "function_call",
         call_id: content.id,
         name: content.name,
-        arguments: JSON.stringify(content.input),
+        arguments: content.rawArguments ?? JSON.stringify(content.input),
       });
     } else if (content.type === "tool_result") {
       standaloneItems.push({
@@ -844,7 +844,7 @@ function parseResponsesToolCall(item: JsonObject): LlmToolCall | undefined {
   const name = readString(item.name);
   if (!name) return undefined;
   return {
-    id: readString(item.call_id) ?? readString(item.id) ?? "",
+    id: readString(item.call_id) ?? "",
     type: "function",
     function: {
       name,

@@ -89,6 +89,13 @@ export function toAnthropicCoreRequest(
   const extensions: Record<string, JsonValue> = {};
   applyCustomParameters(extensions, options);
   cleanPayload(extensions);
+  const extraBody = toJsonObject(options.extraBody);
+  if (options.managedNativeTools) {
+    for (const key of ["messages", "tools", "tool_choice"]) {
+      delete extensions[key];
+      if (extraBody) delete extraBody[key];
+    }
+  }
 
   return {
     model: options.modelId,
@@ -120,7 +127,7 @@ export function toAnthropicCoreRequest(
     toolChoice: options.toolChoice,
     parallelToolCalls: options.parallelToolCalls,
     webSearchEnabled: options.webSearchEnabled,
-    extraBody: toJsonObject(options.extraBody),
+    extraBody,
     extensions,
   };
 }

@@ -511,7 +511,10 @@ function replayableAnthropicBlocks(
   )
     return undefined;
   return nativeBlocks.some(
-    (block) => block?.type === "thinking" || block?.type === "redacted_thinking"
+    (block) =>
+      block?.type === "thinking" ||
+      block?.type === "redacted_thinking" ||
+      block?.type === "tool_use"
   )
     ? blocks
     : undefined;

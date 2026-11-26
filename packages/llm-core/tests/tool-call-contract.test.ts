@@ -42,7 +42,7 @@ describe("cross-provider tool call contract fixture", () => {
     expect(openAi.messages).toEqual([
       {
         role: "assistant",
-        content: [],
+        content: null,
         tool_calls: [call],
       },
       {

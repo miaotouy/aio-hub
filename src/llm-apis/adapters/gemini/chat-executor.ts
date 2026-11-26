@@ -110,6 +110,13 @@ export function toGeminiCoreRequest(
   const extensions: Record<string, JsonValue> = {};
   applyCustomParameters(extensions, options);
   cleanPayload(extensions);
+  const extraBody = toJsonObject(options.extraBody);
+  if (options.managedNativeTools) {
+    for (const key of ["contents", "tools", "toolConfig", "tool_config"]) {
+      delete extensions[key];
+      if (extraBody) delete extraBody[key];
+    }
+  }
 
   return {
     model: options.modelId,
@@ -140,6 +147,8 @@ export function toGeminiCoreRequest(
       },
     })),
     toolChoice: options.toolChoice,
+    googleToolJsonSchema:
+      options.managedNativeTools === "gemini-generate-content",
     responseFormat: toJsonValue(options.responseFormat),
     requestId: options.requestId,
     webSearchEnabled: options.webSearchEnabled === true,
@@ -154,7 +163,7 @@ export function toGeminiCoreRequest(
     mediaResolution: options.mediaResolution,
     enableEnhancedCivicAnswers: options.enableEnhancedCivicAnswers,
     cachedContent: options.cachedContent,
-    extraBody: toJsonObject(options.extraBody),
+    extraBody,
     extensions,
   };
 }

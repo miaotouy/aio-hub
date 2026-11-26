@@ -94,6 +94,8 @@ export interface ToolUseContent {
   toolUseId: string;
   toolName: string;
   toolInput: Record<string, any>;
+  /** Original argument string for replay, including malformed input. */
+  rawArguments?: string;
 }
 
 export interface ToolResultContent {
@@ -323,6 +325,14 @@ export interface LlmRequestOptions {
       strict?: boolean;
     };
   };
+  /** Chat orchestration owns this request's declarations and message replay. */
+  managedNativeTools?:
+    | "openai-chat-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "gemini-generate-content";
+  /** Chat owns the tool format and has not selected native declarations. */
+  omitNativeToolParameters?: boolean;
   /** 工具列表（函数调用） */
   tools?: Array<{
     type: "function";
@@ -608,6 +618,8 @@ export interface LlmResponse {
   /** 工具调用结果（函数调用） */
   toolCalls?: Array<{
     id: string;
+    /** Local-only correlation ID when the provider omitted an ID. */
+    syntheticId?: true;
     type: "function";
     function: {
       name: string;

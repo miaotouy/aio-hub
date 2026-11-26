@@ -348,7 +348,7 @@ graph TD
 
 系统实时收集并展示 LLM 请求的关键性能指标，并在发送前提供精准的 Token 消耗预估与稳健的重试策略。
 
-- **TTFT (Time to First Token)**: 记录从请求发送到接收到第一个 Token 的耗时。
+- **TTFT (Time to First Token)**: 从提交模型请求到收到首个输出 Token。消息中的 TTFT 和总耗时均在附件转写、上下文压缩与组装结束后起算。
 - **TPS (Tokens Per Second)**: 计算生成过程中的平均速度。
 - **Token 统计与输入预估**: 区分 `promptTokens` 和 `completionTokens`。输入框通过 `backendChatTokenClient` 调用共享 Bun 的 `ChatTokenRuntime`，提交原始草稿和资产身份；后台读取保存态 Agent、渠道、设置和资产元数据，复用 `prepareTokenInput` 装配文本／Office／转写及虚拟附件，再通过执行作用域的 Tokenizer 统计。返回值仅含数量和估算状态。请求有独立取消、并发上限和期限，草稿变化及作用域释放会停止旧观察，迟到结果按版本丢弃。新会话草稿省略临时会话身份，保持草稿编辑边界。
   - **后台只读统计**: 当前文本、已保存转写和媒体元数据进入统计；长图尚待执行期分析时保留估算标记。消息节点重算与缺失元数据补齐通过 `chat.updateTokenMetadata` 读取已保存会话，按消息绑定渠道和活动路径回退选择模型，复用该统计作用域。普通资产读取最新元数据，历史内联附件沿会话快照解析；历史正文保持原文。仓储在同一事务中复检会话版本、取消和生成状态，仅更新 `contentTokens`，保留 API usage 和历史，补齐时沿用已有计数。窗口先排空保存队列，再同步后台投影；有新编辑时保留编辑并提示重新加载。

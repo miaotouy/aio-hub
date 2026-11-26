@@ -385,15 +385,6 @@ export async function executeSingleNode(
     };
   });
 
-  // 上下文管道、转写和压缩完成后，才进入等待外部返回的阶段。
-  assistantNode.metadata = {
-    ...assistantNode.metadata,
-    waitingPhase: "requesting",
-  };
-  if (session.nodes?.[assistantNode.id]) {
-    session.nodes[assistantNode.id].metadata = assistantNode.metadata;
-  }
-
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryInterval = ports.getSettings().requestSettings.retryInterval;
   const retryMode = ports.getSettings().requestSettings.retryMode;
@@ -740,6 +731,12 @@ export async function executeSingleNode(
               }
             : undefined,
         };
+        if (attempt === 0) {
+          const metadata = (activeStreamNode.metadata ??= {});
+          metadata.waitingPhase = "requesting";
+          metadata.requestStartTime = Date.now();
+          assistantNode.metadata = metadata;
+        }
         response = await ports.sendRequest(request, referenceImageAssetIds);
         activeAttempt = undefined;
         throwIfCancelled();

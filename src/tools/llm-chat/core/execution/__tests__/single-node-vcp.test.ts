@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   settings: {
     value: {
       uiPreferences: { isStreaming: true, splitVcpResponses: false },
+      transcription: { enabled: false },
       continuation: {
         mode: "prompt" as const,
         deepseekThinking: "disabled" as const,
@@ -170,7 +171,6 @@ describe("VCP message splitting preference", () => {
     async (withBoundary) => {
       mocks.settings.value.uiPreferences.splitVcpResponses = true;
       const session = createSession();
-      session.nodes.assistant.metadata = { requestStartTime: 1000 };
       let now = 1000;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
       const firstUsage = {

@@ -535,7 +535,7 @@ export async function runChatOrchestration(
               reasoningActiveSince: undefined,
               reasoningDurationMs: undefined,
               firstTokenTime: undefined,
-              requestStartTime: Date.now(),
+              requestStartTime: undefined,
               waitingPhase: "preparing",
               requestEndTime: undefined,
               usage: undefined,

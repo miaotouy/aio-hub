@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   settings: {
     value: {
       uiPreferences: { isStreaming: true, splitVcpResponses: false },
+      transcription: { enabled: false },
       requestSettings: { maxRetries: 0, enableIncrementalSave: false },
     },
   },

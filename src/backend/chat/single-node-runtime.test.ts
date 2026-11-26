@@ -374,7 +374,6 @@ async function scope(split = false) {
         metadata: {
           modelId: "model",
           profileId: "profile",
-          requestStartTime: Date.now(),
         },
       };
       return {
@@ -1270,8 +1269,13 @@ it("waits for asset-owned production STT and refreshes cached metadata and trans
   expect(
     requests.filter((request) => request.url.includes("/chat/completions"))
   ).toHaveLength(0);
+  const transcriptionReleasedAt = Date.now();
   release.resolve();
   await sending;
+  const { requestStartTime, firstTokenTime } =
+    owner.session.nodes.answer.metadata!;
+  expect(requestStartTime).toBeGreaterThanOrEqual(transcriptionReleasedAt);
+  expect(firstTokenTime).toBeGreaterThanOrEqual(requestStartTime!);
   expect((await runtime.chatTranscriptionTasks!.get(receipt.id))?.status).toBe(
     "completed"
   );

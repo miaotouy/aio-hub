@@ -90,6 +90,7 @@ function createAssetMap(getUrl: (source: AssetSource) => string): string {
 /**
  * 将 @lenml/tokenizer-* 包内嵌在 JS 中的模型数据改为独立 gzip 资产。
  *
+ * - Tauri bundle: references the background runtime copy.
  * - build：通过 Rollup emitFile 输出到 dist/tokenizers/<id>/；
  * - serve：只生成 URL 清单，首次请求资产时异步压缩，并在当前服务内复用；
  * - runtime：虚拟模块只导出轻量 URL 映射，不包含 tokenizer 数据。
@@ -103,6 +104,7 @@ export function tokenizerAssetsPlugin(): Plugin {
     return JSON.stringify(requestPath);
   });
   let isServe = false;
+  let useRuntimeAssets = false;
 
   return {
     name: "aiohub-tokenizer-assets",
@@ -110,6 +112,8 @@ export function tokenizerAssetsPlugin(): Plugin {
 
     configResolved(config) {
       isServe = config.command === "serve";
+      useRuntimeAssets =
+        config.command === "build" && config.mode === "tauri-bundle";
     },
 
     resolveId(id) {
@@ -121,6 +125,10 @@ export function tokenizerAssetsPlugin(): Plugin {
       if (id !== RESOLVED_VIRTUAL_MODULE_ID) return null;
 
       if (isServe) return devModule;
+      if (useRuntimeAssets)
+        return createAssetMap((source) =>
+          JSON.stringify(`renderer/${getFileName(source)}`)
+        );
 
       return createAssetMap((source) => {
         const asset = loadCompressedAsset(source);

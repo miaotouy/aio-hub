@@ -60,7 +60,13 @@ try {
     throw new Error(`找不到构建出的 exe: ${sourceExe}`);
   }
 
-  const runtimeSource = path.join(releaseDir, "background-runtime");
+  // Tauri's release output can retain files from earlier builds. Export the
+  // current staging tree used by the installer, including nested assets.
+  const runtimeSource = path.join(
+    process.cwd(),
+    ".tmp",
+    "tauri-js-runtime-bundle"
+  );
   const runtimeFiles = ["bun.exe", "worker.cjs"];
   for (const name of runtimeFiles) {
     if (
@@ -86,13 +92,7 @@ try {
 
   console.log(`🚚 正在导出便携版到: ${targetPath}`);
   const runtimeTarget = path.join(outDir, "background-runtime");
-  fs.mkdirSync(runtimeTarget, { recursive: true });
-  for (const name of runtimeFiles) {
-    fs.copyFileSync(
-      path.join(runtimeSource, name),
-      path.join(runtimeTarget, name)
-    );
-  }
+  fs.cpSync(runtimeSource, runtimeTarget, { recursive: true });
   fs.copyFileSync(sourceExe, targetPath);
 
   // 6. 创建标识文件 (可选，但为了双重保险)

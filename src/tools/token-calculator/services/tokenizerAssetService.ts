@@ -14,6 +14,7 @@
 
 import { join } from "@/platform/native/path";
 import { mkdir, readTextFile, writeTextFile } from "@/platform/native/fs";
+import { bundledRuntimeAssetUrl } from "@/platform/modules/bundled-runtime-asset";
 import { fetch as tauriFetch } from "@/platform/native/http";
 import { gunzipSync, strFromU8 } from "fflate";
 import builtinTokenizerAssetUrls from "virtual:aiohub-builtin-tokenizer-assets";
@@ -43,7 +44,11 @@ interface ProfileFileContents {
 }
 
 async function readGzipJsonAsset(url: string, label: string): Promise<string> {
-  const response = await fetch(url);
+  const response = await fetch(
+    import.meta.env.MODE === "tauri-bundle"
+      ? await bundledRuntimeAssetUrl(url)
+      : url
+  );
   if (!response.ok) {
     throw new Error(
       `读取内置 Tokenizer 资产失败（${label}）：${response.status} ${response.statusText}`

@@ -44,10 +44,12 @@ function runFixture(local: boolean, fail = false, missingRuntime = false) {
     if (!args.includes("--no-bundle")) throw new Error("Portable builds must skip installers");
     if (${fail}) process.exit(17);
     fs.writeFileSync("src-tauri/target/release/aiohub.exe", "fresh portable executable");
-    const runtime = "src-tauri/target/release/background-runtime";
+    const runtime = ".tmp/tauri-js-runtime-bundle";
     fs.mkdirSync(runtime, { recursive: true });
     fs.writeFileSync(runtime + "/bun.exe", "fresh Bun executable");
     if (!${missingRuntime}) fs.writeFileSync(runtime + "/worker.cjs", "fresh Worker bundle");
+    fs.mkdirSync(runtime + "/ocr-runtime/languages", { recursive: true });
+    fs.writeFileSync(runtime + "/ocr-runtime/languages/eng.traineddata.gz", "bundled language pack");
   `
   );
   const release = path.join(directory, "src-tauri", "target", "release");
@@ -114,6 +116,15 @@ describe("portable build", () => {
           "utf8"
         )
       ).toBe("fresh Worker bundle");
+      expect(
+        fs.readFileSync(
+          path.join(
+            portable,
+            "background-runtime/ocr-runtime/languages/eng.traineddata.gz"
+          ),
+          "utf8"
+        )
+      ).toBe("bundled language pack");
       expect(
         fs.readFileSync(path.join(portable, "portable.flag"), "utf8")
       ).toBe("This file enables portable mode for AIO Hub.");

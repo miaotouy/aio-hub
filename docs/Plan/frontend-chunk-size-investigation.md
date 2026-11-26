@@ -47,7 +47,7 @@
 ### 2.2 Tokenizer 资产化
 
 - `builtin-tokenizer-assets-manifest.ts` 维护七个内置包与 profile 的资产来源。
-- Vite 插件在构建期输出 `dist/tokenizers/<profile>/*.json.gz`，开发模式使用同一路径中间件。
+- 浏览器和 Electron 构建由 Vite 输出 `tokenizers/<profile>/*.json.gz`，开发模式继续走 Vite 中间件。Tauri 安装包的分词器由 `background-runtime/renderer/tokenizers/` 提供，渲染器和后台共用这份文件。
 - `tokenizerAssetService` 通过 `fflate` 解压，并复用现有 Worker 的 `needProfileData` / `profileData` 协议。
 - Worker 与主线程不再动态导入七个 `@lenml/tokenizer-*` 大型 JavaScript 入口。
 - 用户导入和远端缓存 profile 的注册表协议保持不变。

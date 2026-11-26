@@ -169,6 +169,35 @@ it("builds both gzip assets at their existing paths with the original JSON conte
   }
 }, 30000);
 
+it("builds Tauri tokenizer URLs against the shared runtime files without embedding copies", async () => {
+  const entry = path.join(root, "entry.js");
+  fs.writeFileSync(
+    entry,
+    `import urls from ${JSON.stringify(virtualModule)}; globalThis.tokenizerUrls = urls;`
+  );
+  const output = await build({
+    configFile: false,
+    mode: "tauri-bundle",
+    root,
+    publicDir: false,
+    logLevel: "silent",
+    plugins: [tokenizerAssetsPlugin()],
+    build: { write: false, rolldownOptions: { input: entry } },
+  });
+  if (Array.isArray(output) || !("output" in output))
+    throw new Error("Unexpected build result");
+  const chunk = output.output.find((item) => item.type === "chunk");
+  expect(chunk?.code).toContain(
+    "renderer/tokenizers/fixture/tokenizer.json.gz"
+  );
+  expect(chunk?.code).toContain(
+    "renderer/tokenizers/fixture/tokenizer_config.json.gz"
+  );
+  expect(output.output.filter((item) => item.fileName.endsWith(".gz"))).toEqual(
+    []
+  );
+});
+
 it("stages Worker gzip assets with the same manifest and bytes as the renderer", async () => {
   await writeBundledTokenizerAssets(root);
   for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {

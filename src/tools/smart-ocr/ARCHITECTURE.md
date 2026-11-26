@@ -142,6 +142,7 @@ Smart OCR 采用"页面工具 + 平台能力层"的混合架构。核心 OCR 能
 - **引擎调度器** — [`platform/runner.ts`](src/tools/smart-ocr/platform/runner.ts): 引擎实例跨调用复用的调度器。根据传入的 `OcrEngineConfig` 类型，将图片块分发给对应的具体引擎实现，并统一输出标准化的 `OcrResult` 格式。`runOcr()` 首先等待 `ensureReady()` 完成就绪检查，再开始识别分发（见 [2.2 初始化与就绪契约](#22-初始化与就绪契约-initialization--readiness-contract)）。
 - **内置引擎适配** — [`platform/built-in-engines/`](src/tools/smart-ocr/platform/built-in-engines/): 包含：
   - [`tesseract.ts`](src/tools/smart-ocr/platform/built-in-engines/tesseract.ts): 封装 Tesseract.js 的 Worker 创建、语言包加载和识别逻辑。
+  - 桌面端的 Tesseract 语言清单由后台从 `ocr-runtime/languages/` 读取；Tauri 安装包的页面 Worker 和附件转写共用这份语言数据。浏览器开发仍从 Vite 公共资源读取。实时字幕沿用页面 Worker 池；附件转写使用随包的 Node WASM 运行时，保留 SIMD 和通用路径。
   - [`native.ts`](src/tools/smart-ocr/platform/built-in-engines/native.ts): 通过 Tauri IPC 调用 Rust 后端的 Windows 原生 OCR 能力。
   - [`vlm.ts`](src/tools/smart-ocr/platform/built-in-engines/vlm.ts): 封装多模态大模型请求，支持自定义 Prompt 和并发控制。
 - **云端 OCR** — [`platform/cloud/`](src/tools/smart-ocr/platform/cloud/): 对接系统全局的云端 OCR 服务配置，包含 `profiles.ts`、`providers.ts`、`runner.ts`，配置契约位于共享 OCR 模块。

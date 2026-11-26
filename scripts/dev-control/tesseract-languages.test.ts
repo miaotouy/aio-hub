@@ -36,27 +36,41 @@ afterEach(async () => {
   fs.rmSync(target, { recursive: true, force: true });
 });
 
-// Protect the worker's public resource paths and one-copy packaging contract.
-it("builds language options while shipping each language binary once at its public URL", async () => {
-  await build({
-    configFile: false,
-    root,
-    logLevel: "silent",
-    plugins: [tesseractLanguagesPlugin()],
-    build: { lib: { entry: consumer, formats: ["es"], fileName: "options" } },
-  });
-  const files = fs
-    .readdirSync(path.join(root, "dist"), { recursive: true })
-    .map(String)
-    .filter((file) => file.endsWith(".traineddata.gz"))
-    .sort();
-  expect(files).toEqual([
-    path.join("tesseract-lang", "chi_sim.traineddata.gz"),
-    path.join("tesseract-lang", "eng.traineddata.gz"),
-  ]);
-  for (const file of files)
-    expect(fs.readFileSync(path.join(root, "dist", file))).toEqual(fixture);
-});
+it.each(["production", "tauri-bundle"])(
+  "keeps the language catalog and ships its public files only where needed (%s)",
+  async (mode) => {
+    fs.writeFileSync(path.join(root, "public/other.txt"), "public fixture");
+    await build({
+      mode,
+      configFile: false,
+      root,
+      logLevel: "silent",
+      plugins: [tesseractLanguagesPlugin()],
+      build: { lib: { entry: consumer, formats: ["es"], fileName: "options" } },
+    });
+    const files = fs
+      .readdirSync(path.join(root, "dist"), { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith(".traineddata.gz"))
+      .sort();
+    expect(files).toEqual(
+      mode === "tauri-bundle"
+        ? []
+        : [
+            path.join("tesseract-lang", "chi_sim.traineddata.gz"),
+            path.join("tesseract-lang", "eng.traineddata.gz"),
+          ]
+    );
+    expect(fs.readFileSync(path.join(root, "dist/other.txt"), "utf8")).toBe(
+      "public fixture"
+    );
+    expect(
+      fs.readFileSync(path.join(root, "dist/options.mjs"), "utf8")
+    ).toContain("chi_sim+eng");
+    for (const file of files)
+      expect(fs.readFileSync(path.join(root, "dist", file))).toEqual(fixture);
+  }
+);
 
 // Protect discovered options (including combined languages) after adding/removing packs.
 it("refreshes available language options and keeps language files accessible in dev", async () => {

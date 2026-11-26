@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/** 语言代码由 Vite 扫描 public/tesseract-lang 生成，语言包沿用公共资源路径。 */
-import availableLangCodes from "virtual:aiohub-tesseract-languages";
+/** Browser fallback catalog; desktop queries its installed language packs. */
+import publicLangCodes from "virtual:aiohub-tesseract-languages";
 
 // 语言代码对应的显示名称
 const langCodeToName: Record<string, string> = {
@@ -26,9 +26,8 @@ const langCodeToName: Record<string, string> = {
 };
 
 // 生成单语言和组合语言选项
-const generateLanguageOptions = () => {
+const generateLanguageOptions = (availableLangCodes: readonly string[]) => {
   const options: Array<{ id: string; name: string }> = [];
-  const addedCodes = new Set<string>();
 
   // 优先添加常用的中英组合
   if (
@@ -36,21 +35,18 @@ const generateLanguageOptions = () => {
     availableLangCodes.includes("eng")
   ) {
     options.push({ id: "chi_sim+eng", name: "简体中文+英文" });
-    addedCodes.add("chi_sim+eng");
   }
   if (
     availableLangCodes.includes("chi_tra") &&
     availableLangCodes.includes("eng")
   ) {
     options.push({ id: "chi_tra+eng", name: "繁体中文+英文" });
-    addedCodes.add("chi_tra+eng");
   }
 
   // 添加所有可用的单语言选项
   for (const code of availableLangCodes) {
     if (langCodeToName[code]) {
       options.push({ id: code, name: langCodeToName[code] });
-      addedCodes.add(code);
     }
   }
 
@@ -61,6 +57,5 @@ const generateLanguageOptions = () => {
  * 获取动态生成的 Tesseract 语言包选项列表。
  * @returns 用于 UI 选择器的语言选项数组。
  */
-export const getTesseractLanguageOptions = () => {
-  return generateLanguageOptions();
-};
+export const getTesseractLanguageOptions = (codes = publicLangCodes) =>
+  generateLanguageOptions(codes);

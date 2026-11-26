@@ -20,7 +20,7 @@ import {
   OUTPUT_TOKEN_INPUT_MAX,
 } from "@aiohub/llm-core";
 
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Setting } from "@element-plus/icons-vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
@@ -36,6 +36,9 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useOcrProfiles } from "@/composables/useOcrProfiles";
 import { useOcrExtensions } from "../platform";
 import { getTesseractLanguageOptions } from "../config/language-packs";
+import { isNativeRuntime } from "@/platform/core/env";
+import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-bridge";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { History } from "lucide-vue-next";
 
 const router = useRouter();
@@ -64,7 +67,38 @@ const { ocrExtensions, getOcrExtensionByConfig, getOcrExtensionById } =
   useOcrExtensions();
 
 // 动态获取 Tesseract 语言选项
-const tesseractLanguageOptions = computed(() => getTesseractLanguageOptions());
+const desktopLanguageCodes = ref<string[] | null>(null);
+const loadingLanguages = ref(false);
+const desktop = isNativeRuntime();
+const errorHandler = createModuleErrorHandler("smart-ocr/language-packs");
+const tesseractLanguageOptions = computed(() =>
+  getTesseractLanguageOptions(
+    desktop ? (desktopLanguageCodes.value ?? []) : undefined
+  )
+);
+async function loadLanguages() {
+  if (!desktop || desktopLanguageCodes.value || loadingLanguages.value) return;
+  loadingLanguages.value = true;
+  try {
+    desktopLanguageCodes.value = await backgroundJsRuntimeBridge.call<string[]>(
+      "ocr.listTesseractLanguages",
+      null
+    );
+  } catch (error) {
+    errorHandler.handle(error, {
+      userMessage: "无法读取 OCR 语言包，请重新打开语言列表重试",
+    });
+  } finally {
+    loadingLanguages.value = false;
+  }
+}
+watch(
+  () => props.engineConfig.type,
+  (type) => {
+    if (type === "tesseract") void loadLanguages();
+  },
+  { immediate: true }
+);
 const builtInEngineOptions: Array<{
   label: string;
   value: Exclude<OcrEngineType, "plugin">;
@@ -538,7 +572,12 @@ const configureEngine = () => {
           </template>
 
           <el-form-item v-if="engineType === 'tesseract'" label="识别语言">
-            <el-select v-model="engineLanguage" style="width: 100%">
+            <el-select
+              v-model="engineLanguage"
+              style="width: 100%"
+              :loading="loadingLanguages"
+              @visible-change="(open: boolean) => open && loadLanguages()"
+            >
               <el-option
                 v-for="option in tesseractLanguageOptions"
                 :key="option.id"

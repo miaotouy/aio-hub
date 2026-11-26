@@ -762,6 +762,7 @@ export class BackgroundRuntime {
         "assetSettings.saveView",
         "approvalSettings.read",
         "approvalSettings.save",
+        "ocr.listTesseractLanguages",
         "transcriptionSettings.read",
         "transcriptionSettings.save",
         "distillerySettings.read",

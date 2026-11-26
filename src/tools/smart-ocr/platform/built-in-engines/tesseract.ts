@@ -15,6 +15,7 @@
 import { createWorker, createScheduler, type Scheduler } from "tesseract.js";
 import type { ImageBlock } from "../../types";
 import type { OcrResult } from "../../../../shared/ocr/types";
+import { bundledRuntimeAssetUrl } from "@/platform/modules/bundled-runtime-asset";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
@@ -66,6 +67,10 @@ export function useTesseractEngine() {
     });
 
     // 创建新的 scheduler
+    const langPath =
+      import.meta.env.MODE === "tauri-bundle"
+        ? await bundledRuntimeAssetUrl("ocr-runtime/languages")
+        : "/tesseract-lang";
     scheduler = createScheduler();
 
     // 创建并添加多个 worker
@@ -73,7 +78,7 @@ export function useTesseractEngine() {
       Array.from({ length: workerCount }, async (_, index) => {
         logger.debug(`创建 Worker ${index + 1}/${workerCount}`, { language });
         return createWorker(language, 1, {
-          langPath: "/tesseract-lang",
+          langPath,
           logger: (m) => {
             if (m.status === "recognizing text") {
               logger.debug(

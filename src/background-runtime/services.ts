@@ -757,6 +757,37 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      request.method === "ocr.listTesseractLanguages"
+    ) {
+      if (request.payload !== null)
+        return this.failure(
+          request,
+          "OCR_LANGUAGE_QUERY_INVALID",
+          "读取 OCR 语言包无需参数"
+        );
+      if (!this.chatTranscriptions)
+        return this.failure(
+          request,
+          "OCR_UNAVAILABLE",
+          "后台 OCR 服务尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.chatTranscriptions.listTesseractLanguages(),
+        };
+      } catch {
+        return this.failure(
+          request,
+          "OCR_LANGUAGE_READ_FAILED",
+          "无法读取 OCR 语言包，请检查应用资源后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (TRANSCRIPTION_METHODS as readonly string[]).includes(request.method)
     ) {
       if (!this.transcriptions)

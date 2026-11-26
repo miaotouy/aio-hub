@@ -393,6 +393,9 @@ export class ChatTranscriptionRuntime {
       ]);
     }
   }
+  listTesseractLanguages(): Promise<string[]> {
+    return this.ocr.listTesseractLanguages();
+  }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;

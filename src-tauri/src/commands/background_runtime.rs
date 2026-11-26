@@ -784,6 +784,7 @@ pub async fn background_runtime_call(
             | "assetSettings.saveView"
             | "approvalSettings.read"
             | "approvalSettings.save"
+            | "ocr.listTesseractLanguages"
             | "transcriptionSettings.read"
             | "transcriptionSettings.save"
             | "distillerySettings.read"

@@ -337,6 +337,20 @@ export class NodeTranscriptionOcr {
       },
     };
   }
+  private get tesseractLanguageDirectory(): string {
+    return path.join(this.runtimeRoot, "ocr-runtime/languages");
+  }
+  async listTesseractLanguages(): Promise<string[]> {
+    const entries = await fs.readdir(this.tesseractLanguageDirectory, {
+      withFileTypes: true,
+    });
+    return entries
+      .flatMap((entry) => {
+        const code = /^([A-Za-z0-9_]+)\.traineddata\.gz$/.exec(entry.name)?.[1];
+        return entry.isFile() && code ? [code] : [];
+      })
+      .sort();
+  }
   private async recognizeTesseract(
     images: string[],
     language: string,
@@ -353,11 +367,7 @@ export class NodeTranscriptionOcr {
     for (const code of language.split("+")) {
       try {
         await fs.access(
-          path.join(
-            this.runtimeRoot,
-            "ocr-runtime/languages",
-            code + ".traineddata.gz"
-          )
+          path.join(this.tesseractLanguageDirectory, code + ".traineddata.gz")
         );
       } catch {
         throw new Error("缺少 Tesseract 语言文件，请检查应用资源：" + code);

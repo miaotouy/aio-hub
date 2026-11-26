@@ -59,6 +59,21 @@ afterEach(async () => {
     throw Error("Unexpected fixture cleanup");
   await fs.rm(root, { recursive: true, force: true });
 });
+it("reports the available Tesseract language files from the active runtime", async () => {
+  const directory = path.join(root, "ocr-runtime/languages");
+  await fs.mkdir(path.join(directory, "jpn.traineddata.gz"), {
+    recursive: true,
+  });
+  await fs.writeFile(path.join(directory, "eng.traineddata.gz"), "en fixture");
+  await fs.writeFile(path.join(directory, "README.md"), "not a language pack");
+  owner = new NodeTranscriptionOcr(root, root);
+  expect(await owner.listTesseractLanguages()).toEqual(["eng"]);
+  await fs.writeFile(
+    path.join(directory, "chi_sim.traineddata.gz"),
+    "zh fixture"
+  );
+  expect(await owner.listTesseractLanguages()).toEqual(["chi_sim", "eng"]);
+});
 it("shares Baidu OAuth credentials and preserves URL/form encoding across recognition requests", async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
     Response.json({ words_result: [{ words: "first" }, { words: "second" }] })

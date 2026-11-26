@@ -120,9 +120,11 @@ import {
   type BackgroundJsRuntimeRequest,
   type BackgroundJsRuntimeResponse,
 } from "./protocol";
+import { PhpFormatter } from "./php-formatter";
 
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
+  private readonly phpFormatter?: PhpFormatter;
   private http?: BackgroundHttpRequests;
   readonly assets?: AssetRuntime;
   readonly recallBackups?: RecallBackup;
@@ -220,7 +222,11 @@ export class BackgroundRuntimeServices {
             .contextProcessors()
             .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
-      if (context) this.contexts = new BackgroundContextServices(root, context);
+      if (context) {
+        this.contexts = new BackgroundContextServices(root, context);
+        if (context.runtimeRoot)
+          this.phpFormatter = new PhpFormatter(context.runtimeRoot);
+      }
       const getImageAsset = async (id: string, signal: AbortSignal) => {
         const asset = await context?.getAssetById?.(id, signal);
         signal.throwIfAborted();
@@ -681,6 +687,7 @@ export class BackgroundRuntimeServices {
       [
         "runtime.ping",
         "runtime.getInfo",
+        "formatter.formatPhp",
         ...callLogMethods,
         "sessions.importRepository",
         ...REPOSITORY_ARCHIVE_METHODS,
@@ -815,6 +822,31 @@ export class BackgroundRuntimeServices {
           error instanceof ToolRuntimeError
             ? error.message
             : "转写任务暂时无法读取或保存，请重试"
+        );
+      }
+    }
+    if (request.method === "formatter.formatPhp") {
+      if (
+        (request as { hostOwned?: boolean }).hostOwned !== true ||
+        !this.phpFormatter
+      )
+        return this.failure(
+          request,
+          "METHOD_NOT_ALLOWED",
+          "PHP 格式化服务尚未连接"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.phpFormatter.format(request.payload),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          "FORMAT_FAILED",
+          error instanceof Error ? error.message : "PHP 格式化失败"
         );
       }
     }
@@ -1633,6 +1665,7 @@ export class BackgroundRuntimeServices {
   }
   shutdown(reason?: "restart"): Promise<void> {
     return (this.stopping ??= (async () => {
+      this.phpFormatter?.stop();
       // Release held archive file scopes before draining operations queued behind their asset owner.
       await this.backend?.repositoryArchives.shutdown();
       await this.recallBackups?.shutdown();

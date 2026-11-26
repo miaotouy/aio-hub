@@ -982,6 +982,7 @@ pub async fn background_runtime_call(
 pub(crate) enum HostMethod {
     Assets,
     RecallBackup,
+    FormatPhp,
 }
 pub(crate) async fn call_host(
     app: &AppHandle,
@@ -991,6 +992,7 @@ pub(crate) async fn call_host(
     let name = match method {
         HostMethod::Assets => "assets.hostRun",
         HostMethod::RecallBackup => "recall.backupRun",
+        HostMethod::FormatPhp => "formatter.formatPhp",
     };
     dispatch(
         app,

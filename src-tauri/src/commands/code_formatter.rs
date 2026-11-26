@@ -13,22 +13,44 @@
 // limitations under the License.
 
 use aiohub_code_formatter::FormatOptions;
+use serde_json::{json, Value};
+use tauri::AppHandle;
+
+use super::background_runtime::{call_host, HostMethod};
 
 #[tauri::command]
 pub async fn format_code(
+    app: AppHandle,
     code: String,
     language: String,
-    options: Option<FormatOptions>,
+    options: Option<Value>,
 ) -> Result<String, String> {
-    let options = options.unwrap_or_default();
-    if matches!(language.as_str(), "rust" | "c" | "cpp") {
-        return aiohub_code_formatter::external::format(code, &language, options).await;
+    match language.as_str() {
+        "php" => {
+            if code.trim().is_empty() {
+                return Ok(String::new());
+            }
+            if code.len() > 4 * 1024 * 1024 {
+                return Err("代码超过 4 MiB，请分段格式化".into());
+            }
+            let result = call_host(
+                &app,
+                HostMethod::FormatPhp,
+                json!({ "code": code, "options": options.unwrap_or_else(|| json!({})) }),
+            )
+            .await?;
+            serde_json::from_value(result).map_err(|_| "PHP 格式化结果无效".into())
+        }
+        "rust" | "c" | "cpp" => {
+            let options: FormatOptions = options
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("格式化选项无效：{error}"))?
+                .unwrap_or_default();
+            aiohub_code_formatter::external::format(code, &language, options).await
+        }
+        _ => Err(format!("原生格式化暂未支持语言：{language}")),
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        aiohub_code_formatter::format_code(code, &language, options)
-    })
-    .await
-    .map_err(|error| format!("代码格式化任务失败：{error}"))?
 }
 
 #[tauri::command]

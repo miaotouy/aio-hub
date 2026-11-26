@@ -28,14 +28,13 @@ CodeFormatter.vue
   → FormatterCore.formatCode()
     → invoke("format_code", { code, language, options })
       → src-tauri/src/commands/code_formatter.rs
-        → spawn_blocking
-          → src-tauri/crates/code-formatter
-            → Mago Formatter::format_code()
+        → Bun 后台 → 独立 PHP 格式化 Worker
+          → knowledge-addon.node → Mago Formatter::format_code()
 ```
 
 - `aiohub-code-formatter` 是与宿主解耦的 Rust 库，负责 PHP 内存格式化、共用系统引擎参数计划，以及 Tauri 的进程管理。
 - Electron 通过 `electron/code-formatter.ts` → `code-formatter-worker.ts` → `native/knowledge-addon/src/code_formatter.rs` 使用同一 Rust 库；Mago 在可终止的独立辅助进程中运行。Rust/C/C++ 共用 `external::build_plan()` 的路径校验和 argv，由 Node 执行外部程序。
-- Tauri command 为 PHP 派发阻塞任务，为系统引擎执行异步进程调用；沿用 `src-tauri/src/commands.rs` 的统一注册入口，供 `lib.rs` 调用。
+- Tauri 的 `format_code` 将 PHP 转发给 Bun 后台，由独立进程加载随包的原生 addon；单次输入限 4 MiB、时限 15 秒，后台退出时取消任务。Rust/C/C++ 仍由 Tauri 执行异步进程调用。
 - Mago 需要 Rust 1.99；桌面 Cargo package 与格式化库均声明最低版本。
 - 每次调用创建独立 arena，请求结束后释放其分配内容。
 - 源码通过内存传入，不搜索 `composer.json`，不执行输入代码，也不调用外部 PHP 进程。

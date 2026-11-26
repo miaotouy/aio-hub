@@ -95,7 +95,19 @@ export async function buildBackgroundWorkers(
   });
   if (!native.success)
     throw new AggregateError(native.logs, "原生插件 Worker 构建失败");
-  const results = [worker, javascript, native];
+  const php = await Bun.build({
+    entrypoints: [
+      path.join(root, "src/background-runtime/php-formatter-worker.ts"),
+    ],
+    metafile: true,
+    naming: "php-formatter-worker.mjs",
+    format: "esm",
+    target: "bun",
+    minify: true,
+  });
+  if (!php.success)
+    throw new AggregateError(php.logs, "PHP 格式化 Worker 构建失败");
+  const results = [worker, javascript, native, php];
   // Publish only after all entrypoints compile, leaving the running backend intact on syntax errors.
   let changed = false;
   for (const result of results) {

@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[cfg(feature = "php")]
 use std::{borrow::Cow, str::FromStr};
 
+#[cfg(feature = "php")]
 use mago_allocator::LocalArena;
+#[cfg(feature = "php")]
 use mago_formatter::{
     Formatter,
     settings::{EndOfLine, FormatSettings},
 };
+#[cfg(feature = "php")]
 use mago_php_version::PHPVersion;
 use serde::Deserialize;
 
@@ -37,6 +41,7 @@ pub struct FormatOptions {
     #[serde(rename = "trailingCommaPHP")]
     pub trailing_comma_php: Option<bool>,
     pub php_version: Option<String>,
+    #[cfg(feature = "php")]
     pub end_of_line: Option<EndOfLine>,
 }
 
@@ -49,6 +54,7 @@ pub enum TrailingComma {
 }
 
 /// Format in-memory code without inspecting files or launching external programs.
+#[cfg(feature = "php")]
 pub fn format_code(code: String, language: &str, options: FormatOptions) -> Result<String, String> {
     if language != "php" {
         return Err(format!("原生格式化暂未支持语言：{language}"));
@@ -86,7 +92,7 @@ pub fn format_code(code: String, language: &str, options: FormatOptions) -> Resu
     String::from_utf8(formatted.to_vec()).map_err(|_| "格式化结果包含无效的 UTF-8 内容".to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "php"))]
 mod tests {
     use super::*;
 

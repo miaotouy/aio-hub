@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 serde_json = "1"
 
 [dependencies]
-aiohub-code-formatter = { path = "crates/code-formatter" }
+aiohub-code-formatter = { path = "crates/code-formatter", default-features = false }
 aiohub-desktop-entry = { path = "crates/desktop-entry" }
 tauri = { version = "2", features = [ "protocol-asset", "wry", "tray-icon", "image-png", "devtools"] }
 wry = { version = "=0.55.1", default-features = false }

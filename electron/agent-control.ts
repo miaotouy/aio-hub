@@ -21,11 +21,12 @@ interface Pending {
   resolve: (reply: ControlReply) => void;
 }
 interface ControlHost {
+  devBuild: boolean;
   windows(): string[];
   deliver(window: string, event: string, payload: unknown): boolean;
   status(status: ControlStatus): void;
 }
-/** Packaged and development hosts use this same opt-in local socket, independent of CDP. */
+/** Local control uses its own socket, independent of CDP. */
 export class AgentControl {
   private server?: net.Server;
   private manifest?: ControlManifest;
@@ -54,6 +55,7 @@ export class AgentControl {
   }
   status(): ControlStatus {
     return {
+      devBuild: this.host.devBuild,
       enabled: this.enabled,
       connected:
         this.enabled &&
@@ -74,6 +76,7 @@ export class AgentControl {
     }
   }
   async initialize() {
+    if (this.host.devBuild) return this.start();
     let enabled = false;
     try {
       enabled =
@@ -85,6 +88,7 @@ export class AgentControl {
     if (enabled) await this.start();
   }
   async configure(enabled: boolean) {
+    if (this.host.devBuild) return this.status();
     if (this.changing) throw new Error("调试接管正在切换，请稍后重试。");
     this.changing = true;
     try {

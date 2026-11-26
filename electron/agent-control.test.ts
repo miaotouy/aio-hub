@@ -14,7 +14,7 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-async function fixture() {
+async function fixture(devBuild = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-control-test-"));
   cleanups.push(async () => {
     const target = path.resolve(root);
@@ -29,6 +29,7 @@ async function fixture() {
   control = new AgentControl(
     root,
     {
+      devBuild,
       windows: () => ["main", "tool"],
       status: () => {},
       deliver: (window, _event, payload) => {
@@ -74,6 +75,19 @@ function raw(
   });
 }
 describe("production local control transport", () => {
+  it("keeps development control available without changing the saved preference", async () => {
+    const { control, root, manifest } = await fixture(true);
+    const settings = path.join(root, "control-settings.json");
+    await fs.writeFile(settings, JSON.stringify({ enabled: false }));
+    await control.initialize();
+    const first = await manifest();
+    expect(await control.configure(false)).toMatchObject({
+      enabled: true,
+      devBuild: true,
+    });
+    expect(await manifest()).toEqual(first);
+    expect(JSON.parse(await fs.readFile(settings, "utf8")).enabled).toBe(false);
+  });
   it("starts disabled, routes to ready windows and rotates connection identity on re-enable", async () => {
     const { control, manifest } = await fixture();
     await control.initialize();

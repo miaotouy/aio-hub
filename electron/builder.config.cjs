@@ -43,6 +43,8 @@ module.exports = {
   files: [
     "main.cjs",
     "preload.cjs",
+    "code-formatter-worker.cjs",
+    "window-automation-worker.cjs",
     "icon.png",
     "package.json",
     "renderer/**/*",
@@ -52,6 +54,12 @@ module.exports = {
     "!node_modules/**/*",
   ],
   extraResources: [
+    { from: "dist-electron/ocr-runtime", to: "app.asar.unpacked/ocr-runtime" },
+    // electron-builder skips nested node_modules when copying resource directories.
+    {
+      from: "dist-electron/ocr-runtime/node_modules/tesseract.js-core",
+      to: "app.asar.unpacked/ocr-runtime/node_modules/tesseract.js-core",
+    },
     { from: "dist-electron/sidecars", to: "sidecars" },
     { from: "dist-electron/background-runtime", to: "background-runtime" },
     { from: "public/canvases", to: "canvases" },

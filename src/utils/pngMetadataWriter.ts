@@ -118,7 +118,8 @@ export async function embedDataIntoPng(
 
   // 构建新的 PNG 文件
   const newPngLength = uint8Buffer.length + fullChunkLength;
-  const newPngBuffer = new Uint8Array(newPngLength);
+  const output = new ArrayBuffer(newPngLength);
+  const newPngBuffer = new Uint8Array(output);
 
   // 复制 PNG 签名和 IEND 之前的所有 chunks
   newPngBuffer.set(uint8Buffer.subarray(0, iendOffset));
@@ -130,5 +131,5 @@ export async function embedDataIntoPng(
     iendOffset + fullChunkLength
   );
 
-  return newPngBuffer.buffer;
+  return output;
 }

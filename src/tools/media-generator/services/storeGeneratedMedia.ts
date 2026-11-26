@@ -92,10 +92,10 @@ export async function storeGeneratedMedia(
           if (source instanceof ArrayBuffer) bytes = source;
           else if (dataUrl || item.b64_json) {
             const binary = atob(dataUrl?.base64 ?? source);
-            const decoded = new Uint8Array(binary.length);
+            bytes = new ArrayBuffer(binary.length);
+            const decoded = new Uint8Array(bytes);
             for (let i = 0; i < decoded.length; i++)
               decoded[i] = binary.charCodeAt(i);
-            bytes = decoded.buffer;
           } else {
             const download = AbortSignal.any([
               stage,

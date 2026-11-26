@@ -43,14 +43,15 @@ export async function embedMetadata(
   new DataView(lenBytes.buffer).setUint32(0, jsonBytes.length, false);
 
   const originalUint8 = new Uint8Array(buffer);
-  const newBuffer = new Uint8Array(
+  const output = new ArrayBuffer(
     originalUint8.length + jsonBytes.length + 4 + 4
   );
 
+  const newBuffer = new Uint8Array(output);
   newBuffer.set(originalUint8, 0);
   newBuffer.set(jsonBytes, originalUint8.length);
   newBuffer.set(lenBytes, originalUint8.length + jsonBytes.length);
   newBuffer.set(MAGIC_WORD_BYTES, originalUint8.length + jsonBytes.length + 4);
 
-  return newBuffer.buffer;
+  return output;
 }

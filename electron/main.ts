@@ -190,6 +190,7 @@ const externalPlayer = new ExternalPlayer({
   toDip: rect => screen.screenToDipRect(null, rect),
 });
 const agentControl = new AgentControl(app.getPath("userData"), {
+  devBuild: !app.isPackaged,
   windows: () => [...windows].filter(([, win]) => !win.isDestroyed()).map(([label]) => label),
   deliver: (label, event, payload) => {
     const win = windows.get(label);

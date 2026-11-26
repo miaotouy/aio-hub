@@ -92,14 +92,15 @@ function writeId3v23Metadata(
   header.set(encodeSynchsafe(frameBytes.length), 6);
 
   const original = stripExistingId3v2(new Uint8Array(buffer));
-  const result = new Uint8Array(
+  const output = new ArrayBuffer(
     header.length + frameBytes.length + original.length
   );
+  const result = new Uint8Array(output);
   result.set(header, 0);
   result.set(frameBytes, header.length);
   result.set(original, header.length + frameBytes.length);
 
-  return result.buffer;
+  return output;
 }
 
 function createTextFrame(
@@ -181,12 +182,13 @@ function writeWavInfoMetadata(
   writeUint32LE(listChunk, 4, infoData.length);
   listChunk.set(infoData, 8);
 
-  const result = new Uint8Array(original.length + listChunk.length);
+  const output = new ArrayBuffer(original.length + listChunk.length);
+  const result = new Uint8Array(output);
   result.set(original, 0);
   result.set(listChunk, original.length);
   writeUint32LE(result, 4, result.length - 8);
 
-  return result.buffer;
+  return output;
 }
 
 function createWavInfoChunk(

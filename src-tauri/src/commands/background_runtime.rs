@@ -251,7 +251,7 @@ fn runtime_directory(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AIO_BACKGROUND_RUNTIME_DIR") {
         return Ok(PathBuf::from(path));
     }
-    if cfg!(debug_assertions) {
+    if tauri::is_dev() {
         return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(".tmp")

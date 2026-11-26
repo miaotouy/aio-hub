@@ -4,7 +4,11 @@ import { prepareBackgroundRuntime } from "./prepare-background-runtime";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const output = path.join(root, ".tmp", "tauri-js-runtime");
+// A running development worker can lock its native modules on Windows.
+const runtimeDirectory = process.argv.includes("--bundle")
+  ? "tauri-js-runtime-bundle"
+  : "tauri-js-runtime";
+const output = path.join(root, ".tmp", runtimeDirectory);
 const { bunVersion, target } = await prepareBackgroundRuntime({
   output,
 });

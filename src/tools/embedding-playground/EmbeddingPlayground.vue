@@ -55,7 +55,9 @@ import MultiModelArena from "./components/MultiModelArena.vue";
 import RetrievalSimulator from "./components/RetrievalSimulator.vue";
 import RawDebugger from "./components/RawDebugger.vue";
 
-type TabKey = "quick" | "similarity" | "multi" | "retrieval" | "raw";
+import GeometryLab from "./components/GeometryLab.vue";
+
+type TabKey = "quick" | "similarity" | "multi" | "retrieval" | "raw" | "geometry";
 
 const activeTab = ref<TabKey>("quick");
 
@@ -64,6 +66,7 @@ const tabs = [
   { key: "similarity", label: "1:N 语义排行", icon: BarChart3 },
   { key: "multi", label: "多模型竞技场", icon: Swords },
   { key: "retrieval", label: "检索模拟", icon: Search },
+  { key: "geometry", label: "几何实验室", icon: GitCompare },
   { key: "raw", label: "基础调试", icon: Wrench },
 ] as const;
 
@@ -77,6 +80,8 @@ const currentTabComponent = computed(() => {
       return MultiModelArena;
     case "retrieval":
       return RetrievalSimulator;
+    case "geometry":
+      return GeometryLab;
     case "raw":
       return RawDebugger;
     default:

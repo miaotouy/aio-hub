@@ -107,6 +107,8 @@ export async function executeKnowledgeReferences(
       };
       const startedAt = Date.now(),
         publications: Promise<void>[] = [];
+      const speedStart = performance.now();
+      let status: "succeeded" | "failed" | "cancelled" = "succeeded";
       tool.status = "generating";
       tool.metadata!.toolCalls![0].status = "executing";
       await owner.persistSession(owner.session);
@@ -165,6 +167,7 @@ export async function executeKnowledgeReferences(
         tool.metadata = JSON.parse(JSON.stringify(tool.metadata));
         await owner.replaceOutput(owner.session, [tool.id]);
       } catch (error) {
+        status = owner.signal.aborted ? "cancelled" : "failed";
         owner.signal.throwIfAborted();
         const code =
           error && typeof error === "object" && "code" in error
@@ -182,6 +185,15 @@ export async function executeKnowledgeReferences(
         tool.metadata = JSON.parse(JSON.stringify(tool.metadata));
         await owner.replaceOutput(owner.session, [tool.id]);
         throw error;
+      } finally {
+        if (owner.speedTask)
+          owner.recordSpeedTool({
+            id,
+            name: reference.mode === "research" ? "知识库研究" : "知识库检索",
+            offsetMs: speedStart - owner.speedTask.origin,
+            durationMs: performance.now() - speedStart,
+            status,
+          });
       }
     }
   } finally {

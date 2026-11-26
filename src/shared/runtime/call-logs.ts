@@ -22,11 +22,13 @@ export interface CallContext {
   agentName?: string;
   parentCallId?: string;
   taskId?: string;
+  /** Runtime-only monotonic origin for task timeline placement. */
+  speedTask?: { id: string; origin: number };
   sourceKind?: CallSource;
 }
 export type CallTaskContext = Omit<
   CallContext,
-  "taskId" | "sourceKind" | "parentCallId"
+  "taskId" | "sourceKind" | "parentCallId" | "speedTask"
 >;
 export function callLogLabel(value: unknown, limit = 160): string | undefined {
   return typeof value === "string"
@@ -57,6 +59,9 @@ export interface CallTarget {
   profileName?: string;
   modelId?: string;
   modelName?: string;
+  /** Canonical identity and revision, present only for explicitly identified models. */
+  modelIdentity?: [string, string?];
+  mayHideReasoning?: boolean;
   providerType?: string;
   adapterId?: string;
 }
@@ -104,6 +109,12 @@ export interface CallAttempt {
   durationMs?: number;
   streaming: boolean;
   httpRequestCount: number;
+  speed?: {
+    offsetMs: number;
+    reasoningObserved: boolean;
+    mayHideReasoning: boolean;
+    reasoningEffort?: string;
+  };
   httpStatus?: number;
   ttfbMs?: number;
   firstOutputMs?: number;
@@ -215,6 +226,8 @@ export interface CallLogFacets {
   purposes: string[];
 }
 export const callLogMethods = [
+  "callLogs.speedOverview",
+  "callLogs.speedDetail",
   "callLogs.list",
   "callLogs.get",
   "callLogs.stats",

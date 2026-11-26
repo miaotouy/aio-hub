@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { callLogLabel } from "../../shared/runtime/call-logs";
 import { getMessageText } from "../../shared/chat/content";
 import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
@@ -50,6 +51,26 @@ export class ChatToolCycleRuntime {
     const submissions = new Set<Promise<ToolTaskSnapshot>>();
     const executions = new Set<Promise<ToolCallCycleResult>>();
     const waiting = new Set<string>();
+    const speedSteps = new Map<string, { name: string; started: number }>();
+    const recordTool = (id: string, status: ToolTaskSnapshot["status"]) => {
+      const step = speedSteps.get(id);
+      if (
+        !step ||
+        !owner.speedTask ||
+        status === "waitingApproval" ||
+        status === "running" ||
+        status === "accepted"
+      )
+        return;
+      speedSteps.delete(id);
+      owner.recordSpeedTool({
+        id,
+        name: step.name,
+        offsetMs: step.started - owner.speedTask.origin,
+        durationMs: performance.now() - step.started,
+        status: status === "completed" ? "succeeded" : status,
+      });
+    };
     let catalog: ToolDescriptor[] = [];
     let waitingStatus = false;
     let statusWrites = Promise.resolve();
@@ -67,6 +88,7 @@ export class ChatToolCycleRuntime {
         if (failure?.status === "rejected") throw failure.reason;
       })());
     const abort = () => {
+      for (const id of speedSteps.keys()) recordTool(id, "cancelled");
       void drainTasks().catch((error) =>
         logger.warn("生成工具任务回收失败", error)
       );
@@ -94,6 +116,7 @@ export class ChatToolCycleRuntime {
         },
         submitAgent: (command) => {
           signal.throwIfAborted();
+          const started = performance.now();
           const task = this.tools
             .submitOwnedAgent(
               command,
@@ -112,7 +135,22 @@ export class ChatToolCycleRuntime {
             )
             .then(async (receipt) => {
               taskIds.add(receipt.id);
-              if (signal.aborted) await this.tools.cancelAndDrain(receipt.id);
+              if (owner.speedTask) {
+                const tool = catalog.find(({ id }) => id === command.toolId);
+                const method = tool?.methods.find(
+                  ({ name }) => name === command.method
+                );
+                speedSteps.set(receipt.id, {
+                  name:
+                    callLogLabel(method?.displayName || tool?.name) ?? "工具",
+                  started,
+                });
+                recordTool(receipt.id, receipt.status);
+              }
+              if (signal.aborted) {
+                recordTool(receipt.id, "cancelled");
+                await this.tools.cancelAndDrain(receipt.id);
+              }
               return receipt;
             })
             .finally(() => submissions.delete(task));
@@ -121,7 +159,7 @@ export class ChatToolCycleRuntime {
         },
         waitForTask: async (id, observer) => {
           try {
-            return await this.waitForTask(id, {
+            const task = await this.waitForTask(id, {
               ...observer,
               signal: observer?.signal
                 ? AbortSignal.any([signal, observer.signal])
@@ -131,6 +169,8 @@ export class ChatToolCycleRuntime {
                 observer?.onProgress?.(task);
               },
             });
+            recordTool(id, task.status);
+            return task;
           } finally {
             setWaiting(id, false);
           }

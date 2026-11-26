@@ -49,6 +49,7 @@ import {
 } from "@/shared/runtime/call-logs";
 import CallLogDashboard from "./CallLogDashboard.vue";
 import CallLogDetails from "./CallLogDetails.vue";
+import CallLogSpeed from "./CallLogSpeed.vue";
 import CallLogRankings from "./CallLogRankings.vue";
 import {
   duration,
@@ -67,17 +68,24 @@ const root = ref<HTMLElement>();
 const pageActive = usePageActivity();
 const { width } = useElementSize(root);
 const inline = computed(() => width.value >= 1000);
-type CallLogView = "logs" | "dashboard" | "rankings";
+type CallLogView = "logs" | "dashboard" | "rankings" | "speed";
 type TimeSelection =
   { preset: "24h" | "7d" } | { preset: "custom"; range: [number, number] };
 const defaultTime = (view: CallLogView): TimeSelection => ({
   preset: view === "rankings" ? "7d" : "24h",
 });
 const tab = ref<CallLogView>("logs");
+const speedTime = shallowRef(defaultTime("speed"));
+const speedRange = shallowRef<{ from: number; to: number }>();
+const speedRangeKey = computed(() => JSON.stringify(speedTime.value));
 const logTime = shallowRef(defaultTime("logs"));
 const rankingTime = shallowRef(defaultTime("rankings"));
 const activeTime = computed(() =>
-  tab.value === "rankings" ? rankingTime : logTime
+  tab.value === "speed"
+    ? speedTime
+    : tab.value === "rankings"
+      ? rankingTime
+      : logTime
 );
 const time = computed({
   get: () => activeTime.value.value,
@@ -245,6 +253,13 @@ async function loadFacets(current: NonNullable<typeof snapshot.value>) {
 async function refresh(exact?: CallLogFilter) {
   const filter = exact ?? desired();
   if (!filter) return;
+  if (tab.value === "speed") {
+    ++listVersion;
+    loading.value = false;
+    speedRange.value = { from: filter.from, to: filter.to };
+    void loadHealth();
+    return;
+  }
   const previous = snapshot.value?.filter;
   const same =
     previous &&
@@ -345,7 +360,7 @@ function select(row: CallRecord) {
 function switchView(view: CallLogView) {
   const previous = time.value;
   tab.value = view;
-  if (time.value !== previous) void refresh();
+  if (view === "speed" || time.value !== previous) void refresh();
 }
 function reset() {
   time.value = defaultTime(tab.value);
@@ -370,7 +385,9 @@ function drill(update: Partial<CallLogFilter>) {
 }
 function changeTime(preset: TimeSelection["preset"]) {
   if (preset === "custom") {
-    const initial = snapshot.value?.filter ?? desired();
+    const initial =
+      (tab.value === "speed" ? speedRange.value : snapshot.value?.filter) ??
+      desired();
     if (initial) time.value = { preset, range: [initial.from, initial.to] };
   } else {
     time.value = { preset };
@@ -409,12 +426,15 @@ async function saveSettings() {
     saving.value = false;
   }
 }
+const clearRange = computed(() =>
+  tab.value === "speed" ? speedRange.value : snapshot.value?.filter
+);
 async function clearLogs(all: boolean) {
-  const current = snapshot.value?.filter;
+  const current = clearRange.value;
   if (!all && !current) return;
   try {
     await ElMessageBox.confirm(
-      `清理${all ? "全部历史" : "当前时间范围内的历史"}？本次只删除已结束的调用，进行中的调用可能稍后出现。`,
+      `清理${all ? "全部历史" : "当前时间范围内的历史"}？将清理已结束的调用和速度统计任务。`,
       "清理日志",
       { type: "warning", lockScroll: false, confirmButtonText: "清理" }
     );
@@ -426,11 +446,8 @@ async function clearLogs(all: boolean) {
   try {
     const range =
       all || !current ? undefined : { from: current.from, to: current.to };
-    const { deleted } = await bridge.call<{ deleted: number }>(
-      "callLogs.clear",
-      { range }
-    );
-    customMessage.success(`已清理 ${deleted} 条调用`);
+    await bridge.call<{ deleted: number }>("callLogs.clear", { range });
+    customMessage.success("已清理所选范围的历史记录");
     managers.value = false;
     void refresh();
   } catch (failure) {
@@ -523,12 +540,20 @@ onMounted(() => void refresh());
         >
           排行榜
         </button>
+        <button
+          :class="{ active: tab === 'speed' }"
+          :aria-pressed="tab === 'speed'"
+          @click="switchView('speed')"
+        >
+          速度统计
+        </button>
       </nav>
       <div class="toolbar-actions">
         <el-button size="small" :loading="loading" @click="refresh()"
           ><RefreshCw :size="14" />刷新</el-button
         ><el-button
           size="small"
+          v-if="tab !== 'speed'"
           :disabled="!snapshot || loading || !!error"
           :loading="exporting"
           @click="exportLogs"
@@ -563,112 +588,116 @@ onMounted(() => void refresh());
           :clearable="false"
           @change="setCustom"
       /></label>
-      <label
-        >来源类别<el-select
-          v-model="source"
-          size="small"
-          aria-label="来源类别"
-          @change="
-            () => {
-              tool = model = channel = purpose = '';
-              refresh();
-            }
-          "
-          ><el-option label="业务调用" value="business" /><el-option
-            label="诊断探测"
-            value="diagnostic" /><el-option
-            label="全部来源"
-            value="all" /></el-select
-      ></label>
-      <label
-        >来源工具<el-select
-          v-model="tool"
-          size="small"
-          aria-label="来源工具"
-          filterable
-          clearable
-          placeholder="全部工具"
-          @change="refresh()"
-          ><el-option
-            v-for="item in facets?.tools"
-            :key="item.id"
-            :value="item.id"
-            :label="toolLabel(item.id)" /></el-select
-      ></label>
-      <label
-        >请求模型<el-select
-          v-model="model"
-          size="small"
-          aria-label="请求模型"
-          filterable
-          clearable
-          placeholder="全部模型"
-          @change="refresh()"
-          ><el-option
-            v-for="item in facets?.models"
-            :key="item.id"
-            :value="item.id"
-            :label="item.label ?? item.id" /></el-select
-      ></label>
-      <label
-        >实际渠道<el-select
-          v-model="channel"
-          size="small"
-          aria-label="实际渠道"
-          filterable
-          clearable
-          placeholder="全部渠道"
-          @change="refresh()"
-          ><el-option
-            v-for="item in facets?.channels"
-            :key="item.id"
-            :value="item.id"
-            :label="item.label ?? item.id" /></el-select
-      ></label>
-      <label
-        >状态<el-select
-          v-model="status"
-          size="small"
-          aria-label="状态"
-          clearable
-          placeholder="全部状态"
-          @change="refresh()"
-          ><el-option
-            v-for="item in callStatuses"
-            :key="item"
-            :value="item"
-            :label="statusLabels[item]" /></el-select
-      ></label>
-      <label
-        >用途<el-select
-          v-model="purpose"
-          size="small"
-          aria-label="用途"
-          filterable
-          clearable
-          placeholder="全部用途"
-          @change="refresh()"
-          ><el-option
-            v-for="item in facets?.purposes"
-            :key="item"
-            :value="item"
-            :label="purposeLabel(item)" /></el-select
-      ></label>
+      <template v-if="tab !== 'speed'">
+        <label
+          >来源类别<el-select
+            v-model="source"
+            size="small"
+            aria-label="来源类别"
+            @change="
+              () => {
+                tool = model = channel = purpose = '';
+                refresh();
+              }
+            "
+            ><el-option label="业务调用" value="business" /><el-option
+              label="诊断探测"
+              value="diagnostic" /><el-option
+              label="全部来源"
+              value="all" /></el-select
+        ></label>
+        <label
+          >来源工具<el-select
+            v-model="tool"
+            size="small"
+            aria-label="来源工具"
+            filterable
+            clearable
+            placeholder="全部工具"
+            @change="refresh()"
+            ><el-option
+              v-for="item in facets?.tools"
+              :key="item.id"
+              :value="item.id"
+              :label="toolLabel(item.id)" /></el-select
+        ></label>
+        <label
+          >请求模型<el-select
+            v-model="model"
+            size="small"
+            aria-label="请求模型"
+            filterable
+            clearable
+            placeholder="全部模型"
+            @change="refresh()"
+            ><el-option
+              v-for="item in facets?.models"
+              :key="item.id"
+              :value="item.id"
+              :label="item.label ?? item.id" /></el-select
+        ></label>
+        <label
+          >实际渠道<el-select
+            v-model="channel"
+            size="small"
+            aria-label="实际渠道"
+            filterable
+            clearable
+            placeholder="全部渠道"
+            @change="refresh()"
+            ><el-option
+              v-for="item in facets?.channels"
+              :key="item.id"
+              :value="item.id"
+              :label="item.label ?? item.id" /></el-select
+        ></label>
+        <label
+          >状态<el-select
+            v-model="status"
+            size="small"
+            aria-label="状态"
+            clearable
+            placeholder="全部状态"
+            @change="refresh()"
+            ><el-option
+              v-for="item in callStatuses"
+              :key="item"
+              :value="item"
+              :label="statusLabels[item]" /></el-select
+        ></label>
+        <label
+          >用途<el-select
+            v-model="purpose"
+            size="small"
+            aria-label="用途"
+            filterable
+            clearable
+            placeholder="全部用途"
+            @change="refresh()"
+            ><el-option
+              v-for="item in facets?.purposes"
+              :key="item"
+              :value="item"
+              :label="purposeLabel(item)" /></el-select
+        ></label>
+      </template>
       <el-button class="reset" size="small" text @click="reset"
         >重置筛选</el-button
       >
     </div>
     <div
       v-if="
-        listNotice ||
-        facetsError ||
+        (tab !== 'speed' && (listNotice || facetsError)) ||
         health?.saveWarning ||
         health?.settings.enabled === false
       "
       class="notices"
       aria-live="polite"
     >
-      <div v-if="listNotice || facetsError" class="notice danger">
+      <div
+        v-if="tab !== 'speed' && (listNotice || facetsError)"
+        class="notice danger"
+      >
         {{ listNotice || facetsError }}
         <el-button size="small" @click="refresh()">重试</el-button>
       </div>
@@ -681,7 +710,12 @@ onMounted(() => void refresh());
         <el-button size="small" @click="openManager">日志管理</el-button>
       </div>
     </div>
-    <div v-if="tab === 'dashboard'" class="dashboard-scroll">
+    <CallLogSpeed
+      v-if="tab === 'speed'"
+      :range="speedRange"
+      :range-key="speedRangeKey"
+    />
+    <div v-else-if="tab === 'dashboard'" class="dashboard-scroll">
       <div v-if="statsError" class="notice danger">
         {{ statsError }}
         <el-button size="small" @click="loadStats()">重试</el-button>
@@ -896,7 +930,7 @@ onMounted(() => void refresh());
           <div>
             <el-button
               size="small"
-              :disabled="saving || !snapshot"
+              :disabled="saving || !clearRange"
               @click="clearLogs(false)"
               >清理当前范围</el-button
             ><el-button

@@ -551,6 +551,7 @@ describe("Google GenerateContent provider adapter", () => {
         },
       },
       { type: "text-delta", delta: "结果" },
+      { type: "tool-output" },
       {
         type: "tool-call",
         toolCall: {

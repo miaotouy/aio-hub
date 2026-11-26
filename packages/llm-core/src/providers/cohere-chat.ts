@@ -245,8 +245,12 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
       } else if (type === "tool-call-start") {
         this.endFallback(events);
         this.startToolCall(event);
+        const tool = readToolCallDelta(event);
+        if (tool?.name || tool?.arguments) events.push({ type: "tool-output" });
       } else if (type === "tool-call-delta") {
         this.updateToolCall(event);
+        const tool = readToolCallDelta(event);
+        if (tool?.name || tool?.arguments) events.push({ type: "tool-output" });
       } else if (type === "tool-call-end") {
         events.push(...this.finishToolCall(readNumber(event.index) ?? 0));
       } else if (type === "message-end") {

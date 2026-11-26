@@ -34,6 +34,7 @@ export type LlmStreamEvent =
   | { type: "response-chunk"; chunk: LlmResponseChunk }
   | { type: "text-delta"; delta: string }
   | { type: "reasoning-delta"; delta: string }
+  | { type: "tool-output" }
   | { type: "tool-call"; toolCall: LlmToolCall }
   | { type: "usage"; usage: TokenUsage }
   | { type: "partial-image"; asset: MediaAssetRef; index: number }

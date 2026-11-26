@@ -90,11 +90,16 @@ export async function executeProviderWireRequest(
   });
   let completedResponse: LlmResponse | undefined;
 
+  const reasoningParts = new Set<string>();
   const emit = (events: LlmStreamEvent[]) => {
     for (const event of events) {
+      if (event.type === "part-start" && event.part.type === "reasoning")
+        reasoningParts.add(event.part.id);
+      if (event.type === "part-end") reasoningParts.delete(event.partId);
       if (event.type === "usage") notifyUsage(event.usage);
       if (
         event.type === "partial-image" ||
+        event.type === "tool-output" ||
         (event.type === "part-start" && event.part.text) ||
         ((event.type === "text-delta" ||
           event.type === "reasoning-delta" ||
@@ -102,12 +107,19 @@ export async function executeProviderWireRequest(
           event.delta)
       ) {
         try {
-          options.transportOptions.observer?.onOutput?.();
+          options.transportOptions.observer?.onOutput?.(
+            event.type === "reasoning-delta" ||
+              (event.type === "part-start" &&
+                event.part.type === "reasoning") ||
+              (event.type === "part-delta" && reasoningParts.has(event.partId))
+              ? "reasoning"
+              : undefined
+          );
         } catch {
           /* diagnostic only */
         }
       }
-      options.onEvent?.(event);
+      if (event.type !== "tool-output") options.onEvent?.(event);
       if (event.type === "completed") completedResponse = event.response;
     }
   };

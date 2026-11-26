@@ -236,6 +236,7 @@ export async function runChatOrchestration(
           session,
           assistantNode: currentAssistantNode,
           currentPathToUserNode,
+          toolFollowup: iterationCount > 1 || params.isReparse,
           isContinuation: iterationCount === 1 ? isContinuation : false,
           agentConfig,
           executionAgent,

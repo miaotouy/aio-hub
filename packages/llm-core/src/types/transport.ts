@@ -67,7 +67,7 @@ export interface TransportErrorEvent {
 
 export interface TransportObserver {
   /** A decoded non-empty stream delta or usable media preview (no payload). */
-  onOutput?(): void;
+  onOutput?(kind?: "reasoning"): void;
   /** Normalised numeric usage observed by the provider decoder, before local estimates. */
   onUsage?(event: {
     requestId: string;

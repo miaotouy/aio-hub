@@ -614,6 +614,14 @@ it("persists assistant-role compression summaries without claiming historical no
   });
   expect(owner.snapshot.nodeIds).toEqual(["answer"]);
   await owner.finish("completed");
+  expect(
+    await runtime.callLogs!.speedDetail({
+      range: { from: 0, to: Date.now() + 1000 },
+      selection: { kind: "task", id: owner.receipt.id },
+    })
+  ).toMatchObject({
+    calls: [{ purpose: "chat" }, { purpose: "context-compress" }],
+  });
   const final = (await backend.sessions.get("session"))!.detail;
   expect(final.nodes[summary!.id].content).toMatchObject([
     { type: "text", text: "Earlier summary" },
@@ -793,6 +801,26 @@ it("uses saved tool changes during an active model/tool/model loop", async () =>
     agent: { id: agent.id, revision: agent.repositoryRevision! + 1 },
     owner: { generationId: owner.receipt.id, sessionId: "session" },
   });
+  const range = { from: 0, to: Date.now() + 1000 };
+  const history = await runtime.callLogs!.speedOverview({ range });
+  expect(history.sources).toMatchObject([{ tasks: 1, calls: { median: 2 } }]);
+  const timeline = await runtime.callLogs!.speedDetail({
+    range,
+    selection: { kind: "task", id: owner.receipt.id },
+  });
+  expect(timeline).toMatchObject({
+    task: { agentId: agent.id, moduleId: "llm-chat", status: "succeeded" },
+    calls: [{ purpose: "chat" }, { purpose: "tool-followup" }],
+    tools: [{ name: "Echo", status: "succeeded" }],
+  });
+  if (timeline?.kind !== "task") throw new Error("Expected a task timeline");
+  const [main, followup] = timeline.calls.map(({ attempt }) => attempt);
+  expect(timeline.tools[0].offsetMs).toBeGreaterThanOrEqual(
+    main.speed!.offsetMs + main.durationMs!
+  );
+  expect(followup.speed!.offsetMs).toBeGreaterThanOrEqual(
+    timeline.tools[0].offsetMs + timeline.tools[0].durationMs
+  );
   expect(JSON.stringify(requests[1].body)).toContain("from tool");
   expect(
     (await backend.sessions.generations.get(owner.receipt.id)).status
@@ -1581,6 +1609,12 @@ it("cancels a queued descendant without calling its model or cancelling the inde
     hold.release.resolve();
     await completed(parent.id);
     expect(requests).toHaveLength(1);
+    expect(
+      await runtime.callLogs!.speedDetail({
+        range: { from: 0, to: Date.now() + 1000 },
+        selection: { kind: "task", id: child.id },
+      })
+    ).toMatchObject({ task: { status: "cancelled" }, calls: [] });
     expect((await generations.read(child.id)).snapshot.status).toBe(
       "cancelled"
     );

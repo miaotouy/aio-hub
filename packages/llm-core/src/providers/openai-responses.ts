@@ -366,12 +366,22 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
         type === "response.output_item.done"
       ) {
         const item = asObject(event.item);
+        if (
+          item?.type === "function_call" &&
+          (readString(item.name) || readString(item.arguments))
+        )
+          events.push({ type: "tool-output" });
         const index = this.outputIndex(event, item);
         if (index !== undefined) {
           for (const definition of responsesItemParts(item, index)) {
             this.applyNativePart(definition, type.endsWith(".done"), events);
           }
         }
+      } else if (
+        type === "response.function_call_arguments.delta" &&
+        readString(event.delta)
+      ) {
+        events.push({ type: "tool-output" });
       } else if (type === "response.refusal.delta") {
         this.refusal = `${this.refusal ?? ""}${readString(event.delta) ?? ""}`;
       } else if (

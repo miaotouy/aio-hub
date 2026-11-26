@@ -53,6 +53,7 @@ export interface OrchestrateParams {
 }
 
 export interface SingleNodeExecuteParams {
+  toolFollowup?: boolean;
   session: ChatSessionDetail;
   assistantNode: ChatMessageNode;
   /** 到请求上下文末节点的完整路径 */

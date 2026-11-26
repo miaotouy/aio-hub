@@ -930,6 +930,8 @@ pub async fn background_runtime_call(
             | "callLogs.get"
             | "callLogs.stats"
             | "callLogs.rankings"
+            | "callLogs.speedOverview"
+            | "callLogs.speedDetail"
             | "callLogs.facets"
             | "callLogs.getSettings"
             | "callLogs.updateSettings"

@@ -489,7 +489,7 @@ function parseGoogleParts(
         },
       };
       toolCalls.push(toolCall);
-      events?.push({ type: "tool-call", toolCall });
+      events?.push({ type: "tool-output" }, { type: "tool-call", toolCall });
     }
     const executableCode = asObject(part.executableCode);
     const code = readString(executableCode?.code);

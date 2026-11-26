@@ -50,7 +50,7 @@ import {
   prepareContinuationMessages,
 } from "../continuation";
 
-import type { CallObservation } from "./callObservation";
+import type { AttemptTiming, CallObservation } from "./callObservation";
 
 export interface ModelRequestPorts {
   onChannelExecution?: (
@@ -147,7 +147,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
    */
   const sendPhysicalRequest = async (
     options: LlmRequestOptions | MediaGenerationOptions,
-    profiles: readonly LlmProfile[]
+    profiles: readonly LlmProfile[],
+    timing?: AttemptTiming
   ): Promise<LlmResponse> => {
     options.signal?.throwIfAborted();
     const getProfileById = (id: string) =>
@@ -168,6 +169,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       network: LlmRequestOptions | MediaGenerationOptions
     ) => {
       requestDispatched = true;
+      timing?.start(network);
       dispatchedTarget = {
         baseUrl: profile.baseUrl,
         forceProxy: network.forceProxy,
@@ -446,7 +448,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       const combinedObserver:
         import("@aiohub/llm-core").TransportObserver | undefined = capture
         ? {
-            onOutput: () => options.transportObserver?.onOutput?.(),
+            onOutput: (kind) => options.transportObserver?.onOutput?.(kind),
             onUsage: (event) => {
               options.transportObserver?.onUsage?.(event);
               notifyCapture(() => capture?.observer.onUsage?.(event));
@@ -731,6 +733,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         );
       }
 
+      timing?.end();
       options.signal?.throwIfAborted();
       if (inspectorRequestId) {
         const toolDiagnostics =
@@ -763,6 +766,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       }
       return response;
     } catch (error) {
+      if (requestDispatched) timing?.end();
       try {
         capture?.error(error);
       } catch (captureError) {
@@ -947,7 +951,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
     return sendChannelRequest(
       options,
       () => profiles,
-      (request) => sendPhysicalRequest(request, profiles),
+      (request, timing) => sendPhysicalRequest(request, profiles, timing),
       ports.getVcpWsUrl,
       ports.resolveChannelCandidates,
       ports.onChannelExecution,

@@ -56,12 +56,18 @@ export class ChatGenerationRuntime {
   }
   submit(
     value: unknown,
-    subAgentOwner?: ChatGenerationSeed["subAgentOwner"]
+    subAgentOwner?: ChatGenerationSeed["subAgentOwner"],
+    parentGenerationId?: string
   ): Promise<ChatGenerationReceipt> {
     if (this.closing) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
     const { command: input, themeVariables } = takeChatTheme(value);
     const command = generationCommand(input);
-    const task = this.accept(command, subAgentOwner, themeVariables);
+    const task = this.accept(
+      command,
+      subAgentOwner,
+      themeVariables,
+      parentGenerationId
+    );
     this.accepting.add(task);
     void task.finally(() => this.accepting.delete(task)).catch(() => {});
     return task;
@@ -69,7 +75,8 @@ export class ChatGenerationRuntime {
   private async accept(
     command: ChatGenerationCommand,
     subAgentOwner?: ChatGenerationSeed["subAgentOwner"],
-    themeVariables?: Record<string, string>
+    themeVariables?: Record<string, string>,
+    parentGenerationId?: string
   ) {
     let pipeline: ChatPipelineScope | undefined;
     const receipt = await this.backend.chatSessions.accept(
@@ -256,7 +263,10 @@ export class ChatGenerationRuntime {
             modelId,
           },
         };
-      }
+      },
+      parentGenerationId
+        ? this.backend.chatSessions.getScope(parentGenerationId)?.speedTask
+        : undefined
     );
     // A replay is resolved before preparing mutable state and never restarts work.
     if (pipeline && !pipeline.signal.aborted && !this.jobs.has(receipt.id)) {

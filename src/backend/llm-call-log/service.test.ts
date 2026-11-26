@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -555,4 +555,107 @@ it("exports the fixed query over multiple batches and treats spreadsheet formula
   expect(output.split("\r\n").filter(Boolean)).toHaveLength(402);
   expect(output).toContain(`"'=SUM(1,2)"`);
   expect(output).not.toContain("inserted-after-snapshot");
+});
+
+it("uses native tool arguments as first output and attributes a failover only to the physical attempts", async () => {
+  let clock = 1000;
+  const mockClock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => clock);
+  const transport: LlmTransport["send"] = async (wire, options) => {
+    if (new URL(wire.url).hostname === "a.example") {
+      clock += 100;
+      return reply(wire, options);
+    }
+    options.observer?.onRequest?.({
+      requestId: options.requestId,
+      request: wire,
+      startedAt: Date.now(),
+    });
+    async function* body() {
+      const bytes = (delta: object) =>
+        new TextEncoder().encode(frame({ choices: [{ delta }] }));
+      clock += 100;
+      yield bytes({
+        role: "assistant",
+        tool_calls: [{ index: 0, id: "call_only" }],
+      });
+      clock += 1900;
+      yield bytes({
+        tool_calls: [{ index: 0, function: { arguments: "{}" } }],
+      });
+      clock += 4000;
+      yield new TextEncoder().encode(
+        frame({
+          choices: [],
+          usage: {
+            ...usage(12, 3200),
+            completion_tokens_details: { reasoning_tokens: 3000 },
+          },
+        }) + "data: [DONE]\n\n"
+      );
+    }
+    return { headers: {}, status: 200, statusText: "", body: body() };
+  };
+  const service = models(logs, transport);
+  try {
+    const scope = await service.createScope({ headers });
+    const task = {
+      id: "turn",
+      moduleId: "llm-chat",
+      agentId: "agent",
+      agentName: "Assistant",
+      startedAt: Date.now(),
+      status: "running" as const,
+    };
+    logs.startSpeedTask(task);
+    await scope.sendRequest(request, {
+      toolId: "llm-chat",
+      agentName: "Assistant",
+      purpose: "chat",
+      taskId: task.id,
+      speedTask: { id: task.id, origin: clock },
+    });
+    logs.finishSpeedTask({ ...task, durationMs: 6100, status: "succeeded" });
+    logs.finishSpeedTask({ ...task, durationMs: 0, status: "cancelled" });
+    const range = query();
+    const overview = await logs.speedOverview({ range });
+    expect(overview).toMatchObject({
+      models: [
+        {
+          name: "B model",
+          samples: 1,
+          firstOutput: { median: 2000 },
+          generation: { median: 50, samples: 1 },
+          duration: { median: 6000 },
+        },
+      ],
+      sources: [{ tasks: 1, duration: { median: 6100 }, calls: { median: 2 } }],
+    });
+    const timeline = await logs.speedDetail({
+      range,
+      selection: { kind: "task", id: task.id },
+    });
+    expect(timeline).toMatchObject({
+      task: { status: "succeeded" },
+      calls: [
+        { attempt: { status: "failed", target: { profileId: "a" } } },
+        {
+          attempt: {
+            status: "succeeded",
+            target: { profileId: "b" },
+            usage: { output: 3200, reasoning: 3000, cacheRead: 0 },
+          },
+        },
+      ],
+    });
+    await logs.clear({ range });
+    expect(await logs.speedOverview({ range })).toEqual({
+      models: [],
+      sources: [],
+    });
+  } finally {
+    mockClock.mockRestore();
+    await service.shutdown();
+  }
 });

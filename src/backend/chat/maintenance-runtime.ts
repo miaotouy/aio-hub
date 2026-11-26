@@ -26,6 +26,7 @@ import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 const logger = createModuleLogger("backend/chat/maintenance");
 export interface ChatMaintenanceScopeOptions {
   pipeline: ChatPipelineScope;
+  speedTask?: import("../../shared/runtime/call-logs").CallContext["speedTask"];
   signal?: AbortSignal;
   onCompressionProgress?(messageCount: number): void;
   getContextStats?():
@@ -185,7 +186,18 @@ export class ChatMaintenanceRuntime {
             : signal;
           const model = await awaitWithSignal(getModels(), combined);
           return awaitWithSignal(
-            model.sendRequest({ ...request, signal: combined }, context),
+            model.sendRequest(
+              { ...request, signal: combined },
+              options.speedTask
+                ? {
+                    ...context,
+                    agentName:
+                      pipeline.agent.displayName || pipeline.agent.name,
+                    taskId: options.speedTask.id,
+                    speedTask: options.speedTask,
+                  }
+                : context
+            ),
             combined
           );
         };

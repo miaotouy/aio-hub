@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   mergeTokenUsage,
+  getModelIdentity,
   resolveModelExecution,
   type ChannelExecution,
   type TokenUsage,
@@ -108,11 +109,16 @@ export function snapshotTarget(
   operation?: CallOperation
 ): CallTarget {
   const model = profile?.models.find((item) => item.id === modelId);
-  const base = {
+  const identity = model && getModelIdentity(model);
+  const base: CallTarget = {
     profileId: callLogLabel(profileId) ?? "",
     profileName: callLogLabel(profile?.name),
     modelId: callLogLabel(modelId, 512),
     modelName: callLogLabel(model?.name),
+    modelIdentity: identity
+      ? [identity.canonicalId, identity.revision ?? undefined]
+      : undefined,
+    mayHideReasoning: model?.capabilities?.thinking || profile?.type === "vcp",
   };
   if (
     !profile ||
@@ -208,8 +214,8 @@ export function combineTransportObservers(
       );
   };
   return {
-    onOutput: () => {
-      for (const observer of observers) observer?.onOutput?.();
+    onOutput: (kind) => {
+      for (const observer of observers) observer?.onOutput?.(kind);
     },
     onRequest: (e) => notify("onRequest", e),
     onResponseStart: (e) => notify("onResponseStart", e),
@@ -220,6 +226,16 @@ export function combineTransportObservers(
 }
 
 type Result = LlmResponse | EmbeddingResponse;
+export interface AttemptTiming {
+  start(
+    request: Pick<
+      LlmRequestOptions,
+      "reasoningEffort" | "thinkingEnabled" | "thinkingBudget"
+    >
+  ): void;
+  end(): void;
+}
+
 export class CallObservation {
   private attempts: CallAttempt[] = [];
   private settled = false;
@@ -232,7 +248,9 @@ export class CallObservation {
 
   constructor(
     private port: CallLogPort,
-    private record: CallRecord
+    private record: CallRecord,
+    private speedOrigin?: number,
+    private readonly started = performance.now()
   ) {}
 
   route(execution: ChannelExecution, signal?: AbortSignal) {
@@ -261,12 +279,15 @@ export class CallObservation {
     signal: AbortSignal | undefined,
     execute: (hooks: {
       observer: TransportObserver;
-      output(): void;
+      output(kind?: "reasoning"): void;
       mediaTask(id?: string): void;
+      timing: AttemptTiming;
     }) => Promise<T>
   ): Promise<T> {
     const previous = this.attempts[this.attempts.length - 1];
     if (previous && !this.settled) this.persistPrevious(previous);
+    let started = performance.now();
+    let ended: number | undefined;
     const attempt: CallAttempt = {
       attemptIndex: this.attempts.length + 1,
       target,
@@ -275,6 +296,15 @@ export class CallObservation {
       status: "running",
       httpRequestCount: 0,
       streaming: false,
+      ...(this.speedOrigin === undefined
+        ? {}
+        : {
+            speed: {
+              offsetMs: started - this.speedOrigin,
+              reasoningObserved: false,
+              mayHideReasoning: Boolean(target.mayHideReasoning),
+            },
+          }),
     };
     if (!this.settled) this.attempts.push(attempt);
     let stagedUsage: TokenUsage | undefined;
@@ -294,7 +324,7 @@ export class CallObservation {
     const active = () =>
       !this.settled && attempt.status === "running" && !signal?.aborted;
     const observer: TransportObserver = {
-      onOutput: () => output(),
+      onOutput: (kind) => output(kind),
       onRequest: (event) => {
         if (!active()) return;
         attempt.requestId ??= callLogLabel(event.requestId);
@@ -346,12 +376,14 @@ export class CallObservation {
           stagedUsage = accumulateUsage(stagedUsage, usage);
       },
     };
-    const output = () => {
+    const output = (kind?: "reasoning") => {
       if (!active()) return;
-      const now = Date.now();
+      const now = performance.now();
+      if (attempt.speed && kind === "reasoning")
+        attempt.speed.reasoningObserved = true;
       this.record.outputObserved = true;
-      this.record.firstOutputMs ??= now - this.record.startedAt;
-      attempt.firstOutputMs ??= now - attempt.startedAt;
+      this.record.firstOutputMs ??= now - this.started;
+      attempt.firstOutputMs ??= now - started;
     };
     const stop = (
       failure?: ReturnType<typeof errorDetails>,
@@ -359,7 +391,7 @@ export class CallObservation {
     ) => {
       if (this.settled || attempt.status !== "running") return;
       attempt.finishedAt = Date.now();
-      attempt.durationMs = attempt.finishedAt - attempt.startedAt;
+      attempt.durationMs = (ended ?? performance.now()) - started;
       attempt.status = failure?.status ?? "succeeded";
       attempt.errorCode = failure?.code;
       if (failure)
@@ -450,7 +482,33 @@ export class CallObservation {
     this.stopAttempt = stop;
     this.attemptSignal = signal;
     try {
-      const result = await execute({ observer, output, mediaTask });
+      const result = await execute({
+        observer,
+        output,
+        mediaTask,
+        timing: {
+          start: (request) => {
+            started = performance.now();
+            attempt.startedAt = Date.now();
+            if (attempt.speed && this.speedOrigin !== undefined) {
+              attempt.speed.offsetMs = started - this.speedOrigin;
+              attempt.speed.reasoningEffort = callLogLabel(
+                request.reasoningEffort,
+                32
+              );
+              attempt.speed.mayHideReasoning ||=
+                request.thinkingEnabled === true ||
+                (request.thinkingBudget ?? 0) > 0 ||
+                Boolean(
+                  request.reasoningEffort && request.reasoningEffort !== "none"
+                );
+            }
+          },
+          end: () => {
+            ended ??= performance.now();
+          },
+        },
+      });
       stop(undefined, result);
       return result;
     } catch (error) {
@@ -502,7 +560,7 @@ export class CallObservation {
         status: failure?.status ?? "succeeded",
         errorCode: failure?.code,
         finishedAt: now,
-        durationMs: now - this.record.startedAt,
+        durationMs: performance.now() - this.started,
         finishReason:
           result && "content" in result
             ? callLogLabel(result.finishReason)
@@ -553,7 +611,16 @@ export async function observeCall<T extends Result>(
       attemptCount: 0,
       outputObserved: false,
     };
-    if (port.start(record)) observation = new CallObservation(port, record);
+    try {
+      if (port.start(record))
+        observation = new CallObservation(
+          port,
+          record,
+          context?.speedTask?.origin
+        );
+    } catch {
+      // Statistics cannot prevent a provider request.
+    }
   }
   try {
     const result = await execute(observation);
@@ -569,42 +636,48 @@ export function observeModelAttempt<T extends LlmResponse>(
   observation: CallObservation | undefined,
   target: CallTarget,
   request: LlmRequestOptions | MediaGenerationOptions,
-  execute: (request: LlmRequestOptions | MediaGenerationOptions) => Promise<T>
+  execute: (
+    request: LlmRequestOptions | MediaGenerationOptions,
+    timing?: AttemptTiming
+  ) => Promise<T>
 ): Promise<T> {
   if (!observation) return execute(request);
   return observation.attempt(
     target,
     request.requestId,
     request.signal,
-    ({ observer, output, mediaTask }) =>
-      execute({
-        ...request,
-        transportObserver: combineTransportObservers(
-          observer,
-          request.transportObserver
-        ),
-        onStream:
-          request.onStream &&
-          ((chunk: string) => {
-            if (chunk && request.stream !== false) output();
-            request.onStream!(chunk);
-          }),
-        onReasoningStream:
-          request.onReasoningStream &&
-          ((chunk: string) => {
-            if (chunk && request.stream !== false) output();
-            request.onReasoningStream!(chunk);
-          }),
-        onMediaProgress: (progress) => {
-          mediaTask(progress.providerTaskId);
-          request.onMediaProgress?.(progress);
+    ({ observer, output, mediaTask, timing }) =>
+      execute(
+        {
+          ...request,
+          transportObserver: combineTransportObservers(
+            observer,
+            request.transportObserver
+          ),
+          onStream:
+            request.onStream &&
+            ((chunk: string) => {
+              if (chunk && request.stream !== false) output();
+              request.onStream!(chunk);
+            }),
+          onReasoningStream:
+            request.onReasoningStream &&
+            ((chunk: string) => {
+              if (chunk && request.stream !== false) output("reasoning");
+              request.onReasoningStream!(chunk);
+            }),
+          onMediaProgress: (progress) => {
+            mediaTask(progress.providerTaskId);
+            request.onMediaProgress?.(progress);
+          },
+          onPartialImage:
+            request.onPartialImage &&
+            ((image: string, index: number) => {
+              if (image) output();
+              request.onPartialImage!(image, index);
+            }),
         },
-        onPartialImage:
-          request.onPartialImage &&
-          ((image: string, index: number) => {
-            if (image) output();
-            request.onPartialImage!(image, index);
-          }),
-      })
+        timing
+      )
   );
 }

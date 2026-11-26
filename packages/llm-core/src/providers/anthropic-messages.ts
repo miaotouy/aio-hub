@@ -344,7 +344,10 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
         name: readString(block.name) ?? "",
         input: initialToolInput(block.input),
       });
-      return [];
+      const input = asObject(block.input);
+      return readString(block.name) || (input && Object.keys(input).length)
+        ? [{ type: "tool-output" }]
+        : [];
     }
     const events: LlmStreamEvent[] = [];
     if (block.type === "text" || block.type === "thinking") {
@@ -371,8 +374,10 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
     const type = readString(delta.type);
     if (type === "input_json_delta") {
       const tool = this.pendingTools.get(index);
-      if (tool) tool.input += readString(delta.partial_json) ?? "";
-      return [];
+      const fragment = readString(delta.partial_json);
+      if (!tool || !fragment) return [];
+      tool.input += fragment;
+      return [{ type: "tool-output" }];
     }
     if (
       type !== "text_delta" &&

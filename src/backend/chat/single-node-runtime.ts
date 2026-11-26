@@ -141,6 +141,7 @@ export class ChatSingleNodeRuntime {
     const maintenance = this.maintenance.createScope({
       pipeline,
       signal,
+      speedTask: owner.speedTask,
       persistSession: async (index, detail) => {
         completeBuffers();
         await owner.persistSession({ ...detail, ...index });
@@ -473,14 +474,18 @@ export class ChatSingleNodeRuntime {
                     },
                     {
                       toolId: "llm-chat",
-                      purpose: owner.snapshot.delegationDepth
-                        ? "sub-agent"
-                        : "chat",
+                      purpose: params.toolFollowup
+                        ? "tool-followup"
+                        : owner.snapshot.delegationDepth
+                          ? "sub-agent"
+                          : "chat",
                       sessionId: owner.session.id,
                       nodeId: params.assistantNode.id,
                       agentId: pipeline.agent.id,
-                      agentName: pipeline.agent.name,
-                      taskId: owner.snapshot.id,
+                      agentName:
+                        pipeline.agent.displayName || pipeline.agent.name,
+                      taskId: owner.speedTask?.id ?? owner.snapshot.id,
+                      speedTask: owner.speedTask,
                     }
                   )
               );

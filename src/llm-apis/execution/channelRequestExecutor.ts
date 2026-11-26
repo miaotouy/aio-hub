@@ -10,6 +10,7 @@ import {
   observeModelAttempt,
   snapshotTarget,
   type CallObservation,
+  type AttemptTiming,
 } from "./callObservation";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
 import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
@@ -85,7 +86,8 @@ export async function sendChannelRequest(
   options: LlmRequestOptions | MediaGenerationOptions,
   getProfiles: () => LlmProfile[],
   sendPhysical: (
-    options: LlmRequestOptions | MediaGenerationOptions
+    options: LlmRequestOptions | MediaGenerationOptions,
+    timing?: AttemptTiming
   ) => Promise<LlmResponse>,
   getVcpWsUrl: () => string,
   resolveCandidates?: (input: {

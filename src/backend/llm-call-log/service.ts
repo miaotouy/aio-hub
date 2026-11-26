@@ -33,6 +33,13 @@ import {
   type UsageTotals,
 } from "../../shared/runtime/call-logs";
 
+import { speedSchema, speedOverview, speedDetail } from "./speed-store";
+import type {
+  SpeedSelection,
+  SpeedTask,
+  SpeedToolStep,
+} from "../../shared/runtime/speed-statistics";
+
 const day = 86_400_000;
 const hour = day / 24;
 const pageSize = 50;
@@ -61,6 +68,7 @@ CREATE TABLE IF NOT EXISTS call_log_preferences (
   id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL, retention_days INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO call_log_preferences VALUES (1, 1, 30);
+${speedSchema}
 `;
 const filters = {
   sourceKind: "source_kind",
@@ -230,6 +238,9 @@ export class CallLogService implements CallLogPort {
       db.exec(
         "UPDATE ai_calls SET status = 'interrupted' WHERE status = 'running'"
       );
+      db.exec(
+        "UPDATE speed_tasks SET status = 'interrupted' WHERE status = 'running'"
+      );
       this.prune(db);
       this.db = db;
       return db;
@@ -241,6 +252,9 @@ export class CallLogService implements CallLogPort {
   private prune(db: SqliteDatabase) {
     db.prepare(
       "DELETE FROM ai_calls WHERE status <> 'running' AND started_at < ?"
+    ).run(Date.now() - this.settings.retentionDays * day);
+    db.prepare(
+      "DELETE FROM speed_tasks WHERE status <> 'running' AND started_at < ?"
     ).run(Date.now() - this.settings.retentionDays * day);
   }
   private run<T>(work: (db: SqliteDatabase) => T): Promise<T> {
@@ -299,6 +313,58 @@ export class CallLogService implements CallLogPort {
           "UPDATE ai_calls SET status = ?, summary = ? WHERE call_id = ? AND status = 'running'"
         ).run(record.status, JSON.stringify(record), record.callId);
       })
+    );
+  }
+  startSpeedTask(task: SpeedTask) {
+    if (this.db && !this.settings.enabled && !this.pendingSettings) return;
+    this.write((db) => {
+      if (this.settings.enabled)
+        db.prepare("INSERT OR IGNORE INTO speed_tasks VALUES (?,?,?,?)").run(
+          task.id,
+          task.startedAt,
+          task.status,
+          JSON.stringify(task)
+        );
+    });
+  }
+  finishSpeedTask(task: SpeedTask) {
+    this.write((db) => {
+      db.prepare(
+        "UPDATE speed_tasks SET status = ?, summary = ? WHERE id = ? AND status = 'running'"
+      ).run(task.status, JSON.stringify(task), task.id);
+    });
+  }
+  recordSpeedTool(taskId: string, step: SpeedToolStep) {
+    this.write((db) => {
+      db.prepare(
+        `INSERT OR IGNORE INTO speed_tools SELECT ?,?,? WHERE EXISTS
+        (SELECT 1 FROM speed_tasks WHERE id = ?)`
+      ).run(taskId, step.id, JSON.stringify(step), taskId);
+    });
+  }
+  speedOverview(raw: unknown) {
+    const time = range(object(raw).range);
+    return this.run((db) => {
+      this.prune(db);
+      return speedOverview(db, time);
+    });
+  }
+  speedDetail(raw: unknown) {
+    const input = object(raw);
+    const time = range(input.range);
+    const s = object(input.selection);
+    const key = (field: string) =>
+      typeof s[field] === "string" &&
+      s[field].length > 0 &&
+      s[field].length <= 2048;
+    if (
+      !(s.kind === "channel" && key("model") && key("channel")) &&
+      !(s.kind === "source" && key("source")) &&
+      !(s.kind === "task" && key("id"))
+    )
+      throw badInput();
+    return this.run((db) =>
+      speedDetail(db, time, s as unknown as SpeedSelection)
     );
   }
   private upper(db: SqliteDatabase, value: unknown): number {
@@ -601,7 +667,13 @@ export class CallLogService implements CallLogPort {
           "DELETE FROM ai_calls WHERE status <> 'running' AND started_at >= ? AND started_at < ?"
         ).run(time.from, time.to);
       else db.exec("DELETE FROM ai_calls WHERE status <> 'running'");
-      return { deleted: Number(db.prepare("SELECT changes() AS n").get()!.n) };
+      const deleted = Number(db.prepare("SELECT changes() AS n").get()!.n);
+      if (time)
+        db.prepare(
+          "DELETE FROM speed_tasks WHERE status <> 'running' AND started_at >= ? AND started_at < ?"
+        ).run(time.from, time.to);
+      else db.exec("DELETE FROM speed_tasks WHERE status <> 'running'");
+      return { deleted };
     });
   }
   async export(raw: unknown) {

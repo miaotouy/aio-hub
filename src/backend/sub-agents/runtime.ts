@@ -372,7 +372,8 @@ export class SubAgentRuntime {
               modelOverride: record.model,
               delegationDepth: depth,
             },
-            { taskId, epoch: record.epoch }
+            { taskId, epoch: record.epoch },
+            caller.generation?.id
           );
           record = await this.journal.patch(
             taskId,

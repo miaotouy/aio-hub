@@ -229,6 +229,7 @@ export class BackgroundRuntimeServices {
           : null;
       };
       this.backend = new BackendServices({
+        chatSpeed: () => this.callLogs,
         root,
         loadPolicy: context
           ? context.getLocalSecurity.bind(context)
@@ -722,6 +723,8 @@ export class BackgroundRuntimeServices {
         const p = request.payload;
         const logs = this.callLogs;
         const handlers = {
+          "callLogs.speedOverview": () => logs.speedOverview(p),
+          "callLogs.speedDetail": () => logs.speedDetail(p),
           "callLogs.list": () => logs.list(p),
           "callLogs.get": () => logs.get(p),
           "callLogs.stats": () => logs.stats(p),

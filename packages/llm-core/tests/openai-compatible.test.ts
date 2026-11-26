@@ -323,6 +323,8 @@ describe("OpenAI-compatible provider adapter", () => {
     expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "先分析" },
       { type: "text-delta", delta: "结果" },
+      { type: "tool-output" },
+      { type: "tool-output" },
       {
         type: "usage",
         usage: {

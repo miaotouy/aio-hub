@@ -11,7 +11,7 @@ export default {
     path: "/llm-call-log",
     icon: markRaw(Logs),
     component: () => import("./LlmCallLog.vue"),
-    description: "查询内部模型调用、渠道尝试和用量，查看趋势并导出记录",
+    description: "查看模型调用、用量趋势与速度统计，支持导出调用记录",
     category: ["AI 工具", "开发工具"],
     version: "1.0.0",
   },

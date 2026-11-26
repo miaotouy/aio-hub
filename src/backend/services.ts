@@ -160,6 +160,8 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export interface BackendServicesOptions {
+  chatSpeed?: () =>
+    import("./chat/generation-session-runtime").ChatSpeedPort | undefined;
   root: string;
   loadPolicy?: () => Promise<ContextFilePolicy>;
   publishUserProfilesChanged?: () => void;
@@ -888,7 +890,8 @@ export class BackendServices {
     void this.ready.then(() => this.vcpEmoticons.start()).catch(() => {});
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
-      () => this.ready
+      () => this.ready,
+      options.chatSpeed
     );
   }
   initialize() {

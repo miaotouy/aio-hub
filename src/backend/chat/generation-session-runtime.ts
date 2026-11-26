@@ -22,6 +22,11 @@ import type { ChatSessionDetail } from "../../shared/chat/session";
 import type { ChatStreamDelta } from "./execution/response-handler";
 import { fail, normalizeDocument, sessionIndex } from "./document";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { callLogLabel, type CallContext } from "../../shared/runtime/call-logs";
+import type {
+  SpeedTask,
+  SpeedToolStep,
+} from "../../shared/runtime/speed-statistics";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/generation-sessions");
 const terminal = (run: ChatGenerationSnapshot) =>
@@ -70,7 +75,14 @@ export interface GenerationPreparation {
   signal: AbortSignal;
   defer(cleanup: Cleanup): void;
 }
+export interface ChatSpeedPort {
+  startSpeedTask(task: SpeedTask): void;
+  finishSpeedTask(task: SpeedTask): void;
+  recordSpeedTool(taskId: string, step: SpeedToolStep): void;
+}
+type SpeedOrigin = NonNullable<CallContext["speedTask"]>;
 interface Lane {
+  speed?: { origin: SpeedOrigin; task?: SpeedTask };
   run: ChatGenerationSnapshot;
   session: SessionDocument;
   /** Last submitted view; it intentionally excludes concurrent sibling additions. */
@@ -89,6 +101,8 @@ export interface ChatGenerationSessionScope {
   readonly session: SessionDocument;
   readonly abortController: AbortController;
   readonly signal: AbortSignal;
+  readonly speedTask?: SpeedOrigin;
+  recordSpeedTool(step: SpeedToolStep): void;
   start(): Promise<void>;
   setWaitingApproval(waiting: boolean): Promise<void>;
   refreshSession(): Promise<void>;
@@ -145,7 +159,8 @@ export class ChatGenerationSessionRuntime {
   }
   constructor(
     private readonly repository: SessionRepository,
-    private readonly ready: () => Promise<void> = async () => {}
+    private readonly ready: () => Promise<void> = async () => {},
+    private readonly speed: () => ChatSpeedPort | undefined = () => undefined
   ) {}
   private serial<T>(id: string, action: () => Promise<T>): Promise<T> {
     const next = (this.queues.get(id) ?? Promise.resolve())
@@ -167,11 +182,14 @@ export class ChatGenerationSessionRuntime {
     prepare: (
       session: SessionDocument,
       context: GenerationPreparation
-    ) => Promise<ChatGenerationSeed>
+    ) => Promise<ChatGenerationSeed>,
+    parentSpeedTask?: SpeedOrigin
   ): Promise<ChatGenerationReceipt> {
     if (this.stopping) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
     if (this.restoring)
       fail("REPOSITORY_RESTORING", "配置正在恢复，请稍后重试发送");
+    const startedAt = Date.now();
+    const origin = performance.now();
     command = structuredClone(command);
     return this.serial(command.sessionId, async () => {
       await this.ready();
@@ -231,7 +249,27 @@ export class ChatGenerationSessionRuntime {
           ...structuredClone(seed.session),
           ...sessionIndex(base, run.sessionRevision),
         };
+        const port = this.speed();
+        const assistant = session.nodes[run.assistantNodeId];
+        const task: SpeedTask | undefined =
+          port && !parentSpeedTask
+            ? {
+                id: run.id,
+                moduleId: seed.subAgentOwner ? "sub-agent" : "llm-chat",
+                agentId: callLogLabel(run.binding.agentId),
+                agentName: callLogLabel(
+                  assistant?.metadata?.agentDisplayName ??
+                    assistant?.metadata?.agentName
+                ),
+                startedAt,
+                status: "running",
+              }
+            : undefined;
+        if (task) port?.startSpeedTask(task);
         const lane: Lane = {
+          speed: port
+            ? { origin: parentSpeedTask ?? { id: run.id, origin }, task }
+            : undefined,
           run,
           base,
           session,
@@ -270,6 +308,20 @@ export class ChatGenerationSessionRuntime {
   }
   private release(lane: Lane) {
     if (lane.disposed) return;
+    const task = lane.speed?.task;
+    if (task)
+      this.speed()?.finishSpeedTask({
+        ...task,
+        durationMs: performance.now() - lane.speed!.origin.origin,
+        status:
+          lane.run.status === "completed"
+            ? "succeeded"
+            : lane.run.status === "cancelled"
+              ? "cancelled"
+              : lane.run.status === "interrupted"
+                ? "interrupted"
+                : "failed",
+      });
     this.releasing.set(lane.run.id, lane);
     lane.controller.abort();
     this.lanes.delete(lane.run.id);
@@ -522,6 +574,11 @@ export class ChatGenerationSessionRuntime {
           await previous?.catch(() => {});
         } while (previous !== this.queues.get(lane.run.sessionId));
         if (lane.failure) throw lane.failure;
+      },
+      speedTask: lane.speed?.origin,
+      recordSpeedTool: (step) => {
+        if (lane.speed)
+          this.speed()?.recordSpeedTool(lane.speed.origin.id, step);
       },
       finish: (status, error) => this.settle(lane, status, error),
       cancel: () => this.settle(lane, "cancelled", "已取消"),

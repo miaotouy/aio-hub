@@ -389,7 +389,7 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
           },
         });
       }
-      this.collectToolCallDeltas(delta?.tool_calls);
+      this.collectToolCallDeltas(delta?.tool_calls, events);
       this.finishReason =
         readString(choice?.finish_reason) ?? this.finishReason;
 
@@ -402,7 +402,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
     return events;
   }
 
-  private collectToolCallDeltas(value: unknown): void {
+  private collectToolCallDeltas(
+    value: unknown,
+    events: LlmStreamEvent[]
+  ): void {
     for (const [fallbackIndex, rawCall] of (readArray(value) ?? []).entries()) {
       const call = asObject(rawCall);
       if (!call) continue;
@@ -415,8 +418,11 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       };
 
       current.id = readString(call.id) ?? current.id;
-      current.name += readString(functionValue?.name) ?? "";
-      current.arguments += readString(functionValue?.arguments) ?? "";
+      const name = readString(functionValue?.name) ?? "";
+      const args = readString(functionValue?.arguments) ?? "";
+      if (name || args) events.push({ type: "tool-output" });
+      current.name += name;
+      current.arguments += args;
       this.toolCalls.set(index, current);
     }
   }

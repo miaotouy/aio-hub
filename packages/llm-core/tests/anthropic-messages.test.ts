@@ -17,6 +17,30 @@ const profile: ProviderProfile = {
 };
 
 describe("Anthropic Messages provider adapter", () => {
+  it("honors disabled tools and serial tool selection", () => {
+    const request: LlmRequest = {
+      model: "example",
+      messages: [{ role: "user", content: "Hello." }],
+      tools: [
+        {
+          type: "function",
+          function: { name: "lookup", parameters: { type: "object" } },
+        },
+      ],
+      parallelToolCalls: false,
+    };
+    expect(buildAnthropicMessagesBody(request).tool_choice).toEqual({
+      type: "auto",
+      disable_parallel_tool_use: true,
+    });
+    expect(
+      buildAnthropicMessagesBody({ ...request, toolChoice: "none" }).tool_choice
+    ).toEqual({ type: "none" });
+    expect(
+      buildAnthropicMessagesBody({ ...request, tools: [] }).tool_choice
+    ).toBeUndefined();
+  });
+
   it.each([true, false])(
     "uses adaptive thinking for Opus 5.5 even with legacy thinkingEnabled=%s",
     (thinkingEnabled) => {

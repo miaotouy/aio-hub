@@ -142,7 +142,8 @@ export function buildAnthropicMessagesBody(
       : [webSearchTool];
   }
   const toolChoice = buildAnthropicToolChoice(
-    request.toolChoice,
+    request.toolChoice ??
+      (body.tools && request.parallelToolCalls === false ? "auto" : undefined),
     request.parallelToolCalls
   );
   if (toolChoice) body.tool_choice = toolChoice;
@@ -727,7 +728,8 @@ function buildAnthropicToolChoice(
   choice: LlmToolChoice | undefined,
   parallelToolCalls: boolean | undefined
 ): WireJsonValue | undefined {
-  if (!choice || choice === "none") return undefined;
+  if (!choice) return undefined;
+  if (choice === "none") return { type: "none" };
   const disableParallel = parallelToolCalls === false;
   if (choice === "auto") {
     return { type: "auto", disable_parallel_tool_use: disableParallel };

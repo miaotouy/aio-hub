@@ -1,8 +1,44 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { callEmbeddingApi } from "@/llm-apis/embedding";
+import type { EmbeddingResponse } from "@/llm-apis/embedding-types";
+import type { EmbeddingModelTarget } from "../useEmbeddingModelOptions";
 import {
   buildEmbeddingCacheScopeKey,
   hashEmbeddingInput,
+  useEmbeddingCache,
 } from "../useEmbeddingCache";
+
+vi.mock("@/llm-apis/embedding", () => ({ callEmbeddingApi: vi.fn() }));
+
+const target: EmbeddingModelTarget = {
+  combo: "local:embed",
+  label: "Local Embedding",
+  modelId: "embed",
+  profile: {
+    id: "local",
+    name: "Local",
+    type: "openai-compatible",
+    baseUrl: "http://127.0.0.1/v1",
+    apiKeys: [],
+    enabled: true,
+    models: [],
+  },
+};
+
+function response(
+  rows: Array<[index: number, embedding: number[]]>
+): EmbeddingResponse {
+  return {
+    object: "list",
+    model: target.modelId,
+    data: rows.map(([index, embedding]) => ({
+      object: "embedding",
+      index,
+      embedding,
+    })),
+    usage: { promptTokens: 0, totalTokens: 0 },
+  };
+}
 
 describe("embedding cache contract", () => {
   it("isolates dimensions, task types, encodings and adapter contracts", () => {
@@ -41,5 +77,55 @@ describe("embedding cache contract", () => {
     expect(await hashEmbeddingInput("same text")).not.toBe(
       await hashEmbeddingInput("other text")
     );
+  });
+
+  it("matches shuffled embeddings to the uncached inputs by response index", async () => {
+    const { embedTexts } = useEmbeddingCache();
+    vi.mocked(callEmbeddingApi)
+      .mockResolvedValueOnce(response([[0, [1, 0]]]))
+      .mockResolvedValueOnce(
+        response([
+          [1, [-1, 0]],
+          [0, [0, 1]],
+        ])
+      );
+
+    await embedTexts(target, ["alpha"]);
+    expect(
+      await embedTexts(target, ["bravo", "alpha", "charlie"])
+    ).toMatchObject({
+      embeddings: [
+        [0, 1],
+        [1, 0],
+        [-1, 0],
+      ],
+      cacheHits: 1,
+    });
+  });
+
+  it("allows retrying the whole batch after duplicate response indices", async () => {
+    const { embedTexts } = useEmbeddingCache();
+    vi.mocked(callEmbeddingApi)
+      .mockResolvedValueOnce(
+        response([
+          [0, [1, 0]],
+          [0, [0, 1]],
+        ])
+      )
+      .mockResolvedValueOnce(
+        response([
+          [0, [1, 0]],
+          [1, [0, 1]],
+        ])
+      );
+
+    expect(await embedTexts(target, ["alpha", "bravo"])).toBeNull();
+    expect(await embedTexts(target, ["alpha", "bravo"])).toMatchObject({
+      embeddings: [
+        [1, 0],
+        [0, 1],
+      ],
+      cacheHits: 0,
+    });
   });
 });

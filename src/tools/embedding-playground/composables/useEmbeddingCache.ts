@@ -129,9 +129,16 @@ export function useEmbeddingCache() {
         return null;
       }
 
-      response.data.forEach((item, index) => {
-        modelCache.set(inputHashes.get(textsToEmbed[index])!, item.embedding);
-      });
+      const pending = new Map<string, number[]>();
+      for (const { index, embedding } of response.data) {
+        const hash = inputHashes.get(textsToEmbed[index]);
+        if (hash === undefined || pending.has(hash)) {
+          errorHandler.warn(`模型 ${target.label} 返回了无效或重复的向量索引`);
+          return null;
+        }
+        pending.set(hash, embedding);
+      }
+      for (const [hash, embedding] of pending) modelCache.set(hash, embedding);
     }
 
     const embeddings: number[][] = [];

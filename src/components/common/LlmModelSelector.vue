@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useRouter } from "vue-router";
+import { useSettingsNavigator } from "@/composables/useSettingsNavigator";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useModelMetadata } from "@/composables/useModelMetadata";
 import type {
@@ -51,7 +51,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const router = useRouter();
+const { navigateToChannels } = useSettingsNavigator();
 const { enabledProfiles } = useLlmProfiles();
 const { getModelIcon } = useModelMetadata();
 
@@ -65,7 +65,7 @@ type ModelOption = {
 };
 
 const goToLlmSettings = () => {
-  router.push({ path: "/settings", query: { section: "llm-service" } });
+  void navigateToChannels("llm-service");
 };
 
 const matchesCapabilities = (model: LlmModelInfo) => {
@@ -244,7 +244,7 @@ const modelGroups = computed(() => {
       style="margin-top: 8px; display: block; cursor: pointer"
       @click="goToLlmSettings"
     >
-      请先在设置中配置 LLM 服务并添加符合要求的模型
+      请先在模型渠道中添加符合要求的模型
     </el-link>
   </div>
 </template>

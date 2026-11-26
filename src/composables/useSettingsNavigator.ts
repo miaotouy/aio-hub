@@ -17,6 +17,12 @@ import { invoke } from "@/platform";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
+import {
+  channelLocation,
+  isChannelTab,
+  type ChannelTab,
+} from "@/tools/channel-manager/navigation";
+
 const logger = createModuleLogger("SettingsNavigator");
 const errorHandler = createModuleErrorHandler("SettingsNavigator");
 
@@ -47,12 +53,12 @@ export function useSettingsNavigator() {
    * - 'general': 通用设置
    * - 'theme-colors': 主题色配置
    * - 'tools': 工具模块
-   * - 'ocr-service': 云端 OCR 服务
-   * - 'llm-service': LLM 服务配置
-   * - 'model-metadata': 模型元数据配置
    * - 'about': 关于
    */
   const navigateToSettings = async (sectionId: string) => {
+    const location = isChannelTab(sectionId)
+      ? channelLocation(sectionId)
+      : { path: "/settings", query: { section: sectionId } };
     try {
       if (isInDetachedWindow()) {
         // 在分离窗口中，需要聚焦主窗口并在主窗口中导航
@@ -65,16 +71,17 @@ export function useSettingsNavigator() {
       } else {
         // 在主窗口中，直接使用路由导航
         logger.info("在主窗口中导航到设置页面", { sectionId });
-        router.push({ path: "/settings", query: { section: sectionId } });
+        await router.push(location);
       }
     } catch (error) {
       errorHandler.error(error, "导航到设置页面失败", {
         context: { sectionId },
       });
       // 降级处理：尝试直接使用路由导航
-      router.push({ path: "/settings", query: { section: sectionId } });
+      await router.push(location);
     }
   };
 
-  return { navigateToSettings };
+  const navigateToChannels = (tab: ChannelTab) => navigateToSettings(tab);
+  return { navigateToSettings, navigateToChannels };
 }

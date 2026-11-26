@@ -16,14 +16,14 @@
 
 <script setup lang="ts">
 import { watch } from "vue";
-import { useRouter } from "vue-router";
+import { useSettingsNavigator } from "@/composables/useSettingsNavigator";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { Image, Video, Music, Mic, Info } from "lucide-vue-next";
 import { useMediaGenParameterState } from "../composables/useMediaGenParameterState";
 import ModelParameterFields from "./ModelParameterFields.vue";
 import { createModuleLogger } from "@/utils/logger";
 
-const router = useRouter();
+const { navigateToChannels } = useSettingsNavigator();
 const logger = createModuleLogger("media-generator/parameter-panel");
 const {
   mediaType,
@@ -40,7 +40,7 @@ const {
 } = useMediaGenParameterState();
 
 const goToModelSettings = () => {
-  router.push({ path: "/settings", query: { section: "llm-service" } });
+  void navigateToChannels("llm-service");
 };
 
 watch(
@@ -117,7 +117,7 @@ watch(
         />
         <div class="metadata-hint" @click="goToModelSettings">
           <el-icon><Info /></el-icon>
-          <span>界面参数由模型配置驱动，点击前往模型设置</span>
+          <span>界面参数由模型配置驱动，点击前往模型渠道</span>
         </div>
       </div>
 

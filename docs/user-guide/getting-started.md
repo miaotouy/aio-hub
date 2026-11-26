@@ -27,12 +27,12 @@
 
 要和 AI 对话，你需要先告诉 AIO Hub 用哪家的服务。
 
-1. 启动 AIO Hub，点击右上角的 <LIcon name="Settings" :size="18" /> **设置**
-2. 进入 **AI 渠道** 页面
-3. 在 **LLM 服务** 列表顶部点击 **添加**，在“添加渠道”弹窗中选择渠道预设（比如 DeepSeek、OpenAI）
+1. 启动 AIO Hub，在主页打开 **渠道与模型**
+2. 选择 **模型渠道**
+3. 在左侧渠道列表顶部点击 **添加**，在“添加渠道”弹窗中选择渠道预设（比如 DeepSeek、OpenAI）
 4. 在右侧表单里粘贴你的 **API Key**，配置会自动保存
 
-TODO: 截图-设置页面中的 LLM 服务配置界面
+TODO: 截图-模型渠道编辑界面
 
 > 💡 **没有 API Key？** 推荐去 [DeepSeek](https://platform.deepseek.com) 或 [SiliconFlow](https://siliconflow.cn) 注册，都有免费额度，注册就能用。
 

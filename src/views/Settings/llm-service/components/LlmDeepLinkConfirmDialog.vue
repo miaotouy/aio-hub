@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { channelLocation } from "@/tools/channel-manager/navigation";
 import { useRouter } from "vue-router";
 import {
   AlertTriangle,
@@ -69,8 +70,8 @@ const handleConfirm = async () => {
     customMessage.success("渠道添加成功");
     deepLinkStore.closeConfirm();
 
-    // 导航到设置页面
-    router.push({ path: "/settings", query: { section: "llm-service" } });
+    // 打开模型渠道
+    router.push(channelLocation("llm-service"));
   } catch (e) {
     errorHandler.error(e, "添加渠道失败");
   }

@@ -40,8 +40,7 @@ import { History } from "lucide-vue-next";
 
 const router = useRouter();
 
-// 设置页导航
-const { navigateToSettings } = useSettingsNavigator();
+const { navigateToChannels } = useSettingsNavigator();
 
 const props = defineProps<{
   selectedImageId: string | null;
@@ -368,20 +367,10 @@ const selectedModelCombo = computed({
   },
 });
 
-// 开始识别当前图片
-// 根据引擎类型跳转到对应设置
-const handleNavigateToSettings = () => {
-  const type = engineConfig.value.type;
-  if (type === "vlm") {
-    navigateToSettings("llm-service");
-  } else if (type === "cloud") {
-    navigateToSettings("ocr-service");
-  } else if (type === "plugin") {
-    router.push("/extensions");
-  } else {
-    // tesseract 和 native 默认跳转到 VLM 配置（更常用）
-    navigateToSettings("llm-service");
-  }
+const configureEngine = () => {
+  const { type } = engineConfig.value;
+  if (type === "plugin") return router.push("/extensions");
+  return navigateToChannels(type === "cloud" ? "ocr-service" : "llm-service");
 };
 </script>
 
@@ -407,27 +396,21 @@ const handleNavigateToSettings = () => {
             <el-icon><Setting /></el-icon>
             <span>OCR引擎</span>
           </div>
-          <el-tooltip
-            :content="
-              engineType === 'vlm'
-                ? '前往 LLM 服务设置配置视觉模型'
-                : engineType === 'cloud'
-                  ? '前往 OCR 服务设置配置云端服务'
-                  : engineType === 'plugin'
-                    ? '前往插件管理导入或启用 OCR 扩展插件'
-                    : '前往 LLM 服务设置（推荐配置 VLM）'
+          <el-button
+            type="primary"
+            text
+            size="small"
+            :title="
+              engineType === 'cloud'
+                ? '打开 OCR 渠道'
+                : engineType === 'plugin'
+                  ? '打开插件管理'
+                  : '打开模型渠道'
             "
-            placement="left"
+            @click="configureEngine"
           >
-            <el-button
-              type="primary"
-              text
-              size="small"
-              @click="handleNavigateToSettings"
-            >
-              配置
-            </el-button>
-          </el-tooltip>
+            配置
+          </el-button>
         </div>
 
         <el-form label-position="top" size="small" class="section-form">
@@ -457,13 +440,13 @@ const handleNavigateToSettings = () => {
               class="warning-hint"
             >
               <el-text size="small" type="warning">
-                请先在设置中配置 LLM 服务并添加视觉模型
+                请先在模型渠道中添加视觉模型
               </el-text>
               <el-button
                 type="warning"
                 text
                 size="small"
-                @click="navigateToSettings('llm-service')"
+                @click="navigateToChannels('llm-service')"
               >
                 前往配置
               </el-button>
@@ -473,13 +456,13 @@ const handleNavigateToSettings = () => {
               class="warning-hint"
             >
               <el-text size="small" type="warning">
-                请先在设置中配置云端 OCR 服务
+                请先添加云端 OCR 渠道
               </el-text>
               <el-button
                 type="warning"
                 text
                 size="small"
-                @click="navigateToSettings('ocr-service')"
+                @click="navigateToChannels('ocr-service')"
               >
                 前往配置
               </el-button>
@@ -605,13 +588,13 @@ const handleNavigateToSettings = () => {
             </el-select>
             <div v-if="ocrProfiles.length === 0" class="warning-hint">
               <el-text size="small" type="warning">
-                请先在设置中配置云端 OCR 服务
+                请先添加云端 OCR 渠道
               </el-text>
               <el-button
                 type="warning"
                 text
                 size="small"
-                @click="navigateToSettings('ocr-service')"
+                @click="navigateToChannels('ocr-service')"
               >
                 前往配置
               </el-button>

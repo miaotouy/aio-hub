@@ -211,6 +211,7 @@
 import StartupSettingsNotice from "@/components/common/StartupSettingsNotice.vue";
 import VcpSettingsNotice from "../VcpSettingsNotice.vue";
 import { computed, ref } from "vue";
+import { channelLocation } from "@/tools/channel-manager/navigation";
 import { useRouter } from "vue-router";
 import { CircleCheck, CircleClose } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
@@ -526,16 +527,12 @@ async function addAsLlmProfile() {
   customMessage.success("已添加 VCP 渠道");
 }
 
-/** 跳转到设置页面并定位到对应渠道 */
+/** 打开对应模型渠道 */
 function goToEditProfile() {
   if (!matchedProfile.value) return;
-  router.push({
-    name: "Settings",
-    query: {
-      section: "llm-service",
-      profileId: matchedProfile.value.id,
-    },
-  });
+  router.push(
+    channelLocation("llm-service", { profileId: matchedProfile.value.id })
+  );
 }
 </script>
 

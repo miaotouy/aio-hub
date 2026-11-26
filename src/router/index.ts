@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import { createRouter, createWebHistory, RouteRecordRaw } from "vue-router";
+import {
+  channelLocation,
+  isChannelTab,
+} from "@/tools/channel-manager/navigation";
 import { watch } from "vue";
 import { useToolsStore } from "@/stores/tools";
 import type { ToolConfig } from "@/presentation/tools";
@@ -88,6 +92,14 @@ const routes: Array<RouteRecordRaw> = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+});
+
+// 兼容书签和旧版宿主发来的设置页链接，保留指定的渠道。
+router.beforeEach((to) => {
+  if (to.path !== "/settings") return;
+  const { section, ...query } = to.query;
+  if (isChannelTab(section))
+    return { ...channelLocation(section, query), hash: to.hash };
 });
 
 // 跟踪已添加的路由，避免重复添加

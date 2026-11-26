@@ -21,6 +21,7 @@
 export const DEFAULT_TOOLS_ORDER = [
   // AI 工具
   "/llm-chat",
+  "/channel-manager",
   "/web-canvas",
   "/media-generator",
   "/smart-ocr",

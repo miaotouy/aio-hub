@@ -64,27 +64,6 @@ export const settingsModules: SettingsModule[] = [
     ),
   },
   {
-    id: "llm-service",
-    title: "AI 服务配置",
-    component: defineAsyncComponent(
-      () => import("../views/Settings/llm-service/LlmServiceSettings.vue")
-    ),
-  },
-  {
-    id: "model-metadata",
-    title: "AI 模型元数据配置",
-    component: defineAsyncComponent(
-      () => import("../views/Settings/model-metadata/ModelMetadataSettings.vue")
-    ),
-  },
-  {
-    id: "ocr-service",
-    title: "云端 OCR 服务",
-    component: defineAsyncComponent(
-      () => import("../views/Settings/ocr-service/OcrServiceSettings.vue")
-    ),
-  },
-  {
     id: "asset-management",
     title: "资产管理",
     component: defineAsyncComponent(
@@ -139,11 +118,6 @@ export const settingsGroups: SettingsGroup[] = [
   { id: "general", title: "通用", pageIds: ["general", "storage"] },
   { id: "appearance", title: "外观", pageIds: ["appearance", "css-override"] },
   {
-    id: "ai-service",
-    title: "AI 服务",
-    pageIds: ["llm-service", "model-metadata", "ocr-service"],
-  },
-  {
     id: "tools-environment",
     title: "工具与环境",
     pageIds: ["tools", "environment"],
@@ -183,30 +157,6 @@ export const settingsPages: SettingsPage[] = [
     description: "使用 CSS 预设或自定义样式调整应用界面。",
     groupId: "appearance",
     moduleIds: ["css-override"],
-    layout: "workspace",
-  },
-  {
-    id: "llm-service",
-    title: "AI 渠道",
-    description: "管理模型渠道、密钥、端点和请求策略。",
-    groupId: "ai-service",
-    moduleIds: ["llm-service"],
-    layout: "workspace",
-  },
-  {
-    id: "model-metadata",
-    title: "模型元数据",
-    description: "维护模型能力、匹配规则和媒体生成参数。",
-    groupId: "ai-service",
-    moduleIds: ["model-metadata"],
-    layout: "workspace",
-  },
-  {
-    id: "ocr-service",
-    title: "OCR 服务",
-    description: "配置云端 OCR 服务和请求参数。",
-    groupId: "ai-service",
-    moduleIds: ["ocr-service"],
     layout: "workspace",
   },
   {

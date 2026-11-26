@@ -55,7 +55,7 @@ export function useOcrRunner() {
         const { isLoaded, loadProfiles, getProfileById } = useOcrProfiles();
         if (!isLoaded.value) await loadProfiles();
         const profile = getProfileById(config.activeProfileId);
-        if (!profile) throw new Error("请先在设置中配置云端 OCR 服务");
+        if (!profile) throw new Error("请先添加云端 OCR 渠道");
         if (!profile.enabled) {
           throw new Error(`云端 OCR 服务 "${profile.name}" 未启用`);
         }
@@ -221,7 +221,7 @@ export function useOcrRunner() {
     const profile = getProfileById(config.activeProfileId);
 
     if (!profile) {
-      const errorMsg = "请先在设置中配置云端 OCR 服务";
+      const errorMsg = "请先添加云端 OCR 渠道";
       errorHandler.handle(new Error(errorMsg), {
         userMessage: "云端 OCR 配置缺失",
         context: { activeProfileId: config.activeProfileId },

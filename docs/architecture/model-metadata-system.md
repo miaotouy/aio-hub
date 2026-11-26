@@ -49,7 +49,7 @@
 | [`src/config/preset-icons.ts`](../../src/config/preset-icons.ts)                                                                                                                 | 预设图标清单（`PRESET_ICONS` / `AVAILABLE_ICONS`） |
 | [`src/stores/modelMetadataStore.ts`](../../src/stores/modelMetadataStore.ts)                                                                                                     | Pinia Store，全局唯一真理源                        |
 | [`src/composables/useModelMetadata.ts`](../../src/composables/useModelMetadata.ts)                                                                                               | Store 的薄包装，供 Vue 组件使用                    |
-| [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)                                               | 设置页主视图                                       |
+| [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)                                               | 模型元数据页签                                       |
 | [`src/views/Settings/model-metadata/components/ModelMetadataConfigEditor.vue`](../../src/views/Settings/model-metadata/components/ModelMetadataConfigEditor.vue)                 | 规则编辑对话框                                     |
 | [`src/views/Settings/model-metadata/components/MediaGenParamsEditor.vue`](../../src/views/Settings/model-metadata/components/MediaGenParamsEditor.vue)                           | 媒体生成参数可视化编辑器                           |
 | [`src/views/Settings/model-metadata/components/ModelMetadataRefreshPreviewDialog.vue`](../../src/views/Settings/model-metadata/components/ModelMetadataRefreshPreviewDialog.vue) | 模型刷新属性变更预览弹窗                           |
@@ -327,7 +327,7 @@ getModelIconPath(rules, modelId, provider):
 
 ### 6.1 `ModelMetadataSettings.vue` — 主视图
 
-设置页的主视图，路径 [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)。
+「渠道与模型 → 模型元数据」的主视图，路径 [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)。
 
 **功能分区**：
 

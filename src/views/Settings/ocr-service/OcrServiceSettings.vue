@@ -262,7 +262,7 @@ const createDefaultApiRequest = (): OcrApiRequest => {
     <div class="settings-layout">
       <!-- 左侧：服务列表 -->
       <ProfileSidebar
-        title="云端 OCR 服务"
+        title="渠道"
         :profiles="profiles"
         :selected-id="selectedProfileId"
         @select="selectProfile"
@@ -444,7 +444,7 @@ const createDefaultApiRequest = (): OcrApiRequest => {
 
       <!-- 空状态 -->
       <div v-else class="empty-state">
-        <p>请选择或创建一个云端 OCR 服务配置</p>
+        <p>选择或添加一个 OCR 渠道</p>
       </div>
     </div>
 

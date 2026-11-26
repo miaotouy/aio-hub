@@ -594,7 +594,7 @@ const networkSettingSummary = computed(() => {
     <div class="settings-layout">
       <!-- 左侧：渠道列表 -->
       <ProfileSidebar
-        title="LLM 服务"
+        title="渠道"
         :profiles="profiles"
         :selected-id="selectedProfileId"
         @select="selectProfile"
@@ -1064,7 +1064,7 @@ const networkSettingSummary = computed(() => {
 
         <!-- 空状态 -->
         <div v-else class="empty-state">
-          <p>请选择或创建一个 LLM 服务配置</p>
+          <p>选择或添加一个模型渠道</p>
         </div>
       </div>
     </div>

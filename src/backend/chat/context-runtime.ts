@@ -290,8 +290,8 @@ export class ChatContextRuntime {
         ...preview,
         ...(!statistics && {
           toolDelivery: toolPlan.delivery,
-          ...(toolPlan.native && {
-            nativeToolDeclarations: toolPlan.native.declarations,
+          ...((toolPlan.native || toolPlan.delivery.hostedVcpCalls) && {
+            nativeToolDeclarations: toolPlan.native?.declarations,
             nativeRequestMessages: context.messages.flatMap(
               (message) =>
                 message.nativeToolExchange?.messages ?? [

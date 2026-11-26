@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { HostedVcpBatch } from "@/shared/chat/types/message";
 import { applyRegexRulesToMessageParts } from "../../utils/chatRegexUtils";
 import { useAttachmentCharacterCount } from "../../composables/features/useAttachmentCharacterCount";
 import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
@@ -350,24 +351,56 @@ const renderedParts = computed(() =>
   replaceMessageText(props.message.content, "text", displayedContent.value)
 );
 const singleText = computed(
-  () => renderedParts.value.filter((part) => part.type === "text").length === 1
+  () =>
+    !props.message.metadata?.hostedVcpBatches?.length &&
+    renderedParts.value.filter((part) => part.type === "text").length === 1
 );
-const displayParts = computed(() =>
-  singleText.value
-    ? renderedParts.value
-    : applyRegexRulesToMessageParts(
-        renderedParts.value,
-        processedRules.value,
-        isGenerating.value
-      )
-);
+const displayRegions = computed(() => {
+  const plan = (parts: MessagePart[]) =>
+    planOrderedMarkdown(
+      singleText.value
+        ? parts
+        : applyRegexRulesToMessageParts(
+            parts,
+            processedRules.value,
+            isGenerating.value
+          ),
+      {
+        llmThinkRules: frozenLlmThinkRules.value,
+        vcpFuzzyModeEnabled: rendererSettingsProps.value.vcpFuzzyModeEnabled,
+      }
+    );
+  const batches = props.message.metadata?.hostedVcpBatches;
+  if (!batches?.length) return plan(renderedParts.value);
+  const regions: (
+    | ReturnType<typeof plan>[number]
+    | { type: "hosted"; id: string; batch: HostedVcpBatch }
+  )[] = [];
+  let from = 0;
+  for (const [i, batch] of batches.entries()) {
+    // Metadata can arrive just before its corresponding buffered part update.
+    const at = Math.min(batch.afterParts, renderedParts.value.length);
+    regions.push(...plan(renderedParts.value.slice(from, at)), {
+      type: "hosted",
+      id: `hosted-${i}`,
+      batch,
+    });
+    from = at;
+  }
+  return [...regions, ...plan(renderedParts.value.slice(from))];
+});
 
-const displayRegions = computed(() =>
-  planOrderedMarkdown(displayParts.value, {
-    llmThinkRules: frozenLlmThinkRules.value,
-    vcpFuzzyModeEnabled: rendererSettingsProps.value.vcpFuzzyModeEnabled,
-  })
-);
+function hostedToolName(call: HostedVcpBatch["calls"][number]) {
+  if (call.name === "vcptools") {
+    try {
+      const name = JSON.parse(call.arguments)?.tool_name;
+      if (typeof name === "string" && name) return name;
+    } catch {
+      /* Arguments may still be streaming. */
+    }
+  }
+  return call.name || "上游工具";
+}
 
 // 编辑状态
 const draftParts = ref<MessagePart[]>([]);
@@ -1394,8 +1427,24 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           <span class="translation-title">原文</span>
         </div>
         <template v-for="part in displayRegions" :key="part.id">
+          <div v-if="part.type === 'hosted'" class="hosted-call-list">
+            <details
+              v-for="call in part.batch.calls"
+              :key="call.index"
+              class="hosted-call"
+            >
+              <summary>
+                {{ hostedToolName(call) }} · 调用参数<span
+                  v-if="!part.batch.receiptChars"
+                >
+                  · {{ isGenerating ? "等待回执" : "未收到回执" }}</span
+                >
+              </summary>
+              <pre>{{ call.arguments }}</pre>
+            </details>
+          </div>
           <LlmThinkNode
-            v-if="
+            v-else-if="
               part.type === 'reasoning' &&
               (part.text || isStreamingPartActive(message.id, part.id))
             "
@@ -1861,6 +1910,22 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 .edit-buttons {
   display: flex;
   gap: 8px;
+}
+
+.hosted-call-list {
+  margin: 0.5em 0;
+}
+.hosted-call {
+  border-left: 2px solid var(--border-color);
+  padding: 0.25em 0.75em;
+}
+.hosted-call summary {
+  cursor: pointer;
+  color: var(--text-color);
+}
+.hosted-call pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 编辑模式附件快捷操作栏 */

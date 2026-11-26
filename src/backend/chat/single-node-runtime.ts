@@ -248,6 +248,7 @@ export class ChatSingleNodeRuntime {
           "请求需要使用本次生成的会话与消息"
         );
       executing = true;
+      let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
       const vcpImages = new Map<string, LocalMediaReference>();
       const task = (async () => {
         try {
@@ -491,6 +492,17 @@ export class ChatSingleNodeRuntime {
                   )
               );
             },
+            // A call can be the only output while the server is busy executing it.
+            // Publish the metadata even when no text delta or periodic save is due.
+            publishHostedCalls: () => {
+              if (hostedCheckpoint) return;
+              hostedCheckpoint = setTimeout(() => {
+                hostedCheckpoint = undefined;
+                if (sealing || signal.aborted) return;
+                completeBuffers();
+                trackWrite(owner.persistSession(owner.session));
+              }, 100);
+            },
             getVcpImageResults: () => [...vcpImages.values()],
             handleStreamUpdate: (session, id, chunk, reasoning) => {
               registerNode(id);
@@ -561,6 +573,7 @@ export class ChatSingleNodeRuntime {
           await flush();
           return result;
         } finally {
+          clearTimeout(hostedCheckpoint);
           executing = false;
         }
       })();

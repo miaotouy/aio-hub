@@ -58,7 +58,10 @@ export const ANCHOR_IDS = {
  */
 export interface ProcessableMessage {
   /** A complete assistant/result group occupying one history slot. */
-  nativeToolExchange?: import("./types/message").NativeToolExchange;
+  nativeToolExchange?: Pick<
+    import("./types/message").NativeToolExchange,
+    "messages"
+  >;
   /** Ordered library image references for this message, independent of transcription. */
   _imageReferences?: Array<{
     id: string;

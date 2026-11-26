@@ -18,6 +18,7 @@ export interface ChatToolDelivery {
   conflict?: string;
   adapterId?: NonNullable<LlmRequestOptions["managedNativeTools"]>;
   declarationCount?: number;
+  hostedVcpCalls?: true;
 }
 
 export const chatToolDeliveryLabels: Record<ChatToolTransport, string> = {

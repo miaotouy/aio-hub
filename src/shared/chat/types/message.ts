@@ -36,6 +36,14 @@ import type {
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { MessageOrigin } from "@/services/background-tasks";
 
+export interface HostedVcpBatch {
+  /** Position among the owning node's ordered text/reasoning parts. */
+  afterParts: number;
+  calls: { index: number; id: string; name: string; arguments: string }[];
+  /** Number of server-tagged receipt characters following this batch. */
+  receiptChars: number;
+}
+
 export interface NativeToolReplayTarget {
   profileId: string;
   modelId: string;
@@ -268,6 +276,7 @@ export interface ChatMessageNode {
     estimatedUsage?: import("@aiohub/llm-core").TokenUsage;
     channelExecution?: import("@aiohub/llm-core").ChannelExecution;
     channelAttempts?: import("@aiohub/llm-core").ChannelAttempt[];
+    hostedVcpBatches?: HostedVcpBatch[];
     /** A segment of a single upstream-owned VCP agent request. */
     vcpResponse?: {
       requestId: string;

@@ -767,7 +767,8 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
 
     const emptyResponseDiagnostic =
-      consumesNativeToolCalls && response.toolCalls?.length
+      finalNode.metadata.hostedVcpBatches?.length ||
+      (consumesNativeToolCalls && response.toolCalls?.length)
         ? undefined
         : buildEmptyResponseDiagnostic({
             response,

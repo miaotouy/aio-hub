@@ -1976,6 +1976,197 @@ it.each([
   }
 );
 
+it.each([
+  { split: false, interrupt: false },
+  { split: true, interrupt: false },
+  { split: true, interrupt: true },
+])(
+  "replays only closed hosted VCP batches (split=$split, interrupted=$interrupt)",
+  async ({ split, interrupt }) => {
+    const backend = runtime.backend!;
+    await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "llm-chat/chat-settings.json"),
+      JSON.stringify({
+        uiPreferences: { splitVcpResponses: split, isStreaming: true },
+      })
+    );
+    const config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      config.profiles.map((p) => ({
+        ...p,
+        toolHandling: {
+          callConsumer: "upstream",
+          upstreamProtocol: "vcp-text",
+        },
+      })),
+      config.revision
+    );
+    const agent = (await backend.agents.get("agent"))!;
+    await backend.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent: {
+        ...agent,
+        toolCallConfig: {
+          ...DEFAULT_TOOL_CALL_CONFIG,
+          enabled: true,
+          formatMode: "upstream",
+        },
+      },
+    });
+    const stamp = "2026-11-26T12:00:00.000Z";
+    const receipt = (n: number) =>
+      `\n<<<[ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_START:${stamp}]>>>\nReceipt ${n}\n<<<[VCP_TOOL_BATCH_END:${stamp}]>>>\n<<<[END_ROLE_DIVIDE_USER]>>>\n`;
+    const call = (id: string, index: number) => ({
+      index,
+      id,
+      type: "function",
+      function: { name: "vcptools", arguments: `{"tool_name":"${id}"}` },
+    });
+    const calls = (...tool_calls: unknown[]) =>
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls }, finish_reason: null }] })}\n\n`;
+    const releaseReceipt = deferred<void>();
+    frames = async function* () {
+      if (split) yield frame("a", { content: "Before one" }, "tool_calls");
+      yield calls(call("call_1", 0), call("call_2", 1));
+      if (!split) await releaseReceipt.promise;
+      yield frame("chatcmpl-vcp-batch-1", { content: receipt(1) });
+      yield frame("b", { content: "Before two" });
+      yield calls(call("unclosed", 0));
+      yield frame("b", { reasoning_content: "checking" });
+      yield calls({
+        index: 0,
+        id: "call_3",
+        function: { name: "vcp", arguments: '{"tool_' },
+      });
+      yield calls({
+        index: 0,
+        function: { name: "tools", arguments: 'name":"call_3"}' },
+      });
+      yield frame("chatcmpl-vcp-batch-2", {
+        content: interrupt
+          ? receipt(2).split("<<<[END_ROLE_DIVIDE_USER]")[0]
+          : receipt(2),
+      });
+      if (interrupt) throw Error("fixture disconnected");
+      yield frame("c", { content: "After two" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const first = await generations.submit(await generationCommand());
+    if (!split) {
+      try {
+        await expect
+          .poll(
+            async () =>
+              (await backend.sessions.get("session"))?.detail.nodes[
+                first.assistantNodeId
+              ].metadata?.hostedVcpBatches?.[0].calls.length
+          )
+          .toBe(2);
+      } finally {
+        releaseReceipt.resolve();
+      }
+    }
+    if (interrupt)
+      await expect
+        .poll(async () => (await generations.read(first.id)).snapshot.status)
+        .toBe("error");
+    else await completed(first.id);
+    expect(requests).toHaveLength(1);
+    const saved = (await backend.sessions.get("session"))!.detail;
+    const batches = Object.values(saved.nodes).flatMap(
+      (n) => n.metadata?.hostedVcpBatches ?? []
+    );
+    expect(batches.map((b) => b.calls.map((c) => c.id))).toEqual([
+      ["call_1", "call_2"],
+      ["unclosed"],
+      ["call_3"],
+    ]);
+    expect(Object.values(saved.nodes).some((n) => n.role === "tool")).toBe(
+      split
+    );
+    frames = async function* () {
+      yield frame("d", { content: "OK" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const preview = await runtime.chatContexts!.preview({
+      requestId: crypto.randomUUID(),
+      sessionId: "session",
+      targetNodeId: saved.activeLeafId!,
+      agent: { id: "agent" },
+    });
+    const ids = interrupt
+      ? ["call_1", "call_2"]
+      : ["call_1", "call_2", "call_3"];
+    expect(
+      preview?.nativeRequestMessages
+        ?.filter((m) => m.role === "tool")
+        .map((m) => m.toolCallId)
+    ).toEqual(ids);
+    await completed((await descendant(saved.activeLeafId!)).id);
+    const wire = requests[1].body;
+    if (wire?.kind !== "json") throw Error("expected json");
+    const body = wire.value as {
+      tools?: unknown;
+      messages: {
+        role: string;
+        content?: unknown;
+        tool_call_id?: string;
+        tool_calls?: {
+          id: string;
+          function: { name: string; arguments: string };
+        }[];
+      }[];
+    };
+    expect(body.tools).toBeUndefined();
+    const callBody = body.messages.find((m) => m.tool_calls)?.content;
+    if (split) expect(JSON.stringify(callBody)).toContain("Before one");
+    else expect(callBody).toBeNull();
+    expect(
+      body.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id)
+    ).toEqual(ids);
+    expect(
+      body.messages
+        .flatMap((m) => m.tool_calls ?? [])
+        .map((c) => [c.id, c.function.name, c.function.arguments])
+    ).toEqual(ids.map((id) => [id, "vcptools", `{"tool_name":"${id}"}`]));
+    for (const n of [1, 2])
+      expect(JSON.stringify(body.messages).split(`Receipt ${n}`).length).toBe(
+        2
+      );
+    if (!split) {
+      const current = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        current.profiles.map((p) => ({
+          ...p,
+          toolHandling: { callConsumer: "aio", upstreamProtocol: "none" },
+        })),
+        current.revision
+      );
+      const updated = (await backend.agents.get("agent"))!;
+      await backend.agents.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: updated.repositoryRevision!,
+        agent: {
+          ...updated,
+          toolCallConfig: { ...updated.toolCallConfig!, formatMode: "text" },
+        },
+      });
+      await completed(
+        (
+          await generations.submit(
+            await generationCommand({ targetNodeId: "next-user" })
+          )
+        ).id
+      );
+      const fallback = JSON.stringify(requests[2].body);
+      expect(fallback).toContain("Receipt 2");
+      expect(fallback).not.toContain("原始结果保留上下文摘要");
+      expect(fallback).not.toContain("call_3");
+    }
+  }
+);
 async function editSession(edit: (value: SessionDocument) => void) {
   const saved = (await runtime.backend!.sessions.get("session"))!;
   const document = { ...saved.index, ...saved.detail };

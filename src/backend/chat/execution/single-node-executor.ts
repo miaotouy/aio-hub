@@ -45,6 +45,7 @@ import {
   VcpStreamSegmenter,
   type VcpResponseSegment,
 } from "../../../shared/chat/tool-calling/vcp-stream-segmenter";
+import { HostedVcpObserver } from "../../../shared/chat/tool-calling/hosted-vcp-calls";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 import {
@@ -81,6 +82,7 @@ export interface SingleNodeExecutionPorts {
     options: LlmRequestOptions,
     referenceImageAssetIds: readonly string[]
   ): Promise<LlmResponse>;
+  publishHostedCalls?(): void;
   handleStreamUpdate(
     session: ChatSessionDetail,
     nodeId: string,
@@ -375,7 +377,12 @@ export async function executeSingleNode(
   // 4. 发送请求：标记实际续写节点，保留其后的上下文注入顺序。
   let continuationIndex = isContinuation
     ? messages.findIndex(
-        (msg) => msg.role === "assistant" && msg.sourceId === assistantNode.id
+        (msg) =>
+          msg.role === "assistant" &&
+          (msg.sourceId === assistantNode.id ||
+            msg._mergedSources?.some(
+              (source) => source.sourceId === assistantNode.id
+            ))
       )
     : -1;
   if (
@@ -389,8 +396,11 @@ export async function executeSingleNode(
   const messagesForRequest = messages.flatMap((msg, index): LlmMessage[] => {
     const sourceKeys = snapshotSources?.messageKeys[index];
     if (msg.nativeToolExchange) {
-      return msg.nativeToolExchange.messages.map((message) => ({
+      return msg.nativeToolExchange.messages.map((message, i, exchange) => ({
         ...message,
+        ...(index === continuationIndex &&
+          i === exchange.length - 1 &&
+          message.role === "assistant" && { prefix: true }),
         sourceKeys,
       }));
     }
@@ -420,6 +430,13 @@ export async function executeSingleNode(
     ports.getSettings().uiPreferences.splitVcpResponses &&
     ports.getSettings().uiPreferences.isStreaming;
   const segmenter = splitVcpResponses ? new VcpStreamSegmenter() : undefined;
+  const hosted =
+    params.toolDelivery?.hostedVcpCalls &&
+    ports.getSettings().uiPreferences.isStreaming
+      ? new HostedVcpObserver()
+      : undefined;
+  const basePartCount = isContinuation ? assistantNode.content.length : 0;
+  let observedParts = basePartCount;
   const segmentNodes = new Map<number, ChatMessageNode>();
   let hasResponseChunks = false;
   let activeStreamNode = session.nodes[assistantNode.id] ?? assistantNode;
@@ -508,7 +525,15 @@ export async function executeSingleNode(
   const onResponseChunk: NonNullable<LlmRequestOptions["onResponseChunk"]> = (
     chunk
   ) => {
-    if (!segmenter) return;
+    const hostedCall = !!hosted && !!chunk.toolCallDeltas?.length;
+    if (hostedCall) hasReceivedStreamData = true;
+    if (!segmenter) {
+      observedParts +=
+        chunk.partEvents?.filter((e) => e.type === "part-start").length ?? 0;
+      hosted?.push(chunk, activeStreamNode, observedParts);
+      if (hostedCall) ports.publishHostedCalls?.();
+      return;
+    }
     hasResponseChunks = true;
     const receivedAt = Date.now();
     // Tool-end/separator marks the earliest observable start of the next
@@ -516,7 +541,7 @@ export async function executeSingleNode(
     if (/^chatcmpl-(?:vcp-end-|VCP-separator-)/.test(chunk.responseId ?? "")) {
       nextAssistantStartTime = receivedAt;
     }
-    const update = segmenter.push(chunk);
+    const update = segmenter.push(chunk, hostedCall);
     if (!update) return;
     const { segment, contentDelta, reasoningDelta, partEvents } = update;
     let node = segmentNodes.get(segment.index);
@@ -622,7 +647,13 @@ export async function executeSingleNode(
           }
         : {}),
     };
-    if (contentDelta || reasoningDelta) {
+    hosted?.push(
+      chunk,
+      node,
+      segment.parts.length + (node.id === assistantNode.id ? basePartCount : 0)
+    );
+    if (hostedCall) ports.publishHostedCalls?.();
+    if (contentDelta || reasoningDelta || hostedCall) {
       hasReceivedStreamData = true;
       if (segment.kind === "tool") {
         nextAssistantStartTime = receivedAt;
@@ -691,8 +722,10 @@ export async function executeSingleNode(
             purpose: "chat",
           },
           ...effectiveParams,
+          hostedVcpCalls: !!hosted,
           managedNativeTools: params.nativeTools?.adapterId,
-          omitNativeToolParameters: !!params.toolDelivery && !params.nativeTools,
+          omitNativeToolParameters:
+            !!params.toolDelivery && !params.nativeTools,
           ...(params.nativeTools && {
             messages: messagesForRequest,
             tools: params.nativeTools.declarations.length
@@ -701,12 +734,14 @@ export async function executeSingleNode(
           }),
           continuation: isContinuation ? continuationSettings : undefined,
           requestCapture: snapshotRecorder?.capture,
-          ...(splitVcpResponses
+          ...(splitVcpResponses || hosted
             ? {
-                streamOptions: {
-                  ...effectiveParams.streamOptions,
-                  includeUsage: true,
-                },
+                ...(splitVcpResponses && {
+                  streamOptions: {
+                    ...effectiveParams.streamOptions,
+                    includeUsage: true,
+                  },
+                }),
                 onResponseChunk: (chunk) => {
                   if (canUpdate()) onResponseChunk(chunk);
                 },

@@ -437,7 +437,11 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           !selected.some((part) => part.text.trim()) &&
           !hasAttachments &&
           !hasState &&
-          !hasToolCalls
+          !hasToolCalls &&
+          !(
+            context.toolDelivery?.hostedVcpCalls &&
+            node.metadata?.hostedVcpBatches?.length
+          )
         )
           continue;
         const useParts =
@@ -465,9 +469,15 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
 
       if (
         context.isVcpTextChannel &&
-        context.settings.uiPreferences?.mergeVcpHistory !== false
+        (context.toolDelivery?.hostedVcpCalls ||
+          context.settings.uiPreferences?.mergeVcpHistory !== false)
       ) {
-        messages = mergeVcpResponseHistory(messages, context.detail.nodes);
+        messages = mergeVcpResponseHistory(
+          messages,
+          context.detail.nodes,
+          !!context.toolDelivery?.hostedVcpCalls,
+          context.settings.uiPreferences?.mergeVcpHistory !== false
+        );
       }
 
       // 处理待发送消息预览 (Pending Input)

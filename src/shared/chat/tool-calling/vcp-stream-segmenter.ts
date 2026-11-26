@@ -152,7 +152,10 @@ export class VcpStreamSegmenter {
     return content ? { segment: this.current } : undefined;
   }
 
-  push(chunk: LlmResponseChunk): VcpSegmentUpdate | undefined {
+  push(
+    chunk: LlmResponseChunk,
+    hostedCall = false
+  ): VcpSegmentUpdate | undefined {
     const id = chunk.responseId ?? "";
     if (/^chatcmpl-VCP-final-/.test(id)) {
       this.observeFramingParts(chunk);
@@ -188,13 +191,22 @@ export class VcpStreamSegmenter {
 
     let segment: VcpResponseSegment | undefined;
     let partEvents: MessagePartEvent[] | undefined;
-    if (content || reasoning) {
-      const kind = isTool ? "tool" : "assistant";
+    if (content || reasoning || hostedCall) {
+      const kind = isTool && !hostedCall ? "tool" : "assistant";
       const needsSegment =
         !this.current ||
         this.current.kind !== kind ||
-        (kind === "assistant" && this.nextAssistant && !reasoningClose);
-      if (needsSegment && !content.trim() && !reasoning.trim() && !isBatch) {
+        (kind === "assistant" &&
+          this.nextAssistant &&
+          !reasoningClose &&
+          !hostedCall);
+      if (
+        needsSegment &&
+        !content.trim() &&
+        !reasoning.trim() &&
+        !isBatch &&
+        !hostedCall
+      ) {
         this.observeFramingParts(chunk);
         return this.appendFraming(content);
       }

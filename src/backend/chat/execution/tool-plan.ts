@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveChannelCandidates } from "@aiohub/llm-core";
 import type { ToolCallConfig } from "../../../shared/agents/types";
 import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
 import type { ChatToolDelivery } from "../../../shared/chat/tool-delivery";
@@ -85,6 +86,22 @@ export function resolveChatToolPlan({
     }
   }
 
+  if (mode === "upstream" && isVcpTextChannel) {
+    const result = plan("upstream_managed");
+    const supported =
+      profile.type === "virtual"
+        ? resolveChannelCandidates({
+            profile,
+            modelId,
+            profiles,
+            operation: "chat",
+            allowDisabledProfile: true,
+          }).every((member) => member.adapterId === "openai-chat-completions")
+        : resolveNativeToolAdapter(profile, modelId) ===
+          "openai-chat-completions";
+    if (supported) result.delivery.hostedVcpCalls = true;
+    return result;
+  }
   if (mode === "upstream") {
     return handling.callConsumer === "upstream"
       ? plan("upstream_managed")

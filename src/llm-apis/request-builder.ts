@@ -1046,6 +1046,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   // 工具调用相关
   "managedNativeTools",
   "omitNativeToolParameters",
+  "hostedVcpCalls",
   "tools",
   "toolChoice",
   "parallelToolCalls",

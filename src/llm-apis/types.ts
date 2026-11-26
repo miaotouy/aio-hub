@@ -333,6 +333,8 @@ export interface LlmRequestOptions {
     | "gemini-generate-content";
   /** Chat owns the tool format and has not selected native declarations. */
   omitNativeToolParameters?: boolean;
+  /** Read-only VCP stream projection, confined to Chat Completions. */
+  hostedVcpCalls?: boolean;
   /** 工具列表（函数调用） */
   tools?: Array<{
     type: "function";

@@ -10,6 +10,7 @@ import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
   LlmStreamEvent,
+  LlmResponseChunk,
   ProviderAdapter,
   ProviderProfile,
   ProviderStreamDecoder,
@@ -316,7 +317,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
   private finishReason: string | null | undefined;
   private completed = false;
 
-  constructor(private readonly captureResponseChunks = false) {}
+  constructor(
+    private readonly captureResponseChunks = false,
+    private readonly hostedVcpCalls = false
+  ) {}
 
   push(chunk: Uint8Array): LlmStreamEvent[] {
     if (this.completed) return [];
@@ -352,7 +356,15 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       }
 
       const root = asObject(value);
-      const choice = asObject(readArray(root?.choices)?.[0]);
+      const choices = readArray(root?.choices);
+      // Hosted VCP frames belong to choice zero, the desktop reply being displayed.
+      const choice = asObject(
+        this.hostedVcpCalls
+          ? choices?.find(
+              (value) => (readNumber(asObject(value)?.index) ?? 0) === 0
+            )
+          : choices?.[0]
+      );
       const delta = asObject(choice?.delta);
       const text = readString(delta?.content);
       const reasoning = firstString(delta, [
@@ -368,6 +380,21 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       if (text) this.ordered.append("text", text, events);
       if (reasoning) this.ordered.append("reasoning", reasoning, events);
       if (readArray(delta?.tool_calls)?.length) this.ordered.end(events);
+      const fragments = (readArray(delta?.tool_calls) ?? []).flatMap(
+        (entry, fallbackIndex) => {
+          const call = asObject(entry);
+          if (!call) return [];
+          const fn = asObject(call.function);
+          return [
+            {
+              index: readNumber(call.index) ?? fallbackIndex,
+              id: readString(call.id),
+              name: readString(fn?.name),
+              arguments: readString(fn?.arguments),
+            },
+          ];
+        }
+      );
       if (this.captureResponseChunks) {
         const partEvents = events
           .slice(eventStart)
@@ -380,6 +407,9 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
         events.splice(eventStart, 0, {
           type: "response-chunk",
           chunk: {
+            ...(this.hostedVcpCalls && fragments.length
+              ? { toolCallDeltas: fragments }
+              : {}),
             responseId: readString(root?.id),
             content: text,
             reasoningContent: reasoning,
@@ -389,7 +419,9 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
           },
         });
       }
-      this.collectToolCallDeltas(delta?.tool_calls, events);
+      if (this.hostedVcpCalls) {
+        if (fragments.length) events.push({ type: "tool-output" });
+      } else this.collectToolCallDeltas(fragments, events);
       this.finishReason =
         readString(choice?.finish_reason) ?? this.finishReason;
 
@@ -403,23 +435,17 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
   }
 
   private collectToolCallDeltas(
-    value: unknown,
+    fragments: NonNullable<LlmResponseChunk["toolCallDeltas"]>,
     events: LlmStreamEvent[]
   ): void {
-    for (const [fallbackIndex, rawCall] of (readArray(value) ?? []).entries()) {
-      const call = asObject(rawCall);
-      if (!call) continue;
-      const index = readNumber(call.index) ?? fallbackIndex;
-      const functionValue = asObject(call.function);
+    for (const { index, id, name = "", arguments: args = "" } of fragments) {
       const current = this.toolCalls.get(index) ?? {
         id: "",
         name: "",
         arguments: "",
       };
 
-      current.id = readString(call.id) ?? current.id;
-      const name = readString(functionValue?.name) ?? "";
-      const args = readString(functionValue?.arguments) ?? "";
+      current.id = id ?? current.id;
       if (name || args) events.push({ type: "tool-output" });
       current.name += name;
       current.arguments += args;
@@ -468,7 +494,8 @@ export const openAiCompatibleAdapter: ProviderAdapter = {
   parseResponse: parseOpenAiCompatibleResponse,
   createStreamDecoder(context: StreamDecoderContext): ProviderStreamDecoder {
     return new OpenAiCompatibleStreamDecoder(
-      context.request.captureResponseChunks
+      context.request.captureResponseChunks,
+      context.request.hostedVcpCalls
     );
   },
 };

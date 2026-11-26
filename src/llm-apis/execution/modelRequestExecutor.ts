@@ -504,6 +504,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         };
       }
 
+      filteredOptions.hostedVcpCalls = options.hostedVcpCalls;
       if (options.omitNativeToolParameters)
         filteredOptions = omitNativeToolParameters(filteredOptions);
 

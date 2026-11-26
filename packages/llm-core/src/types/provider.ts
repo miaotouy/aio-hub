@@ -22,6 +22,13 @@ export interface ProviderProfile {
 export interface LlmResponseChunk {
   /** Ordered visible-content events decoded from this chunk, when present. */
   partEvents?: MessagePartEvent[];
+  /** Fragments from the selected response choice, before native call aggregation. */
+  toolCallDeltas?: Array<{
+    index: number;
+    id?: string;
+    name?: string;
+    arguments?: string;
+  }>;
   responseId?: string;
   content?: string;
   reasoningContent?: string;

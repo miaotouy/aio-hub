@@ -279,7 +279,12 @@ export async function sendChannelRequest(
           onResponseChunk: options.onResponseChunk
             ? (chunk) => {
                 if (active()) {
-                  if (chunk.content || chunk.reasoningContent) markOutput();
+                  if (
+                    chunk.content ||
+                    chunk.reasoningContent ||
+                    chunk.toolCallDeltas?.length
+                  )
+                    markOutput();
                   options.onResponseChunk?.(chunk);
                 }
               }

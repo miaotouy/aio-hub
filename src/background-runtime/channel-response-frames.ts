@@ -18,6 +18,8 @@ export function appendResponseFrame(
   const previous = frames[frames.length - 1];
   const same =
     previous &&
+    !previous.chunk.toolCallDeltas?.length &&
+    !chunk.toolCallDeltas?.length &&
     (!chunk.responseId ||
       !previous.chunk.responseId ||
       chunk.responseId === previous.chunk.responseId) &&

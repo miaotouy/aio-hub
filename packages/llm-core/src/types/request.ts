@@ -99,6 +99,8 @@ export interface LlmRequest {
   stream?: boolean;
   /** Internal observer switch; never serialized into the provider body. */
   captureResponseChunks?: boolean;
+  /** Observe server-owned calls without returning executable tool calls. */
+  hostedVcpCalls?: boolean;
   maxTokens?: number;
   maxCompletionTokens?: number;
   temperature?: number;

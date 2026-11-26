@@ -242,6 +242,7 @@ function buildCoreRequest(
       ? toJsonValue({ include_usage: options.streamOptions.includeUsage })
       : undefined,
     captureResponseChunks: !!options.onResponseChunk,
+    hostedVcpCalls: options.hostedVcpCalls,
     thinkingEnabled:
       isDeepSeekRequest || isGeminiModel ? undefined : options.thinkingEnabled,
     thinkingBudget: isGeminiModel ? undefined : options.thinkingBudget,

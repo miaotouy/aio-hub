@@ -83,6 +83,7 @@ export AIO_DEV_CONTROL=1
 bun run generate:shims
 bun run build:tsc
 bun run build:vite
+bun run runtime:prepare --bundle
 mkdir -p .tmp/dev-control
 printf '%s' '{"build":{"beforeBuildCommand":""}}' > .tmp/dev-control/tauri.build.json
 bun run tauri build --debug --no-bundle --config "$(pwd)/.tmp/dev-control/tauri.build.json"
@@ -140,6 +141,7 @@ export AIO_DEV_CONTROL=1
 bun run generate:shims
 bun run build:tsc
 bun run build:vite
+bun run runtime:prepare --bundle
 mkdir -p .tmp/dev-control
 printf '%s' '{"build":{"beforeBuildCommand":""}}' > .tmp/dev-control/tauri.build.json
 bun run tauri build --debug --no-bundle --config "$(pwd)/.tmp/dev-control/tauri.build.json"

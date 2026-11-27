@@ -51,6 +51,12 @@ export function resolveNativeToolAdapter(
 
 function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
   const { type, description } = parameter;
+  // The tool catalogue also uses quoted literal unions for named choices.
+  const literals = type
+    .split("|")
+    .map((part) => /^'([^']+)'$/.exec(part.trim())?.[1]);
+  if (literals.length > 1 && literals.every((value) => value !== undefined))
+    return { type: "string", enum: literals, description };
   return {
     ...(["string", "number", "integer", "boolean", "object", "array"].includes(
       type

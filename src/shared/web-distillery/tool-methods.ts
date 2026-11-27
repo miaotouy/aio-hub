@@ -22,6 +22,18 @@ export const distilleryToolMethods = [
         required: false,
       },
       {
+        name: "findText",
+        type: "string",
+        description: "从正文中定位章节名或原文短语，返回附近的原文。长文建议指定。",
+        required: false,
+      },
+      {
+        name: "startOffset",
+        type: "number",
+        description: "从该字符位置开始阅读或查找。用于继续上一段或跳过目录中的同名标题。",
+        required: false,
+      },
+      {
         name: "waitFor",
         type: "string",
         description: "浏览器引擎等待该 CSS 选择器出现后再提取",

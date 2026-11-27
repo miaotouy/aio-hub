@@ -6,7 +6,7 @@
 
 网页蒸馏室是一个多模式网页内容提取工具，设计目标是**高纯度地从任意网页中提炼出有价值的内容**。它同时服务于两个场景：
 
-- **Agent 自动化调用**：通过后台 `BackendToolRegistry` 提供 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。
+- **Agent 自动化调用**：通过后台 `BackendToolRegistry` 提供 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。`fetchPage` 每次最多回传 12,000 个正文字符；长文可用 `findText` 定位原文，或按回执中的 `startOffset` 继续读取。工作台仍可查看完整提取结果。
 - **人工交互操作**：提供可视化的交互式配方编辑器，让用户通过点选元素来定制提取规则，并保存为站点配方复用。
 
 工具提供以下提取方式，按页面特点和服务偏好选择：

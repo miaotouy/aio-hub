@@ -170,6 +170,19 @@ export class BackendDistilleryExecution {
       );
       usedIdentity = !!profile;
       scope.signal.throwIfAborted();
+      // A completed browser navigation can still be the verification interstitial.
+      if (
+        /^(?:just a moment|请稍候|請稍候)[\s.…!！]*$/i.test(
+          captured.title.trim()
+        ) &&
+        /(?:\/cdn-cgi\/challenge-platform\/|_cf_chl_opt|cf-browser-verification)/i.test(
+          captured.html
+        )
+      )
+        throw new DistilleryError(
+          "VERIFICATION_REQUIRED",
+          "网页仍停在站点验证页，请改用可访问的原文来源。"
+        );
       const matched =
         (await recipes.match(captured.url, captured.html)) ?? preMatched;
       scope.reportStatus?.("内容抓取成功，正在蒸馏提取...");

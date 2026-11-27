@@ -1872,7 +1872,7 @@ it.each([
             name: "read",
             returnType: "string",
             agentCallable: true,
-            parameters: [],
+            parameters: [{ name: "engine", type: "'fast' | 'smart'", required: false }],
           },
           invoke,
         },
@@ -1980,6 +1980,20 @@ it.each([
     if (transport === "local_native" || transport === "vcp_mixed") {
       expect(preview?.toolDelivery?.declarationCount).toBe(1);
       expect(body.tools).toEqual(preview?.nativeToolDeclarations);
+      expect(body.tools).toMatchObject([
+        {
+          function: {
+            parameters: {
+              properties: {
+                engine: {
+                  type: "string",
+                  enum: ["fast", "smart"],
+                },
+              },
+            },
+          },
+        },
+      ]);
     } else {
       expect(body.tools).toBeUndefined();
     }

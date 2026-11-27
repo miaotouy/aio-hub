@@ -14,7 +14,7 @@ import { BackendToolRegistry } from "../tools/registry";
 import { BackendToolRuntime } from "../tools/runtime";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { MemoryStorage } from "../tools/__tests__/memory-storage";
-import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
+import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
 import type { RecipeSnapshot } from "../../shared/web-distillery/recipes";
 import type {
   FetchResult,
@@ -330,6 +330,51 @@ async function runtime(f: ReturnType<typeof fixture>, agent?: ChatAgent) {
     },
   };
 }
+it("rejects a verification interstitial left after browser navigation", async () => {
+  const f = fixture();
+  f.local.captureBrowser.mockResolvedValueOnce({
+    url: result.url,
+    title: "请稍候…",
+    html: '<script src="/cdn-cgi/challenge-platform/flow"></script>',
+  });
+  await expect(
+    f.execution.fetchPage({ url: result.url, engine: "smart" }, scope())
+  ).rejects.toMatchObject({ code: "VERIFICATION_REQUIRED" });
+  await f.execution.shutdown();
+});
+it("lets the Agent locate supporting text beyond the first excerpt of a long page", async () => {
+  const f = fixture(),
+    r = await runtime(f);
+  const text =
+    "a".repeat(18000) + "Lossless Bitstream\nAlpha is encoded with the pixels.";
+  f.local.extractHtml.mockResolvedValue({
+    ...result,
+    mode: "fast",
+    recipeName: "saved",
+    content: text,
+    contentLength: text.length,
+  });
+  const fetch = async (args: ToolArguments) => {
+    const receipt = await r.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "web-distillery",
+      method: "fetchPage",
+      args: { url: result.url, ...args },
+    });
+    const task = await r.client.waitForTask(receipt.id);
+    expect(task.status).toBe("completed");
+    return task.result;
+  };
+  try {
+    expect(await fetch({})).not.toContain("Alpha is encoded");
+    expect(await fetch({ findText: "Lossless Bitstream" })).toContain(
+      "Alpha is encoded"
+    );
+    expect(await fetch({ startOffset: 18000 })).toContain("Lossless Bitstream");
+  } finally {
+    await r.close();
+  }
+});
 it("keeps accepted public tasks alive after observer detachment and replays the original receipt across later edits", async () => {
   const f = fixture(),
     held = gate(),

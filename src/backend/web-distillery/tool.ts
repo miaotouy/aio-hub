@@ -99,12 +99,25 @@ export function createDistilleryTool(
           return formatSearchResults(
             (await execution.searchWeb(request, context(ctx))).results
           );
+        const { findText, startOffset = 0, ...fetchOptions } = request;
+        if (
+          (findText !== undefined &&
+            (typeof findText !== "string" || !findText.trim())) ||
+          typeof startOffset !== "number" ||
+          !Number.isSafeInteger(startOffset) ||
+          startOffset < 0
+        )
+          throw new DistilleryError(
+            "INVALID_ARGUMENTS",
+            "请输入原文短语或非负整数阅读位置"
+          );
         return formatFetchResult(
           await execution.fetchPage(
-            request,
+            fetchOptions,
             context(ctx),
             ctx.agent ? allowedEngines(ctx.settings.allowedEngines) : undefined
-          )
+          ),
+          { findText, startOffset }
         );
       }),
   }));

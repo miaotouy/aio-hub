@@ -17,7 +17,13 @@ import type { FetchResult, ExtractResult } from "./types";
 /**
  * 格式化网页提取结果为 Markdown 文本（Agent 专用）
  */
-export function formatFetchResult(result: FetchResult | ExtractResult): string {
+export function formatFetchResult(
+  result: FetchResult | ExtractResult,
+  {
+    findText,
+    startOffset = 0,
+  }: { findText?: string; startOffset?: number } = {}
+): string {
   if (!result) return "错误: 无效的提取结果。";
   const lines: string[] = [];
 
@@ -70,7 +76,24 @@ export function formatFetchResult(result: FetchResult | ExtractResult): string {
   lines.push("");
 
   if (result.content.trim()) {
-    lines.push(result.content);
+    const text = result.content;
+    const match = findText ? text.indexOf(findText, startOffset) : startOffset;
+    if (match < 0)
+      lines.push(
+        `从位置 ${startOffset} 起未找到指定短语，可缩短短语或调整起点。`
+      );
+    else if (match >= text.length) lines.push("已到正文末尾。");
+    else {
+      const start = findText ? Math.max(startOffset, match - 300) : startOffset;
+      const end = Math.min(text.length, start + 12000);
+      if (start || end < text.length)
+        lines.push(`正文范围 [${start}, ${end}) / ${text.length} 字符。`);
+      lines.push(text.slice(start, end));
+      if (end < text.length)
+        lines.push(
+          `继续阅读可设置 startOffset=${end}，或用 findText 定位原文。`
+        );
+    }
   } else {
     lines.push("*未提取到正文内容。*");
   }

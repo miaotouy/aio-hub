@@ -426,6 +426,14 @@ export class CallLogService implements CallLogPort {
       )
     );
   }
+  private attempts(db: SqliteDatabase, callId: string): CallAttempt[] {
+    return db
+      .prepare(
+        "SELECT summary FROM ai_call_attempts WHERE call_id = ? ORDER BY attempt_index"
+      )
+      .all(callId)
+      .map(({ summary }) => JSON.parse(String(summary)) as CallAttempt);
+  }
   get(raw: unknown): Promise<CallLogDetail | null> {
     const { callId } = object(raw);
     if (typeof callId !== "string" || !/^[0-9a-f-]{36}$/i.test(callId))
@@ -437,12 +445,7 @@ export class CallLogService implements CallLogPort {
       return row
         ? {
             call: view(row),
-            attempts: db
-              .prepare(
-                "SELECT summary FROM ai_call_attempts WHERE call_id = ? ORDER BY attempt_index"
-              )
-              .all(callId)
-              .map(({ summary }) => JSON.parse(String(summary)) as CallAttempt),
+            attempts: this.attempts(db, callId),
           }
         : null;
     });
@@ -678,13 +681,21 @@ export class CallLogService implements CallLogPort {
   }
   async export(raw: unknown) {
     const input = object(raw);
-    const query = filter(input.filter);
+    const json = input.format === "json";
+    if (input.format !== undefined && !json && input.format !== "csv")
+      throw badInput();
+    const single = input.callId !== undefined;
+    if (single && !json) throw badInput();
+    const query = single ? undefined : filter(input.filter);
     if (
       typeof input.destination !== "string" ||
-      !/\.csv$/i.test(input.destination)
+      !(json ? /\.json$/i : /\.csv$/i).test(input.destination)
     )
       throw badInput();
     const signal = this.exportLifetime.signal;
+    const detail = single ? await this.get({ callId: input.callId }) : null;
+    if (single && !detail)
+      throw new ToolRuntimeError("CALL_LOG_NOT_FOUND", "这条调用记录已被清理");
     const upperId = await this.run((db) => this.upper(db, input.upperId));
     const selected = await prepareSelectedFile(
       this.root,
@@ -695,34 +706,58 @@ export class CallLogService implements CallLogPort {
     let count = 0;
     const service = this;
     async function* chunks() {
-      yield Buffer.from(
-        "\ufeff" +
-          csv([
-            "时间",
-            "状态",
-            "来源",
-            "用途",
-            "请求渠道",
-            "请求模型",
-            "最后尝试渠道",
-            "最后尝试模型",
-            "操作",
-            "耗时毫秒",
-            "首输出毫秒",
-            "尝试数",
-            "已报告输入 Token",
-            "已报告输出 Token",
-            "调用 ID",
-            "请求 ID",
-            "任务 ID",
-          ])
-      );
+      if (detail) {
+        count = 1;
+        yield Buffer.from(JSON.stringify([detail], null, 2));
+        return;
+      }
+      if (!query) throw badInput();
+      if (json) yield Buffer.from("[\n");
+      else
+        yield Buffer.from(
+          "\ufeff" +
+            csv([
+              "时间",
+              "状态",
+              "来源",
+              "用途",
+              "请求渠道",
+              "请求模型",
+              "最后尝试渠道",
+              "最后尝试模型",
+              "操作",
+              "耗时毫秒",
+              "首输出毫秒",
+              "尝试数",
+              "已报告输入 Token",
+              "已报告输出 Token",
+              "调用 ID",
+              "请求 ID",
+              "任务 ID",
+            ])
+        );
       let cursor: CallLogCursor | undefined;
       do {
         signal.throwIfAborted();
-        const page = await service.run((db) =>
-          service.page(db, query, upperId, cursor, 400)
-        );
+        const { page, details } = await service.run((db) => {
+          const page = service.page(db, query, upperId, cursor, 400);
+          const details = json
+            ? page.rows.map((call) => ({
+                call,
+                attempts: service.attempts(db, call.callId),
+              }))
+            : undefined;
+          return { page, details };
+        });
+        cursor = page.next;
+        if (details) {
+          for (const detail of details) {
+            yield Buffer.from(
+              (count++ ? ",\n" : "") + JSON.stringify(detail, null, 2)
+            );
+          }
+          continue;
+        }
         count += page.rows.length;
         yield Buffer.from(
           page.rows
@@ -749,8 +784,8 @@ export class CallLogService implements CallLogPort {
             )
             .join("")
         );
-        cursor = page.next;
       } while (cursor);
+      if (json) yield Buffer.from("\n]\n");
     }
     await selected.publish(chunks());
     return { count };

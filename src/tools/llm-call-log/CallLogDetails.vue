@@ -1,7 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { ArrowUpRight, ListTree } from "lucide-vue-next";
+import { ArrowDownToLine, ArrowUpRight, ListTree } from "lucide-vue-next";
 import type { CallLogDetail, CallUsage } from "@/shared/runtime/call-logs";
 import {
   duration,
@@ -14,8 +14,13 @@ import {
   statusLabels,
   toolLabel,
 } from "./labels";
-defineProps<{ detail?: CallLogDetail; loading?: boolean; error?: string }>();
-const emit = defineEmits<{ source: []; retry: [] }>();
+defineProps<{
+  detail?: CallLogDetail;
+  loading?: boolean;
+  error?: string;
+  exporting?: boolean;
+}>();
+const emit = defineEmits<{ source: []; retry: []; export: [callId: string] }>();
 const usageStatus = (usage?: CallUsage) =>
   usage?.status === "reported"
     ? "完整报告"
@@ -107,6 +112,12 @@ const tokenLine = (usage?: CallUsage) =>
             <dd>{{ detail.call.finishReason }}</dd></template
           >
         </dl>
+        <el-button
+          size="small"
+          :disabled="loading || exporting"
+          @click="emit('export', detail.call.callId)"
+          ><ArrowDownToLine :size="14" />导出本条 JSON</el-button
+        >
         <el-button
           v-if="
             detail.call.context.toolId === 'llm-chat' &&

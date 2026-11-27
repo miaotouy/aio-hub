@@ -456,19 +456,25 @@ async function clearLogs(all: boolean) {
     saving.value = false;
   }
 }
-async function exportLogs() {
+async function exportLogs(format: "csv" | "json", callId?: string) {
   const current = snapshot.value;
-  if (!current || exporting.value) return;
+  if ((!current && !callId) || exporting.value) return;
   exporting.value = true;
   try {
     const destination = await showSaveDialog({
-      defaultPath: `ai-call-logs-${new Date().toISOString().slice(0, 10)}.csv`,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
+      defaultPath: `ai-call-${callId ?? new Date().toISOString().slice(0, 10)}.${format}`,
+      filters: [{ name: format.toUpperCase(), extensions: [format] }],
     });
     if (!destination) return;
     const { count } = await bridge.call<{ count: number }>(
       "callLogs.export",
-      { destination, filter: current.filter, upperId: current.page.upperId },
+      {
+        destination,
+        format,
+        ...(callId
+          ? { callId }
+          : { filter: current!.filter, upperId: current!.page.upperId }),
+      },
       120_000
     );
     customMessage.success(`已导出 ${count} 条调用`);
@@ -551,13 +557,27 @@ onMounted(() => void refresh());
       <div class="toolbar-actions">
         <el-button size="small" :loading="loading" @click="refresh()"
           ><RefreshCw :size="14" />刷新</el-button
-        ><el-button
-          size="small"
+        >
+        <el-dropdown
           v-if="tab !== 'speed'"
-          :disabled="!snapshot || loading || !!error"
-          :loading="exporting"
-          @click="exportLogs"
-          ><ArrowDownToLine :size="14" />导出 CSV</el-button
+          trigger="click"
+          :disabled="!snapshot || loading || !!error || exporting"
+          @command="(format: 'csv' | 'json') => exportLogs(format)"
+        >
+          <el-button
+            size="small"
+            :disabled="!snapshot || loading || !!error"
+            :loading="exporting"
+            ><ArrowDownToLine :size="14" />导出记录</el-button
+          >
+          <template #dropdown
+            ><el-dropdown-menu
+              ><el-dropdown-item command="csv">摘要 CSV</el-dropdown-item
+              ><el-dropdown-item command="json"
+                >详细 JSON</el-dropdown-item
+              ></el-dropdown-menu
+            ></template
+          > </el-dropdown
         ><el-button size="small" @click="openManager"
           ><Settings2 :size="14" />日志管理</el-button
         >
@@ -875,6 +895,8 @@ onMounted(() => void refresh());
         <CallLogDetails
           class="detail-scroll"
           :detail="detail"
+          :exporting="exporting"
+          @export="(id) => exportLogs('json', id)"
           :loading="detailLoading"
           :error="detailError"
           @retry="loadDetail(selected)"
@@ -890,6 +912,8 @@ onMounted(() => void refresh());
         destroy-on-close
         ><CallLogDetails
           :detail="detail"
+          :exporting="exporting"
+          @export="(id) => exportLogs('json', id)"
           :loading="detailLoading"
           :error="detailError"
           @retry="loadDetail(selected)"

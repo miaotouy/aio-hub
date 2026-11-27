@@ -10,7 +10,7 @@ import { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import { createLlmTransport } from "../../llm-apis/transports/transport";
 import { ensureResponseOk, LlmApiError } from "../../llm-apis/errors";
 import type { LlmProfile } from "../../types/llm-profiles";
-import type { CallRecord } from "../../shared/runtime/call-logs";
+import type { CallLogDetail, CallRecord } from "../../shared/runtime/call-logs";
 
 const secrets = "fixture-secret";
 const primary: LlmProfile = {
@@ -255,6 +255,18 @@ it("groups fallbacks by invocation, retains failed-attempt usage, and aggregates
     ]);
     expect(JSON.stringify(detail)).not.toContain(secrets);
     expect(JSON.stringify(detail)).not.toContain("fixture body");
+    const destination = path.join(tmp, "detail.json");
+    for (const selection of [
+      { callId: filtered.rows[0].callId },
+      { filter, upperId: all.upperId },
+    ]) {
+      expect(
+        await logs.export({ ...selection, format: "json", destination })
+      ).toEqual({ count: 1 });
+      expect(JSON.parse(await fs.readFile(destination, "utf8"))).toEqual([
+        JSON.parse(JSON.stringify(detail)),
+      ]);
+    }
     expect(await logs.stats({ filter, upperId: all.upperId })).toMatchObject({
       counts: { succeeded: 1, failed: 0 },
       usage: { input: 10, output: null },
@@ -666,6 +678,19 @@ it("exports the fixed query over multiple batches and treats spreadsheet formula
   expect(output.split("\r\n").filter(Boolean)).toHaveLength(402);
   expect(output).toContain(`"'=SUM(1,2)"`);
   expect(output).not.toContain("inserted-after-snapshot");
+  const json = path.join(tmp, "details.json");
+  expect(
+    await logs.export({
+      destination: json,
+      format: "json",
+      filter,
+      upperId: first.upperId,
+    })
+  ).toEqual({ count: 401 });
+  const details = JSON.parse(await fs.readFile(json, "utf8"));
+  expect(details.map((d: CallLogDetail) => d.call.id)).toEqual(
+    Array.from({ length: 401 }, (_, i) => first.upperId - i)
+  );
 });
 
 it("uses native tool arguments as first output and attributes a failover only to the physical attempts", async () => {

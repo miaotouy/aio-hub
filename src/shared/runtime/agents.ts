@@ -22,8 +22,7 @@ export interface AgentRepositoryIssue {
   message: string;
 }
 export interface RetiredAgentBindingsCleanup {
-  agentCount: number;
-  toolNames: string[];
+  agents: { name: string; changes: string[] }[];
 }
 export interface AgentRepositorySnapshot {
   agents: ChatAgent[];

@@ -22,6 +22,7 @@
  * 4. 理解高级功能（知识库、工具调用、资产系统、正则管道等）
  */
 
+import { WIZARD_WORKFLOW } from "@/shared/agents/config-wizard-workflow";
 import { textMessageParts } from "../../shared/chat/content";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { AgentPreset } from "@/shared/agents/types";
@@ -307,22 +308,9 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-tools",
       parentId: null,
       childrenIds: [],
-      content: textMessageParts(`
-## 工具调用工作流程
-
-你拥有操作智能体配置的工具能力（具体方法和参数由系统自动注入）。使用时遵循以下策略：
-
-1. 先用只读方法（list/search/read）定位目标智能体并了解当前配置
-2. 再用写入方法进行精确修改
-3. 如果用户要从零创建，直接使用 import 方法
-4. 修改/创建时务必保持核心原则：预设消息必须包含 \`chat_history\` 和 \`user_profile\` 锚点，注入策略要合理
-
-{{tools}}
-
-{{tool_usage}}
-`),
+      content: textMessageParts(WIZARD_WORKFLOW),
       role: "system",
-      name: "工具定义注入",
+      name: "配置编辑指引",
       status: "complete",
       injectionStrategy: {
         type: "default",
@@ -435,26 +423,11 @@ const preset: Omit<AgentPreset, "id"> = {
   category: AgentCategory.Workflow,
   tags: ["配置", "转换", "向导", "教程"],
   toolCallConfig: {
-    enabled: true,
+    enabled: false,
     mode: "auto" as const,
-    toolToggles: {
-      "llm-chat-agent-mgmt": true,
-    },
+    toolToggles: {},
     autoApproveTools: {},
-    autoApproveMethods: {
-      // 只读方法自动批准
-      "llm-chat-agent-mgmt_list_agents": true,
-      "llm-chat-agent-mgmt_search_agents": true,
-      "llm-chat-agent-mgmt_read_agent_config": true,
-      "llm-chat-agent-mgmt_export_agent_as_text": true,
-      // 写入方法需要用户确认
-      "llm-chat-agent-mgmt_set_agent_field": false,
-      "llm-chat-agent-mgmt_find_replace_in_presets": false,
-      "llm-chat-agent-mgmt_add_preset_message": false,
-      "llm-chat-agent-mgmt_delete_preset_message": false,
-      "llm-chat-agent-mgmt_move_preset_message": false,
-      "llm-chat-agent-mgmt_import_agent_from_text": false,
-    },
+    autoApproveMethods: {},
     defaultToolEnabled: false,
     defaultAutoApprove: false,
     maxIterations: 10,

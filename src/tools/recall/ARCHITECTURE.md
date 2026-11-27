@@ -25,7 +25,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 
 ### 2.1 前端 `src/tools/recall/`
 
-- `recall.registry.ts`：注册 `/recall` UI，以及 `recall-basic`、`recall-admin` Agent 工具。
+- `recall.presentation.ts` 注册 `/recall` 工作台。`recall.registry.ts` 保留旧版 `recall-basic`、`recall-admin` 定义；当前聊天后台已接入绑定思绪集的上下文召回，尚未接入 Agent 主动搜索、写入及整库管理工具。升级保留这些工具的配置。
 - `Recall.vue`、`views/`、`components/`：工作区、统计、监控、实验室与设置界面。
 - `stores/recallCollectionStore.ts`：Pinia 运行态，管理工作区、当前集合、条目缓存、向量状态和监控缓冲区。
 - `services/api.ts`：供 llm-chat 等外部模块使用的 Recall 门面；外部消费方不应直接导入内部 store 或 orchestrator。
@@ -198,7 +198,7 @@ Windows 生产资源已通过真实系统选择器验证多文件导入、损坏
 
 - `knowledgeBaseConfig`、`knowledgeSettings`、`kbId`、`kbName` 与 `kb-*` 权限 key 只由版本化 Agent migration 读取，迁移后立即删除。
 - `{{kb}}` / `{{kb_list}}` 与旧 Knowledge processor 已删除；旧 `【kb】` / 历史位置参数 `【knowledge】` 仅生成可定位告警，不触发检索。
-- 新 Agent 工具和 UI 已使用 `recall-basic`、`recall-admin`、`/recall`、`RecallCollection` 与 `RecallEntry`。
+- 工作台路径为 `/recall`，集合与条目分别使用 `RecallCollection` 和 `RecallEntry`。旧 Agent 工具绑定保留 `recall-basic` 和 `recall-admin` 标识。
 - 兼容配置必须在版本化迁移中统一转换，不能在各组件挂载时继续扩散临时修补。
 - 新代码不得向 Knowledge 域导入 Recall 业务类型，也不得新增 `Thought` 作为第三套领域名。
 

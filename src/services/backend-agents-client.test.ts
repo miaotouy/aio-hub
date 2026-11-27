@@ -19,7 +19,12 @@ it("records a cleanup summary in notification history without duplicating it on 
   vi.mocked(backgroundJsRuntimeBridge.call)
     .mockResolvedValueOnce({
       ...snapshot,
-      retiredBindingsCleanup: { agentCount: 2, toolNames: ["目录树"] },
+      retiredBindingsCleanup: {
+        agents: [
+          { name: "向导", changes: ["已移除旧绑定：目录树"] },
+          { name: "编剧", changes: ["已移除旧绑定：目录搜索"] },
+        ],
+      },
     })
     .mockResolvedValue(snapshot);
   await backendAgentsClient.list();
@@ -28,7 +33,9 @@ it("records a cleanup summary in notification history without duplicating it on 
   setActivePinia(createPinia());
   expect(useNotificationStore().notifications).toEqual([
     expect.objectContaining({
-      content: expect.stringMatching(/2 个智能体.*目录树/),
+      title: "2 个智能体配置已迁移",
+      content:
+        "「向导」已移除旧绑定：目录树。\n「编剧」已移除旧绑定：目录搜索。",
       read: false,
     }),
   ]);

@@ -9,6 +9,7 @@ import type {
 import type { ContextPreviewData } from "../../../../../shared/chat/context";
 
 const probe = vi.hoisted(() => ({
+  agentId: { value: "agent" },
   input: { temporaryModel: { value: null as unknown } },
   calls: [] as Array<{
     session: string;
@@ -24,7 +25,7 @@ const probe = vi.hoisted(() => ({
   ),
 }));
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
-  useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
+  useLlmChatUiState: () => ({ currentAgentId: probe.agentId }),
 }));
 vi.mock("@/tools/llm-chat/services/contextPreview", () => ({
   createChatContextPreview: () => probe.preview,
@@ -80,6 +81,7 @@ function finish(index: number, count: number) {
 }
 beforeEach(() => {
   vi.useFakeTimers();
+  probe.agentId = ref("agent");
   probe.calls = [];
   probe.preview.mockClear();
   probe.input = { temporaryModel: ref(null) };
@@ -113,6 +115,21 @@ describe("context statistics scheduling", () => {
     await retry;
     expect(stats.contextStats.value?.totalTokenCount).toBe(84);
     expect(stats.contextStatsError.value).toBeNull();
+  });
+
+  it("在同一会话切换智能体后，绑定失效时清除上一个智能体的计数", async () => {
+    const stats = fixture();
+    const first = stats.refreshContextStats();
+    await vi.advanceTimersByTimeAsync(1);
+    finish(0, 84);
+    await first;
+    probe.agentId.value = "missing-model-agent";
+    await vi.advanceTimersByTimeAsync(502);
+    expect(stats.contextStats.value).toBeNull();
+    probe.calls[1].reject(new Error("模型已移除"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stats.contextStatsError.value).toBe("模型已移除");
+    expect(stats.contextStats.value).toBeNull();
   });
 
   it("切换会话后忽略旧请求的迟到失败", async () => {

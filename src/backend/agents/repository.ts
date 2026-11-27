@@ -117,8 +117,10 @@ export class AgentRepository {
   private readonly logger = createModuleLogger("backend/agents");
   private initialized?: Promise<void>;
   private issues: AgentRepositoryIssue[] = [];
-  private readonly cleanedAgentIds = new Set<string>();
-  private readonly retiredToolNames = new Set<string>();
+  private readonly pendingMigrations = new Map<
+    string,
+    { name: string; changes: Set<string> }
+  >();
   constructor(
     private readonly root: string,
     private readonly changed?: () => void
@@ -191,9 +193,14 @@ export class AgentRepository {
       await this.filename(record.id),
       JSON.stringify(record, null, 2)
     );
-    if (removedBindings.length) {
-      this.cleanedAgentIds.add(record.id);
-      removedBindings.forEach((name) => this.retiredToolNames.add(name));
+    if (record.document && removedBindings.length) {
+      const changes =
+        this.pendingMigrations.get(record.id)?.changes ?? new Set<string>();
+      removedBindings.forEach((change) => changes.add(change));
+      this.pendingMigrations.set(record.id, {
+        name: record.document.name,
+        changes,
+      });
     }
     try {
       this.changed?.();
@@ -561,16 +568,15 @@ export class AgentRepository {
         }
       }
       const retiredBindingsCleanup =
-        takeCleanupNotice && this.cleanedAgentIds.size
+        takeCleanupNotice && this.pendingMigrations.size
           ? {
-              agentCount: this.cleanedAgentIds.size,
-              toolNames: [...this.retiredToolNames],
+              agents: Array.from(
+                this.pendingMigrations.values(),
+                ({ name, changes }) => ({ name, changes: [...changes] })
+              ),
             }
           : undefined;
-      if (retiredBindingsCleanup) {
-        this.cleanedAgentIds.clear();
-        this.retiredToolNames.clear();
-      }
+      if (retiredBindingsCleanup) this.pendingMigrations.clear();
       return {
         agents,
         ...(retiredBindingsCleanup ? { retiredBindingsCleanup } : {}),

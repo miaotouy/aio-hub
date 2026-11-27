@@ -288,6 +288,7 @@ export class ChatContextRuntime {
       signal.throwIfAborted();
       return {
         ...preview,
+        processorIds: scope.processorIds,
         ...(!statistics && {
           toolDelivery: toolPlan.delivery,
           ...((toolPlan.native || toolPlan.delivery.hostedVcpCalls) && {

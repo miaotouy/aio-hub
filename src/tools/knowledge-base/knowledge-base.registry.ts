@@ -28,7 +28,7 @@ import type {
 
 const knowledgeRegistry: ToolRegistry = {
   id: "knowledge",
-  name: "Knowledge",
+  name: "资料库",
   description:
     "发现、搜索和继续阅读当前 Agent 获授权的资料库。资料授权不会自动触发查询。",
 

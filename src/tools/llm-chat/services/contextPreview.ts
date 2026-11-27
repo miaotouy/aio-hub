@@ -10,6 +10,8 @@ import type {
   ContextPreviewData,
   GetContextPreviewOptions,
 } from "../../../shared/chat/context";
+import { createModuleLogger } from "@/utils/logger";
+const logger = createModuleLogger("llm-chat/context-preview");
 /** Independent preview consumer; this factory never creates a conversation executor. */
 export function createChatContextPreview() {
   let active: string | undefined;
@@ -24,17 +26,42 @@ export function createChatContextPreview() {
     active = requestId;
     if (previous)
       void backendChatContextClient.cancel(previous).catch(() => {});
+    const started = performance.now();
+    const node = session.nodes[targetNodeId];
+    const statistics = options?.purpose === "statistics";
+    const trace = {
+      requestId,
+      sessionId: session.id,
+      targetNodeId,
+      role: node?.role,
+      greeting: node?.metadata?.isGreeting === true,
+      purpose: statistics ? "statistics" : "analysis",
+      agentId:
+        agentId ||
+        node?.metadata?.agentId ||
+        useLlmChatUiState().currentAgentId.value,
+    };
+    const agent = trace.agentId
+      ? useAgentStore().getAgentById(trace.agentId)
+      : undefined;
+    const binding =
+      options?.pendingInput?.temporaryModel ??
+      (statistics ? undefined : node?.metadata);
+    const target = {
+      ...trace,
+      profileId: binding?.profileId || agent?.profileId,
+      modelId: binding?.modelId || agent?.modelId,
+    };
     try {
       await useChatStorageSeparated().flushSession(session.id);
       if (active !== requestId) return null;
-      const selected =
-        agentId ||
-        session.nodes[targetNodeId]?.metadata?.agentId ||
-        useLlmChatUiState().currentAgentId.value;
-      if (!selected) return null;
+      const selected = target.agentId;
+      if (!selected) {
+        logger.warn("上下文预览缺少智能体", target);
+        return null;
+      }
       // Automatic counts read the saved branch through generation and metadata
       // commits. Only the explicit analyzer pins the window's revisions.
-      const statistics = options?.purpose === "statistics";
       const draft = useLlmChatStore().newSessionDraft;
       const draftDocument =
         draft?.index.id === session.id
@@ -58,10 +85,35 @@ export function createChatContextPreview() {
         pendingInput: options?.pendingInput,
         purpose: options?.purpose,
       });
-      return active === requestId ? result : null;
+      if (active !== requestId) return null;
+      if (result) {
+        const s = result.statistics;
+        const summary = {
+          ...target,
+          elapsedMs: Math.round(performance.now() - started),
+          profileId: result.agentInfo?.profileId ?? target.profileId,
+          modelId: result.agentInfo?.modelId ?? target.modelId,
+          messageCount: s.messageCount,
+          totalChars: s.totalCharCount,
+          totalTokens: s.totalTokenCount,
+          presetChars: s.presetMessagesCharCount,
+          historyChars: s.chatHistoryCharCount,
+          estimated: s.isEstimated,
+          processors: result.processorIds,
+        };
+        if (!statistics || !s.totalTokenCount)
+          logger.info("上下文预览结果", summary);
+        else logger.debug("上下文预览结果", summary);
+      } else logger.debug("上下文预览无结果", target);
+      return result;
     } catch (error) {
       if ((error as { code?: string })?.code === "CONTEXT_PREVIEW_CANCELED")
         return null;
+      logger.warn("上下文预览失败", {
+        ...target,
+        code: (error as { code?: string })?.code,
+        elapsedMs: Math.round(performance.now() - started),
+      });
       throw error;
     } finally {
       if (active === requestId) active = undefined;

@@ -18,7 +18,7 @@
  */
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { onScopeDispose, ref, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createChatContextPreview } from "../../services/contextPreview";
 import { useChatInputManager } from "../input/useChatInputManager";
@@ -40,6 +40,17 @@ export function useChatContextStats(
   const { currentAgentId } = useLlmChatUiState();
   const getLlmContextForPreview = createChatContextPreview();
   const { temporaryModel } = useChatInputManager();
+  const agents = useAgentStore();
+  const currentAgent = computed(() =>
+    currentAgentId.value ? agents.getAgentById(currentAgentId.value) : undefined
+  );
+  const binding = computed(() =>
+    JSON.stringify([
+      currentAgentId.value,
+      temporaryModel.value?.profileId ?? currentAgent.value?.profileId,
+      temporaryModel.value?.modelId ?? currentAgent.value?.modelId,
+    ])
+  );
   const contextStats = ref<ContextPreviewData["statistics"] | null>(null);
   const isLoadingContextStats = ref(false);
   const contextStatsError = ref<string | null>(null);
@@ -145,13 +156,10 @@ export function useChatContextStats(
       () => currentSessionDetail.value?.activeLeafId,
       () => currentSessionIndex.value?.updatedAt,
       isCurrentSessionGenerating,
-      () => currentAgentId.value,
-      () => JSON.stringify(temporaryModel.value),
+      binding,
       () => currentSessionDetail.value?.repositoryRevision,
       () => {
-        const agentStore = useAgentStore();
-        if (!currentAgentId.value) return null;
-        const agent = agentStore.getAgentById(currentAgentId.value);
+        const agent = currentAgent.value;
 
         // 仅监听影响上下文计算的核心配置
         return JSON.stringify({
@@ -167,10 +175,10 @@ export function useChatContextStats(
     ],
     (newValues, oldValues) => {
       generation++; // Invalidate in-flight results before scheduling a new refresh.
-      const [sessionId, , , generating] = newValues;
-      const [previousSessionId] = oldValues;
+      const [sessionId, , , generating, target] = newValues;
+      const [previousSessionId, , , , previousTarget] = oldValues;
 
-      if (sessionId !== previousSessionId) {
+      if (sessionId !== previousSessionId || target !== previousTarget) {
         contextStats.value = null;
         contextStatsError.value = null;
       }

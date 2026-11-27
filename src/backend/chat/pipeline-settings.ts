@@ -71,7 +71,12 @@ export class ChatPipelineSettingsRepository {
     const saved = (value.enabledProcessorIds as string[] | undefined)?.filter(
       (id) => known.has(id)
     );
-    const enabled = saved ?? defaults.enabledProcessorIds;
+    // 0.7.1 writes version 1.0.0 and an empty list on first load. It runs the
+    // defaults when none of the saved IDs resolve. New saves always include core IDs.
+    const legacyDefault = value.version === "1.0.0" && saved?.length === 0;
+    const enabled = [
+      ...((legacyDefault ? undefined : saved) ?? defaults.enabledProcessorIds),
+    ];
     const ordered = value.orderedProcessorIds as string[] | undefined;
     const orderedIds = [
       ...new Set([

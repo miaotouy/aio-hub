@@ -9,7 +9,6 @@ import {
   type SkillCatalogEntry,
 } from "../../shared/runtime/skills";
 import { isToolId } from "../../shared/runtime/tool-id";
-import { retiredAgentToolName } from "../../shared/runtime/retired-agent-tools";
 import type {
   ToolAgentReference,
   ToolDescriptor,
@@ -116,22 +115,6 @@ export class BackendToolDiscovery {
         );
       return skills.length > 0;
     }
-    const assertRegisteredBindings = (includeExtensions: boolean) => {
-      const bindings = [
-        ...(policy.enabled ? Object.entries(policy.toolToggles) : []),
-        ...(includeExtensions && agent.extensionConfig?.enabled
-          ? Object.entries(agent.extensionConfig.extensionToggles ?? {})
-          : []),
-      ];
-      for (const [id, selected] of bindings) {
-        if (
-          selected === true &&
-          !retiredAgentToolName(id) &&
-          !catalog.some((tool) => tool.id === id)
-        )
-          throw unavailableTool(id);
-      }
-    };
     const assertProtocol = () => {
       if (protocol !== "vcp")
         throw new ToolRuntimeError(
@@ -142,6 +125,10 @@ export class BackendToolDiscovery {
     const select = (options: Selection): ToolDescriptor[] => {
       validateSelection(options);
       signal?.throwIfAborted();
+      return catalog.filter((tool) => tool.enabled);
+    };
+    // Explicit directory queries report unavailable IDs; saved prompt macros use the live subset.
+    const assertRequestedAvailable = (options: Selection) => {
       for (const id of options.includeToolIds ?? []) {
         const tool = catalog.find((tool) => tool.id === id);
         if (!tool) throw unavailableTool(id);
@@ -151,7 +138,6 @@ export class BackendToolDiscovery {
             "工具已停用：" + tool.name
           );
       }
-      return catalog.filter((tool) => tool.enabled);
     };
     const getToolDefinitions = (
       options: Selection = {}
@@ -161,7 +147,6 @@ export class BackendToolDiscovery {
         ? new Set(options.includeToolIds)
         : undefined;
       if (!policy.enabled && !explicit) return [];
-      if (!explicit) assertRegisteredBindings(false);
       return available
         .filter((tool) =>
           explicit
@@ -227,6 +212,7 @@ export class BackendToolDiscovery {
           ),
         ].join("\n");
       },
+      assertRequestedAvailable,
       getToolDefinitions,
       generatePrompt(options: Selection = {}): string {
         assertProtocol();
@@ -249,7 +235,6 @@ export class BackendToolDiscovery {
         ]);
         activeSignal?.throwIfAborted();
         const available = select(options);
-        assertRegisteredBindings(true);
         const explicit = new Set(options.includeToolIds ?? []);
         const selected = available.filter(
           (tool) =>
@@ -305,6 +290,7 @@ export class BackendToolDiscovery {
     input = structuredClone(input);
     validateAgentReference(input.agent);
     const scope = await this.createScope({ id: input.agent.id });
+    scope.assertRequestedAvailable(input);
     const text =
       input.kind === "definitions"
         ? scope.generatePrompt(input)

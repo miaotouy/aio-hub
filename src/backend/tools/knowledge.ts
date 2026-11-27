@@ -109,7 +109,7 @@ export function createBackendKnowledgeScope(
 export function createKnowledgeTool(ports: BackendKnowledgePorts): ToolService {
   return {
     id: "knowledge",
-    name: "Knowledge",
+    name: "资料库",
     description: "发现、搜索和继续阅读当前 Agent 获授权的资料库。",
     methods: knowledgeToolMethods.map((metadata) => ({
       metadata,
@@ -117,7 +117,7 @@ export function createKnowledgeTool(ports: BackendKnowledgePorts): ToolService {
         if (!context.agent)
           throw new ToolRuntimeError(
             "KNOWLEDGE_DISABLED",
-            "Knowledge 工具需要已保存 Agent 的授权上下文"
+            "资料库工具需要已保存 Agent 的授权上下文"
           );
         const scope = createBackendKnowledgeScope(ports, context.signal);
         const applicationContext = {

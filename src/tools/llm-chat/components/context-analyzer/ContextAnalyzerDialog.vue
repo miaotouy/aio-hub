@@ -179,12 +179,6 @@ async function analyzeContext() {
     const node = props.sessionDetail.nodes?.[props.nodeId];
     const historicalAgentId = node?.metadata?.agentId;
 
-    if (!historicalAgentId) {
-      logger.warn("在消息节点元数据中找不到 agentId，将回退到当前智能体", {
-        nodeId: props.nodeId,
-      });
-    }
-
     // 从 store 获取待发送输入
     const pendingInput = chatStore.contextAnalyzerPendingInput;
 
@@ -202,11 +196,6 @@ async function analyzeContext() {
     }
 
     contextData.value = result;
-    logger.info("上下文分析成功", {
-      nodeId: props.nodeId,
-      totalChars: result.statistics.totalCharCount,
-      messageCount: result.statistics.messageCount,
-    });
   } catch (err) {
     error.value = err instanceof Error ? err.message : "分析上下文时发生错误";
     errorHandler.handle(err as Error, {

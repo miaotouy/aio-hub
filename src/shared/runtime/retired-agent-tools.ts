@@ -7,7 +7,15 @@ import {
   MEDIA_AGENT_TOOL_ID,
 } from "./media-generation";
 
+import {
+  LEGACY_WIZARD_WORKFLOW,
+  WIZARD_WORKFLOW,
+} from "../agents/config-wizard-workflow";
+
+const legacyAgentManagement = "llm-chat-agent-mgmt";
+const workflowChange = "配置向导已改为生成可导入的 YAML";
 const retired = new Map<string, string>([
+  [legacyAgentManagement, "智能体配置编辑（旧版）"],
   [LEGACY_MEDIA_AGENT_TOOL_ID, "媒体生成（旧模型方法）"],
   ["directory-tree", "目录树"],
   ["dir-search", "目录搜索"],
@@ -62,7 +70,22 @@ export function pruneRetiredAgentBindings(agent: ChatAgent): string[] {
       if (key === id || key.startsWith(`${id}:`))
         remove(config?.overrides, key);
     }
-    if (changed) removed.push(name);
+    if (changed) removed.push(`已移除旧绑定：${name}`);
+    if (id === legacyAgentManagement) {
+      for (const node of agent.presetMessages ?? []) {
+        if (
+          node.role !== "system" ||
+          (node.id !== "wizard-tools" && node.name !== "工具定义注入")
+        )
+          continue;
+        const part = node.content?.length === 1 ? node.content[0] : undefined;
+        if (part?.type !== "text" || part.text !== LEGACY_WIZARD_WORKFLOW)
+          continue;
+        part.text = WIZARD_WORKFLOW;
+        if (node.name === "工具定义注入") node.name = "配置编辑指引";
+        if (!removed.includes(workflowChange)) removed.push(workflowChange);
+      }
+    }
   }
   return removed;
 }

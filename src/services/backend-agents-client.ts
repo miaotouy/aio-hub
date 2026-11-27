@@ -15,8 +15,13 @@ export const backendAgentsClient = {
     const cleanup = snapshot.retiredBindingsCleanup;
     if (cleanup) {
       useNotificationStore().push({
-        title: "已清理退役工具绑定",
-        content: `已从 ${cleanup.agentCount} 个智能体中移除以下工具的旧绑定：${cleanup.toolNames.join("、")}。`,
+        title:
+          cleanup.agents.length === 1
+            ? `「${cleanup.agents[0].name}」智能体配置已迁移`
+            : `${cleanup.agents.length} 个智能体配置已迁移`,
+        content: cleanup.agents
+          .map(({ name, changes }) => `「${name}」${changes.join("；")}。`)
+          .join("\n"),
         type: "system",
         source: "智能体管理",
       });

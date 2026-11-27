@@ -110,7 +110,7 @@ describe("accepted Agent context discovery", () => {
     });
     await expect(
       owner.client.describeAgent({ agent: { id: missing.id }, kind: "context" })
-    ).rejects.toMatchObject({ code: "TOOL_NOT_FOUND" });
+    ).resolves.toMatchObject({ text: "" });
     owner.agents.delete(agent.id);
     await expect(
       owner.client.describeAgent({ ...input, agent: { id: agent.id } })
@@ -123,12 +123,16 @@ describe("accepted Agent context discovery", () => {
     const agent = owner.saveAgent({
       toolCallConfig: {
         ...config(),
-        toolToggles: { probe: true, "json-formatter": true },
+        toolToggles: {
+          probe: true,
+          "json-formatter": true,
+          "absent-plugin": true,
+        },
       },
       extensionConfig: {
         ...DEFAULT_AGENT_EXTENSION_CONFIG,
         enabled: true,
-        extensionToggles: { "directory-tree": true },
+        extensionToggles: { "directory-tree": true, "absent-extension": true },
       },
     });
     const reference = { id: agent.id };
@@ -144,6 +148,21 @@ describe("accepted Agent context discovery", () => {
       (await owner.client.describeAgent({ agent: reference, kind: "context" }))
         .text
     ).toContain("probe context");
+    const scope = await owner.discovery.createScope(reference);
+    const mixed = scope.generatePrompt({
+      includeToolIds: ["absent-plugin", "probe"],
+    });
+    expect(mixed).toContain("tool_name:「始」probe「末」");
+    expect(mixed).not.toContain("absent-plugin");
+    await owner.registry.register(tool("absent-plugin"));
+    expect(
+      (
+        await owner.client.describeAgent({
+          agent: reference,
+          kind: "definitions",
+        })
+      ).text
+    ).toContain("tool_name:「始」absent-plugin「末」");
     await expect(
       owner.client.describeAgent({
         agent: reference,

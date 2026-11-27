@@ -227,6 +227,9 @@ export class ChatPipelineRuntime {
         processors.forEach((p) => {
           p.priority = (pipeline.orderedProcessorIds.indexOf(p.id) + 1) * 100;
         });
+        const selectedProcessors = processors
+          .filter((p) => enabled.includes(p.id))
+          .sort((a, b) => a.priority - b.priority);
         let executing = false;
         const operations = new Set<Promise<unknown>>();
         const track = <T>(operation: Promise<T>): Promise<T> => {
@@ -258,6 +261,7 @@ export class ChatPipelineRuntime {
           signal,
           attachments,
           tokenPorts,
+          processorIds: selectedProcessors.map((p) => p.id),
           settings,
           profiles,
           profile,
@@ -293,21 +297,15 @@ export class ChatPipelineRuntime {
             return track(
               (async () => {
                 try {
-                  await executeContextPipeline(
-                    working,
-                    processors
-                      .filter((p) => enabled.includes(p.id))
-                      .sort((a, b) => a.priority - b.priority),
-                    {
-                      logger,
-                      async reportProcessorError(error, processor) {
-                        logger.error("上下文处理器执行失败", {
-                          id: processor.id,
-                          error,
-                        });
-                      },
-                    }
-                  );
+                  await executeContextPipeline(working, selectedProcessors, {
+                    logger,
+                    async reportProcessorError(error, processor) {
+                      logger.error("上下文处理器执行失败", {
+                        id: processor.id,
+                        error,
+                      });
+                    },
+                  });
                 } finally {
                   context.messages = working.messages;
                   context.logs = working.logs;

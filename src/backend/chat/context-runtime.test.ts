@@ -253,6 +253,69 @@ it("assembles saved history and Agent/persona macros with transient raw input, l
   ]);
 });
 
+it("assembles presets and saved history with the default settings file written by 0.7.1", async () => {
+  await put("llm-chat/pipeline-settings.json", {
+    version: "1.0.0",
+    enabledProcessorIds: [],
+    orderedProcessorIds: [],
+  });
+  for (const options of [{ purpose: "statistics" }, {}]) {
+    const result = await preview(options);
+    expect(result.finalMessages.map((m) => m.content)).toEqual([
+      "Saved Agent greets Saved persona",
+      "Saved history",
+    ]);
+    expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
+    expect(result.processorIds).toContain("primary:session-loader");
+  }
+});
+
+it("previews imported Agents that used the legacy configuration editor without disabling other tools", async () => {
+  const agents = runtime.backend!.agents;
+  const agent = (await agents.get("agent"))!;
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: agent.presetMessages?.map((node) =>
+        node.id === "preset"
+          ? {
+              ...node,
+              content: textMessageParts(
+                "Marker {{tools::missing-plugin}} {{tool_context::missing-plugin}}"
+              ),
+            }
+          : node
+      ),
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        defaultToolEnabled: false,
+        toolToggles: {
+          "missing-plugin": true,
+          "llm-chat-agent-mgmt": true,
+          [SKILL_AGENT_TOOL_ID]: true,
+        },
+      },
+    },
+  });
+  expect((await agents.get("agent"))?.toolCallConfig?.toolToggles).toEqual({
+    "missing-plugin": true,
+    [SKILL_AGENT_TOOL_ID]: true,
+  });
+  for (const options of [{ purpose: "statistics" }, {}]) {
+    const result = await preview(options);
+    expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
+    const prompt = result.finalMessages.map((m) => m.content).join("\n");
+    expect(prompt).toContain("Marker");
+    expect(prompt).not.toContain("missing-plugin");
+    expect(result.finalMessages.map((m) => m.content)).toContain(
+      "Saved history"
+    );
+  }
+});
+
 it("counts context for a saved Agent with a legacy standalone skill binding", async () => {
   const agents = runtime.backend!.agents;
   const agent = (await agents.get("agent"))!;

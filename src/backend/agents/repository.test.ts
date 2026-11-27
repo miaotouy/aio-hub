@@ -5,6 +5,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import {
+  LEGACY_WIZARD_WORKFLOW,
+  WIZARD_WORKFLOW,
+} from "../../shared/agents/config-wizard-workflow";
+import { textMessageParts } from "../../shared/chat/content";
 import { AgentRepository } from "./repository";
 import { BackendServices } from "../services";
 import {
@@ -136,6 +141,26 @@ describe("Agent authoritative repository", () => {
       "directory-tree": true,
       "missing-plugin": false,
     };
+    const oldTool = "llm-chat-agent-mgmt";
+    existing.toolCallConfig.toolToggles![oldTool] = true;
+    existing.toolCallConfig.autoApproveMethods![`${oldTool}_list_agents`] =
+      true;
+    const wizard = {
+      id: "wizard-tools",
+      name: "工具定义注入",
+      parentId: null,
+      childrenIds: [],
+      role: "system" as const,
+      status: "complete" as const,
+      content: textMessageParts(LEGACY_WIZARD_WORKFLOW),
+    };
+    existing.presetMessages = [wizard];
+    legacy.toolCallConfig.toolToggles = { [oldTool]: true };
+    const custom = {
+      ...wizard,
+      content: textMessageParts(LEGACY_WIZARD_WORKFLOW + "用户补充"),
+    };
+    legacy.presetMessages = [custom];
     const currentRaw = JSON.stringify(existing);
     const currentFile = await put(
       "agent-manager/agents/agent-1/agent.json",
@@ -157,6 +182,12 @@ describe("Agent authoritative repository", () => {
     const repository = new AgentRepository(root);
     const cleaned = await repository.get(existing.id);
     expect(cleaned?.repositoryRevision).toBe(4);
+    expect(cleaned?.presetMessages?.[0].content).toEqual(
+      textMessageParts(WIZARD_WORKFLOW)
+    );
+    const imported = await repository.get(legacy.id);
+    expect(imported?.presetMessages?.[0].content).toEqual(custom.content);
+    expect(imported?.toolCallConfig?.toolToggles).toEqual({});
     expect(cleaned?.toolCallConfig).toEqual({
       ...existing.toolCallConfig,
       toolToggles: { "missing-plugin": true },
@@ -178,8 +209,23 @@ describe("Agent authoritative repository", () => {
     expect(JSON.parse(await fs.readFile(legacyFile, "utf8"))).toEqual(legacy);
     await repository.list(); // Internal readers leave the notification for a window.
     expect((await repository.list(true)).retiredBindingsCleanup).toEqual({
-      agentCount: 2,
-      toolNames: expect.arrayContaining(["目录树", "媒体生成（旧模型方法）"]),
+      agents: expect.arrayContaining([
+        {
+          name: existing.name,
+          changes: expect.arrayContaining([
+            "已移除旧绑定：目录树",
+            "已移除旧绑定：媒体生成（旧模型方法）",
+            "配置向导已改为生成可导入的 YAML",
+          ]),
+        },
+        {
+          name: legacy.name,
+          changes: [
+            "已移除旧绑定：智能体配置编辑（旧版）",
+            "已移除旧绑定：目录树",
+          ],
+        },
+      ]),
     });
     expect(
       (await repository.list(true)).retiredBindingsCleanup
@@ -198,8 +244,8 @@ describe("Agent authoritative repository", () => {
       (await repository.get(agent.id))?.toolCallConfig?.autoApproveTools
     ).toEqual({});
     expect(
-      (await repository.list(true)).retiredBindingsCleanup?.toolNames
-    ).toEqual(["目录树"]);
+      (await repository.list(true)).retiredBindingsCleanup?.agents[0].changes
+    ).toEqual(["已移除旧绑定：目录树"]);
     const file = await put("agent-manager/agents/agent-1/agent.json", {
       ...agent,
       name: "Renamed externally",
@@ -221,8 +267,8 @@ describe("Agent authoritative repository", () => {
       toolCallConfig: { toolToggles: {} },
     });
     expect(
-      (await repository.list(true)).retiredBindingsCleanup?.toolNames
-    ).toEqual(["JSON 格式化"]);
+      (await repository.list(true)).retiredBindingsCleanup?.agents[0].changes
+    ).toEqual(["已移除旧绑定：JSON 格式化"]);
   });
 
   it("uses the current module before historical copies and keeps unreadable indexed entities visible as issues", async () => {

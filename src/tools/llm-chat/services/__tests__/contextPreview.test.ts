@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { createChatContextPreview } from "../contextPreview";
 const mocks = vi.hoisted(() => ({
+  info: vi.fn(),
   draft: null as {
     index: { id: string; name: string };
     detail: ChatSessionDetail;
@@ -11,6 +12,13 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   cancel: vi.fn(async () => true),
   flush: vi.fn(async (_id: string) => {}),
+}));
+vi.mock("@/utils/logger", () => ({
+  createModuleLogger: () => ({
+    info: mocks.info,
+    warn: vi.fn(),
+    debug: vi.fn(),
+  }),
 }));
 vi.mock("../../stores/llmChatStore", () => ({
   useLlmChatStore: () => ({ newSessionDraft: mocks.draft }),
@@ -141,8 +149,22 @@ describe("context preview command boundary", () => {
       nodes: { root: { id: "root", role: "system", content: "" } },
     } as unknown as ChatSessionDetail;
     mocks.draft = { index: { id: "draft", name: "New chat" }, detail: draft };
-    mocks.preview.mockResolvedValue({ finalMessages: [] });
+    mocks.preview.mockResolvedValue({
+      finalMessages: [],
+      statistics: { messageCount: 0, totalTokenCount: 0, totalCharCount: 0 },
+      processorIds: ["async-task-processor"],
+    });
     await createChatContextPreview()(draft, "root");
+    expect(mocks.info).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        sessionId: "draft",
+        targetNodeId: "root",
+        messageCount: 0,
+        totalTokens: 0,
+        processors: ["async-task-processor"],
+      })
+    );
     expect(mocks.preview).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: "draft",

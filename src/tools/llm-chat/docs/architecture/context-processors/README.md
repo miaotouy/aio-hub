@@ -1,6 +1,6 @@
 # Context Processors 维护索引
 
-本目录记录上下文处理器的职责、输入输出、执行位置和维护注意事项。生产实现位于[后台处理器目录](../../../../../backend/chat/pipeline/processors/)，由后台注入服务装配；`core/context-processors/` 保留尚有局部消费者的窗口适配入口。
+本目录记录上下文处理器的职责、输入输出、执行位置和维护注意事项。生产实现位于[后台处理器目录](../../../../../backend/chat/pipeline/processors/)，由后台注入服务装配；`core/context-processors/` 保留测试仍引用的窗口适配器。
 
 上下文管道以 `PipelineContext` 为唯一载体，处理器按 `priority` 从小到大串行执行，主要通过直接修改 `context.messages` 完成上下文构建；少量跨步骤信息通过 `context.sharedData` 传递。整体设计见上一层的 [context-pipeline.md](../context-pipeline.md)。
 

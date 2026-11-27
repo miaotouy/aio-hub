@@ -1,7 +1,7 @@
 # LLM 原生工具调用适配修补与编排设计
 
-> 状态：桌面第 3 批已实现。OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini generateContent 支持原生调用和会话重放；已接入自动投递和请求预览，待真实渠道走查。
-> 更新日期：2026-11-26
+> 状态：桌面第 3 批已收口。四种协议的自动投递、原生续轮和历史重放均已用真实渠道复验。
+> 更新日期：2026-11-27
 > 影响范围：`packages/llm-core`、`src/llm-apis`、`src/tools/llm-chat`、`src/tools/tool-calling`、`src/tools/agent-manager`
 
 ## 1. 背景
@@ -639,6 +639,12 @@ interface UnifiedToolResult {
 - 发送与预览使用同一份投递决策。渠道冲突在受理发送前提示；上下文分析器的「请求预览」显示执行归属、决策依据和标准化的原生声明，实发轨迹随请求快照保存本轮决策。厂商字段编码仍由各自适配器负责。
 - 文本保底提示使用 `{{tool_prompt}}` 汇总工具定义和用法说明；实时上下文继续沿用现有放置策略。旧预设的 `{{tools}}` 与 `{{tool_usage}}` 继续可用。切到原生时收起 AIO 的文本工具定义和格式说明，保留运行时上下文。
 - 注册状态本批采用渠道里的用户确认；自动探测、与 VCP 握手校验具体方法以及扩展 Provider 协议留待后续。
+
+#### 真实渠道复验（2026-11-27）
+
+Windows Electron 开发实例使用独立会话和测试角色。各条线路只开放只读文件方法，读取一份合成样本。Chat Completions、Responses、Anthropic Messages 使用 `deepseek-flash`，Gemini GenerateContent 使用 `gemini-4-hydrogen`，四条线路均经开发数据中的真实聚合渠道发出。实发快照四条均为原生投递；各执行一次本地读取，收到结果后继续生成。再发一条追问，四条均能从保存的工具历史复述样本值，未再次读取文件。快照中的历史结构分别保持 `tool`、`function_call_output`、`tool_result` 和 `functionResponse` 对应的协议形式。
+
+本轮覆盖 Windows Electron 的桌面聊天及共用后台。服务端缓存样本见[上下文分析记录](../../src/tools/llm-chat/docs/Plan/context-change-cache-analysis-investigation.md)。VCP 上游自管走查另见[托管调用专项](../../src/tools/llm-chat/docs/Plan/vcp-hosted-function-calling.md)。
 
 ### 11.1. 目标架构
 

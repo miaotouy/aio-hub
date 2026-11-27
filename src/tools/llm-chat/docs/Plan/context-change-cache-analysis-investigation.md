@@ -362,6 +362,12 @@ OpenAI 路径关闭角色分割后，优化版的动态记忆和环境仍位于�
 
 ---
 
+### 真实渠道用量样本（2026-11-27）
+
+Windows Electron 的四条原生工具线路分别发起首请求、工具结果续轮和下一条用户消息。从实际请求快照读取服务端用量：同一 `deepseek-flash` 聚合渠道上的 Chat Completions、Responses 和 Anthropic Messages 均记录到 `0 → 512 → 640` 个缓存读取 Token；Gemini GenerateContent 的 `gemini-4-hydrogen` 样本上报输入用量，未上报缓存读取字段。缺字段的样本保留为未知。VCP 托管链路另采到缓存读取，见[托管调用实测](./vcp-hosted-function-calling.md)。
+
+本次确认了真实用量能随请求归档。要衡量动静分离或历史合并的收益，另用相同渠道、模型和输入做设置前后对照。
+
 ## 10. 变化与缓存视图 UI/UX 重构方案（2026-11-01）
 
 首期落地的 [`ChangesAndCacheView.vue`](../../components/context-analyzer/ChangesAndCacheView.vue) 偏向底层字段直出，存在“设置开关喧宾夺主、下拉列表缺乏上下文、缺少前缀断裂点可视化、术语生硬、原生 `<details>` 与整体风格脱节”等问题。本节定义面向用户的直观诊断界面规范。

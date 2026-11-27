@@ -4,7 +4,7 @@
 >
 > 最近盘点：2026-08-26
 >
-> 最近修订：2026-11-26，将桌面原生工具调用闭环列入本期 P1。
+> 最近修订：2026-11-27，桌面原生工具调用完成真实渠道复验。
 >
 > 范围：根目录跨模块计划与 `src/tools/*/docs/Plan/`；移动端和独立插件仅在构成桌面任务依赖时列入
 
@@ -54,7 +54,6 @@
 ### P1：共享基础设施
 
 - [ ] **D-P1-01 模型元数据 v3**：共享纯核心、v3 Store 与迁移、模型物化、内置目录自动更新/刷新预览及移动端共享物化已实施；剩移动端目录管理 UI 与真实桌面/移动运行态验收，状态为待收口。详见 [模型元数据优化计划](./model-metadata-system-optimization-plan.md)。
-- [ ] **D-P1-02 原生工具调用闭环**：OpenAI Chat Completions、Responses、Anthropic Messages 与 Gemini generateContent 已接通原生工具闭环和会话重放。已接入自动投递与请求预览，待真实渠道走查。详见 [原生工具调用计划](./native-tool-calling-adapter-and-orchestration-plan.md)。
 - [ ] **D-P1-03 LLM Chat 插件扩展验收**：在真实 Tauri 中验证启停、设置注入、配置持久化、上下文改写和日志。详见 [上下文管道扩展测试计划](../../src/tools/llm-chat/docs/Plan/pipeline-extension-test-plan.md)。
 - [ ] **D-P1-05 虚拟渠道收口**：主备组合、逻辑模型绑定、下游迁移和桌面媒体分场景回退已接入；剩组合专用探测、物理渠道重试预算统一及异步任务的归属语义。详见[虚拟渠道实施方案](./llm-virtual-channel-investigation.md)。
 
@@ -80,7 +79,6 @@
 
 | 上游                              | 下游                   | 原因                                              |
 | --------------------------------- | ---------------------- | ------------------------------------------------- |
-| D-P1-01 模型元数据 v3             | D-P1-02 原生工具调用   | 工具能力需要稳定的模型能力与 API family 来源      |
 | D-P0-01 Knowledge、D-P0-02 Recall | D-P2-06 小说垂直切片   | 小说工作台依赖稳定检索、来源追踪、迁移与恢复      |
 | D-P2-02 富文本基准                | D-P2-04 会话树大图扩展 | 先用可重复数据区分渲染器和树图成本                |
 
@@ -90,7 +88,7 @@
 | ---------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | [LLM 聚合渠道与模型路由](./llm-aggregate-channel-routing-investigation.md)         | 待实施 | Phase 0–4 已实施；仅剩 Phase 5 多能力路由与高级兼容，按需排期                                                                                |
 | [模型元数据系统优化](./model-metadata-system-optimization-plan.md)                 | 待收口 | 批次 1–4、批次 5 第一部分与内置目录自动更新收口已完成；剩移动端目录管理 UI 与真实运行态验收                                                  |
-| [原生工具调用与编排](./native-tool-calling-adapter-and-orchestration-plan.md)      | 第 3 批已实现 | D-P1-02，原生闭环、会话重放和自动投递预览已接通，待真实渠道走查                                                                    |
+| [原生工具调用与编排](./native-tool-calling-adapter-and-orchestration-plan.md) | 已完成 | 四种协议的真实渠道调用、自动续轮与历史重放已复验；保留实施与验证记录 |
 | [AI 小说专精模块调查](../design/novel-studio-design.md)                          | 候选   | D-P2-06，Knowledge/Recall 主线稳定后做垂直切片验证                                                                                           |
 | [Web Canvas 演示稿生成与预览增强](./canvas-presentation-generation-plan.md)        | 候选   | 平替 Open Design：slide-deck 模板、元素/日志投喂 chat、F12 DevTools、平铺视图                                                                |
 | [LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)           | 实施中 | D-P1-05，主备与桌面媒体已接入；继续组合探测、重试预算与异步归属                                                                      |

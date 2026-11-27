@@ -657,4 +657,4 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 ### 实发请求轨迹
 
-[会话上下文轨迹](docs/Plan/context-trajectory.md)说明分支对照、会话内摘要及近期快照的保留范围。
+[会话上下文轨迹](docs/architecture/context-trajectory.md)说明分支对照、会话内摘要及近期快照的保留范围。

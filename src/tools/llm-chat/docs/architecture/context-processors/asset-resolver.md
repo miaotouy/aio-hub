@@ -1,6 +1,6 @@
 # Base64 资源解析器 (`asset-resolver`)
 
-源码：[`asset-resolver.ts`](../../../core/context-processors/asset-resolver.ts)
+源码：[`asset-resolver.ts`](../../../../../backend/chat/pipeline/processors/asset-resolver.ts)
 
 ## 基本信息
 
@@ -10,7 +10,7 @@
 | 显示名称   | Base64 资源解析器                       |
 | 默认优先级 | `10000`                                 |
 | 默认启用   | 是                                      |
-| 管道位置   | 最后阶段，所有文本处理和 Token 裁剪之后 |
+| 管道位置   | 文本格式化和 Token 裁剪之后，VCP 记忆处理之前 |
 
 ## 职责
 
@@ -76,7 +76,7 @@
 
 ## 维护注意事项
 
-- 该处理器必须保持最高优先级，避免 Base64 大字符串影响正则、知识库、变量和 Token 裁剪。
+- 资源解析应排在文本处理和 Token 裁剪之后，避免 Base64 大字符串影响正则、知识库、变量和 Token 裁剪。
 - 单个附件解析失败只记录错误并继续处理同消息其他附件。
 - 文本附件理论上应已由 `transcription-processor` 消费；这里只处理 `image`、`document`、`audio`、`video`。
 - 媒体占位补写在附件解析之后，基于最终结构化内容判断；附件全部解析失败时跳过补写，PDF 转图片后使用 `[图片]` 标签。

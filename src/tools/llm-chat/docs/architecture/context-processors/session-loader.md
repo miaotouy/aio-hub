@@ -1,6 +1,6 @@
 # 会话加载器 (`session-loader`)
 
-源码：[`session-loader.ts`](../../../core/context-processors/session-loader.ts)
+源码：[`session-loader.ts`](../../../../../backend/chat/pipeline/processors/session-loader.ts)
 
 ## 基本信息
 

@@ -1,6 +1,6 @@
 # 消息格式化处理器 (`message-format-processors`)
 
-源码：[`message-format-processors.ts`](../../../core/context-processors/message-format-processors.ts)
+源码：[`message-format-processors.ts`](../../../../../backend/chat/pipeline/processors/message-format-processors.ts)
 
 ## 基本信息
 

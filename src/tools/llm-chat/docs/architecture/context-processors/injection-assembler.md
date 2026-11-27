@@ -1,6 +1,6 @@
 # 注入组装器 (`injection-assembler`)
 
-源码：[`injection-assembler.ts`](../../../core/context-processors/injection-assembler.ts)
+源码：[`injection-assembler.ts`](../../../../../backend/chat/pipeline/processors/injection-assembler.ts)
 
 ## 基本信息
 

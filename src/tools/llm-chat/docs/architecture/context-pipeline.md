@@ -7,7 +7,7 @@ LLM Chat 的上下文构建采用 **统一管道架构 (Unified Pipeline Archite
 这种设计的核心理念是 **"单一数据流"** 模型：
 
 1.  **统一管道**：所有处理步骤（加载、转换、截断、注入、后处理、附件转换）都在同一个管道中按优先级顺序执行。
-2.  **保留元数据**：在管道执行过程中，消息保持"中间格式"，包含原始附件引用，直到最后一步才转换为最终发送格式。
+2.  **保留元数据**：在管道执行过程中，消息保持"中间格式"，包含原始附件引用，直到资源解析阶段才转换为最终发送格式。
 3.  **灵活配置**：所有处理器都可配置、可排序、可启用/禁用，通过 `priority` 字段控制执行顺序。
 
 ## 2. 架构总览
@@ -38,7 +38,7 @@ graph TD
         P10[11. Base64 资源解析器<br/>priority: 10000]
         P11[12. VCP 记忆上下文<br/>priority: 10100]
 
-        P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10 --> P11
+        P1 --> P0 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10 --> P11
     end
 
     A3 --> Pipeline
@@ -53,13 +53,13 @@ graph TD
 | **PipelineContext**         | 在管道中流动的统一数据载体，包含消息列表、元数据和共享黑板                                          |
 | **ContextProcessor**        | 负责单一功能的模块化处理单元，可配置、可排序、可启用/禁用。支持通过 `configFields` 自动生成配置界面 |
 | **Infrastructure Services** | 如 `MacroProcessor`，作为基础能力被处理器按需调用，而非管道步骤                                     |
-| **中间格式消息**            | 在管道中流动的消息，保持附件引用格式，直到最后一步由 `asset-resolver` 转换为最终格式                |
+| **中间格式消息**            | 在管道中流动的消息，保持附件引用格式，直到资源解析阶段由 `asset-resolver` 转换为最终格式                |
 
 ### 2.3. 执行所有者与共享处理器
 
-`core/pipeline/executeContextPipeline.ts` 接收当前上下文、已排序且启用的处理器列表和日志/错误呈现端口。后台 `ChatPipelineRuntime` 为新作用域读取已保存的配置快照，再装配所需处理器服务。诊断跟踪失败独立隔离；普通处理错误记录后继续，`ContextDependencyError`、`PresetConfigurationError` 和取消中止组装。
+[后台管道执行器](../../../../backend/chat/pipeline/executeContextPipeline.ts) 接收当前上下文、已排序且启用的处理器列表和日志/错误呈现端口。后台 `ChatPipelineRuntime` 为新作用域读取已保存的配置快照，再装配所需处理器服务。诊断跟踪失败独立隔离；普通处理错误记录后继续，`ContextDependencyError`、`PresetConfigurationError` 和取消中止组装。
 
-`core/pipeline/processors/` 复用全部 11 个生产处理器的完整实现：
+[后台处理器目录](../../../../backend/chat/pipeline/processors/)包含以下生产实现：
 
 - `createSessionLoader`：分支历史、压缩隐藏、HTML 转 Markdown 与思考块保护、推理回放、VCP 历史和附件引用。HTML 转换缓存由工厂实例持有。
 - `createRegexProcessor`：请求阶段全局/Agent/用户规则优先级、角色及深度过滤。全局规则读取本次 `PipelineContext.settings.regexConfig`。
@@ -71,11 +71,12 @@ graph TD
 - `createInjectionAssembler`：预设组合、分组、模型匹配、宏、私有附件、锚点/深度注入及缓存稳定的运行时上下文布局。
 - `createRecallProcessors`：原 Recall 信封解析、授权绑定、自动补位、检索请求与快照片段；检索服务通过端口提供。
 - `createTranscriptionProcessor`：原虚拟文本、文件占位符、转写优先级、Office 文本/图片拆分及未转写附件保留。
+- `createVcpContextProcessor`：在非 VCP 文本渠道遇到匹配的记忆指令时，将组装后的消息交给 VCP 处理。
 - `createAssetResolver`：原图片缩放/分片、PDF 转图、音视频与文档编码、统计延后物化和本地媒体失败提示。
 
-`createContextProcessors` 要求显式提供全部处理器服务，通过 `processor-list.ts` 装配内置执行器；可序列化元数据统一位于 `processor-catalogue.ts`，处理器工厂复用同一份 ID、名称和默认值。后台按保存的开关与顺序生成本次执行列表。`service-ports.ts` 描述外部检索、任务、转写、媒体与宏服务契约。`model-match.ts`、`preset-attachments.ts` 分别保留原模型匹配和 Agent 私有附件映射，日志通过工厂注入。
+`createContextProcessors` 要求显式提供全部处理器服务，通过 [执行列表](../../../../backend/chat/pipeline/processor-list.ts) 装配内置执行器；可序列化元数据统一位于 [处理器元数据](../../../../shared/chat/pipeline/processor-catalogue.ts)，处理器工厂复用同一份 ID、名称和默认值。后台按保存的开关与顺序生成本次执行列表。`service-ports.ts` 描述外部检索、任务、转写、媒体与宏服务契约。`model-match.ts`、`preset-attachments.ts` 分别保留原模型匹配和 Agent 私有附件映射，日志通过工厂注入。
 
-Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模块日志；Token 限制与格式化继续注入 `getContextTokenCalculator`，保持作用域缓存和长图分片计费。纯正则解析与有效图片尺寸计算位于 `core/pipeline/regex.ts`、`image-dimensions.ts`，旧工具函数入口保留重导出。
+Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模块日志；Token 限制与格式化继续注入 `getContextTokenCalculator`，保持作用域缓存和长图分片计费。纯正则解析与有效图片尺寸计算位于 [共享正则规则](../../../../shared/chat/pipeline/regex.ts)、[图片尺寸计算](../../../../shared/chat/image-dimensions.ts)，旧工具函数入口保留重导出。
 
 `PipelineContext.signal` 绑定执行所有者的生命周期。`executeSingleNode` 透传模型请求使用的同一信号，管道在处理器启动前、异步返回后和异常路径检查取消。停止后的运行随即退出后续管道阶段；预览调用可省略信号。
 
@@ -106,7 +107,7 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 ### 3.1. 执行顺序
 
 1.  **加载会话历史** (priority: 100)：从会话树中提取活动分支，转换为中间格式消息（保留附件引用），支持 HTML 到 Markdown 的转换。这是管道的起点。
-2.  **异步任务处理** (priority: 110)：检测工具调用节点中的异步任务，从 `asyncTaskStore` 获取最新状态，并动态替换或增强节点内容。必须在消息加载后执行。
+2.  **异步任务处理** (priority: 110)：检测工具调用节点中的异步任务，从后台工具任务仓储获取最新状态，并动态替换或增强节点内容。必须在消息加载后执行。
 3.  **正则处理** (priority: 200)：**就地修改**消息内容，应用基于角色和深度的正则替换规则。
 4.  **转写与文本提取** (priority: 250)：对音视频/图片附件进行转写，或直接读取文本附件内容并插入消息，以便后续 Token 计算。
 5.  **世界书处理** (priority: 300)：执行 SillyTavern 风格的世界书关键词匹配与注入。
@@ -115,7 +116,9 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 8.  **会话变量处理** (priority: 500)：解析消息中的 `<svar>` 标签，维护变量状态快照，并执行 `$[...]` 变量替换。
 9.  **Token 限制** (priority: 600)：**此步骤发生在注入与变量替换之后**。限制器计算所有消息的 Token 占用，优先保留预设消息，截断多余的历史消息（支持部分截断保留开头）。
 10. **消息格式化** (priority: 800)：应用模型特定的格式化规则（合并 System、合并连续角色、转换 System、确保角色交替等）。
-11. **Base64 资源解析** (priority: 10000)：**最后一步**，将剩余的二进制附件引用转换为 LLM 最终发送格式。
+11. **Base64 资源解析** (priority: 10000)：将剩余的二进制附件引用转换为 LLM 最终发送格式。
+
+12. **VCP 记忆上下文** (priority: 10100)：按渠道与记忆指令决定是否提交已组装消息。
 
 ### 3.2. 内置处理器
 
@@ -134,13 +137,14 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 | `primary:token-limiter`       | Token 限制器      | 根据预算截断历史消息（优先保留预设消息，支持保留截断消息开头）      | 600    |
 | `message-formatter`           | 消息格式化器      | 负责合并 System、合并连续角色、转换 System、确保角色交替等          | 800    |
 | `asset-resolver`              | Base64 资源解析器 | 将剩余的二进制附件引用转换为最终发送格式（结构化对象或 Base64）     | 10000  |
+| `primary:vcp-context-processor` | VCP 记忆上下文 | 按条件处理组装后的消息 | 10100 |
 
 > **设计要点**：
 >
 > 1. **宏处理** (`macro`)：不是独立的管道处理器，而是被 `injection-assembler` 等按需调用的基础能力。
 > 2. **Token 限制器位置**：优先级为 600，在 `injection-assembler` (400) 和 `variable-processor` (500) 之后执行。这确保了限制器能准确计算所有已注入消息（预设、深度注入、变量替换后内容）的 Token 占用，从而精准控制总长度。
 > 3. **变量处理器**：在 Token 限制之前执行，确保被替换进去的变量内容也能被正确计入 Token 预算。
-> 4. **资产解析延迟**：`asset-resolver` 拥有最高优先级（10000），确保 Base64 大数据不会干扰前面的文本处理和 Token 计算逻辑。
+> 4. **资产解析延迟**：`asset-resolver` 排在 Token 裁剪和消息格式化之后（10000），确保 Base64 大数据不会干扰前面的文本处理和 Token 计算逻辑。
 
 ## 4. 核心处理器详解
 
@@ -213,9 +217,9 @@ Recall 保留独立的被动召回 processor。共享信封 tokenizer 只登记 
 - 优先保留预设消息
 - 支持部分截断保留开头
 
-**位置**: Token 限制器 ([`token-limiter.ts`](../../core/context-processors/token-limiter.ts)) 位于注入组装器之后（`priority: 600`）、消息格式化之前运行。这意味着它能感知到所有将被发送的消息（包括刚刚注入的预设、档案、Recall 结果、会话变量替换结果）。
+**位置**: Token 限制器 ([`token-limiter.ts`](../../../../backend/chat/pipeline/processors/token-limiter.ts)) 位于注入组装器之后（`priority: 600`）、消息格式化之前运行。这意味着它能感知到所有将被发送的消息（包括刚刚注入的预设、档案、Recall 结果、会话变量替换结果）。
 
-**智能截断算法**（[`token-limiter.ts:64-176`](../../core/context-processors/token-limiter.ts:64)）:
+**智能截断算法**（[`token-limiter.ts`](../../../../backend/chat/pipeline/processors/token-limiter.ts)）:
 
 1.  **「必须保留」判定标准**: 按 `message.sourceType` 区分 —— **所有 `sourceType !== 'session_history'` 的消息均视为「预设/必须保留」**，包括 System Prompt、注入的预设、用户档案、世界书条目、Recall 结果、压缩节点摘要等；只有 `sourceType === 'session_history'` 的消息才参与截断。代码中**不存在「锚点深度」概念** —— 锚点机制属于注入组装阶段（`injection-assembler`），与截断器解耦。
 2.  **预算分配**: 先累加所有预设消息的 Token 得到 `presetTokens`，然后 `availableForHistory = maxContextTokens - presetTokens`，剩余空间全部分配给历史消息。
@@ -300,7 +304,7 @@ interface ProcessableMessage {
 }
 ```
 
-实际类型定义见 `src/tools/llm-chat/types/context.ts`。
+管道契约见 [PipelineContext](../../../../shared/chat/pipeline/types.ts)，中间消息见[共享上下文类型](../../../../shared/chat/context.ts)。
 
 ### 5.2. Base64 资源解析器 (`asset-resolver`)
 

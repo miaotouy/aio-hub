@@ -1,6 +1,6 @@
 # Token 限制器 (`token-limiter`)
 
-源码：[`token-limiter.ts`](../../../core/context-processors/token-limiter.ts)
+源码：[`token-limiter.ts`](../../../../../backend/chat/pipeline/processors/token-limiter.ts)
 
 ## 基本信息
 

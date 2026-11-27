@@ -1,6 +1,6 @@
 # 世界书处理器 (`worldbook-processor`)
 
-源码：[`worldbook-processor.ts`](../../../core/context-processors/worldbook-processor.ts)
+源码：[`worldbook-processor.ts`](../../../../../backend/chat/pipeline/processors/worldbook-processor.ts)
 
 ## 基本信息
 

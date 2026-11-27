@@ -1,6 +1,6 @@
 # 异步任务处理器 (`async-task-processor`)
 
-源码：共享处理器位于 `core/pipeline/processors/async-task-processor.ts`，后台装配位于 `src/backend/chat/pipeline-runtime.ts`。
+源码：[后台异步任务处理器](../../../../../backend/chat/pipeline/processors/async-task-processor.ts) · [后台管道装配](../../../../../backend/chat/pipeline-runtime.ts)。
 
 ## 基本信息
 

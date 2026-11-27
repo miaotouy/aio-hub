@@ -31,25 +31,16 @@
 
 - Bun 持有 `agent-manager/repository/` 内的权威配置、索引投影与操作回执；编辑器保存、删除和显式文件刷新均携带操作标识和预期版本。列表返回不可读实体与投影问题。
 - `agent-manager/agents/{agentId}/agent.json` 及历史索引作为迁移来源保留。私有头像和 `assets/` 保持原有 Agent 目录；迁移备份源文件并补齐旧目录资产。旧头像协议继续解析到迁移后的路径。
-- 前端 `useAgentStorage` 调用仓储 RPC，配置草稿各自持有版本。工具准入按已保存 Agent 解析权限，接受后冻结本次配置；完整聊天编排继续迁移。
+- 前端 `useAgentStorage` 调用仓储 RPC，配置草稿各自持有版本。工具准入按已保存 Agent 解析权限，接受后冻结本次配置。
 - Agent 私有资产结构详见 [`agent-assets.md`](./agent-assets.md)。
 
 ## 3. 多会话架构与子管理器 (Multi-Session Sub-Managers)
 
-当前前端子管理器负责多会话交互、树命令提交、阅读投影和生成编排；会话内容、用户树编辑及 Undo/Redo 已接后台仓储，主聊天任务与生成所有权继续迁移。核心状态管理（`llmChatStore`）采用职责聚合的设计模式，将复杂的会话控制委托给一组专职的子管理器：
+窗口持有当前会话、输入草稿和阅读路径；Bun 持有已受理的生成。以「发送后切到另一个会话」为例：
 
-- **`sessionAccessManager`**: 负责解析会话标识（ID/索引/详情），计算会话的活跃路径（active path），并提供节点 ID 到所属会话的反查索引。
-- **`sessionRuntimeManager`**: 集中管理生成中的节点、`AbortController` 实例以及会话级发送队列。支持按会话粒度中止生成，并在会话销毁时联动清理所有关联的运行态资源。
-- **`sessionHistoryManager`**: 按会话 ID 提交后台历史命令并缓存只读历史门面，界面从已接受投影派生可撤销状态。
-- **`sessionGenerationManager`**: 封装消息发送、续写、重生成、输入补全及排队自动触发等核心生成链路。
-- **`sessionLifecycleManager`**: 集中管理会话的创建、删除、切换、导入导出、收藏夹归档及自动命名等生命周期行为。
-
-此外，多会话架构在数据流与状态上实现了以下隔离与解耦：
-
-- **会话级输入草稿隔离**: `useChatInputManager` 内部维护 `sessionId -> draft` 的映射关系，使文本、附件、Knowledge 引用、临时模型及续写模型在会话间隔离；草稿通过 `createConfigManager` 存入 `llm-chat/input-drafts.json`，旧 localStorage 草稿在初始化时迁移。分离组件将保存请求交给主窗口；新会话恢复使用原 `sessionId` 重新绑定输入，刷新前刷新尚未执行的防抖保存。
-- **生成状态只读化**: 全局 `isSending` 状态是由 `generatingNodes` 集合大小推导的计算属性，避免了手动维护全局可写状态引入的竞态风险。
-- **发送链路与 UI 状态解耦**: 核心发送函数（如 `sendMessage`）支持显式指定 `sessionId` 与 `agentId`，允许后台 SubAgent 向非当前活动会话发送消息，而不干扰前台 UI 焦点。
-- **排队恢复与停止语义**: 排队以“目标父节点到根节点的路径”为粒度，同路径串行、不同分支并行。链式恢复时，内容为空的 Assistant 占位节点被直接复用（`reuseNode`）。用户中止会话生成时，`sessionRuntimeManager` 扫描详情中仍处于排队态的节点（`isQueued` / `queued` / 旧版 `pending`），统一标记为 `error` + `"队列已停止"` 并清除队列标记。
+1. 窗口的 [sessionGenerationManager](../../stores/session/sessionGenerationManager.ts) 捕获目标会话、角色和分支，提交生成命令。后台接受后，窗口按本次发送快照清理草稿。
+2. [ChatGenerationRuntime](../../../../backend/chat/generation-runtime.ts) 受理生成、调度队列；[工具循环](../../../../backend/chat/tool-cycle-runtime.ts) 使用这次生成的归属处理调用和审批，消息树与进度通过后台仓储保存。
+3. 切换页面只改变窗口观察的会话；回到原会话后可重读后台状态。用户点「停止」由[窗口运行态管理器](../../stores/session/sessionRuntimeManager.ts)路由到对应生成。窗口重连、应用重启和主动取消是不同的生命周期，详见[发送与观察流程](../../ARCHITECTURE.md#5-数据流发送一条新消息)。
 
 ## 4. 请求记录与采集设置
 

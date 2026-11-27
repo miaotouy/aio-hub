@@ -1,6 +1,6 @@
 # 用户档案中心：架构与数据边界
 
-> 状态：施工中，2026-11-07 用户档案仓储已接共享 Bun 后台。主聊天上下文与任务所有权继续按[运行时重构计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)迁移。
+> 大厅与聊天窗口提交档案编辑；[后台仓储](../../backend/user-profiles/repository.ts) 保存档案和全局选择。[聊天运行时](../../backend/chat/pipeline-runtime.ts) 在组装请求时使用已保存的有效档案。
 
 ## 1. 所有权与入口
 

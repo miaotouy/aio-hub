@@ -1,6 +1,6 @@
 # 会话变量处理器 (`variable-processor`)
 
-源码：[`variable-processor.ts`](../../../core/context-processors/variable-processor.ts)
+源码：[`variable-processor.ts`](../../../../../backend/chat/pipeline/processors/variable-processor.ts)
 
 ## 基本信息
 

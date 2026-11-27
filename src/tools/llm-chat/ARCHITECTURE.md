@@ -1,6 +1,6 @@
 # LLM Chat: 架构与开发者指南
 
-> 最后更新：2026-11-19
+> 本次核对：角色配置、后台生成与会话存储（2026-11-28）
 
 本文档是 `llm-chat` 工具的**架构概览**。每个章节只保留核心理念与定位，详细实现请参考 [`docs/architecture/`](./docs/architecture/) 下的专题文档。
 
@@ -84,15 +84,14 @@ graph TD
 
 系统采用多会话架构，支持多窗口 UI 并发操作与后台会话独立执行。核心状态管理（`llmChatStore`）采用职责聚合的设计模式，将复杂的会话控制委托给一组专职的子管理器（`sessionAccess`、`sessionRuntime`、`sessionHistory`、`sessionGeneration`、`sessionLifecycle`），并实现了会话级输入草稿隔离、生成状态只读化以及发送链路与 UI 状态的完全解耦。
 
-- **消息生命周期与排队控制**：引入规范的节点生命周期状态（`waiting` / `generating` / `queued` / `complete` / `error`）。请求发出后未收到流式首字前呈现为「等待中 (`waiting`)」，收到有效内容后平滑切换为「生成中 (`generating`)」；消息排队以**目标父节点到根节点的路径**为粒度：同一路径上的后续消息按顺序恢复生成；切换到树的其它分支后，新分支可与已有分支并行执行。调度器同时扫描会话节点上的持久化排队标记，避免切换会话或运行时集合清理后遗留的 `queued` 节点无法恢复。
-- **持久化自愈机制**：在应用重启、异常退出或崩溃恢复时，`sessionLifecycleManager` 在会话载入阶段会自动扫描详情树，将残存的非正常 `generating` / `waiting` 异常节点自愈修复为 `complete` 或包含中断说明的 `error` 终态（`metadata.error = "生成已中断"`），避免由于进程中止导致节点永远挂起在加载骨架态。
-- **排队恢复与停止语义**：排队恢复时按占位节点内容区分：内容为空的 Assistant 占位节点直接复用（`reuseNode`）；已有部分内容的节点创建续写分支。用户主动停止生成时，会话内所有仍处于排队态的节点被标记为 `error` 并写入 `metadata.error = "队列已停止"`，同时清除 `isQueued`，UI 以「已停止」呈现。
+- **发送与排队**：窗口提交目标会话、角色及上下文末节点。后台在同一分支上按依赖调度后续请求，不同分支可并行生成。
+- **观察与停止**：切换窗口后可重新订阅已受理的生成；主动停止走生成取消命令。工具请求、回复和终态由后台写回，窗口据此更新消息树。
 
 详见 [`data-persistence.md`](./docs/architecture/data-persistence.md) 第 3 节与 [`key-types.md`](./docs/architecture/key-types.md)。
 
 ### 1.3. 智能体 (ChatAgent)
 
-`ChatAgent` 是一个可复用的、封装了特定配置的"对话角色"配置预设，而非一个独立的实体。智能体的定义和管理已从 `llm-chat` 拆分至平级工具 [`agent-manager`](../agent-manager/)，`llm-chat` 只消费其配置来驱动聊天运行时。
+`ChatAgent` 是带独立 ID 和保存版本的角色配置。大厅负责编辑，Bun 的角色仓储保存，聊天后台读取配置来生成回复。
 
 - **配置集合**: 整合了 LLM Profile、模型 ID、预设消息串和模型参数。
 - **与会话解耦**: 会话与智能体松散耦合。会话索引用 `displayAgentId` 记录当前展示智能体；每条助手消息的元数据记录生成它时所使用的智能体信息（含 `modelIcon` 模型图标快照），以便重试、上下文分析和历史回放使用原配置。模型图标读取当前渠道与模型配置的 `model.icon`，配置缺失时回退到 `modelIcon` 快照。
@@ -107,16 +106,15 @@ graph TD
 
 | 职责                                                                | 所属模块                                 | 说明                                                                                                                   |
 | ------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 类型、索引和完整配置、创建/编辑/复制/删除、导入导出、资产和配置迁移 | `agent-manager`                          | `useAgentStore` 与 `useAgentStorage` 是智能体数据的唯一所有者；大厅和编辑器也在该模块。                                |
-| 当前选择、侧边栏和聊天内快速切换                                    | `llm-chat`                               | `currentAgentId` 位于 `useLlmChatUiState`，属于聊天 UI 偏好，不写入智能体索引。                                        |
-| 会话展示绑定、开场白、消息生成、历史回放                            | `llm-chat`                               | 会话生命周期管理器在切换 `displayAgentId` 时处理 live greeting；执行器按需读取智能体完整配置并生成本次请求的执行快照。 |
-| 从大厅开始聊天                                                      | `agent-manager` 到 `llm-chat` 的导航协作 | `AgentManager` 设置聊天当前智能体后打开 `/llm-chat`；这是一层门户交互，不属于智能体数据层的状态职责。                  |
+| 角色类型与持久化 | [共享类型](../../shared/agents/types.ts)与 [AgentRepository](../../backend/agents/repository.ts) | 后台持有版本和完整配置；大厅与侧栏共用窗口编辑投影，提交保存命令。 |
+| 从大厅开聊、切换角色 | `agent-manager` 与 `llm-chat` 窗口 | 大厅设置当前角色并打开聊天；会话界面处理阅读选择和可替换的开场白。 |
+| 执行角色配置 | [聊天生成后台](../../backend/chat/generation-runtime.ts) | 发送时解析会话与保存态角色；模型调用、工具循环与回复写回由后台执行。复制、导入导出和私有资源的执行入口见[角色架构](../agent-manager/ARCHITECTURE.md)。 |
 
 ### 1.4. 用户档案 (UserProfile)
 
-用户档案是一个可复用的用户身份描述，用于在对话中插入用户的背景信息、角色设定等。其类型、状态、存储和管理界面已拆分至平级工具 [`user-profile-manager`](../user-profile-manager/)，`llm-chat` 只负责解析并消费当前对话的有效档案。
+用户档案是一个可复用的用户身份描述，用于在对话中插入用户的背景信息、角色设定等。管理界面位于平级工具 [`user-profile-manager`](../user-profile-manager/)，`llm-chat` 只负责解析并消费当前对话的有效档案。
 
-- **全局与智能体级别**: `user-profile-manager` 持有 `globalProfileId`；智能体可通过 `userProfileId` 绑定专属档案。有效档案优先级固定为 **Agent 绑定档案 > 全局默认档案**。
+- **全局与智能体级别**: 后台用户档案仓储保存 `globalProfileId`；智能体可通过 `userProfileId` 绑定专属档案。有效档案优先级固定为 **Agent 绑定档案 > 全局默认档案**。
 - **灵活插入**: 通过预设消息中的 `user_profile` 占位符，可以精确控制档案内容的插入位置。
 - **扩展配置**: 档案除身份正文和头像外，还可携带富文本样式、正则规则、世界书和快捷操作集关联。
 - **历史稳定性**: 创建用户消息时会把有效档案的 ID、名称、显示名和头像写入消息元数据快照，避免后续切换或修改档案导致历史消息身份展示漂移。
@@ -125,8 +123,8 @@ graph TD
 
 | 职责                                                       | 所属模块                                      | 说明                                                                                                                                              |
 | ---------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 类型、完整档案、全局默认选择、创建/编辑/删除、头像和持久化 | `user-profile-manager`                        | `useUserProfileStore` 与 `useUserProfileStorage` 是用户档案数据的所有者，管理中心和编辑组件也在该模块。                                           |
-| 有效档案解析                                               | `llm-chat` 消费 `user-profile-manager`        | 请求前调用 `getEffectiveProfile(agent.userProfileId)`，没有 Agent 专属档案时回退到全局默认档案。                                                  |
+| 档案编辑与保存 | `user-profile-manager` 窗口与 [UserProfileRepository](../../backend/user-profiles/repository.ts) | 表单编辑配置、选择头像，后台仓储接受档案及全局选择。 |
+| 有效档案解析 | 窗口预览与后台请求分别读取 | 编辑界面用 `getEffectiveProfile`；后台通过 `userProfiles.resolve` 读取已保存的角色绑定，无有效绑定时回退到全局档案。 |
 | 上下文注入和关联能力                                       | `llm-chat`                                    | 有效档案进入 `PipelineContext`，参与宏、预设锚点、正则、世界书、快捷操作和开场白处理。                                                            |
 | 历史展示与跨窗口同步                                       | `llm-chat`                                    | 用户消息保存档案元数据快照；`useLlmChatSync` 同步档案列表和 `globalProfileId` 给聊天分离窗口。                                                    |
 | 聊天内就地编辑                                             | `user-profile-manager` 组件 + `llm-chat` 入口 | `ChatArea` 复用 [`EditUserProfileDialog`](../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)，保存仍通过档案 Store 完成。 |
@@ -408,10 +406,10 @@ graph TD
 ### 2.1. 系统概述
 
 - **单一数据流**: 所有处理步骤（加载、正则、注入、转写、截断、格式化、附件转换）都在同一个管道中按顺序执行，消除了以往分散处理带来的逻辑冲突。
-- **元数据保留**: 在管道执行的大部分阶段，消息保持包含附件引用的"中间格式" (Intermediate Format)，直到最后一步才由资源解析器转换为最终的 Base64 或 URL 格式。
+- **元数据保留**: 在管道执行的大部分阶段，消息保持包含附件引用的"中间格式" (Intermediate Format)，直到资源解析阶段才由资源解析器转换为最终的 Base64 或 URL 格式。
 - **灵活配置**: 所有处理器都实现了统一的 `ContextProcessor` 接口，支持独立的启用/禁用、优先级排序和错误处理。
 
-### 2.2. 管道默认执行顺序（11 个内置处理器）
+### 2.2. 管道默认执行顺序（12 个内置处理器）
 
 | #   | Priority | 处理器           | 主要职责                                                                                         |
 | --- | -------- | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -426,6 +424,7 @@ graph TD
 | 9   | 600      | Token 限制器     | 智能预算分配，预设保底，历史从最旧开始截断                                                       |
 | 10  | 800      | 消息格式化       | 统一调度 4 个子格式化规则（合并 System / 合并连续角色 / 转换 System / 确保交替）                 |
 | 11  | 10000    | 资源解析器       | 基于 `PipelineAttachment`，通过 `getAttachmentBuffer()` 统一读取附件二进制数据并转为 API content |
+| 12 | 10100 | VCP 记忆上下文 | 在匹配记忆指令等条件时，将组装后的消息交给 VCP 处理 |
 
 完整的管道架构、各处理器细节、Token 截断算法、配置合并策略等详见 [`context-pipeline.md`](./docs/architecture/context-pipeline.md)。
 
@@ -502,17 +501,16 @@ Token 限制器位于注入组装器之后（priority 600）、消息格式化�
 
 ## 4. 架构概览
 
-本模块遵循关注点分离的原则，将状态、逻辑和视图清晰地分开。智能体配置与用户档案都是跨工具依赖：聊天运行时分别依赖 `agent-manager` 和 `user-profile-manager` 提供数据，但不拥有它们。
+大厅、聊天和用户档案中心可以独立打开。窗口共享后台仓储，模型执行也从这些仓储读取配置。
 
 ```mermaid
 graph LR
-    AM[agent-manager 数据层<br/>类型、Store、Storage、编辑器、资产] --> LC[llm-chat 运行时]
-    UPM[user-profile-manager 数据层<br/>档案、全局默认、Storage、编辑器、头像] --> LC
-    LC --> UI[聊天 UI 状态<br/>currentAgentId]
-    LC --> SL[会话生命周期<br/>displayAgentId / greetings]
-    LC --> EX[请求执行器<br/>执行快照]
-    LC --> EP[有效用户档案<br/>Agent 绑定优先于全局默认]
-    PORTAL[agent-manager 大厅] -->|设置当前智能体并导航| UI
+    AM[大厅与聊天侧栏] -->|提交角色草稿| AR[Bun 角色仓储]
+    UP[用户档案中心] -->|提交档案与全局选择| PR[Bun 用户档案仓储]
+    UI[聊天窗口] -->|提交生成| GEN[Bun 聊天生成]
+    AR -->|保存态角色| GEN
+    PR -->|有效用户档案| GEN
+    GEN -->|消息与进度| UI
 ```
 
 - **State (Pinia Stores & Singletons)**:
@@ -524,7 +522,7 @@ graph LR
     - `sessionHistory`: 会话级撤销/重做历史栈。
     - `sessionLifecycle`: 会话创建、删除、切换、收藏等生命周期管理。
   - `isCurrentSessionGenerating`: 确保生成状态指示器仅对当前会话生效，不受后台其他会话生成任务干扰。
-  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时可通过 `loadAgentDetails()` 显式刷新指定智能体。
+  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时`loadAgentDetails()` 优先复用已加载详情；显式导入外部修改走 `refreshAgentFromFile()`。
   - `useUserProfileStore`（来自 `user-profile-manager`）: 用户档案和 `globalProfileId` 的外部数据源。`loadProfiles()` 使用防重复请求的全量加载，`getEffectiveProfile()` 统一封装 Agent 绑定优先、全局默认回退的解析规则。
   - `useChatInputManager`: 会话级输入框草稿与附件状态管理。
   - `useLlmChatUiState`: UI 状态（侧边栏折叠、`currentAgentId` 等）。选择变化会更新最近使用时间，并在聊天上下文中将当前会话绑定到对应 `displayAgentId`。
@@ -594,16 +592,16 @@ graph TD
 
 ### 6.1. 共享 Agent 执行核心
 
-[`runChatOrchestration`](../../backend/chat/execution/chat-orchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`core/execution/types.ts`](../../backend/chat/execution/types.ts)；执行契约测试直接覆盖共享核心。
+[`runChatOrchestration`](../../backend/chat/execution/chat-orchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`execution/types.ts`](../../backend/chat/execution/types.ts)；执行契约测试直接覆盖共享核心。
 
 - 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。取消只标记仍在等待、排队或生成的消息，保留已完成的助手回复和工具结果。
 - 工具请求先挂载并保存等待审批的节点，再进入执行。安全上下文、Agent 权限、派发深度和模型绑定沿现有审批/工具链透传；异步状态保存串行完成后才进入下一轮模型请求。
 - 工具输出、本地媒体和会话分支沿既有格式保存。拒绝、静默或轮次耗尽在工具结果处结束；新一轮响应清空上一轮的推理、token 和请求时间元数据。
 - 核心返回完成、取消或错误结果。审批取消即使以拒绝结果结算，仍按运行信号标记为取消，并保留工具审计。
 
-`executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](../../backend/chat/execution/single-node-executor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
+`executeSingleNode`（[`single-node-executor.ts`](../../backend/chat/execution/single-node-executor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
 
-`core/pipeline/executeContextPipeline.ts` 执行同一份有序处理器列表，日志和错误呈现由宿主注入。`core/pipeline/processors/` 包含全部 11 个生产处理器工厂，`createContextProcessors` 接收每个处理器所需的显式服务；Node 装配使用 `processor-list.ts`，序列化元数据与处理器工厂共用 `processor-catalogue.ts`。原 `context-processors/` 入口注入现有日志、检索、任务、转写、媒体与 Token 服务，并保留原公开导出。全局正则配置来自当前 `PipelineContext.settings`；单节点执行将同一 `AbortSignal` 交给管道，外部服务异步返回后检查取消，拦住迟到的宏、检索、转写和媒体结果。
+后台 [ChatPipelineRuntime](../../backend/chat/pipeline-runtime.ts) 为本轮读取保存态配置并注入服务，[执行器](../../backend/chat/pipeline/executeContextPipeline.ts) 按启用状态与优先级运行处理器。窗口读取目录和预览结果；开发入口见[处理器索引](./docs/architecture/context-processors/README.md)。
 
 `macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
 
@@ -617,17 +615,9 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 请求记录的采集开关与文本预览设置由 Bun 的 `RequestSnapshotSettingsRepository` 保存；分析器使用版本化编辑投影，跨窗口更新保留未保存草稿，冲突时提供原命令重试和重新加载。正式模型执行从同一仓储读取已保存配置，设置文件随配置归档协调。详见 [`data-persistence.md`](./docs/architecture/data-persistence.md#4-请求记录与采集设置)。
 
-为了性能和数据安全，聊天会话、智能体配置和用户档案均采用**分离式存储策略**，但它们的存储所有者不同。
-
-- **会话存储**: `sessions-index.json`（索引，含收藏夹元数据 `favoriteFolders`）+ `sessions/{sessionId}.json`（完整数据）。收藏状态变更仅修改索引层，无需读写会话详情文件，确保高性能。
-  - **选择槽独立写入**: 批量保存内容与索引元信息时不写入 `currentSessionId`；当前会话选择由独立且串行的写入路径提交。切换会话使用单调递增的请求序号识别过期响应，仅最新请求提交选择；删除或清空全部会话时显式清空选择槽。
-- **智能体存储**: 由 Bun 的 Agent 仓储持有，位于 `agent-manager/repository/{agentId}.json`；`agents/{agentId}/agent.json` 用作外部编辑投影，目录继续保存头像和私有资产。`llm-chat` 通过 `useAgentStore` 的命令客户端读取和编辑，保存携带草稿版本；主聊天循环和 Agent 工具权限解析继续迁移。
-  - **全量加载与手动刷新**: `loadAgents()` 读取所有完整智能体，避免索引与详情字段不一致；`refreshAgentFromFile()` 可从磁盘重新读取单个智能体并同步索引元数据。
-  - **历史路径兼容**: 索引和实体读写前执行版本化收敛迁移；跨 WebView 锁保证同一时刻只有一个迁移者，目标有效文件优先，仅补入旧 `llm-chat/agents/` 或 `agents.migrated.bak/` 中缺失的配置与嵌套资产，成功后以完成标记常量时间跳过后续扫描。旧目录只读保留，资产路径解析继续兼容旧 `appdata://llm-chat/agents/...` 协议头。
-- **用户档案存储**: 由 `user-profile-manager` 持有，位于 `user-profile-manager/user-profiles-index.json`（索引，含 `globalProfileId`）+ `user-profile-manager/user-profiles/{profileId}/profile.json`（完整档案），头像与档案文件放在同一专属目录。`loadProfiles()` 会全量读取完整档案。
-  - **历史路径兼容**: 与 Agent 使用同一轻量协调机制，但索引合并规则保留在 `user-profile-manager` 内：目标条目优先、补入旧条目，空或损坏目标索引可从旧索引恢复，详情与头像只补缺失文件。迁移失败不写完成标记并可原地重试；头像解析继续兼容旧 `appdata://llm-chat/user-profiles/...` 协议头。
-
-会话的目录结构、加载过程和历史迁移逻辑详见 [`data-persistence.md`](./docs/architecture/data-persistence.md)；智能体和用户档案的实际读写入口分别见 [`useAgentStorage.ts`](../agent-manager/composables/storage/useAgentStorage.ts) 与 [`useUserProfileStorage.ts`](../user-profile-manager/composables/storage/useUserProfileStorage.ts)。
+- **会话与收藏夹**：[SessionRepository](../../backend/chat/repository.ts) 将消息树、派生索引、收藏夹与回执保存在 `llm-chat/session-repository.sqlite`。旧索引和会话 JSON 用于迁移；窗口各自保留当前会话与阅读位置。外部编辑通过显式导出和重新加载进入仓储，详见[会话持久化](./docs/architecture/data-persistence.md)。
+- **智能体**：[AgentRepository](../../backend/agents/repository.ts) 保存 `agent-manager/repository/{agentId}.json`；`agents/{agentId}/agent.json` 供外部编辑。同目录下的头像与私有资源跟随角色。窗口提交带版本的草稿，生成和工具授权从后台读取保存态。
+- **用户档案**：[UserProfileRepository](../../backend/user-profiles/repository.ts) 将档案与全局选择保存在 `user-profile-manager/repository.json`；每个档案目录里的 `profile.json` 供外部编辑，头像保存在该目录。详见[用户档案架构](../user-profile-manager/ARCHITECTURE.md)。
 
 ---
 

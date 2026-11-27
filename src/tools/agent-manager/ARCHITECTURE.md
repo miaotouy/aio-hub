@@ -1,7 +1,7 @@
 # Agent Manager（智能体大厅）：架构与数据契约
 
-> 状态：Active | 最后更新：2026-11-07
-> 关联模块：`src/tools/llm-chat`（编排与参数类型）、`src/tools/st-worldbook-manager`（世界书导入）、`src/tools/sub-agent`（子智能体配置与内置释出）、`src/tools/knowledge-base`（Knowledge 访问权限）
+> 桌面实现：[角色仓储与后台任务](../../backend/agents/) · [服务装配](../../backend/services.ts) · [主聊天生成](../../backend/chat/generation-runtime.ts) · [子 Agent 调度](../../backend/sub-agents/runtime.ts)
+
 > 相关架构：[模型参数系统](../llm-chat/docs/architecture/model-parameter-system.md) | [工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)
 > 组件明细：[components/README.md](./components/README.md)
 
@@ -9,18 +9,22 @@
 
 ## 1. 模块定位与边界
 
-`agent-manager` 是智能体（`ChatAgent`）实体的唯一属主模块，负责智能体的全生命周期：创建、编辑、复制、删除、导入导出、私有资产管理，以及把配置暴露给 LLM 的工具调用接口。`llm-chat`、`sub-agent` 等模块消费 Agent 数据，但不直接写盘；所有持久化路径由本模块的存储层收口。
+大厅和聊天侧栏共用一份角色配置。改角色名称时，编辑器持有草稿，`useAgentStore` 经 [storage 客户端](./composables/storage/useAgentStorage.ts) 提交 `agents.save`；Bun 的 [AgentRepository](../../backend/agents/repository.ts) 校验保存版本、写入配置并通知窗口重读。主聊天和子 Agent 在后台读取已保存的角色。关闭大厅不会切断这条执行路径。
 
-- **注册入口**：[agent-manager.presentation.ts](./agent-manager.presentation.ts) 声明 `id: "agent-manager"` 的 UI 工具（路由 `/agent-manager`，组件 `AgentManager.vue`）。该入口只登记展示。`agentManagementService` 的工具方法保留为后续后台迁移来源，当前未加入后台工具目录。
-- **数据契约属主**：`types/agent.ts`（`ChatAgent`、`SubAgentConfig`、`AgentAsset` 等）与 `types/agentImportExport.ts`（`ExportableAgent`、`AgentExportFile`、`ParsedAgentImportBundle` 等）。运行时类型和默认值已迁到 `src/shared/agents/types.ts`，原入口继续导出；`store` 继续导出导入导出类型。
-- **存储根**：`getAppConfigDir()` 返回的应用数据根目录下的 `agent-manager/`，不直接调用 `appDataDir()`。
+| 要改什么 | 从哪里入手 |
+| --- | --- |
+| 大厅、编辑页、分类、从角色开聊 | [页面注册](./agent-manager.presentation.ts)、[大厅](./AgentManager.vue)与 [Pinia 编辑状态](./stores/agentStore.ts) |
+| 角色字段、默认值与读写契约 | [共享角色定义](../../shared/agents/types.ts)、[仓储 RPC](../../shared/runtime/agents.ts)；两个桌面宿主使用同一份后台实现 |
+| 复制角色、导入或升级角色卡、导出角色包 | 窗口预检文件、收集选项；后台 [复制](../../backend/agents/copies.ts)、[导入](../../backend/agents/imports.ts)、[导出](../../backend/agents/exports.ts) 各自负责执行并返回任务结果 |
+| 上传私有资源、释出预设资产、生成资源描述 | [私有资源](../../backend/agents/private-assets.ts)、[内置资产](../../backend/agents/preset-assets.ts)、[资产描述](../../backend/agents/asset-descriptions.ts)；资产选择和预览保留在窗口 |
+| 聊天时使用角色 | [主聊](../../backend/chat/generation-runtime.ts)使用保存态配置生成回复；[子 Agent](../../backend/sub-agents/runtime.ts)负责派单与投递。模型可调用的方法以[后台服务装配](../../backend/services.ts)为准 |
 
 ## 2. 分层结构
 
 ```
 AgentManager.vue            主页面：列表、搜索、分类过滤、一键开聊
-├── stores/agentStore.ts    Pinia（llmChatAgent）：状态中心 + 编排导入导出
-│   ├── services/*          导入导出、迁移、资产、Agent 管理方法（纯业务）
+├── stores/agentStore.ts    Pinia（llmChatAgent）：编辑投影、草稿与任务提交
+│   ├── services/*          导入预检、后台任务客户端、旧窗口管理方法
 │   └── composables/storage/useAgentStorage.ts   Bun 仓储命令客户端
 └── components/
     ├── management/         生命周期对话框（创建/编辑/升级/迷你列表）
@@ -118,7 +122,7 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 
 原生导入通过 `importPresetMessage` 校验和迁移正文结构，保留普通正文、公共片段和全部备选中的原始文本。酒馆宏转换在酒馆角色卡与预设解析入口执行。
 
-另有文本导入通道：`agentManagementService.import_agent_from_text` 接受 YAML/JSON 文本（自动识别 `AIO_Agent_Export` 包裹）。
+旧窗口注册器还保留 YAML/JSON 文本导入实现；它与大厅的后台文件导入任务分开，执行范围见第 7 节。
 
 ## 5. 资产与跨域迁移
 
@@ -193,23 +197,11 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 编辑页「输出与显示」中的 `streamEffect` 随 Agent 配置保存，支持六种动效、`none`（关闭）和 `inherit`（跟随聊天全局）。旧 Agent 缺少该字段时默认继承；编辑表单加载时也回落为跟随全局，切换编辑对象时重置。消息渲染使用消息绑定 Agent 的配置，截图模式统一关闭；全局节点进入动画开关与系统减少动态效果偏好继续生效。
 
-## 7. Agent 工具调用接口
+## 7. 大厅操作与模型可调用方法
 
-[agentManagementService.ts](./services/agentManagementService.ts) 提供路径式（field path）配置操作方法，供 LLM 经工具调用管理智能体（读取/导出面向 Agent 输出 YAML，底层存储保持 JSON）：
+大厅的导入、导出、复制、私有资源变更等任务在 Bun 中注册，方法标记为 `agentCallable: false`。大厅可以提交这些任务；对话模型收到的工具清单会过滤它们。以[复制任务声明](../../backend/agents/copies.ts)和[后台工具发现](../../backend/tools/discovery.ts)为例。
 
-| 方法                                                                   | 能力                                                                                  |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `list_agents` / `search_agents`                                        | 摘要列表与关键词搜索（支持 `category:` / `tag:` 过滤）                                |
-| `read_agent_config` / `export_agent_as_text`                           | 按 section 或全量读取，剥离系统字段与默认压缩提示词                                   |
-| `set_agent_field`                                                      | 路径式写入，支持 `array[0]` 与 `array[id=xxx]` 定位、值类型自动推断、缺失中间节点创建 |
-| `find_replace_in_presets`                                              | 预设消息内容查找替换（支持正则）                                                      |
-| `add_preset_message` / `delete_preset_message` / `move_preset_message` | 预设消息增删与按 `before:/after:` 语法移动（保护 `chat_history` 锚点）                |
-| `import_agent_from_text`                                               | YAML/JSON 文本创建智能体                                                              |
-
-安全边界：
-
-- 字段黑名单 `id` / `createdAt` / `lastUsedAt` / `avatarHistory` 禁止修改；
-- `toolCallConfig` 及其子路径被标记为安全敏感路径（`getAgentFieldSecurityPolicy` 返回 `approve`），修改需一次**不可被当前自动批准配置绕过**的本地独立确认，以阻断静默提权链；策略归属见[工具审批仲裁架构](../../../docs/architecture/tool-approval-arbitration.md)。
+旧 [llm-chat 注册器](../llm-chat/llm-chat.registry.ts) 仍引用 [agentManagementService](./services/agentManagementService.ts)，里面能找到 `list_agents`、`set_agent_field`、预设查找替换和文本导入等实现。这组窗口方法尚未注册为桌面后台的角色管理工具。要查模型怎样寻找可受派的角色、派活或续聊，应看已注册的 [sub-agent 工具](../../backend/sub-agents/tool.ts)。
 
 ## 8. 相关文档
 

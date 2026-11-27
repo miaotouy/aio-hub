@@ -1,8 +1,6 @@
 # Tool Calling: 架构与开发者指南
 
-> 2026-11-07 施工更新：桌面目录、Agent 工具定义与运行上下文由 Bun 提供，执行入口提交后台持久任务；Agent 仓储已迁入后台，展示通过 `.presentation.ts` 注册。主聊天循环、动态插件和完整任务中心继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
-
-> 最后更新：2026-11-12
+> 生产链路：[聊天工具循环](../../backend/chat/tool-cycle-runtime.ts) 解析模型调用，[后台工具运行时](../../backend/tools/runtime.ts) 持有任务、审批和结果。可用方法从[服务装配](../../backend/services.ts)进入[后台发现目录](../../backend/tools/discovery.ts)。窗口的测试页面、任务卡和审批弹窗使用同一套后台服务。
 
 本文档描述 `tool-calling` 模块的内部架构、设计理念与数据流，为后续开发和维护提供清晰指引。
 
@@ -206,11 +204,11 @@ path2:「始」src/main.ts「末」
 
 #### 4.2.4. 解析机制
 
-解析器 ([`parseToolRequests()`](core/protocols/vcp-protocol.ts:268)) 的工作流程：
+解析器 ([`parseToolRequests()`](../../shared/tool-calling/vcp-protocol-core.ts)) 的工作流程：
 
 1. **代码块隔离**：使用复合正则扫描全文，自动跳过 Markdown 代码块（` ``` `）和行内代码，防止解析到示例代码中的伪请求。
 2. **块提取与坏块恢复**：定位非代码块区域的 `<<<[TOOL_REQUEST]>>>` ... `<<<[END_TOOL_REQUEST]>>>` 块；标准块在结束标记前遇到新的请求起始标记时会丢弃当前坏块并从新标记恢复扫描，避免把两个请求合并。`TOOL_REQUEST_ESCAPE` / `END_TOOL_REQUEST_ESCAPE` 归属转义字面量，独立出现时按普通文本保留；请求恢复仅以新的标准 `TOOL_REQUEST` 为起点。`「始ESCAPE」...「末ESCAPE」` 参数值转义围栏内的请求标记属于转义内容，扫描块边界时会整段跳过，不会触发坏块恢复（与 VCPToolBox `_findBlockEnd` 语义一致）。该边界规则由 [`findVcpBlockBoundary()`](../../utils/vcpBlockBoundary.ts) 复用到执行解析和富文本 Tokenizer。已定位结束标记时，候选起点只搜索其前方，并保留跨边界标记的完整匹配范围；先出现的 ESCAPE 值继续整段跳过后重新定位边界。
-3. **参数提取** ([`parseSingleToolRequest()`](core/protocols/vcp-protocol.ts:86))：
+3. **参数提取** ([`parseSingleToolRequest()`](../../shared/tool-calling/vcp-protocol-core.ts))：
    - 使用正则 `([a-zA-Z0-9_-]+):\s*「始」([\s\S]*?)「末」` 提取键值对。
    - **转义还原**：完整提取 `「始ESCAPE」...「末ESCAPE」` 参数后，通过 `src/utils/vcpEscapedLiterals.ts` 还原转义请求标记与参数定界符，供执行和展示共用；保留原始请求文本。普通参数及 `exp` 参数沿用原值。
    - **容错处理**：检测未闭合的 `「始」` 标记并尝试提取。
@@ -219,7 +217,7 @@ path2:「始」src/main.ts「末」
 
 #### 4.2.5. 工具定义生成
 
-[`generateToolDefinitions()`](core/protocols/vcp-protocol.ts:112) 为每个 `agentCallable` 方法生成一个定义块，包含：
+[`generateToolDefinitions()`](../../shared/tool-calling/vcp-protocol-core.ts) 为每个 `agentCallable` 方法生成一个定义块，包含：
 
 - `tool_name`: 工具显示名称
 - `command`: 方法命令名（优先使用 `protocolConfig.vcpCommand`，回退到 `method.name`）
@@ -266,7 +264,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 ### 4.4. 解析器 (`core/parser.ts`)
 
-[`parseToolRequests()`](core/parser.ts:12) 是一个薄封装层：
+[`parseToolRequests()`](core/parser.ts) 是一个薄封装层：
 
 - 委托给协议的 `parseToolRequests()` 实现
 - 添加统一的错误处理（解析失败时回退为空数组，不中断流程）
@@ -295,7 +293,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 ### 4.6. 引擎 (`core/engine.ts`)
 
-[`processToolCallCycle()`](core/engine.ts:30) 编排完整的工具调用周期：
+[`processToolCallCycle()`](core/engine.ts) 编排完整的工具调用周期：
 
 ```typescript
 async function processToolCallCycle(assistantText, options): Promise<ToolCallCycleResult> {
@@ -311,13 +309,13 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 }
 ```
 
-[`formatResultsForContext()`](core/engine.ts:20) 将执行结果格式化为可注入上下文的文本（委托给协议实现）。
+[`formatResultsForContext()`](core/engine.ts) 将执行结果格式化为可注入上下文的文本（委托给协议实现）。
 
 ## 5. 组合层 (Composable)
 
 ### 5.1. `useToolCalling()`
 
-[`useToolCalling()`](composables/useToolCalling.ts:11) 是面向消费者（如 `llm-chat`）的统一入口，封装了所有核心能力：
+[`useToolCalling()`](composables/useToolCalling.ts) 供窗口测试与预览调用；正式聊天在后台装配工具循环。窗口接口包括：
 
 | 方法                                              | 说明                       |
 | ------------------------------------------------- | -------------------------- |
@@ -327,51 +325,13 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 | `getDiscoveredMethods(filter?)`                   | 获取已发现的可调用方法列表 |
 | `hasToolCallingEnabled(config)`                   | 检查工具调用是否启用       |
 
-内部维护了单例的 [`toolDiscovery`](composables/useToolCalling.ts:8) 服务和 [`defaultProtocol`](composables/useToolCalling.ts:9) 实例。
+内部维护了单例的 [`toolDiscovery`](composables/useToolCalling.ts) 服务和 [`defaultProtocol`](composables/useToolCalling.ts) 实例。
 
 ## 6. 与 LLM Chat 的集成
 
-工具调用模块与 `llm-chat` 的集成点：
-
-```mermaid
-sequenceDiagram
-    participant User as 用户
-    participant Chat as llm-chat
-    participant TC as tool-calling
-    participant LLM as LLM API
-    participant Tool as 目标工具
-
-    Note over Chat: 构建上下文阶段
-    Chat->>TC: generateToolsPrompt({ agent })
-    TC-->>Chat: 工具定义 Prompt 文本
-    Chat->>Chat: 将工具定义注入 System Prompt
-
-    Note over Chat,LLM: 对话阶段
-    User->>Chat: 发送消息
-    Chat->>LLM: 发送请求（含工具定义）
-    LLM-->>Chat: 回复（可能含 TOOL_REQUEST 块）
-
-    Note over Chat,TC: 工具调用阶段（可能多轮迭代）
-    Chat->>TC: processCycle(assistantText, config)
-    TC->>TC: parseToolRequests()
-    TC->>Tool: 执行方法
-    Tool-->>TC: 返回结果
-    TC-->>Chat: ToolCallCycleResult
-
-    Chat->>TC: formatCycleResults(results)
-    TC-->>Chat: 格式化的结果文本
-    Chat->>Chat: 将结果追加到上下文
-    Chat->>LLM: 继续对话（携带工具结果）
-    LLM-->>Chat: 最终回复
-    Chat-->>User: 展示结果
-```
-
-**关键集成点**：
-
-1. **Prompt 注入**: `llm-chat` 的 `tools`／`tool_context` 宏通过后台发现取得已保存 Agent 的工具定义和运行上下文；`generateToolsPrompt()` 同样提供异步客户端入口。
-2. **响应处理**: `llm-chat` 在收到 LLM 完整回复后，调用 `processCycle()` 检测并执行工具调用。
-3. **迭代循环**: 如果存在工具调用，将结果格式化后追加到上下文，再次请求 LLM，直到无工具调用或达到 `maxIterations`。
-4. **元数据记录**: 工具调用的请求和结果会记录在消息节点的 `metadata.toolCallsRequested` 和 `metadata.toolCall` 中；来源、实际策略、降级原因等审计信息写入 `resultMetadata`。
+1. **准备工具**：[后台发现服务](../../backend/tools/discovery.ts) 过滤已注册方法与角色授权，提供本轮可用的方法。按渠道和角色配置生成原生函数声明，或为 VCP 文本协议提供工具说明。
+2. **受理调用**：[聊天工具循环](../../backend/chat/tool-cycle-runtime.ts) 把模型的调用关联到发起它的会话与生成。[任务运行时](../../backend/tools/runtime.ts) 负责受理、审批、执行和返回结果；需要人工决定时窗口显示审批请求。
+3. **继续回答**：[聊天编排](../../backend/chat/execution/chat-orchestrator.ts) 将工具结果写回对应分支，再决定是否开始下一轮模型请求。窗口根据后台投影显示进度与消息。
 
 桌面聊天的「模型原生」覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini generateContent。后台从同一份已启用的方法目录生成函数声明，模型返回结构化调用后转入共用的审批与执行链。调用、结果和 Provider 重放数据成组保存在工具节点上；同一渠道和模型重新打开会话后按原顺序回传。启用方式及后续协议范围见[原生工具调用计划](../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md#第-1-批实现记录)。
 
@@ -398,13 +358,13 @@ sequenceDiagram
 
 - 支持手动指定 `toolId_methodName` 或从工具库加载
 - 双模式参数编辑：**表单模式**（根据参数元数据自动生成控件）和 **JSON 模式**（代码编辑器）
-- 直接调用 [`executeToolRequests()`](core/executor.ts:156) 执行方法
+- 直接调用 [`executeToolRequests()`](core/executor.ts) 执行方法
 - 展示执行结果（状态、耗时、返回值），保留最近 10 条历史
 
 ### 7.3. 解析器验证 (ParserPane)
 
 - 提供文本输入区域，可粘贴包含 VCP 请求块的 LLM 回复
-- 调用 [`parseToolRequests()`](core/parser.ts:12) 进行解析
+- 调用 [`parseToolRequests()`](core/parser.ts) 进行解析
 - 可视化展示解析出的请求列表（工具名、参数）
 
 ## 8. 类型定义
@@ -461,19 +421,16 @@ interface ToolCallingProtocol {
 
 ### 8.3. 上游类型依赖
 
-- [`MethodMetadata`](../../services/types.ts:18): 方法元数据（名称、描述、参数、agentCallable 标记等）
-- [`MethodParameter`](../../services/types.ts:7): 方法参数定义（名称、类型、必填、默认值等）
-- [`ToolRegistry`](../../services/types.ts:92): 工具注册接口（id、getMetadata 等）
+- [`MethodMetadata`](../../services/types.ts): 方法元数据（名称、描述、参数、agentCallable 标记等）
+- [`MethodParameter`](../../services/types.ts): 方法参数定义（名称、类型、必填、默认值等）
+- [`ToolRegistry`](../../services/types.ts): 工具注册接口（id、getMetadata 等）
 - [`ToolCallConfig`](../../shared/agents/types.ts): 共享智能体工具调用配置
 
 ## 9. 扩展指南
 
 ### 9.1. 添加新协议
 
-1. 在 `core/protocols/` 下创建新文件，实现 [`ToolCallingProtocol`](../../shared/tool-calling/protocol.ts) 接口
-2. 在 [`discovery.ts`](core/discovery.ts:22) 的 `SUPPORTED_PROTOCOLS` 中注册
-3. 在 [`useToolCalling.ts`](composables/useToolCalling.ts:12) 的 `resolveProtocol()` 中添加路由
-4. 扩展 `ToolCallConfig.protocol` 类型定义
+文本协议的数据契约见 [ToolCallingProtocol](../../shared/tool-calling/protocol.ts)，现有 VCP 的定义生成、调用解析和结果格式化在[共享协议实现](../../shared/tool-calling/vcp-protocol-core.ts)。增加协议时需检查[生产工具循环](../../backend/chat/tool-cycle-runtime.ts)如何选择和执行它，再接入窗口测试页。
 
 ### 9.2. 让工具方法可被 Agent 调用
 
@@ -507,7 +464,7 @@ interface ToolCallingProtocol {
 
 ### Agent 私有资产任务
 
-`agent-assets.import/remove` 统一处理普通私有资源的上传和系统回收站删除，均为用户专用持久任务。路径／列表／有界内容读取以及进程内分块接收使用查询；单资产上限 256 MiB，File 输入按 2 MiB 分块传送。窗口保留原操作身份并观察结果，接收状态不明时保留已交接输入直至后台领取或过期。取消后沿 `tools.cancelAndDrain` 获取物理收尾后的已保存路径或已删除列表，再更新原 Agent 编辑草稿。资源发布复用文件日志及恢复确认，媒体解码与回收站保留为宿主叶子操作。
+`agent-assets.import/remove` 是用户专用持久任务。窗口将原生选择的文件按路径提交，剪贴板或拖放得到的内存文件先写入专用暂存，再将路径交给后台。后台负责导入命名、发布和删除，窗口按回执更新编辑状态；细节见[角色私有资产](../agent-manager/ARCHITECTURE.md#55-后台私有资源所有者)。
 
 `agent-assets.restore` 提供独立的包内资源恢复任务，复用同一上传预留与持久任务边界。后台验证清单和输入范围，按显式资源字段选择成员，去重发布到新的批次目录，并返回目录及原值校验补丁。原配置和已有文件继续保留；窗口只把补丁应用到受理前快照。任务摘要关闭，取消排空后保留已发布资源，未完成现场复用文件恢复确认。普通导入与升级通过 `agent-imports.import` 统一编排，直接复用后台资源发布能力，配置补丁在后台应用。
 

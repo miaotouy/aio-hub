@@ -1,6 +1,6 @@
 # Agent 内置资产扩展 (Agent Assets Extension) 功能说明
 
-本文档描述了 Agent Manager 持有的 Agent 专属资产，以及 LLM Chat 中的引用协议和渲染机制。
+本文档描述了 Bun 后台管理的角色私有资产，以及 LLM Chat 中的引用协议和渲染机制。
 
 ## 1. 核心概念
 
@@ -13,7 +13,7 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 资产存储在 Agent 的私有目录下，确保数据的独立性：
 
 - **路径**: `appdata://agent-manager/agents/{agent_id}/assets/`
-- **管理**: 用户可以通过 `AgentAssetsManager.vue` 界面进行资产的上传、删除、重命名和分组。
+- **管理**: 窗口的 [AgentAssetsManager](../../../agent-manager/components/assets/AgentAssetsManager.vue) 展示资源与分组；导入、删除与恢复由后台 [AgentPrivateAssets](../../../../backend/agents/private-assets.ts) 执行。角色复制和导入导出也使用后台资产服务，详见[角色架构](../../../agent-manager/ARCHITECTURE.md)。
 
 ### 2.2 数据模型 (`AgentAsset`)
 
@@ -34,8 +34,8 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 1.  **正则匹配**: 渲染器识别消息中的 `agent-asset://` 链接。
 2.  **资产检索**: 根据 `agentId` 和协议中的 `group`/`id` 查找对应的 `AgentAsset` 记录。
-3.  **物理转换**: 调用 `agentAssetUtils.getAssetInternalUrl` 将虚拟协议转换为 Tauri 可识别的 `asset://` 协议路径。
-4.  **安全渲染**: 最终转换为浏览器可加载的真实 URL（如 `https://asset.localhost/...`）。
+3.  **物理转换**: 窗口的 `resolveAgentAssetUrlSync` 匹配资产后，通过缓存的数据根目录拼出本地路径。
+4.  **安全渲染**: `convertAgentAssetToUrl` 通过平台 `convertFileSrc` 生成当前桌面宿主可显示的 URL。
 
 ## 4. LLM 交互机制
 
@@ -62,5 +62,5 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 ## 6. 开发参考
 
 - **协议转换**: `src/tools/agent-manager/utils/agentAssetUtils.ts`
-- **宏实现**: `src/tools/llm-chat/macro-engine/macros/assets.ts`
+- **宏实现**: [后台资产宏](../../../../backend/chat/macro-engine/macros/assets.ts)
 - **UI 组件**: `src/tools/agent-manager/components/assets/AgentAssetsManager.vue` (管理), `MessageContent.vue` (渲染)

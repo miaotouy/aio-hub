@@ -1,6 +1,6 @@
 # 转写与文本提取器 (`transcription-processor`)
 
-源码：[`transcription-processor.ts`](../../../core/context-processors/transcription-processor.ts)
+源码：[`transcription-processor.ts`](../../../../../backend/chat/pipeline/processors/transcription-processor.ts)
 
 ## 基本信息
 

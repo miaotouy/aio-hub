@@ -1,6 +1,6 @@
 # 正则处理器 (`regex-processor`)
 
-源码：[`regex-processor.ts`](../../../core/context-processors/regex-processor.ts)
+源码：[`regex-processor.ts`](../../../../../backend/chat/pipeline/processors/regex-processor.ts)
 
 ## 基本信息
 

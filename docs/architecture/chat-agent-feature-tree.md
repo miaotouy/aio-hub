@@ -5,9 +5,9 @@
 ```text
 AIO Hub · Chat 与 Agent
 ├─ 1. 聊天工作区：组织会话、写消息、在对话视图与高级树图视图间切换、分享记录；Chat 设置含 18 个内置分区
-├─ 2. 智能体大厅：做角色、配模型、编排预设、管理私有资源
-├─ 3. 上下文与记忆：决定这轮模型读到哪些材料
-├─ 4. 工具与技能：决定 Agent 能用什么、由谁执行、何时问人
+├─ 2. 智能体大厅：做角色、配模型、选开场、编排预设、管理私有资源与升级角色卡
+├─ 3. 上下文与记忆：沿分支读历史与状态，召回记忆、查资料、压缩前情
+├─ 4. 工具与技能：授权与审批、加载技能；在对话中改网页、连续改图
 ├─ 5. 子 Agent 协作：派活、续聊、介入、收结果
 ├─ 6. 消息与角色内容渲染：HTML 与 Markdown 混排、流式 HTML 沙盒页面、代码与图表、角色样式、专用消息块
 ├─ 7. 桌面共用基建：悬浮多窗口、后台生成、会话存储、AI 渠道与模型元数据、全局去重资产库、媒体与诊断
@@ -95,6 +95,11 @@ flowchart TD
 
 入口：[聊天主页](../../src/tools/llm-chat/LlmChat.vue) · [输入工具栏](../../src/tools/llm-chat/components/message-input/toolbar/inputToolbarActions.ts) · [侧栏标签注册](../../src/tools/llm-chat/components/workspace/panelDefinitions.ts) · [聊天手册](../user-guide/tools/llm-chat/index.md)。
 
+### 输入框里的快捷操作，以及两种找消息的方式
+
+- **给不同角色配不同的输入按钮。** 快捷栏合并全局、当前 Agent 和当前用户档案关联的操作组，同一组只出现一次。比如给校对角色配一个「润色选段」：选中半段草稿时，模板只处理并替换选区；没有选区时处理整份草稿。结果可以留在输入框供人修改，也可以按该按钮的配置直接发送。见[操作组从哪里来](../../src/tools/llm-chat/composables/input/useActiveQuickActionSets.ts)和[模板怎样改写草稿](../../src/tools/llm-chat/stores/messageInputStore.ts)。
+- **记得哪句话，忘了是哪次聊的。** 从会话侧栏搜已保存会话的标题、节点正文和思考文本，能找到其他分支里的内容；切到智能体侧栏，搜的是角色名称、描述和预设消息。已经打开目标对话时，用输入工具栏的「搜索聊天记录」就能在当前显示的消息里按用户／助手筛选，回车跳到命中处。见[侧栏搜索范围](../../src/tools/llm-chat/docs/architecture/search-system.md)和[对话内查找](../../src/tools/llm-chat/components/search/ChatSearchPanel.vue)。
+
 ### Chat 设置：18 个内置分区
 
 设置弹窗可按关键词找选项。下表沿用界面的分区名与顺序；插件贡献的分区另行合并，部分选项会随当前模式展开。
@@ -130,9 +135,14 @@ flowchart TD
 | 预设与消息编排 | 编辑、排序和分组预设消息；用历史锚点、深度或相对位置放置内容；一条预设内可组织公共片段与可选版本。角色规则还可使用世界书、宏、会话变量、正则和虚拟时间线。  |
 | 模型与能力     | 绑定渠道和模型，配置生成参数、输出表现、工具方法、技能、知识库权限与 Recall 思绪集；单独决定这个角色能否被其他 Agent 派活，以及受派时用谁的模型。           |
 | 私有资产       | 管理头像、角色图片等资源，分组、描述，在预设或消息中通过宏引用。复制角色时连同私有资源复制，便于独立修改副本。                                              |
-| 管理与交换     | 大厅里创建、检索、编辑、复制、导入和导出；AIO 角色包可携带配置和资产，也支持 SillyTavern 角色卡。Agent 管理工具还能按授权读写配置、查找替换和调整预设消息。 |
+| 管理与交换     | 大厅里创建、检索、编辑、复制、导入和导出；AIO 角色包可携带配置和资产，也支持 SillyTavern 角色卡。大厅将复制、导入和导出交给后台任务执行。 |
 
 入口：[智能体大厅与导入导出契约](../../src/tools/agent-manager/ARCHITECTURE.md) · [角色编辑手册](../user-guide/tools/llm-chat/agents/editor-guide.md) · [用户档案](../user-guide/tools/llm-chat/user-profiles.md)。
+
+### 一张角色卡从试开场到换新版
+
+- **先挑开场，再开始记历史。** 桌面新会话把角色的多个开场白放成根节点下的兄弟分支，先选中默认开场。在还没正式开聊时换角色，可以换掉这组待选开场；发出首条消息后，开场白成为会话历史。见[桌面开场白与分支](../../src/tools/llm-chat/services/greetingService.ts)和[发送时固定开场](../../src/backend/chat/message-input.ts)。
+- **作者发了新版，使用者可以保留自己的配置。** 在角色升级弹窗选合并，会保留本地名称、头像和模型，更新提示词、参数、规则及随包资源；选「完全替换」则采用导入配置，延续原角色身份与使用记录，空缺的模型字段沿用本地值。见[升级选项](../../src/tools/agent-manager/components/management/AgentUpgradeDialog.vue)与[后台导入](../../src/backend/agents/imports.ts)。
 
 ## 3. 上下文与记忆：一轮请求读什么
 
@@ -144,14 +154,28 @@ flowchart TD
 
 入口：[后台管道处理器](../../src/backend/chat/pipeline/processors) · [统一检索](../../src/tools/retrieval/ARCHITECTURE.md) · [上下文轨迹](../../src/tools/llm-chat/docs/architecture/context-trajectory.md)。
 
+### 三种会改变下一轮回答的操作
+
+| 操作 | 下一轮会读到什么 |
+| --- | --- |
+| 从剧情分岔前换条路 | 作者可以在角色里定义体力等会话变量，让剧情消息记下加减，再在提示词里取当前值。组装请求时，处理器沿选定路径找最近的变量快照，再逐条应用后续变化。因此「受伤」分支扣掉的体力不会带到另一条「躲开」分支。[角色变量编辑](../../src/tools/agent-manager/components/agent-editor/sections/SessionVariableSection.vue) · [按消息回放变量](../../src/backend/chat/pipeline/processors/variable-processor.ts) |
+| 明确要求「查这几个资料库再回答」 | 从输入框勾选当前角色可用的 Knowledge 库，选择搜索，或在获授权时选择「研究任务」。发送后后台先执行查询，在会话留下可查看的工具记录；研究结果会带上证据、引用和仍有的空缺，再交给模型作答。与按角色配置自动召回思绪相比，这条路由用户为本条消息点名材料范围。[资料库选择器](../../src/tools/llm-chat/components/message-input/KnowledgeReferencePanel.vue) · [查询与结果写回](../../src/backend/chat/knowledge-reference.ts) |
+| 聊久了，指定一段前情做摘要 | 在角色中启用上下文压缩后，可以按 Token 或消息数量自动触发，也可以从消息菜单选「压缩到此处」。摘要作为新节点接到消息树里，原消息仍可回看；后续沿这条路径生成时用摘要承接前情，所选范围之后的消息仍保留在摘要节点下面。[范围选择与树变换](../../src/backend/chat/execution/context-compressor.ts) · [手动与自动压缩](../../src/tools/llm-chat/docs/architecture/context-compression.md) |
+
 ## 4. 工具与技能：从模型提出调用到拿到结果
 
 - **工具目录与角色授权**：内置工具、插件能力、已接入的外部工具按方法登记，角色选择开放范围。文件操作、资料检索、网页提取、画布、媒体生成等是能力提供方，各自维护业务逻辑。
 - **工具循环**：根据渠道与 Agent 配置投递原生函数或 VCP 文本工具，解析调用、审批、执行、把结果配回原调用，再让模型继续回答。VCP 还支持上游自管及混合模式；混合时本地 AIO 方法由 AIO 执行，上游工具交给 VCP。
-- **审批与介入**：角色可配置审批策略；规则、JEV 或普通 LLM 可参与仲裁，需要人工决定时挂起并展示请求。批准后接着原任务运行，审计保留判定依据。修改角色自身工具权限等敏感操作有独立确认。
+- **审批与介入**：角色可配置审批策略；规则、JEV 或普通 LLM 可参与仲裁，需要人工决定时挂起并展示请求。批准后接着原任务运行，审计保留判定依据。
 - **技能**：通过 Skill Manager 给角色绑定技能。先让模型看到技能摘要，需要时再读说明、资源或使用技能提供的脚本，避免每轮塞入整套材料。
 
 入口：[工具运行与执行归属](../../src/tools/tool-calling/ARCHITECTURE.md) · [技能集成](agent-tool-skill-integration.md) · [审批仲裁](tool-approval-arbitration.md) · [VCP 连接器](../../src/tools/vcp-connector/ARCHITECTURE.md)。
+
+### Agent 做出的东西，下一轮怎样接着改
+
+**改网页：从聊天输入框绑定一个 Web 画布。** 例如让角色改首页标题：在输入区新建或选择画布，绑定保存在当前 Agent 上。启用画布工具后，角色能从上下文看到项目名、入口文件和目录，再按需要读文件、提交改动。你可以在预览窗口先看待批准的效果；批准后才写入项目文件。预览页如果报错，角色还能按配置读到当前版本的错误，继续修。这里改动的是一套可反复打开的项目文件；第六支的 HTML 沙盒展示的是某条消息里的页面。[输入区绑定与预览](../../src/tools/llm-chat/components/message-input/MiniCanvasControl.vue) · [画布读写与审批](../../src/backend/canvas/tool.ts) · [预览错误回到上下文](../../src/backend/canvas/runtime-tool.ts)。
+
+**改图片：沿同一分支引用上一版成品。** 给角色配置生图工具后，可以让它参考前面发过的图片生成新版。成品进入全局资产库，并显示在工具消息里；下一条说「沿用上一版构图」时，角色可以把那张成品作为参考图，无需用户下载再上传。聊天中能看到成品，是否自动把图发回模型由角色的回送设置决定。即使只回送资产编号，启用了「查看图片」的角色仍可按编号检查细节，能读到图像还是转写取决于聊天模型与转写配置。[媒体工具与参考图](../../src/backend/media-generation/tool.ts) · [聊天改图与查看图片](../../src/tools/media-generator/ARCHITECTURE.md)。
 
 ## 5. 子 Agent 协作：一次派单和一段子对话分开管理
 
@@ -226,5 +250,7 @@ flowchart TD
 ## 8. 移动端范围
 
 移动端已接通“导入桌面角色卡／角色包 → 选择角色与模型 → 用开场白开始会话 → 沿分支继续聊”。还包括用户档案注入、预设与动态锚点、世界书、角色正则、Token 统计、附件引用和流式富文本阅读。移动端正文支持 Markdown、代码复制、KaTeX、Mermaid、思考折叠和受管媒体；原始 HTML 按文本显示。角色私有资产与全局聊天附件分开管理。桌面的悬浮窗口、子 Agent 调度、工具审批以及 Knowledge／Recall 高级配置在本图中按桌面能力列示；移动端覆盖情况以各自模块为准。
+
+手机上也能保留两种回答：对一条助手回复点「续写」，会复制原文到同级新分支，再把续写接在副本上，旧回答留在原分支。聊天中切换角色只变更当前会话绑定；先前消息仍保留原作者，后续回复使用新角色。[续写如何建立分支](../../mobile/src/tools/llm-chat/composables/useNodeManager.ts) · [会话角色绑定](../../mobile/src/tools/llm-chat/services/agentSessionService.ts)。
 
 入口：[移动端聊天](../../mobile/src/tools/llm-chat/ARCHITECTURE.md) · [移动端智能体管理](../../mobile/src/tools/agent-manager/ARCHITECTURE.md)。

@@ -1,0 +1,2335 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat 与 Agent 功能图谱 · AIO Hub</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --canvas: #101517;
+        --panel: #161b1e;
+        --line: #30383b;
+        --muted: #a0abae;
+        --ink: #eef2ee;
+        --accent: #c6eb95;
+        --mono: ui-monospace, Consolas, monospace;
+        font:
+          14px/1.5 system-ui,
+          'Microsoft YaHei UI',
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        border: 0;
+        background: none;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .shell {
+        height: 100vh;
+        height: 100dvh;
+        display: grid;
+        grid-template: 58px minmax(0, 1fr) / clamp(235px, 19vw, 288px) minmax(0, 1fr);
+      }
+      header {
+        grid-column: 1/-1;
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 17px;
+        font-weight: 730;
+        letter-spacing: -0.045em;
+      }
+      .brand svg {
+        color: var(--accent);
+      }
+      header .section {
+        border-left: 1px solid var(--line);
+        padding-left: 14px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .folio {
+        margin-left: auto;
+        font: 11px var(--mono);
+        letter-spacing: 0.13em;
+        color: var(--muted);
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background: var(--panel);
+        border-right: 1px solid var(--line);
+        padding: 24px 16px 14px;
+      }
+      .kicker {
+        font: 11px var(--mono);
+        letter-spacing: 0.15em;
+        color: var(--accent);
+      }
+      h1 {
+        margin: 6px 0 20px;
+        font-size: 26px;
+        font-weight: 620;
+        letter-spacing: -0.055em;
+      }
+      form {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        background: var(--canvas);
+        border: 1px solid var(--line);
+        padding: 0 10px;
+        border-radius: 5px;
+      }
+      form:focus-within {
+        border-color: var(--accent);
+      }
+      form svg {
+        flex: none;
+        color: var(--muted);
+      }
+      input {
+        width: 100%;
+        min-width: 0;
+        background: none;
+        border: 0;
+        padding: 9px 0;
+        font-size: 13px;
+      }
+      input:focus-visible {
+        outline: none;
+      }
+      .list-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 25px 3px 8px;
+      }
+      h2 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .summary {
+        color: var(--muted);
+        font: 11px var(--mono);
+        white-space: nowrap;
+      }
+      .choices {
+        list-style: none;
+        padding: 2px;
+        margin: 0;
+        overflow: auto;
+        scrollbar-width: thin;
+        min-height: 0;
+      }
+      .choices button {
+        width: 100%;
+        text-align: left;
+        display: grid;
+        align-items: baseline;
+        grid-template-columns: 8px minmax(0, 1fr) auto;
+        gap: 10px;
+        padding: 10px 5px;
+        font-size: 13px;
+        border-bottom: 1px solid #ffffff0d;
+      }
+      .choices button::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--branch);
+        align-self: start;
+        margin-top: 7px;
+      }
+      .choices button:hover,
+      .choices button[aria-current] {
+        background: #ffffff09;
+      }
+      .choices small {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .marker {
+        color: var(--muted);
+        font: 11px var(--mono);
+      }
+      .total {
+        margin-top: auto;
+        padding: 18px 5px 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .total b {
+        color: var(--ink);
+        font: 15px var(--mono);
+        margin-right: 4px;
+      }
+      .workspace {
+        min-width: 0;
+        min-height: 0;
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 10px 22px;
+        min-height: 44px;
+        border-bottom: 1px solid #ffffff0b;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      nav button {
+        padding: 3px 5px;
+      }
+      nav button:hover {
+        color: var(--accent);
+      }
+      nav [aria-current] {
+        color: var(--ink);
+      }
+      nav::before {
+        content: '⌖';
+        color: var(--accent);
+        font: 18px var(--mono);
+        margin-right: 5px;
+      }
+      .scene {
+        min-height: 0;
+        position: relative;
+        overflow: hidden;
+        background-image: radial-gradient(#ffffff0a 0.8px, transparent 0.8px);
+        background-size: 22px 22px;
+      }
+      #map {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
+      }
+      #map.dragging {
+        cursor: grabbing;
+      }
+      .node {
+        cursor: pointer;
+        outline: none;
+      }
+      .edge {
+        fill: none;
+        pointer-events: none;
+      }
+      .node text {
+        fill: #c4cecc;
+        paint-order: stroke;
+        stroke: var(--canvas);
+        stroke-width: 4px;
+        stroke-linejoin: round;
+      }
+      .node.hub text {
+        fill: var(--ink);
+        font-weight: 650;
+      }
+      .node.active text {
+        fill: white;
+      }
+      .halo {
+        fill: none;
+        stroke: var(--branch);
+        opacity: 0.27;
+      }
+      .node.active .halo {
+        opacity: 1;
+        stroke-width: 2;
+      }
+      .dim {
+        opacity: 0.18;
+      }
+      footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 18px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .tools {
+        display: flex;
+        align-items: center;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        background: var(--panel);
+      }
+      .tools button {
+        min-width: 32px;
+        height: 29px;
+        font: 17px var(--mono);
+      }
+      .tools button:hover {
+        background: #ffffff10;
+      }
+      .tools output {
+        min-width: 43px;
+        text-align: center;
+        font: 11px var(--mono);
+      }
+      #fit {
+        border-left: 1px solid var(--line);
+        font: 12px system-ui;
+        padding: 0 10px;
+      }
+      @media (max-width: 720px) {
+        .shell {
+          height: auto;
+          min-height: 100dvh;
+          display: flex;
+          flex-direction: column;
+        }
+        header {
+          height: 47px;
+          padding: 0 14px;
+        }
+        .folio {
+          font-size: 9px;
+        }
+        aside {
+          display: contents;
+        }
+        .intro {
+          order: 1;
+          padding: 12px 14px;
+          background: var(--panel);
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr);
+          align-items: center;
+          gap: 12px;
+        }
+        .intro .kicker {
+          display: none;
+        }
+        h1 {
+          margin: 0;
+          font-size: 19px;
+        }
+        .workspace {
+          order: 2;
+          height: 58dvh;
+          min-height: 330px;
+        }
+        .list-head,
+        .choices,
+        .total {
+          order: 3;
+          margin-left: 14px;
+          margin-right: 14px;
+        }
+        .list-head {
+          margin-top: 14px;
+        }
+        .choices {
+          max-height: 40dvh;
+        }
+        .total {
+          padding: 12px 0;
+        }
+        nav {
+          padding: 6px 12px;
+          min-height: 32px;
+        }
+        footer {
+          padding: 6px 12px;
+          font-size: 11px;
+        }
+        .shell.searching .list-head,
+        .shell.searching .choices {
+          order: 1;
+        }
+      }
+      .cross {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-left: auto;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .cross input {
+        width: auto;
+        accent-color: var(--accent);
+      }
+      .cross:has(:disabled) {
+        visibility: hidden;
+      }
+      @media (max-width: 480px) {
+        .hint {
+          display: none;
+        }
+        .cross {
+          margin-left: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <span class="brand"
+          ><svg width="25" height="25" viewBox="0 0 28 28" aria-hidden="true">
+            <g stroke="currentColor" fill="none" stroke-width="1.5">
+              <path d="M5 19 12 6 23 12 17 23 5 19 23 12" />
+            </g>
+            <g fill="currentColor">
+              <circle cx="5" cy="19" r="3" />
+              <circle cx="12" cy="6" r="3" />
+              <circle cx="23" cy="12" r="3" />
+              <circle cx="17" cy="23" r="2.5" />
+            </g></svg
+          >AIO Hub</span
+        ><span class="section">架构文档</span><span class="folio" lang="en">FEATURE ATLAS</span>
+      </header>
+      <aside aria-labelledby="list-title">
+        <div class="intro">
+          <div class="kicker">功能图谱</div>
+          <h1>Chat 与 Agent</h1>
+          <form role="search">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              aria-hidden="true"
+            >
+              <circle cx="8.5" cy="8.5" r="5.5" />
+              <path d="m13 13 4 4" /></svg
+            ><input
+              id="search"
+              type="search"
+              aria-label="搜索菜单或功能"
+              placeholder="搜索菜单或功能…"
+              autocomplete="off"
+            />
+          </form>
+        </div>
+        <div class="list-head">
+          <h2 id="list-title"></h2>
+          <span class="summary" id="summary" aria-live="polite"></span>
+        </div>
+        <ol class="choices" id="choices"></ol>
+        <div class="total"><b id="total"></b> 个功能节点</div>
+      </aside>
+      <section class="workspace" aria-label="功能图谱">
+        <nav id="crumbs" aria-label="当前位置"></nav>
+        <div class="scene"><svg id="map" role="group" aria-label="交互式功能图谱"></svg></div>
+        <footer>
+          <span class="hint">拖动平移 · 滚轮缩放 · 点选节点</span
+          ><label class="cross"><input id="cross" type="checkbox" checked />跨区入口</label>
+          <div class="tools">
+            <button id="minus" aria-label="缩小">−</button><output id="scale" aria-label="缩放比例">100%</output
+            ><button id="plus" aria-label="放大">+</button
+            ><button id="fit" title="将当前分支完整放入画布">适应画布</button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  <script id="feature-tree-data" type="application/json">
+{"label":"Chat 与 Agent","children":[
+  {"label":"聊天工作区","children":[
+    {"label":"左侧导航","children":[
+      {"label":"会话","children":[
+        {"label":"搜索会话","children":[
+          {"label":"精确","children":[]},
+          {"label":"全部","children":[]},
+          {"label":"任一","children":[]}
+        ]},
+        {"label":"新建对话","children":[]},
+        {"label":"排序与筛选","children":[
+          {"label":"排序方式","children":[
+            {"label":"最近更新","children":[]},
+            {"label":"创建时间","children":[]},
+            {"label":"消息数","children":[]},
+            {"label":"名称","children":[]}
+          ]},
+          {"label":"时间范围","children":[
+            {"label":"全部","children":[]},
+            {"label":"今天","children":[]},
+            {"label":"本周","children":[]},
+            {"label":"本月","children":[]},
+            {"label":"更早","children":[]}
+          ]},
+          {"label":"智能体","children":[
+            {"label":"全部智能体","children":[]},
+            {"label":"指定智能体（按列表）","children":[]}
+          ]},
+          {"label":"收藏状态","children":[
+            {"label":"全部","children":[]},
+            {"label":"仅收藏","children":[]},
+            {"label":"未收藏","children":[]}
+          ]},
+          {"label":"重置所有筛选","children":[]}
+        ]},
+        {"label":"我的收藏夹","children":[
+          {"label":"搜索收藏会话","children":[]},
+          {"label":"全部收藏","children":[]},
+          {"label":"未分类收藏","children":[]},
+          {"label":"新建收藏夹","children":[]},
+          {"label":"重命名收藏夹","children":[]},
+          {"label":"删除收藏夹","children":[]},
+          {"label":"移动到指定收藏夹","children":[]},
+          {"label":"取消收藏","children":[]}
+        ]},
+        {"label":"批量管理会话","children":[
+          {"label":"搜索会话名称和消息内容","children":[]},
+          {"label":"收藏夹筛选","children":[
+            {"label":"全部收藏状态","children":[]},
+            {"label":"未收藏","children":[]},
+            {"label":"未分类收藏","children":[]},
+            {"label":"指定收藏夹（按列表）","children":[]}
+          ]},
+          {"label":"智能体筛选","children":[
+            {"label":"全部智能体","children":[]},
+            {"label":"未关联智能体","children":[]},
+            {"label":"指定智能体（按列表）","children":[]}
+          ]},
+          {"label":"会话类型","children":[
+            {"label":"全部会话","children":[]},
+            {"label":"主会话","children":[]},
+            {"label":"子会话","children":[]}
+          ]},
+          {"label":"全选／取消全选","children":[]},
+          {"label":"导入","children":[]},
+          {"label":"移动","children":[]},
+          {"label":"导出","children":[]},
+          {"label":"删除","children":[]}
+        ]},
+        {"label":"刷新会话列表索引","children":[]},
+        {"label":"清理空会话","children":[]},
+        {"label":"定位当前会话","children":[]},
+        {"label":"会话行","children":[
+          {"label":"打开会话","children":[]},
+          {"label":"展开／收起子会话","children":[]},
+          {"label":"收藏会话／取消收藏","children":[]},
+          {"label":"更多操作","children":[
+            {"label":"打开完整会话（子会话）","children":[]},
+            {"label":"生成标题","children":[]},
+            {"label":"重命名","children":[]},
+            {"label":"移动到收藏夹","children":[]},
+            {"label":"导出会话","children":[]},
+            {"label":"从文件重新加载","children":[]},
+            {"label":"打开目录","children":[]},
+            {"label":"删除会话","children":[]}
+          ]}
+        ]},
+        {"label":"会话索引恢复（出现索引问题时）","children":[
+          {"label":"取消恢复","children":[]},
+          {"label":"打开目录","children":[]},
+          {"label":"导出诊断","children":[]},
+          {"label":"删除隔离文件","children":[]}
+        ]}
+      ]},
+      {"label":"智能体（菜单见第 2 支）","children":[]}
+    ]},
+    {"label":"对话区顶部","children":[
+      {"label":"切换当前绑定的智能体","children":[]},
+      {"label":"选择模型","children":[]},
+      {"label":"编辑当前用户档案","children":[]},
+      {"label":"聊天设置","children":[
+        {"label":"通用设置","children":[
+          {"label":"默认模型","children":[]},
+          {"label":"VCP 消息拆分","children":[]},
+          {"label":"VCP 历史发送合并","children":[]},
+          {"label":"发送长图时自动切分","children":[]},
+          {"label":"长宽比阈值（比例）","children":[]},
+          {"label":"最小切片高度","children":[]},
+          {"label":"媒体附件消息补充占位文本","children":[]},
+          {"label":"会话搜索最大结果 (条)","children":[]}
+        ]},
+        {"label":"请求设置","children":[
+          {"label":"请求超时 (秒)","children":[]},
+          {"label":"最大重试次数 (次)","children":[]},
+          {"label":"重试间隔 (ms)","children":[]},
+          {"label":"重试模式","children":[
+            {"label":"固定间隔","children":[]},
+            {"label":"指数退避","children":[]}
+          ]},
+          {"label":"自动重试状态码","children":[]},
+          {"label":"生成中自动保存","children":[]},
+          {"label":"自动保存间隔 (ms)","children":[]}
+        ]},
+        {"label":"界面偏好","children":[
+          {"label":"显示模型选择器","children":[]},
+          {"label":"显示时间戳","children":[]},
+          {"label":"显示消息 Token 统计","children":[]},
+          {"label":"显示块级 Token 统计","children":[]},
+          {"label":"显示消息字数","children":[]},
+          {"label":"显示头像","children":[]},
+          {"label":"显示模型信息","children":[]},
+          {"label":"显示性能指标","children":[]},
+          {"label":"显示消息状态","children":[]},
+          {"label":"字体大小 (px)","children":[]},
+          {"label":"行高","children":[]},
+          {"label":"字间距 (px)","children":[]},
+          {"label":"限制内容宽度","children":[]},
+          {"label":"内容最大宽度 (px)","children":[]},
+          {"label":"自动滚动","children":[]},
+          {"label":"平滑滚动","children":[]},
+          {"label":"触底吸附距离 (px)","children":[]},
+          {"label":"显示消息导航器","children":[]},
+          {"label":"自动切换智能体","children":[]},
+          {"label":"头部背景不透明度 (%)","children":[]},
+          {"label":"头部背景模糊 (px)","children":[]},
+          {"label":"允许悬浮窗分离","children":[]},
+          {"label":"悬浮窗模式下显示壁纸","children":[]},
+          {"label":"使用原生输入框","children":[]}
+        ]},
+        {"label":"消息布局","children":[
+          {"label":"布局模式","children":[
+            {"label":"卡片模式 (默认)","children":[]},
+            {"label":"气泡模式 (IM 风格)","children":[]},
+            {"label":"连续紧凑","children":[]}
+          ]},
+          {"label":"用户消息对齐","children":[
+            {"label":"靠左","children":[]},
+            {"label":"靠右","children":[]}
+          ]},
+          {"label":"助手消息对齐","children":[
+            {"label":"靠左","children":[]},
+            {"label":"靠右","children":[]}
+          ]},
+          {"label":"系统 / 压缩消息位置","children":[
+            {"label":"居中 (旁白)","children":[]},
+            {"label":"靠左","children":[]}
+          ]},
+          {"label":"气泡最大宽度 (%)","children":[]},
+          {"label":"气泡最大绝对宽度 (px)","children":[]},
+          {"label":"系统消息最大宽度 (%)","children":[]},
+          {"label":"工具消息对齐","children":[
+            {"label":"跟随上方消息方向 (推荐)","children":[]},
+            {"label":"独立居中","children":[]}
+          ]},
+          {"label":"气泡圆角 (px)","children":[]},
+          {"label":"头像位置","children":[
+            {"label":"气泡内 (默认)","children":[]},
+            {"label":"气泡外 (IM 经典)","children":[]}
+          ]},
+          {"label":"外置头像尺寸 (px)","children":[]},
+          {"label":"头像与气泡间距 (px)","children":[]},
+          {"label":"头部信息位置","children":[
+            {"label":"气泡内 (默认)","children":[]},
+            {"label":"气泡外 (IM 经典)","children":[]}
+          ]},
+          {"label":"头部与气泡间距 (px)","children":[]}
+        ]},
+        {"label":"渲染设置","children":[
+          {"label":"消息渲染器","children":[
+            {"label":"V1 - Markdown-it","children":[]},
+            {"label":"V2 - Custom Parser","children":[]},
+            {"label":"Pure Markdown-it","children":[]}
+          ]},
+          {"label":"启用渲染节流","children":[]},
+          {"label":"渲染节流 (ms)","children":[]},
+          {"label":"流式平滑化","children":[]},
+          {"label":"消息列表渲染 (条)","children":[]},
+          {"label":"渲染安全护栏","children":[]},
+          {"label":"VCP 围栏模糊模式","children":[]},
+          {"label":"节点进入动画","children":[]},
+          {"label":"流式文字特效","children":[
+            {"label":"关闭","children":[]},
+            {"label":"星屑扫入 · 轻盈","children":[]},
+            {"label":"星屑扫入 · 华丽","children":[]},
+            {"label":"几何碎片","children":[]},
+            {"label":"花瓣轻舞","children":[]},
+            {"label":"全息扫描","children":[]},
+            {"label":"水墨晕染","children":[]}
+          ]},
+          {"label":"自动渲染 HTML","children":[]},
+          {"label":"代码块默认展开","children":[]},
+          {"label":"工具调用默认折叠","children":[]},
+          {"label":"HTML 预览无边框模式","children":[]},
+          {"label":"CDN 资源本地化","children":[]},
+          {"label":"允许 HTML 外部资源","children":[]},
+          {"label":"允许危险 HTML 标签","children":[]},
+          {"label":"HTML 预览冻结","children":[]},
+          {"label":"消息保持活动数 (条)","children":[]},
+          {"label":"媒体主音量 (%)","children":[]}
+        ]},
+        {"label":"消息管理","children":[
+          {"label":"删除消息确认","children":[]},
+          {"label":"删除会话确认","children":[]},
+          {"label":"清空所有确认","children":[]}
+        ]},
+        {"label":"快捷键","children":[
+          {"label":"发送消息","children":[
+            {"label":"Ctrl/Cmd + Enter","children":[]},
+            {"label":"Enter","children":[]}
+          ]},
+          {"label":"撤销操作","children":[
+            {"label":"Ctrl/Cmd + Z","children":[]},
+            {"label":"Alt + Z","children":[]},
+            {"label":"Ctrl/Cmd + U","children":[]},
+            {"label":"Alt + Backspace","children":[]},
+            {"label":"无","children":[]}
+          ]},
+          {"label":"重做操作","children":[
+            {"label":"Ctrl/Cmd + Shift + Z","children":[]},
+            {"label":"Ctrl/Cmd + Y","children":[]},
+            {"label":"Alt + Shift + Z","children":[]},
+            {"label":"Ctrl/Cmd + Shift + Y","children":[]},
+            {"label":"Alt + Shift + Backspace","children":[]},
+            {"label":"无","children":[]}
+          ]},
+          {"label":"拖拽子树修饰键","children":[
+            {"label":"Alt","children":[]},
+            {"label":"Shift","children":[]},
+            {"label":"Ctrl/Cmd","children":[]},
+            {"label":"无","children":[]}
+          ]},
+          {"label":"嫁接子树修饰键","children":[
+            {"label":"Alt","children":[]},
+            {"label":"Shift","children":[]},
+            {"label":"Ctrl/Cmd","children":[]},
+            {"label":"无","children":[]}
+          ]}
+        ]},
+        {"label":"话题命名","children":[
+          {"label":"自动生成话题标题","children":[]},
+          {"label":"命名模型","children":[]},
+          {"label":"命名提示词","children":[]},
+          {"label":"温度","children":[]},
+          {"label":"输出上限","children":[]},
+          {"label":"思考额外预留","children":[]},
+          {"label":"命名时关闭思考","children":[]},
+          {"label":"自动触发阈值","children":[]},
+          {"label":"上下文消息数","children":[]}
+        ]},
+        {"label":"翻译助手","children":[
+          {"label":"启用翻译功能","children":[]},
+          {"label":"翻译模型","children":[]},
+          {"label":"常用语言列表","children":[]},
+          {"label":"消息目标语言","children":[
+            {"label":"按可选语言列表","children":[]}
+          ]},
+          {"label":"输入目标语言","children":[
+            {"label":"按可选语言列表","children":[]}
+          ]},
+          {"label":"翻译提示词","children":[]},
+          {"label":"温度","children":[]},
+          {"label":"输出上限","children":[]}
+        ]},
+        {"label":"附件转写","children":[
+          {"label":"启用转写功能","children":[]},
+          {"label":"兜底转写模型","children":[]},
+          {"label":"启用复读处理","children":[]},
+          {"label":"连续重复阈值 (次)","children":[]},
+          {"label":"全局片段阈值 (次)","children":[]},
+          {"label":"复读白名单","children":[]},
+          {"label":"转写触发策略","children":[
+            {"label":"智能判断 (Smart)","children":[]},
+            {"label":"总是转写 (Always)","children":[]}
+          ]},
+          {"label":"强制转写阈值 (条)","children":[]},
+          {"label":"智能模式优先使用转写","children":[]},
+          {"label":"导入时自动开始","children":[]},
+          {"label":"自动插入资产占位符","children":[]},
+          {"label":"并发与性能控制","children":[
+            {"label":"最大并发任务数","children":[]},
+            {"label":"任务执行延迟 (ms)","children":[]},
+            {"label":"最大重试次数","children":[]},
+            {"label":"任务等待超时 (秒)","children":[]}
+          ]},
+          {"label":"图片转写配置","children":[
+            {"label":"图片转写模式","children":[
+              {"label":"视觉大模型 (VLM)","children":[]},
+              {"label":"纯文字提取 (OCR)","children":[]}
+            ]},
+            {"label":"OCR 引擎","children":[
+              {"label":"跟随智能 OCR 默认设置","children":[]},
+              {"label":"Tesseract.js","children":[]},
+              {"label":"Native OCR","children":[]},
+              {"label":"Cloud OCR","children":[]},
+              {"label":"Plugin OCR","children":[]}
+            ]},
+            {"label":"OCR 插件扩展","children":[
+              {"label":"按已安装的 OCR 插件列表","children":[]}
+            ]},
+            {"label":"插件模型 Profile","children":[
+              {"label":"按当前插件的 Profile 列表","children":[]}
+            ]},
+            {"label":"插件识别语言","children":[
+              {"label":"按当前插件的语言列表","children":[]}
+            ]},
+            {"label":"OCR 分批大小 (切片/批)","children":[]},
+            {"label":"图片转写模型","children":[]},
+            {"label":"图片 Prompt","children":[]},
+            {"label":"图片温度","children":[]},
+            {"label":"图片输出上限","children":[]},
+            {"label":"图片智能切图","children":[]},
+            {"label":"切图长宽比阈值 (:1)","children":[]},
+            {"label":"最小切片高度 (px)","children":[]}
+          ]},
+          {"label":"音频转写配置","children":[
+            {"label":"音频转写模型","children":[]},
+            {"label":"音频 Prompt","children":[]},
+            {"label":"音频温度","children":[]},
+            {"label":"音频输出上限","children":[]},
+            {"label":"启用音频压缩","children":[]},
+            {"label":"音频体积限制 (MB)","children":[]},
+            {"label":"目标比特率","children":[]}
+          ]},
+          {"label":"视频转写配置","children":[
+            {"label":"视频转写模型","children":[]},
+            {"label":"视频 Prompt","children":[]},
+            {"label":"视频温度","children":[]},
+            {"label":"视频输出上限","children":[]},
+            {"label":"启用视频压缩","children":[]},
+            {"label":"FFmpeg 路径","children":[]},
+            {"label":"视频体积限制 (MB)","children":[]},
+            {"label":"视频帧率限制 (FPS)","children":[]},
+            {"label":"视频尺寸限制 (p)","children":[]},
+            {"label":"启用 GPU 加速","children":[]},
+            {"label":"自动调整分辨率","children":[]}
+          ]},
+          {"label":"文档转写配置","children":[
+            {"label":"文档转写模式","children":[
+              {"label":"智能解析 (LLM)","children":[]},
+              {"label":"纯文字提取 (OCR)","children":[]}
+            ]},
+            {"label":"OCR 引擎","children":[
+              {"label":"跟随图片转写配置","children":[]},
+              {"label":"Tesseract.js","children":[]},
+              {"label":"Native OCR","children":[]},
+              {"label":"Cloud OCR","children":[]},
+              {"label":"Plugin OCR","children":[]}
+            ]},
+            {"label":"OCR 插件扩展","children":[
+              {"label":"按已安装的 OCR 插件列表","children":[]}
+            ]},
+            {"label":"插件模型 Profile","children":[
+              {"label":"按当前插件的 Profile 列表","children":[]}
+            ]},
+            {"label":"插件识别语言","children":[
+              {"label":"按当前插件的语言列表","children":[]}
+            ]},
+            {"label":"OCR 分批大小 (页/批)","children":[]},
+            {"label":"文档转写模型","children":[]},
+            {"label":"文档 Prompt","children":[]},
+            {"label":"文档温度","children":[]},
+            {"label":"文档输出上限","children":[]}
+          ]}
+        ]},
+        {"label":"文本处理","children":[
+          {"label":"HTML 转 MD","children":[]},
+          {"label":"转换阈值 (条)","children":[]},
+          {"label":"正则规则绑定模式","children":[
+            {"label":"跟随消息配置","children":[]},
+            {"label":"使用当前会话配置","children":[]}
+          ]},
+          {"label":"全局文本替换","children":[]}
+        ]},
+        {"label":"思绪设置","children":[
+          {"label":"当前 Embedding 模型","children":[]}
+        ]},
+        {"label":"世界书","children":[
+          {"label":"全局关联世界书","children":[]},
+          {"label":"禁用递归扫描","children":[]},
+          {"label":"默认扫描深度 (条)","children":[]},
+          {"label":"世界书库管理","children":[]}
+        ]},
+        {"label":"快捷操作","children":[
+          {"label":"全局关联快捷操作","children":[]},
+          {"label":"快捷操作库管理","children":[
+            {"label":"新建组","children":[]},
+            {"label":"导入","children":[]},
+            {"label":"批量管理","children":[
+              {"label":"导出","children":[]},
+              {"label":"删除","children":[]},
+              {"label":"退出","children":[]}
+            ]},
+            {"label":"选中操作组","children":[
+              {"label":"重命名","children":[]},
+              {"label":"克隆","children":[]},
+              {"label":"导出","children":[]},
+              {"label":"删除","children":[]},
+              {"label":"编辑操作列表","children":[]}
+            ]}
+          ]}
+        ]},
+        {"label":"样式设置","children":[
+          {"label":"全局消息样式","children":[]}
+        ]},
+        {"label":"上下文管道","children":[
+          {"label":"上下文管道配置","children":[
+            {"label":"处理器列表","children":[
+              {"label":"拖动调整顺序","children":[]},
+              {"label":"启用／禁用可配置处理器","children":[]}
+            ]},
+            {"label":"重置为默认","children":[]},
+            {"label":"重试保存（保存失败时）","children":[]},
+            {"label":"重新加载（读取失败时）","children":[]}
+          ]}
+        ]},
+        {"label":"续写设置","children":[
+          {"label":"续写方式","children":[
+            {"label":"自动选择","children":[]},
+            {"label":"始终使用提示词","children":[]}
+          ]},
+          {"label":"DeepSeek 思考模式","children":[
+            {"label":"跟随模型","children":[]},
+            {"label":"开启","children":[]},
+            {"label":"关闭","children":[]}
+          ]},
+          {"label":"续写提示词","children":[]},
+          {"label":"末尾定位长度","children":[]},
+          {"label":"去除开头重复内容","children":[]}
+        ]},
+        {"label":"开发者选项","children":[
+          {"label":"启用调试模式","children":[]},
+          {"label":"强制允许原生缩放","children":[]}
+        ]}
+      ]},
+      {"label":"功能区","children":[
+        {"label":"Agent 参数","children":[]},
+        {"label":"子会话","children":[]},
+        {"label":"后台任务","children":[]}
+      ]},
+      {"label":"视图菜单","children":[
+        {"label":"对话视图","children":[]},
+        {"label":"高级树图视图","children":[]}
+      ]}
+    ]},
+    {"label":"对话视图","children":[
+      {"label":"消息导航器：定位消息","children":[]},
+      {"label":"分支选择器","children":[
+        {"label":"上一个版本","children":[]},
+        {"label":"查看分支列表","children":[]},
+        {"label":"下一个版本","children":[]}
+      ]},
+      {"label":"消息工具栏与更多操作","children":[
+        {"label":"复制","children":[]},
+        {"label":"编辑","children":[]},
+        {"label":"重新生成／重新生成回复","children":[]},
+        {"label":"切换模型重新生成","children":[]},
+        {"label":"创建分支","children":[]},
+        {"label":"翻译","children":[
+          {"label":"目标语言（按列表）","children":[]},
+          {"label":"切换","children":[]},
+          {"label":"同时","children":[]},
+          {"label":"重新翻译","children":[]}
+        ]},
+        {"label":"禁用此消息／启用此消息","children":[]},
+        {"label":"删除","children":[]},
+        {"label":"续写消息","children":[]},
+        {"label":"选择模型续写","children":[]},
+        {"label":"上下文分析","children":[]},
+        {"label":"导出分支","children":[]},
+        {"label":"创建消息截图","children":[]},
+        {"label":"重新计算 Token","children":[]},
+        {"label":"重新解析工具","children":[]},
+        {"label":"数据编辑 (高级)","children":[]},
+        {"label":"查看会话变量状态","children":[]},
+        {"label":"压缩至此","children":[]},
+        {"label":"终止生成","children":[]},
+        {"label":"自定义工具栏…","children":[
+          {"label":"搜索操作","children":[]},
+          {"label":"前移","children":[]},
+          {"label":"后移","children":[]},
+          {"label":"收纳","children":[]},
+          {"label":"常驻","children":[]},
+          {"label":"恢复默认","children":[]},
+          {"label":"保存","children":[]}
+        ]}
+      ]}
+    ]},
+    {"label":"高级树图视图","children":[
+      {"label":"画布控制","children":[
+        {"label":"放大","children":[]},
+        {"label":"缩小","children":[]},
+        {"label":"适应视图","children":[]},
+        {"label":"定位到当前激活节点","children":[]},
+        {"label":"切换布局","children":[
+          {"label":"动态树状","children":[]},
+          {"label":"物理引力","children":[]},
+          {"label":"静态树状","children":[]}
+        ]},
+        {"label":"重置布局","children":[]},
+        {"label":"撤销","children":[]},
+        {"label":"重做","children":[]},
+        {"label":"查看操作历史","children":[]},
+        {"label":"使用说明","children":[]},
+        {"label":"收起／展开工具栏","children":[]},
+        {"label":"视图设置","children":[
+          {"label":"显示背景网格","children":[]},
+          {"label":"显示小地图","children":[]},
+          {"label":"显示控制器","children":[]},
+          {"label":"显示信息面板","children":[]},
+          {"label":"默认布局模式","children":[
+            {"label":"动态树状","children":[]},
+            {"label":"物理引力","children":[]},
+            {"label":"静态树状","children":[]}
+          ]}
+        ]},
+        {"label":"调试模式","children":[
+          {"label":"显示／关闭调试叠加层","children":[]},
+          {"label":"复制调试信息到剪贴板","children":[]}
+        ]}
+      ]},
+      {"label":"节点右键菜单","children":[
+        {"label":"设为当前分支","children":[]},
+        {"label":"禁用此节点／启用此节点","children":[]},
+        {"label":"剪掉这个分支","children":[]}
+      ]},
+      {"label":"节点工具栏","children":[
+        {"label":"查看详情","children":[]},
+        {"label":"复制内容","children":[]},
+        {"label":"停止生成","children":[]},
+        {"label":"创建分支","children":[]},
+        {"label":"重新生成／重新生成回复","children":[]},
+        {"label":"指定模型重新生成","children":[]},
+        {"label":"禁用此消息／启用此消息","children":[]},
+        {"label":"删除节点","children":[]},
+        {"label":"更多操作","children":[
+          {"label":"续写消息","children":[]},
+          {"label":"上下文分析","children":[]},
+          {"label":"导出分支","children":[]},
+          {"label":"重新计算 Token","children":[]},
+          {"label":"重新解析工具","children":[]},
+          {"label":"数据编辑 (高级)","children":[]}
+        ]}
+      ]},
+      {"label":"节点连线","children":[
+        {"label":"嫁接单个节点","children":[]},
+        {"label":"嫁接整个子树（按住修饰键）","children":[]}
+      ]}
+    ]},
+    {"label":"输入框","children":[
+      {"label":"工具栏（操作可露出或收入「更多工具」）","children":[
+        {"label":"聊天与资料","children":[
+          {"label":"添加附件","children":[]},
+          {"label":"新建文本附件","children":[]},
+          {"label":"临时指定模型","children":[]},
+          {"label":"引用 Knowledge 资料库","children":[]},
+          {"label":"添加宏变量","children":[]},
+          {"label":"流式输出","children":[]},
+          {"label":"切换会话","children":[]},
+          {"label":"新建会话","children":[]},
+          {"label":"搜索聊天记录","children":[
+            {"label":"全部","children":[]},
+            {"label":"仅用户","children":[]},
+            {"label":"仅助手","children":[]},
+            {"label":"上一个命中","children":[]},
+            {"label":"下一个命中","children":[]}
+          ]},
+          {"label":"Agent 参数","children":[]},
+          {"label":"工具调用设置","children":[]}
+        ]},
+        {"label":"输入处理","children":[
+          {"label":"智能补全","children":[]},
+          {"label":"指定补全模型","children":[]},
+          {"label":"翻译输入","children":[]},
+          {"label":"压缩上下文","children":[]},
+          {"label":"路径转附件","children":[]},
+          {"label":"清理无效占位符","children":[]},
+          {"label":"分析当前上下文","children":[]},
+          {"label":"剪切输入草稿","children":[]},
+          {"label":"粘贴输入草稿","children":[]}
+        ]},
+        {"label":"布局与设置","children":[
+          {"label":"展开输入框","children":[]},
+          {"label":"解除高度锁定","children":[]},
+          {"label":"输入设置","children":[
+            {"label":"再次点击面板图标","children":[
+              {"label":"折叠","children":[]},
+              {"label":"关闭","children":[]}
+            ]},
+            {"label":"启用输入宏解析","children":[]},
+            {"label":"粘贴时提取 Base64 图像","children":[]},
+            {"label":"长文本自动转为附件","children":[]},
+            {"label":"转换阈值（字符）","children":[]},
+            {"label":"导入时自动转写","children":[]},
+            {"label":"自动插入资产占位符","children":[]},
+            {"label":"工具审批超时","children":[]},
+            {"label":"审批等待秒数","children":[]},
+            {"label":"队列消息自动生成","children":[]},
+            {"label":"队列模式","children":[
+              {"label":"链式","children":[]},
+              {"label":"合并","children":[]}
+            ]},
+            {"label":"使用原生输入框","children":[]}
+          ]}
+        ]},
+        {"label":"更多工具的固定入口","children":[
+          {"label":"输入设置…","children":[]},
+          {"label":"管理快捷操作…","children":[]},
+          {"label":"自定义工具栏…","children":[
+            {"label":"左侧操作","children":[]},
+            {"label":"右侧状态","children":[]},
+            {"label":"快捷操作","children":[]},
+            {"label":"快捷按钮按组分行","children":[]},
+            {"label":"简洁布局","children":[]},
+            {"label":"完整布局","children":[]},
+            {"label":"恢复默认","children":[]}
+          ]}
+        ]},
+        {"label":"画布管理","children":[
+          {"label":"绑定画布（按列表）","children":[]},
+          {"label":"解除画布绑定","children":[]},
+          {"label":"新建","children":[]},
+          {"label":"预览","children":[]},
+          {"label":"管理","children":[]}
+        ]}
+      ]},
+      {"label":"编辑与执行","children":[
+        {"label":"插入斜杠指令（按当前可用操作）","children":[]},
+        {"label":"运行快捷操作（按已关联操作组）","children":[]},
+        {"label":"发送","children":[]},
+        {"label":"停止生成","children":[]},
+        {"label":"取消压缩","children":[]}
+      ]}
+    ]},
+    {"label":"导出与分享","children":[
+      {"label":"导出会话／导出分支","children":[
+        {"label":"导出格式","children":[
+          {"label":"Markdown（完整会话为树状）","children":[]},
+          {"label":"备份 JSON","children":[]}
+        ]},
+        {"label":"导出范围","children":[]},
+        {"label":"消息角色","children":[]},
+        {"label":"智能体预设消息","children":[]},
+        {"label":"合并预设到消息列表","children":[]},
+        {"label":"用户档案信息","children":[]},
+        {"label":"智能体信息","children":[]},
+        {"label":"模型信息","children":[]},
+        {"label":"Token 用量","children":[]},
+        {"label":"附件信息","children":[]},
+        {"label":"错误信息","children":[]},
+        {"label":"使用上下文管道处理（真实 Payload）","children":[]},
+        {"label":"生成分享长图（分支导出）","children":[]},
+        {"label":"导出","children":[]}
+      ]},
+      {"label":"创建消息截图","children":[
+        {"label":"消息范围","children":[
+          {"label":"起止消息","children":[]},
+          {"label":"全选","children":[]},
+          {"label":"清空","children":[]},
+          {"label":"仅用户","children":[]},
+          {"label":"仅助手","children":[]}
+        ]},
+        {"label":"布局覆盖","children":[
+          {"label":"布局模式","children":[
+            {"label":"跟随系统","children":[]},
+            {"label":"卡片模式","children":[]},
+            {"label":"气泡模式","children":[]},
+            {"label":"连续紧凑","children":[]}
+          ]},
+          {"label":"气泡圆角","children":[]},
+          {"label":"字体大小","children":[]}
+        ]},
+        {"label":"渲染尺寸","children":[
+          {"label":"固定渲染宽度","children":[]},
+          {"label":"渲染宽度","children":[]},
+          {"label":"输出精度","children":[
+            {"label":"1x","children":[]},
+            {"label":"2x","children":[]},
+            {"label":"3x","children":[]}
+          ]}
+        ]},
+        {"label":"背景与间距","children":[
+          {"label":"背景类型","children":[
+            {"label":"跟随主题","children":[]},
+            {"label":"纯色背景","children":[]},
+            {"label":"应用壁纸","children":[]}
+          ]},
+          {"label":"背景颜色","children":[]},
+          {"label":"壁纸不透明度","children":[]},
+          {"label":"壁纸平铺","children":[
+            {"label":"铺满","children":[]},
+            {"label":"完整显示","children":[]},
+            {"label":"平铺","children":[]},
+            {"label":"拉伸","children":[]}
+          ]},
+          {"label":"消息间距","children":[]},
+          {"label":"四周留白","children":[]},
+          {"label":"卡片边框与投影装饰","children":[]}
+        ]},
+        {"label":"水印","children":[
+          {"label":"启用水印","children":[]},
+          {"label":"水印文字","children":[]},
+          {"label":"水印颜色","children":[]},
+          {"label":"字号","children":[]},
+          {"label":"平铺间距","children":[]},
+          {"label":"旋转角度","children":[]}
+        ]},
+        {"label":"应用标识","children":[
+          {"label":"显示位置","children":[
+            {"label":"不显示","children":[]},
+            {"label":"仅顶部","children":[]},
+            {"label":"仅底部","children":[]},
+            {"label":"顶部 + 底部","children":[]}
+          ]},
+          {"label":"自定义文字","children":[]},
+          {"label":"显示 AIO Hub Logo","children":[]},
+          {"label":"显示应用描述","children":[]},
+          {"label":"描述文字","children":[]},
+          {"label":"显示话题","children":[]},
+          {"label":"显示参与智能体","children":[]},
+          {"label":"显示参与用户","children":[]},
+          {"label":"显示官网二维码","children":[]},
+          {"label":"官网链接","children":[]}
+        ]},
+        {"label":"折叠策略","children":[
+          {"label":"强制展开","children":[]},
+          {"label":"强制收起","children":[]},
+          {"label":"跟随配置","children":[]},
+          {"label":"维持现状","children":[]}
+        ]},
+        {"label":"显示元素","children":[
+          {"label":"显示头像","children":[]},
+          {"label":"显示模型信息","children":[]},
+          {"label":"显示时间戳","children":[]},
+          {"label":"显示消息 Token 统计","children":[]},
+          {"label":"显示块级 Token 统计","children":[]},
+          {"label":"显示消息字数","children":[]},
+          {"label":"显示性能指标","children":[]}
+        ]},
+        {"label":"预览缩放","children":[]},
+        {"label":"重置预览缩放","children":[]},
+        {"label":"生成截图","children":[]},
+        {"label":"查看大图","children":[]},
+        {"label":"复制到剪贴板","children":[]},
+        {"label":"保存图片","children":[]}
+      ]}
+    ]}
+  ]},
+  {"label":"智能体大厅","children":[
+    {"label":"大厅首页","children":[
+      {"label":"搜索智能体","children":[]},
+      {"label":"全部分类／按分类筛选","children":[]},
+      {"label":"新建智能体","children":[]},
+      {"label":"导入智能体","children":[]},
+      {"label":"角色卡片","children":[
+        {"label":"开聊","children":[]},
+        {"label":"编辑","children":[]},
+        {"label":"克隆","children":[]},
+        {"label":"删除","children":[]}
+      ]}
+    ]},
+    {"label":"Chat 左栏 → 智能体","children":[
+      {"label":"搜索智能体","children":[
+        {"label":"精确","children":[]},
+        {"label":"全部","children":[]},
+        {"label":"任一","children":[]}
+      ]},
+      {"label":"分类筛选","children":[]},
+      {"label":"排序","children":[
+        {"label":"最近使用","children":[]},
+        {"label":"按名称","children":[]},
+        {"label":"创建时间","children":[]}
+      ]},
+      {"label":"刷新智能体列表","children":[]},
+      {"label":"添加智能体","children":[]},
+      {"label":"更多","children":[
+        {"label":"导入智能体…","children":[
+          {"label":"仅显示问题项","children":[]},
+          {"label":"应用到当前列表","children":[]},
+          {"label":"资源清单","children":[]},
+          {"label":"模型推荐","children":[]},
+          {"label":"来源告警","children":[]},
+          {"label":"导入随包打包的世界书","children":[]},
+          {"label":"导入内嵌的世界书（酒馆格式）","children":[]},
+          {"label":"模型确认","children":[]},
+          {"label":"确认导入","children":[]}
+        ]},
+        {"label":"从 VCPChat 导入…","children":[]},
+        {"label":"导入酒馆角色卡…","children":[]},
+        {"label":"从剪贴板导入","children":[]},
+        {"label":"批量导出智能体…","children":[
+          {"label":"选择要导出的智能体","children":[]},
+          {"label":"全选","children":[]},
+          {"label":"导出方式","children":[
+            {"label":"ZIP 压缩包","children":[]},
+            {"label":"文件夹","children":[]},
+            {"label":"仅配置文件","children":[]},
+            {"label":"PNG 图片包","children":[]}
+          ]},
+          {"label":"预览图设置","children":[
+            {"label":"使用头像（单个导出）","children":[]},
+            {"label":"自定义图片","children":[]}
+          ]},
+          {"label":"包含私有资产","children":[]},
+          {"label":"包含关联的世界书","children":[]},
+          {"label":"将世界书内嵌到配置文件中","children":[]},
+          {"label":"为每个智能体创建独立文件夹","children":[]},
+          {"label":"兼容旧版和移动端","children":[]},
+          {"label":"文件格式","children":[
+            {"label":"JSON","children":[]},
+            {"label":"YAML","children":[]}
+          ]},
+          {"label":"导出","children":[]}
+        ]},
+        {"label":"世界书库…","children":[]}
+      ]},
+      {"label":"角色行 → 更多／右键","children":[
+        {"label":"编辑","children":[]},
+        {"label":"创建副本","children":[]},
+        {"label":"覆盖配置升级…","children":[
+          {"label":"选择文件","children":[]},
+          {"label":"深度合并","children":[]},
+          {"label":"完全替换","children":[]}
+        ]},
+        {"label":"从配置文件刷新","children":[]},
+        {"label":"复制为 JSON","children":[]},
+        {"label":"复制为 YAML","children":[]},
+        {"label":"导出…（选项同上，导出当前智能体）","children":[]},
+        {"label":"打开目录","children":[]},
+        {"label":"删除","children":[]}
+      ]}
+    ]},
+    {"label":"编辑智能体","children":[
+      {"label":"搜索配置项","children":[]},
+      {"label":"切换智能体","children":[]},
+      {"label":"基础设定","children":[
+        {"label":"ID/名称","children":[]},
+        {"label":"显示名称","children":[]},
+        {"label":"配置版本","children":[]},
+        {"label":"图标","children":[]},
+        {"label":"分类","children":[]},
+        {"label":"标签","children":[]},
+        {"label":"描述","children":[]}
+      ]},
+      {"label":"角色设定","children":[
+        {"label":"关联用户档案","children":[]},
+        {"label":"快捷操作","children":[]},
+        {"label":"关联世界书","children":[]},
+        {"label":"禁用递归扫描","children":[]},
+        {"label":"默认扫描深度","children":[]},
+        {"label":"显示数量","children":[]},
+        {"label":"预设消息","children":[
+          {"label":"添加消息","children":[]},
+          {"label":"组合消息","children":[]},
+          {"label":"消息组（单选／多选）","children":[]},
+          {"label":"批量管理","children":[
+            {"label":"移动","children":[]},
+            {"label":"删除","children":[]},
+            {"label":"启用／禁用","children":[]}
+          ]},
+          {"label":"导入","children":[]},
+          {"label":"粘贴（覆盖当前预设）","children":[]},
+          {"label":"复制","children":[
+            {"label":"复制为 JSON","children":[]},
+            {"label":"复制为 YAML","children":[]}
+          ]},
+          {"label":"导出","children":[
+            {"label":"JSON 格式","children":[]},
+            {"label":"YAML 格式","children":[]},
+            {"label":"当前选择为普通消息（JSON）","children":[]},
+            {"label":"当前选择为普通消息（YAML）","children":[]}
+          ]},
+          {"label":"单条消息","children":[
+            {"label":"编辑消息","children":[]},
+            {"label":"复制消息配置","children":[]},
+            {"label":"复制到下方","children":[]},
+            {"label":"粘贴并覆盖","children":[]},
+            {"label":"删除消息","children":[]}
+          ]},
+          {"label":"组内操作","children":[
+            {"label":"合并为一条消息","children":[]},
+            {"label":"编辑消息","children":[]},
+            {"label":"移出组","children":[]}
+          ]}
+        ]},
+        {"label":"开局消息","children":[
+          {"label":"添加","children":[]},
+          {"label":"默认选中开场白","children":[]},
+          {"label":"编辑","children":[]},
+          {"label":"上移","children":[]},
+          {"label":"下移","children":[]},
+          {"label":"删除","children":[]}
+        ]}
+      ]},
+      {"label":"模型参数","children":[
+        {"label":"模型（按渠道和模型选择）","children":[]},
+        {"label":"标准参数（按模型显示）","children":[
+          {"label":"Temperature","children":[]},
+          {"label":"Max Tokens","children":[]},
+          {"label":"Top P","children":[]},
+          {"label":"Top K","children":[]},
+          {"label":"Frequency Penalty","children":[]},
+          {"label":"Presence Penalty","children":[]},
+          {"label":"Seed","children":[]},
+          {"label":"Stop Sequences","children":[]},
+          {"label":"Max Completion Tokens","children":[]},
+          {"label":"Logprobs","children":[]},
+          {"label":"Top Logprobs","children":[]},
+          {"label":"联网搜索","children":[]},
+          {"label":"启用思考","children":[]},
+          {"label":"思考预算","children":[]},
+          {"label":"推理等级","children":[]},
+          {"label":"包含思考摘要","children":[]}
+        ]},
+        {"label":"自定义参数","children":[]}
+      ]},
+      {"label":"上下文","children":[
+        {"label":"最大上下文 Token 数","children":[]},
+        {"label":"截断保留字符数","children":[]},
+        {"label":"上下文压缩配置","children":[
+          {"label":"启用上下文压缩","children":[]},
+          {"label":"自动触发压缩","children":[]},
+          {"label":"压缩计数方式","children":[
+            {"label":"按消息条数","children":[]},
+            {"label":"按用户回合","children":[]}
+          ]},
+          {"label":"触发条件","children":[
+            {"label":"触发模式","children":[
+              {"label":"Token 阈值","children":[]},
+              {"label":"数量阈值","children":[]},
+              {"label":"两者结合","children":[]}
+            ]},
+            {"label":"Token 阈值","children":[]},
+            {"label":"条数／回合数阈值","children":[]},
+            {"label":"最小历史条数／回合数","children":[]}
+          ]},
+          {"label":"压缩范围","children":[
+            {"label":"保护最近消息／回合","children":[]},
+            {"label":"每次压缩条数／回合数","children":[]}
+          ]},
+          {"label":"摘要生成","children":[
+            {"label":"摘要节点角色","children":[
+              {"label":"System (系统)","children":[]},
+              {"label":"Assistant (助手)","children":[]},
+              {"label":"User (用户)","children":[]}
+            ]},
+            {"label":"摘要生成模型","children":[]},
+            {"label":"摘要生成温度","children":[]},
+            {"label":"摘要最大 Token 数","children":[]},
+            {"label":"摘要提示词模板 (初始)","children":[]},
+            {"label":"摘要提示词模板 (续写)","children":[]},
+            {"label":"填充所有内置默认提示词","children":[]}
+          ]}
+        ]}
+      ]},
+      {"label":"功能扩展","children":[
+        {"label":"资产管理","children":[
+          {"label":"创建分组","children":[]},
+          {"label":"搜索资产","children":[]},
+          {"label":"排序","children":[
+            {"label":"默认顺序","children":[]},
+            {"label":"名称 A-Z","children":[]},
+            {"label":"名称 Z-A","children":[]},
+            {"label":"大小 递增","children":[]},
+            {"label":"大小 递减","children":[]}
+          ]},
+          {"label":"上传","children":[]},
+          {"label":"打开本地资产目录","children":[]},
+          {"label":"描述生成","children":[
+            {"label":"补全当前列表／所选描述","children":[]},
+            {"label":"重新生成当前列表／所选描述","children":[]},
+            {"label":"生成设置…","children":[]}
+          ]},
+          {"label":"批量","children":[
+            {"label":"全选／取消全选","children":[]},
+            {"label":"移动到…","children":[]},
+            {"label":"删除","children":[]},
+            {"label":"退出批量","children":[]}
+          ]},
+          {"label":"单项资产","children":[
+            {"label":"预览","children":[]},
+            {"label":"复制引用路径","children":[]},
+            {"label":"编辑信息","children":[]},
+            {"label":"删除","children":[]}
+          ]}
+        ]},
+        {"label":"虚拟时间线","children":[
+          {"label":"启用虚拟时间","children":[]},
+          {"label":"虚拟基准点","children":[]},
+          {"label":"现实基准点","children":[]},
+          {"label":"时间流速","children":[]}
+        ]},
+        {"label":"子智能体调用","children":[
+          {"label":"允许被调用","children":[]},
+          {"label":"模型偏好","children":[]},
+          {"label":"最大派发深度","children":[]},
+          {"label":"仅子智能体可见","children":[]}
+        ]}
+      ]},
+      {"label":"会话变量","children":[
+        {"label":"变量定义","children":[
+          {"label":"可视化编辑","children":[
+            {"label":"添加变量","children":[]},
+            {"label":"添加分组","children":[]}
+          ]},
+          {"label":"JSON 编辑","children":[
+            {"label":"应用更改","children":[]},
+            {"label":"格式化","children":[]}
+          ]}
+        ]}
+      ]},
+      {"label":"思绪（菜单见第 3 支）","children":[]},
+      {"label":"知识库（菜单见第 3 支）","children":[]},
+      {"label":"技能（菜单见第 4 支）","children":[]},
+      {"label":"工具调用（菜单见第 4 支）","children":[]},
+      {"label":"环境增强","children":[
+        {"label":"默认启用新插件","children":[]},
+        {"label":"选择环境插件（按列表）","children":[]}
+      ]},
+      {"label":"输出与显示","children":[
+        {"label":"分支发送模式","children":[]},
+        {"label":"工具调用折叠","children":[]},
+        {"label":"流式文字特效","children":[]},
+        {"label":"媒体音量","children":[]},
+        {"label":"文本替换规则","children":[]},
+        {"label":"思考块规则配置","children":[]},
+        {"label":"回复样式自定义","children":[]},
+        {"label":"视觉化输出指南","children":[]}
+      ]}
+    ]},
+    {"label":"用户档案","children":[
+      {"label":"新建档案","children":[]},
+      {"label":"编辑档案","children":[]},
+      {"label":"删除档案","children":[]},
+      {"label":"启用／禁用档案","children":[]},
+      {"label":"保存","children":[]},
+      {"label":"刷新配置","children":[]},
+      {"label":"打开目录","children":[]}
+    ]}
+  ]},
+  {"label":"上下文与记忆","children":[
+    {"label":"输入框 → 引用 Knowledge 资料库","children":[
+      {"label":"启用知识库","children":[]},
+      {"label":"选择资料库（按列表）","children":[]},
+      {"label":"移除已选资料库","children":[]}
+    ]},
+    {"label":"编辑智能体 → 知识库","children":[
+      {"label":"启用 Knowledge 资料访问权限","children":[]},
+      {"label":"允许省略资料库范围","children":[]},
+      {"label":"允许继续读取文档","children":[]},
+      {"label":"允许高成本研究任务","children":[]},
+      {"label":"添加资料库授权","children":[]},
+      {"label":"撤销授权","children":[]}
+    ]},
+    {"label":"编辑智能体 → 思绪","children":[
+      {"label":"保底注入","children":[]},
+      {"label":"立即开启保底注入（缺少宏时）","children":[]},
+      {"label":"前往编辑提示词","children":[]},
+      {"label":"注入位置","children":[
+        {"label":"上下文最前方","children":[]},
+        {"label":"最后用户消息之前","children":[]}
+      ]},
+      {"label":"搜索已关联思绪集","children":[]},
+      {"label":"添加思绪集","children":[]},
+      {"label":"检索能力预检","children":[]}
+    ]},
+    {"label":"当前上下文","children":[
+      {"label":"压缩上下文","children":[]},
+      {"label":"取消压缩","children":[]},
+      {"label":"分析当前上下文／消息上的上下文分析","children":[
+        {"label":"结构化视图","children":[]},
+        {"label":"请求预览","children":[]},
+        {"label":"内容分析","children":[]},
+        {"label":"上下文轨迹","children":[]},
+        {"label":"宏调试","children":[]},
+        {"label":"变量状态","children":[]}
+      ]}
+    ]}
+  ]},
+  {"label":"工具与技能","children":[
+    {"label":"输入框 → 工具调用设置","children":[
+      {"label":"启用工具","children":[]},
+      {"label":"自动批准","children":[]},
+      {"label":"显示统计","children":[]},
+      {"label":"勾选可用工具（按配置）","children":[]},
+      {"label":"工具调用帮助","children":[]},
+      {"label":"高级设置","children":[]}
+    ]},
+    {"label":"编辑智能体 → 工具调用","children":[
+      {"label":"启用工具调用","children":[]},
+      {"label":"工具配置","children":[
+        {"label":"工具投递","children":[
+          {"label":"VCP 文本","children":[]},
+          {"label":"模型原生","children":[]},
+          {"label":"自动","children":[]},
+          {"label":"混合（AIO + VCP）","children":[]},
+          {"label":"上游自管","children":[]}
+        ]},
+        {"label":"自动批准","children":[]},
+        {"label":"并行执行","children":[]},
+        {"label":"最大迭代","children":[]},
+        {"label":"超时 (ms)","children":[]},
+        {"label":"角色转换","children":[]},
+        {"label":"保底注入","children":[]},
+        {"label":"频率限制 (s)","children":[]},
+        {"label":"结束时限速","children":[]},
+        {"label":"复制所有工具配置","children":[]},
+        {"label":"粘贴所有工具配置","children":[]},
+        {"label":"单项工具","children":[
+          {"label":"启用／禁用","children":[]},
+          {"label":"复制配置","children":[]},
+          {"label":"粘贴配置","children":[]}
+        ]}
+      ]},
+      {"label":"AI 自动审批","children":[
+        {"label":"启用 AI 自动审批","children":[]},
+        {"label":"仲裁策略模式","children":[
+          {"label":"保守灰区（推荐）","children":[]},
+          {"label":"激进模式","children":[]}
+        ]},
+        {"label":"自动放行风险上限 (%)","children":[]},
+        {"label":"风险自动拒绝下限 (%)","children":[]},
+        {"label":"意图一致性最低要求 (%)","children":[]},
+        {"label":"裁决置信度最低要求 (%)","children":[]},
+        {"label":"强制审批放行风险上限 (%)","children":[]},
+        {"label":"外部来源安全防线","children":[]}
+      ]}
+    ]},
+    {"label":"输入框 → 工具调用申请","children":[
+      {"label":"全部允许","children":[]},
+      {"label":"全部拒绝","children":[]},
+      {"label":"执行模式","children":[
+        {"label":"静默执行","children":[]},
+        {"label":"常规循环","children":[]}
+      ]},
+      {"label":"单条申请","children":[
+        {"label":"请求详情","children":[]},
+        {"label":"审核详情","children":[]},
+        {"label":"查看差异／收起差异（有差异时）","children":[]},
+        {"label":"允许","children":[]},
+        {"label":"拒绝","children":[]}
+      ]},
+      {"label":"重试（读取失败时）","children":[]}
+    ]},
+    {"label":"编辑智能体 → 技能","children":[
+      {"label":"技能绑定","children":[
+        {"label":"自动添加目录","children":[]},
+        {"label":"刷新可选技能","children":[]},
+        {"label":"绑定技能（按列表）","children":[]},
+        {"label":"读取说明免审批","children":[]},
+        {"label":"移除","children":[]},
+        {"label":"确认已复核（迁移旧授权时）","children":[]}
+      ]},
+      {"label":"维护共享技能","children":[
+        {"label":"允许创建","children":[]},
+        {"label":"允许修改已绑定技能","children":[]}
+      ]}
+    ]},
+    {"label":"工具产物","children":[
+      {"label":"网页：在会话里预览并继续修改","children":[]},
+      {"label":"图片：把本轮生成图设为后续编辑目标","children":[]}
+    ]}
+  ]},
+  {"label":"子 Agent 协作","children":[
+    {"label":"父会话 → 派单卡片","children":[
+      {"label":"在侧栏查看对应任务","children":[]},
+      {"label":"悬浮透视","children":[]},
+      {"label":"叫停","children":[]},
+      {"label":"插话（追加指导）","children":[]},
+      {"label":"打开子会话","children":[]}
+    ]},
+    {"label":"伴随会话","children":[
+      {"label":"浮动显示","children":[]},
+      {"label":"停靠到功能区","children":[]},
+      {"label":"跳转到完整会话","children":[]},
+      {"label":"关闭伴生视图","children":[]}
+    ]},
+    {"label":"任务与子智能体中心","children":[
+      {"label":"后台任务","children":[
+        {"label":"加载更早任务","children":[]},
+        {"label":"重试（加载失败时）","children":[]},
+        {"label":"任务详情","children":[
+          {"label":"侧栏透视","children":[]},
+          {"label":"悬浮透视","children":[]},
+          {"label":"在聊天中查看","children":[]},
+          {"label":"追加指导","children":[]},
+          {"label":"取消任务","children":[]},
+          {"label":"清除结果摘要","children":[]},
+          {"label":"处理子会话中的待审批调用","children":[]}
+        ]}
+      ]},
+      {"label":"子智能体管理","children":[
+        {"label":"搜索子智能体","children":[]},
+        {"label":"补全内置预置","children":[]},
+        {"label":"允许调度","children":[]},
+        {"label":"主聊天隐藏","children":[]}
+      ]}
+    ]}
+  ]},
+  {"label":"消息与角色内容渲染","children":[
+    {"label":"消息正文","children":[
+      {"label":"阅读 Markdown 与混排 HTML","children":[]},
+      {"label":"展开／收起思考块","children":[]},
+      {"label":"展开／收起工具调用和结果","children":[]},
+      {"label":"预览图片","children":[]},
+      {"label":"播放音频","children":[]},
+      {"label":"播放视频","children":[]},
+      {"label":"打开附件卡片","children":[]}
+    ]},
+    {"label":"代码块","children":[
+      {"label":"复制代码","children":[]},
+      {"label":"折叠／展开","children":[]},
+      {"label":"切换自动换行","children":[]},
+      {"label":"调整字号","children":[]},
+      {"label":"显示／隐藏行号","children":[]}
+    ]},
+    {"label":"HTML 页面","children":[
+      {"label":"源码","children":[]},
+      {"label":"预览","children":[]},
+      {"label":"放大预览","children":[]}
+    ]},
+    {"label":"Mermaid 图","children":[
+      {"label":"查看图表","children":[]},
+      {"label":"查看源码","children":[]},
+      {"label":"放大查看","children":[]},
+      {"label":"导出 SVG","children":[]},
+      {"label":"导出 PNG","children":[]}
+    ]},
+    {"label":"角色内容","children":[
+      {"label":"在编辑器预览预设消息","children":[]},
+      {"label":"在会话中浏览并切换开场白","children":[]},
+      {"label":"用角色样式覆盖全局消息样式","children":[]}
+    ]}
+  ]},
+  {"label":"桌面共用基建","children":[
+    {"label":"窗口分离","children":[
+      {"label":"分离整个 Chat 工具","children":[]},
+      {"label":"分离聊天工作区","children":[]},
+      {"label":"分离输入框","children":[]}
+    ]},
+    {"label":"AI 渠道与模型","children":[
+      {"label":"配置服务渠道","children":[]},
+      {"label":"创建模型","children":[]},
+      {"label":"导入模型","children":[]},
+      {"label":"刷新模型","children":[]},
+      {"label":"应用模型元数据预设","children":[]},
+      {"label":"配置虚拟渠道候选及回退顺序","children":[]}
+    ]},
+    {"label":"全局去重资产库","children":[
+      {"label":"导入本地文件","children":[]},
+      {"label":"粘贴图片","children":[]},
+      {"label":"复用已有资产","children":[]},
+      {"label":"预览附件原件","children":[]},
+      {"label":"提取文档文本","children":[]},
+      {"label":"OCR 识别图片文字","children":[]},
+      {"label":"转写音频","children":[]},
+      {"label":"转写视频","children":[]}
+    ]},
+    {"label":"请求与诊断","children":[
+      {"label":"查看消息 Token 和性能指标","children":[]},
+      {"label":"查看实发请求快照","children":[]},
+      {"label":"查看上下文轨迹","children":[]},
+      {"label":"查看 LLM 调用日志","children":[]},
+      {"label":"用 Inspector 查看渠道能力","children":[]}
+    ]}
+  ]},
+  {"label":"移动端","children":[
+    {"label":"AI 对话首页","children":[
+      {"label":"开启新对话","children":[]},
+      {"label":"历史会话","children":[
+        {"label":"搜索消息","children":[]},
+        {"label":"清除搜索","children":[]},
+        {"label":"排序方式","children":[
+          {"label":"最近更新","children":[]},
+          {"label":"最早更新","children":[]},
+          {"label":"最近创建","children":[]},
+          {"label":"最早创建","children":[]},
+          {"label":"消息最多","children":[]},
+          {"label":"消息最少","children":[]},
+          {"label":"名称正序","children":[]},
+          {"label":"名称倒序","children":[]}
+        ]},
+        {"label":"重命名会话","children":[]},
+        {"label":"删除会话","children":[]},
+        {"label":"清空所有会话","children":[]}
+      ]},
+      {"label":"角色大厅","children":[
+        {"label":"搜索智能体","children":[]},
+        {"label":"分类","children":[
+          {"label":"全部分类","children":[]},
+          {"label":"助手","children":[]},
+          {"label":"角色","children":[]},
+          {"label":"专家","children":[]},
+          {"label":"创意","children":[]},
+          {"label":"工作流","children":[]},
+          {"label":"其他","children":[]}
+        ]},
+        {"label":"导入（桌面角色卡／角色包）","children":[]},
+        {"label":"新建","children":[]},
+        {"label":"开始对话","children":[]},
+        {"label":"编辑","children":[
+          {"label":"更换图片","children":[]},
+          {"label":"历史头像","children":[]},
+          {"label":"重置头像","children":[]},
+          {"label":"显示名称","children":[]},
+          {"label":"内部名称","children":[]},
+          {"label":"描述","children":[]},
+          {"label":"图标","children":[]},
+          {"label":"分类","children":[]},
+          {"label":"标签","children":[]},
+          {"label":"模型渠道","children":[]},
+          {"label":"模型","children":[]},
+          {"label":"管理世界书","children":[]},
+          {"label":"运行参数","children":[]},
+          {"label":"保存","children":[]}
+        ]},
+        {"label":"删除","children":[]}
+      ]},
+      {"label":"用户档案","children":[
+        {"label":"新建","children":[]},
+        {"label":"设为默认","children":[]},
+        {"label":"编辑","children":[]},
+        {"label":"删除","children":[]}
+      ]},
+      {"label":"世界书","children":[
+        {"label":"导入","children":[]},
+        {"label":"新建世界书","children":[]},
+        {"label":"编辑世界书","children":[]},
+        {"label":"删除世界书","children":[]},
+        {"label":"添加条目","children":[]},
+        {"label":"编辑条目","children":[]},
+        {"label":"删除条目","children":[]}
+      ]},
+      {"label":"聊天设置","children":[
+        {"label":"流式输出","children":[]},
+        {"label":"显示时间戳","children":[]},
+        {"label":"显示 Token 统计","children":[]},
+        {"label":"显示模型信息","children":[]},
+        {"label":"自动滚动","children":[]},
+        {"label":"显示消息导航器","children":[]},
+        {"label":"默认模型","children":[]},
+        {"label":"删除消息前确认","children":[]},
+        {"label":"删除会话前确认","children":[]},
+        {"label":"清空会话前确认","children":[]},
+        {"label":"重置设置","children":[]}
+      ]}
+    ]},
+    {"label":"对话区","children":[
+      {"label":"重命名会话","children":[]},
+      {"label":"切换智能体","children":[]},
+      {"label":"消息工具栏","children":[
+        {"label":"上一条分支","children":[]},
+        {"label":"下一条分支","children":[]},
+        {"label":"复制消息","children":[]},
+        {"label":"编辑消息","children":[
+          {"label":"保存","children":[]},
+          {"label":"另存为分支","children":[]}
+        ]},
+        {"label":"回复消息","children":[]},
+        {"label":"续写／继续生成","children":[]},
+        {"label":"重新生成","children":[]},
+        {"label":"删除消息","children":[]}
+      ]},
+      {"label":"消息导航器","children":[
+        {"label":"跳至顶部","children":[]},
+        {"label":"上一条消息","children":[]},
+        {"label":"下一条消息","children":[]},
+        {"label":"跳至底部","children":[]}
+      ]},
+      {"label":"输入框","children":[
+        {"label":"添加资产","children":[]},
+        {"label":"移除资产","children":[]},
+        {"label":"取消回复","children":[]},
+        {"label":"发送","children":[]},
+        {"label":"停止生成","children":[]}
+      ]}
+    ]}
+  ]}
+]}
+</script>
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const root = JSON.parse(byId('feature-tree-data').textContent);
+      const index = [];
+      function indexNode(node, parent, branch) {
+        node.parent = parent;
+        node.branch = branch;
+        node.path = parent ? [...parent.path, node] : [node];
+        index.push(node);
+        node.children.forEach((child, i) => indexNode(child, node, parent ? branch : i));
+        node.count = 1 + node.children.reduce((total, child) => total + child.count, 0);
+        node.leaves = node.children.reduce((total, child) => total + child.leaves, 0) || 1;
+      }
+      indexNode(root, null, 0);
+
+      const svg = byId('map'),
+        crumbs = byId('crumbs'),
+        input = byId('search');
+      const choices = byId('choices'),
+        heading = byId('list-title'),
+        summary = byId('summary');
+      const colors = ['#e2b36d', '#a696ec', '#69c6ad', '#62acdc', '#d88ea9', '#db9277', '#a3bb79', '#7ebec4'];
+      const color = (n) => (n === root ? '#c6eb95' : colors[n.branch % colors.length]);
+      const measure = document.createElement('canvas').getContext('2d');
+      const font = getComputedStyle(document.body).fontFamily;
+      let focus = root,
+        marked = null,
+        matches = [],
+        points = [],
+        links = [];
+      let zoom = 1,
+        tx = 0,
+        ty = 0,
+        width = 0,
+        height = 0;
+      byId('total').textContent = (index.length - 1).toLocaleString();
+
+      function part(tag, attrs, parent) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+        parent.append(el);
+        return el;
+      }
+      const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+      // Fixed overview anchors keep the same landmarks when returning from a branch.
+      const anchors = [
+        [0.24, 0.29],
+        [0.69, 0.22],
+        [0.45, 0.16],
+        [0.8, 0.49],
+        [0.76, 0.8],
+        [0.5, 0.79],
+        [0.24, 0.77],
+        [0.13, 0.54],
+      ];
+      function layout() {
+        width = svg.clientWidth;
+        height = svg.clientHeight;
+        if (!width || !height) return;
+        points = [];
+        links = [];
+        const add = (n, parent, x, y, level) => {
+          const r =
+            level === 0
+              ? 19
+              : level === 1
+                ? 5 + 1.8 * Math.log2(n.leaves + 1)
+                : level === 2
+                  ? 2.8 + 0.85 * Math.log2(n.leaves + 1)
+                  : 2.2 + 0.35 * Math.log2(n.leaves + 1);
+          const p = { n, parent, x, y, r: r * clamp(width / 760, 0.53, 1), level };
+          points.push(p);
+          if (parent) links.push({ a: parent, b: p });
+          return p;
+        };
+        const center = add(focus, null, width * 0.47, height * 0.49, 0);
+        focus.children.forEach((n, i, siblings) => {
+          const theta = (i * 2 * Math.PI) / siblings.length - 2.45;
+          const [ax, ay] =
+            focus === root && anchors[i]
+              ? anchors[i]
+              : [0.5 + 0.33 * Math.cos(theta), 0.5 + 0.32 * Math.sin(theta)];
+          const hub = add(n, center, ax * width, ay * height, 1);
+          const phase = Math.atan2(ay - 0.5, ax - 0.5);
+          n.children.forEach((child, j, children) => {
+            const a = phase + j * 2.39996,
+              spread = (0.72 + 0.35 * Math.sqrt((j + 1) / children.length)) * (focus === root ? 1 : 1.3);
+            const p = add(
+              child,
+              hub,
+              hub.x + width * 0.083 * spread * Math.cos(a),
+              hub.y + height * 0.105 * spread * Math.sin(a),
+              2,
+            );
+            if (focus === root)
+              child.children.forEach((leaf, k, leaves) => {
+                const b = a + (k - (leaves.length - 1) / 2) * Math.min(0.72, 4.7 / leaves.length);
+                const length = 0.65 + (0.4 * ((k * 7 + 3) % 11)) / 10;
+                add(
+                  leaf,
+                  p,
+                  p.x + width * 0.039 * length * Math.cos(b),
+                  p.y + height * 0.057 * length * Math.sin(b),
+                  3,
+                );
+              });
+          });
+        });
+        // Separate nearby circles; the high-level landmarks stay in place.
+        for (let pass = 0; pass < 12; pass++)
+          for (let i = 1; i < points.length; i++) {
+            const p = points[i];
+            for (let j = 0; j < i; j++) {
+              const q = points[j],
+                dx = p.x - q.x,
+                dy = p.y - q.y,
+                min = p.r + q.r + 4;
+              if (Math.abs(dx) > min || Math.abs(dy) > min) continue;
+              const d = Math.hypot(dx, dy) || 0.01;
+              if (d >= min) continue;
+              const shift = (min - d) / d,
+                share = q.level < p.level ? 1 : 0.5;
+              p.x += dx * shift * share;
+              p.y += dy * shift * share;
+              q.x -= dx * shift * (1 - share);
+              q.y -= dy * shift * (1 - share);
+            }
+            p.x = clamp(p.x, p.r + 5, width - p.r - 5);
+            p.y = clamp(p.y, p.r + 5, height - p.r - 5);
+          }
+        // The tree names these entry points explicitly (e.g. “编辑智能体 → 技能”).
+        if (focus === root && byId('cross').checked) {
+          const entries = new Map(
+            points
+              .filter((p) => p.level === 2 && ['输入框', '编辑智能体', '左侧导航'].includes(p.n.label))
+              .map((p) => [p.n.label, p]),
+          );
+          for (const b of points.filter((p) => p.level === 2 && p.n.label.includes(' → '))) {
+            const prefix = b.n.label.split(' → ')[0],
+              a = entries.get(prefix === 'Chat 左栏' ? '左侧导航' : prefix);
+            if (a) links.push({ a, b, cross: true });
+          }
+        }
+        byId('cross').disabled = focus !== root;
+        mount();
+      }
+      function mount() {
+        svg.replaceChildren();
+        const world = part('g', {}, svg),
+          edges = part('g', {}, world),
+          nodes = part('g', {}, world);
+        links.forEach((l, i) => {
+          const { a, b, cross } = l,
+            bend = cross ? 0.21 : i % 2 ? 0.1 : -0.13;
+          const cx = (a.x + b.x) / 2 - (b.y - a.y) * bend,
+            cy = (a.y + b.y) / 2 + (b.x - a.x) * bend;
+          l.el = part(
+            'path',
+            {
+              class: 'edge',
+              d: `M${a.x} ${a.y} Q${cx} ${cy} ${b.x} ${b.y}`,
+              stroke: color(b.n),
+              'stroke-opacity': cross ? 0.48 : b.level === 1 ? 0.65 : 0.46,
+              'stroke-width': b.level === 1 ? 1.5 : 1,
+              'stroke-dasharray': cross ? '4 5' : 'none',
+            },
+            edges,
+          );
+        });
+        for (const p of [...points].sort((a, b) => b.level - a.level)) {
+          const { n, r, level } = p,
+            c = color(n);
+          const g = (p.el = part(
+            'g',
+            {
+              class: `node${level <= 1 ? ' hub' : ''}`,
+              transform: `translate(${p.x} ${p.y})`,
+              style: `--branch:${c}`,
+              role: 'button',
+              tabindex: level <= 1 ? '0' : '-1',
+              'aria-label': n.label,
+            },
+            nodes,
+          ));
+          part('title', {}, g).textContent = n.path.map((s) => s.label).join(' › ');
+          part('circle', { r: Math.max(8, r + 3), fill: 'transparent' }, g);
+          if (level <= 1 || n === marked) part('circle', { class: 'halo', r: r + 3.5 }, g);
+          part('circle', { r, fill: c, opacity: level === 3 ? 0.8 : 1 }, g);
+          p.text = part('text', { 'dominant-baseline': 'central' }, g);
+          const open = () => select(n);
+          g.addEventListener('click', () => {
+            if (!dragged) open();
+          });
+          g.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              open();
+            }
+          });
+          for (const ev of ['pointerenter', 'focus']) g.addEventListener(ev, () => highlight(p));
+          for (const ev of ['pointerleave', 'blur']) g.addEventListener(ev, () => highlight(null));
+        }
+        applyView();
+      }
+      function highlight(p) {
+        if (drag) return;
+        const near = new Set([p]);
+        for (const l of links) {
+          const active = l.a === p || l.b === p;
+          if (active) {
+            near.add(l.a);
+            near.add(l.b);
+          }
+          l.el.classList.toggle('dim', !!p && !active);
+        }
+        for (const q of points) {
+          q.el.classList.toggle('dim', !!p && !near.has(q));
+          q.el.classList.toggle('active', p === q || q.n === marked);
+          q.text.style.visibility = q === p ? 'visible' : '';
+        }
+      }
+      // Place text in screen pixels; zoom reveals more names without enlarging every label.
+      function applyView() {
+        svg.firstElementChild.setAttribute('transform', `translate(${tx} ${ty}) scale(${zoom})`);
+        byId('scale').textContent = Math.round(zoom * 100) + '%';
+        const occupied = [];
+        const ordered = [...points].sort(
+          (a, b) =>
+            Number(b.n === marked) - Number(a.n === marked) || a.level - b.level || b.n.leaves - a.n.leaves,
+        );
+        for (const p of ordered) {
+          const { n, text, level } = p,
+            x = p.x * zoom + tx,
+            y = p.y * zoom + ty,
+            r = p.r * zoom + 5;
+          const size = level === 0 ? 17 : level === 1 ? 14 : level === 2 ? 12 : 10.5;
+          const name = level >= 2 ? n.label.split(' → ').at(-1) : n.label;
+          text.textContent = name;
+          text.setAttribute('font-size', size / zoom);
+          measure.font = `${level <= 1 ? 650 : 400} ${size}px ${font}`;
+          const w = measure.measureText(name).width;
+          const options = [
+            [r, 0, 'start'],
+            [-r, 0, 'end'],
+            [0, r + size * 0.5, 'middle'],
+            [0, -r - size * 0.5, 'middle'],
+          ];
+          let visible = false,
+            chosen = options[0];
+          const detail = width < 540 && focus === root ? 1 : 2;
+          if (level <= detail || zoom >= 1.5 || (width >= 850 && n.count > 8))
+            for (const opt of options) {
+              const [dx, dy, anchor] = opt,
+                left = x + dx - (anchor === 'end' ? w : anchor === 'middle' ? w / 2 : 0);
+              const box = { l: left - 2, t: y + dy - size * 0.65, r: left + w + 2, b: y + dy + size * 0.65 };
+              if (
+                box.l < 1 ||
+                box.r > width - 1 ||
+                box.t < 1 ||
+                box.b > height - 1 ||
+                occupied.some((o) => o.l < box.r && o.r > box.l && o.t < box.b && o.b > box.t)
+              )
+                continue;
+              if (
+                points.some(
+                  (q) =>
+                    q !== p &&
+                    q.level <= Math.max(detail, p.level) &&
+                    Math.hypot(
+                      clamp(q.x * zoom + tx, box.l, box.r) - (q.x * zoom + tx),
+                      clamp(q.y * zoom + ty, box.t, box.b) - (q.y * zoom + ty),
+                    ) <
+                      q.r * zoom + 2,
+                )
+              )
+                continue;
+              chosen = opt;
+              occupied.push(box);
+              visible = true;
+              break;
+            }
+          text.setAttribute('x', chosen[0] / zoom);
+          text.setAttribute('y', chosen[1] / zoom);
+          text.setAttribute('text-anchor', chosen[2]);
+          text.setAttribute('visibility', visible ? 'visible' : 'hidden');
+          p.el.classList.toggle('active', n === marked);
+        }
+      }
+      function fit() {
+        zoom = 1;
+        tx = 0;
+        ty = 0;
+        applyView();
+      }
+      function scaleAt(factor, x = width / 2, y = height / 2) {
+        const next = clamp(zoom * factor, 0.4, 5),
+          k = next / zoom;
+        tx = x - (x - tx) * k;
+        ty = y - (y - ty) * k;
+        zoom = next;
+        applyView();
+      }
+      byId('plus').onclick = () => scaleAt(1.25);
+      byId('minus').onclick = () => scaleAt(0.8);
+      byId('fit').onclick = fit;
+      byId('cross').onchange = layout;
+      svg.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault();
+          const b = svg.getBoundingClientRect();
+          scaleAt(Math.exp(-clamp(e.deltaY, -150, 150) * 0.002), e.clientX - b.left, e.clientY - b.top);
+        },
+        { passive: false },
+      );
+      let drag = null,
+        dragged = false;
+      svg.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || drag) return;
+        dragged = false;
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx, ty };
+      });
+      svg.addEventListener('pointermove', (e) => {
+        if (drag?.id !== e.pointerId) return;
+        const dx = e.clientX - drag.x,
+          dy = e.clientY - drag.y;
+        if (!dragged && Math.hypot(dx, dy) < 4) return;
+        dragged = true;
+        svg.setPointerCapture(e.pointerId);
+        svg.classList.add('dragging');
+        tx = drag.tx + dx;
+        ty = drag.ty + dy;
+        applyView();
+      });
+      function release(e) {
+        if (drag?.id === e.pointerId) {
+          drag = null;
+          svg.classList.remove('dragging');
+          if (dragged) highlight(null);
+        }
+      }
+      window.addEventListener('pointerup', release);
+      window.addEventListener('pointercancel', release);
+
+      function select(node) {
+        input.value = '';
+        const isLeaf = node.children.length === 0;
+        focus = isLeaf ? node.parent : node;
+        marked = isLeaf ? node : null;
+        zoom = 1;
+        tx = 0;
+        ty = 0;
+        layout();
+        renderCrumbs();
+        renderList();
+        crumbs.lastElementChild.tabIndex = -1;
+        crumbs.lastElementChild.focus({ preventScroll: true });
+        if (matchMedia('(max-width:720px)').matches) svg.scrollIntoView({ block: 'nearest' });
+      }
+
+      function renderCrumbs() {
+        crumbs.replaceChildren();
+        const path = (marked || focus).path;
+        path.forEach((node, i) => {
+          if (i) {
+            const separator = document.createElement('span');
+            separator.textContent = '›';
+            separator.setAttribute('aria-hidden', 'true');
+            crumbs.append(separator);
+          }
+          const current = i === path.length - 1;
+          const crumb = document.createElement(current ? 'span' : 'button');
+          crumb.textContent = i === 0 ? '总览' : node.label;
+          if (current) crumb.setAttribute('aria-current', 'location');
+          else {
+            crumb.className = 'plain';
+            crumb.addEventListener('click', () => select(node));
+          }
+          crumbs.append(crumb);
+        });
+      }
+
+      const normalize = (value) => value.normalize('NFKC').toLocaleLowerCase();
+      function renderList() {
+        const query = normalize(input.value).trim();
+        document.querySelector('.shell').classList.toggle('searching', !!query);
+        const terms = query.split(/\s+/);
+        const label = (node) => normalize(node.label);
+        matches = query
+          ? index
+              .filter((node) => {
+                const path = normalize(
+                  node.path
+                    .slice(1)
+                    .map((part) => part.label)
+                    .join(' '),
+                );
+                return terms.every((term) => path.includes(term));
+              })
+              .sort((a, b) => score(b) - score(a))
+          : [];
+        function score(node) {
+          return label(node) === query
+            ? 3
+            : label(node).includes(query)
+              ? 2
+              : terms.every((term) => label(node).includes(term))
+                ? 1
+                : 0;
+        }
+        choices.replaceChildren();
+        heading.textContent = query ? '搜索结果' : focus === root ? '功能分区' : focus.label;
+        summary.textContent = query
+          ? matches.length > 40
+            ? `前 40 / ${matches.length} 项`
+            : `找到 ${matches.length} 项`
+          : `${focus.children.length} 项`;
+        for (const node of query ? matches.slice(0, 40) : focus.children) {
+          const li = document.createElement('li');
+          const button = document.createElement('button');
+          const name = document.createElement('span');
+          button.style.setProperty('--branch', color(node));
+          name.textContent = node.label;
+          if (query) {
+            const path = document.createElement('small');
+            path.textContent =
+              node.path
+                .slice(1, -1)
+                .map((part) => part.label)
+                .join(' › ') || '总览';
+            name.append(path);
+          }
+          const marker = document.createElement('span');
+          marker.className = 'marker';
+          marker.setAttribute('aria-hidden', 'true');
+          marker.textContent = node.children.length ? `${node.count - 1}  ›` : '·';
+          if (node === marked) button.setAttribute('aria-current', 'true');
+          if (node.children.length) button.title = `${node.count - 1} 个下级节点`;
+          button.append(name, marker);
+          button.addEventListener('click', () => select(node));
+          li.append(button);
+          choices.append(li);
+        }
+      }
+
+      input.addEventListener('input', renderList);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && input.value) {
+          input.value = '';
+          renderList();
+        }
+      });
+      input.form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (matches.length) select(matches[0]);
+      });
+      new ResizeObserver(layout).observe(svg);
+      renderCrumbs();
+      renderList();
+    </script>
+  </body>
+</html>

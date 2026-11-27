@@ -1840,6 +1840,24 @@ async function completed(id: string) {
     .toBe("completed");
   return (await generations.read(id)).snapshot;
 }
+it("reports exhausted output when the model streams only reasoning and preserves the reasoning in the session", async () => {
+  frames = async function* () {
+    yield frame("reasoning-only", { reasoning_content: "Checking the brief" });
+    yield frame("reasoning-only", {}, "length");
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await generations.submit(await generationCommand());
+  await expect
+    .poll(async () => (await generations.read(receipt.id)).snapshot)
+    .toMatchObject({
+      status: "error",
+      error: expect.stringContaining("最大输出 Token"),
+    });
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(saved.nodes[receipt.assistantNodeId].content).toMatchObject([
+    { type: "reasoning", text: "Checking the brief" },
+  ]);
+});
 it.each([
   { mode: "auto", channel: "direct", transport: "local_native", text: false },
   { mode: "vcp_mixed", channel: "partial", transport: "vcp_mixed", text: false },

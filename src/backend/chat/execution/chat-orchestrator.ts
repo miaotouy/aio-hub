@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getMessageText, textMessageParts } from "../../../shared/chat/content";
+import { getMessageReasoning, getMessageText, textMessageParts } from "../../../shared/chat/content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
@@ -35,6 +35,7 @@ import type {
   SingleNodeExecuteResult,
 } from "./types";
 import type { LlmMessage, LlmResponse } from "../../../llm-apis/types";
+import { hasResponseMedia } from "./empty-response-diagnostics";
 import { nativeToolReplay } from "./native-tools";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
 export type { OrchestrateParams } from "./types";
@@ -279,6 +280,28 @@ export async function runChatOrchestration(
         generatingNodes.delete(currentAssistantNode.id);
 
         if (!result.response) break;
+        const response: LlmResponse = result.response;
+        // A reasoning-only final turn is visible in the thinking panel but delivers no answer.
+        // Check after finalization so the retained stream and usage are still available on error.
+        if (
+          getMessageReasoning(currentAssistantNode).trim() &&
+          !getMessageText(currentAssistantNode).trim() &&
+          !currentAssistantNode.metadata?.translation?.content?.trim() &&
+          !response.toolCalls?.length &&
+          !currentAssistantNode.metadata?.hostedVcpBatches?.length &&
+          !currentAssistantNode.localMedia?.length &&
+          !currentAssistantNode.attachments?.length &&
+          !hasResponseMedia(response)
+        ) {
+          const limited =
+            response.finishReason === "length" ||
+            response.finishReason === "max_tokens";
+          throw new Error(
+            limited
+              ? "模型在思考阶段用完了输出额度，尚未生成正文。请提高最大输出 Token，或缩小任务范围后重试。"
+              : "模型只返回了思考内容，尚未生成正文。请重试或更换模型。"
+          );
+        }
         responseContent = result.response.content;
         if (nativePlan) {
           if (nativePlan.declarations.length > 0)

@@ -104,6 +104,16 @@ export function scanForHiddenText(
   return found;
 }
 
+export function hasResponseMedia(response: Partial<LlmResponse>): boolean {
+  return !!(
+    response.images?.length ||
+    response.videos?.length ||
+    response.audios?.length ||
+    response.audio ||
+    response.audioData
+  );
+}
+
 /**
  * Builds a user-facing diagnostic for successful API responses that contain no
  * visible chat text. The message is stored as metadata instead of node.content
@@ -116,15 +126,7 @@ export function buildEmptyResponseDiagnostic({
 }: EmptyResponseDiagnosticInput): string | undefined {
   if (visibleText.trim()) return undefined;
 
-  const hasGeneratedMedia =
-    attachmentCount > 0 ||
-    (response.images?.length ?? 0) > 0 ||
-    (response.videos?.length ?? 0) > 0 ||
-    (response.audios?.length ?? 0) > 0 ||
-    !!response.audio ||
-    !!response.audioData;
-
-  if (hasGeneratedMedia) return undefined;
+  if (attachmentCount || hasResponseMedia(response)) return undefined;
 
   const toolCallCount = response.toolCalls?.length ?? 0;
   const completionTokens = response.usage?.completionTokens;

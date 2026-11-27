@@ -30,8 +30,7 @@
  * - TextDiff - 发送 diff 结果
  */
 
-import { toolRegistryManager } from "@/services/registry";
-import type { LlmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
+import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -78,14 +77,6 @@ export interface SendToChatOptions {
  * 使用发送到聊天功能
  */
 export function useSendToChat() {
-  /**
-   * 延迟获取 llmChat 服务
-   * 确保在组件上下文中调用，避免生命周期钩子警告
-   */
-  const getLlmChatRegistry = () => {
-    return toolRegistryManager.getRegistry<LlmChatRegistry>("llm-chat");
-  };
-
   /**
    * 格式化内容
    */
@@ -134,8 +125,7 @@ export function useSendToChat() {
 
       // 发送到聊天输入框
       const { position = "append" } = options;
-      const llmChatRegistry = getLlmChatRegistry();
-      const result = llmChatRegistry.addContentToInput(formattedContent, {
+      const result = llmChatService.addContentToInput(formattedContent, {
         position,
       });
       if (!result?.success) return false;

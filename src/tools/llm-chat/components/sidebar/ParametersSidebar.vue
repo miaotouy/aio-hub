@@ -357,6 +357,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
 
         <!-- 模型参数 - 使用独立组件 -->
         <ModelParametersEditor
+          :key="currentAgent.id"
           :model-value="modelParameters"
           @update:model-value="editParameters"
           :provider-type="currentProviderType"

@@ -371,6 +371,33 @@ describe("agentStore versioned draft writes", () => {
     ]);
     expect(store.agents[0].name).toBe("Second");
   });
+  it("edits the selected Agent while last-used is still being saved", async () => {
+    const store = useAgentStore();
+    store.agents = [{ ...agent, repositoryRevision: 4 }];
+    const started = deferred(),
+      release = deferred();
+    let revision = 4;
+    storageMocks.persistAgent.mockImplementation(
+      async (snapshot: ChatAgent) => {
+        expect(snapshot.repositoryRevision).toBe(revision);
+        if (revision === 4) {
+          started.resolve();
+          await release.promise;
+        }
+        return { id: snapshot.id, revision: ++revision };
+      }
+    );
+    store.updateLastUsed(agent.id);
+    await started.promise;
+    const edit = store.saveAgentDraft(agent.id, () => ({ modelId: "changed" }));
+    release.resolve();
+    await edit;
+    expect(store.getAgentById(agent.id)).toMatchObject({
+      repositoryRevision: 6,
+      modelId: "changed",
+      lastUsedAt: expect.any(String),
+    });
+  });
   it("retains a rejected stale draft and its baseline for user-directed merge", async () => {
     const store = useAgentStore();
     store.agents = [{ ...agent, name: "Unsaved draft", repositoryRevision: 2 }];

@@ -59,11 +59,8 @@ export async function executeChatParameterAction(action: ChatParameterAction) {
       switch (action.kind) {
         case "edit-parameters":
         case "update-agent": {
-          const current = agents.getAgentById(action.agentId);
-          if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
-          await agents.saveAgentDraft(action.agentId, {
-            repositoryRevision: current.repositoryRevision,
-            ...(action.kind === "edit-parameters"
+          await agents.saveAgentDraft(action.agentId, (current) =>
+            action.kind === "edit-parameters"
               ? {
                   parameters: applyParameterEdit(
                     current.parameters ?? {
@@ -72,8 +69,8 @@ export async function executeChatParameterAction(action: ChatParameterAction) {
                     action.edit
                   ),
                 }
-              : action.updates),
-          });
+              : action.updates
+          );
           return;
         }
         case "save-agent":

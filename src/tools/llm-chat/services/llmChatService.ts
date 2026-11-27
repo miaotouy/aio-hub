@@ -560,7 +560,7 @@ export class LlmChatService {
       {
         level: ErrorLevel.ERROR,
         userMessage: "发送消息失败",
-        context: { content },
+        context: { contentLength: content.length },
       }
     );
   }

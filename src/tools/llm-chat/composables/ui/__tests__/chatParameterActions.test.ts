@@ -17,7 +17,10 @@ const ctx = vi.hoisted(() => ({
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({
     getAgentById: () => ctx.agent,
-    saveAgentDraft: ctx.saveAgentDraft,
+    saveAgentDraft: (
+      id: string,
+      edit: (current: typeof ctx.agent) => unknown
+    ) => ctx.saveAgentDraft(id, edit(ctx.agent)),
     agents: [ctx.agent],
   }),
 }));
@@ -75,7 +78,6 @@ it("等待持久保存回执，并按接受顺序合并连续参数修改", asyn
   expect(ctx.saveAgentDraft.mock.calls[1]).toEqual([
     "agent-a",
     {
-      repositoryRevision: 2,
       parameters: expect.objectContaining({ temperature: 0.2 }),
     },
   ]);

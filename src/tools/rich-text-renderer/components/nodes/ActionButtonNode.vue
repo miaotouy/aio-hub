@@ -17,8 +17,6 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from "vue";
 import { useClipboard } from "@vueuse/core";
-import { toolRegistryManager } from "@/services/registry";
-import type { LlmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
 import customMessage from "@/utils/customMessage";
 
 const props = defineProps<{
@@ -29,9 +27,6 @@ const props = defineProps<{
   style?: string;
 }>();
 
-// 通过 Registry 获取服务实例，避免直接依赖内部实现
-const getChatService = () =>
-  toolRegistryManager.getRegistry<LlmChatRegistry>("llm-chat");
 // 使用 computed 确保响应式
 // 只有在 copy 时才使用原始 content，其他操作使用 safeContent
 const clipboardSource = computed(() => props.content);
@@ -88,47 +83,28 @@ const safeStyle = computed(() => {
 });
 
 const handleClick = async () => {
-  const llmChatService = getChatService();
-
-  switch (props.action) {
-    case "input":
-      if (llmChatService) {
-        llmChatService.addContentToInput(safeContent.value);
-      } else {
-        customMessage.warning("聊天服务不可用");
-      }
-      break;
-    case "send":
-      if (llmChatService) {
-        // 检查 Agent 配置：是否作为新分支发送
-        const createBranch =
-          agentInteractionConfig?.value?.sendButtonCreateBranch ?? false;
-        const options =
-          createBranch && messageId ? { parentId: messageId } : undefined;
-
-        // 携带输入框草稿与附件一起发送，避免发送流程清空输入框时丢失正在编辑的内容
-        const inputState = llmChatService.getInputState();
-        const draft = inputState.content.trim();
-        const finalContent =
-          draft && draft !== safeContent.value
-            ? `${draft}\n${safeContent.value}`
-            : safeContent.value;
-        const sendOptions = inputState.hasAttachments
-          ? { ...options, attachments: [...inputState.attachments] }
-          : options;
-
-        await llmChatService.sendMessage(finalContent, sendOptions);
-      } else {
-        customMessage.warning("聊天服务不可用");
-      }
-      break;
-    case "copy":
-      await copy();
-      if (copied.value) {
-        customMessage.success("已复制到剪贴板");
-      }
-      break;
+  if (props.action === "copy") {
+    await copy();
+    if (copied.value) customMessage.success("已复制到剪贴板");
+    return;
   }
+  const { llmChatService } =
+    await import("@/tools/llm-chat/services/llmChatService");
+  if (props.action === "input") {
+    llmChatService.addContentToInput(safeContent.value);
+    return;
+  }
+  const createBranch = agentInteractionConfig?.value?.sendButtonCreateBranch;
+  const input = llmChatService.getInputState();
+  const draft = input.content.trim();
+  const content =
+    draft && draft !== safeContent.value
+      ? `${draft}\n${safeContent.value}`
+      : safeContent.value;
+  await llmChatService.sendMessage(content, {
+    ...(createBranch && messageId && { parentId: messageId }),
+    ...(input.hasAttachments && { attachments: [...input.attachments] }),
+  });
 };
 
 const titleMap = {

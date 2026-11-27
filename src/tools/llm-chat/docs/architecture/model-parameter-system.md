@@ -46,7 +46,7 @@
 ### 1.8 上下文管理 (Context Management)
 
 - **`contextManagement`**: `{ enabled, maxContextTokens, retainedCharacters? }`，允许为特定模型设置独立的上下文长度上限与截断时的头部保留字符数。
-- **实时统计**: 集成 `ContextStatsCard`,实时计算并显示当前会话的上下文消耗与剩余空间。
+- **实时统计**：侧栏按当前会话、Agent 和实际选用的模型计算上下文。切换绑定时清空旧计数；同一绑定重试时保留上一次结果，并提示刷新错误。日志模块 `llm-chat/context-preview` 记录目标节点、模型绑定、执行的处理器、消息条数、预设和历史字符数与总 Token。手动分析与零值结果记入 INFO，常规自动统计记入 DEBUG。
 
 ### 1.9 上下文后处理管道 (Context Post-Processing) ★
 

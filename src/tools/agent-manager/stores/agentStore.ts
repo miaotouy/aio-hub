@@ -380,29 +380,43 @@ export const useAgentStore = defineStore("llmChatAgent", {
       return agentId;
     },
 
-    /** Explicit editor saves keep the opened draft baseline and report durable acceptance. */
+    /** Editor drafts pin their opened revision; immediate edits run against the acknowledged queue head. */
     async saveAgentDraft(
       agentId: string,
-      updates: Partial<ChatAgent>
+      updates:
+        | Partial<ChatAgent>
+        | ((current: Readonly<ChatAgent>) => Partial<ChatAgent>)
     ): Promise<void> {
       const source = this.agents.find((agent) => agent.id === agentId);
       if (!source) throw new Error("智能体已删除，请保留草稿并重新加载");
-      const snapshot = copyAgent({
-        ...source,
-        ...updates,
-        repositoryRevision: updates.repositoryRevision,
-        extensionConfig: updates.extensionConfig ?? source.extensionConfig,
-      });
-      reconcilePresetGroupSelection(
-        snapshot.presetMessages ?? [],
-        snapshot.presetGroups
-      );
+      const draft =
+        typeof updates === "function"
+          ? updates
+          : copyAgent({
+              ...source,
+              ...updates,
+              repositoryRevision: updates.repositoryRevision,
+              extensionConfig:
+                updates.extensionConfig ?? source.extensionConfig,
+            });
       await enqueueAgentWrite(agentId, async () => {
         const current = this.agents.find((agent) => agent.id === agentId);
         if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
         if (this.repositoryUpdates[agentId])
           throw new Error("智能体保存内容已变化，请保留草稿并重新加载后合并");
         const before = copyAgent(current);
+        const snapshot =
+          typeof draft === "function"
+            ? copyAgent({
+                ...current,
+                ...draft(current),
+                repositoryRevision: current.repositoryRevision,
+              })
+            : draft;
+        reconcilePresetGroupSelection(
+          snapshot.presetMessages ?? [],
+          snapshot.presetGroups
+        );
         const receipt = await useAgentStorage().persistAgent(snapshot);
         snapshot.repositoryRevision = receipt.revision;
         projection(this).remember(snapshot);

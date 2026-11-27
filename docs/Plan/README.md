@@ -88,6 +88,7 @@
 | ---------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | [LLM 聚合渠道与模型路由](./llm-aggregate-channel-routing-investigation.md)         | 待实施 | Phase 0–4 已实施；仅剩 Phase 5 多能力路由与高级兼容，按需排期                                                                                |
 | [模型元数据系统优化](./model-metadata-system-optimization-plan.md)                 | 待收口 | 批次 1–4、批次 5 第一部分与内置目录自动更新收口已完成；剩移动端目录管理 UI 与真实运行态验收                                                  |
+| [桌面 Agent 真实渠道项目实测](./desktop-agent-live-projects.md) | 待收口 | 松桥展厅首跑及缺陷复测已记录；原生改图、后台失败回执和网页局部核读已复验，双来源报告仍缺 PNG 正式原文。 |
 | [原生工具调用与编排](./native-tool-calling-adapter-and-orchestration-plan.md) | 已完成 | 四种协议的真实渠道调用、自动续轮与历史重放已复验；保留实施与验证记录 |
 | [AI 小说专精模块调查](../design/novel-studio-design.md)                          | 候选   | D-P2-06，Knowledge/Recall 主线稳定后做垂直切片验证                                                                                           |
 | [Web Canvas 演示稿生成与预览增强](./canvas-presentation-generation-plan.md)        | 候选   | 平替 Open Design：slide-deck 模板、元素/日志投喂 chat、F12 DevTools、平铺视图                                                                |

@@ -173,9 +173,10 @@ function errorDetails(
     value?.code === "ETIMEDOUT"
   )
     return { code: "TIMEOUT", status: "failed" };
-  if (signal?.aborted || value?.name === "AbortError")
-    return { code: "CANCELLED", status: "cancelled" };
+  if (signal?.aborted) return { code: "CANCELLED", status: "cancelled" };
   if (leaf) return leaf;
+  if (value?.code === "STREAM_INTERRUPTED" || value?.name === "AbortError")
+    return { code: "NETWORK", status: "failed" };
   const status = value?.status ?? value?.statusCode;
   if (
     typeof status === "number" &&

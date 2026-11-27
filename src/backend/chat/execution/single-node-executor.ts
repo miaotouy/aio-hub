@@ -683,6 +683,7 @@ export async function executeSingleNode(
   const snapshotRecorder =
     snapshotSources && snapshotEpoch !== undefined
       ? ports.snapshots.createRecorder({
+          signal: abortController.signal,
           sessionId: session.id,
           requestId: assistantNode.id,
           triggerNodeId:

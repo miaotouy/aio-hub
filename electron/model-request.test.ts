@@ -411,21 +411,40 @@ describe("host-owned model execution over Node HTTP", () => {
     expect(f.contexts.size).toBe(0);
   });
 
-  it("enforces the request deadline after headers, classifying a stalled stream as timeout", async () => {
+  it.each([false, true])(
+    "lets a streamed chat finish after its response timeout (virtual=%s)",
+    async (virtual) => {
+      const f = fixture(virtual);
+      handler = (_request, response) => {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(chunk("first"));
+        setTimeout(() => response.end(chunk("last") + "data: [DONE]\n\n"), 450);
+      };
+      await expect(
+        f.send({ stream: true, timeout: 200, onStream() {} })
+      ).resolves.toMatchObject({ content: "firstlast" });
+      expect(seen).toHaveLength(1);
+      expect(f.ports.interruptFetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("treats an adapter abort without a caller stop as a connection failure", async () => {
     const f = fixture();
-    const text: string[] = [];
-    handler = (_request, response) => {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(chunk("partial"));
+    f.ports.adapters["openai-compatible"].chat = async () => {
+      throw new DOMException("aborted", "AbortError");
     };
+    await expect(f.send()).rejects.toMatchObject({
+      code: "STREAM_INTERRUPTED",
+    });
+    expect(f.ports.interruptFetch).not.toHaveBeenCalled();
+  });
+
+  it("times out while waiting for chat response headers", async () => {
+    const f = fixture();
+    handler = () => {};
     await expect(
-      f.send({
-        stream: true,
-        timeout: 80,
-        onStream: (delta) => text.push(delta),
-      })
+      f.send({ stream: true, timeout: 150, onStream() {} })
     ).rejects.toBeInstanceOf(TimeoutError);
-    expect(text).toEqual(["partial"]);
     expect(f.ports.interruptFetch).not.toHaveBeenCalled();
     expect(f.ports.keys.reportFailure).toHaveBeenCalledWith(
       "primary",
@@ -599,7 +618,11 @@ describe("host-owned model execution over Node HTTP", () => {
     };
     await expect(
       f.send({ stream: true, onStream: () => transport.dispose() })
-    ).rejects.toMatchObject({ name: "AbortError" });
+    ).rejects.toMatchObject({
+      code: "STREAM_INTERRUPTED",
+      cause: { name: "AbortError", message: "模型传输已关闭" },
+    });
+    expect(f.ports.interruptFetch).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(closed).toBe(1));
     await expect(f.send()).rejects.toThrow("模型传输已关闭");
   });

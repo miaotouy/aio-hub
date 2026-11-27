@@ -83,6 +83,8 @@ export interface TransportOptions {
   requestId: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Streamed chat waits for successful response headers; other requests own the full body deadline. */
+  timeoutScope?: "response-headers";
   network?: NetworkOptions;
   observer?: TransportObserver;
 }

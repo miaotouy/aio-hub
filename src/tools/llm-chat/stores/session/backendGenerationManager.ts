@@ -136,6 +136,34 @@ export function createBackendGenerationManager(state: {
       }
     },
     settled: (run) => {
+      if (run.status !== "completed") {
+        // Log only known failure categories. Provider error bodies may contain user data.
+        const detail = run.error ?? "";
+        const localTimeout = detail.match(
+          /(等待响应头超时|模型请求超时)（([\d.]+) 秒）$/
+        );
+        logger.warn("聊天生成结束", {
+          runId: run.id,
+          sessionId: run.sessionId,
+          nodeId: run.nodeIds[run.nodeIds.length - 1],
+          modelId: run.binding.modelId,
+          profileId: run.binding.profileId,
+          status: run.status,
+          reason:
+            localTimeout?.[0] ??
+            (run.status === "cancelled"
+              ? "已取消"
+              : run.status === "interrupted"
+                ? "后台中断"
+                : detail.includes("模型响应连接中断")
+                  ? "模型响应连接中断"
+                  : detail.includes("超时")
+                    ? "请求超时"
+                    : "生成失败"),
+          elapsedMs: run.updatedAt - run.acceptedAt,
+          streamBytes: run.streamBytes,
+        });
+      }
       for (const id of run.nodeIds) {
         completeAndDisposeStreamingMessageSource(id);
         state.generatingNodes.value.delete(id);

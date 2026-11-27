@@ -40,6 +40,7 @@ export function responseFixture(ports: Partial<ChatResponsePorts> = {}) {
     completeStream: completeAndDisposeStreamingMessageSource,
     scheduleFrame: (callback) => requestAnimationFrame(callback),
     cancelFrame: (handle) => cancelAnimationFrame(handle as number),
+    isCancelled: () => false,
     isAbortError,
     isTimeoutError,
     reportError() {},

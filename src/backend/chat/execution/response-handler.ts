@@ -60,6 +60,7 @@ export interface ChatResponsePorts {
   completeStream?(nodeId: string): void;
   scheduleFrame(callback: () => void): unknown;
   cancelFrame(handle: unknown): void;
+  isCancelled(): boolean;
   isAbortError(error: unknown): boolean;
   isTimeoutError(error: unknown): boolean;
   reportError(
@@ -842,16 +843,25 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       errorNode.status = "error";
       errorNode.metadata = {
         ...errorNode.metadata,
-        error: "请求超时（请检查网络或在设置中增加超时时间）",
+        error:
+          error instanceof Error &&
+          error.name === "TimeoutError" &&
+          error.message.includes("超时")
+            ? error.message
+            : "请求超时（请检查网络或在设置中增加超时时间）",
       };
       logger.warn(`${context}超时`, { nodeId, error });
-    } else if (ports.isAbortError(error)) {
+    } else if (ports.isCancelled()) {
       errorNode.status = "error";
       errorNode.metadata = {
         ...errorNode.metadata,
         error: "已取消",
       };
       logger.info(`${context}已取消`, { nodeId });
+    } else if (ports.isAbortError(error)) {
+      errorNode.status = "error";
+      errorNode.metadata = { ...errorNode.metadata, error: "模型响应连接中断" };
+      logger.warn(`${context}连接中断`, { nodeId });
     } else {
       errorNode.status = "error";
       errorNode.metadata = {

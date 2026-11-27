@@ -787,6 +787,7 @@ export class ChannelTaskRuntime {
         input.request.options.timeout ?? 60_000
       );
     let timer = task.media ? undefined : startTimer();
+    let streamedRequestId: string | undefined;
     let releaseMediaSlot: (() => void) | undefined;
     let scope: Scope | undefined;
     let executionError: unknown;
@@ -926,6 +927,28 @@ export class ChannelTaskRuntime {
                   ...input.request.options,
                   requestId: input.request.options.requestId ?? input.requestId,
                   apiKey: explicitKey,
+                  // Keep the preparation deadline until the actual chat request receives
+                  // a successful response. Probes and media jobs retain their own budgets.
+                  transportObserver:
+                    !task.media &&
+                    !input.probeId &&
+                    input.request.options.stream
+                      ? {
+                          onRequest: ({ request, requestId }) => {
+                            streamedRequestId = request.streaming
+                              ? requestId
+                              : undefined;
+                          },
+                          onResponseStart: ({ requestId, status }) => {
+                            if (
+                              requestId === streamedRequestId &&
+                              status >= 200 &&
+                              status < 300
+                            )
+                              clearTimeout(timer);
+                          },
+                        }
+                      : undefined,
                   requestCapture: task.diagnostics?.capture,
                   signal,
                   onStream: (value) =>
@@ -1054,6 +1077,7 @@ export class ChannelTaskRuntime {
       delete task.result;
       const cause = signal.aborted ? signal.reason : error;
       status =
+        signal.aborted &&
         isAbortError(cause, signal) &&
         !isTimeoutError(cause, signal) &&
         !(cause instanceof ChannelTaskError)

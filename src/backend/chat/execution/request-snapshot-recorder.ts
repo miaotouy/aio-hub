@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
-import { isAbortError } from "../../../llm-apis/errors";
+import { isTimeoutError } from "../../../llm-apis/errors";
 import type {
   SnapshotEpoch,
   ChatRequestAttemptSnapshot,
@@ -22,6 +22,7 @@ import type {
 } from "../../../shared/chat/types/requestSnapshot";
 import { projectSnapshot } from "./request-snapshot-projection";
 export interface SnapshotRecorderContext {
+  signal?: AbortSignal;
   sessionId: string;
   requestId: string;
   triggerNodeId?: string;
@@ -149,14 +150,23 @@ export function createPortableSnapshotRecorder(
           void active.catch(() => {});
         },
         onError(event) {
-          finish(isAbortError(event.error) ? "aborted" : "error");
+          finish(
+            context.signal?.aborted &&
+              !isTimeoutError(event.error, context.signal)
+              ? "aborted"
+              : "error"
+          );
         },
       },
       complete(response) {
         finish("completed", response);
       },
       error(error) {
-        finish(isAbortError(error) ? "aborted" : "error");
+        finish(
+          context.signal?.aborted && !isTimeoutError(error, context.signal)
+            ? "aborted"
+            : "error"
+        );
       },
     };
   };

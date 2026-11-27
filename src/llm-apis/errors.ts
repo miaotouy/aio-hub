@@ -73,7 +73,12 @@ export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
  * 3. AbortSignal 的 reason 包含 timeout
  */
 export function isTimeoutError(error: unknown, signal?: AbortSignal): boolean {
-  if (error instanceof TimeoutError) return true;
+  if (
+    error instanceof TimeoutError ||
+    (error as Error)?.name === "TimeoutError" ||
+    (error as { code?: string })?.code === "ETIMEDOUT"
+  )
+    return true;
 
   // 检查错误对象
   const errMsg = String((error as any)?.message || error || "").toLowerCase();

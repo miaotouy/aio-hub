@@ -196,6 +196,7 @@ export async function sendChannelRequest(
       ?.virtualBindings?.[operation]?.length ?? 0
   );
   const logicalRequestId = options.requestId ?? crypto.randomUUID();
+  const streamingChat = operation === "chat" && options.stream;
   const result = await executeChannelRequest({
     pinnedTarget,
     onExecution: observation
@@ -209,7 +210,7 @@ export async function sendChannelRequest(
     operation,
     getProfiles,
     signal: options.signal,
-    timeoutMs: options.timeout,
+    timeoutMs: streamingChat ? undefined : options.timeout,
     allowDisabledProfile: options.allowDisabledProfile,
     requiredCapabilities: getRequestCapabilities(options),
     resolveCandidates,
@@ -232,7 +233,10 @@ export async function sendChannelRequest(
           profileId: member.id,
           modelId: model.id,
           signal,
-          timeout: timeoutMs,
+          timeout:
+            streamingChat && options.timeout && options.timeout > 0
+              ? Math.min(options.timeout, timeoutMs)
+              : timeoutMs,
           // Authentication and network policy always belong to the selected member.
           apiKey: undefined,
           forceProxy: undefined,

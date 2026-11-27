@@ -38,13 +38,15 @@ function setup(
   importGeneratedAsset: (
     request: GeneratedAssetRequest
   ) => Promise<Asset> = async () => asset(),
-  incremental = false
+  incremental = false,
+  signal?: AbortSignal
 ) {
   const runtime = new ChatResponseRuntime({ importGeneratedAsset });
   runtimes.push(runtime);
   const deltas: ChatStreamDelta[] = [];
   const persistSession = vi.fn(async () => {});
   const scope = runtime.createScope({
+    signal,
     getRequestSettings: () => ({
       ...DEFAULT_SETTINGS.requestSettings,
       enableIncrementalSave: incremental,
@@ -189,10 +191,12 @@ it("drains an admitted image write during disposal and prevents late session mut
 });
 it("retains partial output on cancel and keeps a second response scope independent", async () => {
   vi.useFakeTimers();
-  const { runtime, scope, deltas } = setup();
+  const stop = new AbortController();
+  const { runtime, scope, deltas } = setup(undefined, false, stop.signal);
   const first = session();
   scope.handleStreamUpdate(first, "answer", "partial");
   scope.handleStreamUpdate(first, "answer", "reason", true);
+  stop.abort();
   scope.handleNodeError(
     first,
     "answer",

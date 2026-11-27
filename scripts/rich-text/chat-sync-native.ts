@@ -62,6 +62,7 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
         scheduleFrame: (callback: () => void) =>
           requestAnimationFrame(callback),
         cancelFrame: (handle: number) => cancelAnimationFrame(handle),
+        isCancelled: () => false,
         isAbortError: () => false,
         isTimeoutError: () => false,
         reportError() {},

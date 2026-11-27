@@ -202,7 +202,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
           "format-tooltip": (val: number) => `${(val / 1000).toFixed(0)}秒`,
         },
         modelPath: "requestSettings.timeout",
-        hint: "LLM 请求的超时时间，超时后会自动重试（如果未达到最大重试次数）",
+        hint: "流式聊天在收到响应后停止计时，普通请求按总时长计时。虚拟渠道仍按渠道设置限制每次尝试和总时长。",
         keywords: "request timeout 请求 超时",
       },
       {

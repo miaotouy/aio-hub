@@ -225,7 +225,7 @@ try {
         profileId: logical ? "logical" : "primary",
         modelId: logical ? "logical-model" : "primary-model",
         messages: [{ role: "user", content: action }],
-        stream: ["stream", "cancel"].includes(action),
+        stream: ["stream", "slow-stream", "cancel"].includes(action),
       },
     },
   });
@@ -246,7 +246,8 @@ try {
       input,
       (value) => !["preparing", "running"].includes(value.task.status)
     );
-  const streamedTask = submit("stream");
+  const streamedTask = submit("slow-stream");
+  streamedTask.request.options.timeout = 200;
   streamedTask.captureDiagnostics = true;
   streamedTask.request.options.requestId = "fixture-business-request";
   const receipts = await Promise.all([

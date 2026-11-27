@@ -108,6 +108,7 @@ export class ChatResponseRuntime {
         signal.throwIfAborted();
         return result;
       },
+      isCancelled: () => signal.aborted,
       isAbortError: (error) => signal.aborted || isAbortError(error),
       isTimeoutError,
       reportError,

@@ -124,6 +124,12 @@ it.each(["node"])(
         res.write(sse("partial"));
         return;
       }
+      if (action === "slow-stream") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(sse("你好"));
+        setTimeout(() => res.end("data: [DONE]\n\n"), 500);
+        return;
+      }
       if (action === "stream") {
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.end(sse("你好") + "data: [DONE]\n\n");

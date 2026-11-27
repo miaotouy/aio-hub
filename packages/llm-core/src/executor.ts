@@ -62,7 +62,9 @@ export async function executeProviderWireRequest(
 ): Promise<LlmResponse> {
   const response = await options.transport.send(
     options.wireRequest,
-    options.transportOptions
+    options.wireRequest.streaming
+      ? { ...options.transportOptions, timeoutScope: "response-headers" }
+      : options.transportOptions
   );
 
   const notifyUsage = (usage: LlmResponse["usage"]) => {

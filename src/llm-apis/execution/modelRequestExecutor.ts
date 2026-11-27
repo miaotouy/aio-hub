@@ -22,7 +22,7 @@ import type {
   LlmResponse,
   MediaGenerationOptions,
 } from "../types";
-import { TimeoutError, isAbortError, isTimeoutError } from "../errors";
+import { isAbortError, isTimeoutError } from "../errors";
 import {
   resolveModelExecution,
   listAdaptersForOperation,
@@ -784,7 +784,27 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         logger.warn("请求诊断收尾失败", error);
       }
       return response;
-    } catch (error) {
+    } catch (caught) {
+      // An adapter may surface a broken socket as AbortError. Only the caller's
+      // signal authorizes sending an interrupt to the upstream VCP request.
+      const stopped = options.signal?.aborted === true;
+      const error =
+        stopped && options.signal?.reason instanceof Error
+          ? options.signal.reason
+          : requestDispatched &&
+              !stopped &&
+              !isTimeoutError(caught) &&
+              !(
+                caught &&
+                typeof caught === "object" &&
+                ("status" in caught || "statusCode" in caught)
+              ) &&
+              isAbortError(caught)
+            ? Object.assign(new Error("模型响应连接中断"), {
+                cause: caught,
+                code: "STREAM_INTERRUPTED",
+              })
+            : caught;
       if (requestDispatched) timing?.end();
       try {
         capture?.error(error);
@@ -827,42 +847,14 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       }
 
       // B3: 此处先继续既有错误处理；inspectorContext 清理在 finally 中统一执行
-      // TimeoutError 是请求超时
-      if (error instanceof TimeoutError) {
+      if (isTimeoutError(error, options.signal)) {
         logger.warn("LLM 请求超时", {
+          requestId: options.requestId,
           profileId: options.profileId,
           modelId: options.modelId,
           timeout: options.timeout,
         });
-        errorHandler.warn(error, "请求超时，请检查网络连接或增加超时时间", {
-          context: {
-            profileId: options.profileId,
-            modelId: options.modelId,
-            timeout: options.timeout,
-          },
-        });
-      }
-      // AbortError 是用户主动取消，不应该记录为错误
-      // 兼容 Tauri HTTP 插件的 "Request canceled" 错误
-      else if (isAbortError(error, options.signal)) {
-        // 特殊处理：如果虽然是 AbortError，但原因其实是超时
-        const isTimeout = isTimeoutError(error, options.signal);
-
-        if (isTimeout) {
-          const timeoutErr =
-            error instanceof TimeoutError
-              ? error
-              : new TimeoutError("请求超时");
-          logger.warn("LLM 请求超时 (通过信号识别)", {
-            profileId: options.profileId,
-            modelId: options.modelId,
-            timeout: options.timeout,
-            originalError: (error as any)?.message || String(error),
-          });
-          // 抛出统一的 TimeoutError 让下游处理
-          throw decorateLlmError(timeoutErr, errorContext);
-        }
-
+      } else if (stopped) {
         logger.info("LLM 请求已取消", {
           profileId: options.profileId,
           modelId: options.modelId,
@@ -944,9 +936,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           });
         }
       }
-      throw isAbortError(error, options.signal)
-        ? error
-        : decorateLlmError(error, errorContext);
+      throw stopped ? error : decorateLlmError(error, errorContext);
     } finally {
       // B3: 清理 inspector 上下文存储，防止内存泄露。
       // 即使 setContext 没写入（开关 OFF 时 inspectorRequestId 为 undefined），

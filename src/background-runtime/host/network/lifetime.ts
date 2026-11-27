@@ -33,8 +33,16 @@ export function ownLlmTransport(
       active.add(controller);
       const onAbort = () => controller.abort(options.signal?.reason);
       options.signal?.addEventListener("abort", onAbort, { once: true });
+      const headersOnly = options.timeoutScope === "response-headers";
       const timer = setTimeout(
-        () => controller.abort(new TimeoutError("模型请求超时")),
+        () =>
+          controller.abort(
+            new TimeoutError(
+              headersOnly
+                ? `等待响应头超时（${timeoutMs / 1000} 秒）`
+                : `模型请求超时（${timeoutMs / 1000} 秒）`
+            )
+          ),
         timeoutMs
       );
       const cleanup = () => {
@@ -49,11 +57,19 @@ export function ownLlmTransport(
           ...options,
           signal: controller.signal,
         });
+        controller.signal.throwIfAborted();
+        // A chat response can spend minutes reasoning between chunks. Stop only
+        // the handshake timer; explicit cancellation still owns the open body.
+        if (headersOnly) clearTimeout(timer);
         return {
           ...response,
           body: (async function* () {
             try {
               yield* response.body;
+              controller.signal.throwIfAborted();
+            } catch (error) {
+              controller.signal.throwIfAborted();
+              throw error;
             } finally {
               cleanup();
             }
@@ -61,6 +77,7 @@ export function ownLlmTransport(
         };
       } catch (error) {
         cleanup();
+        controller.signal.throwIfAborted();
         throw error;
       }
     },

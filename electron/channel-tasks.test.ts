@@ -321,6 +321,59 @@ it("shares the media slot through import and cancels queued work before provider
   ).toEqual(["workbench", "agent"]);
 });
 
+it("delivers a worker-resolved reference image above the inline RPC limit, bounded by the media input budget", async () => {
+  const f = fixture();
+  const generated = { assetIds: ["edited"], assets: [] };
+  const runtime = new ChannelTaskRuntime(
+    { createScope: f.createScope, importGeneratedMedia: async () => generated },
+    { requestBytes: 1024, inputBytes: 8192 }
+  );
+  runtimes.push(runtime);
+  const options = {
+    profileId: "p",
+    modelId: "m",
+    mediaOperation: "image" as const,
+    prompt: "edit",
+    inputAttachments: [
+      {
+        type: "image" as const,
+        b64: "data:image/png;base64," + "AAAA".repeat(512),
+      },
+    ],
+  };
+  const submit = {
+    ...f.input(),
+    ownerId: runtime.ownerId,
+    request: { kind: "chat", options },
+    mediaOutput: { taskId: "image", type: "image" as const },
+  };
+  expect(() => runtime.submit(submit)).toThrow(
+    expect.objectContaining({ code: "TASK_REQUEST_TOO_LARGE" })
+  );
+  const run = (input: typeof options) =>
+    runtime.runMedia(
+      input,
+      submit.mediaOutput,
+      submit.scope,
+      new AbortController().signal,
+      () => {}
+    );
+  await expect(
+    run({
+      ...options,
+      inputAttachments: [
+        { ...options.inputAttachments[0], b64: "A".repeat(8192) },
+      ],
+    })
+  ).rejects.toMatchObject({ code: "TASK_REQUEST_TOO_LARGE" });
+  f.output.resolve({ content: "edited" });
+  await expect(run(options)).resolves.toEqual(generated);
+  expect(f.sendRequest).toHaveBeenCalledOnce();
+  expect(f.options()).toMatchObject({
+    inputAttachments: options.inputAttachments,
+  });
+});
+
 it("cancels the channel run owned by a synchronous media tool", async () => {
   const f = fixture();
   const importGeneratedMedia = vi.fn();

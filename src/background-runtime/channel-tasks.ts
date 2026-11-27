@@ -456,7 +456,7 @@ export class ChannelTaskRuntime {
   ) {
     await this.ready();
     signal.throwIfAborted();
-    const ref = this.submit(
+    const ref = this.submitWithinLimit(
       {
         ownerId: this.ownerId,
         requestId: `${this.now()}:${randomUUID()}`,
@@ -464,6 +464,10 @@ export class ChannelTaskRuntime {
         mediaOutput: output,
         scope,
       },
+      // Reference assets are already resolved inside the Worker, outside the RPC envelope.
+      options.inputAttachments?.length
+        ? this.limits.inputBytes
+        : this.limits.requestBytes,
       onMediaProgress
     );
     const task = this.tasks.get(ref.requestId)!;
@@ -549,8 +553,12 @@ export class ChannelTaskRuntime {
       throw new ChannelTaskError("TASK_NOT_FOUND", "请求记录已过期或不存在");
     return task;
   }
-  submit(
+  submit(value: unknown): ChannelTaskMetadata {
+    return this.submitWithinLimit(value, this.limits.requestBytes);
+  }
+  private submitWithinLimit(
     value: unknown,
+    limit: number,
     onMediaProgress?: Task["onMediaProgress"]
   ): ChannelTaskMetadata {
     this.archive.assertAvailable();
@@ -559,10 +567,7 @@ export class ChannelTaskRuntime {
         "RUNTIME_STOPPED",
         "后台服务正在退出，请稍后重试"
       );
-    const { input, fingerprint, requestBytes } = submitInput(
-      value,
-      this.limits.requestBytes
-    );
+    const { input, fingerprint, requestBytes } = submitInput(value, limit);
     const media = input.mediaOutput !== undefined;
     this.assertOwner(input);
     if (input.mediaOutput && !this.ports.importGeneratedMedia)

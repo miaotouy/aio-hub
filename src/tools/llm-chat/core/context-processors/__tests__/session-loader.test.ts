@@ -64,13 +64,66 @@ const createContext = (
     },
     detail: session,
     agentConfig: {},
-    settings: {},
+    settings: { transcription: { enabled: false } },
     timestamp: Date.now(),
     sharedData,
     logs: [],
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
+  it("retains only the active branch's image receipt when replaying native tools", async () => {
+    const target = {
+      adapterId: "openai-chat-completions" as const,
+      profileId: "profile",
+      modelId: "model",
+    };
+    const root = node("root", null, "system", "");
+    const call = node("call", "root", "assistant", "");
+    const receipt = (id: string) => ({
+      ...node(id, "call", "tool", id),
+      localMedia: [
+        {
+          id,
+          type: "image" as const,
+          mimeType: "image/png",
+          name: id,
+          size: 1,
+          path: id,
+          assetPath: id,
+          agentImageResult: "receipt" as const,
+        },
+      ],
+      metadata: {
+        nativeToolExchange: {
+          target,
+          display: { assistant: "", result: id },
+          messages: [
+            { role: "assistant" as const, content: "" },
+            { role: "tool" as const, content: id },
+          ],
+        },
+      },
+    });
+    const chosen = receipt("chosen"),
+      other = receipt("other");
+    const ctx = createContext({
+      id: "s",
+      activeLeafId: "chosen",
+      nodes: { root, call, chosen, other },
+    } as unknown as ChatSessionDetail);
+    Object.assign(ctx, {
+      nativeToolTurn: { target, replayNodeIds: new Set() },
+    });
+    await sessionLoader.execute(ctx);
+    expect(
+      ctx.messages.flatMap(
+        (m) => m._imageReferences?.map((ref) => ref.id) ?? []
+      )
+    ).toEqual(["chosen"]);
+    expect(ctx.messages[0].nativeToolExchange?.messages).toEqual(
+      chosen.metadata.nativeToolExchange.messages
+    );
+  });
   it.each([
     "<think>**raw <x>value</x> &amp;**</think>",
     "<guguthink>open <x>value</x>",
@@ -645,7 +698,7 @@ describe("VCP history send projection", () => {
     const context = createContext(session(nodes, "b"));
     Object.assign(context, {
       isVcpTextChannel: true,
-      settings: { uiPreferences: { mergeVcpHistory: false } },
+      settings: { ...context.settings, uiPreferences: { mergeVcpHistory: false } },
     });
 
     await sessionLoader.execute(context);

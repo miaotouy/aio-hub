@@ -15,6 +15,7 @@
 import type { LocalMediaReference } from "../../../types/local-media";
 import {
   collectImageReferenceIds,
+  toolImageReferences,
   isAgentImageDelivery,
 } from "../image-references";
 import type { MessagePartEvent } from "@aiohub/llm-core";
@@ -363,7 +364,18 @@ export async function executeSingleNode(
   await ports.executePipeline(pipelineContext);
   throwIfCancelled();
   const messages = pipelineContext.messages;
-  const referenceImageAssetIds = collectImageReferenceIds(messages);
+  // Live exchanges are appended below, outside the pipeline's history budget.
+  const liveNodeIds = params.nativeTools?.replayNodeIds;
+  const liveImageIds = liveNodeIds?.size
+    ? currentPathToUserNode.flatMap((node) =>
+        node.role === "tool" && liveNodeIds.has(node.id)
+          ? toolImageReferences(node).map((ref) => ref.id)
+          : []
+      )
+    : [];
+  const referenceImageAssetIds = [
+    ...new Set([...collectImageReferenceIds(messages), ...liveImageIds]),
+  ];
 
   const snapshotSources =
     snapshotEpoch !== undefined

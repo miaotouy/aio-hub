@@ -25,6 +25,7 @@ import {
   isAgentImageDelivery,
   imageReferences,
   imageReferenceList,
+  toolImageReferences,
 } from "../../image-references";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
@@ -301,6 +302,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
               .filter(Boolean)
               .join("\n\n"),
             nativeToolExchange: exchange,
+            _imageReferences: toolImageReferences(resultNode),
           });
           i++;
           continue;

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { LocalMediaReference } from "../../types/local-media";
 import type { ProcessableMessage } from "../../shared/chat/context";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
+import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
 export function imageReferences(attachments: readonly PipelineAttachment[]) {
@@ -19,6 +21,11 @@ export function imageReferences(attachments: readonly PipelineAttachment[]) {
         ]
       : []
   );
+}
+
+/** Native tool messages replay their wire payload; authorization comes from the saved local assets. */
+export function toolImageReferences(node: ChatMessageNode) {
+  return imageReferences((node.localMedia ?? []).map(fromLocalMedia));
 }
 
 export function imageReferenceList(

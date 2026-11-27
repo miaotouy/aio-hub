@@ -1091,6 +1091,7 @@ export class ChannelTaskRuntime {
         depth++
       ) {
         const current = detail as {
+          code?: unknown;
           name?: unknown;
           status?: unknown;
           proxyGenerated?: unknown;
@@ -1115,6 +1116,10 @@ export class ChannelTaskRuntime {
           ].includes(current.name)
         )
           errorFields.name = current.name;
+        if (current.code === "UPSTREAM_INCOMPLETE" && !signal.aborted) {
+          errorFields.code = "UPSTREAM_INCOMPLETE";
+          errorFields.message = "上游响应未完成";
+        }
         // Preserve actionable model-routing failures through execution wrappers.
         if (current.name === "UnresolvedModelRouteError")
           errorFields.name = current.name;
@@ -1147,7 +1152,7 @@ export class ChannelTaskRuntime {
               ? "TASK_CANCELLED"
               : isTimeoutError(cause, signal)
                 ? "TASK_TIMEOUT"
-                : "CHANNEL_REQUEST_FAILED",
+                : (errorFields.code ?? "CHANNEL_REQUEST_FAILED"),
         message:
           cause instanceof ChannelTaskError ||
           cause instanceof ModelPreferencesError
@@ -1156,7 +1161,8 @@ export class ChannelTaskRuntime {
               ? "请求已取消"
               : isTimeoutError(cause, signal)
                 ? "模型请求超时，请稍后重试"
-                : "模型请求失败，请检查渠道配置和服务状态",
+                : (errorFields.message ??
+                  "模型请求失败，请检查渠道配置和服务状态"),
         retryable: false,
       };
       executionError ??= error;

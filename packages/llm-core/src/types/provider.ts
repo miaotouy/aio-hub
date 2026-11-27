@@ -45,6 +45,7 @@ export type LlmStreamEvent =
   | { type: "tool-call"; toolCall: LlmToolCall }
   | { type: "usage"; usage: TokenUsage }
   | { type: "partial-image"; asset: MediaAssetRef; index: number }
+  | { type: "incomplete" }
   | { type: "completed"; response: LlmResponse };
 
 export interface StreamDecoderContext {

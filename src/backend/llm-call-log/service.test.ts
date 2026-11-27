@@ -418,6 +418,117 @@ it("counts dispatched requests and keeps only safe upstream IDs on HTTP failure"
   }
 });
 
+it("keeps partial output and fails a VCP incomplete frame even when DONE is in the same read", async () => {
+  const response =
+    frame({ choices: [{ delta: { reasoning_content: "working" } }] }) +
+    frame({ choices: [{ delta: { content: "partial" } }] }) +
+    frame({
+      vcp_incomplete: true,
+      choices: [{ delta: { content: "[stall]" }, finish_reason: "stop" }],
+    }) +
+    "data: [DONE]\n\n";
+  const wire = createLlmTransport({
+    serializeJson: async (v) => JSON.stringify(v),
+    fetch: async () =>
+      new Response(response, {
+        headers: { "content-type": "text/event-stream" },
+      }),
+    ensureResponseOk,
+  });
+  const service = models(logs, (request, options) =>
+    wire.send(request, options)
+  );
+  const text: string[] = [],
+    reasoning: string[] = [];
+  try {
+    const scope = await service.createScope({ headers });
+    await expect(
+      scope.sendRequest({
+        ...request,
+        profileId: "b",
+        modelId: "b-model",
+        onStream: (delta) => text.push(delta),
+        onReasoningStream: (delta) => reasoning.push(delta),
+      })
+    ).rejects.toThrow("上游响应未完成");
+    expect(text.join("")).toBe("partial[stall]");
+    expect(reasoning.join("")).toBe("working");
+    const [row] = (await logs.list({ filter: query() })).rows;
+    expect(row).toMatchObject({
+      status: "failed",
+      errorCode: "UPSTREAM_INCOMPLETE",
+      outputObserved: true,
+    });
+    expect((await logs.get({ callId: row.callId }))?.attempts).toMatchObject([
+      {
+        status: "failed",
+        httpStatus: 200,
+        errorCode: "UPSTREAM_INCOMPLETE",
+        httpRequestCount: 1,
+      },
+    ]);
+  } finally {
+    await service.shutdown();
+  }
+});
+
+it("preserves HTTP success and wire progress when a partial SSE response resets", async () => {
+  const chunk = new TextEncoder().encode(": heartbeat\n\n");
+  let sent = false;
+  const transport = createLlmTransport({
+    serializeJson: async (value) => JSON.stringify(value),
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (sent)
+              controller.error(
+                Object.assign(new Error(secrets), { code: "ECONNRESET" })
+              );
+            else {
+              sent = true;
+              controller.enqueue(chunk);
+            }
+          },
+        }),
+        {
+          headers: {
+            "content-type": "text/event-stream",
+            "x-request-id": "broken-stream",
+          },
+        }
+      ),
+    ensureResponseOk,
+  });
+  const service = models(logs, (wire, options) =>
+    transport.send(wire, options)
+  );
+  try {
+    const scope = await service.createScope({ headers });
+    await expect(
+      scope.sendRequest({ ...request, profileId: "b", modelId: "b-model" })
+    ).rejects.toThrow();
+    const [row] = (await logs.list({ filter: query() })).rows;
+    const detail = await logs.get({ callId: row.callId });
+    expect(detail?.attempts).toMatchObject([
+      {
+        status: "failed",
+        httpStatus: 200,
+        upstreamRequestId: "broken-stream",
+        errorCode: "NETWORK",
+        streamReadFailure: {
+          receivedBytes: chunk.byteLength,
+          code: "ECONNRESET",
+          silentMs: expect.any(Number),
+        },
+      },
+    ]);
+    expect(JSON.stringify(detail)).not.toContain(secrets);
+  } finally {
+    await service.shutdown();
+  }
+});
+
 it("records diagnostic discovery and distinguishes upstream zero from missing Embedding output", async () => {
   const service = models();
   const scope = await service.createScope({ headers });

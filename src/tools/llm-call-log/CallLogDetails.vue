@@ -45,8 +45,10 @@ const tokenLine = (usage?: CallUsage) =>
           <strong>{{ statusLabels[detail.call.status] }}</strong
           ><span>{{ operationLabels[detail.call.operation] }}</span>
         </div>
-        <p v-if="failureLabel(detail.call.errorCode)">
-          {{ failureLabel(detail.call.errorCode)
+        <p
+          v-if="failureLabel(detail.call.errorCode, detail.call.outputObserved)"
+        >
+          {{ failureLabel(detail.call.errorCode, detail.call.outputObserved)
           }}<template v-if="detail.call.outputObserved">
             · 已收到部分输出</template
           >
@@ -149,8 +151,8 @@ const tokenLine = (usage?: CallUsage) =>
                 · 首输出 {{ duration(attempt.firstOutputMs) }}</template
               >
             </div>
-            <p v-if="failureLabel(attempt.errorCode)">
-              {{ failureLabel(attempt.errorCode) }}
+            <p v-if="failureLabel(attempt.errorCode, attempt.ttfbMs != null)">
+              {{ failureLabel(attempt.errorCode, attempt.ttfbMs != null) }}
             </p>
             <p v-if="attempt.retryAction">
               {{ attempt.retryAction === "retry" ? "切换候选渠道" : "停止尝试"
@@ -264,6 +266,17 @@ const tokenLine = (usage?: CallUsage) =>
                     : undefined,
                 ],
                 ['错误码', attempt.errorCode],
+                ['响应流读取错误码', attempt.streamReadFailure?.code],
+                [
+                  '中断前已读响应体',
+                  attempt.streamReadFailure &&
+                    `${number(attempt.streamReadFailure.receivedBytes)} 字节`,
+                ],
+                [
+                  '末次收包至读取失败',
+                  attempt.streamReadFailure?.silentMs != null &&
+                    duration(attempt.streamReadFailure.silentMs),
+                ],
               ]"
               :key="label"
               ><template v-if="value"

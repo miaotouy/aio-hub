@@ -419,6 +419,18 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
           },
         });
       }
+      if (root?.vcp_incomplete === true) {
+        // Deliver this frame's explanation and earlier deltas in the same read before failing.
+        if (usage)
+          events.push({
+            type: "usage",
+            usage: mergeTokenUsage(this.usage, usage)!,
+          });
+        this.ordered.end(events);
+        events.push({ type: "incomplete" });
+        this.completed = true;
+        break;
+      }
       if (this.hostedVcpCalls) {
         if (fragments.length) events.push({ type: "tool-output" });
       } else this.collectToolCallDeltas(fragments, events);

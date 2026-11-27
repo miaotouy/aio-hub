@@ -58,7 +58,7 @@ export const toolLabel = (id?: string) =>
   id ? (tools[id] ?? id) : "来源未标记";
 export const purposeLabel = (id?: string, operation?: CallOperation) =>
   id ? (purposes[id] ?? id) : operation ? operationLabels[operation] : "—";
-export const failureLabel = (code?: string) =>
+export const failureLabel = (code?: string, received = false) =>
   code?.startsWith("HTTP_")
     ? `上游返回 HTTP ${code.slice(5)}`
     : (
@@ -67,7 +67,8 @@ export const failureLabel = (code?: string) =>
           CANCELLED: "请求已取消",
           CHANNEL_CONFIGURATION: "渠道或模型配置无效",
           KEY_UNAVAILABLE: "渠道没有可用密钥",
-          NETWORK: "无法连接上游",
+          UPSTREAM_INCOMPLETE: "上游响应未完成",
+          NETWORK: received ? "响应连接中断" : "上游网络连接失败",
           REQUEST_FAILED: "模型请求失败",
         } as Record<string, string>
       )[code ?? ""];

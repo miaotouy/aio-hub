@@ -95,6 +95,12 @@ export async function executeProviderWireRequest(
   const reasoningParts = new Set<string>();
   const emit = (events: LlmStreamEvent[]) => {
     for (const event of events) {
+      if (event.type === "incomplete") {
+        throw Object.assign(new Error("上游响应未完成"), {
+          code: "UPSTREAM_INCOMPLETE",
+          retryable: false,
+        });
+      }
       if (event.type === "part-start" && event.part.type === "reasoning")
         reasoningParts.add(event.part.id);
       if (event.type === "part-end") reasoningParts.delete(event.partId);

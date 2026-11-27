@@ -175,6 +175,8 @@ function errorDetails(
     return { code: "TIMEOUT", status: "failed" };
   if (signal?.aborted) return { code: "CANCELLED", status: "cancelled" };
   if (leaf) return leaf;
+  if (value?.code === "UPSTREAM_INCOMPLETE")
+    return { code: value.code, status: "failed" };
   if (value?.code === "STREAM_INTERRUPTED" || value?.name === "AbortError")
     return { code: "NETWORK", status: "failed" };
   const status = value?.status ?? value?.statusCode;
@@ -310,6 +312,9 @@ export class CallObservation {
     if (!this.settled) this.attempts.push(attempt);
     let stagedUsage: TokenUsage | undefined;
     let firstRequest: number | undefined;
+    let lastByteAt: number | undefined;
+    let receivedBytes = 0;
+    let readingStream = false;
     const secrets = new Set<string>();
     const credentialName =
       /authorization|key|token|secret|cookie|password|credential|signature/i;
@@ -331,6 +336,10 @@ export class CallObservation {
         attempt.requestId ??= callLogLabel(event.requestId);
         firstRequest ??= event.startedAt;
         attempt.httpRequestCount++;
+        receivedBytes = 0;
+        lastByteAt = undefined;
+        readingStream = event.request.streaming;
+        attempt.streamReadFailure = undefined;
         attempt.streaming ||= event.request.streaming;
         attempt.httpStatus = undefined;
         attempt.upstreamRequestId = undefined;
@@ -361,12 +370,40 @@ export class CallObservation {
           )?.[1]
         );
       },
-      onError: ({ error }) => {
-        if (active()) attempt.httpStatus = errorDetails(error).httpStatus;
+      onError: ({ error, occurredAt }) => {
+        if (!active()) return;
+        const status = attempt.httpStatus;
+        attempt.httpStatus = errorDetails(error).httpStatus ?? status;
+        if (
+          readingStream &&
+          status !== undefined &&
+          status >= 200 &&
+          status < 300
+        ) {
+          const code = (error as { code?: unknown } | null)?.code;
+          attempt.streamReadFailure = {
+            receivedBytes,
+            silentMs:
+              lastByteAt === undefined
+                ? undefined
+                : Math.max(0, occurredAt - lastByteAt),
+            // Arbitrary adapter error text/codes can include credentials or response data.
+            code:
+              typeof code === "string" &&
+              /^(ECONNRESET|EPIPE|ETIMEDOUT|ERR_STREAM_PREMATURE_CLOSE|ABORT_ERR)$/.test(
+                code
+              )
+                ? code
+                : undefined,
+          };
+        }
       },
       onResponseChunk: (event) => {
-        if (active() && firstRequest !== undefined && event.chunk.byteLength)
-          attempt.ttfbMs ??= Math.max(0, event.receivedAt - firstRequest);
+        if (!active() || firstRequest === undefined || !event.chunk.byteLength)
+          return;
+        attempt.ttfbMs ??= Math.max(0, event.receivedAt - firstRequest);
+        receivedBytes += event.chunk.byteLength;
+        lastByteAt = event.receivedAt;
       },
       onUsage: ({ usage }) => {
         if (

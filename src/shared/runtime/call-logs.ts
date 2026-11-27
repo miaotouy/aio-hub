@@ -117,6 +117,11 @@ export interface CallAttempt {
   };
   httpStatus?: number;
   ttfbMs?: number;
+  streamReadFailure?: {
+    receivedBytes: number;
+    silentMs?: number;
+    code?: string;
+  };
   firstOutputMs?: number;
   endpointOrigin?: string;
   upstreamRequestId?: string;

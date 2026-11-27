@@ -101,7 +101,7 @@ Inspector 架构文档部分段落仍以旧的 Renderer `fetchWithTimeout` 钩�
 1. **逻辑调用从发送入口开始。** 有效 scope 接受 `sendRequest`、`sendEmbedding` 或 `sendModelList` 时，先按采集设置创建调用记录，再查找渠道和解析路由。此时找不到渠道，记录一次逻辑失败、零次尝试。若 `ChannelTaskRuntime` 在调用发送方法之前就拒绝了失效绑定，只记任务失败。任务准入、媒体排队和 `createScope` 准备阶段沿用各自的业务记录；探测一旦进入发送入口，由后台标记为诊断调用。
 2. **物理 Embedding 统一走渠道执行器。** 当前 `executePhysicalChannel: !!input.onChannelExecution` 使任务请求经过共享选钥与健康回写，而知识库、聊天召回直接调用物理渠道时跳过这一步。实施时先统一到 `executeConfiguredChannelRequest`，单独验证日志开关两种状态下选钥、健康回写与超时策略一致，再接日志。保留物理渠道动态模型探测和草稿 Key 隔离。
 3. **尝试从进入物理执行开始。** `onChannelExecution` 属于 scope；日志观察器由每次逻辑调用独立持有。直连 Chat、虚拟渠道选中的成员及独立 Embedding 等路径，在目标确定并进入执行时绑定 `(callId, attemptIndex)`，再选钥和校验参数。此处从原始异常提取结构化原因：例如选钥返回 `all-disabled`，该尝试记为失败，`dispatched=false`、`http_request_count=0`；备用渠道成功后仍能查到这次失败。稍后创建的 `requestCapture` 只补充已解析的适配器和传输信息。
-4. [`共享 Transport`](../../src/llm-apis/transports/transport.ts) 在 `ensureResponseOk` 后通知 `onResponseStart`。失败状态应同时从结构化错误提取；网络失败的 HTTP 状态保留空值。
+4. [`共享 Transport`](../../src/llm-apis/transports/transport.ts) 收到响应头即通知 `onResponseStart`，随后校验状态。连接建立前失败时 HTTP 状态留空；成功响应在读取流时中断，调用详情保留响应状态和上游请求 ID，并记录已读字节、末次收包到读取失败的时间及可识别的网络错误码。
 5. `TransportResponseStartEvent.startedAt` 是请求开始时间。响应到达耗时在回调发生时测量，后续可补明确的响应时间字段，避免把开始时间误作到达时间。
 6. 当前后台模型服务主动关闭旧 Inspector hook；新日志不能依赖开启该 hook 来获得生产请求。
 

@@ -27,9 +27,7 @@ export { isSameHost };
 /**
  * 检测当前渠道是否由 VCP 后端按文本协议消费工具调用。
  *
- * LLM Profile 中的显式工具处理声明优先；未配置的旧 Profile 才回退到
- * API 地址与 VCP WebSocket 同主机的兼容期启发式。该判断不推导 Prompt
- * 中是否已注入任何 VCP 或 AIO 工具定义。
+ * 显式设置优先，随后按 VCP 渠道类型或旧渠道的 WebSocket 地址识别。
  */
 export function useIsVcpChannel(
   overrideProfileId?: string | import("vue").Ref<string | undefined>

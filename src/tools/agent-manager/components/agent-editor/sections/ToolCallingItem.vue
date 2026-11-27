@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import {
+  MEDIA_AGENT_INSPECT_IMAGE,
   MEDIA_AGENT_TOOL_ID,
   requiresExplicitMediaMethod,
 } from "@/shared/runtime/media-generation";
@@ -330,6 +331,9 @@ const pasteToolSettings = async () => {
             {{ enabledMethodsCount.enabled }}/{{ enabledMethodsCount.total }}
           </el-tag>
         </div>
+        <small v-if="tool.toolId === MEDIA_AGENT_TOOL_ID && tool.methods.length === 1 && tool.methods[0].name === MEDIA_AGENT_INSPECT_IMAGE">
+          在「媒体生成 → 设置 → Agent 调用」中绑定模型后，这里会显示对应的生成方法。
+        </small>
         <div class="tool-methods">
           <el-tag
             v-for="method in tool.methods"

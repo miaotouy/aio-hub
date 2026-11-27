@@ -59,6 +59,7 @@ export function resolveChatToolPlan({
       "渠道的调用消费方与工具协议冲突，请重新选择模型渠道的「工具调用通道」。"
     );
   const legacyVcp =
+    source !== "vcp-channel-type" &&
     config.formatMode === undefined &&
     (handling.aioDistributedExposure === undefined ||
       handling.aioDistributedExposure === "unknown");
@@ -109,7 +110,12 @@ export function resolveChatToolPlan({
           "请在模型渠道的「工具调用通道」中选择由上游消费的协议，或修改智能体的工具投递方式。"
         );
   }
-  if (handling.callConsumer === "upstream") {
+  const mixed = mode === "vcp_mixed";
+  if (mixed && !isVcpTextChannel)
+    return blocked(
+      "混合模式需要 VCP 渠道。请检查渠道类型或选择「VCP 文本协议后端消费」。"
+    );
+  if (!mixed && handling.callConsumer === "upstream") {
     if (isVcpTextChannel && mode !== "native") {
       if (handling.aioDistributedExposure === "complete")
         return plan("vcp_distributed_text");
@@ -123,13 +129,17 @@ export function resolveChatToolPlan({
         "当前渠道由 VCP 消费文本调用。请注册智能体启用的工具及方法，并在模型渠道确认分布式注册齐全；只用 VCP 自有工具时请选择「上游自管」。"
       );
     }
+    if (isVcpTextChannel && mode === "native")
+      return blocked(
+        "当前为 VCP 渠道。请在智能体的「工具投递」中选择「混合」来使用 AIO 原生函数，或选「上游自管」只使用服务端工具。"
+      );
     return blocked(
-      "当前渠道由上游消费工具调用。请改用「上游自管」，或选择由 AIO 消费对应工具格式的渠道。"
+      "当前渠道由上游执行工具。要用服务端的工具，请在智能体的「工具调用 → 工具投递」中选择「上游自管」；要用 AIO 的原生工具，请选择由 AIO 执行调用的渠道。"
     );
   }
 
   if (mode === "text") return plan("local_text");
-  if (source !== "explicit") {
+  if (!mixed && source !== "explicit") {
     if (mode === "native")
       return blocked(
         "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"
@@ -146,9 +156,19 @@ export function resolveChatToolPlan({
   }
 
   const adapterId = resolveNativeToolAdapter(profile, modelId);
+  if (
+    mixed &&
+    adapterId !== "openai-chat-completions" &&
+    adapterId !== "openai-responses"
+  )
+    return blocked(
+      "混合模式需要物理 VCP 渠道，请为聊天模型选择 Chat Completions 或 Responses 协议。"
+    );
   const model = profile.models.find((entry) => entry.id === modelId);
   const unavailable = (warning: string) =>
-    mode === "native" ? blocked(warning) : plan("local_text", { warning });
+    mode === "native" || mixed
+      ? blocked(warning)
+      : plan("local_text", { warning });
   if (!adapterId)
     return unavailable(
       "当前渠道缺少原生工具续轮支持。请使用支持的物理渠道，或改用 VCP 文本。"
@@ -159,10 +179,14 @@ export function resolveChatToolPlan({
     );
 
   const native = createNativeToolPlan(adapterId, discover());
+  if (mixed && !native.declarations.length)
+    return blocked(
+      "请为智能体启用要在 AIO 执行的方法；只使用 VCP 工具时请选择「上游自管」。"
+    );
   return {
     isVcpTextChannel,
     delivery: {
-      transport: "local_native",
+      transport: mixed ? "vcp_mixed" : "local_native",
       reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,
       adapterId,
       declarationCount: native.declarations.length,

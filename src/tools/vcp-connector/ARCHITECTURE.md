@@ -1,6 +1,6 @@
 # VCP Connector: 架构与开发者指南
 
-> 最后更新：2026-11-26
+> 最后更新：2026-11-27
 
 > 存储清创：历史与表情包索引由后台进程内所有者协调。旧私有块读取时忽略，普通写入剥离；历史业务顺序保存为 `sequence`，清空重试限当前所有者内存；索引来源保存为 `source`，真正旧 URL 索引迁移保留原字节备份。文件外传权限与设置共用文件队列，归档恢复期间等待后再读取。
 
@@ -206,9 +206,24 @@ URL 修复先匹配 origin 与基础路径边界，再进行分类／文件模�
 - [内置文件请求](docs/internal-file-request.md)：本机 URL 校验、安全分块读取与媒体协议。
 - [扩展指南](docs/extension-guide.md)：新增消息、协议工具和后台服务的注册位置。
 
+## 桌面聊天直连 VCP 主服务
+
+在「模型渠道」选 **VCP**，基础地址填写主服务地址，密钥填写 VCP 的 API Key。每个聊天模型可以单独选择协议；只用 HTTP 聊天时，WebSocket 可以保持关闭。
+
+| 聊天协议 | 主服务入口 | 适用场景 |
+| --- | --- | --- |
+| Chat Completions（默认） | `/v1/chat/completions` | VCP 文本工具、服务端托管调用的参数展示与历史回放 |
+| Responses | `/v1/responses` | 普通聊天；需要 AIO 本地原生工具时，智能体的「工具投递」选「混合」 |
+| Anthropic Messages | `/v1/messages` | 文本聊天，支持流式回复 |
+| Gemini GenerateContent | `/v1beta/models/{model}:generateContent`，流式为 `:streamGenerateContent` | 文本聊天，需要服务端能读取标准 Gemini 文本块 |
+
+三个原生端点使用同一份 Bearer 凭证。若基础地址以 `/v1` 结尾，Gemini 默认路径会切到同一服务的 `/v1beta`。自定义路径分别填在对应协议下；渠道设置里的端点检查与聊天使用相同的鉴权。
+
+2026-11-27 用本机 VCPToolBox 主服务的 `protocolBridge` 路由和模拟模型做了隔离联调：上表后三项的普通、流式文本回复均通过；Responses 两种模式都保留了函数调用 ID，并能带工具结果续答。本机 VCP 同步修正了 Gemini `{text}` 用户消息被跳过的问题。旧服务若报 `No valid messages ... contents` 或只收到系统提示词，可先选 Responses。真实模型的日记召回仍待验证。
+
 ## AIO 请求前记忆检索
 
-- **聊天走 VCP**：VCP 目前首推 `POST /v1/responses`。实测时先关闭 AIO 的“VCP 记忆上下文”，用带日记占位符的预设发起真实模型对话，确认 VCP 能召回指定日记，并且 AIO 自带的工具能调用、回填并继续对话。这条直连路径还待实测。
+- **聊天走 VCP**：VCP 目前首推 `POST /v1/responses`。实测时先关闭 AIO 的“VCP 记忆上下文”，用带日记占位符的预设发起真实模型对话，确认 VCP 能召回指定日记，并且 AIO 自带的工具能调用、回填并继续对话。这组真实模型与日记召回场景还待实测。
 - **聊天走其他模型渠道，预设仍要用 VCP 日记**：保留 AIO 自有的 `AIOContextBridge`。AIO 通过 WebSocket 把整组消息交给 VCP 展开占位符，再把处理后的消息发给所选模型。桥接插件目前只在本地，尚未向 VCP 上游提 PR。
 - **只想查几本日记**：VCP 提供 `POST /v1/memory/search`。服务端通过 `MEMORY_READ_GRANTS` 给凭证指定可读日记本；请求传 `query`、`diaries` 和可选的 `k`，返回 `direct[]`，每条带日记名、文件名、片段和分数。适合以后给 AIO 做独立搜索；现有聊天管道没有调用它。
 

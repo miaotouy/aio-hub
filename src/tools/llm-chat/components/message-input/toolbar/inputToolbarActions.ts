@@ -255,7 +255,7 @@ export function resolveInputToolbarActions(
             ? "已启用"
             : undefined;
         action.tooltip = state.isVcpChannel
-          ? "VCP 后端接管工具调用（点击查看详情）"
+          ? "VCP 渠道工具设置"
           : action.label;
         break;
       case "complete":

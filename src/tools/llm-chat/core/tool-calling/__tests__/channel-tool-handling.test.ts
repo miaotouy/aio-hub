@@ -48,9 +48,19 @@ describe("channel tool handling", () => {
     expect(resolved.handling.evidence).toBe("explicit");
   });
 
+  it("recognizes a VCP API-only channel without assuming distributed registration", () => {
+    const resolved = resolveChannelToolHandling({
+      type: "vcp",
+      baseUrl: "https://vcp.example/v1",
+    });
+    expect(resolved.isVcpTextChannel).toBe(true);
+    expect(resolved.handling.aioDistributedExposure).toBe("unknown");
+  });
+
   it("lets explicit non-VCP handling override the legacy same-host heuristic", () => {
     const resolved = resolveChannelToolHandling(
       {
+        type: "vcp",
         baseUrl: "http://localhost:6505/v1",
         toolHandling: {
           callConsumer: "aio",

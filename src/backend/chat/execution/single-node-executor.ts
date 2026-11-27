@@ -541,7 +541,8 @@ export async function executeSingleNode(
     if (/^chatcmpl-(?:vcp-end-|VCP-separator-)/.test(chunk.responseId ?? "")) {
       nextAssistantStartTime = receivedAt;
     }
-    const update = segmenter.push(chunk, hostedCall);
+    const localHandoff = params.toolDelivery?.transport === "vcp_mixed" && chunk.finishReason === "tool_calls";
+    const update = segmenter.push(chunk, hostedCall || localHandoff);
     if (!update) return;
     const { segment, contentDelta, reasoningDelta, partEvents } = update;
     let node = segmentNodes.get(segment.index);
@@ -956,7 +957,8 @@ export async function executeSingleNode(
                 session,
                 node.id,
                 segmentResponse,
-                executionAgent.id
+                executionAgent.id,
+                ...(consumesNativeToolCalls && segment === lastAssistant ? [true as const] : [])
               );
             }
             priorMessages.push({
@@ -1009,8 +1011,13 @@ export async function executeSingleNode(
       throw error;
     }
 
+    // Earlier VCP receipts have their own history nodes. Pair just the final
+    // assistant segment with the local tool result when replaying this call.
+    const tail = segmenter?.segments[segmenter.segments.length - 1];
     return {
-      response,
+      response: params.toolDelivery?.transport === "vcp_mixed" && response?.toolCalls?.length && tail?.kind === "assistant"
+        ? { ...response, content: tail.content, reasoningContent: tail.reasoningContent }
+        : response,
       messagesForRequest,
       referenceImageAssetIds,
     };

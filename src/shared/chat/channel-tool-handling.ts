@@ -12,13 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ChannelToolHandling,
-  LlmProfile,
-} from "../../types/llm-profiles";
+import type { ChannelToolHandling, LlmProfile } from "../../types/llm-profiles";
 
 export type ChannelToolHandlingSource =
-  "explicit" | "same-host-heuristic" | "default";
+  "explicit" | "vcp-channel-type" | "same-host-heuristic" | "default";
 
 export interface ResolvedChannelToolHandling {
   handling: ChannelToolHandling;
@@ -92,11 +89,13 @@ export function isChannelToolHandling(
 /**
  * 解析当前渠道的工具调用消费方。
  *
- * 明确保存到 LLM Profile 的声明优先；未声明的旧 Profile 保留同主机启发式，
- * 以维持已有 VCP 文本调用行为。后续握手与能力探测可在该函数之前提供更高优先级证据。
+ * 手动设置优先；VCP 类型可单独使用 HTTP，旧渠道仍可通过同主机识别。
  */
 export function resolveChannelToolHandling(
-  profile: Pick<LlmProfile, "baseUrl" | "toolHandling"> | undefined,
+  profile:
+    | (Pick<LlmProfile, "baseUrl" | "toolHandling"> &
+        Partial<Pick<LlmProfile, "type">>)
+    | undefined,
   vcpWsUrl?: string
 ): ResolvedChannelToolHandling {
   if (profile && isChannelToolHandling(profile.toolHandling)) {
@@ -114,7 +113,12 @@ export function resolveChannelToolHandling(
     };
   }
 
-  if (profile?.baseUrl && vcpWsUrl && isSameHost(profile.baseUrl, vcpWsUrl)) {
+  const sameHost = !!(
+    profile?.baseUrl &&
+    vcpWsUrl &&
+    isSameHost(profile.baseUrl, vcpWsUrl)
+  );
+  if (sameHost || profile?.type === "vcp") {
     return {
       handling: {
         callConsumer: "upstream",
@@ -122,8 +126,12 @@ export function resolveChannelToolHandling(
         aioDistributedExposure: "unknown",
         evidence: "heuristic",
       },
-      source: "same-host-heuristic",
-      evidence: ["LLM Profile API 地址与 VCP WebSocket 同主机"],
+      source: sameHost ? "same-host-heuristic" : "vcp-channel-type",
+      evidence: [
+        sameHost
+          ? "LLM Profile API 地址与 VCP WebSocket 同主机"
+          : "渠道类型为 VCP",
+      ],
       isVcpTextChannel: true,
     };
   }

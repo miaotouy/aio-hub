@@ -197,7 +197,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         component: "ElSlider",
         props: {
           min: 10000,
-          max: 300000,
+          max: 1_200_000,
           step: 5000,
           "format-tooltip": (val: number) => `${(val / 1000).toFixed(0)}秒`,
         },

@@ -750,11 +750,17 @@ it.each([
   ["Chat Completions", "rejected"],
   ["Chat Completions", "upstream"],
   ["Responses", "approved"],
+  ["Responses", "mixed"],
+  ["Chat Completions", "mixed"],
+  ["Chat Completions", "mixed-split"],
   ["Anthropic", "approved"],
   ["Gemini", "approved"],
 ] as const)(
   "runs the %s native path with %s handling",
   async (protocol, decision) => {
+    const mixed = decision === "mixed" || decision === "mixed-split";
+    const split = decision === "mixed-split";
+    const receipt = "<<<[VCP_TOOL_BATCH_START:fixture]>>>server calculator result 42<<<[VCP_TOOL_BATCH_END:fixture]>>>";
     const useResponses = protocol === "Responses";
     const useAnthropic = protocol === "Anthropic";
     const useGemini = protocol === "Gemini";
@@ -788,7 +794,7 @@ it.each([
                 ? "gemini"
                 : "openai-compatible",
           toolHandling:
-            decision === "upstream"
+            (decision === "upstream" || mixed)
               ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
               : { callConsumer: "aio", upstreamProtocol: "transparent" },
           models: profile.models.map((model) => ({
@@ -826,7 +832,7 @@ it.each([
         toolCallConfig: {
           ...agent.toolCallConfig!,
           enabled: true,
-          formatMode: "native",
+          formatMode: mixed ? "vcp_mixed" : "native",
           mode: "manual",
           defaultToolEnabled: false,
           toolToggles: { "native-fixture": true },
@@ -939,6 +945,7 @@ it.each([
           round === 1 ? firstOutput : [{ text: "Final native answer" }]
         );
       } else if (round === 1) {
+        if (mixed) yield frame("chatcmpl-vcp-batch-1", { content: receipt });
         yield frame("native-first", {
           tool_calls: [
             {
@@ -971,8 +978,9 @@ it.each([
       yield "data: [DONE]\n\n";
     };
     const { owner, executor, pipeline } = await scope();
+    if (mixed) pipeline.settings.uiPreferences.splitVcpResponses = split;
     const approve = vi.fn(async () =>
-      decision === "approved" ? ("approved" as const) : ("rejected" as const)
+      decision === "approved" || mixed ? ("approved" as const) : ("rejected" as const)
     );
     const result = await executor.orchestrate(
       {
@@ -1002,6 +1010,7 @@ it.each([
       runtime = createRuntime();
       await runtime.backend!.registry.register(fixture);
       const resumed = await scope(false, { parentId: result.nodeId });
+      if (mixed) resumed.pipeline.settings.uiPreferences.splitVcpResponses = split;
       const completed = await resumed.executor.orchestrate(
         {
           session: resumed.owner.session,
@@ -1163,9 +1172,10 @@ it.each([
       expect(invoke.mock.calls[0][0]).toMatchObject({ count: 3 });
       expect(result).toMatchObject({ status: "complete", iterations: 2 });
       const group = [
+        ...(split ? [{ role: "assistant", content: receipt }] : []),
         {
           role: "assistant",
-          content: null,
+          content: mixed && !split ? [{ type: "text", text: receipt }] : null,
           tool_calls: [
             {
               id: "call-original",
@@ -1832,6 +1842,7 @@ async function completed(id: string) {
 }
 it.each([
   { mode: "auto", channel: "direct", transport: "local_native", text: false },
+  { mode: "vcp_mixed", channel: "partial", transport: "vcp_mixed", text: false },
   { mode: "auto", channel: "unknown", transport: "local_text", text: true },
   {
     mode: "auto",
@@ -1934,6 +1945,7 @@ it.each([
     }
     // An upstream text marker in the reply must not start a second local loop.
     if (
+      transport === "vcp_mixed" ||
       transport === "vcp_distributed_text" ||
       transport === "upstream_managed"
     ) {
@@ -1965,7 +1977,7 @@ it.each([
       expect(content).toContain("{{VarToolList}}");
     }
     expect(JSON.stringify(body)).not.toContain("web_search");
-    if (transport === "local_native") {
+    if (transport === "local_native" || transport === "vcp_mixed") {
       expect(preview?.toolDelivery?.declarationCount).toBe(1);
       expect(body.tools).toEqual(preview?.nativeToolDeclarations);
     } else {
@@ -1993,13 +2005,10 @@ it.each([
     );
     const config = await runtime.configuration!.load();
     await runtime.configuration!.save(
-      config.profiles.map((p) => ({
-        ...p,
-        toolHandling: {
-          callConsumer: "upstream",
-          upstreamProtocol: "vcp-text",
-        },
-      })),
+      config.profiles.map((p) => split
+        ? { ...p, toolHandling: { callConsumer: "upstream", upstreamProtocol: "vcp-text" } }
+        : { ...p, type: "vcp", toolHandling: undefined }
+      ),
       config.revision
     );
     const agent = (await backend.agents.get("agent"))!;

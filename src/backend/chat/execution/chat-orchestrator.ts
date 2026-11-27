@@ -283,7 +283,7 @@ export async function runChatOrchestration(
         if (nativePlan) {
           if (nativePlan.declarations.length > 0)
             nativeResponse = result.response;
-          if (responseContent.includes("<<<[TOOL_REQUEST]>>>"))
+          if (delivery?.transport !== "vcp_mixed" && responseContent.includes("<<<[TOOL_REQUEST]>>>"))
             logger.warn("原生工具回复包含 VCP 文本调用标记");
         } else if (
           consumeTextCallsLocally &&
@@ -583,7 +583,9 @@ export async function runChatOrchestration(
             stopReason = "iteration-limit";
             break;
           }
-          if (nativeExchange && toolNode) {
+          // Mixed history may contain server-owned rounds between local calls.
+          // Load its paired exchanges in branch order rather than appending them at the end.
+          if (nativeExchange && toolNode && delivery?.transport !== "vcp_mixed") {
             nativeReplay.push(...nativeExchange.messages);
             nativeReplayNodeIds.add(currentAssistantNode.id);
             nativeReplayNodeIds.add((toolNode as ChatMessageNode).id);
@@ -615,6 +617,8 @@ export async function runChatOrchestration(
               requestEndTime: undefined,
               usage: undefined,
               contentTokens: undefined,
+              vcpResponse: undefined,
+              toolCalls: undefined,
               toolCallsRequested: undefined,
               toolCallFormat: undefined,
             },

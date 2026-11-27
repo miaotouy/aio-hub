@@ -52,7 +52,7 @@ const activeTab = inject<Ref<string>>("active-tab");
 
 const canUseTextToolPrompt = computed(() => {
   const mode = editForm.toolCallConfig?.formatMode;
-  return mode !== "native" && mode !== "upstream";
+  return mode !== "native" && mode !== "upstream" && mode !== "vcp_mixed";
 });
 
 // 宏检查
@@ -388,10 +388,14 @@ const pasteAllToolSettings = async () => {
                 <el-option label="VCP 文本" value="text" />
                 <el-option label="模型原生" value="native" />
                 <el-option label="自动" value="auto" />
+                <el-option label="混合（AIO + VCP）" value="vcp_mixed" />
                 <el-option label="上游自管" value="upstream" />
               </el-select>
               <div v-if="editForm.toolCallConfig.formatMode === 'auto'" class="form-hint">
                 按渠道与模型能力选择，可在聊天的上下文分析器核对。
+              </div>
+              <div v-else-if="editForm.toolCallConfig.formatMode === 'vcp_mixed'" class="form-hint">
+                在下方勾选 AIO 要执行的方法。VCP 工具沿用角色预设中的工具列表，由服务端执行。
               </div>
             </el-form-item>
 

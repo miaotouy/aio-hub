@@ -868,8 +868,7 @@ const networkSettingSummary = computed(() => {
                   />
                 </el-select>
                 <div class="form-hint">
-                  明确调用消费方和上游协议。自动检测仅为旧渠道保留 API 地址与
-                  VCP WebSocket 同主机的兼容期启发式；显式声明会优先覆盖它。
+                  选择 VCP 渠道时默认由服务端执行工具。旧渠道也可通过 VCP WebSocket 地址识别。在此手动选择可覆盖默认行为。
                 </div>
               </el-form-item>
 

@@ -284,7 +284,7 @@ _专为 LLM 流式输出打造的高性能渲染方案_
 | 平台            | 格式            | 说明                                           |
 | :-------------- | :-------------- | :--------------------------------------------- |
 | **Windows x64** | `.exe`          | NSIS 安装包，安装时可选择数据目录              |
-| **Windows x64** | `-Portable.exe` | 便携版，数据保存在程序同级的 `data` 目录       |
+| **Windows x64** | `-Portable.zip` | 便携版，完整解压后运行 EXE，数据保存在同级 `data` 目录 |
 | **macOS**       | `.dmg`          | Apple Silicon 选择 `aarch64`，Intel 选择 `x64` |
 | **Linux x64**   | `.deb`          | Debian / Ubuntu 安装包                         |
 | **Linux x64**   | `.AppImage`     | 运行前添加执行权限：`chmod +x 文件名.AppImage` |

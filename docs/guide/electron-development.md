@@ -232,7 +232,7 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 
 `scripts/prepare-background-runtime.ts` 供 Tauri 与 Electron 共用，从根 `packageManager` 读取 Bun 版本，校验官方归档 SHA-256，并生成同一 `worker.cjs`。已安装的相同可执行文件会复用，便于 Windows 多实例继续运行。
 
-开发态资源位于 `.dev-data/electron/app/background-runtime/`，原生模块和 `renderer/tokenizers/` 位于宿主根；HMR 启动复用 Vite 资产生成器准备 gzip tokenizer。目录/安装包中，Bun 与 Worker 位于 `resources/background-runtime/`，原生模块与 tokenizer 通过 ASAR 解包规则落入 `resources/app.asar.unpacked/`，后台 OCR 的 Worker、WASM 和语言包位于同级 `ocr-runtime/` 子目录。Main 将 `app.asar.unpacked` 作为上下文资源根。代码格式化与窗口自动化的 Electron Worker 随主进程放在 `app.asar`。Web 前端继续通过既有资源协议读取相同资产。
+开发态资源位于 `.dev-data/electron/app/background-runtime/`，原生模块和 `renderer/tokenizers/` 位于宿主根；HMR 启动复用 Vite 资产生成器准备 gzip tokenizer。目录/安装包中，Bun 与 Worker 位于 `resources/background-runtime/`，原生模块与 tokenizer 通过 ASAR 解包规则落入 `resources/app.asar.unpacked/`，后台 OCR 的 Worker、WASM 和语言包位于同级 `ocr-runtime/` 子目录。Main 将 `app.asar.unpacked` 作为上下文资源根。代码格式化与窗口自动化的 Electron Worker 随主进程放在 `app.asar`。打包后的前台 OCR 通过应用协议加载随包的浏览器 Worker，并与后台共用 WASM 和语言包。Vite 开发服务继续直接提供 `public/tesseract-lang/`。
 
 Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程保持；Electron 目录分发包通过真实启动、模型请求与正常退出检查，随包 Bun 另使用实际解包原生模块及 tokenizer 完成长图切片和精确计费验证。Worker 异常退出后的请求失败与配置重新加载也已由真实子进程集成覆盖；持久任务中断记录已在 Windows 双桌面验证。
 

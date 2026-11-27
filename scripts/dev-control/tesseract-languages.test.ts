@@ -36,7 +36,7 @@ afterEach(async () => {
   fs.rmSync(target, { recursive: true, force: true });
 });
 
-it.each(["production", "tauri-bundle"])(
+it.each(["production", "tauri-bundle", "electron-bundle"])(
   "keeps the language catalog and ships its public files only where needed (%s)",
   async (mode) => {
     fs.writeFileSync(path.join(root, "public/other.txt"), "public fixture");
@@ -54,12 +54,12 @@ it.each(["production", "tauri-bundle"])(
       .filter((file) => file.endsWith(".traineddata.gz"))
       .sort();
     expect(files).toEqual(
-      mode === "tauri-bundle"
-        ? []
-        : [
+      mode === "production"
+        ? [
             path.join("tesseract-lang", "chi_sim.traineddata.gz"),
             path.join("tesseract-lang", "eng.traineddata.gz"),
           ]
+        : []
     );
     expect(fs.readFileSync(path.join(root, "dist/other.txt"), "utf8")).toBe(
       "public fixture"

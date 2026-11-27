@@ -25,7 +25,12 @@ const script = path.join(
 );
 const directories: string[] = [];
 
-function runFixture(local: boolean, fail = false, missingRuntime = false) {
+function runFixture(
+  local: boolean,
+  fail = false,
+  missingRuntime = false,
+  fromRelease = false
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aiohub-portable-"));
   directories.push(directory);
   fs.writeFileSync(
@@ -35,6 +40,11 @@ function runFixture(local: boolean, fail = false, missingRuntime = false) {
       scripts: { "tauri:build": "bun fake-build.ts" },
     })
   );
+  for (const resource of ["canvases", "skills", "agent-presets"]) {
+    const source = path.join(directory, "public", resource);
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, "resource.txt"), resource);
+  }
   fs.writeFileSync(
     path.join(directory, "fake-build.ts"),
     `
@@ -52,28 +62,57 @@ function runFixture(local: boolean, fail = false, missingRuntime = false) {
     fs.writeFileSync(runtime + "/ocr-runtime/languages/eng.traineddata.gz", "bundled language pack");
   `
   );
-  const release = path.join(directory, "src-tauri", "target", "release");
+  const release = path.join(
+    directory,
+    fromRelease
+      ? "src-tauri/target/x86_64-pc-windows-msvc/release"
+      : "src-tauri/target/release"
+  );
   fs.mkdirSync(release, { recursive: true });
   // A failed build must never export a previously built executable.
   fs.writeFileSync(path.join(release, "aiohub.exe"), "stale executable");
-  const result = spawnSync("bun", [script, ...(local ? ["--local"] : [])], {
-    cwd: directory,
-    encoding: "utf8",
-    timeout: 15000,
-    env: {
-      ...process.env,
-      // Log capture is covered by build-log.test.ts; isolate these fixtures.
-      AIO_BUILD_LOG_FILE: path.join(directory, "build.log"),
-      GIT_CEILING_DIRECTORIES: directory,
-    },
-  });
+  const portable = fromRelease
+    ? path.join(directory, "portable-stage")
+    : path.join(release, "portable");
+  if (fromRelease) {
+    fs.writeFileSync(
+      path.join(release, "aiohub.exe"),
+      "already-built executable"
+    );
+    const runtime = path.join(directory, ".tmp/tauri-js-runtime-bundle");
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(path.join(runtime, "bun.exe"), "Bun executable");
+    fs.writeFileSync(path.join(runtime, "worker.cjs"), "Worker bundle");
+  }
+  const result = spawnSync(
+    "bun",
+    [
+      script,
+      ...(local ? ["--local"] : []),
+      ...(fromRelease
+        ? ["--from-release", release, "--out-dir", portable]
+        : []),
+    ],
+    {
+      cwd: directory,
+      encoding: "utf8",
+      timeout: 15000,
+      env: {
+        ...process.env,
+        // Log capture is covered by build-log.test.ts; isolate these fixtures.
+        AIO_BUILD_LOG_FILE: path.join(directory, "build.log"),
+        GIT_CEILING_DIRECTORIES: directory,
+      },
+    }
+  );
   if (result.error) throw result.error;
+  const buildArgs = path.join(directory, "build-args.json");
   return {
     result,
-    args: JSON.parse(
-      fs.readFileSync(path.join(directory, "build-args.json"), "utf8")
-    ) as string[],
-    portable: path.join(release, "portable"),
+    args: fs.existsSync(buildArgs)
+      ? (JSON.parse(fs.readFileSync(buildArgs, "utf8")) as string[])
+      : null,
+    portable,
   };
 }
 
@@ -97,7 +136,7 @@ describe("portable build", () => {
       const { result, args, portable } = runFixture(local);
       expect(result.status, result.stderr).toBe(0);
       expect(args).toContain("--no-bundle");
-      expect(args.includes("--local")).toBe(local);
+      expect(args?.includes("--local")).toBe(local);
       const files = fs.readdirSync(portable);
       const executable = files.find((name) => name.endsWith("-Portable.exe"));
       expect(executable).toMatch(/^AIO-Hub-v1\.2\.3-rc\.1.*-Portable\.exe$/);
@@ -130,6 +169,29 @@ describe("portable build", () => {
       ).toBe("This file enables portable mode for AIO Hub.");
     }
   );
+
+  it("stages an existing release with its sibling resources without rebuilding", () => {
+    const { result, args, portable } = runFixture(false, true, false, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(args).toBeNull();
+    expect(
+      fs.readFileSync(
+        path.join(portable, "AIO-Hub-v1.2.3-rc.1-Portable.exe"),
+        "utf8"
+      )
+    ).toBe("already-built executable");
+    expect(
+      fs.readFileSync(
+        path.join(portable, "background-runtime/worker.cjs"),
+        "utf8"
+      )
+    ).toBe("Worker bundle");
+    for (const resource of ["canvases", "skills", "agent-presets"])
+      expect(
+        fs.readFileSync(path.join(portable, resource, "resource.txt"), "utf8")
+      ).toBe(resource);
+    expect(fs.existsSync(path.join(portable, "portable.flag"))).toBe(true);
+  });
 
   it("rejects an incomplete runtime before exporting the portable executable", () => {
     const { result, portable } = runFixture(false, false, true);

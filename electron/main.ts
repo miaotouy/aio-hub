@@ -180,6 +180,9 @@ const devOrigin = process.env.AIO_ELECTRON_RENDERER_URL
   ? localRendererUrl(process.env.AIO_ELECTRON_RENDERER_URL)
   : undefined;
 const hostRoot = app.getAppPath();
+const runtimeRoot = app.isPackaged
+  ? path.join(process.resourcesPath, "app.asar.unpacked")
+  : hostRoot;
 let dataDirectoryLock: DataDirectoryLock | undefined;
 const rendererRoot = path.join(hostRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
@@ -276,7 +279,7 @@ const backgroundRuntime = new BackgroundRuntime({
       agentPresetRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "agent-presets"),
       canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
-      root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
+      root: app.getPath("userData"), runtimeRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
       ["desktop", "documents", "downloads"].flatMap(name => {
@@ -2075,6 +2078,27 @@ void app
             headers,
           });
         }
+        const language = /^\/tesseract-lang\/([\w-]+\.traineddata\.gz)$/.exec(
+          url.pathname
+        )?.[1];
+        const core =
+          /^\/__ocr\/(tesseract-core(?:-simd)?(?:-lstm)?\.wasm)(\.js)?$/.exec(
+            url.pathname
+          );
+        const ocrRoot = path.join(runtimeRoot, "ocr-runtime");
+        let ocrFile: string | undefined;
+        if (language) ocrFile = path.join(ocrRoot, "languages", language);
+        else if (url.pathname === "/__ocr/worker.min.js")
+          ocrFile = path.join(ocrRoot, "worker.min.js");
+        else if (core) {
+          // Serve the existing JS shim and its separate WASM in place of .wasm.js.
+          const filename = core[2] ? core[1]!.replace(/\.wasm$/, ".js") : core[1]!;
+          ocrFile = path.join(ocrRoot, "node_modules", "tesseract.js-core", filename);
+        }
+        if (ocrFile)
+          return await net.fetch(pathToFileURL(ocrFile).href, {
+            method: request.method,
+          });
         let file = !path.posix.extname(url.pathname)
           ? path.join(rendererRoot, "index.html")
           : rendererFile(rendererRoot, url.pathname);

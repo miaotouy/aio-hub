@@ -9,7 +9,7 @@ const SUFFIX = ".traineddata.gz";
 /** Discover public language files without importing their binary contents. */
 export function tesseractLanguagesPlugin(): Plugin {
   let directory: string | undefined;
-  let tauriOutDir: string | undefined;
+  let desktopOutDir: string | undefined;
 
   return {
     name: "aiohub-tesseract-languages",
@@ -17,24 +17,25 @@ export function tesseractLanguagesPlugin(): Plugin {
       directory = config.publicDir
         ? path.resolve(config.publicDir, "tesseract-lang")
         : undefined;
-      tauriOutDir =
-        config.command === "build" && config.mode === "tauri-bundle"
+      desktopOutDir =
+        config.command === "build" &&
+        (config.mode === "tauri-bundle" || config.mode === "electron-bundle")
           ? path.resolve(config.root, config.build.outDir)
           : undefined;
     },
     async writeBundle() {
-      if (!directory || !tauriOutDir) return;
-      // Vite has already copied public/ into the output. Tauri ships the
-      // language packs in the background runtime; keep the generated catalog.
+      if (!directory || !desktopOutDir) return;
+      // Desktop hosts ship the language files in their OCR runtime. The
+      // generated catalog still comes from public/.
       const copy = await realpath(
-        path.join(tauriOutDir, "tesseract-lang")
+        path.join(desktopOutDir, "tesseract-lang")
       ).catch((error) => {
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
       if (!copy) return;
       if (copy === (await realpath(directory)))
-        throw new Error("Tauri output overlaps OCR language sources");
+        throw new Error("Desktop output overlaps OCR language sources");
       const entries = await readdir(copy, { withFileTypes: true });
       await Promise.all(
         entries

@@ -71,6 +71,15 @@ export function useTesseractEngine() {
       import.meta.env.MODE === "tauri-bundle"
         ? await bundledRuntimeAssetUrl("ocr-runtime/languages")
         : "/tesseract-lang";
+    const workerOptions =
+      import.meta.env.MODE === "electron-bundle"
+        ? {
+            workerPath: "/__ocr/worker.min.js",
+            corePath: "/__ocr",
+            // The WASM loader resolves its binary beside the worker script.
+            workerBlobURL: false,
+          }
+        : {};
     scheduler = createScheduler();
 
     // 创建并添加多个 worker
@@ -78,6 +87,7 @@ export function useTesseractEngine() {
       Array.from({ length: workerCount }, async (_, index) => {
         logger.debug(`创建 Worker ${index + 1}/${workerCount}`, { language });
         return createWorker(language, 1, {
+          ...workerOptions,
           langPath,
           logger: (m) => {
             if (m.status === "recognizing text") {

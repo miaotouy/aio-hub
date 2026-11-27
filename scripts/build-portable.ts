@@ -15,13 +15,22 @@
 import { execSync } from "child_process";
 import fs from "fs";
 import path from "path";
+import { parseArgs } from "node:util";
 import { captureBuildLog } from "./build-log";
 
 await captureBuildLog("portable");
 
 // 1. 获取版本号与参数
 const packageJson = JSON.parse(fs.readFileSync("package.json", "utf-8"));
-const isLocal = process.argv.includes("--local");
+const { values: options } = parseArgs({
+  args: process.argv.slice(2).filter((argument) => argument !== "--"),
+  options: {
+    local: { type: "boolean" },
+    "from-release": { type: "string" },
+    "out-dir": { type: "string" },
+  },
+});
+const isLocal = options.local;
 let version = packageJson.version;
 const productName = "AIO-Hub";
 
@@ -45,15 +54,18 @@ if (isLocal) {
 console.log(`🚀 开始构建 ${productName} v${version} 便携版...`);
 
 try {
-  // 2. 构建便携版所需的 release EXE，跳过安装包生成
-  console.log("📦 正在执行 Tauri Build...");
-  const buildCmd = isLocal
-    ? "bun run tauri:build --no-bundle --local"
-    : "bun run tauri:build --no-bundle";
-  execSync(buildCmd, { stdio: "inherit" });
+  // CI 复用刚完成的安装包构建，本地独立构建跳过安装包。
+  if (!options["from-release"]) {
+    console.log("📦 正在执行 Tauri Build...");
+    const buildCmd = isLocal
+      ? "bun run tauri:build --no-bundle --local"
+      : "bun run tauri:build --no-bundle";
+    execSync(buildCmd, { stdio: "inherit" });
+  }
 
-  // 3. 定位生成的 exe
-  const releaseDir = path.join(process.cwd(), "src-tauri", "target", "release");
+  const releaseDir = path.resolve(
+    options["from-release"] ?? "src-tauri/target/release"
+  );
   const sourceExe = path.join(releaseDir, "aiohub.exe");
 
   if (!fs.existsSync(sourceExe)) {
@@ -80,22 +92,31 @@ try {
     }
   }
 
-  // 4. 准备输出目录 (放在 target/release/portable 下，避免被 Git 追踪)
-  const outDir = path.join(releaseDir, "portable");
-  if (!fs.existsSync(outDir)) {
-    fs.mkdirSync(outDir, { recursive: true });
+  // Keep the same sibling resources as the Windows installer.
+  const resources = [
+    [runtimeSource, "background-runtime"],
+    ["public/canvases", "canvases"],
+    ["public/skills", "skills"],
+    ["public/agent-presets", "agent-presets"],
+  ] as const;
+  for (const [source] of resources) {
+    if (!fs.statSync(source, { throwIfNoEntry: false })?.isDirectory())
+      throw new Error(`便携版资源目录缺失: ${source}`);
   }
 
-  // 5. 复制并重命名
+  const outDir = path.resolve(
+    options["out-dir"] ?? path.join(releaseDir, "portable")
+  );
   const targetName = `${productName}-v${version}-Portable.exe`;
   const targetPath = path.join(outDir, targetName);
 
   console.log(`🚚 正在导出便携版到: ${targetPath}`);
-  const runtimeTarget = path.join(outDir, "background-runtime");
-  fs.cpSync(runtimeSource, runtimeTarget, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const [source, name] of resources)
+    fs.cpSync(source, path.join(outDir, name), { recursive: true });
   fs.copyFileSync(sourceExe, targetPath);
 
-  // 6. 创建标识文件 (可选，但为了双重保险)
+  // 标记便携数据模式。
   fs.writeFileSync(
     path.join(outDir, "portable.flag"),
     "This file enables portable mode for AIO Hub."

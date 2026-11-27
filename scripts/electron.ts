@@ -112,6 +112,16 @@ async function buildHost() {
   if (mode === "dev")
     await writeBundledTokenizerAssets(path.join(output, "renderer"));
   await prepareNativeContextRuntime(output);
+  if (mode !== "dev") {
+    const tesseract = path.dirname(
+      createRequire(import.meta.url).resolve("tesseract.js/package.json")
+    );
+    for (const file of ["worker.min.js", "worker.min.js.LICENSE.txt"])
+      await copyFile(
+        path.join(tesseract, "dist", file),
+        path.join(output, "ocr-runtime", file)
+      );
+  }
   await prepareElectronSidecars({ repoRoot: root, output });
   const skillsOutput = path.join(output, "skills");
   if (path.dirname(skillsOutput) !== output)
@@ -250,6 +260,8 @@ try {
       process.execPath,
       "run",
       "build:vite",
+      "--mode",
+      "electron-bundle",
       "--outDir",
       path.join(output, "renderer"),
     ]);

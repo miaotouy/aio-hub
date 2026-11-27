@@ -50,7 +50,7 @@ bun run dev:static:watch
 
 `bun run build:tsc` 使用增量类型检查，缓存保存到已忽略的 `.tmp/typecheck/vue-tsc.tsbuildinfo`。`bun run build` 及桌面构建会复用这份缓存，检查范围保持原样。首次运行会生成缓存，后续根据源码和配置变化更新检查结果；需要重新生成缓存时可删除该文件。
 
-`bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，构建 release EXE 后导出便携版及 `portable.flag`。需要安装包时继续使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
+`bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，在 `src-tauri/target/release/portable/` 导出 EXE、后台运行时、内置资源和 `portable.flag`。移动便携版时请一起复制整个目录。需要安装包时使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
 
 ### Monaco 依赖升级
 

@@ -5,6 +5,7 @@
 ## 当前已准备
 
 - `build.yml` 会把构建产物中的 `.sig`、`.zip`、`.tar.gz` 一起收集到 Release assets。
+- Windows Tauri 便携版发布为 `AIO-Hub-v<版本>-windows-x64-Portable.zip`。解压整个 ZIP，再运行其中的 EXE；配置和数据保存在解压目录下的 `data/`。
 - `release` job 会运行 `bun run release:updater-manifest`。
 - `scripts/generate-updater-manifest.ts` 会扫描 `release-files` 中有同名 `.sig` 的 updater artifact，并生成 `latest.json`。
 - 如果没有签名 updater artifact，脚本会跳过生成清单，普通 Release 仍可发布。

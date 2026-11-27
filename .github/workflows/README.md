@@ -13,7 +13,7 @@
 
 **构建平台：**
 
-- ✅ Windows (x64) - 生成 `.exe` 安装程序
+- ✅ Windows (x64) - 生成 `.exe` 安装程序和 `-Portable.zip` 便携包
 - ✅ macOS (Intel) - 生成 `.dmg` 镜像
 - ✅ macOS (Apple Silicon) - 生成 `.dmg` 镜像
 - ✅ Linux (x64) - 生成 `.deb` 和 `.AppImage`

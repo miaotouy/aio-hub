@@ -1,0 +1,24 @@
+name: Package Tauri portable for Windows
+description: Stage the full portable layout from a completed Tauri build and archive it for upload.
+
+inputs:
+  release-dir:
+    description: Cargo release directory containing aiohub.exe.
+    required: true
+  version:
+    description: Version or tag used in the archive file name.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        RELEASE_DIR: ${{ inputs.release-dir }}
+        RELEASE_VERSION: ${{ inputs.version }}
+      run: |
+        $stage = Join-Path $env:RUNNER_TEMP 'aio-hub-tauri-portable'
+        bun scripts/build-portable.ts --from-release $env:RELEASE_DIR --out-dir $stage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $archive = Join-Path (Resolve-Path dist-artifacts) "AIO-Hub-$env:RELEASE_VERSION-windows-x64-Portable.zip"
+        [IO.Compression.ZipFile]::CreateFromDirectory($stage, $archive)

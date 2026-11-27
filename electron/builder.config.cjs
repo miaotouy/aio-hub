@@ -36,6 +36,9 @@ module.exports = {
   asarUnpack: [
     "native-runtime/**/*.node",
     "renderer/tokenizers/**/*",
+    "renderer/agent-presets/**/*",
+    "renderer/skills/**/*",
+    "renderer/canvases/**/*",
     "pdf-runtime/**/*",
   ],
   // Host code is bundled; include only explicitly staged Node-API addons.
@@ -62,9 +65,6 @@ module.exports = {
     },
     { from: "dist-electron/sidecars", to: "sidecars" },
     { from: "dist-electron/background-runtime", to: "background-runtime" },
-    { from: "public/canvases", to: "canvases" },
-    { from: "public/skills", to: "skills" },
-    { from: "public/agent-presets", to: "agent-presets" },
   ],
   artifactName: "AIO-Hub-Electron-${version}-${os}-${arch}.${ext}",
   publish: local ? null : [{ provider: "github", owner: "miaotouy", repo: "aio-hub" }],

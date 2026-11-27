@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { browserModelClients } from "../services/browser-model-clients";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
 import type {
@@ -34,7 +35,8 @@ export function useLlmRequest() {
       >
     | undefined;
   const getBrowser = () =>
-    (browser ??= import("../services/browser-channel-client")
+    (browser ??= browserModelClients
+      .channel()
       .then((module) => module.createBrowserChannelClient())
       .catch((error) => {
         browser = undefined;
@@ -47,7 +49,10 @@ export function useLlmRequest() {
       callContext?: CallTaskContext
     ) {
       options.signal?.throwIfAborted();
-      if (getHostCapability("backgroundJsRuntime").available)
+      if (
+        !browserModelClients ||
+        getHostCapability("backgroundJsRuntime").available
+      )
         return callContext
           ? background.sendRequest(options, mediaOutput, callContext)
           : mediaOutput

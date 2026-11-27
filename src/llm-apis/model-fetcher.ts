@@ -8,6 +8,7 @@ import {
   type TransportObserver,
 } from "@aiohub/llm-core";
 import { getProviderTypeInfo } from "../config/llm-providers";
+import { browserModelClients } from "../services/browser-model-clients";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
@@ -50,25 +51,26 @@ export async function fetchModelsFromApi(
     requestId,
   });
   try {
-    const result = getHostCapability("backgroundJsRuntime").available
-      ? await createDesktopChannelClient().sendProbeModelList(
-          options.apiKey !== undefined
-            ? { ...profile, apiKeys: [options.apiKey] }
-            : profile,
-          {
+    const result =
+      !browserModelClients || getHostCapability("backgroundJsRuntime").available
+        ? await createDesktopChannelClient().sendProbeModelList(
+            options.apiKey !== undefined
+              ? { ...profile, apiKeys: [options.apiKey] }
+              : profile,
+            {
+              requestId,
+              timeout: options.timeoutMs ?? 60_000,
+              signal: options.signal,
+              transportObserver: diagnostics.observer,
+            }
+          )
+        : await (
+            await browserModelClients.modelList()
+          ).fetchBrowserModels(profile, {
+            ...options,
             requestId,
-            timeout: options.timeoutMs ?? 60_000,
-            signal: options.signal,
-            transportObserver: diagnostics.observer,
-          }
-        )
-      : await (
-          await import("../services/browser-model-list-client")
-        ).fetchBrowserModels(profile, {
-          ...options,
-          requestId,
-          observer: diagnostics.observer,
-        });
+            observer: diagnostics.observer,
+          });
     const models = result.models.map((model) =>
       toDesktopModelInfo(model, profile.type)
     );

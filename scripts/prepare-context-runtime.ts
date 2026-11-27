@@ -20,6 +20,7 @@ export const nativeHostTarget = () =>
 /** Both desktop hosts stage the same codec; cross builds must use the target binary. */
 export async function prepareNativeContextRuntime(
   output: string,
+  host: "tauri" | "electron",
   target = nativeHostTarget()
 ) {
   await preparePdfRuntime(output, target);
@@ -33,6 +34,7 @@ export async function prepareNativeContextRuntime(
       "--locked",
       "--manifest-path",
       path.join(root, "native/knowledge-addon/Cargo.toml"),
+      ...(host === "tauri" ? ["--no-default-features"] : []),
       ...(cross ? ["--target", target] : []),
     ],
     { cwd: root, stdout: "inherit", stderr: "inherit", windowsHide: true }

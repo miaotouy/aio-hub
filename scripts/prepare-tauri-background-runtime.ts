@@ -12,6 +12,6 @@ const output = path.join(root, ".tmp", runtimeDirectory);
 const { bunVersion, target } = await prepareBackgroundRuntime({
   output,
 });
-await prepareNativeContextRuntime(output, target);
+await prepareNativeContextRuntime(output, "tauri", target);
 await writeBundledTokenizerAssets(path.join(output, "renderer"));
 console.log(`Tauri Background Worker 已就绪 (Bun ${bunVersion}, ${target})`);

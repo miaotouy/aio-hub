@@ -1,3 +1,4 @@
+import { browserModelClients } from "../services/browser-model-clients";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
 import { getDecisionInput } from "./decision-input";
@@ -30,7 +31,10 @@ export async function callDecisionApi(
   profile: LlmProfile,
   options: DecisionCallOptions
 ): Promise<SystemOneResponse> {
-  if (getHostCapability("backgroundJsRuntime").available) {
+  if (
+    !browserModelClients ||
+    getHostCapability("backgroundJsRuntime").available
+  ) {
     if (profile.type === "virtual" && (options.adapterId || options.apiKey))
       throw new Error("请在成员渠道中进行指定协议或密钥的决策探测");
     if (
@@ -91,9 +95,10 @@ export async function callDecisionApi(
     if (!result.decision) throw new Error("决策服务未返回结构化结果");
     return { ...result.decision, channelExecution: result.channelExecution };
   }
-  return (
-    await import("../services/browser-decision-client")
-  ).callBrowserDecisionApi(profile, options);
+  return (await browserModelClients.decision()).callBrowserDecisionApi(
+    profile,
+    options
+  );
 }
 
 /** Compatibility facade for callers explicitly using TypeSafe's protocol. */

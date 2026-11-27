@@ -185,6 +185,7 @@ const runtimeRoot = app.isPackaged
   : hostRoot;
 let dataDirectoryLock: DataDirectoryLock | undefined;
 const rendererRoot = path.join(hostRoot, "renderer");
+const builtinRoot = devOrigin ? path.join(process.cwd(), "public") : path.join(runtimeRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
 const transparentWindows = new WeakSet<BrowserWindow>();
 const windowDecorations = new WeakMap<BrowserWindow, boolean>();
@@ -267,7 +268,7 @@ const backgroundRuntime = new BackgroundRuntime({
   services: createBackgroundHostServices({
     browser: managedBrowser,
     trashItem: filename => shell.trashItem(filename),
-    builtinSkillRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "skills"),
+    builtinSkillRoot: path.join(builtinRoot, "skills"),
     recall,
     knowledge,
     environment: {
@@ -276,8 +277,8 @@ const backgroundRuntime = new BackgroundRuntime({
       knowledgeArchiveEnabled: true,
       recallArchiveEnabled: true,
       appVersion: app.getVersion(),
-      agentPresetRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "agent-presets"),
-      canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
+      agentPresetRoot: path.join(builtinRoot, "agent-presets"),
+      canvasTemplateRoot: path.join(builtinRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
       root: app.getPath("userData"), runtimeRoot,
     },

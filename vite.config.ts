@@ -91,6 +91,21 @@ const viteConfig = defineConfig({
   base: "/",
 
   plugins: [
+    {
+      name: "desktop-channel-owner",
+      enforce: "pre",
+      apply: (_config, env) =>
+        env.command === "build" &&
+        ["tauri-bundle", "electron-bundle"].includes(env.mode),
+      resolveId(id) {
+        if (id === "../services/browser-model-clients")
+          return "\0desktop-channel-owner";
+      },
+      load(id) {
+        if (id === "\0desktop-channel-owner")
+          return "export const browserModelClients = null;";
+      },
+    },
     tokenizerAssetsPlugin(),
     tesseractLanguagesPlugin(),
     // 生产环境禁用 VueDevTools

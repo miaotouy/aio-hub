@@ -17,7 +17,7 @@ import { prepareBackgroundRuntime } from "./prepare-background-runtime";
 import { prepareElectronSidecars } from "./prepare-electron-sidecars";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
-import { mkdir, copyFile, cp, rm } from "node:fs/promises";
+import { mkdir, copyFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -111,7 +111,7 @@ async function buildHost() {
   });
   if (mode === "dev")
     await writeBundledTokenizerAssets(path.join(output, "renderer"));
-  await prepareNativeContextRuntime(output);
+  await prepareNativeContextRuntime(output, "electron");
   if (mode !== "dev") {
     const tesseract = path.dirname(
       createRequire(import.meta.url).resolve("tesseract.js/package.json")
@@ -123,25 +123,6 @@ async function buildHost() {
       );
   }
   await prepareElectronSidecars({ repoRoot: root, output });
-  const skillsOutput = path.join(output, "skills");
-  if (path.dirname(skillsOutput) !== output)
-    throw new Error("内置技能输出目录无效");
-  await rm(skillsOutput, { recursive: true, force: true });
-  await cp(path.join(root, "public/skills"), skillsOutput, { recursive: true });
-  const presetsOutput = path.join(output, "agent-presets");
-  if (path.dirname(presetsOutput) !== output)
-    throw new Error("Invalid Agent preset resource output");
-  await rm(presetsOutput, { recursive: true, force: true });
-  await cp(path.join(root, "public/agent-presets"), presetsOutput, {
-    recursive: true,
-  });
-  const canvasesOutput = path.join(output, "canvases");
-  if (path.dirname(canvasesOutput) !== output)
-    throw new Error("Invalid canvas resource output");
-  await rm(canvasesOutput, { recursive: true, force: true });
-  await cp(path.join(root, "public/canvases"), canvasesOutput, {
-    recursive: true,
-  });
   for (const name of [
     "main",
     "preload",

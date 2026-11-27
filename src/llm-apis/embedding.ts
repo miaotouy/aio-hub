@@ -15,6 +15,7 @@
 import type { LlmProfile } from "../types/llm-profiles";
 import type { CallTaskContext } from "../shared/runtime/call-logs";
 import type { EmbeddingRequestOptions } from "./embedding-types";
+import { browserModelClients } from "../services/browser-model-clients";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
 
@@ -24,15 +25,17 @@ export async function callEmbeddingApi(
   options: EmbeddingRequestOptions,
   callContext?: CallTaskContext
 ) {
-  return getHostCapability("backgroundJsRuntime").available
+  return !browserModelClients ||
+    getHostCapability("backgroundJsRuntime").available
     ? createDesktopChannelClient().sendEmbedding(
         profile.id,
         options,
         callContext
       )
-    : (
-        await import("../services/browser-embedding-client")
-      ).sendBrowserEmbedding(profile, options);
+    : (await browserModelClients.embedding()).sendBrowserEmbedding(
+        profile,
+        options
+      );
 }
 
 // 导出类型

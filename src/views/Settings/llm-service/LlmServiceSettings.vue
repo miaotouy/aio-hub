@@ -746,6 +746,7 @@ const networkSettingSummary = computed(() => {
             <el-form-item label="渠道类型">
               <el-select
                 v-model="editForm.type"
+                @change="editForm.channelTypeSelected = true"
                 :disabled="editForm.type === 'virtual'"
                 style="width: 100%"
               >

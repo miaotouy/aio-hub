@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { nativeChatProfile } from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
@@ -69,7 +70,7 @@ export const executeGeminiChat = async (
   const request = toGeminiCoreRequest(options as GeminiRequestOptions);
   const response = await executeProviderRequest({
     adapter: googleGenerateContentAdapter,
-    profile: toGeminiProviderProfile(profile, undefined, resolveCustomHeaders),
+    profile: nativeChatProfile(profile, "geminiGenerateContent", resolveCustomHeaders),
     request,
     transport,
     transportOptions: {

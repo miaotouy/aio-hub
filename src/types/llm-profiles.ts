@@ -528,6 +528,8 @@ export interface LlmProfile {
    * 服务提供商类型
    */
   type: ProviderType;
+  /** 用户在渠道编辑器中手选了类型，保留该选择以跳过旧预设识别。 */
+  channelTypeSelected?: boolean;
   /** 执行路由生成的原始渠道身份，仅用于运行时兼容视图。 */
   channelType?: ProviderType;
   /**

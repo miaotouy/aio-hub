@@ -22,7 +22,7 @@ import type { LlmPreset } from "../types";
 export const vcpPreset: LlmPreset = {
   type: "vcp",
   name: "VCP",
-  description: "VCP server - VCP 服务 (OpenAI 兼容)",
+  description: "VCP 聚合渠道，可按模型选择 API 协议",
   defaultBaseUrl: "http://localhost:6505",
   logoUrl: "/model-icons/vcpchat.png",
   links: [{ label: "GitHub", url: "https://github.com/lioensky/VCPToolBox" }],

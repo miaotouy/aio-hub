@@ -9,7 +9,17 @@ import { llmPresets } from "../config/llm-presets";
 import type { LlmProfile } from "../types/llm-profiles";
 
 type AggregateMigrationProfile = Pick<LlmProfile, "type" | "baseUrl"> &
-  Partial<Pick<LlmProfile, "icon" | "logoUrl" | "links" | "options">>;
+  Partial<
+    Pick<
+      LlmProfile,
+      | "icon"
+      | "logoUrl"
+      | "links"
+      | "options"
+      | "channelTypeSelected"
+      | "customEndpoints"
+    >
+  >;
 
 function hostname(value: string): string | undefined {
   try {
@@ -36,7 +46,8 @@ const legacyTypes = new Set([
 export function migrateAggregateProfile<T extends AggregateMigrationProfile>(
   profile: T
 ): T {
-  if (!legacyTypes.has(profile.type)) return profile;
+  if (profile.channelTypeSelected || !legacyTypes.has(profile.type))
+    return profile;
   const host = hostname(profile.baseUrl);
   const hostedPreset = aggregatePresets.find((candidate) => {
     const officialHost = hostname(candidate.defaultBaseUrl);
@@ -68,8 +79,28 @@ export function migrateAggregateProfile<T extends AggregateMigrationProfile>(
     });
   if (!preset) return profile;
   const legacy = PROVIDER_EXECUTION_DEFAULTS[profile.type];
+  const nativeEndpoint =
+    profile.type === "claude"
+      ? "anthropicMessages"
+      : profile.type === "gemini"
+        ? "geminiGenerateContent"
+        : profile.type === "openai-responses"
+          ? "responses"
+          : undefined;
+  const oldEndpoint = profile.customEndpoints?.chatCompletions;
   return {
     ...profile,
+    ...(preset.type === "vcp" &&
+    nativeEndpoint &&
+    oldEndpoint &&
+    !profile.customEndpoints?.[nativeEndpoint]
+      ? {
+          customEndpoints: {
+            ...profile.customEndpoints,
+            [nativeEndpoint]: oldEndpoint,
+          },
+        }
+      : {}),
     type: preset.type,
     options: {
       ...profile.options,

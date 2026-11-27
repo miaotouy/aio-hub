@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { nativeChatProfile } from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
@@ -22,7 +23,6 @@ import {
   type LlmMessageContent as CoreLlmMessageContent,
   type LlmRequest as CoreLlmRequest,
   type LlmResponse as CoreLlmResponse,
-  type ProviderProfile,
 } from "@aiohub/llm-core";
 import type {
   LlmMessage,
@@ -45,7 +45,7 @@ export const executeClaudeChat = async (
   const request = toAnthropicCoreRequest(options);
   const response = await executeProviderRequest({
     adapter: anthropicMessagesAdapter,
-    profile: buildProviderProfile(profile, resolveCustomHeaders),
+    profile: nativeChatProfile(profile, "anthropicMessages", resolveCustomHeaders),
     request,
     transport,
     transportOptions: {
@@ -64,24 +64,6 @@ export const executeClaudeChat = async (
 
   return toDesktopAnthropicResponse(response, request.stream === true);
 };
-
-function buildProviderProfile(
-  profile: LlmProfile,
-  resolveCustomHeaders: ChatAdapterPorts["resolveCustomHeaders"]
-): ProviderProfile {
-  const anthropicEndpoint =
-    profile.customEndpoints?.anthropicMessages ??
-    profile.customEndpoints?.chatCompletions;
-  return {
-    provider: profile.type,
-    baseUrl: profile.baseUrl,
-    apiKey: profile.apiKeys[0],
-    headers: resolveCustomHeaders(profile.customHeaders),
-    endpoints: anthropicEndpoint
-      ? { ...profile.customEndpoints, messages: anthropicEndpoint }
-      : profile.customEndpoints,
-  };
-}
 
 export function toAnthropicCoreRequest(
   options: LlmRequestOptions

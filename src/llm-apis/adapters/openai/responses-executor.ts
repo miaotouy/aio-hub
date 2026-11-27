@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { nativeChatProfile } from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
@@ -27,7 +28,6 @@ import {
   type LlmResponse as CoreLlmResponse,
   type LlmStreamEvent,
   type MediaAssetRef,
-  type ProviderProfile,
 } from "@aiohub/llm-core";
 import type { LlmMessage, LlmMessageContent } from "../../types";
 import type { LlmRequestOptions, LlmResponse } from "../../types";
@@ -53,7 +53,7 @@ export const executeOpenAiResponses = async (
   const request = buildCoreRequest(options);
   const response = await executeProviderRequest({
     adapter: openAiResponsesAdapter,
-    profile: buildProviderProfile(profile, resolveCustomHeaders),
+    profile: nativeChatProfile(profile, "responses", resolveCustomHeaders),
     request,
     transport,
     transportOptions: {
@@ -72,19 +72,6 @@ export const executeOpenAiResponses = async (
 
   return mapCoreResponse(response, request.stream === true);
 };
-
-function buildProviderProfile(
-  profile: LlmProfile,
-  resolveCustomHeaders: ChatAdapterPorts["resolveCustomHeaders"]
-): ProviderProfile {
-  return {
-    provider: profile.type,
-    baseUrl: profile.baseUrl,
-    apiKey: profile.apiKeys[0],
-    headers: resolveCustomHeaders(profile.customHeaders),
-    endpoints: profile.customEndpoints,
-  };
-}
 
 function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   const mediaOptions = options as LlmRequestOptions & {

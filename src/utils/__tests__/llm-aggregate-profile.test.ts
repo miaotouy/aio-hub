@@ -81,6 +81,29 @@ describe("aggregate profile migration", () => {
     expect(migrateAggregateProfile(legacy({ baseUrl })).type).toBe(type);
   });
 
+  it("keeps the legacy VCP Messages path when assigning protocol-specific endpoints", () => {
+    const source = legacy({
+      type: "claude",
+      baseUrl: "http://localhost:6505",
+      icon: "/model-icons/vcpchat.png",
+    });
+    const migrated = migrateAggregateProfile(source);
+    expect(migrated.customEndpoints?.anthropicMessages).toBe(
+      source.customEndpoints!.chatCompletions
+    );
+    expect(migrated.options?.routingDefaults.chat).toBe("anthropic-messages");
+  });
+
+  it("preserves an explicitly chosen protocol even with a saved VCP icon", () => {
+    const profile = legacy({
+      type: "claude",
+      baseUrl: "https://vcp.example",
+      icon: "/model-icons/vcpchat.png",
+      channelTypeSelected: true,
+    });
+    expect(migrateAggregateProfile(profile).type).toBe("claude");
+  });
+
   it("keeps a legacy Responses channel on Responses after recognizing its platform", () => {
     const upgraded = migrateAggregateProfile(
       legacy({ type: "openai-responses" })

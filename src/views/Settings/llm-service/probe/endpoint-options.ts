@@ -225,6 +225,9 @@ export function resolveProbeTarget(
   return {
     profile: {
       ...profile,
+      channelType: profile.channelType ?? profile.type,
+      // The background owner normalizes drafts; keep this explicitly selected adapter.
+      channelTypeSelected: true,
       type:
         shouldPreserveAzureAdapter(profile, endpointType) ||
         (profile.type === "openrouter" && endpointType === "image-generation")

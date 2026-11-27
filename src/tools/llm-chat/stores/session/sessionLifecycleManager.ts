@@ -1228,61 +1228,32 @@ export function createSessionLifecycleManager(
     );
   }
 
-  async function generateSessionTopic(
-    sessionId?: string,
-    force?: boolean
-  ): Promise<void> {
-    const id = sessionId || state.currentSessionId.value;
-    if (!id) {
-      logger.warn("generateSessionTopic: 无有效 sessionId，退出");
-      return;
-    }
-
-    const index = state.sessionIndexMap.value.get(id);
-    if (!index) {
-      logger.warn("generateSessionTopic: index 不存在，退出", {
-        sessionId: id,
-        detailMapSize: state.sessionDetailMap.value.size,
-      });
-      return;
-    }
-
-    const detail = await ensureSessionDetail(id);
-    if (!detail) {
-      logger.warn("generateSessionTopic: detail 不存在，退出", {
-        sessionId: id,
-        detailMapSize: state.sessionDetailMap.value.size,
-      });
-      return;
-    }
-
+  async function generateSessionTopic(sessionId: string) {
+    const index = state.sessionIndexMap.value.get(sessionId);
+    const detail = await ensureSessionDetail(sessionId);
+    if (!index || !detail) throw new Error("会话已移除，请重新选择");
+    const storage = await getStorage();
+    if (isSessionVolatile(sessionId)) return null;
+    await storage.persistSession(index, detail);
+    if (!index.repositoryRevision) throw new Error("请先保存会话后再生成标题");
     const { useTopicNamer } =
       await import("../../composables/chat/useTopicNamer");
-    const { shouldAutoName, generateTopicName } = useTopicNamer();
-    const shouldName =
-      force || shouldAutoName(detail, state.sessionIndexMap.value);
-    logger.info("generateSessionTopic: 命名检查", {
-      sessionId: id,
-      shouldName,
-      force: !!force,
-      sessionName: index.name,
+    const name = await useTopicNamer().generate({
+      sessionId,
+      activeLeafId: detail.activeLeafId || detail.rootNodeId,
+      expectedRevision: index.repositoryRevision,
     });
-
-    if (shouldName) {
-      try {
-        await generateTopicName(
-          detail,
-          state.sessionIndexMap.value,
-          state.sessionDetailMap.value,
-          (index, detail, currentId) => {
-            const sessionManager = getSessionManager();
-            sessionManager.persistSession(index, detail, currentId);
-          }
-        );
-      } catch (err) {
-        logger.warn("自动生成标题失败", err);
-      }
+    if (name) {
+      const { backendSessionsClient } =
+        await import("@/services/backend-sessions-client");
+      const accepted = await backendSessionsClient.get(sessionId);
+      if (
+        !accepted ||
+        !(await storage.applyRuntimeSession(index, detail, accepted))
+      )
+        throw new Error("标题已保存。请保留当前编辑，再重新打开会话查看标题");
     }
+    return name;
   }
 
   async function clearAllSessions(): Promise<void> {

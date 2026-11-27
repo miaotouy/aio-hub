@@ -76,15 +76,16 @@ const openRenameDialog = (session: ChatSessionIndex) => {
 };
 
 const handleGenerateName = async (session: ChatSessionIndex) => {
-  const originalName = session.name;
-  // 手动触发使用 force 模式，跳过 shouldAutoName 检查
-  await llmChatStore.generateSessionTopic(session.id, true);
-  const result = llmChatStore.sessionIndexMap.get(session.id)?.name;
-  if (result && result !== originalName) {
-    customMessage.success(`标题已生成：${result}`);
-    emit("session-updated");
-  } else if (result === originalName) {
-    customMessage.warning("标题生成失败或未产生有效标题");
+  try {
+    const name = await llmChatStore.generateSessionTopic(session.id);
+    if (name) {
+      customMessage.success(`标题已生成：${name}`);
+      emit("session-updated");
+    } else customMessage.warning("本次未生成新标题");
+  } catch (error) {
+    errorHandler.handle(error, {
+      userMessage: error instanceof Error ? error.message : "生成会话标题失败",
+    });
   }
 };
 // 确认重命名

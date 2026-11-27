@@ -23,6 +23,7 @@ import { VCP_RUNTIME_METHODS } from "../src/shared/vcp/runtime";
 import { VCP_TOOL_METHODS } from "../src/shared/vcp/tools";
 import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
+import { CHAT_TOPIC_METHOD } from "../src/shared/runtime/chat-topic";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import {
   CHAT_SEARCH_METHODS,
@@ -786,6 +787,7 @@ export class BackgroundRuntime {
         ...CHAT_COMPRESSION_METHODS,
         ...CHAT_INPUT_METHODS,
         ...CHAT_SEARCH_METHODS,
+        CHAT_TOPIC_METHOD,
         ...CHAT_GENERATION_METHODS,
         ...SUB_AGENT_METHODS,
         "runtime.ping",

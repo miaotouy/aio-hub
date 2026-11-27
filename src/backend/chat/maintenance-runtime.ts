@@ -21,7 +21,9 @@ import { createTopicNamer } from "./execution/topic-namer";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createModuleLogger } from "../logging";
 import { awaitWithSignal } from "../../shared/async/await-with-signal";
-import { fail } from "./document";
+import { fail, identity } from "./document";
+import { assertArguments } from "../tools/types";
+import type { SessionRepository } from "./repository";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 const logger = createModuleLogger("backend/chat/maintenance");
 export interface ChatMaintenanceScopeOptions {
@@ -108,6 +110,193 @@ export class ChatMaintenanceRuntime {
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
+  private async readThinkTags(signal: AbortSignal) {
+    const saved = await this.configuration.read(
+      "rich-text-renderer/tester-config.json",
+      signal
+    );
+    const rules = saved?.llmThinkRules;
+    if (
+      rules !== undefined &&
+      (!Array.isArray(rules) ||
+        rules.some(
+          (rule) =>
+            !rule ||
+            typeof rule !== "object" ||
+            (rule.tagName !== undefined && typeof rule.tagName !== "string")
+        ))
+    )
+      throw new Error("思考规则格式无效，请重新保存渲染设置");
+    return (
+      (rules as Array<{ tagName?: string }> | undefined)
+        ?.map((rule) => rule.tagName)
+        .filter((tag): tag is string => !!tag) ?? []
+    );
+  }
+  private namingScope(
+    signal: AbortSignal,
+    settings: ChatPipelineScope["settings"],
+    vcpWsUrl: string | undefined,
+    thinkTagNames: string[],
+    options: {
+      speedTask?: ChatMaintenanceScopeOptions["speedTask"];
+      agentName?: string;
+      reportError?: (error: unknown, id: string) => void;
+    }
+  ) {
+    const { speedTask, agentName } = options;
+    let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
+    const getModels = () => {
+      signal.throwIfAborted();
+      if (!modelScope) {
+        const models = this.models();
+        if (!models) throw new Error("后台模型服务尚未连接，请重启应用后重试");
+        modelScope = models.createScope({
+          signal,
+          vcpWsUrl,
+          headers: {
+            appName: "AIO Hub",
+            appVersion: version,
+            userAgent: `AIOHub/${version}`,
+            secChUa: '"AIO Hub"',
+            secChUaPlatform: os.platform(),
+            acceptLanguage: Intl.DateTimeFormat().resolvedOptions().locale,
+          },
+        });
+      }
+      return modelScope;
+    };
+    const sendRequest: Parameters<
+      typeof createTopicNamer
+    >[0]["sendRequest"] = async (request, context) => {
+      const combined = request.signal
+        ? AbortSignal.any([signal, request.signal])
+        : signal;
+      const model = await awaitWithSignal(getModels(), combined);
+      return awaitWithSignal(
+        model.sendRequest(
+          { ...request, signal: combined },
+          speedTask
+            ? {
+                ...context,
+                agentName,
+                taskId: speedTask.id,
+                speedTask,
+              }
+            : context
+        ),
+        combined
+      );
+    };
+    let namingProfiles: ChatPipelineScope["profiles"] = [];
+    const namer = createTopicNamer({
+      logger,
+      signal,
+      sendRequest,
+      getSettings: () => settings,
+      loadSettings: async () => {
+        signal.throwIfAborted();
+      },
+      loadProfiles: async () => {
+        const model = await awaitWithSignal(getModels(), signal);
+        namingProfiles = stripLlmSecrets(model.getProfiles());
+      },
+      getProfileById: (id) =>
+        namingProfiles.find((profile) => profile.id === id),
+      getThinkTagNames: () => thinkTagNames,
+      getNodePath,
+      generatingSessionIds: this.namingSessions,
+      unsupportedStructuredOutputModelKeys: this.unsupportedTitleModels,
+      updateSession: (id, updates, indices, details) => {
+        const now = new Date().toISOString();
+        Object.assign(indices.get(id)!, updates, { updatedAt: now });
+        Object.assign(details.get(id)!, { updatedAt: now });
+      },
+      reportError:
+        options.reportError ??
+        ((error, sessionId) =>
+          logger.error("生成会话标题失败", { error, sessionId })),
+    });
+    return {
+      namer,
+      sendRequest,
+      closeModels: () =>
+        modelScope?.then(
+          (model) => model.dispose(),
+          () => {}
+        ),
+    };
+  }
+  async nameSession(
+    sessions: SessionRepository,
+    payload: unknown,
+    timeoutMs: number
+  ) {
+    assertArguments(payload);
+    const { sessionId, activeLeafId, expectedRevision } = payload;
+    identity(sessionId);
+    identity(activeLeafId);
+    if (
+      typeof expectedRevision !== "number" ||
+      !Number.isSafeInteger(expectedRevision) ||
+      expectedRevision < 1
+    )
+      fail("INVALID_SESSION_REVISION", "请先保存会话后再生成标题");
+    if (this.closing) fail("CHAT_STOPPED", "会话维护服务正在退出");
+    const lifetime = new AbortController();
+    this.lifetimes.add(lifetime);
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      AbortSignal.timeout(timeoutMs),
+    ]);
+    try {
+      const source = await sessions.get(sessionId);
+      if (!source || source.index.repositoryRevision !== expectedRevision)
+        fail("SESSION_REVISION_CONFLICT", "会话已更新，请刷新后再生成标题");
+      if (
+        !Object.prototype.hasOwnProperty.call(source.detail.nodes, activeLeafId)
+      )
+        fail("NODE_NOT_FOUND", "当前分支已变化，请重新选择消息");
+      source.detail.activeLeafId = activeLeafId;
+      const [settings, vcp, tags] = await Promise.all([
+        this.configuration.loadSettings(signal),
+        this.configuration.read("vcp-connector/config.json", signal),
+        this.readThinkTags(signal),
+      ]);
+      const scope = this.namingScope(
+        signal,
+        settings,
+        typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined,
+        tags,
+        {
+          reportError(error) {
+            throw error;
+          },
+        }
+      );
+      try {
+        return await scope.namer.generateTopicName(
+          source.detail,
+          new Map([[sessionId, source.index]]),
+          new Map([[sessionId, source.detail]]),
+          async (index) => {
+            signal.throwIfAborted();
+            await sessions.updateIndex({
+              id: sessionId,
+              expectedRevision,
+              operationId: crypto.randomUUID(),
+              index,
+            });
+          }
+        );
+      } finally {
+        await scope.closeModels();
+      }
+    } finally {
+      lifetime.abort();
+      this.lifetimes.delete(lifetime);
+    }
+  }
   createScope(options: ChatMaintenanceScopeOptions) {
     if (this.closing)
       return Promise.reject(new Error("后台会话维护服务正在退出"));
@@ -120,26 +309,7 @@ export class ChatMaintenanceRuntime {
     ]);
     const opening = (async () => {
       try {
-        const saved = await this.configuration.read(
-          "rich-text-renderer/tester-config.json",
-          signal
-        );
-        const rules = saved?.llmThinkRules;
-        if (
-          rules !== undefined &&
-          (!Array.isArray(rules) ||
-            rules.some(
-              (rule) =>
-                !rule ||
-                typeof rule !== "object" ||
-                (rule.tagName !== undefined && typeof rule.tagName !== "string")
-            ))
-        )
-          throw new Error("思考规则格式无效，请重新保存渲染设置");
-        const thinkTagNames =
-          (rules as Array<{ tagName?: string }> | undefined)
-            ?.map((rule) => rule.tagName)
-            .filter((tag): tag is string => !!tag) ?? [];
+        const thinkTagNames = await this.readThinkTags(signal);
         const { pipeline } = options;
         const owner = Symbol("maintenance-scope");
         let invalidatedStats:
@@ -155,79 +325,16 @@ export class ChatMaintenanceRuntime {
           );
           return operation;
         };
-        let modelScope:
-          ReturnType<ChannelModelServices["createScope"]> | undefined;
-        const getModels = () => {
-          signal.throwIfAborted();
-          if (!modelScope) {
-            const models = this.models();
-            if (!models)
-              throw new Error("后台模型服务尚未连接，请重启应用后重试");
-            modelScope = models.createScope({
-              signal,
-              vcpWsUrl: pipeline.vcpWsUrl,
-              headers: {
-                appName: "AIO Hub",
-                appVersion: version,
-                userAgent: `AIOHub/${version}`,
-                secChUa: '"AIO Hub"',
-                secChUaPlatform: os.platform(),
-                acceptLanguage: Intl.DateTimeFormat().resolvedOptions().locale,
-              },
-            });
-          }
-          return modelScope;
-        };
-        const sendRequest: Parameters<
-          typeof createTopicNamer
-        >[0]["sendRequest"] = async (request, context) => {
-          const combined = request.signal
-            ? AbortSignal.any([signal, request.signal])
-            : signal;
-          const model = await awaitWithSignal(getModels(), combined);
-          return awaitWithSignal(
-            model.sendRequest(
-              { ...request, signal: combined },
-              options.speedTask
-                ? {
-                    ...context,
-                    agentName:
-                      pipeline.agent.displayName || pipeline.agent.name,
-                    taskId: options.speedTask.id,
-                    speedTask: options.speedTask,
-                  }
-                : context
-            ),
-            combined
-          );
-        };
-        let namingProfiles = pipeline.profiles;
-        const namer = createTopicNamer({
-          logger,
+        const { sendRequest, namer, closeModels } = this.namingScope(
           signal,
-          sendRequest,
-          getSettings: () => pipeline.settings,
-          loadSettings: async () => {
-            signal.throwIfAborted();
-          },
-          loadProfiles: async () => {
-            const model = await awaitWithSignal(getModels(), signal);
-            namingProfiles = stripLlmSecrets(model.getProfiles());
-          },
-          getProfileById: (id) =>
-            namingProfiles.find((profile) => profile.id === id),
-          getThinkTagNames: () => thinkTagNames,
-          getNodePath,
-          generatingSessionIds: this.namingSessions,
-          unsupportedStructuredOutputModelKeys: this.unsupportedTitleModels,
-          updateSession: (id, updates, indices, details) => {
-            const now = new Date().toISOString();
-            Object.assign(indices.get(id)!, updates, { updatedAt: now });
-            Object.assign(details.get(id)!, { updatedAt: now });
-          },
-          reportError: (error, sessionId) =>
-            logger.error("生成会话标题失败", { error, sessionId }),
-        });
+          pipeline.settings,
+          pipeline.vcpWsUrl,
+          thinkTagNames,
+          {
+            speedTask: options.speedTask,
+            agentName: pipeline.agent.displayName || pipeline.agent.name,
+          }
+        );
         const saveDraft = async (
           index: ChatSessionIndex,
           detail: ChatSessionDetail,
@@ -416,10 +523,7 @@ export class ChatMaintenanceRuntime {
           if (draining) return draining;
           draining = Promise.resolve().then(async () => {
             await Promise.allSettled(pending);
-            await modelScope?.then(
-              (model) => model.dispose(),
-              () => {}
-            );
+            await closeModels();
             signal.removeEventListener("abort", onAbort);
             this.scopes.delete(dispose);
             this.lifetimes.delete(lifetime);

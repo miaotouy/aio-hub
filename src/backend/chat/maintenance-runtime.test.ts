@@ -496,3 +496,54 @@ it("projects automatic compression identity, progress, cancellation and successf
     sessionRevision: state.index.repositoryRevision,
   });
 });
+
+it("manually names the selected branch with automatic naming off and preserves concurrent renames", async () => {
+  const started = deferred<void>(),
+    late = deferred<LlmResponse>();
+  let count = 0;
+  const { runtime, index, pipeline, sendRequest } = await setup(async () => {
+    if (++count === 1) return response("Branch title");
+    started.resolve();
+    return late.promise;
+  });
+  await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "llm-chat/chat-settings.json"),
+    JSON.stringify({
+      ...pipeline.settings,
+      topicNaming: { ...pipeline.settings.topicNaming, enabled: false },
+    })
+  );
+  const cmd = {
+    sessionId: index.id,
+    activeLeafId: "a1",
+    expectedRevision: index.repositoryRevision!,
+  };
+  expect(await runtime.nameSession(repository, cmd, 10000)).toBe(
+    "Branch title"
+  );
+  const saved = (await repository.get(index.id))!;
+  expect(saved.index.name).toBe("Branch title");
+  expect(saved.detail.activeLeafId).toBe("a3");
+  expect(JSON.stringify(sendRequest.mock.calls[0][0].messages)).not.toContain(
+    "assistant 3"
+  );
+  const current = saved.index.repositoryRevision!;
+  const pending = runtime.nameSession(
+    repository,
+    { ...cmd, expectedRevision: current },
+    10000
+  );
+  await started.promise;
+  await repository.updateIndex({
+    id: index.id,
+    expectedRevision: current,
+    operationId: crypto.randomUUID(),
+    index: { ...saved.index, name: "User title" },
+  });
+  late.resolve(response("Too late"));
+  await expect(pending).rejects.toMatchObject({
+    code: "SESSION_REVISION_CONFLICT",
+  });
+  expect((await repository.get(index.id))?.index.name).toBe("User title");
+});

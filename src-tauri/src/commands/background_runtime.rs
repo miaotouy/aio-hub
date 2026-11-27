@@ -847,6 +847,7 @@ pub async fn background_runtime_call(
             | "chat.savePipelineSettings"
             | "chat.previewContext"
             | "chat.cancelContextPreview"
+            | "chat.generateSessionTopic"
             | "chat.submitGeneration"
             | "chat.readGeneration"
             | "chat.listGenerations"

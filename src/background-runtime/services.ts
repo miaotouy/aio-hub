@@ -77,6 +77,7 @@ import { ChatTranscriptionRuntime } from "../backend/chat/transcription-runtime"
 import { ChatSingleNodeRuntime } from "../backend/chat/single-node-runtime";
 import { ChatCompressionRuntime } from "../backend/chat/compression-runtime";
 import { CHAT_COMPRESSION_METHODS } from "../shared/runtime/chat-compression";
+import { CHAT_TOPIC_METHOD } from "../shared/runtime/chat-topic";
 import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
@@ -716,6 +717,38 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      request.method === CHAT_TOPIC_METHOD
+    ) {
+      if (!this.chatMaintenance || !this.backend)
+        return this.failure(
+          request,
+          "CONTEXT_UNAVAILABLE",
+          "后台命名服务尚未连接"
+        );
+      try {
+        const result = await this.chatMaintenance.nameSession(
+          this.backend.sessions,
+          request.payload,
+          request.timeoutMs ?? 120_000
+        );
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof SessionRepositoryError
+            ? error.code
+            : "TOPIC_NAMING_FAILED",
+          error instanceof Error ? error.message : "生成会话标题失败"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (callLogMethods as readonly string[]).includes(request.method)

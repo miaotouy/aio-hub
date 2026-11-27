@@ -49,7 +49,8 @@ async function admit(
   id: string,
   child = "child",
   parent = "parent",
-  state: SubAgentExecutionRecord["snapshot"]["state"] = "completed"
+  state: SubAgentExecutionRecord["snapshot"]["state"] = "completed",
+  dispatchNodeId?: string
 ) {
   if (!(await owner.get(parent)))
     await owner.save({
@@ -66,6 +67,7 @@ async function admit(
     depth: 1,
     mode: "background",
     message: "work",
+    ...(dispatchNodeId ? { dispatchNodeId } : {}),
     generationOperationId: `generation-${id}`,
     delivery: "pending",
     snapshot: {
@@ -130,6 +132,33 @@ afterEach(async () => {
   roots.clear();
   if (path.dirname(root) === os.tmpdir())
     await fs.rm(root, { recursive: true, force: true });
+});
+it("restores a pending receipt to its dispatch branch in a forked parent", async () => {
+  const source = await repository("source"),
+    parent = session("parent");
+  for (const id of ["night", "white"]) {
+    parent.nodes.root.childrenIds.push(id);
+    parent.nodes[id] = {
+      ...parent.nodes.root,
+      id,
+      role: "assistant",
+      parentId: "root",
+      childrenIds: [],
+    };
+  }
+  await source.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: parent,
+  });
+  await admit(source, "job", "worker-session", "parent", "completed", "night");
+  const target = await repository("target");
+  await restore(target, await source.exportRepository());
+  const restored = await target.subAgents.get("job");
+  await target.subAgents.deliver("job", restored.epoch);
+  const tree = (await target.get("parent"))!.detail.nodes;
+  expect(tree["sub-result-job"]?.parentId).toBe("night");
+  expect(tree.white.childrenIds).toEqual([]);
 });
 it("restores task histories, audits and handles while fencing pre-restore callbacks and delivering a pending result once after parent rollback", async () => {
   const owner = await repository("source");

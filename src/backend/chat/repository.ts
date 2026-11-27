@@ -729,15 +729,17 @@ export class SessionRepository {
     const session = JSON.parse(String(row.document_json)) as SessionDocument;
     if (session.nodes[command.node.id])
       fail("SESSION_NODE_CONFLICT", "消息标识已被使用");
-    const tail = Object.values(session.nodes)
-      .filter((node) => !node.childrenIds.length)
-      .sort(
-        (a, b) =>
-          (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
-            (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
-          b.id.localeCompare(a.id)
-      )[0];
-    const parent = tail ?? session.nodes[session.rootNodeId];
+    const parent =
+      command.node.parentId !== null
+        ? session.nodes[command.node.parentId]
+        : (Object.values(session.nodes)
+            .filter((node) => !node.childrenIds.length)
+            .sort(
+              (a, b) =>
+                (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
+                  (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
+                b.id.localeCompare(a.id)
+            )[0] ?? session.nodes[session.rootNodeId]);
     if (!parent) fail("INVALID_SESSION_TREE", "会话末尾消息缺失，请重新加载");
     session.nodes[command.node.id] = {
       ...structuredClone(command.node),

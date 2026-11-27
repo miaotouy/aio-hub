@@ -50,6 +50,8 @@ export interface SubAgentExecutionRecord {
   depth: number;
   mode: "foreground" | "background";
   message: string;
+  /** Parent generation checkpoint that issued this background dispatch. */
+  dispatchNodeId?: string;
   generationOperationId: string;
   generationId?: string;
   delivery: "pending" | "delivered" | "none" | "unavailable";
@@ -88,6 +90,14 @@ export interface SubAgentAppendCommand {
 export interface SubAgentJournalPorts extends GenerationJournalPorts {
   /** Called only inside the journal's existing transaction. */
   appendMessageNow(command: SubAgentAppendCommand): SessionWriteReceipt;
+}
+/** Follow the continuation of this dispatch, stopping where the user forked again. */
+function receiptParent(session: SessionDocument, dispatchNodeId?: string) {
+  let node = session.nodes[dispatchNodeId ?? session.rootNodeId];
+  while (node?.childrenIds.length === 1)
+    node = session.nodes[node.childrenIds[0]];
+  // Older pending jobs have no dispatch anchor. Only a linear session is unambiguous.
+  return !dispatchNodeId && node?.childrenIds.length ? undefined : node;
 }
 /** Subtask admission and its new child session share the session transaction. */
 export class SubAgentJournal {
@@ -472,7 +482,8 @@ export class SubAgentJournal {
   deliver(id: string, epoch: string | undefined) {
     return this.ports.track(async () => {
       await this.ports.ready();
-      return this.ports.atomic(() => {
+      let appended = false;
+      const settled = this.ports.atomic(() => {
         const record = this.stored(id);
         if (
           record.epoch !== epoch ||
@@ -500,7 +511,10 @@ export class SubAgentJournal {
               "SESSION_NODE_CONFLICT",
               "子任务结果消息标识已被使用，请检查父会话"
             );
-          if (!existing)
+          const target = !existing
+            ? receiptParent(parent, record.dispatchNodeId)
+            : undefined;
+          if (target) {
             this.ports.appendMessageNow({
               operationId: record.epoch
                 ? `sub-delivery-${fingerprint([id, record.epoch])}`
@@ -508,7 +522,7 @@ export class SubAgentJournal {
               sessionId: parentId,
               node: {
                 id: nodeId,
-                parentId: null,
+                parentId: target.id,
                 childrenIds: [],
                 role: "system",
                 content: textMessageParts(
@@ -525,13 +539,17 @@ export class SubAgentJournal {
                 },
               },
             });
-          record.delivery = "delivered";
+            appended = true;
+          }
+          record.delivery = existing || target ? "delivered" : "unavailable";
         }
         record.snapshot.seq++;
         record.snapshot.updatedAt = new Date().toISOString();
         this.write(record);
         return record;
       });
+      if (appended) this.navigationChanged?.();
+      return settled;
     });
   }
   importLegacy(

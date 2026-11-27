@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { getMessageText } from "../../shared/chat/content";
+import { subAgentOutcome } from "./outcome";
 import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { SessionDatabase } from "../chat/database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
@@ -82,6 +82,7 @@ function readTask(row: Record<string, unknown>, now: string): SubAgentRecord {
     return invalid();
   identity(value.agent.id);
   identity(value.generationOperationId);
+  if (value.dispatchNodeId !== undefined) identity(value.dispatchNodeId);
   if (value.generationId !== undefined) identity(value.generationId);
   if (
     object(value.snapshot) &&
@@ -103,6 +104,9 @@ function readTask(row: Record<string, unknown>, now: string): SubAgentRecord {
     mode: value.mode as "foreground" | "background",
     message: value.message,
     generationOperationId: value.generationOperationId,
+    ...(typeof value.dispatchNodeId === "string"
+      ? { dispatchNodeId: value.dispatchNodeId }
+      : {}),
     ...(value.generationId ? { generationId: String(value.generationId) } : {}),
     delivery: value.delivery as
       "pending" | "delivered" | "none" | "unavailable",
@@ -154,7 +158,12 @@ const acceptedIdentity = (record: SubAgentRecord) =>
     record.snapshot.owner.kind,
     record.snapshot.owner.actorId ?? null,
     ...(record.source !== "legacy"
-      ? [record.generationOperationId, record.agent, record.model]
+      ? [
+          record.generationOperationId,
+          record.agent,
+          record.model,
+          record.dispatchNodeId ?? null,
+        ]
       : []),
   ]);
 function interrupted(record: SubAgentRecord, now: string) {
@@ -297,16 +306,16 @@ export function restoreSubAgentsNow(
         record.generationId = snapshot.generationId = generation.id;
       }
       if (!subAgentTerminal(snapshot.state)) {
-        if (generation?.status === "completed") {
-          const child = session(snapshot.childSessionId);
-          const replies = generation.nodeIds
-            .map((id) => child?.nodes[id])
-            .filter((node) => node?.role === "assistant");
+        const outcome =
+          generation?.status === "completed"
+            ? subAgentOutcome(
+                generation.nodeIds,
+                session(snapshot.childSessionId)?.nodes
+              )
+            : undefined;
+        if (generation && outcome?.summary) {
           snapshot.state = snapshot.phase = "completed";
-          snapshot.lastOperationSummary =
-            getMessageText(replies[replies.length - 1] ?? { content: [] })
-              .replace(/\s+/g, " ")
-              .slice(0, 160) || "子任务已完成";
+          snapshot.lastOperationSummary = outcome.summary;
           snapshot.result = {
             summary: snapshot.lastOperationSummary,
             completedAt: new Date(generation.updatedAt).toISOString(),
@@ -314,11 +323,13 @@ export function restoreSubAgentsNow(
           delete snapshot.error;
         } else if (
           generation?.status === "cancelled" ||
-          generation?.status === "error"
+          generation?.status === "error" ||
+          (generation && outcome?.error)
         ) {
           snapshot.state = snapshot.phase =
-            generation.status === "error" ? "failed" : "cancelled";
+            generation.status === "cancelled" ? "cancelled" : "failed";
           snapshot.lastOperationSummary =
+            outcome?.error ||
             generation.error ||
             (generation.status === "cancelled"
               ? "子任务已取消"

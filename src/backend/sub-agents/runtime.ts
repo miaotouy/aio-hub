@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { textMessageParts, getMessageText } from "../../shared/chat/content";
+import { textMessageParts } from "../../shared/chat/content";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BackendServices } from "../services";
 import type { ChatGenerationRuntime } from "../chat/generation-runtime";
@@ -25,6 +25,7 @@ import type {
   SubAgentTaskSnapshot,
 } from "../../shared/runtime/sub-agents";
 import { resolveSubAgentModelFromProfiles } from "../../shared/agents/sub-agent-model";
+import { subAgentOutcome } from "./outcome";
 import { SubAgentBaseline } from "./baseline";
 import { subAgentTerminal, type SubAgentRecord } from "./journal";
 import { createModuleLogger } from "../logging";
@@ -346,6 +347,14 @@ export class SubAgentRuntime {
             depth,
             mode,
             message,
+            ...(mode === "background" && caller.generation
+              ? {
+                  dispatchNodeId:
+                    caller.generation.nodeIds[
+                      caller.generation.nodeIds.length - 1
+                    ],
+                }
+              : {}),
             generationOperationId: `sub-generation-${taskId}`,
             delivery:
               mode === "background" && snapshot.parentSessionId
@@ -442,10 +451,14 @@ export class SubAgentRuntime {
         "该任务结果摘要已清除，可打开子会话查看保留的消息"
       );
     const reply =
-      mode === "foreground" && record.generationId
-        ? await this.reply(
-            await this.backend.sessions.generations.get(record.generationId)
-          )
+      mode === "foreground" &&
+      record.generationId &&
+      snapshot.state === "completed"
+        ? (
+            await this.outcome(
+              await this.backend.sessions.generations.get(record.generationId)
+            )
+          ).reply
         : undefined;
     return JSON.parse(
       JSON.stringify({
@@ -503,27 +516,27 @@ export class SubAgentRuntime {
       historyIndex: -1,
     };
   }
-  private async reply(generation: ChatGenerationSnapshot) {
+  private async outcome(generation: ChatGenerationSnapshot) {
     const saved = await this.backend.sessions.get(generation.sessionId);
-    const messages = generation.nodeIds
-      .map((id) => saved?.detail.nodes[id])
-      .filter((node) => node?.role === "assistant");
-    return getMessageText(messages[messages.length - 1] ?? { content: [] });
+    return subAgentOutcome(generation.nodeIds, saved?.detail.nodes);
   }
   private async project(
     taskId: string,
     generation: ChatGenerationSnapshot,
     epoch: string | undefined
   ) {
+    const outcome =
+      generation.status === "completed"
+        ? await this.outcome(generation)
+        : undefined;
+    const error = outcome?.error || generation.error;
     const state =
-      generation.status === "error"
+      generation.status === "error" || outcome?.error
         ? "failed"
         : generation.status === "waitingApproval"
           ? "awaiting_approval"
           : generation.status;
     const final = generationTerminal(generation.status);
-    const reply =
-      final && state === "completed" ? await this.reply(generation) : undefined;
     const activeTool = !final
       ? (await this.backend.tools.activeForGeneration(generation.id))
           .filter(
@@ -561,10 +574,7 @@ export class SubAgentRuntime {
                 ? "等待前序任务完成"
                 : state === "awaiting_approval"
                   ? "等待工具审批"
-                  : state === "completed"
-                    ? reply?.replace(/\s+/g, " ").slice(0, 160) ||
-                      "子任务已完成"
-                    : generation.error || "子任务已结束";
+                  : outcome?.summary || error || "子任务已结束";
           current.snapshot.recentActivity = [
             ...current.snapshot.recentActivity,
             {
@@ -616,7 +626,7 @@ export class SubAgentRuntime {
           else
             current.snapshot.error = {
               message:
-                generation.error ||
+                error ||
                 (state === "cancelled"
                   ? "子任务已取消"
                   : "应用已重启，子任务已中断"),

@@ -318,6 +318,30 @@ it("persists the dispatch on the parent tool message while the foreground child 
     release.resolve();
   }
 });
+it("returns a failed child receipt and retains reasoning when output runs out before an answer", async () => {
+  frames = async function* () {
+    yield `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: "checking the signed order" }, finish_reason: "length" }] })}\n\n`;
+    yield "data: [DONE]\n\n";
+  };
+  const handle = result(await ask({ agentId: "child", message: "audit" }));
+  expect(handle.state).toBe("failed");
+  const task = await snapshot(handle.taskId);
+  expect(task.error?.message).toContain("输出");
+  const child = await runtime.backend!.sessions.get(handle.childSessionId);
+  expect(Object.values(child!.detail.nodes)).toContainEqual(
+    expect.objectContaining({
+      role: "assistant",
+      status: "error",
+      content: expect.arrayContaining([
+        expect.objectContaining({
+          type: "reasoning",
+          text: "checking the signed order",
+        }),
+      ]),
+    })
+  );
+  expect(requests).toHaveLength(1);
+});
 it("runs a foreground subtask through the production generation owner and returns a durable link", async () => {
   const handle = result(await ask({ agentId: "child", message: "work" }));
   expect(handle.response).toBe("child reply");
@@ -596,6 +620,21 @@ it("recovers a completed generation whose subtask settlement was interrupted and
     expectedRevision: target.repositoryRevision!,
     agent: target,
   });
+  // The newest leaf belongs to a different branch when the original owner's tool settles.
+  const latest = (await runtime.backend!.sessions.get(parent.sessionId))!;
+  const sibling = await runtime.chatGenerations!.submit({
+    operationId: "sibling-generation",
+    sessionId: parent.sessionId,
+    expectedSessionRevision: latest.detail.repositoryRevision!,
+    targetNodeId: "root",
+    mode: "send",
+    input: { text: "unrelated branch" },
+    agent: { id: "parent" },
+  });
+  await until(
+    () => runtime.backend!.sessions.generations.get(sibling.id),
+    (run) => run.status === "completed"
+  );
   const tool = await runtime.backend!.tools.submitOwnedAgent(
     {
       operationId: crypto.randomUUID(),
@@ -653,7 +692,10 @@ it("recovers a completed generation whose subtask settlement was interrupted and
       (node) => node.metadata?.origin?.taskId === handle.taskId
     )
   ).toHaveLength(1);
-  expect(requests).toHaveLength(2);
+  expect(
+    parentSession!.detail.nodes[`sub-result-${handle.taskId}`].parentId
+  ).toBe(parent.assistantNodeId);
+  expect(requests).toHaveLength(3);
 });
 it("propagates foreground tool cancellation and restores interrupted background work without resubmitting", async () => {
   const entered = deferred();
@@ -699,7 +741,7 @@ it("propagates foreground tool cancellation and restores interrupted background 
   expect((await completed(bg.taskId)).state).toBe("interrupted");
   expect(requests).toHaveLength(2);
 });
-it("projects child tool approval and resumes the same accepted generation after a decision", async () => {
+it.each(["approve", "deny"] as const)("settles the same child generation after approval decision %s", async (decision) => {
   let round = 0;
   frames = async function* () {
     yield frame(
@@ -776,21 +818,34 @@ it("projects child tool approval and resumes the same accepted generation after 
   await runtime.backend!.tools.resolveApproval({
     taskId: pending.id,
     approvalId: pending.approval!.id,
-    decision: "approve",
+    decision,
   });
   const done = await completed(handle.taskId);
-  expect(done.state).toBe("completed");
   expect(done.generationId).toBe(waiting.generationId);
-  expect(done.result?.summary).toContain("approval completed");
+  if (decision === "deny") {
+    expect(done.state).toBe("failed");
+    expect(done.error?.message).toContain("拒绝");
+    expect(done.result).toBeUndefined();
+    expect(round).toBe(1);
+  } else {
+    expect(done.state).toBe("completed");
+    expect(done.result?.summary).toContain("approval completed");
+  }
+  const audited = decision === "approve" ? "approved" : "denied";
   expect(done.approvals).toEqual([
     expect.objectContaining({
       requestId: pending.approval!.id,
-      decision: "approved",
+      decision: decision === "approve" ? "approved" : "rejected",
       origin: "manual",
     }),
   ]);
   await runtime.backend!.sessions.subAgents.patch(handle.taskId, (record) => {
     delete record.snapshot.approvals;
+    if (decision === "deny") {
+      // Archive taken between the terminal tool checkpoint and subtask settlement.
+      record.snapshot.state = record.snapshot.phase = "running";
+      delete record.snapshot.error;
+    }
   });
   const exported = (await call("sessions.exportRepository", null)) as string;
   const { SessionRepository } = await import("../chat/repository");
@@ -807,9 +862,10 @@ it("projects child tool approval and resumes the same accepted generation after 
       relative,
       merge: false,
     });
-    expect(
-      (await restoredRepository.subAgents.get(handle.taskId)).snapshot.approvals
-    ).toEqual(done.approvals);
+    const restored = (await restoredRepository.subAgents.get(handle.taskId)).snapshot;
+    expect(restored.approvals).toEqual(done.approvals);
+    expect(restored.state).toBe(done.state);
+    expect(restored.error?.message).toBe(done.error?.message);
   } finally {
     await restoredRepository.close();
   }
@@ -822,7 +878,7 @@ it("projects child tool approval and resumes the same accepted generation after 
     approval: { status: string; audit: { origin: string } };
   }[];
   expect(history).toHaveLength(1);
-  expect(history[0].approval.status).toBe("approved");
+  expect(history[0].approval.status).toBe(audited);
   expect(history[0].approval.audit.origin).toBe("manual");
 });
 it("links nested delegations to their accepted parent and permits ancestor task access", async () => {

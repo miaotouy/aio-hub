@@ -78,6 +78,7 @@ import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
+import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
 import ToolResultImages from "./ToolResultImages.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
@@ -144,6 +145,7 @@ const props = withDefaults(defineProps<Props>(), {
   readonly: false,
 });
 const emit = defineEmits<Emits>();
+const { toolbarAnchor, toolbar, showToolbar } = useMessageToolbarPresence();
 const parentSessionReadOnly = inject(
   "isSessionReadOnly",
   computed(() => false)
@@ -1345,11 +1347,14 @@ defineExpose({
       </div>
       <!-- 悬浮操作栏 (对齐 ChatMessage.vue 逻辑; 截图模式完全不渲染) -->
       <div
+        ref="toolbarAnchor"
         class="menubar-wrapper"
         v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
         :class="{ 'is-collapsed': isCollapsed }"
       >
         <MessageMenubar
+          v-if="showToolbar"
+          ref="toolbar"
           :compact="compactActions"
           :message="message"
           :is-sending="isGenerating"

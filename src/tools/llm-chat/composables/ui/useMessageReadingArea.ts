@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  computed,
+  inject,
   onMounted,
   onBeforeUnmount,
   onScopeDispose,
   provide,
   ref,
+  shallowRef,
   watch,
+  type InjectionKey,
   type Ref,
 } from "vue";
 import {
@@ -16,6 +20,18 @@ import {
 } from "@/tools/rich-text-renderer/composables/useRendererDisplay";
 
 const READING_MARGIN = 600;
+const toolbarReadingAreaKey: InjectionKey<RendererReadingArea["register"]> =
+  Symbol("message-toolbar-reading-area");
+
+export function useMessageToolbarPresence() {
+  const toolbarAnchor = shallowRef<HTMLElement | null>(null);
+  const toolbar = shallowRef<{ interactionActive: boolean } | null>(null);
+  const nearby = inject(toolbarReadingAreaKey, undefined)?.(toolbarAnchor);
+  const showToolbar = computed(
+    () => (nearby?.value ?? true) || !!toolbar.value?.interactionActive
+  );
+  return { toolbarAnchor, toolbar, showToolbar };
+}
 
 /** Shared warm range; geometry reads use ordered row shells, never skipped rich-text descendants. */
 export function provideMessageReadingArea(options: {
@@ -27,7 +43,7 @@ export function provideMessageReadingArea(options: {
 }) {
   const entries = new Map<
     HTMLElement,
-    { row: Element; nearby: Ref<boolean> }
+    { row: Element; nearby: Ref<boolean>; includeAll: boolean }
   >();
   let frame: number | undefined;
   function refresh() {
@@ -56,37 +72,40 @@ export function provideMessageReadingArea(options: {
       if (row.getBoundingClientRect().top > endY) break;
       visible.add(row);
     }
+    const all = !!options.all?.();
+    const focus = options.focus?.value;
     for (const entry of entries.values())
       entry.nearby.value =
-        !!options.all?.() ||
+        (entry.includeAll && all) ||
         visible.has(entry.row) ||
-        (!!options.focus?.value && entry.row.contains(options.focus.value));
+        (!!focus && entry.row.contains(focus));
   }
-  const area: RendererReadingArea = {
-    reservesRowGeometry: true,
-    register(element) {
-      const nearby = ref(!!options.all?.());
-      const stop = watch(
-        element,
-        (value, old) => {
-          if (old) entries.delete(old);
-          if (value)
-            entries.set(value, {
-              row: value.closest(".message-slot") ?? value,
-              nearby,
-            });
-          refresh();
-        },
-        { immediate: true, flush: "post" }
-      );
-      onScopeDispose(() => {
-        stop();
-        if (element.value) entries.delete(element.value);
-      });
-      return nearby;
-    },
-  };
+  function register(element: Ref<HTMLElement | null>, includeAll = true) {
+    const nearby = ref(includeAll && !!options.all?.());
+    const stop = watch(
+      element,
+      (value, old) => {
+        if (old) entries.delete(old);
+        if (value)
+          entries.set(value, {
+            row: value.closest(".message-slot") ?? value,
+            nearby,
+            includeAll,
+          });
+        refresh();
+      },
+      { immediate: true, flush: "post" }
+    );
+    onScopeDispose(() => {
+      stop();
+      if (element.value) entries.delete(element.value);
+    });
+    return nearby;
+  }
+  const area: RendererReadingArea = { reservesRowGeometry: true, register };
   provide(rendererReadingAreaKey, area);
+  // Selecting text warms the message bodies, without mounting historical actions.
+  provide(toolbarReadingAreaKey, (element) => register(element, false));
   watch(
     [
       options.viewport,

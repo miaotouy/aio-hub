@@ -489,6 +489,30 @@ onDeactivated(() => {
 });
 const showCustomizer = ref(false);
 const savingLayout = ref(false);
+const pendingActions = ref(0);
+const interactionActive = computed(
+  () =>
+    showMore.value ||
+    showBranchPopover.value ||
+    actionPopupOpen.value ||
+    showVariableDetails.value ||
+    showCustomizer.value ||
+    showExportDialog.value ||
+    showDataEditor.value ||
+    savingLayout.value ||
+    pendingActions.value > 0
+);
+defineExpose({ interactionActive });
+
+async function runToolbarAction(action?: () => void | Promise<void>) {
+  if (!action) return;
+  pendingActions.value++;
+  try {
+    await action();
+  } finally {
+    pendingActions.value--;
+  }
+}
 const customizerRevision = ref<string | null>(null);
 const persistLayout = async (next: MessageToolbarLayout) => {
   const receipt = await saveMessageToolbarLayout(
@@ -518,7 +542,9 @@ const customize = async () => {
     customMessage.error("聊天设置加载失败，请重试");
   }
 };
-const handlers: Partial<Record<MessageToolbarActionId, () => void>> = {
+const handlers: Partial<
+  Record<MessageToolbarActionId, () => void | Promise<void>>
+> = {
   copy: copyMessage,
   edit: handleEdit,
   "create-branch": handleCreateBranch,
@@ -543,7 +569,7 @@ const invoke = (action: ToolbarAction) => {
   if (action.disabled) return;
   // Dialog actions must capture a return target that survives menu disposal.
   if (showMore.value) closeMoreMenu();
-  handlers[action.id]?.();
+  return runToolbarAction(handlers[action.id]);
 };
 </script>
 
@@ -731,7 +757,7 @@ const invoke = (action: ToolbarAction) => {
           class="customize-action"
           :class="{ 'has-divider': menuActions.length || scopedSessionDetail }"
           data-testid="message-toolbar-customize"
-          @click="customize"
+          @click="runToolbarAction(customize)"
         >
           <SlidersHorizontal :size="16" /><span>自定义工具栏…</span>
         </button>
@@ -762,6 +788,7 @@ const invoke = (action: ToolbarAction) => {
 
     <!-- 数据编辑对话框 -->
     <MessageDataEditor
+      v-if="showDataEditor"
       v-model="showDataEditor"
       :message-id="props.message.id"
       :session-detail="scopedSessionDetail"

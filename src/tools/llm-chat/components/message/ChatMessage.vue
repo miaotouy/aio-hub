@@ -32,6 +32,7 @@ import type { Asset } from "@/types/asset-management";
 import MessageHeader from "./MessageHeader.vue";
 import MessageContent from "./MessageContent.vue";
 import MessageMenubar from "./MessageMenubar.vue";
+import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
 import MessageKnowledgeReference from "./MessageKnowledgeReference.vue";
 
 import type { ButtonVisibility } from "../../types/ui";
@@ -103,6 +104,7 @@ interface Emits {
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
+const { toolbarAnchor, toolbar, showToolbar } = useMessageToolbarPresence();
 
 // 翻译相关
 const { translateText } = useTranslation();
@@ -369,10 +371,13 @@ defineExpose({
 
     <!-- 外置操作栏使用零高度浮层，悬停和聚焦均不改变消息间距。 -->
     <div
+      ref="toolbarAnchor"
       class="menubar-wrapper"
       v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
     >
       <MessageMenubar
+        v-if="showToolbar"
+        ref="toolbar"
         :compact="compactActions"
         :message="message"
         :is-sending="isSending"

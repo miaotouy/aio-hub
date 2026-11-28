@@ -10,6 +10,10 @@ import {
   floatingMessages,
 } from "@/utils/customMessage";
 import MessageMenubar from "../MessageMenubar.vue";
+import {
+  provideMessageReadingArea,
+  useMessageToolbarPresence,
+} from "../../../composables/ui/useMessageReadingArea";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import type {
@@ -207,6 +211,73 @@ it("releases more-menu content after invoking an action and reopens with working
   await waitPresent('[data-action-id="screenshot"]');
   await click('[data-action-id="screenshot"]');
   await vi.waitFor(() => expect(bar.emitted("screenshot")).toHaveLength(2));
+});
+
+it("keeps the open menu usable when its message scrolls away, then releases the toolbar", async () => {
+  const viewport = ref<HTMLElement | null>(null);
+  const rows = ref<HTMLElement | null>(null);
+  const menu = '[data-testid="message-toolbar-more"]';
+  const popover = ".llm-chat-message-toolbar-popover";
+  const screenshot = vi.fn();
+  const sample = message();
+  let top = 200;
+  let refresh!: () => void;
+  const Row = defineComponent({
+    setup() {
+      const { toolbarAnchor, toolbar, showToolbar } = useMessageToolbarPresence();
+      return () =>
+        h("div", { class: "message-slot" }, [
+          h("div", { ref: toolbarAnchor }, [
+            showToolbar.value &&
+              h(MessageMenubar, {
+                ref: toolbar,
+                message: sample,
+                isSending: false,
+                siblings: [],
+                currentSiblingIndex: 0,
+                onScreenshot: screenshot,
+              }),
+          ]),
+        ]);
+    },
+  });
+  wrapper = mount(
+    defineComponent({
+      setup() {
+        refresh = provideMessageReadingArea({ viewport, rows, active }).refresh;
+        return () =>
+          h("div", { ref: viewport }, [
+            h("div", { ref: rows }, [h(Row), h("div", { class: "message-slot" })]),
+          ]);
+      },
+    }),
+    {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus], stubs: { transition: false } },
+    }
+  );
+  viewport.value!.getBoundingClientRect = () => new DOMRect(0, 0, 500, 500);
+  const [row, tail] = Array.from(rows.value!.children);
+  row.getBoundingClientRect = () => new DOMRect(0, top, 500, 100);
+  tail.getBoundingClientRect = () => new DOMRect(0, top + 300, 500, 100);
+  await waitPresent(menu);
+  await click(menu);
+  await waitPresent(popover);
+
+  top = -1000;
+  refresh();
+  // Let the reading range observe the new positions before invoking the open menu.
+  await new Promise(requestAnimationFrame);
+  await click('[data-action-id="screenshot"]');
+  expect(screenshot).toHaveBeenCalledOnce();
+  await waitGone(menu);
+  await waitGone(popover);
+
+  top = 200;
+  refresh();
+  await waitPresent(menu);
+  await click(menu);
+  await waitPresent(popover);
 });
 
 it("offers compression through the selected message when a session is available", async () => {

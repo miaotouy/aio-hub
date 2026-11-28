@@ -3,6 +3,7 @@
 
 import {
   computed,
+  effectScope,
   inject,
   onMounted,
   onBeforeUnmount,
@@ -23,6 +24,34 @@ const READING_MARGIN = 600;
 const toolbarReadingAreaKey: InjectionKey<RendererReadingArea["register"]> =
   Symbol("message-toolbar-reading-area");
 
+export function useMessageBodyPresence(
+  anchor: Ref<HTMLElement | null>,
+  eager: () => boolean
+) {
+  const area = inject(rendererReadingAreaKey, undefined);
+  const mounted = ref(!area || eager());
+  if (area && !mounted.value) {
+    const scope = effectScope();
+    scope.run(() => {
+      const nearby = area.register(anchor);
+      if (nearby.value) {
+        mounted.value = true;
+        scope.stop();
+      } else {
+        watch(
+          () => nearby.value || eager(),
+          (needed) => {
+            if (!needed) return;
+            mounted.value = true;
+            scope.stop();
+          }
+        );
+      }
+    });
+  }
+  return mounted;
+}
+
 export function useMessageToolbarPresence() {
   const toolbarAnchor = shallowRef<HTMLElement | null>(null);
   const toolbar = shallowRef<{ interactionActive: boolean } | null>(null);
@@ -40,12 +69,23 @@ export function provideMessageReadingArea(options: {
   active: Readonly<Ref<boolean>>;
   all?: () => boolean;
   focus?: Readonly<Ref<Element | null>>;
+  selection?: Readonly<Ref<Range | null>>;
 }) {
   const entries = new Map<
     HTMLElement,
     { row: Element; nearby: Ref<boolean>; includeAll: boolean }
   >();
   let frame: number | undefined;
+  let visible = new Set<Element>();
+  function includes(row: Element, includeSelection: boolean) {
+    const focus = options.focus?.value;
+    return (
+      visible.has(row) ||
+      (!!focus && row.contains(focus)) ||
+      (includeSelection &&
+        (!!options.all?.() || !!options.selection?.value?.intersectsNode(row)))
+    );
+  }
   function refresh() {
     if (options.active.value && frame === undefined)
       frame = requestAnimationFrame(flush);
@@ -66,19 +106,25 @@ export function provideMessageReadingArea(options: {
       if (rows[mid].getBoundingClientRect().bottom < startY) low = mid + 1;
       else high = mid;
     }
-    const visible = new Set<Element>([rows[rows.length - 1]]);
+    visible = new Set<Element>([rows[rows.length - 1]]);
     for (let index = low; index < rows.length; index++) {
       const row = rows[index];
       if (row.getBoundingClientRect().top > endY) break;
       visible.add(row);
     }
-    const all = !!options.all?.();
-    const focus = options.focus?.value;
-    for (const entry of entries.values())
-      entry.nearby.value =
-        (entry.includeAll && all) ||
-        visible.has(entry.row) ||
-        (!!focus && entry.row.contains(focus));
+    const membership = new Map<Element, boolean>();
+    for (const entry of entries.values()) {
+      if (!entry.includeAll) {
+        entry.nearby.value = includes(entry.row, false);
+        continue;
+      }
+      let nearby = membership.get(entry.row);
+      if (nearby === undefined) {
+        nearby = includes(entry.row, true);
+        membership.set(entry.row, nearby);
+      }
+      entry.nearby.value = nearby;
+    }
   }
   function register(element: Ref<HTMLElement | null>, includeAll = true) {
     const nearby = ref(includeAll && !!options.all?.());
@@ -86,12 +132,12 @@ export function provideMessageReadingArea(options: {
       element,
       (value, old) => {
         if (old) entries.delete(old);
-        if (value)
-          entries.set(value, {
-            row: value.closest(".message-slot") ?? value,
-            nearby,
-            includeAll,
-          });
+        if (value) {
+          const row = value.closest(".message-slot") ?? value;
+          entries.set(value, { row, nearby, includeAll });
+          // A body created during this frame starts with its row's reading state.
+          nearby.value = includes(row, includeAll);
+        }
         refresh();
       },
       { immediate: true, flush: "post" }
@@ -113,6 +159,8 @@ export function provideMessageReadingArea(options: {
       options.active,
       () => options.all?.(),
       () => options.focus?.value,
+      // Selection boundaries can move while the Range object stays the same.
+      ...(options.selection ? [options.selection] : []),
     ],
     refresh,
     {

@@ -9,6 +9,7 @@ import {
   provide,
   ref,
   shallowRef,
+  triggerRef,
   watch,
   type InjectionKey,
   type Ref,
@@ -30,7 +31,7 @@ export const rendererRowGeometryKey: InjectionKey<boolean> = Symbol(
   "renderer-row-geometry"
 );
 interface ReadingInteraction {
-  selection: Ref<boolean>;
+  range: Ref<Range | null>;
   focus: Ref<Element | null>;
 }
 const interactionKey: InjectionKey<ReadingInteraction> = Symbol(
@@ -39,10 +40,11 @@ const interactionKey: InjectionKey<ReadingInteraction> = Symbol(
 
 /** One set of document listeners per active message list. A selection restores the full copy range. */
 export function provideRendererReadingInteraction(
-  active: Readonly<Ref<boolean>>
+  active: Readonly<Ref<boolean>>,
+  root?: Readonly<Ref<HTMLElement | null>>
 ) {
   const state: ReadingInteraction = {
-    selection: ref(false),
+    range: shallowRef(null),
     focus: shallowRef(null),
   };
   provide(interactionKey, state);
@@ -52,7 +54,16 @@ export function provideRendererReadingInteraction(
       if (!enabled) return;
       const updateSelection = () => {
         const selection = document.getSelection();
-        state.selection.value = !!selection && !selection.isCollapsed;
+        const range =
+          selection?.rangeCount && !selection.isCollapsed
+            ? selection.getRangeAt(0)
+            : null;
+        const next =
+          range && (!root || (root.value && range.intersectsNode(root.value)))
+            ? range
+            : null;
+        if (next && next === state.range.value) triggerRef(state.range);
+        else state.range.value = next;
       };
       const updateFocus = () => {
         state.focus.value = document.activeElement;
@@ -69,7 +80,7 @@ export function provideRendererReadingInteraction(
         document.removeEventListener("selectionchange", updateSelection);
         document.removeEventListener("focusin", updateFocus);
         document.removeEventListener("focusout", onFocusOut);
-        state.selection.value = false;
+        state.range.value = null;
         state.focus.value = null;
       });
     },
@@ -110,7 +121,8 @@ export function useRendererDisplay(options: {
   let disposed = false;
   const protectedReading = computed(
     () =>
-      !!interaction?.selection.value ||
+      (!!options.root.value &&
+        !!interaction?.range.value?.intersectsNode(options.root.value)) ||
       (!!interaction?.focus.value &&
         !!options.root.value?.contains(interaction.focus.value))
   );

@@ -42,6 +42,7 @@ import {
 } from "../../utils/messageHeightCache";
 
 import {
+  getStaticMessageText,
   messageHeightSourceKey,
   type MessageHeightSource,
 } from "./useMessageHeightSource";
@@ -199,7 +200,6 @@ export function useMessageHeights(options: Options) {
 
   function metricsFor(slot: Slot): MessageTextMetrics | undefined {
     const message = slot.binding.value.message;
-    if (sourceFor(slot)?.text === undefined) return;
     if (
       !["user", "assistant"].includes(message.role) ||
       message.metadata?.isCompressionNode ||
@@ -264,14 +264,15 @@ export function useMessageHeights(options: Options) {
     );
     let height = eager ? undefined : cache.read(keyFor(slot));
     if (!eager && height === undefined && !estimationFailed && width > 0) {
-      const metrics = metricsFor(slot);
-      if (metrics) {
+      const source = sourceFor(slot);
+      // Once mounted, trust the effective rendering rules (including opt-out).
+      const text = source
+        ? source.text
+        : getStaticMessageText(slot.binding.value.message);
+      const metrics = text === undefined ? undefined : metricsFor(slot);
+      if (metrics && text !== undefined) {
         try {
-          height = cache.estimate(
-            keyFor(slot).id,
-            sourceFor(slot)!.text!,
-            metrics
-          );
+          height = cache.estimate(keyFor(slot).id, text, metrics);
         } catch (error) {
           estimationFailed = true;
           logger.warn("文本高度预估暂不可用，使用默认占位", error);

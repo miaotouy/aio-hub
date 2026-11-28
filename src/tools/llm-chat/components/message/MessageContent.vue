@@ -900,7 +900,8 @@ watch(
       // 退出编辑模式时清空附件管理器
       attachmentManager.clearAttachments();
     }
-  }
+  },
+  { immediate: props.isEditing }
 );
 
 // 翻译显示逻辑

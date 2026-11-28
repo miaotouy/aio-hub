@@ -13,6 +13,40 @@
 // limitations under the License.
 
 import { inject, onBeforeUnmount, watch, type InjectionKey } from "vue";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+
+/** A complete, standalone text part can wait for its first visit. */
+export function getStaticMessageText(
+  message: ChatMessageNode
+): string | undefined {
+  const part = message.content[0];
+  const meta = message.metadata;
+  if (
+    message.status !== "complete" ||
+    (message.role !== "user" && message.role !== "assistant") ||
+    message.content.length !== 1 ||
+    part?.type !== "text" ||
+    !part.text.trim() ||
+    /<(?:iframe|video|audio|img|source|script|canvas|object|embed|input|textarea|select|form)\b|\bcontenteditable\s*=|!\[|【file::|(?:agent-asset|file):\/\//i.test(
+      part.text
+    ) ||
+    message.presetComposition ||
+    message.attachments?.length ||
+    message.virtualAttachments?.length ||
+    message.presetAttachments?.length ||
+    message.localMedia?.length ||
+    message.knowledgeReference ||
+    meta?.isPresetDisplay ||
+    meta?.greetingLive ||
+    meta?.isCompressionNode ||
+    meta?.translation ||
+    meta?.partialImagePreviews?.length ||
+    meta?.error ||
+    meta?.emptyResponseDiagnostic
+  )
+    return;
+  return part.text;
+}
 
 export interface MessageHeightSource {
   /** 已完成宏处理、可按普通段落估高的正文。复杂显示状态保留 undefined。 */

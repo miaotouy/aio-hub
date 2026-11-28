@@ -32,7 +32,11 @@ import type { Asset } from "@/types/asset-management";
 import MessageHeader from "./MessageHeader.vue";
 import MessageContent from "./MessageContent.vue";
 import MessageMenubar from "./MessageMenubar.vue";
-import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
+import {
+  useMessageBodyPresence,
+  useMessageToolbarPresence,
+} from "../../composables/ui/useMessageReadingArea";
+import { getStaticMessageText } from "../../composables/ui/useMessageHeightSource";
 import MessageKnowledgeReference from "./MessageKnowledgeReference.vue";
 
 import type { ButtonVisibility } from "../../types/ui";
@@ -142,6 +146,14 @@ const messageDisplayStatus = computed(
 
 // ----- 背景分块渲染逻辑 (解决超长消息 backdrop-filter 失效问题) -----
 const messageRef = ref<HTMLElement | null>(null);
+const showMessageBody = useMessageBodyPresence(
+  messageRef,
+  () =>
+    !!props.screenshotMode ||
+    isEditing.value ||
+    isTranslating.value ||
+    getStaticMessageText(props.message) === undefined
+);
 const messageSurfaceRef = ref<HTMLElement | null>(null);
 const messageHeight = ref(0);
 const BLOCK_SIZE = 2000; // 每个背景块的高度限制在 2000px 以内
@@ -350,6 +362,7 @@ defineExpose({
         />
 
         <MessageContent
+          v-if="showMessageBody"
           :session-index="props.sessionIndex"
           :session-detail="props.sessionDetail"
           :message="message"

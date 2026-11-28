@@ -3,6 +3,8 @@ import { computed, ref } from "vue";
 import type { MessagePresentationGroup } from "../../utils/messagePresentation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import MessageStatistics from "./MessageStatistics.vue";
+import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 const props = defineProps<{
   group: MessagePresentationGroup;
   characterCounts: Map<string, number>;
@@ -10,14 +12,13 @@ const props = defineProps<{
 }>();
 const { settings } = useChatSettings();
 const expanded = ref(false);
+const characterCount = (member: ChatMessageNode) =>
+  getPresentationCharacterCount(props.characterCounts, member);
 const textMembers = computed(() =>
   props.group.members.filter((m) => m.role !== "tool")
 );
 const chars = computed(() =>
-  textMembers.value.reduce(
-    (sum, m) => sum + (props.characterCounts.get(m.id) ?? 0),
-    0
-  )
+  textMembers.value.reduce((sum, m) => sum + (characterCount(m) ?? 0), 0)
 );
 const detailMembers = computed(() =>
   props.group.members
@@ -26,7 +27,7 @@ const detailMembers = computed(() =>
       const m = member.metadata;
       return (
         (settings.value.uiPreferences.showCharCount &&
-          (props.characterCounts.get(member.id) ?? 0) > 0) ||
+          (characterCount(member) ?? 0) > 0) ||
         (settings.value.uiPreferences.showTokenCount &&
           (!!m?.usage || m?.contentTokens !== undefined)) ||
         ((props.screenshotMode ||
@@ -76,7 +77,7 @@ const hasMetrics = computed(() => detailMembers.value.length > 0);
         >
         <MessageStatistics
           :message="member"
-          :char-count="characterCounts.get(member.id)"
+          :char-count="characterCount(member)"
           :screenshot-mode="screenshotMode"
         />
       </div>

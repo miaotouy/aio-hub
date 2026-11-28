@@ -101,7 +101,8 @@ export function provideRendererBlockMounting(options: {
   );
   const protectedReading = computed(
     () =>
-      !!reading?.selection.value ||
+      (!!options.root.value &&
+        !!reading?.range.value?.intersectsNode(options.root.value)) ||
       (!!reading?.focus.value &&
         !!options.root.value?.contains(reading.focus.value))
   );

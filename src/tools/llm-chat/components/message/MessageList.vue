@@ -100,7 +100,12 @@ const compressionTaskContainer = ref<HTMLElement | null>(null);
 const pendingInitialScroll = ref(false);
 const listActive = ref(true);
 provide(rendererHostActiveKey, listActive);
-const readingInteraction = provideRendererReadingInteraction(listActive);
+// Scope reading/selection to this list rather than the input or other panels.
+const messagesContainer = ref<HTMLElement | null>(null);
+const readingInteraction = provideRendererReadingInteraction(
+  listActive,
+  messagesContainer
+);
 onDeactivated(() => {
   listActive.value = false;
   suspendScrollAnchor();
@@ -180,14 +185,14 @@ const guardedStore = new Proxy(store, {
 });
 
 // 容器引用
-const messagesContainer = ref<HTMLElement | null>(null);
 provide(rendererViewportKey, messagesContainer);
 const messagesInnerContainer = ref<HTMLElement | null>(null);
 const readingArea = provideMessageReadingArea({
   viewport: messagesContainer,
   rows: messagesInnerContainer,
   active: listActive,
-  all: () => !!props.screenshotMode || readingInteraction.selection.value,
+  all: () => !!props.screenshotMode,
+  selection: readingInteraction.range,
   focus: readingInteraction.focus,
 });
 const {

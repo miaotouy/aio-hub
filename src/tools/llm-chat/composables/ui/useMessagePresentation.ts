@@ -11,6 +11,18 @@ import {
 } from "vue";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../../utils/messagePresentation";
+import { textCharacterCount } from "@/shared/chat/virtual-attachments";
+import { getStaticMessageText } from "./useMessageHeightSource";
+
+export function getPresentationCharacterCount(
+  counts: ReadonlyMap<string, number>,
+  message: ChatMessageNode
+): number | undefined {
+  const reported = counts.get(message.id);
+  if (reported !== undefined) return reported;
+  const text = getStaticMessageText(message);
+  if (text !== undefined) return textCharacterCount(text);
+}
 
 const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(
   "message-character-counts"
@@ -33,7 +45,9 @@ export function useMessagePresentation(
         row.layoutKey +
           (compact.value && row.grouped && row.last
             ? JSON.stringify(
-                group.members.map((member) => characterCounts.get(member.id))
+                group.members.map((member) =>
+                  getPresentationCharacterCount(characterCounts, member)
+                )
               )
             : "")
       );

@@ -53,29 +53,19 @@ const activeTab = inject<Ref<string>>("active-tab");
 
 const toolDeliveryOptions = [
   {
+    value: "auto",
+    label: "自动",
+    description: "按渠道和模型能力优先使用原生函数，其余使用 VCP 文本。",
+  },
+  {
     value: "text",
     label: "VCP 文本",
-    description: "用 VCP 文本格式调用工具。直连时由 AIO 执行；走 VCP 时需先注册本地工具。",
+    description: "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
   },
   {
     value: "native",
     label: "模型原生",
-    description: "使用模型的原生函数调用，由 AIO 执行工具并回填结果。",
-  },
-  {
-    value: "auto",
-    label: "自动",
-    description: "按渠道和模型能力选择，可在聊天的上下文分析器核对。",
-  },
-  {
-    value: "vcp_mixed",
-    label: "混合（AIO + VCP）",
-    description: "下方勾选的工具由 AIO 原生执行；角色预设里的 VCP 工具由 VCP 后端执行。",
-  },
-  {
-    value: "upstream",
-    label: "上游自管",
-    description: "只用上游提供的工具，由上游执行。",
+    description: "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
   },
 ] as const satisfies readonly {
   value: ChatToolFormatMode;
@@ -88,7 +78,7 @@ const toolDeliveryMenuOpen = ref(false);
 const selectedToolDeliveryDescription = computed(
   () =>
     (toolDeliveryOptions.find(
-      (option) => option.value === editForm.toolCallConfig?.formatMode
+      (option) => option.value === (editForm.toolCallConfig?.formatMode ?? "text")
     ) ?? toolDeliveryOptions[0]).description
 );
 function dismissToolDeliveryHelp(event: KeyboardEvent) {
@@ -99,7 +89,7 @@ function dismissToolDeliveryHelp(event: KeyboardEvent) {
 
 const canUseTextToolPrompt = computed(() => {
   const mode = editForm.toolCallConfig?.formatMode;
-  return mode !== "native" && mode !== "upstream" && mode !== "vcp_mixed";
+  return mode !== "native";
 });
 
 // 宏检查
@@ -337,7 +327,7 @@ const pasteAllToolSettings = async () => {
           class="section-group-title"
           style="display: flex; align-items: center; gap: 6px"
         >
-          <span>工具调用 (Agent)</span>
+          <span>AIO 工具调用</span>
           <el-button
             link
             :icon="QuestionFilled"
@@ -350,7 +340,7 @@ const pasteAllToolSettings = async () => {
           />
         </div>
         <el-switch
-          aria-label="启用工具调用"
+          aria-label="启用 AIO 工具调用"
           v-model="editForm.toolCallConfig.enabled"
           @change="ensureConfig"
         />

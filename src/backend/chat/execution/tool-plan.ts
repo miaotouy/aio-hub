@@ -47,9 +47,39 @@ export function resolveChatToolPlan({
     isVcpTextChannel,
   });
   const blocked = (conflict: string) => plan("disabled", { conflict });
-  if (!config?.enabled) return plan("disabled");
 
-  const mode = config.formatMode ?? "text";
+  const mode = config?.formatMode ?? "text";
+  // With no client declarations VCP can supply its own hosted functions.
+  const definitions =
+    config?.enabled && isVcpTextChannel && mode === "auto"
+      ? discover()
+      : undefined;
+  if (
+    !config?.enabled ||
+    (definitions && !definitions.some((tool) => tool.methods.length))
+  ) {
+    if (handling.callConsumer !== "upstream") return plan("disabled");
+    const result = plan("upstream_managed");
+    if (!isVcpTextChannel) return result;
+    const supported =
+      profile.type === "virtual"
+        ? resolveChannelCandidates({
+            profile,
+            modelId,
+            profiles,
+            operation: "chat",
+            allowDisabledProfile: true,
+          }).every(
+            (member) =>
+              member.adapterId === "openai-chat-completions" &&
+              resolveChannelToolHandling(member.profile, vcpWsUrl)
+                .isVcpTextChannel
+          )
+        : resolveNativeToolAdapter(profile, modelId) ===
+          "openai-chat-completions";
+    if (supported) result.delivery.hostedVcpCalls = true;
+    return result;
+  }
   const aioOwnsCalls = handling.callConsumer === "aio";
   const canForwardCalls =
     handling.upstreamProtocol === "transparent" ||
@@ -74,7 +104,7 @@ export function resolveChatToolPlan({
           handling.aioDistributedExposure !== "complete"
         )
           throw new Error(
-            "请在虚拟渠道及其成员中确认本轮工具的 VCP 分布式注册，或改用「上游自管」。"
+            "请在虚拟渠道及其成员中确认本轮工具的 VCP 分布式注册。只用上游工具时可关闭 AIO 工具调用。"
           );
         return handling;
       });
@@ -87,59 +117,29 @@ export function resolveChatToolPlan({
     }
   }
 
-  if (mode === "upstream" && isVcpTextChannel) {
-    const result = plan("upstream_managed");
-    const supported =
-      profile.type === "virtual"
-        ? resolveChannelCandidates({
-            profile,
-            modelId,
-            profiles,
-            operation: "chat",
-            allowDisabledProfile: true,
-          }).every((member) => member.adapterId === "openai-chat-completions")
-        : resolveNativeToolAdapter(profile, modelId) ===
-          "openai-chat-completions";
-    if (supported) result.delivery.hostedVcpCalls = true;
-    return result;
-  }
-  if (mode === "upstream") {
-    return handling.callConsumer === "upstream"
-      ? plan("upstream_managed")
-      : blocked(
-          "请在模型渠道的「工具调用通道」中选择由上游消费的协议，或修改智能体的工具投递方式。"
-        );
-  }
-  const mixed = mode === "vcp_mixed";
-  if (mixed && !isVcpTextChannel)
+  const textPlan = (): ChatToolPlan => {
+    if (!isVcpTextChannel) return plan("local_text");
+    if (handling.aioDistributedExposure === "complete")
+      return plan("vcp_distributed_text");
+    if (legacyVcp)
+      return plan("vcp_distributed_text", {
+        warning:
+          "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。",
+      });
     return blocked(
-      "混合模式需要 VCP 渠道。请检查渠道类型或选择「VCP 文本协议后端消费」。"
+      "通过 VCP 文本调用 AIO 方法时，请先在 VCP 注册这些方法，并在模型渠道确认分布式注册齐全。只用上游工具时可关闭 AIO 工具调用。"
     );
-  if (!mixed && handling.callConsumer === "upstream") {
-    if (isVcpTextChannel && mode !== "native") {
-      if (handling.aioDistributedExposure === "complete")
-        return plan("vcp_distributed_text");
-      // Old agents retain the text route until a delivery mode is explicitly selected.
-      if (legacyVcp)
-        return plan("vcp_distributed_text", {
-          warning:
-            "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。",
-        });
-      return blocked(
-        "当前渠道由 VCP 消费文本调用。请注册智能体启用的工具及方法，并在模型渠道确认分布式注册齐全；只用 VCP 自有工具时请选择「上游自管」。"
-      );
-    }
-    if (isVcpTextChannel && mode === "native")
-      return blocked(
-        "当前为 VCP 渠道。请在智能体的「工具投递」中选择「混合」来使用 AIO 原生函数，或选「上游自管」只使用服务端工具。"
-      );
+  };
+  if (!aioOwnsCalls && !isVcpTextChannel)
     return blocked(
-      "当前渠道由上游执行工具。要用服务端的工具，请在智能体的「工具调用 → 工具投递」中选择「上游自管」；要用 AIO 的原生工具，请选择由 AIO 执行调用的渠道。"
+      "当前渠道由上游执行工具。请关闭 AIO 工具调用，或选择支持 AIO 工具的渠道。"
     );
-  }
-
-  if (mode === "text") return plan("local_text");
-  if (!mixed && source !== "explicit" && source !== "official-direct") {
+  if (mode === "text") return textPlan();
+  if (
+    !isVcpTextChannel &&
+    source !== "explicit" &&
+    source !== "official-direct"
+  ) {
     if (mode === "native")
       return blocked(
         "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"
@@ -156,19 +156,21 @@ export function resolveChatToolPlan({
   }
 
   const adapterId = resolveNativeToolAdapter(profile, modelId);
+  const model = profile.models.find((entry) => entry.id === modelId);
+  const unavailable = (warning: string) => {
+    if (mode === "native") return blocked(warning);
+    const result = textPlan();
+    if (!result.delivery.conflict) result.delivery.warning = warning;
+    return result;
+  };
   if (
-    mixed &&
+    isVcpTextChannel &&
     adapterId !== "openai-chat-completions" &&
     adapterId !== "openai-responses"
   )
-    return blocked(
-      "混合模式需要物理 VCP 渠道，请为聊天模型选择 Chat Completions 或 Responses 协议。"
+    return unavailable(
+      "经 VCP 使用 AIO 原生工具需要物理渠道，并为模型选择 Chat Completions 或 Responses 协议。"
     );
-  const model = profile.models.find((entry) => entry.id === modelId);
-  const unavailable = (warning: string) =>
-    mode === "native" || mixed
-      ? blocked(warning)
-      : plan("local_text", { warning });
   if (!adapterId)
     return unavailable(
       "当前渠道缺少原生工具续轮支持。请使用支持的物理渠道，或改用 VCP 文本。"
@@ -178,15 +180,15 @@ export function resolveChatToolPlan({
       "当前模型未启用工具调用能力。请检查模型能力设置，或改用 VCP 文本。"
     );
 
-  const native = createNativeToolPlan(adapterId, discover());
-  if (mixed && !native.declarations.length)
+  const native = createNativeToolPlan(adapterId, definitions ?? discover());
+  if (isVcpTextChannel && !native.declarations.length)
     return blocked(
-      "请为智能体启用要在 AIO 执行的方法；只使用 VCP 工具时请选择「上游自管」。"
+      "请为智能体启用要在 AIO 执行的方法；只使用 VCP 工具时请关闭 AIO 工具调用。"
     );
   return {
     isVcpTextChannel,
     delivery: {
-      transport: mixed ? "vcp_mixed" : "local_native",
+      transport: isVcpTextChannel ? "vcp_mixed" : "local_native",
       reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,
       adapterId,
       declarationCount: native.declarations.length,

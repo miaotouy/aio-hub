@@ -803,9 +803,11 @@ it.each([
                   : "openai-compatible",
           ...(useDeepSeek && { baseUrl: "https://api.deepseek.com" }),
           toolHandling:
-            useDeepSeek ? undefined : (decision === "upstream" || mixed)
-              ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
-              : { callConsumer: "aio", upstreamProtocol: "transparent" },
+            useDeepSeek ? undefined : decision === "upstream"
+              ? { callConsumer: "upstream", upstreamProtocol: "provider-native" }
+              : mixed
+                ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
+                : { callConsumer: "aio", upstreamProtocol: "transparent" },
           models: profile.models.map((model) => ({
             ...model,
             capabilities: { toolUse: true },
@@ -841,7 +843,7 @@ it.each([
         toolCallConfig: {
           ...agent.toolCallConfig!,
           enabled: true,
-          formatMode: useDeepSeek ? "auto" : mixed ? "vcp_mixed" : "native",
+          formatMode: useDeepSeek ? "auto" : "native",
           mode: "manual",
           defaultToolEnabled: false,
           toolToggles: { "native-fixture": true },
@@ -1890,19 +1892,22 @@ it("reports exhausted output when the model streams only reasoning and preserves
 });
 it.each([
   { mode: "auto", channel: "direct", transport: "local_native", text: false },
-  { mode: "vcp_mixed", channel: "partial", transport: "vcp_mixed", text: false },
+  { mode: "native", channel: "partial", transport: "vcp_mixed", text: false },
   { mode: "auto", channel: "unknown", transport: "local_text", text: true },
   {
-    mode: "auto",
+    mode: "text",
     channel: "complete",
     transport: "vcp_distributed_text",
     text: true,
   },
+  { mode: "auto", channel: "partial", transport: "vcp_mixed", text: false },
+  { mode: "auto", channel: "text-only", transport: "vcp_distributed_text", text: true },
+  { mode: "auto", channel: "empty", transport: "upstream_managed", text: false },
   { mode: "text", channel: "partial", transport: "disabled", text: false },
   { mode: "auto", channel: "off", transport: "disabled", text: false },
   {
-    mode: "upstream",
-    channel: "partial",
+    mode: "native",
+    channel: "vcp-off",
     transport: "upstream_managed",
     text: false,
   },
@@ -1938,11 +1943,12 @@ it.each([
               : {
                   callConsumer: "upstream",
                   upstreamProtocol: "vcp-text",
-                  aioDistributedExposure: channel,
+                  aioDistributedExposure: channel === "complete" || channel === "text-only"
+                    ? "complete" : "partial",
                 },
         models: profile.models.map((model) => ({
           ...model,
-          capabilities: { toolUse: true },
+          capabilities: { toolUse: channel !== "text-only" },
           customParameters: { extraBody: { tools: [{ type: "web_search" }] } },
         })),
       })),
@@ -1966,10 +1972,10 @@ it.each([
         ),
         toolCallConfig: {
           ...agent.toolCallConfig!,
-          enabled: channel !== "off",
+          enabled: channel !== "off" && channel !== "vcp-off",
           formatMode: mode,
           defaultToolEnabled: false,
-          toolToggles: { "delivery-fixture": true },
+          toolToggles: { "delivery-fixture": channel !== "empty" },
           defaultAutoApprove: true,
         },
       },
@@ -2109,8 +2115,8 @@ it.each([
           ...agent,
           toolCallConfig: {
             ...DEFAULT_TOOL_CALL_CONFIG,
-            enabled: true,
-            formatMode: "upstream",
+            enabled: false,
+            formatMode: "native",
           },
         },
       });
@@ -2245,8 +2251,8 @@ it.each([
         ...agent,
         toolCallConfig: {
           ...DEFAULT_TOOL_CALL_CONFIG,
-          enabled: true,
-          formatMode: "upstream",
+          enabled: false,
+          formatMode: "native",
         },
       },
     });
@@ -2385,7 +2391,7 @@ it.each([
         expectedRevision: updated.repositoryRevision!,
         agent: {
           ...updated,
-          toolCallConfig: { ...updated.toolCallConfig!, formatMode: "text" },
+          toolCallConfig: { ...updated.toolCallConfig!, enabled: true, formatMode: "text" },
         },
       });
       await completed(

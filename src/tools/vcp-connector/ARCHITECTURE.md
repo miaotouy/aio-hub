@@ -215,13 +215,21 @@ URL 修复先匹配 origin 与基础路径边界，再进行分类／文件模�
 | 聊天协议 | 主服务入口 | 适用场景 |
 | --- | --- | --- |
 | Chat Completions（默认） | `/v1/chat/completions` | VCP 文本工具、服务端托管调用的参数展示与历史回放 |
-| Responses | `/v1/responses` | 普通聊天；需要 AIO 本地原生工具时，智能体的「工具投递」选「混合」 |
+| Responses | `/v1/responses` | 普通聊天；需要 AIO 本地原生工具时，智能体的「工具投递」选「模型原生」或「自动」 |
 | Anthropic Messages | `/v1/messages` | 文本聊天，支持流式回复 |
 | Gemini GenerateContent | `/v1beta/models/{model}:generateContent`，流式为 `:streamGenerateContent` | 文本聊天，需要服务端能读取标准 Gemini 文本块 |
 
 三个原生端点使用同一份 Bearer 凭证。若基础地址以 `/v1` 结尾，Gemini 默认路径会切到同一服务的 `/v1beta`。自定义路径分别填在对应协议下；渠道设置里的端点检查与聊天使用相同的鉴权。
 
 2026-11-27 用本机 VCPToolBox 主服务的 `protocolBridge` 路由和模拟模型做了隔离联调：上表后三项的普通、流式文本回复均通过；Responses 两种模式都保留了函数调用 ID，并能带工具结果续答。本机 VCP 同步修正了 Gemini `{text}` 用户消息被跳过的问题。旧服务若报 `No valid messages ... contents` 或只收到系统提示词，可先选 Responses。真实模型的日记召回仍待验证。
+
+### 同一轮使用两边的工具
+
+- AIO 的 VCP 渠道选 Chat Completions 或 Responses，模型开启工具调用能力。智能体的工具投递选「模型原生」或「自动」，勾选由 AIO 本地执行的方法。
+- VCPToolBox 启用所需插件，在角色预设的系统消息里加入对应占位符，例如 `{{VCPSciCalculator}}`。确保服务端能执行该插件；科学计算器需要启动 VCP 所用的 Python 环境安装 `sympy`、`scipy`、`numpy`。想在聊天里看到完整执行结果时，可在 VCP 的 `config.env` 设置 `ShowVCP=true` 并重启。
+- 这时 AIO 发送原生 `tools`，VCP 自有插件走文本调用。`VCP_FC_DEBUG` 只在客户端未声明 `tools`、`tool_choice`、`functions`、`function_call` 时注入服务端托管原生函数 `vcptools`；仅靠配置无法让两边同时走原生函数。单独跑 VCP 托管原生工具时，在智能体中关闭 AIO 工具调用，渠道选 Chat Completions，VCP 设置 `VCP_FC_DEBUG=true`；需要在客户端查看托管调用参数时再开 `VCP_FC_FORWARD_TO_CLIENT=true`。原生与文本请求分开出现在模型的不同响应里，同一条上游响应里有有效的客户端原生调用时，VCP 优先交还客户端。
+
+2026-11-28，Windows Electron 隔离实例经真实 VCPToolBox 和 `glm-5.3-flash` 跑通 Chat Completions、Responses 两条线路：AIO 各执行一次 `read_file` 读取 `147`，VCP 各执行一次 `SciCalculator` 得到 `7497`，两次追问均可复述结果且未重复调用。关掉两项 `VCP_FC_*` 后，`deepseek-flash` 走 Chat Completions 也跑通，期间重复读取了一次。另用 `deepseek-flash` 测服务端托管调用，确认 `vcptools` 由 VCP 执行并按原调用 ID 把 `7497` 回给模型。测试使用合成文件，日用服务配置保持原样。
 
 ## AIO 请求前记忆检索
 

@@ -883,7 +883,7 @@ const networkSettingSummary = computed(() => {
                   <el-option label="未注册" value="none" />
                 </el-select>
                 <div class="form-hint">
-                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP 自有工具时，在智能体中选「上游自管」。
+                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP 自有工具时，关闭智能体的 AIO 工具调用。
                 </div>
               </el-form-item>
 

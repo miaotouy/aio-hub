@@ -4,7 +4,7 @@
 import type { LlmRequestOptions } from "../../llm-apis/types";
 
 export type ChatToolFormatMode =
-  "auto" | "text" | "native" | "upstream" | "vcp_mixed";
+  "auto" | "text" | "native";
 export type ChatToolTransport =
   | "disabled"
   | "local_text"

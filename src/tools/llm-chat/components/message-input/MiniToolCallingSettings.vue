@@ -223,10 +223,10 @@ const effectiveIsVcp = computed(() => {
     <template #controls>
       <div class="settings-toolbar">
         <div class="settings-toggle">
-          <span>启用工具</span>
+          <span>AIO 工具</span>
           <el-switch
             :model-value="config.enabled"
-            aria-label="启用工具调用"
+            aria-label="启用 AIO 工具调用"
             @update:model-value="toggleGlobal"
             size="small"
           />
@@ -453,21 +453,20 @@ const effectiveIsVcp = computed(() => {
       <div class="settings-footer">
         <!-- 渠道状态与高级操作共享底栏 -->
         <el-tooltip
-          v-if="effectiveIsVcp && config.enabled"
+          v-if="effectiveIsVcp"
           placement="bottom"
           :show-after="400"
         >
           <template #content>
-            <div v-if="config.formatMode === 'vcp_mixed'">此处勾选 AIO 执行的方法，VCP 执行预设中的文本工具。</div>
-            <div v-else style="max-width: 260px; line-height: 1.5">
-              当前渠道由 <strong>VCP 后端</strong>管理工具调用和工具执行。<br />
-              AIO 内置的工具解析已自动禁用，以避免重复解析。<br />
-              此处工具开关仅影响提示词注入，不影响后端执行。
+            <div style="max-width: 260px; line-height: 1.5">
+              {{ config.enabled
+                ? "VCP 执行预设中的工具。勾选的 AIO 方法按智能体的投递设置调用。"
+                : "AIO 工具已关闭，VCP 仍可提供并执行服务端工具。" }}
             </div>
           </template>
           <div class="vcp-channel-status">
             <Share2 :size="12" />
-            <span>{{ config.formatMode === "vcp_mixed" ? "AIO + VCP 混合" : "VCP 后端管理工具调用" }}</span>
+            <span>VCP 渠道</span>
           </div>
         </el-tooltip>
 

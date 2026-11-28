@@ -341,11 +341,13 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 ### 工具投递与执行归属
 
-桌面聊天在受理生成时固定本轮投递方式，上下文预览使用同一解析器。「自动」优先在已确认归属、适配器支持续轮且模型启用工具能力的物理渠道上投递原生工具。VCP 类型的渠道默认由服务端执行工具，只有 HTTP 地址时也可在智能体里选择「上游自管」。渠道手动设置的消费方优先。VCP 文本后端收到 AIO 的文本定义后负责解析与分派；选择「上游自管」时只保留预设中的上游占位符。手工加入的厂商工具声明字段在文本与上游自管路径收起，避免同轮投递两套调用格式。工具宏与本轮决策可在上下文分析器核对。
+上下文预览和实际发送使用同一份工具投递计划。智能体可选「自动」「VCP 文本」「模型原生」。已有智能体未设置投递方式时沿用 VCP 文本。
 
-「混合（AIO + VCP）」用于经 VCP 的 Chat Completions 和 Responses 对话。角色勾选的 AIO 方法随请求作为原生函数发送，本地按调用 ID 审批、执行、回填。预设里的上游工具占位符继续交给 VCP 展开，VCP 处理文本调用并返回回执。使用者只需要模型 API 权限，AIO 方法无需注册到 VCP 分布式节点。混合模式保留服务器回执；重开聊天时，本地调用和结果仍按原 ID 配对。
+- 「自动」优先使用已确认渠道支持的原生调用，要求聊天协议支持工具续轮且模型启用工具能力。其余情况走文本路径。经 VCP 投递 AIO 文本定义时，渠道需确认分布式工具注册齐全。
+- 「VCP 文本」通过提示词投递 AIO 方法。直连时 AIO 解析执行，经 VCP 时由服务端分派。
+- 「模型原生」将勾选的 AIO 方法作为函数发送，AIO 按调用 ID 审批、执行、回填。经 VCP 的 Chat Completions 或 Responses 也支持此方式，角色预设中的 VCP 工具仍由服务端展开和执行。两边的工具可在同一轮对话中先后调用。
 
-协议依据：[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)。在同一上游模型轮次，VCP 优先转发已确认的客户端原生调用。服务端注入的原生 `vcptools` 则用于省略客户端工具声明的请求，对应 AIO 的「上游自管」。
+关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
 
 ## 7. 测试界面 (ToolCallingTester)
 

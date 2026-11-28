@@ -14,7 +14,7 @@ bun run control -- state
 bun run control -- observe
 ```
 
-同时运行多个受控实例时，用 `--pid <进程号>` 选择目标。`windows` 列出该实例的窗口，`--window <标签>` 选择分离窗口，默认操作主窗口。
+同时运行多个受控实例时，用 `--pid <进程号>` 直接连接指定实例，无需遍历其他实例。`windows` 列出该实例的窗口，`--window <标签>` 选择分离窗口，默认操作主窗口。
 
 ```powershell
 bun run control -- windows --pid 12345

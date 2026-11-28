@@ -15,10 +15,17 @@ import {
 class CliError extends Error {}
 
 export async function discover(
-  directory = path.join(os.homedir(), ".aiohub", "control")
+  directory = path.join(os.homedir(), ".aiohub", "control"),
+  pid?: string
 ): Promise<ControlManifest[]> {
   const found: ControlManifest[] = [];
-  for (const entry of await fs.readdir(directory).catch(() => [] as string[])) {
+  const entries =
+    pid === undefined
+      ? await fs.readdir(directory).catch(() => [] as string[])
+      : /^\d+$/.test(pid)
+        ? [`${pid}.json`]
+        : [];
+  for (const entry of entries) {
     if (!/^\d+\.json$/.test(entry)) continue;
     try {
       const m = JSON.parse(
@@ -27,11 +34,13 @@ export async function discover(
       if (
         m.protocolVersion !== 1 ||
         !Number.isInteger(m.pid) ||
+        (pid !== undefined && String(m.pid) !== pid) ||
         typeof m.endpoint !== "string" ||
         typeof m.token !== "string"
       )
         continue;
-      process.kill(m.pid, 0);
+      // Targeted commands verify liveness when they connect to the endpoint.
+      if (pid === undefined) process.kill(m.pid, 0);
       found.push(m);
     } catch {
       /* stale instance / inaccessible descriptor */
@@ -185,7 +194,7 @@ export async function main(argv: string[]) {
     )
       throw new CliError("控制连接文件无效。");
     instances = [manifest];
-  } else instances = await discover();
+  } else instances = await discover(undefined, flags.get("--pid"));
   if (op === "instances") {
     const alive = await Promise.all(
       instances.map(async (m) => {

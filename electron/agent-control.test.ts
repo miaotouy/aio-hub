@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { AgentControl } from "./agent-control";
-import { send } from "../scripts/agent-control/cli";
+import { discover, send } from "../scripts/agent-control/cli";
 import type {
   ControlDelivery,
   ControlManifest,
@@ -75,6 +75,33 @@ function raw(
   });
 }
 describe("production local control transport", () => {
+  it("only reads the selected PID's discovery descriptor", async () => {
+    const { control, root, manifest } = await fixture(true);
+    await control.initialize();
+    const directory = path.join(root, "discovery");
+    const selected = await manifest();
+    const unrelated = 1 === selected.pid ? 2 : 1;
+    const descriptor = path.join(directory, `${unrelated}.json`);
+    // An unrelated descriptor must never even be read for a targeted request.
+    await fs.writeFile(
+      descriptor,
+      JSON.stringify({ ...selected, pid: unrelated })
+    );
+    const read = vi.spyOn(fs, "readFile");
+    const probe = vi.spyOn(process, "kill");
+    try {
+      expect(await discover(directory, String(selected.pid))).toEqual([
+        selected,
+      ]);
+      expect(read.mock.calls.map(([file]) => file)).toEqual([
+        path.join(directory, `${selected.pid}.json`),
+      ]);
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      probe.mockRestore();
+      read.mockRestore();
+    }
+  });
   it("keeps development control available without changing the saved preference", async () => {
     const { control, root, manifest } = await fixture(true);
     const settings = path.join(root, "control-settings.json");

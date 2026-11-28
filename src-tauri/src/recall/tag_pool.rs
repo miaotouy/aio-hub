@@ -186,9 +186,17 @@ impl ModelTagPool {
             .collect()
     }
 
-    /// 重建 HNSW 索引
+    fn uses_hnsw(&self) -> bool {
+        self.registry.len() > EXACT_SEARCH_MAX_TAGS && self.dimension > 0
+    }
+
+    pub fn needs_index(&self) -> bool {
+        self.uses_hnsw() && self.index.is_none()
+    }
+
+    /// 重建 HNSW 索引。小池直接精确检索。
     pub fn rebuild_index(&mut self) {
-        if self.registry.is_empty() || self.dimension == 0 {
+        if !self.uses_hnsw() {
             self.index = None;
             return;
         }
@@ -391,6 +399,8 @@ mod tests {
             ("far".to_string(), vec![0.0, 1.0]),
         ]);
 
+        pool.rebuild_index();
+        assert!(pool.index.is_none());
         let first = pool.search_neighbors(&[1.0, 0.0], 3);
         for _ in 0..10 {
             assert_eq!(pool.search_neighbors(&[1.0, 0.0], 3), first);

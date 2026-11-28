@@ -119,7 +119,7 @@ pub async fn recall_rebuild_tag_pool_index(
     let pool_lock = repository_pool(&state, &model_id)?;
 
     let mut pool = pool_lock.write().map_err(|_| "获取池写锁失败")?;
-    if pool.index.is_none() && !pool.registry.is_empty() {
+    if pool.needs_index() {
         log::info!(
             "[KB] 重建标签池索引: {} (共 {} 个标签)",
             model_id,
@@ -212,7 +212,7 @@ pub async fn recall_flush_all_tag_pools(
     let mut rebuilt = false;
     for (model_id, pool_lock) in pools.iter() {
         let mut pool = pool_lock.write().map_err(|_| "获取池写锁失败")?;
-        if pool.index.is_none() && !pool.registry.is_empty() {
+        if pool.needs_index() {
             pool.rebuild_index();
             rebuilt = true;
         }

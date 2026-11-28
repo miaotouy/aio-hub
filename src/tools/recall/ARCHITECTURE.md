@@ -121,7 +121,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 2. `recall_upsert_entry` 或批量 command 持久化条目并同步内存索引。
 3. 前端索引编排器调用配置的 Embedding 模型，向量缓存按内容和模型复用结果。
 4. `recall_update_entry_vector` 写入模型隔离的向量表并刷新向量矩阵。
-5. 标签向量通过 `recall_sync_tag_vectors` 更新，HNSW 索引可按需重建。
+5. 标签向量通过 `recall_sync_tag_vectors` 更新。最多 256 个标签时直接精确检索；更大的标签池使用 HNSW，向量变化后可按需重建索引。
 
 查询向量由 `VectorCacheManager` 先读取内存及共享后端缓存；未命中时通过 `callEmbeddingApi` 提交所选渠道/模型。桌面端由共用 Bun 的渠道任务读取权威配置、解析虚拟绑定并选择 Key，返回向量后再写缓存。单成员虚拟向量绑定沿用共享空间兼容约束；渠道错误直接交给调用方处理。
 

@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { shellKinds, type ShellKind } from "./process-settings";
+import {
+  bunSnippetMethod,
+  shellKinds,
+  type ShellKind,
+} from "./process-settings";
 
 export const processRuleActions = ["allow", "ask", "deny"] as const;
 export type ProcessRuleAction = (typeof processRuleActions)[number];
@@ -124,6 +128,12 @@ export function ruleFromProcessApproval(
   const rule =
     method === "shell"
       ? { method, executable, cwd, shell, script, action }
-      : { method, executable, cwd, args, action };
+      : {
+          method: method === bunSnippetMethod ? "run" : method,
+          executable,
+          cwd,
+          args,
+          action,
+        };
   return isProcessRule(rule) && absolutePath(cwd) ? rule : undefined;
 }

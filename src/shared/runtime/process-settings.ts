@@ -8,11 +8,13 @@ import type { ToolArguments } from "./tools";
 export const sessionShellMethod = "shell_session";
 export const closeSessionShellMethod = "close_shell_session";
 
-export function needsExplicitShellSessionBinding(
-  toolId: string,
-  method: string
-) {
-  return toolId === "process" && method === sessionShellMethod;
+export const bunSnippetMethod = "run_js";
+
+export function needsExplicitProcessBinding(toolId: string, method: string) {
+  return (
+    toolId === "process" &&
+    (method === sessionShellMethod || method === bunSnippetMethod)
+  );
 }
 
 export const shellKinds = ["powershell", "pwsh", "sh", "bash"] as const;

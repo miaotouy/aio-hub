@@ -16,10 +16,7 @@ import {
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { ProcessPermissions } from "../../shared/runtime/process-permissions";
 import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
-import {
-  ProcessExecutionService,
-  defaultShell,
-} from "../../background-runtime/host/process-execution";
+import { ProcessExecutionService } from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
 
@@ -88,6 +85,70 @@ const command = (executable: string, args: string[], cwd = root) => ({
   args: { executable, args, cwd },
 });
 
+it.skipIf(process.platform !== "win32")(
+  "discovers Git Bash next to git on PATH and skips WSL launchers for commands and Skill files",
+  async () => {
+    const system = path.join(root, "System32");
+    const portable = path.join(root, "Portable Git");
+    const cmd = path.join(portable, "cmd");
+    const bash = path.join(portable, "bin", "bash.exe");
+    for (const file of [
+      path.join(system, "bash.exe"),
+      path.join(cmd, "git.exe"),
+      bash,
+    ]) {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, "fixture");
+    }
+    const env = { Path: [system, cmd].join(path.delimiter) };
+    const service = new ProcessExecutionService();
+    expect(await service.shell("bash", {}, env)).toEqual({
+      shell: "bash",
+      executable: bash,
+    });
+    expect(await service.script("demo.sh", {}, env)).toMatchObject({
+      executable: bash,
+    });
+  }
+);
+
+it.skipIf(process.platform !== "win32")(
+  "prefers PowerShell 7 off PATH and falls back only for automatic selection",
+  async () => {
+    const legacy = path.join(root, "powershell.exe");
+    const modern = path.join(root, "PowerShell", "7", "pwsh.exe");
+    await fs.mkdir(path.dirname(modern), { recursive: true });
+    await fs.writeFile(modern, "fixture");
+    await fs.writeFile(legacy, "fixture");
+    vi.stubEnv("ProgramFiles", root);
+    try {
+      const env = { Path: root };
+      const service = new ProcessExecutionService();
+      expect(await service.shell(undefined, {}, env)).toEqual({
+        shell: "pwsh",
+        executable: modern,
+      });
+      expect(await service.script("demo.ps1", {}, env)).toMatchObject({
+        executable: modern,
+      });
+      expect(await service.shell("powershell", {}, env)).toEqual({
+        shell: "powershell",
+        executable: legacy,
+      });
+      await fs.unlink(modern);
+      expect(await service.shell(undefined, {}, env)).toEqual({
+        shell: "powershell",
+        executable: legacy,
+      });
+      await expect(service.shell("pwsh", {}, env)).rejects.toMatchObject({
+        code: "PROGRAM_NOT_FOUND",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+);
+
 it("uses the saved shell executable and cwd, lets explicit inputs win, and resolves program names through the configured PATH", async () => {
   const ownExecutable = await fs.realpath(process.execPath);
   const extra = path.join(root, "toolchain");
@@ -106,7 +167,7 @@ it("uses the saved shell executable and cwd, lets explicit inputs win, and resol
     expectedRevision: revision,
     schemaRevision,
     settings: {
-      defaultShell: defaultShell({}),
+      defaultShell: process.platform === "win32" ? "powershell" : "sh",
       shellPath: ownExecutable,
       defaultCwd: directory,
       extraPath: [extra],
@@ -128,7 +189,11 @@ it("uses the saved shell executable and cwd, lets explicit inputs win, and resol
     await fixture.runtime.submitUser({
       ...shellCommand,
       operationId: crypto.randomUUID(),
-      args: { ...shellCommand.args, shell: defaultShell({}), cwd: root },
+      args: {
+        ...shellCommand.args,
+        shell: process.platform === "win32" ? "powershell" : "sh",
+        cwd: root,
+      },
     })
   );
   expect(explicit.approval?.details.executable).not.toBe(ownExecutable);
@@ -285,6 +350,13 @@ it("requires explicit session opt-in and trusted chat provenance even with a sav
   };
   await expect(
     fixture.runtime.submitOwnedAgent(command, owner)
+  ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
+  await expect(
+    fixture.runtime.submitAgent({
+      ...command,
+      method: "run_js",
+      args: { script: "console.log(1)" },
+    })
   ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
   const optedIn = fixture.saveAgent({
     toolCallConfig: {

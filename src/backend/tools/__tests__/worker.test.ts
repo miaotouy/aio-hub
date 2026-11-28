@@ -469,19 +469,25 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     await expect(
       running.call("tools.submit", { ...command, args: { text: "{}" } })
     ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+    const jsonFile = path.join(temp, "中文 记录.json");
+    await fs.writeFile(jsonFile, '{"备注":"原值","保留":1}');
+    const script = `const file = Bun.file("中文 记录.json");
+const record: { 备注: string } = await file.json();
+record.备注 = "Bun 后台🙂";
+await Bun.write(file, JSON.stringify(record));
+process.stdout.write(record.备注);`;
     const quick = await client.submit({
       operationId: "quick-process",
       toolId: "process",
-      method: "run",
-      args: {
-        executable: process.execPath,
-        args: ["-e", "process.stdout.write('Bun 后台🙂')"],
-      },
+      method: "run_js",
+      args: { script, cwd: temp },
     });
     const quickPending = await observe(
       () => client.read(quick.id),
       (value) => value.snapshot.status === "waitingApproval"
     );
+    expect(quickPending.snapshot.approval?.details).toMatchObject({ script });
+    expect(JSON.parse(await fs.readFile(jsonFile, "utf8")).备注).toBe("原值");
     await client.resolveApproval({
       taskId: quick.id,
       approvalId: quickPending.snapshot.approval!.id,
@@ -499,6 +505,10 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       result: { stdout: "Bun 后台🙂", exitCode: 0 },
     });
 
+    expect(JSON.parse(await fs.readFile(jsonFile, "utf8"))).toEqual({
+      备注: "Bun 后台🙂",
+      保留: 1,
+    });
     const pidFile = path.join(temp, "owned.pid");
     const activeCommand = {
       operationId: "active-process",

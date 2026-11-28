@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { bunSnippetMethod } from "./process-settings";
 import type { ToolTaskSnapshot } from "./tools";
 
 export const hasFileRecoveryError = (task: ToolTaskSnapshot) =>
@@ -27,7 +28,8 @@ export const FILE_RECOVERY_METHODS = [
 export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
   (task.toolId === "aio-file-operator" &&
     (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method)) ||
-  (task.toolId === "process" && ["run", "shell"].includes(task.method)) ||
+  (task.toolId === "process" &&
+    ["run", "shell", bunSnippetMethod].includes(task.method)) ||
   (task.toolId === "agent-imports" && task.method === "import") ||
   (task.toolId === "agent-copies" && task.method === "copy") ||
   (task.toolId === "agent-preset-assets" && task.method === "import") ||

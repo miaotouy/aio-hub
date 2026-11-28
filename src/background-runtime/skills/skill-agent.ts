@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
-import { defaultShell } from "../host/process-execution";
+import { shellPreference } from "../host/process-execution";
 import { scriptEngines } from "../../shared/runtime/process-settings";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SkillManifest } from "../../shared/skills/types";
@@ -45,7 +45,7 @@ export function skillInstruction(
       : platform === "darwin"
         ? "macos"
         : platform;
-  const shell = defaultShell(settings, platform);
+  const shell = shellPreference(settings, platform);
   const engines = Object.values(scriptEngines).map(({ field, label }) => {
     const command = settings[field];
     return `${label}: ${typeof command === "string" && command ? command.split(/[\\/]/).pop() : "自动检测"}`;

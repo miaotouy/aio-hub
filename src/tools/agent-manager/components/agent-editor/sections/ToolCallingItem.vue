@@ -24,7 +24,7 @@ import {
   requiresExplicitSkillScript,
   usesSkillPageApproval,
 } from "@/shared/skills/agent-access";
-import { needsExplicitShellSessionBinding } from "@/shared/runtime/process-settings";
+import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
 import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
 import { computed, ref, markRaw, inject } from "vue";
@@ -173,14 +173,12 @@ const toggleAutoApprove = () => {
 
 // 方法开关逻辑
 const methodLabel = (method: { name: string; displayName?: string }) =>
-  needsExplicitShellSessionBinding(props.tool.toolId, method.name)
-    ? "会话 Shell"
-    : method.displayName || method.name;
+  method.displayName || method.name;
 const isMethodEnabled = (methodName: string) => {
   const key = `${props.tool.toolId}_${methodName}`;
   return (
     editForm.toolCallConfig?.methodToggles?.[key] ??
-    (!needsExplicitShellSessionBinding(props.tool.toolId, methodName) &&
+    (!needsExplicitProcessBinding(props.tool.toolId, methodName) &&
       !requiresExplicitSkillScript(props.tool.toolId, methodName) &&
       !requiresExplicitMediaMethod(props.tool.toolId, methodName))
   );

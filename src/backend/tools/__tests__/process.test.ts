@@ -123,12 +123,13 @@ it("runs only after approval, preserves argv and artifacts, and excludes inherit
     else process.env[key] = previous;
   }
 });
-it("runs the platform shell with Unicode output and returns its nonzero exit code", async () => {
+it("preserves Unicode through the Windows PowerShell native pipeline and returns the shell exit code", async () => {
   const { waiting } = await pending(
     {
+      ...(process.platform === "win32" ? { shell: "powershell" } : {}),
       script:
         process.platform === "win32"
-          ? "[Console]::Out.Write('你好'); [Console]::Error.Write('错误'); exit 7"
+          ? `$line = '你好' | & '${process.execPath.replace(/'/g, "''")}' -e 'process.stdin.pipe(process.stdout)'; [Console]::Out.Write($line); [Console]::Error.Write('错误'); exit 7`
           : "printf '你好'; printf '错误' >&2; exit 7",
     },
     "shell"

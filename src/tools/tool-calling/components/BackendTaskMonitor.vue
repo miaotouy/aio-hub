@@ -1,6 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import {
+  bunSnippetMethod,
   closeSessionShellMethod,
   sessionShellMethod,
 } from "@/shared/runtime/process-settings";
@@ -64,7 +65,7 @@ const processTask = computed(
   () =>
     sessionTask.value ||
     (selected.value?.toolId === "process" &&
-      (selected.value.method === "run" || selected.value.method === "shell"))
+      ["run", "shell", bunSnippetMethod].includes(selected.value.method))
 );
 const sessionResult = computed(() => {
   const value = selected.value?.result;
@@ -472,7 +473,7 @@ onUnmounted(() => {
               <h5>
                 {{
                   typeof processApproval.script === "string"
-                    ? `完整 ${processApproval.shell} 脚本`
+                    ? `完整 ${processApproval.language ?? processApproval.shell} 脚本`
                     : "命令参数"
                 }}
               </h5>

@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
+import { powerShellUtf8 } from "./process-execution";
 import { posixProcessCommand } from "./posix-process";
 import { ProcessExecutionError, terminateProcessTree } from "./process-runner";
 import { windowsJobCommand } from "./windows-job";
@@ -12,9 +13,7 @@ import type { ShellKind } from "../../shared/runtime/process-settings";
 // Dot-source into the same PowerShell scope. The input is one envelope per command;
 // stdin remains reserved for these envelopes, and no interactive console is attached.
 const bootstrap = String.raw`
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$OutputEncoding = [Console]::OutputEncoding
+${powerShellUtf8}
 $ProgressPreference = 'SilentlyContinue'
 if ($PSVersionTable.PSVersion.Major -ge 7 -and $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 while ($null -ne ($__aioShellLine = [Console]::ReadLine())) {

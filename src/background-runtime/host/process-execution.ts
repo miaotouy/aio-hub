@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { ToolRuntimeError } from "../../backend/tools/types";
-import { canonicalPath } from "./application-files";
 import {
   runCapturedProcess,
   runCapturedProcessBytes,
@@ -39,7 +38,10 @@ const environmentNames = new Set([
   "lc_ctype",
 ]);
 const psFlags = ["-NoLogo", "-NoProfile", "-NonInteractive"];
-const utf8 = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ";
+export const powerShellUtf8 = `[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+`;
 
 export function executionEnvironment(settings: Readonly<ToolArguments>) {
   const env = Object.fromEntries(
@@ -72,19 +74,54 @@ export function executionEnvironment(settings: Readonly<ToolArguments>) {
   return env;
 }
 
-export function defaultShell(
+function configuredShell(
+  settings: Readonly<ToolArguments>
+): ShellKind | undefined {
+  const value = settings.defaultShell;
+  return shellKinds.includes(value as ShellKind)
+    ? (value as ShellKind)
+    : undefined;
+}
+
+function shellForCustomPath(
+  settings: Readonly<ToolArguments>,
+  platform: NodeJS.Platform
+) {
+  const name = path.parse(String(settings.shellPath).trim()).name.toLowerCase();
+  return shellKinds.includes(name as ShellKind)
+    ? (name as ShellKind)
+    : platform === "win32"
+      ? "powershell"
+      : "sh";
+}
+
+export function shellPreference(
   settings: Readonly<ToolArguments>,
   platform = process.platform
-): ShellKind {
-  const value = settings.defaultShell;
-  if (value && shellKinds.includes(value as ShellKind))
-    return value as ShellKind;
-  return platform === "win32" ? "powershell" : "sh";
+) {
+  return (
+    configuredShell(settings) ??
+    (typeof settings.shellPath === "string" && settings.shellPath.trim()
+      ? shellForCustomPath(settings, platform)
+      : platform === "win32"
+        ? "自动（优先 pwsh，其次 Windows PowerShell）"
+        : "sh")
+  );
+}
+
+function pathDirectories(env: Record<string, string>) {
+  const value =
+    Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1] ??
+    "";
+  return value
+    .split(path.delimiter)
+    .map((entry) => entry.replace(/^"|"$/g, ""))
+    .filter((dir) => path.isAbsolute(dir));
 }
 
 export function shellArguments(shell: ShellKind, script: string) {
   if (shell === "powershell" || shell === "pwsh")
-    return [...psFlags, "-Command", utf8 + script];
+    return [...psFlags, "-Command", powerShellUtf8 + script];
   return shell === "bash"
     ? ["--noprofile", "--norc", "-c", script]
     : ["-c", script];
@@ -105,26 +142,28 @@ export class ProcessExecutionService {
           "INVALID_ARGUMENTS",
           "程序路径需为绝对路径或 PATH 中的程序名"
         );
-      const searchPath =
-        Object.entries(env).find(
-          ([name]) => name.toLowerCase() === "path"
-        )?.[1] ?? "";
       const suffixes =
         this.platform === "win32" && !path.extname(value)
           ? [".exe", ".com"]
           : [""];
-      for (const entry of searchPath.split(path.delimiter)) {
-        const directory = entry.replace(/^"|"$/g, "");
-        if (path.isAbsolute(directory))
-          for (const suffix of suffixes)
-            candidates.push(path.join(directory, value + suffix));
-      }
+      for (const dir of pathDirectories(env))
+        for (const suffix of suffixes)
+          candidates.push(path.join(dir, value + suffix));
     }
-    for (const candidate of candidates) {
+    return this.findExecutable(candidates);
+  }
+
+  private async findExecutable(
+    candidates: string[],
+    skip?: (file: string) => boolean
+  ) {
+    for (const candidate of new Set(candidates)) {
+      if (skip?.(candidate)) continue;
       if (this.platform === "win32" && !/\.(exe|com)$/i.test(candidate))
         continue;
       try {
-        const target = await canonicalPath(candidate);
+        const target = await fs.realpath(candidate);
+        if (skip?.(target)) continue;
         if (!(await fs.stat(target)).isFile()) continue;
         await fs.access(target, constants.X_OK);
         return target;
@@ -138,42 +177,101 @@ export class ProcessExecutionService {
     );
   }
 
+  private async interpreter(name: string, env: Record<string, string>) {
+    if (
+      this.platform !== "win32" ||
+      !["bash", "sh", "pwsh", "powershell"].includes(name)
+    )
+      return this.executable(name, env);
+    const dirs = pathDirectories(env);
+    const candidates = dirs.map((dir) => path.join(dir, `${name}.exe`));
+    const add = (base: string | undefined, relative: string) => {
+      if (base && path.isAbsolute(base))
+        candidates.push(path.join(base, relative));
+    };
+    if (name === "bash" || name === "sh") {
+      // Git for Windows normally puts only Git/cmd on PATH. Use its bin wrapper
+      // so MSYSTEM and the Unix tool PATH are initialized for this child only.
+      for (const dir of dirs) {
+        if (
+          path.basename(dir).toLowerCase() === "cmd" &&
+          (await fs.stat(path.join(dir, "git.exe")).then(
+            (s) => s.isFile(),
+            () => false
+          ))
+        )
+          add(path.dirname(dir), `bin/${name}.exe`);
+      }
+      for (const base of [
+        process.env.ProgramFiles,
+        process.env["ProgramFiles(x86)"],
+      ])
+        add(base, `Git/bin/${name}.exe`);
+      add(process.env.LOCALAPPDATA, `Programs/Git/bin/${name}.exe`);
+      return this.findExecutable(candidates, (file) =>
+        /[\\/](?:system32|syswow64|sysnative|windowsapps)[\\/]/i.test(file)
+      );
+    }
+    if (name === "pwsh") add(process.env.ProgramFiles, "PowerShell/7/pwsh.exe");
+    else
+      add(
+        process.env.SystemRoot,
+        "System32/WindowsPowerShell/v1.0/powershell.exe"
+      );
+    return this.findExecutable(candidates);
+  }
+
   async shell(
     explicit: unknown,
     settings: Readonly<ToolArguments>,
     env: Record<string, string>
   ) {
-    const shell = explicit ?? defaultShell(settings, this.platform);
-    if (!shellKinds.includes(shell as ShellKind))
-      throw new ToolRuntimeError(
-        "INVALID_ARGUMENTS",
-        "请选择 powershell、pwsh、sh 或 bash"
-      );
-    const selected = shell as ShellKind;
     const custom =
       explicit === undefined && typeof settings.shellPath === "string"
         ? settings.shellPath.trim()
         : "";
+    const preferred =
+      explicit ??
+      configuredShell(settings) ??
+      (custom ? shellForCustomPath(settings, this.platform) : undefined);
+    if (preferred !== undefined && !shellKinds.includes(preferred as ShellKind))
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        "请选择 powershell、pwsh、sh 或 bash"
+      );
     if (custom && !path.isAbsolute(custom))
       throw new ToolRuntimeError(
         "INVALID_SHELL_PATH",
         "请选择 Shell 可执行文件的绝对路径"
       );
-    const executable = await this.executable(custom || selected, env).catch(
-      (error) => {
+    const choices: ShellKind[] =
+      preferred !== undefined
+        ? [preferred as ShellKind]
+        : this.platform === "win32"
+          ? ["pwsh", "powershell"]
+          : ["sh"];
+    for (const shell of choices) {
+      try {
+        const executable = custom
+          ? await this.executable(custom, env)
+          : await this.interpreter(shell, env);
+        return { shell, executable };
+      } catch (error) {
         if (
-          custom &&
-          error instanceof ToolRuntimeError &&
-          error.code === "PROGRAM_NOT_FOUND"
+          !(error instanceof ToolRuntimeError) ||
+          error.code !== "PROGRAM_NOT_FOUND"
         )
-          throw new ToolRuntimeError(
-            "PROGRAM_NOT_FOUND",
-            "保存的 Shell 路径不可用，请重新选择可执行文件"
-          );
-        throw error;
+          throw error;
       }
+    }
+    throw new ToolRuntimeError(
+      "PROGRAM_NOT_FOUND",
+      custom
+        ? "保存的 Shell 路径不可用，请重新选择可执行文件"
+        : this.platform === "win32" && preferred === "bash"
+          ? "找不到本机 Bash，请安装 Git for Windows 或在执行环境中选择 Bash 可执行文件"
+          : `找不到 ${choices.join(" / ")}，请检查执行环境中的解释器路径`
     );
-    return { shell: selected, executable };
   }
 
   async script(
@@ -202,14 +300,11 @@ export class ProcessExecutionService {
                 ? ["python", "python3"]
                 : ["python3", "python"],
             shell: ["bash", "sh"],
-            powershell:
-              this.platform === "win32"
-                ? ["powershell", "pwsh"]
-                : ["pwsh", "powershell"],
+            powershell: ["pwsh", "powershell"],
           }[engine];
     for (const candidate of candidates) {
       try {
-        const executable = await this.executable(candidate, env);
+        const executable = await this.interpreter(candidate, env);
         return {
           executable,
           args: [

@@ -10,13 +10,14 @@ import {
 import { ProcessExecutionError } from "../../background-runtime/host/process-runner";
 import {
   ProcessExecutionService,
-  defaultShell,
+  shellPreference,
   executionEnvironment,
   shellArguments,
 } from "../../background-runtime/host/process-execution";
 import { processDecision } from "../../shared/runtime/process-permissions";
 import type { ShellKind } from "../../shared/runtime/process-settings";
 import {
+  bunSnippetMethod,
   closeSessionShellMethod,
   processSettingsFields,
   sessionShellMethod,
@@ -188,13 +189,23 @@ export function createProcessTool(
   async function execute(
     args: ToolArguments,
     context: ToolCallContext,
-    shell: boolean
+    method: "run" | "shell" | typeof bunSnippetMethod
   ) {
     context.signal.throwIfAborted();
     const env = executionEnvironment(context.settings);
     let executable: string, argv: string[];
     let shellDetails: { shell: ShellKind; script: string } | undefined;
-    if (shell) {
+    let snippet: string | undefined;
+    if (method === bunSnippetMethod) {
+      snippet = text(args.script, "JS/TS 脚本正文");
+      if (!process.versions.bun)
+        throw new ToolRuntimeError(
+          "BUN_UNAVAILABLE",
+          "此操作需要应用的 Bun 后台"
+        );
+      executable = await execution.executable(process.execPath, env);
+      argv = ["--no-env-file", "--no-install", "--eval", snippet];
+    } else if (method === "shell") {
       const selected = await execution.shell(args.shell, context.settings, env);
       executable = selected.executable;
       shellDetails = {
@@ -257,11 +268,17 @@ export function createProcessTool(
       await context.requestApproval(
         {
           kind: "permission",
-          title: shellDetails ? "运行本机 Shell 脚本" : "运行本机程序",
+          title: snippet
+            ? "运行本机 JS/TS 脚本"
+            : shellDetails
+              ? "运行本机 Shell 脚本"
+              : "运行本机程序",
           details: {
             executable,
             args: argv,
-            ...(shellDetails ?? {}),
+            ...(snippet
+              ? { script: snippet, language: "JS/TS" }
+              : shellDetails),
             cwd,
             timeoutMs,
             maxOutputBytes,
@@ -359,18 +376,18 @@ export function createProcessTool(
             }
           | undefined;
         if (!current) {
-          const name = args.shell ?? defaultShell(context.settings);
-          if (name !== "powershell" && name !== "pwsh")
-            throw new ToolRuntimeError(
-              "SHELL_SESSION_UNSUPPORTED",
-              "会话 Shell 目前支持 Windows PowerShell 或 pwsh；其他解释器可用一次性 Shell"
-            );
           const env = executionEnvironment(context.settings);
           const selected = await execution.shell(
             args.shell,
             context.settings,
             env
           );
+          const name = selected.shell;
+          if (name !== "powershell" && name !== "pwsh")
+            throw new ToolRuntimeError(
+              "SHELL_SESSION_UNSUPPORTED",
+              "会话 Shell 目前支持 Windows PowerShell 或 pwsh；其他解释器可用一次性 Shell"
+            );
           const target = await workingDirectory(args.cwd, context.settings);
           fresh = {
             launch: {
@@ -463,7 +480,16 @@ export function createProcessTool(
     settingsFields: processSettingsFields,
     async getExtraPromptContext(settings, signal) {
       signal.throwIfAborted();
-      return `默认 Shell：${defaultShell(settings)}。默认工作目录：${settings.defaultCwd || applicationPath(root, "workspace")}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
+      const selected = await execution
+        .shell(undefined, settings, executionEnvironment(settings))
+        .catch((error) => {
+          if (error instanceof ToolRuntimeError)
+            return {
+              shell: `${shellPreference(settings)}（${error.message}）`,
+            };
+          throw error;
+        });
+      return `默认 Shell：${selected.shell}。默认工作目录：${settings.defaultCwd || applicationPath(root, "workspace")}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
     },
     async dispose() {
       await sessions.closeAll();
@@ -471,7 +497,7 @@ export function createProcessTool(
     },
     name: "进程与脚本",
     description:
-      "在后台运行本机程序和 Shell；每次执行使用独立进程，审批遵循当前智能体的进程权限。",
+      "在后台运行本机程序和 Shell；外部命令优先按参数数组执行，跨平台脚本优先使用已启用的 JS/TS 方法。",
     methods: [
       {
         timeoutMs: null,
@@ -602,7 +628,26 @@ export function createProcessTool(
         },
         summarizeRequest: (args) =>
           summarizeCommand(args, ["executable", "args", "cwd"]),
-        invoke: (args, context) => execute(args, context, false),
+        invoke: (args, context) => execute(args, context, "run"),
+      },
+      {
+        timeoutMs: null,
+        completionBound: true,
+        metadata: {
+          name: bunSnippetMethod,
+          displayName: "运行 JS/TS 片段",
+          agentCallable: true,
+          approval: "always",
+          returnType: "object",
+          description:
+            "用应用自带的 Bun 在独立进程执行 JavaScript 或 TypeScript。处理 JSON、文本和文件时优先使用；script 直接填写代码，可用顶层 await，通过 console.log 返回输出。",
+          parameters: [
+            { name: "script", type: "string", required: true },
+            ...sharedParameters,
+          ],
+        },
+        summarizeRequest: (args) => summarizeCommand(args, ["script", "cwd"]),
+        invoke: (args, context) => execute(args, context, bunSnippetMethod),
       },
       {
         timeoutMs: null,
@@ -614,7 +659,7 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "每次启动独立的 Shell。省略 shell 时使用已保存的解释器或平台默认值（Windows PowerShell / sh）；宿主路径使用绝对路径。",
+            "每次启动独立的 Shell。省略 shell 时使用已保存的解释器或平台默认值（Windows 优先 pwsh，再用 Windows PowerShell；其他平台用 sh）；Windows 指定 bash 时会自动查找 Git Bash。宿主路径使用绝对路径。",
           parameters: [
             { name: "script", type: "string", required: true },
             { name: "shell", type: "string" },
@@ -623,7 +668,7 @@ export function createProcessTool(
         },
         summarizeRequest: (args) =>
           summarizeCommand(args, ["script", "shell", "cwd"]),
-        invoke: (args, context) => execute(args, context, true),
+        invoke: (args, context) => execute(args, context, "shell"),
       },
     ],
   };

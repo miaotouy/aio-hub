@@ -133,4 +133,4 @@ Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法�
 
 技能工作台与 Agent 的 `skill:system.skill_run_script` 共用「进程与脚本」保存的 JS/TS、Python、Shell 和 PowerShell 引擎。后台按脚本扩展名选择引擎，将脚本路径和字面参数交给共用进程执行服务，工作目录为技能根目录。原有技能授权、取消、超时和 4 MiB 输出上限保留；技能自身的环境变量只注入本次进程。
 
-启动时从旧 Skill 配置补齐未设置的共享引擎路径；旧字段仅供兼容迁移。技能管理的扫描设置提供「配置脚本引擎」入口。通用进程权限只影响 `process.run` 和 `process.shell`；技能 Agent 方法继续按已绑定技能和 `scripts/` 索引校验，等待审批结束后重新读取启用状态。
+启动时从旧 Skill 配置补齐未设置的共享引擎路径；旧字段仅供兼容迁移。技能管理的扫描设置提供「配置脚本引擎」入口。通用进程权限适用于 `process.run`、`process.run_js` 和 `process.shell`；技能 Agent 方法继续按已绑定技能和 `scripts/` 索引校验，等待审批结束后重新读取启用状态。

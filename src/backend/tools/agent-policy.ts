@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { needsExplicitShellSessionBinding } from "../../shared/runtime/process-settings";
+import { needsExplicitProcessBinding } from "../../shared/runtime/process-settings";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
   type DecisionArbitrationConfig,
@@ -256,7 +256,7 @@ export function isAgentMethodEnabled(
 ) {
   return (
     policy.methodToggles?.[`${toolId}_${method}`] ??
-    (!needsExplicitShellSessionBinding(toolId, method) &&
+    (!needsExplicitProcessBinding(toolId, method) &&
       !requiresExplicitSkillScript(toolId, method) &&
       !requiresExplicitMediaMethod(toolId, method))
   );

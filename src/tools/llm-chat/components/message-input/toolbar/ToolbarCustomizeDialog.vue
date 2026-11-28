@@ -17,6 +17,7 @@ import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { INPUT_TOOLBAR_ACTIONS } from "./inputToolbarActions";
 import { INPUT_TOOLBAR_STATUSES } from "./inputToolbarStatuses";
 import {
+  createBalancedToolbarLayout,
   createCompactToolbarLayout,
   createFullToolbarLayout,
   normalizeInputToolbarLayout,
@@ -447,15 +448,16 @@ async function save() {
           <el-button
             size="small"
             :disabled="saving"
-            data-testid="chat-toolbar-layout-full"
-            @click="draft = createFullToolbarLayout()"
-            >完整布局</el-button
+            data-testid="chat-toolbar-layout-balanced"
+            @click="draft = createBalancedToolbarLayout()"
+            >均衡布局</el-button
           >
           <el-button
             size="small"
             :disabled="saving"
-            @click="draft = createCompactToolbarLayout()"
-            >恢复默认</el-button
+            data-testid="chat-toolbar-layout-full"
+            @click="draft = createFullToolbarLayout()"
+            >完整布局</el-button
           >
         </div>
         <div class="confirm-actions">

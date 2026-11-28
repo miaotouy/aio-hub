@@ -61,6 +61,19 @@ export function createCompactToolbarLayout(): InputToolbarLayout {
   };
 }
 
+export function createBalancedToolbarLayout(): InputToolbarLayout {
+  const layout = createCompactToolbarLayout();
+  layout.pinnedActionIds.push(
+    "new-session",
+    "sessions",
+    "tool-settings",
+    "expand",
+    "convert-paths",
+    "input-settings"
+  );
+  return layout;
+}
+
 export function createLegacyToolbarLayout(): InputToolbarLayout {
   return {
     version: INPUT_TOOLBAR_LAYOUT_VERSION,

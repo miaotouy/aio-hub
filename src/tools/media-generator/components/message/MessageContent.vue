@@ -45,6 +45,7 @@ import AttachmentCard from "@/tools/llm-chat/components/AttachmentCard.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import LlmThinkNode from "@/tools/rich-text-renderer/components/nodes/LlmThinkNode.vue";
 import { customMessage } from "@/utils/customMessage";
+import MediaSourceLinks from "../MediaSourceLinks.vue";
 
 interface Props {
   message: MediaMessage;
@@ -422,7 +423,7 @@ const generationMetaForRenderer = computed(() => {
         </div>
         <div v-else-if="task.status === 'error'" class="status-error">
           <AlertCircle :size="20" />
-          <span class="error-text">生成失败: {{ task.error }}</span>
+          <span class="error-text">{{ task.error || "生成失败" }}</span>
           <el-button
             @click="copyError"
             class="error-copy-btn"
@@ -436,6 +437,15 @@ const generationMetaForRenderer = computed(() => {
         <div v-else-if="task.status === 'cancelled'" class="status-cancelled">
           <XCircle :size="20" />
           <span>任务已取消</span>
+        </div>
+        <div
+          v-if="task.status === 'error' && task.mediaAssetRetry"
+          class="import-recovery-actions"
+        >
+          <el-button size="small" @click="store.retryTaskAssetImport(task.id)"
+            >重试入库</el-button
+          >
+          <MediaSourceLinks :source="task.mediaAssetRetry" />
         </div>
       </div>
 
@@ -695,6 +705,13 @@ const generationMetaForRenderer = computed(() => {
   font-size: 14px;
   min-width: 0;
   width: 100%;
+}
+
+.import-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .error-text {

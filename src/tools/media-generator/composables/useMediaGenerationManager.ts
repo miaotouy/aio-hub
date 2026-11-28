@@ -51,6 +51,7 @@ import type {
 } from "../types";
 import type {
   MediaGenerationOptions,
+  LlmResponse,
   MediaProgressUpdate,
   LlmMessage,
   LlmMessageContent,
@@ -58,7 +59,12 @@ import type {
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import type { Asset } from "@/types/asset-management";
 import { storeGeneratedMedia } from "../services/storeGeneratedMedia";
-import type { MediaAssetOutput } from "../../../shared/runtime/media-generation";
+import {
+  isRemoteMediaUrl,
+  MediaAssetImportError,
+  type MediaAssetOutput,
+  type MediaAssetResult,
+} from "../../../shared/runtime/media-generation";
 
 const logger = createModuleLogger("media-generator/manager");
 const errorHandler = createModuleErrorHandler("media-generator/manager");
@@ -142,6 +148,115 @@ export function useMediaGenerationManager() {
     buildXaiSizeParams,
   } = useMediaGenParamRules();
   const isGenerating = computed(() => activeTaskCount.value > 0);
+
+  const buildAssetOutput = (
+    task: MediaTask,
+    config?: MediaGenerationConfig
+  ): MediaAssetOutput => {
+    const downloadTimeout = normalizeMediaAssetDownloadTimeout(
+      config?.assetDownloadTimeout
+    );
+    const profile = userProfileStore.globalProfile;
+    const writeTags = config?.metadataWrite;
+    return {
+      taskId: task.id,
+      type: task.type,
+      downloadTimeout,
+      ...(writeTags?.enabled
+        ? {
+            tags: {
+              author: writeTags.includeUserAsAuthor
+                ? profile?.displayName?.trim() || profile?.name?.trim()
+                : undefined,
+              includePromptComment: writeTags.includePromptComment,
+              includeModelInfo: writeTags.includeModelInfo,
+            },
+          }
+        : {}),
+    };
+  };
+
+  const importInWorkbench = (
+    task: MediaTask,
+    output: MediaAssetOutput,
+    response: LlmResponse,
+    signal: AbortSignal
+  ) =>
+    storeGeneratedMedia(
+      { ...task.input, output },
+      response,
+      {
+        download: (url, signal) =>
+          fetchAsArrayBuffer(url, signal, output.downloadTimeout),
+        importBytes: importAssetFromBytes,
+        writeDerived: persistDerivedData,
+        logger,
+      },
+      signal
+    );
+
+  const completeTask = (taskId: string, result: MediaAssetResult) =>
+    taskManager.updateTaskStatus(taskId, "completed", {
+      statusText: "生成完成",
+      progress: 100,
+      error: undefined,
+      mediaAssetRetry: undefined,
+      resultAssetIds: result.assetIds,
+      resultAssets: result.assets,
+      resultAssetId: result.assetIds[0],
+      resultAsset: result.assets[0],
+    });
+
+  const retryAssetImport = async (
+    taskId: string,
+    config?: MediaGenerationConfig
+  ) => {
+    const task = taskManager.getTask(taskId);
+    const source = task?.mediaAssetRetry;
+    if (
+      task?.status !== "error" ||
+      !source ||
+      activeAbortControllers.has(taskId)
+    )
+      return;
+    const controller = new AbortController();
+    activeAbortControllers.set(taskId, controller);
+    activeTaskCount.value++;
+    taskManager.updateTaskStatus(taskId, "processing", {
+      statusText: "正在重试入库…",
+      progress: 90,
+      error: undefined,
+    });
+    try {
+      const output = buildAssetOutput(task, config);
+      const result = await importInWorkbench(
+        task,
+        output,
+        {
+          content: "",
+          ...source,
+          images: source.images.filter((item) => isRemoteMediaUrl(item.url)),
+          videos: source.videos.filter((item) => isRemoteMediaUrl(item.url)),
+          audios: source.audios.filter((item) => isRemoteMediaUrl(item.url)),
+        },
+        controller.signal
+      );
+      controller.signal.throwIfAborted();
+      completeTask(taskId, result);
+    } catch (error) {
+      taskManager.updateTaskStatus(taskId, "error", {
+        statusText: "入库失败",
+        error: controller.signal.aborted
+          ? "已取消入库"
+          : error instanceof Error
+            ? error.message
+            : "媒体入库失败",
+      });
+    } finally {
+      activeAbortControllers.delete(taskId);
+      activeTaskCount.value--;
+    }
+  };
 
   const resolveModelSelection = (
     profileId: string | undefined,
@@ -460,7 +575,6 @@ export function useMediaGenerationManager() {
   ) => {
     const taskId = task.id;
     const options = task.input.params as any;
-    const type = task.type;
 
     const controller = new AbortController();
     activeAbortControllers.set(taskId, controller);
@@ -697,27 +811,7 @@ export function useMediaGenerationManager() {
         });
       }
 
-      const downloadTimeout = normalizeMediaAssetDownloadTimeout(
-        config?.assetDownloadTimeout
-      );
-      const profile = userProfileStore.globalProfile;
-      const writeTags = config?.metadataWrite;
-      const output: MediaAssetOutput = {
-        taskId,
-        type,
-        downloadTimeout,
-        ...(writeTags?.enabled
-          ? {
-              tags: {
-                author: writeTags.includeUserAsAuthor
-                  ? profile?.displayName?.trim() || profile?.name?.trim()
-                  : undefined,
-                includePromptComment: writeTags.includePromptComment,
-                includeModelInfo: writeTags.includeModelInfo,
-              },
-            }
-          : {}),
-      };
+      const output = buildAssetOutput(task, config);
       const response = await sendRequest(
         {
           ...finalOptions,
@@ -739,27 +833,9 @@ export function useMediaGenerationManager() {
       }
       const result =
         response.generatedAssets ??
-        (await storeGeneratedMedia(
-          { ...task.input, output },
-          response,
-          {
-            download: (url, signal) =>
-              fetchAsArrayBuffer(url, signal, downloadTimeout),
-            importBytes: importAssetFromBytes,
-            writeDerived: persistDerivedData,
-            logger,
-          },
-          controller.signal
-        ));
+        (await importInWorkbench(task, output, response, controller.signal));
       controller.signal.throwIfAborted();
-      taskManager.updateTaskStatus(taskId, "completed", {
-        statusText: "生成完成",
-        progress: 100,
-        resultAssetIds: result.assetIds,
-        resultAssets: result.assets,
-        resultAssetId: result.assetIds[0],
-        resultAsset: result.assets[0],
-      });
+      completeTask(taskId, result);
     } catch (error: any) {
       if (error.name === "AbortError") {
         taskManager.updateTaskStatus(taskId, "cancelled", {
@@ -770,7 +846,12 @@ export function useMediaGenerationManager() {
       }
       taskManager.updateTaskStatus(taskId, "error", {
         error: error.message || String(error),
-        statusText: "生成失败",
+        statusText:
+          error instanceof MediaAssetImportError ? "入库失败" : "生成失败",
+        mediaAssetRetry:
+          error instanceof MediaAssetImportError
+            ? error.mediaAssetRetry
+            : undefined,
       });
       errorHandler.handle(error, {
         userMessage: "媒体生成失败",
@@ -1085,6 +1166,7 @@ export function useMediaGenerationManager() {
     activeTaskCount: computed(() => activeTaskCount.value),
     buildTask,
     executeGeneration,
+    retryAssetImport,
     startGenerationWithTask,
     abort,
     abortTask,

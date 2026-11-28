@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, it, vi } from "vitest";
+import { storeGeneratedMedia } from "../src/tools/media-generator/services/storeGeneratedMedia";
 import { ChannelTaskRuntime } from "../src/background-runtime/channel-tasks";
 import { createBackgroundChannelClient } from "../src/services/background-channel-client";
 import type { BackgroundChannelClientPorts } from "../src/services/background-channel-client";
@@ -15,7 +16,10 @@ afterEach(async () => {
 });
 const secret = "fixture-explicit-key";
 function fixture(
-  limits: ConstructorParameters<typeof ChannelTaskRuntime>[1] = {}
+  limits: ConstructorParameters<typeof ChannelTaskRuntime>[1] = {},
+  importGeneratedMedia?: ConstructorParameters<
+    typeof ChannelTaskRuntime
+  >[0]["importGeneratedMedia"]
 ) {
   let resolve!: (value: LlmResponse) => void, reject!: (error: unknown) => void;
   const output = new Promise<LlmResponse>((yes, no) => {
@@ -49,7 +53,7 @@ function fixture(
     dispose: vi.fn(async () => {}),
   };
   const runtime = new ChannelTaskRuntime(
-    { createScope: async () => scope },
+    { createScope: async () => scope, importGeneratedMedia },
     limits
   );
   runtimes.push(runtime);
@@ -118,6 +122,60 @@ function fixture(
     sendRequest,
   };
 }
+
+it("returns original HTTP image addresses in a failed import receipt", async () => {
+  const fixtureUrl = "https://cdn.fixture.invalid/image.webp?token=one%2Ftwo";
+  const f = fixture({}, (output, options, response, signal) =>
+    storeGeneratedMedia(
+      {
+        output,
+        prompt: options.prompt ?? "",
+        modelId: options.modelId,
+        profileId: options.profileId,
+        params: {},
+      },
+      response,
+      {
+        download: async () => {
+          throw Error("unavailable");
+        },
+        importBytes: async () => {
+          throw Error("unavailable");
+        },
+        writeDerived: vi.fn(),
+        logger: { warn: vi.fn() },
+      },
+      signal
+    )
+  );
+  const client = createBackgroundChannelClient({
+    ...f.ports,
+    call: async (method, payload) => {
+      const value = await f.ports.call(method, payload);
+      return method === "channels.read"
+        ? JSON.parse(JSON.stringify(value))
+        : value;
+    },
+  });
+  const generation = client.sendRequest(
+    { ...f.options, stream: false },
+    { type: "image", taskId: "failed-import" }
+  );
+  const failed = expect(generation).rejects.toMatchObject({
+    code: "MEDIA_IMPORT_FAILED",
+    mediaAssetRetry: { images: [{ url: fixtureUrl, mimeType: "image/webp" }] },
+  });
+  await f.ready();
+  f.resolve({
+    content: "",
+    images: [
+      { url: fixtureUrl, mimeType: "image/webp" },
+      { b64_json: "AQID" },
+      { url: "file:///private.png" },
+    ],
+  });
+  await failed;
+});
 
 // A lost acknowledgement must reconcile the same accepted task, with credentials represented only by saved-key references.
 it("reconciles uncertain submit once and resolves a saved explicit key inside the owner", async () => {

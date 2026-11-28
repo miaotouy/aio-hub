@@ -8,11 +8,16 @@ import type {
 import type {
   MediaAssetOutput,
   MediaAssetResult,
+  MediaAssetRetry,
 } from "../../../shared/runtime/media-generation";
 import { embedMetadata } from "../../../utils/generatedMediaMetadataWriter";
 import { writeStandardMediaMetadata } from "../../../utils/standardMediaMetadataWriter";
 import { waitForOwnerOperation } from "../../../utils/waitForOwnerOperation";
-import { normalizeMediaAssetDownloadTimeout } from "../../../shared/runtime/media-generation";
+import {
+  isRemoteMediaUrl,
+  MediaAssetImportError,
+  normalizeMediaAssetDownloadTimeout,
+} from "../../../shared/runtime/media-generation";
 
 interface MediaAssetInput {
   output: MediaAssetOutput;
@@ -70,6 +75,8 @@ export async function storeGeneratedMedia(
         : "响应中没有媒体资产"
     );
 
+  const importFailure = (message: string) =>
+    new MediaAssetImportError(message, getMediaAssetRetry(response));
   const { taskId, type, tags } = input.output;
   const downloadTimeout = normalizeMediaAssetDownloadTimeout(
     input.output.downloadTimeout
@@ -170,12 +177,43 @@ export async function storeGeneratedMedia(
     }, stage);
   } catch (error) {
     signal.throwIfAborted();
-    if (timeout.aborted) throw new Error("生成资产入库超时");
-    throw error;
+    // If some assets already made it into the catalog, return those and avoid
+    // offering to re-import the entire batch.
+    if (!assets.length) {
+      throw importFailure(
+        timeout.aborted
+          ? "生成资产入库超时"
+          : error instanceof Error
+            ? error.message
+            : "生成资产入库失败"
+      );
+    }
   }
   if (!assets.length)
-    throw new Error("生成已返回媒体结果，但所有媒体文件入库失败");
+    throw importFailure("生成已返回媒体结果，但所有媒体文件入库失败");
   return { assets, assetIds: assets.map((asset) => asset.id) };
+}
+
+function getMediaAssetRetry(
+  response: LlmResponse
+): MediaAssetRetry | undefined {
+  const images = (response.images ?? []).flatMap(({ url, mimeType }) =>
+    isRemoteMediaUrl(url) ? [{ url, mimeType }] : []
+  );
+  const videos = (response.videos ?? []).flatMap(({ url }) =>
+    isRemoteMediaUrl(url) ? [{ url }] : []
+  );
+  const audios = (response.audios ?? []).flatMap(({ url, format }) =>
+    isRemoteMediaUrl(url) ? [{ url, format }] : []
+  );
+  if (images.length + videos.length + audios.length === 0) return;
+  return {
+    images,
+    videos,
+    audios,
+    seed: response.seed,
+    revisedPrompt: response.revisedPrompt,
+  };
 }
 
 function parseDataUrl(

@@ -41,6 +41,40 @@ export interface MediaAssetResult {
   assetIds: string[];
 }
 
+/** URL-backed results that can be downloaded again without calling the model. */
+export interface MediaAssetRetry {
+  images: { url: string; mimeType?: string }[];
+  videos: { url: string }[];
+  audios: { url: string; format?: string }[];
+  seed?: number;
+  revisedPrompt?: string;
+}
+
+export class MediaAssetImportError extends Error {
+  readonly code = "MEDIA_IMPORT_FAILED";
+
+  constructor(
+    message: string,
+    readonly mediaAssetRetry?: MediaAssetRetry
+  ) {
+    super(message);
+  }
+}
+
+export function isRemoteMediaUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 120_000;
 export const MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 10_000;
 export const MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 1_200_000;

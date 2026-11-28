@@ -123,6 +123,8 @@ export interface MediaTask {
   statusText?: string;
   /** 错误信息 */
   error?: string;
+  /** 入库失败后可重新下载的原始媒体地址 */
+  mediaAssetRetry?: import("../../shared/runtime/media-generation").MediaAssetRetry;
 
   /** 结果关联 */
   /** 生成成功后的资产ID列表 */

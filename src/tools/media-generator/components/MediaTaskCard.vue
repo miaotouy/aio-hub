@@ -33,6 +33,7 @@ import {
   AlertCircle,
   XCircle,
   RefreshCcw,
+  RotateCw,
   Download,
   ImagePlus,
   Trash2 as TrashIcon,
@@ -48,6 +49,7 @@ import { useAssetManager } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
+import MediaSourceLinks from "./MediaSourceLinks.vue";
 
 const props = defineProps<{
   task: MediaTask;
@@ -690,9 +692,15 @@ const openFileDirectory = async () => {
                 :show-after="300"
               >
                 <span class="error-msg clickable" @click="showFullError">
-                  {{ task.error || "生成失败" }}
+                  {{
+                    task.mediaAssetRetry ? "入库失败" : task.error || "生成失败"
+                  }}
                 </span>
               </el-tooltip>
+              <MediaSourceLinks
+                v-if="task.mediaAssetRetry"
+                :source="task.mediaAssetRetry"
+              />
             </div>
           </template>
 
@@ -732,6 +740,16 @@ const openFileDirectory = async () => {
             @click="emit('cancel', task.id)"
           />
         </el-tooltip>
+        <el-button
+          v-if="task.status === 'error' && task.mediaAssetRetry"
+          :icon="RotateCw"
+          size="small"
+          type="primary"
+          plain
+          class="retry-import-button"
+          @click="store.retryTaskAssetImport(task.id)"
+          >重试入库</el-button
+        >
         <el-tooltip
           content="重新生成（填充提示词与参考图到输入框）"
           placement="top"
@@ -740,6 +758,7 @@ const openFileDirectory = async () => {
             :icon="RefreshCcw"
             circle
             size="small"
+            aria-label="重新生成"
             @click="emit('retry', task)"
           />
         </el-tooltip>
@@ -1006,7 +1025,7 @@ const openFileDirectory = async () => {
   flex-shrink: 0;
 }
 
-.task-card-list .actions :deep(.el-button) {
+.task-card-list .actions :deep(.el-button.is-circle) {
   width: 26px;
   height: 26px;
   margin-left: 0;
@@ -1480,6 +1499,10 @@ const openFileDirectory = async () => {
 .actions {
   display: flex;
   gap: 6px;
+}
+
+.retry-import-button {
+  margin-left: 0;
 }
 
 .is-loading {

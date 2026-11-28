@@ -43,7 +43,10 @@ import type {
 import type { LlmProfile } from "../types/llm-profiles";
 import { hashApiKey } from "../utils/llm-secret/apiKeyHash";
 import { createChannelDiagnosticReceiver } from "./channel-diagnostic-receiver";
-import type { MediaAssetOutput } from "../shared/runtime/media-generation";
+import {
+  MediaAssetImportError,
+  type MediaAssetOutput,
+} from "../shared/runtime/media-generation";
 
 export interface BackgroundChannelClientPorts {
   call<T>(method: string, payload: unknown): Promise<T>;
@@ -374,25 +377,30 @@ export function createBackgroundChannelClient(
               );
             if (state.error) {
               const error =
-                state.error.code === "TASK_CANCELLED"
-                  ? Object.assign(Error(state.error.message), {
-                      name: "AbortError",
-                    })
-                  : state.error.code === "TASK_TIMEOUT"
-                    ? new TimeoutError(state.error.message)
-                    : state.error.status !== undefined
-                      ? state.error.proxyGenerated
-                        ? new LlmProxyError(
-                            state.error.message,
-                            state.error.status,
-                            ""
-                          )
-                        : new LlmApiError(
-                            state.error.message,
-                            state.error.status,
-                            ""
-                          )
-                      : Error(state.error.message);
+                state.error.code === "MEDIA_IMPORT_FAILED"
+                  ? new MediaAssetImportError(
+                      state.error.message,
+                      state.error.mediaAssetRetry
+                    )
+                  : state.error.code === "TASK_CANCELLED"
+                    ? Object.assign(Error(state.error.message), {
+                        name: "AbortError",
+                      })
+                    : state.error.code === "TASK_TIMEOUT"
+                      ? new TimeoutError(state.error.message)
+                      : state.error.status !== undefined
+                        ? state.error.proxyGenerated
+                          ? new LlmProxyError(
+                              state.error.message,
+                              state.error.status,
+                              ""
+                            )
+                          : new LlmApiError(
+                              state.error.message,
+                              state.error.status,
+                              ""
+                            )
+                        : Error(state.error.message);
               throw Object.assign(error, {
                 ...(state.error.name &&
                 state.error.code !== "TASK_TIMEOUT" &&

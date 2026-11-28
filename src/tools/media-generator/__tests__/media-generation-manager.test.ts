@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
+import { fetch as downloadMedia } from "@/platform/native/http";
 import type { MediaTask } from "../types";
 
 const { sendRequest, mockProfiles, importAssetFromBytes, desktop } = vi.hoisted(
@@ -251,6 +252,50 @@ describe("media generation queue", () => {
       resultAsset: asset,
     });
     expect(importAssetFromBytes).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed download in place and only calls the model once", async () => {
+    const task = makeTask("retry-remote-image");
+    const taskManager = useMediaTaskManager();
+    taskManager.addTask(task);
+    const url = "https://cdn.example.test/draw.webp?token=one%2Ftwo";
+    const asset = {
+      id: "retried-image",
+      type: "image",
+      mimeType: "image/webp",
+    };
+    sendRequest.mockReset().mockResolvedValue({
+      images: [{ url, mimeType: "image/webp" }],
+    });
+    vi.mocked(downloadMedia)
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])));
+    importAssetFromBytes.mockReset().mockResolvedValue(asset);
+
+    const manager = useMediaGenerationManager();
+    await manager.executeGeneration(task);
+    expect(taskManager.getTask(task.id)).toMatchObject({
+      status: "error",
+      mediaAssetRetry: { images: [{ url, mimeType: "image/webp" }] },
+    });
+    await manager.retryAssetImport(task.id);
+    expect(taskManager.getTask(task.id)).toMatchObject({
+      status: "error",
+      mediaAssetRetry: { images: [{ url }] },
+    });
+    await manager.retryAssetImport(task.id);
+    expect(taskManager.getTask(task.id)).toMatchObject({
+      status: "completed",
+      error: undefined,
+      mediaAssetRetry: undefined,
+      resultAssetIds: [asset.id],
+    });
+    expect(
+      vi.mocked(downloadMedia).mock.calls.map(([address]) => address)
+    ).toEqual([url, url, url]);
+    expect(sendRequest).toHaveBeenCalledOnce();
+    expect(importAssetFromBytes).toHaveBeenCalledOnce();
   });
 
   it("imports encoded image results with their returned MIME-derived extension", async () => {

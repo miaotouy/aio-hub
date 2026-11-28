@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { MediaAssetImportError } from "../shared/runtime/media-generation";
 import { callTaskContext, type CallContext } from "../shared/runtime/call-logs";
 import { RepositoryOwnerScope } from "../shared/runtime/repository-owner";
 import type { createMediaAssetImporter } from "./media-generation";
@@ -1024,8 +1025,8 @@ export class ChannelTaskRuntime {
           };
         } catch (error) {
           signal.throwIfAborted();
-          throw new ChannelTaskError(
-            "MEDIA_IMPORT_FAILED",
+          if (error instanceof MediaAssetImportError) throw error;
+          throw new MediaAssetImportError(
             error instanceof Error ? error.message : "生成资产入库失败"
           );
         }
@@ -1147,27 +1148,32 @@ export class ChannelTaskRuntime {
         }
         detail = current.cause;
       }
+      const knownFailure =
+        cause instanceof ChannelTaskError ||
+        cause instanceof ModelPreferencesError ||
+        cause instanceof MediaAssetImportError
+          ? cause
+          : undefined;
       task.error = {
         ...errorFields,
-        code:
-          cause instanceof ChannelTaskError ||
-          cause instanceof ModelPreferencesError
-            ? cause.code
-            : status === "cancelled"
-              ? "TASK_CANCELLED"
-              : isTimeoutError(cause, signal)
-                ? "TASK_TIMEOUT"
-                : (errorFields.code ?? "CHANNEL_REQUEST_FAILED"),
-        message:
-          cause instanceof ChannelTaskError ||
-          cause instanceof ModelPreferencesError
-            ? cause.message
-            : status === "cancelled"
-              ? "请求已取消"
-              : isTimeoutError(cause, signal)
-                ? "模型请求超时，请稍后重试"
-                : (errorFields.message ??
-                  "模型请求失败，请检查渠道配置和服务状态"),
+        ...(cause instanceof MediaAssetImportError && cause.mediaAssetRetry
+          ? { mediaAssetRetry: cause.mediaAssetRetry }
+          : {}),
+        code: knownFailure
+          ? knownFailure.code
+          : status === "cancelled"
+            ? "TASK_CANCELLED"
+            : isTimeoutError(cause, signal)
+              ? "TASK_TIMEOUT"
+              : (errorFields.code ?? "CHANNEL_REQUEST_FAILED"),
+        message: knownFailure
+          ? knownFailure.message
+          : status === "cancelled"
+            ? "请求已取消"
+            : isTimeoutError(cause, signal)
+              ? "模型请求超时，请稍后重试"
+              : (errorFields.message ??
+                "模型请求失败，请检查渠道配置和服务状态"),
         retryable: false,
       };
       executionError ??= error;

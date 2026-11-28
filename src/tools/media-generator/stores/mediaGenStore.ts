@@ -278,6 +278,16 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     }
   };
 
+  const retryTaskAssetImport = async (taskId: string) => {
+    const { useMediaGenerationManager } =
+      await import("../composables/useMediaGenerationManager");
+    await useMediaGenerationManager().retryAssetImport(taskId, {
+      assetDownloadTimeout:
+        settings.value.requestSettings?.assetDownloadTimeout,
+      metadataWrite: settings.value.metadataWrite,
+    });
+  };
+
   /**
    * 添加新任务 (仅用于节点追踪，不再负责创建节点)
    * @deprecated 推荐使用 submitTaskInSession 或直接操作 TaskManager
@@ -634,6 +644,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     openTaskResult,
     addTask,
     updateTaskStatus,
+    retryTaskAssetImport,
     getTask: taskManager.getTask,
     removeTask,
     deleteMessage: (id: string) => removeTask(id),

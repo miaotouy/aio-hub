@@ -13,7 +13,10 @@ import type {
 import type { ModelScopeOptions } from "../llm-apis/execution/modelServices";
 import type { BackgroundJsRuntimeError } from "./protocol";
 import type { CallTaskContext } from "../shared/runtime/call-logs";
-import type { MediaAssetOutput } from "../shared/runtime/media-generation";
+import type {
+  MediaAssetOutput,
+  MediaAssetRetry,
+} from "../shared/runtime/media-generation";
 
 /** Local desktop channel tasks. Credentials and diagnostic callbacks use separate capabilities. */
 export type ChannelTaskChatOptions = Omit<
@@ -106,6 +109,7 @@ export type ChannelTaskSnapshot = {
   mediaProgress?: MediaProgressUpdate;
 };
 export type ChannelTaskFailure = BackgroundJsRuntimeError & {
+  mediaAssetRetry?: MediaAssetRetry;
   channelExecution?: ChannelExecution;
   name?: string;
   status?: number;

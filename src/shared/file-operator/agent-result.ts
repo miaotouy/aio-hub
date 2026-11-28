@@ -32,9 +32,13 @@ export function presentFileOperationResult(
     result.success ? result.message : "操作失败：" + result.message,
   ];
   if (result.success && data) {
+    if (typeof data.contentHash === "string")
+      lines.push("文件版本（contentHash）：" + data.contentHash);
     if (typeof data.content === "string") {
       if (typeof data.size === "number")
         lines.push("文件大小：" + size(data.size));
+      if (typeof data.pageCount === "number")
+        lines.push("总页数：" + data.pageCount);
       if (data.lineRange) {
         const range = data.lineRange;
         lines.push(
@@ -91,8 +95,11 @@ export function presentFileOperationResult(
           )
         );
     } else if (Array.isArray(data.hits)) {
-      if (context.directoryPath)
-        lines.push("搜索目录：" + context.directoryPath);
+      const directoryPath =
+        typeof data.directoryPath === "string"
+          ? data.directoryPath
+          : context.directoryPath;
+      if (directoryPath) lines.push("搜索目录：" + directoryPath);
       if (!data.hits.length) lines.push("未找到匹配项。");
       else
         lines.push(
@@ -110,6 +117,11 @@ export function presentFileOperationResult(
               " |"
           )
         );
+      if (data.truncated === true)
+        lines.push(
+          "",
+          `已返回前 ${data.hits.length} 项，还有更多匹配。可缩小搜索范围，或提高 maxResults。`
+        );
     } else if (data.metadata) {
       const metadata = data.metadata;
       lines.push("类型：" + (metadata.isDir ? "目录" : "文件"));
@@ -118,13 +130,37 @@ export function presentFileOperationResult(
         "修改时间：" + date(metadata.modified),
         "创建时间：" + date(metadata.created)
       );
+    } else if (typeof data.exists === "boolean") {
+      lines.push(data.exists ? "路径存在。" : "路径不存在。");
     } else if (data.mimeType) {
       lines.push("媒体类型：" + data.mimeType, "大小：" + size(data.size));
+    } else if (
+      typeof data.sourcePath === "string" &&
+      typeof data.targetPath === "string"
+    ) {
+      if (
+        !result.message.includes(data.sourcePath) ||
+        !result.message.includes(data.targetPath)
+      )
+        lines.push(
+          "源路径：" + data.sourcePath,
+          "目标路径：" + data.targetPath
+        );
     } else if (
       typeof data.path === "string" &&
       !result.message.includes(data.path)
     ) {
       lines.push("路径：" + data.path);
+    }
+    if (
+      Array.isArray(data.matchRange) &&
+      typeof data.matchRange[0] === "number" &&
+      typeof data.matchRange[1] === "number"
+    ) {
+      const [start, end] = data.matchRange;
+      lines.push(
+        `修改前的匹配行：${start === end ? start : `${start}–${end}`}`
+      );
     }
     if (Array.isArray(data.warnings) && data.warnings.length) {
       lines.push(

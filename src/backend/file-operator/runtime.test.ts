@@ -9,6 +9,7 @@ import { createFileOperatorTool, type FileOperatorPorts } from "./runtime";
 import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import type { ToolArguments } from "../../shared/runtime/tools";
+import { stringifyToolResult } from "../../utils/toolResult";
 let root: string,
   allowed: string,
   policy: ContextFilePolicy,
@@ -89,12 +90,21 @@ it("writes, appends in one owner lane, reads literal ranges and protects an exis
 it("applies the shared search/replace algorithm with CRLF preservation and rejects stale content versions", async () => {
   await fs.writeFile(file("notes.md"), "# title\r\noriginal\r\n");
   const read = await invoke("read_file", { path: file("notes.md") });
+  const expectedContentHash = stringifyToolResult(read).match(
+    /^文件版本（contentHash）：([a-f0-9]{64})$/m
+  )?.[1];
+  if (!expectedContentHash)
+    throw new Error("read_file did not return a content version to the agent");
+  expect(expectedContentHash).toBe(read.data.contentHash);
   const applied = await invoke("apply_diff", {
     path: file("notes.md"),
     search: "original\n",
     replace: "replacement\n",
-    expectedContentHash: read.data.contentHash,
+    expectedContentHash,
   });
+  const reply = stringifyToolResult(applied);
+  expect(reply).toContain("修改前的匹配行：2–3");
+  expect(reply).toContain(applied.data.contentHash);
   expect(applied.data).toMatchObject({
     strategy: "exact",
     confidence: 1,
@@ -189,11 +199,17 @@ it("filters blocked or unapproved descendants in directory reads and bounded rec
   });
   expect(search.data.hits).toHaveLength(1);
   expect(search.data.hits[0].name).toBe("visible.txt");
+  expect(search.data.truncated).toBe(true);
+  expect(stringifyToolResult(search)).toContain(`搜索目录：${allowed}`);
+  expect(stringifyToolResult(search)).toContain("还有更多匹配");
   const all = await invoke("search_files", {
     directoryPath: allowed,
     pattern: "txt",
     recursive: true,
+    maxResults: 2,
   });
+  expect(all.data.truncated).toBe(false);
+  expect(stringifyToolResult(all)).not.toContain("还有更多匹配");
   expect(all.data.hits.map((entry: any) => entry.name).sort()).toEqual([
     "match.txt",
     "visible.txt",
@@ -290,18 +306,32 @@ it("reports partial content results and caps reads even for a search with no mat
   expect(empty.data).toMatchObject({ matches: [], stopReason: "bytes" });
   expect(empty.data.warnings).toHaveLength(1);
 });
+it("reports whether the path exists in the Agent-facing result", async () => {
+  const target = file("presence-check.txt");
+  const absent = await invoke("path_exists", { path: target });
+  await fs.writeFile(target, "fixture");
+  const present = await invoke("path_exists", { path: target });
+  expect(absent).toMatchObject({ data: { exists: false }, content: [{ text: expect.stringContaining("不存在") }] });
+  expect(present).toMatchObject({ data: { exists: true }, content: [{ text: expect.stringContaining("路径存在") }] });
+});
 it("copies directories, moves files and rejects blocked nested paths before publishing a destination", async () => {
   await fs.mkdir(file("source"));
   await fs.writeFile(file("source/note.txt"), "original");
-  await invoke("copy_file", {
+  const copy = await invoke("copy_file", {
     sourcePath: file("source"),
     targetPath: file("copy"),
   });
+  expect(stringifyToolResult(copy)).toContain(
+    `源路径：${file("source")}\n目标路径：${file("copy")}`
+  );
   expect(await fs.readFile(file("copy/note.txt"), "utf8")).toBe("original");
-  await invoke("move_file", {
+  const move = await invoke("move_file", {
     sourcePath: file("copy/note.txt"),
     targetPath: file("moved.txt"),
   });
+  expect(stringifyToolResult(move)).toContain(
+    `源路径：${file("copy/note.txt")}\n目标路径：${file("moved.txt")}`
+  );
   expect(await fs.readFile(file("moved.txt"), "utf8")).toBe("original");
   await expect(
     invoke("copy_file", {
@@ -544,6 +574,16 @@ it("recycles a selected directory link itself instead of its canonical destinati
   );
 });
 
+it("exposes the PDF page count separately from the extracted text", async () => {
+  const target = file("notes.pdf");
+  const body = "page 1\n--- 分页 ---\npage 2\n";
+  await fs.writeFile(target, "%PDF fixture");
+  ports.extractPdfText = async () => ({ text: body, pageCount: 2 });
+  const reply = stringifyToolResult(await invoke("read_file", { path: target }));
+  const [header, text] = reply.split("\n\n", 2);
+  expect(header).toContain("总页数：2");
+  expect(text).toBe(body);
+});
 it("reads legacy document snapshots with original content versions and rechecks saved policy after conversion", async () => {
   const target = file("legacy.doc");
   await fs.writeFile(target, "authorized snapshot");

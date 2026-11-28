@@ -492,7 +492,8 @@ export function createFileOperatorTool(
           const candidate = (name: string, isDirectory: boolean) =>
             (recursive && isDirectory) || expression.test(name);
           const stack = [real];
-          while (stack.length && hits.length < limit) {
+          // Look for one additional authorized match to distinguish a full result from truncation.
+          while (stack.length && hits.length <= limit) {
             const directory = stack.pop()!;
             for (const entry of await entries(
               directory,
@@ -508,11 +509,18 @@ export function createFileOperatorTool(
                   isDir: entry.isDirectory,
                   size: entry.size,
                 });
-              if (hits.length === limit) break;
+              if (hits.length > limit) break;
               if (recursive && entry.isDirectory) stack.push(entry.path);
             }
           }
-          return result(`搜索命中 ${hits.length} 项`, { hits, pattern });
+          const truncated = hits.length > limit;
+          if (truncated) hits.pop();
+          return result(`搜索命中 ${hits.length} 项`, {
+            directoryPath: real,
+            hits,
+            pattern,
+            truncated,
+          });
         }
         default:
           return fail("METHOD_NOT_FOUND", "文件方法不存在");

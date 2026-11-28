@@ -848,6 +848,7 @@ async function doExecuteFilter() {
 .data-filter-container {
   display: flex;
   height: 100%;
+  padding: 12px;
   width: 100%;
   box-sizing: border-box;
 }

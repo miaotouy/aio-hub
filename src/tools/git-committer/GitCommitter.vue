@@ -228,7 +228,6 @@ useGitStatusPolling();
   width: 100%;
   height: 100%;
   background-color: var(--container-bg);
-  border-radius: 8px;
   overflow: hidden;
   backdrop-filter: blur(var(--ui-blur));
   position: relative;

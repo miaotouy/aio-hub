@@ -188,6 +188,8 @@ const selectDirectory = async () => {
   display: flex;
   flex-direction: column;
   height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
   width: 100%;
   overflow: hidden;
   background-color: transparent;

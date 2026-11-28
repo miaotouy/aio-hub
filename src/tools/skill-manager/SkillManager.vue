@@ -32,6 +32,5 @@ import SkillManagerPage from "./components/SkillManagerPage.vue";
   overflow: hidden;
   background-color: var(--container-bg);
   backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px;
 }
 </style>

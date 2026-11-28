@@ -690,6 +690,7 @@ onUnmounted(() => {
 <style scoped>
 .git-analyzer {
   height: 100%;
+  padding: 12px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

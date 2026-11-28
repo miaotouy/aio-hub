@@ -891,8 +891,6 @@ const handleClearDuplicates = () => {
   flex-direction: column;
   background-color: var(--bg-color);
   box-sizing: border-box;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   overflow: hidden;
 }
 

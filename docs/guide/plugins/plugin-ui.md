@@ -115,6 +115,8 @@
 
 ## UI 组件开发
 
+主窗口和工具分离窗口均提供无内边距的工作区。插件页面按自己的布局设置留白；根容器如果同时使用 `height: 100%` 和 `padding`，请使用 `box-sizing: border-box` 将内边距计入高度。
+
 无论插件的后端类型（JavaScript, Native, Sidecar）是什么，UI 的开发方式都是统一的：导出一个 Vue 组件对象。开发体验由主应用的 **Vite** 服务器驱动。
 
 ### 方式一：纯 JavaScript（零依赖，零构建）

@@ -86,7 +86,6 @@ const tabs = [
   width: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
   overflow: hidden;
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));

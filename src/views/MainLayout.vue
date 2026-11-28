@@ -228,7 +228,7 @@ onUnmounted(() => {
       />
 
       <el-container class="workspace-container">
-        <el-main class="main-content">
+        <main class="main-content">
           <router-view v-slot="{ Component, route: pageRoute }">
             <WorkspaceRouteCache
               :component="Component"
@@ -245,7 +245,7 @@ onUnmounted(() => {
               </template>
             </WorkspaceRouteCache>
           </router-view>
-        </el-main>
+        </main>
       </el-container>
     </el-container>
   </div>

@@ -766,7 +766,6 @@ useStateSyncEngine(parametersToSync, {
 .llm-chat-wrapper {
   height: 100%;
   overflow: hidden;
-  border-radius: 8px;
 }
 
 .session-recovery-banner {
@@ -795,20 +794,9 @@ useStateSyncEngine(parametersToSync, {
 .sidebar {
   height: 100%;
   background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
   position: relative;
   flex-shrink: 0;
   display: flex;
-}
-
-.left-sidebar {
-  border-right: none;
-  border-radius: 8px 0 0 8px;
-}
-
-.right-sidebar {
-  border-left: none;
-  border-radius: 0 8px 8px 0;
 }
 
 .sidebar-content {

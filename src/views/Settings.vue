@@ -557,6 +557,7 @@ onUnmounted(() => {
 <style scoped>
 .settings-page {
   height: 100%;
+  padding: 16px;
   overflow: hidden;
   background: var(--bg-color);
   box-sizing: border-box;
@@ -580,7 +581,6 @@ onUnmounted(() => {
   grid-template-columns: 248px minmax(0, 1fr);
   gap: 20px;
   height: 100%;
-  padding: 20px;
   box-sizing: border-box;
 }
 

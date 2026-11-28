@@ -54,7 +54,9 @@ onMounted(() => {
 
 /* 适配 WorldbookFullManager 的内部样式 */
 :deep(.worldbook-full-manager) {
+  min-height: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
   backdrop-filter: none;
 }

@@ -97,6 +97,7 @@ async function handleDelete() {
 <style scoped>
 .content-deduplicator {
   height: 100%;
+  padding: 16px;
   display: grid;
   grid-template-columns: 340px 1fr;
   gap: 16px;

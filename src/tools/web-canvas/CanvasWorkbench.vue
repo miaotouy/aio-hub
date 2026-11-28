@@ -394,7 +394,6 @@ const handleRebuildIndex = async () => {
   width: 100%;
   height: 100%;
   display: flex;
-  border-radius: 12px;
   flex-direction: column;
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));

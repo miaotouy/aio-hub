@@ -486,12 +486,14 @@ const handleReRecognize = async (recordId: string) => {
   padding: 12px;
   background-color: var(--bg-color);
   gap: 12px;
+  overflow-x: auto;
   box-sizing: border-box;
 }
 
 /* 面板 */
 .panel {
   height: 100%;
+  box-sizing: border-box;
   background-color: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   position: relative;
@@ -628,7 +630,7 @@ const handleReRecognize = async (recordId: string) => {
   background-color: var(--card-bg);
   border-radius: 8px;
   border: var(--border-width) solid var(--border-color);
-  min-width: 0;
+  min-width: 160px;
   position: relative;
 }
 </style>

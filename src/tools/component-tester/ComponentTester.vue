@@ -105,7 +105,6 @@ const activeTab = ref("native");
   display: flex;
   flex-direction: column;
   background-color: var(--container-bg);
-  border-radius: 12px;
   overflow: hidden;
   box-sizing: border-box;
 }

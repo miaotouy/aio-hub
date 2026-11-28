@@ -102,6 +102,8 @@
       <div class="preset-tags-container">
         <el-empty
           v-if="selectedPresetIds.length === 0"
+          class="preset-empty"
+          :image-size="64"
           description="请添加要应用的预设"
         />
         <VueDraggableNext
@@ -164,7 +166,6 @@
             >
               <el-input
                 v-model="sourceText"
-                :rows="20"
                 type="textarea"
                 placeholder="请输入待处理的文本..."
               />
@@ -186,7 +187,6 @@
             </template>
             <el-input
               v-model="resultText"
-              :rows="20"
               type="textarea"
               placeholder="处理结果将显示在这里..."
               readonly
@@ -1178,9 +1178,9 @@ const processFiles = async () => {
 
 <style scoped>
 .regex-applier-container {
-  padding: 0px;
+  padding: 12px;
   height: 100%;
-  overflow: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   color: var(--text-color);
@@ -1236,6 +1236,10 @@ const processFiles = async () => {
 
 .preset-tags-container {
   min-height: 80px;
+}
+
+.preset-empty {
+  padding: 12px 0;
 }
 
 .preset-tags {
@@ -1338,7 +1342,7 @@ const processFiles = async () => {
 /* 文本模式 */
 .text-mode-container {
   flex: 1;
-  min-height: 0;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
 }
@@ -1400,7 +1404,7 @@ const processFiles = async () => {
 /* 文件模式样式 */
 .file-mode-container {
   flex: 1;
-  min-height: 0;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
 }

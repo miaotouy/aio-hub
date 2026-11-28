@@ -283,6 +283,7 @@ onMounted(() => {
   grid-template-rows: 52px minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
+  box-sizing: border-box;
   min-height: 0;
   overflow: hidden;
   border: var(--border-width) solid var(--border-color);

@@ -20,6 +20,8 @@ import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
 import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
+import { utf8Prefix } from "../../shared/chat/request-budget";
+import { DEFAULT_MAX_READ_TEXT_BYTES } from "../../shared/file-operator/security-defaults";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
 import {
@@ -68,6 +70,21 @@ function text(value: JsonValue | undefined, name: string) {
     return fail("INVALID_ARGUMENTS", `请提供有效的${name}`);
   return value;
 }
+function readTextPage(text: string, maxBytes: number): string {
+  const page = utf8Prefix(text, maxBytes);
+  if (page.complete) return page.text;
+  // A CR right at the byte limit may be the start of a CRLF pair.
+  const prefix =
+    page.text.endsWith("\r") && text[page.text.length] === "\n"
+      ? page.text.slice(0, -1)
+      : page.text;
+  const lastBreak = Math.max(
+    prefix.lastIndexOf("\n"),
+    prefix.lastIndexOf("\r")
+  );
+  return lastBreak >= 0 ? prefix.slice(0, lastBreak + 1) : prefix;
+}
+
 function bool(value: JsonValue | undefined, fallback = false) {
   if (value === undefined) return fallback;
   if (value === true || value === "true") return true;
@@ -216,16 +233,26 @@ export function createFileOperatorTool(
             if (!info.isFile()) fail("INVALID_FILE", "请选择普通文件");
             access.security.ensureSize(info.size);
             await access.guard();
-            if (args.startLine !== undefined || args.endLine !== undefined)
-              fail("INVALID_ARGUMENTS", "媒体读取请省略行范围");
+            if (
+              args.startLine !== undefined ||
+              args.endLine !== undefined ||
+              args.offset !== undefined
+            )
+              fail("INVALID_ARGUMENTS", "媒体读取请省略行范围和正文偏移");
+            const details = {
+              path: real,
+              name,
+              mimeType,
+              mediaType,
+              size: info.size,
+            };
+            if (!bool(args.includeMedia, mediaType === "image"))
+              return result(
+                "已读取媒体信息。需要查看原始媒体时，请用 includeMedia: true",
+                details
+              );
             return {
-              ...result("本地媒体引用已读取", {
-                path: real,
-                name,
-                mimeType,
-                mediaType,
-                size: info.size,
-              }),
+              ...result("本地媒体引用已读取", details),
               localMedia: [
                 {
                   id: crypto.randomUUID(),
@@ -294,6 +321,17 @@ export function createFileOperatorTool(
               returnedLines: selected.length,
             };
           }
+          const selected = details.content as string;
+          const offset = integer(args.offset, 0, 0, selected.length);
+          if (offset > 0 && /^[\udc00-\udfff]/.test(selected.slice(offset)))
+            fail("INVALID_ARGUMENTS", "正文偏移无效，请使用上次返回的 offset");
+          const page = readTextPage(
+            selected.slice(offset),
+            access.maxReadTextBytes ?? DEFAULT_MAX_READ_TEXT_BYTES
+          );
+          details.content = page;
+          const nextOffset = offset + page.length;
+          if (nextOffset < selected.length) details.nextOffset = nextOffset;
           return result("文件读取已完成", details);
         }
         case "write_file":

@@ -15,7 +15,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "read_file",
     displayName: "读取文件",
     description:
-      "读取本地文件。文本、Word、PowerPoint、Excel、PDF、CSV 返回提取的文本；图片、音频、视频供支持相应输入的模型直接读取：本地聊天按路径引用读取原文件；VCP 分布式调用在本次工具结果中返回媒体内容。读取前校验路径安全和文件大小限制。",
+      "读取本地文件。文本和文档返回有大小上限的正文，可按行读取或使用返回的偏移续读。音视频默认只返回文件信息；需要原媒体时用 includeMedia。读取遵循路径规则和文件大小限制。",
     parameters: [
       {
         name: "path",
@@ -35,6 +35,16 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         required: false,
         description:
           "读取结束行（包含该行），默认文件末尾；文本及文档提取结果支持行范围",
+      },
+      {
+        name: "offset",
+        type: "number",
+        description: "正文续读位置，使用上一次结果给出的值，并保持相同的行范围",
+      },
+      {
+        name: "includeMedia",
+        type: "boolean",
+        description: "是否把媒体附给模型；图片默认开启，音视频默认关闭",
       },
     ],
     returnType: "Promise<FileOperationResult>",

@@ -4,11 +4,16 @@
 import path from "node:path";
 import { applicationPath } from "./application-files";
 import type { AgentFileSecurity } from "./file-security";
-import { DEFAULT_MAX_FILE_SIZE } from "../../shared/file-operator/security-defaults";
+import {
+  DEFAULT_MAX_FILE_SIZE,
+  DEFAULT_MAX_READ_TEXT_BYTES,
+  MAX_READ_TEXT_BYTES,
+} from "../../shared/file-operator/security-defaults";
 import { JsonDocumentFile } from "../../backend/storage/json-document";
 
 export type ContextFilePolicy = Omit<AgentFileSecurity, "approvalGranted"> & {
   overwritePolicy?: "follow" | "always" | "never";
+  maxReadTextBytes?: number;
 };
 /** Reads the existing persisted policy on every access; never repairs or rewrites bad storage. */
 export class ContextFilePolicyReader {
@@ -41,6 +46,17 @@ export class ContextFilePolicyReader {
         : loaded.maxFileSize;
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0)
       throw new Error("文件大小限制无效");
+    const maxReadTextBytes =
+      loaded.maxReadTextBytes === undefined
+        ? DEFAULT_MAX_READ_TEXT_BYTES
+        : loaded.maxReadTextBytes;
+    if (
+      typeof maxReadTextBytes !== "number" ||
+      !Number.isSafeInteger(maxReadTextBytes) ||
+      maxReadTextBytes < 1024 ||
+      maxReadTextBytes > MAX_READ_TEXT_BYTES
+    )
+      throw new Error("单次读取正文上限无效，请重新保存配置");
     const defaults =
       loaded.allowedDirectories === undefined
         ? await this.getDefaultDirectories()
@@ -106,6 +122,7 @@ export class ContextFilePolicyReader {
       blackListRules,
       sandboxMode: mode,
       maxFileSize: size,
+      maxReadTextBytes,
     };
   }
 }

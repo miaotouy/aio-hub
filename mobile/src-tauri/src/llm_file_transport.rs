@@ -12,7 +12,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::{io::AsyncReadExt, sync::Mutex as AsyncMutex};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use crate::asset_manager::{self, AssetManagerState};
@@ -20,6 +20,9 @@ use crate::asset_manager::{self, AssetManagerState};
 const MAX_PATH_LENGTH: usize = 4096;
 const MAX_CONTENT_TYPE_LENGTH: usize = 255;
 const MAX_RESPONSE_SIZE: usize = 128 * 1024 * 1024;
+// Keep these inline limits aligned with the desktop chat request budget.
+const MAX_INLINE_FILE_BYTES: u64 = 12 * 1024 * 1024;
+const MAX_INLINE_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct NativeRequestState {
@@ -402,7 +405,8 @@ async fn send_request(
 
     outgoing = match &mut request.body {
         NativeRequestBody::Json { value } => {
-            expand_json_file_refs(app, asset_state, value, false).await?;
+            let mut inline_remaining = MAX_INLINE_TOTAL_BYTES;
+            expand_json_file_refs(app, asset_state, value, false, &mut inline_remaining).await?;
             outgoing.json(value)
         }
         NativeRequestBody::FileRef { r#ref } => {
@@ -448,6 +452,7 @@ async fn expand_json_file_refs(
     asset_state: &AssetManagerState,
     value: &mut serde_json::Value,
     raw_base64: bool,
+    inline_remaining: &mut u64,
 ) -> Result<(), String> {
     match value {
         serde_json::Value::Object(map) => {
@@ -459,9 +464,28 @@ async fn expand_json_file_refs(
                     serde_json::from_value::<FileReference>(serde_json::Value::Object(map.clone()))
                         .map_err(|_| "Invalid tagged file reference".to_string())?;
                 let resolved = resolve_file_reference(app, asset_state, &file_ref).await?;
-                let bytes = tokio::fs::read(&resolved.path)
+                let max_raw_bytes = MAX_INLINE_FILE_BYTES.min(*inline_remaining) / 4 * 3;
+                let oversized = || {
+                    format!(
+                        "附件「{}」超出内联媒体大小限制。请压缩、剪成片段，或减少本次发送的附件。",
+                        resolved.filename
+                    )
+                };
+                if resolved.size_bytes > max_raw_bytes {
+                    return Err(oversized());
+                }
+                let file = tokio::fs::File::open(&resolved.path)
+                    .await
+                    .map_err(|_| "Failed to open tagged file reference".to_string())?;
+                let mut bytes = Vec::new();
+                file.take(max_raw_bytes + 1)
+                    .read_to_end(&mut bytes)
                     .await
                     .map_err(|_| "Failed to read tagged file reference".to_string())?;
+                if bytes.len() as u64 > max_raw_bytes {
+                    return Err(oversized());
+                }
+                *inline_remaining -= (bytes.len() as u64).div_ceil(3) * 4;
                 let content_type = resolved
                     .content_type
                     .as_deref()
@@ -479,13 +503,37 @@ async fn expand_json_file_refs(
                     asset_state,
                     child,
                     key == "data",
+                    inline_remaining,
                 ))
                 .await?;
             }
         }
+        serde_json::Value::String(text) => {
+            let base64 = if raw_base64 {
+                Some(text.as_str())
+            } else {
+                text.strip_prefix("data:")
+                    .and_then(|value| value.split_once(";base64,"))
+                    .map(|(_, data)| data)
+            };
+            if let Some(base64) = base64 {
+                let bytes = base64.len() as u64;
+                if bytes > MAX_INLINE_FILE_BYTES || bytes > *inline_remaining {
+                    return Err("本次请求的内联媒体过大。请压缩、剪成片段，或减少附件。".into());
+                }
+                *inline_remaining -= bytes;
+            }
+        }
         serde_json::Value::Array(values) => {
             for child in values {
-                Box::pin(expand_json_file_refs(app, asset_state, child, false)).await?;
+                Box::pin(expand_json_file_refs(
+                    app,
+                    asset_state,
+                    child,
+                    false,
+                    inline_remaining,
+                ))
+                .await?;
             }
         }
         _ => {}

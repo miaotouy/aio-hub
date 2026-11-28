@@ -17,6 +17,11 @@ import {
   stringifyToolResult,
 } from "../../utils/toolResult";
 import type { VcpToolCommand } from "./tools";
+import {
+  createToolTextBudget,
+  encodedMediaBytes,
+  exceedsInlineMediaBudget,
+} from "../chat/request-budget";
 import type { ToolLogger } from "../../backend/tools/types";
 import type {
   VcpToolManifest,
@@ -443,7 +448,7 @@ export class VcpNodeProtocol {
     const media = structured?.localMedia ?? objectResult.localMedia;
     const { localMedia: _localMedia, ...textResult } = objectResult;
     const authoredContent = getToolResultContent(resultData);
-    const content: ToolResultContent[] = [
+    let content: ToolResultContent[] = [
       ...(authoredContent ?? [
         {
           type: "text" as const,
@@ -457,8 +462,31 @@ export class VcpNodeProtocol {
         },
       ]),
     ];
+    const fitText = createToolTextBudget();
+    let clipped = false;
+    let mediaBytes = 0;
+    const ensureFits = (size: number) => {
+      if (exceedsInlineMediaBudget(size, mediaBytes))
+        throw new Error("工具媒体超出内联大小限制，请改用压缩后的文件或片段。");
+    };
+    content = content.map((part) => {
+      if (part.type === "text") {
+        const text =
+          fitText(part.text) || (part.text ? "[工具输出已达上限]" : "");
+        if (text !== part.text) clipped = true;
+        return text === part.text ? part : { ...part, text };
+      }
+      if (part.image_url.url.startsWith("data:")) {
+        const size = part.image_url.url.length;
+        ensureFits(size);
+        mediaBytes += size;
+      }
+      return part;
+    });
     for (const reference of media ?? []) {
       if (reference.agentImageResult === "receipt") continue;
+      if (typeof reference.size === "number")
+        ensureFits(encodedMediaBytes(reference.size));
       // 外传独立检查当前规则并审批，消息引用中的本地授权仅供本地发送管道使用。
       const file = await this.readExternalFile(
         requestId,
@@ -470,6 +498,8 @@ export class VcpNodeProtocol {
           `本地媒体文件类型已变化，请重新调用 read_file: ${reference.path}`
         );
       }
+      ensureFits(file.fileData.length);
+      mediaBytes += file.fileData.length;
       // VCP 的 ImageProcessor 使用 image_url 中的 MIME 区分图片、音频和视频。
       content.push({
         type: "image_url",
@@ -480,6 +510,7 @@ export class VcpNodeProtocol {
     }
     // VCP prioritizes data.content over top-level content. Authored output is the
     // transport payload; domain data stays in the tool and its audit records.
+    if (clipped) return { content };
     const { data: _domainData, ...presentedResult } = textResult;
     return { ...(authoredContent ? presentedResult : textResult), content };
   }

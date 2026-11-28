@@ -4,6 +4,7 @@ import {
 } from "../../../types/pipeline";
 import type { ProcessableMessage } from "../../../types/context";
 import { countTokensBatch } from "@/utils/tokenCounting";
+import { resolveChatInputBudget } from "../../../../../../../src/shared/chat/request-budget";
 import { contentToTokenText } from "../../../utils/contextTokenUsage";
 import { createModuleLogger } from "@/utils/logger";
 
@@ -33,7 +34,8 @@ export function limitHistoryByTokens(
   counts: number[],
   maxTokens: number,
   retainedCharacters = 0,
-  partialCounts: Array<number | undefined> = []
+  partialCounts: Array<number | undefined> = [],
+  requiredSourceId?: string
 ): { messages: ProcessableMessage[]; stats: TokenLimiterStats } {
   const counted = messages.map((message, index) => ({
     message,
@@ -41,12 +43,11 @@ export function limitHistoryByTokens(
     chars: contentToTokenText(message.content).length,
     partialTokens: partialCounts[index],
   }));
-  const history = counted.filter(
-    (item) => item.message.sourceType === "session_history"
-  );
-  const fixed = counted.filter(
-    (item) => item.message.sourceType !== "session_history"
-  );
+  const isHistory = (message: ProcessableMessage) =>
+    message.sourceType === "session_history" &&
+    (requiredSourceId === undefined || message.sourceId !== requiredSourceId);
+  const history = counted.filter((item) => isHistory(item.message));
+  const fixed = counted.filter((item) => !isHistory(item.message));
   const presetTokens = fixed.reduce((total, item) => total + item.tokens, 0);
   const originalHistoryTokens = history.reduce(
     (total, item) => total + item.tokens,
@@ -92,7 +93,7 @@ export function limitHistoryByTokens(
   }
 
   const finalMessages = messages.flatMap((message) => {
-    if (message.sourceType !== "session_history") return [message];
+    if (!isHistory(message)) return [message];
     const retained = kept.get(message);
     return retained ? [retained] : [];
   });
@@ -126,14 +127,23 @@ export const tokenLimiter: ContextProcessor = {
       context.agentConfig?.parameters as
         { contextManagement?: TokenLimiterConfig } | undefined
     )?.contextManagement;
-    if (!config?.enabled || !config.maxContextTokens) {
-      return processorResult.skipped("上下文 Token 限制未启用或未设置预算。");
+    if (config?.enabled === false) {
+      return processorResult.skipped("已关闭自动裁剪历史消息。");
     }
+    const model = context.sharedData.get("model") as
+      { tokenLimits?: { contextLength?: number } } | undefined;
+    const maxTokens = resolveChatInputBudget(
+      model?.tokenLimits?.contextLength,
+      config?.maxContextTokens
+    );
+    const requiredSourceId = context.sharedData.get(
+      "requiredHistorySourceId"
+    ) as string | undefined;
     if (context.messages.length === 0) {
       return processorResult.skipped("当前没有需要进行 Token 限制的消息。");
     }
 
-    const retainedCharacters = config.retainedCharacters ?? 0;
+    const retainedCharacters = config?.retainedCharacters ?? 0;
     const originalTexts = context.messages.map((message) =>
       contentToTokenText(message.content)
     );
@@ -171,24 +181,21 @@ export const tokenLimiter: ContextProcessor = {
     const limited = limitHistoryByTokens(
       context.messages,
       result.counts,
-      config.maxContextTokens,
+      maxTokens,
       retainedCharacters,
-      partialCounts
+      partialCounts,
+      requiredSourceId
     );
     context.messages = limited.messages;
     context.sharedData.set("tokenLimiterStats", limited.stats);
-    const overflowTokens = Math.max(
-      0,
-      limited.stats.presetTokens - config.maxContextTokens
-    );
-    const fixedBudgetExhausted =
-      limited.stats.presetTokens >= config.maxContextTokens;
+    const overflowTokens = Math.max(0, limited.stats.presetTokens - maxTokens);
+    const fixedBudgetExhausted = limited.stats.presetTokens >= maxTokens;
     const historyFullyRemoved =
       limited.stats.originalHistoryCount > 0 &&
       limited.stats.finalHistoryCount === 0;
     const details = {
       ...limited.stats,
-      maxContextTokens: config.maxContextTokens,
+      maxContextTokens: maxTokens,
       overflowTokens,
       historyFullyRemoved,
       tokenCountFallback: result.fallback,

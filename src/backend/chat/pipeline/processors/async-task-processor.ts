@@ -25,6 +25,7 @@ import {
   editRequestMessage,
   requestBody,
 } from "../../../../shared/chat/request-content";
+import { createToolTextBudget } from "../../../../shared/chat/request-budget";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -192,8 +193,8 @@ export function createAsyncTaskProcessor({
         const replacementContent = generateReplacementContent(
           taskId,
           task.status,
-          task.result,
-          task.error,
+          task.result ? createToolTextBudget()(task.result) : task.result,
+          task.error ? createToolTextBudget()(task.error) : task.error,
           task.progress,
           task.progressMessage
         );

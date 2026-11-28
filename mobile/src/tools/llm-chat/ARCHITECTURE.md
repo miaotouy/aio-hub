@@ -270,6 +270,8 @@ Actions:
    ├── ready 的纯文本类附件（document/other 且 MIME 或扩展名可直读）优先内联为带名称和 MIME 标识的 `<attachment_text>` 块，不再进入 managed wire；优先使用选择时持久化的 `snapshot.extractedText`，缺失时对不超过原生 2 MiB 的原件调用 `asset_extract_text` 受控提取，并按内容寻址 `assetId` 做运行时内联缓存；提取失败或超限时保留托管引用原样发送
    ├── 图片、音频、视频与非文本文档保留匿名托管引用，由 Rust 原生传输读取；原件已清理、缺失或读取失败时跳过二进制引用，快照已有 `extractedText` 或替换缓存命中时以文本块确定性回退
    ├── 文本内联与回退都发生在 Token 限制器之前，因此会参与历史裁剪和最终请求 Token 快照
+   ├── 发送按模型与 Agent 的较小有效上限检查文本；均未知时使用 32,000 输入 Token，当前输入留给最终检查，自动裁剪只处理旧历史
+   ├── 原生 JSON 传输在整文件读取前检查 Base64 预算：单项 12 MiB，整次 16 MiB
    ├── `useChatExecutor` 只对没有文本回退的失效历史附件显示跳过提示；可用引用继续在最终序列化时交给 Rust 原生传输读取
    └── 纯文本类附件的 `snapshot.extractedText` 由 `AssetPickerSheet` 在确认选择前按需写入（复用 `asset_extract_text`），使新附件在原件被回收后仍有文本回退
 

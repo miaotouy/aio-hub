@@ -69,20 +69,20 @@ describe("AgentParametersEditor", () => {
 
     await wrapper
       .get('[data-testid="agent-context-management-enabled"]')
-      .setValue(true);
-    const enabledParameters = emittedParameters(wrapper);
-    expect(enabledParameters).toEqual({
+      .setValue(false);
+    const disabledParameters = emittedParameters(wrapper);
+    expect(disabledParameters).toEqual({
       stop: ["END", "DONE"],
-      contextManagement: { enabled: true },
+      contextManagement: { enabled: false },
     });
-    await wrapper.setProps({ modelValue: enabledParameters });
+    await wrapper.setProps({ modelValue: disabledParameters });
 
     await wrapper
       .get('[data-testid="agent-context-management-max-tokens"]')
       .setValue("4096");
     expect(emittedParameters(wrapper)).toEqual({
       stop: ["END", "DONE"],
-      contextManagement: { enabled: true, maxContextTokens: 4096 },
+      contextManagement: { enabled: false, maxContextTokens: 4096 },
     });
   });
 });

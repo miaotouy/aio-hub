@@ -31,9 +31,11 @@ export interface FileEntry {
 /** 读取文件参数 */
 export interface ReadFileParams {
   path: string;
-  /** 1-based，包含边界；省略时读取全文。适用于文本和文档提取结果。 */
+  /** 1-based，包含边界。适用于文本和文档提取结果。 */
   startLine?: number;
   endLine?: number;
+  offset?: number;
+  includeMedia?: boolean;
 }
 
 /** 写入文件参数 */
@@ -172,6 +174,8 @@ export interface AioFileOperatorConfig {
   sandboxMode: "whitelist" | "blacklist";
   /** 最大文件大小（字节），默认 10MB */
   maxFileSize: number;
+  /** 单次 read_file 返回的正文上限（UTF-8 字节）。 */
+  maxReadTextBytes?: number;
   /** 是否启用操作日志 */
   enableAuditLog: boolean;
   /** 文件覆盖策略 */

@@ -131,7 +131,7 @@ function updateContextNumber(
           <input
             data-testid="agent-context-management-enabled"
             type="checkbox"
-            :checked="contextManagement.enabled === true"
+            :checked="contextManagement.enabled !== false"
             @change="
               updateContextManagement({
                 enabled: ($event.target as HTMLInputElement).checked,
@@ -142,19 +142,15 @@ function updateContextNumber(
         </label>
       </div>
 
-      <div
-        class="parameter-grid"
-        :class="{ muted: !contextManagement.enabled }"
-      >
+      <div class="parameter-grid">
         <label>
           <span>{{ t("最大上下文Token") }}</span>
           <input
             data-testid="agent-context-management-max-tokens"
             type="number"
             inputmode="numeric"
-            min="1"
+            min="0"
             step="1"
-            :disabled="!contextManagement.enabled"
             :value="contextManagement.maxContextTokens"
             @input="updateContextNumber('maxContextTokens', $event)"
           />
@@ -168,7 +164,7 @@ function updateContextNumber(
             inputmode="numeric"
             min="0"
             step="1"
-            :disabled="!contextManagement.enabled"
+            :disabled="contextManagement.enabled === false"
             :value="contextManagement.retainedCharacters"
             @input="updateContextNumber('retainedCharacters', $event)"
           />

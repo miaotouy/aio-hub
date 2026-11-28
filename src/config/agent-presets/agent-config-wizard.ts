@@ -226,7 +226,7 @@ parameters:
 parameters:
   contextManagement:
     enabled: true
-    maxContextTokens: 128000  # 0 表示不限制，使用模型默认上限
+    maxContextTokens: 128000  # 0 表示使用模型上限，未知时使用 32,000 Token
     retainedCharacters: 200   # 截断消息时保留的字符数（避免完全删去）
 \`\`\`
 

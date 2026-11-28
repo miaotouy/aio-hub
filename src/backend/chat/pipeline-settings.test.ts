@@ -106,7 +106,7 @@ it("serializes independent writers and rejects the stale editor without overwrit
     command(snapshot, {
       ...snapshot.settings,
       enabledProcessorIds: snapshot.settings.enabledProcessorIds.filter(
-        (id) => id !== "primary:token-limiter"
+        (id) => id !== "primary:worldbook-processor"
       ),
     }),
   ];

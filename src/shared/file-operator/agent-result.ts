@@ -53,6 +53,10 @@ export function presentFileOperationResult(
             : "所选行范围为空 / 共 " + range.totalLines + " 行"
         );
       }
+      if (typeof data.nextOffset === "number")
+        lines.push(
+          `正文已分段。续读时保留原行范围，传入 offset: ${data.nextOffset}。`
+        );
       // File text stays literal, including whitespace, quotes and its original line endings.
       return {
         ...result,
@@ -134,6 +138,7 @@ export function presentFileOperationResult(
       lines.push(data.exists ? "路径存在。" : "路径不存在。");
     } else if (data.mimeType) {
       lines.push("媒体类型：" + data.mimeType, "大小：" + size(data.size));
+      if (typeof data.path === "string") lines.push("路径：" + data.path);
     } else if (
       typeof data.sourcePath === "string" &&
       typeof data.targetPath === "string"

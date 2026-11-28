@@ -19,6 +19,10 @@ import type {
 } from "../types";
 import { createModuleLogger } from "@/utils/logger";
 import { countTokensBatch } from "@/utils/tokenCounting";
+import {
+  describeInputBudget,
+  resolveChatInputBudget,
+} from "../../../../../src/shared/chat/request-budget";
 import { customMessage } from "@/utils/feedback";
 import { useI18n } from "@/i18n";
 import {
@@ -210,6 +214,7 @@ export function useChatExecutor() {
         timestamp: Date.now(),
         sharedData: new Map<string, unknown>([
           ["model", model],
+          ["requiredHistorySourceId", currentUserNodeId],
           ["profile", profile],
           [
             "worldbooks",
@@ -263,9 +268,16 @@ export function useChatExecutor() {
           contentToTokenText(message.content)
         )
       );
+      const management = activeAgent?.parameters?.contextManagement;
+      const inputBudget = resolveChatInputBudget(
+        model.tokenLimits?.contextLength,
+        management?.maxContextTokens
+      );
+      if (tokenResult.total > inputBudget)
+        throw new Error(describeInputBudget(inputBudget));
       const contextUsage = createLocalContextUsage(
         tokenResult,
-        model.tokenLimits?.contextLength,
+        inputBudget,
         settings.value.contextManagement
       );
       assistantNode.metadata = {

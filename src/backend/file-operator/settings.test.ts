@@ -80,6 +80,17 @@ it("preserves business fields and atomically publishes policy and security audit
     retained: true,
   });
 });
+it("persists the text return limit independently of the file access limit", async () => {
+  const initial = (await repository.read()).config;
+  await repository.save(await command({ maxReadTextBytes: 48 * 1024 }));
+  expect((await repository.read()).config).toMatchObject({
+    maxReadTextBytes: 48 * 1024,
+    maxFileSize: initial.maxFileSize,
+  });
+  await expect(
+    repository.save(await command({ maxReadTextBytes: 0 }))
+  ).rejects.toThrow();
+});
 it("serializes competing windows, rejects stale revisions and rejects reusing an operation identity with different contents", async () => {
   const first = await command({ maxFileSize: 1000 });
   const second = {

@@ -230,6 +230,29 @@
 
       <el-divider />
 
+      <div class="config-item flex-between">
+        <div class="text-group">
+          <span class="label">单次读取正文上限</span>
+          <p class="hint-text">
+            文本和文档超过上限时分段返回，工具会给出续读位置。
+          </p>
+        </div>
+        <el-input-number
+          aria-label="单次读取正文上限"
+          :model-value="
+            (config.maxReadTextBytes ?? DEFAULT_MAX_READ_TEXT_BYTES) / 1024
+          "
+          :min="1"
+          :max="MAX_READ_TEXT_BYTES / 1024"
+          :precision="0"
+          @change="updateReadTextLimit"
+        >
+          <template #suffix>KiB</template>
+        </el-input-number>
+      </div>
+
+      <el-divider />
+
       <!-- 文件覆盖策略 -->
       <div class="config-item flex-between">
         <div class="text-group">
@@ -277,6 +300,10 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import DropZone from "@components/common/DropZone.vue";
+import {
+  DEFAULT_MAX_READ_TEXT_BYTES,
+  MAX_READ_TEXT_BYTES,
+} from "../../../shared/file-operator/security-defaults";
 import type { AioFileOperatorConfig } from "../../../shared/file-operator/types";
 
 const props = defineProps<{
@@ -304,6 +331,12 @@ const emit = defineEmits([
   "update:newRulePath",
   "update:newRuleType",
 ]);
+
+function updateReadTextLimit(value: number | undefined) {
+  if (value === undefined) return;
+  props.config.maxReadTextBytes = value * 1024;
+  emit("save-config");
+}
 
 // 绑定本地 ref 方便双向绑定
 const localNewDirectoryPath = ref(props.newDirectoryPath);

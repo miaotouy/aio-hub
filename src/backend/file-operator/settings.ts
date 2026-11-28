@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { ContextFilePolicyReader } from "../../background-runtime/host/context-file-policy";
 import type {
@@ -176,6 +177,7 @@ export class FileOperatorSettingsRepository {
       blackListRules: rules,
       sandboxMode: policy.sandboxMode,
       maxFileSize: policy.maxFileSize!,
+      maxReadTextBytes: policy.maxReadTextBytes,
       enableAuditLog: boolean("enableAuditLog", true),
       overwritePolicy: policy.overwritePolicy ?? "follow",
       logPanelWidth: width,
@@ -211,6 +213,13 @@ export class FileOperatorSettingsRepository {
     revision(frozen?.expectedRevision);
     if (
       !frozen.config ||
+      !Array.isArray(frozen.config.allowedDirectories) ||
+      frozen.config.allowedDirectories.some(
+        (directory) =>
+          typeof directory !== "string" ||
+          !path.isAbsolute(directory) ||
+          directory.includes("\0")
+      ) ||
       [
         "allowedDirectories",
         "blackListRules",
@@ -233,9 +242,10 @@ export class FileOperatorSettingsRepository {
             "FILE_SETTINGS_CONFLICT",
             "文件安全配置已有更新，请保留草稿并重新加载"
           );
-        const config = await this.configuration(
-          frozen.config as unknown as Record<string, unknown>
-        );
+        const config = await this.configuration({
+          maxReadTextBytes: before.config.maxReadTextBytes,
+          ...frozen.config,
+        });
         const state = this.state(loaded);
         if (config.enableAuditLog) {
           const changes = getSecurityChanges(before.config, config);

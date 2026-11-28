@@ -256,6 +256,22 @@ export async function executeSingleNode(
   // 将额外信息放入 sharedData
   if (model) pipelineContext.sharedData.set("model", model);
   if (profile) pipelineContext.sharedData.set("profile", profile);
+  // The current user input and any tools in this turn are required for its reply.
+  let currentTurnStart = currentPathToUserNode.length - 1;
+  while (
+    currentTurnStart > 0 &&
+    currentPathToUserNode[currentTurnStart]?.role !== "user"
+  )
+    currentTurnStart--;
+  pipelineContext.sharedData.set("requestBudget", {
+    requiredHistoryIds: new Set(
+      currentPathToUserNode
+        .slice(Math.max(0, currentTurnStart))
+        .map(({ id }) => id)
+    ),
+    nativeReplay: params.nativeTools?.replay,
+    nativeDeclarations: params.nativeTools?.declarations,
+  });
 
   // 填充额外数据
   pipelineContext.sharedData.set("pathToUserNode", currentPathToUserNode);
@@ -553,7 +569,9 @@ export async function executeSingleNode(
     if (/^chatcmpl-(?:vcp-end-|VCP-separator-)/.test(chunk.responseId ?? "")) {
       nextAssistantStartTime = receivedAt;
     }
-    const localHandoff = params.toolDelivery?.transport === "vcp_mixed" && chunk.finishReason === "tool_calls";
+    const localHandoff =
+      params.toolDelivery?.transport === "vcp_mixed" &&
+      chunk.finishReason === "tool_calls";
     const update = segmenter.push(chunk, hostedCall || localHandoff);
     if (!update) return;
     const { segment, contentDelta, reasoningDelta, partEvents } = update;
@@ -970,7 +988,9 @@ export async function executeSingleNode(
                 node.id,
                 segmentResponse,
                 executionAgent.id,
-                ...(consumesNativeToolCalls && segment === lastAssistant ? [true as const] : [])
+                ...(consumesNativeToolCalls && segment === lastAssistant
+                  ? [true as const]
+                  : [])
               );
             }
             priorMessages.push({
@@ -1027,9 +1047,16 @@ export async function executeSingleNode(
     // assistant segment with the local tool result when replaying this call.
     const tail = segmenter?.segments[segmenter.segments.length - 1];
     return {
-      response: params.toolDelivery?.transport === "vcp_mixed" && response?.toolCalls?.length && tail?.kind === "assistant"
-        ? { ...response, content: tail.content, reasoningContent: tail.reasoningContent }
-        : response,
+      response:
+        params.toolDelivery?.transport === "vcp_mixed" &&
+        response?.toolCalls?.length &&
+        tail?.kind === "assistant"
+          ? {
+              ...response,
+              content: tail.content,
+              reasoningContent: tail.reasoningContent,
+            }
+          : response,
       messagesForRequest,
       referenceImageAssetIds,
     };

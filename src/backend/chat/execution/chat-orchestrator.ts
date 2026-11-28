@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getMessageReasoning, getMessageText, textMessageParts } from "../../../shared/chat/content";
+import {
+  getMessageReasoning,
+  getMessageText,
+  textMessageParts,
+} from "../../../shared/chat/content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
@@ -37,6 +41,7 @@ import type {
 import type { LlmMessage, LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
 import { nativeToolReplay } from "./native-tools";
+import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
 export type { OrchestrateParams } from "./types";
 
@@ -260,7 +265,8 @@ export async function runChatOrchestration(
           executionAgent,
           effectiveUserProfile,
           abortController,
-          splitVcpResponses: toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
+          splitVcpResponses:
+            toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
           toolDelivery: delivery,
           nativeTools: nativePlan && {
             adapterId: nativePlan.adapterId,
@@ -307,7 +313,10 @@ export async function runChatOrchestration(
         if (nativePlan) {
           if (nativePlan.declarations.length > 0)
             nativeResponse = result.response;
-          if (delivery?.transport !== "vcp_mixed" && responseContent.includes("<<<[TOOL_REQUEST]>>>"))
+          if (
+            delivery?.transport !== "vcp_mixed" &&
+            responseContent.includes("<<<[TOOL_REQUEST]>>>")
+          )
             logger.warn("原生工具回复包含 VCP 文本调用标记");
         } else if (
           consumeTextCallsLocally &&
@@ -496,14 +505,18 @@ export async function runChatOrchestration(
         await Promise.all(statusCheckpoints);
 
         if (cycleResult.hasToolRequests) {
+          const fitToolResult = createToolTextBudget();
+          const modelResults = cycleResult.executionResults.map((result) => ({
+            ...result,
+            result:
+              fitToolResult(result.result) ||
+              (result.result ? "[本批工具输出已达上限]" : ""),
+          }));
           const toolResultText = nativePlan
-            ? cycleResult.executionResults
+            ? modelResults
                 .map((result) => `${result.toolName}\n${result.result}`)
                 .join("\n\n")
-            : formatCycleResults(
-                cycleResult.executionResults,
-                requestToolConfig.protocol
-              );
+            : formatCycleResults(modelResults, requestToolConfig.protocol);
 
           const nativeExchange: NativeToolExchange | undefined =
             nativePlan && nativeResponse && toolNode
@@ -521,7 +534,7 @@ export async function runChatOrchestration(
                     nativePlan.adapterId,
                     nativeResponse,
                     nativeCalls,
-                    cycleResult.executionResults
+                    modelResults
                   ),
                 }
               : undefined;
@@ -613,7 +626,11 @@ export async function runChatOrchestration(
           }
           // Mixed history may contain server-owned rounds between local calls.
           // Load its paired exchanges in branch order rather than appending them at the end.
-          if (nativeExchange && toolNode && delivery?.transport !== "vcp_mixed") {
+          if (
+            nativeExchange &&
+            toolNode &&
+            delivery?.transport !== "vcp_mixed"
+          ) {
             nativeReplay.push(...nativeExchange.messages);
             nativeReplayNodeIds.add(currentAssistantNode.id);
             nativeReplayNodeIds.add((toolNode as ChatMessageNode).id);

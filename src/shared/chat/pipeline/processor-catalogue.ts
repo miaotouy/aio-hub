@@ -60,8 +60,9 @@ export const BUILTIN_CONTEXT_PROCESSORS = {
   tokenLimiter: {
     id: "primary:token-limiter",
     name: "Token 限制器",
-    description: "根据预算截断历史消息。",
+    description: "按输入预算检查本轮消息并裁剪历史。",
     priority: 600,
+    isCore: true,
   },
   transcriptionProcessor: {
     id: "transcription-processor",

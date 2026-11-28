@@ -50,6 +50,7 @@ export interface FileAccess {
   overwritePolicy: "follow" | "always" | "never";
   security: FileSecurity;
   policy: AgentFileSecurity;
+  maxReadTextBytes?: number;
   paths: Map<string, string>;
   guard(paths?: string[]): Promise<void>;
 }
@@ -120,7 +121,8 @@ export function createFileAccess(load: () => Promise<ContextFilePolicy>) {
         context.signal
       );
     context.signal.throwIfAborted();
-    const granted = { ...policy, approvalGranted: approval },
+    const { maxReadTextBytes, ...securityPolicy } = policy;
+    const granted = { ...securityPolicy, approvalGranted: approval },
       access = new FileSecurity(granted);
     const guard = async (check = paths) => {
       context.signal.throwIfAborted();
@@ -138,6 +140,7 @@ export function createFileAccess(load: () => Promise<ContextFilePolicy>) {
     return {
       security: access,
       policy: granted,
+      maxReadTextBytes,
       paths: resolved,
       guard,
       overwritePolicy: policy.overwritePolicy ?? "follow",

@@ -13,6 +13,16 @@
 // limitations under the License.
 
 import { imageReferenceList } from "../../image-references";
+import { nativeReplayTokenText } from "../../execution/native-tools";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
+import {
+  describeInputBudget,
+  encodedMediaBytes,
+  exceedsInlineMediaBudget,
+  resolveChatInputBudget,
+} from "../../../../shared/chat/request-budget";
+import type { LlmMessageContent } from "../../../../llm-apis/types";
+import type { LlmModelInfo } from "../../../../types/llm-profiles";
 import {
   requestReasoning,
   requestText,
@@ -25,7 +35,126 @@ import type {
 } from "../../../../shared/chat/pipeline/types";
 import { resolveEffectiveImageMaxDimension } from "../../../../shared/chat/image-dimensions";
 
-import type { ContextTokenPorts } from "../../../../shared/chat/pipeline/ports";
+import type {
+  ContextTokenCalculator,
+  ContextTokenPorts,
+} from "../../../../shared/chat/pipeline/ports";
+
+type BudgetMessage = PipelineContext["messages"][number];
+
+type RequestBudget = {
+  requiredHistoryIds: ReadonlySet<string>;
+  nativeReplay?: Parameters<typeof nativeReplayTokenText>[0];
+  nativeDeclarations?: unknown;
+};
+
+function budgetConfiguration(context: PipelineContext) {
+  const { parameters, modelId } = context.agentConfig;
+  const model = context.sharedData.get("model") as LlmModelInfo | undefined;
+  const management = parameters?.contextManagement;
+  const autoTrim = management?.enabled !== false;
+  const maxTokens = resolveChatInputBudget(
+    model?.tokenLimits?.contextLength,
+    management?.maxContextTokens
+  );
+  const options = {
+    maxImageDimension: resolveEffectiveImageMaxDimension(
+      context.capabilities,
+      parameters?.imageCompression
+    ),
+  };
+  const request = context.sharedData.get("requestBudget") as
+    RequestBudget | undefined;
+  return { modelId, maxTokens, autoTrim, options, request };
+}
+
+function budgetMessageText(msg: BudgetMessage): string {
+  return msg.nativeToolExchange
+    ? nativeReplayTokenText(msg.nativeToolExchange.messages)
+    : requestText(msg);
+}
+
+function budgetReplayText(request?: RequestBudget): string {
+  return [
+    request?.nativeReplay?.length
+      ? nativeReplayTokenText(request.nativeReplay)
+      : "",
+    request?.nativeDeclarations
+      ? JSON.stringify(request.nativeDeclarations)
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function assertInlineMedia(contents: (string | LlmMessageContent[])[]) {
+  let total = 0;
+  function visit(content: string | LlmMessageContent[]) {
+    if (typeof content === "string") return;
+    for (const part of content) {
+      if (part.type === "tool_result") {
+        visit(part.toolResultContent);
+        continue;
+      }
+      const data =
+        part.type === "image"
+          ? part.imageBase64
+          : (part.type === "audio" ||
+                part.type === "video" ||
+                part.type === "document") &&
+              part.source.type === "base64"
+            ? part.source.data
+            : undefined;
+      if (data === undefined) continue;
+      const bytes =
+        typeof data === "string"
+          ? data.length
+          : encodedMediaBytes(data.byteLength);
+      if (exceedsInlineMediaBudget(bytes, total))
+        throw new ContextDependencyError(
+          "本次请求的内联媒体过大。请压缩、剪成片段，或减少附件。"
+        );
+      total += bytes;
+    }
+  }
+  contents.forEach(visit);
+}
+
+/** VCP and other late processors can add content after the history selection. */
+export async function assertAssembledChatBudget(
+  context: PipelineContext,
+  calculator: ContextTokenCalculator
+) {
+  const { request, maxTokens, modelId, options } = budgetConfiguration(context);
+  if (!request) return;
+  assertInlineMedia([
+    ...context.messages.flatMap((msg) =>
+      msg.nativeToolExchange
+        ? msg.nativeToolExchange.messages.map((message) => message.content)
+        : [msg.content]
+    ),
+    ...(request.nativeReplay?.map((msg) => msg.content) ?? []),
+  ]);
+  const counts = await Promise.all(
+    context.messages.map((msg) =>
+      calculator.calculateMessageTokens(
+        budgetMessageText(msg),
+        modelId,
+        msg._attachments,
+        options
+      )
+    )
+  );
+  const replayText = budgetReplayText(request);
+  const replayCount = replayText
+    ? (await calculator.calculateMessageTokens(replayText, modelId)).count
+    : 0;
+  if (
+    counts.reduce((total, result) => total + result.count, replayCount) >
+    maxTokens
+  )
+    throw new ContextDependencyError(describeInputBudget(maxTokens));
+}
 
 /** Original processor implementation, with execution-owner services. */
 export function createTokenLimiter({
@@ -72,35 +201,35 @@ export function createTokenLimiter({
     execute: async (context: PipelineContext) => {
       const tokenCalculatorService = getContextTokenCalculator(context);
       const { messages, agentConfig } = context;
-      const { parameters, modelId } = agentConfig;
-      const contextManagement = parameters?.contextManagement;
-
-      if (!contextManagement?.enabled || !contextManagement.maxContextTokens) {
-        const message = "上下文管理未启用或未设置最大 Token，已跳过。";
-        context.logs.push({
-          processorId: "primary:token-limiter",
-          level: "info",
-          message,
-        });
-        return;
-      }
-
-      if (messages.length === 0) {
-        return;
-      }
-
-      // 1. 计算所有消息的 Token (包含文本和附件)
-      // 图片 Token 与 asset-resolver 的缩放结果对齐（模型安全约束 + 用户压缩）
-      const maxImageDimension = resolveEffectiveImageMaxDimension(
-        context.capabilities,
-        parameters?.imageCompression
-      );
-      const tokenCalcOptions =
-        maxImageDimension !== undefined ? { maxImageDimension } : undefined;
+      const contextManagement = agentConfig.parameters?.contextManagement;
+      const {
+        request,
+        maxTokens,
+        modelId,
+        autoTrim,
+        options: tokenCalcOptions,
+      } = budgetConfiguration(context);
+      // With auto-trim off, final validation checks the unmodified history.
+      if (!autoTrim) return;
+      const isRequired = (msg: PipelineContext["messages"][number]): boolean =>
+        (typeof msg.sourceId === "string" &&
+          request?.requiredHistoryIds.has(msg.sourceId)) ||
+        !!msg._mergedSources?.some(isRequired);
+      const isHistory = (msg: PipelineContext["messages"][number]) =>
+        msg.sourceType === "session_history" && !isRequired(msg);
+      const replayText = budgetReplayText(request);
+      const replayTokens = replayText
+        ? (
+            await tokenCalculatorService.calculateMessageTokens(
+              replayText,
+              modelId
+            )
+          ).count
+        : 0;
 
       const messagesWithTokens = await Promise.all(
         messages.map(async (msg) => {
-          const contentText = requestText(msg);
+          const contentText = budgetMessageText(msg);
 
           // 使用 calculateMessageTokens 同时计算文本和附件(_attachments)的 Token
           const { count } = await tokenCalculatorService.calculateMessageTokens(
@@ -121,10 +250,10 @@ export function createTokenLimiter({
       // sourceType === 'session_history' 为历史消息，其他均为预设/注入消息
       const historyMessages: typeof messagesWithTokens = [];
       const presetMessages: typeof messagesWithTokens = [];
-      let presetTokens = 0;
+      let presetTokens = replayTokens;
 
       for (const msg of messagesWithTokens) {
-        if (msg.sourceType === "session_history") {
+        if (isHistory(msg)) {
           historyMessages.push(msg);
         } else {
           presetMessages.push(msg);
@@ -132,12 +261,14 @@ export function createTokenLimiter({
         }
       }
 
-      // 3. 计算历史消息可用预算
-      const availableForHistory =
-        contextManagement.maxContextTokens - presetTokens;
+      if (request && presetTokens > maxTokens)
+        throw new ContextDependencyError(describeInputBudget(maxTokens));
+
+      // 3. 计算旧历史可用预算
+      const availableForHistory = maxTokens - presetTokens;
 
       if (availableForHistory <= 0) {
-        const message = `预设消息 (${presetTokens} tokens) 已耗尽所有预算 (${contextManagement.maxContextTokens})，历史消息被完全截断。`;
+        const message = `预设消息 (${presetTokens} tokens) 已耗尽所有预算 (${maxTokens})，历史消息被完全截断。`;
         logger.warn(message);
         context.logs.push({
           processorId: "primary:token-limiter",
@@ -147,12 +278,10 @@ export function createTokenLimiter({
         // 只保留预设消息
         recordDroppedReasoningArtifacts(
           context,
-          messages.filter((m) => m.sourceType === "session_history"),
+          messages.filter(isHistory),
           "历史消息被 Token 限制器完全截断"
         );
-        context.messages = messages.filter(
-          (m) => m.sourceType !== "session_history"
-        );
+        context.messages = messages.filter((m) => !isHistory(m));
         return;
       }
 
@@ -164,7 +293,7 @@ export function createTokenLimiter({
       let partialTruncatedCount = 0;
 
       // 获取保留字符数配置 (默认为 0，即不保留)
-      const retainedCharacters = contextManagement.retainedCharacters ?? 0;
+      const retainedCharacters = contextManagement?.retainedCharacters ?? 0;
 
       // 记录哪些消息需要被保留，以及是否被修改过
       const finalHistoryMessages: Array<{ original: any; final: any }> = [];

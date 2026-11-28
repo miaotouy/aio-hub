@@ -15,7 +15,10 @@
 /**
  * aio-file-operator 默认配置
  */
-import { DEFAULT_MAX_FILE_SIZE } from "../../shared/file-operator/security-defaults";
+import {
+  DEFAULT_MAX_FILE_SIZE,
+  DEFAULT_MAX_READ_TEXT_BYTES,
+} from "../../shared/file-operator/security-defaults";
 import { getAppWorkDir } from "@/utils/appPath";
 import type { AioFileOperatorConfig } from "../../shared/file-operator/types";
 import { desktopDir, documentDir, downloadDir } from "@/platform/native/path";
@@ -48,6 +51,7 @@ export const DEFAULT_CONFIG: AioFileOperatorConfig = {
   blackListRules: [],
   sandboxMode: "whitelist",
   maxFileSize: DEFAULT_MAX_FILE_SIZE,
+  maxReadTextBytes: DEFAULT_MAX_READ_TEXT_BYTES,
   enableAuditLog: true,
   overwritePolicy: "follow",
   logPanelWidth: 350,

@@ -311,8 +311,14 @@ it("reports whether the path exists in the Agent-facing result", async () => {
   const absent = await invoke("path_exists", { path: target });
   await fs.writeFile(target, "fixture");
   const present = await invoke("path_exists", { path: target });
-  expect(absent).toMatchObject({ data: { exists: false }, content: [{ text: expect.stringContaining("不存在") }] });
-  expect(present).toMatchObject({ data: { exists: true }, content: [{ text: expect.stringContaining("路径存在") }] });
+  expect(absent).toMatchObject({
+    data: { exists: false },
+    content: [{ text: expect.stringContaining("不存在") }],
+  });
+  expect(present).toMatchObject({
+    data: { exists: true },
+    content: [{ text: expect.stringContaining("路径存在") }],
+  });
 });
 it("copies directories, moves files and rejects blocked nested paths before publishing a destination", async () => {
   await fs.mkdir(file("source"));
@@ -574,12 +580,75 @@ it("recycles a selected directory link itself instead of its canonical destinati
   );
 });
 
+it("ends a page at the last complete line within the byte limit", async () => {
+  const target = file("lines.txt");
+  const completeLines = "first\n" + "字".repeat(220) + "\r\n";
+  const nextLine = "下一行".repeat(50) + "\n";
+  policy.maxReadTextBytes = 1024;
+  await fs.writeFile(target, completeLines + nextLine);
+  const first = await invoke("read_file", { path: target });
+  expect(first.data.content).toBe(completeLines);
+  expect(first.data.nextOffset).toBe(completeLines.length);
+  const second = await invoke("read_file", {
+    path: target,
+    offset: first.data.nextOffset,
+  });
+  expect(second.data.content).toBe(nextLine);
+  expect(second.data.nextOffset).toBeUndefined();
+});
+
+it("keeps CRLF together when splitting an oversized line", async () => {
+  const target = file("crlf.txt");
+  const longLine = "x".repeat(1023);
+  policy.maxReadTextBytes = 1024;
+  await fs.writeFile(target, longLine + "\r\nnext\r\n");
+  const first = await invoke("read_file", { path: target });
+  expect(first.data.content).toBe(longLine);
+  const second = await invoke("read_file", {
+    path: target,
+    offset: first.data.nextOffset,
+  });
+  expect(second.data.content).toBe("\r\nnext\r\n");
+});
+
+it("paginates a single large UTF-8 line without losing text", async () => {
+  const target = file("large.json");
+  const body = "a".repeat(1023) + "🐈" + "末尾";
+  policy.maxReadTextBytes = 1024;
+  await fs.writeFile(target, body);
+  const args = { path: target, startLine: 1, endLine: 1 };
+  const first = await invoke("read_file", args);
+  expect(Buffer.byteLength(first.data.content, "utf8")).toBe(1023);
+  expect(first.data.nextOffset).toBe(1023);
+  const second = await invoke("read_file", {
+    ...args,
+    offset: first.data.nextOffset,
+  });
+  expect(first.data.content + second.data.content).toBe(body);
+  expect(second.data.nextOffset).toBeUndefined();
+});
+
+it("only attaches audio and video after explicit media opt-in", async () => {
+  const target = file("clip.mp4");
+  await fs.writeFile(target, "synthetic bytes");
+  const info = await invoke("read_file", { path: target });
+  expect(info.data).toMatchObject({ mimeType: "video/mp4", path: target });
+  expect(info.localMedia).toBeUndefined();
+  const included = await invoke("read_file", {
+    path: target,
+    includeMedia: true,
+  });
+  expect(included.localMedia).toMatchObject([{ type: "video", path: target }]);
+});
+
 it("exposes the PDF page count separately from the extracted text", async () => {
   const target = file("notes.pdf");
   const body = "page 1\n--- 分页 ---\npage 2\n";
   await fs.writeFile(target, "%PDF fixture");
   ports.extractPdfText = async () => ({ text: body, pageCount: 2 });
-  const reply = stringifyToolResult(await invoke("read_file", { path: target }));
+  const reply = stringifyToolResult(
+    await invoke("read_file", { path: target })
+  );
   const [header, text] = reply.split("\n\n", 2);
   expect(header).toContain("总页数：2");
   expect(text).toBe(body);

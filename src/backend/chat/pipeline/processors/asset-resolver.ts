@@ -18,6 +18,10 @@ import {
 } from "../../image-references";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
+import {
+  encodedMediaBytes,
+  exceedsInlineMediaBudget,
+} from "../../../../shared/chat/request-budget";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -28,6 +32,8 @@ import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attach
 
 import { runContextOperation } from "../runContextOperation";
 import type { AssetResolverPorts } from "../service-ports";
+
+type ReserveInlineMedia = (encodedBytes: number) => void;
 
 /** Original processor with execution-owned host services. */
 export function createAssetResolver({
@@ -53,7 +59,8 @@ export function createAssetResolver({
   async function processImageAsset(
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
-    context: PipelineContext
+    context: PipelineContext,
+    reserve: ReserveInlineMedia
   ): Promise<LlmMessageContent[]> {
     let imageBuffer: ArrayBuffer = buffer;
 
@@ -118,6 +125,7 @@ export function createAssetResolver({
       }
     }
 
+    reserve(encodedMediaBytes(imageBuffer.byteLength));
     const finalBase64 = await runContextOperation(context, () =>
       convertArrayBufferToBase64(imageBuffer)
     );
@@ -130,7 +138,8 @@ export function createAssetResolver({
   async function processDocumentAsset(
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
-    context: PipelineContext
+    context: PipelineContext,
+    reserve: ReserveInlineMedia
   ): Promise<LlmMessageContent[]> {
     const capabilities = context.capabilities;
 
@@ -149,6 +158,7 @@ export function createAssetResolver({
           convertPdfToImages(buffer)
         );
         if (pdfImages.length > 0) {
+          for (const image of pdfImages) reserve(image.base64.length);
           return pdfImages.map((img) => ({
             type: "image",
             imageBase64: img.base64,
@@ -164,6 +174,7 @@ export function createAssetResolver({
       }
     }
 
+    reserve(encodedMediaBytes(buffer.byteLength));
     const docBase64 = await runContextOperation(context, () =>
       convertArrayBufferToBase64(buffer)
     );
@@ -193,8 +204,10 @@ export function createAssetResolver({
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
     type: "audio" | "video",
-    context: PipelineContext
+    context: PipelineContext,
+    reserve: ReserveInlineMedia
   ): Promise<LlmMessageContent[]> {
+    reserve(encodedMediaBytes(buffer.byteLength));
     const base64 = await runContextOperation(context, () =>
       convertArrayBufferToBase64(buffer)
     );
@@ -215,6 +228,7 @@ export function createAssetResolver({
     execute: async (context: PipelineContext) => {
       let processedCount = 0;
       let errorCount = 0;
+      let encodedMediaTotal = 0;
       const deferredMedia = new Map<
         PipelineContext["messages"][number],
         LlmMessageContent["type"][]
@@ -250,6 +264,17 @@ export function createAssetResolver({
             });
             continue;
           }
+          const ensureFits = (encodedBytes: number) => {
+            if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal))
+              throw new ContextDependencyError(
+                `附件「${asset.name}」超出内联媒体大小限制。请压缩、剪成片段，或减少本次发送的附件。`
+              );
+          };
+          const reserve: ReserveInlineMedia = (encodedBytes) => {
+            ensureFits(encodedBytes);
+            encodedMediaTotal += encodedBytes;
+          };
+          const previousMediaTotal = encodedMediaTotal;
           try {
             if (
               asset.type !== "image" &&
@@ -281,6 +306,17 @@ export function createAssetResolver({
               continue;
             }
 
+            const rendersPdf =
+              asset.mimeType === "application/pdf" &&
+              !context.capabilities?.document &&
+              context.capabilities?.vision;
+            if (
+              asset.type !== "image" &&
+              !rendersPdf &&
+              typeof asset.size === "number"
+            )
+              ensureFits(encodedMediaBytes(asset.size));
+
             const buffer = await runContextOperation(context, () =>
               getAttachmentBuffer(asset)
             );
@@ -291,20 +327,20 @@ export function createAssetResolver({
               case "image":
                 parts = await runContextOperation(context, () =>
                   processImageSlices(asset, buffer, context, (slice) =>
-                    processImageAsset(asset, slice, context)
+                    processImageAsset(asset, slice, context, reserve)
                   )
                 );
                 break;
               case "document":
                 parts = await runContextOperation(context, () =>
-                  processDocumentAsset(asset, buffer, context)
+                  processDocumentAsset(asset, buffer, context, reserve)
                 );
                 break;
               case "audio":
               case "video": {
                 const mediaType = asset.type;
                 parts = await runContextOperation(context, () =>
-                  processMediaAsset(asset, buffer, mediaType, context)
+                  processMediaAsset(asset, buffer, mediaType, context, reserve)
                 );
                 break;
               }
@@ -313,13 +349,15 @@ export function createAssetResolver({
             newContentParts.push(...parts);
             processedCount++;
           } catch (error) {
+            if (error instanceof ContextDependencyError) throw error;
+            encodedMediaTotal = previousMediaTotal;
             if (isAgentImageDelivery(asset)) {
               context.signal?.throwIfAborted();
               newContentParts.push({
                 type: "text",
                 text: agentImageUnavailable(asset.name),
               });
-            } else if (error instanceof ContextDependencyError) throw error;
+            }
             context.signal?.throwIfAborted();
             errorCount++;
             if (asset.source.kind === "local-file") {

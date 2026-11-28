@@ -19,6 +19,7 @@ import { createBackendRecallScope } from "./recall";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createContextProcessors } from "./pipeline/createContextProcessors";
 import { executeContextPipeline } from "./pipeline/executeContextPipeline";
+import { assertAssembledChatBudget } from "./pipeline/processors/token-limiter";
 import { createPresetAttachmentResolver } from "../../shared/chat/pipeline/preset-attachments";
 import { freezeDatetimeDisplay } from "./macro-engine/macros/datetime";
 import { createModuleLogger } from "../logging";
@@ -306,6 +307,7 @@ export class ChatPipelineRuntime {
                       });
                     },
                   });
+                  await assertAssembledChatBudget(working, scope!.tokens);
                 } finally {
                   context.messages = working.messages;
                   context.logs = working.logs;

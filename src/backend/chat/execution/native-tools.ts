@@ -184,6 +184,44 @@ function toolInput(call: NativeCall): ToolArguments {
 }
 
 /** The same paired replay is used in the live loop and from a saved branch. */
+export function nativeReplayTokenText(messages: readonly LlmMessage[]): string {
+  return messages
+    .map((message) => {
+      const body =
+        typeof message.content === "string"
+          ? message.content
+          : message.content
+              .map((part) => {
+                switch (part.type) {
+                  case "text":
+                  case "reasoning":
+                    return part.text;
+                  case "tool_use":
+                    return (
+                      part.toolName +
+                      "\n" +
+                      (part.rawArguments ?? JSON.stringify(part.toolInput))
+                    );
+                  case "tool_result":
+                    return (
+                      (part.toolName ?? "") +
+                      "\n" +
+                      (typeof part.toolResultContent === "string"
+                        ? part.toolResultContent
+                        : nativeReplayTokenText([
+                            { role: "tool", content: part.toolResultContent },
+                          ]))
+                    );
+                  default:
+                    return "";
+                }
+              })
+              .join("\n");
+      return body + (message.reasoningContent ?? "");
+    })
+    .join("\n");
+}
+
 export function nativeToolReplay(
   adapterId: NativeToolPlan["adapterId"],
   response: LlmResponse,

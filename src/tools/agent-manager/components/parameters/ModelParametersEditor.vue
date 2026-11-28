@@ -19,6 +19,7 @@ import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
 
 import { ref, computed, watch, nextTick } from "vue";
 import type { LlmParameters } from "@/shared/chat/llm";
+import { resolveChatInputBudget } from "@/shared/chat/request-budget";
 import type {
   ProviderType,
   LlmParameterSupport,
@@ -380,7 +381,8 @@ const maxContextTokensConfig: ParameterConfig = {
   key: "maxContextTokens" as any,
   label: "最大上下文 Token 数",
   type: "slider",
-  description: "会话历史的最大 Token 数量（0 = 不限制，使用模型默认上限）。",
+  description:
+    "整轮输入的本地预算。填 0 时使用模型上限；模型上限未知时使用 32,000 Token。",
   group: "basic", // Not used here, but required by type
   supportedKey: "maxTokens", // Not used here, but required by type
   min: 0,
@@ -490,23 +492,26 @@ const hasActivePostProcessingRules = computed(() => {
         :loading="props.externalStatsLoading"
         @retry="emit('retry-context-stats')"
         :max-context-tokens="
-          localParams.contextManagement?.maxContextTokens ?? 0
+          resolveChatInputBudget(
+            contextLengthLimit,
+            localParams.contextManagement?.maxContextTokens
+          )
         "
-        :enabled="localParams.contextManagement?.enabled ?? false"
+        :enabled="true"
         :has-active-post-processing-rules="hasActivePostProcessingRules"
       />
 
       <!-- 启用上下文限制 -->
       <div class="param-group">
         <label class="param-label">
-          <span>启用上下文限制</span>
+          <span>自动裁剪历史</span>
           <el-switch
-            :model-value="localParams.contextManagement?.enabled ?? false"
+            :model-value="localParams.contextManagement?.enabled !== false"
             @update:model-value="
               updateParameter('contextManagement', {
                 enabled: $event,
                 maxContextTokens:
-                  localParams.contextManagement?.maxContextTokens ?? 128000,
+                  localParams.contextManagement?.maxContextTokens ?? 0,
                 retainedCharacters:
                   localParams.contextManagement?.retainedCharacters ?? 200,
               })
@@ -514,21 +519,23 @@ const hasActivePostProcessingRules = computed(() => {
           />
         </label>
         <div class="param-desc">
-          启用后，会在发送前截断过长的会话历史，防止超出模型上下文窗口。
+          预算不足时优先移除较早的历史。关闭后保留历史，超过预算时会提示你缩小范围。
         </div>
       </div>
 
       <!-- 最大上下文 Token 数 -->
       <ParameterItem
-        v-if="localParams.contextManagement?.enabled"
         :config="maxContextTokensConfig"
         data-setting-id="parameters.contextManagement.maxContextTokens"
-        :model-value="localParams.contextManagement?.maxContextTokens"
+        :model-value="localParams.contextManagement?.maxContextTokens ?? 0"
         :overrides="{ max: contextLengthLimit || 4000000 }"
         :enabled="true"
         @update:model-value="
           updateParameter('contextManagement', {
-            ...localParams.contextManagement!,
+            ...localParams.contextManagement,
+            enabled: localParams.contextManagement?.enabled !== false,
+            retainedCharacters:
+              localParams.contextManagement?.retainedCharacters,
             maxContextTokens: $event === null ? 0 : $event,
           })
         "
@@ -542,7 +549,7 @@ const hasActivePostProcessingRules = computed(() => {
 
       <!-- 截断保留字符数 -->
       <ParameterItem
-        v-if="localParams.contextManagement?.enabled"
+        v-if="localParams.contextManagement?.enabled !== false"
         :config="retainedCharactersConfig"
         data-setting-id="parameters.contextManagement.retainedCharacters"
         :model-value="localParams.contextManagement?.retainedCharacters"
@@ -551,13 +558,19 @@ const hasActivePostProcessingRules = computed(() => {
         "
         @update:enabled="
           updateParameter('contextManagement', {
-            ...localParams.contextManagement!,
+            ...localParams.contextManagement,
+            enabled: true,
+            maxContextTokens:
+              localParams.contextManagement?.maxContextTokens ?? 0,
             retainedCharacters: $event ? 100 : undefined,
           })
         "
         @update:model-value="
           updateParameter('contextManagement', {
-            ...localParams.contextManagement!,
+            ...localParams.contextManagement,
+            enabled: true,
+            maxContextTokens:
+              localParams.contextManagement?.maxContextTokens ?? 0,
             retainedCharacters: $event === null ? 0 : $event,
           })
         "

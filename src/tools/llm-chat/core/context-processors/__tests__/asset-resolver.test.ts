@@ -147,6 +147,29 @@ describe("asset resolver media-only request compatibility", () => {
       .mockResolvedValue(new ArrayBuffer(1));
   });
 
+  it("rejects combined inline media before reading the attachment that would overflow", async () => {
+    const video = {
+      ...attachment,
+      type: "video" as const,
+      mimeType: "video/mp4",
+      size: 7 * 1024 * 1024,
+    };
+    vi.mocked(getAttachmentBuffer).mockResolvedValue(
+      new ArrayBuffer(video.size)
+    );
+    const input = context([
+      {
+        role: "user",
+        content: "",
+        _attachments: [video, { ...video, id: "next" }],
+      },
+    ]);
+    await expect(assetResolver.execute(input)).rejects.toThrow(
+      "超出内联媒体大小限制"
+    );
+    expect(getAttachmentBuffer).toHaveBeenCalledTimes(1);
+  });
+
   // Summary tokens include the same media-only text labels as complete requests.
   // Binary reads belong to analysis/send; references stay available for metadata costs.
   it("preserves media-only labels and metadata while deferring summary binaries", async () => {

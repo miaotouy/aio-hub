@@ -29,6 +29,7 @@ import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallin
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
 import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import { getDecisionChannelSettings } from "@/services/decision-arbiter/channelConfig";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
@@ -49,6 +50,52 @@ const toolsParamMacro = "{{tools::id}}";
 
 const editForm = inject<any>("agent-edit-form");
 const activeTab = inject<Ref<string>>("active-tab");
+
+const toolDeliveryOptions = [
+  {
+    value: "text",
+    label: "VCP 文本",
+    description: "用 VCP 文本格式调用工具。直连时由 AIO 执行；走 VCP 时需先注册本地工具。",
+  },
+  {
+    value: "native",
+    label: "模型原生",
+    description: "使用模型的原生函数调用，由 AIO 执行工具并回填结果。",
+  },
+  {
+    value: "auto",
+    label: "自动",
+    description: "按渠道和模型能力选择，可在聊天的上下文分析器核对。",
+  },
+  {
+    value: "vcp_mixed",
+    label: "混合（AIO + VCP）",
+    description: "下方勾选的工具由 AIO 原生执行；角色预设里的 VCP 工具由 VCP 后端执行。",
+  },
+  {
+    value: "upstream",
+    label: "上游自管",
+    description: "只用上游提供的工具，由上游执行。",
+  },
+] as const satisfies readonly {
+  value: ChatToolFormatMode;
+  label: string;
+  description: string;
+}[];
+
+const toolDeliveryHelpVisible = ref(false);
+const toolDeliveryMenuOpen = ref(false);
+const selectedToolDeliveryDescription = computed(
+  () =>
+    (toolDeliveryOptions.find(
+      (option) => option.value === editForm.toolCallConfig?.formatMode
+    ) ?? toolDeliveryOptions[0]).description
+);
+function dismissToolDeliveryHelp(event: KeyboardEvent) {
+  if (!toolDeliveryHelpVisible.value) return;
+  event.stopPropagation();
+  toolDeliveryHelpVisible.value = false;
+}
 
 const canUseTextToolPrompt = computed(() => {
   const mode = editForm.toolCallConfig?.formatMode;
@@ -381,22 +428,70 @@ const pasteAllToolSettings = async () => {
 
           <div class="tool-config-grid">
             <el-form-item label="工具投递">
+              <template #label>
+                <span class="tool-delivery-label">
+                  <span>工具投递</span>
+                  <el-tooltip
+                    :visible="toolDeliveryHelpVisible"
+                    placement="top"
+                    :enterable="false"
+                  >
+                    <template #content>
+                      <div class="tool-delivery-option-tip">
+                        {{ selectedToolDeliveryDescription }}
+                      </div>
+                    </template>
+                    <span
+                      class="tool-delivery-help"
+                      role="button"
+                      tabindex="0"
+                      aria-label="当前工具投递方式说明"
+                      @mouseenter="toolDeliveryHelpVisible = true"
+                      @mouseleave="toolDeliveryHelpVisible = false"
+                      @focus="toolDeliveryHelpVisible = true"
+                      @blur="toolDeliveryHelpVisible = false"
+                      @click.stop.prevent="toolDeliveryHelpVisible = true"
+                      @keydown.enter.prevent="toolDeliveryHelpVisible = true"
+                      @keydown.space.prevent="toolDeliveryHelpVisible = true"
+                      @keydown.esc="dismissToolDeliveryHelp"
+                    >
+                      <el-icon :size="14"><InfoFilled /></el-icon>
+                    </span>
+                  </el-tooltip>
+                </span>
+              </template>
               <el-select
                 v-model="editForm.toolCallConfig.formatMode"
+                aria-label="工具投递"
                 placeholder="VCP 文本"
+                @visible-change="toolDeliveryMenuOpen = $event"
               >
-                <el-option label="VCP 文本" value="text" />
-                <el-option label="模型原生" value="native" />
-                <el-option label="自动" value="auto" />
-                <el-option label="混合（AIO + VCP）" value="vcp_mixed" />
-                <el-option label="上游自管" value="upstream" />
+                <el-option
+                  v-for="option in toolDeliveryOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                  :aria-label="`${option.label}：${option.description}`"
+                >
+                  <el-tooltip
+                    :disabled="!toolDeliveryMenuOpen"
+                    placement="right"
+                    :fallback-placements="['left', 'bottom', 'top']"
+                    :show-after="250"
+                    :hide-after="0"
+                    :enterable="false"
+                  >
+                    <template #content>
+                      <div class="tool-delivery-option-tip">
+                        {{ option.description }}
+                      </div>
+                    </template>
+                    <span class="tool-delivery-option-label">
+                      {{ option.label }}
+                    </span>
+                  </el-tooltip>
+                </el-option>
               </el-select>
-              <div v-if="editForm.toolCallConfig.formatMode === 'auto'" class="form-hint">
-                按渠道与模型能力选择，可在聊天的上下文分析器核对。
-              </div>
-              <div v-else-if="editForm.toolCallConfig.formatMode === 'vcp_mixed'" class="form-hint">
-                在下方勾选 AIO 要执行的方法。VCP 工具沿用角色预设中的工具列表，由服务端执行。
-              </div>
             </el-form-item>
 
             <el-form-item label="自动批准">
@@ -822,6 +917,35 @@ const pasteAllToolSettings = async () => {
   background: var(--container-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
+}
+
+.tool-delivery-label,
+.tool-delivery-help {
+  display: inline-flex;
+  align-items: center;
+}
+
+.tool-delivery-label {
+  gap: 4px;
+}
+
+.tool-delivery-help {
+  cursor: help;
+}
+
+.tool-delivery-help:focus-visible {
+  outline: 1px solid var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+.tool-delivery-option-label {
+  display: block;
+}
+
+.tool-delivery-option-tip {
+  max-width: min(240px, calc(100vw - 44px));
+  line-height: 1.5;
 }
 
 .arbitration-card {

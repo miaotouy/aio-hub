@@ -25,6 +25,7 @@ import type { ContextPreviewData } from "../../../../../shared/chat/context";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import { formatTokenCount } from "@/utils/formatTokenCount";
 
 const props = defineProps<{
   isDetached?: boolean;
@@ -205,26 +206,52 @@ const unbindCanvas = () => {
           <div style="font-size: 12px">
             <div>
               总计:
-              {{ props.contextStats.totalTokenCount.toLocaleString() }} tokens
+              {{
+                formatTokenCount(
+                  props.contextStats.totalTokenCount,
+                  props.contextStats.isEstimated
+                )
+              }}
+              tokens
             </div>
             <div v-if="props.contextStats.presetMessagesTokenCount">
               预设消息:
-              {{ props.contextStats.presetMessagesTokenCount.toLocaleString() }}
+              {{
+                formatTokenCount(
+                  props.contextStats.presetMessagesTokenCount,
+                  props.contextStats.isEstimated
+                )
+              }}
               tokens
             </div>
             <div v-if="props.contextStats.worldbookTokenCount">
               世界书:
-              {{ props.contextStats.worldbookTokenCount.toLocaleString() }}
+              {{
+                formatTokenCount(
+                  props.contextStats.worldbookTokenCount,
+                  props.contextStats.isEstimated
+                )
+              }}
               tokens
             </div>
             <div v-if="props.contextStats.chatHistoryTokenCount">
               会话历史:
-              {{ props.contextStats.chatHistoryTokenCount.toLocaleString() }}
+              {{
+                formatTokenCount(
+                  props.contextStats.chatHistoryTokenCount,
+                  props.contextStats.isEstimated
+                )
+              }}
               tokens
             </div>
             <div v-if="props.contextStats.postProcessingTokenCount">
               后处理:
-              {{ props.contextStats.postProcessingTokenCount.toLocaleString() }}
+              {{
+                formatTokenCount(
+                  props.contextStats.postProcessingTokenCount,
+                  props.contextStats.isEstimated
+                )
+              }}
               tokens
             </div>
             <div
@@ -234,7 +261,12 @@ const unbindCanvas = () => {
               已截断: {{ props.contextStats.truncatedMessageCount }} 条消息
               <span v-if="props.contextStats.savedTokenCount">
                 (省
-                {{ props.contextStats.savedTokenCount.toLocaleString() }}
+                {{
+                  formatTokenCount(
+                    props.contextStats.savedTokenCount,
+                    props.contextStats.isEstimated
+                  )
+                }}
                 tokens)
               </span>
             </div>
@@ -242,17 +274,19 @@ const unbindCanvas = () => {
               v-if="props.contextStats.tokenizerName"
               style="margin-top: 4px; opacity: 0.8"
             >
-              {{ props.contextStats.isEstimated ? "字符估算" : "Token 计算" }}
+              {{ props.contextStats.isEstimated ? "估算" : "Token 计算" }}
               - {{ props.contextStats.tokenizerName }}
             </div>
           </div>
         </div> </template
       ><span class="token-count context-total">
         <component :is="status.icon" :size="14" />
-        <span
-          >{{ props.contextStats.totalTokenCount.toLocaleString()
-          }}{{ props.contextStats.isEstimated ? "~" : "" }}</span
-        >
+        <span>{{
+          formatTokenCount(
+            props.contextStats.totalTokenCount,
+            props.contextStats.isEstimated
+          )
+        }}</span>
       </span>
     </el-tooltip>
 
@@ -273,10 +307,9 @@ const unbindCanvas = () => {
     >
       <span class="token-count input-tokens">
         <component :is="status.icon" :size="14" />
-        <span
-          >{{ inputStore.tokenCount.toLocaleString()
-          }}{{ inputStore.tokenEstimated ? "~" : "" }}</span
-        >
+        <span>{{
+          formatTokenCount(inputStore.tokenCount, inputStore.tokenEstimated)
+        }}</span>
       </span>
     </el-tooltip>
   </template>

@@ -18,12 +18,12 @@
 import {
   Collection,
   ChatDotRound,
-  WarningFilled,
   MagicStick,
   Scissor,
   Reading,
 } from "@element-plus/icons-vue";
 import type { ContextPreviewData } from "@/shared/chat/context";
+import { formatTokenCount } from "@/utils/formatTokenCount";
 
 interface Props {
   stats: ContextPreviewData["statistics"] | null;
@@ -47,7 +47,9 @@ defineEmits<{ retry: [] }>();
         <div class="stat-label">Total Tokens</div>
         <div class="total-value">
           <span class="number">{{
-            stats.totalTokenCount?.toLocaleString() ?? "---"
+            stats.totalTokenCount === undefined
+              ? "---"
+              : formatTokenCount(stats.totalTokenCount, stats.isEstimated)
           }}</span>
         </div>
 
@@ -63,7 +65,8 @@ defineEmits<{ retry: [] }>();
           <div class="usage-text">
             <span>
               使用率
-              {{
+              {{ stats.isEstimated ? "~" : ""
+              }}{{
                 Math.round((stats.totalTokenCount / maxContextTokens) * 100)
               }}%
             </span>
@@ -91,11 +94,10 @@ defineEmits<{ retry: [] }>();
           />
         </div>
 
-        <div v-if="stats.isEstimated" class="estimate-badge">
-          <el-icon><WarningFilled /></el-icon>
-          <span>估算值 ({{ stats.tokenizerName }})</span>
-        </div>
-        <div v-else class="tokenizer-badge">
+        <div
+          v-if="!stats.isEstimated && stats.tokenizerName"
+          class="tokenizer-badge"
+        >
           <span>{{ stats.tokenizerName }}</span>
         </div>
       </div>
@@ -112,8 +114,12 @@ defineEmits<{ retry: [] }>();
               <span class="item-label">预设消息</span>
               <span class="item-value">
                 {{
-                  stats.presetMessagesTokenCount?.toLocaleString() ??
-                  stats.presetMessagesCharCount.toLocaleString() + " 字符"
+                  stats.presetMessagesTokenCount === undefined
+                    ? stats.presetMessagesCharCount.toLocaleString() + " 字符"
+                    : formatTokenCount(
+                        stats.presetMessagesTokenCount,
+                        stats.isEstimated
+                      )
                 }}
               </span>
             </div>
@@ -147,8 +153,13 @@ defineEmits<{ retry: [] }>();
               <span class="item-label">世界书</span>
               <span class="item-value">
                 {{
-                  stats.worldbookTokenCount?.toLocaleString() ??
-                  (stats.worldbookCharCount?.toLocaleString() ?? "0") + " 字符"
+                  stats.worldbookTokenCount === undefined
+                    ? (stats.worldbookCharCount?.toLocaleString() ?? "0") +
+                      " 字符"
+                    : formatTokenCount(
+                        stats.worldbookTokenCount,
+                        stats.isEstimated
+                      )
                 }}
               </span>
             </div>
@@ -178,8 +189,12 @@ defineEmits<{ retry: [] }>();
               <span class="item-label">会话历史</span>
               <span class="item-value">
                 {{
-                  stats.chatHistoryTokenCount?.toLocaleString() ??
-                  stats.chatHistoryCharCount.toLocaleString() + " 字符"
+                  stats.chatHistoryTokenCount === undefined
+                    ? stats.chatHistoryCharCount.toLocaleString() + " 字符"
+                    : formatTokenCount(
+                        stats.chatHistoryTokenCount,
+                        stats.isEstimated
+                      )
                 }}
               </span>
             </div>
@@ -212,7 +227,9 @@ defineEmits<{ retry: [] }>();
             <div class="item-header">
               <span class="item-label">Token 截断</span>
               <span class="item-value saved-value">
-                -{{ stats.savedTokenCount.toLocaleString() }}
+                {{
+                  formatTokenCount(-stats.savedTokenCount, stats.isEstimated)
+                }}
               </span>
             </div>
             <div class="item-sub-info" v-if="stats.savedCharCount">
@@ -247,7 +264,12 @@ defineEmits<{ retry: [] }>();
               stats.postProcessingTokenCount < 0 ? "后处理节省" : "后处理消耗"
             }}</span>
             <span class="item-value">
-              {{ Math.abs(stats.postProcessingTokenCount).toLocaleString() }}
+              {{
+                formatTokenCount(
+                  Math.abs(stats.postProcessingTokenCount),
+                  stats.isEstimated
+                )
+              }}
             </span>
           </div>
           <div
@@ -282,9 +304,12 @@ defineEmits<{ retry: [] }>();
         </div>
         <div class="footer-item" v-if="stats.totalTokenCount">
           <span class="label">Token/字符:</span>
-          <span class="value">{{
-            (stats.totalTokenCount / (stats.totalCharCount || 1)).toFixed(3)
-          }}</span>
+          <span class="value"
+            >{{ stats.isEstimated ? "~" : ""
+            }}{{
+              (stats.totalTokenCount / (stats.totalCharCount || 1)).toFixed(3)
+            }}</span
+          >
         </div>
         <div class="footer-item" v-if="stats.truncatedMessageCount">
           <span class="label">已截断消息:</span>
@@ -375,19 +400,6 @@ defineEmits<{ retry: [] }>();
   font-family: "Consolas", "Monaco", monospace;
   letter-spacing: -1px;
   line-height: 1.2;
-}
-
-.estimate-badge {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-  padding: 2px 8px;
-  background-color: rgba(245, 158, 11, 0.1);
-  color: #f59e0b;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
 }
 
 .tokenizer-badge {

@@ -25,6 +25,7 @@ import {
   LoaderCircle,
 } from "lucide-vue-next";
 import type { ToolbarAction } from "./inputToolbarActions";
+import { formatTokenCount } from "@/utils/formatTokenCount";
 const props = defineProps<{
   isDetached?: boolean;
   actions: ToolbarAction[];
@@ -130,11 +131,23 @@ defineExpose({ close });
         </template>
         <div v-if="statistics" class="statistics-summary">
           <span v-if="statistics.contextTokens !== undefined"
-            >上下文 {{ statistics.contextTokens.toLocaleString()
-            }}{{ statistics.contextEstimated ? "~" : "" }} tokens</span
+            >上下文
+            {{
+              formatTokenCount(
+                statistics.contextTokens,
+                statistics.contextEstimated
+              )
+            }}
+            tokens</span
           ><span v-if="statistics.inputTokens !== undefined"
-            >输入 {{ statistics.inputTokens.toLocaleString()
-            }}{{ statistics.inputEstimated ? "~" : "" }} tokens</span
+            >输入
+            {{
+              formatTokenCount(
+                statistics.inputTokens,
+                statistics.inputEstimated
+              )
+            }}
+            tokens</span
           >
         </div>
         <el-dropdown-item

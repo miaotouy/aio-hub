@@ -4,6 +4,7 @@ import {
   buildCohereChatRequest,
   buildGoogleGenerateContentRequest,
   buildOpenAiCompatibleRequest,
+  buildOpenAiResponsesRequest,
   type LlmRequest,
   type ProviderProfile,
 } from "../src";
@@ -28,6 +29,96 @@ function jsonBody(request: ReturnType<typeof buildOpenAiCompatibleRequest>) {
 }
 
 describe("cross-provider tool call contract fixture", () => {
+  it("sends every legacy grouped result to Chat and Responses with a matching ID", () => {
+    const request = {
+      model: "gpt-contract",
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            { ...toolUse, id: "call_aio_1" },
+            { ...toolUse, id: "" },
+          ],
+        },
+        {
+          role: "tool",
+          content: [
+            { ...toolResult, toolUseId: "call_aio_1", content: "first" },
+            { ...toolResult, toolUseId: "", content: "second" },
+          ],
+        },
+      ],
+    } satisfies LlmRequest;
+    const profile = { provider: "openai", baseUrl: "https://api.example.com" };
+    const chat = jsonBody(buildOpenAiCompatibleRequest(profile, request));
+    const ids = chat.messages[0].tool_calls.map(
+      (item: { id: string }) => item.id
+    );
+    expect(ids[0]).toBe("call_aio_1");
+    expect(ids[1]).toBeTruthy();
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(chat.messages.slice(1)).toEqual([
+      { role: "tool", tool_call_id: ids[0], content: "first" },
+      { role: "tool", tool_call_id: ids[1], content: "second" },
+    ]);
+    const responses = jsonBody(buildOpenAiResponsesRequest(profile, request));
+    expect(
+      responses.input.map((item: { call_id: string }) => item.call_id)
+    ).toEqual([...ids, ...ids]);
+    expect(
+      responses.input.slice(2).map((item: { output: string }) => item.output)
+    ).toEqual(["first", "second"]);
+  });
+
+  it("encodes legacy Chat tool messages as native Anthropic and Gemini results", () => {
+    const request = {
+      model: "test-model",
+      messages: [
+        {
+          role: "assistant",
+          content: [toolUse, { ...toolUse, id: "other", name: "search" }],
+        },
+        { role: "tool", content: "first", toolCallId: toolUse.id },
+        { role: "tool", content: "second", toolCallId: "other" },
+      ],
+    } satisfies LlmRequest;
+    const profile = { provider: "test", baseUrl: "https://api.example.com" };
+    const anthropic = jsonBody(buildAnthropicMessagesRequest(profile, request));
+    const gemini = jsonBody(
+      buildGoogleGenerateContentRequest(profile, request)
+    );
+    expect(anthropic.messages.slice(1)).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: toolUse.id, content: "first" },
+          { type: "tool_result", tool_use_id: "other", content: "second" },
+        ],
+      },
+    ]);
+    expect(gemini.contents.slice(1)).toEqual([
+      {
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              id: toolUse.id,
+              name: toolUse.name,
+              response: { result: "first" },
+            },
+          },
+          {
+            functionResponse: {
+              id: "other",
+              name: "search",
+              response: { result: "second" },
+            },
+          },
+        ],
+      },
+    ]);
+  });
+
   it("preserves the canonical declaration and replay identifiers across provider encoders", () => {
     const openAi = jsonBody(
       buildOpenAiCompatibleRequest(

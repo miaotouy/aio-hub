@@ -35,6 +35,8 @@ import {
   resolveDeepSeekBetaChatUrl,
 } from "./deepseek-endpoints";
 
+import { prepareToolHistory } from "./tool-history";
+
 type JsonObject = Record<string, JsonValue>;
 export type OpenAiCompatibleBody = Record<string, WireJsonValue>;
 
@@ -103,20 +105,37 @@ export function buildOpenAiCompatibleBody(
     model: request.model,
     messages:
       messages ??
-      request.messages.flatMap((message) => {
-        const mapped = buildOpenAiMessage(message);
-        if (
-          !keepEmptyAssistant &&
-          message.role === "assistant" &&
-          !message.prefix &&
-          !mapped.tool_calls &&
-          !mapped.reasoning_content &&
-          (mapped.content === "" ||
-            (Array.isArray(mapped.content) && !mapped.content.length))
-        )
-          return [];
-        return [mapped];
-      }),
+      prepareToolHistory("openai-compatible", request.messages).flatMap(
+        (message) => {
+          if (message.role === "tool" && Array.isArray(message.content)) {
+            const results = message.content.flatMap((part) => {
+              if (part.type !== "tool_result") return [];
+              const result = mapOpenAiContent(part).toolResult!;
+              return [
+                {
+                  role: "tool",
+                  content: result.content,
+                  tool_call_id: result.toolCallId,
+                  ...(message.name !== undefined ? { name: message.name } : {}),
+                },
+              ];
+            });
+            if (results.length) return results;
+          }
+          const mapped = buildOpenAiMessage(message);
+          if (
+            !keepEmptyAssistant &&
+            message.role === "assistant" &&
+            !message.prefix &&
+            !mapped.tool_calls &&
+            !mapped.reasoning_content &&
+            (mapped.content === "" ||
+              (Array.isArray(mapped.content) && !mapped.content.length))
+          )
+            return [];
+          return [mapped];
+        }
+      ),
   };
 
   assignDefined(body, "temperature", request.temperature);
@@ -314,7 +333,7 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
   >();
   private readonly ordered = new ContinuousResponseParts();
   private usage: TokenUsage | undefined;
-  private finishReason: string | null | undefined;
+  private finishReason: string | undefined;
   private completed = false;
 
   constructor(
@@ -330,13 +349,17 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
   finish(): LlmStreamEvent[] {
     if (this.completed) return [];
     const events = this.decodeDataLines(this.decoder.finish());
-    if (!this.completed && this.finishReason === undefined) {
-      throw new Error(
-        "OpenAI-compatible stream ended before a finish reason or [DONE] event"
-      );
+    if (!this.completed) {
+      if (!this.finishReason) this.endIncomplete(events);
+      else events.push(...this.complete());
     }
-    if (!this.completed) events.push(...this.complete());
     return events;
+  }
+
+  private endIncomplete(events: LlmStreamEvent[]): void {
+    this.completed = true;
+    this.ordered.end(events);
+    events.push({ type: "incomplete" });
   }
 
   private decodeDataLines(lines: string[]): LlmStreamEvent[] {
@@ -344,6 +367,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
 
     for (const line of lines) {
       if (line === "[DONE]") {
+        if (!this.completed && !this.finishReason && this.toolCalls.size) {
+          this.endIncomplete(events);
+          break;
+        }
         if (!this.completed) events.push(...this.complete());
         continue;
       }
@@ -426,16 +453,13 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
             type: "usage",
             usage: mergeTokenUsage(this.usage, usage)!,
           });
-        this.ordered.end(events);
-        events.push({ type: "incomplete" });
-        this.completed = true;
+        this.endIncomplete(events);
         break;
       }
       if (this.hostedVcpCalls) {
         if (fragments.length) events.push({ type: "tool-output" });
       } else this.collectToolCallDeltas(fragments, events);
-      this.finishReason =
-        readString(choice?.finish_reason) ?? this.finishReason;
+      if (finishReason) this.finishReason = finishReason;
 
       if (usage) {
         this.usage = mergeTokenUsage(this.usage, usage);
@@ -467,7 +491,11 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
 
   private complete(): LlmStreamEvent[] {
     this.completed = true;
-    const toolCalls = [...this.toolCalls.entries()]
+    const calls =
+      this.finishReason === "length" || this.finishReason === "content_filter"
+        ? []
+        : [...this.toolCalls.entries()];
+    const toolCalls = calls
       .sort(([left], [right]) => left - right)
       .map(([, call], index): LlmToolCall => ({
         id: call.id || `tool-call-${index}`,

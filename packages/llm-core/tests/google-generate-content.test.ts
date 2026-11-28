@@ -451,10 +451,19 @@ describe("Google GenerateContent provider adapter", () => {
       [{ text: "F" }],
     ];
     const decoder = new GoogleGenerateContentStreamDecoder();
-    const events = rawParts.flatMap((parts) =>
+    const events = rawParts.flatMap((parts, index) =>
       decoder.push(
         new TextEncoder().encode(
-          `data: ${JSON.stringify({ candidates: [{ content: { parts } }] })}\n\n`
+          `data: ${JSON.stringify({
+            candidates: [
+              {
+                content: { parts },
+                ...(index === rawParts.length - 1
+                  ? { finishReason: "STOP" }
+                  : {}),
+              },
+            ],
+          })}\n\n`
         )
       )
     );
@@ -497,6 +506,107 @@ describe("Google GenerateContent provider adapter", () => {
         .slice(0, 3)
         .map((part, index) => ({ ...part, text: ["A", "B", "C"][index] }))
     );
+  });
+
+  it("joins partial function arguments before emitting a replayable call", () => {
+    const decoder = new GoogleGenerateContentStreamDecoder();
+    const send = (part: unknown, finishReason?: string) =>
+      decoder.push(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({
+            candidates: [{ content: { parts: [part] }, finishReason }],
+          })}\n\n`
+        )
+      );
+    expect(
+      send({
+        thoughtSignature: "signed-call",
+        functionCall: {
+          id: "call-1",
+          name: "lookup",
+          partialArgs: [
+            { jsonPath: "$.items[0]['query.name']", stringValue: "ai" },
+          ],
+          willContinue: true,
+        },
+      })
+    ).not.toContainEqual(expect.objectContaining({ type: "tool-call" }));
+    send(
+      {
+        functionCall: {
+          id: "call-1",
+          partialArgs: [
+            { jsonPath: "$.items[0]['query.name']", stringValue: "ohub" },
+            { jsonPath: "$.items[0].exact", boolValue: false },
+          ],
+          willContinue: false,
+        },
+      },
+      "STOP"
+    );
+    const args = { items: [{ "query.name": "aiohub", exact: false }] };
+    expect(decoder.finish()).toEqual([
+      {
+        type: "tool-call",
+        toolCall: {
+          id: "call-1",
+          type: "function",
+          function: { name: "lookup", arguments: JSON.stringify(args) },
+        },
+      },
+      {
+        type: "completed",
+        response: expect.objectContaining({
+          metadata: {
+            geminiParts: [
+              {
+                thoughtSignature: "signed-call",
+                functionCall: { id: "call-1", name: "lookup", args },
+              },
+            ],
+          },
+        }),
+      },
+    ]);
+  });
+
+  it("keeps partial text without replaying calls after a token limit", () => {
+    const text = { text: "partial" };
+    const value = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              text,
+              {
+                thoughtSignature: "signed-call",
+                functionCall: { name: "lookup", args: { q: "aio" } },
+              },
+            ],
+          },
+          finishReason: "MAX_TOKENS",
+        },
+      ],
+    };
+    const expected = {
+      content: "partial",
+      finishReason: "max_tokens",
+      metadata: { geminiParts: [text] },
+    };
+    const response = parseGoogleGenerateContentResponseValue(value);
+    expect(response).toMatchObject(expected);
+    expect(response.toolCalls).toBeUndefined();
+
+    const decoder = new GoogleGenerateContentStreamDecoder();
+    decoder.push(
+      new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`)
+    );
+    expect(decoder.finish()).toEqual([
+      expect.objectContaining({
+        type: "completed",
+        response: expect.objectContaining(expected),
+      }),
+    ]);
   });
 
   it("decodes byte-split SSE thought, text, tools and usage", () => {
@@ -553,14 +663,6 @@ describe("Google GenerateContent provider adapter", () => {
       { type: "text-delta", delta: "结果" },
       { type: "tool-output" },
       {
-        type: "tool-call",
-        toolCall: {
-          id: "server-call-2",
-          type: "function",
-          function: { name: "lookup", arguments: '{"q":"aio"}' },
-        },
-      },
-      {
         type: "usage",
         usage: {
           providerUsageStatus: "reported",
@@ -572,6 +674,14 @@ describe("Google GenerateContent provider adapter", () => {
           promptTokens: 5,
           completionTokens: 3,
           totalTokens: 8,
+        },
+      },
+      {
+        type: "tool-call",
+        toolCall: {
+          id: "server-call-2",
+          type: "function",
+          function: { name: "lookup", arguments: '{"q":"aio"}' },
         },
       },
       {

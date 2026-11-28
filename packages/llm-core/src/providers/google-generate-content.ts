@@ -22,6 +22,8 @@ import type {
   TokenUsage,
 } from "../types/response";
 import type { WireRequest, WireResponse } from "../types/transport";
+import { GeminiFunctionCallStream } from "./gemini-function-call-stream";
+import { prepareToolHistory } from "./tool-history";
 
 type JsonObject = Record<string, JsonValue>;
 export type GoogleGenerateContentBody = Record<string, WireJsonValue>;
@@ -127,7 +129,7 @@ export function buildGoogleGenerateContentBody(
   request: LlmRequest
 ): GoogleGenerateContentBody {
   const body: GoogleGenerateContentBody = {
-    contents: request.messages
+    contents: prepareToolHistory("google-generate-content", request.messages)
       .filter(
         (message) => message.role !== "system" && message.role !== "developer"
       )
@@ -402,7 +404,13 @@ export function parseGoogleGenerateContentResponseValue(
     throw new Error("Google GenerateContent response has no candidate");
   }
 
-  const parts = readArray(asObject(candidate.content)?.parts) ?? [];
+  const finishReason = readString(candidate.finishReason);
+  const parts = googleReplayParts(
+    readArray(asObject(candidate.content)?.parts) ?? [],
+    finishReason === undefined ||
+      finishReason === "FINISH_REASON_UNSPECIFIED" ||
+      finishReason === "STOP"
+  );
   const ordered = new ContinuousResponseParts();
   const parsed = parseGoogleParts(parts, ordered);
   const visible = ordered.result();
@@ -423,7 +431,7 @@ export function parseGoogleGenerateContentResponseValue(
 
   return {
     ...visible,
-    finishReason: mapGoogleFinishReason(readString(candidate.finishReason)),
+    finishReason: mapGoogleFinishReason(finishReason),
     ...(parseGoogleUsage(root.usageMetadata)
       ? { usage: parseGoogleUsage(root.usageMetadata) }
       : {}),
@@ -433,6 +441,13 @@ export function parseGoogleGenerateContentResponseValue(
     ...(parsed.audios.length ? { audios: parsed.audios } : {}),
     ...(metadata ? { metadata } : {}),
   };
+}
+
+function googleReplayParts<T>(parts: T[], includeFunctionCalls: boolean): T[] {
+  return parts.filter((value) => {
+    const call = asObject(asObject(value)?.functionCall);
+    return !call || (includeFunctionCalls && Boolean(readString(call.name)));
+  });
 }
 
 interface ParsedGoogleParts {
@@ -488,7 +503,7 @@ function parseGoogleParts(
         },
       };
       toolCalls.push(toolCall);
-      events?.push({ type: "tool-output" }, { type: "tool-call", toolCall });
+      events?.push({ type: "tool-output" });
     }
     const executableCode = asObject(part.executableCode);
     const code = readString(executableCode?.code);
@@ -556,7 +571,8 @@ export function parseGoogleUsage(value: unknown): TokenUsage | undefined {
 export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder {
   private readonly decoder = new SseDataLineDecoder();
   private readonly ordered = new ContinuousResponseParts();
-  private finishReason: LlmResponse["finishReason"] = null;
+  private readonly functionCalls = new GeminiFunctionCallStream();
+  private terminalReason: string | undefined;
   private usage: TokenUsage | undefined;
   private readonly toolCalls: LlmToolCall[] = [];
   private readonly replayParts: JsonValue[] = [];
@@ -570,10 +586,20 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
   }
 
   finish(): LlmStreamEvent[] {
+    if (this.completed) return [];
     const events = this.decoder.finish().flatMap((data) => this.consume(data));
-    if (!this.completed) {
-      this.ordered.end(events);
-      events.push(this.complete());
+    this.ordered.end(events);
+    this.completed = true;
+    if (
+      !this.terminalReason ||
+      (this.functionCalls.hasPending && this.terminalReason === "STOP")
+    ) {
+      events.push({ type: "incomplete" });
+    } else {
+      const toolCalls = this.terminalReason === "STOP" ? this.toolCalls : [];
+      for (const toolCall of toolCalls)
+        events.push({ type: "tool-call", toolCall });
+      events.push(this.complete(toolCalls));
     }
     return events;
   }
@@ -601,10 +627,21 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
       return events;
     }
     const finishReason = readString(candidate.finishReason);
-    if (finishReason) this.finishReason = mapGoogleFinishReason(finishReason);
+    if (finishReason && finishReason !== "FINISH_REASON_UNSPECIFIED")
+      this.terminalReason = finishReason;
     const annotations = parseGroundingAnnotations(candidate.groundingMetadata);
     if (annotations.length) this.annotations = annotations;
-    const parts = readArray(asObject(candidate.content)?.parts) ?? [];
+    const parts = (readArray(asObject(candidate.content)?.parts) ?? []).flatMap(
+      (value) => {
+        const part = asObject(value);
+        const call = asObject(part?.functionCall);
+        if (!part || !call) return [value];
+        const complete = this.functionCalls.consume(part, call);
+        if (complete) return [complete];
+        events.push({ type: "tool-output" });
+        return [];
+      }
+    );
     this.replayParts.push(...parts);
     const parsed = parseGoogleParts(
       parts,
@@ -618,20 +655,23 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
     return events;
   }
 
-  private complete(): LlmStreamEvent {
-    this.completed = true;
+  private complete(toolCalls: LlmToolCall[]): LlmStreamEvent {
+    const replayParts = googleReplayParts(
+      this.replayParts,
+      this.terminalReason === "STOP"
+    );
     return {
       type: "completed",
       response: {
         ...this.ordered.result(),
-        finishReason: this.finishReason,
+        finishReason: mapGoogleFinishReason(this.terminalReason),
         ...(this.usage ? { usage: this.usage } : {}),
-        ...(this.toolCalls.length ? { toolCalls: this.toolCalls } : {}),
+        ...(toolCalls.length ? { toolCalls } : {}),
         ...(this.annotations.length ? { annotations: this.annotations } : {}),
         ...(this.images.length ? { images: this.images } : {}),
         ...(this.audios.length ? { audios: this.audios } : {}),
-        ...(this.replayParts.length
-          ? { metadata: { geminiParts: this.replayParts } }
+        ...(replayParts.length
+          ? { metadata: { geminiParts: replayParts } }
           : {}),
       },
     };

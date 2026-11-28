@@ -19,6 +19,61 @@ const profile: ProviderProfile = {
 };
 
 describe("OpenAI Responses provider adapter", () => {
+  it.each([
+    ["max_output_tokens", "length"],
+    ["content_filter", "content_filter"],
+    ["provider_limit", "incomplete"],
+  ])(
+    "keeps %s distinct from an executable tool call",
+    (reason, finishReason) => {
+      const payload = {
+        status: "incomplete",
+        incomplete_details: { reason },
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "partial" }],
+          },
+          {
+            type: "function_call",
+            status: "incomplete",
+            call_id: "call-1",
+            name: "lookup",
+            arguments: "{}",
+          },
+        ],
+      };
+      const expected = {
+        content: "partial",
+        finishReason,
+        rawFinishReason: reason,
+      };
+      const response = parseOpenAiResponsesResponseValue(payload);
+      expect(response).toMatchObject(expected);
+      expect(response.toolCalls).toBeUndefined();
+      expect(response.metadata).toMatchObject({
+        [OPENAI_RESPONSES_OUTPUT_METADATA_KEY]: payload.output,
+        [OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY]: [payload.output[0]],
+      });
+      const decoder = new OpenAiResponsesStreamDecoder();
+      const events = decoder.push(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({
+            type: "response.incomplete",
+            response: payload,
+          })}\n\n`
+        )
+      );
+      expect(events).not.toContainEqual(
+        expect.objectContaining({ type: "tool-call" })
+      );
+      expect(events[events.length - 1]).toMatchObject({
+        type: "completed",
+        response: expected,
+      });
+    }
+  );
+
   it("sends a flat text format and keeps stop sequences separate from truncation", () => {
     const format = {
       name: "topic_title",

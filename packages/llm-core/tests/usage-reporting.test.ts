@@ -89,7 +89,7 @@ describe("provider usage provenance", () => {
       encode({ type: "message_delta", usage: { output_tokens: 20 } })
     );
     const completed = decoder
-      .finish()
+      .push(encode({ type: "message_stop" }))
       .find((event) => event.type === "completed");
     expect(
       completed?.type === "completed" && completed.response.usage

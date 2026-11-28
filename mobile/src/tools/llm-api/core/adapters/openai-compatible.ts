@@ -350,6 +350,9 @@ export function toMobileResponse(
     ...(isStream ? { isStream: true } : {}),
     refusal: response.refusal,
     finishReason: response.finishReason as LlmResponse["finishReason"],
+    ...(response.rawFinishReason !== undefined
+      ? { rawFinishReason: response.rawFinishReason }
+      : {}),
     stopSequence: response.stopSequence,
     toolCalls: response.toolCalls,
     reasoningContent: response.reasoningContent,

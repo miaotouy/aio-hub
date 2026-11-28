@@ -36,6 +36,8 @@ import {
   readStringField,
 } from "./media-input";
 
+import { prepareToolHistory } from "./tool-history";
+
 type JsonObject = Record<string, JsonValue>;
 export type OpenAiResponsesBody = Record<string, WireJsonValue>;
 
@@ -86,7 +88,10 @@ export function buildOpenAiResponsesRequest(
 export function buildOpenAiResponsesBody(
   request: LlmRequest
 ): OpenAiResponsesBody {
-  const inputItems = request.messages.flatMap(buildResponsesInputItems);
+  const inputItems = prepareToolHistory(
+    "openai-responses",
+    request.messages
+  ).flatMap(buildResponsesInputItems);
   const instructions = request.messages
     .filter(
       (message) => message.role === "system" || message.role === "developer"
@@ -200,6 +205,12 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
   const annotations: LlmAnnotation[] = [];
   const images: MediaAssetRef[] = [];
   const output = readArray(root.output) ?? [];
+  const unreplayableCalls = new Set<unknown>();
+  const status = readString(root.status);
+  const incompleteReason =
+    status === "incomplete"
+      ? readString(asObject(root.incomplete_details)?.reason)
+      : undefined;
 
   for (const rawItem of output) {
     const item = asObject(rawItem);
@@ -219,8 +230,17 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
     }
 
     if (item.type === "function_call") {
-      const toolCall = parseResponsesToolCall(item);
-      if (toolCall) toolCalls.push(toolCall);
+      if (
+        (status === undefined || status === "completed") &&
+        (item.status === undefined || item.status === "completed")
+      ) {
+        const toolCall = parseResponsesToolCall(item);
+        if (toolCall) {
+          toolCalls.push(toolCall);
+          continue;
+        }
+      }
+      unreplayableCalls.add(rawItem);
       continue;
     }
 
@@ -257,19 +277,29 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
   if (responseId) metadata[OPENAI_RESPONSES_ID_METADATA_KEY] = responseId;
   if (isJsonValue(output)) {
     metadata[OPENAI_RESPONSES_OUTPUT_METADATA_KEY] = output;
+    if (unreplayableCalls.size) {
+      metadata[OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY] = output.filter(
+        (item) => !unreplayableCalls.has(item)
+      );
+    }
   }
 
   return {
     ...projectResponsesParts(parts, refusal),
     refusal,
     finishReason:
-      toolCalls.length > 0
-        ? "tool_calls"
-        : root.status === "completed"
-          ? "stop"
-          : root.status === "incomplete"
-            ? "length"
-            : (readString(root.status) ?? null),
+      status === "incomplete"
+        ? incompleteReason === "max_output_tokens"
+          ? "length"
+          : incompleteReason === "content_filter"
+            ? "content_filter"
+            : "incomplete"
+        : toolCalls.length
+          ? "tool_calls"
+          : status === "completed"
+            ? "stop"
+            : (status ?? null),
+    ...(incompleteReason ? { rawFinishReason: incompleteReason } : {}),
     ...(parseResponsesUsage(root.usage)
       ? { usage: parseResponsesUsage(root.usage) }
       : {}),
@@ -323,7 +353,6 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
   private reasoningPartKey: string | undefined;
   private refusal: string | null = null;
   private completed = false;
-  private finalResponse: LlmResponse | undefined;
 
   push(chunk: Uint8Array): LlmStreamEvent[] {
     if (this.completed) return [];
@@ -333,17 +362,18 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
   finish(): LlmStreamEvent[] {
     if (this.completed) return [];
     const events = this.decodeLines(this.decoder.finish());
-    if (!this.completed) events.push(...this.complete());
+    if (!this.completed) {
+      this.completed = true;
+      this.ordered.endAll(events);
+      events.push({ type: "incomplete" });
+    }
     return events;
   }
 
   private decodeLines(lines: string[]): LlmStreamEvent[] {
     const events: LlmStreamEvent[] = [];
     for (const line of lines) {
-      if (line === "[DONE]") {
-        if (!this.completed) events.push(...this.complete());
-        continue;
-      }
+      if (line === "[DONE]") continue;
 
       let value: unknown;
       try {
@@ -405,7 +435,13 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
         type === "response.completed" ||
         type === "response.incomplete"
       ) {
-        const response = parseOpenAiResponsesResponseValue(event.response);
+        const body = asObject(event.response);
+        if (!body) continue;
+        const response = parseOpenAiResponsesResponseValue(
+          type === "response.incomplete"
+            ? { ...body, status: "incomplete" }
+            : body
+        );
         const output =
           readArray(
             response.metadata?.[OPENAI_RESPONSES_OUTPUT_METADATA_KEY]
@@ -415,8 +451,8 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
             this.applyNativePart(definition, true, events);
           }
         }
-        this.finalResponse = response;
-        events.push(...this.complete());
+        events.push(...this.complete(response));
+        break;
       }
     }
     return events;
@@ -535,11 +571,9 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
     if (done) this.ordered.end(part.id, events);
   }
 
-  private complete(): LlmStreamEvent[] {
-    if (this.completed) return [];
+  private complete(final: LlmResponse): LlmStreamEvent[] {
     this.completed = true;
-    const final = this.finalResponse;
-    const refusal = final ? (final.refusal ?? null) : this.refusal;
+    const refusal = final.refusal ?? this.refusal;
     const allParts = this.ordered.result().parts;
     const indexed = new Set(
       allParts
@@ -550,13 +584,12 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
       (part) =>
         !part.id.startsWith("responses-legacy-") || !indexed.has(part.type)
     );
-    const fallback = final?.parts?.find(
+    const fallback = final.parts?.find(
       (part) => part.id === "responses-fallback-text"
     );
     if (fallback && !parts.some((part) => part.type === "text" && part.text))
       parts.push(fallback);
     const response = {
-      finishReason: null,
       ...final,
       refusal,
       ...projectResponsesParts(parts, refusal),

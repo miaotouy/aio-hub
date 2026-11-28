@@ -1,6 +1,7 @@
 import type { ProviderAdapter, ProviderProfile } from "./types/provider";
 import type { LlmRequest } from "./types/request";
 import type { WireRequest } from "./types/transport";
+import { prepareToolHistory } from "./providers/tool-history";
 
 export function protocolInput(wire: WireRequest): {
   messages: unknown[];
@@ -29,7 +30,7 @@ export async function attachRequestSources(
 ): Promise<void> {
   if (!request.messages.some((message) => message.sourceKeys?.length)) return;
   const candidates = new Map<string, string[][]>();
-  for (const message of request.messages) {
+  for (const message of prepareToolHistory(adapter.id, request.messages)) {
     const reference = await adapter.buildRequest(profile, {
       ...request,
       messages: [message],

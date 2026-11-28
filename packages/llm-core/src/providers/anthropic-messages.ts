@@ -18,6 +18,8 @@ import type {
 import type { LlmResponse, LlmToolCall, TokenUsage } from "../types/response";
 import type { WireRequest, WireResponse } from "../types/transport";
 
+import { prepareToolHistory } from "./tool-history";
+
 type JsonObject = Record<string, JsonValue>;
 export type AnthropicMessagesBody = Record<string, WireJsonValue>;
 
@@ -88,7 +90,7 @@ export function buildAnthropicMessagesBody(
     .join("\n\n");
   const body: AnthropicMessagesBody = {
     model: request.model,
-    messages: request.messages
+    messages: prepareToolHistory("anthropic-messages", request.messages)
       .filter(
         (message) => message.role !== "system" && message.role !== "developer"
       )
@@ -278,19 +280,20 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
   finish(): LlmStreamEvent[] {
     if (this.completed) return [];
     const events = this.decodeLines(this.decoder.finish());
-    if (!this.completed) events.push(...this.complete());
+    if (!this.completed) this.endIncomplete(events);
     return events;
+  }
+
+  private endIncomplete(events: LlmStreamEvent[]): void {
+    this.completed = true;
+    this.ordered.endAll(events);
+    events.push({ type: "incomplete" });
   }
 
   private decodeLines(lines: string[]): LlmStreamEvent[] {
     const events: LlmStreamEvent[] = [];
     for (const line of lines) {
-      if (!line || line === "[DONE]") {
-        if (line === "[DONE]" && !this.completed) {
-          events.push(...this.complete());
-        }
-        continue;
-      }
+      if (!line || line === "[DONE]") continue;
 
       let value: unknown;
       try {
@@ -317,7 +320,7 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
       } else if (type === "content_block_stop") {
         const index = readNumber(event.index) ?? 0;
         this.ordered.end(anthropicPartId(index), events);
-        events.push(...this.finishToolCall(index));
+        this.finishToolCall(index);
       } else if (type === "message_delta") {
         const delta = asObject(event.delta);
         if (delta) {
@@ -328,7 +331,9 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
         }
         this.mergeUsage(event.usage);
       } else if (type === "message_stop") {
-        events.push(...this.complete());
+        if (this.pendingTools.size) this.endIncomplete(events);
+        else events.push(...this.complete());
+        break;
       }
     }
     return events;
@@ -410,9 +415,9 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
     return events;
   }
 
-  private finishToolCall(index: number): LlmStreamEvent[] {
+  private finishToolCall(index: number): void {
     const pending = this.pendingTools.get(index);
-    if (!pending) return [];
+    if (!pending) return;
     this.pendingTools.delete(index);
     const block = this.blocks.get(index);
     if (block) {
@@ -424,14 +429,12 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
         delete block.input;
       }
     }
-    if (block?.type === "server_tool_use") return [];
-    const toolCall: LlmToolCall = {
+    if (block?.type === "server_tool_use") return;
+    this.toolCalls.push({
       id: pending.id,
       type: "function",
       function: { name: pending.name, arguments: pending.input || "{}" },
-    };
-    this.toolCalls.push(toolCall);
-    return [{ type: "tool-call", toolCall }];
+    });
   }
 
   private mergeUsage(value: unknown): void {
@@ -456,9 +459,6 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
   private complete(): LlmStreamEvent[] {
     if (this.completed) return [];
     const events: LlmStreamEvent[] = [];
-    for (const index of this.pendingTools.keys()) {
-      events.push(...this.finishToolCall(index));
-    }
     this.ordered.endAll(events);
     this.completed = true;
     const rawBlocks = [...this.blocks.entries()]
@@ -466,6 +466,12 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
       .map(([, block]) => block);
     const replayBlocks = replayableAnthropicBlocks(rawBlocks);
     const usage = parseAnthropicUsage(this.rawUsage);
+    const toolCalls =
+      this.stopReason === "max_tokens" || this.stopReason === "refusal"
+        ? []
+        : this.toolCalls;
+    for (const toolCall of toolCalls)
+      events.push({ type: "tool-call", toolCall });
     if (usage) events.push({ type: "usage", usage });
     events.push({
       type: "completed",
@@ -478,7 +484,7 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
           this.stopReason ?? (this.toolCalls.length ? "tool_use" : null),
         stopSequence: this.stopSequence,
         ...(usage ? { usage } : {}),
-        ...(this.toolCalls.length ? { toolCalls: this.toolCalls } : {}),
+        ...(toolCalls.length ? { toolCalls } : {}),
       },
     });
     return events;

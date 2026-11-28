@@ -78,6 +78,7 @@ export interface LlmResponse {
   reasoningContent?: string;
   refusal?: string | null;
   finishReason?: LlmFinishReason;
+  rawFinishReason?: string;
   stopSequence?: string | null;
   usage?: TokenUsage;
   toolCalls?: LlmToolCall[];

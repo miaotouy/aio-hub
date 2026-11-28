@@ -32,6 +32,35 @@ describe("final protocol source references", () => {
       expect(protocolInput(wire).messages).toHaveLength(2);
     }
   );
+  it("keeps both sources when Claude groups parallel tool results", async () => {
+    const request: LlmRequest = {
+      model: "test",
+      messages: [
+        {
+          role: "tool",
+          toolCallId: "a",
+          content: "first",
+          sourceKeys: ["first-result"],
+        },
+        {
+          role: "tool",
+          toolCallId: "b",
+          content: "second",
+          sourceKeys: ["second-result"],
+        },
+      ],
+    };
+    const wire = await anthropicMessagesAdapter.buildRequest(profile, request);
+    await attachRequestSources(
+      anthropicMessagesAdapter,
+      profile,
+      request,
+      wire
+    );
+    expect(wire.sourceMap?.messages).toEqual([
+      ["first-result", "second-result"],
+    ]);
+  });
   it("keeps the original source across split Cohere tool results", async () => {
     const request: LlmRequest = {
       model: "test",

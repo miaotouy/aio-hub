@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  anthropicMessagesAdapter,
   executeProviderRequest,
   executeProviderWireRequest,
+  googleGenerateContentAdapter,
   openAiCompatibleAdapter,
+  openAiResponsesAdapter,
   type LlmTransport,
   type ProviderProfile,
   type WireRequest,
@@ -125,8 +128,113 @@ describe("provider executor", () => {
         },
         transportOptions: { requestId: "request-interrupted" },
       })
-    ).rejects.toThrow("ended before a finish reason or [DONE]");
+    ).rejects.toMatchObject({ code: "UPSTREAM_INCOMPLETE" });
   });
+
+  it.each([
+    [
+      openAiResponsesAdapter,
+      [{ type: "response.output_text.delta", delta: "partial" }, "[DONE]"],
+    ],
+    [
+      anthropicMessagesAdapter,
+      [
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "partial" },
+        },
+        {
+          type: "content_block_start",
+          index: 1,
+          content_block: { type: "tool_use", id: "id", name: "lookup" },
+        },
+        { type: "content_block_stop", index: 1 },
+      ],
+    ],
+    [
+      googleGenerateContentAdapter,
+      [
+        {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "partial" },
+                  { functionCall: { name: "lookup" } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    ],
+    [
+      openAiCompatibleAdapter,
+      [
+        {
+          choices: [
+            {
+              delta: {
+                content: "partial",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "id",
+                    function: { name: "lookup", arguments: "{}" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        "[DONE]",
+      ],
+    ],
+  ])(
+    "preserves streamed text without releasing tools when $0.id lacks a terminal result",
+    async (adapter, frames) => {
+      const onEvent = vi.fn();
+      const fixture = frames
+        .map(
+          (frame) =>
+            `data: ${typeof frame === "string" ? frame : JSON.stringify(frame)}\n\n`
+        )
+        .join("");
+      await expect(
+        executeProviderWireRequest({
+          adapter,
+          request: { ...request, stream: true },
+          wireRequest: {
+            url: profile.baseUrl,
+            method: "POST",
+            headers: {},
+            streaming: true,
+          },
+          transport: {
+            send: async () => ({
+              status: 200,
+              statusText: "OK",
+              headers: { "content-type": "text/event-stream" },
+              body: chunks(fixture),
+            }),
+          },
+          transportOptions: { requestId: "incomplete" },
+          onEvent,
+        })
+      ).rejects.toMatchObject({ code: "UPSTREAM_INCOMPLETE" });
+      expect(onEvent).toHaveBeenCalledWith({
+        type: "text-delta",
+        delta: "partial",
+      });
+      expect(onEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "tool-call" })
+      );
+      expect(onEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "completed" })
+      );
+    }
+  );
 });
 
 async function* chunks(value: string, size = value.length) {

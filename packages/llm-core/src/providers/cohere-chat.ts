@@ -17,6 +17,8 @@ import type {
 import type { LlmResponse, LlmToolCall, TokenUsage } from "../types/response";
 import type { WireRequest, WireResponse } from "../types/transport";
 
+import { prepareToolHistory } from "./tool-history";
+
 type JsonObject = Record<string, JsonValue>;
 export type CohereChatBody = Record<string, WireJsonValue>;
 
@@ -56,7 +58,9 @@ export function buildCohereChatRequest(
 export function buildCohereChatBody(request: LlmRequest): CohereChatBody {
   const body: CohereChatBody = {
     model: request.model,
-    messages: request.messages.flatMap(buildCohereMessages),
+    messages: prepareToolHistory("cohere-chat", request.messages).flatMap(
+      buildCohereMessages
+    ),
   };
   assignDefined(body, "temperature", request.temperature);
   assignDefined(

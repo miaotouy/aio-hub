@@ -305,7 +305,9 @@ function mapCoreResponse(
   isStream: boolean
 ): LlmResponse {
   const metadata = response.metadata as Record<string, JsonValue> | undefined;
-  const output = metadata?.[OPENAI_RESPONSES_OUTPUT_METADATA_KEY];
+  const output =
+    metadata?.[OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY] ??
+    metadata?.[OPENAI_RESPONSES_OUTPUT_METADATA_KEY];
   const responseId = metadata?.[OPENAI_RESPONSES_ID_METADATA_KEY];
   const images = response.images?.map(mapImage);
   return {
@@ -318,6 +320,9 @@ function mapCoreResponse(
     ),
     refusal: response.refusal,
     finishReason: response.finishReason as LlmResponse["finishReason"],
+    ...(response.rawFinishReason !== undefined
+      ? { rawFinishReason: response.rawFinishReason }
+      : {}),
     toolCalls: response.toolCalls,
     annotations: response.annotations?.map(mapAnnotation),
     images,

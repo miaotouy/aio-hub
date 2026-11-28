@@ -614,7 +614,9 @@ export interface LlmResponse {
     | "max_tokens"
     | "stop_sequence"
     | "tool_use"
+    | "incomplete"
     | null;
+  rawFinishReason?: string;
   /** 停止序列（Claude） */
   stopSequence?: string | null;
   /** 工具调用结果（函数调用） */

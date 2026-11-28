@@ -115,7 +115,7 @@ import AttachmentCard from "../AttachmentCard.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAttachmentManager } from "../../composables/features/useAttachmentManager";
-import { useChatFileInteraction } from "@/composables/useFileInteraction";
+import MessageEditFileArea from "./MessageEditFileArea.vue";
 import { generateAssetPlaceholder } from "../../../../shared/chat/asset-placeholders";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
@@ -607,7 +607,6 @@ watch(
 );
 
 // 编辑区域引用
-const editAreaRef = ref<HTMLElement | undefined>(undefined);
 const editorRef = ref<any>(null);
 
 // 当进入编辑模式时，初始化编辑内容和附件
@@ -789,31 +788,28 @@ const closeDocumentPreview = () => {
   previewingAsset.value = null;
 };
 
-// 统一的文件交互处理（拖放 + 粘贴）
-const { isDraggingOver } = useChatFileInteraction({
-  element: editAreaRef,
-  onPaths: async (paths: string[]) => {
-    if (!props.isEditing) return;
-    await attachmentManager.addAttachments(paths);
-  },
-  onAssets: async (assets) => {
-    if (!props.isEditing) return;
-    logger.info("编辑模式粘贴文件", { count: assets.length });
-    let successCount = 0;
-    for (const asset of assets) {
-      if (attachmentManager.addAsset(asset)) {
-        successCount++;
-      }
+async function handleEditFilePaths(paths: string[]) {
+  if (!props.isEditing) return;
+  await attachmentManager.addAttachments(paths);
+}
+
+function handleEditFileAssets(assets: Asset[]) {
+  if (!props.isEditing) return;
+  logger.info("编辑模式粘贴文件", { count: assets.length });
+  let successCount = 0;
+  for (const asset of assets) {
+    if (attachmentManager.addAsset(asset)) {
+      successCount++;
     }
-    if (successCount > 0) {
-      const message =
-        successCount === 1
-          ? `已粘贴文件: ${assets[0].name}`
-          : `已粘贴 ${successCount} 个文件`;
-      customMessage.success(message);
-    }
-  },
-});
+  }
+  if (successCount > 0) {
+    const message =
+      successCount === 1
+        ? `已粘贴文件: ${assets[0].name}`
+        : `已粘贴 ${successCount} 个文件`;
+    customMessage.success(message);
+  }
+}
 // 复制错误信息
 const copyError = async () => {
   if (!props.message.metadata?.error) return;
@@ -952,11 +948,23 @@ const showTranslation = computed(() => {
   );
 });
 
-// 缓存资产根目录，用于同步解析 【file::...】 占位符
+// 只有带相对路径附件的消息才可能用到资产根目录。
 const assetBasePath = ref("");
-assetManagerEngine.getAssetBasePath().then((path) => {
-  assetBasePath.value = path;
-});
+const isRelativeAssetPath = (path: string) =>
+  !!path && !path.startsWith("http") && !path.includes(":");
+watch(
+  () =>
+    props.message.attachments?.some((asset) => isRelativeAssetPath(asset.path)),
+  async (needsBasePath) => {
+    if (!needsBasePath || assetBasePath.value) return;
+    try {
+      assetBasePath.value = await assetManagerEngine.getAssetBasePath();
+    } catch (error) {
+      logger.warn("读取消息附件目录失败", error);
+    }
+  },
+  { immediate: true }
+);
 
 // 裸占位符复用附件卡片，保留各类附件的预览、播放与文档打开交互。
 const renderFilePlaceholder = (assetId: string) => {
@@ -985,24 +993,17 @@ const resolveAsset = (content: string) => {
       (match, assetId) => {
         // 在当前消息的附件中查找
         const asset = props.message.attachments?.find((a) => a.id === assetId);
-        if (asset && assetBasePath.value) {
-          // 如果是导入完成的资产，使用资产协议 URL
-          if (
-            asset.path &&
-            !asset.path.startsWith("http") &&
-            !asset.path.includes(":")
-          ) {
-            return assetManagerEngine.convertToAssetProtocol(
-              asset.path,
-              assetBasePath.value
-            );
-          }
-          // 如果是待导入的资产（存储的是原始路径），直接转换
-          if (asset.originalPath || asset.path) {
-            return convertFileSrc(asset.originalPath || asset.path);
-          }
+        if (!asset) return match;
+        if (isRelativeAssetPath(asset.path)) {
+          return assetBasePath.value
+            ? assetManagerEngine.convertToAssetProtocol(
+                asset.path,
+                assetBasePath.value
+              )
+            : match;
         }
-        return match;
+        const path = asset.originalPath || asset.path;
+        return path ? convertFileSrc(path) : match;
       }
     );
   }
@@ -1252,11 +1253,11 @@ reportMessageCharacterCount(() => props.message.id, charCount);
     </div>
 
     <!-- 编辑模式 (截图模式强制关闭) -->
-    <div
+    <MessageEditFileArea
       v-if="isEditing && !props.screenshotMode"
-      ref="editAreaRef"
       class="edit-mode"
-      :class="{ 'is-dragging': isDraggingOver }"
+      :handle-paths="handleEditFilePaths"
+      :handle-assets="handleEditFileAssets"
       @mousedown="handleEditAreaMouseDown"
     >
       <div
@@ -1413,7 +1414,7 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           <el-button @click="cancelEdit" size="small">取消 (Esc)</el-button>
         </div>
       </div>
-    </div>
+    </MessageEditFileArea>
 
     <!-- 内容显示区域 (Grid Layout) -->
     <div v-else class="content-display-grid">

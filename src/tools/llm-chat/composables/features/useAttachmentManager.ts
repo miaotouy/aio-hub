@@ -13,7 +13,14 @@
 // limitations under the License.
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { ref, computed, type Ref, type ComputedRef } from "vue";
+import {
+  ref,
+  computed,
+  getCurrentScope,
+  onScopeDispose,
+  type Ref,
+  type ComputedRef,
+} from "vue";
 import { invoke } from "@/platform/native/core";
 import { listen } from "@/platform/native/events";
 import type {
@@ -119,7 +126,15 @@ export function useAttachmentManager(
   const { currentAgentId } = useLlmChatUiState();
   const attachments = ref<Asset[]>([]);
   const importCallbacks = new Set<(oldId: string, newAsset: Asset) => void>();
-  let unlistenProgress: (() => void) | null = null;
+  let unlistenProgress: (() => void) | undefined;
+  let progressSubscription: Promise<void> | undefined;
+  let disposed = false;
+  function dispose() {
+    disposed = true;
+    unlistenProgress?.();
+    unlistenProgress = undefined;
+  }
+  if (getCurrentScope()) onScopeDispose(dispose);
 
   // 计算是否正在处理：只要有一个资产处于 pending 或 importing 状态
   const isProcessing = computed(() =>
@@ -396,7 +411,7 @@ export function useAttachmentManager(
    * 监听后端导入进度事件，实时更新 asset 的 importPhase
    */
   const setupProgressListener = async () => {
-    unlistenProgress = await listen<AssetImportProgressPayload>(
+    const unlisten = await listen<AssetImportProgressPayload>(
       "asset-import-progress",
       (event) => {
         const { originalPath, phase, detail, convertedName } = event.payload;
@@ -423,10 +438,20 @@ export function useAttachmentManager(
         }
       }
     );
+    if (disposed) unlisten();
+    else unlistenProgress = unlisten;
   };
 
-  // 立即启动监听
-  setupProgressListener();
+  // 进度事件只服务于本管理器发起的路径导入。
+  const ensureProgressListener = () => {
+    if (disposed) return;
+    return (progressSubscription ??= setupProgressListener().catch(
+      (error: unknown) => {
+        progressSubscription = undefined;
+        if (!disposed) logger.warn("监听附件导入进度失败", error);
+      }
+    ));
+  };
 
   /**
    * 异步导入单个资产
@@ -449,6 +474,7 @@ export function useAttachmentManager(
       // 更新状态为 importing，设置初始 phase
       pendingAsset.importStatus = "importing";
       pendingAsset.importPhase = "queued";
+      await ensureProgressListener();
 
       // 调用资产管理引擎导入
       const importResult = await assetManagerEngine.importAssetFromPathResult(
@@ -807,9 +833,6 @@ export function useAttachmentManager(
       importCallbacks.add(cb);
       return () => importCallbacks.delete(cb);
     },
-    dispose: () => {
-      unlistenProgress?.();
-      unlistenProgress = null;
-    },
+    dispose,
   };
 }

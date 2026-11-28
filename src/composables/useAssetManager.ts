@@ -40,7 +40,7 @@ import { toolPresentationRegistry } from "@/presentation/tools";
 import { customMessage } from "@/utils/customMessage";
 
 // 缓存资产根目录，避免重复 IPC 调用
-let _cachedBasePath: string | null = null;
+let assetBasePathRequest: Promise<string> | undefined;
 const _audioWaveformTasks = new Map<string, Promise<Asset>>();
 
 // 动态注册的附属操作
@@ -64,7 +64,7 @@ function showAssetImportWarnings(warnings?: AssetImportWarning[]) {
  * 当用户在设置中更改了资产路径时，需要调用此函数。
  */
 export function resetAssetBasePathCache() {
-  _cachedBasePath = null;
+  assetBasePathRequest = undefined;
 }
 
 /**
@@ -77,10 +77,18 @@ export const assetManagerEngine = {
   /**
    * 获取资产存储根目录
    */
-  getAssetBasePath: async (): Promise<string> => {
-    if (_cachedBasePath) return _cachedBasePath;
-    _cachedBasePath = await invokeAsset<string>("get_asset_base_path");
-    return _cachedBasePath;
+  getAssetBasePath: (): Promise<string> => {
+    if (!assetBasePathRequest) {
+      const request = invokeAsset<string>("get_asset_base_path").catch(
+        (error: unknown) => {
+          if (assetBasePathRequest === request)
+            assetBasePathRequest = undefined;
+          throw error;
+        }
+      );
+      assetBasePathRequest = request;
+    }
+    return assetBasePathRequest;
   },
 
   /**

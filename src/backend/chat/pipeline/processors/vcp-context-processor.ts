@@ -179,9 +179,7 @@ export function createVcpContextProcessor({
         const model = context.agentConfig.modelId ?? "";
         const request = {
           model,
-          messages: context.messages.map((message) =>
-            toCoreMessage(message, model)
-          ),
+          messages: context.messages.map((message) => toCoreMessage(message)),
         };
         const sent = buildOpenAiCompatibleBody(request, undefined, {
           keepEmptyAssistant: true,

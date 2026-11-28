@@ -759,6 +759,7 @@ it.each([
   ["Chat Completions", "mixed-split"],
   ["Anthropic", "approved"],
   ["Gemini", "approved"],
+  ["DeepSeek", "auto"],
 ] as const)(
   "runs the %s native path with %s handling",
   async (protocol, decision) => {
@@ -768,6 +769,7 @@ it.each([
     const useResponses = protocol === "Responses";
     const useAnthropic = protocol === "Anthropic";
     const useGemini = protocol === "Gemini";
+    const useDeepSeek = protocol === "DeepSeek";
     const backend = runtime.backend!;
     const invoke = vi.fn((args) => `count: ${args.count}`);
     const fixture = {
@@ -796,9 +798,12 @@ it.each([
               ? "claude"
               : useGemini
                 ? "gemini"
-                : "openai-compatible",
+                : useDeepSeek
+                  ? "deepseek"
+                  : "openai-compatible",
+          ...(useDeepSeek && { baseUrl: "https://api.deepseek.com" }),
           toolHandling:
-            (decision === "upstream" || mixed)
+            useDeepSeek ? undefined : (decision === "upstream" || mixed)
               ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
               : { callConsumer: "aio", upstreamProtocol: "transparent" },
           models: profile.models.map((model) => ({
@@ -836,7 +841,7 @@ it.each([
         toolCallConfig: {
           ...agent.toolCallConfig!,
           enabled: true,
-          formatMode: mixed ? "vcp_mixed" : "native",
+          formatMode: useDeepSeek ? "auto" : mixed ? "vcp_mixed" : "native",
           mode: "manual",
           defaultToolEnabled: false,
           toolToggles: { "native-fixture": true },
@@ -951,6 +956,7 @@ it.each([
       } else if (round === 1) {
         if (mixed) yield frame("chatcmpl-vcp-batch-1", { content: receipt });
         yield frame("native-first", {
+          ...(useDeepSeek && { reasoning_content: "Reason before calling the tool." }),
           tool_calls: [
             {
               index: 0,
@@ -975,7 +981,10 @@ it.each([
       } else {
         yield frame(
           "native-followup",
-          { content: "Final native answer" },
+          {
+            content: "Final native answer",
+            ...(useDeepSeek && { reasoning_content: "Reason after receiving the tool result." }),
+          },
           "stop"
         );
       }
@@ -984,7 +993,8 @@ it.each([
     const { owner, executor, pipeline } = await scope();
     if (mixed) pipeline.settings.uiPreferences.splitVcpResponses = split;
     const approve = vi.fn(async () =>
-      decision === "approved" || mixed ? ("approved" as const) : ("rejected" as const)
+      decision === "approved" || mixed || useDeepSeek
+        ? ("approved" as const) : ("rejected" as const)
     );
     const result = await executor.orchestrate(
       {
@@ -1180,6 +1190,7 @@ it.each([
         {
           role: "assistant",
           content: mixed && !split ? [{ type: "text", text: receipt }] : null,
+          ...(useDeepSeek && { reasoning_content: "Reason before calling the tool." }),
           tool_calls: [
             {
               id: "call-original",
@@ -1196,6 +1207,21 @@ it.each([
         },
       });
       await checkReopened("messages", group);
+      if (useDeepSeek) {
+        expect(requests[2].body).toMatchObject({
+          kind: "json",
+          value: {
+            tools: [{ function: { name: declaredName } }],
+            messages: [
+              { role: "user", content: "Saved history" },
+              ...group,
+              { role: "assistant", content: "Final native answer",
+                reasoning_content: "Reason after receiving the tool result." },
+              { role: "user", content: "Next question" },
+            ],
+          },
+        });
+      }
       expect(invoke).toHaveBeenCalledTimes(1);
       expect(getMessageText(owner.session.nodes[result.nodeId])).toBe(
         "Final native answer"

@@ -14,6 +14,7 @@
 
 import {
   executeProviderRequest,
+  type ChannelTarget,
   type LlmTransport,
   openAiCompatibleAdapter,
   type JsonValue,
@@ -47,6 +48,14 @@ import {
 function getRequestModelFamily(profile: LlmProfile, modelId: string) {
   const model = profile.models.find((entry) => entry.id === modelId);
   return getModelFamily(modelId, model?.provider ?? profile.type, model);
+}
+
+function isDeepSeekRequest(profile: LlmProfile, modelId: string): boolean {
+  return (
+    profile.type === "deepseek" ||
+    isDeepSeekModel(modelId) ||
+    getRequestModelFamily(profile, modelId) === "deepseek"
+  );
 }
 
 function shouldSendOpenAiReasoningEffort(
@@ -113,7 +122,9 @@ export const executeOpenAiChat = async (
   options.signal?.throwIfAborted();
   return mapCoreOpenAiResponse(
     result,
-    options.modelId,
+    isDeepSeekRequest(profile, options.modelId)
+      ? { profileId: profile.id, modelId: options.modelId }
+      : undefined,
     request.stream === true
   );
 };
@@ -146,12 +157,10 @@ function buildCoreRequest(
   const geminiExtraBody = isGeminiModel
     ? buildGeminiExtraBody(options, explicitExtraBody)
     : undefined;
-  const isDeepSeekRequest =
-    profile.type === "deepseek" ||
-    getRequestModelFamily(profile, options.modelId) === "deepseek";
+  const deepSeek = isDeepSeekRequest(profile, options.modelId);
   if (geminiExtraBody) {
     extensions.extra_body = geminiExtraBody;
-  } else if (isDeepSeekRequest) {
+  } else if (deepSeek) {
     // extra_body is an SDK option; direct HTTP requests send these fields at the root.
     delete extensions.extra_body;
     Object.assign(extensions, explicitExtraBody);
@@ -183,10 +192,16 @@ function buildCoreRequest(
     }
   }
 
+  const effectiveTools =
+    "tools" in extensions ? extensions.tools : options.tools;
+  const reasoningTarget =
+    deepSeek && Array.isArray(effectiveTools) && effectiveTools.length
+      ? { profileId: profile.id, modelId: options.modelId }
+      : undefined;
   return {
     model: options.modelId,
     messages: (options.messages ?? []).map((message) =>
-      toCoreMessage(message, options.modelId)
+      toCoreMessage(message, reasoningTarget)
     ),
     stream: Boolean(
       options.stream &&
@@ -244,7 +259,7 @@ function buildCoreRequest(
     captureResponseChunks: !!options.onResponseChunk,
     hostedVcpCalls: options.hostedVcpCalls,
     thinkingEnabled:
-      isDeepSeekRequest || isGeminiModel ? undefined : options.thinkingEnabled,
+      deepSeek || isGeminiModel ? undefined : options.thinkingEnabled,
     thinkingBudget: isGeminiModel ? undefined : options.thinkingBudget,
     extensions,
   };
@@ -301,17 +316,18 @@ function mergeJsonObjects(
 
 export function toCoreMessage(
   message: LlmMessage,
-  modelId: string
+  reasoningTarget?: ChannelTarget
 ): CoreLlmMessage {
-  const reasoningContent = isDeepSeekModel(modelId)
-    ? (getDeepSeekReplayReasoningContent(message) ??
-      (Array.isArray(message.content) &&
-      message.content.some((part) => part.type === "tool_use")
-        ? message.content
-            .flatMap((part) => (part.type === "reasoning" ? [part.text] : []))
-            .join("") || undefined
-        : undefined))
-    : undefined;
+  const reasoningContent =
+    reasoningTarget && message.role === "assistant"
+      ? (getDeepSeekReplayReasoningContent(message, reasoningTarget) ??
+        (Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "tool_use")
+          ? message.content
+              .flatMap((part) => (part.type === "reasoning" ? [part.text] : []))
+              .join("") || undefined
+          : undefined))
+      : undefined;
   return {
     role: message.role,
     ...(message.sourceKeys ? { sourceKeys: message.sourceKeys } : {}),
@@ -380,7 +396,7 @@ function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
 
 function mapCoreOpenAiResponse(
   response: CoreLlmResponse,
-  modelId: string,
+  reasoningTarget: ChannelTarget | undefined,
   isStream: boolean
 ): LlmResponse {
   const metadata = response.metadata as Record<string, any> | undefined;
@@ -391,10 +407,11 @@ function mapCoreOpenAiResponse(
     content: response.content,
     parts: response.parts,
     reasoningContent: response.reasoningContent,
-    reasoningArtifacts: isDeepSeekModel(modelId)
+    reasoningArtifacts: reasoningTarget
       ? extractDeepSeekReasoningArtifacts(
-          response.reasoningContent ?? "",
-          !!response.toolCalls?.length
+          response.reasoningContent,
+          !!response.toolCalls?.length,
+          reasoningTarget
         )
       : undefined,
     refusal: response.refusal,

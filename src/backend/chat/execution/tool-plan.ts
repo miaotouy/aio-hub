@@ -139,7 +139,7 @@ export function resolveChatToolPlan({
   }
 
   if (mode === "text") return plan("local_text");
-  if (!mixed && source !== "explicit") {
+  if (!mixed && source !== "explicit" && source !== "official-direct") {
     if (mode === "native")
       return blocked(
         "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"

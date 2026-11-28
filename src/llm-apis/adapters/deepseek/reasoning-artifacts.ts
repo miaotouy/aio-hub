@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ChannelTarget } from "@aiohub/llm-core";
 import type { LlmMessage, LlmReasoningArtifact } from "../../types";
 
 export const DEEPSEEK_PROVIDER = "deepseek";
@@ -21,9 +22,19 @@ export function isDeepSeekModel(modelId: string): boolean {
   return modelId.toLowerCase().includes("deepseek");
 }
 
+export function isDeepSeekReasoningArtifact(
+  item: LlmReasoningArtifact
+): boolean {
+  return (
+    item.provider === DEEPSEEK_PROVIDER &&
+    item.kind === DEEPSEEK_REASONING_CONTENT_KIND
+  );
+}
+
 export function extractDeepSeekReasoningArtifacts(
   reasoningContent: unknown,
-  hasToolCalls: boolean
+  hasToolCalls: boolean,
+  channelTarget: ChannelTarget
 ): LlmReasoningArtifact[] | undefined {
   if (typeof reasoningContent !== "string" || !reasoningContent) {
     return undefined;
@@ -31,6 +42,8 @@ export function extractDeepSeekReasoningArtifacts(
 
   return [
     {
+      // Ordinary replies are retained for later tool requests without pinning plain chat.
+      channelTarget,
       provider: DEEPSEEK_PROVIDER,
       kind: DEEPSEEK_REASONING_CONTENT_KIND,
       replayPolicy: hasToolCalls ? "with_tool_calls" : "never",
@@ -43,13 +56,15 @@ export function extractDeepSeekReasoningArtifacts(
 }
 
 export function getDeepSeekReplayReasoningContent(
-  message: LlmMessage
+  message: LlmMessage,
+  target: ChannelTarget
 ): string | undefined {
   const artifact = message.reasoningArtifacts?.find(
     (item) =>
-      item.provider === DEEPSEEK_PROVIDER &&
-      item.kind === DEEPSEEK_REASONING_CONTENT_KIND &&
-      item.replayPolicy === "with_tool_calls"
+      isDeepSeekReasoningArtifact(item) &&
+      (!item.channelTarget ||
+        (item.channelTarget.profileId === target.profileId &&
+          item.channelTarget.modelId === target.modelId))
   );
   const content = (artifact?.payload as any)?.reasoning_content;
   return typeof content === "string" && content ? content : undefined;

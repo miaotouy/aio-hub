@@ -12,10 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChannelToolHandling, LlmProfile } from "../../types/llm-profiles";
+import { getProviderTypeInfo } from "../../config/llm-providers";
+import type {
+  ChannelToolHandling,
+  LlmProfile,
+  ProviderType,
+} from "../../types/llm-profiles";
 
 export type ChannelToolHandlingSource =
-  "explicit" | "vcp-channel-type" | "same-host-heuristic" | "default";
+  | "explicit"
+  | "official-direct"
+  | "vcp-channel-type"
+  | "same-host-heuristic"
+  | "default";
 
 export interface ResolvedChannelToolHandling {
   handling: ChannelToolHandling;
@@ -86,16 +95,52 @@ export function isChannelToolHandling(
   );
 }
 
+type ToolChannelProfile = Pick<LlmProfile, "baseUrl" | "toolHandling"> &
+  Partial<Pick<LlmProfile, "type" | "customEndpoints">>;
+
+// These official endpoints return client function calls for the supported chat adapters.
+const DIRECT_TOOL_PROVIDERS = new Set<ProviderType>([
+  "openai",
+  "openai-responses",
+  "claude",
+  "gemini",
+  "deepseek",
+]);
+
+function isOfficialDirect(profile?: ToolChannelProfile): boolean {
+  if (!profile?.type || !DIRECT_TOOL_PROVIDERS.has(profile.type)) return false;
+  const official = getProviderTypeInfo(profile.type)?.defaultBaseUrl;
+  if (!official || !profile.baseUrl) return false;
+  try {
+    const origin = new URL(official).origin;
+    if (new URL(profile.baseUrl).origin !== origin) return false;
+    const {
+      chatCompletions,
+      responses,
+      anthropicMessages,
+      geminiGenerateContent,
+    } = profile.customEndpoints ?? {};
+    return [
+      chatCompletions,
+      responses,
+      anthropicMessages,
+      geminiGenerateContent,
+    ].every(
+      (endpoint) =>
+        !endpoint || new URL(endpoint, profile.baseUrl).origin === origin
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 解析当前渠道的工具调用消费方。
  *
- * 手动设置优先；VCP 类型可单独使用 HTTP，旧渠道仍可通过同主机识别。
+ * 手动设置优先，其次识别已知官方直连；旧 VCP 渠道仍可通过同主机识别。
  */
 export function resolveChannelToolHandling(
-  profile:
-    | (Pick<LlmProfile, "baseUrl" | "toolHandling"> &
-        Partial<Pick<LlmProfile, "type">>)
-    | undefined,
+  profile: ToolChannelProfile | undefined,
   vcpWsUrl?: string
 ): ResolvedChannelToolHandling {
   if (profile && isChannelToolHandling(profile.toolHandling)) {
@@ -110,6 +155,15 @@ export function resolveChannelToolHandling(
       isVcpTextChannel:
         handling.callConsumer === "upstream" &&
         handling.upstreamProtocol === "vcp-text",
+    };
+  }
+
+  if (isOfficialDirect(profile)) {
+    return {
+      handling: { callConsumer: "aio", upstreamProtocol: "none" },
+      source: "official-direct",
+      evidence: ["已识别官方直连渠道，由 AIO 执行工具"],
+      isVcpTextChannel: false,
     };
   }
 

@@ -855,7 +855,7 @@ const networkSettingSummary = computed(() => {
 
               <el-form-item label="工具调用通道">
                 <el-select v-model="toolHandlingPreset" style="width: 100%">
-                  <el-option label="自动检测（兼容旧配置）" value="auto" />
+                  <el-option label="自动检测" value="auto" />
                   <el-option label="直连，AIO 消费工具调用" value="aio-local" />
                   <el-option
                     label="透明代理，AIO 消费原生调用"
@@ -868,7 +868,7 @@ const networkSettingSummary = computed(() => {
                   />
                 </el-select>
                 <div class="form-hint">
-                  选择 VCP 渠道时默认由服务端执行工具。旧渠道也可通过 VCP WebSocket 地址识别。在此手动选择可覆盖默认行为。
+                  已识别的官方直连渠道由 AIO 执行工具，VCP 渠道默认由服务端执行。自定义代理请按实际处理方式选择。
                 </div>
               </el-form-item>
 

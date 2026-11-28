@@ -85,6 +85,40 @@ describe("channel tool handling", () => {
     expect(resolved.isVcpTextChannel).toBe(true);
   });
 
+  it("recognizes DeepSeek direct only when the endpoint stays on the official origin", () => {
+    const profile = {
+      type: "deepseek" as const,
+      baseUrl: "https://api.deepseek.com/v1",
+    };
+    expect(resolveChannelToolHandling(profile)).toMatchObject({
+      source: "official-direct",
+      handling: { callConsumer: "aio" },
+    });
+    expect(
+      resolveChannelToolHandling({
+        ...profile,
+        customEndpoints: {
+          chatCompletions: "https://proxy.example/v1/chat/completions",
+        },
+      }).source
+    ).toBe("default");
+    expect(
+      resolveChannelToolHandling({
+        ...profile,
+        baseUrl: "https://proxy.example",
+      }).source
+    ).toBe("default");
+    expect(
+      resolveChannelToolHandling({
+        ...profile,
+        toolHandling: {
+          callConsumer: "upstream",
+          upstreamProtocol: "provider-native",
+        },
+      }).handling.callConsumer
+    ).toBe("upstream");
+  });
+
   it("rejects invalid persisted declarations", () => {
     expect(
       isChannelToolHandling({

@@ -27,6 +27,7 @@ import {
   imageReferenceList,
   toolImageReferences,
 } from "../../image-references";
+import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
 import type {
@@ -315,7 +316,26 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         const isNativeToolHistory = node.metadata?.toolCallFormat === "native";
         const artifacts = isNativeToolHistory
           ? undefined
-          : node.metadata?.reasoningArtifacts;
+          : node.metadata?.reasoningArtifacts?.map((artifact) => {
+              if (!isDeepSeekReasoningArtifact(artifact)) return artifact;
+              const profileId =
+                artifact.channelTarget?.profileId ?? node.metadata?.profileId;
+              const modelId =
+                artifact.channelTarget?.modelId ?? node.metadata?.modelId;
+              if (!profileId || !modelId) return artifact;
+              // Keep ordinary replies intact when the same DeepSeek target will receive tools.
+              const replay =
+                nativeTurn?.target.adapterId === "openai-chat-completions" &&
+                profileId === nativeTurn.target.profileId &&
+                modelId === nativeTurn.target.modelId;
+              return {
+                ...artifact,
+                channelTarget: { profileId, modelId },
+                replayPolicy: replay
+                  ? ("with_tool_calls" as const)
+                  : artifact.replayPolicy,
+              };
+            });
         const hasState = artifacts?.some(
           (artifact) => artifact.replayPolicy !== "never"
         );

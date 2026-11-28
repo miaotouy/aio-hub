@@ -452,40 +452,65 @@ describe("OpenAI Adapter - Chat", () => {
     });
   });
 
-  it("should replay DeepSeek reasoning_content only from replay artifacts", async () => {
-    const options: LlmRequestOptions = {
-      profileId: "test-profile",
-      modelId: "deepseek-reasoner",
-      messages: [
-        {
-          role: "assistant",
-          content: "Calling tool.",
-          reasoningArtifacts: [
-            {
-              provider: "deepseek",
-              kind: "reasoning_content",
-              replayPolicy: "with_tool_calls",
-              payload: { reasoning_content: "Tool-call thought." },
-            },
-          ],
-        },
-        { role: "user", content: "Continue." },
-      ],
-    };
+  it.each([true, false])(
+    "replays DeepSeek reasoning from the same target only when tools are sent (%s)",
+    async (withTools) => {
+      const options: LlmRequestOptions = {
+        profileId: "test-profile",
+        modelId: "deepseek-reasoner",
+        messages: [
+          {
+            role: "assistant",
+            content: "Previous answer without tool calls.",
+            reasoningArtifacts: [
+              {
+                provider: "deepseek",
+                kind: "reasoning_content",
+                replayPolicy: "never",
+                payload: { reasoning_content: "First answer's thought." },
+              },
+            ],
+          },
+          {
+            role: "assistant",
+            content: "Answer from a different channel.",
+            reasoningArtifacts: [
+              {
+                provider: "deepseek",
+                kind: "reasoning_content",
+                replayPolicy: "never",
+                channelTarget: {
+                  profileId: "other-profile",
+                  modelId: "deepseek-reasoner",
+                },
+                payload: { reasoning_content: "Foreign thought." },
+              },
+            ],
+          },
+          { role: "user", content: "Continue." },
+        ],
+        ...(withTools && {
+          tools: [{ type: "function", function: { name: "lookup" } }],
+        }),
+      };
 
-    (fetchWithTimeout as any).mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        choices: [{ message: { content: "Done." }, finish_reason: "stop" }],
-      }),
-    });
+      (fetchWithTimeout as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: "Done." }, finish_reason: "stop" }],
+        }),
+      });
 
-    await callOpenAiChatApi(mockProfile, options);
+      await callOpenAiChatApi(mockProfile, options);
 
-    const [, fetchOptions] = (fetchWithTimeout as any).mock.calls[0];
-    const body = JSON.parse(fetchOptions.body);
-    expect(body.messages[0].reasoning_content).toBe("Tool-call thought.");
-  });
+      const [, fetchOptions] = (fetchWithTimeout as any).mock.calls[0];
+      const body = JSON.parse(fetchOptions.body);
+      expect(body.messages[0].reasoning_content).toBe(
+        withTools ? "First answer's thought." : undefined
+      );
+      expect(body.messages[1]).not.toHaveProperty("reasoning_content");
+    }
+  );
 
   it("should extract generated images from OpenAI-compatible data responses", async () => {
     const options: LlmRequestOptions = {

@@ -2951,6 +2951,160 @@ it("cancels only the unfinished reply in a model/tool/model loop", async () => {
     followUp.release.resolve();
   }
 });
+it("holds composer inputs outside the tree and admits the surviving batch once after a local tool result", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const send = async (text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          branchQueue: true,
+          queueMode: "combined",
+          targetNodeId: parent.assistantNodeId,
+          input: { text },
+        })
+      );
+    const first = await send("Cancelled direction");
+    const second = await send("Only inspect mobile");
+    expect(second.id).toBe(first.id);
+    await generations.updateQueue({
+      id: first.id,
+      action: "remove",
+      inputId: first.userNodeId,
+    });
+    await generations.updateQueue({ id: first.id, action: "interject" });
+    const before = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(
+      [first.userNodeId!, second.userNodeId!, first.assistantNodeId].some(
+        (id) => before.nodes[id]
+      )
+    ).toBe(false);
+    held.release.resolve();
+    await completed(second.id);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1].body)).toContain(
+      "Accepted tool evidence"
+    );
+    expect(JSON.stringify(requests[1].body)).toContain("Only inspect mobile");
+    expect(JSON.stringify(requests[1].body)).not.toContain(
+      "Cancelled direction"
+    );
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[saved.nodes[second.userNodeId!].parentId!].role).toBe(
+      "tool"
+    );
+    expect(saved.nodes[second.assistantNodeId].parentId).toBe(
+      second.userNodeId
+    );
+  } finally {
+    held.release.resolve();
+  }
+});
+it("keeps sibling queues separate and does not cut short a shared tool ancestor", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    await vi.waitFor(async () => {
+      const saved = await runtime.backend!.sessions.get("session");
+      expect(
+        getMessageText(saved!.detail.nodes[parent.assistantNodeId])
+      ).toContain("generation-echo");
+    });
+    await editSession((doc) => {
+      for (const id of ["branch-a", "branch-b"]) {
+        doc.nodes[parent.assistantNodeId].childrenIds.push(id);
+        doc.nodes[id] = {
+          id,
+          parentId: parent.assistantNodeId,
+          childrenIds: [],
+          role: "user",
+          status: "complete",
+          content: textMessageParts(id),
+        };
+      }
+    });
+    const send = async (targetNodeId: string, text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          branchQueue: true,
+          queueMode: "combined",
+          targetNodeId,
+          input: { text },
+        })
+      );
+    const a = await send(parent.assistantNodeId, "Direction A"),
+      b = await send("branch-b", "Direction B");
+    await generations.updateQueue({ id: a.id, action: "interject" });
+    expect(a.id).not.toBe(b.id);
+    held.release.resolve();
+    await Promise.all([completed(a.id), completed(b.id)]);
+    expect(requests).toHaveLength(4);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(
+      getMessageText(saved.nodes[saved.nodes[a.userNodeId!].parentId!])
+    ).toBe("Completed tool-loop reply");
+    expect(saved.nodes[b.userNodeId!].parentId).toBe("branch-b");
+    expect(
+      requests
+        .slice(2)
+        .every((r) =>
+          JSON.stringify(r.body).includes("Completed tool-loop reply")
+        )
+    ).toBe(true);
+    expect(
+      requests
+        .slice(2)
+        .every(
+          (r) =>
+            !(
+              JSON.stringify(r.body).includes("Direction A") &&
+              JSON.stringify(r.body).includes("Direction B")
+            )
+        )
+    ).toBe(true);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("queues chained composer sends behind the same branch after a withdrawn middle reply", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
+    const send = async (text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          branchQueue: true,
+          queueMode: "chained",
+          targetNodeId: parent.assistantNodeId,
+          input: { text },
+        })
+      );
+    const a = await send("First queued input"),
+      b = await send("Retracted input"),
+      c = await send("Last queued input");
+    await generations.updateQueue({
+      id: b.id,
+      action: "remove",
+      inputId: b.userNodeId,
+    });
+    held.release.resolve();
+    await completed(c.id);
+    const final = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(final.nodes[c.userNodeId!].parentId).toBe(a.assistantNodeId);
+    expect(final.nodes[b.userNodeId!]).toBeUndefined();
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2].body)).toContain("First queued input");
+  } finally {
+    held.release.resolve();
+  }
+});
 it("anchors a queued follow-up after the completed tool loop and preserves its full result context", async () => {
   const held = await heldToolLoop();
   try {

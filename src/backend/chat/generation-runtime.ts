@@ -275,6 +275,9 @@ export class ChatGenerationRuntime {
           session,
           assistantNodeId: assistant.id,
           preparationNodeIds,
+          localToolLoop: ["local_text", "local_native", "vcp_mixed"].includes(
+            toolPlan.delivery.transport
+          ),
           autoStartQueued:
             pipeline.settings.uiPreferences.autoTriggerGenerationAfterQueue,
           ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
@@ -369,7 +372,8 @@ export class ChatGenerationRuntime {
           .some(
             (run) =>
               run.id !== id &&
-              run.nodeIds.some((nodeId) => ancestors.has(nodeId))
+              (job.owner.snapshot.blockedBy?.includes(run.id) ||
+                run.nodeIds.some((nodeId) => ancestors.has(nodeId)))
           )
       )
         continue;
@@ -451,6 +455,24 @@ export class ChatGenerationRuntime {
       );
     }
     identity(value.id);
+    if (method === "chat.updateQueuedInput") {
+      const action = value.action;
+      if (
+        Object.keys(value).some(
+          (k) => !["id", "action", "inputId"].includes(k)
+        ) ||
+        (action !== "interject" && action !== "wait" && action !== "remove")
+      )
+        fail("INVALID_CHAT_GENERATION", "队列操作无效");
+      if (action === "remove") identity(value.inputId);
+      const run = await this.backend.chatSessions.changeQueue(
+        value.id,
+        action,
+        value.inputId as string | undefined
+      );
+      this.wake();
+      return run;
+    }
     if (
       Object.keys(value).some(
         (key) =>

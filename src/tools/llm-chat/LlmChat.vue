@@ -332,6 +332,8 @@ const agentCustomStyles = computed(() => {
 
 // 处理发送消息
 const handleSendMessage = async (payload: {
+  sessionId?: string;
+  parentId?: string;
   content: string;
   attachments?: any[];
   virtualAttachments?: import("../../shared/chat/types/virtual-attachment").VirtualTextAttachment[];
@@ -341,6 +343,8 @@ const handleSendMessage = async (payload: {
   disableMacroParsing?: boolean;
 }) => {
   if (isPreparingSend.value) return;
+  const sessionId = payload.sessionId ?? store.currentSessionId ?? undefined;
+  const parentId = payload.parentId ?? store.currentSessionDetail?.activeLeafId;
   isPreparingSend.value = true;
   try {
     const ready = await ensureChatEntryReady({
@@ -352,7 +356,8 @@ const handleSendMessage = async (payload: {
     isPreparingSend.value = false;
   }
   await store.sendMessage(payload.content, {
-    sessionId: store.currentSessionId || undefined,
+    sessionId,
+    parentId,
     attachments: payload.attachments,
     virtualAttachments: payload.virtualAttachments,
     temporaryModel: payload.temporaryModel,

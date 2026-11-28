@@ -53,6 +53,7 @@ import { provideInputPanel } from "@/composables/useInputPanel";
 import ChatCodeMirrorEditor from "./ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "./ChatTextareaEditor.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
+import BranchQueueDock from "./BranchQueueDock.vue";
 import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
 
 // Composables
@@ -113,6 +114,8 @@ interface Emits {
   (
     e: "send",
     payload: {
+      sessionId?: string;
+      parentId?: string;
       content: string;
       attachments?: Asset[];
       virtualAttachments?: VirtualTextAttachment[];
@@ -488,6 +491,11 @@ provideChatContext({
   },
 });
 
+// A detached input owns its own window view; discover already accepted queue items on mount/switch.
+watch(() => props.isDetached && chatStore.currentSessionId, (id) => {
+  if (id) void chatStore.observeInputQueue(id).catch(error => logger.warn("待发送消息暂未同步",error));
+}, { immediate:true });
+
 // 初始加载
 onMounted(async () => {
   inputStore.isDetached = props.isDetached ?? false;
@@ -677,6 +685,7 @@ const handleDragStart = (e: MouseEvent) => {
 
       <!-- 输入内容区 -->
       <div class="input-content">
+        <BranchQueueDock />
         <InputPanelHost
           v-if="activePanel"
           ref="panelHostRef"

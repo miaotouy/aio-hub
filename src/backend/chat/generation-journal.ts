@@ -9,7 +9,11 @@ import {
 } from "../../shared/chat/content";
 import { isDeepStrictEqual as equal } from "node:util";
 import { generationCommand } from "./generation-command";
-import { findCombinedGeneration } from "./generation-queue";
+import { executionNodes } from "./execution-nodes";
+import {
+  findCombinedGeneration,
+  followGenerationQueue,
+} from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
 import {
   deleteTreeNode,
@@ -83,6 +87,7 @@ export interface ChatGenerationSeed {
   queueMode?: "combined" | "chained";
   queueKey?: string;
   autoStartQueued?: boolean;
+  localToolLoop?: boolean;
   binding: ChatGenerationBinding;
 }
 export const GENERATION_SCHEMA = `
@@ -462,7 +467,7 @@ export class ChatGenerationJournal {
           );
         const active = this.db
           .prepare(
-            "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
+            "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval') ORDER BY rowid"
           )
           .all(command.sessionId);
         const grouped =
@@ -544,7 +549,64 @@ export class ChatGenerationJournal {
         }
         document.history = current.document.history;
         document.historyIndex = current.document.historyIndex;
-        const receipt = this.ports.put(document, current.revision + 1);
+        // A busy composer branch owns pending input, not conversation nodes. Keep
+        // acceptance and the original operation receipt in the same DB transaction.
+        const runs = active.map(
+          (row) => JSON.parse(String(row.body_json)) as ChatGenerationSnapshot
+        );
+        const owner = runs.find((run) =>
+          run.nodeIds.includes(command.targetNodeId)
+        );
+        const branchAnchorId =
+          owner?.branchAnchorId ??
+          owner?.assistantNodeId ??
+          command.targetNodeId;
+        const queued =
+          command.branchQueue && user
+            ? runs.filter(
+                (run) =>
+                  run.pendingBranch &&
+                  (run.branchAnchorId === branchAnchorId ||
+                    this.pendingOwnsTarget(run, command.targetNodeId))
+              )
+            : [];
+        const previous = queued[queued.length - 1];
+        const stage =
+          !!command.branchQueue && !!user && (!!blockedBy.length || !!previous);
+        const entry = user && {
+          preview: command.input!.text.slice(0, 512),
+          user,
+          tools: preparation.map((id) => document.nodes[id]),
+        };
+        if (
+          stage &&
+          previous &&
+          !previous.pendingBranch!.claimed &&
+          frozen.queueMode === "combined" &&
+          previous.queueKey === frozen.queueKey &&
+          previous.pendingBranch!.entries.length < 256
+        ) {
+          previous.pendingBranch!.entries.push(entry!);
+          previous.inputNodeIds!.push(user!.id);
+          previous.revision++;
+          this.write(previous, { type: "checkpoint" });
+          return {
+            id: previous.id,
+            operationId: command.operationId,
+            sessionId: command.sessionId,
+            assistantNodeId: previous.assistantNodeId,
+            userNodeId: user!.id,
+            acceptedSessionRevision: current.revision,
+            acceptedAt: Date.now(),
+          };
+        }
+        if (previous) {
+          for (const id of [...(previous.blockedBy ?? []), previous.id])
+            if (!blockedBy.includes(id)) blockedBy.push(id);
+        }
+        const receipt = stage
+          ? { revision: current.revision }
+          : this.ports.put(document, current.revision + 1);
         const now = Date.now();
         const accepted: ChatGenerationReceipt = {
           id: crypto.randomUUID(),
@@ -564,7 +626,21 @@ export class ChatGenerationJournal {
           ownerId,
           sequence: 0,
           updatedAt: now,
-          nodeIds: [...preparation, assistant.id],
+          ...(frozen.localToolLoop ? { localToolLoop: true } : {}),
+          ...(stage
+            ? {
+                branchAnchorId: previous?.branchAnchorId ?? branchAnchorId,
+                pendingBranch: {
+                  targetId: command.targetNodeId,
+                  localHandoff:
+                    owner?.localToolLoop === true ||
+                    (!owner && previous?.localToolLoop === true),
+                  entries: [entry!],
+                  assistant,
+                },
+              }
+            : {}),
+          nodeIds: stage ? [] : [...preparation, assistant.id],
           ...(preparation.length ? { preparationNodeIds: preparation } : {}),
           streamBytes: 0,
           ...(blockedBy.length ? { blockedBy } : {}),
@@ -634,6 +710,121 @@ export class ChatGenerationJournal {
             )
             .all();
       return rows.map((row) => JSON.parse(String(row.body_json)));
+    });
+  }
+  private pendingOwnsTarget(run: ChatGenerationSnapshot, target: string) {
+    return (
+      run.pendingBranch?.targetId === target ||
+      run.blockedBy?.some((id) => {
+        const dep = this.stored(id);
+        return (
+          (dep.assistantNodeId === run.branchAnchorId ||
+            dep.branchAnchorId === run.branchAnchorId) &&
+          dep.nodeIds.includes(target)
+        );
+      })
+    );
+  }
+  async editPending(
+    id: string,
+    update: (run: ChatGenerationSnapshot) => void,
+    dismissTerminal = false
+  ) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const run = this.stored(id);
+        if (
+          !run.pendingBranch ||
+          !(
+            (run.status === "queued" && !run.pendingBranch.claimed) ||
+            (dismissTerminal && ["error", "interrupted"].includes(run.status))
+          )
+        )
+          fail("CHAT_QUEUE_MOVED", "这条消息已开始处理");
+        update(run);
+        run.revision++;
+        this.write(run, { type: "status" });
+        return run;
+      });
+    });
+  }
+  /** Publish the prepared inputs and the first assistant together, only after their dependencies settle. */
+  async admitPending(id: string, acceptedBase: SessionDocument) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const run = this.stored(id),
+          pending = run.pendingBranch;
+        if (!pending || run.status !== "queued" || run.awaitingStart)
+          fail("CHAT_QUEUE_MOVED", "待发送消息已变化");
+        const { document, revision } = this.ports.latest(run.sessionId);
+        let parent = pending.targetId;
+        if (
+          !document.nodes[parent] ||
+          document.nodes[parent].isEnabled === false
+        )
+          fail("SESSION_NODE_NOT_FOUND", "原发送位置已删除或停用");
+        for (const depId of run.blockedBy ?? []) {
+          const dep = this.stored(depId);
+          if (!terminal(dep.status))
+            fail("CHAT_GENERATION_BUSY", "前序回复仍在生成");
+          const tail = dep.nodeIds[dep.nodeIds.length - 1];
+          if (
+            tail &&
+            document.nodes[tail] &&
+            (dep.nodeIds.includes(parent) ||
+              dep.branchAnchorId === run.branchAnchorId) &&
+            executionNodes
+              .getNodePath(document, tail)
+              .some((n) => n.id === parent)
+          )
+            parent = tail;
+        }
+        const originalParent = parent;
+        const insert = (node: ChatMessageNode) => {
+          node.parentId = parent;
+          node.childrenIds = [];
+          delete node.lastSelectedChildId;
+          executionNodes.addNodeToSession(document, node);
+          parent = node.id;
+        };
+        for (const entry of pending.entries) {
+          insert(entry.user);
+          for (const tool of entry.tools) insert(tool);
+        }
+        insert(pending.assistant);
+        followGenerationQueue(
+          document,
+          acceptedBase,
+          run.assistantNodeId,
+          (run.blockedBy ?? []).map((depId) => this.stored(depId))
+        );
+        if (
+          document.activeLeafId === originalParent ||
+          document.activeLeafId === pending.targetId
+        )
+          executionNodes.updateActiveLeaf(document, parent);
+        pending.assistant.status = "waiting";
+        if (pending.assistant.metadata)
+          delete pending.assistant.metadata.isQueued;
+        run.preparationNodeIds = pending.entries.flatMap((e) =>
+          e.tools.map((t) => t.id)
+        );
+        run.nodeIds = [...run.preparationNodeIds, run.assistantNodeId];
+        delete run.pendingBranch;
+        for (const nodeId of run.nodeIds)
+          this.setStream(run, nodeId, document.nodes[nodeId].content);
+        this.checkpointHashes(run, document);
+        run.sessionRevision = this.ports.put(
+          normalizeDocument(document),
+          revision + 1
+        ).revision;
+        run.status = "running";
+        run.revision++;
+        this.write(run, { type: "status" });
+        return { run, document };
+      });
     });
   }
   private expected(id: string, revision: number, ownerId: string) {
@@ -954,7 +1145,7 @@ export class ChatGenerationJournal {
     reason: string,
     materialize: boolean
   ) {
-    if (materialize) {
+    if (materialize && !record.pendingBranch) {
       try {
         const current = record.checkpointOutputHashes
           ? this.ports.latest(record.sessionId)
@@ -1005,6 +1196,7 @@ export class ChatGenerationJournal {
       }
     }
     record.status = status;
+    if (status === "cancelled") delete record.pendingBranch;
     delete record.awaitingStart;
     record.error = reason;
     record.revision++;
@@ -1271,10 +1463,11 @@ export class ChatGenerationJournal {
       !record.binding.modelId ||
       record.binding.modelId.length > 512 ||
       !Array.isArray(record.nodeIds) ||
-      !record.nodeIds.length ||
+      (!record.nodeIds.length && !record.branchAnchorId) ||
       record.nodeIds.length > 4096 ||
       new Set(record.nodeIds).size !== record.nodeIds.length ||
-      !record.nodeIds.includes(record.assistantNodeId) ||
+      (record.nodeIds.length > 0 &&
+        !record.nodeIds.includes(record.assistantNodeId)) ||
       ![
         "queued",
         "running",
@@ -1288,6 +1481,34 @@ export class ChatGenerationJournal {
         (typeof record.error !== "string" || record.error.length > 4096))
     )
       fail("INVALID_SESSION_ARCHIVE", "生成记录备份无效");
+    if (record.branchAnchorId !== undefined) identity(record.branchAnchorId);
+    const pending = record.pendingBranch;
+    if (pending) {
+      if (
+        !record.branchAnchorId ||
+        record.nodeIds.length ||
+        !["queued", "interrupted", "error"].includes(record.status) ||
+        !Array.isArray(pending.entries) ||
+        !pending.entries.length ||
+        pending.entries.length > 256 ||
+        pending.assistant?.id !== record.assistantNodeId ||
+        pending.assistant.role !== "assistant" ||
+        typeof pending.localHandoff !== "boolean"
+      )
+        fail("INVALID_SESSION_ARCHIVE", "待发送记录无效");
+      identity(pending.targetId);
+      for (const entry of pending.entries) {
+        if (
+          entry?.user?.role !== "user" ||
+          typeof entry.preview !== "string" ||
+          !Array.isArray(entry.tools) ||
+          !Array.isArray(entry.user.content) ||
+          !entry.tools.every((node) => node?.role === "tool")
+        )
+          fail("INVALID_SESSION_ARCHIVE", "待发送内容无效");
+        identity(entry.user.id);
+      }
+    }
     record.nodeIds.forEach(identity);
     if (record.checkpointOutputHashes !== undefined) {
       assertArguments(record.checkpointOutputHashes);

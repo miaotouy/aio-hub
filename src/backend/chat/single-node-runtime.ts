@@ -620,6 +620,9 @@ export class ChatSingleNodeRuntime {
           },
           {
             executeSingleNode: execute,
+            claimToolHandoff: () => this.backend.chatSessions.claimToolHandoff(
+              owner.receipt.id, owner.receipt.sessionId
+            ),
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
             ...tools,

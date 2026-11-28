@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
-import type { Ref } from "vue";
+import { shallowReactive, type Ref } from "vue";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
@@ -33,6 +34,9 @@ export function createBackendGenerationManager(state: {
   generatingNodes: Ref<Set<string>>;
   waitingGenerationSessions: Ref<Map<string, string>>;
 }) {
+  const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  // Nodes made by a running reply are still the same branch as its first output.
+  const branchOf = shallowReactive(new Map<string, string>());
   const storage = useChatStorageSeparated();
   const applied = new WeakMap<ChatSessionDetail, number>();
   const shown = new Map<string, string>();
@@ -61,6 +65,11 @@ export function createBackendGenerationManager(state: {
         )
       ),
     ownership: (run) => {
+      for (const id of run.nodeIds)
+        branchOf.set(id, run.branchAnchorId ?? run.assistantNodeId);
+      if (run.pendingBranch && run.status !== "cancelled")
+        queued.set(run.id, run);
+      else queued.delete(run.id);
       if (run.status === "waitingApproval")
         state.waitingGenerationSessions.value.set(run.id, run.sessionId);
       else state.waitingGenerationSessions.value.delete(run.id);
@@ -75,7 +84,14 @@ export function createBackendGenerationManager(state: {
       const index = state.sessionIndexMap.value.get(run.sessionId),
         detail = state.sessionDetailMap.value.get(run.sessionId);
       if (!index || !detail) return false as const;
-      if (!follow.has(run.id) && run.nodeIds.includes(detail.activeLeafId))
+      if (
+        !follow.has(run.id) &&
+        (run.nodeIds.includes(detail.activeLeafId) ||
+          (run.branchAnchorId &&
+            !run.pendingBranch &&
+            (branchOf.get(detail.activeLeafId) ?? detail.activeLeafId) ===
+              run.branchAnchorId))
+      )
         follow.set(run.id, detail.activeLeafId);
       if (
         !applied.has(detail) ||
@@ -136,6 +152,18 @@ export function createBackendGenerationManager(state: {
       }
     },
     settled: (run) => {
+      if (
+        run.pendingBranch &&
+        run.status === "error" &&
+        !state.sessionDetailMap.value.get(run.sessionId)?.nodes[
+          run.pendingBranch.targetId
+        ]
+      ) {
+        errors.handle(new Error(run.error), {
+          showToUser: true,
+          userMessage: "原发送位置已删除，待发送消息已停止",
+        });
+      }
       if (run.status !== "completed") {
         // Log only known failure categories. Provider error bodies may contain user data.
         const detail = run.error ?? "";
@@ -178,5 +206,5 @@ export function createBackendGenerationManager(state: {
       }
     },
   });
-  return observer;
+  return Object.assign(observer, { queued, branchOf });
 }

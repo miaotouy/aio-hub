@@ -923,6 +923,12 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     abortControllers,
     generatingNodes,
 
+    observeInputQueue: async (sessionId: string) => {
+      backendGenerations.start();
+      await backendGenerations.attach(sessionId);
+    },
+    branchQueue: backendGenerations.queued,
+    queueBranchOf: backendGenerations.branchOf,
     // Getters
     currentSession,
     currentSessionDetail,

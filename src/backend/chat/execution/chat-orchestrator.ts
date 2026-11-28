@@ -42,6 +42,7 @@ export type { OrchestrateParams } from "./types";
 
 /** Host ports for the existing Agent loop; no store, window, or UI ownership here. */
 export interface ChatOrchestrationPorts {
+  claimToolHandoff?(): Promise<boolean>;
   readToolConfig?(): Promise<ToolCallConfig | undefined>;
   executeSingleNode(
     params: SingleNodeExecuteParams
@@ -101,7 +102,7 @@ export interface ChatOrchestrationResult {
   status: "complete" | "cancelled" | "error";
   nodeId: string;
   iterations: number;
-  stopReason?: "iteration-limit" | "denied" | "silent";
+  stopReason?: "iteration-limit" | "denied" | "silent" | "handoff";
   error?: unknown;
 }
 
@@ -604,6 +605,10 @@ export async function runChatOrchestration(
             (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
           ) {
             stopReason = "iteration-limit";
+            break;
+          }
+          if (await ports.claimToolHandoff?.()) {
+            stopReason = "handoff";
             break;
           }
           // Mixed history may contain server-owned rounds between local calls.

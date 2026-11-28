@@ -319,7 +319,14 @@ export const useMessageInputStore = defineStore(
         customMessage.info("请先完成文本附件编辑");
         return;
       }
+      const sessionId = chatStore.currentSessionId || undefined;
+      const parentId = chatStore.currentSessionDetail?.activeLeafId;
+      if (isDetached.value && sessionId && !parentId) {
+        customMessage.info("正在同步当前分支，请稍后发送");
+        return;
+      }
       await inputManager.ready;
+      if ((chatStore.currentSessionId || undefined) !== sessionId) return;
       const content = inputText.value.trim();
       const hasAttachmentsVal = hasAttachments.value;
 
@@ -386,7 +393,8 @@ export const useMessageInputStore = defineStore(
         temporaryModel: temporaryModelVal,
         knowledgeReference: validatedKnowledgeReference,
         disableMacroParsing,
-        sessionId: chatStore.currentSessionId || undefined,
+        sessionId,
+        parentId,
       };
 
       if (isDetached.value) {
@@ -398,7 +406,8 @@ export const useMessageInputStore = defineStore(
             temporaryModel: payload.temporaryModel,
             knowledgeReference: payload.knowledgeReference,
             disableMacroParsing: payload.disableMacroParsing,
-            sessionId: payload.sessionId || chatStore.currentSessionId,
+            sessionId: payload.sessionId ?? sessionId,
+            parentId: payload.parentId ?? parentId,
           },
         });
         // 主窗口在用户消息保存后同步清理已提交的草稿。

@@ -5,6 +5,7 @@ import {
   mergeGenerationSession,
   ownedGenerationOutput,
 } from "./generation-merge";
+import { executionNodes } from "./execution-nodes";
 import { followGenerationQueue } from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
 import type { SessionRepository } from "./repository";
@@ -150,7 +151,7 @@ export class ChatGenerationSessionRuntime {
   resourceRuns(sessionId: string) {
     return [...this.lanes.values(), ...this.releasing.values()]
       .filter((lane) => lane.run.sessionId === sessionId)
-      .map((lane) => structuredClone(lane.run));
+      .map(({ run }) => ({ id: run.id, nodeIds: [...run.nodeIds] }));
   }
   private released = new Set<() => void>();
   onReleased(listener: () => void) {
@@ -231,6 +232,10 @@ export class ChatGenerationSessionRuntime {
         if (terminal(run)) return receipt;
         const groupedLane = this.lanes.get(run.id);
         if (groupedLane) {
+          if (run.pendingBranch) {
+            groupedLane.run = run;
+            return receipt;
+          }
           const accepted = (await this.repository.get(run.sessionId))!;
           const document = { ...accepted.index, ...accepted.detail };
           groupedLane.run = run;
@@ -244,9 +249,11 @@ export class ChatGenerationSessionRuntime {
         }
         seed.session.history = saved.detail.history;
         seed.session.historyIndex = saved.detail.historyIndex;
-        const base = normalizeDocument(seed.session);
+        const base = normalizeDocument(
+          run.pendingBranch ? { ...saved.index, ...saved.detail } : seed.session
+        );
         const session = {
-          ...structuredClone(seed.session),
+          ...structuredClone(run.pendingBranch ? base : seed.session),
           ...sessionIndex(base, run.sessionRevision),
         };
         const port = this.speed();
@@ -508,6 +515,20 @@ export class ChatGenerationSessionRuntime {
             fail("CHAT_GENERATION_BUSY", "生成任务已开始");
           const saved = await this.repository.get(lane.run.sessionId);
           if (!saved) fail("SESSION_NOT_FOUND", "会话已删除");
+          if (lane.run.pendingBranch) {
+            const { run, document } =
+              await this.repository.generations.admitPending(
+                lane.run.id,
+                lane.base
+              );
+            lane.run = run;
+            lane.base = normalizeDocument(document);
+            refreshSession(lane.session, document);
+            executionNodes.updateActiveLeaf(lane.session, run.assistantNodeId);
+            for (const id of run.nodeIds)
+              lane.output[id] = ownedGenerationOutput(document.nodes[id]);
+            return;
+          }
           const latest = normalizeDocument({ ...saved.index, ...saved.detail });
           const merged = mergeGenerationSession(
             lane.base,
@@ -613,6 +634,88 @@ export class ChatGenerationSessionRuntime {
       return resumed;
     });
   }
+  async changeQueue(
+    id: string,
+    action: "interject" | "wait" | "remove",
+    inputId?: string
+  ) {
+    const saved = await this.repository.generations.get(id);
+    return this.serial(saved.sessionId, async () => {
+      const lane = this.lanes.get(id);
+      const dismiss =
+        action === "remove" &&
+        (saved.status === "error" || saved.status === "interrupted");
+      if ((!lane || lane.ending) && !dismiss)
+        fail("CHAT_QUEUE_MOVED", "这条消息已开始处理");
+      const run = await this.repository.generations.editPending(
+        id,
+        (record) => {
+          const pending = record.pendingBranch!;
+          if (action !== "remove") {
+            if (action === "interject" && !pending.localHandoff)
+              fail(
+                "CHAT_QUEUE_NO_BOUNDARY",
+                "当前回复没有可接续的本地工具步骤"
+              );
+            if (record.awaitingStart)
+              fail("CHAT_QUEUE_HELD", "请先启动手动排队的回复");
+            pending.interject = action === "interject";
+          } else {
+            const index = pending.entries.findIndex(
+              (e) => e.user.id === inputId
+            );
+            if (index < 0) fail("CHAT_QUEUE_MOVED", "这条消息已移出队列");
+            pending.entries.splice(index, 1);
+            record.inputNodeIds = pending.entries.map((e) => e.user.id);
+            if (!pending.entries.length) {
+              record.status = "cancelled";
+              delete record.awaitingStart;
+              delete record.pendingBranch;
+            }
+          }
+        },
+        dismiss
+      );
+      if (!lane) return run;
+      lane.run = run;
+      if (terminal(run)) {
+        lane.ending = true;
+        lane.controller.abort();
+        this.release(lane);
+      }
+      return run;
+    });
+  }
+  async claimToolHandoff(id: string, sessionId: string) {
+    return this.serial(sessionId, async () => {
+      const dependents = [...this.lanes.values()].filter(
+        (l) => !l.ending && l.run.blockedBy?.includes(id)
+      );
+      const first = dependents[0];
+      const owner = this.lanes.get(id)?.run;
+      if (
+        !owner ||
+        !first?.run.pendingBranch?.interject ||
+        first.run.awaitingStart ||
+        (!owner.nodeIds.includes(first.run.pendingBranch.targetId) &&
+          first.run.branchAnchorId !== owner.branchAnchorId) ||
+        dependents.some(
+          (l) =>
+            !l.run.pendingBranch ||
+            l.run.branchAnchorId !== first.run.branchAnchorId
+        ) ||
+        first.run.blockedBy?.some((dep) => dep !== id && this.lanes.has(dep))
+      )
+        return false;
+      first.run = await this.repository.generations.editPending(
+        first.run.id,
+        (record) => {
+          record.pendingBranch!.claimed = true;
+        }
+      );
+      return true;
+    });
+  }
   async cancel(id: string) {
     await this.ready();
     const scope = this.scopes.get(id);
@@ -685,6 +788,15 @@ export class ChatGenerationSessionRuntime {
         return;
       }
       try {
+        if (lane.run.pendingBranch && status !== "completed") {
+          lane.run = await this.repository.generations.seal(
+            lane.run.id,
+            lane.run.ownerId,
+            status,
+            error ?? "已取消"
+          );
+          return;
+        }
         for (const id of this.nodeIds(lane, draft)) {
           const node = draft.nodes[id];
           if (!node || node.status === "complete") continue;

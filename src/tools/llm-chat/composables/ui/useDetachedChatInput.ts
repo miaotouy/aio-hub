@@ -58,6 +58,7 @@ export function useDetachedChatInput() {
       options: {
         attachments,
         sessionId: store.currentSessionId,
+        parentId: store.currentSessionDetail?.activeLeafId,
       },
     });
   };

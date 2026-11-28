@@ -853,6 +853,7 @@ pub async fn background_runtime_call(
             | "chat.listGenerations"
             | "chat.cancelGeneration"
             | "chat.startGeneration"
+            | "chat.updateQueuedInput"
             | "subAgents.getApprovals"
             | "subAgents.ensureBaseline"
             | "subAgents.listTasks"

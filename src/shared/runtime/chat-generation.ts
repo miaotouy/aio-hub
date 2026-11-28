@@ -23,6 +23,8 @@ export interface ChatGenerationCommand {
   input?: ChatMessageInput;
   /** Send queue policy; omitted uses the saved chat preference. */
   queueMode?: "combined" | "chained";
+  /** Composer sends wait outside the conversation tree. */
+  branchQueue?: boolean;
   agent: ToolAgentReference;
   delegationDepth?: number;
   modelOverride?: { profileId: string; modelId: string };
@@ -46,7 +48,7 @@ export interface ChatGenerationReceipt {
   operationId: string;
   sessionId: string;
   assistantNodeId: string;
-  /** The user message created atomically by send. */
+  /** Accepted input identity; a busy composer branch publishes its node on admission. */
   userNodeId?: string;
   acceptedSessionRevision: number;
   acceptedAt: number;
@@ -77,6 +79,21 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   inputNodeIds?: string[];
   /** Accepted explicit Knowledge tools preceding the initial assistant. */
   preparationNodeIds?: string[];
+  /** Stable branch address; retained after admission so subsequent queued inputs follow its tail. */
+  branchAnchorId?: string;
+  localToolLoop?: boolean;
+  pendingBranch?: {
+    targetId: string;
+    localHandoff: boolean;
+    entries: Array<{
+      preview: string;
+      user: import("../chat/types/message").ChatMessageNode;
+      tools: import("../chat/types/message").ChatMessageNode[];
+    }>;
+    assistant: import("../chat/types/message").ChatMessageNode;
+    interject?: boolean;
+    claimed?: boolean;
+  };
   /** Internal frozen-execution fingerprint used to admit a combined input. */
   queueKey?: string;
 }
@@ -127,6 +144,14 @@ export interface ChatGenerationRpc {
     params: { sessionId?: string; activeOnly?: boolean };
     result: ChatGenerationSnapshot[];
   };
+  "chat.updateQueuedInput": {
+    params: {
+      id: string;
+      action: "interject" | "wait" | "remove";
+      inputId?: string;
+    };
+    result: ChatGenerationSnapshot;
+  };
   "chat.startGeneration": {
     params: { id: string };
     result: ChatGenerationSnapshot;
@@ -142,6 +167,7 @@ export const CHAT_GENERATION_METHODS = [
   "chat.listGenerations",
   "chat.cancelGeneration",
   "chat.startGeneration",
+  "chat.updateQueuedInput",
 ] as const satisfies readonly (keyof ChatGenerationRpc)[];
 export function createChatGenerationClient(transport: {
   call<M extends keyof ChatGenerationRpc>(
@@ -162,6 +188,9 @@ export function createChatGenerationClient(transport: {
         ...(sessionId === undefined ? {} : { sessionId }),
         ...(activeOnly ? { activeOnly: true } : {}),
       }),
+    updateQueue: (
+      params: ChatGenerationRpc["chat.updateQueuedInput"]["params"]
+    ) => transport.call("chat.updateQueuedInput", params),
     start: (id: string) => transport.call("chat.startGeneration", { id }),
     cancel: (id: string) => transport.call("chat.cancelGeneration", { id }),
   };

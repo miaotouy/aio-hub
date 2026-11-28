@@ -60,7 +60,10 @@ interface Managers {
     localFn: () => T | Promise<T>
   ) => Promise<T>;
   // Injectable command/projection ports keep tests at the public action boundary.
-  client?: typeof backendChatGenerationClient;
+  client?: Pick<
+    typeof backendChatGenerationClient,
+    "submit" | "list" | "start" | "cancel" | "read"
+  >;
   sessions?: Pick<typeof backendSessionsClient, "get">;
   storage?: ReturnType<typeof useChatStorageSeparated>;
   submissions?: ReturnType<typeof createGenerationSubmissionStorage>;
@@ -96,6 +99,8 @@ export function createSessionGenerationManager(
           saved &&
           ((await storage.applyRuntimeSession(index, detail, saved)) ||
             detail.nodes[receipt.assistantNodeId]) &&
+          detail.nodes[receipt.assistantNodeId] &&
+          (entry.command.mode !== "send" || entry.readingLeaf === entry.command.targetNodeId) &&
           detail.activeLeafId === entry.readingLeaf
         ) {
           detail.activeLeafId = receipt.assistantNodeId;
@@ -164,7 +169,8 @@ export function createSessionGenerationManager(
       }
     );
     const run = (await client.read(receipt.id)).snapshot;
-    if (!run.awaitingStart) await managers.observer.watch(receipt.id);
+    if (!run.awaitingStart && !run.pendingBranch)
+      await managers.observer.watch(receipt.id);
   }
   function agent(id?: string) {
     const effective = id || getAgentId();
@@ -213,6 +219,7 @@ export function createSessionGenerationManager(
               sessionId,
               mode: "send",
               targetNodeId,
+              branchQueue: true,
               agent: selectedAgent,
               input: sendInput,
               modelOverride: options?.temporaryModel ?? undefined,

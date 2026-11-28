@@ -157,6 +157,10 @@ it("clears only the captured submitted draft after acceptance and waits for back
     finished = deferred<ChatGenerationSnapshot>();
   f.client.submit.mockReturnValueOnce(accepted.promise);
   f.observer.watch.mockReturnValue(finished.promise);
+  f.storage.applyRuntimeSession.mockImplementationOnce(async () => {
+    f.detail.nodes.answer = f.node("answer", "user", "assistant");
+    return true;
+  });
   const sending = f.manager.sendMessage("question");
   await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
   expect(draft.clearSubmittedDraft).not.toHaveBeenCalled();

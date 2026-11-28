@@ -1,5 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-import { AtSign, BookOpen, Pencil, Sparkles } from "lucide-vue-next";
+import { AtSign, Book, PencilLine, Sparkles } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
 import type { InputToolbarStatusId } from "../../../../../shared/chat/types/input-toolbar";
@@ -35,15 +35,26 @@ export const INPUT_TOOLBAR_STATUSES: {
   {
     id: "context-tokens",
     label: "上下文 Token",
-    icon: BookOpen,
+    icon: Book,
     sample: "12,480",
     description: "显示历史上下文的 Token 数量",
   },
   {
     id: "input-tokens",
     label: "输入 Token",
-    icon: Pencil,
+    icon: PencilLine,
     sample: "128",
     description: "显示当前输入的 Token 数量",
   },
 ];
+
+const statusesById = new Map<string, (typeof INPUT_TOOLBAR_STATUSES)[number]>(
+  INPUT_TOOLBAR_STATUSES.map((status) => [status.id, status])
+);
+
+export function resolveInputToolbarStatuses(ids: string[]) {
+  return ids.flatMap((id) => {
+    const status = statusesById.get(id);
+    return status ? [status] : [];
+  });
+}

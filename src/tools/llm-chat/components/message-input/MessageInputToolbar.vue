@@ -22,7 +22,7 @@ export type { InputToolbarSettings } from "../../stores/messageInputStore";
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { useResizeObserver } from "@vueuse/core";
-import { MoreHorizontal, LoaderCircle } from "lucide-vue-next";
+import { ArrowUp, MoreHorizontal, LoaderCircle } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import MacroInputPanel from "./MacroInputPanel.vue";
 import MiniCanvasControl from "./MiniCanvasControl.vue";
@@ -593,20 +593,7 @@ onBeforeUnmount(closePanels);
           data-testid="chat-send-message"
           title="发送 (Ctrl/Cmd + Enter)"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="12" y1="19" x2="12" y2="5"></line>
-            <polyline points="5 12 12 5 19 12"></polyline>
-          </svg>
+          <ArrowUp :size="20" />
         </button>
       </div>
     </div>

@@ -17,8 +17,9 @@
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ElTooltip } from "element-plus";
-import { AtSign, X, Sparkles } from "lucide-vue-next";
-import { WebCanvasIcon } from "@aiohub/tool-icons";
+import { computed } from "vue";
+import { X } from "lucide-vue-next";
+import { resolveInputToolbarStatuses } from "./inputToolbarStatuses";
 import { useInputPanel } from "@/composables/useInputPanel";
 import type { ContextPreviewData } from "../../../../../shared/chat/context";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -43,6 +44,7 @@ const emit = defineEmits<{
 }>();
 
 const { currentAgentId } = useLlmChatUiState();
+const statuses = computed(() => resolveInputToolbarStatuses(props.statusIds));
 const panel = useInputPanel();
 const agentStore = useAgentStore();
 const inputStore = useMessageInputStore();
@@ -64,18 +66,18 @@ const unbindCanvas = () => {
 </script>
 
 <template>
-  <template v-for="statusId in props.statusIds" :key="statusId">
+  <template v-for="status in statuses" :key="status.id">
     <!-- 续写模型 -->
     <el-tooltip
       v-if="
-        statusId === 'continuation-model' && inputStore.continuationModelInfo
+        status.id === 'continuation-model' && inputStore.continuationModelInfo
       "
       :content="`续写模型: ${inputStore.continuationModelInfo.profileName} - ${inputStore.continuationModelInfo.modelName}`"
       placement="top"
       :show-after="500"
     >
       <div class="temporary-model-indicator continuation-model">
-        <Sparkles :size="14" />
+        <component :is="status.icon" :size="14" />
         <span class="model-name" :class="{ compact: props.compact }">{{
           inputStore.continuationModelInfo.modelName
         }}</span>
@@ -92,13 +94,13 @@ const unbindCanvas = () => {
 
     <!-- 临时模型 -->
     <el-tooltip
-      v-if="statusId === 'temporary-model' && inputStore.temporaryModelInfo"
+      v-if="status.id === 'temporary-model' && inputStore.temporaryModelInfo"
       :content="`临时模型: ${inputStore.temporaryModelInfo.profileName} - ${inputStore.temporaryModelInfo.modelName}`"
       placement="top"
       :show-after="500"
     >
       <div class="temporary-model-indicator">
-        <AtSign :size="14" />
+        <component :is="status.icon" :size="14" />
         <span class="model-name">{{
           inputStore.temporaryModelInfo.modelName
         }}</span>
@@ -115,7 +117,7 @@ const unbindCanvas = () => {
 
     <!-- 画布状态胶囊 -->
     <el-tooltip
-      v-if="statusId === 'canvas' && props.isCanvasEnabled"
+      v-if="status.id === 'canvas' && props.isCanvasEnabled"
       :content="
         props.canvasBindingInfo
           ? `当前绑定画布: ${props.canvasBindingInfo.name} (点击管理)`
@@ -142,7 +144,7 @@ const unbindCanvas = () => {
           :aria-controls="panel.contentId"
           @click="emit('open-canvas', $event.currentTarget as HTMLElement)"
         >
-          <WebCanvasIcon :size="14" />
+          <component :is="status.icon" :size="14" />
           <span class="model-name">{{
             props.canvasBindingInfo ? props.canvasBindingInfo.name : "未绑定"
           }}</span>
@@ -164,7 +166,7 @@ const unbindCanvas = () => {
     </el-tooltip>
 
     <button
-      v-if="statusId === 'context-tokens' && props.contextStatsError"
+      v-if="status.id === 'context-tokens' && props.contextStatsError"
       type="button"
       class="context-stats-error"
       :title="props.contextStatsError + '；点击重新统计'"
@@ -175,7 +177,7 @@ const unbindCanvas = () => {
     </button>
     <span
       v-else-if="
-        statusId === 'context-tokens' &&
+        status.id === 'context-tokens' &&
         props.contextStatsLoading &&
         !props.contextStats
       "
@@ -188,7 +190,7 @@ const unbindCanvas = () => {
     <el-tooltip
       v-if="
         !props.compact &&
-        statusId === 'context-tokens' &&
+        status.id === 'context-tokens' &&
         props.contextStats &&
         props.contextStats.totalTokenCount !== undefined
       "
@@ -246,23 +248,7 @@ const unbindCanvas = () => {
           </div>
         </div> </template
       ><span class="token-count context-total">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          style="margin-right: 4px"
-        >
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-          <path
-            d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"
-          ></path>
-        </svg>
+        <component :is="status.icon" :size="14" />
         <span
           >{{ props.contextStats.totalTokenCount.toLocaleString()
           }}{{ props.contextStats.isEstimated ? "~" : "" }}</span
@@ -274,7 +260,7 @@ const unbindCanvas = () => {
     <el-tooltip
       v-if="
         !props.compact &&
-        statusId === 'input-tokens' &&
+        status.id === 'input-tokens' &&
         (inputStore.tokenCount > 0 || inputStore.isCalculatingTokens)
       "
       :content="
@@ -286,23 +272,7 @@ const unbindCanvas = () => {
       :show-after="500"
     >
       <span class="token-count input-tokens">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          style="margin-right: 4px"
-        >
-          <path d="M12 20h9"></path>
-          <path
-            d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
-          ></path>
-        </svg>
+        <component :is="status.icon" :size="14" />
         <span
           >{{ inputStore.tokenCount.toLocaleString()
           }}{{ inputStore.tokenEstimated ? "~" : "" }}</span
@@ -344,6 +314,7 @@ const unbindCanvas = () => {
 }
 
 .token-count svg {
+  margin-right: 4px;
   flex-shrink: 0;
 }
 

@@ -8,14 +8,16 @@ import {
   ArrowDown,
   GripVertical,
   MoreHorizontal,
-  ArrowUpRight,
   Search,
 } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { INPUT_TOOLBAR_ACTIONS } from "./inputToolbarActions";
-import { INPUT_TOOLBAR_STATUSES } from "./inputToolbarStatuses";
+import {
+  INPUT_TOOLBAR_STATUSES,
+  resolveInputToolbarStatuses,
+} from "./inputToolbarStatuses";
 import {
   createBalancedToolbarLayout,
   createCompactToolbarLayout,
@@ -38,13 +40,8 @@ const sections = [
   { id: "statuses", label: "右侧状态" },
   { id: "quick-actions", label: "快捷操作" },
 ];
-const statusDefinitions = new Map(
-  INPUT_TOOLBAR_STATUSES.map((status) => [status.id as string, status])
-);
 const enabledStatuses = computed(() =>
-  draft.value.statusIds.flatMap((id) =>
-    statusDefinitions.has(id) ? [statusDefinitions.get(id)!] : []
-  )
+  resolveInputToolbarStatuses(draft.value.statusIds)
 );
 const statusRows = computed({
   get: () => [
@@ -196,13 +193,11 @@ async function save() {
               class="preview-status"
               :title="status.label"
             >
-              <component :is="status.icon" :size="13" />
+              <component :is="status.icon" :size="14" />
               <span>{{ status.sample }}</span>
             </span>
           </div>
-          <span class="preview-send" title="发送"
-            ><ArrowUpRight :size="16"
-          /></span>
+          <span class="preview-send" title="发送"><ArrowUp :size="20" /></span>
         </div>
         <p class="preview-caption">布局预览 · 状态内容为示例</p>
       </section>

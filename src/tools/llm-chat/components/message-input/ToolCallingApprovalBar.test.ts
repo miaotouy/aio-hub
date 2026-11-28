@@ -84,6 +84,22 @@ beforeEach(() => {
   ];
 });
 describe("window tool approval commands", () => {
+  it("counts down only the request with a deadline in a mixed batch", async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.pendingRequests[0].expiresAt = Date.now() + 5000;
+      const view = open();
+      expect(view.findAll('[role="timer"]')).toHaveLength(1);
+      const timer = view.get(
+        '[data-request-id="request-local"] [role="timer"]'
+      );
+      expect(timer.text()).toContain("5 秒");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(timer.text()).toContain("3 秒");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each(["main", "detached-tool"])(
     "%s settles individual and visible bulk requests through its window owner",
     async (windowType) => {

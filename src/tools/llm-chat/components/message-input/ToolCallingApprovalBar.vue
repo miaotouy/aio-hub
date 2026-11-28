@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { useSessionTaskApprovals } from "../../composables/chat/useSessionTaskApprovals";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Play,
   X,
@@ -45,20 +45,8 @@ const errorHandler = createModuleErrorHandler("llm-chat/window-approvals");
  */
 const isSilent = ref(false);
 const countdownNow = ref(Date.now());
-let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
-onMounted(() => {
-  countdownTimer = setInterval(() => {
-    countdownNow.value = Date.now();
-  }, 1000);
-});
-
-onBeforeUnmount(() => {
-  if (countdownTimer) clearInterval(countdownTimer);
-});
-
-function formatApprovalWait(expiresAt: number | null): string {
-  if (expiresAt === null) return "等待人工审批 · 不会自动超时";
+function formatApprovalWait(expiresAt: number): string {
   const seconds = Math.max(
     0,
     Math.ceil((expiresAt - countdownNow.value) / 1000)
@@ -85,6 +73,19 @@ const currentSessionPendingRequests = computed(() => [
   ...windowRequests.value,
   ...backend.requests.value,
 ]);
+watch(
+  () =>
+    currentSessionPendingRequests.value.some((item) => item.expiresAt != null),
+  (hasDeadline, _, onCleanup) => {
+    if (!hasDeadline) return;
+    countdownNow.value = Date.now();
+    const timer = setInterval(() => {
+      countdownNow.value = Date.now();
+    }, 1000);
+    onCleanup(() => clearInterval(timer));
+  },
+  { immediate: true }
+);
 const expandedDiffs = ref(new Set<string>());
 function toggleDiff(id: string) {
   if (expandedDiffs.value.has(id)) expandedDiffs.value.delete(id);
@@ -508,7 +509,11 @@ const handleRejectAll = () =>
                 {{ getPresentation(item.request.requestId)?.reason }}
               </div>
             </div>
-            <div class="approval-countdown">
+            <div
+              v-if="item.expiresAt != null"
+              class="approval-countdown"
+              role="timer"
+            >
               {{ formatApprovalWait(item.expiresAt) }}
             </div>
           </div>

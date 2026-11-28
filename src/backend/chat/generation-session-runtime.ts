@@ -295,6 +295,7 @@ export class ChatGenerationSessionRuntime {
         transferred = true;
         return receipt;
       } finally {
+        this.refreshRemote(command.sessionId);
         if (!transferred) {
           controller.abort();
           await Promise.allSettled(
@@ -332,6 +333,7 @@ export class ChatGenerationSessionRuntime {
     this.releasing.set(lane.run.id, lane);
     lane.controller.abort();
     this.lanes.delete(lane.run.id);
+    this.refreshRemote(lane.run.sessionId);
     this.scopes.delete(lane.run.id);
     const cleanups = lane.cleanups.splice(0);
     // Resource disposal may flush a response handler. It must run outside the commit queue.
@@ -631,6 +633,7 @@ export class ChatGenerationSessionRuntime {
       const resumed = await this.repository.generations.start(id);
       const lane = this.lanes.get(id);
       if (lane) lane.run = resumed;
+      this.refreshRemote(run.sessionId);
       return resumed;
     });
   }
@@ -652,11 +655,12 @@ export class ChatGenerationSessionRuntime {
         (record) => {
           const pending = record.pendingBranch!;
           if (action !== "remove") {
-            if (action === "interject" && !pending.localHandoff)
-              fail(
-                "CHAT_QUEUE_NO_BOUNDARY",
-                "当前回复没有可接续的本地工具步骤"
-              );
+            if (
+              action === "interject" &&
+              !pending.localHandoff &&
+              !this.remoteFor(record)
+            )
+              fail("CHAT_QUEUE_NO_BOUNDARY", "当前回复没有可接续的工具步骤");
             if (record.awaitingStart)
               fail("CHAT_QUEUE_HELD", "请先启动手动排队的回复");
             pending.interject = action === "interject";
@@ -678,6 +682,7 @@ export class ChatGenerationSessionRuntime {
       );
       if (!lane) return run;
       lane.run = run;
+      this.refreshRemote(run.sessionId);
       if (terminal(run)) {
         lane.ending = true;
         lane.controller.abort();
@@ -686,35 +691,133 @@ export class ChatGenerationSessionRuntime {
       return run;
     });
   }
+  private readonly remote = new Map<
+    string,
+    { sessionId: string; demand: (value: boolean) => void }
+  >();
+  private remoteFor(run: ChatGenerationSnapshot) {
+    return run.blockedBy?.find(
+      (id) => this.remote.has(id) && this.handoffHead(id)?.run.id === run.id
+    );
+  }
+  /** Keep network controls out of the session write queue. Capability is scoped to one physical request. */
+  observeRemoteHandoff(
+    id: string,
+    sessionId: string,
+    demand: (value: boolean) => void
+  ) {
+    const slot = { sessionId, demand };
+    this.remote.set(id, slot);
+    this.refreshRemote(sessionId);
+    return () => {
+      if (this.remote.get(id) === slot) {
+        this.remote.delete(id);
+        this.refreshRemote(sessionId, true);
+      }
+    };
+  }
+  private refreshRemote(sessionId: string, closing = false) {
+    if (!closing && !this.remote.size) return;
+    void this.serial(sessionId, async () => {
+      for (const [id, slot] of this.remote)
+        if (slot.sessionId === sessionId)
+          slot.demand(!!this.handoffHead(id)?.run.pendingBranch?.interject);
+      for (const lane of this.lanes.values()) {
+        const p = lane.run.pendingBranch;
+        if (!p || p.claimed || lane.ending || lane.run.sessionId !== sessionId)
+          continue;
+        const available = !!this.remoteFor(lane.run);
+        if (available !== !!p.remoteHandoff)
+          lane.run = await this.repository.generations.editPending(
+            lane.run.id,
+            (r) => {
+              if (available) r.pendingBranch!.remoteHandoff = true;
+              else delete r.pendingBranch!.remoteHandoff;
+            }
+          );
+      }
+    }).catch((error) => logger.warn("VCP 插话状态更新失败", error));
+  }
+  private handoffHead(id: string) {
+    const dependents = [...this.lanes.values()].filter(
+      (l) => !l.ending && l.run.blockedBy?.includes(id)
+    );
+    const first = dependents[0];
+    const owner = this.lanes.get(id)?.run;
+    if (
+      !owner ||
+      !first?.run.pendingBranch ||
+      first.run.pendingBranch.claimed ||
+      first.run.awaitingStart ||
+      (!owner.nodeIds.includes(first.run.pendingBranch.targetId) &&
+        first.run.branchAnchorId !== owner.branchAnchorId) ||
+      dependents.some(
+        (l) =>
+          !l.run.pendingBranch ||
+          l.run.branchAnchorId !== first.run.branchAnchorId
+      ) ||
+      first.run.blockedBy?.some((dep) => dep !== id && this.lanes.has(dep))
+    )
+      return undefined;
+    return first;
+  }
   async claimToolHandoff(id: string, sessionId: string) {
     return this.serial(sessionId, async () => {
-      const dependents = [...this.lanes.values()].filter(
-        (l) => !l.ending && l.run.blockedBy?.includes(id)
-      );
-      const first = dependents[0];
-      const owner = this.lanes.get(id)?.run;
-      if (
-        !owner ||
-        !first?.run.pendingBranch?.interject ||
-        first.run.awaitingStart ||
-        (!owner.nodeIds.includes(first.run.pendingBranch.targetId) &&
-          first.run.branchAnchorId !== owner.branchAnchorId) ||
-        dependents.some(
-          (l) =>
-            !l.run.pendingBranch ||
-            l.run.branchAnchorId !== first.run.branchAnchorId
-        ) ||
-        first.run.blockedBy?.some((dep) => dep !== id && this.lanes.has(dep))
-      )
-        return false;
+      const first = this.handoffHead(id);
+      if (!first?.run.pendingBranch?.interject) return false;
       first.run = await this.repository.generations.editPending(
         first.run.id,
-        (record) => {
-          record.pendingBranch!.claimed = true;
+        (r) => {
+          r.pendingBranch!.claimed = true;
         }
       );
       return true;
     });
+  }
+  async stopAtRemoteBoundary(
+    id: string,
+    sessionId: string,
+    current: () => boolean,
+    stop: () => Promise<boolean>
+  ) {
+    const dispatch = await this.serial(sessionId, async () => {
+      const first = this.handoffHead(id);
+      if (!first?.run.pendingBranch?.interject || !current()) return;
+      first.run = await this.repository.generations.editPending(
+        first.run.id,
+        (r) => {
+          r.pendingBranch!.claimed = true;
+        }
+      );
+      const sent = current();
+      return { lane: first, sent, ack: sent ? stop() : Promise.resolve(false) };
+    });
+    if (!dispatch) return false;
+    if (await dispatch.ack) return true;
+    // After a sent Stop without an ACK, leave the next reply parked for an explicit start.
+    await this.serial(sessionId, async () => {
+      const lane = dispatch.lane;
+      if (
+        this.lanes.get(lane.run.id) === lane &&
+        lane.run.pendingBranch?.claimed &&
+        !lane.ending
+      ) {
+        lane.run = await this.repository.generations.editPending(
+          lane.run.id,
+          (r) => {
+            delete r.pendingBranch!.claimed;
+            if (dispatch.sent) {
+              r.awaitingStart = true;
+              r.pendingBranch!.stopUnconfirmed = true;
+              delete r.pendingBranch!.interject;
+            }
+          },
+          false,
+          true
+        );
+      }
+    });
+    return false;
   }
   async cancel(id: string) {
     await this.ready();

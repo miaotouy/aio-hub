@@ -10,6 +10,7 @@ import {
   expect,
   vi,
 } from "vitest";
+import { createServer } from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -56,6 +57,7 @@ import {
   LEGACY_MEDIA_AGENT_TOOL_ID,
 } from "../../shared/runtime/media-generation";
 let knowledgeInvoke: ContextKnowledgePort;
+let vcpHandoffHeader = false;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
@@ -77,6 +79,7 @@ const send: LlmTransport["send"] = async (request, options) => {
   });
   const streaming = request.streaming === true;
   const headers = {
+    ...(vcpHandoffHeader ? {"x-vcp-tool-loop-handoff":"1"}: {}),
     "content-type": streaming ? "text/event-stream" : "application/json",
   };
   const payload = streaming
@@ -193,6 +196,7 @@ beforeAll(async () => {
 afterAll(() => cleanup(runtimeRoot));
 beforeEach(async () => {
   requests = [];
+  vcpHandoffHeader = false;
   nonStreamReply = "Maintenance response";
   imageReply = undefined;
   maintenanceReply = undefined;
@@ -2020,6 +2024,170 @@ it.each([
   }
 );
 
+it.each([
+  { split: false, confirm: true },
+  { split: true, confirm: true },
+  { split: false, confirm: false },
+])(
+  "hands off a VCP stream after its complete receipt (split=$split, confirmed=$confirm)",
+  async ({ split, confirm }) => {
+    const real = deferred<void>();
+    const opened = deferred<void>(),
+      boundary = deferred<void>(),
+      stopped = deferred<void>();
+    const controls: Array<{
+      requestId: string;
+      action?: string;
+      revision?: number;
+      handoffId?: string;
+    }> = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const payload = JSON.parse(Buffer.concat(chunks).toString());
+      if (
+        req.url !== "/v1/interrupt" ||
+        req.headers.authorization !== "Bearer fixture-secret-never-return"
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
+      controls.push(payload);
+      if (!payload.action && !confirm) {
+        stopped.resolve();
+        res.writeHead(409).end();
+        return;
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ success: true, revision: payload.revision }));
+      if (!payload.action) stopped.resolve();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      vcpHandoffHeader = true;
+      const cfg = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        cfg.profiles.map((p) => ({
+          ...p,
+          type: "vcp",
+          baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
+        })),
+        cfg.revision
+      );
+      const agent = (await runtime.backend!.agents.get("agent"))!;
+      await runtime.backend!.agents.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: agent.repositoryRevision!,
+        agent: {
+          ...agent,
+          toolCallConfig: {
+            ...DEFAULT_TOOL_CALL_CONFIG,
+            enabled: true,
+            formatMode: "upstream",
+          },
+        },
+      });
+      await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "llm-chat/chat-settings.json"),
+        JSON.stringify({
+          uiPreferences: { isStreaming: true, splitVcpResponses: split },
+        })
+      );
+      const stamp = "2026-11-28T12:00:00.000Z";
+      const receipt = `<<<[VCP_TOOL_BATCH_START:${stamp}]>>>\nUpstream evidence\n<<<[VCP_TOOL_BATCH_END:${stamp}]>>>`;
+      let n = 0;
+      frames = async function* () {
+        if (++n === 1) {
+          yield frame("model-first", { content: "Working" });
+          opened.resolve();
+          await boundary.promise;
+          yield frame("model-first", { content: "Example: " + receipt });
+          yield frame("chatcmpl-VCP-separator-1", { content: "\n" });
+          // A separator without an actual receipt spends this reservation. Toggle again before the real batch.
+          await real.promise;
+          yield frame("chatcmpl-vcp-batch-2", { content: receipt });
+          yield frame("chatcmpl-VCP-separator-2", { content: "\n" });
+          await stopped.promise;
+        } else yield frame("new-reply", { content: "Finished" }, "stop");
+        yield "data: [DONE]\n\n";
+      };
+      const p = await generations.submit(await generationCommand());
+      await opened.promise;
+      const child = await generations.submit(
+        await generationCommand({
+          mode: "send",
+          targetNodeId: p.assistantNodeId,
+          branchQueue: true,
+          input: { text: "Only mobile" },
+        })
+      );
+      await expect
+        .poll(
+          async () =>
+            (await generations.read(child.id)).snapshot.pendingBranch
+              ?.remoteHandoff
+        )
+        .toBe(true);
+      await generations.updateQueue({ id: child.id, action: "interject" });
+      await expect
+        .poll(() => controls.map((c) => c.action))
+        .toEqual(["prepare_handoff"]);
+      boundary.resolve();
+      await expect
+        .poll(() => controls.map((c) => c.action))
+        .toContain("cancel_handoff");
+      expect(controls.every((c) => !!c.action)).toBe(true);
+      await generations.updateQueue({ id: child.id, action: "wait" });
+      await generations.updateQueue({ id: child.id, action: "interject" });
+      await expect
+        .poll(
+          () => controls.filter((c) => c.action === "prepare_handoff").length
+        )
+        .toBe(2);
+      // Give the loopback acknowledgement time to reach the observer before exposing the verified batch.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      real.resolve();
+      if (!confirm) {
+        await completed(p.id);
+        expect((await generations.read(child.id)).snapshot).toMatchObject({
+          status: "queued",
+          awaitingStart: true,
+          pendingBranch: { stopUnconfirmed: true },
+        });
+        expect(requests).toHaveLength(1);
+        await generations.start(child.id);
+      }
+      await completed(child.id);
+      expect(controls.slice(0, 4).map((c) => c.action)).toEqual([
+        "prepare_handoff",
+        "cancel_handoff",
+        "prepare_handoff",
+        undefined,
+      ]);
+      // A rejected Stop before EOF may still release the outstanding reservation.
+      expect(
+        controls
+          .slice(4)
+          .every((c) => !confirm && c.action === "cancel_handoff")
+      ).toBe(true);
+      expect(controls.map((c) => c.requestId)).toEqual(
+        controls.map(() => p.assistantNodeId)
+      );
+      expect(requests).toHaveLength(2);
+      expect(JSON.stringify(requests[1].body)).toContain("Upstream evidence");
+      expect(JSON.stringify(requests[1].body)).toContain("Only mobile");
+    } finally {
+      boundary.resolve();
+      real.resolve();
+      stopped.resolve();
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+  20000
+);
 it.each([
   { split: false, interrupt: false },
   { split: true, interrupt: false },

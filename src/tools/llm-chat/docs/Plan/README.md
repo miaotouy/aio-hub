@@ -6,7 +6,7 @@
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
-| [工具执行中插话](./tool-boundary-interjection-investigation.md) | 桌面分支等待区和本地工具交接已落地；VCP 托管长流待接。 |
+| [工具执行中插话](./tool-boundary-interjection-investigation.md) | 分支等待区、本地工具及直连 VCP 托管流交接已实现；Electron 隔离实例已验证服务端让位。 |
 | [VCP 托管工具调用](./vcp-hosted-function-calling.md) | 隔离 VCPToolBox 接真实模型已通过单批、拆分双批及续聊重放。日用 VCP 渠道本次未收到调用帧；缓存收益留待对照测量。 |
 | [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 宿主与示例插件已接线；在真实 Tauri 验证启停、设置、持久化、上下文改写与日志。 |
 | [有序消息内容](./ordered-message-content.md) | 桌面首轮已完成，真实渠道样本见[复测记录](../../../../../docs/Plan/llm-agent-ordered-shell-retest.md)；其余供应商和数据兼容证据见专项。 |

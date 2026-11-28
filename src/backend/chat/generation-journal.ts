@@ -728,7 +728,8 @@ export class ChatGenerationJournal {
   async editPending(
     id: string,
     update: (run: ChatGenerationSnapshot) => void,
-    dismissTerminal = false
+    dismissTerminal = false,
+    releaseClaim = false
   ) {
     return this.ports.track(async () => {
       await this.ports.ready();
@@ -737,7 +738,8 @@ export class ChatGenerationJournal {
         if (
           !run.pendingBranch ||
           !(
-            (run.status === "queued" && !run.pendingBranch.claimed) ||
+            (run.status === "queued" &&
+              (!run.pendingBranch.claimed || releaseClaim)) ||
             (dismissTerminal && ["error", "interrupted"].includes(run.status))
           )
         )
@@ -1237,6 +1239,7 @@ export class ChatGenerationJournal {
         const record = this.stored(id);
         if (record.status === "queued" && record.awaitingStart) {
           delete record.awaitingStart;
+          if (record.pendingBranch) delete record.pendingBranch.stopUnconfirmed;
           record.revision++;
           this.write(record, { type: "status" });
         }

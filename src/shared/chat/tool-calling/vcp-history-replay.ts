@@ -29,7 +29,7 @@ function segmentIdentity(message: ProcessableMessage) {
 }
 
 /** Accept the entire tagged receipt, including both ends of an optional role wrapper. */
-function closedReceipt(receipt: string) {
+export function closedReceipt(receipt: string) {
   let body = receipt.trim();
   const open = "<<<[ROLE_DIVIDE_USER]>>>";
   const end = "<<<[END_ROLE_DIVIDE_USER]>>>";

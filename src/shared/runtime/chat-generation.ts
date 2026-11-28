@@ -85,6 +85,9 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   pendingBranch?: {
     targetId: string;
     localHandoff: boolean;
+    /** Physical VCP request advertised the tool-boundary control protocol. */
+    remoteHandoff?: boolean;
+    stopUnconfirmed?: boolean;
     entries: Array<{
       preview: string;
       user: import("../chat/types/message").ChatMessageNode;

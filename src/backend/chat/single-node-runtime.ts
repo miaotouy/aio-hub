@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "../../shared/chat/content";
+import { llmHttpFetch } from "../../background-runtime/host/network/node-fetch";
+import { observeVcpHandoff } from "./vcp-stream-handoff";
 import os from "node:os";
 import { version } from "../../../package.json";
 import type { ChatTranscriptionPreparation } from "./transcription-preparation";
@@ -50,7 +52,8 @@ export class ChatSingleNodeRuntime {
     private responses: ChatResponseRuntime,
     private maintenance: ChatMaintenanceRuntime,
     private models: () => ChannelModelServices | undefined,
-    private transcriptions: ChatTranscriptionPreparation
+    private transcriptions: ChatTranscriptionPreparation,
+    private resolveControlProxy: (url: string) => Promise<string> = async () => ""
   ) {}
   createScope(
     owner: ChatGenerationSessionScope,
@@ -464,33 +467,87 @@ export class ChatSingleNodeRuntime {
                     : value,
                 };
               };
-              return requestContext.run(
-                { referenceImageAssetIds, projectImageResult },
-                () =>
-                  model.sendRequest(
-                    {
-                      ...request,
-                      signal: request.signal
-                        ? AbortSignal.any([request.signal, signal])
-                        : signal,
-                    },
-                    {
-                      toolId: "llm-chat",
-                      purpose: params.toolFollowup
-                        ? "tool-followup"
-                        : owner.snapshot.delegationDepth
-                          ? "sub-agent"
-                          : "chat",
-                      sessionId: owner.session.id,
-                      nodeId: params.assistantNode.id,
-                      agentId: pipeline.agent.id,
-                      agentName:
-                        pipeline.agent.displayName || pipeline.agent.name,
-                      taskId: owner.speedTask?.id ?? owner.snapshot.id,
-                      speedTask: owner.speedTask,
-                    }
-                  )
-              );
+              const transport = params.toolDelivery?.transport;
+              const handoff =
+                pipeline.profile.type !== "virtual" &&
+                request.stream &&
+                params.splitVcpResponses &&
+                (transport === "upstream_managed" ||
+                  transport === "vcp_distributed_text" ||
+                  transport === "vcp_mixed")
+                  ? observeVcpHandoff(
+                      {
+                        subscribe: (demand) =>
+                          this.backend.chatSessions.observeRemoteHandoff(
+                            owner.receipt.id,
+                            owner.receipt.sessionId,
+                            demand
+                          ),
+                        stop: (current, dispatch) =>
+                          this.backend.chatSessions.stopAtRemoteBoundary(
+                            owner.receipt.id,
+                            owner.receipt.sessionId,
+                            current,
+                            dispatch
+                          ),
+                      },
+                      request.signal ?? signal,
+                      (url, init) =>
+                        llmHttpFetch(
+                          url,
+                          {
+                            ...init,
+                            body: new TextEncoder().encode(String(init.body)),
+                          },
+                          {
+                            bodyKind: "raw",
+                            expandJson: false,
+                            proxy: model.proxy,
+                            relaxIdCerts:
+                              pipeline.profile.relaxIdCerts === true,
+                          },
+                          this.resolveControlProxy
+                        )
+                    )
+                  : undefined;
+              try {
+                return await requestContext.run(
+                  { referenceImageAssetIds, projectImageResult },
+                  () =>
+                    model.sendRequest(
+                      {
+                        ...request,
+                        ...(handoff && {
+                          transportObserver: handoff.observer,
+                          onResponseChunk: (chunk) => {
+                            request.onResponseChunk?.(chunk);
+                            handoff.chunk(chunk);
+                          },
+                        }),
+                        signal: request.signal
+                          ? AbortSignal.any([request.signal, signal])
+                          : signal,
+                      },
+                      {
+                        toolId: "llm-chat",
+                        purpose: params.toolFollowup
+                          ? "tool-followup"
+                          : owner.snapshot.delegationDepth
+                            ? "sub-agent"
+                            : "chat",
+                        sessionId: owner.session.id,
+                        nodeId: params.assistantNode.id,
+                        agentId: pipeline.agent.id,
+                        agentName:
+                          pipeline.agent.displayName || pipeline.agent.name,
+                        taskId: owner.speedTask?.id ?? owner.snapshot.id,
+                        speedTask: owner.speedTask,
+                      }
+                    )
+                );
+              } finally {
+                await handoff?.dispose();
+              }
             },
             // A call can be the only output while the server is busy executing it.
             // Publish the metadata even when no text delta or periodic save is due.

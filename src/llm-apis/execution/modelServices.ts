@@ -343,6 +343,7 @@ export class ChannelModelServices {
         });
         return {
           revision: snapshot.revision,
+          proxy: input.proxy,
           getProfiles: () => structuredClone(profiles),
           sendRequest: (
             request: LlmRequestOptions | MediaGenerationOptions,

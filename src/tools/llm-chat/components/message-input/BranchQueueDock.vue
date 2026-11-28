@@ -81,7 +81,8 @@ async function act(
           </button>
           <button
             v-else-if="
-              run.pendingBranch?.localHandoff &&
+              (run.pendingBranch?.localHandoff ||
+                run.pendingBranch?.remoteHandoff) &&
               run === runs.find((r) => r.status === 'queued')
             "
             :disabled="busy"
@@ -94,6 +95,9 @@ async function act(
             }}
           </button>
         </template>
+      </div>
+      <div v-if="run.awaitingStart && run.pendingBranch?.stopUnconfirmed">
+        服务端未确认停止。请核对上一轮回复后再启动。
       </div>
       <div v-if="run.error" class="queue-error">{{ run.error }}</div>
       <div

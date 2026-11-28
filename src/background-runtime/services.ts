@@ -582,7 +582,8 @@ export class BackgroundRuntimeServices {
             this.chatResponses,
             this.chatMaintenance,
             () => this.models,
-            this.chatTranscriptionPreparation
+            this.chatTranscriptionPreparation,
+            network?.resolveProxy
           );
           this.chatGenerations = new ChatGenerationRuntime(
             this.backend,

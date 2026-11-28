@@ -38,6 +38,7 @@ import {
   isCodeFenceClosing,
   type CodeFence,
 } from "../parser/utils/code-fence";
+import { hasVcpCitation } from "../parser/utils/vcp-citation";
 
 /**
  * Markdown 语义边界检测器（增强版）
@@ -541,7 +542,8 @@ class MarkdownBoundaryDetector {
     const hasLooseList =
       /^[ \t]*(?:[*+-]|\d+\.)[ \t]/m.test(safeText) &&
       /\n[ \t]*\n/.test(safeText);
-    if (hasReferences || hasLooseList) return { stable: "", pending: safeText };
+    if (hasReferences || hasLooseList || hasVcpCitation(safeText))
+      return { stable: "", pending: safeText };
 
     const lines = safeLen === text.length ? fullLines : safeText.split("\n");
     let stableEndLineIndex = -1;

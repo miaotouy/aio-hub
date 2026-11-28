@@ -25,6 +25,10 @@ import {
   readReferenceDefinition,
 } from "./utils/markdown-reference";
 import {
+  readVcpCitationNumber,
+  readVcpCitationSource,
+} from "./utils/vcp-citation";
+import {
   findRenderableVcpBlockBoundary,
   repairVcpContentForRendering,
 } from "./vcpFenceRecovery";
@@ -268,6 +272,7 @@ export class Tokenizer {
       rangeStart = i;
     };
     let htmlCodeDepth = 0;
+    let htmlPreformattedDepth = 0;
 
     while (i < len) {
       if (ranges) captureRanges();
@@ -517,6 +522,10 @@ export class Tokenizer {
           if (tagName === "code") {
             if (isClosing) htmlCodeDepth = Math.max(0, htmlCodeDepth - 1);
             else if (!isSelfClosing) htmlCodeDepth++;
+          } else if (tagName === "pre" || tagName === "textarea") {
+            if (isClosing)
+              htmlPreformattedDepth = Math.max(0, htmlPreformattedDepth - 1);
+            else if (!isSelfClosing) htmlPreformattedDepth++;
           }
 
           if (isClosing) {
@@ -682,7 +691,17 @@ export class Tokenizer {
                 tokens[tokens.length - 2]?.type === "reference_definition"));
           if (indent < 4 && charAfterIndent === 91 && definitionBoundary) {
             const definition = readReferenceDefinition(text, posAfterIndent);
-            if (definition) {
+            const isCitation =
+              definition && readVcpCitationNumber(definition.token.label);
+            const visibleCitation =
+              isCitation &&
+              definition.token.href.startsWith("[") &&
+              readVcpCitationSource(text, posAfterIndent);
+            if (
+              definition &&
+              !visibleCitation &&
+              !(isCitation && (htmlCodeDepth || htmlPreformattedDepth))
+            ) {
               tokens.push(definition.token);
               i = definition.end;
               atLineStart = true;
@@ -1378,7 +1397,15 @@ export class Tokenizer {
         continue;
       }
       if (char === 91) {
-        tokens.push({ type: "link_text_open", raw: "[" });
+        const source =
+          htmlCodeDepth || htmlPreformattedDepth
+            ? undefined
+            : readVcpCitationSource(text, i);
+        tokens.push(
+          source
+            ? { type: "link_text_open", raw: "[", vcpCitationSource: source }
+            : { type: "link_text_open", raw: "[" }
+        );
         i += 1;
         atLineStart = false;
         continue;

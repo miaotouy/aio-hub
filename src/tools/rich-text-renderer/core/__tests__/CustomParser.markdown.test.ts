@@ -28,6 +28,59 @@ function text(nodes: AstNode[]): string {
 }
 const parse = (input: string) => new CustomParser().parse(input);
 
+describe("VSearch citations", () => {
+  it("renders adjacent citations using source titles and keeps the source lines visible", () => {
+    const ast = parse(
+      [
+        "正文 [cite: 1][cite: 2] 和 [cite: 3]。",
+        "",
+        "**参考来源**",
+        "[cite: 1] 官方文档: https://example.test/docs?a=1&b=2",
+        "- [cite: 2] [操作指南](https://example.test/guide)",
+      ].join("\n")
+    );
+    const links = flatten(ast[0].children ?? []).filter(
+      (node) => node.type === "link"
+    );
+    expect(links.map((node) => [text([node]), node.props])).toEqual([
+      ["[1]", { href: "https://example.test/docs?a=1&b=2", title: "官方文档" }],
+      ["[2]", { href: "https://example.test/guide", title: "操作指南" }],
+    ]);
+    expect(text([ast[0]])).toContain("[cite: 3]");
+    expect(text(ast.slice(1))).toContain("[cite: 1] 官方文档:");
+    expect(text(ast.slice(1))).toContain("[cite: 2] 操作指南");
+  });
+
+  it("keeps conflicting numbers literal and ignores sources quoted in code", () => {
+    const ast = parse(
+      [
+        "正文 [cite: 1]、[cite: 2]，示例 `[cite: 3]`，还有 [cite: 3]。",
+        "",
+        "[cite: 1] 来源 A: https://one.test/",
+        "[cite: 1] 来源 B: https://two.test/",
+        "[cite: 2] 无效来源: javascript:alert(1)",
+        "[cite: 3] 文档: https://docs.test/",
+        "",
+        "```md",
+        "[cite: 3] 代码示例: https://code.test/",
+        "```",
+        "",
+        "<pre>",
+        "[cite: 3] HTML 代码示例: https://code.test/",
+        "</pre>",
+      ].join("\n")
+    );
+    const body = flatten(ast[0].children ?? []);
+    expect(
+      body.filter((node) => node.type === "link").map((node) => node.props.href)
+    ).toEqual(["https://docs.test/"]);
+    expect(text([ast[0]])).toContain("[cite: 1]、[cite: 2]");
+    expect(
+      body.find((node) => node.type === "inline_code")?.props.content
+    ).toBe("[cite: 3]");
+  });
+});
+
 describe("Markdown content preservation", () => {
   // HTML code examples own VCP-looking delimiters; following content resumes normal parsing.
   it.each([

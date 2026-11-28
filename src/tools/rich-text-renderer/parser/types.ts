@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import type { AstNode, LlmThinkRule } from "../../../shared/rich-text/types";
+import type {
+  VcpCitationSource,
+  VcpCitationTarget,
+} from "./utils/vcp-citation";
 
 // ============ 令牌定义 ============
 
@@ -37,7 +41,11 @@ export type Token =
   | { type: "superscript_delimiter"; marker: "^"; raw: string }
   | { type: "quote_delimiter"; marker: "“" | "”" | '"'; raw: string }
   | { type: "image_marker"; raw: string }
-  | { type: "link_text_open"; raw: string }
+  | {
+      type: "link_text_open";
+      raw: string;
+      vcpCitationSource?: VcpCitationSource;
+    }
   | { type: "link_text_close"; raw: string }
   | { type: "link_url_open"; raw: string }
   | { type: "link_url_close"; raw: string }
@@ -100,7 +108,8 @@ export interface ParserOptions {
 
 export interface ParserContext {
   parseBlocks(tokens: Token[]): AstNode[];
-  parseInlines(tokens: Token[]): AstNode[];
+  parseInlines(tokens: Token[], allowVcpCitations?: boolean): AstNode[];
   getOptions(): ParserOptions;
   getReference?(label: string): { href: string; title: string } | undefined;
+  getVcpCitation?(number: string): VcpCitationTarget | undefined;
 }

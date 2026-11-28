@@ -69,6 +69,33 @@ it("shares forward references and continues ordered-list numbering across item a
   expect(parse(b.text)[0]).toMatchObject({ type: "list", props: { start: 5 } });
 });
 
+it("links VSearch citations across reasoning regions without duplicating the visible sources", () => {
+  const source =
+    '[cite: 1] The "A & B" guide: https://example.test/docs?a=1&b=2';
+  const [a, , b] = compose("See [cite: 1].\n\n", source);
+  expect(
+    walk(parse(a.text)).filter((node) => node.type === "link")
+  ).toMatchObject([
+    {
+      props: {
+        href: "https://example.test/docs?a=1&b=2",
+        title: 'The "A & B" guide',
+      },
+      children: [{ props: { content: "[1]" } }],
+    },
+  ]);
+  expect(
+    walk(parse(b.text)).filter((node) => node.type === "link")
+  ).toHaveLength(1);
+  const [pending] = planOrderedMarkdown(
+    [text("a", "See [cite: 1].\n\n"), thought, text("b", source)],
+    { isStreaming: true }
+  );
+  expect(walk(parse(pending.text)).some((node) => node.type === "link")).toBe(
+    false
+  );
+});
+
 it("renders indivisible Mermaid and HTML blocks before reasoning anchored inside them", () => {
   const [a, r, b] = compose("```mermaid\ngraph TD\nA", "-->B\n```\n\nAfter");
   expect(parse(a.text)).toMatchObject([

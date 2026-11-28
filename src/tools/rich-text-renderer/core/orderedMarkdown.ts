@@ -4,6 +4,11 @@ import type { MessagePart } from "@aiohub/llm-core";
 import type { LlmThinkRule } from "../../../shared/rich-text/types";
 import { CustomParser } from "./CustomParser";
 import type { TokenSourceRange } from "../parser/Tokenizer";
+import {
+  formatVcpCitationDefinition,
+  hasVcpCitation,
+  readVcpCitationNumber,
+} from "../parser/utils/vcp-citation";
 
 export type MarkdownRegion = MessagePart & { partIds: string[] };
 
@@ -35,6 +40,7 @@ export function planOrderedMarkdown(
   options: {
     llmThinkRules?: LlmThinkRule[];
     vcpFuzzyModeEnabled?: boolean;
+    isStreaming?: boolean;
   } = {}
 ): MarkdownRegion[] {
   const regions: MarkdownRegion[] = [];
@@ -55,7 +61,10 @@ export function planOrderedMarkdown(
   const body = regions
     .map((region) => (region.type === "text" ? region.text : ""))
     .join("");
-  if (!/<|```|~~~|\[[^\]]+\]:|(?:^|\n)[ \t]*\d+\.[ \t]/.test(body))
+  if (
+    !/<|```|~~~|\[[^\]]+\]:|(?:^|\n)[ \t]*\d+\.[ \t]/.test(body) &&
+    !hasVcpCitation(body)
+  )
     return regions;
 
   const parser = new CustomParser(
@@ -76,8 +85,19 @@ export function planOrderedMarkdown(
   for (const [index, token] of tokens.entries()) {
     const range = ranges[index];
     if (token.type === "reference_definition") {
-      references.push(body.slice(range.start, range.end).trimEnd());
+      if (
+        !options.isStreaming ||
+        range.end < body.length ||
+        !readVcpCitationNumber(token.label)
+      )
+        references.push(body.slice(range.start, range.end).trimEnd());
       atomics.push(range);
+    } else if (token.type === "link_text_open" && token.vcpCitationSource) {
+      const source = token.vcpCitationSource;
+      if (source.closed || !options.isStreaming)
+        references.push(formatVcpCitationDefinition(source));
+      const end = body.indexOf("\n", range.end);
+      atomics.push({ start: range.start, end: end < 0 ? body.length : end });
     } else if (token.type === "code_fence" && range.code) {
       if (token.language.toLowerCase() === "mermaid") atomics.push(range);
       else

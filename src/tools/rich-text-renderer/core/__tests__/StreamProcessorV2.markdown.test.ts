@@ -197,6 +197,46 @@ vi.mock("../../parser/tokenizerService", () => ({
 }));
 
 describe("streamed Markdown context", () => {
+  it("updates earlier VSearch citations only after a source line closes or the stream ends", async () => {
+    const state = useMarkdownAst({ throttleEnabled: false });
+    const processor = new StreamProcessorV2({
+      onPatch: (patches) => state.enqueuePatch(patches),
+      safetyGuardEnabled: false,
+    });
+    const flush = () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const citationHref = () => {
+      const first = state.ast.value[0];
+      const citation = first && findNode([first], "link");
+      return citation?.type === "link" ? citation.props.href : undefined;
+    };
+    const prefix = "正文 [cite: 1]。\n\n";
+    const source = "[cite: 1] 来源: https://example.test/doc";
+    try {
+      await processor.setContent(prefix + source);
+      await flush();
+      expect(citationHref()).toBeUndefined();
+
+      await processor.setContent(prefix + source + "s\n");
+      await flush();
+      expect(citationHref()).toBe("https://example.test/docs");
+
+      await processor.setContent(
+        prefix + source + "s\n[cite: 1] 另一个来源: https://other.test/\n"
+      );
+      await flush();
+      expect(citationHref()).toBeUndefined();
+
+      await processor.setContent(prefix + source);
+      await processor.finalize();
+      await flush();
+      expect(citationHref()).toBe("https://example.test/doc");
+    } finally {
+      processor.destroy();
+      state.dispose();
+    }
+  });
+
   // Protect full-content edits/reset and rewritten newline-terminated fence tails.
   it("re-evaluates fence context after full-content edits and reset", async () => {
     const state = useMarkdownAst({ throttleEnabled: false });

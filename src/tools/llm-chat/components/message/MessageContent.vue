@@ -368,6 +368,7 @@ const displayRegions = computed(() => {
       {
         llmThinkRules: frozenLlmThinkRules.value,
         vcpFuzzyModeEnabled: rendererSettingsProps.value.vcpFuzzyModeEnabled,
+        isStreaming: isGenerating.value,
       }
     );
   const batches = props.message.metadata?.hostedVcpBatches;

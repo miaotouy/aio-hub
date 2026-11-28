@@ -51,6 +51,11 @@ import { parseVcpRole } from "../parser/block/parseVcpRole";
 import { parseVcpDailyNote } from "../parser/block/parseVcpDailyNote";
 import { parseInlines } from "../parser/inline/parseInlines";
 import { normalizeReference } from "../parser/utils/markdown-reference";
+import {
+  readVcpCitationNumber,
+  readVcpCitationUrl,
+  type VcpCitationTarget,
+} from "../parser/utils/vcp-citation";
 
 interface ParsedBlock {
   node: AstNode | null;
@@ -73,6 +78,7 @@ export class CustomParser implements ParserContext {
   private defaultToolCallCollapsed: boolean;
   private vcpFuzzyModeEnabled: boolean;
   private references = new Map<string, { href: string; title: string }>();
+  private vcpCitations = new Map<string, VcpCitationTarget | null>();
   private parseEpoch = 0;
   private pendingCache: {
     tokens: Token[];
@@ -130,7 +136,6 @@ export class CustomParser implements ParserContext {
       vcpFuzzyModeEnabled: this.vcpFuzzyModeEnabled,
     });
 
-    this.references.clear();
     this.collectReferences(tokens);
     const blocks = this.parseBlocks(tokens);
 
@@ -142,9 +147,9 @@ export class CustomParser implements ParserContext {
   public async parseCompleteAsync(text: string): Promise<AstNode[]> {
     this.parseEpoch++;
     this.pendingCache = null;
-    this.references.clear();
     if (!text) {
       tokenizerService.release(this);
+      this.collectReferences([]);
       return [];
     }
     const tokens = await tokenizerService.complete(
@@ -152,7 +157,6 @@ export class CustomParser implements ParserContext {
       { vcpFuzzyModeEnabled: this.vcpFuzzyModeEnabled },
       this
     );
-    this.references.clear();
     this.collectReferences(tokens);
     return optimizeBadgeLineBreaks(this.parseBlocks(tokens));
   }
@@ -164,7 +168,7 @@ export class CustomParser implements ParserContext {
     if (!text) {
       tokenizerService.release(this);
       this.pendingCache = null;
-      this.references.clear();
+      this.collectReferences([]);
       return [];
     }
     const tokens = await tokenizerService.tokenize(
@@ -172,10 +176,10 @@ export class CustomParser implements ParserContext {
       { vcpFuzzyModeEnabled: this.vcpFuzzyModeEnabled },
       this
     );
-    this.references.clear();
-    this.collectReferences(tokens);
+    this.collectReferences(tokens, true);
     const context = JSON.stringify([
       [...this.references],
+      [...this.vcpCitations],
       [...this.llmThinkTagNames],
       this.llmThinkRules,
       this.defaultToolCallCollapsed,
@@ -236,18 +240,36 @@ export class CustomParser implements ParserContext {
     return { tokens, ranges, blocks };
   }
 
-  private collectReferences(tokens: Token[]): void {
-    for (const token of tokens) {
-      if (
-        token.type === "reference_definition" &&
-        !this.references.has(token.label)
-      ) {
-        this.references.set(token.label, {
-          href: token.href,
-          title: token.title,
-        });
+  private collectReferences(tokens: Token[], streaming = false): void {
+    this.references.clear();
+    this.vcpCitations.clear();
+    for (const [index, token] of tokens.entries()) {
+      if (token.type === "reference_definition") {
+        const { label, href, title } = token;
+        if (!this.references.has(label))
+          this.references.set(label, { href, title });
+        const number = readVcpCitationNumber(label);
+        const url = number && readVcpCitationUrl(href);
+        if (number && url && (!streaming || index < tokens.length - 1))
+          this.addVcpCitation(number, { href: url, title });
+      } else if (token.type === "link_text_open" && token.vcpCitationSource) {
+        const { number, href, title, closed } = token.vcpCitationSource;
+        if (closed || !streaming) this.addVcpCitation(number, { href, title });
       }
     }
+  }
+
+  private addVcpCitation(number: string, target: VcpCitationTarget): void {
+    const previous = this.vcpCitations.get(number);
+    if (previous === undefined) this.vcpCitations.set(number, target);
+    else if (previous && previous.href !== target.href)
+      this.vcpCitations.set(number, null);
+    else if (previous && !previous.title && target.title)
+      this.vcpCitations.set(number, target);
+  }
+
+  public getVcpCitation(number: string) {
+    return this.vcpCitations.get(number) ?? undefined;
   }
 
   public getReference(label: string) {
@@ -399,8 +421,8 @@ export class CustomParser implements ParserContext {
   /**
    * 内联解析
    */
-  public parseInlines(tokens: Token[]): AstNode[] {
-    return parseInlines(this, tokens);
+  public parseInlines(tokens: Token[], allowVcpCitations = true): AstNode[] {
+    return parseInlines(this, tokens, allowVcpCitations);
   }
 
   public reset(): void {
@@ -408,6 +430,7 @@ export class CustomParser implements ParserContext {
     this.parseEpoch++;
     this.pendingCache = null;
     this.references.clear();
+    this.vcpCitations.clear();
   }
 }
 

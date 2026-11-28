@@ -25,6 +25,7 @@ import {
   computeFingerprint,
   tokensToRawText,
 } from "../utils/text-utils";
+import { readVcpCitationNumber } from "../utils/vcp-citation";
 
 function resolveReference(
   ctx: ParserContext,
@@ -103,7 +104,11 @@ function extractTextFromNodes(nodes: AstNode[]): string {
 /**
  * 内联解析
  */
-export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
+export function parseInlines(
+  ctx: ParserContext,
+  tokens: Token[],
+  allowVcpCitations = true
+): AstNode[] {
   const nodes: AstNode[] = [];
   let i = 0;
   let accumulatedText = "";
@@ -206,7 +211,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
               innerTokens.push(t);
             }
 
-            const childNodes = ctx.parseInlines(innerTokens);
+            const childNodes = ctx.parseInlines(innerTokens, allowVcpCitations);
             label = extractTextFromNodes(childNodes);
             if (!content) {
               content = label;
@@ -270,7 +275,10 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
         i++;
       }
 
-      htmlNode.children = ctx.parseInlines(innerTokens);
+      htmlNode.children = ctx.parseInlines(
+        innerTokens,
+        allowVcpCitations && tagName !== "a"
+      );
       nodes.push(htmlNode);
       continue;
     }
@@ -319,7 +327,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "strong",
           props: {},
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -379,7 +387,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "em",
           props: {},
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -445,7 +453,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "em",
           props: {},
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -522,7 +530,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "strikethrough",
           props: {},
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -571,7 +579,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "generic_html",
           props: { tagName: "sub", attributes: {} },
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -620,7 +628,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "generic_html",
           props: { tagName: "sup", attributes: {} },
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -676,7 +684,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
             startMarker,
             endMarker,
           },
-          children: ctx.parseInlines(innerTokens),
+          children: ctx.parseInlines(innerTokens, allowVcpCitations),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;
@@ -858,6 +866,7 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
       // 收集 URL
       let href = "";
       let title = "";
+      let citationLabel: string | undefined;
       let hasUrl = false;
       let isClosed = false;
 
@@ -910,13 +919,34 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
       }
 
       if ((!hasUrl || !isClosed) && bracketDepth === 0) {
-        const reference = resolveReference(
-          ctx,
-          tokens,
-          afterLabel,
-          tokensToRawText(linkTextTokens)
-        );
-        if (reference) {
+        const label = tokensToRawText(linkTextTokens);
+        const citationNumber = !hasUrl && readVcpCitationNumber(label);
+        const nextLabel = tokens[afterLabel + 1];
+        const adjacentCitation =
+          citationNumber &&
+          tokens[afterLabel]?.type === "link_text_open" &&
+          nextLabel?.type === "text" &&
+          readVcpCitationNumber(nextLabel.raw ?? nextLabel.content) &&
+          tokens[afterLabel + 2]?.type === "link_text_close";
+        const reference =
+          adjacentCitation || token.vcpCitationSource
+            ? null
+            : resolveReference(ctx, tokens, afterLabel, label);
+
+        if (
+          citationNumber &&
+          !token.vcpCitationSource &&
+          (!reference || reference.end === afterLabel)
+        ) {
+          const citation =
+            allowVcpCitations && ctx.getVcpCitation?.(citationNumber);
+          if (citation) {
+            ({ href, title } = citation);
+            citationLabel = `[${citationNumber}]`;
+            hasUrl = true;
+            isClosed = true;
+          }
+        } else if (reference) {
           href = reference.href;
           title = reference.title;
           i = reference.end;
@@ -929,7 +959,9 @@ export function parseInlines(ctx: ParserContext, tokens: Token[]): AstNode[] {
           id: "",
           type: "link",
           props: { href, title },
-          children: ctx.parseInlines(linkTextTokens),
+          children: citationLabel
+            ? [createTextNode(citationLabel)]
+            : ctx.parseInlines(linkTextTokens, false),
           meta: { range: { start: 0, end: 0 }, status: "stable" },
         });
         continue;

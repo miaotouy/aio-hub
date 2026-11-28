@@ -122,6 +122,7 @@
         font-weight: 700;
         letter-spacing: -0.04em;
         background: linear-gradient(90deg, #ffffff 0%, #c6f6d5 100%);
+        background-clip: text;
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
       }
@@ -2892,6 +2893,8 @@
       let points = [];
       let links = [];
       let pulses = [];
+      let contextPoints = [];
+      let contextLinks = [];
       let zoom = 1;
       let tx = 0;
       let ty = 0;
@@ -2904,16 +2907,501 @@
 
       byId("total").textContent = (index.length - 1).toLocaleString();
 
-      const anchors = [
-        [0.24, 0.29],
-        [0.69, 0.22],
-        [0.45, 0.16],
-        [0.8, 0.49],
-        [0.76, 0.8],
-        [0.5, 0.79],
-        [0.24, 0.77],
-        [0.13, 0.54],
-      ];
+      const tau = 2 * Math.PI;
+      const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+      for (const n of index) n._h = rand();
+
+      // 通用圆形轨道紧密排布（无重叠扇区分配）
+      function packOrbit(radii, clearance) {
+        if (!radii.length) return [];
+        if (radii.length === 1) {
+          return [{ angle: 0, distance: clearance + radii[0] }];
+        }
+        const halfAngle = (r, gap) =>
+          Math.asin(Math.min(1, r / (clearance + gap + r)));
+        let lo = 0;
+        let hi = radii.reduce((sum, r) => sum + r, 0) + 1;
+        for (let i = 0; i < 16; i++) {
+          const mid = (lo + hi) / 2;
+          if (radii.reduce((sum, r) => sum + halfAngle(r, mid), 0) > Math.PI)
+            lo = mid;
+          else hi = mid;
+        }
+        const spans = radii.map((r) => 2 * halfAngle(r, hi));
+        const slack =
+          Math.max(0, tau - spans.reduce((sum, a) => sum + a, 0)) /
+          radii.length;
+        let edge = -spans[0] / 2;
+        return radii.map((r, i) => {
+          const angle = edge + spans[i] / 2;
+          edge += spans[i] + slack;
+          return { angle, distance: clearance + hi + r };
+        });
+      }
+
+      // 大小交错排序，使多分支圆环外廓更均衡紧凑
+      function interleaveByRadius(arr) {
+        const sorted = [...arr].sort((a, b) => b.radius - a.radius);
+        const out = [];
+        let l = 0,
+          r = sorted.length - 1;
+        while (l <= r) {
+          out.push(sorted[l++]);
+          if (l <= r) out.push(sorted[r--]);
+        }
+        return out;
+      }
+
+      function placeRing(entries, clearance, pad, rotOffset = 0) {
+        const radii = entries.map((e) => e.radius + pad);
+        const slots = packOrbit(radii, clearance);
+        let maxR = clearance;
+        const placed = entries.map((e, i) => {
+          const a = slots[i].angle + rotOffset;
+          const d = slots[i].distance;
+          maxR = Math.max(maxR, d + e.radius);
+          return {
+            ...e,
+            angle: a,
+            dist: d,
+            x: d * Math.cos(a),
+            y: d * Math.sin(a),
+          };
+        });
+        return { placed, maxR };
+      }
+
+      function computeBounds(items, extra = 3) {
+        let minX = Infinity,
+          maxX = -Infinity,
+          minY = Infinity,
+          maxY = -Infinity;
+        for (const it of items) {
+          if (it.x < minX) minX = it.x;
+          if (it.x > maxX) maxX = it.x;
+          if (it.y < minY) minY = it.y;
+          if (it.y > maxY) maxY = it.y;
+        }
+        const cx = (minX + maxX) * 0.5;
+        const cy = (minY + maxY) * 0.5;
+        let r = 0;
+        for (const it of items)
+          r = Math.max(r, Math.hypot(it.x - cx, it.y - cy));
+        return { cx, cy, r: r + extra };
+      }
+
+      // 总览态（Macro Nebula）：嵌套星团 + 黄金角斐波那契星尘
+      function layoutOverviewSubtree(node, depth) {
+        const items = [{ n: node, x: 0, y: 0 }];
+        if (!node.children.length) return { radius: 2.2, cx: 0, cy: 0, items };
+
+        const branches = node.children.filter((c) => c.children.length > 0);
+        const leaves = node.children.filter((c) => c.children.length === 0);
+
+        // 纯叶簇：小簇对称星瓣，大簇黄金角螺旋星云
+        if (!branches.length) {
+          const n = leaves.length;
+          const core = depth === 2 ? 6.8 : 4.0;
+          const step =
+            depth === 2
+              ? clamp(5.8 - n * 0.04, 4.1, 5.6)
+              : clamp(4.5 - n * 0.03, 3.2, 4.3);
+          let maxR = core + 2;
+          if (n <= 6) {
+            const r = core + step * 0.8;
+            leaves.forEach((leaf, i) => {
+              const a = -Math.PI / 2 + (i * tau) / n;
+              items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+            });
+            maxR = r + 2.6;
+          } else {
+            leaves.forEach((leaf, i) => {
+              const r = Math.sqrt(
+                core * core + (i + 0.75) * step * step * 1.15
+              );
+              const a = i * GOLDEN_ANGLE;
+              items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+              if (r > maxR) maxR = r;
+            });
+            maxR += 2.6;
+          }
+          return { radius: maxR, cx: 0, cy: 0, items };
+        }
+
+        const subs = branches
+          .map((b) => {
+            const sub = layoutOverviewSubtree(b, depth + 1);
+            return { b, sub, radius: sub.radius };
+          })
+          .sort((a, b) => b.b.count - a.b.count);
+
+        // L2 下存在单一压倒性主分支（如 对话区顶部 → 聊天设置、左侧导航 → 会话）：
+        // 主分支核沿外侧绽放，其余小兄弟排布在根部两侧，层次与星云体量兼得
+        const dom = subs[0];
+        const isDominant =
+          depth === 2 && dom.b.count >= node.count * 0.62 && dom.b.count >= 45;
+        if (isDominant) {
+          const dDom = dom.radius + 11.5;
+          for (const it of dom.sub.items) {
+            items.push({ n: it.n, x: dDom + it.x, y: it.y });
+          }
+          const others = subs.slice(1);
+          if (others.length) {
+            const sideAngles =
+              others.length === 1
+                ? [2.35]
+                : others.map((_, i) => {
+                    const sign = i % 2 === 0 ? 1 : -1;
+                    const stepIdx = Math.floor(i / 2);
+                    return sign * (1.82 + stepIdx * 0.58);
+                  });
+            others.forEach((o, i) => {
+              const a = sideAngles[i];
+              const d = Math.max(13, o.radius + 9.5);
+              const ox = d * Math.cos(a);
+              const oy = d * Math.sin(a);
+              for (const it of o.sub.items) {
+                items.push({ n: it.n, x: ox + it.x, y: oy + it.y });
+              }
+            });
+          }
+          if (leaves.length) {
+            const spread = Math.min(1.8, 0.45 * Math.max(1, leaves.length - 1));
+            leaves.forEach((leaf, i) => {
+              const frac =
+                leaves.length === 1 ? 0 : i / (leaves.length - 1) - 0.5;
+              const a = Math.PI + frac * spread;
+              const r = 10.5 + (i % 2) * 3.2;
+              items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+            });
+          }
+          const bnd = computeBounds(items, 3.2);
+          return { radius: bnd.r, cx: bnd.cx, cy: bnd.cy, items };
+        }
+
+        // 多分支星团：直属叶节点在内环，子分支按数量排单环或内外双同心环（如聊天设置 18 项）
+        let leafExtent = depth === 2 ? 6.5 : 4.2;
+        if (leaves.length) {
+          const core = depth === 2 ? 7.2 : 4.8;
+          const step = 3.6;
+          leaves.forEach((leaf, i) => {
+            const r =
+              leaves.length <= 6
+                ? core + 2.8
+                : Math.sqrt(core * core + (i + 0.6) * step * step * 1.1);
+            const a =
+              leaves.length <= 6 ? (i * tau) / leaves.length : i * GOLDEN_ANGLE;
+            items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+            leafExtent = Math.max(leafExtent, r + 2.2);
+          });
+        }
+
+        const placeSubList = (ringPlaced) => {
+          for (const e of ringPlaced) {
+            const ca = Math.cos(e.angle),
+              sa = Math.sin(e.angle);
+            for (const it of e.sub.items) {
+              items.push({
+                n: it.n,
+                x: e.x + it.x * ca - it.y * sa,
+                y: e.y + it.x * sa + it.y * ca,
+              });
+            }
+          }
+        };
+
+        if (subs.length >= 10) {
+          const innerCount = Math.max(5, Math.round(subs.length * 0.34));
+          const innerSubs = interleaveByRadius(subs.slice(0, innerCount));
+          const outerSubs = interleaveByRadius(subs.slice(innerCount));
+          const innerRing = placeRing(
+            innerSubs,
+            Math.max(leafExtent + 4.5, 10.5),
+            2.1,
+            0
+          );
+          const outerRing = placeRing(
+            outerSubs,
+            innerRing.maxR + 4.2,
+            2.1,
+            Math.PI / outerSubs.length
+          );
+          placeSubList(innerRing.placed);
+          placeSubList(outerRing.placed);
+        } else {
+          const ordered = interleaveByRadius(subs);
+          const ring = placeRing(
+            ordered,
+            Math.max(leafExtent + 4.2, 8.5),
+            2.2,
+            0
+          );
+          placeSubList(ring.placed);
+        }
+
+        const bnd = computeBounds(items, 3.0);
+        return { radius: bnd.r, cx: bnd.cx, cy: bnd.cy, items };
+      }
+
+      // 构建每个一级分区在局部坐标系（+x 朝外）的星团排布
+      function buildSectionCluster(section) {
+        const l2Subs = section.children.map((l2) => {
+          const sub = layoutOverviewSubtree(l2, 2);
+          return { l2, sub, radius: sub.radius };
+        });
+        const baseGap = clamp(18 + Math.sqrt(section.count) * 0.95, 22, 38);
+        const items = [{ n: section, x: 0, y: 0 }];
+
+        if (l2Subs.length === 2) {
+          // 仅 2 个 L2 时（如移动端）向前方呈优雅扇角展开，避免一支直插主干
+          const sorted = [...l2Subs].sort((a, b) => b.radius - a.radius);
+          const r0 = sorted[0].radius,
+            r1 = sorted[1].radius;
+          const d0 = Math.max(baseGap + r0, sorted[0].sub.cx + 28);
+          const d1 = Math.max(baseGap + r1, sorted[1].sub.cx + 28);
+          const minSep = r0 + r1 + 12;
+          const cosAng = clamp(
+            (d0 * d0 + d1 * d1 - minSep * minSep) / (2 * d0 * d1),
+            -0.85,
+            0.55
+          );
+          const sep = Math.max(1.22, Math.acos(cosAng));
+          const angles = [-sep * 0.42, sep * 0.58];
+          sorted.forEach((e, i) => {
+            const a = angles[i];
+            const distCenter = i === 0 ? d0 : d1;
+            const dL2 = distCenter - e.sub.cx;
+            const ca = Math.cos(a),
+              sa = Math.sin(a);
+            const lx = dL2 * ca,
+              ly = dL2 * sa;
+            for (const it of e.sub.items) {
+              items.push({
+                n: it.n,
+                x: lx + it.x * ca - it.y * sa,
+                y: ly + it.x * sa + it.y * ca,
+              });
+            }
+          });
+        } else {
+          const ordered = interleaveByRadius(l2Subs);
+          const radii = ordered.map((e) => e.radius + 5.5);
+          const slots = packOrbit(radii, baseGap);
+          // 旋转使最大 L2 朝外绽放（远离中心主干），视觉最舒展
+          let maxIdx = 0;
+          for (let i = 1; i < ordered.length; i++) {
+            if (ordered[i].radius > ordered[maxIdx].radius) maxIdx = i;
+          }
+          const rot = -slots[maxIdx].angle + 0.16;
+          ordered.forEach((e, i) => {
+            const a = slots[i].angle + rot;
+            const dCenter = Math.max(slots[i].distance, e.sub.cx + 32);
+            const dL2 = dCenter - e.sub.cx;
+            const ca = Math.cos(a),
+              sa = Math.sin(a);
+            const lx = dL2 * ca,
+              ly = dL2 * sa;
+            for (const it of e.sub.items) {
+              items.push({
+                n: it.n,
+                x: lx + it.x * ca - it.y * sa,
+                y: ly + it.x * sa + it.y * ca,
+              });
+            }
+          });
+        }
+
+        const bnd = computeBounds(items, 5);
+        return { section, items, cx: bnd.cx, cy: bnd.cy, r: bnd.r };
+      }
+
+      const sectionClusters = root.children.map(buildSectionCluster);
+
+      // 总览视觉顺时针交错排位（侧边栏顺序不变），大区分布两翼、小区穿插缓冲
+      const VISUAL_ORDER =
+        root.children.length === 8
+          ? [0, 2, 1, 3, 4, 5, 6, 7]
+          : root.children.map((_, i) => i);
+
+      let overviewKey = "";
+      function arrangeOverview(w, h) {
+        const aspect = clamp(w / Math.max(h, 1), 1.0, 1.65);
+        const key = `${Math.round(aspect * 40)}`;
+        if (key === overviewKey) return;
+        overviewKey = key;
+
+        const ordered = VISUAL_ORDER.map((idx) => sectionClusters[idx]);
+        const n = ordered.length;
+        const rxFactor = Math.sqrt(aspect);
+        const ryFactor = 1 / rxFactor;
+        const avgR = ordered.reduce((s, c) => s + c.r, 0) / n;
+
+        // 初始角度按包络半径的幂次阻尼（α = 0.56）加保底角分配
+        const weights = ordered.map((c) => 0.32 + Math.pow(c.r / avgR, 0.56));
+        const sumW = weights.reduce((a, b) => a + b, 0);
+        const anchorAngle = -2.62; // 聊天工作区坐镇左上翼
+        const angles = [];
+        let curA = anchorAngle;
+        for (let i = 0; i < n; i++) {
+          angles.push(curA);
+          const next = (i + 1) % n;
+          curA += (tau * ((weights[i] + weights[next]) * 0.5)) / sumW;
+        }
+
+        // 外轮廓径向补偿：大星团略微内收，小星团略微外延，使整张星图外廓贴合宽屏椭圆
+        let baseOrbit = Math.max(
+          195,
+          ordered.reduce((s, c) => s + c.r, 0) * 0.44
+        );
+        const evalPositions = (orbit) =>
+          ordered.map((c, i) => {
+            const a = angles[i];
+            const ellR =
+              orbit /
+              Math.hypot(Math.cos(a) / rxFactor, Math.sin(a) / ryFactor);
+            const dCenter = Math.max(c.r + 56, ellR + (avgR - c.r) * 0.3);
+            const dHub = Math.max(66, dCenter - c.cx);
+            const ca = Math.cos(a),
+              sa = Math.sin(a);
+            return {
+              c,
+              a,
+              dHub,
+              hx: dHub * ca,
+              hy: dHub * sa,
+              cx: (dHub + c.cx) * ca - c.cy * sa,
+              cy: (dHub + c.cx) * sa + c.cy * ca,
+              r: c.r,
+            };
+          });
+
+        // 迭代扩大椭圆基半径 + 24 轮真实边到边空隙均衡松弛
+        for (let grow = 0; grow < 6; grow++) {
+          for (let iter = 0; iter < 24; iter++) {
+            const pos = evalPositions(baseOrbit);
+            const gaps = pos.map((p, i) => {
+              const q = pos[(i + 1) % n];
+              return Math.hypot(q.cx - p.cx, q.cy - p.cy) - (p.r + q.r);
+            });
+            const meanGap = gaps.reduce((a, b) => a + b, 0) / n;
+            const delta = new Array(n).fill(0);
+            for (let i = 0; i < n; i++) {
+              const next = (i + 1) % n;
+              const diff = gaps[i] - meanGap;
+              const shift = clamp(diff * 0.0014, -0.055, 0.055);
+              delta[i] += shift;
+              delta[next] -= shift;
+            }
+            for (let i = 0; i < n; i++) angles[i] += delta[i];
+            // 温和锚定整体朝向，防止旋转漂移
+            const drift = angles[0] - anchorAngle;
+            for (let i = 0; i < n; i++) angles[i] -= drift * 0.35;
+          }
+          const pos = evalPositions(baseOrbit);
+          let minGap = Infinity;
+          for (let i = 0; i < n; i++) {
+            const q = pos[(i + 1) % n];
+            minGap = Math.min(
+              minGap,
+              Math.hypot(q.cx - pos[i].cx, q.cy - pos[i].cy) - (pos[i].r + q.r)
+            );
+          }
+          if (minGap >= 26) break;
+          baseOrbit += Math.max(16, (28 - minGap) * 0.75);
+        }
+
+        const finalPos = evalPositions(baseOrbit);
+        root.ox = 0;
+        root.oy = 0;
+        for (const p of finalPos) {
+          const ca = Math.cos(p.a),
+            sa = Math.sin(p.a);
+          for (const it of p.c.items) {
+            it.n.ox = p.hx + it.x * ca - it.y * sa;
+            it.n.oy = p.hy + it.x * sa + it.y * ca;
+          }
+        }
+      }
+
+      // 下钻态（Micro Radial Tree）：清晰的径向分层树，逐层连线可读
+      function layoutDrillSubtree(node, depthFromFocus) {
+        const items = [{ n: node, x: 0, y: 0 }];
+        if (!node.children.length) return { radius: 6.5, items };
+
+        const branches = node.children.filter((c) => c.children.length > 0);
+        const leaves = node.children.filter((c) => c.children.length === 0);
+
+        // 较深纯叶分组采用紧凑星瓣/螺旋，保持清晰点距
+        if (!branches.length && depthFromFocus >= 1) {
+          const n = leaves.length;
+          const core = depthFromFocus === 1 ? 10 : 7.5;
+          const step = depthFromFocus === 1 ? 6.2 : 5.0;
+          let maxR = core + 4;
+          if (n <= 8) {
+            const r = core + step * 0.95;
+            leaves.forEach((leaf, i) => {
+              const a = -Math.PI / 2 + (i * tau) / n;
+              items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+            });
+            maxR = r + 5;
+          } else {
+            leaves.forEach((leaf, i) => {
+              const r = Math.sqrt(
+                core * core + (i + 0.75) * step * step * 1.25
+              );
+              const a = i * GOLDEN_ANGLE;
+              items.push({ n: leaf, x: r * Math.cos(a), y: r * Math.sin(a) });
+              if (r > maxR) maxR = r;
+            });
+            maxR += 5;
+          }
+          return { radius: maxR, items };
+        }
+
+        // 递归构造各子节点子树
+        const childSubs = node.children.map((ch) => {
+          const sub =
+            depthFromFocus >= 2
+              ? layoutOverviewSubtree(ch, depthFromFocus + 1)
+              : layoutDrillSubtree(ch, depthFromFocus + 1);
+          return {
+            ch,
+            sub,
+            radius: Math.max(sub.radius, depthFromFocus === 0 ? 11 : 6.5),
+          };
+        });
+
+        const clearance =
+          depthFromFocus === 0 ? 34 : depthFromFocus === 1 ? 18 : 11;
+        const pad = depthFromFocus === 0 ? 9 : 4.5;
+        const radii = childSubs.map((e) => e.radius + pad);
+        const slots = packOrbit(radii, clearance);
+        let maxR = clearance + 10;
+
+        childSubs.forEach((e, i) => {
+          const a = slots[i].angle - Math.PI / 2;
+          const d = slots[i].distance;
+          const ca = Math.cos(a),
+            sa = Math.sin(a);
+          const cx = d * ca,
+            cy = d * sa;
+          for (const it of e.sub.items) {
+            items.push({
+              n: it.n,
+              x: cx + it.x * ca - it.y * sa,
+              y: cy + it.x * sa + it.y * ca,
+            });
+          }
+          maxR = Math.max(maxR, d + e.radius);
+        });
+
+        return { radius: maxR + 6, items };
+      }
+
+      const edgeBend = (n, isOverview) => {
+        if (isOverview) return n.path.length <= 3 ? 0.14 : 0;
+        return n.path.length - focus.path.length <= 2 ? 0.1 : 0;
+      };
 
       function burstEase(t) {
         return 1 - Math.pow(1 - Math.min(1, t), 4);
@@ -2923,6 +3411,7 @@
         const rect = canvas.parentElement.getBoundingClientRect();
         width = Math.max(1, Math.floor(rect.width));
         height = Math.max(1, Math.floor(rect.height));
+        arrangeOverview(width, height);
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = width * dpr;
         canvas.height = height * dpr;
@@ -2931,118 +3420,150 @@
         points = [];
         links = [];
         pulses = [];
-        const scaleR = clamp(width / 760, 0.56, 1.05);
+        contextPoints = [];
+        contextLinks = [];
 
-        const add = (n, parent, x, y, level) => {
-          const r =
-            level === 0
-              ? 18
-              : level === 1
-                ? 5.5 + 1.85 * Math.log2(n.leaves + 1)
-                : level === 2
-                  ? 3.0 + 0.85 * Math.log2(n.leaves + 1)
-                  : level === 3
-                    ? 2.1 + 0.35 * Math.log2(n.leaves + 1)
-                    : 1.5;
-          const p = { n, parent, x, y, r: r * scaleR, level, c: color(n) };
-          points.push(p);
-          if (parent) {
-            links.push({
-              a: parent,
-              b: p,
-              cross: false,
-              bend:
-                level === 1
-                  ? 0.14
-                  : level === 2
-                    ? points.length % 2
-                      ? 0.14
-                      : -0.14
-                    : 0,
-            });
+        const isOverview = focus === root;
+        const inFocus = (n) => n.path.includes(focus);
+        const visible = index.filter(inFocus);
+
+        // 1. 生成当前焦点的世界坐标 (n.x, n.y)
+        if (isOverview) {
+          for (const n of visible) {
+            n.x = n.ox;
+            n.y = n.oy;
           }
-          return p;
-        };
+        } else {
+          const drill = layoutDrillSubtree(focus, 0);
+          const coordMap = new Map(drill.items.map((it) => [it.n, it]));
+          let maxFocusR = 24;
+          for (const n of visible) {
+            const it = coordMap.get(n);
+            n.x = it ? it.x : 0;
+            n.y = it ? it.y : 0;
+            maxFocusR = Math.max(maxFocusR, Math.hypot(n.x, n.y));
+          }
 
-        originX = width * 0.48;
-        originY = height * 0.49;
-        const center = add(focus, null, originX, originY, 0);
-
-        // 递归收集某个二级节点下的全部后代，按黄金角螺旋铺成星云，让 1,167 节点全量可见
-        function collectDescendants(node, out) {
-          for (const ch of node.children) {
-            out.push(ch);
-            collectDescendants(ch, out);
+          // 同尺度父层背景：按总览中的真实来路方向与比例映射父节点、兄弟与祖先链
+          if (focus.parent) {
+            const dOv =
+              Math.hypot(
+                focus.ox - focus.parent.ox,
+                focus.oy - focus.parent.oy
+              ) || 1;
+            const targetParentDist = maxFocusR * 1.24 + 34;
+            const scaleCtx = targetParentDist / dOv;
+            for (const n of index) {
+              if (inFocus(n)) continue;
+              if (!(n.path.includes(focus.parent) || focus.path.includes(n)))
+                continue;
+              n.x = (n.ox - focus.ox) * scaleCtx;
+              n.y = (n.oy - focus.oy) * scaleCtx;
+            }
           }
         }
 
-        focus.children.forEach((n, i, siblings) => {
-          const theta = (i * 2 * Math.PI) / Math.max(1, siblings.length) - 2.45;
-          const [ax, ay] =
-            focus === root && anchors[i]
-              ? anchors[i]
-              : [0.5 + 0.33 * Math.cos(theta), 0.5 + 0.32 * Math.sin(theta)];
-          const hub = add(n, center, ax * width, ay * height, 1);
-          const phase = Math.atan2(ay - 0.5, ax - 0.5);
+        // 2. 统一等比适配视口（大构图已贴合 16:9，微观星团保持完美正圆）
+        let left = focus.x,
+          right = focus.x,
+          top = focus.y,
+          bottom = focus.y;
+        for (const n of visible) {
+          left = Math.min(left, n.x);
+          right = Math.max(right, n.x);
+          top = Math.min(top, n.y);
+          bottom = Math.max(bottom, n.y);
+        }
+        if (focus.parent) {
+          const { x, y } = focus.parent;
+          const mx = Math.max(right - left, 80) * 0.22;
+          const my = Math.max(bottom - top, 80) * 0.22;
+          left -= clamp(left - x, 0, mx);
+          right += clamp(x - right, 0, mx);
+          top -= clamp(top - y, 0, my);
+          bottom += clamp(y - bottom, 0, my);
+        }
 
-          n.children.forEach((child, j, children) => {
-            const a = phase + j * 2.39996;
-            const spread =
-              (0.72 +
-                0.36 * Math.sqrt((j + 1) / Math.max(1, children.length))) *
-              (focus === root ? 1 : 1.35);
-            const p = add(
-              child,
-              hub,
-              hub.x + width * 0.085 * spread * Math.cos(a),
-              hub.y + height * 0.108 * spread * Math.sin(a),
-              2
-            );
-            const desc = [];
-            collectDescendants(child, desc);
-            desc.forEach((leaf, k) => {
-              const golden = a + k * 2.3999632;
-              const ring =
-                (14 + Math.sqrt(k + 1) * (desc.length > 50 ? 4.4 : 6.2)) *
-                scaleR;
-              add(
-                leaf,
-                p,
-                p.x + Math.cos(golden) * ring,
-                p.y + Math.sin(golden) * ring,
-                leaf.parent === child ? 3 : 4
-              );
+        const padX = isOverview ? 0.9 : 0.86;
+        const padY = isOverview ? 0.88 : 0.85;
+        const sx = (width * padX) / Math.max(right - left, 60);
+        const sy = (height * padY) / Math.max(bottom - top, 60);
+        const scale = Math.min(sx, sy);
+        const midX = (left + right) * 0.5;
+        const midY = (top + bottom) * 0.5;
+        const scaleR = clamp(Math.min(width, height) / 760, 0.72, 1.12);
+
+        const makePoint = (n, level) => {
+          const branch = n.children.length > 0;
+          const weight = Math.log2(n.leaves + 1);
+          let radius;
+          if (level === 0) {
+            radius = 17;
+          } else if (level === 1) {
+            radius = isOverview ? 7.2 + 1.05 * weight : 6.4 + 1.15 * weight;
+          } else if (level === 2) {
+            radius = branch ? 3.8 + 0.65 * weight : 2.8;
+          } else if (branch) {
+            radius = 2.1 + 0.54 * weight;
+          } else {
+            radius = isOverview ? 1.35 + n._h * 0.45 : 1.75 + n._h * 0.35;
+          }
+          return {
+            n,
+            level,
+            c: color(n),
+            x: width * 0.5 + (n.x - midX) * scale,
+            y: height * 0.5 + (n.y - midY) * scale,
+            r: Math.max(1.05, radius * scaleR),
+          };
+        };
+
+        const lookup = new Map();
+        for (const n of visible) {
+          const level = n.path.length - focus.path.length;
+          const p = makePoint(n, level);
+          points.push(p);
+          lookup.set(n, p);
+          if (level) {
+            links.push({
+              a: lookup.get(n.parent),
+              b: p,
+              bend: edgeBend(n, isOverview),
             });
-          });
-        });
+          }
+        }
 
-        // 仅对 0~2 级骨架节点做局部排斥，保证星团结构舒展且不卡顿
-        const skeleton = points.filter((p) => p.level <= 2);
-        for (let pass = 0; pass < 10; pass++) {
-          for (let i = 1; i < skeleton.length; i++) {
-            const p = skeleton[i];
-            for (let j = 0; j < i; j++) {
-              const q = skeleton[j];
-              const dx = p.x - q.x;
-              const dy = p.y - q.y;
-              const min = p.r + q.r + 6;
-              if (Math.abs(dx) > min || Math.abs(dy) > min) continue;
-              const d = Math.hypot(dx, dy) || 0.01;
-              if (d >= min) continue;
-              const shift = (min - d) / d;
-              const share = q.level < p.level ? 1 : 0.5;
-              p.x += dx * shift * share;
-              p.y += dy * shift * share;
-              q.x -= dx * shift * (1 - share);
-              q.y -= dy * shift * (1 - share);
+        const center = lookup.get(focus);
+        originX = center.x;
+        originY = center.y;
+
+        // 父层上下文点与边（共用坐标系，同缩放同平移）
+        if (focus.parent) {
+          for (const n of index) {
+            if (
+              inFocus(n) ||
+              !(n.path.includes(focus.parent) || focus.path.includes(n))
+            )
+              continue;
+            const p = makePoint(
+              n,
+              Math.max(0, n.path.length - focus.parent.path.length)
+            );
+            lookup.set(n, p);
+            contextPoints.push(p);
+          }
+          for (const p of contextPoints) {
+            if (p.n.parent && lookup.has(p.n.parent)) {
+              contextLinks.push([lookup.get(p.n.parent), p]);
             }
-            p.x = clamp(p.x, p.r + 16, width - p.r - 16);
-            p.y = clamp(p.y, p.r + 16, height - p.r - 16);
+          }
+          if (lookup.has(focus.parent)) {
+            contextLinks.push([lookup.get(focus.parent), center]);
           }
         }
 
         // 跨区引力线（基于真实树中的 “→” 入口关系）+ 脉冲光粒
-        if (focus === root && byId("cross").checked) {
+        if (isOverview && byId("cross").checked) {
           const entries = new Map(
             points
               .filter(
@@ -3059,18 +3580,18 @@
             const prefix = b.n.label.split(" → ")[0];
             const a = entries.get(prefix === "Chat 左栏" ? "左侧导航" : prefix);
             if (a) {
-              const link = { a, b, cross: true, bend: idx % 2 ? 0.24 : -0.24 };
+              const link = { a, b, cross: true, bend: idx % 2 ? 0.22 : -0.22 };
               links.push(link);
               pulses.push({
                 link,
                 t: (idx * 0.23) % 1,
-                speed: 0.0024 + (idx % 5) * 0.0005,
+                speed: 0.0022 + (idx % 5) * 0.00045,
               });
               idx++;
             }
           }
         }
-        byId("cross").disabled = focus !== root;
+        byId("cross").disabled = !isOverview;
         if (replayBurst) burst = 0;
       }
 
@@ -3079,6 +3600,37 @@
         const bx = originX + (wx - originX) * e;
         const by = originY + (wy - originY) * e;
         return { x: bx * zoom + tx, y: by * zoom + ty };
+      }
+
+      function drawParentContext() {
+        if (!contextLinks.length) return;
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.scale(zoom, zoom);
+        ctx.globalAlpha = 0.2;
+        ctx.lineWidth = 1.4 / zoom;
+        for (const [a, b] of contextLinks) {
+          ctx.strokeStyle = b.c;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          const ctrl = getQuadCtrl(a.x, a.y, b.x, b.y, 0.1);
+          ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, b.x, b.y);
+          ctx.stroke();
+        }
+        for (const p of contextPoints) {
+          const x = p.x * zoom + tx,
+            y = p.y * zoom + ty;
+          if (x < -40 || x > width + 40 || y < -40 || y > height + 40) continue;
+          ctx.fillStyle = p.c;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, tau);
+          ctx.fill();
+          if (p.level <= 1) {
+            ctx.font = `${12 / zoom}px ${font}`;
+            ctx.fillText(p.n.label, p.x + p.r + 5 / zoom, p.y + 4 / zoom);
+          }
+        }
+        ctx.restore();
       }
 
       function getQuadCtrl(x1, y1, x2, y2, bend) {
@@ -3112,15 +3664,23 @@
 
       function hitTest(sx, sy) {
         let best = null;
-        let bestD = 18;
+        let bestScore = Infinity;
         for (let i = 0; i < points.length; i++) {
           const p = points[i];
           const sp = worldToScreen(p.x, p.y);
-          const rad = Math.max(p.r * zoom + 5, 10);
+          const rad = Math.max(
+            p.r * Math.pow(zoom, p.level >= 3 ? 0.55 : 0.72) + 5,
+            10
+          );
           const d = Math.hypot(sp.x - sx, sp.y - sy);
-          if (d < rad && d < bestD) {
-            bestD = d;
-            best = p;
+          if (d < rad) {
+            // 优先命中带子节点的分支核，避免被旁边的微尘抢走点击
+            const score =
+              d - (p.n.children.length ? 3.2 : 0) - (p.level <= 2 ? 2.0 : 0);
+            if (score < bestScore) {
+              bestScore = score;
+              best = p;
+            }
           }
         }
         return best;
@@ -3143,16 +3703,18 @@
         if (burst < 1) burst = Math.min(1, burst + dt * 1.15);
         scaleEl.textContent = `${Math.round(zoom * 100)}%`;
 
+        const isOverview = focus === root;
+
         // 1. 深空背景
         const bgGrad = ctx.createRadialGradient(
-          width * 0.52,
+          width * 0.5,
           height * 0.48,
           30,
-          width * 0.52,
+          width * 0.5,
           height * 0.48,
           Math.max(width, height) * 0.85
         );
-        bgGrad.addColorStop(0, "#0c1428");
+        bgGrad.addColorStop(0, "#0c152a");
         bgGrad.addColorStop(0.58, "#060a15");
         bgGrad.addColorStop(1, "#03050b");
         ctx.fillStyle = bgGrad;
@@ -3167,6 +3729,8 @@
           ctx.fillRect(s.rx * width, s.ry * height, s.r, s.r);
         }
 
+        drawParentContext();
+
         const activeBranch = hovered
           ? hovered.n.branch
           : marked
@@ -3174,18 +3738,24 @@
             : null;
         const hasFocusBranch = hovered && hovered.n !== root;
 
-        // 2. 分区星云柔光（Additive）
+        // 2. 分区与大型星团的星云柔光（Additive）
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         for (let i = 0; i < points.length; i++) {
           const p = points[i];
-          if (p.level !== 1) continue;
+          const isL1 = p.level === 1;
+          const isMajorNebula =
+            isOverview && (p.level === 2 || p.level === 3) && p.n.count >= 40;
+          if (!isL1 && !isMajorNebula) continue;
           const sp = worldToScreen(p.x, p.y);
           const dimmed = hasFocusBranch && p.n.branch !== activeBranch;
-          const nebR = (70 + Math.sqrt(p.n.count) * 4.2) * zoom;
+          const nebR = isL1
+            ? (66 + Math.sqrt(p.n.count) * 4.8) * zoom
+            : (28 + Math.sqrt(p.n.count) * 3.1) * zoom;
           const g = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, nebR);
-          g.addColorStop(0, hexToRgba(p.c, dimmed ? 0.025 : 0.11));
-          g.addColorStop(0.55, hexToRgba(p.c, dimmed ? 0.008 : 0.032));
+          const peak = isL1 ? (dimmed ? 0.022 : 0.105) : dimmed ? 0.01 : 0.068;
+          g.addColorStop(0, hexToRgba(p.c, peak));
+          g.addColorStop(0.55, hexToRgba(p.c, peak * 0.28));
           g.addColorStop(1, "rgba(0,0,0,0)");
           ctx.fillStyle = g;
           ctx.beginPath();
@@ -3194,39 +3764,63 @@
         }
         ctx.restore();
 
-        // 3. 连线（层级边 + 跨区虚线）
+        // 3. 连线（总览降噪，放大与下钻渐显深层结构）
+        const leafEdgeFade = clamp((zoom - 1.28) / 1.05, 0, 1);
+        const deepBranchFade = clamp((zoom - 1.0) / 1.1, 0, 1);
+
         for (let i = 0; i < links.length; i++) {
           const l = links[i];
           const p1 = worldToScreen(l.a.x, l.a.y);
           const p2 = worldToScreen(l.b.x, l.b.y);
           if (
-            (p1.x < -60 && p2.x < -60) ||
-            (p1.x > width + 60 && p2.x > width + 60) ||
-            (p1.y < -60 && p2.y < -60) ||
-            (p1.y > height + 60 && p2.y > height + 60)
+            (p1.x < -80 && p2.x < -80) ||
+            (p1.x > width + 80 && p2.x > width + 80) ||
+            (p1.y < -80 && p2.y < -80) ||
+            (p1.y > height + 80 && p2.y > height + 80)
           )
             continue;
 
-          const dimmed =
-            hasFocusBranch &&
-            l.b.n.branch !== activeBranch &&
-            l.a.n.branch !== activeBranch;
-          ctx.save();
+          const related =
+            !hasFocusBranch ||
+            l.b.n.branch === activeBranch ||
+            l.a.n.branch === activeBranch;
+          const dimmed = !related;
+
           if (l.cross) {
+            ctx.save();
             ctx.setLineDash([4, 6]);
             const ctrl = getQuadCtrl(p1.x, p1.y, p2.x, p2.y, l.bend);
-            ctx.strokeStyle = hexToRgba(l.b.c, dimmed ? 0.05 : 0.32);
-            ctx.lineWidth = dimmed ? 0.7 : 1.15;
+            const crossAlpha = dimmed ? 0.035 : hasFocusBranch ? 0.5 : 0.15;
+            ctx.strokeStyle = hexToRgba(l.b.c, crossAlpha);
+            ctx.lineWidth = dimmed ? 0.65 : hasFocusBranch ? 1.3 : 0.95;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, p2.x, p2.y);
             ctx.stroke();
-          } else if (l.b.level >= 3) {
-            ctx.strokeStyle = hexToRgba(
-              l.b.c,
-              dimmed ? 0.025 : zoom > 1.3 ? 0.24 : 0.13
-            );
-            ctx.lineWidth = 0.65;
+            ctx.restore();
+            continue;
+          }
+
+          if (l.b.level >= 3) {
+            const isBranch = l.b.n.children.length > 0;
+            let alpha = 0;
+            if (isOverview) {
+              if (isBranch) {
+                alpha =
+                  l.b.level === 3
+                    ? 0.24 + deepBranchFade * 0.18
+                    : 0.06 + deepBranchFade * 0.28;
+              } else {
+                alpha = leafEdgeFade * 0.22;
+              }
+            } else {
+              alpha = isBranch ? 0.36 : 0.19 + leafEdgeFade * 0.1;
+            }
+            if (dimmed) alpha *= 0.16;
+            if (alpha < 0.015) continue;
+
+            ctx.strokeStyle = hexToRgba(l.b.c, alpha);
+            ctx.lineWidth = isBranch ? 0.85 : 0.6;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
@@ -3235,15 +3829,14 @@
             const ctrl = getQuadCtrl(p1.x, p1.y, p2.x, p2.y, l.bend);
             ctx.strokeStyle = hexToRgba(
               l.b.c,
-              dimmed ? 0.08 : l.b.level === 1 ? 0.56 : 0.36
+              dimmed ? 0.07 : l.b.level === 1 ? 0.54 : 0.34
             );
-            ctx.lineWidth = l.b.level === 1 ? 1.65 : 1.05;
+            ctx.lineWidth = l.b.level === 1 ? 1.65 : 1.02;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, p2.x, p2.y);
             ctx.stroke();
           }
-          ctx.restore();
         }
 
         // 4. 跨区脉冲光粒
@@ -3253,6 +3846,10 @@
           for (let i = 0; i < pulses.length; i++) {
             const pl = pulses[i];
             pl.t = (pl.t + pl.speed) % 1;
+            const related =
+              !hasFocusBranch ||
+              pl.link.a.n.branch === activeBranch ||
+              pl.link.b.n.branch === activeBranch;
             const p1 = worldToScreen(pl.link.a.x, pl.link.a.y);
             const p2 = worldToScreen(pl.link.b.x, pl.link.b.y);
             const ctrl = getQuadCtrl(p1.x, p1.y, p2.x, p2.y, pl.link.bend);
@@ -3265,19 +3862,30 @@
               p2.y,
               pl.t
             );
-            const g = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, 6.5);
-            g.addColorStop(0, "#ffffff");
-            g.addColorStop(0.35, hexToRgba(pl.link.b.c, 0.85));
+            const rGlow = related ? 5.8 : 3.5;
+            const g = ctx.createRadialGradient(
+              pt.x,
+              pt.y,
+              0,
+              pt.x,
+              pt.y,
+              rGlow
+            );
+            g.addColorStop(
+              0,
+              related ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.22)"
+            );
+            g.addColorStop(0.38, hexToRgba(pl.link.b.c, related ? 0.72 : 0.14));
             g.addColorStop(1, "rgba(0,0,0,0)");
             ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.arc(pt.x, pt.y, 6.5, 0, Math.PI * 2);
+            ctx.arc(pt.x, pt.y, rGlow, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
         }
 
-        // 5. 节点本体与辉光（星尘 -> 恒星）
+        // 5. 四级光点本体与辉光（星尘 -> 分支核 -> 子域核 -> 恒星）
         for (let i = points.length - 1; i >= 0; i--) {
           const p = points[i];
           const sp = worldToScreen(p.x, p.y);
@@ -3290,16 +3898,24 @@
             continue;
 
           const isActive = p === hovered || p.n === marked;
+          const isBranch = p.n.children.length > 0;
           const dimmed =
             hasFocusBranch && p.n.branch !== activeBranch && p.level !== 0;
           const rad = Math.max(
-            1.2,
-            p.r * Math.pow(zoom, p.level >= 3 ? 0.55 : 0.72)
+            0.85,
+            p.r * Math.pow(zoom, p.level >= 3 ? (isBranch ? 0.52 : 0.42) : 0.68)
           );
 
-          if (p.level <= 2 || isActive) {
+          if (p.level <= 2 || (isBranch && rad >= 2.8) || isActive) {
             const glowR =
-              rad * (p.level === 0 ? 3.1 : p.level === 1 ? 2.5 : 2.1);
+              rad *
+              (p.level === 0
+                ? 3.2
+                : p.level === 1
+                  ? 2.6
+                  : p.level === 2
+                    ? 2.2
+                    : 2.0);
             const g = ctx.createRadialGradient(
               sp.x,
               sp.y,
@@ -3308,7 +3924,10 @@
               sp.y,
               glowR
             );
-            g.addColorStop(0, hexToRgba(p.c, dimmed ? 0.08 : 0.48));
+            g.addColorStop(
+              0,
+              hexToRgba(p.c, dimmed ? 0.06 : p.level >= 3 ? 0.36 : 0.46)
+            );
             g.addColorStop(1, "rgba(0,0,0,0)");
             ctx.fillStyle = g;
             ctx.beginPath();
@@ -3316,13 +3935,30 @@
             ctx.fill();
           }
 
-          ctx.fillStyle = dimmed ? hexToRgba(p.c, 0.18) : p.c;
+          const dotAlpha = dimmed
+            ? 0.16
+            : isBranch || p.level <= 2
+              ? 0.96
+              : 0.68 + p.n._h * 0.26;
+          ctx.fillStyle = hexToRgba(p.c, dotAlpha);
           ctx.beginPath();
           ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
           ctx.fill();
 
+          // L3+ 分支核增加细微高光环，与普通末端星尘清晰区分
+          if (p.level >= 3 && isBranch && !dimmed && rad >= 2.4) {
+            ctx.strokeStyle = hexToRgba(
+              "#ffffff",
+              p.n.count >= 40 ? 0.55 : 0.32
+            );
+            ctx.lineWidth = p.n.count >= 40 ? 1.15 : 0.85;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, rad + 1.8, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
           if (p.level <= 1 && !dimmed) {
-            ctx.fillStyle = "rgba(255,255,255,0.72)";
+            ctx.fillStyle = "rgba(255,255,255,0.74)";
             ctx.beginPath();
             ctx.arc(
               sp.x - rad * 0.25,
@@ -3343,7 +3979,7 @@
           }
         }
 
-        // 6. LOD 标签与碰撞避让
+        // 6. LOD 标签与碰撞避让（按节点权重优先占位）
         const occupied = [];
         const drawLabel = (p, size, weight, alpha, force = false) => {
           const sp = worldToScreen(p.x, p.y);
@@ -3352,20 +3988,37 @@
           const name = p.level >= 2 ? p.n.label.split(" → ").at(-1) : p.n.label;
           ctx.font = `${weight} ${size}px ${font}`;
           const tw = ctx.measureText(name).width;
-          const ox = p.r * Math.pow(zoom, 0.7) + 7;
-          const lx = sp.x + ox;
-          const ly = sp.y + size * 0.35;
-          const box = { l: lx - 2, t: ly - size, r: lx + tw + 4, b: ly + 4 };
-          if (!force) {
-            if (box.r > width - 6) return;
-            for (let k = 0; k < occupied.length; k++) {
-              const o = occupied[k];
-              if (box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)
-                return;
-            }
+          const ox = p.r * Math.pow(zoom, 0.65) + 7;
+          const baseline = sp.y + size * 0.35;
+          const candidates = [
+            [sp.x + ox, baseline],
+            [sp.x - ox - tw, baseline],
+          ];
+          if (p.level <= 2) {
+            const x = clamp(sp.x - tw / 2, 6, width - tw - 6);
+            candidates.push([x, sp.y - ox], [x, sp.y + ox + size]);
           }
-          occupied.push(box);
-          ctx.fillStyle = `rgba(5, 8, 17, ${alpha * 0.72})`;
+          const pos = candidates.find(
+            ([x, y]) =>
+              x >= 6 &&
+              x + tw <= width - 6 &&
+              y >= size &&
+              y + 4 <= height &&
+              !occupied.some(
+                (o) =>
+                  x - 2 < o.r &&
+                  x + tw + 4 > o.l &&
+                  y - size < o.b &&
+                  y + 4 > o.t
+              )
+          );
+          if (!pos && !force) return;
+          const [lx, ly] = pos || [
+            clamp(sp.x + ox, 6, width - tw - 6),
+            baseline,
+          ];
+          occupied.push({ l: lx - 2, t: ly - size, r: lx + tw + 4, b: ly + 4 });
+          ctx.fillStyle = `rgba(5, 8, 17, ${alpha * 0.78})`;
           ctx.fillText(name, lx + 1, ly + 1);
           ctx.fillStyle = `rgba(238, 244, 255, ${alpha})`;
           ctx.fillText(name, lx, ly);
@@ -3381,22 +4034,51 @@
         }
         if (hovered && hovered.level >= 2)
           drawLabel(hovered, 12.5, "600", 1, true);
+
+        const selected = marked && points.find((p) => p.n === marked);
+        if (selected && selected !== hovered)
+          drawLabel(selected, 12, "600", 1, true);
+
         if (zoom >= 0.72) {
-          for (let i = 0; i < points.length; i++) {
-            const p = points[i];
-            if (p.level === 2) {
-              const dim = hasFocusBranch && p.n.branch !== activeBranch;
-              drawLabel(p, 11.5, "500", dim ? 0.16 : 0.84, false);
-            }
+          const l2List = points
+            .filter((p) => p.level === 2)
+            .sort((a, b) => b.n.count - a.n.count);
+          for (const p of l2List) {
+            const dim = hasFocusBranch && p.n.branch !== activeBranch;
+            drawLabel(p, 11.5, "500", dim ? 0.16 : 0.86, false);
           }
         }
-        if (zoom >= 1.75) {
-          for (let i = 0; i < points.length; i++) {
-            const p = points[i];
-            if (p.level >= 3) {
-              const dim = hasFocusBranch && p.n.branch !== activeBranch;
-              if (!dim) drawLabel(p, 10.5, "400", 0.72, false);
-            }
+
+        // L3+ 重要分支核与细分节点标签
+        const deepBranches = points
+          .filter(
+            (p) =>
+              p.level >= 3 &&
+              p.n.children.length > 0 &&
+              p !== selected &&
+              p !== hovered
+          )
+          .sort((a, b) => b.n.count - a.n.count);
+        for (const p of deepBranches) {
+          const major = p.n.count >= 60;
+          if (!major && zoom < (isOverview ? 1.35 : 1.05)) continue;
+          if (major && zoom < 0.92) continue;
+          if (!hasFocusBranch || p.n.branch === activeBranch) {
+            drawLabel(p, major ? 11.5 : 11, "600", major ? 0.92 : 0.86, false);
+          }
+        }
+
+        if (zoom >= (isOverview ? 1.85 : 1.35)) {
+          for (const p of points) {
+            if (
+              p.level < 3 ||
+              p.n.children.length > 0 ||
+              p === selected ||
+              p === hovered
+            )
+              continue;
+            if (!hasFocusBranch || p.n.branch === activeBranch)
+              drawLabel(p, 10.5, "400", 0.74, false);
           }
         }
 
@@ -3469,7 +4151,11 @@
         const wasDragged = dragged;
         drag = null;
         canvas.classList.remove("dragging");
-        if (!wasDragged && hovered) select(hovered.n);
+        if (!wasDragged && e.type === "pointerup") {
+          const rect = canvas.getBoundingClientRect();
+          const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
+          if (hit) select(hit.n, true);
+        }
       }
       window.addEventListener("pointerup", release);
       window.addEventListener("pointercancel", release);
@@ -3478,17 +4164,19 @@
         updateHoverCard(null);
       });
 
-      function select(node) {
+      function select(node, fromCanvas = false) {
         input.value = "";
         const isLeaf = node.children.length === 0;
-        focus = isLeaf ? node.parent : node;
+        const next = isLeaf ? (fromCanvas ? focus : node.parent) : node;
+        if (next !== focus) {
+          focus = next;
+          fit();
+          layout(!isLeaf);
+          if (isLeaf) burst = 1;
+        }
         marked = isLeaf ? node : null;
-        zoom = 1;
-        tx = 0;
-        ty = 0;
         hovered = null;
         updateHoverCard(null);
-        layout(true);
         renderCrumbs();
         renderList();
         crumbs.lastElementChild.tabIndex = -1;

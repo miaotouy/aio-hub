@@ -144,19 +144,11 @@ bun run dev:vm -- vm-start
 
 本轮已将临时探查能力接入正式 Dev Control：Linux 独立实例、嵌入式连接、身份核验、受检查的 DOM 输入、脱敏截图、诊断游标和宿主机 SSH 包装。使用方式见[开发界面控制指南](./dev-control.md)。
 
-真实 Renderer 首测与最近一次 VCP 预检优化的同 WebKit 对照见 [Ubuntu 性能初测](../Plan/ubuntu-compatibility-performance-20261029.md)。尺寸调整仍保留明确的未确认状态，后续小视口测试继续等待该问题定位。
-
-复杂会话、完整主题矩阵和 HTML 预览交互的后续走查见 [Ubuntu 复杂样本与主题矩阵走查](../Plan/ubuntu-ui-matrix-20261029.md)。本轮同时补充了独立数据目录的 asset protocol 授权。
-
-上游业务变更同步后的预览交互、附件路径修复与滚动诊断见 [Ubuntu 上游同步与回归复测](../Plan/ubuntu-upstream-retest-20261029.md)。
+富文本性能使用同一页内采样器。复杂会话与 HTML 预览已在真实 WebKitGTK 窗口复测，长消息首次挂载和滚动停顿见[历史消息滚动性能调查](../Plan/ubuntu-scroll-performance-20261029.md)。
 
 ## 本地媒体专项补查
 
-2026-10-29 的 Windows 内容兼容性专项发现，Linux 的点目录资源授权和 WebKitGTK 媒体装载需分开验证。点目录 `asset://` 的 403 已通过显式点目录匹配策略修复；FFmpeg 转码与序列帧合成通过，后续已补齐页面媒体 CSP，并接入按文件授权的 HTTP 流式读取。通用视频/音频播放、跳转与截图的实机结果见专项补查记录。详见 [专项记录](../Plan/ubuntu-windows-compatibility-20261029.md)。
-
-本机缺少 `h264parse` 所在的 `gstreamer1.0-plugins-bad`。本轮从 Ubuntu 官方包提取解析插件到用户缓存，通过测试实例的 `GST_PLUGIN_PATH_1_0` 完成 CLI 解码对照。后续部署可通过系统包管理器安装该组件；WebView 的播放验收还需覆盖实际资源协议和读取行为。
-
-本地播放的入口、授权生命周期、范围读取及 Linux 打包依赖见[本地音视频播放架构](../architecture/local-media-playback.md)。首轮使用用户缓存内的解析插件，最终样例在撤销该环境注入后仍可播放；Debian 系统依赖与 AppImage 媒体框架配置已补齐，安装包部署验证另行进行。
+2026-10-29 在真实 WebKitGTK 窗口验证了 FFmpeg 转码与序列帧合成，以及通过本地 HTTP 流读取 H.264 视频和 WAV 音频。播放、跳转和视频截帧均通过。播放入口、授权生命周期、范围读取及 Linux 打包依赖见[本地音视频播放架构](../architecture/local-media-playback.md)。
 
 本机 Node 22 安装于 `$HOME/.local/bin`，运行检查和构建时统一使用：
 

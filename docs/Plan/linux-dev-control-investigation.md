@@ -112,6 +112,6 @@ Linux 适配需要保留正式入口的保护：
 
 真实窗口验证了主页 / 设置跳转、遮挡拦截、单次点击、320 × 160 局部截图与敏感区域黑色遮罩、宿主截图回传和独立实例停止 / 重启。当前 Wayland 尺寸请求仍未生效，CLI 已返回 `WINDOW_RESIZE_UNCONFIRMED`；role / label、双击、修饰键和 press 保留显式能力边界。
 
-富文本性能入口已复用同一页内采样器适配 WebKitGTK。CDP 与长任务缺失项保持不可用状态；首轮真实渲染与同引擎分词对照见 [Ubuntu 性能初测](./ubuntu-compatibility-performance-20261029.md)。真实长会话、Worker 传输、原生输入和系统级交互继续按具体场景推进。
+富文本性能入口已复用同一页内采样器适配 WebKitGTK。CDP 与长任务指标在该环境下不可用。长会话的实测与首次挂载瓶颈见[历史消息滚动性能调查](./ubuntu-scroll-performance-20261029.md)。
 
 随后接入 GNOME 原生输入辅助器。其鼠标、键盘注入和显示器截图与 WebDriver 的页面定位、WebView 截图各有独立入口。代码见[嵌入式会话](../../scripts/dev-control/embedded.ts)和[GNOME 输入辅助器](../../scripts/dev-control/mutter-input.py)。

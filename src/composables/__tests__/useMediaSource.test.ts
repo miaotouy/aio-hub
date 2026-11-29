@@ -11,6 +11,13 @@ const { invoke, platform, isTauri } = vi.hoisted(() => ({
   platform: vi.fn(),
   isTauri: vi.fn(),
 }));
+vi.mock("@/composables/useAssetManager", () => ({
+  assetManagerEngine: {
+    getAssetBasePath: async () => "/tmp/asset-library",
+    convertToAssetProtocol: (path: string, root: string) =>
+      `asset://localhost/${encodeURIComponent(`${root}/${path}`)}`,
+  },
+}));
 vi.mock("@/platform/native/core", () => ({ invoke, isTauri }));
 vi.mock("@/platform/native/os", () => ({ platform }));
 vi.mock("@/utils/logger", () => ({
@@ -39,6 +46,24 @@ beforeEach(() => {
 
 // 保护平台入口与文件路径语义，以及用户快速切换媒体/关闭预览时的授权生命周期。
 describe("媒体读取地址与授权", () => {
+  it("resolves a generated asset for playback and keeps the streaming lease", async () => {
+    invoke.mockResolvedValueOnce(lease("generated"));
+    const scope = effectScope();
+    const state = scope.run(() =>
+      useMediaSource("appdata://video/片头 01.mp4")
+    )!;
+    await flushPromises();
+    expect(state.src.value).toBe(lease("generated").url);
+    expect(invoke).toHaveBeenCalledWith("acquire_media_stream", {
+      path: "/tmp/asset-library/video/片头 01.mp4",
+    });
+    scope.stop();
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("release_media_stream", {
+      token: "generated",
+    });
+  });
+
   it("保留编码路径中的空格、百分号和 Unix 字面字符，只解码一次", async () => {
     const path = "/tmp/.hidden/a's $中文 & x\\y%20.mp4";
     invoke.mockResolvedValueOnce(lease("one"));

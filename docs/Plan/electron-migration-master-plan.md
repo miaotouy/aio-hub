@@ -4,7 +4,7 @@
 > 提出日期：2026-10-02  
 > 更新日期：2026-11-05
 > 编制人：咕咕（架构师）  
-> 关联调查文档：[`docs/design/地基迁移调查/webview2-migration-investigation.md`](../design/地基迁移调查/webview2-migration-investigation.md)  
+> 关联调查文档：[`docs/Plan/webview2-migration-investigation.md`](./webview2-migration-investigation.md)\
 > 关联复盘文档：[`docs/Plan/cordis-runtime-postmortem-and-lessons.md`](./cordis-runtime-postmortem-and-lessons.md)
 
 ---
@@ -36,7 +36,7 @@ AIO Hub 经过长期发展，已成长为包含 40+ 垂类效率工具、复杂�
 - 新版共 35 个富文本时序 / 重型内容 / 回收样本，AST 校验全部通过。主线程堆与旧版接近；整进程与真实长会话内存收益待同样本对照。多个代码围栏首屏仍约 1.03 秒，Mermaid 与列表尾部等待继续优化。
 - 旧版单长代码静态引用保留在新版两次独立进程采样中均已释放。Electron 39 的后台、网络、Native Addon、真实会话与包体数据保留原版本，新版专项与 ABI 重建继续推进。
 
-调查摘要见[迁移调查第 5.3 节](../design/地基迁移调查/webview2-migration-investigation.md#53-electron-45-同产物富文本复测2026-10-27)，证据与范围见[PoC 附录第 11 节](../design/地基迁移调查/appendix-electron-poc-followup.md#11-electron-45-升级与富文本对照2026-10-27)，完整表格见[富文本性能计划](../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)。
+调查摘要见[迁移调查第 5.3 节](./webview2-migration-investigation.md#53-electron-45-同产物富文本复测2026-10-27)，证据与范围见[PoC 附录第 11 节](../design/地基迁移调查/appendix-electron-poc-followup.md#11-electron-45-升级与富文本对照2026-10-27)，完整表格见[富文本性能计划](../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)。
 
 ---
 
@@ -147,7 +147,7 @@ graph TB
 
 基础 HTTP 接通后，LLM Chat、媒体生成、插件与知识库的完整可用性仍需各自后端契约落地验证。
 
-同日补充了[工具级功能缺口调查](../design/electron-feature-gap-audit-2026-11-04.md)：静态盘点的 327 个字面量业务命令中，307 个尚未进入 Electron 分派；真实窗口抽查确认默认 LLM 传输、资产/文件契约、Native/Sidecar 插件及自定义缩放等缺口。报告按业务路径区分可用能力与待迁移范围，并列出工具影响矩阵和补齐顺序。
+同日补充了[工具级功能缺口调查](./electron-feature-gap-audit-2026-11-04.md)：静态盘点的 327 个字面量业务命令中，307 个尚未进入 Electron 分派；真实窗口抽查确认默认 LLM 传输、资产/文件契约、Native/Sidecar 插件及自定义缩放等缺口。报告按业务路径区分可用能力与待迁移范围，并列出工具影响矩阵和补齐顺序。
 
 ---
 

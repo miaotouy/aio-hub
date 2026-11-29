@@ -2,7 +2,7 @@
 
 **状态**: 调查完成  
 **创建日期**: 2025-05-20  
-**关联主文档**: [WebView2 瓶颈与引擎迁移调查报告](./webview2-migration-investigation.md)
+**关联主文档**: [WebView2 瓶颈与引擎迁移调查报告](../../Plan/webview2-migration-investigation.md)
 
 ---
 

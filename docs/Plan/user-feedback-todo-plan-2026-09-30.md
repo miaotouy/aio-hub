@@ -109,7 +109,7 @@
 ### 2.4. [F-02] `/` 斜杠命令与自定义装配种类设计 (P1)
 
 > 💡 **设计文档已独立归档**：
-> 详见专用设计文档 [`docs/design/llm-chat-slash-command-system-design.md`](../design/llm-chat-slash-command-system-design.md)。
+> 详见专用设计文档 [`docs/Plan/llm-chat-slash-command-system-design.md`](./llm-chat-slash-command-system-design.md)。
 > 核心要点摘要：
 >
 > 1. **全面原生支持中文命令**：指令名原生支持中文（如 `/清空`、`/润色`），支持 `aliases` 别名（拼音首字母/英文别名），深度兼容 IME 输入法选词与 Composition 阶段；
@@ -151,7 +151,7 @@
 
 ### Phase 4: `/` 斜杠命令与自定义装配种类设计 (P1)
 
-> 对应详细设计：[`docs/design/llm-chat-slash-command-system-design.md`](../design/llm-chat-slash-command-system-design.md)
+> 对应详细设计：[`docs/Plan/llm-chat-slash-command-system-design.md`](./llm-chat-slash-command-system-design.md)
 
 - [x] 4.1 扩展 `src/tools/llm-chat/types/slash-command.ts` 类型契约：补齐 `aliases`、`scope`（`global` | `agent` | `profile` | `system`）、`isDetached` 等上下文与种类声明。
 - [x] 4.2 重构 `slashCommandService.ts` 系统内置动作注册表，完整接入高频动作映射（新建会话、翻译、压缩、上下文分析、路径转附件、智能转写、临时模型切换、草稿剪切/粘贴等 9 大核心指令）。

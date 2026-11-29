@@ -1,14 +1,14 @@
 # LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台设计
 
-> **状态**：目标架构已确定，迁移进行中；2026-11-07 对照源码更新。Tauri 与 Electron 最终托管同一套 Bun 独立后台，桌面内置与无头部署共享业务核心和服务契约。下文分别标明当前实现、迁移目标与待验证能力；包名、客户端接口和服务协议示例仍为设计草案。
+> 状态：桌面内置后台主路径已实施。Tauri 和 Electron 共用 Bun Worker，Windows／Linux 主链已有交付记录。无头部署、远端网关和移动端连接尚待实施。文中的远端接口示例用于后续设计。
 > **关联文档**：
 >
 > - [LLM Chat 当前架构](../../src/tools/llm-chat/ARCHITECTURE.md)
-> - [WebView2 瓶颈与引擎迁移调查](./地基迁移调查/webview2-migration-investigation.md)
-> - [移动端作为桌面 Companion 的连接构想](./mobile-desktop-companion-connection-concept.md)
-> - [移动端与桌面端互通方式调查](./mobile-desktop-interoperability-research.md)
-> - [虚拟渠道与模型执行边界](../Plan/llm-virtual-channel-investigation.md)
-> - [渠道后台运行时迁移清单](../Plan/llm-channel-backend-runtime-plan.md)
+> - [WebView2 瓶颈与引擎迁移调查](./webview2-migration-investigation.md)
+> - [移动端作为桌面 Companion 的连接构想](../design/mobile-desktop-companion-connection-concept.md)
+> - [移动端与桌面端互通方式调查](../design/mobile-desktop-interoperability-research.md)
+> - [虚拟渠道与模型执行边界](./llm-virtual-channel-investigation.md)
+> - [渠道后台运行时迁移清单](./llm-channel-backend-runtime-plan.md)
 > - [LLM API 当前架构](../architecture/llm-apis-architecture.md)
 > - [模型执行路由契约](../architecture/llm-execution-routing.md)
 
@@ -24,26 +24,20 @@
 
 ### 1.1 源码核对结论
 
-| 当前事实                                                                                                                                                                                           | 对设计的影响                                                                                                         |
-| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `llm-chat` 的编排、状态与交互服务仍主要位于 WebView；部分网络、存储与计算能力由 Rust 承担。                                                                                                        | 需要迁出任务所有权及其依赖，单独更换网络请求实现无法达到后台运行目标。                                               |
-| `core/pipeline/processor-catalogue.ts` 提供 11 个顶层处理器元数据；后台仓储保存开关与顺序，新运行作用域读取配置快照，`contextPipelineStore` 提供窗口投影。                                                           | “11 级”只描述当前默认注册规模，执行顺序与步骤数量应以配置为准。                                                      |
-| 处理器仍引用聊天设置、异步任务 Pinia store、转写 composable、图片/PDF 工具与 UI 错误处理器。                                                                                                       | 运行环境抽象是迁移主体工作，现有目录无法直接整体搬入 Bun。                                                           |
-| 当前检索处理器是 `recall-processor.ts`，通过 `src/tools/recall/services/api.ts` 访问思绪集；该门面仍依赖 Pinia 与 Tauri。                                                                          | 迁移应围绕现有检索服务契约，保留检索策略与缓存语义。                                                                 |
-| `ChatStreamReceiver` 已处理 UTF-16 offset、请求起始标识和快照对账。                                                                                                                                | 可以复用客户端对账算法；网络游标、鉴权、版本检查与重放日志需要新增。                                                 |
-| `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                      | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
-| 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts` 与专用操作门面通过任务客户端提交后台。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
-| Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                         | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
-| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron Bun 子进程使用共享业务所有者。                    | 双桌面已接入同一 Bun 入口和 JSON Lines；Windows 已验证真实 N-API 图片、tokenizer 及 Electron 目录分发包。            |
-| 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                               | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
+| 当前业务边界 | 实现入口 |
+| --- | --- |
+| Tauri 和 Electron 托管同一个 JSON Lines Worker，宿主提供系统代理解析、资源路径和原生能力。 | [Worker 入口](../../src/background-runtime/worker.ts)、[服务装配](../../src/background-runtime/services.ts) |
+| 后台持有渠道配置、Key 状态、候选解析、模型传输和尝试记录。桌面调用通过任务提交、游标读取及取消入口执行。 | [渠道任务](../../src/background-runtime/channel-tasks.ts)、[实施记录](./llm-channel-backend-runtime-plan.md) |
+| 聊天会话、上下文编译、生成、Agent 和工具审批由后台持有。桌面窗口负责编辑、提交命令和观察结果。 | [后台业务入口](../../src/backend/README.md)、[聊天生成协议](../../src/shared/runtime/chat-generation.ts) |
+| 窗口重新连接时读取后台快照，补齐仍可读取的事件。受理回执和任务终态由后台保存。 | [聊天运行时](../../src/backend/chat/generation-runtime.ts)、[工具运行时](../../src/backend/tools/runtime.ts) |
 
-当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：双桌面 Bun 共用 Node HTTP 实现；Tauri 私有管道调用 Rust 的系统代理/PAC 解析，Electron 由 Main 调用 Chromium 系统代理解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：双桌面 Bun 共用 Node HTTP 实现；Tauri 私有管道调用 Rust 的系统代理/PAC 解析，Electron 由 Main 调用 Chromium 系统代理解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；桌面模型请求门面经阶段 1.3 的任务入口执行。
 
 #### 共享上下文所有者（阶段 2）
 
 `BackgroundRuntimeServices` 通过可选 `BackgroundContextHostCapabilities` 装配共享 `context/services.ts`，统一持有与关闭上下文 scope；宿主提供资源根、当前资产根与文件策略。`host/client.ts` 和 `host/protocol.ts` 保持内部请求/响应、取消等待及超时契约，两端共享 `worker.ts` 的 JSON Lines 入口；Electron 的 `background-bun-process.ts` 适配子进程消息，原 Node Worker 入口已移除。原 `electron/` 实现路径保留兼容导出。
 
-Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 和 gzip tokenizer 资产，验证图片编码/切片、精确 Token 计费、文件撤权复检、scope 快照、取消与所有者退出。Electron 正式 Bun 入口通过内部 `host.initialize` 取得独立数据根和上下文资源根，内部请求仍受 Main 方法白名单、代次及限额约束。Tauri 当前装配渠道模型能力，上下文所有者随聊天任务接线交接。
+Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 和 gzip tokenizer 资产，验证图片编码/切片、精确 Token 计费、文件撤权复检、scope 快照、取消与所有者退出。Electron 正式 Bun 入口通过内部 `host.initialize` 取得独立数据根和上下文资源根，内部请求仍受 Main 方法白名单、代次及限额约束。当前 Tauri 和 Electron 均装配共享上下文服务。
 
 #### 当前渠道任务入口（阶段 1.3）
 
@@ -99,11 +93,11 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 ### 1.3 窗口生命周期边界
 
-[WebView2 调查第 2.6 节](./地基迁移调查/webview2-migration-investigation.md#26-后台-js-运行时与渲染窗口生命周期耦合)已记录任务与渲染窗口绑定的问题。应分别处理：
+[WebView2 调查第 2.6 节](./webview2-migration-investigation.md#26-后台-js-运行时与渲染窗口生命周期耦合)已记录任务与渲染窗口绑定的问题。应分别处理：
 
 - **隐藏窗口**：WebView 仍存在；当前托盘代码有隐藏窗口的路径，隐藏本身无法保证释放渲染内存。
-- **销毁或刷新 WebView**：目标架构下，独立服务继续执行任务，重开的客户端重新订阅。
-- **退出桌面宿主**：Integrated Server 随 Tauri / Electron 宿主退出；需要脱离桌面应用持续在线时，使用 Dedicated Server。
+- **销毁或刷新 WebView**：后台继续执行已受理任务，重开的客户端按快照和游标恢复观察。全窗口销毁后的实际重开体验见[桌面验收](./electron-feature-gap-execution.md#后台与正式分发)。
+- **退出桌面宿主**：桌面内置 Worker 随宿主退出。脱离桌面长期运行属于后续 Dedicated 部署。
 - **后台组件崩溃或重启**：依靠持久化恢复可见状态，受影响的非终态任务默认标记为中断；具备专门恢复策略的任务再恢复执行。上游请求和工具副作用按各自策略确认，原生组件故障按任务依赖判断影响范围。
 
 ---
@@ -149,7 +143,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 | 原生扩展        | 原生 addon、共享库与辅助进程按平台、架构及 Bun 兼容性逐项验证，交付时列明附属依赖。                                         |
 | 运行时分发      | 当前使用随包 Bun 与 JS bundle，后续完善 compile 自包含产物；版本随项目配置维护，交付记录覆盖平台产物、许可、签名和更新。    |
 
-Tauri 与 Electron 已统一由 Bun 的共享 Node 网络 transport 直接访问上游。Rust 通过私有 `llm.proxy.resolve` 能力调用系统代理/PAC 解析器，Worker 使用返回的代理 URI 建立连接；Electron 沿用 Chromium 解析。Rust 持续读取 Worker 管道，使宿主能力回复独立于页面轮询。桌面 `common.ts` 已改走 `network.*` 短 RPC：大输入分块上传，响应按需拉取，等待头部或流字节时保持取消可达；页面停止消费一分钟后释放临时请求。旧 Rust LLM 本地转发服务已清理，移动端保留原有传输。Inspector 内部捕获沿用 Renderer 钩子和后台诊断，外部代理独立提供入站监听服务；具体进度见[后台运行时迁移清单](../Plan/llm-channel-backend-runtime-plan.md#下一步优先双桌面统一-bun-网络传输)。
+Tauri 与 Electron 已统一由 Bun 的共享 Node 网络 transport 直接访问上游。Rust 通过私有 `llm.proxy.resolve` 能力调用系统代理/PAC 解析器，Worker 使用返回的代理 URI 建立连接；Electron 沿用 Chromium 解析。Rust 持续读取 Worker 管道，使宿主能力回复独立于页面轮询。桌面 `common.ts` 已改走 `network.*` 短 RPC：大输入分块上传，响应按需拉取，等待头部或流字节时保持取消可达；页面停止消费一分钟后释放临时请求。旧 Rust LLM 本地转发服务已清理，移动端保留原有传输。Inspector 内部捕获沿用 Renderer 钩子和后台诊断，外部代理独立提供入站监听服务；具体进度见[后台运行时迁移清单](./llm-channel-backend-runtime-plan.md#双桌面统一-bun-网络传输)。
 
 ### 2.4 Integrated 与 Dedicated 的能力组合
 
@@ -208,18 +202,13 @@ flowchart TB
 
 ### 4.1 迁移矩阵
 
-下表路径相对 `src/tools/llm-chat/`。Server 表示 Bun 业务后台；原生能力通过第 2.2 节的宿主适配器接入。
-
-| 当前源码                                                                                        | 目标归属                          | 已确认的耦合与迁移工作                                                                                                                                                         |
-| :---------------------------------------------------------------------------------------------- | :-------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/pipeline/*`、`core/context-processors/*`                                                  | Server                            | `PipelineEngine` 经 `@/utils/errorHandler` 引入 Vue / Element Plus；正则、异步任务、转写和资产处理分别依赖设置、Pinia、composable、图片/PDF 能力。需拆分领域数据与平台适配器。 |
-| `macro-engine/*`、`core/context-utils/macro.ts`                                                 | Server                            | 保留解析、注册与求值逻辑；`system` 宏依赖 Tauri OS/app API，`tools` 宏依赖工具发现服务。系统信息、工具清单、资产元数据和求值时间均通过显式上下文提供。                         |
-| `../../backend/chat/repository.ts`（原 `sessionPersistenceRepository.ts`、`sessionPersistenceCoordinator.ts` 已退出） | Server | 已接共享 SQLite 所有者、修订号与操作回执；旧索引及详情原字节备份、损坏隔离和重启恢复沿后台迁移处理。 |
-| `services/requestSnapshot*.ts`、`core/context-utils/preview-builder.ts`                         | Server                            | 上下文分析器经查询接口取得预览投影；预览绑定会话与配置版本，并约束宏变量、任务和检索缓存等副作用。                                                                             |
-| `composables/session/useNodeManager.ts`、`useBranchManager.ts`、`useSessionNodeHistory.ts`      | Server 领域逻辑 + Client 导航状态 | 抽离树操作与历史；50 步历史上限来自 `useSessionNodeHistory`。多客户端 Undo/Redo 需要校验目标版本和生成中的节点。                                                               |
-| `composables/chat/useChatExecutor.ts`、`useSingleNodeExecutor.ts`、`services/llmChatService.ts` | Server 编排 + Client 输入适配     | 服务端持有请求、取消、压缩、自动命名、Sub-Agent 和工具循环；输入框读取、提示与草稿组装留在客户端。                                                                             |
-| `services/chatStreamReceiver.ts`                                                                | Client，可抽成共享核心            | 复用 offset 拼接与快照对账；外层增加实例、任务/生成标识、快照版本和订阅生命周期校验。                                                                                          |
-| `components/*`、`composables/visualization/*`、`composables/input/*`                            | Client                            | 保留渲染、输入、布局与平台交互。附件元数据/预处理可在客户端形成，权威资产注册与上游请求编译由服务端完成。                                                                      |
+| 领域 | 当前所有者与接线 |
+| --- | --- |
+| 会话树及持久化 | [会话仓储](../../src/backend/chat/repository.ts)持有 SQLite 写入、版本与回执，窗口读取会话投影。 |
+| 上下文编译 | [后台上下文运行时](../../src/backend/chat/context-runtime.ts)执行管道、宏与各来源装配，也为窗口提供预览。 |
+| 生成、取消与重连 | [后台生成运行时](../../src/backend/chat/generation-runtime.ts)持有任务与事件，[窗口观察器](../../src/tools/llm-chat/services/backendGenerationObserver.ts)负责续读。 |
+| 工具、子 Agent 与审批 | 后台域持有目录、审批、执行和任务历史，范围见[后台业务说明](../../src/backend/README.md)。 |
+| 输入、展示与布局 | Renderer 持有输入交互、草稿和阅读状态，将会话及目标节点等身份随命令提交。 |
 
 ### 4.2 渠道管理迁移范围
 
@@ -352,7 +341,7 @@ export interface ChatBackend {
 
 ## 7. 宿主、进程协作与分发
 
-目标为双桌面托管同一 Bun 后台。Tauri 与 Electron 已管理同一 Bun Worker 入口和业务协议，当前运行时为 `0.25.0-bun-worker`。Electron 分发包的 Bun/Worker 位于 `resources/background-runtime/`；原生图片模块与 tokenizer 资产从明确的 ASAR 解包目录访问。以下服务网关与跨平台进程保护约定继续按阶段落实，当前实现范围见第 1.1 节。
+目标为双桌面托管同一 Bun 后台。Tauri 与 Electron 已管理同一 Bun Worker 入口和业务协议。运行时版本以[源码常量](../../src/background-runtime/runtime-version.ts)为准。Electron 分发包的 Bun/Worker 位于 `resources/background-runtime/`；原生图片模块与 tokenizer 资产从明确的 ASAR 解包目录访问。以下服务网关与跨平台进程保护约定继续按阶段落实，当前实现范围见第 1.1 节。
 
 ### 7.1 Bun 独立后台的生命周期
 
@@ -412,30 +401,17 @@ Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主�
 
 ## 9. 渐进实施路线与待定项
 
-以下阶段按依赖顺序推进。渠道实施任务在[后台运行时迁移清单](../Plan/llm-channel-backend-runtime-plan.md)维护；聊天和远端阶段在本文保留架构约束，具体施工计划另行维护。
-
 ### Phase 1：渠道后台完整执行
 
-- 以现有 Bun Worker 和共享核心为起点，交接渠道配置、凭据、Key 状态与配置版本，保留持久化格式。
-- 后台接管候选、路由、请求、失败回退、预算、取消、超时和执行记录；客户端保留配置编辑、流式呈现与人工干预。
-- 沿现有消费者逐项迁移调用门面，核对真实上游流式请求、取消、代理/TLS 与 Inspector，按实际依赖收敛旧 proxy。
+已交付桌面渠道配置、Key 状态、模型路由与模型调用任务。Windows／Linux 及带鉴权真实上游的记录见[渠道后台施工](./llm-channel-backend-runtime-plan.md)。
 
 ### Phase 2：双桌面统一 Bun 后台
 
-- 复用 Electron 的上下文与模型服务，抽离 utility process 的消息通道和宿主依赖，迁入可共享业务模块；为 Tauri / Electron 提供各自平台适配器。
-- 两端接入同一 Bun 业务运行时，交接既有能力后再切换启动入口并清理被替代的路径。当前运行时加 bundle 的交付方式继续服务于迁移。
-- 双桌面 Bun 已共用 Node 上游传输与文件展开，宿主提供系统代理/PAC 解析；桌面 `common.ts` 通过短 RPC 接入同一后台网络服务，旧 Rust LLM 本地代理已清理。
-- 在真实双桌面环境核对就绪、流式与取消、已有上下文和模型能力、异常退出及应用退出回收；补齐各平台启动和资源布局验证。
+Tauri 与 Electron 已共用 Bun Worker、上下文服务和上游传输，系统代理解析、资源布局和原生能力由各宿主适配。其余平台、安装和生命周期的验证以[桌面验收](./electron-feature-gap-execution.md)为准。
 
 ### Phase 3：聊天与 Agent 任务迁移
 
-2026-11-07 已启动包含工具系统管理器本体的整体后端重构。工具注册、工厂、生命周期、执行与上下文扩展随聊天一并交接；前端持有展示与客户端投影。首批后台工具核心、双宿主 RPC 和三个工具服务已接线，46 个内置工具的展示注册已独立，后台服务先加载可用配置再启动，上下文扩展纳入统一调用租约；全局目录、工具执行和基础审批已切后台任务；主聊天循环、动态装配和 Agent 权威仓储继续迁移。施工断点见[实施记录](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。
-
-内置工具按核心能力与实际依赖选择：优先工具管理器、文件安全编辑、受管进程／Shell／脚本和聊天上下文服务；筛选、批量替换等专项工具暂缓。已接入的三个工具保留，后续暂停外围功能扩展。统一切换时，暂缓服务退出旧前端执行入口；Agent 工具目录由后台投影。具体分组见[施工范围](../Plan/chat-agent-tool-runtime-backend-rebuild.md#11-内置工具取舍2026-11-07-调整)。
-
-- 迁移会话权威状态、上下文管道、宏、Agent/工具编排，复用后台渠道服务；交接 Agent、世界书、资产等编辑入口的写入责任。
-- 落实自包含命令、操作记录、任务终态、事件缓冲、一致快照与重连对账，客户端刷新或销毁后由后台继续执行已接受任务。
-- 后台退出后恢复可见记录和中断状态，按具体任务能力提供执行恢复；保留上游结果待确认与工具副作用的处理边界。
+已交付会话权威仓储、生成与上下文管道，以及后台工具目录、持久任务、子 Agent 和审批。窗口可通过快照和事件游标重连，后台重启后按领域恢复终态或标记中断。剩余平台验证和暂缓的外围工具见[后台重构交付范围](./chat-agent-tool-runtime-backend-rebuild.md#4-本轮交付范围与后续安排)。
 
 ### Phase 4：自包含交付、无头部署与远程接入
 

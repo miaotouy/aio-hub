@@ -9,7 +9,7 @@
   - [Knowledge 设置与文档导入交互补完计划（已归档）](./Archived/knowledge-base-settings-and-import-interaction-plan.md)
   - [Knowledge 架构说明](../../ARCHITECTURE.md)
   - [Recall 架构说明](../../../recall/ARCHITECTURE.md)
-  - [模型身份与 Embedding 空间设计](../../../../../docs/design/model-identity-and-embedding-space-design.md)
+  - [模型身份与 Embedding 空间设计](../../../../../docs/Plan/model-identity-and-embedding-space-design.md)
 
 ## 1. 文档目的
 

@@ -1,6 +1,8 @@
 # 移动端 LLM 模型检查交互设计
 
-> 状态：首批实现完成
+> 状态：首版已实施。渠道编辑器内可打开独立任务页，使用编辑中的渠道配置执行单模型或批量检查，支持停止、失败筛选和结果详情。图片、音频检查保留费用确认。
+>
+> 实现入口：[渠道编辑器](../../mobile/src/tools/llm-api/components/ProfileEditor.vue)、[模型检查任务页](../../mobile/src/tools/llm-api/components/probe/ModelProbeTaskPage.vue)和[检查状态管理](../../mobile/src/tools/llm-api/composables/useModelProbe.ts)。
 >
 > 日期：2026-07-16
 >
@@ -330,7 +332,7 @@ mobile/src/tools/llm-api/
 
 ## 12. 首批范围与后续范围
 
-### 首批必须实现
+### 首版范围
 
 - 单模型和批量检查。
 - 搜索、全选、可检查筛选和结果筛选。
@@ -374,7 +376,7 @@ mobile/src/tools/llm-api/
 - 触控目标、对比度、屏幕阅读器标签和动态播报满足移动端基本可访问性要求。
 - 深色、浅色和用户自定义主题下均使用项目 token，不出现固定白底或黑底。
 
-## 14. 实现顺序建议
+## 14. 首版施工顺序记录
 
 1. 先完成移动端 Probe Service、快照、取消和自动化测试。
 2. 再完成 `useModelProbe` 状态机与无 UI 单测。

@@ -1,6 +1,6 @@
-# AHK Automator — 独立插件设计草案
+# AHK Automator 独立插件实施记录与后续设计
 
-> **状态**: Draft  
+> 状态：独立 Windows Sidecar 已实施。脚本执行与暂停、视觉资产拾取、基础录制与拖拽回放、AI 精炼和 OCR 后处理已有实现。详细进展见插件 [README](../../plugins/aiohub-ahk-automator/README.md)。
 > **核心理念**: 录制 → AI 精炼 → 人微调
 > **定位**: 独立 AHK 自动化插件（与主应用内置的 Window Automator 并存）
 
@@ -20,15 +20,15 @@
 
 **结论**：以 AHK v2 为编排语言，利用 AI 对 AHK 的天然熟悉度，通过"操作录制"解决坐标来源问题，形成三阶段渐进精炼流水线。作为独立插件（`ahk-automator`）发布，不影响主应用内置的 `window-automator`。
 
-### 1.1 基础架构依赖
+### 1.1 立项时的基础架构依赖
 
-本设计建立在以下已确认的前置支撑之上：
+以下是立项时评估的宿主能力。当前插件入口与交付范围见第 9 节。
 
-- **插件侧独立 Sidecar**：AHK Automator 作为独立插件拥有自己的 Rust Sidecar 进程，由主应用通过 [`sidecar_plugin_manager.rs`](src-tauri/src/commands/sidecar_plugin_manager.rs) 的 `sidecar_spawn_resident` spawn。该 Sidecar 负责与 Windows API 交互、OCR 调用中转、全局输入 hook、AHK 进程管理。前端通过 JSON-RPC 与 Sidecar 通信。
-- **OCR 多引擎能力**：集成 Windows OCR（系统级，代码在 [`ocr.rs`](src-tauri/src/commands/ocr.rs) 可直接搬入插件侧）和 PaddleOCR（已是完整独立 Sidecar 插件，见 [`plugins/aiohub-paddle-ocr/`](plugins/aiohub-paddle-ocr/manifest.json)，通过 Broker 转发协议调用），供运行时脚本或截图拾取器调用。
-- **原子操作层**：插件 Sidecar 暴露一组底层 Windows 操作。现有 7 个命令（`get_windows` / `get_pixel` / `capture_window` / `send_click` / `send_key` 等）已在 [`window_automator.rs`](src-tauri/src/commands/window_automator.rs) 实现，将整体搬入插件侧，不再走 Tauri invoke，改为 Sidecar 内部直接调用。
-- **插件化发布路径**：遵循 [`paddle-ocr`](plugins/aiohub-paddle-ocr/manifest.json) 已踩通的完整模式——`manifest.json` + `sidecar.resident` + `methods` + `contributions` + `ui.component`。AHK Automator 的 manifest 对外暴露管家式方法（第 7.2 节），贡献点注册为自动化引擎。
-- **现有可复用资产**：截图拾取器前端交互（[`useScreenshotPicker.ts`](src/tools/window-automator/composables/useScreenshotPicker.ts)）、窗口绑定逻辑（[`useWindowBinding.ts`](src/tools/window-automator/composables/useWindowBinding.ts)）、方案持久化（`useFlowPersistence.ts`）均可直接复用。
+- **插件侧独立 Sidecar**：AHK Automator 作为独立插件拥有自己的 Rust Sidecar 进程，由主应用通过 [`sidecar_plugin_manager.rs`](../../src-tauri/src/commands/sidecar_plugin_manager.rs) 的 `sidecar_spawn_resident` spawn。该 Sidecar 负责与 Windows API 交互、OCR 调用中转、全局输入 hook、AHK 进程管理。前端通过 JSON-RPC 与 Sidecar 通信。
+- **OCR 多引擎能力**：集成 Windows OCR（系统级，代码在 [`ocr.rs`](../../src-tauri/src/commands/ocr.rs) 可直接搬入插件侧）和 PaddleOCR（已是完整独立 Sidecar 插件，见 [`plugins/aiohub-paddle-ocr/`](../../plugins/aiohub-paddle-ocr/manifest.json)，通过 Broker 转发协议调用），供运行时脚本或截图拾取器调用。
+- **原子操作层**：插件 Sidecar 暴露一组底层 Windows 操作。现有 7 个命令（`get_windows` / `get_pixel` / `capture_window` / `send_click` / `send_key` 等）已在 [`window_automator.rs`](../../src-tauri/src/commands/window_automator.rs) 实现，将整体搬入插件侧，不再走 Tauri invoke，改为 Sidecar 内部直接调用。
+- **插件化发布路径**：遵循 [`paddle-ocr`](../../plugins/aiohub-paddle-ocr/manifest.json) 已踩通的完整模式——`manifest.json` + `sidecar.resident` + `methods` + `contributions` + `ui.component`。AHK Automator 的 manifest 对外暴露管家式方法（第 7.2 节），贡献点注册为自动化引擎。
+- **现有可复用资产**：截图拾取器前端交互（[`useScreenshotPicker.ts`](../../src/tools/window-automator/composables/useScreenshotPicker.ts)）、窗口绑定逻辑（[`useWindowBinding.ts`](../../src/tools/window-automator/composables/useWindowBinding.ts)）、方案持久化（`useFlowPersistence.ts`）均可直接复用。
 
 ---
 
@@ -165,7 +165,7 @@ interface TodoItem {
 - 运行时日志面板（`AIO.Log()` 输出实时渲染）
 - 变量监控面板（`AIO.SetVar()` 更新实时显示）
 
-### 3.2 可视化视图（辅助，只读 + 坐标微调）
+### 3.2 可视化视图（候选，只读 + 坐标微调）
 
 轻量的步骤卡片视图，角色定位为 **可视化辅助**，而非主要编辑工具：
 
@@ -657,7 +657,11 @@ impl Recorder {
 
 ---
 
-## 9. 实施优先级
+## 9. 交付范围与后续
+
+现有插件包含[录制器](../../plugins/aiohub-ahk-automator/src/recorder.rs)、[脚本编辑器](../../plugins/aiohub-ahk-automator/src/ui/components/ScriptEditor.vue)、[精炼对话框](../../plugins/aiohub-ahk-automator/src/ui/components/RefineDialog.vue)和[流程设计器](../../plugins/aiohub-ahk-automator/src/ui/views/FlowDesignerView.vue)。流程设计器可编排动作并生成脚本。录制步骤的时间轴、逐步预览和从 AHK 反解析的只读视图仍待做。原生录制和回放的实机状态以[插件施工记录](../../plugins/aiohub-ahk-automator/ahk-automator-plugin-implementation.md)为准。
+
+以下保留首期路线，交互细项以插件实现为准。
 
 ```
 Phase 1: AHK 引擎 + Runtime Library          ← 基础能力
@@ -701,7 +705,7 @@ Phase 4: AI 精炼管道                          ← 内联 LLM 协作
 ## 10. 开放问题
 
 1. **AHK v2 的分发**：AutoHotkey64.exe 大约 1.5MB，打包进插件 resources 中。是否需要支持用户自带 AHK 安装？ - 我觉得这个大小无所谓，隔壁的ocr插件包含几十M的模型
-2. **AHK stdin 非阻塞读取**：具体实现方式需要验证。AHK v2 的 `FileOpen("*", "r")` 能否做到？否则走信号文件（方案 A，见第 5.3 节）。 - 正式开工之前先做小测，锁定通信方案后再进入 Phase 1 开发
+2. **控制通道**：当前暂停、恢复、停止沿用信号文件，执行状态通过 stdout 回报。stdin 路线留作研究备选。
 3. **录制精度**：高 DPI 下的坐标转换、多显示器环境的处理。- 同上做个小测
 4. **脚本安全**：AHK 脚本可以执行任意操作，是否需要沙箱或权限限制？（初步结论：不需要，桌面应用用户自己负责） - 做一点简单的判断和提示吧
 5. **可视化视图解析**：AHK 脚本 → 步骤流程图的只读映射，解析到什么深度？线性步骤 + 循环体识别 + if 分支就够了？ - 先做简单的，后续有需要再扩展能力

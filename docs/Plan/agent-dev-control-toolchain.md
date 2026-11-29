@@ -1,6 +1,6 @@
 # Agent 开发界面控制工具链
 
-> 状态：第一阶段已实施；第二、三阶段按需要扩展  
+> 状态：日常控制已实施。Windows Tauri、Electron 与 Ubuntu 已有开发控制入口，各宿主可用操作见指南。后续扩展随实际调试需求安排。
 > 日期：2026-10-13  
 > 范围：桌面端日常开发，以 Windows / WebView2 为首期运行环境
 > 使用入口：[开发界面控制指南](../guide/dev-control.md)
@@ -242,7 +242,7 @@ CDP 能求值页面脚本。在 Tauri 中，这也可能触达页面本来拥有
 
 ## 7. 实施顺序
 
-### 第一阶段：日常可用闭环
+### 第一阶段：日常可用闭环（已实施）
 
 实现 `--agent` 启动配置、实例发现、窗口选择、`inspect`、`click`、`fill`、`press`、`wait`、`screenshot`、`observe` 和批量 JSON 命令。开发桥仅提供身份、就绪与路由。
 
@@ -271,7 +271,7 @@ src/dev/control/
 
 需要原生对话框时复用已有 Windows helper；需要持续事件流时增加常驻会话；需要 MCP 时包装同一协议。移动端与 macOS / Linux 的调试传输按平台提供单独适配。
 
-## 8. 最值得先做的切片
+## 8. 首期交付切片
 
 优先交付“一条命令启动可控制开发实例，一次 observe 返回真实界面结构与 PNG”的切片，再加入点击和输入。用主窗口与一个分离窗口确认目标选择，分别确认 HMR 和 `dev:static` 入口。
 
@@ -286,7 +286,7 @@ src/dev/control/
 - Playwright 的 Auto-waiting 文档：说明 locator 操作的唯一性、可见性、稳定性、遮挡和 enabled 检查。
 - Playwright Locator 文档：ARIA snapshot 可表达界面结构；具体参数和版本实施时选用公开稳定 API。
 
-仓库依据见第 2 节。第一阶段已由 `scripts/dev-control/` 与 `src/dev/control/` 实现。当前观察快照使用有界 DOM 摘要，返回 `data-testid` 或 CSS locator，语义定位由调用方显式指定。`state` 与 `action` 已提供注册机制，首期内置 `ui` 和 `capabilities` 两个状态 scope。
+第一阶段由 [Dev Control CLI](../../scripts/dev-control/cli.ts)与[开发桥](../../src/dev/control/bridge.ts)实现，使用有界 DOM 摘要、`data-testid` 或 CSS locator，支持状态 scope 和应用动作。Electron 接线见[宿主入口](../../electron/dev-control.ts)，Linux 会话适配见[嵌入式连接](../../scripts/dev-control/embedded.ts)。
 
 实施补充：
 

@@ -5,7 +5,7 @@
 > 状态：阶段 1.1—1.2 已完成，1.3 桌面渠道请求、回退、诊断及带鉴权真实外部上游验收已完成；阶段 2 Windows / Linux 双桌面共用 Bun 后台、网络与安装资源已完成验证，Linux Tauri 原应用身份的正式 Debian 安装、桌面入口和就地资源更新已验收；macOS 待设备；2026-11-13 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
-> 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
+> 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](./llm-chat-embedded-bun-cs-architecture.md)
 
 ## 目标
 
@@ -84,7 +84,7 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [x] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
 - [x] 使用获授权的真实外部上游核对带鉴权流式结果、流中取消、Inspector、回退顺序和执行记录。消费者交接与旧 proxy 清理已完成；代理/TLS 的 transport 边界沿既有 Windows／Linux fixture 验证，当前授权渠道为 HTTP loopback，TLS 不适用。
 
-**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/prepareInput/writeInput/releaseInput/submit/read/readDiagnostics/readOutput/cancel/release/list`。Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、同步图片/语音生成与视频/音乐任务可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/prepareInput/writeInput/releaseInput/submit/read/readDiagnostics/readOutput/cancel/release/list`。Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、同步图片/语音生成与视频/音乐任务可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](./llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
 
 `useLlmRequest` 的桌面普通 messages Chat 已切换到后台任务客户端，接回流式、推理与响应分段回调；Inspector 与请求快照通过独立的有界脱敏诊断链路回放。显式逐 Key 探测提交已保存 Key 的哈希引用，由后台校验并选取。提交回执不确定时使用原标识对账，连接中断保留任务引用，Worker 更换后停止自动重发。独立 Embedding 的 `callEmbeddingApi` 门面也已交给后台任务客户端，物理渠道维度探测可使用尚未录入的模型 ID，后台在固定配置快照内创建临时路由；渠道配置保持原样。统一模型请求的 Rerank 也已接入后台，通过共享协议发出真实 HTTP 请求，返回结构化排序、原文档索引及尝试归因；支持物理渠道与虚拟主备。设置页的直接 Chat、Embedding 与 Rerank 探测已通过临时配置引用接入同一后台，支持未保存/禁用渠道、显式 Key 与端点覆盖；草稿独立于已保存配置及常规 Key 轮询状态。`callDecisionApi` 与统一模型请求的结构化决策已交给后台，支持 TypeSafe / OpenRouter、同协议虚拟主备及结构化结果归因；显式协议/Key 调用和设置页决策探测使用隔离草稿。仲裁状态机与审批授权沿用当前消费者。模型列表获取与设置页列表探测已使用独立 `models` 任务，空模型渠道草稿可直接查询，后台持有请求与诊断；模型身份与能力元数据沿用前端导入流程。同步图片/语音探测已复用草稿路径，并保留昂贵媒体请求的显式确认。专用语音转写已复用同一后台模型任务，使用独立 `transcription` 路由与共享 multipart 协议，支持物理/虚拟绑定及文件引用。Suno / MiniMax 音乐生成及 MiniMax 翻唱预处理已进入同一后台任务。媒体终态结果已支持任务级有界分块传输，大图片与二进制音频通过引用交接，客户端取完后释放任务；Responses 重放数据保持原样。同步图片与语音生成已接入 ports 注入的共享执行器，保留 OpenAI 编辑/遮罩、OpenRouter、Gemini、SiliconFlow、xAI 及二进制 TTS 协议；虚拟 image/audio 按现有候选策略回退。媒体工具的队列、会话持久化和结果资产导入仍由现有消费者持有。视频创建、轮询、结果下载与进度也已交给后台，支持 OpenAI、OpenRouter、Ark、Agnes 与 Gemini；上游接受任务后固定物理渠道，创建前的可重试失败沿用候选策略。Suno 保留全部音频、视频和封面结果；MiniMax 保留歌词生成、器乐、单步/特征翻唱和 hex/URL 音频。MiniMax 成功生成歌词后固定当前成员，后续合成失败停止。工具的翻唱预处理按显式 `musicAction` 提交绑定与音频来源，结果经 `musicCoverPreprocess` 返回；源标识、有效期和表单回填仍在工具消费者中维护。
 
@@ -112,13 +112,13 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 
 依赖阶段 1、2 的渠道执行入口和共用运行时。后续迁移会话权威状态、上下文管道和 Agent/工具编排，补齐任务记录、事件缓冲、快照与重连对账。窗口断开后任务由后台持有；后台退出后先恢复可见记录及中断状态，再按具体任务能力恢复执行。
 
-详细约束见 [C/S 设计第 4—6 节及 Phase 3](../design/llm-chat-embedded-bun-cs-architecture.md#phase-3-聊天与-agent-任务迁移)，施工任务在对应阶段另立清单。
+详细约束见 [C/S 设计第 4—6 节及 Phase 3](./llm-chat-embedded-bun-cs-architecture.md#phase-3-聊天与-agent-任务迁移)，施工任务在对应阶段另立清单。
 
 ### 4. 自包含交付、无头部署与远程接入（后续阶段）
 
 业务迁移后完善 Bun compile 自包含产物，桌面托管与无头启动装配同一后台入口、业务模块及各自宿主适配器。先明确原生组件依赖、平台能力组合和 Dedicated 数据根目录，完成无 GUI 启动，再接远程鉴权、设备授权与多客户端。
 
-详细约束见 [C/S 设计第 7—9 节及 Phase 4](../design/llm-chat-embedded-bun-cs-architecture.md#phase-4-自包含交付、无头部署与远程接入)。原生扩展、共享库、辅助进程和静态 Web UI 按实际交付需求列明。
+详细约束见 [C/S 设计第 7—9 节及 Phase 4](./llm-chat-embedded-bun-cs-architecture.md#phase-4-自包含交付、无头部署与远程接入)。原生扩展、共享库、辅助进程和静态 Web UI 按实际交付需求列明。
 
 ## 迁移边界
 

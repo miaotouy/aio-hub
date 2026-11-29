@@ -1,15 +1,17 @@
 # WebView2 瓶颈与引擎迁移调查报告
 
-**状态**: RFC (Request for Comments)  
+**状态**：Electron 迁移已实施，双桌面共享 Bun 后台已接入。本文保留选型依据和 PoC 数据，现行收口见实施清单。\
 **创建日期**: 2025-05-20  
-**更新日期**: 2026-10-27\
+**更新日期**：2026-11-29（补记实施状态，PoC 数据沿用原日期）\
 **作者**: 咕咕
 
 ---
 
-## 1. 问题陈述
+## 1. 当前落点与调查背景
 
-WebView2 的不可控性已成为功能设计和开发的主要瓶颈之一。除此之外，当前架构还存在一个更基础的运行时边界问题：Agent 逻辑实际运行在前端渲染进程中，生命周期与渲染窗口绑定，无法作为独立、长期运行的服务存在。本文档记录当前已知的痛点、可选方案的技术评估，以及后续调查方向；后续方案不仅要解决渲染引擎问题，还必须提供一个后端 JavaScript 运行时，将 后台 JS 运行时与 UI 渲染运行时解耦。
+Electron 已接入桌面工作台、宿主桥、插件及原生能力。Tauri 和 Electron 现共用 Bun 后台持有渠道、聊天、Agent 和工具任务。后端通信从早期的 Node utility 试验走到由两宿主管理的独立 Bun Worker。隐藏后台 WebView、CEF 等路线保留为选型记录。
+
+现行任务见[Electron 迁移总纲](./electron-migration-master-plan.md)、[Electron 剩余功能与验收](./electron-feature-gap-execution.md)和[Bun 后台计划](./llm-chat-embedded-bun-cs-architecture.md)。以下关于 WebView2 卡顿、旧 Rust 代理和 Agent 依附渲染窗口的描述均以调查时的实现为背景。
 
 ---
 
@@ -19,7 +21,7 @@ WebView2 的不可控性已成为功能设计和开发的主要瓶颈之一。�
 
 - 早期真实长会话曾出现超过 2GB 的进程组占用，历史采样与数据边界见第 5 节。
 - 2026-10-25 至 27 日的真实 WebView2 采样通过 CDP 触发诊断 GC、采集堆快照，并定位和修复了前端响应式代理缓存保留；渲染器与对象生命周期同样影响内存。
-- 2026-10-27 的 Electron 45 同产物复测显示静态首屏改善，主线程堆与 Electron 39 接近；整会话、Worker 和原生进程组仍需独立对照。详见[富文本性能计划](../../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md)及第 5.3 节。
+- 2026-10-27 的 Electron 45 同产物复测显示静态首屏改善，主线程堆与 Electron 39 接近；整会话、Worker 和原生进程组仍需独立对照。详见[富文本性能计划](../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md)及第 5.3 节。
 
 ### 2.2. Rust 代理是 WebView2 限制的 workaround
 
@@ -168,7 +170,7 @@ OpenCode 迁移前已采用 TypeScript 客户端—服务端架构，Agent 循�
 
 **关键发现**：
 
-1. **knowledge 是最复杂的模块**：4 个检索引擎（163KB 代码）包含 HNSW 索引、SVD 分解、残差挖掘等高级算法，且依赖 rayon 并行计算保障实时性能。强烈建议保留为 native addon（napi-rs）。详见 [附录 B](./appendix-knowledge-base-analysis.md)。
+1. **knowledge 是最复杂的模块**：4 个检索引擎（163KB 代码）包含 HNSW 索引、SVD 分解、残差挖掘等高级算法，且依赖 rayon 并行计算保障实时性能。强烈建议保留为 native addon（napi-rs）。详见 [附录 B](../design/地基迁移调查/appendix-knowledge-base-analysis.md)。
 
 2. **dir_search 是性能王牌**：多线程并行遍历 + 正则匹配 + 有界 channel 背压机制，这套架构在 Node.js 中很难复刻到同等性能。建议保留为 native addon 或 sidecar。
 
@@ -486,7 +488,7 @@ WebView2 侧最大的进程是渲染进程（WS 226MB / Private 293MB）和 brow
 
 ### 5.1. Electron 续测（2026-10-14）
 
-在现有 PoC 上继续验证后台运行时、多窗口、文件协议、网络和 Native Addon。环境为 Windows 10 19045，实际运行 Electron 39.8.10 / Node 22.22.1。最终常规运行 **15 项通过，1 项主动崩溃测试默认跳过**，详细方法与证据见 [附录 C：Electron PoC 续测记录](./appendix-electron-poc-followup.md)。
+在现有 PoC 上继续验证后台运行时、多窗口、文件协议、网络和 Native Addon。环境为 Windows 10 19045，实际运行 Electron 39.8.10 / Node 22.22.1。最终常规运行 **15 项通过，1 项主动崩溃测试默认跳过**，详细方法与证据见 [附录 C：Electron PoC 续测记录](../design/地基迁移调查/appendix-electron-poc-followup.md)。
 
 | 调查项               | 本轮结果                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -515,7 +517,7 @@ WebView2 侧最大的进程是渲染进程（WS 226MB / Private 293MB）和 brow
 | 再浏览三轮并等待 5 秒 | 1462.6 | 1469.3 |
 | 路由刷新、重新浏览并等待 5 秒 | 1519.1 | 1519.9 |
 
-采用真实显示窗口、同一前端产物和四进程合计采样。WebView2 尚待使用同一隔离样本补测；本表暂作为 Electron 单侧结果。正文有 1 处表情包引用需核对原 Agent 资产映射，详细方法、边界与证据见[附录 C 第 10 节](./appendix-electron-poc-followup.md#10-真实长会话与附件回放2026-10-14)。
+采用真实显示窗口、同一前端产物和四进程合计采样。WebView2 尚待使用同一隔离样本补测；本表暂作为 Electron 单侧结果。正文有 1 处表情包引用需核对原 Agent 资产映射，详细方法、边界与证据见[附录 C 第 10 节](../design/地基迁移调查/appendix-electron-poc-followup.md#10-真实长会话与附件回放2026-10-14)。
 
 ### 5.3. Electron 45 同产物富文本复测（2026-10-27）
 
@@ -539,11 +541,11 @@ WebView2 侧最大的进程是渲染进程（WS 226MB / Private 293MB）和 brow
 - 多代码围栏静态首屏仍约 1.03 秒；Mermaid 流式仍有长任务（单周期累计 203 → 226 ms），跨空行列表完成上界为 134.4 → 175.9 ms。迁移实施继续处理渲染器热点与尾部调度。
 - 本轮验证范围为富文本组件。第 5.1 节的网络、后台生命周期、系统信息与 Native Addon，第 5.2 节的真实会话回放，以及旧版打包数据继续标注原测试版本；Electron 45 的相关专项待续测，`nodejieba` 需按目标 ABI 重建并验证加载。
 
-详细采样、回收数据与复现入口见[富文本性能计划](../../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)及[附录 C 第 11 节](./appendix-electron-poc-followup.md#11-electron-45-升级与富文本对照2026-10-27)。
+详细采样、回收数据与复现入口见[富文本性能计划](../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)及[附录 C 第 11 节](../design/地基迁移调查/appendix-electron-poc-followup.md#11-electron-45-升级与富文本对照2026-10-27)。
 
 ---
 
-## 6. 建议的执行策略
+## 6. 当时建议的执行策略
 
 ### Phase 0：解耦准备（现在就能做，零风险）
 
@@ -577,7 +579,7 @@ export async function callBackend(cmd: string, args: any) {
 - 新增 `sub-agent` 工具，提供 `list_available_agents` 与 `ask` 方法；
 - `ask` 使用独立聊天会话承载子任务，支持通过 `conversationId` 继续追问，并在调用结束后恢复主会话；
 - 工具本身保持通用，后续可复用到定时作业、后台同步、协议适配和其他脱离 UI 的 JavaScript 任务。
-- 后台任务的可观察性、调度 Agent 的最近操作摘要、用户追加指导和消息来源设计见 [后台 Agent 可观测性与人工介入设计](../../../src/tools/sub-agent/docs/Plan/background-agent-observability-and-intervention.md)。
+- 后台任务的可观察性、调度 Agent 的最近操作摘要、用户追加指导和消息来源设计见 [后台 Agent 可观测性与人工介入设计](../../src/tools/sub-agent/docs/Plan/background-agent-observability-and-intervention.md)。
 
 验证通过后再进入 Electron + Node.js 后台运行时 PoC：
 
@@ -617,7 +619,9 @@ export async function callBackend(cmd: string, args: any) {
 
 ---
 
-## 7. 待进一步调查的问题
+## 7. 调查阶段的任务记录
+
+本节保留调查时的勾选状态。后续实现已覆盖桌面宿主、类型化后台协议、任务重连和部分原生领域。当前待办以[现行验收](./electron-feature-gap-execution.md)为准。
 
 ### 7.1. 方案 E (Tauri + CEF) 验证任务
 
@@ -664,7 +668,7 @@ export async function callBackend(cmd: string, args: any) {
 
 ### 7.4. 已完成
 
-- [x] ~~调查 `web_distillery` 模块的迁移影响~~ → 见 [附录 A](./appendix-web-distillery-analysis.md)
+- [x] ~~调查 `web_distillery` 模块的迁移影响~~ → 见 [附录 A](../design/地基迁移调查/appendix-web-distillery-analysis.md)
 - [x] ~~调查 CEF-RS 生态现状~~ → 见 [方案 E](#45-方案-etauri--cef双轨发布渲染引擎专项方案)
 
 ---
@@ -685,12 +689,12 @@ export async function callBackend(cmd: string, args: any) {
 
 | 编号                                            | 标题                            | 状态   | 说明                                                           |
 | ----------------------------------------------- | ------------------------------- | ------- | -------------------------------------------------------------- |
-| [附录 A](./appendix-web-distillery-analysis.md) | web_distillery 模块迁移影响分析 | ✅ 完成 | 确认为最适合作为迁移 PoC 切入点的模块                          |
-| [附录 B](./appendix-knowledge-base-analysis.md) | knowledge 模块迁移影响分析      | ✅ 完成 | 确认为必须保留 Rust 的核心模块，推荐 napi-rs Native Addon 方案 |
+| [附录 A](../design/地基迁移调查/appendix-web-distillery-analysis.md) | web_distillery 模块迁移影响分析 | ✅ 完成 | 确认为最适合作为迁移 PoC 切入点的模块                          |
+| [附录 B](../design/地基迁移调查/appendix-knowledge-base-analysis.md) | knowledge 模块迁移影响分析      | ✅ 完成 | 确认为必须保留 Rust 的核心模块，推荐 napi-rs Native Addon 方案 |
 
 ---
 
-附录 C：[Electron PoC 续测记录](./appendix-electron-poc-followup.md)，涵盖 2026-10-14 的后台生命周期、多窗口、文件协议、网络、系统信息、分词与真实会话回放，以及 2026-10-27 的 Electron 45 升级、富文本同产物对照和组件回收复查。
+附录 C：[Electron PoC 续测记录](../design/地基迁移调查/appendix-electron-poc-followup.md)，涵盖 2026-10-14 的后台生命周期、多窗口、文件协议、网络、系统信息、分词与真实会话回放，以及 2026-10-27 的 Electron 45 升级、富文本同产物对照和组件回收复查。
 
 ## 10. 变更日志
 

@@ -1,6 +1,7 @@
 # 模型身份与 Embedding 空间设计
 
-- **状态**：实施中（阶段 A-C 已完成；阶段 D 已完成缓存契约升级，兼容探针与报告待实施）
+- **状态**：阶段 A–C 已实施。阶段 D 已升级 Embedding 测试场缓存，空间兼容探针、报告和确认别名留待实施。
+- **实现入口**：[共享模型身份](../../packages/llm-core/src/model-identity/index.ts)、[Embedding 空间匹配](../../packages/llm-core/src/model-identity/embedding-space.ts)、[Knowledge 查询](../../src/backend/knowledge/search.ts)和[向量索引配置](../../src/tools/knowledge-base/components/KnowledgeVectorDialog.vue)。
 - **创建日期**：2026-07-18
 - **适用范围**：桌面端与移动端渠道模型配置、模型发现、模型元数据、Embedding 调用、Embedding 测试场、Knowledge 语义索引
 - **明确不包含**：容灾组、自动跨渠道重试、负载均衡、渠道健康调度
@@ -16,7 +17,7 @@ AIO Hub 当前使用 `profileId:modelId` 表示一个可调用模型。这个值
 
 设计完成后仍由用户显式选择调用渠道。系统只识别和展示等价关系，不自动选择备用渠道。
 
-## 2. 现状调查
+## 2. 实施前的源码调查
 
 ### 2.1 渠道是持久化和调用边界
 
@@ -335,7 +336,7 @@ getEmbeddingSpaceId(descriptor: EmbeddingSpaceDescriptorV1): string;
 
 `listRoutesByCanonicalId` 只用于展示、人工选择和诊断，不执行自动路由。
 
-## 8. Knowledge 改造目标
+## 8. Knowledge 空间迁移
 
 ### 8.1 数据模型
 
@@ -451,7 +452,7 @@ embedding_route_key         用户当前明确选择的 profileId:modelId
 - 当前调用渠道。
 - 所选渠道是“同空间，仅切换调用渠道”还是“新空间，需要构建”。
 
-## 11. Embedding 空间兼容探针
+## 11. Embedding 空间兼容探针（待实施）
 
 ### 11.1 探针回答的问题
 

@@ -1,8 +1,8 @@
 # LLM 聊天斜杠命令与自定义装配种类系统设计 (Slash Command System Design)
 
-> 文档状态：RFC / Implementing  
+> 状态：桌面首版已实施。CodeMirror 和原生文本框已接入补全与执行，统一聚合系统命令及三层快捷操作，支持中英文别名和拼音检索。
 > 责任模块：`src/tools/llm-chat`  
-> 关联文档：[`docs/Plan/user-feedback-todo-plan-2026-09-30.md`](../Plan/user-feedback-todo-plan-2026-09-30.md)  
+> 关联文档：[`docs/Plan/user-feedback-todo-plan-2026-09-30.md`](./user-feedback-todo-plan-2026-09-30.md)\
 > 负责人：咕咕 (Architect)
 
 ---
@@ -281,14 +281,8 @@ if (context.isDetached) {
 
 ---
 
-## 6. 演进与落地计划
+## 6. 实现入口与走查场景
 
-1. **Phase 1 (中枢服务与三层聚合重构)**：
-   - 重构 [`src/tools/llm-chat/services/slashCommandService.ts`](../../src/tools/llm-chat/services/slashCommandService.ts)，实现上述原生系统动作注册表与三层快捷操作聚合。
-   - 支持中英文别名匹配与拼音首字母过滤。
-2. **Phase 2 (双编辑器接入与执行联动)**：
-   - 更新 `ChatCodeMirrorEditor.vue` 补全源，接入宏引擎执行与分离窗口代理。
-   - 完善 `ChatTextareaEditor.vue` 的轻量浮层定位与快捷键响应。
-3. **Phase 3 (实机走查与测试验证)**：
-   - 验证主窗口与分离窗口下的各种指令行为。
-   - 验证拼音输入法输入 `/ceshi` 时的上屏稳定性。
+- [命令服务](../../src/tools/llm-chat/services/slashCommandService.ts)提供系统动作、快捷操作聚合、过滤和排序。
+- [CodeMirror 输入框](../../src/tools/llm-chat/components/message-input/ChatCodeMirrorEditor.vue)通过补全源接入命令，[原生文本框](../../src/tools/llm-chat/components/message-input/ChatTextareaEditor.vue)使用独立的候选浮层，两者共用命令服务。
+- 后续出现交互回归时，按主窗口、分离窗口和输入法合成状态定位，检查候选确认、宏执行、分离窗口动作交接和拼音输入法上屏。

@@ -1,6 +1,6 @@
 # 消息渲染活动级别与离屏资源调度方案
 
-> 状态：提案（未实现）  
+> 状态：已按阅读范围交付历史消息和长富文本块回收。三档活动状态、统一资源协议与离屏流式暂停为按需候选。
 > 创建日期：2026-08-31  
 > 关联范围：`llm-chat`、`rich-text-renderer`
 
@@ -25,27 +25,13 @@
 - 不在第一阶段实现完整虚拟列表。
 - 不让正在生成的最后一条消息失去正确的高度、滚动范围或终稿能力。
 
-## 2. 当前基础与缺口
+## 2. 当前实现与剩余差距
 
-### 2.1 已有基础
+- [消息列表](../../src/tools/llm-chat/components/message/MessageList.vue)与[消息高度管理](../../src/tools/llm-chat/composables/ui/useMessageHeights.ts)负责阅读范围、离屏高度及滚动锚点。[消息正文](../../src/tools/llm-chat/components/message/MessageContent.vue)按阅读状态延迟挂载历史富文本。
+- 长富文本按块回收，离屏代码编辑器回收后可恢复查看状态，Mermaid 按阅读区域恢复缓存图表。源码落点与已有测量见[富文本性能计划](../../src/tools/rich-text-renderer/docs/Plan/performance-optimization-investigation.md)。
+- 当前策略优先释放历史消息的渲染树，流式尾部仍参与布局与跟底。`StreamController.setRenderActivity()` 与统一的富节点暂停协议保留在下文提案中，接入时机取决于新的离屏流式或媒体性能样本。
 
-| 现有能力           | 位置                                                                                    | 作用                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 可回放流式源       | [`useStreamingMessageSources.ts`](../../composables/chat/useStreamingMessageSources.ts) | 每个节点拥有独立 buffer、订阅 / 完成通知和延迟释放能力。                                      |
-| 渲染与持久化解耦   | [`useChatResponseHandler.ts`](../../composables/chat/useChatResponseHandler.ts)         | 实时 chunk 进入 `StreamSource`，节点内容以降频方式写入会话状态。                              |
-| 流式平滑与背压     | [`StreamController.ts`](../../../rich-text-renderer/core/StreamController.ts)           | 使用 `requestAnimationFrame` 消费语义块，并提供积压加速和紧急冲刷。                           |
-| 浏览器离屏渲染提示 | [`MessageList.vue`](../../components/message/MessageList.vue)                           | 对消息应用 `content-visibility: auto` 和 `contain-intrinsic-size`。                           |
-| 渲染配置冻结       | [`MessageContent.vue`](../../components/message/MessageContent.vue)                     | 使用 `IntersectionObserver`，仅在消息处于视口附近时更新思考规则和样式配置，避免大范围重渲染。 |
-| 滚动跟底意图       | [`MessageList.vue`](../../components/message/MessageList.vue)                           | 通过 `isNearBottom`、`shouldStickToBottom` 与 `ResizeObserver` 管理内容增长时的滚动。         |
-
-### 2.2 当前缺口
-
-1. `StreamController` 没有接收消息可见性，也没有 `suspend` / `resume` 生命周期；离屏时仍可继续申请 rAF 并触发 AST 更新。
-2. Mermaid、HTML 交互预览、视频、音频、Canvas 等重型节点没有统一的消息级暂停 / 恢复协议。
-3. 可见性定义分散：`MessageList` 负责 `content-visibility`，`MessageContent` 独立观察配置冻结，未来动态节点容易各自再建一套观察器。
-4. 最后一条消息当前强制 `content-visibility: visible`，这是保护流式高度和自动跟底的必要保守策略。
-
-## 3. 核心模型：Render Activity
+## 3. 候选模型：Render Activity
 
 每条消息的展示层拥有一个活动等级：
 
@@ -126,7 +112,7 @@ class StreamController implements ActivityAwareRenderUnit {
 - 大积压：将最新完整 buffer 作为一次可控更新输入 AST，并关闭无意义的逐字入场动画；
 - 已结束消息：直接进入终稿路径，避免重新播放打字机效果。
 
-## 5. 分阶段实施计划
+## 5. 原提案的实施顺序
 
 ### Phase 0：基线、可观测性与回归保护
 

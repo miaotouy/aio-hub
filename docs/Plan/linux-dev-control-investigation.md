@@ -1,6 +1,8 @@
 # Ubuntu 开发控制脚手架调查
 
-调查日期：2026-10-29。基线为 `2d516cf94`，环境与已完成的界面走查见[Ubuntu 虚拟机兼容性验证](../guide/ubuntu-vm-compatibility.md)。本文保留调查依据与实施取舍。Linux 控制闭环已接入当前工作区，实施结果见文末。
+> 状态：Ubuntu 开发控制闭环已实施。嵌入式 WebDriver 负责页面定位、状态和截图，GNOME 客体的真实鼠标、键盘与显示器截图由 `dev:vm input` 提供。
+>
+> 2026-10-29 的调查与走查环境见[Ubuntu 虚拟机兼容性验证](../guide/ubuntu-vm-compatibility.md)。日常命令与能力边界见[开发界面控制指南](../guide/dev-control.md)。
 
 ## 结论
 
@@ -36,7 +38,7 @@
 
 针对性的临时控件探测也确认了这项差异：按钮被覆盖层遮挡，命中检测返回覆盖层，WebDriver 点击仍触发按钮事件，事件的 `isTrusted` 为 `false`。探测结束后已移除临时控件，结果保存在 `.tmp/ubuntu-compat/scaffold-input-probe.json`。
 
-## 优先改进项
+## 调查时提出的改进项
 
 ### 1. 实例启动、身份与运行模式
 
@@ -96,7 +98,7 @@ Linux 适配需要保留正式入口的保护：
 - 安装策略：预先报告忽略的插件工作区缺失与锁文件解析差异；网络代理显式传入。依赖清理与系统升级保留独立操作，系统包升级继续由有 sudo 权限的维护流程处理。
 - Git 同步：保留脏工作区检查与 ff-only；同步前比较 guest 修改，自动清理仅限本次脚本明确创建的文件。local skill 中远端名称与跟踪关系已过时，后续改为查询当前 Git 配置。
 
-## 建议实施顺序
+## 当时采用的实施顺序
 
 1. **先打通重复探查闭环**：Ubuntu 内的实例启动 / 停止 / 状态、嵌入式连接、身份与前端桥、inspect / 安全截图 / eval；宿主机通过一个 SSH 包装调用。
 2. **接入主界面与设置操作**：复用既有批处理协议，补齐必要的确定性定位、动作前置检查、错误增量与会话恢复。
@@ -110,6 +112,6 @@ Linux 适配需要保留正式入口的保护：
 
 真实窗口验证了主页 / 设置跳转、遮挡拦截、单次点击、320 × 160 局部截图与敏感区域黑色遮罩、宿主截图回传和独立实例停止 / 重启。当前 Wayland 尺寸请求仍未生效，CLI 已返回 `WINDOW_RESIZE_UNCONFIRMED`；role / label、双击、修饰键和 press 保留显式能力边界。
 
-富文本性能入口已复用同一页内采样器适配 WebKitGTK。CDP 与长任务缺失项保持不可用状态；首轮真实渲染与同引擎分词对照见 [Ubuntu 性能初测](../Plan/ubuntu-compatibility-performance-20261029.md)。真实长会话、Worker 传输、原生输入和系统级交互继续按具体场景推进。
+富文本性能入口已复用同一页内采样器适配 WebKitGTK。CDP 与长任务缺失项保持不可用状态；首轮真实渲染与同引擎分词对照见 [Ubuntu 性能初测](./ubuntu-compatibility-performance-20261029.md)。真实长会话、Worker 传输、原生输入和系统级交互继续按具体场景推进。
 
-仓库内 WebDriver 依赖版本保持原样，现有 E2E 的版本约束继续生效。
+随后接入 GNOME 原生输入辅助器。其鼠标、键盘注入和显示器截图与 WebDriver 的页面定位、WebView 截图各有独立入口。代码见[嵌入式会话](../../scripts/dev-control/embedded.ts)和[GNOME 输入辅助器](../../scripts/dev-control/mutter-input.py)。

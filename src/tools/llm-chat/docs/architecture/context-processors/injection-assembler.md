@@ -89,6 +89,6 @@
 - 所有深度点基于插入前的历史长度计算。多个深度钳制到头部时也共享同一边界；动态与深度注入统一按 `order` 升序、预设原顺序排列。
 - Assistant 及后续连续 Tool 构成完整区段。落在区段内的 before 动态注入前移到调用前；after 动态注入和深度注入后移到结果后。无结果或并行结果尚未齐全的调用，尾部注入跳过；结果身份通过 `toolCall` / `toolCalls` 与 `toolCallsRequested` 对应。
 - 缺失目标跳过；`context.logs` 提供带预设名称的说明，`sharedData.historyInjectionDiagnostics` 保留 `sourceId`、`target`、`reason` 与调整前后边界。原因包括 `target_missing`、`tool_chain_relocated`、`tool_results_pending`。
-- `AnchorDefinition.kind` 区分结构占位符、动态消息目标和来源锚点。编辑器只自动补齐结构占位符。作者可添加或删除工具说明与世界书来源锚点。来源落位及模板约定见[预设消息设计](../../../../../../docs/design/agent-preset-conditional-messages.md)。
+- `AnchorDefinition.kind` 区分结构占位符、动态消息目标和来源锚点。编辑器只自动补齐结构占位符。作者可添加或删除工具说明与世界书来源锚点。来源落位及模板约定见[预设消息设计](../../../../../../docs/Plan/agent-preset-conditional-messages.md)。
 
 该处理器输出组装阶段的位置。后置 System 头部合并、连续角色合并及 Provider 顶层指令抽取仍按现有配置执行，最终物理位置以发送前预览及协议投影为准。

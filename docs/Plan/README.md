@@ -4,7 +4,7 @@
 >
 > 最近盘点：2026-08-26
 >
-> 最近修订：2026-11-27，桌面原生工具调用完成真实渠道复验。
+> 最近修订：2026-11-29，收录已有施工的设计及调查记录。
 >
 > 范围：根目录跨模块计划与 `src/tools/*/docs/Plan/`；移动端和独立插件仅在构成桌面任务依赖时列入
 
@@ -97,6 +97,19 @@
 | [决策模型与 Decisions API 覆盖](./decision-model-and-decisions-api-coverage.md)    | 候选   | Jev/System One 已接入；OpenAI Decisions API 渠道与开源决策模型 id 待确认后按需做                                                             |
 | [Electron 功能缺口](./electron-feature-gap-execution.md) | 待收口 | 以现行跨平台与发行待办为准。 |
 | [Cordis 架构演化总纲](./cordis-modular-architecture-blueprint.md)                  | 待实施 | 战场一（插件系统 Cordis 化）与战场二（独立会话运行时从零生长）双轨并行，详见演进路线与[经验复盘](./cordis-runtime-postmortem-and-lessons.md) |
+
+### 已有施工的设计与调查记录
+
+这些文档记录首期交付、后续候选和历史取舍。已排期的收口工作沿用上面的执行顺序。
+
+| 领域 | 记录 | 当前进展 |
+| --- | --- | --- |
+| 聊天交互 | [预设条件与锚点](./agent-preset-conditional-messages.md)、[斜杠命令](./llm-chat-slash-command-system-design.md) | 桌面首版已实施。 |
+| 模型诊断 | [模型与来源速度](./model-and-source-speed-statistics.md)、[移动端模型检查](./mobile-llm-model-probe-interaction-design.md) | 首版已实施。 |
+| 开发工具 | [Dev Control](./agent-dev-control-toolchain.md)、[Ubuntu 控制](./linux-dev-control-investigation.md) | 日常控制已实施，后续按实际调试场景扩展。 |
+| 依赖与模型基础 | [运行环境](./environment-settings-design.md)、[模型身份与 Embedding 空间](./model-identity-and-embedding-space-design.md) | 运行环境与 A–C 阶段已有实现，空间兼容探针和报告待做。 |
+| 自动化与渲染 | [AHK 插件](./ahk-automator-plugin-design.md)、[离屏渲染](./render-activity-offscreen-optimization.md) | 已交付插件基本工作流与阅读范围回收，后续细项在各文档中维护。 |
+| 桌面宿主与后台 | [WebView2 迁移调查](./webview2-migration-investigation.md)、[Electron 缺口快照](./electron-feature-gap-audit-2026-11-04.md)、[Bun 后台](./llm-chat-embedded-bun-cs-architecture.md)、[窗口和组件](./窗口和组件调查.md) | 双桌面后台主路径已实施。平台和发行事项汇入[现行验收](./electron-feature-gap-execution.md)，无头与远端接入留待后续。 |
 
 ## 5. 活动工具计划入口
 

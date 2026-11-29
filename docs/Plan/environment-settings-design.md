@@ -1,24 +1,26 @@
 # 运行环境与外部依赖配置中心设计方案 (Environment Settings Design)
 
-> **状态**: Implemented Phase 1 (第一期已施工)  
+> 状态：全局运行环境设置已实施，文档转换和技能执行已有后台接线。
 > **作者**: 咕咕 (Gugu_Kilo)  
 > **日期**: 2026-06-15  
 > **定位**: 全局运行环境与外部依赖（如 FFmpeg、Python、Git 等）的统一管理中心，支持“全局默认 + 工具级自定义覆盖”模式。
 
-> **2026-06-15 施工记录**: 第一期已落地桌面端全局 `environment` 设置、运行环境设置页、FFmpeg/FFprobe/Git 检测卡片、`useFFmpeg` 统一入口，并完成 `ffmpeg-tools`、`transcription`、`llm-chat` 转写覆盖配置、`token-calculator` 的 FFmpeg 路径接入。文档转换依赖、Skill 运行时、Git 相关 Rust command 的读取迁移留到后续阶段。
+> [运行环境设置页](../../src/views/Settings/environment/EnvironmentSettings.vue)提供 FFmpeg、FFprobe 和 Git 的路径设置与检测。[`useFFmpeg`](../../src/composables/useFFmpeg.ts)为桌面媒体工具解析实际路径。工具级路径留空时继承全局设置。
+>
+> [文档转换器](../../src/background-runtime/documents/document-converter.ts)接入后台文档转换设置，[技能后台](../../src/background-runtime/skills/skill-manager.ts)接管技能配置与脚本执行。扩大全局设置页的卡片范围，以及剩余 Git 调用点是否统一，按具体需求处理。
 
 ---
 
 ## 1. 背景与痛点 (Background & Pain Points)
 
-目前 AIO Hub 中有多个工具模块依赖外部可执行文件（主要是 FFmpeg）：
+本节记录统一入口落地前，各工具配置外部可执行文件的方式。
 
 1. **`ffmpeg-tools`** (多媒体工作台): 在其私有配置中维护 `ffmpegPath`。
 2. **`llm-chat`** (聊天转录): 在其私有配置中维护 `transcription.ffmpegPath`。
 3. **`transcription`** (音视频转录): 在其私有配置中维护 `ffmpegPath`。
 4. **`token-calculator`** (Token 计算器): 硬编码了 `"ffmpeg"`。
 
-### 进一步调查：现有外部程序/运行时路径配置
+### 实施前的外部程序与运行时配置盘点
 
 除 FFmpeg 外，仓库中还存在下列已经落地或隐性依赖的外部程序配置点：
 
@@ -78,117 +80,15 @@ graph TD
 
 ---
 
-## 4. 详细实现方案 (Detailed Implementation)
+## 4. 实现与后续候选
 
-### 4.1. 数据结构设计 (`src/utils/appSettings.ts`)
+### 4.1. 全局数据与读取边界
 
-在全局 `AppSettings` 中，我们不新增零散的顶层字段，而是统一收纳进一个 `environment` 对象中：
+[共享运行环境契约](../../src/shared/runtime/environment.ts)定义 `ffmpegPath`、`ffprobePath`、`gitPath`、`runtimes` 和 `documentConverters`。媒体、探测及插件各自通过现有入口读取设置，FFmpeg、FFprobe 和 Git 的默认值为命令名。
 
-```typescript
-// src/utils/appSettings.ts
+[插件运行时](../../src/background-runtime/javascript-plugin-worker.ts)通过 SDK 暴露运行时和转换器路径。内置技能的执行配置由[技能后台](../../src/background-runtime/skills/skill-manager.ts)解析，内置文档转换使用[资产管理设置仓储](../../src/backend/assets/settings.ts)中的领域配置。Everything 的接入留在[本机 AI 部署发现](../design/local-ai-deployment-discovery-design.md)方案。
 
-export interface EnvironmentSettings {
-  ffmpegPath?: string; // FFmpeg 可执行文件路径 (默认 "ffmpeg")
-  ffprobePath?: string; // FFprobe 可执行文件路径 (默认 "ffprobe")
-  gitPath?: string; // Git 可执行文件路径 (未来扩展)
-  runtimes?: EnvironmentRuntimeSettings; // 脚本运行时命令 (未来扩展)
-  documentConverters?: DocumentConverterEnvironmentSettings; // 文档转换依赖 (未来扩展)
-  discovery?: EnvironmentDiscoverySettings; // 本机发现可选加速器 (未来扩展)
-}
-
-export interface EnvironmentRuntimeSettings {
-  javascriptCommand?: string; // JS/TS 运行时，空值表示自动检测 bun > node
-  pythonCommand?: string; // Python 解释器命令
-  shellCommand?: string; // bash/sh 命令
-  powershellCommand?: string; // PowerShell 命令
-}
-
-export interface DocumentConverterEnvironmentSettings {
-  libreOfficePath?: string; // LibreOffice soffice 路径
-  abiWordPath?: string; // AbiWord 路径
-}
-
-export interface EnvironmentDiscoverySettings {
-  everything?: {
-    enabled: boolean;
-    baseUrl: string; // 默认 http://127.0.0.1（Everything HTTP Server 默认端口 80），仅限本机回环地址
-  };
-}
-
-export interface AppSettings {
-  // ... 现有字段
-  environment?: EnvironmentSettings; // 统一的运行环境与外部依赖配置
-}
-
-// 默认环境配置
-export const defaultEnvironmentSettings: EnvironmentSettings = {
-  ffmpegPath: "ffmpeg",
-  ffprobePath: "ffprobe",
-  gitPath: "git",
-  runtimes: {
-    javascriptCommand: "",
-    pythonCommand: "",
-    shellCommand: "",
-    powershellCommand: "",
-  },
-  documentConverters: {
-    libreOfficePath: "",
-    abiWordPath: "",
-  },
-  discovery: {
-    everything: {
-      enabled: false,
-      baseUrl: "http://127.0.0.1",
-    },
-  },
-};
-
-// 默认全局配置中加入 environment
-export const defaultAppSettings: AppSettings = {
-  // ... 现有默认值
-  environment: defaultEnvironmentSettings,
-};
-```
-
-#### 深度合并逻辑适配：
-
-在 `appSettingsManager` 的 `mergeConfig` 中，需要对 `environment` 进行深度合并，确保用户升级时不会丢失未配置的默认字段：
-
-```typescript
-// src/utils/appSettings.ts -> appSettingsManager
-
-const mergedEnvironment = {
-  ...defaultConfig.environment,
-  ...loadedConfig.environment,
-  runtimes: {
-    ...defaultConfig.environment?.runtimes,
-    ...loadedConfig.environment?.runtimes,
-  },
-  documentConverters: {
-    ...defaultConfig.environment?.documentConverters,
-    ...loadedConfig.environment?.documentConverters,
-  },
-  discovery: {
-    ...defaultConfig.environment?.discovery,
-    ...loadedConfig.environment?.discovery,
-    everything: {
-      ...defaultConfig.environment?.discovery?.everything,
-      ...loadedConfig.environment?.discovery?.everything,
-    },
-  },
-};
-
-return {
-  ...defaultConfig,
-  ...loadedConfig,
-  environment: mergedEnvironment,
-  // ... 其他合并
-};
-```
-
----
-
-### 4.2. 统一的 `useFFmpeg` Composable 封装 (`src/composables/useFFmpeg.ts`)
+### 4.2. FFmpeg 路径回退
 
 新建全局的 `useFFmpeg` Composable，作为所有工具调用 FFmpeg 的统一入口。它支持传入一个可选的“工具私有路径”参数，自动进行回退计算：
 
@@ -380,23 +280,16 @@ export function useFFmpeg(
   });
   ```
 
-### 4.5. 第一期实现偏差与后续 TODO
+### 4.5. 第一期接线记录
 
 - **FFprobe 接入增强**：计划中仅描述 `environment.ffprobePath` 字段。实际施工时同步扩展 `get_full_media_info`，新增可选 `ffprobePath` 参数；新调用优先使用全局 FFprobe 路径，旧调用保持兼容。
 - **检测状态实现**：计划中写作 `checkAvailability` 返回布尔值。设置页需要展示版本摘要，因此后端新增通用 `check_command_version` 返回 `{ available, version, error }`。
-- **范围收敛**：第一期没有迁移 LibreOffice / AbiWord、Skill 脚本运行时、Git 分析器/Skill 安装命令的后端读取逻辑；这些字段先在 `environment` 数据结构中预留。
+- **后续接线**：文档转换和技能运行时已接入各自的后台入口。运行环境设置页继续集中展示 FFmpeg、FFprobe 与 Git。
 - **工具级覆盖策略**：`ffmpeg-tools` 默认 `ffmpegPath` 已改为空字符串，代表跟随全局；已有用户私有配置仍会保留并继续覆盖全局。
 - **进度事件修正**：转写压缩监听从旧的 `task_id` 读取改为 `taskId`，与 Rust `#[serde(rename_all = "camelCase")]` 事件载荷保持一致。
 
 ---
 
-## 5. 未来扩展性 (Future Extensibility)
+## 5. 后续扩展
 
-当未来需要引入新的外部依赖（例如 Python 解释器或 LibreOffice）时，我们只需要：
-
-1. 在 `EnvironmentSettings` 或其子分组接口中增加对应字段。
-2. 在 `EnvironmentSettings.vue` 页面中新增对应依赖卡片。
-3. 封装一个轻量级的 `useRuntime` / `useDocumentConverter` 等 Composable。
-4. 对已有工具配置采用“空值继承全局、非空覆盖全局”的兼容迁移。
-
-整个过程完全符合 **开闭原则 (Open-Closed Principle)**，对现有代码没有任何破坏性改动，架构极其优雅、健壮。
+增加外部程序时，先确定现有设置归属和实际执行入口。全局默认值沿用[共享运行环境契约](../../src/shared/runtime/environment.ts)，已有工具覆盖项继续遵循留空继承、显式填写优先的规则。

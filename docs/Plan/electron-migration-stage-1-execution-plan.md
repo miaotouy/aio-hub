@@ -6,7 +6,7 @@
 > 提出日期：2026-10-02  
 > 编制人：咕咕（架构师）  
 > 上级规划：[`docs/Plan/electron-migration-master-plan.md`](./electron-migration-master-plan.md)  
-> 关联调查：[`docs/design/地基迁移调查/webview2-migration-investigation.md`](../design/地基迁移调查/webview2-migration-investigation.md)
+> 关联调查：[`docs/Plan/webview2-migration-investigation.md`](./webview2-migration-investigation.md)
 
 ---
 
@@ -170,7 +170,7 @@ const mainWindow = new BrowserWindow({
 
 #### 3.1.2 Preload 契约与全局命名空间 (`window.aiohub`)
 
-在 [`electron/preload/index.ts`](electron/preload/index.ts) 中暴露强类型对象，挂载至 `window.aiohub`，防止全局命名污染：
+在 [`electron/preload.ts`](../../electron/preload.ts) 中暴露强类型对象，挂载至 `window.aiohub`，防止全局命名污染：
 
 ```typescript
 // 类型声明：src/platform/types.ts
@@ -192,7 +192,7 @@ export interface ElectronAioHubBridge {
 ```
 
 ```typescript
-// electron/preload/index.ts
+// electron/preload.ts
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("aiohub", {

@@ -259,7 +259,7 @@ bun run --cwd .tmp/electron-poc verify:long-session
 - 普通混排与多代码围栏各两周期完整流式，卸载后组件 / 根 DOM 弱引用均释放、流订阅归零。主线程堆与旧版接近，多代码围栏略高，整进程内存收益待同样本专项确认。
 - 旧版单长代码静态引用保留在新版两次独立进程采样中均已释放，卸载并 GC 后主线程堆为 **45.60 / 45.61 MiB**；该结果记录为跨版本回收差异，长期累计增长继续观察。
 
-完整静态首屏、流式、重型节点和堆内存表统一维护在[富文本性能计划](../../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)，调查报告摘要见[第 5.3 节](./webview2-migration-investigation.md#53-electron-45-同产物富文本复测2026-10-27)。
+完整静态首屏、流式、重型节点和堆内存表统一维护在[富文本性能计划](../../../src/tools/rich-text-renderer/docs/Plan/markdown-conformance-and-performance.md#electron-45-升级复测2026-10-27)，调查报告摘要见[第 5.3 节](../../Plan/webview2-migration-investigation.md#53-electron-45-同产物富文本复测2026-10-27)。
 
 第 1–10 节的协议、网络、`utilityProcess` 生命周期、系统信息、`nodejieba` 与真实长会话数据保留为 Electron 39.8.10 记录。当前升级后的验证范围为富文本组件，下一轮继续补目标 ABI 的原生模块加载、后台 / 协议 / 网络、真实会话与发布打包。
 

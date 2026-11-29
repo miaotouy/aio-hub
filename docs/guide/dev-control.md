@@ -426,7 +426,7 @@ bun run check:dev-ui
 bun run test:dev-ui
 ```
 
-设计与实施范围见 [开发控制工具链](../design/agent-dev-control-toolchain.md)。
+设计与实施范围见 [开发控制工具链](../Plan/agent-dev-control-toolchain.md)。
 
 ### 文件 URI 的平台回归
 

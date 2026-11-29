@@ -71,7 +71,7 @@
 
 首期自动切换要求候选解析到兼容的同一线协议适配器，并满足已有 reasoning replay 与工具处理声明。保留当前跨协议自动重试边界；需要新增协议转换时，先扩展共享执行契约。
 
-Embedding 候选还需要兼容的向量空间约束，遵循[模型身份与 Embedding 空间设计](../design/model-identity-and-embedding-space-design.md)。空间兼容性尚未确认时，该组合显示待配置状态，由用户处理。
+Embedding 候选还需要兼容的向量空间约束，遵循[模型身份与 Embedding 空间设计](./model-identity-and-embedding-space-design.md)。空间兼容性尚未确认时，该组合显示待配置状态，由用户处理。
 
 ## 4. 共享请求与重试
 
@@ -175,6 +175,6 @@ Key 轮换、同渠道重试与跨成员切换共用总尝试次数和总时限�
 - [模型执行路由契约](../architecture/llm-execution-routing.md)
 - [LLM APIs 架构](../architecture/llm-apis-architecture.md)
 - [聚合渠道与模型级适配器路由调查](./llm-aggregate-channel-routing-investigation.md)
-- [模型身份与 Embedding 空间设计](../design/model-identity-and-embedding-space-design.md)
+- [模型身份与 Embedding 空间设计](./model-identity-and-embedding-space-design.md)
 - [子代理架构](../../src/tools/sub-agent/ARCHITECTURE.md)
 - [内置子代理方案](../../src/tools/sub-agent/docs/Plan/builtin-baseline-subagent.md)

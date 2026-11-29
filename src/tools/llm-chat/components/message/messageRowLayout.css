@@ -138,7 +138,7 @@
 
 /* message-body 内的气泡：按内容收缩，并由 message-body 的 max-width 负责换行上限 */
 /* ChatMessage 含编辑器弹层等多个根节点，跨组件限宽使用深度选择器。 */
-.chat-message-rows.mode-bubble .message-body > .chat-message {
+.chat-message-rows.mode-bubble :where(.message-body > .segment-surface) > .chat-message {
   max-width: 100%;
   width: fit-content;
 }
@@ -262,7 +262,9 @@
 
 /* 零高度 sticky 行将操作栏浮在气泡下方，保持短气泡宽度和列表测量稳定。
  * inline-size containment 让较宽的操作按钮不反向撑大短消息气泡。 */
-.chat-message-rows.mode-bubble .menubar-wrapper:not(.is-collapsed) {
+.chat-message-rows.mode-bubble
+  :where(.message-slot:not(.grouped-segment))
+  .menubar-wrapper:not(.is-collapsed) {
   position: sticky;
   /* sticky 的滚动视口扣除了列表 padding，补偿后浮层可进入底部留白。 */
   bottom: calc(44px - var(--message-list-bottom-space, 0px));
@@ -276,13 +278,16 @@
   padding: 0;
 }
 .chat-message-rows.mode-bubble
+  :where(.message-slot:not(.grouped-segment))
   .menubar-wrapper:not(.is-collapsed)
   .message-menubar {
   transform: translateY(4px);
 }
 
 /* 填满气泡与操作栏之间的悬停过渡区。 */
-.chat-message-rows.mode-bubble .menubar-wrapper:not(.is-collapsed)::before {
+.chat-message-rows.mode-bubble
+  :where(.message-slot:not(.grouped-segment))
+  .menubar-wrapper:not(.is-collapsed)::before {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -290,23 +295,150 @@
   height: 4px;
 }
 
-.chat-message-rows.mode-bubble .menubar-wrapper .message-menubar {
+.chat-message-rows.mode-bubble
+  :where(.message-slot:not(.grouped-segment))
+  .menubar-wrapper
+  .message-menubar {
   flex: 0 0 auto;
   width: max-content;
 }
 /* 左对齐消息（助手）→ 操作栏与气泡左边缘对齐 */
 .chat-message-rows.mode-bubble
-  .message-slot[data-align="left"]
+  :where(.message-slot:not(.grouped-segment))[data-align="left"]
   .menubar-wrapper {
   justify-content: flex-start;
 }
 /* 右对齐消息（用户）→ 操作栏与气泡右边缘对齐 */
 .chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
+  :where(.message-slot:not(.grouped-segment))[data-align="right"]
   .menubar-wrapper {
   justify-content: flex-end;
 }
 
-.chat-message-rows.mode-compact {
-  gap: 0;
+/* 保留逐条测高与截图的行宿主，用每段相接的外沿拼出连续卡片。 */
+.chat-message-rows .is-continuous.group-start:not(:first-child) {
+  padding-top: var(--message-group-gap, 20px);
+}
+.chat-message-rows.mode-bubble .grouped-segment .message-body {
+  width: 100%;
+}
+.chat-message-rows.avatar-outside
+  .grouped-segment:not(.group-start):not([data-align="center"])::before {
+  content: "";
+  flex: 0 0 var(--avatar-outside-size);
+}
+.chat-message-rows.avatar-outside .grouped-segment.group-start .message-body {
+  min-height: var(--avatar-outside-size);
+}
+.chat-message-rows .grouped-segment .segment-surface {
+  flex-grow: 1;
+  display: flow-root;
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--card-bg);
+  border-inline: var(--border-width) solid var(--border-color);
+  --segment-radius: 8px;
+}
+.chat-message-rows.mode-bubble .grouped-segment .segment-surface {
+  --segment-radius: var(--bubble-radius);
+}
+.grouped-segment.group-start .segment-surface {
+  border-top: var(--border-width) solid var(--border-color);
+  border-radius: var(--segment-radius) var(--segment-radius) 0 0;
+}
+.grouped-segment.group-end .segment-surface {
+  border-bottom: var(--border-width) solid var(--border-color);
+  border-radius: 0 0 var(--segment-radius) var(--segment-radius);
+}
+.chat-message-rows .grouped-segment .segment-surface > .chat-message {
+  box-sizing: border-box;
+  width: 100%;
+}
+.chat-message-rows .grouped-segment .message-surface,
+.chat-message-rows .grouped-segment .tool-call-message {
+  padding: 8px 16px;
+}
+.chat-message-rows .grouped-segment .message-background-slice {
+  background: transparent;
+}
+.chat-message-rows .grouped-segment .message-surface::after,
+.chat-message-rows .grouped-segment .tool-call-message::after {
+  display: none;
+}
+.interactive-segment .segment-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0 6px;
+  pointer-events: none;
+  z-index: 2;
+}
+.chat-message-rows:not(:has(.has-open-popover))
+  .interactive-segment
+  .segment-surface:hover::after,
+.interactive-segment .segment-surface:has(:focus-visible)::after,
+.interactive-segment.selected-segment .segment-surface::after {
+  border-block: 1px solid color-mix(in srgb, var(--text-color) 18%, transparent);
+}
+.interactive-segment.selected-segment .segment-surface::after {
+  box-shadow: inset 2px 0 var(--primary-color);
+}
+/* 中间段只保留选中入口；版本与停止操作始终可见。 */
+.chat-message-rows .grouped-segment .menubar-wrapper {
+  position: relative;
+  inset: auto;
+  height: auto;
+  margin: 0;
+  padding: 0 8px 4px;
+  justify-content: flex-end;
+  opacity: 1;
+}
+.chat-message-rows .grouped-segment.group-end:not([data-align="right"]) .menubar-wrapper {
+  justify-content: flex-start;
+}
+.chat-message-rows .grouped-segment .menubar-wrapper .message-menubar {
+  max-width: 100%;
+  transform: none;
+  pointer-events: auto;
+}
+.chat-message-rows .grouped-segment .menubar-wrapper::before {
+  display: none;
+}
+.chat-message-rows
+  .grouped-segment:not(.group-end)
+  .menubar-wrapper:not(:has(.branch-control, .menu-btn-abort)) {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  bottom: auto;
+  width: auto;
+  padding: 0;
+}
+.chat-message-rows
+  .grouped-segment:not(.group-end)
+  .segment-surface
+  > .chat-message {
+  padding-inline-end: 34px;
+}
+.chat-message-rows .grouped-segment:not(.group-end) .message-menubar {
+  background: transparent;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.chat-message-rows
+  .grouped-segment:not(.group-end, .selected-segment)
+  [data-testid="message-toolbar-more"]:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-message-rows
+  .grouped-segment:not(.group-end)
+  .menubar-wrapper:not(:has(.branch-control, .menu-btn-abort))
+  .message-menubar {
+  pointer-events: none;
+}
+.chat-message-rows .selected-segment [data-testid="message-toolbar-more"] {
+  pointer-events: auto;
 }

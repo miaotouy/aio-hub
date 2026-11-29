@@ -5,6 +5,7 @@ import {
   computed,
   effectScope,
   inject,
+  nextTick,
   onMounted,
   onBeforeUnmount,
   onScopeDispose,
@@ -54,12 +55,28 @@ export function useMessageBodyPresence(
 
 export function useMessageToolbarPresence() {
   const toolbarAnchor = shallowRef<HTMLElement | null>(null);
-  const toolbar = shallowRef<{ interactionActive: boolean } | null>(null);
+  const toolbar = shallowRef<{
+    interactionActive: boolean;
+    openContextMenu: (point: { x: number; y: number }) => void;
+  } | null>(null);
+  const opening = ref(false);
   const nearby = inject(toolbarReadingAreaKey, undefined)?.(toolbarAnchor);
   const showToolbar = computed(
-    () => (nearby?.value ?? true) || !!toolbar.value?.interactionActive
+    () =>
+      opening.value ||
+      (nearby?.value ?? true) ||
+      !!toolbar.value?.interactionActive
   );
-  return { toolbarAnchor, toolbar, showToolbar };
+  function openContextMenu(point: { x: number; y: number }) {
+    if (!toolbarAnchor.value) return false;
+    opening.value = true;
+    nextTick(() => {
+      toolbar.value?.openContextMenu(point);
+      opening.value = false;
+    });
+    return true;
+  }
+  return { toolbarAnchor, toolbar, showToolbar, openContextMenu };
 }
 
 /** Shared warm range; geometry reads use ordered row shells, never skipped rich-text descendants. */

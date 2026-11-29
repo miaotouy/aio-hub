@@ -84,7 +84,8 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     queueReplyMode: "combined" as const,
     useNativeTextarea: false,
     bubbleLayout: {
-      mode: "card", // 默认卡片模式，零回归
+      mode: "card",
+      continuous: false,
       userAlign: "right",
       assistantAlign: "left",
       systemAlign: "center",

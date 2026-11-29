@@ -417,7 +417,7 @@ it.each(["variables", "translate"] as const)(
   }
 );
 
-it("紧凑呈现保留固定操作偏好，并把其他动作放进更多菜单", async () => {
+it("紧凑段将固定操作排在菜单前面，保留工具栏偏好", async () => {
   const { bar } = mountMenubar(true, true);
   const { settings } = useChatSettings();
   const original = JSON.stringify(settings.value.uiPreferences.messageToolbar);
@@ -425,10 +425,14 @@ it("紧凑呈现保留固定操作偏好，并把其他动作放进更多菜单"
     bar
       .findAll("[data-action-id]")
       .map((button) => button.attributes("data-action-id"))
-  ).toEqual(["copy", "edit"]);
+  ).toEqual([]);
   await click('[data-testid="message-toolbar-more"]');
   await waitPresent(".llm-chat-message-toolbar-popover");
-  expect(document.querySelector('[data-action-id="variables"]')).not.toBeNull();
+  expect(
+    Array.from(document.querySelectorAll(".overflow-actions [data-action-id]"))
+      .slice(0, 2)
+      .map((el) => el.getAttribute("data-action-id"))
+  ).toEqual(["copy", "variables"]);
   expect(
     document.querySelector('[data-action-id="regenerate"]')
   ).not.toBeNull();

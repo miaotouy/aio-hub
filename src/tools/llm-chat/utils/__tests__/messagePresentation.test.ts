@@ -51,6 +51,11 @@ describe("message presentation", () => {
     ]);
     expect(p.navigationByNodeId.get("t")).toBe(0);
     expect(p.groups[1].members[1]).toBe(messages[2]);
+    const centered = projectMessagePresentation(messages, true, false);
+    expect(
+      centered.groups.map((group) => group.members.map((m) => m.id))
+    ).toEqual(messages.map((m) => [m.id]));
+    expect(centered.navigationPoints).toEqual(p.navigationPoints);
     const normal = projectMessagePresentation(messages, false);
     expect(normal.groups).toHaveLength(messages.length);
     expect(normal.navigationPoints.map((n) => n.id)).toEqual([

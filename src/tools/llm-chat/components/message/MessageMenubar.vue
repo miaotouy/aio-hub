@@ -22,6 +22,7 @@ import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiS
 import {
   ref,
   reactive,
+  shallowRef,
   watch,
   onDeactivated,
   computed,
@@ -29,7 +30,11 @@ import {
   onBeforeUnmount,
   defineAsyncComponent,
 } from "vue";
-import { useResizeObserver, useTimeoutFn } from "@vueuse/core";
+import {
+  useEventListener,
+  useResizeObserver,
+  useTimeoutFn,
+} from "@vueuse/core";
 import { ElMessageBox, ElTooltip, ElPopover } from "element-plus";
 import BranchSelector from "./BranchSelector.vue";
 import {
@@ -434,26 +439,59 @@ const availableActions = computed(() =>
 const partition = computed(() =>
   partitionToolbarActions(availableActions.value, layout.value.pinnedActionIds)
 );
-const compactActionIds = computed(() => new Set(["copy", "edit"]));
+const moreButton = ref<HTMLButtonElement>();
+const menuContent = ref<HTMLElement>();
+const contextReference = shallowRef<{ getBoundingClientRect: () => DOMRect }>();
+const allActions = computed(() => [
+  ...partition.value.pinned,
+  ...partition.value.menu,
+]);
 const directActions = computed(() =>
   props.compact
-    ? availableActions.value.filter((action) =>
-        compactActionIds.value.has(action.id)
-      )
+    ? []
     : layout.value.expanded
-      ? [...partition.value.pinned, ...partition.value.menu]
+      ? allActions.value
       : partition.value.pinned
 );
 const menuActions = computed(() =>
-  props.compact
-    ? availableActions.value.filter(
-        (action) => !compactActionIds.value.has(action.id)
-      )
+  props.compact || contextReference.value
+    ? allActions.value
     : layout.value.expanded
       ? []
       : partition.value.menu
 );
 const showMore = ref(false);
+function openContextMenu(point: { x: number; y: number }) {
+  moreButton.value?.focus({ preventScroll: true });
+  contextReference.value = {
+    getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0),
+  };
+  showMore.value = true;
+}
+watch(
+  menuContent,
+  (menu) => {
+    if (menu && (contextReference.value || props.compact)) {
+      menu
+        .querySelector<HTMLButtonElement>("button:enabled")
+        ?.focus({ preventScroll: true });
+    }
+  },
+  { flush: "post" }
+);
+useEventListener(
+  () => (showMore.value ? document : undefined),
+  "contextmenu",
+  (event) => {
+    if (
+      event.target instanceof Node &&
+      !messageSlot.value?.contains(event.target) &&
+      !menuContent.value?.contains(event.target)
+    )
+      showMore.value = false;
+  },
+  { capture: true }
+);
 const actionPopupOpen = ref(false);
 const variableViewState = reactive(createVariableSnapshotViewState());
 const showVariableDetails = ref(false);
@@ -479,7 +517,10 @@ function openVariableDetails() {
   showVariableDetails.value = true;
 }
 watch(showMore, (open) => {
-  if (!open) actionPopupOpen.value = false;
+  if (!open) {
+    actionPopupOpen.value = false;
+    contextReference.value = undefined;
+  }
 });
 onDeactivated(() => {
   showVariableDetails.value = false;
@@ -502,7 +543,7 @@ const interactionActive = computed(
     savingLayout.value ||
     pendingActions.value > 0
 );
-defineExpose({ interactionActive });
+defineExpose({ interactionActive, openContextMenu });
 
 async function runToolbarAction(action?: () => void | Promise<void>) {
   if (!action) return;
@@ -580,7 +621,11 @@ const invoke = (action: ToolbarAction) => {
     :class="{
       'has-open-popover': showMore || showBranchPopover || actionPopupOpen,
     }"
-    :style="availableWidth ? { maxWidth: availableWidth + 'px' } : undefined"
+    :style="
+      availableWidth
+        ? { '--toolbar-available-width': availableWidth + 'px' }
+        : undefined
+    "
     role="group"
     aria-label="消息操作"
     data-testid="message-toolbar"
@@ -695,9 +740,10 @@ const invoke = (action: ToolbarAction) => {
     </ElTooltip>
     <ElPopover
       v-model:visible="showMore"
+      :virtual-ref="contextReference ?? moreButton"
       :persistent="false"
       trigger="click"
-      placement="top-end"
+      :placement="contextReference ? 'bottom-start' : 'top-end'"
       :width="248"
       :show-arrow="false"
       popper-class="llm-chat-message-toolbar-popover"
@@ -709,12 +755,15 @@ const invoke = (action: ToolbarAction) => {
           :class="{ 'is-active': showMore }"
           aria-label="更多消息操作"
           :aria-expanded="showMore"
+          @keydown.esc="showMore && closeMoreMenu()"
+          ref="moreButton"
           data-testid="message-toolbar-more"
         >
           <MoreHorizontal :size="16" />
         </button>
       </template>
       <div
+        ref="menuContent"
         class="overflow-menu"
         role="group"
         aria-label="更多消息操作"
@@ -803,7 +852,7 @@ const invoke = (action: ToolbarAction) => {
   flex-wrap: wrap;
   gap: 4px;
   width: max-content;
-  max-width: 100%;
+  max-width: var(--toolbar-available-width, 100%);
   box-sizing: border-box;
   padding: 4px;
   border-radius: 8px;

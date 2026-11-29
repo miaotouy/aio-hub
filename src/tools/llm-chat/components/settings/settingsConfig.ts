@@ -35,6 +35,7 @@ import { RecallIcon, WorldbookIcon } from "@aiohub/tool-icons";
 import type { SettingsSection } from "@/types/settings-renderer";
 import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
+import MessageLayoutControl from "./MessageLayoutControl.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { useOcrExtensions } from "@/tools/smart-ocr/platform";
@@ -546,16 +547,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
       {
         id: "bubbleMode",
         label: "布局模式",
-        component: "ElRadioGroup",
-        modelPath: "uiPreferences.bubbleLayout.mode",
-        options: [
-          { label: "卡片模式 (默认)", value: "card" },
-          { label: "气泡模式 (IM 风格)", value: "bubble" },
-          { label: "连续紧凑", value: "compact" },
-        ],
-        hint: "卡片：全宽独立消息；气泡：按角色对齐；连续紧凑：连续回复共享身份头，按用户提问导航",
+        component: MessageLayoutControl,
+        modelPath: "uiPreferences.bubbleLayout",
+        hint: "连续紧凑时，相邻回复共用头像和名称。右键单段可操作该条消息。",
         keywords:
-          "bubble layout mode card compact 气泡 布局 模式 卡片 连续 紧凑 合并",
+          "bubble layout card compact continuous 气泡 卡片 布局 连续 紧凑 分组 右键",
       },
       {
         id: "bubbleUserAlign",

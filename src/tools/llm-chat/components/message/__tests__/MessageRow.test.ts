@@ -6,6 +6,7 @@ import MessageRow from "../MessageRow.vue";
 import type { BubbleLayoutConfig } from "../../../../../shared/chat/types/settings";
 const layout: BubbleLayoutConfig = {
   mode: "card",
+  continuous: false,
   userAlign: "right",
   assistantAlign: "left",
   systemAlign: "center",
@@ -94,7 +95,7 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
     expect(wrapper.get("input").element).toBe(input.element);
     await wrapper.setProps({
       outsideHeader: false,
-      bubbleLayout: { ...layout, mode: "compact" },
+      bubbleLayout: { ...layout, mode: "bubble", continuous: true },
       presentation: { ...row, first: false, grouped: true },
     });
     expect(wrapper.get("input").element).toBe(input.element);

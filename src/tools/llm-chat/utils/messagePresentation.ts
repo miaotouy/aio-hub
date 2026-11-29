@@ -99,7 +99,8 @@ function questionLabel(message: ChatMessageNode) {
 /** 展示投影保留源节点身份；分组只表达身份连续性，不能充当执行轮次。 */
 export function projectMessagePresentation(
   messages: ChatMessageNode[],
-  compact: boolean
+  compact: boolean,
+  joinTools = true
 ) {
   const groups: MessagePresentationGroup[] = [];
   for (const message of messages) {
@@ -115,7 +116,10 @@ export function projectMessagePresentation(
         message.role === "tool" &&
         previous.actor.role === "assistant"
       ) {
-        join = message.parentId === last.id && ownsTool(previous, message);
+        join =
+          joinTools &&
+          message.parentId === last.id &&
+          ownsTool(previous, message);
       } else if (message.role === "user" && last.role === "user") {
         join =
           isQuestion(message) &&

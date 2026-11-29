@@ -32,6 +32,7 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
         continuation: { mode: "prompt" },
         plugins: { demo: { prefix: "saved" } },
         uiPreferences: {
+          bubbleLayout: { mode: "compact", assistantAlign: "right" },
           inputToolbar: {
             version: 1,
             pinnedActionIds: [],
@@ -53,6 +54,7 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
     continuation: { mode: "prompt" },
     plugins: { demo: { prefix: "saved" } },
     uiPreferences: {
+      bubbleLayout: { mode: "card", continuous: true, assistantAlign: "right" },
       inputToolbar: {
         pinnedActionIds: ["search", "agent-parameters"],
         statusIds: [],

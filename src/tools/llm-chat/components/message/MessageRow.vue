@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
 import "./messageRowLayout.css";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
@@ -30,6 +30,7 @@ const props = defineProps<{
   message: ChatMessageNode;
   messageDepth: number;
   isSending: boolean;
+  segmentSelected?: boolean;
   screenshotMode?: boolean;
   readonly?: boolean;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
@@ -53,19 +54,69 @@ const inlineResultImages = computed(() =>
       )
     : []
 );
-const compact = computed(() => props.bubbleLayout.mode === "compact");
-const hideHeader = computed(
-  () => props.outsideHeader || (compact.value && !props.presentation.first)
+const emit = defineEmits<{ "select-segment": [id: string] }>();
+const content = shallowRef<{
+  openContextMenu(point: { x: number; y: number }): boolean;
+} | null>(null);
+const grouped = computed(
+  () => props.bubbleLayout.continuous && props.presentation.grouped
 );
+const interactive = computed(
+  () => grouped.value && !props.readonly && !props.screenshotMode
+);
+const sharedHeader = computed(() => grouped.value && !props.presentation.first);
+const hideHeader = computed(() => props.outsideHeader || sharedHeader.value);
+const interactiveContent =
+  "a,button,input,textarea,select,summary,audio,video,iframe,[contenteditable=true],[role=button],.edit-mode,.is-editing,.attachment-card";
+
+function selectSegment(event: MouseEvent) {
+  if (!interactive.value || !(event.target instanceof Element)) return;
+  if (
+    event.target.closest('[data-testid="message-toolbar-more"]') ||
+    (!event.target.closest(interactiveContent + ",.tool-header") &&
+      window.getSelection()?.isCollapsed !== false)
+  ) {
+    emit("select-segment", props.message.id);
+  }
+}
+function openSegmentMenu(event: MouseEvent | KeyboardEvent) {
+  if (
+    !interactive.value ||
+    event.defaultPrevented ||
+    !(event.target instanceof Element)
+  )
+    return;
+  if (
+    event instanceof KeyboardEvent &&
+    !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+  )
+    return;
+  const trigger = event.target.closest('[data-testid="message-toolbar-more"]');
+  if (
+    (!trigger && event.target.closest(interactiveContent)) ||
+    window.getSelection()?.isCollapsed === false
+  )
+    return;
+  const rect = (
+    trigger ?? (event.currentTarget as Element)
+  ).getBoundingClientRect();
+  const point =
+    event instanceof MouseEvent && (event.clientX || event.clientY)
+      ? { x: event.clientX, y: event.clientY }
+      : { x: rect.left, y: Math.min(rect.bottom, window.innerHeight) };
+  if (content.value?.openContextMenu(point)) {
+    event.preventDefault();
+    event.stopPropagation();
+    emit("select-segment", props.message.id);
+  }
+}
 const groupStatusMessage = computed(() =>
-  compact.value && props.presentation.grouped && props.presentation.first
+  grouped.value && props.presentation.first
     ? props.group.activityNode
     : undefined
 );
 const localStatus = computed(() =>
-  hideHeader.value && !props.outsideHeader
-    ? getMessageStatusPresentation(props.message)
-    : null
+  sharedHeader.value ? getMessageStatusPresentation(props.message) : null
 );
 const forwardedActions = computed(() => {
   const actions = props.actions ?? {};
@@ -103,7 +154,10 @@ const common = computed(() => ({
   <div
     class="message-slot"
     :class="{
-      'is-compact': compact,
+      'is-continuous': bubbleLayout.continuous,
+      'grouped-segment': grouped,
+      'interactive-segment': interactive,
+      'selected-segment': interactive && segmentSelected,
       'group-start': presentation.first,
       'group-end': presentation.last,
     }"
@@ -117,6 +171,7 @@ const common = computed(() => ({
     <MessageExternalAvatar
       v-if="
         bubbleLayout.mode === 'bubble' &&
+        !sharedHeader &&
         showAvatar &&
         bubbleLayout.avatarPlacement === 'outside' &&
         layout.align !== 'center'
@@ -126,56 +181,66 @@ const common = computed(() => ({
     />
     <div class="message-body" :class="{ 'has-external-header': outsideHeader }">
       <MessageHeader
-        v-if="outsideHeader"
+        v-if="outsideHeader && !sharedHeader"
         class="external-header"
         :message="message"
+        :status-message="groupStatusMessage"
         :hide-avatar="hideHeaderAvatar"
         :inline-status="true"
         :screenshot-mode="screenshotMode"
         :readonly="readonly"
       />
       <div
-        v-if="localStatus && !screenshotMode"
-        class="segment-status"
-        :title="localStatus.detail"
-        role="status"
+        class="segment-surface"
+        @click="selectSegment"
+        @contextmenu="openSegmentMenu"
+        @keydown="openSegmentMenu"
       >
-        {{ localStatus.label }}
+        <div
+          v-if="localStatus && !screenshotMode"
+          class="segment-status"
+          :title="localStatus.detail"
+          role="status"
+        >
+          {{ localStatus.label }}
+        </div>
+        <CompressionMessage
+          v-if="message.metadata?.isCompressionNode"
+          v-bind="common"
+          v-on="forwardedActions"
+        />
+        <ToolCallMessage
+          ref="content"
+          v-else-if="message.role === 'tool'"
+          v-bind="common"
+          :siblings="siblingInfo.siblings"
+          :current-sibling-index="siblingInfo.currentIndex"
+          :hide-statistics="grouped"
+          :compact-actions="grouped && !presentation.last"
+          v-on="forwardedActions"
+        />
+        <ChatMessage
+          ref="content"
+          v-else
+          v-bind="common"
+          :siblings="siblingInfo.siblings"
+          :current-sibling-index="siblingInfo.currentIndex"
+          :is-compressed="compressed"
+          :header-status-message="groupStatusMessage"
+          :hide-header="hideHeader"
+          :hide-header-avatar="hideHeaderAvatar"
+          :inline-status="bubbleLayout.mode === 'bubble'"
+          :hide-statistics="grouped"
+          :compact-actions="grouped && !presentation.last"
+          v-on="forwardedActions"
+        />
+        <ToolResultMedia
+          v-if="inlineResultImages.length"
+          :media="inlineResultImages"
+        />
       </div>
-      <CompressionMessage
-        v-if="message.metadata?.isCompressionNode"
-        v-bind="common"
-        v-on="forwardedActions"
-      />
-      <ToolCallMessage
-        v-else-if="message.role === 'tool'"
-        v-bind="common"
-        :siblings="siblingInfo.siblings"
-        :current-sibling-index="siblingInfo.currentIndex"
-        :hide-statistics="compact && presentation.grouped"
-        :compact-actions="compact"
-        v-on="forwardedActions"
-      />
-      <ChatMessage
-        v-else
-        v-bind="common"
-        :siblings="siblingInfo.siblings"
-        :current-sibling-index="siblingInfo.currentIndex"
-        :is-compressed="compressed"
-        :header-status-message="groupStatusMessage"
-        :hide-header="hideHeader"
-        :hide-header-avatar="hideHeaderAvatar"
-        :inline-status="bubbleLayout.mode === 'bubble'"
-        :hide-statistics="compact && presentation.grouped"
-        :compact-actions="compact"
-        v-on="forwardedActions"
-      />
-      <ToolResultMedia
-        v-if="inlineResultImages.length"
-        :media="inlineResultImages"
-      />
       <MessageGroupFooter
-        v-if="compact && presentation.grouped && presentation.last"
+        v-if="grouped && presentation.last"
         :group="group"
         :character-counts="characterCounts"
         :screenshot-mode="screenshotMode"
@@ -187,41 +252,8 @@ const common = computed(() => ({
 .message-body {
   min-width: 0;
 }
-.is-compact {
-  position: relative;
-  width: 100%;
-}
-.is-compact.group-start {
-  padding-top: 20px;
-}
-.is-compact:first-child {
-  padding-top: 0;
-}
-.is-compact .message-body {
-  width: 100%;
-}
-.is-compact :deep(.message-surface) {
-  padding: 8px 16px;
-}
-.is-compact :deep(.message-surface::after),
-.is-compact :deep(.message-background-container) {
-  display: none;
-}
-.is-compact[data-role="user"] :deep(.message-surface) {
-  background: var(--card-bg);
-  border-radius: var(--bubble-radius, 8px);
-}
-.is-compact[data-role="tool"] :deep(.tool-call-message) {
-  padding: 10px 14px;
-  margin: 4px 16px;
-  width: auto;
-}
-.is-compact:not(.group-end) {
-  padding-bottom: 4px;
-}
-.is-compact:hover,
-.is-compact:focus-within {
-  z-index: 20;
+.segment-surface {
+  display: contents;
 }
 .segment-status {
   padding: 2px 16px;

@@ -108,7 +108,8 @@ interface Emits {
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
-const { toolbarAnchor, toolbar, showToolbar } = useMessageToolbarPresence();
+const { toolbarAnchor, toolbar, showToolbar, openContextMenu } =
+  useMessageToolbarPresence();
 
 // 翻译相关
 const { translateText } = useTranslation();
@@ -300,6 +301,7 @@ const handleToggleTranslationVisible = () => {
 
 // 暴露方法供父组件调用
 defineExpose({
+  openContextMenu,
   startEdit,
   getElement,
 });

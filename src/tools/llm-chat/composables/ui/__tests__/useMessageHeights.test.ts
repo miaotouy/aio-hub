@@ -123,6 +123,7 @@ describe("消息占位与实际高度切换", () => {
                 avatarGap: 8,
                 headerPlacement: "inside",
                 headerGap: 4,
+                continuous: false,
                 borderRadius: 12,
               },
             }),

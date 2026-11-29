@@ -56,6 +56,10 @@ export function normalizeChatSettings(value: unknown): ChatSettings {
   )
     throw new ContextDependencyError("聊天队列或重试模式无效，请重新选择");
   const ui = object(value.uiPreferences) ? value.uiPreferences : {};
+  if (object(ui.bubbleLayout) && ui.bubbleLayout.mode === "compact") {
+    settings.uiPreferences.bubbleLayout.mode = "card";
+    settings.uiPreferences.bubbleLayout.continuous = true;
+  }
   settings.uiPreferences.inputToolbar = normalizeInputToolbarLayout(
     ui.inputToolbar
   );

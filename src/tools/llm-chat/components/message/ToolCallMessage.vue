@@ -146,7 +146,8 @@ const props = withDefaults(defineProps<Props>(), {
   readonly: false,
 });
 const emit = defineEmits<Emits>();
-const { toolbarAnchor, toolbar, showToolbar } = useMessageToolbarPresence();
+const { toolbarAnchor, toolbar, showToolbar, openContextMenu } =
+  useMessageToolbarPresence();
 const parentSessionReadOnly = inject(
   "isSessionReadOnly",
   computed(() => false)
@@ -758,6 +759,7 @@ const handlePreviewResult = (content: string, label?: string) => {
 };
 
 defineExpose({
+  openContextMenu,
   startEdit,
   getElement,
 });

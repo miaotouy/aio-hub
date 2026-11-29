@@ -126,7 +126,7 @@ const {
 
 const { presentation, characterCounts } = useMessagePresentation(
   computed(() => props.messages),
-  computed(() => bubbleLayout.value.mode === "compact")
+  bubbleLayout
 );
 
 // 覆盖 showAvatar: 当 elementToggles.showAvatar 为 false 时强制隐藏头像
@@ -418,6 +418,7 @@ defineExpose({
       :class="[
         `mode-${bubbleLayout.mode}`,
         {
+          'continuous-flow': bubbleLayout.continuous,
           'avatar-outside':
             isBubbleMode && showAvatar && avatarPlacement === 'outside',
           'header-outside': isBubbleMode && headerPlacement === 'outside',
@@ -477,10 +478,6 @@ defineExpose({
 </template>
 
 <style scoped>
-.messages-container.mode-compact {
-  gap: var(--screenshot-gap, 0px);
-}
-
 .screenshot-renderer {
   /* 固定宽度, 排版稳定 (由父容器负责定位与缩放) */
   width: var(--screenshot-width, 720px);
@@ -570,6 +567,11 @@ defineExpose({
 /* Bubble 模式: 消息间距比卡片模式更大, 与 MessageList 保持一致 */
 .messages-container.mode-bubble {
   gap: var(--screenshot-gap, 12px);
+}
+
+.messages-container.continuous-flow {
+  gap: 0;
+  --message-group-gap: var(--screenshot-gap, 20px);
 }
 
 /* 隐藏滚动条 */

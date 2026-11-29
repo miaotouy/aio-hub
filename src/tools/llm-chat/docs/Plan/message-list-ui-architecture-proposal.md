@@ -2,7 +2,7 @@
 
 > 日期：2026-10-31  
 > 状态：A–C 首版已落地；下文保留设计依据，实际文件与取舍见实施记录。  
-> 范围：桌面 llm-chat 的线性消息列表、消息装饰、操作、统计与截图。初次调查基于本地源码；已接入连续紧凑布局。
+> 范围：桌面 llm-chat 的线性消息列表、消息装饰、操作、统计与截图。初次调查基于本地源码；已接入连续紧凑布局。当前设置和交互见[消息布局](../architecture/chat-area-ui.md#81-消息外观与连续分组)，下文保留首版实施记录。
 
 前置调查：[现状评估](./message-compact-layout-investigation.md)、[同类项目对比（含 DSH）](./message-compact-layout-comparative-research.md)。当前实现说明见 [ChatArea UI 架构](../architecture/chat-area-ui.md)。
 

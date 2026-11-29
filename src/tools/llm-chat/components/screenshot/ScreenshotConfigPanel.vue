@@ -30,7 +30,21 @@
             <el-option label="跟随系统" value="follow" />
             <el-option label="卡片模式" value="card" />
             <el-option label="气泡模式" value="bubble" />
-            <el-option label="连续紧凑" value="compact" />
+          </el-select>
+        </div>
+      </div>
+      <div class="config-row">
+        <span class="config-label">连续紧凑</span>
+        <div class="config-value">
+          <el-select
+            v-model="layoutOverrides.continuous"
+            aria-label="连续紧凑"
+            size="small"
+            style="width: 160px"
+          >
+            <el-option label="跟随系统" value="follow" />
+            <el-option label="开启" :value="true" />
+            <el-option label="关闭" :value="false" />
           </el-select>
         </div>
       </div>

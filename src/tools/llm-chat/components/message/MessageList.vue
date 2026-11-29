@@ -154,13 +154,25 @@ const {
   },
 });
 
-const isCompactMode = computed(() => bubbleLayout.value.mode === "compact");
+const isCompactMode = computed(() => bubbleLayout.value.continuous);
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
   computed(() => props.messages),
-  isCompactMode
+  bubbleLayout
 );
 const navigationPoints = computed(() => presentation.value.navigationPoints);
 const navigationIndex = ref(0);
+const selectedSegment = ref<string>();
+function clearSegmentOnBackground(event: MouseEvent) {
+  if (!(
+    event.target instanceof Element &&
+    event.target.closest(".interactive-segment .message-body")
+  )) {
+    selectedSegment.value = undefined;
+  }
+}
+watch([viewSessionId, isCompactMode], () => {
+  selectedSegment.value = undefined;
+});
 
 // 截图模式：通过 prop 控制,默认 false
 const screenshotMode = computed(() => props.screenshotMode ?? false);
@@ -805,6 +817,8 @@ defineExpose({
             ? 'none'
             : 'auto',
       }"
+      @click="clearSegmentOnBackground"
+      @keydown.esc="selectedSegment = undefined"
       @scroll="onScroll"
       @wheel.passive="onWheel"
       @keydown="onKeydown"
@@ -821,6 +835,7 @@ defineExpose({
         :class="[
           `mode-${bubbleLayout.mode}`,
           {
+            'continuous-flow': bubbleLayout.continuous,
             'avatar-outside':
               isBubbleMode && showAvatar && avatarPlacement === 'outside',
             'header-outside': isBubbleMode && headerPlacement === 'outside',
@@ -862,6 +877,8 @@ defineExpose({
           "
           :character-counts="characterCounts"
           :actions="messageActions(msg)"
+          :segment-selected="selectedSegment === msg.id"
+          @select-segment="selectedSegment = $event"
         />
       </div>
       <div
@@ -912,6 +929,10 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.messages-container.continuous-flow {
+  gap: 0;
 }
 
 /*

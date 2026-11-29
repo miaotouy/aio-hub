@@ -44,14 +44,14 @@ const detailMembers = computed(() =>
 const hasMetrics = computed(() => detailMembers.value.length > 0);
 </script>
 <template>
-  <div v-if="hasMetrics" class="message-group-footer">
+  <div class="message-group-footer">
     <button
-      v-if="!screenshotMode"
+      v-if="!screenshotMode && hasMetrics"
       class="summary"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      <span>{{ group.members.length }} 段</span>
+      <span>共 {{ group.members.length }} 段</span>
       <span
         data-meta-type="char"
         v-if="settings.uiPreferences.showCharCount && chars"
@@ -59,7 +59,8 @@ const hasMetrics = computed(() => detailMembers.value.length > 0);
       >
       <span class="disclosure">{{ expanded ? "收起统计" : "统计明细" }}</span>
     </button>
-    <div v-if="expanded || screenshotMode" class="details">
+    <span v-else>共 {{ group.members.length }} 段</span>
+    <div v-if="hasMetrics && (expanded || screenshotMode)" class="details">
       <div
         v-for="{ member, index } in detailMembers"
         :key="member.id"

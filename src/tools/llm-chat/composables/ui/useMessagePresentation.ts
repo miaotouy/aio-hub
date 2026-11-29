@@ -9,6 +9,7 @@ import {
   type InjectionKey,
   type Ref,
 } from "vue";
+import type { BubbleLayoutConfig } from "@/shared/chat/types/settings";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../../utils/messagePresentation";
 import { textCharacterCount } from "@/shared/chat/virtual-attachments";
@@ -29,12 +30,16 @@ const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(
 );
 export function useMessagePresentation(
   messages: Ref<ChatMessageNode[]>,
-  compact: Ref<boolean>
+  layout: Ref<BubbleLayoutConfig>
 ) {
   const characterCounts = reactive(new Map<string, number>());
   provide(characterCountsKey, characterCounts);
   const presentation = computed(() =>
-    projectMessagePresentation(messages.value, compact.value)
+    projectMessagePresentation(
+      messages.value,
+      layout.value.continuous,
+      layout.value.mode !== "bubble" || layout.value.toolAttachment !== "center"
+    )
   );
   const rowLayoutKeys = computed(() => {
     const keys = new Map<string, string>();
@@ -43,7 +48,7 @@ export function useMessagePresentation(
       keys.set(
         id,
         row.layoutKey +
-          (compact.value && row.grouped && row.last
+          (row.grouped && row.last
             ? JSON.stringify(
                 group.members.map((member) =>
                   getPresentationCharacterCount(characterCounts, member)

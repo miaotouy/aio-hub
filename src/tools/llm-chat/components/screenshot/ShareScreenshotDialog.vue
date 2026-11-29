@@ -161,6 +161,7 @@ const selectedMessages = computed(() =>
 // ----- 状态: 配置 -----
 const layoutOverrides = ref<LayoutOverrides>({
   mode: "follow",
+  continuous: "follow",
   borderRadius: undefined,
   fontSize: undefined,
 });

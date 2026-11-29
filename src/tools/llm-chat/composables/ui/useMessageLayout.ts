@@ -41,7 +41,8 @@ export interface MessageLayoutInfo {
  * - borderRadius === undefined / null 时沿用系统设置
  */
 export interface BubbleLayoutOverride {
-  mode?: "follow" | "card" | "bubble" | "compact";
+  mode?: "follow" | "card" | "bubble";
+  continuous?: boolean | "follow";
   borderRadius?: number | null;
 }
 
@@ -56,7 +57,7 @@ export interface UseMessageLayoutOptions {
   isNodeInActivePath: (nodeId: string) => boolean;
   /**
    * 临时布局覆盖 (与系统设置合并, 不写入持久化设置)。
-   * 仅覆盖 mode 和 borderRadius, 其余字段 (对齐/头像/header/最大宽度等)
+   * 仅覆盖 mode、continuous 和 borderRadius, 其余字段 (对齐/头像/header/最大宽度等)
    * 继续沿用系统设置, 避免在截图面板里暴露过多配置。
    */
   layoutOverrides?: MaybeRefOrGetter<BubbleLayoutOverride | undefined>;
@@ -120,7 +121,9 @@ export function useMessageLayout(
       ov.borderRadius === undefined || ov.borderRadius === null
         ? sys.borderRadius
         : ov.borderRadius;
-    return { ...sys, mode, borderRadius };
+    const continuous =
+      typeof ov.continuous === "boolean" ? ov.continuous : sys.continuous;
+    return { ...sys, mode, continuous, borderRadius };
   });
 
   const isBubbleMode = computed(() => bubbleLayout.value.mode === "bubble");

@@ -199,13 +199,16 @@
 
 ## 8. 消息布局 (Message Layout)
 
-布局预设由 `BubbleLayoutConfig.mode` 配置，消息行由 [MessageRow.vue](../../components/message/MessageRow.vue) 统一渲染，气泡样式集中在 [messageRowLayout.css](../../components/message/messageRowLayout.css)。主列表与截图共用该入口，每个源节点维持独立行壳。
+卡片与气泡外观由 `BubbleLayoutConfig.mode` 配置，`continuous` 单独控制连续紧凑，消息行由 [MessageRow.vue](../../components/message/MessageRow.vue) 统一渲染，气泡样式集中在 [messageRowLayout.css](../../components/message/messageRowLayout.css)。主列表与截图共用该入口，每个源节点维持独立行壳。
 
-### 8.1 三种布局预设
+### 8.1 消息外观与连续分组
 
 - **卡片 (card)**：独立全宽消息。
 - **气泡 (bubble)**：按角色对齐、限制宽度，并支持内外头像与头栏。
-- **连续紧凑 (compact)**：连续 AI / 工具成员共享身份头，正文保留原顺序，中间操作栏收为复制 / 编辑与更多菜单，统计集中到组尾；导航按用户提问定位。
+
+开启**连续紧凑**后，同一身份的连续消息在一张卡片或一个气泡中按原顺序显示。组首显示头像和名称，组尾保留最后一条消息的工具栏和整组统计。右侧导航按用户提问定位。气泡中设为独立居中的工具仍单独显示。旧版 `mode: "compact"` 读取为卡片并开启连续紧凑。
+
+悬停正文时显示该段上下边界，单击选中后可以通过省略号或右键打开该条消息的操作菜单。菜单按工具栏固定顺序排列，分支切换和停止生成在消息处直接操作。截图可分别覆盖外观和连续紧凑；选区重新分组并在首段补全身份。
 
 共享身份依据角色作者、模型渠道、来源和相邻父链；工具还需匹配请求归属。分组表达展示连续性，执行与持久化继续以原消息节点工作。状态来自活动成员，身份来自组首。`MessageContent` 的错误与空回复诊断、工具审批继续保留在原消息处。
 

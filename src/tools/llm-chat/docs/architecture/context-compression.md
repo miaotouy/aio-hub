@@ -83,4 +83,4 @@
 - [`CompressionMessage.vue`](../../components/message/CompressionMessage.vue) 展示摘要和统计，默认折叠，支持展开和编辑。侧栏和标题控制展开，右侧电源按钮控制是否将摘要用于上下文；只读会话也可展开查看。
 - [`ContextCompressionTask.vue`](../../components/message/ContextCompressionTask.vue) 展示运行、取消或失败状态；运行时可显式取消，展开失败卡片可查看可行动的错误。
 
-施工记录见[整体重构计划](../../../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#57-手动压缩窗口交接与统一任务观察2026-11-08)。
+后台压缩、任务观察和取消见[后台压缩服务](../../../../backend/README.md#压缩与会话命名)。

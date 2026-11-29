@@ -1,6 +1,6 @@
 # Skill Manager 架构
 
-> 更新日期：2026-11-18。当前处于后台运行时重构阶段，整体进度见[施工计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 更新日期：2026-11-18。Skill 执行接入[共享 Bun 后台](../../backend/README.md#工具服务)。
 
 技能清单、脚本、运行时与包安装的数据契约见 [`shared/skills/types.ts`](../../shared/skills/types.ts)。
 

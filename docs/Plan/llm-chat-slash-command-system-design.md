@@ -2,7 +2,6 @@
 
 > 状态：桌面首版已实施。CodeMirror 和原生文本框已接入补全与执行，统一聚合系统命令及三层快捷操作，支持中英文别名和拼音检索。
 > 责任模块：`src/tools/llm-chat`  
-> 关联文档：[`docs/Plan/user-feedback-todo-plan-2026-09-30.md`](./user-feedback-todo-plan-2026-09-30.md)\
 > 负责人：咕咕 (Architect)
 
 ---

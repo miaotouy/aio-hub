@@ -217,6 +217,8 @@ path2:「始」src/main.ts「末」
    - **ID 转换**：将 `tool_name` 中的下划线 `_` 转回连字符 `-`（如 `directory_tree` -> `directory-tree`）。
    - **批量拆分**：识别带数字后缀的键（如 `command1`, `path1`），自动拆分为多个独立的 `ParsedToolRequest`。
 
+真实 VCP 渠道复测时，可核对同一条响应里出现未闭合请求块后，合法后续请求仍会执行且显示对应结果。
+
 #### 4.2.5. 工具定义生成
 
 [`generateToolDefinitions()`](../../shared/tool-calling/vcp-protocol-core.ts) 为每个 `agentCallable` 方法生成一个定义块，包含：

@@ -144,7 +144,13 @@ bun run dev:vm -- vm-start
 
 本轮已将临时探查能力接入正式 Dev Control：Linux 独立实例、嵌入式连接、身份核验、受检查的 DOM 输入、脱敏截图、诊断游标和宿主机 SSH 包装。使用方式见[开发界面控制指南](./dev-control.md)。
 
-富文本性能使用同一页内采样器。复杂会话与 HTML 预览已在真实 WebKitGTK 窗口复测，长消息首次挂载和滚动停顿见[历史消息滚动性能调查](../Plan/ubuntu-scroll-performance-20261029.md)。
+### 历史消息滚动性能
+
+2026-10-29 在 Ubuntu WebKitGTK 的真实窗口，以 1440 × 900、关闭特效的浅色主题对两组脱敏会话分别做前后三轮回放。合成滚动用于定位 rAF 间隔与同步布局热点，原生滚轮延迟待复测。
+
+- 分支会话向上恢复图表时，Mermaid 插入 SVG 后同步读高度，单次约 150–300 ms。将高度读取合并到下一帧、让图表批次适时释放主线程后，三轮最长帧间隔从 8.31–10.29 秒降到 0.38–0.83 秒。已休眠消息也停止块级扫描。
+- 多媒体样本含 178 个顶层块、547 个图片节点。首次展开引起的内容挂载和高度变化，调整后仍造成约 2 秒的最长停顿。类似问题可复用同一图片语料检查首次挂载与阅读锚点。
+- 复杂样本的图表、公式和交互画布在浅深色窗口中均可见，真实 WebKitGTK 预览 8/8 通过。原始探针和日志保存在忽略目录 `.tmp/ubuntu-scroll/`。
 
 ## 本地媒体专项补查
 
@@ -221,7 +227,9 @@ python3 scripts/dev-control/mutter-input.test.py
 env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE ./aiohub
 ```
 
-崩溃堆栈、客体原生输入前后对照、实际播放画面与验证范围见[崩溃专项](../Plan/ubuntu-webkit-crash-investigation-20261030.md)。
+GDB 在 GNOME／Wayland、VMware SVGA II 下捕获到 `WebKit::AcceleratedBackingStore::update` 的空指针访问。旧配置加载本地 MP4 后，客体的真实右键即可触发 SIGSEGV。同一二进制在调试器里将 DMA-BUF 禁用值改为 `0` 后可以完成原操作。版本探测失败时也交给 WebKit 自行选择，启动实现见 [WebKit 检查](../../src-tauri/src/webkit_check.rs)。加载超时可用 `--diagnose` 检查启动环境。
+
+修复后的 Debug Tauri 实例通过 8 组客体原生操作，包括右键菜单、真实播放和暂停、切换页面、缩放窗口、关闭工作区并确认旧预览被回收。构建日志、探针和客体截图保存在忽略目录 `.tmp/ubuntu-crash/`。本批范围为 Ubuntu 24.04 GNOME／Wayland，其他合成器与正式安装包可按实际症状复验。
 
 ## 2026-11-07 Bun 渠道后台验证
 

@@ -2,7 +2,7 @@
 
 > 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。最后更新：2026-11-19。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
-> 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 后台仓储：[共享后台子 Agent 说明](../../backend/README.md#子-agent-历史与归档)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 > 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，承接已交付的 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
 

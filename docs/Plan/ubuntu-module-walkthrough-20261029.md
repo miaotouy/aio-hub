@@ -138,4 +138,4 @@ Git 初始化失败
 - 截图、页面文本、模型前后状态、构建日志位于 `.tmp/ubuntu-modules/`：`scan.json` 为入口遍历，`text-retest.json` 为文本操作，`followup.json` 为文件与依赖，`final-walk.json` 为颜色/画板/深色，`native-retest.json` 为修复后验证，`settings-canvas.json` 和 `canvas-investigation.json` 为主题与 Canvas 补查。
 - 首轮直接切换主题的两张设置截图被持久化主题覆盖；最终设置主题以 `settings-canvas.json` 的确认记录为准，通过应用设置 store 更新，并核对进入设置后仍保持目标主题。
 
-外部模型、设备识别、原生文件选择器、目录清理、插件安装和 Git 写操作需要各自的专门样例。本轮结论限于表中已列出的实际交互。多图片超长消息的首次挂载热点见[滚动性能调查](./ubuntu-scroll-performance-20261029.md)。
+外部模型、设备识别、原生文件选择器、目录清理、插件安装和 Git 写操作需要各自的专门样例。本轮结论限于表中已列出的实际交互。多图片超长消息的首次挂载热点见[滚动性能调查](../guide/ubuntu-vm-compatibility.md#历史消息滚动性能)。

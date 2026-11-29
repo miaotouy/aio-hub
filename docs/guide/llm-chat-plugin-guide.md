@@ -108,4 +108,4 @@ export default {
 
 插件管理页配置继续通过清单的 `settingsSchema` 声明，与聊天级字段分别保存。
 
-完整生产管道见 [上下文管道架构](../../src/tools/llm-chat/docs/architecture/context-pipeline.md)，迁移进度见 [后台实施计划](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+完整生产管道见 [上下文管道架构](../../src/tools/llm-chat/docs/architecture/context-pipeline.md)，真实运行验收见 [Chat 计划索引](../../src/tools/llm-chat/docs/Plan/README.md)。

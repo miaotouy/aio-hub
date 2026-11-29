@@ -182,9 +182,8 @@
 
 ## 8. 范围依据
 
-- [主重构方案](./chat-agent-tool-runtime-backend-rebuild.md)（以 §3/§4 当前范围为准）
+- [桌面共享后台交付范围](./chat-agent-tool-runtime-backend-rebuild.md)
 - [渠道后台专项](./llm-channel-backend-runtime-plan.md)
-- [拆迁目标书](./chat-agent-tool-runtime-backend-rebuild-demolition-spec.md)
 
 ## 9. Ubuntu 虚拟机复测（2026-11-15）
 

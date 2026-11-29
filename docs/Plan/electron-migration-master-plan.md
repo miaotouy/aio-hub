@@ -105,7 +105,7 @@ graph TB
    - 桌面 `src/` 的直接 SDK 导入及测试 mock 已改用平台入口。
    - `check:platform-isolation` 纳入仓库检查，约束新增 SDK 导入与业务代码的剪贴板、弹窗、宿主标记访问。
 3. **验证与接续**：
-   - 具体行为、验证结果和待办见[平台隔离层计划](./frontend-platform-bridge-isolation-plan.md)与[架构说明](../architecture/platform-bridge-architecture.md)。
+   - 平台契约见[平台隔离层架构](../architecture/platform-bridge-architecture.md)，余下验收见[Electron 功能缺口](./electron-feature-gap-execution.md)。
 
 ---
 

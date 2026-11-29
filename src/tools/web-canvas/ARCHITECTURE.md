@@ -15,7 +15,7 @@
 | Git 状态、提交与丢弃                     | `src/backend/canvas/checkpoints.ts`，通过项目队列发布检查点                |
 | 预览运行时错误                           | `src/backend/canvas/runtime.ts`；窗口采集与共享查询投影                    |
 
-旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。预览错误与文件能力共用后台工具目录，归档与保留策略按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)继续收口。
+旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。预览错误与文件能力共用后台工具目录，归档与保留策略见[后台画布说明](../../backend/README.md#画布项目文件与候选)。
 
 项目元数据、列表／目录树与模板定义分别位于 `src/shared/canvas/{metadata,types,template}.ts`。工作台 `types/index.ts` 保留编辑状态、撤销记录、待处理快照和预览配置，后台与共享服务直接使用共享定义。
 

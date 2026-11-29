@@ -256,7 +256,7 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 Cookie 身份的共享原生加密叶子通过 `secret-tool` 访问桌面 Secret Service。Debian 包附加声明 `libsecret-tools`，同时沿用 electron-builder 的默认 Chromium 运行库依赖。AppImage 与源码运行环境需安装该命令，并确保当前桌面会话的凭证服务可用且已解锁。
 
-2026-11-12 使用隔离 session bus、HOME 与 XDG 目录完成生产加密源码的真实 Secret Service 核对；损坏密文、服务中断和既有密钥缺失均保留失败边界。当前完整宿主验收范围见[整体方案第 179 节](../Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。
+2026-11-12 使用隔离 session bus、HOME 与 XDG 目录完成生产加密源码的真实 Secret Service 核对；损坏密文、服务中断和既有密钥缺失均保留失败边界。支持的平台与双宿主验证见[网页蒸馏室宿主命令](../../src/tools/web-distillery/ARCHITECTURE.md#44-宿主命令)。
 
 ### Linux 验证范围与 sandbox 环境
 

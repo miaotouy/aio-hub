@@ -24,11 +24,11 @@
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台通过结构化后台任务使用这些资源；人工配方编辑保留独立 iframe。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断由后台执行入口统一使用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断由后台执行入口统一使用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。
 
-macOS 接续需先落实可观察的物理停止边界：当前 Wry 的 WKWebView 释放路径额外持有原生对象，窗口销毁与停止资源加载均须补充页面执行资源的退出证据。后续原生／进程隔离方案沿同一后台取消与排空契约接入，并在目标 SDK 和真实 macOS 宿主核对权限拒绝、阻塞页面取消及站点数据释放；源码复核见整体方案 §200。
+macOS 接续需先落实可观察的物理停止边界：当前 Wry 的 WKWebView 释放路径额外持有原生对象，窗口销毁与停止资源加载均须补充页面执行资源的退出证据。后续原生／进程隔离方案沿同一后台取消与排空契约接入，并在目标 SDK 和真实 macOS 宿主核对权限拒绝、阻塞页面取消及站点数据释放；
 
-- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。纯协议和结果映射由共享模块持有；统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
+- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。纯协议和结果映射由共享模块持有；统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空。[云端网页执行实现](../../backend/web-distillery/cloud.ts)。
 
 ### 统一后台任务与窗口交接
 
@@ -38,7 +38,7 @@ macOS 接续需先落实可观察的物理停止边界：当前 Wry 的 WKWebVie
 
 工作台的 URL、本地文件／文本、搜索与来源正文分别提交上述结构化方法。`composables/useDistilleryTask.ts` 持有窗口观察适配，Pinia 保存轻量进度与任务引用，`sessionStorage` 仅保存操作身份、任务 ID、停止意图和最后正文选择身份。切 Tab、页面停用及卸载只分离观察；返回或刷新后重连同一任务。接受回执尚未确认时，当前窗口保留固定命令并按原操作身份重试；刷新后通过任务目录找回已接受任务。
 
-手动停止通过 `cancelAndDrain` 等待物理清理；停止回执尚未确认时保持停止态，刷新后继续确认同一任务。观察错误提供重新连接与确认后结束观察。正文选择按最新用户操作归属，旧抓取与来源任务乱序完成时保留新选择。完整结果由后台任务提供，窗口只在可见时应用，避免将大正文复制到响应式任务状态与会话引用中。人工配方编辑器继续持有独立视口，工作台执行使用后台隔离页面。详细施工和运行态验证见[整体方案第 102 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#102-网页工作台任务投影与窗口执行退出2026-11-09)。
+手动停止通过 `cancelAndDrain` 等待物理清理；停止回执尚未确认时保持停止态，刷新后继续确认同一任务。观察错误提供重新连接与确认后结束观察。正文选择按最新用户操作归属，旧抓取与来源任务乱序完成时保留新选择。完整结果由后台任务提供，窗口只在可见时应用，避免将大正文复制到响应式任务状态与会话引用中。人工配方编辑器继续持有独立视口，工作台执行使用后台隔离页面。
 
 ### 全局设置体系
 
@@ -188,7 +188,7 @@ InteractiveWorkbench → iframeBridge → 窗口专属原生代理 → 被代理
 
 后台隔离页面与人工编辑 iframe 分别管理生命周期；退出整个工具页面时只清理人工视口，后台已接受任务继续执行。
 
-Linux Tauri 与安装态 Electron 已通过正式工作台任务验证动态提取、同来源请求头、页面权限隔离、配方跨文档导航、超时、刷新后取消与死循环脚本取消；原生页面与代理监听在任务完成前释放。Dev Control 窗口发现跳过隐藏受管页面，应用窗口身份核对保持启用。具体范围及实测见[整体方案第 196 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#196-e-linux-双宿主网页任务与受管窗口发现2026-11-12)。
+Linux Tauri 与安装态 Electron 已通过正式工作台任务验证动态提取、同来源请求头、页面权限隔离、配方跨文档导航、超时、刷新后取消与死循环脚本取消；原生页面与代理监听在任务完成前释放。Dev Control 窗口发现跳过隐藏受管页面，应用窗口身份核对保持启用。
 
 ---
 
@@ -223,11 +223,11 @@ HTML 在 head 开始处注入目标路径 base、真实目标 URL、反检测/�
 
 配方绑定身份优先于 URL 激活身份，Cookie 和 LocalStorage 在首个目标请求与页面脚本运行前同步。加密沿用 `enc:` / `plain:` 及旧明文格式，Windows 使用 DPAPI，macOS/Linux 沿用系统凭证服务与 AES-GCM。
 
-后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。后台 `cookie-profiles.ts` 已接既有身份文件的实体／目录版本、原回执、保存前密文预检与首次精确备份；已有密文加密要求既有密钥，空历史身份允许首次初始化。两宿主提供 `distilleryCookies.list/get/match/matching/mutate/touch` 直接 RPC，无载荷通知用于刷新投影。窗口 `cookie-profile-store.ts` 负责命令与投影适配；CookieLab 保留独立草稿、打开时的实体版本与 LocalStorage，失败重试使用原命令，重新加载与另存由用户确认。`useCookieProfiles` 订阅失效并隔离读取代次；工作台抓取固定身份与保存命令，激活阶段使用保存回执，重试保持原目标状态。普通解密批次合并进行中的相同请求，独立取消作用域保持独立，见[整体方案第 99 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
+后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。后台 `cookie-profiles.ts` 已接既有身份文件的实体／目录版本、原回执、保存前密文预检与首次精确备份；已有密文加密要求既有密钥，空历史身份允许首次初始化。两宿主提供 `distilleryCookies.list/get/match/matching/mutate/touch` 直接 RPC，无载荷通知用于刷新投影。窗口 `cookie-profile-store.ts` 负责命令与投影适配；CookieLab 保留独立草稿、打开时的实体版本与 LocalStorage，失败重试使用原命令，重新加载与另存由用户确认。`useCookieProfiles` 订阅失效并隔离读取代次；工作台抓取固定身份与保存命令，激活阶段使用保存回执，重试保持原目标状态。普通解密批次合并进行中的相同请求，独立取消作用域保持独立。[身份仓储实现](../../backend/web-distillery/cookie-profiles.ts)。
 
 ### 4.4 宿主命令
 
-Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools` 依赖；Electron 通过附加 FPM 依赖保留原有 Chromium 运行库声明。AppImage 和源码运行环境需准备该命令及可用的桌面 Secret Service，并在当前会话解锁凭证库。Windows DPAPI 与隔离 Linux 加密叶子的验证见[整体方案第 179 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。Tauri 启动 Bun 时通过白名单传递 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS`，凭证子进程继续按自己的白名单继承当前桌面会话；Electron 沿宿主环境传递。Linux 双宿主已通过正式身份仓储 RPC 验证密文保存、刷新解密、篡改拒绝、Secret Service 停服／恢复及已有密钥缺失后的文件保留，见[整体方案第 193 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#193-e-linux-双宿主系统凭证会话与故障恢复2026-11-12)。
+Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools` 依赖；Electron 通过附加 FPM 依赖保留原有 Chromium 运行库声明。AppImage 和源码运行环境需准备该命令及可用的桌面 Secret Service，并在当前会话解锁凭证库。Windows DPAPI 与隔离 Linux 加密叶子已完成实机验证。Tauri 启动 Bun 时通过白名单传递 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS`，凭证子进程继续按自己的白名单继承当前桌面会话；Electron 沿宿主环境传递。Linux 双宿主已通过正式身份仓储 RPC 验证密文保存、刷新解密、篡改拒绝、Secret Service 停服／恢复及已有密钥缺失后的文件保留。[宿主凭证环境](../../../docs/guide/electron-development.md)。
 
 两个宿主提供相同的 11 个命令：快速抓取、启动/停止代理、查询端口/私有来源、设置/读取 Cookie、设置 LocalStorage、检测加密及批量加解密。历史调查的 9/9 为当时统计快照，当前命令表以 `electron/web-distillery.ts` 与 Tauri 适配器为准。
 
@@ -437,7 +437,7 @@ type ActionStep =
 
 ### 持久化
 
-偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方已由 Bun 仓储管理；工作台保留独立编辑稿及待确认保存，Cookie 身份已接后台版本仓储，身份选择与执行均读取保存快照，详见[整体方案第 99 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
+偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方已由 Bun 仓储管理；工作台保留独立编辑稿及待确认保存，Cookie 身份已接后台版本仓储，身份选择与执行均读取保存快照，详见[身份注入与保存态](#43-html-与身份注入)。
 
 ---
 

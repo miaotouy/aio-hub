@@ -15,6 +15,8 @@
 
 定位入口：`packages/llm-core/src/types/routing.ts` 列出九类模型操作；`src/background-runtime/channel-task-protocol.ts` 定义桌面任务；`src/llm-apis/` 负责请求装配。桌面业务见 `src/tools/`、`src/backend/`；移动端入口在 `mobile/src/tools/llm-api/` 和 `llm-chat/`。此前的后台协议验收见 [渠道后台运行时迁移待办](llm-channel-backend-runtime-plan.md)。本轮分别记录真实业务入口、后台任务以及未覆盖项，避免用一个聊天成功推断其他功能。
 
+补充复测：有可用 Azure 账户时核对实际渠道连接，并检查上游非标准错误的分类和 Key 熔断行为。
+
 ## 实测记录
 
 2026-11-18，Windows 独立 Electron、Tauri / WebView2 实例；Android 使用本轮重新构建的 x86_64 Debug APK、API 36 只读 AVD，通过 `adb reverse` 访问同一服务。桌面验证既有可见会话，也有从窗口直接执行的业务模块；表中列出了具体入口。短输入均为测试样例。

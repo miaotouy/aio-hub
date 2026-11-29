@@ -1,6 +1,6 @@
 # 桌面运行链路整改待办（2026-11-18）
 
-起点：`192615f3d`。[首次调查](desktop-runtime-acceptance-findings-20261118.md)记录原始复现条件。以下结果来自 Windows 本机隔离数据、Bun 1.4.4，以及真实 Electron / Tauri 开发实例。
+起点：`192615f3d`。以下结果来自 Windows 本机隔离数据、Bun 1.4.4，以及真实 Electron / Tauri 开发实例。
 
 | 状态 | 事项 | 修复及复核结果 |
 |---|---|---|

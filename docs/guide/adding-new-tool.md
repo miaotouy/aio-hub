@@ -1,12 +1,12 @@
 # 添加新工具指南
 
-> 后台运行时正在重构。新增业务服务采用 `src/backend/tools/types.ts` 的后台契约，界面注册保留展示职责。当前进度与后续接线见[聊天、Agent 与工具运行时重构](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。桌面展示注册已经独立为 `.presentation.ts`。
+> 桌面业务服务采用 `src/backend/tools/types.ts` 的后台契约，界面通过 `.presentation.ts` 注册展示贡献。服务所有权见[桌面后台说明](../../src/backend/README.md#服务所有权)。
 
 本指南将引导你完成向 AIO Hub 添加新工具的全过程，涵盖桌面端和移动端的开发规范。
 
 ## 1. 准备工作
 
-先确认能力能否复用已有服务或由受管脚本完成；核心能力与有明确用户价值的专项能力再建立专用服务。当前内置工具的选择见[施工范围](../Plan/chat-agent-tool-runtime-backend-rebuild.md#11-内置工具取舍2026-11-07-调整)。随后确定后台领域服务、用户操作和展示入口。桌面端业务由共享 Bun 后台持有，页面负责输入、操作和结果投影。注册契约和生命周期见[工具注册指南](./tool-registry-guide.md)。
+先确认能力能否复用已有服务或由受管脚本完成；核心能力与有明确用户价值的专项能力再建立专用服务。当前内置工具的选择见[施工范围](../Plan/chat-agent-tool-runtime-backend-rebuild.md#11-内置工具取舍)。随后确定后台领域服务、用户操作和展示入口。桌面端业务由共享 Bun 后台持有，页面负责输入、操作和结果投影。注册契约和生命周期见[工具注册指南](./tool-registry-guide.md)。
 
 ## 2. 桌面端开发规范 (Desktop)
 
@@ -52,7 +52,7 @@ export default {
 
 服务实现 `ToolService`，将方法元数据和执行函数一起注册。即时计算声明查询方法，长任务通过后台客户端提交并观察持久回执。文件、系统和原生能力经后台端口接入。新增宿主方法时同步 Tauri / Electron 协议及白名单。
 
-现有 `.registry.ts` 按核心调用依赖和工具取舍迁移，暂缓服务随统一切换退出旧执行入口。施工状态见[整体重构记录](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+需要向 Agent 开放的能力由后台注册并声明方法元数据。手动工作台可直接调用共用算法。
 
 ### 2.4 导航顺序与图标
 

@@ -14,6 +14,11 @@
 
 export type { VcpDistributedConfig } from "./settings";
 
+export interface VcpNodeMetadata {
+  appVersion: string;
+  appMode?: "development" | "release";
+}
+
 export interface VcpToolManifest {
   name: string; // 对应 AIO 的 toolId:methodName
   displayName: string; // 用于 UI 显示的友好名称

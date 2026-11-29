@@ -25,6 +25,7 @@ import {
 import type { ToolLogger } from "../../backend/tools/types";
 import type {
   VcpToolManifest,
+  VcpNodeMetadata,
   ExecuteToolRequest,
   ToolResultResponse,
   ReportIpData,
@@ -274,7 +275,11 @@ export class VcpNodeProtocol {
   /**
    * AIO -> VCP: 工具注册 (register_tools)
    */
-  public sendRegisterTools(serverName: string, tools: VcpToolManifest[]) {
+  public sendRegisterTools(
+    serverName: string,
+    tools: VcpToolManifest[],
+    nodeMetadata?: VcpNodeMetadata
+  ) {
     this.ports.logger.info(
       `Registering ${tools.length} tools to VCP from ${serverName}`
     );
@@ -283,6 +288,7 @@ export class VcpNodeProtocol {
       data: {
         serverName,
         tools,
+        ...(nodeMetadata ? { nodeMetadata } : {}),
         capabilities: {
           cancelTool: true,
           aioAgentCallback: true,

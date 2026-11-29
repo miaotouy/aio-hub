@@ -277,6 +277,7 @@ const backgroundRuntime = new BackgroundRuntime({
       knowledgeArchiveEnabled: true,
       recallArchiveEnabled: true,
       appVersion: app.getVersion(),
+      appMode: app.isPackaged ? "release" : "development",
       agentPresetRoot: path.join(builtinRoot, "agent-presets"),
       canvasTemplateRoot: path.join(builtinRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,

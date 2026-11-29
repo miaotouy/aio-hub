@@ -68,13 +68,22 @@ const callKnowledge: ContextKnowledgePort = async <T>(
     signal,
     { waitForCompletion: true }
   )) as T;
-const assetOwnership = (environment: {
+const hostEnvironment = (environment: {
   assetStorageEnabled?: unknown;
   appVersion?: unknown;
+  appMode?: unknown;
 }): Pick<
   BackgroundContextHostCapabilities,
-  "ownedAssets" | "recallBackup"
+  "ownedAssets" | "recallBackup" | "appVersion" | "appMode"
 > => ({
+  appVersion:
+    typeof environment.appVersion === "string"
+      ? environment.appVersion
+      : undefined,
+  appMode:
+    environment.appMode === "development" || environment.appMode === "release"
+      ? environment.appMode
+      : undefined,
   recallBackup:
     environment.assetStorageEnabled &&
     typeof environment.appVersion === "string"
@@ -290,7 +299,7 @@ function receive(message: unknown) {
           typeof frame.pluginDevelopmentRoot === "string"
             ? frame.pluginDevelopmentRoot
             : undefined,
-        ...assetOwnership(frame),
+        ...hostEnvironment(frame),
         manageAssets: (request) =>
           host.call("context.assets.manage", request, undefined, {
             waitForCompletion: true,
@@ -421,7 +430,7 @@ if (electronHost) {
           agentPresetRoot: environment.agentPresetRoot,
           canvasTemplateRoot: environment.canvasTemplateRoot,
           pluginDevelopmentRoot: environment.pluginDevelopmentRoot,
-          ...assetOwnership(environment),
+          ...hostEnvironment(environment),
           manageAssets: (request) =>
             host.call("context.assets.manage", request, undefined, {
               waitForCompletion: true,

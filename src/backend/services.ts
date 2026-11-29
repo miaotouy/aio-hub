@@ -68,7 +68,7 @@ import {
 } from "../shared/runtime/startup";
 import { VcpEmoticonIndex } from "./vcp/emoticons";
 import { VCP_EMOTICON_METHODS } from "../shared/vcp/emoticons";
-import { VcpRuntime } from "./vcp/runtime";
+import { VcpRuntime, type VcpRuntimePorts } from "./vcp/runtime";
 import { VCP_RUNTIME_METHODS } from "../shared/vcp/runtime";
 import { VcpSettingsRepository } from "./vcp/settings";
 import { BackendVcpTools } from "./vcp/tools";
@@ -163,6 +163,8 @@ export interface BackendServicesOptions {
   chatSpeed?: () =>
     import("./chat/generation-session-runtime").ChatSpeedPort | undefined;
   root: string;
+  appVersion?: string;
+  appMode?: VcpRuntimePorts["appMode"];
   loadPolicy?: () => Promise<ContextFilePolicy>;
   publishUserProfilesChanged?: () => void;
   listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"];
@@ -503,6 +505,8 @@ export class BackendServices {
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
+      appVersion: options.appVersion,
+      appMode: options.appMode,
       registry,
       tools,
       call: (method, payload) => this.call(method, payload),

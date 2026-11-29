@@ -718,17 +718,21 @@ it("uses native tool arguments as first output and attributes a failover only to
       });
       clock += 1900;
       yield bytes({
-        tool_calls: [{ index: 0, function: { arguments: "{}" } }],
+        tool_calls: [
+          { index: 0, function: { name: "lookup", arguments: "{}" } },
+        ],
       });
       clock += 4000;
       yield new TextEncoder().encode(
-        frame({
-          choices: [],
-          usage: {
-            ...usage(12, 3200),
-            completion_tokens_details: { reasoning_tokens: 3000 },
-          },
-        }) + "data: [DONE]\n\n"
+        frame({ choices: [{ delta: {}, finish_reason: "tool_calls" }] }) +
+          frame({
+            choices: [],
+            usage: {
+              ...usage(12, 3200),
+              completion_tokens_details: { reasoning_tokens: 3000 },
+            },
+          }) +
+          "data: [DONE]\n\n"
       );
     }
     return { headers: {}, status: 200, statusText: "", body: body() };

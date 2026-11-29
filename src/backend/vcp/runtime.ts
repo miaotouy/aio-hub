@@ -3,6 +3,7 @@
 import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { version } from "../../../package.json";
 import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
@@ -15,7 +16,10 @@ import type {
 } from "./tools";
 import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
 import { requiresVcpAgentContext } from "./tools";
-import type { VcpToolApprovalRequest } from "../../shared/vcp/distributed";
+import type {
+  VcpNodeMetadata,
+  VcpToolApprovalRequest,
+} from "../../shared/vcp/distributed";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { createVcpToolClient } from "../../shared/vcp/tool-client";
 import { createFileTransferClient } from "../../shared/file-operator/transfer-client";
@@ -36,6 +40,7 @@ const logger = createModuleLogger("backend/vcp");
 const endpoints: VcpEndpoint[] = ["observer", "log", "distributed"];
 type Socket = WebSocket & { terminate?(): void };
 interface Slot {
+  nodeId?: string;
   socket: Socket;
   epoch: number;
   callbackBase: string;
@@ -48,6 +53,8 @@ interface Slot {
   pendingPing?: number;
 }
 export interface VcpRuntimePorts {
+  appVersion?: string;
+  appMode?: VcpNodeMetadata["appMode"];
   settings: VcpSettingsRepository;
   registry: BackendToolRegistry;
   tools: BackendToolRuntime;
@@ -609,6 +616,14 @@ export class VcpRuntime {
       {
         logger,
         execute: async (command, { signal, callbackToken }) => {
+          logger.info("Executing distributed tool", {
+            appVersion: this.ports.appVersion ?? version,
+            pid: process.pid,
+            nodeId: slot.nodeId,
+            requestId: command.source.requestId,
+            toolId: command.toolId,
+            method: command.method,
+          });
           if (
             !requiresVcpAgentContext(command.toolId) ||
             !callbackToken ||
@@ -783,8 +798,10 @@ export class VcpRuntime {
         data.serverId ||
         data.clientId ||
         data.id;
-      if (typeof id === "string")
-        this.state.distributed.nodeId = id.slice(0, 4096);
+      if (typeof id === "string") {
+        slot.nodeId = id.slice(0, 4096);
+        this.state.distributed.nodeId = slot.nodeId;
+      }
       if (
         value.type === "connection_ack" &&
         data.capabilities?.aioAgentCallback === true &&
@@ -915,7 +932,10 @@ export class VcpRuntime {
     this.catalog = JSON.stringify(catalog);
     this.state.distributed.pendingExposedTools = tools;
     this.registrationPending = true;
-    slot.protocol.sendRegisterTools(saved.config.serverName, tools);
+    slot.protocol.sendRegisterTools(saved.config.serverName, tools, {
+      appVersion: this.ports.appVersion ?? version,
+      appMode: this.ports.appMode,
+    });
     this.changed();
     if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
     this.acknowledgeTimer = setTimeout(() => {

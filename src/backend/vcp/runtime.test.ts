@@ -121,7 +121,11 @@ beforeEach(async () => {
   FixtureSocket.sockets = [];
   FixtureSocket.autoOpen = true;
   vi.stubGlobal("WebSocket", FixtureSocket);
-  services = new BackendServices({ root });
+  services = new BackendServices({
+    root,
+    appVersion: "fixture-build",
+    appMode: "development",
+  });
   await services.initialize();
   await services.vcpRuntime.start();
   await saved("connection", {
@@ -160,6 +164,11 @@ it("opens all saved endpoints once, serves inbound tools without a window and fl
   socket("vcpinfo").receive({ type: "vcp_log", data: { content: "retained" } });
   await until(state, (s) => s.messages.length === 1);
   socket().receive({
+    type: "connection_ack",
+    data: { serverId: "fixture-node" },
+  });
+  const diagnostics = vi.spyOn(console, "warn");
+  socket().receive({
     type: "execute_tool",
     data: {
       requestId: "inbound",
@@ -178,10 +187,29 @@ it("opens all saved endpoints once, serves inbound tools without a window and fl
     status: "success",
     result: { content: [{ type: "text", text: "hello" }] },
   });
-  await until(
-    () => socket().frames.find((f) => f.type === "register_tools"),
-    Boolean
+  const executionLog = diagnostics.mock.calls.find(([message]) =>
+    String(message).includes("Executing distributed tool")
   );
+  diagnostics.mockRestore();
+  expect(executionLog?.[1]).toEqual({
+    appVersion: "fixture-build",
+    pid: process.pid,
+    nodeId: "fixture-node",
+    requestId: "inbound",
+    toolId: "fixture_tool",
+    method: "echo",
+  });
+  await until(() => socket().frames, (frames) =>
+    frames.some((frame) => frame.type === "register_tools")
+  );
+  const registration = socket().frames.find(
+    (frame) => frame.type === "register_tools"
+  );
+  expect(registration.data.nodeMetadata).toEqual({
+    appVersion: "fixture-build",
+    appMode: "development",
+  });
+  expect(JSON.stringify(registration.data.tools)).not.toContain("fixture-build");
   expect(JSON.stringify(socket().frames)).not.toContain(
     "approve_server_request"
   );

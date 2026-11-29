@@ -24,6 +24,7 @@ export interface BackgroundHostServices {
       knowledgeArchiveEnabled?: true;
       recallArchiveEnabled?: true;
       appVersion?: string;
+      appMode?: "development" | "release";
     };
   };
   "context.knowledge.archive": {

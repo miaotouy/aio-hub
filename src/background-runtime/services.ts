@@ -238,6 +238,8 @@ export class BackgroundRuntimeServices {
       this.backend = new BackendServices({
         chatSpeed: () => this.callLogs,
         root,
+        appVersion: context?.appVersion,
+        appMode: context?.appMode,
         loadPolicy: context
           ? context.getLocalSecurity.bind(context)
           : undefined,

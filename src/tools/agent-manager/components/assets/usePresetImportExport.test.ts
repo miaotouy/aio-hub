@@ -8,6 +8,10 @@ import { readText, writeText } from "@/platform/native/clipboard";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { usePresetImportExport } from "./usePresetImportExport";
+import {
+  PRESET_SOURCE_ANCHORS,
+  type PresetSourceAnchor,
+} from "@/shared/chat/anchors";
 
 vi.mock("@/tools/llm-chat/composables/ui/useAnchorRegistry", () => ({
   useAnchorRegistry: () => ({ hasAnchor: () => false }),
@@ -57,17 +61,22 @@ const original = (): ChatMessageNode[] =>
       },
     },
   ] as ChatMessageNode[];
-function createImporter(messages: ChatMessageNode[] = []) {
+function createImporter(
+  messages: ChatMessageNode[] = [],
+  sources: PresetSourceAnchor[] = []
+) {
   const localMessages = ref(messages);
+  const presetSources = ref(sources);
   const sync = vi.fn();
   const api = usePresetImportExport({
     localMessages,
     presetGroups: ref<PresetMessageGroup[]>([]),
+    presetSources,
     agentName: ref("Agent"),
     importFileInput: ref<HTMLInputElement | null>(null),
     onSyncToParent: sync,
   });
-  return { ...api, localMessages, sync };
+  return { ...api, localMessages, presetSources, sync };
 }
 async function importFile(
   api: ReturnType<typeof createImporter>,
@@ -99,6 +108,36 @@ it("preserves native bodies through clipboard import", async () => {
   const target = createImporter();
   await target.handlePaste();
   expect(target.localMessages.value).toEqual(original());
+});
+
+it("round-trips a source after history and remembers an explicitly deleted source", async () => {
+  const anchor = (id: string, type: string, content: string) => ({
+    ...original()[0],
+    id,
+    type,
+    content: textMessageParts(content),
+  });
+  const history = anchor("history", "chat_history", "");
+  const profile = anchor("profile", "user_profile", "current user's template");
+  const worldbook = {
+    ...anchor(
+      "worldbook",
+      PRESET_SOURCE_ANCHORS.WORLDBOOK,
+      "Heading\n{{worldbook_entries}}"
+    ),
+    toolCondition: "text" as const,
+    isEnabled: false,
+  };
+  const messages = [profile, original()[0], history, worldbook];
+  const source = createImporter(messages, [PRESET_SOURCE_ANCHORS.TOOL]);
+  await source.handleCopy("json");
+  const target = createImporter([history, profile]);
+  await importFile(target, vi.mocked(writeText).mock.lastCall![0]);
+  expect(target.localMessages.value).toEqual(messages);
+  expect(target.presetSources.value).toEqual([
+    PRESET_SOURCE_ANCHORS.TOOL,
+    PRESET_SOURCE_ANCHORS.WORLDBOOK,
+  ]);
 });
 
 it("still converts Tavern macros at the prompt-file parser boundary", async () => {

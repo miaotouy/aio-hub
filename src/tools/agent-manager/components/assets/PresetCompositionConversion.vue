@@ -7,6 +7,7 @@ import {
   presetMessageRevision,
 } from "@aiohub/agent-preset-core";
 import { materializePresetMessage } from "../../../../shared/chat/preset-content";
+import { presetToolConditions } from "../../../../shared/chat/tool-delivery";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -51,6 +52,7 @@ const outer = (message: ChatMessageNode) =>
     message.role,
     message.injectionStrategy ?? null,
     message.modelMatch ?? null,
+    message.toolCondition ?? null,
     message.presetAttachments ?? [],
   ]);
 const conflicts = computed(() => new Set(members.value.map(outer)).size > 1);
@@ -78,6 +80,7 @@ function memberMeta(message: ChatMessageNode): string {
     message.role,
     injectionLabels[message.injectionStrategy?.type ?? "default"] ?? "跟随列表",
     message.modelMatch?.enabled ? "模型限定" : "",
+    message.toolCondition ? presetToolConditions[message.toolCondition] : "",
     message.presetComposition ? "组合消息" : "",
     message.presetAttachments?.length
       ? `${message.presetAttachments.length} 个附件`

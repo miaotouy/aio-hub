@@ -724,6 +724,7 @@ export async function executeSingleNode(
           sources: snapshotSources.sources,
           transformations: snapshotTrace?.finish(),
           toolDelivery: params.toolDelivery,
+          presetConditionSkips: pipelineContext.sharedData.get("presetConditionSkips"),
           epoch: snapshotEpoch,
           saveTextPreview: snapshotPreview,
           assistantNodeIds: () => [

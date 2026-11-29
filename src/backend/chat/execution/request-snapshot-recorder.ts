@@ -20,7 +20,11 @@ import type {
   SnapshotSource,
   SnapshotTransformation,
 } from "../../../shared/chat/types/requestSnapshot";
-import { projectSnapshot } from "./request-snapshot-projection";
+import {
+  limitUtf8,
+  projectSnapshot,
+  redactSnapshotText,
+} from "./request-snapshot-projection";
 export interface SnapshotRecorderContext {
   signal?: AbortSignal;
   sessionId: string;
@@ -31,6 +35,7 @@ export interface SnapshotRecorderContext {
   sources: Promise<SnapshotSource[]>;
   transformations?: Promise<SnapshotTransformation[]>;
   toolDelivery?: ChatRequestAttemptSnapshot["toolDelivery"];
+  presetConditionSkips?: ChatRequestAttemptSnapshot["presetConditionSkips"];
   assistantNodeIds: () => string[];
   saveTextPreview: boolean;
   epoch: SnapshotEpoch;
@@ -145,6 +150,14 @@ export function createPortableSnapshotRecorder(
             transformations,
             providerUsageStatus: "missing",
             toolDelivery: context.toolDelivery,
+            presetConditionSkips: context.presetConditionSkips?.map((skip) => ({
+              ...skip,
+              id: limitUtf8(redactSnapshotText(skip.id), 200),
+              name:
+                typeof skip.name === "string"
+                  ? limitUtf8(redactSnapshotText(skip.name), 160)
+                  : undefined,
+            })),
           }));
           // Install a rejection handler immediately; networking may stay pending for a long time.
           void active.catch(() => {});

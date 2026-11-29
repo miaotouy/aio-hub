@@ -13,8 +13,12 @@
 // limitations under the License.
 
 import { getMessageText } from "../../../../shared/chat/content";
+import { materializePresetMessage } from "../../../../shared/chat/preset-content";
 import { requestBody } from "../../../../shared/chat/request-content";
+import { createModelMatchResolver } from "../../../../shared/chat/pipeline/model-match";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
+import { matchesPresetToolCondition } from "../../../../shared/chat/tool-delivery";
+import type { LlmModelInfo, LlmProfile } from "../../../../types/llm-profiles";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -29,6 +33,26 @@ import {
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 
 import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
+import {
+  isChatHistoryDisabled,
+  ownsPresetSource,
+  PRESET_SOURCE_ANCHORS,
+} from "../../../../shared/chat/anchors";
+
+export function worldbookEntryMessage(item: MatchedWorldbookEntry): ProcessableMessage {
+  const entry = item.raw;
+  return {
+    role: entry.role === 1 ? "user" : entry.role === 2 ? "assistant" : "system",
+    content: entry.content,
+    sourceType:
+      entry.position === STWorldbookPosition.Depth ? "depth_injection" : "anchor_injection",
+    sourceId: entry.uid,
+    _snapshotIdentity: {
+      type: "worldbook",
+      id: `${item.worldbookName}:${entry.uid}`,
+    },
+  };
+}
 
 /** Original processor implementation, with execution-owner services. */
 export function createWorldbookProcessors({
@@ -36,6 +60,47 @@ export function createWorldbookProcessors({
 }: {
   logger: ContextLogger;
 }) {
+  const isModelMatchSatisfied = createModelMatchResolver({ logger });
+
+  function resolveCharacterDescription(context: PipelineContext): string {
+    const { agentConfig, sharedData, toolDelivery } = context;
+    const messages = agentConfig.presetMessages ?? [];
+    const source = PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION;
+    if (!ownsPresetSource(agentConfig, source)) {
+      const legacy = messages.find(
+        (message) =>
+          message.role === "system" &&
+          (!message.type || message.type === "message")
+      );
+      return legacy ? getMessageText(legacy) : "";
+    }
+
+    const description = messages.find((message) => message.type === source);
+    if (!description || description.isEnabled === false) return "";
+    if (
+      description.groupId &&
+      agentConfig.presetGroups?.some(
+        (group) => group.id === description.groupId && group.enabled === false
+      )
+    )
+      return "";
+    if (
+      description.modelMatch?.enabled &&
+      !isModelMatchSatisfied(description.modelMatch, {
+        modelId: agentConfig.modelId,
+        modelName: (sharedData.get("model") as LlmModelInfo | undefined)?.name,
+        profileName: (sharedData.get("profile") as LlmProfile | undefined)?.name,
+      })
+    )
+      return "";
+    if (
+      description.toolCondition &&
+      !matchesPresetToolCondition(description.toolCondition, toolDelivery)
+    )
+      return "";
+    return getMessageText(materializePresetMessage(description));
+  }
+
   /**
    * 模拟 SillyTavern 的扫描缓冲区
    */
@@ -261,13 +326,10 @@ export function createWorldbookProcessors({
         .map((message) => requestBody(message.content))
         .reverse();
 
-      const systemPreset = agentConfig.presetMessages?.find(
-        (m) => m.role === "system"
-      );
       // 提取智能体配置中的各个字段
       const globalScanData = {
         personaDescription: agentConfig.description || "",
-        characterDescription: systemPreset ? getMessageText(systemPreset) : "",
+        characterDescription: resolveCharacterDescription(context),
         characterPersonality: (agentConfig as any).personality || "",
         characterDepthPrompt: (agentConfig as any).depthPrompt || "",
         scenario: (agentConfig as any).scenario || "",
@@ -401,7 +463,8 @@ export function createWorldbookProcessors({
       });
 
       context.sharedData.set("activatedWorldbookEntries", matchedEntries);
-      this.injectEntries(context, matchedEntries);
+      if (!ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.WORLDBOOK))
+        this.injectLegacyEntries(context, matchedEntries);
 
       context.logs.push({
         processorId: this.id,
@@ -604,32 +667,20 @@ export function createWorldbookProcessors({
      *
      * 这种降级处理能保证世界书条目准确地卡在“设定”与“对话”之间。
      */
-    private injectEntries(
+    private injectLegacyEntries(
       context: PipelineContext,
       matched: MatchedWorldbookEntry[]
     ) {
       const sorted = [...matched].sort((a, b) => b.raw.order - a.raw.order);
+      const historyDisabled = isChatHistoryDisabled(
+        context.agentConfig.presetMessages
+      );
 
       for (const item of sorted) {
         const entry = item.raw;
-        // 映射角色 (ST 0=System, 1=User, 2=Assistant)
-        let role: "system" | "user" | "assistant" = "system";
-        if (entry.role === 1) role = "user";
-        else if (entry.role === 2) role = "assistant";
-
-        const message: ProcessableMessage = {
-          role,
-          content: entry.content,
-          sourceType:
-            entry.position === STWorldbookPosition.Depth
-              ? "depth_injection"
-              : "anchor_injection",
-          sourceId: entry.uid,
-          _snapshotIdentity: {
-            type: "worldbook",
-            id: `${item.worldbookName}:${entry.uid}`,
-          },
-        };
+        if (historyDisabled && entry.position === STWorldbookPosition.Depth)
+          continue;
+        const message = worldbookEntryMessage(item);
 
         const firstHistoryIndex = context.messages.findIndex(
           (m) => m.sourceType === "session_history"

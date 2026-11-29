@@ -200,6 +200,7 @@ export interface ContextPreviewData {
   /** 本次预览实际启用的处理器，按执行顺序排列。 */
   processorIds?: string[];
   toolDelivery?: import("./tool-delivery").ChatToolDelivery;
+  presetConditionSkips?: import("./tool-delivery").PresetConditionSkip[];
   nativeToolDeclarations?: import("../../llm-apis/types").LlmRequestOptions["tools"];
   /** Normalized native request messages, including call/result history groups. */
   nativeRequestMessages?: import("../../llm-apis/types").LlmMessage[];

@@ -16,6 +16,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { LlmParameters } from "@/shared/chat/llm";
 import type {
   AgentCategory,
+  ChatAgent,
   AgentAsset,
   AssetGroup,
   GreetingMessage,
@@ -54,6 +55,7 @@ export interface ExportableAgent {
   userProfileId?: string | null;
   presetMessages?: ChatMessageNode[];
   presetGroups?: PresetMessageGroup[];
+  presetSources?: ChatAgent["presetSources"];
   greetings?: GreetingMessage[];
   displayPresetCount?: number;
   parameters: LlmParameters;

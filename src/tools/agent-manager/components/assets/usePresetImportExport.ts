@@ -27,7 +27,11 @@ import { writeTextFile } from "@/platform/native/fs";
 import yaml from "js-yaml";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
-import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import {
+  CONTEXT_ANCHORS,
+  isPresetSourceAnchor,
+  type PresetSourceAnchor,
+} from "@/shared/chat/anchors";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import {
@@ -40,6 +44,7 @@ import { cleanupPresetMessageGroupRefs } from "./presetGroupState";
 export function usePresetImportExport(options: {
   localMessages: Ref<ChatMessageNode[]>;
   presetGroups: Ref<PresetMessageGroup[]>;
+  presetSources: Ref<PresetSourceAnchor[]>;
   agentName: Ref<string>;
   onSyncToParent: () => void;
   importFileInput: Ref<HTMLInputElement | null>;
@@ -51,12 +56,12 @@ export function usePresetImportExport(options: {
   const {
     localMessages,
     presetGroups,
+    presetSources,
     agentName,
     onSyncToParent,
     importFileInput,
     agentAssets,
   } = options;
-  const anchorRegistry = useAnchorRegistry();
 
   const showSTImportDialog = ref(false);
   const stImportData = ref<ParsedPromptFile>({
@@ -66,13 +71,51 @@ export function usePresetImportExport(options: {
     parameters: {},
   });
 
-  function isAnchorType(type?: string): boolean {
-    return (
-      !!type &&
-      type !== "message" &&
-      anchorRegistry.hasAnchor(type) &&
-      anchorRegistry.getAnchorById(type)?.kind !== "dynamic_message"
+  const isStructuralAnchor = (type?: string) =>
+    CONTEXT_ANCHORS.some(
+      (anchor) => anchor.id === type && anchor.kind === "placeholder"
     );
+
+  function replaceMessages(
+    messages: ChatMessageNode[],
+    sources?: unknown,
+    structuralPositions?: unknown
+  ) {
+    const structural = localMessages.value.filter((m) =>
+      isStructuralAnchor(m.type)
+    );
+    const imported = messages.filter((m) => !isStructuralAnchor(m.type));
+    presetSources.value = [
+      ...new Set([
+        ...(Array.isArray(sources) ? sources.filter(isPresetSourceAnchor) : []),
+        ...imported.map((message) => message.type).filter(isPresetSourceAnchor),
+      ]),
+    ];
+    if (!Array.isArray(structuralPositions)) {
+      localMessages.value = [...structural, ...imported];
+      return;
+    }
+    const positioned = structural
+      .map((anchor) => {
+        const index = structuralPositions.find(
+          (item) => item?.type === anchor.type
+        )?.index;
+        return {
+          anchor,
+          index:
+            Number.isInteger(index) &&
+            index >= 0 &&
+            index <= imported.length + structural.length - 1
+              ? Number(index)
+              : anchor.type === "chat_history"
+                ? Infinity
+                : 0,
+        };
+      })
+      .sort((a, b) => a.index - b.index);
+    for (const { anchor, index } of positioned)
+      imported.splice(index, 0, anchor);
+    localMessages.value = imported;
   }
 
   function cleanMessagesForExport(
@@ -80,7 +123,7 @@ export function usePresetImportExport(options: {
     compatible = false
   ): object {
     const cleanedMessages = messages
-      .filter((m) => !isAnchorType(m.type))
+      .filter((m) => !isStructuralAnchor(m.type))
       .map((m) => {
         const cloned = JSON.parse(
           JSON.stringify(toRaw(compatible ? flattenPresetMessage(m) : m))
@@ -105,6 +148,17 @@ export function usePresetImportExport(options: {
           }
         : {}),
       groups: toRaw(presetGroups.value),
+      ...(presetSources.value.length ||
+      messages.some((message) => isPresetSourceAnchor(message.type))
+        ? {
+            presetSources: toRaw(presetSources.value),
+            structuralPositions: messages.flatMap((message, index) =>
+              isStructuralAnchor(message.type)
+                ? [{ type: message.type, index }]
+                : []
+            ),
+          }
+        : {}),
       messages: cleanedMessages,
     };
   }
@@ -161,10 +215,11 @@ export function usePresetImportExport(options: {
         importedData.groups || []
       );
       presetGroups.value = importedData.groups || [];
-      localMessages.value = [
-        ...localMessages.value.filter((m) => isAnchorType(m.type)),
-        ...processed,
-      ];
+      replaceMessages(
+        processed,
+        importedData.presetSources,
+        importedData.structuralPositions
+      );
       cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
       onSyncToParent();
 
@@ -182,10 +237,7 @@ export function usePresetImportExport(options: {
       const processed = importedData.map((message: ChatMessageNode) =>
         importPresetMessage(message)
       );
-      localMessages.value = [
-        ...localMessages.value.filter((m) => isAnchorType(m.type)),
-        ...processed,
-      ];
+      replaceMessages(processed);
       presetGroups.value = [];
       cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
       onSyncToParent();
@@ -256,12 +308,12 @@ export function usePresetImportExport(options: {
         }
       }
 
-      const hasRealMessages = localMessages.value.some(
-        (m) => !isAnchorType(m.type)
-      );
+      const hasRealMessages =
+        presetSources.value.length ||
+        localMessages.value.some((m) => !isStructuralAnchor(m.type));
       if (hasRealMessages) {
         await ElMessageBox.confirm(
-          "这将覆盖当前所有非锚点消息，确定吗？",
+          "这将覆盖当前预设消息和来源锚点，确定吗？",
           "确认粘贴",
           {
             type: "warning",

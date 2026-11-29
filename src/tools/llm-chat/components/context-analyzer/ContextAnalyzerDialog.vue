@@ -28,8 +28,9 @@
         <el-tabs v-model="activeTab" class="analyzer-tabs">
           <el-tab-pane label="结构化视图" name="structured">
             <ToolDeliverySummary
-              v-if="contextData?.toolDelivery && !loading && !error"
+              v-if="contextData && (contextData.toolDelivery || contextData.presetConditionSkips?.length) && !loading && !error"
               :delivery="contextData.toolDelivery"
+              :preset-condition-skips="contextData.presetConditionSkips"
             />
             <div v-if="loading" class="loading-container">
               <el-icon class="loading-icon" :size="32"><Loading /></el-icon>

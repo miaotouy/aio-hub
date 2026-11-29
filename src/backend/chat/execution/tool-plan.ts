@@ -117,15 +117,26 @@ export function resolveChatToolPlan({
     }
   }
 
+  const countedTextPlan = (
+    transport: "local_text" | "vcp_distributed_text",
+    warning?: string
+  ): ChatToolPlan => {
+    const result = plan(transport, warning ? { warning } : undefined);
+    result.delivery.textToolCount = (definitions ?? discover()).reduce(
+      (count, tool) => count + tool.methods.length,
+      0
+    );
+    return result;
+  };
   const textPlan = (): ChatToolPlan => {
-    if (!isVcpTextChannel) return plan("local_text");
+    if (!isVcpTextChannel) return countedTextPlan("local_text");
     if (handling.aioDistributedExposure === "complete")
-      return plan("vcp_distributed_text");
+      return countedTextPlan("vcp_distributed_text");
     if (legacyVcp)
-      return plan("vcp_distributed_text", {
-        warning:
-          "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。",
-      });
+      return countedTextPlan(
+        "vcp_distributed_text",
+        "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。"
+      );
     return blocked(
       "通过 VCP 文本调用 AIO 方法时，请先在 VCP 注册这些方法，并在模型渠道确认分布式注册齐全。只用上游工具时可关闭 AIO 工具调用。"
     );
@@ -144,13 +155,10 @@ export function resolveChatToolPlan({
       return blocked(
         "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"
       );
-    return plan(
+    return countedTextPlan(
       "local_text",
       source === "default"
-        ? {
-            warning:
-              "渠道未确认原生调用的消费方，当前使用 VCP 文本。若由上游处理工具，请先声明渠道归属。",
-          }
+        ? "渠道未确认原生调用的消费方，当前使用 VCP 文本。若由上游处理工具，请先声明渠道归属。"
         : undefined
     );
   }

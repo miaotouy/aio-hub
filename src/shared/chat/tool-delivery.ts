@@ -3,8 +3,7 @@
 
 import type { LlmRequestOptions } from "../../llm-apis/types";
 
-export type ChatToolFormatMode =
-  "auto" | "text" | "native";
+export type ChatToolFormatMode = "auto" | "text" | "native";
 export type ChatToolTransport =
   | "disabled"
   | "local_text"
@@ -20,6 +19,7 @@ export interface ChatToolDelivery {
   conflict?: string;
   adapterId?: NonNullable<LlmRequestOptions["managedNativeTools"]>;
   declarationCount?: number;
+  textToolCount?: number;
   hostedVcpCalls?: true;
 }
 
@@ -53,5 +53,45 @@ export function suppressedToolMacros(plan?: ChatToolDelivery) {
       return "all" as const;
     default:
       return undefined;
+  }
+}
+
+export const presetToolConditions = {
+  available: "有可用的 AIO 工具",
+  text: "含文本工具（含混合模式）",
+  text_only: "仅文本工具",
+  native_only: "仅原生工具",
+} as const;
+
+export type PresetToolCondition = keyof typeof presetToolConditions;
+
+export interface PresetConditionSkip {
+  id: string;
+  name?: string;
+  index: number;
+  condition: PresetToolCondition;
+}
+
+export function matchesPresetToolCondition(
+  condition: PresetToolCondition,
+  delivery?: ChatToolDelivery
+): boolean {
+  const transport = delivery?.transport;
+  const textOnly =
+    transport === "local_text" || transport === "vcp_distributed_text";
+  switch (condition) {
+    case "available":
+      return textOnly
+        ? (delivery?.textToolCount ?? 0) > 0
+        : (transport === "local_native" || transport === "vcp_mixed") &&
+            (delivery?.declarationCount ?? 0) > 0;
+    case "text":
+      return textOnly || transport === "vcp_mixed";
+    case "text_only":
+      return textOnly;
+    case "native_only":
+      return transport === "local_native";
+    default:
+      return false;
   }
 }

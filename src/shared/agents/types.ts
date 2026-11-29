@@ -389,6 +389,8 @@ export interface AgentBaseConfig {
    * 支持插入系统消息、用户示例、助手回答等，实现 Few-shot、角色扮演等高级功能。
    */
   presetMessages?: ChatMessageNode[];
+  /** Sources explicitly managed by the preset, even after their anchor is deleted. */
+  presetSources?: import("../chat/anchors").PresetSourceAnchor[];
 
   /**
    * 开局消息列表

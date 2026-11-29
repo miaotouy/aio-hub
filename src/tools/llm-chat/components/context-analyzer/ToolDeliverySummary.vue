@@ -2,19 +2,22 @@
 <template>
   <div class="tool-delivery-summary">
     <el-alert
-      v-if="delivery.conflict"
+      v-if="delivery?.conflict"
       title="工具投递需要调整"
       :description="delivery.conflict"
       type="error"
       show-icon
       :closable="false"
     />
-    <template v-else>
+    <template v-else-if="delivery">
       <div class="tool-delivery-status">
         <span>{{ chatToolDeliveryLabels[delivery.transport] }}</span>
         <span v-if="delivery.adapterId">
           {{ nativeToolProtocolLabels[delivery.adapterId] }} ·
           {{ delivery.declarationCount ?? 0 }} 个方法
+        </span>
+        <span v-else-if="delivery.textToolCount !== undefined">
+          {{ delivery.textToolCount }} 个方法
         </span>
         <el-tooltip
           v-if="delivery.reason"
@@ -37,6 +40,17 @@
         :closable="false"
       />
     </template>
+    <details v-if="presetConditionSkips?.length" class="preset-condition-skips">
+      <summary>
+        按工具条件跳过 {{ presetConditionSkips.length }} 条预设消息
+      </summary>
+      <ul>
+        <li v-for="skip in presetConditionSkips" :key="skip.id">
+          {{ skip.name || `消息 ${skip.index + 1}` }} ·
+          {{ presetToolConditions[skip.condition] }}
+        </li>
+      </ul>
+    </details>
   </div>
 </template>
 
@@ -45,10 +59,15 @@ import { InfoFilled } from "@element-plus/icons-vue";
 import {
   chatToolDeliveryLabels,
   nativeToolProtocolLabels,
+  presetToolConditions,
   type ChatToolDelivery,
+  type PresetConditionSkip,
 } from "../../../../shared/chat/tool-delivery";
 
-defineProps<{ delivery: ChatToolDelivery }>();
+defineProps<{
+  delivery?: ChatToolDelivery;
+  presetConditionSkips?: PresetConditionSkip[];
+}>();
 </script>
 
 <style scoped>
@@ -70,5 +89,13 @@ defineProps<{ delivery: ChatToolDelivery }>();
   color: var(--el-text-color-secondary);
   padding: 2px;
   line-height: 1;
+}
+.preset-condition-skips {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.preset-condition-skips summary {
+  cursor: pointer;
 }
 </style>

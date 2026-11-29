@@ -28,6 +28,7 @@ import {
   extractContextFromSession,
 } from "@/tools/llm-chat/macro-engine";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import { PRESET_SOURCE_ANCHORS } from "@/shared/chat/anchors";
 import { calculateShortHash } from "@/utils/hash";
 import { tokenCalculatorEngine } from "@/tools/token-calculator/composables/useTokenCalculator";
 
@@ -142,6 +143,8 @@ export function usePresetTokenCalculator(options: {
     }
     const tasks = normalized.map((message) => async () => {
       if (
+        message.type === PRESET_SOURCE_ANCHORS.TOOL ||
+        message.type === PRESET_SOURCE_ANCHORS.WORLDBOOK ||
         isPurePlaceholderAnchorType(message.type) ||
         message.isEnabled === false
       )

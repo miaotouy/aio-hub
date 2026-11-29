@@ -329,6 +329,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
         greetings: options?.greetings ?? [], // 🌟 补齐
         worldbookIds: options?.worldbookIds ?? [], // 🌟 补齐
         presetGroups: options?.presetGroups ?? [], // 🌟 补齐
+        presetSources: options?.presetSources,
         recallSettings: options?.recallSettings ?? {
           defaultPresetId: "comprehensive",
         },

@@ -32,6 +32,18 @@
       </p>
     </el-alert>
 
+    <el-alert
+      v-if="worldbookOrderEffects.length"
+      title="世界书处理顺序"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb-4"
+    >
+      <p>{{ worldbookOrderEffects.join("。") }}。</p>
+      <p>建议顺序为会话加载器 → 世界书处理器 → 注入组装器。</p>
+    </el-alert>
+
     <div v-if="pipelineStore.error" class="settings-error" role="alert">
       <span>{{ pipelineStore.error }}</span>
       <el-button
@@ -120,7 +132,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { VueDraggableNext } from "vue-draggable-next";
 import { useContextPipelineStore } from "@/tools/llm-chat/stores/contextPipelineStore";
 import {
@@ -133,6 +145,7 @@ import {
 } from "element-plus";
 import { Rank, Refresh } from "@element-plus/icons-vue";
 import type { ContextProcessorDescriptor } from "@/shared/chat/pipeline/types";
+import { BUILTIN_CONTEXT_PROCESSORS } from "@/shared/chat/pipeline/processor-catalogue";
 import { customMessage } from "@/utils/customMessage";
 
 const emit = defineEmits<{
@@ -161,6 +174,24 @@ watch(
 const isEnabled = (processorId: string) => {
   return pipelineStore.enabledProcessorIds.includes(processorId);
 };
+
+const worldbookOrderEffects = computed(() => {
+  const { sessionLoader, worldbookProcessor, injectionAssembler } =
+    BUILTIN_CONTEXT_PROCESSORS;
+  const enabledOrder = draggableProcessors.value
+    .map((processor) => processor.id)
+    .filter(isEnabled);
+  const scan = enabledOrder.indexOf(worldbookProcessor.id);
+  if (scan === -1) return [];
+
+  const effects: string[] = [];
+  const loader = enabledOrder.indexOf(sessionLoader.id);
+  if (loader > scan) effects.push("世界书扫描时，会话历史尚未加载");
+  const assembler = enabledOrder.indexOf(injectionAssembler.id);
+  if (assembler !== -1 && assembler < scan)
+    effects.push("组装器执行时，世界书锚点还没有匹配结果");
+  return effects;
+});
 
 const toggleProcessor = async (processorId: string, enabled: boolean) => {
   if (await pipelineStore.setProcessorEnabled(processorId, enabled))

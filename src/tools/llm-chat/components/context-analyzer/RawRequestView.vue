@@ -17,8 +17,9 @@
 <template>
   <div class="raw-request-view">
     <ToolDeliverySummary
-      v-if="contextData.toolDelivery"
+      v-if="contextData.toolDelivery || contextData.presetConditionSkips?.length"
       :delivery="contextData.toolDelivery"
+      :preset-condition-skips="contextData.presetConditionSkips"
     />
     <DocumentViewer
       :content="formattedJson"

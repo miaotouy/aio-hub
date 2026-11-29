@@ -23,6 +23,7 @@
 - `context.messages`：已加载并经过前置处理的历史消息。
 - `context.agentConfig.presetMessages`：智能体预设消息。
 - `context.agentConfig.modelId`、`context.sharedData.model`、`context.sharedData.profile`：用于模型/渠道匹配规则。
+- `context.toolDelivery` 提供本轮工具条件，`context.sharedData.activatedWorldbookEntries` 提供显式世界书锚点的条目。
 - `context.sharedData.anchorDefinitions`：锚点注册表，决定模板锚点是否需要渲染自身内容。
 - `context.userProfile`、`context.timestamp` 等宏上下文数据。
 
@@ -43,15 +44,15 @@
 
 ## 关键流程
 
-1. 根据消息自身启用状态和模型/渠道匹配规则，得到活动预设消息。
-2. 如果工具调用开启且缺少 `{{tools}}`、`{{tool_usage}}`、`{{tool_context}}` 宏，可自动追加保底工具宏消息。
+1. 根据消息启用状态、模型规则和工具条件筛选活动预设。工具条件的跳过原因进入上下文预览和实发快照。
+2. 预设尚未接管工具说明时，工具调用开启且缺少工具宏，可自动追加保底工具宏消息。
 3. 对活动预设消息执行宏处理，结果放入 `processedContents`。
 4. 按注入策略将预设消息分类为：
    - 骨架消息 `skeleton`
    - 深度注入 `depthInjections`
    - 锚点注入 `anchorInjections`
 5. 通过共享预设核心 `assembleHistoryInjections()`，在同一份原始历史上计算深度与动态消息锚点边界，统一排序后插入。
-6. 再围绕 `chat_history` 和其他占位锚点组装骨架、锚点前后注入和历史。
+6. 再围绕 `chat_history` 和其他占位锚点组装骨架、锚点前后注入和历史。关闭「会话历史」后，桌面端仅把本轮输入及续跑所需消息放在该卡的位置，并跳过世界书的 `@Depth` 条目。预设中配置的深度与动态锚点按本轮保留的消息计算位置。
 7. 启用 `parameters.contextCacheOptimization.enabled` 时，自动工具说明保持 System，自动运行环境使用本轮输入附近的 User 参考数据块；Recall 处理器复用相同安全落点。目标缺失或工具结果待完成时沿用原保底路径。
 8. `timeWindowMinutes` 独立控制预设时间宏窗口；先换算虚拟时间，再冻结展示时间，原始 `timestamp` 保留真实值。
 
@@ -88,6 +89,6 @@
 - 所有深度点基于插入前的历史长度计算。多个深度钳制到头部时也共享同一边界；动态与深度注入统一按 `order` 升序、预设原顺序排列。
 - Assistant 及后续连续 Tool 构成完整区段。落在区段内的 before 动态注入前移到调用前；after 动态注入和深度注入后移到结果后。无结果或并行结果尚未齐全的调用，尾部注入跳过；结果身份通过 `toolCall` / `toolCalls` 与 `toolCallsRequested` 对应。
 - 缺失目标跳过；`context.logs` 提供带预设名称的说明，`sharedData.historyInjectionDiagnostics` 保留 `sourceId`、`target`、`reason` 与调整前后边界。原因包括 `target_missing`、`tool_chain_relocated`、`tool_results_pending`。
-- `AnchorDefinition.kind` 区分 `placeholder` 与 `dynamic_message`；省略时沿用占位卡语义。动态目标只出现在注入选择器，编辑器自动补卡仅覆盖占位锚点。
+- `AnchorDefinition.kind` 区分结构占位符、动态消息目标和来源锚点。编辑器只自动补齐结构占位符。作者可添加或删除工具说明与世界书来源锚点。来源落位及模板约定见[预设消息设计](../../../../../../docs/design/agent-preset-conditional-messages.md)。
 
 该处理器输出组装阶段的位置。后置 System 头部合并、连续角色合并及 Provider 顶层指令抽取仍按现有配置执行，最终物理位置以发送前预览及协议投影为准。

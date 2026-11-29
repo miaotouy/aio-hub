@@ -69,6 +69,7 @@ export interface ChatRequestAttemptSnapshot {
   topLevelSystem?: Omit<SnapshotMessageItem, "role">;
   messages: SnapshotMessageItem[];
   toolDelivery?: import("../tool-delivery").ChatToolDelivery;
+  presetConditionSkips?: import("../tool-delivery").PresetConditionSkip[];
   nativeToolsDigest?: { count: number; schemaHash: string };
   sources: SnapshotSource[];
   transformations?: SnapshotTransformation[];

@@ -12,13 +12,32 @@ vi.mock("@/tools/llm-chat/macro-engine", () => ({ MacroProcessor: class {} }));
 const macroState = vi.hoisted(() => ({ toolContext: "environment" }));
 vi.mock("../../context-utils/macro", () => ({
   buildMacroContext: (data: unknown) => ({ ...(data as object) }),
-  processMacros: async (_: unknown, text: string) =>
-    text
-      .replace("{{user}}", "Alice")
-      .replace("{{tools}}", "definitions")
-      .replace("{{tool_usage}}", "usage")
-      .replace("{{tool_prompt}}", "definitions\nusage")
-      .replace("{{tool_context}}", macroState.toolContext),
+  processMacros: async (
+    _: unknown,
+    text: string,
+    context: { suppressTools?: string },
+    options?: {
+      onExecution?: (result: {
+        name: string;
+        args: string[];
+        output: string;
+      }) => void;
+    }
+  ) => {
+    const output: Record<string, string> = {
+      user: "Alice",
+      tools: context.suppressTools ? "" : "definitions",
+      tool_usage: context.suppressTools ? "" : "usage",
+      tool_prompt: context.suppressTools ? "" : "definitions\nusage",
+      tool_context:
+        context.suppressTools === "all" ? "" : macroState.toolContext,
+    };
+    return text.replace(/\{\{(\w+)\}\}/g, (macro, name: string) => {
+      if (!(name in output)) return macro;
+      options?.onExecution?.({ name, args: [], output: output[name] });
+      return output[name];
+    });
+  },
 }));
 vi.mock("../../context-utils/token-calculator", () => ({
   getContextTokenCalculator: vi.fn(),
@@ -35,6 +54,13 @@ import {
 } from "../message-format-processors";
 import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
 import { injectionAssembler } from "../injection-assembler";
+import { worldbookProcessor } from "../worldbook-processor";
+import { STWorldbookPosition } from "../../../../../shared/worldbook/types";
+import {
+  hasToolSourceSlot,
+  presetSourceTemplateError,
+  PRESET_SOURCE_ANCHORS,
+} from "../../../../../shared/chat/anchors";
 import { sessionLoader } from "../session-loader";
 import { SYSTEM_ANCHORS } from "../../../composables/ui/useAnchorRegistry";
 import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
@@ -77,6 +103,295 @@ const dynamic = (
   type: "anchor",
   anchorTarget: target,
   anchorPosition: position,
+});
+
+describe("conditional preset messages and source anchors", () => {
+  it("requires an executable tool macro in a tool source template", () => {
+    const type = PRESET_SOURCE_ANCHORS.TOOL;
+    for (const text of [
+      "{{TOOL_PROMPT}}",
+      "{{tools::",
+      "{{tool_context::sample}",
+      "{{tool_prompt::sample}}",
+      "\\{{tool_prompt}}",
+      "{{tool_usage}}",
+    ]) {
+      expect(presetSourceTemplateError(type, text)).toBeDefined();
+      expect(hasToolSourceSlot(text, true)).toBe(text === "{{tool_usage}}");
+    }
+    for (const text of [
+      "{{ tool_prompt }}",
+      "{{tools}}",
+      "{{ tools :: one :: two }}",
+      "{{tool_context::one}}",
+    ]) {
+      expect(presetSourceTemplateError(type, text)).toBeUndefined();
+      expect(hasToolSourceSlot(text, true)).toBe(true);
+    }
+  });
+
+  it("sends character description once in list order with its relative injections", async () => {
+    const type = PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION;
+    const ctx = context([], [
+      preset("general instruction"),
+      { ...preset("User Profile"), type },
+      preset("relative note", dynamic(type, "before")),
+      preset("next instruction"),
+    ]);
+
+    await injectionAssembler.execute(ctx);
+    expect(ctx.messages.map((message) => message.content)).toEqual([
+      "general instruction",
+      "relative note",
+      "User Profile",
+      "next instruction",
+    ]);
+  });
+
+  it("filters whole messages across all placement strategies without changing saved switches", async () => {
+    const reminders: ChatMessageNode[] = [
+      {
+        ...preset("skeleton"),
+        content: textMessageParts("handwritten reminder"),
+      },
+      {
+        ...preset("anchor", dynamic("last_user")),
+        content: textMessageParts("{{tool_prompt}} reminder"),
+      },
+      preset("depth", { type: "depth", depth: 0 }),
+    ].map((message) => ({
+      ...message,
+      toolCondition: "text_only",
+      isEnabled: true,
+    }));
+    const history = [
+      {
+        role: "user" as const,
+        content: "input",
+        sourceType: "session_history" as const,
+      },
+    ];
+    const mixed = {
+      ...context(history, reminders),
+      toolDelivery: { transport: "vcp_mixed" as const, reason: "" },
+    };
+    await injectionAssembler.execute(mixed);
+    expect(mixed.messages.map((message) => message.content)).toEqual(["input"]);
+    expect(
+      mixed.sharedData
+        .get("presetConditionSkips")
+        .map((skip: { id: string }) => skip.id)
+    ).toEqual(["skeleton", "anchor", "depth"]);
+    expect(reminders.every((message) => message.isEnabled)).toBe(true);
+
+    const text = {
+      ...context(history, reminders),
+      toolDelivery: { transport: "local_text" as const, reason: "" },
+    };
+    await injectionAssembler.execute(text);
+    expect(text.messages.map((message) => message.content)).toEqual([
+      "handwritten reminder",
+      "definitions\nusage reminder",
+      "input",
+      "depth",
+    ]);
+  });
+
+  it("keeps tool environment near history and respects an explicitly removed or disabled source", async () => {
+    macroState.toolContext = "environment";
+    const anchor = {
+      ...preset("tools"),
+      type: PRESET_SOURCE_ANCHORS.TOOL,
+      content: textMessageParts(
+        "Tool heading\n{{tool_prompt}}\n{{tool_context}}"
+      ),
+    };
+    const run = async (
+      message?: ChatMessageNode,
+      textToolCount = 1,
+      history: PipelineContext["messages"] = [
+        { role: "user", content: "input", sourceType: "session_history" },
+      ]
+    ) => {
+      const ctx = {
+        ...context(
+          history,
+          [preset("base"), ...(message ? [message] : [])]
+        ),
+        toolDelivery: {
+          transport: "local_text" as const,
+          reason: "",
+          textToolCount,
+        },
+      };
+      ctx.agentConfig.presetSources = [PRESET_SOURCE_ANCHORS.TOOL];
+      ctx.agentConfig.parameters = {
+        contextCacheOptimization: { enabled: true },
+      };
+      ctx.agentConfig.toolCallConfig = {
+        enabled: true,
+        autoInjectIfMacroMissing: true,
+      } as NonNullable<PipelineContext["agentConfig"]["toolCallConfig"]>;
+      await injectionAssembler.execute(ctx);
+      return ctx.messages;
+    };
+    const active = await run(anchor);
+    expect(
+      active.find((message) => message.sourceId === "tools")?.content
+    ).toBe("Tool heading\ndefinitions\nusage");
+    expect(active.slice(-2).map((message) => message.content)).toEqual([
+      "<runtime-context>\nenvironment\n</runtime-context>",
+      "input",
+    ]);
+
+    const inline = await run(anchor, 1, []);
+    expect(inline.map((message) => message.content)).toEqual([
+      "base",
+      "Tool heading\ndefinitions\nusage\nenvironment",
+    ]);
+
+    const dynamicOnly = await run({
+      ...anchor,
+      content: textMessageParts("Read the environment.\n{{tool_context}}"),
+    });
+    expect(
+      dynamicOnly.find((message) => message.sourceId === anchor.id)?.content
+    ).toBe("Read the environment.");
+    expect(dynamicOnly.slice(-2).map((message) => message.content)).toEqual([
+      "<runtime-context>\nenvironment\n</runtime-context>",
+      "input",
+    ]);
+
+    for (const skipped of [
+      undefined,
+      { ...anchor, isEnabled: false },
+      { ...anchor, toolCondition: "available" as const },
+    ]) {
+      expect(
+        (await run(skipped, 0)).map((message) => message.content).slice(1)
+      ).toEqual(["base", "input"]);
+    }
+  });
+
+  it("keeps explicit worldbook wrapping in order and places depth entries after a complete tool exchange", async () => {
+    const makeContext = (anchor?: ChatMessageNode) => {
+      const ctx = context(
+        [
+          { role: "user", content: "query", sourceType: "session_history" },
+          {
+            role: "assistant",
+            content: "tool call",
+            sourceType: "session_history",
+            metadata: { toolCallsRequested: [{ requestId: "one" }] } as any,
+          },
+          {
+            role: "tool",
+            content: "tool result",
+            sourceType: "session_history",
+          },
+        ],
+        [
+          preset("base"),
+          { ...preset("history"), type: "chat_history" },
+          ...(anchor ? [anchor] : []),
+        ]
+      );
+      ctx.agentConfig.presetSources = [PRESET_SOURCE_ANCHORS.WORLDBOOK];
+      ctx.sharedData.set("loadedWorldbooks", [
+        {
+          metadata: { name: "fixture" },
+          entries: Object.fromEntries(
+            [
+              {
+                uid: 1,
+                position: STWorldbookPosition.BeforeChar,
+                content: "matched",
+                role: 1,
+              },
+              {
+                uid: 2,
+                position: STWorldbookPosition.Depth,
+                content: "depth entry",
+                depth: 1,
+              },
+              {
+                uid: 3,
+                position: STWorldbookPosition.Outlet,
+                content: "outlet",
+              },
+            ].map((entry) => [
+              entry.uid,
+              { constant: true, order: entry.uid, ...entry },
+            ])
+          ),
+        },
+      ]);
+      return ctx;
+    };
+    const anchor = {
+      ...preset("book"),
+      type: PRESET_SOURCE_ANCHORS.WORLDBOOK,
+      content: textMessageParts(
+        "Before {{user}}\n{{worldbook_entries}}\nAfter"
+      ),
+    };
+    const active = makeContext(anchor);
+    await worldbookProcessor.execute(active);
+    expect(active.messages.map((message) => message.content)).toEqual([
+      "query",
+      "tool call",
+      "tool result",
+    ]);
+    await injectionAssembler.execute(active);
+    expect(active.messages.map((message) => message.content)).toEqual([
+      "base",
+      "query",
+      "tool call",
+      "tool result",
+      "depth entry",
+      "Before Alice",
+      "matched",
+      "After",
+    ]);
+    expect(
+      active.messages.find((message) => message.content === "matched")?.role
+    ).toBe("user");
+
+    const removed = makeContext();
+    await worldbookProcessor.execute(removed);
+    await injectionAssembler.execute(removed);
+    expect(removed.messages.map((message) => message.content)).toEqual([
+      "base",
+      "query",
+      "tool call",
+      "tool result",
+      "depth entry",
+    ]);
+
+    const disabled = makeContext(anchor);
+    disabled.agentConfig.presetMessages![1].isEnabled = false;
+    disabled.messages = [
+      { role: "user", content: "previous turn", sourceType: "session_history" },
+      ...disabled.messages.map((message, index) => ({
+        ...message,
+        sourceId: `current-${index}`,
+      })),
+    ];
+    disabled.sharedData.set("requestBudget", {
+      requiredHistoryIds: new Set(["current-0", "current-1", "current-2"]),
+    });
+    await worldbookProcessor.execute(disabled);
+    await injectionAssembler.execute(disabled);
+    expect(disabled.messages.map((message) => message.content)).toEqual([
+      "base",
+      "query",
+      "tool call",
+      "tool result",
+      "Before Alice",
+      "matched",
+      "After",
+    ]);
+  });
 });
 
 describe("desktop dynamic message injections", () => {

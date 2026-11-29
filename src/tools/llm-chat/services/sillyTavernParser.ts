@@ -20,6 +20,7 @@
  */
 
 import { textMessageParts } from "../../../shared/chat/content";
+import { PRESET_SOURCE_ANCHORS } from "../../../shared/chat/anchors";
 import { convertMacros } from "../../../shared/worldbooks/macros";
 import { createModuleLogger } from "@/utils/logger";
 import type { ChatAgent, GreetingMessage } from "@/shared/agents/types";
@@ -196,13 +197,14 @@ export function parseCharacterCard(
 
   // 2. Description
   if (data.description) {
-    presetMessages.push(
-      createPresetMessage(
+    presetMessages.push({
+      ...createPresetMessage(
         "system",
         `[角色描述]\n${convertMacros(data.description)}`,
         "Description"
-      )
-    );
+      ),
+      type: PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION,
+    });
   }
 
   // 3. Personality

@@ -6,7 +6,9 @@
 
 支持解析 V2/V3 格式的角色卡（.json/.png），自动映射字段：
 
-- `description`, `personality`, `scenario`, `first_mes` → 预设消息
+- `description` → 角色描述锚点，供世界书条目的角色描述匹配读取
+- `personality`, `scenario` → 普通预设消息
+- `first_mes` → 开局消息
 - `depth_prompt` → 深度注入消息
 - `avatar` → 智能体图标
 

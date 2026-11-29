@@ -38,6 +38,7 @@ export function sanitizeImportedAgent(agent: Partial<ChatAgent>): ChatAgent {
     worldbookIds: source.worldbookIds ?? [],
     quickActionSetIds: source.quickActionSetIds ?? [],
     presetGroups: source.presetGroups ?? [],
+    presetSources: source.presetSources ?? [],
     subAgentConfig: source.subAgentConfig ?? { enabled: false },
     extensionConfig: source.extensionConfig ?? {
       ...DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -102,6 +103,9 @@ export function mergeAgentUpgrade(
   return {
     ...current,
     presetMessages: input.presetMessages ?? current.presetMessages,
+    presetSources:
+      input.presetSources ??
+      (input.presetMessages == null ? current.presetSources : []),
     parameters: { ...current.parameters, ...input.parameters },
     llmThinkRules: input.llmThinkRules ?? current.llmThinkRules,
     richTextStyleOptions:

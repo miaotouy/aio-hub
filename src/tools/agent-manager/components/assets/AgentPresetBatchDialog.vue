@@ -217,6 +217,7 @@ import { customMessage } from "@/utils/customMessage";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { MessageRole } from "@/shared/chat/types/common";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import { isPresetSourceAnchor } from "@/shared/chat/anchors";
 
 interface Props {
   visible: boolean;
@@ -264,6 +265,7 @@ watch(
 
 // 锚点识别
 const isAnchorType = (type?: string) => !!type && type !== "message";
+const isProtectedAnchor = (type?: string) => isAnchorType(type) && !isPresetSourceAnchor(type);
 const getAnchorName = (type?: string) => {
   if (!type) return type;
   return anchorRegistry.getAnchorById(type)?.name || type;
@@ -340,7 +342,7 @@ function handleBatchDelete() {
 
   // 过滤掉不可删除的锚点
   const anchorsCount = selectedRows.value.filter((r: ChatMessageNode) =>
-    isAnchorType(r.type)
+    isProtectedAnchor(r.type)
   ).length;
   if (anchorsCount > 0) {
     customMessage.warning(`${anchorsCount} 个锚点消息不可删除，已跳过`);
@@ -349,7 +351,7 @@ function handleBatchDelete() {
   localData.value = localData.value.filter((item: ChatMessageNode) => {
     if (idsToDelete.has(item.id)) {
       // 如果是锚点，保留
-      if (isAnchorType(item.type)) return true;
+      if (isProtectedAnchor(item.type)) return true;
       return false;
     }
     return true;

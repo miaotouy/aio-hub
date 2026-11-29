@@ -1,4 +1,9 @@
-import { suppressedToolMacros } from "../../../../shared/chat/tool-delivery";
+import {
+  matchesPresetToolCondition,
+  presetToolConditions,
+  suppressedToolMacros,
+  type PresetConditionSkip,
+} from "../../../../shared/chat/tool-delivery";
 import {
   getMessageText,
   textMessageParts,
@@ -35,6 +40,20 @@ import { ANCHOR_IDS } from "../../../../shared/chat/context";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { InjectionMessage } from "../../../../shared/chat/context";
 import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../shared/chat/anchors";
+import {
+  hasToolSourceSlot,
+  isChatHistoryDisabled,
+  isPresetSourceAnchor,
+  ownsPresetSource,
+  PRESET_SOURCE_ANCHORS,
+  toolContextSlots,
+  worldbookEntriesSlot,
+} from "../../../../shared/chat/anchors";
+import {
+  STWorldbookPosition,
+  type MatchedWorldbookEntry,
+} from "../../../../shared/worldbook/types";
+import { worldbookEntryMessage } from "./worldbook-processor";
 
 import {
   getRuntimePlacement,
@@ -46,6 +65,38 @@ import {
 import { runContextOperation } from "../runContextOperation";
 import type { InjectionAssemblerPorts } from "../service-ports";
 
+function historyWithoutPastTurns(context: PipelineContext): ProcessableMessage[] {
+  const { messages, sharedData } = context;
+  const requiredIds = sharedData.get("requestBudget")?.requiredHistoryIds as
+    | ReadonlySet<string>
+    | undefined;
+  const isRequired = (message: ProcessableMessage): boolean =>
+    (typeof message.sourceId === "string" &&
+      requiredIds?.has(message.sourceId) === true) ||
+    !!message._mergedSources?.some(isRequired);
+
+  let turnStart = messages.length;
+  if (!requiredIds) {
+    // In previews the pending input, if present, is the final User message.
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (
+        message.sourceType === "session_history" &&
+        (message._historyRole ?? message.role) === "user"
+      ) {
+        turnStart = i;
+        break;
+      }
+    }
+  }
+
+  return messages.filter(
+    (message, index) =>
+      message.sourceType !== "session_history" ||
+      (requiredIds ? isRequired(message) : index >= turnStart)
+  );
+}
+
 /** Original processor with execution-owned host services. */
 export function createInjectionAssembler({
   logger,
@@ -56,6 +107,8 @@ export function createInjectionAssembler({
   resolvePresetAttachments,
 }: InjectionAssemblerPorts) {
   const isModelMatchSatisfied = createModelMatchResolver({ logger });
+  const toolMacrosForCleanup =
+    /\{\{\s*(?:tools|tool_prompt|tool_usage|tool_context|skill_list)\s*(?:\}\}|::)/i;
   /**
    * 消息分类结果
    */
@@ -82,7 +135,7 @@ export function createInjectionAssembler({
     for (const msg of presetMessages) {
       const strategy = msg.injectionStrategy;
 
-      if (!strategy) {
+      if (!strategy || isPresetSourceAnchor(msg.type)) {
         skeleton.push(msg);
         continue;
       }
@@ -228,7 +281,6 @@ export function createInjectionAssembler({
     ...BUILTIN_CONTEXT_PROCESSORS.injectionAssembler,
     execute: async (context: PipelineContext) => {
       const {
-        messages: history,
         agentConfig,
         userProfile,
         timestamp,
@@ -237,8 +289,45 @@ export function createInjectionAssembler({
         agentConfig.presetMessages || [],
         agentConfig.presetGroups || []
       );
+      const historyDisabled = isChatHistoryDisabled(agentConfig.presetMessages);
+      if (historyDisabled) context.messages = historyWithoutPastTurns(context);
+      const history = context.messages;
       const modelId = agentConfig.modelId;
       const runtimePlacement = getRuntimePlacement(context);
+      const worldbookEntries = ownsPresetSource(
+        agentConfig,
+        PRESET_SOURCE_ANCHORS.WORLDBOOK
+      )
+        ? ((context.sharedData.get("activatedWorldbookEntries") ??
+            []) as MatchedWorldbookEntry[])
+        : [];
+      const worldbookAtAnchor = worldbookEntries
+        .filter(
+          ({ raw }) =>
+            raw.position !== STWorldbookPosition.Depth &&
+            raw.position !== STWorldbookPosition.Outlet &&
+            raw.content.trim()
+        )
+        .sort((a, b) => a.raw.order - b.raw.order)
+        .map(worldbookEntryMessage);
+      const worldbookInHistory = worldbookEntries
+        .filter(
+          ({ raw }) =>
+            !historyDisabled &&
+            raw.position === STWorldbookPosition.Depth &&
+            raw.content.trim()
+        )
+        .map((item) => ({
+          message: {
+            id: "worldbook:" + item.worldbookName + ":" + item.raw.uid,
+          },
+          strategy: {
+            type: "depth" as const,
+            depth: item.raw.depth ?? 0,
+            order: item.raw.order,
+          },
+          worldbook: item,
+        }));
       let autoToolContext = false;
 
       // 准备模型和渠道信息
@@ -248,7 +337,13 @@ export function createInjectionAssembler({
         LlmProfile | undefined;
 
       // 根据模型匹配规则等动态调整预设消息的启用状态
-      const presetMessages = allPresetMessages.map((msg: ChatMessageNode) => {
+      const conditionSkips: PresetConditionSkip[] = [];
+      const seenSources = new Set<string>();
+      const presetMessages = allPresetMessages.map((msg, index) => {
+        if (isPresetSourceAnchor(msg.type)) {
+          if (seenSources.has(msg.type)) return { ...msg, isEnabled: false };
+          seenSources.add(msg.type);
+        }
         // 如果消息本身已被禁用，则直接返回
         if (msg.isEnabled === false) {
           return msg;
@@ -268,32 +363,64 @@ export function createInjectionAssembler({
           }
         }
 
+        if (
+          msg.toolCondition &&
+          !matchesPresetToolCondition(msg.toolCondition, context.toolDelivery)
+        ) {
+          conditionSkips.push({
+            id: msg.id,
+            name: msg.name,
+            index,
+            condition: msg.toolCondition,
+          });
+          return { ...msg, isEnabled: false };
+        }
+
         // Compile before tool-macro detection, macro expansion and attachment resolution.
         return materializePresetMessage(msg);
       });
+      if (conditionSkips.length) {
+        context.sharedData.set("presetConditionSkips", conditionSkips);
+        for (const skip of conditionSkips) {
+          context.logs.push({
+            processorId: "primary:injection-assembler",
+            level: "info",
+            message:
+              "已跳过预设「" +
+              (skip.name || "消息 " + (skip.index + 1)) +
+              "」，本轮不满足「" +
+              presetToolConditions[skip.condition] +
+              "」。",
+            details: skip,
+          });
+        }
+      }
       // 过滤出有效的消息用于后续处理，但保留完整列表用于查找 sourceIndex
       const activePresetMessages = presetMessages.filter(
         (msg: ChatMessageNode) => msg.isEnabled !== false
       );
 
       // 保留显式宏的放置，缺少时再补工具提示与运行时上下文。
-      const toolMacrosForCleanup = /\{\{\s*(?:tools|tool_prompt|tool_usage|tool_context|skill_list)\s*(?:\}\}|::)/i;
       const toolCallConfig = agentConfig.toolCallConfig;
       const suppressTools = suppressedToolMacros(context.toolDelivery);
       if (suppressTools) {
         context.logs.push({
           processorId: "primary:injection-assembler",
           level: "info",
-          message: suppressTools === "definitions"
-            ? "本轮使用原生工具声明，已收起文本定义与调用说明。"
-            : "本轮无需投递 AIO 工具提示，已收起工具宏。",
+          message:
+            suppressTools === "definitions"
+              ? "本轮使用原生工具声明，已收起文本定义与调用说明。"
+              : "本轮无需投递 AIO 工具提示，已收起工具宏。",
         });
       }
-      if (toolCallConfig?.enabled && toolCallConfig.autoInjectIfMacroMissing && suppressTools !== "all") {
-        const toolMacros = /\{\{\s*(?:tools|tool_prompt|tool_usage|tool_context)\s*(?:\}\}|::)/i;
+      if (
+        toolCallConfig?.enabled &&
+        toolCallConfig.autoInjectIfMacroMissing &&
+        suppressTools !== "all" &&
+        !ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.TOOL)
+      ) {
         const hasToolMacros = activePresetMessages.some(
-          (msg: ChatMessageNode) =>
-            toolMacros.test(getMessageText(msg))
+          (msg: ChatMessageNode) => hasToolSourceSlot(getMessageText(msg), true)
         );
 
         if (!hasToolMacros) {
@@ -319,9 +446,7 @@ export function createInjectionAssembler({
           // 同时也加入到 activePresetMessages 中，以便进行宏处理
           activePresetMessages.push(autoMacroMsg);
 
-          logger.info(
-            "已追加工具提示与运行时上下文"
-          );
+          logger.info("已追加工具提示与运行时上下文");
         }
       }
 
@@ -357,7 +482,10 @@ export function createInjectionAssembler({
         activePresetMessages.push(autoSkillMessage);
       }
 
-      if (activePresetMessages.length === 0) {
+      if (
+        activePresetMessages.length === 0 &&
+        worldbookInHistory.length === 0
+      ) {
         ensureRuntimeInstructions(context);
         context.logs.push({
           processorId: "primary:injection-assembler",
@@ -393,21 +521,94 @@ export function createInjectionAssembler({
         import("../../macro-engine/runtime/processor").MacroExecution[]
       >();
       context.sharedData.set("snapshotMacroExecutions", macroExecutions);
+      const worldbookWrappers = new Map<
+        string,
+        { before: string; after: string }
+      >();
+      let runtimeToolMessage: ProcessableMessage | undefined;
+      const expand = (
+        text: string,
+        sourceId: string,
+        observe?: (
+          execution: import("../../macro-engine/runtime/processor").MacroExecution
+        ) => void
+      ) =>
+        text.includes("{{")
+          ? runContextOperation(context, () =>
+              processMacros(macroProcessor, text, macroContext, {
+                silent: true,
+                onExecution:
+                  observe || context.traceProcessor
+                    ? (execution) => {
+                        observe?.(execution);
+                        if (!context.traceProcessor) return;
+                        const entries = macroExecutions.get(sourceId) ?? [];
+                        entries.push(execution);
+                        macroExecutions.set(sourceId, entries);
+                      }
+                    : undefined,
+              })
+            )
+          : text;
       for (const msg of activePresetMessages) {
-        if (getMessageText(msg).includes("{{")) {
-          const processed = await runContextOperation(context, () =>
-            processMacros(macroProcessor, getMessageText(msg), macroContext, {
-              silent: true,
-              onExecution: context.traceProcessor
-                ? (execution) => {
-                    const entries = macroExecutions.get(msg.id) ?? [];
-                    entries.push(execution);
-                    macroExecutions.set(msg.id, entries);
-                  }
-                : undefined,
-            })
+        const text = getMessageText(msg);
+        if (msg.type === PRESET_SOURCE_ANCHORS.WORLDBOOK) {
+          const slot = worldbookEntriesSlot.exec(text);
+          if (worldbookAtAnchor.length && slot) {
+            worldbookWrappers.set(msg.id, {
+              before: await expand(text.slice(0, slot.index), msg.id),
+              after: await expand(
+                text.slice(slot.index + slot[0].length),
+                msg.id
+              ),
+            });
+          }
+        } else if (msg.type === PRESET_SOURCE_ANCHORS.TOOL) {
+          if (!toolCallConfig?.enabled || suppressTools === "all") continue;
+          const staticText = runtimePlacement
+            ? text.replace(toolContextSlots, "")
+            : text;
+          let hasToolContent = false;
+          const content = await expand(
+            staticText,
+            msg.id,
+            ({ name, output }) => {
+              if (
+                ["tool_prompt", "tools", "tool_context"].includes(
+                  name.toLowerCase()
+                ) &&
+                output.trim()
+              )
+                hasToolContent = true;
+            }
           );
-          processedContents.set(msg.id, processed);
+          if (runtimePlacement) {
+            const slots = [...new Set(text.match(toolContextSlots) ?? [])];
+            const template = slots.join("\n");
+            let hasRuntimeContent = false;
+            const dynamic = await expand(
+              template,
+              msg.id + ":context",
+              ({ name, output }) => {
+                if (name.toLowerCase() === "tool_context" && output.trim())
+                  hasRuntimeContent = true;
+              }
+            );
+            if (hasRuntimeContent && dynamic.trim()) {
+              hasToolContent = true;
+              runtimeToolMessage = {
+                role: "user",
+                content: wrapRuntimeContext(dynamic.trim()),
+                sourceType: "anchor_injection",
+                sourceId: msg.id + ":context",
+                _name: "工具运行环境",
+                _originalContent: template,
+              };
+            }
+          }
+          if (hasToolContent) processedContents.set(msg.id, content.trim());
+        } else if (text.includes("{{")) {
+          processedContents.set(msg.id, await expand(text, msg.id));
         }
       }
 
@@ -420,20 +621,10 @@ export function createInjectionAssembler({
         activePresetMessages.pop();
       }
 
-      let runtimeToolMessage: ProcessableMessage | undefined;
       if (autoToolContext) {
-        const toolContext = await runContextOperation(context, () =>
-          processMacros(macroProcessor, "{{tool_context}}", macroContext, {
-            silent: true,
-            onExecution: context.traceProcessor
-              ? (execution) => {
-                  const entries =
-                    macroExecutions.get("auto-tool-context") ?? [];
-                  entries.push(execution);
-                  macroExecutions.set("auto-tool-context", entries);
-                }
-              : undefined,
-          })
+        const toolContext = await expand(
+          "{{tool_context}}",
+          "auto-tool-context"
         );
         if (toolContext.trim()) {
           runtimeToolMessage = {
@@ -469,31 +660,51 @@ export function createInjectionAssembler({
       const activeAnchorInjections = anchorInjections.filter(
         (inj) => inj.message.isEnabled !== false
       );
+      const emptyToolInjection = (injection: InjectionMessage) => {
+        const { message } = injection;
+        return (
+          (suppressTools ||
+            message.id === "auto-tool-static" ||
+            message.id === "auto-tool-macro") &&
+          toolMacrosForCleanup.test(getMessageText(message)) &&
+          processedContents.get(message.id)?.trim() === "" &&
+          resolvePresetAttachments(
+            message.presetAttachments,
+            agentId,
+            agentAssets
+          ).length === 0
+        );
+      };
       const historyInjections = [
         ...activeDepthInjections,
         ...activeAnchorInjections.filter((injection) =>
           isDynamicMessageAnchor(injection.strategy.anchorTarget)
         ),
-      ].sort(
-        (a, b) =>
-          presetMessages.indexOf(a.message) - presetMessages.indexOf(b.message)
-      );
+      ]
+        .filter((injection) => !emptyToolInjection(injection))
+        .sort(
+          (a, b) =>
+            presetMessages.indexOf(a.message) -
+            presetMessages.indexOf(b.message)
+        );
       const diagnostics: import("@aiohub/agent-preset-core").HistoryInjectionDiagnostic[] =
         [];
       const historyWithDepthInjections = assembleHistoryInjections(
         history,
-        historyInjections,
+        [...historyInjections, ...worldbookInHistory],
         (injection) =>
-          materializeInjection(
-            injection,
-            activeDepthInjections.includes(injection)
-              ? "depth_injection"
-              : "anchor_injection",
-            processedContents,
-            presetMessages,
-            agentId,
-            agentAssets
-          ),
+          "worldbook" in injection
+            ? worldbookEntryMessage(injection.worldbook)
+            : materializeInjection(
+                injection,
+                activeDepthInjections.includes(injection)
+                  ? "depth_injection"
+                  : "anchor_injection",
+                processedContents,
+                presetMessages,
+                agentId,
+                agentAssets
+              ),
         (diagnostic) => {
           diagnostics.push(diagnostic);
           const name =
@@ -516,7 +727,8 @@ export function createInjectionAssembler({
       const sortedAnchorInjections = getSortedAnchorInjections(
         activeAnchorInjections.filter(
           (injection) =>
-            !isDynamicMessageAnchor(injection.strategy.anchorTarget)
+            !isDynamicMessageAnchor(injection.strategy.anchorTarget) &&
+            !emptyToolInjection(injection)
         )
       );
       const anchorGroups = getAnchorInjectionGroups(sortedAnchorInjections);
@@ -557,16 +769,20 @@ export function createInjectionAssembler({
         historyAnchorIndex === -1 ? [] : skeleton.slice(historyAnchorIndex + 1);
 
       // 辅助函数：构建并添加普通消息
-      const pushSkeletonMessage = (msg: ChatMessageNode) => {
+      const pushSkeletonMessage = (
+        msg: ChatMessageNode,
+        content = processedContents.get(msg.id) ?? getMessageText(msg)
+      ) => {
         // 解析预设附件引用
         const resolved = resolvePresetAttachments(
           msg.presetAttachments,
           agentId,
           agentAssets
         );
-        const content = processedContents.get(msg.id) ?? getMessageText(msg);
         if (
-          (suppressTools || msg.id === "auto-tool-static" || msg.id === "auto-tool-macro") &&
+          (suppressTools ||
+            msg.id === "auto-tool-static" ||
+            msg.id === "auto-tool-macro") &&
           toolMacrosForCleanup.test(getMessageText(msg)) &&
           processedContents.has(msg.id) &&
           !content.trim() &&
@@ -634,36 +850,53 @@ export function createInjectionAssembler({
         return legacyFixedTexts.some((text) => content.trim() === text);
       };
 
-      // 添加 chat_history 锚点之前的骨架消息
-      for (const msg of skeletonBefore) {
-        // 过滤掉禁用的消息
-        if (msg.isEnabled === false) continue;
+      const assembleSkeleton = (messages: ChatMessageNode[]) => {
+        for (const msg of messages) {
+          // 过滤掉禁用的消息
+          if (msg.isEnabled === false) continue;
 
-        // 检查是否为锚点消息
-        if (msg.type && msg.type !== "message") {
-          const anchorId = msg.type;
+          // 检查是否为锚点消息
+          if (msg.type && msg.type !== "message") {
+            const anchorId = msg.type;
+            const sourceAnchor = isPresetSourceAnchor(anchorId);
 
-          // 注入 before 消息
-          finalMessages.push(...buildAnchorMessages(anchorId, "before"));
+            const worldbook = worldbookWrappers.get(msg.id);
+            if (anchorId === PRESET_SOURCE_ANCHORS.WORLDBOOK && !worldbook)
+              continue;
+            if (
+              anchorId === PRESET_SOURCE_ANCHORS.TOOL &&
+              !processedContents.has(msg.id)
+            )
+              continue;
 
-          // 如果是模板锚点，渲染其内容（除非是旧格式的固定内容）
-          if (isTemplateAnchor(anchorId)) {
-            const content =
-              processedContents.get(msg.id) ?? getMessageText(msg);
-            // 如果是旧格式的固定内容，视为空内容（不渲染）
-            if (content && content.trim() && !isLegacyFixedContent(content)) {
-              pushSkeletonMessage(msg);
+            finalMessages.push(...buildAnchorMessages(anchorId, "before"));
+
+            if (worldbook) {
+              if (worldbook.before.trim())
+                pushSkeletonMessage(msg, worldbook.before.trim());
+              finalMessages.push(...worldbookAtAnchor);
+              if (worldbook.after.trim())
+                pushSkeletonMessage(msg, worldbook.after.trim());
+            } else if (sourceAnchor || isTemplateAnchor(anchorId)) {
+              const content =
+                processedContents.get(msg.id) ?? getMessageText(msg);
+              const legacyPlaceholder =
+                !sourceAnchor && isLegacyFixedContent(content);
+              if (content.trim() && !legacyPlaceholder) {
+                pushSkeletonMessage(msg);
+              }
             }
-          }
-          // 如果是纯占位符锚点（如 chat_history），这里什么都不做
-          // chat_history 的内容由专门的历史插入逻辑处理
+            // 如果是纯占位符锚点（如 chat_history），这里什么都不做
+            // chat_history 的内容由专门的历史插入逻辑处理
 
-          // 注入 after 消息
-          finalMessages.push(...buildAnchorMessages(anchorId, "after"));
-          continue;
+            // 注入 after 消息
+            finalMessages.push(...buildAnchorMessages(anchorId, "after"));
+            continue;
+          }
+          pushSkeletonMessage(msg);
         }
-        pushSkeletonMessage(msg);
-      }
+      };
+      assembleSkeleton(skeletonBefore);
       // 添加历史消息（已包含深度注入）
       // 1. 插入 chat_history 的 before 锚点
       finalMessages.push(
@@ -677,35 +910,7 @@ export function createInjectionAssembler({
         ...buildAnchorMessages(ANCHOR_IDS.CHAT_HISTORY, "after")
       );
 
-      // 添加 chat_history 锚点之后的骨架消息
-      for (const msg of skeletonAfter) {
-        // 过滤掉禁用的消息
-        if (msg.isEnabled === false) continue;
-
-        // 检查是否为锚点消息
-        if (msg.type && msg.type !== "message") {
-          const anchorId = msg.type;
-
-          // 注入 before 消息
-          finalMessages.push(...buildAnchorMessages(anchorId, "before"));
-
-          // 如果是模板锚点，渲染其内容（除非是旧格式的固定内容）
-          if (isTemplateAnchor(anchorId)) {
-            const content =
-              processedContents.get(msg.id) ?? getMessageText(msg);
-            // 如果是旧格式的固定内容，视为空内容（不渲染）
-            if (content && content.trim() && !isLegacyFixedContent(content)) {
-              pushSkeletonMessage(msg);
-            }
-          }
-          // 如果是纯占位符锚点（如 chat_history），这里什么都不做
-
-          // 注入 after 消息
-          finalMessages.push(...buildAnchorMessages(anchorId, "after"));
-          continue;
-        }
-        pushSkeletonMessage(msg);
-      }
+      assembleSkeleton(skeletonAfter);
 
       context.messages = finalMessages;
       ensureRuntimeInstructions(context);

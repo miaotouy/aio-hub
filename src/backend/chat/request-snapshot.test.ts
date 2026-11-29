@@ -63,6 +63,14 @@ it("persists backend request capture across repository restart and rejects compl
       logicalModelId: "model",
       assistantNodeIds: () => ["answer"],
       sources: Promise.resolve([]),
+      presetConditionSkips: [
+        {
+          id: "token=synthetic-example " + "字".repeat(100),
+          name: "Bearer synthetic-example " + "字".repeat(100),
+          index: 0,
+          condition: "native_only",
+        },
+      ],
       saveTextPreview: false,
       epoch: await snapshots.prepare("session"),
     },
@@ -110,6 +118,14 @@ it("persists backend request capture across repository restart and rejects compl
       assistantNodeIds: ["answer"],
       status: "error",
       providerUsage: expect.objectContaining({ totalTokens: 6 }),
+      presetConditionSkips: [
+        {
+          id: "token=[已隐藏] " + "字".repeat(60),
+          name: "[凭据] " + "字".repeat(50),
+          index: 0,
+          condition: "native_only",
+        },
+      ],
       route: expect.objectContaining({
         logicalProfileId: "profile",
         actualModelId: "actual-model",

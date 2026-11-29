@@ -107,6 +107,7 @@ const defaultFormState = {
   userProfileId: null as string | null, // 绑定的用户档案 ID
   presetMessages: [] as ChatMessageNode[],
   presetGroups: [] as PresetMessageGroup[],
+  presetSources: [] as NonNullable<ChatAgent["presetSources"]>,
   greetings: [] as GreetingMessage[],
   defaultGreetingId: "", // 默认选中的开局消息 ID
   displayPresetCount: 0, // 显示的预设消息数量
@@ -433,6 +434,7 @@ const handleSave = async (
         userProfileId: editForm.userProfileId,
         presetMessages: editForm.presetMessages,
         presetGroups: editForm.presetGroups,
+        presetSources: editForm.presetSources,
         greetings: editForm.greetings,
         defaultGreetingId: editForm.defaultGreetingId,
         displayPresetCount: editForm.displayPresetCount,

@@ -151,6 +151,7 @@ async function savePresetMessages(value: ChatMessageNode[]) {
   await updateAgent(agentId, {
     presetMessages: value,
     presetGroups: presetAgent.value?.presetGroups,
+    presetSources: presetAgent.value?.presetSources,
   });
   delete presetDrafts.value[agentId];
 }

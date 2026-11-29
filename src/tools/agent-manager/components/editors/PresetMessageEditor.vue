@@ -115,22 +115,41 @@
 
           <!-- 模型匹配配置行 (greeting 模式隐藏) -->
           <ModelMatchConfig v-if="!isGreetingMode" v-model="modelMatchValue" />
+          <div v-if="!isGreetingMode" class="editor-row">
+            <span class="field-label">工具条件</span>
+            <el-select
+              v-model="form.toolCondition"
+              aria-label="工具条件"
+              placeholder="不限"
+              clearable
+              :value-on-clear="() => undefined"
+              size="small"
+              style="width: 240px"
+            >
+              <el-option
+                v-for="(label, condition) in presetToolConditions"
+                :key="condition"
+                :label="label"
+                :value="condition"
+              />
+            </el-select>
+          </div>
           <!-- 注入策略配置行 (greeting 模式隐藏) -->
           <InjectionConfig
-            v-if="!isGreetingMode"
+            v-if="!isGreetingMode && !sourceAnchor"
             v-model="injectionStrategyValue"
           />
 
           <!-- 附件区域（非 greeting 模式且 Agent 有资产时显示） -->
           <PresetAttachmentPicker
-            v-if="!isGreetingMode && availableAssets.length > 0"
+            v-if="!isGreetingMode && !sourceAnchor && availableAssets.length > 0"
             ref="attachmentPickerRef"
             v-model="form.presetAttachments"
             :available-assets="availableAssets"
             :agent-id="currentAgent?.id"
           />
         </div>
-        <div v-if="!isGreetingMode" class="editor-row">
+        <div v-if="!isGreetingMode && !sourceAnchor" class="editor-row">
           <span class="field-label">正文</span>
           <el-radio-group
             :model-value="form.presetComposition ? 'composition' : 'plain'"
@@ -271,6 +290,8 @@ import type {
   InjectionStrategy,
   PresetAttachmentRef,
 } from "@/shared/chat/types/message";
+import { presetToolConditions, type PresetToolCondition } from "@/shared/chat/tool-delivery";
+import { presetSourceTemplateError, type PresetSourceAnchor } from "@/shared/chat/anchors";
 import type {
   PresetMessageGroup,
   AgentAsset,
@@ -311,6 +332,7 @@ interface MessageForm {
   name?: string;
   content: string;
   groupId?: string;
+  toolCondition?: PresetToolCondition;
   injectionStrategy?: InjectionStrategy;
   presetAttachments?: PresetAttachmentRef[];
   modelMatch?: {
@@ -331,6 +353,7 @@ interface Props {
   isEditMode: boolean;
   initialForm?: MessageForm;
   initialPartId?: string;
+  sourceAnchor?: PresetSourceAnchor;
   agentName?: string;
   userProfile?: UserProfile | null;
   agent?: any;
@@ -748,6 +771,11 @@ async function convertToPlain() {
 async function handleSave(close = true): Promise<boolean> {
   if (saving.value) return false;
   try {
+    const sourceError = presetSourceTemplateError(props.sourceAnchor, form.value.content);
+    if (sourceError) {
+      customMessage.warning(sourceError);
+      return false;
+    }
     if (form.value.presetComposition)
       assertPresetComposition(form.value.presetComposition);
     else if (!form.value.content.trim()) {

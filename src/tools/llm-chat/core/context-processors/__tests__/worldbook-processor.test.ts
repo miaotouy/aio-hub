@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
 import { WorldbookProcessor } from "../worldbook-processor";
+import { PRESET_SOURCE_ANCHORS } from "@/shared/chat/anchors";
 import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import {
   STWorldbookLogic,
@@ -119,6 +120,32 @@ describe("worldbook scan behavior", () => {
       creatorNotes: "notes",
     });
     expect(actual.map((e) => e.uid)).toEqual([0, 2, 4, 6, 8, 10]);
+  });
+  it("按角色描述锚点匹配，旧预设跳过来源锚点后再取普通 System 消息", async () => {
+    const entries = ["tool-text", "old-description", "main-description"].map(
+      (key, i) => entry(i, { key: [key], matchCharacterDescription: true })
+    );
+    const tool = {
+      role: "system",
+      type: PRESET_SOURCE_ANCHORS.TOOL,
+      content: "tool-text",
+    };
+    const legacy = { role: "system", content: "old-description" };
+    const description = {
+      role: "system",
+      type: PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION,
+      content: "main-description",
+    };
+    const match = async (presetMessages: object[], presetSources?: string[]) =>
+      (await scan(entries, ["history"], { presetMessages, presetSources })).map(
+        ({ uid }) => uid
+      );
+
+    expect(await match([tool, legacy])).toEqual([1]);
+    expect(await match([tool, legacy, description])).toEqual([2]);
+    expect(await match([description, tool, legacy])).toEqual([2]);
+    expect(await match([legacy, { ...description, isEnabled: false }])).toEqual([]);
+    expect(await match([legacy], [description.type])).toEqual([]);
   });
   it("递归激活内容立即参与后续扫描", async () => {
     const actual = await scan([

@@ -32,6 +32,7 @@ export function boundAttempt(
   if (snapshotBytes(attempt) <= SNAPSHOT_LIMITS.attemptBytes) return attempt;
   attempt.sources = [];
   delete attempt.transformations;
+  delete attempt.presetConditionSkips;
   attempt.captureQuality = "partial";
   for (const message of [
     ...attempt.messages,

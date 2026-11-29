@@ -259,6 +259,7 @@ it.each(["merge", "overwrite"] as const)(
       description: "old description",
       parameters: { temperature: 1, topP: 0.9 },
       worldbookIds: ["previous"],
+      presetSources: ["worldbook"],
       profileId: "old-profile",
       modelId: "old-model",
     });
@@ -310,6 +311,7 @@ it.each(["merge", "overwrite"] as const)(
     expect(after.id).toBe(current.id);
     expect(after.createdAt).toBe(current.createdAt);
     expect(after.repositoryRevision).toBe(2);
+    expect(after.presetSources).toEqual([]);
     expect(await fs.readFile(original)).toEqual(pixel);
     if (mode === "merge") {
       expect(after.name).toBe(current.name);
@@ -511,6 +513,7 @@ it("resets absent defaulted import fields on normal update while preserving the 
   const current = await savedAgent({
     greetings: ["old"],
     avatarHistory: ["old.png"],
+    presetSources: ["tool_instructions", "worldbook"],
     description: "keep",
     toolCallConfig: { enabled: true },
     parameters: { temperature: 1, topP: 0.9 },
@@ -537,6 +540,7 @@ it("resets absent defaulted import fields on normal update while preserving the 
     greetings: [],
     avatarHistory: [],
     presetMessages: [],
+    presetSources: [],
     toolCallConfig: { enabled: false },
     parameters: { temperature: 0.2 },
   });

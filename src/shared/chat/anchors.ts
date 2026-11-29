@@ -3,15 +3,85 @@
 
 import { DYNAMIC_MESSAGE_ANCHORS } from "@aiohub/agent-preset-core";
 import { USER_PROFILE_TEMPLATE } from "../agents/migration";
+import { ANCHOR_IDS } from "./context";
 export interface ContextAnchorDefinition {
   id: string;
   name: string;
   description: string;
   isSystem: boolean;
-  kind?: "placeholder" | "dynamic_message";
+  kind?: "placeholder" | "dynamic_message" | "source";
   hasTemplate?: boolean;
   defaultTemplate?: string;
 }
+export const PRESET_SOURCE_ANCHORS = {
+  CHARACTER_DESCRIPTION: "character_description",
+  TOOL: "tool_instructions",
+  WORLDBOOK: "worldbook",
+} as const;
+export type PresetSourceAnchor =
+  (typeof PRESET_SOURCE_ANCHORS)[keyof typeof PRESET_SOURCE_ANCHORS];
+
+export function isPresetSourceAnchor(
+  type?: string
+): type is PresetSourceAnchor {
+  return (
+    type === PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION ||
+    type === PRESET_SOURCE_ANCHORS.TOOL ||
+    type === PRESET_SOURCE_ANCHORS.WORLDBOOK
+  );
+}
+
+export function ownsPresetSource(
+  preset: {
+    presetSources?: readonly PresetSourceAnchor[];
+    presetMessages?: readonly { type?: string }[];
+  },
+  source: PresetSourceAnchor
+): boolean {
+  return !!(
+    preset.presetSources?.includes(source) ||
+    preset.presetMessages?.some((message) => message.type === source)
+  );
+}
+
+export function isChatHistoryDisabled(
+  messages?: readonly { type?: string; isEnabled?: boolean }[]
+): boolean {
+  return (
+    messages?.find((message) => message.type === ANCHOR_IDS.CHAT_HISTORY)
+      ?.isEnabled === false
+  );
+}
+
+export const worldbookEntriesSlot = /(?<!\\)\{\{\s*worldbook_entries\s*\}\}/i;
+export const toolContextSlots = /(?<!\\)\{\{\s*tool_context\s*(?:::[^}]*)?\}\}/g;
+const toolDefinitionSlot = /(?<!\\)\{\{\s*(?:tool_prompt|tools\s*(?:::[^}]*)?)\s*\}\}/;
+const toolUsageSlot = /(?<!\\)\{\{\s*tool_usage\s*\}\}/;
+
+export function hasToolSourceSlot(text: string, includeUsage = false): boolean {
+  return (
+    toolDefinitionSlot.test(text) ||
+    text.search(toolContextSlots) >= 0 ||
+    (includeUsage && toolUsageSlot.test(text))
+  );
+}
+
+export function presetSourceTemplateError(
+  type: string | undefined,
+  text: string
+): string | undefined {
+  if (type === PRESET_SOURCE_ANCHORS.WORLDBOOK) {
+    const slots = text.match(new RegExp(worldbookEntriesSlot.source, "gi"));
+    if (slots?.length !== 1)
+      return "请在世界书模板中保留一个 {{worldbook_entries}}";
+  }
+  if (
+    type === PRESET_SOURCE_ANCHORS.TOOL &&
+    !hasToolSourceSlot(text)
+  )
+    return "请在工具说明模板中保留 {{tool_prompt}}、{{tools}} 或 {{tool_context}}";
+}
+
 export const CONTEXT_ANCHORS: ContextAnchorDefinition[] = [
   {
     id: "user_profile",
@@ -23,12 +93,38 @@ export const CONTEXT_ANCHORS: ContextAnchorDefinition[] = [
     defaultTemplate: USER_PROFILE_TEMPLATE,
   },
   {
-    id: "chat_history",
+    id: ANCHOR_IDS.CHAT_HISTORY,
     name: "会话历史",
     description: "会话消息的插入位置",
     kind: "placeholder",
     isSystem: true,
     hasTemplate: false,
+  },
+  {
+    id: PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION,
+    name: "角色描述",
+    description: "填写角色的主要设定，供世界书的角色描述匹配使用",
+    kind: "source",
+    isSystem: true,
+    hasTemplate: true,
+  },
+  {
+    id: PRESET_SOURCE_ANCHORS.TOOL,
+    name: "工具说明",
+    description: "在此处发送 AIO 工具说明与运行环境",
+    kind: "source",
+    isSystem: true,
+    hasTemplate: true,
+    defaultTemplate: "{{tool_prompt}}\n{{tool_context}}",
+  },
+  {
+    id: PRESET_SOURCE_ANCHORS.WORLDBOOK,
+    name: "世界书",
+    description: "在此处发送本轮匹配的世界书条目",
+    kind: "source",
+    isSystem: true,
+    hasTemplate: true,
+    defaultTemplate: "{{worldbook_entries}}",
   },
   ...DYNAMIC_MESSAGE_ANCHORS.map((anchor) => ({
     id: anchor.id,

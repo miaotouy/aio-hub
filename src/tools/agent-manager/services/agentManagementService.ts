@@ -44,6 +44,7 @@ import { useAgentStore } from "../stores/agentStore";
 import { getLocalISOString } from "@/utils/time";
 import { stripDefaultContextCompressionPromptsFromParameters } from "@/shared/chat/llm";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
+import { isPresetSourceAnchor } from "@/shared/chat/anchors";
 import type { ChatAgent } from "../../../shared/agents/types";
 import type { ToolContext } from "@/services/types";
 import { migrateAgent } from "./agentMigrationService";
@@ -85,6 +86,7 @@ const SECTION_FIELDS: Record<string, string[]> = {
   presetMessages: [
     "presetMessages",
     "presetGroups",
+    "presetSources",
     "displayPresetCount",
     "greetings",
   ],
@@ -906,6 +908,8 @@ export async function delete_preset_message(params: {
     const messageName = targetMessage.name || targetMessage.role;
 
     // 执行删除
+    if (isPresetSourceAnchor(targetMessage.type))
+      agent.presetSources = [...new Set([...(agent.presetSources ?? []), targetMessage.type])];
     agent.presetMessages.splice(targetIndex, 1);
 
     // 持久化

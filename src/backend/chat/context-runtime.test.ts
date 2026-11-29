@@ -32,6 +32,7 @@ import {
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type { ContextPreviewData } from "../../shared/chat/context";
+import { STWorldbookPosition } from "../../shared/worldbook/types";
 import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
@@ -401,7 +402,7 @@ it("counts the next send with the selected model after the historical channel is
   }
 });
 
-it("loads saved worldbooks and processor selection on each preview", async () => {
+it("loads saved worldbooks and respects the saved processor order on each preview", async () => {
   await put("llm-chat/chat-settings.json", { worldbookIds: ["book"] });
   await put("st-worldbook-manager/worldbooks-index.json", {
     worldbooks: [{ id: "book", name: "Saved lore" }],
@@ -410,10 +411,10 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
     entries: {
       "0": {
         uid: 0,
-        key: [],
+        key: ["Saved history"],
         keysecondary: [],
         content: "Saved worldbook fact",
-        constant: true,
+        constant: false,
         selective: false,
         order: 100,
         position: 0,
@@ -425,6 +426,42 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
   });
   expect(JSON.stringify((await preview()).finalMessages)).toContain(
     "Saved worldbook fact"
+  );
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  const presets = agent.presetMessages!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: [
+        {
+          ...presets[0],
+          id: "worldbook",
+          type: "worldbook",
+          content: textMessageParts("{{worldbook_entries}}"),
+        },
+        ...presets,
+      ],
+    },
+  });
+  const explicit = await preview();
+  expect(JSON.stringify(explicit.finalMessages)).toContain(
+    "Saved worldbook fact"
+  );
+  expect(explicit.worldbookEntries).toMatchObject([
+    { content: "Saved worldbook fact" },
+  ]);
+  expect(
+    explicit.presetMessages.map((message) => message.content)
+  ).not.toContain("Saved worldbook fact");
+  const totals = explicit.statistics;
+  expect(totals.worldbookTokenCount).toBeGreaterThan(0);
+  expect(totals.totalTokenCount).toBe(
+    totals.presetMessagesTokenCount! +
+      totals.chatHistoryTokenCount! +
+      totals.worldbookTokenCount! +
+      (totals.postProcessingTokenCount ?? 0)
   );
   const worldbooks = new WorldbooksRepository(root);
   try {
@@ -446,6 +483,36 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
   } finally {
     await worldbooks.shutdown();
   }
+  const read = await call("chat.readPipelineSettings", null);
+  expect(read.ok).toBe(true);
+  const initial =
+    read.result as import("../../shared/runtime/chat-pipeline-settings").ChatPipelineSettingsSnapshot;
+  const scanner = "primary:worldbook-processor";
+  const assembler = "primary:injection-assembler";
+  const orderedProcessorIds = initial.settings.orderedProcessorIds.filter(
+    (id) => id !== scanner
+  );
+  orderedProcessorIds.splice(
+    orderedProcessorIds.indexOf(assembler) + 1,
+    0,
+    scanner
+  );
+  expect(
+    await call("chat.savePipelineSettings", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: initial.revision,
+      settings: { ...initial.settings, orderedProcessorIds },
+    })
+  ).toMatchObject({ ok: true });
+  const custom = await preview();
+  expect(custom.processorIds).toEqual(
+    orderedProcessorIds.filter((id) =>
+      initial.settings.enabledProcessorIds.includes(id)
+    )
+  );
+  expect(JSON.stringify(custom.finalMessages)).not.toContain(
+    "Updated through the worldbook owner"
+  );
   await put("llm-chat/pipeline-settings.json", {
     enabledProcessorIds: ["primary:session-loader"],
   });
@@ -453,6 +520,51 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
   expect(onlyHistory.finalMessages?.map((m) => m.content)).toEqual([
     "Saved history",
   ]);
+});
+
+it("previews the pending turn without older history or legacy worldbook depth when chat history is disabled", async () => {
+  await put("llm-chat/chat-settings.json", { worldbookIds: ["book"] });
+  await put("st-worldbook-manager/worldbooks-index.json", {
+    worldbooks: [{ id: "book", name: "Saved lore" }],
+  });
+  await put("st-worldbook-manager/worldbooks/book.json", {
+    entries: {
+      "0": {
+        uid: 0,
+        content: "Saved depth entry",
+        constant: true,
+        order: 100,
+        position: STWorldbookPosition.Depth,
+        depth: 0,
+      },
+    },
+  });
+  const pendingInput = { text: "Current question" };
+  const enabled = await preview({ pendingInput });
+  expect(JSON.stringify(enabled.finalMessages)).toContain("Saved history");
+  expect(enabled.worldbookEntries?.map((entry) => entry.content)).toEqual([
+    "Saved depth entry",
+  ]);
+
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: agent.presetMessages!.map((message) =>
+        message.type === "chat_history"
+          ? { ...message, isEnabled: false }
+          : message
+      ),
+    },
+  });
+  const disabled = await preview({ pendingInput });
+  expect(disabled.finalMessages?.map((message) => message.content)).toEqual([
+    "Saved Agent greets Saved persona",
+    "Current question",
+  ]);
+  expect(disabled.worldbookEntries).toBeUndefined();
 });
 
 it("cancels blocked asset metadata without waiting for the host, while retaining its request until host work drains", async () => {
@@ -1448,6 +1560,7 @@ it("applies public pipeline settings to subsequent previews, including saved ord
       "primary:session-loader",
       "primary:injection-assembler",
       "async-task-processor",
+      "primary:token-limiter",
     ],
   };
   const first = await save(selected, initial.revision);
@@ -1469,7 +1582,10 @@ it("applies public pipeline settings to subsequent previews, including saved ord
     "Saved history",
   ]);
   await save(
-    { ...ordered, enabledProcessorIds: ["async-task-processor"] },
+    {
+      ...ordered,
+      enabledProcessorIds: ["async-task-processor", "primary:token-limiter"],
+    },
     second
   );
   expect((await preview()).finalMessages).toEqual([]);

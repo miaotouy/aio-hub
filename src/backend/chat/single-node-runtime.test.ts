@@ -1955,20 +1955,35 @@ it.each([
       config.revision
     );
     const agent = (await backend.agents.get("agent"))!;
+    const useToolAnchor = channel === "unknown";
     await backend.agents.save({
       expectedRevision: agent.repositoryRevision!,
       operationId: crypto.randomUUID(),
       agent: {
         ...agent,
-        presetMessages: agent.presetMessages?.map((message) =>
+        presetMessages: agent.presetMessages?.flatMap((message) =>
           message.id === "preset"
-            ? {
+            ? [{
                 ...message,
                 content: textMessageParts(
-                  "{{VarToolList}}\n{{tool_prompt}}\n{{tools}}\n{{tool_usage}}"
+                  useToolAnchor
+                    ? "{{VarToolList}}"
+                    : "{{VarToolList}}\n{{tool_prompt}}\n{{tools}}\n{{tool_usage}}"
                 ),
-              }
-            : message
+              },
+              ...(useToolAnchor ? [{
+                ...message,
+                id: "explicit-tool-source",
+                type: "tool_instructions",
+                content: textMessageParts("Explicit tool source\n{{tool_prompt}}"),
+              }] : []),
+              ...(["available", "text", "text_only", "native_only"] as const).map((condition) => ({
+                ...message,
+                id: "conditional-" + condition,
+                toolCondition: condition,
+                content: textMessageParts("conditional-" + condition),
+              }))]
+            : [message]
         ),
         toolCallConfig: {
           ...agent.toolCallConfig!,
@@ -1987,6 +2002,16 @@ it.each([
       agent: { id: "agent" },
     });
     expect(preview?.toolDelivery).toMatchObject({ transport });
+    const expectedConditions = {
+      available: text || transport === "local_native" || transport === "vcp_mixed",
+      text: text || transport === "vcp_mixed",
+      text_only: text,
+      native_only: transport === "local_native",
+    };
+    const conditions = Object.entries(expectedConditions);
+    expect(preview?.presetConditionSkips?.map((item) => item.condition)).toEqual(
+      conditions.filter(([, expected]) => !expected).map(([condition]) => condition)
+    );
     const command = await generationCommand();
     if (channel === "partial" && mode === "text") {
       expect(preview?.toolDelivery?.conflict).toContain("分布式注册");
@@ -2029,6 +2054,9 @@ it.each([
       expect(content.includes("delivery-fixture")).toBe(text);
       expect(content.includes("<<<[TOOL_REQUEST]>>>")).toBe(text);
       expect(content).toContain("{{VarToolList}}");
+      expect(content.includes("Explicit tool source")).toBe(useToolAnchor);
+      for (const [condition, expected] of conditions)
+        expect(new RegExp("conditional-" + condition + "\\b").test(content)).toBe(expected);
     }
     expect(JSON.stringify(body)).not.toContain("web_search");
     if (transport === "local_native" || transport === "vcp_mixed") {
@@ -2053,6 +2081,7 @@ it.each([
     }
     const history = await backend.sessions.readSnapshots("session");
     expect(history?.attempts[0]?.toolDelivery).toEqual(preview?.toolDelivery);
+    expect(history?.attempts[0]?.presetConditionSkips).toEqual(preview?.presetConditionSkips);
   }
 );
 

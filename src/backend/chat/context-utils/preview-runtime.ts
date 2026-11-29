@@ -24,7 +24,15 @@ import type {
 import type { Asset } from "@/types/asset-management";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import type { ProcessableMessage } from "../../../shared/chat/context";
-import type { MatchedWorldbookEntry } from "@/shared/worldbook/types";
+import {
+  STWorldbookPosition,
+  type MatchedWorldbookEntry,
+} from "../../../shared/worldbook/types";
+import {
+  isChatHistoryDisabled,
+  ownsPresetSource,
+  PRESET_SOURCE_ANCHORS,
+} from "../../../shared/chat/anchors";
 
 /**
  * 从已完成的管道上下文中构建用于 UI 展示的预览数据。
@@ -66,6 +74,11 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
 
     const presetMessages: ContextPreviewData["presetMessages"] = [];
     const chatHistory: ContextPreviewData["chatHistory"] = [];
+    const explicitWorldbook = ownsPresetSource(
+      agentConfig,
+      PRESET_SOURCE_ANCHORS.WORLDBOOK
+    );
+    const deliveredWorldbookContent = new Map<string, string>();
 
     let totalCharCount = 0;
     let presetMessagesCharCount = 0;
@@ -151,6 +164,15 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
 
       // 提取纯文本内容，避免 Base64 污染
       const contentText = requestText(msg);
+      const source = msg._snapshotIdentity;
+      if (
+        explicitWorldbook &&
+        source?.type === "worldbook" &&
+        typeof source.id === "string"
+      ) {
+        deliveredWorldbookContent.set(source.id, contentText);
+        return;
+      }
       const charCount = contentText.length;
 
       // 预设消息和注入消息的 token 计算（文本 + 预设附件）
@@ -599,15 +621,24 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
     const worldbookEntries: WorldbookEntryPreview[] = [];
     let worldbookCharCount = 0;
     let worldbookTokenCount = 0;
+    const historyDisabled = isChatHistoryDisabled(agentConfig.presetMessages);
 
     if (activatedWorldbookEntries && activatedWorldbookEntries.length > 0) {
       for (const matched of activatedWorldbookEntries) {
         const entry = matched.raw;
-        const charCount = entry.content.length;
+        if (historyDisabled && entry.position === STWorldbookPosition.Depth)
+          continue;
+        const content = explicitWorldbook
+          ? deliveredWorldbookContent.get(
+              `${matched.worldbookName}:${entry.uid}`
+            )
+          : entry.content;
+        if (content === undefined) continue;
+        const charCount = content.length;
 
         // 计算 Token（简单估算）
         const tokenResult = await tokenCalculatorService.calculateTokens(
-          entry.content,
+          content,
           agentConfig.modelId
         );
         const tokenCount = tokenResult.count;
@@ -615,11 +646,14 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
         if (tokenResult.isEstimated) {
           isEstimated = true;
         }
+        if (!tokenizerName && tokenResult.tokenizerName) {
+          tokenizerName = tokenResult.tokenizerName;
+        }
 
         worldbookEntries.push({
           uid: entry.uid,
           comment: entry.comment,
-          content: entry.content,
+          content,
           charCount,
           tokenCount,
           worldbookName: matched.worldbookName,
@@ -646,6 +680,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
     context.signal?.throwIfAborted();
     return {
       presetMessages,
+      presetConditionSkips: context.sharedData.get("presetConditionSkips"),
       chatHistory,
       finalMessages: messages.filter(
         (msg): msg is typeof msg & { role: "system" | "user" | "assistant" } =>

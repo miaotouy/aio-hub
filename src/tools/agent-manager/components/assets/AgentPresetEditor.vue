@@ -150,12 +150,28 @@
               <el-icon><Plus /></el-icon>组合消息
             </el-button>
           </el-tooltip>
+          <el-dropdown trigger="click" @command="handleAddSource">
+            <el-button size="small">
+              <el-icon><Plus /></el-icon>来源锚点
+              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="source in sourceAnchors"
+                  :key="source.id"
+                  :command="source.id"
+                  :disabled="localMessages.some((message) => message.type === source.id)"
+                >{{ source.name }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-tooltip
             content="添加一条新的预设消息"
             placement="top"
             :show-after="300"
           >
-            <el-button type="primary" size="small" @click="handleAddMessage">
+            <el-button type="primary" size="small" @click="handleAddMessage()">
               <el-icon><Plus /></el-icon>添加消息
             </el-button>
           </el-tooltip>
@@ -243,6 +259,7 @@
                 element.name,
                 element.injectionStrategy,
                 element.modelMatch,
+                element.toolCondition,
                 element.presetAttachments,
                 messageTokens.get(element.id),
                 element.groupId,
@@ -294,7 +311,7 @@
 
           <div v-if="localMessages.length === 0" class="empty-state">
             <el-empty description="暂无预设消息，点击上方按钮添加">
-              <el-button type="primary" @click="handleAddMessage"
+              <el-button type="primary" @click="handleAddMessage()"
                 >添加第一条消息</el-button
               >
             </el-empty>
@@ -321,6 +338,7 @@
       v-model:visible="editDialogVisible"
       :is-edit-mode="isEditMode"
       :initial-form="editForm"
+      :source-anchor="editingSourceAnchor"
       :agent-name="props.agentName"
       :user-profile="effectiveUserProfile"
       :agent="props.agent"
@@ -393,6 +411,11 @@ import { VueDraggableNext } from "vue-draggable-next";
 import { readText, writeText } from "@/platform/native/clipboard";
 import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import {
+  isPresetSourceAnchor,
+  presetSourceTemplateError,
+  type PresetSourceAnchor,
+} from "@/shared/chat/anchors";
 import type {
   ChatMessageNode,
   InjectionStrategy,
@@ -470,12 +493,23 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 const userProfileStore = useUserProfileStore();
 const anchorRegistry = useAnchorRegistry();
+const sourceAnchors = anchorRegistry.getSystemAnchors().filter(
+  (anchor) => isPresetSourceAnchor(anchor.id)
+);
 const showUserProfileDialog = ref(false);
 // 预设消息组 computed（双向绑定到 agent.presetGroups）
 const presetGroups = computed<PresetMessageGroup[]>({
   get: () => props.agent?.presetGroups || [],
   set: (val) => {
     if (props.agent) props.agent.presetGroups = val;
+  },
+});
+const localPresetSources = ref<PresetSourceAnchor[]>([]);
+const presetSources = computed<PresetSourceAnchor[]>({
+  get: () => props.agent?.presetSources ?? localPresetSources.value,
+  set: (value) => {
+    if (props.agent) props.agent.presetSources = value;
+    else localPresetSources.value = value;
   },
 });
 
@@ -527,6 +561,7 @@ const isEditMode = ref(false);
 const editingId = ref<string | null>(null);
 const editingPartId = ref<string>();
 const editingOriginal = ref<ChatMessageNode>();
+const editingSourceAnchor = ref<PresetSourceAnchor>();
 const conversionGroup = ref<PresetMessageGroup | null>(null);
 const conversionUndo = ref<{
   messages: ChatMessageNode[];
@@ -541,7 +576,8 @@ const editForm = ref<{
   groupId?: string;
   injectionStrategy?: InjectionStrategy;
   presetAttachments?: PresetAttachmentRef[];
-  modelMatch?: { enabled: boolean; patterns: string[] };
+  modelMatch?: ChatMessageNode["modelMatch"];
+  toolCondition?: ChatMessageNode["toolCondition"];
 }>({
   role: "system",
   content: "",
@@ -685,6 +721,7 @@ const {
 } = usePresetImportExport({
   localMessages,
   presetGroups,
+  presetSources,
   agentName: computed(() => props.agentName ?? ""),
   onSyncToParent: syncToParent,
   importFileInput,
@@ -692,15 +729,6 @@ const {
 });
 
 // 锚点辅助
-function isAnchorType(type?: string): boolean {
-  return (
-    !!type &&
-    type !== "message" &&
-    anchorRegistry.hasAnchor(type) &&
-    anchorRegistry.getAnchorById(type)?.kind !== "dynamic_message"
-  );
-}
-
 // modelValue 同步
 watch(
   () => props.modelValue,
@@ -710,7 +738,7 @@ watch(
 
     for (const anchor of anchorRegistry
       .getSystemAnchors()
-      .filter((anchor) => anchor.kind !== "dynamic_message")) {
+      .filter((anchor) => anchor.kind === "placeholder")) {
       if (!msgs.some((m) => m.type === anchor.id)) {
         const placeholder: ChatMessageNode = {
           id: `${anchor.id}-placeholder`,
@@ -744,12 +772,45 @@ watch(
 
 function onDragStart() {}
 function onDragEnd() {
-  emit("update:modelValue", localMessages.value);
+  return syncToParent();
+}
+
+async function handleAddSource(type: string) {
+  if (!isPresetSourceAnchor(type) || localMessages.value.some((m) => m.type === type)) return;
+  const source = sourceAnchors.find((anchor) => anchor.id === type);
+  if (!source) return;
+  if (!source.defaultTemplate) {
+    handleAddMessage(type);
+    return;
+  }
+  const message: ChatMessageNode = {
+    id: createPresetMessageId(),
+    parentId: null,
+    childrenIds: [],
+    role: "system",
+    type,
+    content: textMessageParts(source.defaultTemplate),
+    status: "complete",
+    isEnabled: true,
+    timestamp: new Date().toISOString(),
+  };
+  const historyIndex = localMessages.value.findIndex((m) => m.type === "chat_history");
+  localMessages.value.splice(historyIndex < 0 ? localMessages.value.length : historyIndex, 0, message);
+  if (!presetSources.value.includes(type)) presetSources.value = [...presetSources.value, type];
+  await syncToParent();
+}
+
+function rememberSource(message: ChatMessageNode) {
+  const type = message.type;
+  if (isPresetSourceAnchor(type) && !presetSources.value.includes(type)) {
+    presetSources.value = [...presetSources.value, type];
+  }
 }
 
 // 消息操作
-function handleAddMessage() {
+function handleAddMessage(sourceAnchor?: PresetSourceAnchor) {
   editingPartId.value = undefined;
+  editingSourceAnchor.value = sourceAnchor;
   isEditMode.value = false;
   editForm.value = {
     role: "system",
@@ -765,6 +826,9 @@ function handleAddMessage() {
 
 function handleEditMessage(message: ChatMessageNode, partId?: string) {
   editingPartId.value = partId;
+  editingSourceAnchor.value = isPresetSourceAnchor(message.type)
+    ? message.type
+    : undefined;
   editingOriginal.value = JSON.parse(JSON.stringify(toRaw(message)));
   isEditMode.value = true;
   editingId.value = message.id;
@@ -781,6 +845,7 @@ function handleEditMessage(message: ChatMessageNode, partId?: string) {
       ? [...message.presetAttachments]
       : undefined,
     modelMatch: message.modelMatch,
+    toolCondition: message.toolCondition,
   };
   editDialogVisible.value = true;
 }
@@ -819,12 +884,13 @@ async function handleSaveMessage(form: typeof editForm.value) {
         ? []
         : textMessageParts(normalizedForm.content),
       status: "complete",
-      type: "message",
+      type: editingSourceAnchor.value ?? "message",
       isEnabled: true,
       timestamp: new Date().toISOString(),
     };
     editingId.value = newMsg.id;
     isEditMode.value = true;
+    rememberSource(newMsg);
     const historyIndex = localMessages.value.findIndex(
       (m) => m.type === "chat_history"
     );
@@ -853,6 +919,7 @@ async function handleCopyMessage(message: ChatMessageNode) {
           name: message.name,
           injectionStrategy: message.injectionStrategy,
           modelMatch: message.modelMatch,
+          toolCondition: message.toolCondition ?? null,
           presetComposition: message.presetComposition,
           presetAttachments: message.presetAttachments,
         },
@@ -867,7 +934,8 @@ async function handleCopyMessage(message: ChatMessageNode) {
 }
 
 async function handleDuplicateMessage(message: ChatMessageNode) {
-  if (isAnchorType(message.type)) {
+  if (message.type && (isPresetSourceAnchor(message.type) ||
+      anchorRegistry.getAnchorById(message.type)?.kind === "placeholder")) {
     customMessage.warning("锚点消息不可复制");
     return;
   }
@@ -914,6 +982,14 @@ async function handlePasteMessage(message: ChatMessageNode) {
       customMessage.warning("请在组合消息编辑器中粘贴到对应片段");
       return;
     }
+    if (isPresetSourceAnchor(message.type)) {
+      const content = typeof data === "object" && data !== null ? data.content : data;
+      const error = presetSourceTemplateError(message.type, typeof content === "string" ? content : "");
+      if (error || data?.presetComposition) {
+        customMessage.warning(error ?? "来源锚点使用普通正文模板");
+        return;
+      }
+    }
     if (data?.presetComposition) {
       assertPresetComposition(data.presetComposition);
       message.presetComposition = data.presetComposition;
@@ -930,6 +1006,7 @@ async function handlePasteMessage(message: ChatMessageNode) {
       message.injectionStrategy =
         data.injectionStrategy || message.injectionStrategy;
       message.modelMatch = data.modelMatch || message.modelMatch;
+      if ("toolCondition" in data) message.toolCondition = data.toolCondition ?? undefined;
       customMessage.success("已粘贴并覆盖消息");
     } else {
       message.content = textMessageParts(convertMacros(data));
@@ -942,12 +1019,13 @@ async function handlePasteMessage(message: ChatMessageNode) {
 }
 
 async function handleDeleteMessage(message: ChatMessageNode) {
-  if (isAnchorType(message.type)) {
+  if (message.type && anchorRegistry.getAnchorById(message.type)?.kind === "placeholder") {
     customMessage.warning("锚点消息不可删除");
     return;
   }
   const index = localMessages.value.findIndex((m) => m.id === message.id);
   if (index !== -1) {
+    rememberSource(message);
     localMessages.value.splice(index, 1);
     await syncToParent();
     customMessage.success("删除成功");
@@ -1045,6 +1123,7 @@ function handleOpenBatchManager() {
 }
 
 async function handleBatchSave(newMessages: ChatMessageNode[]) {
+  localMessages.value.forEach(rememberSource);
   localMessages.value = newMessages;
   await syncToParent();
   customMessage.success("批量修改已应用");

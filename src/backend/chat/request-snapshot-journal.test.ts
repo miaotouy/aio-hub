@@ -229,6 +229,22 @@ it("bounds records on the backend and recovers corrupt legacy data through clear
     SNAPSHOT_LIMITS.attemptBytes
   );
   expect((await records())[0].messages[0].parts[0].textPreview).toBeUndefined();
+  const largeSkips = attempt("large-skips", {
+    presetConditionSkips: Array.from({ length: 3000 }, (_, index) => ({
+      id: "a".repeat(196) + index,
+      name: "b".repeat(160),
+      index,
+      condition: "native_only",
+    })),
+  });
+  await owner.snapshots.save(largeSkips, epoch);
+  const boundedSkips = (await records()).find(
+    (item) => item.attemptId === "large-skips"
+  );
+  expect(boundedSkips?.captureQuality).toBe("partial");
+  expect(snapshotBytes(boundedSkips)).toBeLessThanOrEqual(
+    SNAPSHOT_LIMITS.attemptBytes
+  );
   await Promise.all(
     Array.from({ length: 12 }, (_, index) =>
       owner.snapshots.save(

@@ -217,6 +217,8 @@ it("automatically persists placeholder cards while keeping dynamic targets out o
     { id: "last_user", kind: "dynamic_message" },
     { id: "last_assistant", kind: "dynamic_message" },
     { id: "last_message", kind: "dynamic_message" },
+    { id: "tool_instructions", kind: "source" },
+    { id: "worldbook", kind: "source" },
   ];
   const wrapper = mountEditor([]);
   const emitted = wrapper.emitted("update:modelValue")!;

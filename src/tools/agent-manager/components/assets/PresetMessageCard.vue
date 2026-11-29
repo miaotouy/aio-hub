@@ -111,6 +111,11 @@
         >🎯</span
       >
       <span
+        v-if="element.toolCondition"
+        class="model-match-badge-compact"
+        :title="presetToolConditions[element.toolCondition]"
+      >工具条件</span>
+      <span
         v-if="element.presetAttachments?.length"
         class="attachment-badge-compact"
         :title="`${element.presetAttachments.length} 个附件`"
@@ -118,8 +123,8 @@
       >
       <div class="message-text-compact">
         {{
-          element.name
-            ? truncateText(element.name, 60)
+          element.name || anchorDef?.kind === "source"
+            ? truncateText(element.name || anchorDef?.name || "", 60)
             : truncateText(displayContent ?? getMessageText(element), 60)
         }}
       </div>
@@ -237,6 +242,9 @@
             class="model-match-tag"
           >
             🎯 模型限定
+          </el-tag>
+          <el-tag v-if="element.toolCondition" size="small" type="warning" effect="plain">
+            {{ presetToolConditions[element.toolCondition] }}
           </el-tag>
           <el-tag
             v-if="element.presetAttachments?.length"
@@ -361,7 +369,7 @@
             </span>
           </el-tooltip>
           <el-tooltip
-            v-if="!isTemplateAnchor"
+            v-if="!isTemplateAnchor || anchorDef?.kind === 'source'"
             content="删除消息"
             placement="top"
             :show-after="500"
@@ -435,6 +443,7 @@ import {
   useAnchorRegistry,
   type AnchorDefinition,
 } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import { presetToolConditions } from "@/shared/chat/tool-delivery";
 
 interface Props {
   element: ChatMessageNode;

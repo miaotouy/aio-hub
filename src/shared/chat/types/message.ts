@@ -230,6 +230,7 @@ export interface ChatMessageNode {
    * - chat_history: 历史消息占位符
    */
   type?: MessageType;
+  toolCondition?: import("../tool-delivery").PresetToolCondition;
 
   /**
    * 注入策略（可选）

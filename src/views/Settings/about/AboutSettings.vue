@@ -362,7 +362,9 @@ onBeforeUnmount(() => {
         <dl class="app-build-info">
           <div>
             <dt>{{ isDevelopment ? "开发服务启动" : "前端构建开始" }}</dt>
-            <dd><time :datetime="buildTime">{{ formattedBuildTime }}</time></dd>
+            <dd>
+              <time :datetime="buildTime">{{ formattedBuildTime }}</time>
+            </dd>
           </div>
           <div>
             <dt>运行环境</dt>
@@ -473,7 +475,7 @@ onBeforeUnmount(() => {
     <div class="section">
       <div class="support-container">
         <p class="support-description">
-          AIO Hub 是完全免费的开源项目，作者几乎全职投入开发。你的支持将帮助：
+          AIO Hub 是完全免费的开源项目，你的支持将帮助：
         </p>
         <ul class="support-benefits">
           <li>🚀 持续添加新功能和工具</li>

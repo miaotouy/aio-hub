@@ -35,6 +35,9 @@ export function createBackendGenerationManager(state: {
   waitingGenerationSessions: Ref<Map<string, string>>;
 }) {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  const vcpInputTokens = shallowReactive(
+    new Map<string, { nodeId: string; count: number }>()
+  );
   // Nodes made by a running reply are still the same branch as its first output.
   const branchOf = shallowReactive(new Map<string, string>());
   const storage = useChatStorageSeparated();
@@ -78,6 +81,16 @@ export function createBackendGenerationManager(state: {
           state.generatingNodes.value.add(id);
         else state.generatingNodes.value.delete(id);
       }
+    },
+    vcpInputTokens: (run, count) => {
+      const nodeId = run.nodeIds[run.nodeIds.length - 1];
+      if (count === undefined || !nodeId || !generationIsActive(run)) {
+        vcpInputTokens.delete(run.id);
+        return;
+      }
+      const previous = vcpInputTokens.get(run.id);
+      if (!previous || previous.nodeId !== nodeId || previous.count !== count)
+        vcpInputTokens.set(run.id, { nodeId, count });
     },
     async project(run, output, signal) {
       signal.throwIfAborted();
@@ -206,5 +219,5 @@ export function createBackendGenerationManager(state: {
       }
     },
   });
-  return Object.assign(observer, { queued, branchOf });
+  return Object.assign(observer, { queued, branchOf, vcpInputTokens });
 }

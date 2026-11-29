@@ -123,6 +123,8 @@ export interface ChatGenerationCursor {
 }
 export interface ChatGenerationRead {
   snapshot: ChatGenerationSnapshot;
+  /** Latest provider-reported input count during a live VCP request. */
+  vcpInputTokens?: number;
   events: ChatGenerationEvent[];
   cursor: ChatGenerationCursor;
   reconcile: boolean;

@@ -290,6 +290,15 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     return sessionAccess.getActivePath(currentSessionId.value);
   });
 
+  const vcpInputTokens = computed(() => {
+    const counts = backendGenerations.vcpInputTokens;
+    if (!counts.size || !isCurrentSessionGenerating.value) return undefined;
+    const path = currentActivePath.value;
+    return [...counts.values()].find(({ nodeId }) =>
+      path.some((node) => node.id === nodeId)
+    )?.count;
+  });
+
   const currentActivePathWithPresets = computed((): ChatMessageNode[] => {
     const agentStore = useAgentStore();
     const { currentAgentId } = useLlmChatUiState();
@@ -948,6 +957,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     isCurrentSessionGenerating,
     currentSessionWaitingApproval,
     currentActivePath,
+    vcpInputTokens,
     currentActivePathWithPresets,
     llmContext,
     getSiblings,

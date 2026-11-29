@@ -85,6 +85,7 @@ type SpeedOrigin = NonNullable<CallContext["speedTask"]>;
 interface Lane {
   speed?: { origin: SpeedOrigin; task?: SpeedTask };
   run: ChatGenerationSnapshot;
+  vcpInputTokens?: number;
   session: SessionDocument;
   /** Last submitted view; it intentionally excludes concurrent sibling additions. */
   base: SessionDocument;
@@ -104,6 +105,7 @@ export interface ChatGenerationSessionScope {
   readonly signal: AbortSignal;
   readonly speedTask?: SpeedOrigin;
   recordSpeedTool(step: SpeedToolStep): void;
+  reportVcpInputTokens(count: number): void;
   start(): Promise<void>;
   setWaitingApproval(waiting: boolean): Promise<void>;
   refreshSession(): Promise<void>;
@@ -509,6 +511,9 @@ export class ChatGenerationSessionRuntime {
       session: lane.session,
       abortController: lane.controller,
       signal: lane.controller.signal,
+      reportVcpInputTokens: (count) => {
+        if (!lane.ending) lane.vcpInputTokens = count;
+      },
       start: () => {
         this.admit(lane);
         return this.serial(lane.run.sessionId, async () => {
@@ -624,7 +629,11 @@ export class ChatGenerationSessionRuntime {
   }
   async read(id: string, cursor?: ChatGenerationCursor) {
     await this.ready();
-    return this.repository.generations.read(id, cursor);
+    const read = await this.repository.generations.read(id, cursor);
+    const lane = this.lanes.get(id);
+    if (lane && !lane.ending && lane.vcpInputTokens !== undefined)
+      read.vcpInputTokens = lane.vcpInputTokens;
+    return read;
   }
   async start(id: string) {
     await this.ready();

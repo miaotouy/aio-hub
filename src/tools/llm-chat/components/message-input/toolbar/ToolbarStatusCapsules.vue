@@ -35,6 +35,7 @@ const props = defineProps<{
   canvasBindingInfo: { id: string; name: string } | null;
   hasCanvasPendingChanges: boolean;
   contextStats: ContextPreviewData["statistics"] | null;
+  vcpInputTokens?: number;
   contextStatsError?: string | null;
   contextStatsLoading?: boolean;
 }>();
@@ -46,6 +47,9 @@ const emit = defineEmits<{
 
 const { currentAgentId } = useLlmChatUiState();
 const statuses = computed(() => resolveInputToolbarStatuses(props.statusIds));
+const contextTokens = computed(() =>
+  props.vcpInputTokens ?? props.contextStats?.totalTokenCount
+);
 const panel = useInputPanel();
 const agentStore = useAgentStore();
 const inputStore = useMessageInputStore();
@@ -167,7 +171,11 @@ const unbindCanvas = () => {
     </el-tooltip>
 
     <button
-      v-if="status.id === 'context-tokens' && props.contextStatsError"
+      v-if="
+        status.id === 'context-tokens' &&
+        props.vcpInputTokens === undefined &&
+        props.contextStatsError
+      "
       type="button"
       class="context-stats-error"
       :title="props.contextStatsError + '；点击重新统计'"
@@ -179,6 +187,7 @@ const unbindCanvas = () => {
     <span
       v-else-if="
         status.id === 'context-tokens' &&
+        props.vcpInputTokens === undefined &&
         props.contextStatsLoading &&
         !props.contextStats
       "
@@ -187,19 +196,24 @@ const unbindCanvas = () => {
       >统计中…</span
     >
 
-    <!-- 历史上下文统计 -->
+    <!-- 上下文 Token -->
     <el-tooltip
       v-if="
         !props.compact &&
         status.id === 'context-tokens' &&
-        props.contextStats &&
-        props.contextStats.totalTokenCount !== undefined
+        contextTokens !== undefined
       "
       placement="top"
       :show-after="500"
     >
       <template #content>
-        <div style="text-align: left; line-height: 1.6">
+        <div v-if="props.vcpInputTokens !== undefined">
+          VCP 输入：{{ formatTokenCount(props.vcpInputTokens) }} tokens
+        </div>
+        <div
+          v-else-if="props.contextStats"
+          style="text-align: left; line-height: 1.6"
+        >
           <div style="font-weight: 600; margin-bottom: 4px">
             {{ props.contextStatsError ? "上次上下文统计" : "历史上下文统计" }}
           </div>
@@ -208,7 +222,7 @@ const unbindCanvas = () => {
               总计:
               {{
                 formatTokenCount(
-                  props.contextStats.totalTokenCount,
+                  contextTokens,
                   props.contextStats.isEstimated
                 )
               }}
@@ -283,8 +297,8 @@ const unbindCanvas = () => {
         <component :is="status.icon" :size="14" />
         <span>{{
           formatTokenCount(
-            props.contextStats.totalTokenCount,
-            props.contextStats.isEstimated
+            contextTokens,
+            props.vcpInputTokens === undefined && props.contextStats?.isEstimated
           )
         }}</span>
       </span>

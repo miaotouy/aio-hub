@@ -559,6 +559,7 @@ export class ChatSingleNodeRuntime {
               }, 100);
             },
             getVcpMediaResults: () => [...vcpMedia.values()],
+            reportVcpInputTokens: owner.reportVcpInputTokens,
             handleStreamUpdate: (session, id, chunk, reasoning) => {
               registerNode(id);
               streamed.add(id);

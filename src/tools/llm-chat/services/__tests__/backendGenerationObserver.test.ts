@@ -69,6 +69,7 @@ function fixture() {
     loaded: () => true,
     needsProjection: vi.fn(() => false),
     ownership: vi.fn(),
+    vcpInputTokens: vi.fn(),
     project: vi.fn(
       async (_run: ChatGenerationSnapshot, _output: GenerationOutput[]) => {}
     ),
@@ -151,6 +152,24 @@ it("detaches an in-flight observation without cancelling accepted work or applyi
   expect(ports.project).not.toHaveBeenCalled();
   expect(ports.settled).not.toHaveBeenCalled();
   expect(client.cancel).not.toHaveBeenCalled();
+});
+it("observes VCP input counts that arrive between stream checkpoints", async () => {
+  vi.useFakeTimers();
+  const { client, ports, observer } = fixture();
+  client.read
+    .mockResolvedValueOnce(read("running", { vcpInputTokens: 100 }))
+    .mockResolvedValueOnce(
+      read("running", { reconcile: false, vcpInputTokens: 200 })
+    )
+    .mockResolvedValueOnce(read("completed"));
+  const task = observer.watch("run");
+  await vi.advanceTimersByTimeAsync(20);
+  await task;
+  expect(ports.vcpInputTokens.mock.calls.map(([, count]) => count)).toEqual([
+    100,
+    200,
+    undefined,
+  ]);
 });
 it("reconnects after a transport error using the existing task identity", async () => {
   vi.useFakeTimers();

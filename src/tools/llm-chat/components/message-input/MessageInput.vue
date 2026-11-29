@@ -783,6 +783,7 @@ const handleDragStart = (e: MouseEvent) => {
             :is-expanded="isExpanded"
             :is-streaming-enabled="isStreamingEnabled"
             :context-stats="chatStore.contextStats"
+            :vcp-input-tokens="chatStore.vcpInputTokens"
             :context-stats-error="chatStore.contextStatsError"
             :context-stats-loading="chatStore.isLoadingContextStats"
             @retry-context-stats="chatStore.refreshContextStats('retry')"

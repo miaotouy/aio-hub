@@ -32,6 +32,7 @@ const props = defineProps<{
   overflowActions: ToolbarAction[];
   statistics?: {
     contextTokens?: number;
+    contextLabel: string;
     inputTokens?: number;
     contextEstimated?: boolean;
     inputEstimated?: boolean;
@@ -131,7 +132,7 @@ defineExpose({ close });
         </template>
         <div v-if="statistics" class="statistics-summary">
           <span v-if="statistics.contextTokens !== undefined"
-            >上下文
+            >{{ statistics.contextLabel }}
             {{
               formatTokenCount(
                 statistics.contextTokens,

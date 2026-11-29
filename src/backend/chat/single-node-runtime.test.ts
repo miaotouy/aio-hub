@@ -701,6 +701,61 @@ it("registers all upstream VCP tool and assistant segments before their stream o
   expect(run.nodeIds).toHaveLength(3);
   expect(run.status).toBe("completed");
 });
+
+it.each([true, false])(
+  "reports each VCP round's input tokens before the stream ends (split=%s)",
+  async (split) => {
+    const afterFirstRound = deferred();
+    const afterSecondRound = deferred();
+    const usageFrame = (id: string, prompt_tokens: number) =>
+      `data: ${JSON.stringify({
+        id,
+        choices: [],
+        usage: {
+          prompt_tokens,
+          completion_tokens: 10,
+          total_tokens: prompt_tokens + 10,
+        },
+      })}\n\n`;
+    frames = async function* () {
+      yield frame("chatcmpl-first", { content: "Checking" });
+      yield usageFrame("chatcmpl-first", 120929);
+      await afterFirstRound.promise;
+      yield frame("chatcmpl-vcp-1", { content: "tool result" });
+      yield frame("chatcmpl-second", { content: "Checked" });
+      yield usageFrame("chatcmpl-second", 131128);
+      await afterSecondRound.promise;
+      yield frame("chatcmpl-second", {}, "stop");
+      yield "data: [DONE]\n\n";
+    };
+
+    const { owner, execute, pipeline } = await scope(true);
+    pipeline.settings.uiPreferences.splitVcpResponses = split;
+    const read = () => runtime.backend!.chatSessions.read(owner.receipt.id);
+    const execution = execute();
+    try {
+      for (const [count, advance] of [
+        [120929, afterFirstRound],
+        [131128, afterSecondRound],
+      ] as const) {
+        await vi.waitFor(async () => {
+          expect(await read()).toMatchObject({
+            snapshot: { status: "running" },
+            vcpInputTokens: count,
+          });
+        }, { timeout: 5000 });
+        advance.resolve();
+      }
+    } finally {
+      afterFirstRound.resolve();
+      afterSecondRound.resolve();
+      await execution;
+      await owner.finish("completed");
+    }
+    expect((await read()).vcpInputTokens).toBeUndefined();
+  }
+);
+
 it.each(["cancel", "shutdown"] as const)(
   "flushes pending frame tails before %s and waits for the active request to unwind",
   async (action) => {

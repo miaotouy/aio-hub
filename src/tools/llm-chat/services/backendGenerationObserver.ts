@@ -24,6 +24,7 @@ interface Ports {
   loaded(sessionId: string): boolean;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
   ownership(run: ChatGenerationSnapshot): void;
+  vcpInputTokens?(run: ChatGenerationSnapshot, count?: number): void;
   project(
     run: ChatGenerationSnapshot,
     output: GenerationOutput[],
@@ -263,6 +264,7 @@ export class BackendGenerationObserver {
             applied === false ? undefined : read.snapshot.revision;
         }
         this.lifetime.signal.throwIfAborted();
+        this.ports.vcpInputTokens?.(read.snapshot, read.vcpInputTokens);
         cursor = read.cursor;
         if (!generationIsActive(read.snapshot) && !read.hasMore) {
           this.ports.settled(read.snapshot);

@@ -11,7 +11,7 @@ VCP 文本渠道的流式 Chat Completions 请求，可以在一次 HTTP 响应�
 - 聊天设置 → 通用设置提供「VCP 消息拆分」开关（`uiPreferences.splitVcpResponses`），默认关闭；旧配置通过默认值合并补齐。
 - 开关开启时，沿用 `resolveChannelToolHandling()` 的渠道识别结果，仅对上游消费 `vcp-text` 的流式聊天请求启用。关闭时沿用单节点回复。支持有序内容的适配器发送内容块事件，旧适配器按连续正文／思考片段接入。
 - 每次请求开始时读取开关，修改后从下一次请求生效；已有消息节点保留原样。
-- 启用拆分时，`useSingleNodeExecutor` 注册 `onResponseChunk`，并请求 `stream_options.include_usage`。OpenAI Chat 适配器将该观察回调映射为 llm-core 的 `captureResponseChunks`；这个内部选项留在解码侧。
+- VCP 流式请求通过 `onResponseChunk` 接收分轮用量，并请求 `stream_options.include_usage`。OpenAI Chat 适配器将该观察回调映射为 llm-core 的 `captureResponseChunks`；这个内部选项留在解码侧。
 - llm-core 按需提供 `response-chunk` 事件，包含响应 ID、正文、独立推理、完成原因、用量以及该 chunk 解出的有序块事件。拆分路径一次消费该 chunk，在段内为正文和思考保留稳定块 ID；同一个上游块经过段边界会取得新的本地 ID。角色围栏只进入 `contextReplay`。
 - 未提供这些事件的适配器沿用原有单节点处理，包括经过 Responses、Anthropic、Gemini 协议桥的请求。
 
@@ -37,6 +37,7 @@ VCP 文本渠道的流式 Chat Completions 请求，可以在一次 HTTP 响应�
 - 纯文本调用发往 VCP 的新拆分历史按同一次响应合并为 assistant；其它渠道继续将 VCP tool 节点转换为 user 文本。
 - 所有新增节点共用原请求的 AbortController。阶段切换刷新流缓冲；失败时保留已收到内容，错误归到活动段；请求结束后统一清理生成状态。
 - 各 assistant 段完成时独立补齐输出 Token 与生成速度，首字延迟和总耗时使用该段已记录的时间戳；统计随本轮完成即可展示。上游未给出有效 usage 时，异步沿用已有本地 token 估算；晚到的上游 usage 优先于进行中的估算。后续轮次估算纳入先前可见回复与工具结果；服务端隐藏的上下文处理可能导致估算与真实账单存在差异。
+- VCP 流式请求生成期间，输入栏在活动分支显示服务端最近一轮回报的模型输入 Token，适用于拆分和单节点显示。首个有效用量到达前沿用本地历史上下文统计，生成结束后恢复该统计。分轮计数通过运行中的生成读取接口返回，随生成结束释放。
 
 ## 历史发送与预览
 

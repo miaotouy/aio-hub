@@ -84,6 +84,7 @@ export interface SingleNodeExecutionPorts {
     referenceMediaAssetIds: readonly string[]
   ): Promise<LlmResponse>;
   publishHostedCalls?(): void;
+  reportVcpInputTokens?(count: number): void;
   handleStreamUpdate(
     session: ChatSessionDetail,
     nodeId: string,
@@ -460,10 +461,14 @@ export async function executeSingleNode(
 
   let hasReceivedStreamData = false;
   let response: any = null;
+  const { isStreaming, splitVcpResponses: splitEnabled } =
+    ports.getSettings().uiPreferences;
   const splitVcpResponses =
-    params.splitVcpResponses &&
-    ports.getSettings().uiPreferences.splitVcpResponses &&
-    ports.getSettings().uiPreferences.isStreaming;
+    params.splitVcpResponses && splitEnabled && isStreaming;
+  const reportVcpInputTokens =
+    params.splitVcpResponses && isStreaming
+      ? ports.reportVcpInputTokens
+      : undefined;
   const segmenter = splitVcpResponses ? new VcpStreamSegmenter() : undefined;
   const hosted =
     params.toolDelivery?.hostedVcpCalls &&
@@ -560,6 +565,9 @@ export async function executeSingleNode(
   const onResponseChunk: NonNullable<LlmRequestOptions["onResponseChunk"]> = (
     chunk
   ) => {
+    const usage = chunk.usage;
+    if (usage && !usage.isLocalEstimated && usage.promptTokens > 0)
+      reportVcpInputTokens?.(usage.promptTokens);
     const hostedCall = !!hosted && !!chunk.toolCallDeltas?.length;
     if (hostedCall) hasReceivedStreamData = true;
     if (!segmenter) {
@@ -774,9 +782,9 @@ export async function executeSingleNode(
           }),
           continuation: isContinuation ? continuationSettings : undefined,
           requestCapture: snapshotRecorder?.capture,
-          ...(splitVcpResponses || hosted
+          ...(splitVcpResponses || hosted || reportVcpInputTokens
             ? {
-                ...(splitVcpResponses && {
+                ...((splitVcpResponses || reportVcpInputTokens) && {
                   streamOptions: {
                     ...effectiveParams.streamOptions,
                     includeUsage: true,

@@ -130,7 +130,10 @@ export async function assertAssembledChatBudget(
   assertInlineMedia([
     ...context.messages.flatMap((msg) =>
       msg.nativeToolExchange
-        ? msg.nativeToolExchange.messages.map((message) => message.content)
+        ? [
+            ...msg.nativeToolExchange.messages.map((message) => message.content),
+            ...(msg.nativeToolExchange.appendAttachments ? [msg.content] : []),
+          ]
         : [msg.content]
     ),
     ...(request.nativeReplay?.map((msg) => msg.content) ?? []),

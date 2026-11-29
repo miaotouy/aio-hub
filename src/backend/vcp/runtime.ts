@@ -183,6 +183,7 @@ export class VcpRuntime {
   ) {
     this.history = new VcpHistory(root, () => this.changed());
     this.bridge = new VcpBridge(
+      root,
       ports.registry,
       async () => (await ports.settings.read("distributed")).config,
       (data) => this.send("distributed", data),

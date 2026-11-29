@@ -293,16 +293,22 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
             .slice(1)
             .every((message) => message?.role === "tool")
         ) {
+          const attachments = (resultNode.localMedia ?? [])
+            .filter((media) => media.vcpToolAttachment)
+            .map(fromLocalMedia);
           // One slot keeps depth injection, role merging and truncation outside the group.
           messages.push({
             role: "tool",
             _historyRole: "tool",
             sourceType: "session_history",
             sourceId: resultNode.id,
-            content: [body, exchange.display.result]
-              .filter(Boolean)
-              .join("\n\n"),
-            nativeToolExchange: exchange,
+            content: attachments.length
+              ? ""
+              : [body, exchange.display.result].filter(Boolean).join("\n\n"),
+            nativeToolExchange: attachments.length
+              ? { ...exchange, appendAttachments: true }
+              : exchange,
+            ...(attachments.length ? { _attachments: attachments } : {}),
             _imageReferences: toolImageReferences(resultNode),
           });
           i++;

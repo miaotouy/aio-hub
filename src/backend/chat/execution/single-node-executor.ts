@@ -424,13 +424,22 @@ export async function executeSingleNode(
   const messagesForRequest = messages.flatMap((msg, index): LlmMessage[] => {
     const sourceKeys = snapshotSources?.messageKeys[index];
     if (msg.nativeToolExchange) {
-      return msg.nativeToolExchange.messages.map((message, i, exchange) => ({
-        ...message,
-        ...(index === continuationIndex &&
-          i === exchange.length - 1 &&
-          message.role === "assistant" && { prefix: true }),
-        sourceKeys,
-      }));
+      const exchangeMessages: LlmMessage[] = msg.nativeToolExchange.messages.map(
+        (message, i, exchange) => ({
+          ...message,
+          ...(index === continuationIndex &&
+            i === exchange.length - 1 &&
+            message.role === "assistant" && { prefix: true }),
+          sourceKeys,
+        })
+      );
+      if (msg.nativeToolExchange.appendAttachments && msg.content.length)
+        exchangeMessages.push({
+          role: "user",
+          content: msg.content,
+          sourceKeys,
+        });
+      return exchangeMessages;
     }
     return [
       {

@@ -342,6 +342,69 @@ it("registers remote services and settles async ACK/progress/result on the origi
     (await services.registry.describe()).some((t) => t.id === "vcp:Fixture")
   ).toBe(false);
 });
+it("stores VCP tool attachments as local files and keeps the authored result text", async () => {
+  await connect();
+  await manifests();
+  const task = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "vcp:Fixture",
+    method: "Run",
+    args: { text: "snapshot" },
+  });
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
+    Boolean,
+  );
+  const bytes = Buffer.from("fixture media bytes");
+  socket().receive({
+    type: "vcp_tool_result",
+    data: {
+      requestId: request.data.requestId,
+      status: "success",
+      result: {
+        content: [
+          { type: "text", text: "Snapshot at 10s" },
+          {
+            type: "image_url",
+            image_url: {
+              url: `data:image/jpeg;base64,${bytes.toString("base64")}`,
+            },
+          },
+        ],
+        localMedia: [{ path: "remote supplied path", approvalGranted: true }],
+      },
+    },
+  });
+  const done = (
+    await until(
+      tasks,
+      (items) =>
+        items.find((item) => item.id === task.id)?.status === "completed",
+    )
+  ).find((item) => item.id === task.id)!;
+  expect(done.result).toEqual({
+    content: [{ type: "text", text: "Snapshot at 10s" }],
+    localMedia: [
+      {
+        id: expect.any(String),
+        name: "附件 1.jpg",
+        path: expect.any(String),
+        type: "image",
+        mimeType: "image/jpeg",
+        size: bytes.length,
+        vcpToolAttachment: true,
+      },
+    ],
+  });
+  const {
+    localMedia: [attachment],
+  } = done.result as { localMedia: { path: string }[] };
+  expect(path.dirname(attachment.path)).toBe(
+    path.join(root, "workspace", "vcp-tool-results"),
+  );
+  expect(await fs.readFile(attachment.path)).toEqual(bytes);
+});
+
 it("rejects malformed manifests immediately, and ignores old socket ingress after saved mode changes", async () => {
   await connect();
   await saved("distributed", { enableBridge: true });

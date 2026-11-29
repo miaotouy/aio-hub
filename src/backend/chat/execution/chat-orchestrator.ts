@@ -180,6 +180,7 @@ export async function runChatOrchestration(
       throw new Error("当前工具投递方式无法重新解析文本调用，请重新生成回复。");
     const nativeReplay: LlmMessage[] = [];
     const nativeReplayNodeIds = new Set<string>();
+    let replayThroughHistory = delivery?.transport === "vcp_mixed";
     let toolConfig = await readToolConfig();
     while (
       iterationCount <
@@ -518,6 +519,9 @@ export async function runChatOrchestration(
                 .join("\n\n")
             : formatCycleResults(modelResults, requestToolConfig.protocol);
 
+          const localMedia = cycleResult.executionResults.flatMap(
+            (result) => result.localMedia ?? []
+          );
           const nativeExchange: NativeToolExchange | undefined =
             nativePlan && nativeResponse && toolNode
               ? {
@@ -551,9 +555,7 @@ export async function runChatOrchestration(
             const updatedNode: ChatMessageNode = {
               ...node,
               content: textMessageParts(toolResultText),
-              localMedia: cycleResult.executionResults.flatMap(
-                (result) => result.localMedia ?? []
-              ),
+              localMedia,
               status: "complete",
               metadata: {
                 ...node.metadata,
@@ -624,13 +626,17 @@ export async function runChatOrchestration(
             stopReason = "handoff";
             break;
           }
-          // Mixed history may contain server-owned rounds between local calls.
-          // Load its paired exchanges in branch order rather than appending them at the end.
+          // Load exchanges in branch order when the pipeline must resolve their attachments
+          // or when mixed history can contain server-owned calls between local calls.
           if (
-            nativeExchange &&
-            toolNode &&
-            delivery?.transport !== "vcp_mixed"
+            !replayThroughHistory &&
+            localMedia.some((media) => media.vcpToolAttachment)
           ) {
+            replayThroughHistory = true;
+            nativeReplay.length = 0;
+            nativeReplayNodeIds.clear();
+          }
+          if (nativeExchange && toolNode && !replayThroughHistory) {
             nativeReplay.push(...nativeExchange.messages);
             nativeReplayNodeIds.add(currentAssistantNode.id);
             nativeReplayNodeIds.add((toolNode as ChatMessageNode).id);

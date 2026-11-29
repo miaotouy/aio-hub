@@ -39,6 +39,7 @@ import type {
   TransportOptions,
 } from "@aiohub/llm-core";
 import { deferred } from "../tools/__tests__/fixture";
+import { storeVcpToolMedia } from "../vcp/tool-media";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
 import type {
@@ -336,7 +337,7 @@ function createRuntime(ownedAssets = false) {
       getAssetById: (id) => lookup(id),
       publishTranscriptionResult: (reference) => publish(reference),
       getLocalSecurity: async () => ({
-        allowedDirectories: [],
+        allowedDirectories: [path.join(root, "workspace")],
         blackListRules: [],
         sandboxMode: "whitelist",
         maxFileSize: 1024 * 1024,
@@ -748,6 +749,146 @@ it.each(["cancel", "shutdown"] as const)(
     }
   }
 );
+
+it("sends VCP tool attachments after their matched native result on continuation and history replay", async () => {
+  const backend = runtime.backend!;
+  const bytes = Buffer.from(
+    pngFixture(16, 10, () => [50, 100, 150, 255]).buffer,
+  );
+  const dataUrl = `data:image/png;base64,${bytes.toString("base64")}`;
+  await backend.registry.register({
+    id: "vcp:Fixture",
+    name: "Snapshot fixture",
+    methods: [
+      {
+        metadata: {
+          name: "Run",
+          returnType: "object",
+          agentCallable: true,
+          parameters: [],
+        },
+        invoke: (_, { signal }) =>
+          storeVcpToolMedia(
+            root,
+            {
+              content: [
+                { type: "text", text: "Snapshot at 10s" },
+                { type: "image_url", image_url: { url: dataUrl } },
+              ],
+            },
+            signal,
+          ),
+      },
+    ],
+  });
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    config.profiles.map((profile) => ({
+      ...profile,
+      toolHandling: { callConsumer: "aio", upstreamProtocol: "transparent" },
+      models: profile.models.map((model) => ({
+        ...model,
+        capabilities: { toolUse: true, vision: true },
+      })),
+    })),
+    config.revision,
+  );
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        formatMode: "native",
+        mode: "manual",
+        defaultToolEnabled: false,
+        toolToggles: { "vcp:Fixture": true },
+      },
+    },
+  });
+  type Message = { role: string; content: unknown; tool_call_id?: string };
+  const requestBody = (index: number) => {
+    const body = requests[index].body;
+    if (body?.kind !== "json") throw Error("Expected a JSON chat request");
+    return body.value as {
+      messages: Message[];
+      tools?: { function: { name: string } }[];
+    };
+  };
+  frames = async function* () {
+    if (requests.length === 1) {
+      const name = requestBody(0).tools![0].function.name;
+      yield frame(
+        "first",
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_snapshot",
+              type: "function",
+              function: { name, arguments: "{}" },
+            },
+          ],
+        },
+        "tool_calls",
+      );
+    } else yield frame("follow-up", { content: "Saw the image" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const run = async (parentId?: string) => {
+    const { owner, executor, pipeline, answerId, userId } = await scope(
+      false,
+      parentId ? { parentId } : undefined,
+    );
+    return executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes[answerId],
+        pathToUserNode: [owner.session.nodes[userId]],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+        consumeTextCallsLocally: true,
+      },
+      async () => "approved" as const,
+    );
+  };
+  const verify = (index: number) => {
+    const messages = requestBody(index).messages;
+    const receipt = messages.findIndex(
+      ({ role, tool_call_id }) =>
+        role === "tool" && tool_call_id === "call_snapshot",
+    );
+    expect(receipt).toBeGreaterThan(0);
+    expect(messages[receipt].content).toBe("Snapshot at 10s");
+    expect(messages[receipt + 1]).toMatchObject({
+      role: "user",
+      content: expect.arrayContaining([
+        { type: "image_url", image_url: { url: dataUrl } },
+      ]),
+    });
+  };
+  const first = await run();
+  expect(first).toMatchObject({ status: "complete", iterations: 2 });
+  verify(1);
+  const saved = (await backend.sessions.get("session"))!;
+  const tool = Object.values(saved.detail.nodes).find(
+    ({ role }) => role === "tool",
+  )!;
+  expect(tool.localMedia).toEqual([
+    expect.objectContaining({ type: "image", vcpToolAttachment: true }),
+  ]);
+  expect(await run(first.nodeId)).toMatchObject({
+    status: "complete",
+    iterations: 1,
+  });
+  verify(2);
+});
 
 it.each([
   ["Chat Completions", "approved"],

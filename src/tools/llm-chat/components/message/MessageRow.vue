@@ -19,7 +19,7 @@ import { getMessageStatusPresentation } from "../../../../shared/chat/message-st
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";
-import ToolResultImages from "./ToolResultImages.vue";
+import ToolResultMedia from "./ToolResultMedia.vue";
 import MessageExternalAvatar from "./MessageExternalAvatar.vue";
 import MessageHeader from "./MessageHeader.vue";
 import MessageGroupFooter from "./MessageGroupFooter.vue";
@@ -170,9 +170,9 @@ const common = computed(() => ({
         :compact-actions="compact"
         v-on="forwardedActions"
       />
-      <ToolResultImages
+      <ToolResultMedia
         v-if="inlineResultImages.length"
-        :images="inlineResultImages"
+        :media="inlineResultImages"
       />
       <MessageGroupFooter
         v-if="compact && presentation.grouped && presentation.last"

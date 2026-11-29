@@ -50,6 +50,7 @@ import {
   Loader2,
   XCircle,
   Eye,
+  Paperclip,
 } from "lucide-vue-next";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -79,7 +80,7 @@ import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
-import ToolResultImages from "./ToolResultImages.vue";
+import ToolResultMedia from "./ToolResultMedia.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
@@ -498,7 +499,12 @@ const resultImages = computed(() =>
       media.agentImageResult !== "inspect"
   )
 );
+const resultAttachments = computed(() =>
+  (props.message.localMedia ?? []).filter((media) => media.vcpToolAttachment)
+);
 const resultPreview = computed(() => {
+  if (resultAttachments.value.length)
+    return `${resultAttachments.value.length} 个附件`;
   if (resultImages.value.length)
     return `生成了 ${resultImages.value.length} 张图片`;
   const display = vcpDisplay.value;
@@ -850,7 +856,8 @@ defineExpose({
             v-if="
               toolCalls.length === 1 &&
               !message.metadata?.vcpResponse &&
-              !resultImages.length
+              !resultImages.length &&
+              !resultAttachments.length
             "
             class="request-id"
           >
@@ -1286,10 +1293,21 @@ defineExpose({
         </div>
       </transition>
 
-      <ToolResultImages
+      <ToolResultMedia
         v-if="resultImages.length && !isEditing"
-        :images="resultImages"
+        :media="resultImages"
       />
+      <section
+        v-if="!isCollapsed && !isEditing && resultAttachments.length"
+        class="tool-attachments"
+        aria-label="工具附件"
+      >
+        <div class="tool-attachments-label">
+          <Paperclip :size="14" aria-hidden="true" />
+          {{ resultAttachments.length }} 个附件
+        </div>
+        <ToolResultMedia :media="resultAttachments" compact />
+      </section>
 
       <!-- 折叠时的简短预览 -->
       <div
@@ -2191,6 +2209,18 @@ defineExpose({
 }
 
 /* 预览线 */
+.tool-attachments {
+  margin-block: 10px;
+}
+
+.tool-attachments-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: var(--el-font-size-small);
+}
+
 .tool-preview-line {
   display: flex;
   justify-content: space-between;

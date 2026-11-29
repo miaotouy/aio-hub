@@ -4,9 +4,16 @@ import { ref, watch } from "vue";
 import { ImageOff } from "lucide-vue-next";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
+import { toLocalAssetUrl } from "@/platform/modules/assets";
+import { join } from "@/platform/native/path";
+import { getAppConfigDir } from "@/utils/appPath";
 import type { LocalMediaReference } from "@/types/local-media";
+import { vcpToolMediaPath } from "@/shared/vcp/tool-media";
 
-const props = defineProps<{ images: LocalMediaReference[] }>();
+const props = defineProps<{
+  media: LocalMediaReference[];
+  compact?: boolean;
+}>();
 const { show } = useImageViewer();
 const entries = ref<
   Array<{
@@ -18,7 +25,7 @@ const entries = ref<
 >([]);
 
 watch(
-  () => props.images,
+  () => props.media,
   (images, _, onCleanup) => {
     let current = true;
     onCleanup(() => {
@@ -27,6 +34,14 @@ watch(
     entries.value = images.map((image) => ({ image }));
     for (const [index, image] of images.entries()) {
       void (async () => {
+        if (image.vcpToolAttachment) {
+          const path = vcpToolMediaPath(image);
+          if (!path) return { image, unavailable: true };
+          const original = toLocalAssetUrl(
+            await join(await getAppConfigDir(), path)
+          );
+          return { image, original, thumbnail: original };
+        }
         const asset = await assetManagerEngine.getAssetById(image.id);
         if (asset?.type !== "image") return { image, unavailable: true };
         const [original, thumbnail] = await Promise.all([
@@ -47,8 +62,11 @@ watch(
 );
 
 function preview(index: number) {
-  const available = entries.value.flatMap(({ original, unavailable }, i) =>
-    original && !unavailable ? [{ original, index: i }] : []
+  const available = entries.value.flatMap(
+    ({ image, original, unavailable }, i) =>
+      image.type === "image" && original && !unavailable
+        ? [{ original, index: i }]
+        : []
   );
   const selected = available.findIndex((item) => item.index === index);
   if (selected !== -1)
@@ -68,8 +86,8 @@ function onImageError(index: number) {
 <template>
   <div
     class="tool-images"
-    :class="{ 'is-single': entries.length === 1 }"
-    aria-label="生成图片"
+    :class="{ 'is-single': entries.length === 1, 'is-compact': compact }"
+    :aria-label="compact ? '工具附件' : '生成图片'"
   >
     <div
       v-for="(entry, index) in entries"
@@ -77,7 +95,9 @@ function onImageError(index: number) {
       class="tool-image-item"
     >
       <button
-        v-if="entry.thumbnail && !entry.unavailable"
+        v-if="
+          entry.image.type === 'image' && entry.thumbnail && !entry.unavailable
+        "
         type="button"
         class="tool-image-preview"
         :aria-label="`查看原图：${entry.image.name}`"
@@ -90,10 +110,41 @@ function onImageError(index: number) {
           @error="onImageError(index)"
         />
       </button>
+      <video
+        v-else-if="
+          entry.image.type === 'video' && entry.original && !entry.unavailable
+        "
+        :src="entry.original"
+        :aria-label="entry.image.name"
+        controls
+        preload="metadata"
+        @error="onImageError(index)"
+      />
+      <div
+        v-else-if="
+          entry.image.type === 'audio' && entry.original && !entry.unavailable
+        "
+        class="tool-audio"
+      >
+        <span>{{ entry.image.name }}</span>
+        <audio
+          :src="entry.original"
+          :aria-label="entry.image.name"
+          controls
+          preload="metadata"
+          @error="onImageError(index)"
+        />
+      </div>
       <div v-else class="tool-image-placeholder">
         <ImageOff v-if="entry.unavailable" :size="16" aria-hidden="true" />
         <span>{{
-          entry.unavailable ? "图片已移除或无法读取" : "正在加载图片"
+          entry.unavailable
+            ? compact
+              ? "附件已移除或无法读取"
+              : "图片已移除或无法读取"
+            : compact
+              ? "正在加载附件"
+              : "正在加载图片"
         }}</span>
       </div>
     </div>
@@ -140,6 +191,40 @@ function onImageError(index: number) {
   aspect-ratio: auto;
   max-height: 420px;
 }
+.tool-images.is-compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  max-width: 620px;
+  margin-block: 8px 0;
+}
+.tool-images.is-compact .tool-image-item {
+  max-width: min(100%, 212px);
+}
+.tool-images.is-compact img {
+  width: auto;
+  max-width: 100%;
+  height: 116px;
+  aspect-ratio: auto;
+}
+.tool-images video {
+  width: 200px;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: contain;
+  display: block;
+}
+.tool-audio {
+  display: grid;
+  width: 200px;
+  max-width: 100%;
+  gap: 6px;
+  padding: 8px;
+  color: var(--el-text-color-secondary);
+}
+.tool-audio audio {
+  width: 100%;
+}
 .tool-image-placeholder {
   display: flex;
   gap: 8px;
@@ -148,5 +233,9 @@ function onImageError(index: number) {
   justify-content: center;
   padding: 8px;
   color: var(--el-text-color-secondary);
+}
+.tool-images.is-compact .tool-image-placeholder {
+  width: 144px;
+  max-width: 100%;
 }
 </style>

@@ -24,6 +24,7 @@ import type {
 } from "../../shared/vcp/distributed";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import type { VcpDistributedConfig } from "../../shared/vcp/settings";
+import { storeVcpToolMedia } from "./tool-media";
 // Preserve existing method names; use identifiers to disambiguate shared commands.
 function methodName(command: VcpBridgeCommand, commands: VcpBridgeCommand[]) {
   const name = command?.command || command?.commandIdentifier;
@@ -62,6 +63,7 @@ export class VcpBridge {
     reject: (e: Error) => void;
   };
   constructor(
+    private root: string,
     private registry: BackendToolRegistry,
     private config: () => Promise<VcpDistributedConfig>,
     private send: (data: unknown) => void,
@@ -319,7 +321,13 @@ export class VcpBridge {
                     )
                   )
                     throw failed("此 VCP 桥接命令已关闭");
-                  return this.execute(m.name, remoteCommand, args, context);
+                  const value = await this.execute(
+                    m.name,
+                    remoteCommand,
+                    args,
+                    context
+                  );
+                  return storeVcpToolMedia(this.root, value, context.signal);
                 },
               };
             }),

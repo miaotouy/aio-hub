@@ -16,51 +16,37 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import {
-  Edit,
-  Delete,
-  MoreFilled,
-  Download,
-  CopyDocument,
-  DocumentCopy,
-  FolderOpened,
-  Refresh,
-} from "@element-plus/icons-vue";
-import { invoke } from "@/platform/native/core";
+import { MoreFilled } from "@element-plus/icons-vue";
+import AgentActionMenuItems from "@/tools/agent-manager/components/management/AgentActionMenuItems.vue";
+import type { AgentManagementAction } from "@/tools/agent-manager/composables/useAgentManagementActions";
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
-import { useAgentStorage } from "@/tools/agent-manager/composables/storage/useAgentStorage";
-import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { customMessage } from "@/utils/customMessage";
 import type { ChatAgent } from "@/shared/agents/types";
 import {
   useLlmSearch,
   type MatchDetail,
 } from "../../composables/chat/useLlmSearch";
-import AgentUpgradeDialog from "@/tools/agent-manager/components/management/AgentUpgradeDialog.vue";
 
 const props = defineProps<{
   agent: ChatAgent;
   selected: boolean;
+  refreshing: boolean;
   matches?: MatchDetail[];
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   (e: "select", id: string): void;
-  (e: "edit", agent: ChatAgent): void;
-  (e: "duplicate", agent: ChatAgent): void;
-  (e: "export", agent: ChatAgent): void;
-  (e: "copy-config", agent: ChatAgent, format: "json" | "yaml"): void;
-  (e: "delete", agent: ChatAgent): void;
+  (e: "action", action: AgentManagementAction, agent: ChatAgent): void;
 }>();
+
+function handleCommand(action: AgentManagementAction) {
+  emit("action", action, props.agent);
+}
 
 const isHovered = ref(false);
 const isMenuOpen = ref(false);
-const isRefreshing = ref(false);
-const upgradeDialogVisible = ref(false);
 const contextMenuRef = ref<any>(null);
 const clickMenuRef = ref<any>(null);
-const agentStore = useAgentStore();
 
 const avatarSrc = computed(() => {
   return resolveAgentAvatarPath(props.agent);
@@ -94,42 +80,6 @@ const filteredMatches = computed(() => {
       parts: formatMatchContext(m, 35),
     }));
 });
-
-// 打开智能体目录并选中配置文件
-const handleOpenDirectory = async () => {
-  try {
-    const { getAgentConfigPath } = useAgentStorage();
-    const configPath = await getAgentConfigPath(props.agent.id);
-    await invoke("open_file_directory", { filePath: configPath });
-  } catch (error) {
-    customMessage.error("打开目录失败");
-  }
-};
-
-const handleRefreshFromFile = async () => {
-  if (isRefreshing.value) return;
-
-  const name = props.agent.displayName || props.agent.name;
-  isRefreshing.value = true;
-
-  try {
-    const result = await agentStore.refreshAgentFromFile(props.agent.id);
-
-    if (result.agent) {
-      customMessage.success(`智能体 "${name}" 已从配置文件刷新`);
-    } else if (result.missing) {
-      customMessage.warning(`智能体 "${name}" 的配置文件不存在，未刷新`);
-    } else if (result.removed) {
-      customMessage.warning(`智能体 "${name}" 的配置文件不存在，已从列表移除`);
-    } else {
-      customMessage.error(`刷新智能体 "${name}" 失败`);
-    }
-  } catch (error) {
-    customMessage.error(`刷新智能体 "${name}" 失败`);
-  } finally {
-    isRefreshing.value = false;
-  }
-};
 </script>
 
 <template>
@@ -187,55 +137,13 @@ const handleRefreshFromFile = async () => {
       trigger="contextmenu"
       class="agent-context-menu"
       @visible-change="(v: boolean) => handleVisibleChange(v, 'context')"
+      @command="handleCommand"
     >
       <!-- 整个列表项作为右键触发区域，绝对定位覆盖 -->
       <div class="context-menu-trigger" />
 
       <template #dropdown>
-        <el-dropdown-menu>
-          <el-dropdown-item @click="$emit('edit', agent)">
-            <el-icon><Edit /></el-icon>
-            编辑
-          </el-dropdown-item>
-          <el-dropdown-item @click="$emit('duplicate', agent)">
-            <el-icon><CopyDocument /></el-icon>
-            创建副本
-          </el-dropdown-item>
-          <el-dropdown-item @click="upgradeDialogVisible = true">
-            <el-icon><Refresh /></el-icon>
-            覆盖配置升级...
-          </el-dropdown-item>
-          <el-dropdown-item
-            @click="handleRefreshFromFile"
-            :disabled="isRefreshing"
-          >
-            <el-icon><Refresh /></el-icon>
-            从配置文件刷新
-          </el-dropdown-item>
-          <el-dropdown-item
-            @click="$emit('copy-config', agent, 'json')"
-            divided
-          >
-            <el-icon><DocumentCopy /></el-icon>
-            复制为 JSON
-          </el-dropdown-item>
-          <el-dropdown-item @click="$emit('copy-config', agent, 'yaml')">
-            <el-icon><DocumentCopy /></el-icon>
-            复制为 YAML
-          </el-dropdown-item>
-          <el-dropdown-item @click="$emit('export', agent)" divided>
-            <el-icon><Download /></el-icon>
-            导出...
-          </el-dropdown-item>
-          <el-dropdown-item @click="handleOpenDirectory">
-            <el-icon><FolderOpened /></el-icon>
-            打开目录
-          </el-dropdown-item>
-          <el-dropdown-item @click="$emit('delete', agent)" divided>
-            <el-icon><Delete /></el-icon>
-            删除
-          </el-dropdown-item>
-        </el-dropdown-menu>
+        <AgentActionMenuItems :refreshing="refreshing" />
       </template>
     </el-dropdown>
 
@@ -246,59 +154,14 @@ const handleRefreshFromFile = async () => {
         ref="clickMenuRef"
         trigger="click"
         @visible-change="(v: boolean) => handleVisibleChange(v, 'click')"
+        @command="handleCommand"
       >
         <el-button text circle :icon="MoreFilled" class="action-btn" />
         <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item @click="$emit('edit', agent)">
-              <el-icon><Edit /></el-icon>
-              编辑
-            </el-dropdown-item>
-            <el-dropdown-item @click="$emit('duplicate', agent)">
-              <el-icon><CopyDocument /></el-icon>
-              创建副本
-            </el-dropdown-item>
-            <el-dropdown-item @click="upgradeDialogVisible = true">
-              <el-icon><Refresh /></el-icon>
-              覆盖配置升级...
-            </el-dropdown-item>
-            <el-dropdown-item
-              @click="handleRefreshFromFile"
-              :disabled="isRefreshing"
-            >
-              <el-icon><Refresh /></el-icon>
-              从配置文件刷新
-            </el-dropdown-item>
-            <el-dropdown-item
-              @click="$emit('copy-config', agent, 'json')"
-              divided
-            >
-              <el-icon><DocumentCopy /></el-icon>
-              复制为 JSON
-            </el-dropdown-item>
-            <el-dropdown-item @click="$emit('copy-config', agent, 'yaml')">
-              <el-icon><DocumentCopy /></el-icon>
-              复制为 YAML
-            </el-dropdown-item>
-            <el-dropdown-item @click="$emit('export', agent)" divided>
-              <el-icon><Download /></el-icon>
-              导出...
-            </el-dropdown-item>
-            <el-dropdown-item @click="handleOpenDirectory">
-              <el-icon><FolderOpened /></el-icon>
-              打开目录
-            </el-dropdown-item>
-            <el-dropdown-item @click="$emit('delete', agent)" divided>
-              <el-icon><Delete /></el-icon>
-              删除
-            </el-dropdown-item>
-          </el-dropdown-menu>
+          <AgentActionMenuItems :refreshing="refreshing" />
         </template>
       </el-dropdown>
     </div>
-
-    <!-- 升级对话框 -->
-    <AgentUpgradeDialog v-model:visible="upgradeDialogVisible" :agent="agent" />
   </div>
 </template>
 

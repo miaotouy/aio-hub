@@ -11,6 +11,8 @@
 
 大厅和聊天侧栏共用一份角色配置。改角色名称时，编辑器持有草稿，`useAgentStore` 经 [storage 客户端](./composables/storage/useAgentStorage.ts) 提交 `agents.save`；Bun 的 [AgentRepository](../../backend/agents/repository.ts) 校验保存版本、写入配置并通知窗口重读。主聊天和子 Agent 在后台读取已保存的角色。关闭大厅不会切断这条执行路径。
 
+大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。
+
 | 要改什么 | 从哪里入手 |
 | --- | --- |
 | 大厅、编辑页、分类、从角色开聊 | [页面注册](./agent-manager.presentation.ts)、[大厅](./AgentManager.vue)与 [Pinia 编辑状态](./stores/agentStore.ts) |

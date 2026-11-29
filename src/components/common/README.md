@@ -48,7 +48,7 @@
   - `backgroundColor` (string): 背景色。
   - `lazy` (boolean): 是否启用懒加载，默认 true。
 
-- **使用示例** (来自 [`ExportAgentDialog.vue`](../../tools/llm-chat/components/export/ExportAgentDialog.vue)):
+- **使用示例** (来自 [`ExportAgentDialog.vue`](../../tools/agent-manager/components/management/ExportAgentDialog.vue)):
   ```vue
   <Avatar
     :src="resolveAvatarPath(agent, 'agent') || ''"

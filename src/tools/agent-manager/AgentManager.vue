@@ -22,20 +22,18 @@ import { useToolsStore } from "@/stores/tools";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { customMessage } from "@/utils/customMessage";
-import { ElMessageBox } from "element-plus";
 import Avatar from "@/components/common/Avatar.vue";
+import AgentActionMenuItems from "./components/management/AgentActionMenuItems.vue";
+import AgentTransferMenu from "./components/management/AgentTransferMenu.vue";
+import AgentUpgradeDialog from "./components/management/AgentUpgradeDialog.vue";
 import EditAgentDialog from "./components/management/EditAgentDialog.vue";
+import {
+  useAgentManagementActions,
+  type AgentManagementAction,
+} from "./composables/useAgentManagementActions";
 import type { AgentEditData, ChatAgent } from "../../shared/agents/types";
 import { AgentCategoryLabels } from "../../shared/agents/types";
-import {
-  Plus,
-  Search,
-  MessageSquare,
-  Edit,
-  Copy,
-  Trash2,
-  Upload,
-} from "lucide-vue-next";
+import { Plus, Search, MessageSquare, Edit, Ellipsis } from "lucide-vue-next";
 
 const agentStore = useAgentStore();
 const toolsStore = useToolsStore();
@@ -136,40 +134,16 @@ const handleSaveAgent = async (
   customMessage.success(`智能体 "${data.name}" 创建成功`);
 };
 
-// 复制智能体
-const handleDuplicateAgent = async (agent: ChatAgent) => {
-  const newId = await agentStore.duplicateAgent(agent.id);
-  if (newId) {
-    customMessage.success("智能体克隆成功");
-  }
-};
-
-// 删除智能体
-const handleDeleteAgent = async (agent: ChatAgent) => {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除智能体 "${agent.displayName || agent.name}" 吗？智能体将从列表移除，历史配置与资产保留在本地。`,
-      "提示",
-      {
-        confirmButtonText: "确定",
-        cancelButtonText: "取消",
-        type: "warning",
-        lockScroll: false,
-      }
-    );
-
-    await agentStore.deleteAgent(agent.id);
-    customMessage.success("智能体删除成功");
-  } catch (e) {
-    // 取消删除
-  }
-};
-
-// 导入智能体
-const handleImportAgents = () => {
-  customMessage.info("请在智能体编辑弹窗中导入角色卡");
-  handleCreateAgent();
-};
+const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
+const {
+  handleAgentAction,
+  refreshingAgentIds,
+  upgradeAgent,
+  upgradeDialogVisible,
+} = useAgentManagementActions({
+  edit: handleEditAgent,
+  exportAgent: (agent) => transferMenu.value?.openExport([agent.id]),
+});
 </script>
 
 <template>
@@ -190,9 +164,11 @@ const handleImportAgents = () => {
           >
             新建智能体
           </el-button>
-          <el-button :icon="Upload" @click="handleImportAgents">
-            导入智能体
-          </el-button>
+          <AgentTransferMenu
+            ref="transferMenu"
+            label="导入 / 导出"
+            show-arrow
+          />
         </div>
       </div>
 
@@ -225,82 +201,94 @@ const handleImportAgents = () => {
       </div>
 
       <!-- 智能体网格列表 -->
-      <div v-if="filteredAgents.length > 0" class="agent-grid">
-        <div
-          v-for="agent in filteredAgents"
-          :key="agent.id"
-          class="agent-card"
-          data-testid="agent-manager-card"
-          :data-agent-id="agent.id"
-        >
-          <div class="card-body">
-            <div class="agent-avatar-wrapper">
-              <Avatar
-                :src="resolveAgentAvatarPath(agent) || ''"
-                :name="agent.name"
-                :size="64"
-                class="agent-avatar"
-              />
+      <div class="agent-list">
+        <div v-if="filteredAgents.length > 0" class="agent-grid">
+          <div
+            v-for="agent in filteredAgents"
+            :key="agent.id"
+            class="agent-card"
+            data-testid="agent-manager-card"
+            :data-agent-id="agent.id"
+          >
+            <div class="card-body">
+              <div class="agent-avatar-wrapper">
+                <Avatar
+                  :src="resolveAgentAvatarPath(agent) || ''"
+                  :alt="agent.displayName || agent.name"
+                  :size="52"
+                />
+              </div>
+              <div class="agent-info">
+                <h3 class="agent-name" :title="agent.displayName || agent.name">
+                  {{ agent.displayName || agent.name }}
+                </h3>
+                <div class="agent-meta">
+                  <span
+                    v-if="agent.agentVersion?.trim()"
+                    class="agent-version"
+                    :title="`配置版本 ${agent.agentVersion.trim()}`"
+                  >
+                    版本 {{ agent.agentVersion.trim() }}
+                  </span>
+                  <span v-if="agent.category" class="agent-category-tag">
+                    {{ AgentCategoryLabels[agent.category] || agent.category }}
+                  </span>
+                </div>
+                <p v-if="agent.description?.trim()" class="agent-desc">
+                  {{ agent.description }}
+                </p>
+              </div>
             </div>
-            <div class="agent-info">
-              <h3 class="agent-name">{{ agent.displayName || agent.name }}</h3>
-              <span v-if="agent.category" class="agent-category-tag">
-                {{
-                  AgentCategoryLabels[
-                    agent.category as keyof typeof AgentCategoryLabels
-                  ] || agent.category
-                }}
-              </span>
-              <p class="agent-desc">
-                {{ agent.description || "暂无描述" }}
-              </p>
-            </div>
-          </div>
-          <div class="card-footer">
-            <el-button
-              type="primary"
-              size="small"
-              :icon="MessageSquare"
-              @click="handleStartChat(agent)"
-            >
-              开聊
-            </el-button>
-            <div class="footer-right-actions">
-              <el-tooltip content="编辑" placement="top">
-                <el-button
-                  link
-                  :icon="Edit"
-                  data-testid="agent-manager-edit"
-                  @click="handleEditAgent(agent)"
-                />
-              </el-tooltip>
-              <el-tooltip content="克隆" placement="top">
-                <el-button
-                  link
-                  :icon="Copy"
-                  @click="handleDuplicateAgent(agent)"
-                />
-              </el-tooltip>
-              <el-tooltip content="删除" placement="top">
-                <el-button
-                  link
-                  type="danger"
-                  :icon="Trash2"
-                  @click="handleDeleteAgent(agent)"
-                />
-              </el-tooltip>
+            <div class="card-footer">
+              <el-button
+                type="primary"
+                size="small"
+                :icon="MessageSquare"
+                @click="handleStartChat(agent)"
+              >
+                开聊
+              </el-button>
+              <div class="footer-right-actions">
+                <el-tooltip content="编辑" placement="top">
+                  <el-button
+                    link
+                    :icon="Edit"
+                    data-testid="agent-manager-edit"
+                    aria-label="编辑"
+                    @click="handleAgentAction('edit', agent)"
+                  />
+                </el-tooltip>
+                <el-dropdown
+                  trigger="click"
+                  @command="
+                    (action: AgentManagementAction) =>
+                      handleAgentAction(action, agent)
+                  "
+                >
+                  <el-button
+                    link
+                    :icon="Ellipsis"
+                    :aria-label="`${agent.displayName || agent.name}的更多操作`"
+                  />
+                  <template #dropdown>
+                    <AgentActionMenuItems
+                      :refreshing="refreshingAgentIds.has(agent.id)"
+                    />
+                  </template>
+                </el-dropdown>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- 空状态 -->
-      <div v-else class="empty-state">
-        <el-empty description="没有找到匹配的智能体">
-          <el-button type="primary" @click="handleCreateAgent">
-            立即创建一个
-          </el-button>
-        </el-empty>
+        <!-- 空状态 -->
+        <div v-else class="empty-state">
+          <el-empty description="没有找到匹配的智能体">
+            <el-button type="primary" @click="handleCreateAgent">
+              立即创建一个
+            </el-button>
+          </el-empty>
+        </div>
       </div>
 
       <!-- 编辑/新建弹窗 -->
@@ -309,6 +297,11 @@ const handleImportAgents = () => {
         :mode="editDialogMode"
         :agent="selectedAgentForEdit"
         :save-agent="handleSaveAgent"
+      />
+      <AgentUpgradeDialog
+        v-if="upgradeDialogVisible && upgradeAgent"
+        v-model:visible="upgradeDialogVisible"
+        :agent="upgradeAgent"
       />
     </div>
   </div>
@@ -322,20 +315,19 @@ const handleImportAgents = () => {
 }
 
 .agent-manager-container {
-  padding: 24px;
+  padding: 24px 24px 0;
   height: 100%;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 12px;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .manager-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 24px;
 }
 
@@ -353,11 +345,12 @@ const handleImportAgents = () => {
 
 .header-actions {
   display: flex;
-  gap: 12px;
+  gap: 8px;
 }
 
 .filter-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -370,10 +363,19 @@ const handleImportAgents = () => {
   width: 160px;
 }
 
+.agent-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb-color) transparent;
+  padding: 2px 8px 18px 0;
+}
+
 .agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
 }
 
 .agent-card {
@@ -394,9 +396,9 @@ const handleImportAgents = () => {
 }
 
 .card-body {
-  padding: 20px;
+  padding: 14px 14px 8px;
   display: flex;
-  gap: 16px;
+  gap: 12px;
 }
 
 .agent-avatar-wrapper {
@@ -409,7 +411,8 @@ const handleImportAgents = () => {
 }
 
 .agent-name {
-  margin: 0 0 6px 0;
+  margin: 0;
+  line-height: 22px;
   font-size: 16px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -418,9 +421,27 @@ const handleImportAgents = () => {
   white-space: nowrap;
 }
 
+.agent-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  margin: 2px 0 4px;
+}
+
+.agent-version {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
+}
+
 .agent-category-tag {
-  display: inline-block;
-  padding: 2px 8px;
+  flex-shrink: 0;
+  padding: 1px 6px;
   font-size: 11px;
   border-radius: 4px;
   background-color: rgba(
@@ -428,7 +449,6 @@ const handleImportAgents = () => {
     calc(var(--card-opacity) * 0.1)
   );
   color: var(--el-color-primary);
-  margin-bottom: 8px;
 }
 
 .agent-desc {
@@ -444,9 +464,7 @@ const handleImportAgents = () => {
 }
 
 .card-footer {
-  padding: 12px 20px;
-  background-color: rgba(0, 0, 0, 0.02);
-  border-top: var(--border-width) solid var(--border-color);
+  padding: 6px 14px 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -454,7 +472,13 @@ const handleImportAgents = () => {
 
 .footer-right-actions {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+}
+
+.footer-right-actions :deep(.el-button) {
+  min-width: 24px;
+  min-height: 24px;
 }
 
 .empty-state {

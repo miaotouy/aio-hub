@@ -15,15 +15,11 @@
 -->
 
 <script setup lang="ts">
-import { getBrowserClipboard } from "@/platform/browser";
-
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
 import { computed, ref, watch, onMounted, defineAsyncComponent } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import { invoke } from "@/platform/native/core";
-import { open } from "@/platform/native/dialog";
-import yaml from "js-yaml";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
@@ -38,28 +34,16 @@ import {
   Refresh,
   Search,
   Download,
-  Upload,
-  DocumentAdd,
   Loading,
-  Notebook,
 } from "@element-plus/icons-vue";
-import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
 import type { AgentPreset } from "@/shared/agents/types";
 import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
-import type {
-  ExportableAgent,
-  AgentExportFile,
-} from "@/tools/agent-manager/types/agentImportExport";
 import AgentListItem from "./AgentListItem.vue";
-import {
-  convertVcpChatScanItemsToImportBundle,
-  scanVcpChatAgents,
-  type VcpChatAgentScanItem,
-  type VcpChatAgentScanResult,
-} from "@/tools/agent-manager/services/vcpChatAgentImportService";
+import AgentTransferMenu from "@/tools/agent-manager/components/management/AgentTransferMenu.vue";
+import { useAgentManagementActions } from "@/tools/agent-manager/composables/useAgentManagementActions";
 
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("llm-chat/AgentsSidebar");
@@ -74,18 +58,9 @@ const EditAgentDialog = defineAsyncComponent(
   () =>
     import("@/tools/agent-manager/components/management/EditAgentDialog.vue")
 );
-const ExportAgentDialog = defineAsyncComponent(
-  () => import("../export/ExportAgentDialog.vue")
-);
-const ImportAgentDialog = defineAsyncComponent(
-  () => import("../export/ImportAgentDialog.vue")
-);
-const VcpChatAgentImportDialog = defineAsyncComponent(
-  () => import("../export/VcpChatAgentImportDialog.vue")
-);
-const WorldbookManagerDialog = defineAsyncComponent(
+const AgentUpgradeDialog = defineAsyncComponent(
   () =>
-    import("@/tools/st-worldbook-manager/components/WorldbookManagerDialog.vue")
+    import("@/tools/agent-manager/components/management/AgentUpgradeDialog.vue")
 );
 
 const agentStore = useAgentStore();
@@ -337,7 +312,6 @@ const { isDraggingOver } = useFileDrop({
   onDrop: async (paths) => {
     if (paths.length === 0) return;
 
-    importLoading.value = true;
     try {
       const files: File[] = [];
       for (const path of paths) {
@@ -345,30 +319,13 @@ const { isDraggingOver } = useFileDrop({
         const name = path.split(/[/\\]/).pop() || "file";
         files.push(new File([new Uint8Array(contents)], name));
       }
-
-      const result = await agentStore.preflightImportAgents(files);
-      importPreflightResult.value = result;
-      importDialogVisible.value = true;
+      await transferMenu.value?.importFiles(files);
     } catch (error) {
-      // 错误已由 preflight 处理或在此捕获
       errorHandler.error(error, "读取拖放文件失败");
-    } finally {
-      importLoading.value = false;
     }
   },
   onFiles: async (files) => {
-    if (files.length === 0) return;
-
-    importLoading.value = true;
-    try {
-      const result = await agentStore.preflightImportAgents(files);
-      importPreflightResult.value = result;
-      importDialogVisible.value = true;
-    } catch (error) {
-      errorHandler.error(error, "读取拖放文件失败");
-    } finally {
-      importLoading.value = false;
-    }
+    await transferMenu.value?.importFiles(files);
   },
 });
 
@@ -397,140 +354,6 @@ const editDialogVisible = ref(false); // 编辑/创建对话框
 const editDialogMode = ref<"create" | "edit">("create");
 const editingAgent = ref<ChatAgent | null>(null);
 const editDialogInitialData = ref<any>(null);
-
-// 导入导出对话框状态
-const exportDialogVisible = ref(false);
-const exportInitialSelection = ref<string[]>([]);
-const importDialogVisible = ref(false);
-const importPreflightResult = ref<any>(null);
-const importLoading = ref(false);
-const vcpChatImportDialogVisible = ref(false);
-const vcpChatScanResult = ref<VcpChatAgentScanResult | null>(null);
-const worldbookManagerVisible = ref(false);
-
-// 打开导出对话框
-const handleOpenExportDialog = (agentIds?: string[]) => {
-  exportInitialSelection.value = agentIds || [];
-  exportDialogVisible.value = true;
-};
-
-// 执行导出
-const handleExportAgents = (
-  agentIds: string[],
-  options: {
-    includeAssets: boolean;
-    legacyMessageContent?: boolean;
-    includeWorldbooks?: boolean;
-    embedWorldbooks?: boolean;
-    format?: "json" | "yaml";
-    exportType?: "zip" | "folder" | "file" | "png";
-    separateFolders?: boolean;
-    previewImage?: File | string;
-  }
-) => {
-  agentStore.exportAgents(agentIds, options);
-};
-
-// 导入相关
-const handleImportFromFile = async () => {
-  try {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.accept =
-      ".agent.zip,.agent.json,.agent.yaml,.agent.yml,.agent.png,.json";
-    input.onchange = async (event) => {
-      const files = Array.from((event.target as HTMLInputElement).files || []);
-      if (files.length === 0) return;
-
-      importLoading.value = true;
-      try {
-        const result = await agentStore.preflightImportAgents(files);
-        importPreflightResult.value = result;
-        importDialogVisible.value = true;
-      } catch (error) {
-        // preflightImportAgents 内部已经处理了错误提示
-      } finally {
-        importLoading.value = false;
-      }
-    };
-    input.click();
-  } catch (error) {
-    errorHandler.error(error, "打开文件选择器失败");
-  }
-};
-
-const handleConfirmImport = (
-  resolvedAgents: any[],
-  worldbookOptions: {
-    bundledWorldbooks: Record<string, any[]>;
-    embeddedWorldbooks: Record<string, any>;
-  }
-) => {
-  if (!importPreflightResult.value) return;
-  agentStore.confirmImportAgents({
-    resolvedAgents,
-    assets: importPreflightResult.value.assets,
-    bundledWorldbooks: worldbookOptions.bundledWorldbooks,
-    embeddedWorldbooks: worldbookOptions.embeddedWorldbooks,
-  });
-  importDialogVisible.value = false;
-  importPreflightResult.value = null;
-};
-
-const handleCancelImport = () => {
-  importDialogVisible.value = false;
-  importPreflightResult.value = null;
-};
-
-const handleImportFromVcpChat = async () => {
-  try {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "选择 VCPChat 根目录",
-    });
-    if (!selected || Array.isArray(selected)) return;
-
-    importLoading.value = true;
-    const result = await scanVcpChatAgents(selected);
-    vcpChatScanResult.value = result;
-    vcpChatImportDialogVisible.value = true;
-
-    if (result.items.length === 0) {
-      customMessage.warning("未扫描到 VCPChat Agent 配置");
-    }
-  } catch (error) {
-    errorHandler.error(error, "扫描 VCPChat Agent 失败");
-  } finally {
-    importLoading.value = false;
-  }
-};
-
-const handleImportVcpChatItems = async (items: VcpChatAgentScanItem[]) => {
-  if (items.length === 0) {
-    customMessage.warning("请先选择要导入的 VCPChat Agent");
-    return;
-  }
-
-  importLoading.value = true;
-  try {
-    const bundle = await convertVcpChatScanItemsToImportBundle(items);
-    const result = await agentStore.preflightParsedAgentImportBundle(bundle);
-    importPreflightResult.value = result;
-    vcpChatImportDialogVisible.value = false;
-    importDialogVisible.value = true;
-  } catch (error) {
-    errorHandler.error(error, "转换 VCPChat Agent 失败");
-  } finally {
-    importLoading.value = false;
-  }
-};
-
-const handleCancelVcpChatImport = () => {
-  vcpChatImportDialogVisible.value = false;
-  vcpChatScanResult.value = null;
-};
 
 // 打开创建智能体选择对话框
 const handleOpenCreateDialog = () => {
@@ -696,140 +519,16 @@ const handleSaveAgent = async (
   }
 };
 
-// 删除智能体
-const handleDelete = (agent: ChatAgent) => {
-  const name = agent.displayName || agent.name;
-  ElMessageBox.confirm(
-    `确定要删除智能体 "${name}" 吗？智能体将从列表移除，历史配置与资产保留在本地。`,
-    "确认删除",
-    {
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
-      type: "warning",
-      lockScroll: false,
-    }
-  )
-    .then(async () => {
-      try {
-        await agentStore.deleteAgent(agent.id);
-        customMessage.success("智能体已删除");
-      } catch (error) {
-        errorHandler.error(error, "删除智能体失败");
-      }
-    })
-    .catch(() => {
-      // 用户取消
-    });
-};
-
-// 复制智能体
-const handleDuplicateAgent = async (agent: ChatAgent) => {
-  const newAgentId = await agentStore.duplicateAgent(agent.id);
-  if (newAgentId) {
-    const name = agent.displayName || agent.name;
-    customMessage.success(`智能体 "${name}" 已复制`);
-    // 可以选择是否自动选中新的智能体
-    // selectAgent(newAgentId);
-  }
-};
-
-// 复制配置到剪贴板
-const handleCopyConfig = async (agent: ChatAgent, format: "json" | "yaml") => {
-  try {
-    // 构造可导出的智能体对象（参照 agentExportService）
-    // 动态剔除不需要导出的本地字段 (id, createdAt, updatedAt, lastUsedAt)
-    const { id, createdAt, lastUsedAt, ...rest } = agent;
-
-    const exportableAgent: ExportableAgent = JSON.parse(JSON.stringify(rest));
-
-    const exportData: AgentExportFile = {
-      version: 1,
-      type: "AIO_Agent_Export",
-      agents: [exportableAgent],
-    };
-
-    const contentString =
-      format === "yaml"
-        ? yaml.dump(exportData)
-        : JSON.stringify(exportData, null, 2);
-
-    await getBrowserClipboard().writeText(contentString);
-    const name = agent.displayName || agent.name;
-    customMessage.success(
-      `智能体 "${name}" 的 ${format.toUpperCase()} 配置已复制到剪贴板`
-    );
-  } catch (error) {
-    errorHandler.error(error, "复制配置失败");
-  }
-};
-
-// 从剪贴板导入
-const handleImportFromClipboard = async () => {
-  try {
-    const text = await getBrowserClipboard().readText();
-    if (!text.trim()) {
-      customMessage.warning("剪贴板内容为空");
-      return;
-    }
-
-    let file: File;
-    const trimmedText = text.trim();
-
-    // 简单判断是 JSON 还是 YAML
-    if (trimmedText.startsWith("{") && trimmedText.endsWith("}")) {
-      file = new File([text], "from-clipboard.agent.json", {
-        type: "application/json",
-      });
-    } else {
-      // 否则尝试作为 YAML 处理
-      file = new File([text], "from-clipboard.agent.yaml", {
-        type: "application/x-yaml",
-      });
-    }
-
-    importLoading.value = true;
-    try {
-      const result = await agentStore.preflightImportAgents([file]);
-      importPreflightResult.value = result;
-      importDialogVisible.value = true;
-    } catch (error) {
-      // preflightImportAgents 内部已经处理了错误提示
-    } finally {
-      importLoading.value = false;
-    }
-  } catch (error) {
-    errorHandler.error(error, "读取剪贴板失败");
-  }
-};
-
-// 从酒馆角色卡导入
-const handleImportFromTavernCard = async () => {
-  try {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.accept = ".json,.png"; // 酒馆角色卡通常是 json 或包含数据的 png
-    input.onchange = async (event) => {
-      const files = Array.from((event.target as HTMLInputElement).files || []);
-      if (files.length === 0) return;
-
-      importLoading.value = true;
-      try {
-        // preflightImportAgents 应该能自动识别文件类型
-        const result = await agentStore.preflightImportAgents(files);
-        importPreflightResult.value = result;
-        importDialogVisible.value = true;
-      } catch (error) {
-        // preflightImportAgents 内部已经处理了错误提示
-      } finally {
-        importLoading.value = false;
-      }
-    };
-    input.click();
-  } catch (error) {
-    errorHandler.error(error, "打开文件选择器失败");
-  }
-};
+const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
+const {
+  handleAgentAction,
+  refreshingAgentIds,
+  upgradeAgent,
+  upgradeDialogVisible,
+} = useAgentManagementActions({
+  edit: handleEdit,
+  exportAgent: (agent) => transferMenu.value?.openExport([agent.id]),
+});
 </script>
 
 <template>
@@ -989,11 +688,10 @@ const handleImportFromTavernCard = async () => {
             :selected="isAgentSelected(displayAgents[virtualItem.index].id)"
             :matches="getAgentMatches(displayAgents[virtualItem.index].id)"
             @select="selectAgent"
-            @edit="handleEdit"
-            @duplicate="handleDuplicateAgent"
-            @export="(a) => handleOpenExportDialog([a.id])"
-            @copy-config="handleCopyConfig"
-            @delete="handleDelete"
+            :refreshing="
+              refreshingAgentIds.has(displayAgents[virtualItem.index].id)
+            "
+            @action="handleAgentAction"
           />
         </div>
       </div>
@@ -1004,38 +702,7 @@ const handleImportFromTavernCard = async () => {
       <el-button type="primary" @click="handleOpenCreateDialog" :icon="Plus">
         添加智能体
       </el-button>
-      <!-- 导入导出下拉菜单 -->
-      <el-dropdown trigger="click">
-        <el-button type="info">更多</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item @click="handleImportFromFile">
-              <el-icon><Download /></el-icon>
-              导入智能体...
-            </el-dropdown-item>
-            <el-dropdown-item @click="handleImportFromVcpChat">
-              <el-icon><Download /></el-icon>
-              从 VCPChat 导入...
-            </el-dropdown-item>
-            <el-dropdown-item @click="handleImportFromTavernCard">
-              <el-icon><Download /></el-icon>
-              导入酒馆角色卡...
-            </el-dropdown-item>
-            <el-dropdown-item @click="handleImportFromClipboard">
-              <el-icon><DocumentAdd /></el-icon>
-              从剪贴板导入
-            </el-dropdown-item>
-            <el-dropdown-item @click="handleOpenExportDialog()" divided>
-              <el-icon><Upload /></el-icon>
-              批量导出智能体...
-            </el-dropdown-item>
-            <el-dropdown-item @click="worldbookManagerVisible = true" divided>
-              <el-icon><Notebook /></el-icon>
-              世界书库...
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
+      <AgentTransferMenu ref="transferMenu" />
     </div>
 
     <!-- 创建智能体选择对话框 -->
@@ -1056,36 +723,11 @@ const handleImportFromTavernCard = async () => {
       :save-agent="handleSaveAgent"
     />
 
-    <!-- 导出对话框 -->
-    <ExportAgentDialog
-      v-if="exportDialogVisible"
-      v-model:visible="exportDialogVisible"
-      :initial-selection="exportInitialSelection"
-      @export="handleExportAgents"
+    <AgentUpgradeDialog
+      v-if="upgradeDialogVisible && upgradeAgent"
+      v-model:visible="upgradeDialogVisible"
+      :agent="upgradeAgent"
     />
-
-    <!-- 导入对话框 -->
-    <ImportAgentDialog
-      v-if="importDialogVisible"
-      v-model:visible="importDialogVisible"
-      :preflight-result="importPreflightResult"
-      :loading="importLoading"
-      @confirm="handleConfirmImport"
-      @cancel="handleCancelImport"
-    />
-
-    <VcpChatAgentImportDialog
-      v-if="vcpChatImportDialogVisible"
-      v-model:visible="vcpChatImportDialogVisible"
-      :scan-result="vcpChatScanResult"
-      :loading="importLoading"
-      @import="handleImportVcpChatItems"
-      @reselect="handleImportFromVcpChat"
-      @cancel="handleCancelVcpChatImport"
-    />
-
-    <!-- 世界书管理对话框 -->
-    <WorldbookManagerDialog v-model:visible="worldbookManagerVisible" />
   </div>
 </template>
 

@@ -224,6 +224,15 @@ async function initializeUpgradeFlowInternal(): Promise<void> {
   }
 
   await appLifecycleService.markLaunched(currentVersion);
+  if (transition === "upgrade" && lifecycle.lastLaunchedVersion) {
+    const previousVersion = normalizeAppVersion(lifecycle.lastLaunchedVersion);
+    useNotificationStore().push({
+      title: "AIO Hub 已升级",
+      content: `已从 v${previousVersion} 升级到 v${currentVersion}。`,
+      type: "system",
+      source: "AIO Hub 更新",
+    });
+  }
   initializedVersion = currentVersion;
   logger.info("版本升级引导初始化完成", {
     currentVersion,

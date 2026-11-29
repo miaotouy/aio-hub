@@ -19,8 +19,13 @@ import { openBrowserWindow } from "@/platform/browser";
 
 import { computed, ref, onBeforeUnmount, onMounted, markRaw } from "vue";
 import { getName, getVersion } from "@/platform/native/app";
+import { arch, platform } from "@/platform/native/os";
+import { isElectronRuntime, isNativeRuntime } from "@/platform/core/env";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
+import { formatDateTime } from "@/utils/time";
+import buildTime from "virtual:aiohub-build-time";
+import { version as packageVersion } from "../../../../package.json";
 import iconUrl from "@/assets/aio-icon-color.svg";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
@@ -54,14 +59,25 @@ const rendererVersion = RendererVersion;
 
 // 应用信息
 const appInfo = ref({
-  name: "",
-  version: "",
+  name: "AIO Hub",
+  version: packageVersion,
 });
 const showUpdateDialog = ref(false);
 const releaseNotesHistoryAvailable = ref(false);
 const hasPendingUpgrade = ref(false);
 const isOpeningUpgradeFlow = ref(false);
 const isDevelopment = import.meta.env.DEV;
+const formattedBuildTime = formatDateTime(buildTime, "yyyy-MM-dd HH:mm O");
+const platformNames: Partial<Record<ReturnType<typeof platform>, string>> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+};
+const runtimeName = isElectronRuntime() ? "Electron" : "Tauri";
+const runtimePlatform = isNativeRuntime() ? platform() : null;
+const runtimeDetails = runtimePlatform
+  ? `${runtimeName} · ${platformNames[runtimePlatform] ?? runtimePlatform} ${arch()}`
+  : "浏览器";
 const activeUpgradeDebugAction = ref<
   UpgradeFlowDebugMode | "reset-migration" | null
 >(null);
@@ -270,22 +286,18 @@ const handleChannelChange = (channel: string) => {
 
 // 初始化
 onMounted(async () => {
-  try {
-    appInfo.value.name = await getName();
-    appInfo.value.version = await getVersion();
-    initChannel(appInfo.value.version);
-  } catch (error) {
-    errorHandler.handle(error as Error, {
-      userMessage: "获取应用信息失败",
-      context: {
-        fallbackName: "AIO Hub",
-        fallbackVersion: "1.0.0",
-      },
-      showToUser: false,
-    });
-    appInfo.value.name = "AIO Hub";
-    appInfo.value.version = "1.0.0";
+  if (isNativeRuntime()) {
+    try {
+      appInfo.value.name = await getName();
+      appInfo.value.version = await getVersion();
+    } catch (error) {
+      errorHandler.handle(error as Error, {
+        userMessage: "获取应用信息失败",
+        showToUser: false,
+      });
+    }
   }
+  initChannel(appInfo.value.version);
 
   try {
     await refreshUpgradeStatus();
@@ -311,9 +323,9 @@ onBeforeUnmount(() => {
     <div class="app-header">
       <img :src="iconColor" alt="App Icon" class="app-icon" />
       <div class="app-info">
-        <h1 class="app-name">{{ appInfo.name || "AIO Hub" }}</h1>
+        <h1 class="app-name">{{ appInfo.name }}</h1>
         <div class="app-version-row">
-          <p class="app-version">版本 {{ appInfo.version || "1.0.0" }}</p>
+          <p class="app-version">版本 {{ appInfo.version }}</p>
           <div class="version-actions">
             <el-button
               v-if="releaseNotesHistoryAvailable"
@@ -347,6 +359,16 @@ onBeforeUnmount(() => {
             </el-button>
           </div>
         </div>
+        <dl class="app-build-info">
+          <div>
+            <dt>{{ isDevelopment ? "开发服务启动" : "前端构建开始" }}</dt>
+            <dd><time :datetime="buildTime">{{ formattedBuildTime }}</time></dd>
+          </div>
+          <div>
+            <dt>运行环境</dt>
+            <dd>{{ runtimeDetails }}</dd>
+          </div>
+        </dl>
         <p class="app-description">
           提供多种实用的开发和日常工具，以及高可控性的LLM交互。
         </p>
@@ -580,6 +602,7 @@ onBeforeUnmount(() => {
 
 .app-version-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 8px;
@@ -597,6 +620,29 @@ onBeforeUnmount(() => {
   font-size: 16px;
   color: var(--el-color-primary);
   font-weight: 500;
+}
+
+.app-build-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.app-build-info > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+
+.app-build-info dt {
+  color: var(--el-text-color-secondary);
+}
+
+.app-build-info dd {
+  margin: 0;
 }
 
 .app-description {
@@ -877,6 +923,12 @@ onBeforeUnmount(() => {
 
   .app-name {
     font-size: 24px;
+  }
+
+  .app-version-row,
+  .app-build-info,
+  .app-build-info > div {
+    justify-content: center;
   }
 
   .section-title {

@@ -13,6 +13,7 @@ import VueDevTools from "vite-plugin-vue-devtools";
 import { fileURLToPath, URL } from "node:url";
 import { tokenizerAssetsPlugin } from "./scripts/vite/tokenizerAssetPlugin";
 import { tesseractLanguagesPlugin } from "./scripts/vite/tesseractLanguagesPlugin";
+import { buildTimePlugin } from "./scripts/vite/buildTimePlugin";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -91,6 +92,7 @@ const viteConfig = defineConfig({
   base: "/",
 
   plugins: [
+    buildTimePlugin(),
     {
       name: "desktop-channel-owner",
       enforce: "pre",

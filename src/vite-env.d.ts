@@ -1,5 +1,10 @@
 /// <reference types="vite/client" />
 
+declare module "virtual:aiohub-build-time" {
+  const buildTime: string;
+  export default buildTime;
+}
+
 declare module "*.vue" {
   import type { DefineComponent } from "vue";
   const component: DefineComponent<{}, {}, any>;

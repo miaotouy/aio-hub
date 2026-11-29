@@ -161,5 +161,9 @@ cocoa = "0.26"
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc = "0.2"
 
+# cmake-rs selects RelWithDebInfo for this dependency, keeping MSVC on /MD.
+[profile.dev.package.boring-sys2]
+opt-level = 1
+
 [patch.crates-io]
 wry = { path = "patches/wry" }

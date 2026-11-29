@@ -30,13 +30,13 @@ bun install
 bun run dev
 ```
 
-启动桌面端开发环境。
+启动桌面端开发环境。Windows 上优先使用 PATH 或 Visual Studio「用于 Windows 的 C++ CMake 工具」组件中的 Ninja。开发启动的 Ninja 中间产物独立存放，避免和普通 Cargo 构建复用 CMake 缓存。
 
 ```bash
 bun run tauri:dev
 ```
 
-直接通过 Tauri 启动真实桌面窗口。
+直接通过 Tauri 启动真实桌面窗口，可传入 Tauri CLI 参数。Windows 上沿用同一套 Ninja 构建配置。
 
 ```bash
 bun run docs:dev

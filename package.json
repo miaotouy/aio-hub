@@ -44,7 +44,7 @@
     "check:model-icons": "bun scripts/check-model-icons.ts",
     "tauri": "tauri",
     "runtime:prepare": "bun scripts/prepare-tauri-background-runtime.ts",
-    "tauri:dev": "tauri dev",
+    "tauri:dev": "bun scripts/tauri-dev.ts",
     "tauri:build": "bun scripts/build.ts",
     "tauri:build:local": "bun scripts/build.ts --local",
     "build:perf": "bun scripts/build.ts --local --no-bundle --features perf-instrumentation",

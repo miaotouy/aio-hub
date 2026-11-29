@@ -33,6 +33,7 @@ import {
   History,
   Layers,
   MessageSquarePlus,
+  MessagesSquare,
 } from "lucide-vue-next";
 import SessionManager from "./SessionManager.vue";
 import { useLocalStorage } from "@vueuse/core";
@@ -47,6 +48,7 @@ const store = useMediaGenStore();
 const taskManager = useMediaTaskManager();
 const { buildTask, executeGeneration, abortAll, activeTaskCount } =
   useMediaGenerationManager();
+const stopAllLabel = computed(() => `停止全部 (${activeTaskCount.value})`);
 
 // 工作区模式：session (会话模式) | quick (快速单次模式)
 const workbenchMode = useLocalStorage<"session" | "quick">(
@@ -235,22 +237,30 @@ watch(
         <!-- 左侧：模式切换 + 标题 -->
         <div class="header-left-section">
           <div class="mode-selector">
-            <div
+            <button
+              type="button"
               class="mode-tab"
               :class="{ active: workbenchMode === 'session' }"
+              :aria-pressed="workbenchMode === 'session'"
+              aria-label="创作会话"
+              title="创作会话"
               @click="workbenchMode = 'session'"
             >
               <el-icon><MessageSquare /></el-icon>
-              <span class="mode-label">创作会话</span>
-            </div>
-            <div
+              <span class="toolbar-label">创作会话</span>
+            </button>
+            <button
+              type="button"
               class="mode-tab"
               :class="{ active: workbenchMode === 'quick' }"
+              :aria-pressed="workbenchMode === 'quick'"
+              aria-label="快速生成"
+              title="快速生成"
               @click="workbenchMode = 'quick'"
             >
               <el-icon><Zap /></el-icon>
-              <span class="mode-label">快速生成</span>
-            </div>
+              <span class="toolbar-label">快速生成</span>
+            </button>
           </div>
 
           <el-divider direction="vertical" class="header-divider" />
@@ -310,29 +320,42 @@ watch(
           <template v-if="workbenchMode === 'session'">
             <div v-if="store.isBatchMode" class="batch-actions">
               <el-button
+                class="toolbar-icon-button"
                 type="primary"
                 plain
                 size="small"
+                aria-label="下载"
+                title="下载"
                 :disabled="store.selectedMessages.length === 0"
                 @click="handleBatchDownload"
               >
                 <el-icon><Download /></el-icon>
-                <span>下载</span>
+                <span class="toolbar-label">下载</span>
               </el-button>
               <el-button
+                class="toolbar-icon-button"
                 type="danger"
                 plain
                 size="small"
+                aria-label="删除"
+                title="删除"
                 :disabled="store.selectedMessages.length === 0"
                 @click="handleBatchDelete"
               >
                 <el-icon><Trash2 /></el-icon>
-                <span>删除</span>
+                <span class="toolbar-label">删除</span>
               </el-button>
               <el-divider direction="vertical" />
-              <el-button size="small" @click="store.exitBatchMode"
-                >取消</el-button
+              <el-button
+                class="toolbar-icon-button"
+                size="small"
+                aria-label="取消"
+                title="取消"
+                @click="store.exitBatchMode"
               >
+                <el-icon class="compact-only-icon"><X /></el-icon>
+                <span class="toolbar-label">取消</span>
+              </el-button>
             </div>
 
             <div v-else class="session-actions">
@@ -363,9 +386,16 @@ watch(
                 popper-class="session-popover"
               >
                 <template #reference>
-                  <el-button link class="history-btn">
-                    <span style="padding-right: 4px">切换会话</span>
-                    <el-icon><History /></el-icon>
+                  <el-button
+                    link
+                    class="action-btn toolbar-icon-button"
+                    aria-label="切换会话"
+                    title="切换会话"
+                  >
+                    <span class="toolbar-label session-switch-label"
+                      >切换会话</span
+                    >
+                    <el-icon><MessagesSquare /></el-icon>
                   </el-button>
                 </template>
                 <SessionManager />
@@ -378,43 +408,45 @@ watch(
             <div class="quick-actions">
               <el-button
                 v-if="activeTaskCount > 0"
-                :icon="Square"
+                class="toolbar-icon-button"
                 type="danger"
                 plain
                 size="small"
+                :aria-label="stopAllLabel"
+                :title="stopAllLabel"
                 @click="stopAll"
               >
-                停止全部 ({{ activeTaskCount }})
+                <el-icon><Square /></el-icon>
+                <span class="toolbar-label">{{ stopAllLabel }}</span>
               </el-button>
               <el-button
-                :icon="Trash2"
+                class="toolbar-icon-button"
                 plain
                 size="small"
+                aria-label="清理已完成"
+                title="清理已完成"
                 @click="clearFinished"
               >
-                清理已完成
+                <el-icon><Trash2 /></el-icon>
+                <span class="toolbar-label">清理已完成</span>
               </el-button>
             </div>
           </template>
-        </div>
 
-        <button
-          type="button"
-          class="sidebar-toggle sidebar-toggle-right"
-          aria-label="生成历史"
-          :title="rightCollapsed ? '展开生成历史' : '收起生成历史'"
-          :aria-expanded="!rightCollapsed"
-          @click="
-            rightCollapsed = !rightCollapsed;
-            store.settings.rightCollapsed = rightCollapsed;
-          "
-        >
-          <component
-            :is="rightCollapsed ? ChevronLeft : ChevronRight"
-            :size="14"
-            aria-hidden="true"
-          />
-        </button>
+          <button
+            type="button"
+            class="sidebar-toggle sidebar-toggle-right"
+            aria-label="生成历史"
+            :title="rightCollapsed ? '展开生成历史' : '收起生成历史'"
+            :aria-expanded="!rightCollapsed"
+            @click="
+              rightCollapsed = !rightCollapsed;
+              store.settings.rightCollapsed = rightCollapsed;
+            "
+          >
+            <History :size="14" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div class="content-body">
@@ -489,6 +521,7 @@ watch(
 }
 
 .main-content {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -502,7 +535,7 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 0 8px 0 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   z-index: 20;
   flex-shrink: 0;
@@ -522,12 +555,8 @@ watch(
 }
 
 .sidebar-toggle {
-  position: absolute;
-  inset-block: 4px;
-  z-index: 1;
   display: grid;
   place-items: center;
-  width: 16px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -537,11 +566,16 @@ watch(
 }
 
 .sidebar-toggle-left {
+  position: absolute;
+  inset-block: 4px;
   left: 0;
+  z-index: 1;
+  width: 16px;
 }
 
 .sidebar-toggle-right {
-  right: 0;
+  width: 32px;
+  height: 32px;
 }
 
 .sidebar-toggle:hover {
@@ -560,6 +594,7 @@ watch(
   gap: 12px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .header-right-section {
@@ -582,9 +617,13 @@ watch(
   align-items: center;
   gap: 6px;
   padding: 4px 12px;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
   cursor: pointer;
+  font-family: inherit;
   font-size: 13px;
+  line-height: inherit;
   color: var(--el-text-color-regular);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   user-select: none;
@@ -602,8 +641,16 @@ watch(
   font-weight: 600;
 }
 
-.mode-label {
+.toolbar-label {
   white-space: nowrap;
+}
+
+.session-switch-label {
+  margin-inline-end: 4px;
+}
+
+.compact-only-icon {
+  display: none;
 }
 
 .header-divider {
@@ -630,6 +677,9 @@ watch(
 }
 
 .session-display-name {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -677,8 +727,11 @@ watch(
   gap: 8px;
 }
 
-.action-btn,
-.history-btn {
+.session-actions > .el-button + .el-button {
+  margin-inline-start: 0;
+}
+
+.action-btn {
   height: 32px;
   padding: 0 8px;
   color: var(--el-text-color-regular);
@@ -686,10 +739,30 @@ watch(
   transition: all 0.2s;
 }
 
-.action-btn:hover,
-.history-btn:hover {
+.action-btn:hover {
   color: var(--el-color-primary);
   background-color: var(--el-fill-color-light);
+}
+
+@container (max-width: 520px) {
+  .toolbar-label {
+    display: none;
+  }
+
+  .compact-only-icon {
+    display: inline-flex;
+  }
+
+  .mode-tab,
+  .toolbar-icon-button {
+    justify-content: center;
+    width: 32px;
+    padding-inline: 0;
+  }
+
+  :is(.batch-actions, .quick-actions) > .el-button + .el-button {
+    margin-inline-start: 0;
+  }
 }
 
 .content-body {

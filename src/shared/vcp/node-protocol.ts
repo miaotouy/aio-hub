@@ -21,6 +21,7 @@ import {
   createToolTextBudget,
   encodedMediaBytes,
   exceedsInlineMediaBudget,
+  toolMediaSizeNotice,
 } from "../chat/request-budget";
 import type { ToolLogger } from "../../backend/tools/types";
 import type {
@@ -471,9 +472,13 @@ export class VcpNodeProtocol {
     const fitText = createToolTextBudget();
     let clipped = false;
     let mediaBytes = 0;
-    const ensureFits = (size: number) => {
-      if (exceedsInlineMediaBudget(size, mediaBytes))
+    const mediaFits = (size: number, optionalName?: string) => {
+      if (!exceedsInlineMediaBudget(size, mediaBytes)) return true;
+      if (optionalName === undefined)
         throw new Error("工具媒体超出内联大小限制，请改用压缩后的文件或片段。");
+      const note = fitText(toolMediaSizeNotice(optionalName));
+      if (note) content.push({ type: "text", text: note });
+      return false;
     };
     content = content.map((part) => {
       if (part.type === "text") {
@@ -484,15 +489,19 @@ export class VcpNodeProtocol {
       }
       if (part.image_url.url.startsWith("data:")) {
         const size = part.image_url.url.length;
-        ensureFits(size);
+        mediaFits(size);
         mediaBytes += size;
       }
       return part;
     });
     for (const reference of media ?? []) {
       if (reference.agentImageResult === "receipt") continue;
-      if (typeof reference.size === "number")
-        ensureFits(encodedMediaBytes(reference.size));
+      const optionalName = reference.assetPath ? reference.name : undefined;
+      if (
+        typeof reference.size === "number" &&
+        !mediaFits(encodedMediaBytes(reference.size), optionalName)
+      )
+        continue;
       // 外传独立检查当前规则并审批，消息引用中的本地授权仅供本地发送管道使用。
       const file = await this.readExternalFile(
         requestId,
@@ -504,7 +513,7 @@ export class VcpNodeProtocol {
           `本地媒体文件类型已变化，请重新调用 read_file: ${reference.path}`
         );
       }
-      ensureFits(file.fileData.length);
+      if (!mediaFits(file.fileData.length, optionalName)) continue;
       mediaBytes += file.fileData.length;
       // VCP 的 ImageProcessor 使用 image_url 中的 MIME 区分图片、音频和视频。
       content.push({

@@ -23,6 +23,11 @@ export interface ToolRuntimeState {
   };
   tasks: StoredToolTask[];
 }
+export interface ChatTaskHistoryScope {
+  sessionId: string;
+  agentId: string;
+  methods: readonly string[];
+}
 export interface ToolRuntimeStorage {
   read(): Promise<unknown>;
   /** Omitted taskIds replaces hot records while retaining archives; an empty list updates settings only. */
@@ -30,7 +35,7 @@ export interface ToolRuntimeStorage {
   findTask(
     key: { id: string } | { operationId: string }
   ): Promise<StoredToolTask | undefined>;
-  history(query: ToolTaskHistoryQuery): Promise<ToolTaskHistoryPage>;
+  history(query: ToolTaskHistoryQuery, scope?: ChatTaskHistoryScope): Promise<ToolTaskHistoryPage>;
   project(filter: {
     toolId?: string;
     generationId?: string;

@@ -5,12 +5,11 @@ import {
   type MediaGenerationOptions,
 } from "../../llm-apis/types";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
-import type { Asset } from "../../types/asset-management";
+import { assertChatMedia } from "../file-operator/inspect-media";
 import type { LocalMediaReference } from "../../types/local-media";
 import {
   MEDIA_AGENT_KINDS,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
-  MEDIA_AGENT_INSPECT_IMAGE,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
   type MediaAgentKind,
@@ -38,7 +37,10 @@ export interface MediaAgentPorts {
     kind: MediaAgentKind,
     context: ToolCallContext
   ): Promise<MediaAssetResult>;
-  getImageAsset(id: string, signal: AbortSignal): Promise<Asset | null>;
+  queryTask(
+    taskId: string | undefined,
+    context: ToolCallContext
+  ): Promise<JsonValue>;
   readReferenceImage(
     id: string,
     signal: AbortSignal
@@ -66,7 +68,7 @@ async function prepareReferenceImages(
       "参考图 ID 必须是字符串数组"
     );
   const ids = value as string[];
-  assertChatImages(ids, context);
+  assertChatMedia(ids, context);
   const images: ReferenceImage[] = [];
   const prepared = new Map<string, ReferenceImage>();
   for (const id of ids) {
@@ -86,88 +88,10 @@ async function prepareReferenceImages(
   return images.length ? images : undefined;
 }
 
-function assertChatImages(ids: readonly string[], context: ToolCallContext) {
-  if (!context.chatSessionId || !context.referenceImageAssetIds)
-    throw new ToolRuntimeError(
-      "REFERENCE_CHAT_REQUIRED",
-      "请在聊天中使用消息附件或生成结果中的图片 ID"
-    );
-  const allowed = new Set(context.referenceImageAssetIds);
-  if (ids.some((id) => !allowed.has(id)))
-    throw new ToolRuntimeError(
-      "REFERENCE_NOT_IN_CONTEXT",
-      "该图片不在本轮聊天上下文中，请重新发送该图片"
-    );
-}
-
-function inspectImage(ports: MediaAgentPorts): ToolMethod {
-  return {
-    metadata: {
-      name: MEDIA_AGENT_INSPECT_IMAGE,
-      displayName: "查看图片",
-      description:
-        "按 asset_id 查看当前聊天中的一张图片，包括仅返回 ID 的生成结果。可写明要核对的细节。收到图片后再判断；如果只有转写，请说明依据。",
-      agentCallable: true,
-      executionMode: "sync",
-      parameters: [
-        {
-          name: "asset_id",
-          type: "string",
-          required: true,
-          description: "图片附件清单或生成回执中的图片 ID",
-        },
-        {
-          name: "question",
-          type: "string",
-          description: "需要核对的细节，例如：招牌上是否写着 OPEN？",
-        },
-      ],
-      returnType: "object",
-    },
-    async invoke(args, context) {
-      const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
-      if (!id)
-        throw new ToolRuntimeError(
-          "INVALID_ARGUMENTS",
-          "请选择要查看的图片 ID"
-        );
-      assertChatImages([id], context);
-      const asset = await ports.getImageAsset(id, context.signal);
-      if (!asset)
-        throw new ToolRuntimeError(
-          "REFERENCE_IMAGE_UNAVAILABLE",
-          "图片已移除或无法读取，请重新发送图片"
-        );
-      const path = await ports.resolveAssetPath(asset.path, context.signal);
-      const question =
-        typeof args.question === "string" ? args.question.trim() : "";
-      const localMedia: LocalMediaReference[] = [
-        {
-          id: asset.id,
-          type: "image",
-          name: asset.name,
-          mimeType: asset.mimeType,
-          size: asset.size,
-          path,
-          assetPath: asset.path,
-          agentImageResult: "inspect",
-        },
-      ];
-      return {
-        success: true,
-        assetIds: [id],
-        ...(question ? { question } : {}),
-        localMedia,
-      } as unknown as JsonValue;
-    },
-  };
-}
-
 const { sanitizeParams, usesAspectRatioMode, buildXaiSizeParams } =
   useMediaGenParamRules();
 
 export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
-  const inspect = inspectImage(ports);
   return {
     id: MEDIA_AGENT_TOOL_ID,
     name: "媒体生成",
@@ -185,129 +109,243 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
       },
     ],
     defaultSettings: { [MEDIA_AGENT_IMAGE_RETURN_SETTING]: true },
-    methods: [inspect],
+    methods: buildMethods(ports, {}, []),
     async getMethods(signal) {
       const settings = await ports.settings();
-      if (!MEDIA_AGENT_KINDS.some((kind) => settings[kind])) return [inspect];
-      const profiles = await ports.profiles(signal);
+      const profiles = MEDIA_AGENT_KINDS.some((kind) => settings[kind])
+        ? await ports.profiles(signal)
+        : [];
       signal.throwIfAborted();
-      const generationMethods = MEDIA_AGENT_KINDS.flatMap((kind) => {
-        const spec = MEDIA_AGENT_MODELS[kind];
-        const selected = profiles
-          .flatMap((profile) =>
-            profile.enabled
-              ? profile.models.map((model) => ({ profile, model }))
-              : []
-          )
-          .find(
-            ({ profile, model }) =>
-              `${profile.id}:${model.id}` === settings[kind] &&
-              model.capabilities?.[spec.capability] === true
-          );
-        if (!selected) return [];
-        const { profile, model } = selected;
-        const parameters = generationParameters(kind, model, profile.type);
-        return [
-          {
-            timeoutMs: null,
-            completionBound: true,
-            metadata: {
-              name: `generate_${kind}`,
-              displayName: `生成${spec.label}`,
-              description: `通过 ${profile.name} 的 ${model.name || model.id} 生成${spec.label}，完成并入库后返回资产。${kind === "image" ? "如需继续改图，从消息附件清单或生成结果选择 asset_id，按需传入 reference_asset_ids。如果只收到结果 ID 且需要看图，可调用已启用的 inspect_image。" : ""}`,
-              agentCallable: true,
-              executionMode: "sync" as const,
-              parameters,
-              returnType: "object",
-            },
-            summarizeRequest(args: Readonly<ToolArguments>) {
-              return {
-                模型: model.name || model.id,
-                提示词: String(args.prompt ?? "").slice(0, 500),
-              };
-            },
-            async invoke(args: ToolArguments, context: ToolCallContext) {
-              const prompt =
-                typeof args.prompt === "string" ? args.prompt.trim() : "";
-              if (!prompt)
-                throw new ToolRuntimeError(
-                  "INVALID_ARGUMENTS",
-                  "请输入生成提示词"
-                );
-              const options = buildOptions(
-                args,
-                parameters,
-                kind,
-                profile,
-                model,
-                prompt
-              );
-              if (kind === "image") {
-                const attachments = await prepareReferenceImages(
-                  args[referenceIdsField],
-                  context,
-                  ports.readReferenceImage
-                );
-                if (attachments)
-                  (options as MediaGenerationOptions).inputAttachments =
-                    attachments;
-              }
-              const { assets, assetIds } = await ports.generate(
-                options,
-                kind,
-                context
-              );
-              const returnImages =
-                context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
-              const localMedia: LocalMediaReference[] = [];
-              for (const asset of assets) {
-                if (
-                  asset.type !== "image" &&
-                  asset.type !== "video" &&
-                  asset.type !== "audio"
-                )
-                  continue;
-                const path = await ports.resolveAssetPath(
-                  asset.path,
-                  context.signal
-                );
-                localMedia.push({
-                  id: asset.id,
-                  type: asset.type,
-                  name: asset.name,
-                  mimeType: asset.mimeType,
-                  size: asset.size,
-                  path,
-                  assetPath: asset.path,
-                  ...(kind === "image" && asset.type === "image"
-                    ? { agentImageResult: returnImages ? "auto" : "receipt" }
-                    : {}),
-                });
-              }
-              return {
-                success: true,
-                type: kind,
-                ...(kind === "image" && !returnImages
-                  ? { count: assetIds.length }
-                  : {
-                      assets: assets.map((asset) => ({
-                        id: asset.id,
-                        name: asset.name,
-                        type: asset.type,
-                        mimeType: asset.mimeType,
-                        path: `appdata://${asset.path}`,
-                      })),
-                    }),
-                assetIds,
-                localMedia,
-              } as unknown as JsonValue;
-            },
-          },
-        ];
-      });
-      return [...generationMethods, inspect];
+      return buildMethods(ports, settings, profiles);
     },
   };
+}
+
+function buildMethods(
+  ports: MediaAgentPorts,
+  settings: Readonly<ToolArguments>,
+  profiles: LlmProfile[]
+): ToolMethod[] {
+  const candidates = profiles
+    .filter((profile) => profile.enabled)
+    .flatMap((profile) => profile.models.map((model) => ({ profile, model })));
+  const catalog = new Map<
+    MediaAgentKind,
+    {
+      model: ToolArguments;
+      parameters: GenerationParameter[];
+    }
+  >();
+  const generators = MEDIA_AGENT_KINDS.map((kind): ToolMethod => {
+    const spec = MEDIA_AGENT_MODELS[kind];
+    const selected = candidates.find(
+      ({ profile, model }) =>
+        `${profile.id}:${model.id}` === settings[kind] &&
+        model.capabilities?.[spec.capability] === true
+    );
+    const parameters = generationParameters(
+      kind,
+      selected?.model,
+      selected?.profile.type
+    );
+    const setup = bindingHint(kind);
+    const playbackTag = kind === "video" ? "video" : "audio";
+    const playback =
+      kind === "image"
+        ? ""
+        : ` 在 AIO Hub 聊天中展示成品时，用 <${playbackTag} controls src="资产的 path"></${playbackTag}>，将 src 替换为回执中的完整 path。`;
+    if (selected)
+      catalog.set(kind, {
+        model: {
+          kind,
+          method: `generate_${kind}`,
+          profileId: selected.profile.id,
+          profileName: selected.profile.name,
+          modelId: selected.model.id,
+          modelName: selected.model.name || selected.model.id,
+        },
+        parameters,
+      });
+    return {
+      timeoutMs: null,
+      completionBound: true,
+      metadata: {
+        name: `generate_${kind}`,
+        displayName: `生成${spec.label}`,
+        description: selected
+          ? `使用 ${selected.profile.name} / ${selected.model.name || selected.model.id} 生成${spec.label}，完成后返回任务和资产 ID。参数取值可用 get_model_parameters 查询（kind=${kind}）。${playback}`
+          : `生成${spec.label}。当前没有可用绑定。${setup}`,
+        agentCallable: true,
+        executionMode: "sync",
+        parameters: parameters.map(({ details, ...parameter }) => parameter),
+        returnType: "object",
+      },
+      summarizeRequest(args) {
+        return {
+          模型: selected?.model.name || selected?.model.id || "未绑定",
+          提示词: String(args.prompt ?? "").slice(0, 500),
+        };
+      },
+      async invoke(args, context) {
+        if (!selected)
+          throw new ToolRuntimeError("MEDIA_MODEL_UNAVAILABLE", setup);
+        const { profile, model } = selected;
+        const prompt =
+          typeof args.prompt === "string" ? args.prompt.trim() : "";
+        if (!prompt)
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入生成提示词");
+        const options = buildOptions(
+          args,
+          parameters,
+          kind,
+          profile,
+          model,
+          prompt
+        );
+        if (kind === "image") {
+          const attachments = await prepareReferenceImages(
+            args[referenceIdsField],
+            context,
+            ports.readReferenceImage
+          );
+          if (attachments)
+            (options as MediaGenerationOptions).inputAttachments = attachments;
+        }
+        const { assets, assetIds } = await ports.generate(
+          options,
+          kind,
+          context
+        );
+        const returnImages =
+          context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
+        const localMedia: LocalMediaReference[] = [];
+        for (const asset of assets) {
+          if (
+            asset.type !== "image" &&
+            asset.type !== "video" &&
+            asset.type !== "audio"
+          )
+            continue;
+          const path = await ports.resolveAssetPath(asset.path, context.signal);
+          localMedia.push({
+            id: asset.id,
+            type: asset.type,
+            name: asset.name,
+            mimeType: asset.mimeType,
+            size: asset.size,
+            path,
+            assetPath: asset.path,
+            ...(kind === "image" && asset.type === "image"
+              ? { agentImageResult: returnImages ? "auto" : "receipt" }
+              : {}),
+          });
+        }
+        return {
+          success: true,
+          type: kind,
+          task_id: context.taskId,
+          ...(kind === "image" && !returnImages
+            ? { count: assetIds.length }
+            : {
+                assets: assets.map((asset) => ({
+                  id: asset.id,
+                  name: asset.name,
+                  type: asset.type,
+                  mimeType: asset.mimeType,
+                  path: `appdata://${asset.path}`,
+                })),
+              }),
+          assetIds,
+          localMedia,
+        } as unknown as JsonValue;
+      },
+    };
+  });
+  return [
+    ...generators,
+    {
+      kind: "query",
+      metadata: {
+        name: "list_models",
+        displayName: "查询可用模型",
+        description:
+          "列出已为 Agent 绑定且可用的媒体模型、所属渠道及对应的生成方法。",
+        agentCallable: true,
+        parameters: [],
+        returnType: "object",
+      },
+      invoke: () => ({
+        models: Array.from(catalog.values(), ({ model }) => model),
+      }),
+    },
+    {
+      kind: "query",
+      metadata: {
+        name: "get_model_parameters",
+        displayName: "查询模型参数",
+        description:
+          "查询指定媒体类型当前绑定模型的生成参数、默认值和取值限制。",
+        agentCallable: true,
+        parameters: [
+          {
+            name: "kind",
+            type: "string",
+            required: true,
+            description: `媒体类型，可选 ${MEDIA_AGENT_KINDS.join("、")}`,
+          },
+        ],
+        returnType: "object",
+      },
+      invoke(args) {
+        const kind = MEDIA_AGENT_KINDS.find((value) => value === args.kind);
+        if (!kind)
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            `kind 可选 ${MEDIA_AGENT_KINDS.join("、")}`
+          );
+        const entry = catalog.get(kind);
+        if (!entry)
+          throw new ToolRuntimeError(
+            "MEDIA_MODEL_UNAVAILABLE",
+            bindingHint(kind)
+          );
+        return {
+          ...entry.model,
+          parameters: entry.parameters.map(({ details, ...parameter }) => ({
+            ...parameter,
+            ...details,
+          })),
+        };
+      },
+    },
+    {
+      metadata: {
+        name: "get_task_status",
+        displayName: "查询生成任务",
+        description:
+          "按任务 ID 查询本角色在当前会话中发起的生成任务，返回状态、进度和成品资产 ID。省略 ID 可列出最近 20 个生成任务。",
+        agentCallable: true,
+        parameters: [
+          {
+            name: "task_id",
+            type: "string",
+            required: false,
+            description: "生成回执中的任务 ID",
+          },
+        ],
+        returnType: "object",
+      },
+      invoke: (args, context) =>
+        ports.queryTask(
+          typeof args.task_id === "string" ? args.task_id.trim() : undefined,
+          context
+        ),
+    },
+  ];
+}
+
+function bindingHint(kind: MediaAgentKind) {
+  return `请在「媒体生成中心 → Agent 模型」中为${MEDIA_AGENT_MODELS[kind].label}选择可用模型。`;
 }
 
 const requestFields = {
@@ -385,13 +423,15 @@ function buildOptions(
   } as MediaGenerationOptions;
 }
 
+type GenerationParameter = ToolParameter & { details?: ToolArguments };
+
 function generationParameters(
   kind: MediaAgentKind,
-  model: LlmModelInfo,
-  provider: LlmProfile["type"]
-): ToolParameter[] {
-  const rules = model.mediaGenParams;
-  const result: ToolParameter[] = [
+  model: LlmModelInfo | undefined,
+  provider: LlmProfile["type"] | undefined
+): GenerationParameter[] {
+  const rules = model?.mediaGenParams;
+  const result: GenerationParameter[] = [
     {
       name: "prompt",
       type: "string",
@@ -403,6 +443,7 @@ function generationParameters(
     result.push({
       name: referenceIdsField,
       type: "array",
+      required: false,
       description:
         "从本轮聊天上下文取得的图片 asset_id 字符串数组；按数组顺序使用原图。省略则仅按文字生成。",
     });
@@ -410,13 +451,16 @@ function generationParameters(
     name: string,
     type: string,
     description: string,
-    defaultValue?: JsonValue
+    defaultValue?: JsonValue,
+    details?: ToolArguments
   ) =>
     result.push({
       name,
       type,
       description,
+      required: false,
       ...(defaultValue === undefined ? {} : { defaultValue }),
+      ...(details && { details }),
     });
   const option = (
     name: string,
@@ -428,25 +472,36 @@ function generationParameters(
     }
   ) => {
     if (!rule || rule.supported === false) return;
-    const choices = rule.options?.map(({ value }) => value).join("、");
-    add(name, "string", choices ? `${label}：${choices}` : label, rule.default);
+    const choices = rule.options?.map(({ value }) => value);
+    add(
+      name,
+      "string",
+      label,
+      rule.default,
+      choices?.length ? { choices } : undefined
+    );
   };
   const number = (
     name: string,
     label: string,
-    rule?: { supported?: boolean; min?: number; max?: number; default?: number }
+    rule?: {
+      supported?: boolean;
+      min?: number;
+      max?: number;
+      step?: number;
+      default?: number;
+      options?: { value: number }[];
+    }
   ) => {
     if (!rule || rule.supported === false) return;
-    const limits = [
-      rule.min == null ? "" : `最小 ${rule.min}`,
-      rule.max == null ? "" : `最大 ${rule.max}`,
-    ].filter(Boolean);
-    add(
-      name,
-      "number",
-      limits.length ? `${label}（${limits.join("，")}）` : label,
-      rule.default
-    );
+    add(name, "number", label, rule.default, {
+      ...(rule.min !== undefined && { min: rule.min }),
+      ...(rule.max !== undefined && { max: rule.max }),
+      ...(rule.step !== undefined && { step: rule.step }),
+      ...(rule.options?.length && {
+        choices: rule.options.map(({ value }) => value),
+      }),
+    });
   };
   if (kind === "image" || kind === "video") {
     const mode = rules?.aspectRatioMode;
@@ -471,6 +526,12 @@ function generationParameters(
           options: config.imageSizes,
           default: config.defaultImageSize,
         });
+    } else if (rules?.size?.mode === "free") {
+      const { constraints, presets, default: defaultSize } = rules.size;
+      add("size", "string", "自定义尺寸，格式为 宽x高", defaultSize, {
+        ...(constraints && { constraints }),
+        ...(presets?.length && { examples: presets.map(({ value }) => value) }),
+      });
     } else if (rules?.size)
       option("size", "尺寸", {
         options: rules.size.presets,
@@ -478,7 +539,7 @@ function generationParameters(
       });
     if (rules?.negativePrompt?.supported)
       add("negative_prompt", "string", "负向提示词");
-    if (rules?.seed?.supported) add("seed", "number", "随机种子，留空则随机");
+    number("seed", "随机种子，留空则随机", rules?.seed);
   }
   if (kind === "image") {
     option("quality", "质量", rules?.quality);
@@ -508,7 +569,9 @@ function generationParameters(
       add(
         "audio_format",
         "string",
-        provider === "openrouter" ? "输出格式：mp3、pcm" : "模型支持的音频格式"
+        "模型支持的音频格式",
+        undefined,
+        provider === "openrouter" ? { choices: ["mp3", "pcm"] } : undefined
       );
     add("speed", "number", "模型支持的朗读语速");
     if (provider !== "audiocpp")
@@ -519,11 +582,10 @@ function generationParameters(
     add("is_instrumental", "boolean", "生成纯音乐");
   }
   if (kind === "music" && provider === "suno-newapi") {
-    add(
-      "suno_mode",
-      "string",
-      "simple：用提示词描述歌曲；custom：把提示词作为歌词"
-    );
+    add("suno_mode", "string", "歌曲模式", undefined, {
+      choices: ["simple", "custom"],
+      description: "simple 用提示词描述歌曲，custom 把提示词作为歌词",
+    });
     add("title", "string", "自定义歌曲标题");
     add("tags", "string", "自定义歌曲风格");
     add("make_instrumental", "boolean", "生成纯音乐");

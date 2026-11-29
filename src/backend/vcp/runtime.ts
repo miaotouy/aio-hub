@@ -14,7 +14,7 @@ import type {
   VcpImageResultProjection,
   VerifiedVcpCallback,
 } from "./tools";
-import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
+import { MEDIA_AGENT_TOOL_ID, isAssetInspection } from "../../shared/runtime/media-generation";
 import { requiresVcpAgentContext } from "./tools";
 import type {
   VcpNodeMetadata,
@@ -294,9 +294,9 @@ export class VcpRuntime {
         (async (...args) => {
           const projected = await current.projectImageResult!(...args);
           assertActive();
-          current.caller.referenceImageAssetIds = [
+          current.caller.referenceMediaAssetIds = [
             ...new Set([
-              ...(current.caller.referenceImageAssetIds ?? []),
+              ...(current.caller.referenceMediaAssetIds ?? []),
               ...projected.assetIds,
             ]),
           ];
@@ -625,8 +625,9 @@ export class VcpRuntime {
             toolId: command.toolId,
             method: command.method,
           });
+          const toolId = command.toolId.replace(/_/g, "-");
           if (
-            !requiresVcpAgentContext(command.toolId) ||
+            !requiresVcpAgentContext(toolId, command.method) ||
             !callbackToken ||
             !this.ports.submitCallback
           )
@@ -642,7 +643,7 @@ export class VcpRuntime {
             signal: AbortSignal.any([signal, verified.signal]),
           });
           if (
-            command.toolId !== MEDIA_AGENT_TOOL_ID ||
+            (toolId !== MEDIA_AGENT_TOOL_ID && !isAssetInspection(toolId, command.method)) ||
             !verified.projectImageResult
           )
             return value;

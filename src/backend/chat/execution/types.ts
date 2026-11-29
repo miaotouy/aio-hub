@@ -88,7 +88,7 @@ export interface SingleNodeExecuteParams {
 }
 
 export interface SingleNodeExecuteResult {
-  referenceImageAssetIds?: readonly string[];
+  referenceMediaAssetIds?: readonly string[];
   /** LLM 返回的原始响应 */
   response: any;
   /** 实际发送给 LLM 的消息列表 */

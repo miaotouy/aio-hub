@@ -59,11 +59,11 @@ export const settingsSchema: SettingItem[] = [
 ];
 
 export const toolConfig: ToolConfig = {
-  name: "本地文件操作器",
+  name: "文件交互工具",
   path: "/aio-file-operator",
   icon: markRaw(FileCog),
   component: () => import("./AioFileOperator.vue"),
-  description: "本地文本、多媒体文件安全读取、文件写入、目录管理与差异修改工具",
+  description: "读写本地文件、管理目录、查看聊天中的媒体资产",
   category: ["系统工具", "AI 工具"],
   version: "1.0.0",
 };

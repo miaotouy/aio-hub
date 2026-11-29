@@ -23,9 +23,10 @@ import TurndownService from "turndown";
 import {
   agentImageUnavailable,
   isAgentImageDelivery,
-  imageReferences,
-  imageReferenceList,
-  toolImageReferences,
+  mediaReferences,
+  mediaReferenceList,
+  replayMediaAttachment,
+  toolMediaReferences,
 } from "../../image-references";
 import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
@@ -294,7 +295,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
             .every((message) => message?.role === "tool")
         ) {
           const attachments = (resultNode.localMedia ?? [])
-            .filter((media) => media.vcpToolAttachment)
+            .filter(replayMediaAttachment)
             .map(fromLocalMedia);
           // One slot keeps depth injection, role merging and truncation outside the group.
           messages.push({
@@ -309,7 +310,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
               ? { ...exchange, appendAttachments: true }
               : exchange,
             ...(attachments.length ? { _attachments: attachments } : {}),
-            _imageReferences: toolImageReferences(resultNode),
+            _mediaReferences: toolMediaReferences(resultNode),
           });
           i++;
           continue;
@@ -349,7 +350,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           ...(node.attachments?.map(fromAsset) ?? []),
           ...(node.localMedia?.map(fromLocalMedia) ?? []),
         ];
-        const refs = imageReferences(libraryAttachments);
+        const refs = mediaReferences(libraryAttachments);
         const attachments = [
           ...libraryAttachments.filter((attachment) => {
             if (attachment.agentImageResult === "receipt") return false;
@@ -418,7 +419,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
               count: missingReceiptIds.length,
               assetIds: missingReceiptIds,
             });
-        finalContent += imageReferenceList(visibleRefs);
+        finalContent += mediaReferenceList(visibleRefs);
         if (
           !context.capabilities?.vision &&
           !context.settings.transcription.enabled
@@ -489,7 +490,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           sourceType: "session_history",
           sourceId: node.id,
           _attachments: attachments,
-          _imageReferences: refs.length ? refs : undefined,
+          _mediaReferences: refs.length ? refs : undefined,
           metadata: node.metadata,
         };
         messages.push(processableMessage);
@@ -514,10 +515,10 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         const { VIRTUAL_NODE_PREFIX } =
           await import("../../../../shared/chat/context");
         const attachments = pendingInput.attachments?.map(fromAsset) ?? [];
-        const refs = imageReferences(attachments);
+        const refs = mediaReferences(attachments);
         messages.push({
           role: "user",
-          content: (pendingInput.text ?? "") + imageReferenceList(refs),
+          content: (pendingInput.text ?? "") + mediaReferenceList(refs),
           sourceType: "session_history",
           sourceId: `${VIRTUAL_NODE_PREFIX}${Date.now()}`,
           _attachments: [
@@ -526,7 +527,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
               fromVirtualTextAttachment
             ) ?? []),
           ],
-          _imageReferences: refs.length ? refs : undefined,
+          _mediaReferences: refs.length ? refs : undefined,
           _originalContent: pendingInput.originalText, // 用于预览 diff
         });
       }

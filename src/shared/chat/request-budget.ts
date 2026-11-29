@@ -7,6 +7,10 @@ export const MAX_TOOL_BATCH_BYTES = 256 * 1024;
 export const MAX_INLINE_MEDIA_PART_BYTES = 12 * 1024 * 1024;
 export const MAX_INLINE_MEDIA_TOTAL_BYTES = 16 * 1024 * 1024;
 
+export function toolMediaSizeNotice(name: string): string {
+  return `[工具附件「${name}」超出本轮内联媒体大小限制，原文件仍可从资产库查看。]`;
+}
+
 function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
     ? value

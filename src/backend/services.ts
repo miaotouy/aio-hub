@@ -83,7 +83,7 @@ import {
 } from "./tools/knowledge";
 import { AsyncOperationOwner } from "../utils/asyncOperationOwner";
 import { createBackendMacroScope } from "./chat/macros";
-import type { ToolAgentReference } from "../shared/runtime/tools";
+import type { ToolAgentReference, ToolArguments } from "../shared/runtime/tools";
 import { BackendToolDiscovery } from "./tools/discovery";
 import { QuickActionRepository } from "./quick-actions/repository";
 import {
@@ -155,6 +155,8 @@ import {
   createMediaAgentTool,
   type MediaAgentPorts,
 } from "./media-generation/tool";
+import { inspectAssetMedia, type AssetMediaPorts } from "./file-operator/inspect-media";
+import { queryMediaTask } from "./media-generation/task-status";
 import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
@@ -176,7 +178,8 @@ export interface BackendServicesOptions {
   defaultFileDirectories?: () => Promise<string[]>;
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
-  mediaAgent?: Omit<MediaAgentPorts, "settings">;
+  mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask">;
+  assetMedia?: AssetMediaPorts;
   publishVcpSettingsChanged?: () => void;
   publishVcpRuntimeChanged?: () => void;
   publishVcpEmoticonsChanged?: () => void;
@@ -280,6 +283,7 @@ export class BackendServices {
       skills,
       assets,
       mediaAgent,
+      assetMedia,
       publishVcpSettingsChanged,
       publishVcpRuntimeChanged,
       publishVcpEmoticonsChanged,
@@ -644,24 +648,27 @@ export class BackendServices {
       const replacementJournals = (this.fileReplacements =
         new FileReplacementJournals(root));
       const fileRecoveries = await replacementJournals.recover();
+      const summarizeFile = async (args: Readonly<ToolArguments>) =>
+        (await this.fileSettings.read()).config.enableAuditLog
+          ? summarizeFileRequest(args)
+          : null;
       const fileTool = createFileOperatorTool(root, {
         replacementJournals,
         loadPolicy,
         recycle: recycleFile,
         extractPdfText,
-        summarizeRequest: async (_method, args) =>
-          (await this.fileSettings.read()).config.enableAuditLog
-            ? summarizeFileRequest(args)
-            : null,
+        summarizeRequest: (_method, args) => summarizeFile(args),
       });
+      if (assetMedia)
+        fileTool.methods.push({
+          ...inspectAssetMedia(assetMedia),
+          summarizeRequest: summarizeFile,
+        });
       fileTool.methods.push({
         ...fileTransfers.method,
         invoke: (args, context) =>
           this.fileTransfers.method.invoke(args, context),
-        summarizeRequest: async (args) =>
-          (await this.fileSettings.read()).config.enableAuditLog
-            ? summarizeFileRequest(args)
-            : null,
+        summarizeRequest: summarizeFile,
       });
       const initializeFiles = fileTool.initialize;
       fileTool.initialize = async (scope) => {
@@ -809,6 +816,7 @@ export class BackendServices {
           ? [
               createMediaAgentTool({
                 ...mediaAgent,
+                queryTask: (id, context) => queryMediaTask(tools, id, context),
                 settings: async () =>
                   (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID)).settings,
               }),

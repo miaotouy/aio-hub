@@ -109,7 +109,7 @@ export class ChatToolCycleRuntime {
           controller.abort(error);
         });
     };
-    const createExecutor = (referenceImageAssetIds?: readonly string[]) =>
+    const createExecutor = (referenceMediaAssetIds?: readonly string[]) =>
       createToolRequestExecutor({
         submitUser: async () => {
           throw new Error("聊天工具调用需要已接受的智能体身份");
@@ -131,7 +131,7 @@ export class ChatToolCycleRuntime {
                   .reverse()
                   .find((node) => node.role === "user") ?? { content: [] }
               ) || undefined,
-              referenceImageAssetIds
+              referenceMediaAssetIds
             )
             .then(async (receipt) => {
               taskIds.add(receipt.id);
@@ -186,7 +186,7 @@ export class ChatToolCycleRuntime {
       }
       return requests;
     };
-    const createCycle = (referenceImageAssetIds?: readonly string[]) =>
+    const createCycle = (referenceMediaAssetIds?: readonly string[]) =>
       createToolCallCycle({
         parseRequests,
         refresh: async () => {
@@ -198,7 +198,7 @@ export class ChatToolCycleRuntime {
           validateToolRequest(request, (id) =>
             catalog.find((tool) => tool.id === id)
           ),
-        executeRequests: createExecutor(referenceImageAssetIds),
+        executeRequests: createExecutor(referenceMediaAssetIds),
       });
     const flush = async () => {
       await statusWrites;
@@ -226,13 +226,13 @@ export class ChatToolCycleRuntime {
         delegationDepth,
         modelBinding,
         externalSignal,
-        referenceImageAssetIds
+        referenceMediaAssetIds
       ) => {
         signal.throwIfAborted();
         externalSignal?.throwIfAborted();
         const abortCycle = () => controller.abort(externalSignal?.reason);
         externalSignal?.addEventListener("abort", abortCycle, { once: true });
-        const operation = createCycle(referenceImageAssetIds)(text, {
+        const operation = createCycle(referenceMediaAssetIds)(text, {
           protocol,
           config,
           agent: { id: binding.agentId },

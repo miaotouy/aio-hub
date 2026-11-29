@@ -62,8 +62,8 @@ export interface ProcessableMessage {
     import("./types/message").NativeToolExchange,
     "messages"
   > & { appendAttachments?: true };
-  /** Ordered library image references for this message, independent of transcription. */
-  _imageReferences?: Array<{
+  /** Ordered library media references for this message, independent of transcription. */
+  _mediaReferences?: Array<{
     id: string;
     name: string;
     position: number;

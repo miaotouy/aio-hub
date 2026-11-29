@@ -20,8 +20,8 @@
     <div class="header-section card-glass">
       <div class="title-area">
         <div class="text-info">
-          <h2>本地文件操作器</h2>
-          <p>为 AI 智能体提供安全、受控的本地物理文件读写与目录管理能力</p>
+          <h2>文件交互工具</h2>
+          <p>管理 Agent 的本地文件访问、目录操作和聊天媒体资产查看</p>
         </div>
       </div>
       <el-button :loading="loadingSettings" @click="loadConfig"

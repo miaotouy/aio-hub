@@ -71,59 +71,74 @@ const createContext = (
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
-  it("retains only the active branch's image receipt when replaying native tools", async () => {
-    const target = {
-      adapterId: "openai-chat-completions" as const,
-      profileId: "profile",
-      modelId: "model",
-    };
-    const root = node("root", null, "system", "");
-    const call = node("call", "root", "assistant", "");
-    const receipt = (id: string) => ({
-      ...node(id, "call", "tool", id),
-      localMedia: [
-        {
-          id,
-          type: "image" as const,
-          mimeType: "image/png",
-          name: id,
-          size: 1,
-          path: id,
-          assetPath: id,
-          agentImageResult: "receipt" as const,
+  it.each(["receipt", "image", "audio", "video"] as const)(
+    "replays the active branch's %s asset after its native tool result",
+    async (kind) => {
+      const target = {
+        adapterId: "openai-chat-completions" as const,
+        profileId: "profile",
+        modelId: "model",
+      };
+      const root = node("root", null, "system", "");
+      const call = node("call", "root", "assistant", "");
+      const receipt = (id: string) => ({
+        ...node(id, "call", "tool", id),
+        localMedia: [
+          {
+            id,
+            type: kind === "receipt" ? ("image" as const) : kind,
+            mimeType:
+              kind === "audio"
+                ? "audio/wav"
+                : kind === "video"
+                  ? "video/mp4"
+                  : "image/png",
+            name: id,
+            size: 1,
+            path: id,
+            assetPath: id,
+            ...(kind === "receipt"
+              ? { agentImageResult: "receipt" as const }
+              : kind === "image"
+                ? { agentImageResult: "inspect" as const }
+                : {}),
+          },
+        ],
+        metadata: {
+          nativeToolExchange: {
+            target,
+            display: { assistant: "", result: id },
+            messages: [
+              { role: "assistant" as const, content: "" },
+              { role: "tool" as const, content: id },
+            ],
+          },
         },
-      ],
-      metadata: {
-        nativeToolExchange: {
-          target,
-          display: { assistant: "", result: id },
-          messages: [
-            { role: "assistant" as const, content: "" },
-            { role: "tool" as const, content: id },
-          ],
-        },
-      },
-    });
-    const chosen = receipt("chosen"),
-      other = receipt("other");
-    const ctx = createContext({
-      id: "s",
-      activeLeafId: "chosen",
-      nodes: { root, call, chosen, other },
-    } as unknown as ChatSessionDetail);
-    Object.assign(ctx, {
-      nativeToolTurn: { target, replayNodeIds: new Set() },
-    });
-    await sessionLoader.execute(ctx);
-    expect(
-      ctx.messages.flatMap(
-        (m) => m._imageReferences?.map((ref) => ref.id) ?? []
-      )
-    ).toEqual(["chosen"]);
-    expect(ctx.messages[0].nativeToolExchange?.messages).toEqual(
-      chosen.metadata.nativeToolExchange.messages
-    );
-  });
+      });
+      const chosen = receipt("chosen"),
+        other = receipt("other");
+      const ctx = createContext({
+        id: "s",
+        activeLeafId: "chosen",
+        nodes: { root, call, chosen, other },
+      } as unknown as ChatSessionDetail);
+      Object.assign(ctx, {
+        nativeToolTurn: { target, replayNodeIds: new Set() },
+      });
+      await sessionLoader.execute(ctx);
+      expect(
+        ctx.messages.flatMap(
+          (m) => m._mediaReferences?.map((ref) => ref.id) ?? []
+        )
+      ).toEqual(["chosen"]);
+      expect(
+        ctx.messages[0]._attachments?.map((asset) => asset.id) ?? []
+      ).toEqual(kind === "receipt" ? [] : ["chosen"]);
+      expect(ctx.messages[0].nativeToolExchange?.messages).toEqual(
+        chosen.metadata.nativeToolExchange.messages
+      );
+    }
+  );
   it.each([
     "<think>**raw <x>value</x> &amp;**</think>",
     "<guguthink>open <x>value</x>",

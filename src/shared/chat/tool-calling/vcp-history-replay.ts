@@ -55,7 +55,7 @@ function projectHosted(
       !node ||
       node.isEnabled === false ||
       m._attachments?.length ||
-      m._imageReferences?.length ||
+      m._mediaReferences?.length ||
       body !== projectMessageText(node.content, "text")
     )
       return;

@@ -170,6 +170,45 @@ describe("asset resolver media-only request compatibility", () => {
     expect(getAttachmentBuffer).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves tool receipts when media exceed the per-file or remaining budget", async () => {
+    const video: PipelineAttachment = {
+      id: "generated",
+      name: "generated.mp4",
+      type: "video",
+      mimeType: "video/mp4",
+      source: { kind: "asset-library", path: "generated.mp4" },
+      size: 7 * 1024 * 1024,
+      toolAssetMedia: true,
+    };
+    const upload: PipelineAttachment = {
+      ...video,
+      id: "upload",
+      toolAssetMedia: undefined,
+    };
+    const oversized = {
+      ...video,
+      id: "oversized",
+      name: "oversized.mp4",
+      size: 10 * 1024 * 1024,
+    };
+    const receipt = '{"task_id":"task","assetIds":["generated","oversized"]}';
+    vi.mocked(getAttachmentBuffer).mockResolvedValue(new ArrayBuffer(upload.size!));
+    const input = context([
+      { role: "tool", content: receipt, _attachments: [video, oversized] },
+      { role: "user", content: "Check this upload", _attachments: [upload] },
+    ]);
+    await assetResolver.execute(input);
+    expect(input.messages[0].content).toEqual([
+      { type: "text", text: receipt },
+      { type: "text", text: expect.stringContaining("generated.mp4") },
+      { type: "text", text: expect.stringContaining("oversized.mp4") },
+    ]);
+    expect(input.messages[1].content).toContainEqual(
+      expect.objectContaining({ type: "video" })
+    );
+    expect(getAttachmentBuffer).toHaveBeenCalledExactlyOnceWith(upload);
+  });
+
   // Summary tokens include the same media-only text labels as complete requests.
   // Binary reads belong to analysis/send; references stay available for metadata costs.
   it("preserves media-only labels and metadata while deferring summary binaries", async () => {

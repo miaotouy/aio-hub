@@ -258,6 +258,7 @@ export function createTranscriptionProcessor({
             return updatedAsset
               ? {
                   ...fromAsset(updatedAsset),
+                  toolAssetMedia: asset.toolAssetMedia,
                   agentImageResult: asset.agentImageResult,
                 }
               : asset;

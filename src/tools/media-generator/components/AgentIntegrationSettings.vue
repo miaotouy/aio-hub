@@ -99,81 +99,135 @@ onMounted(state.initialize);
 </script>
 
 <template>
-  <div class="media-agent-settings" v-loading="busy">
-    <p class="media-agent-hint">
-      为 Agent
-      选择每类媒体的默认模型。留空时隐藏对应方法；选择后在角色的「工具调用」中启用需要的方法。
-    </p>
-    <p v-if="hasLegacySelection" class="media-agent-hint">
-      旧版模型设置仍可用于参考。确认新绑定后，请到对应角色核对方法和审批设置。
-    </p>
-    <div v-if="error" class="media-agent-error">
-      <span>{{ error }}</span>
-      <el-button v-if="hasPendingSave" size="small" @click="retry"
-        >重试保存</el-button
-      >
-      <el-button size="small" @click="state.refresh(true)">重新加载</el-button>
-    </div>
-    <template v-for="kind in MEDIA_AGENT_KINDS" :key="kind">
-      <el-form-item :label="MEDIA_AGENT_MODELS[kind].label">
-        <LlmModelSelector
-          :model-value="selection(kind)"
-          :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
-          :clearable="false"
-          :disabled="busy || !ready || hasPendingSave"
-          placeholder="未绑定"
-          @update:model-value="save(kind, $event)"
-        />
-        <el-button
-          text
-          :disabled="busy || hasPendingSave || !selection(kind)"
-          @click="save(kind, '')"
-          >清空</el-button
-        >
-        <el-button
-          v-if="legacyCandidates[kind]"
-          text
-          :disabled="busy || !ready || hasPendingSave"
-          @click="save(kind, legacyCandidates[kind]!.value)"
-          >沿用旧模型：{{ legacyCandidates[kind]!.label }}</el-button
-        >
-      </el-form-item>
-      <el-form-item v-if="kind === 'image'" label="图片回送">
-        <el-switch
-          :model-value="autoReturnImages"
-          :disabled="busy || !ready || hasPendingSave"
-          aria-label="自动将生成图片发给 Agent"
-          @change="saveImageReturn($event === true)"
-        />
-        <span class="image-return-label">自动将生成图片发给 Agent</span>
-        <p class="image-return-hint">
-          关闭后，成品照常显示在聊天中。角色启用「查看图片」后，Agent 可用结果
-          ID 按需看图。
+  <section class="media-agent-page" aria-labelledby="media-agent-heading">
+    <div class="media-agent-content" v-loading="busy">
+      <header>
+        <h2 id="media-agent-heading">Agent 模型</h2>
+        <p>
+          为每类媒体选择生成模型。在角色的「工具调用」中可以开启对应的生成方法。
         </p>
-      </el-form-item>
-    </template>
-  </div>
+      </header>
+      <div v-if="error" class="media-agent-error" role="alert">
+        <span>{{ error }}</span>
+        <el-button v-if="hasPendingSave" size="small" @click="retry"
+          >重试保存</el-button
+        >
+        <el-button size="small" @click="state.refresh(true)"
+          >重新加载</el-button
+        >
+      </div>
+      <el-form label-position="top">
+        <div class="model-bindings">
+          <el-form-item
+            v-for="kind in MEDIA_AGENT_KINDS"
+            :key="kind"
+            :label="MEDIA_AGENT_MODELS[kind].label"
+          >
+            <div class="model-field">
+              <LlmModelSelector
+                :model-value="selection(kind)"
+                :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
+                :clearable="false"
+                :disabled="busy || !ready || hasPendingSave"
+                placeholder="未绑定"
+                @update:model-value="save(kind, $event)"
+              />
+              <el-button
+                v-if="selection(kind)"
+                text
+                :disabled="busy || !ready || hasPendingSave"
+                @click="save(kind, '')"
+                >清空</el-button
+              >
+            </div>
+            <el-button
+              v-if="legacyCandidates[kind]"
+              link
+              type="primary"
+              :disabled="busy || !ready || hasPendingSave"
+              @click="save(kind, legacyCandidates[kind]!.value)"
+              >沿用旧模型：{{ legacyCandidates[kind]!.label }}</el-button
+            >
+          </el-form-item>
+        </div>
+        <p v-if="hasLegacySelection" class="legacy-hint">
+          确认新绑定后，可到对应角色核对生成方法和审批设置。
+        </p>
+        <div class="image-return">
+          <el-switch
+            :model-value="autoReturnImages"
+            :disabled="busy || !ready || hasPendingSave"
+            aria-label="自动将生成图片发给 Agent"
+            @change="saveImageReturn($event === true)"
+          />
+          <div>
+            <span>自动将生成图片发给 Agent</span>
+            <p>
+              关闭后，成品仍显示在聊天中。启用「文件交互工具 →
+              查看资产媒体」的角色可凭资产 ID 按需看图。
+            </p>
+          </div>
+        </div>
+      </el-form>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.image-return-label {
-  margin-inline-start: 8px;
+.media-agent-page {
+  height: 100%;
+  overflow: auto;
 }
-.image-return-hint {
-  flex-basis: 100%;
-  line-height: 1.5;
+.media-agent-content {
+  max-width: 880px;
+  margin-inline: auto;
+  padding: 24px;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+p {
   margin: 0;
   color: var(--el-text-color-secondary);
+  line-height: 1.6;
 }
-.media-agent-hint {
-  margin: 0 0 16px;
-  color: var(--el-text-color-secondary);
+.model-bindings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 20px 24px;
+  margin: 24px 0;
+}
+.model-bindings :deep(.el-form-item) {
+  min-width: 0;
+  margin: 0;
+}
+.model-field {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+}
+.model-field :deep(.llm-model-selector) {
+  flex: 1;
+  min-width: 0;
+}
+.legacy-hint {
+  margin-bottom: 16px;
+}
+.image-return {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border-top: var(--border-width) solid var(--border-color);
+  padding-top: 16px;
 }
 .media-agent-error {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-top: 16px;
   color: var(--el-color-danger);
 }
 </style>

@@ -567,8 +567,8 @@ export function createFileOperatorTool(
   }
   return {
     id: "aio-file-operator",
-    name: "本地文件操作器",
-    description: "本地文件读写、目录管理、搜索与安全差异修改",
+    name: "文件交互工具",
+    description: "本地文件读写、目录管理、搜索、差异修改与聊天媒体资产查看",
     initialize() {
       legacyDocuments = new LegacyDocumentText(root);
       if (!ports.replacementJournals)

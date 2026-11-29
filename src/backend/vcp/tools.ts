@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
+import { MEDIA_AGENT_TOOL_ID, isAssetInspection } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type {
   ToolAgentReference,
@@ -15,7 +15,7 @@ import { transferSourceLabel } from "../../shared/file-operator/transfers";
 export interface VcpCallbackCaller {
   agent: Pick<ToolAgentReference, "id">;
   owner: ToolTaskOwner;
-  referenceImageAssetIds?: readonly string[];
+  referenceMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
 }
 export type VcpImageResultProjection = (
@@ -29,8 +29,10 @@ export interface VerifiedVcpCallback extends VcpCallbackCaller {
   signal: AbortSignal;
   assertActive(): void;
 }
-export const requiresVcpAgentContext = (toolId: string) =>
-  toolId === SKILL_AGENT_TOOL_ID || toolId === MEDIA_AGENT_TOOL_ID;
+export const requiresVcpAgentContext = (toolId: string, method: string) =>
+  toolId === SKILL_AGENT_TOOL_ID ||
+  toolId === MEDIA_AGENT_TOOL_ID ||
+  isAssetInspection(toolId, method);
 export class BackendVcpTools {
   constructor(
     private root: string,
@@ -82,7 +84,7 @@ export class BackendVcpTools {
         "METHOD_NOT_ALLOWED",
         "工具方法未开放分布式调用"
       );
-    const requiresAgent = requiresVcpAgentContext(tool.id);
+    const requiresAgent = requiresVcpAgentContext(tool.id, method.name);
     const agent = requiresAgent ? callback?.agent : undefined;
     if (requiresAgent && !agent)
       throw new ToolRuntimeError(
@@ -146,7 +148,7 @@ export class BackendVcpTools {
           ? {
               agent,
               owner: callback!.owner,
-              referenceImageAssetIds: callback!.referenceImageAssetIds,
+              referenceMediaAssetIds: callback!.referenceMediaAssetIds,
               recentUserMessage: callback!.recentUserMessage,
             }
           : {}),

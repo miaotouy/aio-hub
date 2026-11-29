@@ -6,11 +6,13 @@ import type { ChatMessageNode } from "../../shared/chat/types/message";
 import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
-export function imageReferences(attachments: readonly PipelineAttachment[]) {
+export function mediaReferences(attachments: readonly PipelineAttachment[]) {
   return attachments.flatMap((attachment, index) =>
-    attachment.type === "image" &&
+    (attachment.type === "image" ||
+      attachment.type === "audio" ||
+      attachment.type === "video") &&
     attachment.source.kind === "asset-library" &&
-    attachment.mimeType.startsWith("image/")
+    attachment.mimeType.startsWith(attachment.type + "/")
       ? [
           {
             id: attachment.id,
@@ -24,12 +26,12 @@ export function imageReferences(attachments: readonly PipelineAttachment[]) {
 }
 
 /** Native tool messages replay their wire payload; authorization comes from the saved local assets. */
-export function toolImageReferences(node: ChatMessageNode) {
-  return imageReferences((node.localMedia ?? []).map(fromLocalMedia));
+export function toolMediaReferences(node: ChatMessageNode) {
+  return mediaReferences((node.localMedia ?? []).map(fromLocalMedia));
 }
 
-export function imageReferenceList(
-  refs: ProcessableMessage["_imageReferences"]
+export function mediaReferenceList(
+  refs: ProcessableMessage["_mediaReferences"]
 ) {
   return refs?.length
     ? "\n\n" +
@@ -40,6 +42,13 @@ export function imageReferenceList(
           )
           .join("\n")
     : "";
+}
+
+export function replayMediaAttachment(media: LocalMediaReference) {
+  return (
+    media.vcpToolAttachment ||
+    (media.assetPath && media.agentImageResult !== "receipt")
+  );
 }
 
 export function isAgentImageDelivery(image: {
@@ -54,12 +63,12 @@ export function agentImageUnavailable(name: string) {
   return `\n[图片 ${name}：本轮没有可供模型查看的图片内容]\n`;
 }
 
-export function collectImageReferenceIds(
+export function collectMediaReferenceIds(
   messages: readonly ProcessableMessage[]
 ) {
   const ids = new Set<string>();
   const visit = (msg: ProcessableMessage) => {
-    for (const { id } of msg._imageReferences ?? []) ids.add(id);
+    for (const { id } of msg._mediaReferences ?? []) ids.add(id);
     for (const source of msg._mergedSources ?? []) visit(source);
   };
   messages.forEach(visit);

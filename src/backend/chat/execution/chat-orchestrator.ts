@@ -40,6 +40,7 @@ import type {
 } from "./types";
 import type { LlmMessage, LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
+import { replayMediaAttachment } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
@@ -70,7 +71,7 @@ export interface ChatOrchestrationPorts {
     delegationDepth: number | undefined,
     modelBinding: ToolContext["modelBinding"],
     signal?: AbortSignal,
-    referenceImageAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[]
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
     results: ToolCallCycleResult["executionResults"],
@@ -192,7 +193,7 @@ export async function runChatOrchestration(
 
       let responseContent: string;
       let nativeResponse: LlmResponse | undefined;
-      let referenceImageAssetIds: readonly string[] | undefined;
+      let referenceMediaAssetIds: readonly string[] | undefined;
 
       // 压缩等内部准备阶段与真正的模型请求使用不同的等待标签。
       currentAssistantNode.metadata ??= {};
@@ -325,7 +326,7 @@ export async function runChatOrchestration(
         ) {
           logger.warn("VCP 文本工具回复包含结构化调用");
         }
-        referenceImageAssetIds = result.referenceImageAssetIds;
+        referenceMediaAssetIds = result.referenceMediaAssetIds;
       }
 
       abortController.signal.throwIfAborted();
@@ -500,7 +501,7 @@ export async function runChatOrchestration(
           delegationDepth,
           { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
           abortController.signal,
-          referenceImageAssetIds
+          referenceMediaAssetIds
         );
 
         await Promise.all(statusCheckpoints);
@@ -630,7 +631,7 @@ export async function runChatOrchestration(
           // or when mixed history can contain server-owned calls between local calls.
           if (
             !replayThroughHistory &&
-            localMedia.some((media) => media.vcpToolAttachment)
+            localMedia.some(replayMediaAttachment)
           ) {
             replayThroughHistory = true;
             nativeReplay.length = 0;

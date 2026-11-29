@@ -32,6 +32,7 @@ export interface PipelineAttachment {
   mimeType: string;
   size?: number;
   metadata?: AssetMetadata;
+  toolAssetMedia?: true;
   agentImageResult?: LocalMediaReference["agentImageResult"];
   source: AttachmentSource;
 }
@@ -96,6 +97,7 @@ export function fromLocalMedia(media: LocalMediaReference): PipelineAttachment {
     name: media.name,
     mimeType: media.mimeType,
     size: media.size,
+    ...(media.assetPath ? { toolAssetMedia: true } : {}),
     agentImageResult: media.agentImageResult,
     source: media.assetPath
       ? { kind: "asset-library", path: media.assetPath }

@@ -20,11 +20,13 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
   LayoutDashboard,
   Activity,
+  Bot,
   Settings,
   Image as ImageIcon,
 } from "lucide-vue-next";
 import MediaWorkbench from "../components/MediaWorkbench.vue";
 import MediaTaskList from "../components/MediaTaskList.vue";
+import AgentIntegrationSettings from "../components/AgentIntegrationSettings.vue";
 import MediaSettings from "../components/MediaSettings.vue";
 import MediaGallery from "../components/MediaGallery.vue";
 
@@ -82,6 +84,16 @@ onMounted(() => {
           </div>
         </template>
         <MediaTaskList />
+      </el-tab-pane>
+
+      <el-tab-pane name="agent-models" lazy>
+        <template #label>
+          <div class="tab-label">
+            <el-icon><Bot /></el-icon>
+            <span>Agent 模型</span>
+          </div>
+        </template>
+        <AgentIntegrationSettings :legacy-config="store.settings.agentConfig" />
       </el-tab-pane>
 
       <!-- 设置标签页 -->

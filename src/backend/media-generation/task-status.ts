@@ -1,0 +1,63 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import {
+  MEDIA_AGENT_KINDS,
+  MEDIA_AGENT_TOOL_ID,
+  isMediaGeneration,
+} from "../../shared/runtime/media-generation";
+import type { JsonValue, ToolTaskSnapshot } from "../../shared/runtime/tools";
+import type { BackendToolRuntime } from "../tools/runtime";
+import { ToolRuntimeError } from "../tools/types";
+
+function summary(task: ToolTaskSnapshot) {
+  const result = task.result;
+  return {
+    task_id: task.id,
+    method: task.method,
+    status: task.status,
+    ...(task.progress && {
+      progress: {
+        message: task.progress.message,
+        ...(task.progress.value !== undefined && {
+          value: task.progress.value,
+        }),
+      },
+    }),
+    ...(task.error && { error: task.error }),
+    ...(result &&
+      typeof result === "object" &&
+      !Array.isArray(result) &&
+      Array.isArray(result.assetIds) && { assetIds: result.assetIds }),
+    ...(task.resultClearedAt && { resultCleared: true }),
+  };
+}
+
+export async function queryMediaTask(
+  tools: Pick<BackendToolRuntime, "read" | "history">,
+  id: string | undefined,
+  context: { chatSessionId?: string; agent?: { id: string } }
+): Promise<JsonValue> {
+  const session = context.chatSessionId;
+  const agent = context.agent?.id;
+  if (!session || !agent)
+    throw new ToolRuntimeError("CHAT_REQUIRED", "请在角色聊天中查询生成任务");
+  if (!id) {
+    const { tasks } = await tools.history(
+      { toolId: MEDIA_AGENT_TOOL_ID, limit: 20 },
+      {
+        sessionId: session,
+        agentId: agent,
+        methods: MEDIA_AGENT_KINDS.map((kind) => `generate_${kind}`),
+      }
+    );
+    return { tasks: tasks.map(summary) };
+  }
+  const { snapshot } = await tools.read(id);
+  if (
+    !isMediaGeneration(snapshot.toolId, snapshot.method) ||
+    snapshot.owner?.sessionId !== session ||
+    snapshot.agent?.id !== agent
+  )
+    throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+  return summary(snapshot);
+}

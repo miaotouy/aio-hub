@@ -21,6 +21,7 @@ import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import {
   encodedMediaBytes,
   exceedsInlineMediaBudget,
+  toolMediaSizeNotice,
 } from "../../../../shared/chat/request-budget";
 import type {
   ContextProcessor,
@@ -34,6 +35,8 @@ import { runContextOperation } from "../runContextOperation";
 import type { AssetResolverPorts } from "../service-ports";
 
 type ReserveInlineMedia = (encodedBytes: number) => void;
+
+class InlineMediaSizeError extends ContextDependencyError {}
 
 /** Original processor with execution-owned host services. */
 export function createAssetResolver({
@@ -234,8 +237,16 @@ export function createAssetResolver({
         LlmMessageContent["type"][]
       >();
 
-      for (const msg of context.messages) {
-        if (!msg._attachments || msg._attachments.length === 0) continue;
+      // Give explicit message attachments first use of the shared inline budget.
+      const attachmentGroups = [false, true].flatMap((toolMedia) =>
+        context.messages.flatMap((msg) => {
+          const attachments = msg._attachments?.filter(
+            (asset) => Boolean(asset.toolAssetMedia) === toolMedia
+          );
+          return attachments?.length ? [{ msg, attachments }] : [];
+        })
+      );
+      for (const { msg, attachments } of attachmentGroups) {
 
         const newContentParts: LlmMessageContent[] = [];
 
@@ -248,7 +259,7 @@ export function createAssetResolver({
         }
 
         // 2. 处理附件
-        for (const asset of msg._attachments) {
+        for (const asset of attachments) {
           // Keep a receipt when the receiver needs image text and the pipeline did not supply it.
           const transcription = context.settings.transcription;
           if (
@@ -266,7 +277,7 @@ export function createAssetResolver({
           }
           const ensureFits = (encodedBytes: number) => {
             if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal))
-              throw new ContextDependencyError(
+              throw new InlineMediaSizeError(
                 `附件「${asset.name}」超出内联媒体大小限制。请压缩、剪成片段，或减少本次发送的附件。`
               );
           };
@@ -349,6 +360,14 @@ export function createAssetResolver({
             newContentParts.push(...parts);
             processedCount++;
           } catch (error) {
+            if (error instanceof InlineMediaSizeError && asset.toolAssetMedia) {
+              encodedMediaTotal = previousMediaTotal;
+              newContentParts.push({
+                type: "text",
+                text: toolMediaSizeNotice(asset.name),
+              });
+              continue;
+            }
             if (error instanceof ContextDependencyError) throw error;
             encodedMediaTotal = previousMediaTotal;
             if (isAgentImageDelivery(asset)) {

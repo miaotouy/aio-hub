@@ -1,0 +1,104 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { Asset } from "../../types/asset-management";
+import type { LocalMediaReference } from "../../types/local-media";
+import type { JsonValue } from "../../shared/runtime/tools";
+import { INSPECT_ASSET_MEDIA } from "../../shared/runtime/media-generation";
+import {
+  ToolRuntimeError,
+  type ToolMethod,
+  type ToolCallContext,
+} from "../tools/types";
+
+export interface AssetMediaPorts {
+  getAsset(id: string, signal: AbortSignal): Promise<Asset | null>;
+  resolveAssetPath(relative: string, signal: AbortSignal): Promise<string>;
+}
+
+export function assertChatMedia(
+  ids: readonly string[],
+  context: ToolCallContext
+) {
+  if (!context.chatSessionId || !context.referenceMediaAssetIds)
+    throw new ToolRuntimeError(
+      "REFERENCE_CHAT_REQUIRED",
+      "请在聊天中使用消息附件或生成结果中的媒体资产 ID"
+    );
+  const allowed = new Set(context.referenceMediaAssetIds);
+  if (ids.some((id) => !allowed.has(id)))
+    throw new ToolRuntimeError(
+      "REFERENCE_NOT_IN_CONTEXT",
+      "本轮聊天无法访问该媒体资产，请重新发送附件"
+    );
+}
+
+export function inspectAssetMedia(ports: AssetMediaPorts): ToolMethod {
+  return {
+    metadata: {
+      name: INSPECT_ASSET_MEDIA,
+      displayName: "查看资产媒体",
+      description:
+        "按 asset_id 读取当前聊天中的图片、音频或视频，包括仅返回 ID 的生成结果。可用 question 指定要核对的细节。",
+      agentCallable: true,
+      executionMode: "sync",
+      parameters: [
+        {
+          name: "asset_id",
+          type: "string",
+          required: true,
+          description: "消息附件或生成回执中的媒体资产 ID",
+        },
+        {
+          name: "question",
+          type: "string",
+          description: "需要核对的细节，例如：招牌上是否写着 OPEN？",
+        },
+      ],
+      returnType: "object",
+    },
+    async invoke(args, context) {
+      const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
+      if (!id)
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请选择要查看的媒体资产 ID"
+        );
+      assertChatMedia([id], context);
+      const asset = await ports.getAsset(id, context.signal);
+      if (
+        !asset ||
+        (asset.type !== "image" &&
+          asset.type !== "audio" &&
+          asset.type !== "video") ||
+        !asset.mimeType.startsWith(asset.type + "/")
+      )
+        throw new ToolRuntimeError(
+          "MEDIA_ASSET_UNAVAILABLE",
+          "该资产已移除或无法作为媒体读取，请重新发送附件"
+        );
+      const path = await ports.resolveAssetPath(asset.path, context.signal);
+      const question =
+        typeof args.question === "string" ? args.question.trim() : "";
+      const localMedia: LocalMediaReference[] = [
+        {
+          id: asset.id,
+          type: asset.type,
+          name: asset.name,
+          mimeType: asset.mimeType,
+          size: asset.size,
+          path,
+          assetPath: asset.path,
+          ...(asset.type === "image"
+            ? { agentImageResult: "inspect" as const }
+            : {}),
+        },
+      ];
+      return {
+        success: true,
+        assetIds: [id],
+        ...(question ? { question } : {}),
+        localMedia,
+      } as unknown as JsonValue;
+    },
+  };
+}

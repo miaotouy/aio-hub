@@ -14,8 +14,8 @@
 
 import type { LocalMediaReference } from "../../../types/local-media";
 import {
-  collectImageReferenceIds,
-  toolImageReferences,
+  collectMediaReferenceIds,
+  toolMediaReferences,
   isAgentImageDelivery,
 } from "../image-references";
 import type { MessagePartEvent } from "@aiohub/llm-core";
@@ -69,7 +69,7 @@ export interface SingleNodeExecutionPorts {
   getAvailableAnchors(): unknown[];
   loadWorldbooks(ids: string[]): Promise<unknown[] | undefined>;
   getAssetById(id: string): Promise<Asset | null>;
-  getVcpImageResults?(): LocalMediaReference[];
+  getVcpMediaResults?(): LocalMediaReference[];
   ensureTranscriptions(
     assets: Asset[],
     modelId: string,
@@ -81,7 +81,7 @@ export interface SingleNodeExecutionPorts {
   /** Keep the host's existing channel selection, fallback and request capture. */
   sendRequest(
     options: LlmRequestOptions,
-    referenceImageAssetIds: readonly string[]
+    referenceMediaAssetIds: readonly string[]
   ): Promise<LlmResponse>;
   publishHostedCalls?(): void;
   handleStreamUpdate(
@@ -305,7 +305,7 @@ export async function executeSingleNode(
   const transcription = pipelineContext.settings.transcription;
   if (transcription.enabled) {
     const allAttachments = new Map<string, Asset>();
-    const generatedIds = new Set<string>();
+    const toolMediaIds = new Set<string>();
     const optionalAssetIds = new Set<string>();
     const forceAssetIds = new Set<string>();
     for (const [index, node] of currentPathToUserNode.entries()) {
@@ -319,36 +319,34 @@ export async function executeSingleNode(
         if (force && ["image", "audio", "video"].includes(asset.type))
           forceAssetIds.add(asset.id);
       }
-      if (
-        node.isEnabled === false ||
-        (capabilities.vision && !force && transcription.strategy !== "always")
-      )
-        continue;
-      for (const image of node.localMedia ?? []) {
+      if (node.isEnabled === false) continue;
+      for (const media of node.localMedia ?? []) {
+        if (!media.assetPath) continue;
         if (
-          image.type !== "image" ||
-          !image.assetPath ||
-          !isAgentImageDelivery(image) ||
-          (image.agentImageResult === "inspect" && capabilities.vision)
+          media.type === "image" &&
+          (!isAgentImageDelivery(media) ||
+            (capabilities.vision &&
+              (media.agentImageResult === "inspect" ||
+                (!force && transcription.strategy !== "always"))))
         )
           continue;
-        generatedIds.add(image.id);
-        if (force) forceAssetIds.add(image.id);
+        toolMediaIds.add(media.id);
+        if (force) forceAssetIds.add(media.id);
       }
     }
 
     try {
-      for (const id of generatedIds) {
+      for (const id of toolMediaIds) {
         if (allAttachments.has(id)) continue;
         try {
           const asset = await ports.getAssetById(id);
-          if (asset?.type === "image") {
+          if (asset && ["image", "video", "audio"].includes(asset.type)) {
             allAttachments.set(id, asset);
             optionalAssetIds.add(id);
           }
         } catch (error) {
           throwIfCancelled();
-          logger.warn("生成图片的资产记录无法读取", error);
+          logger.warn("工具返回的媒体资产无法读取", error);
         }
         throwIfCancelled();
       }
@@ -382,15 +380,15 @@ export async function executeSingleNode(
   const messages = pipelineContext.messages;
   // Live exchanges are appended below, outside the pipeline's history budget.
   const liveNodeIds = params.nativeTools?.replayNodeIds;
-  const liveImageIds = liveNodeIds?.size
+  const liveMediaIds = liveNodeIds?.size
     ? currentPathToUserNode.flatMap((node) =>
         node.role === "tool" && liveNodeIds.has(node.id)
-          ? toolImageReferences(node).map((ref) => ref.id)
+          ? toolMediaReferences(node).map((ref) => ref.id)
           : []
       )
     : [];
-  const referenceImageAssetIds = [
-    ...new Set([...collectImageReferenceIds(messages), ...liveImageIds]),
+  const referenceMediaAssetIds = [
+    ...new Set([...collectMediaReferenceIds(messages), ...liveMediaIds]),
   ];
 
   const snapshotSources =
@@ -847,7 +845,7 @@ export async function executeSingleNode(
           metadata.requestStartTime = Date.now();
           assistantNode.metadata = metadata;
         }
-        response = await ports.sendRequest(request, referenceImageAssetIds);
+        response = await ports.sendRequest(request, referenceMediaAssetIds);
         activeAttempt = undefined;
         throwIfCancelled();
         break;
@@ -945,9 +943,8 @@ export async function executeSingleNode(
         const consumesNativeToolCalls = Boolean(
           params.nativeTools?.declarations.length && response.toolCalls?.length
         );
-        // Match upstream text only against images delivered by this verified callback.
-        // With unsplit history, the receiving assistant message owns the images.
-        for (const image of ports.getVcpImageResults?.() ?? []) {
+        // Attach callback media to its tool segment, or to the assistant in unsplit history.
+        for (const image of ports.getVcpMediaResults?.() ?? []) {
           const toolSegments =
             segmenter?.segments.filter(({ kind }) => kind === "tool") ?? [];
           const segment =
@@ -1068,7 +1065,7 @@ export async function executeSingleNode(
             }
           : response,
       messagesForRequest,
-      referenceImageAssetIds,
+      referenceMediaAssetIds,
     };
   } finally {
     await snapshotRecorder?.flush();

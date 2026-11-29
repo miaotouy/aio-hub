@@ -35,6 +35,7 @@ export function summarizeFileRequest(
     ["path", "路径"],
     ["sourcePath", "源路径"],
     ["targetPath", "目标路径"],
+    ["asset_id", "媒体资产 ID"],
     ["directoryPath", "搜索目录"],
     ["pattern", "文件名模式"],
   ]) {

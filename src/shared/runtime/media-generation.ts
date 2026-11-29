@@ -3,7 +3,16 @@
 import type { Asset } from "../../types/asset-management";
 
 export const MEDIA_AGENT_IMAGE_RETURN_SETTING = "autoReturnImages";
-export const MEDIA_AGENT_INSPECT_IMAGE = "inspect_image";
+export const INSPECT_ASSET_MEDIA = "inspect_media";
+export function isAssetInspection(toolId: string, method: string) {
+  return toolId === "aio-file-operator" && method === INSPECT_ASSET_MEDIA;
+}
+export function isMediaGeneration(toolId: string, method: string) {
+  return (
+    toolId === MEDIA_AGENT_TOOL_ID &&
+    MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`)
+  );
+}
 export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
 export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
 export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
@@ -18,11 +27,7 @@ export type MediaOperation =
   (typeof MEDIA_AGENT_MODELS)[MediaAgentKind]["operation"];
 
 export function requiresExplicitMediaMethod(toolId: string, method: string) {
-  return (
-    toolId === MEDIA_AGENT_TOOL_ID &&
-    (method === MEDIA_AGENT_INSPECT_IMAGE ||
-      MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`))
-  );
+  return isAssetInspection(toolId, method) || isMediaGeneration(toolId, method);
 }
 
 export interface MediaAssetOutput {

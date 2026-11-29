@@ -12,7 +12,7 @@ import { presentFileOperationResult } from "../../shared/file-operator/agent-res
 
 export class AioFileOperatorRegistry implements ToolRegistry {
   public readonly id = "aio-file-operator";
-  public readonly name = "本地文件操作器";
+  public readonly name = "文件交互工具";
   public readonly description =
     "本地文本、多媒体文件安全读取、文件写入、目录管理与差异修改工具";
   public readonly defaultSettings = {

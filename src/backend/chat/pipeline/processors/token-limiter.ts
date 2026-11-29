@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { imageReferenceList } from "../../image-references";
+import { mediaReferenceList } from "../../image-references";
 import { nativeReplayTokenText } from "../../execution/native-tools";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import {
@@ -316,8 +316,8 @@ export function createTokenLimiter({
         } else {
           if (msg.nativeToolExchange) break;
           // 预算不足，尝试截断保留开头
-          const referenceList = imageReferenceList(
-            msg._imageReferences?.filter((ref) => !ref.receipt)
+          const referenceList = mediaReferenceList(
+            msg._mediaReferences?.filter((ref) => !ref.receipt)
           );
           const withoutList = (text: string) =>
             referenceList ? text.replace(referenceList, "") : text;
@@ -368,7 +368,7 @@ export function createTokenLimiter({
                 reasoningArtifacts: undefined,
                 tokenCount: truncatedTokens,
                 charCount: retainedText.length,
-                _imageReferences: msg._imageReferences?.filter(
+                _mediaReferences: msg._mediaReferences?.filter(
                   (ref) => !ref.receipt
                 ),
                 isTruncated: true, // 标记已被截断

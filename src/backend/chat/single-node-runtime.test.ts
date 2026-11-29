@@ -38,6 +38,7 @@ import type {
   WireRequest,
   TransportOptions,
 } from "@aiohub/llm-core";
+import { queryMediaTask } from "../media-generation/task-status";
 import { deferred } from "../tools/__tests__/fixture";
 import { storeVcpToolMedia } from "../vcp/tool-media";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
@@ -1494,6 +1495,7 @@ it.each([
   { input: "sibling", delivery: "inspect-blocked" },
   { input: "prompt", delivery: "inspect" },
   { input: "prompt", delivery: "inspect-text" },
+  { input: "prompt", delivery: "status" },
   { input: "prompt", delivery: "transcription" },
   { input: "prompt", delivery: "unavailable" },
 ])(
@@ -1504,7 +1506,7 @@ it.each([
     const backend = runtime.backend!;
     const agent = (await backend.agents.get("agent"))!;
     const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
-    const inspectKey = `${MEDIA_AGENT_TOOL_ID}_inspect_image`;
+    const inspectKey = "aio-file-operator_inspect_media";
     const inspectsGeneratedImage = ["inspect", "inspect-text"].includes(delivery);
     const inspectBlocked = delivery === "inspect-blocked";
     const usesTranscription = ["transcription", "inspect-text"].includes(delivery);
@@ -1524,6 +1526,16 @@ it.each([
       });
     const saved = await saveAgent();
     agent.repositoryRevision = saved.revision;
+    if (delivery === "status") {
+      expect(await backend.tools.query(MEDIA_AGENT_TOOL_ID, "list_models", {})).toEqual({models: []});
+      await expect(
+        backend.tools.query(MEDIA_AGENT_TOOL_ID, "get_model_parameters", { kind: "image" })
+      ).rejects.toMatchObject({ code: "MEDIA_MODEL_UNAVAILABLE" });
+      const [media] = (await backend.tools.registry.describe(MEDIA_AGENT_TOOL_ID)).filter((tool) => tool.id === MEDIA_AGENT_TOOL_ID);
+      expect(media.methods.map((method) => method.name)).toEqual([
+        "generate_image", "generate_video", "generate_speech", "generate_music", "list_models", "get_model_parameters", "get_task_status"
+      ]);
+    }
     const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
     await backend.tools.saveToolSettings({
       toolId: settings.toolId,
@@ -1534,6 +1546,7 @@ it.each([
           input === "responses"
             ? "virtual-picture:logical-picture"
             : "profile:picture",
+        ...(delivery === "status" ? { video: "profile:picture" } : {}),
         ...(delivery === "receipt" || inspectsGeneratedImage
           ? { [MEDIA_AGENT_IMAGE_RETURN_SETTING]: false }
           : {}),
@@ -1548,7 +1561,21 @@ it.each([
       id: "picture",
       name: "Fixture image",
       capabilities: { imageGeneration: true, videoGeneration: true, ...(input === "chat" ? { preferChat: true, vision: true } : {}) },
-      mediaGenParams: { batchSize: { supported: true, max: 2 } },
+      mediaGenParams: {
+        batchSize: { supported: true, max: 2 },
+        ...(delivery === "status" ? {
+          size: {
+            mode: "free" as const,
+            presets: [{ label: "方形", value: "1024x1024" }],
+            constraints: { stepSize: 16 },
+          },
+          duration: {
+            supported: true,
+            options: [{ label: "4 秒", value: 4 }, { label: "8 秒", value: 8 }],
+            default: 4,
+          },
+        } : {}),
+      },
     });
     if (usesTranscription)
       profile.models.push({
@@ -1591,6 +1618,32 @@ it.each([
       configuration.profiles,
       configuration.revision
     );
+    if (delivery === "status") {
+      expect(await backend.tools.query(MEDIA_AGENT_TOOL_ID, "list_models", {})).toMatchObject({
+        models: [
+          { kind: "image", profileId: profile.id, modelId: "picture", method: "generate_image" },
+          { kind: "video", profileId: profile.id, modelId: "picture", method: "generate_video" },
+        ],
+      });
+      const parametersFor = (kind: string) =>
+        backend.tools.query(MEDIA_AGENT_TOOL_ID, "get_model_parameters", { kind });
+      expect(await parametersFor("image")).toMatchObject({
+        modelId: "picture",
+        method: "generate_image",
+        parameters: expect.arrayContaining([
+          expect.objectContaining({ name: "prompt", required: true }),
+          expect.objectContaining({ name: "n", type: "number", required: false, max: 2 }),
+          expect.objectContaining({ name: "size", examples: ["1024x1024"], constraints: { stepSize: 16 } }),
+        ]),
+      });
+      expect(await parametersFor("video")).toMatchObject({
+        method: "generate_video",
+        parameters: expect.arrayContaining([
+          expect.objectContaining({ name: "duration", choices: [4, 8], defaultValue: 4 }),
+        ]),
+      });
+      await expect(parametersFor("picture")).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+    }
     const hidden = await backend.createAgentMacroScope({ id: agent.id });
     expect(await hidden.processText("{{tools}}")).not.toContain(
       "generate_image"
@@ -1610,8 +1663,12 @@ it.each([
     const png = Buffer.from(
       pngFixture(1, 1, () => [0, 0, 0, 255]).buffer
     ).toString("base64");
-    imageReply = async (request) =>
-      JSON.stringify(
+    imageReply = async (request) => {
+      if (delivery === "status") {
+        const active = await queryMediaTask(backend.tools, undefined, {chatSessionId: "session", agent});
+        expect(active).toMatchObject({tasks: [{method: "generate_image", status: "running"}]});
+      }
+      return JSON.stringify(
         request.url.endsWith("/responses")
           ? {
               id: "response-image-fixture",
@@ -1622,6 +1679,7 @@ it.each([
             ? { choices: [{ message: { role: "assistant", content: `![generated](data:image/png;base64,${png})` }, finish_reason: "stop" }] }
             : { data: [{ b64_json: png }] }
       );
+    };
     const refs = await Promise.all(
       (input === "prompt" ? [] : ["first", "second"]).map(
         async (name, index) => {
@@ -1641,18 +1699,29 @@ it.each([
       ? `,\nreference_asset_ids:「始」${JSON.stringify(refs.map(({ asset }) => asset.id).reverse())}「末」`
       : "";
     const question = "Does the picture show a black pixel?";
-    const inspect = (id: string) => `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」inspect_image「末」,\nasset_id:「始」${id}「末」,\nquestion:「始」${question}「末」\n<<<[END_TOOL_REQUEST]>>>`;
+    const inspect = (id: string) => `<<<[TOOL_REQUEST]>>>\ntool_name:「始」aio-file-operator「末」,\ncommand:「始」inspect_media「末」,\nasset_id:「始」${id}「末」,\nquestion:「始」${question}「末」\n<<<[END_TOOL_REQUEST]>>>`;
     const modelRequests: WireRequest[] = [];
     let round = 0;
     frames = async function* () {
       modelRequests.push(requests[requests.length - 1]);
-      const generation = inspectsGeneratedImage && round === 1
-        ? (await backend.tools.list()).find((task) => task.method === "generate_image")
-        : undefined;
-      const content =
-        ++round === 1
-          ? inspectBlocked ? inspect(refs[1].asset.id) : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}\n<<<[END_TOOL_REQUEST]>>>`
-          : generation ? inspect((generation.result as { assetIds: string[] }).assetIds[0]) : "Image is ready";
+      round++;
+      let content = "Image is ready";
+      if (round === 1) {
+        content = inspectBlocked
+          ? inspect(refs[1].asset.id)
+          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}\n<<<[END_TOOL_REQUEST]>>>`;
+      } else if (
+        round === 2 &&
+        (inspectsGeneratedImage || delivery === "status")
+      ) {
+        const task = (await backend.tools.list()).find(
+          (item) => item.method === "generate_image"
+        );
+        const receipt = task?.result as { task_id: string; assetIds: string[] };
+        content = inspectsGeneratedImage
+          ? inspect(receipt.assetIds[0])
+          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」get_task_status「末」,\ntask_id:「始」${receipt.task_id}「末」\n<<<[END_TOOL_REQUEST]>>>`;
+      }
       yield frame(`chatcmpl-media-${round}`, { content }, "stop");
       yield "data: [DONE]\n\n";
     };
@@ -1710,14 +1779,14 @@ it.each([
         return "approved";
       }
     );
-    expect(approved).toBe(inspectsGeneratedImage ? 2 : 1);
-    expect(result).toMatchObject({ status: "complete", iterations: inspectsGeneratedImage ? 3 : 2 });
+    expect(approved).toBe(inspectsGeneratedImage || delivery === "status" ? 2 : 1);
+    expect(result).toMatchObject({ status: "complete", iterations: inspectsGeneratedImage || delivery === "status" ? 3 : 2 });
     const imageRequest = requests.find((request) =>
       /\/images\/|\/responses$/.test(request.url) ||
       (request.body?.kind === "json" && Object(request.body.value).model === "picture")
     );
     const tasks = await backend.tools.list();
-    const inspectionTask = tasks.find((task) => task.method === "inspect_image");
+    const inspectionTask = tasks.find((task) => task.method === "inspect_media");
     const task = tasks.find((task) => task.method === "generate_image");
     if (delivery === "blocked" || inspectBlocked) {
       expect(imageRequest).toBeUndefined();
@@ -1777,6 +1846,22 @@ it.each([
     });
     const output = task.result as { assetIds: string[] };
     const [assetId] = output.assetIds;
+    if (delivery === "status") {
+      const status = tasks.find((item) => item.method === "get_task_status");
+      expect(status?.result).toMatchObject({task_id: task.id, status: "completed", assetIds: [assetId]});
+      expect(
+        await queryMediaTask(backend.tools, undefined, {
+          chatSessionId: "session",
+          agent,
+        })
+      ).toEqual({ tasks: [status?.result] });
+      expect(JSON.stringify(modelRequests[2].body)).not.toContain("assetPath");
+      for (const context of [{chatSessionId: "another-session", agent}, {chatSessionId: "session", agent: {id: "another-agent"}}]) {
+        expect(await queryMediaTask(backend.tools, undefined, context)).toEqual({tasks: []});
+        await expect(queryMediaTask(backend.tools, task.id, context)).rejects.toMatchObject({code: "TASK_NOT_FOUND"});
+      }
+      return;
+    }
     const asset = (await runtime.assets!.run("get_asset_by_id", {
       assetId,
     })) as Asset;

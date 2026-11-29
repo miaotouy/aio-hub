@@ -228,12 +228,9 @@ export class BackgroundRuntimeServices {
         if (context.runtimeRoot)
           this.phpFormatter = new PhpFormatter(context.runtimeRoot);
       }
-      const getImageAsset = async (id: string, signal: AbortSignal) => {
-        const asset = await context?.getAssetById?.(id, signal);
+      const resolveAssetPath = async (relative: string, signal: AbortSignal) => {
         signal.throwIfAborted();
-        return asset?.type === "image" && asset.mimeType.startsWith("image/")
-          ? asset
-          : null;
+        return assetPath(await context!.getAssetRoot(signal), relative);
       };
       this.backend = new BackendServices({
         chatSpeed: () => this.callLogs,
@@ -276,10 +273,12 @@ export class BackgroundRuntimeServices {
             }
           : undefined,
         assets: context?.manageAssets,
+        assetMedia: context?.getAssetById
+          ? { getAsset: context.getAssetById.bind(context), resolveAssetPath }
+          : undefined,
         mediaAgent:
           network && this.assets
             ? {
-                getImageAsset,
                 profiles: async (signal) => {
                   signal.throwIfAborted();
                   return (await this.configuration!.load()).profiles;
@@ -317,8 +316,9 @@ export class BackgroundRuntimeServices {
                   }
                 },
                 readReferenceImage: async (id, signal) => {
-                  const asset = await getImageAsset(id, signal);
-                  if (!asset) return null;
+                  const asset = await context!.getAssetById?.(id, signal);
+                  signal.throwIfAborted();
+                  if (asset?.type !== "image" || !asset.mimeType.startsWith("image/")) return null;
                   try {
                     const base64 = await this.assets!.run("get_asset_base64", {
                       relativePath: asset.path,
@@ -338,13 +338,7 @@ export class BackgroundRuntimeServices {
                     return null;
                   }
                 },
-                resolveAssetPath: async (relative, signal) => {
-                  signal.throwIfAborted();
-                  return assetPath(
-                    await context!.getAssetRoot(signal),
-                    relative
-                  );
-                },
+                resolveAssetPath,
               }
             : undefined,
         publishVcpSettingsChanged,

@@ -270,6 +270,27 @@ describe("VcpNodeProtocol backend tool execution", () => {
       },
     ]);
   });
+  it("returns the generated asset receipt when its video exceeds the inline limit", async () => {
+    const ref = {
+      ...media("video", "video/mp4"),
+      assetPath: "generated.mp4",
+      size: 10 * 1024 * 1024,
+    };
+    const receipt = { success: true, task_id: "task", assetIds: [ref.id] };
+    executeTool.mockResolvedValueOnce({ ...receipt, localMedia: [ref] });
+    const wire = await run({ command: "generate_video", prompt: "A turning cube" });
+    expect(readTransfer).not.toHaveBeenCalled();
+    expect(wire).toMatchObject({
+      status: "success",
+      result: {
+        ...receipt,
+        content: [
+          { type: "text", text: JSON.stringify(receipt) },
+          { type: "text", text: expect.stringContaining("超出本轮内联媒体大小限制") },
+        ],
+      },
+    });
+  });
   it("combines text and enveloped media batches in order", async () => {
     const ref = media();
     executeTool.mockResolvedValueOnce("body").mockResolvedValueOnce({

@@ -20,7 +20,7 @@ import {
   isProcessPermissions,
   type ProcessPermissions,
 } from "../../shared/runtime/process-permissions";
-import { requiresExplicitMediaMethod } from "../../shared/runtime/media-generation";
+import { MEDIA_AGENT_TOOL_ID, requiresExplicitMediaMethod } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import {
   migrateSkillAgentConfig,
@@ -289,7 +289,8 @@ export function isRuleApproved(
     policy.mode === "auto" &&
     ((policy.autoApproveMethods?.[`${toolId}_${method}`] ?? false) ||
       (policy.autoApproveTools[toolId] ??
-        (!requiresExplicitMediaMethod(toolId, method) &&
+        (toolId !== MEDIA_AGENT_TOOL_ID &&
+          !requiresExplicitMediaMethod(toolId, method) &&
           policy.defaultAutoApprove)))
   );
 }

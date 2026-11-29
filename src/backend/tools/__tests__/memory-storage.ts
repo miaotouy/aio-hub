@@ -3,6 +3,7 @@
 import type {
   ToolRuntimeState,
   ToolRuntimeStorage,
+  ChatTaskHistoryScope,
   StoredToolTask,
 } from "../storage";
 import type {
@@ -56,12 +57,16 @@ export class MemoryStorage implements ToolRuntimeStorage {
       )
     );
   }
-  async history(input: ToolTaskHistoryQuery) {
+  async history(input: ToolTaskHistoryQuery, scope?: ChatTaskHistoryScope) {
     const query = taskHistoryQuery(input);
     const tasks = this.records()
       .map((record) => record.snapshot)
       .filter(
         (task) =>
+          (!scope ||
+            (task.owner?.sessionId === scope.sessionId &&
+              task.agent?.id === scope.agentId &&
+              scope.methods.includes(task.method))) &&
           (!query.toolId || task.toolId === query.toolId) &&
           (!query.before ||
             task.createdAt < query.before.createdAt ||
@@ -74,7 +79,16 @@ export class MemoryStorage implements ToolRuntimeStorage {
       );
     const rows = tasks.slice(0, query.limit).map((task) => {
       const copy = structuredClone(task);
+      const result = copy.result;
       delete copy.result;
+      if (
+        scope &&
+        result &&
+        typeof result === "object" &&
+        !Array.isArray(result) &&
+        Array.isArray(result.assetIds)
+      )
+        copy.result = { assetIds: result.assetIds };
       return copy;
     });
     const last = rows[rows.length - 1];

@@ -22,10 +22,9 @@ import {
   DEFAULT_MEDIA_GENERATOR_SETTINGS,
 } from "../config";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
-import AgentIntegrationSettings from "./AgentIntegrationSettings.vue";
 import type { MediaGeneratorSettings } from "../types";
 import type { SettingItem } from "@/types/settings-renderer";
-import { Bot, RotateCcw, Search } from "lucide-vue-next";
+import { RotateCcw, Search } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
@@ -38,10 +37,9 @@ const searchPopoverVisible = ref(false);
 const activeSectionTitle = ref(mediaGeneratorSettingsConfig[0]?.title || "");
 const highlightedItemId = ref("");
 const activeGroupCollapses = ref<string[]>([]);
-const activeCollapse = ref([
-  ...mediaGeneratorSettingsConfig.map((s) => s.title),
-  "Agent 调用",
-]);
+const activeCollapse = ref(
+  mediaGeneratorSettingsConfig.map((section) => section.title)
+);
 
 const normalizeText = (text?: string) => (text || "").toLowerCase().trim();
 
@@ -72,61 +70,34 @@ const itemMatchesSearch = (
 
 const normalizedSearchQuery = computed(() => normalizeText(searchQuery.value));
 
-const agentSearchText = "agent 调用 模型 model 渠道 图片 视频 语音 音乐";
-
-const displayedNavigationSections = computed(() => [
-  ...mediaGeneratorSettingsConfig.map((section) => ({
-    title: section.title,
-    icon: section.icon,
-  })),
-  {
-    title: "Agent 调用",
-    icon: Bot,
-  },
-]);
-
 interface SearchResultItem {
   id: string;
   label: string;
   sectionTitle: string;
   hint?: string;
   groupName?: string;
-  isSectionOnly?: boolean;
 }
 
 const searchResults = computed<SearchResultItem[]>(() => {
   const query = normalizedSearchQuery.value;
   if (!query) return [];
 
-  const settingsResults: SearchResultItem[] =
-    mediaGeneratorSettingsConfig.flatMap((section) => {
-      const sectionMatches = normalizeText(section.title).includes(query);
+  return mediaGeneratorSettingsConfig.flatMap((section) => {
+    const sectionMatches = normalizeText(section.title).includes(query);
 
-      return visibleItems(section.items)
-        .filter(
-          (item) =>
-            sectionMatches || itemMatchesSearch(item, section.title, query)
-        )
-        .map((item) => ({
-          id: item.id,
-          label: stripTemplate(item.label),
-          sectionTitle: section.title,
-          hint: item.hint,
-          groupName: item.groupCollapsible?.name,
-        }));
-    });
-
-  if (agentSearchText.toLowerCase().includes(query)) {
-    settingsResults.push({
-      id: "__agentIntegration",
-      label: "Agent 调用",
-      sectionTitle: "Agent 调用",
-      hint: "绑定 Agent 生成图片、视频、语音和音乐的默认模型",
-      isSectionOnly: true,
-    });
-  }
-
-  return settingsResults;
+    return visibleItems(section.items)
+      .filter(
+        (item) =>
+          sectionMatches || itemMatchesSearch(item, section.title, query)
+      )
+      .map((item) => ({
+        id: item.id,
+        label: stripTemplate(item.label),
+        sectionTitle: section.title,
+        hint: item.hint,
+        groupName: item.groupCollapsible?.name,
+      }));
+  });
 });
 
 const searchResultCount = computed(() => searchResults.value.length);
@@ -191,18 +162,12 @@ const scrollToSearchResult = async (result: SearchResultItem) => {
 
   await nextTick();
 
-  if (result.isSectionOnly) {
-    const section = findSectionElement(result.sectionTitle);
-    section?.scrollIntoView({ behavior: "smooth", block: "start" });
-    flashSection(result.sectionTitle);
-  } else {
-    const settingElement = findSettingElement(result.id);
-    settingElement?.scrollIntoView({ behavior: "smooth", block: "center" });
-    highlightedItemId.value = result.id;
-    window.setTimeout(() => {
-      highlightedItemId.value = "";
-    }, 1500);
-  }
+  const settingElement = findSettingElement(result.id);
+  settingElement?.scrollIntoView({ behavior: "smooth", block: "center" });
+  highlightedItemId.value = result.id;
+  window.setTimeout(() => {
+    highlightedItemId.value = "";
+  }, 1500);
 
   searchPopoverVisible.value = false;
 };
@@ -284,10 +249,13 @@ watch(
     @scroll="updateActiveSectionFromScroll"
   >
     <div class="settings-shell">
-      <aside v-if="displayedNavigationSections.length > 0" class="settings-nav">
+      <aside
+        v-if="mediaGeneratorSettingsConfig.length > 0"
+        class="settings-nav"
+      >
         <div class="nav-title">章节</div>
         <button
-          v-for="section in displayedNavigationSections"
+          v-for="section in mediaGeneratorSettingsConfig"
           :key="section.title"
           type="button"
           class="nav-item"
@@ -387,24 +355,6 @@ watch(
                 v-model:active-groups="activeGroupCollapses"
                 :highlighted-item-id="highlightedItemId"
                 @update:settings="handleUpdate"
-              />
-            </div>
-          </el-collapse-item>
-
-          <el-collapse-item
-            name="Agent 调用"
-            class="settings-section"
-            data-settings-section-title="Agent 调用"
-          >
-            <template #title>
-              <div class="collapse-title">
-                <el-icon><Bot /></el-icon>
-                <span>Agent 调用</span>
-              </div>
-            </template>
-            <div class="section-content">
-              <AgentIntegrationSettings
-                :legacy-config="store.settings.agentConfig"
               />
             </div>
           </el-collapse-item>

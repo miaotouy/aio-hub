@@ -16,8 +16,8 @@
 
 <script setup lang="ts">
 import {
-  MEDIA_AGENT_INSPECT_IMAGE,
   MEDIA_AGENT_TOOL_ID,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
   requiresExplicitMediaMethod,
 } from "@/shared/runtime/media-generation";
 import {
@@ -217,11 +217,13 @@ const enabledMethodsCount = computed(() => {
 });
 
 // 配置 Schema
-const toolSettingsFields = computed(() =>
-  props.tool.toolId === "process"
-    ? []
-    : (toolCatalog.get(props.tool.toolId)?.settingsFields ?? [])
-);
+const toolSettingsFields = computed(() => {
+  if (props.tool.toolId === "process") return [];
+  const fields = toolCatalog.get(props.tool.toolId)?.settingsFields ?? [];
+  return props.tool.toolId === MEDIA_AGENT_TOOL_ID
+    ? fields.filter((field) => field.name === MEDIA_AGENT_IMAGE_RETURN_SETTING)
+    : fields;
+});
 const optionSettingsToolId = computed(() =>
   props.expanded && toolSettingsFields.value.some((field) => field.options)
     ? props.tool.toolId
@@ -359,9 +361,6 @@ const pasteToolSettings = async () => {
             {{ enabledMethodsCount.enabled }}/{{ enabledMethodsCount.total }}
           </el-tag>
         </div>
-        <small v-if="tool.toolId === MEDIA_AGENT_TOOL_ID && tool.methods.length === 1 && tool.methods[0].name === MEDIA_AGENT_INSPECT_IMAGE">
-          在「媒体生成 → 设置 → Agent 调用」中绑定模型后，这里会显示对应的生成方法。
-        </small>
         <div class="tool-methods">
           <el-tag
             v-for="method in tool.methods"

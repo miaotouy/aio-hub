@@ -90,7 +90,7 @@ export class ChatSingleNodeRuntime {
     let failure: unknown, disposed: Promise<void> | undefined;
     let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
     const requestContext = new AsyncLocalStorage<{
-      referenceImageAssetIds: readonly string[];
+      referenceMediaAssetIds: readonly string[];
       projectImageResult: VcpImageResultProjection;
     }>();
     let executing = false,
@@ -176,8 +176,8 @@ export class ChatSingleNodeRuntime {
                   sessionId: owner.receipt.sessionId,
                   generationId: owner.receipt.id,
                 },
-                referenceImageAssetIds:
-                  requestContext.getStore()?.referenceImageAssetIds,
+                referenceMediaAssetIds:
+                  requestContext.getStore()?.referenceMediaAssetIds,
                 recentUserMessage:
                   getMessageText(
                     executionNodes
@@ -252,7 +252,7 @@ export class ChatSingleNodeRuntime {
         );
       executing = true;
       let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
-      const vcpImages = new Map<string, LocalMediaReference>();
+      const vcpMedia = new Map<string, LocalMediaReference>();
       const task = (async () => {
         try {
           const upkeep = await waitForOwnerOperation(() => maintenance, signal);
@@ -362,7 +362,7 @@ export class ChatSingleNodeRuntime {
               }
               if (updated) await owner.persistSession(owner.session);
             },
-            sendRequest: async (request, referenceImageAssetIds) => {
+            sendRequest: async (request, referenceMediaAssetIds) => {
               const model = await waitForOwnerOperation(getModels, signal);
               const projectImageResult: VcpImageResultProjection = async (
                 value,
@@ -370,22 +370,19 @@ export class ChatSingleNodeRuntime {
                 readText
               ) => {
                 const result = value as
-                  | { localMedia?: LocalMediaReference[]; question?: string }
+                  | { localMedia?: LocalMediaReference[]; question?: string; task_id?: string }
                   | undefined;
-                const images =
-                  result?.localMedia?.filter(
-                    (image) => image.agentImageResult && image.assetPath
-                  ) ?? [];
-                if (!images.length) return { value, assetIds: [] };
+                const media = result?.localMedia?.filter((item) => item.assetPath) ?? [];
+                const assetIds = media.map((item) => item.id);
+                // A generation owns its gallery. Inspection reuses the existing asset.
+                if (result?.task_id)
+                  for (const item of media) vcpMedia.set(item.id, item);
+                const images = media.filter((item) => item.agentImageResult);
+                if (!images.length) return {value, assetIds};
                 const { modelId, profileId } = request;
                 const receiver = pipeline.profiles
                   .find((profile) => profile.id === profileId)
                   ?.models.find((model) => model.id === modelId);
-                const assetIds = images.map((image) => image.id);
-                // Inspections refer to existing results; keep their original gallery as the only one.
-                for (const image of images)
-                  if (image.agentImageResult !== "inspect")
-                    vcpImages.set(image.id, image);
                 const remaining = new Set(result!.localMedia);
                 const notes: string[] = [];
                 for (const image of images) {
@@ -455,6 +452,7 @@ export class ChatSingleNodeRuntime {
                             text:
                               JSON.stringify({
                                 success: true,
+                                ...(result?.task_id && {task_id: result.task_id}),
                                 count: assetIds.length,
                                 assetIds,
                                 ...(result?.question
@@ -512,7 +510,7 @@ export class ChatSingleNodeRuntime {
                   : undefined;
               try {
                 return await requestContext.run(
-                  { referenceImageAssetIds, projectImageResult },
+                  { referenceMediaAssetIds, projectImageResult },
                   () =>
                     model.sendRequest(
                       {
@@ -560,7 +558,7 @@ export class ChatSingleNodeRuntime {
                 trackWrite(owner.persistSession(owner.session));
               }, 100);
             },
-            getVcpImageResults: () => [...vcpImages.values()],
+            getVcpMediaResults: () => [...vcpMedia.values()],
             handleStreamUpdate: (session, id, chunk, reasoning) => {
               registerNode(id);
               streamed.add(id);

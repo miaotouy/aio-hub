@@ -27,6 +27,7 @@ import type {
   StoredToolTask,
   ToolRuntimeState,
   ToolRuntimeStorage,
+  ChatTaskHistoryScope,
 } from "./storage";
 
 const LEGACY = "backend/tool-runtime.json";
@@ -314,7 +315,10 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
         : { admission: JSON.parse(String(row.admission_json)) }),
     };
   }
-  async history(input: ToolTaskHistoryQuery): Promise<ToolTaskHistoryPage> {
+  async history(
+    input: ToolTaskHistoryQuery,
+    scope?: ChatTaskHistoryScope
+  ): Promise<ToolTaskHistoryPage> {
     const query = taskHistoryQuery(input);
     const db = await this.database();
     const where: string[] = [];
@@ -322,6 +326,14 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     if (query.toolId) {
       where.push("json_extract(snapshot_json,'$.toolId')=?");
       values.push(query.toolId);
+    }
+    if (scope) {
+      where.push(
+        "json_extract(snapshot_json,'$.owner.sessionId')=?",
+        "json_extract(snapshot_json,'$.agent.id')=?",
+        `json_extract(snapshot_json,'$.method') IN (${scope.methods.map(() => "?").join(",")})`
+      );
+      values.push(scope.sessionId, scope.agentId, ...scope.methods);
     }
     if (query.before) {
       where.push(
@@ -335,15 +347,23 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     }
     const rows = db
       .prepare(
-        "SELECT snapshot_json FROM tool_tasks" +
+        "SELECT snapshot_json" +
+          (scope ? ",r.result_json -> '$.assetIds' AS asset_ids" : "") +
+          " FROM tool_tasks t" +
+          (scope ? " LEFT JOIN tool_results r ON r.task_id=t.id" : "") +
           (where.length ? " WHERE " + where.join(" AND ") : "") +
           " ORDER BY json_extract(snapshot_json,'$.createdAt') DESC,id DESC LIMIT ?"
       )
       .all(...values, query.limit + 1);
     const more = rows.length > query.limit;
-    const tasks = rows
-      .slice(0, query.limit)
-      .map((row) => JSON.parse(String(row.snapshot_json)) as ToolTaskSnapshot);
+    const tasks = rows.slice(0, query.limit).map((row) => {
+      const task = JSON.parse(String(row.snapshot_json)) as ToolTaskSnapshot;
+      if (typeof row.asset_ids === "string") {
+        const assetIds: unknown = JSON.parse(row.asset_ids);
+        if (Array.isArray(assetIds)) task.result = { assetIds };
+      }
+      return task;
+    });
     const last = tasks[tasks.length - 1];
     return {
       tasks,

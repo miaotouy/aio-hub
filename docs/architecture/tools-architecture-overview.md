@@ -185,7 +185,7 @@ Rust 后端流式搜索与前端实时渲染的目录内容搜索/替换工具�
 
 ---
 
-### 21. [aio-file-operator](../../src/tools/aio-file-operator/ARCHITECTURE.md) — 本地文件操作器
+### 21. [aio-file-operator](../../src/tools/aio-file-operator/ARCHITECTURE.md) — 文件交互工具
 
 面向 Agent 的本地文件操作桥，通过 registry 暴露文件读写方法，复用通用文件命令、文档解析器和 web-canvas Diff 引擎。白名单/黑名单沙箱、审批区、大小限制、覆盖策略和审计日志共同构成安全边界。
 

@@ -43,6 +43,7 @@ import type {
   ToolTaskHistoryQuery,
 } from "../../shared/runtime/tools";
 import type {
+  ChatTaskHistoryScope,
   StoredToolTask,
   ToolRuntimeState,
   ToolRuntimeStorage,
@@ -90,7 +91,7 @@ export interface DistributedTaskBoundary {
   /** Set only by a verified backend conversation callback. */
   agent?: ToolAgentReference;
   owner?: ToolTaskOwner;
-  referenceImageAssetIds?: readonly string[];
+  referenceMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
   identity: JsonValue;
   source: NonNullable<ToolTaskSnapshot["source"]>;
@@ -556,7 +557,7 @@ export class BackendToolRuntime {
       boundary.owner,
       boundary.recentUserMessage?.slice(0, 8192),
       boundary,
-      boundary.referenceImageAssetIds
+      boundary.referenceMediaAssetIds
     );
   }
   /** Trusted domain requests may target private approval methods while retaining external provenance. */
@@ -578,7 +579,7 @@ export class BackendToolRuntime {
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
     recentUserMessage?: string,
-    referenceImageAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[]
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
     this.validateOwner(owner);
@@ -588,7 +589,7 @@ export class BackendToolRuntime {
       structuredClone(owner),
       recentUserMessage?.slice(0, 8192),
       undefined,
-      referenceImageAssetIds
+      referenceMediaAssetIds
     );
   }
   private validateAgentCommand(command: ToolAgentTaskCommand) {
@@ -624,7 +625,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    referenceImageAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[]
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     if (
@@ -638,7 +639,7 @@ export class BackendToolRuntime {
     validateArguments(command.args);
     const input = structuredClone(command);
     const referenceScope =
-      owner && referenceImageAssetIds ? [...referenceImageAssetIds] : undefined;
+      owner && referenceMediaAssetIds ? [...referenceMediaAssetIds] : undefined;
     // Capture the caller's input before initialization or storage can yield.
     await this.initialize();
     await this.flushResults().catch(() => {});
@@ -822,7 +823,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    referenceImageAssetIds?: readonly string[],
+    referenceMediaAssetIds?: readonly string[],
     releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
@@ -849,7 +850,7 @@ export class BackendToolRuntime {
       caller,
       admission,
       boundary,
-      referenceImageAssetIds
+      referenceMediaAssetIds
     ).finally(async () => {
       clearTimeout(timer);
       await this.registry.drainTask(id);
@@ -920,7 +921,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    referenceImageAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[]
   ) {
     const policy = admission?.policy;
     let outcome: Partial<ToolTaskSnapshot>;
@@ -937,7 +938,7 @@ export class BackendToolRuntime {
           taskId: id,
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
-          referenceImageAssetIds,
+          referenceMediaAssetIds,
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),
@@ -1550,19 +1551,20 @@ export class BackendToolRuntime {
     const record = await this.storage.findTask({ operationId });
     return record ? structuredClone(this.validateRecord(record)) : null;
   }
-  async history(input: ToolTaskHistoryQuery) {
+  async history(input: ToolTaskHistoryQuery, scope?: ChatTaskHistoryScope) {
     const query = taskHistoryQuery(input);
     await this.initialize();
     if (!this.closing) {
       await this.flushResults().catch(() => {});
       await this.archiveTerminalTasks();
     }
-    const page = await this.storage.history(query);
+    const page = await this.storage.history(query, scope);
     page.tasks = page.tasks.map((task) => {
       const snapshot: ToolTaskSnapshot = {
         ...(this.unsaved.get(task.id) ?? task),
       };
-      delete snapshot.result;
+      // The internal, chat-scoped query summarizes its own generation results.
+      if (!scope) delete snapshot.result;
       return snapshot;
     });
     return structuredClone(page);

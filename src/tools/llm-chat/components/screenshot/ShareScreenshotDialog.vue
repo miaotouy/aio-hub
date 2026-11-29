@@ -249,7 +249,7 @@ async function regenerateScreenshot() {
       ? parseFloat(getComputedStyle(messageRow.parentElement).rowGap)
       : NaN;
     const resolvedGap =
-      renderOptions.value.gap ?? (Number.isFinite(rowGap) ? rowGap : 8);
+      Number.isFinite(rowGap) ? rowGap : (renderOptions.value.gap ?? 8);
 
     // 从实际 DOM 读取消息背景容器的 border-radius (精确对齐模式/覆盖/系统设置)
     let messageBorderRadius = 8;

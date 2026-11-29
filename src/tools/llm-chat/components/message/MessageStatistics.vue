@@ -65,7 +65,15 @@ const performanceStats = computed(() => {
 });
 </script>
 <template>
-  <div class="message-meta-summary">
+  <div
+    v-if="
+      (settings.uiPreferences.showCharCount && (charCount ?? 0) > 0) ||
+      (settings.uiPreferences.showTokenCount &&
+        (usageInfo || contentTokensValue !== undefined)) ||
+      performanceStats.length
+    "
+    class="message-meta-summary"
+  >
     <!-- 字数统计 -->
     <div
       v-if="settings.uiPreferences.showCharCount && (charCount ?? 0) > 0"

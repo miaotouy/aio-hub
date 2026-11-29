@@ -185,6 +185,11 @@ function applyLayoutGuards(
     }
 
     const childStyle = getComputedStyle(child);
+    if (options.hasWallpaper && child.classList.contains("segment-tint")) {
+      // 壁纸与卡片底色在整张画布上合成。
+      child.style.backgroundColor = "transparent";
+      continue;
+    }
     if (
       childStyle.backdropFilter &&
       childStyle.backdropFilter !== "none" &&
@@ -393,9 +398,16 @@ export async function captureMessagesAndStitch(
   const gap = options.gap ?? 8;
   const captureWidth = contentWidth;
   const messageHeights = messageCanvases.map((c) => c.height / scale);
-  const contentHeight =
-    messageHeights.reduce((sum, h) => sum + h, 0) +
-    gap * Math.max(0, messageHeights.length - 1);
+  const gaps = elements.map((el, i) => {
+    const next = elements[i + 1];
+    if (!next) return 0;
+    if (el.classList.contains("screenshot-brand-header"))
+      return parseFloat(getComputedStyle(el).marginBottom) || 0;
+    if (next.classList.contains("screenshot-brand-footer"))
+      return parseFloat(getComputedStyle(next).marginTop) || 0;
+    return gap;
+  });
+  const contentHeight = messageHeights.reduce((sum, h, i) => sum + h + gaps[i], 0);
   const totalWidth = resolvedWidth; // 总宽度正好等于解析出的 resolvedWidth
   const totalHeight = contentHeight + padding * 2;
 
@@ -423,10 +435,18 @@ export async function captureMessagesAndStitch(
   let blurredBgCanvas: HTMLCanvasElement | null = null;
 
   if (hasWallpaper) {
+    const compact = elements.some((el) =>
+      el.classList.contains("is-continuous")
+    );
+    const theme = getComputedStyle(document.documentElement);
+    const blur =
+      (compact && theme.getPropertyValue("--chat-message-bg-blur")) ||
+      theme.getPropertyValue("--ui-blur");
     blurredBgCanvas = await createBlurredBackgroundCanvas(
       totalWidth,
       totalHeight,
       scale,
+      parseFloat(blur) || 0,
       options.bgConfig
     );
   }
@@ -443,7 +463,7 @@ export async function captureMessagesAndStitch(
     let bgY = y;
     let bgW = captureWidth;
     let bgH = h;
-    let bgRadius = borderRadius;
+    let bgRadius: number | number[] = borderRadius;
 
     // 尝试获取实际的背景容器 (气泡模式下对齐气泡的实际位置和尺寸)
     // V5: 品牌头/脚也使用 .message-background-container, 因此自动获得毛玻璃后合成
@@ -468,14 +488,17 @@ export async function captureMessagesAndStitch(
       bgW = actualWidth;
       bgH = actualHeight;
 
-      const br = parseFloat(getComputedStyle(bgContainer).borderRadius);
-      if (!isNaN(br)) {
-        bgRadius = br;
-      }
+      const style = getComputedStyle(bgContainer);
+      bgRadius = [
+        style.borderTopLeftRadius,
+        style.borderTopRightRadius,
+        style.borderBottomRightRadius,
+        style.borderBottomLeftRadius,
+      ].map((radius) => parseFloat(radius) || 0);
     }
 
     // 如果有壁纸, 先在消息区域绘制模糊背景 + card-bg 蒙层
-    if (blurredBgCanvas) {
+    if (blurredBgCanvas && bgW > 0 && bgH > 0) {
       drawBlurredMessageBackground(
         ctx,
         blurredBgCanvas,
@@ -494,7 +517,7 @@ export async function captureMessagesAndStitch(
       // 单条截图失败不应阻塞整图, 继续下一条
       console.warn(`[screenshotCapture] drawImage 失败 (msg #${i}):`, err);
     }
-    y += h + gap;
+    y += h + gaps[i];
   }
 
   // 8. V5: 绘制水印层 (整张长图覆盖, 在所有消息之上)
@@ -573,6 +596,7 @@ async function createBlurredBackgroundCanvas(
   width: number,
   height: number,
   scale: number,
+  blurRadius: number,
   bgConfig?: ScreenshotBgConfig
 ): Promise<HTMLCanvasElement | null> {
   const wallpaperSrc = parseWallpaperUrl();
@@ -580,12 +604,6 @@ async function createBlurredBackgroundCanvas(
 
   const img = await loadImageAsync(wallpaperSrc);
   if (!img) return null;
-
-  // 获取模糊半径
-  const blurRaw = getComputedStyle(document.documentElement)
-    .getPropertyValue("--ui-blur")
-    .trim();
-  const blurRadius = parseFloat(blurRaw) || 10;
 
   // 获取 container-bg 蒙层色
   const themeBgRaw = getComputedStyle(document.documentElement)
@@ -657,7 +675,7 @@ function drawBlurredMessageBackground(
   msgY: number,
   msgW: number,
   msgH: number,
-  borderRadius: number
+  borderRadius: number | number[]
 ): void {
   // 获取 card-bg 颜色 (半透明蒙层)
   const cardBg = getComputedStyle(document.documentElement)

@@ -487,7 +487,7 @@ for (const [index, item] of cases.entries()) {
         await sample("idle", cycle, measureMs);
         const expanded = await bounded(
           probe.evaluate<number>(`(() => {
-          const panels = [...document.querySelectorAll('.llm-think-node.is-collapsed > .llm-think-header, [data-testid="chat-tool-call"] button.tool-bar[aria-expanded="false"]')];
+          const panels = [...document.querySelectorAll('.llm-think-node.is-collapsed > .llm-think-header, [data-testid="chat-tool-call"] button:is(.tool-bar,.tool-summary)[aria-expanded="false"]')];
           const visible = panels.filter(e => e instanceof HTMLElement && e.getBoundingClientRect().height > 0);
           visible.forEach(e => e.click());
           return visible.length;

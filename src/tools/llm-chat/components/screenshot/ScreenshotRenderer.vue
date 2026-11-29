@@ -39,6 +39,7 @@ import {
 import ScreenshotBrandStrip from "./ScreenshotBrandStrip.vue";
 
 import MessageRow from "../message/MessageRow.vue";
+import MessageGroupBackgrounds from "../message/MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 
 const DEFAULT_OVERRIDES: ScreenshotElementOverrides = {
@@ -353,29 +354,12 @@ const showBrandFooter = computed(
 const resolvedBrand = computed(() => props.brand ?? SCREENSHOT_BRAND_DEFAULT);
 
 const rootRef = ref<HTMLElement | null>(null);
-const brandHeaderRef = ref<HTMLElement | null>(null);
-const brandFooterRef = ref<HTMLElement | null>(null);
-
-/**
- * 暴露给外部截图工具: 收集所有可截图的消息节点 + 品牌头/脚节点。
- *
- * 品牌节点本身不在 .messages-container 内 (以免污染消息流布局),
- * 因此不会出现在 querySelectorAll(".message-slot") 结果中,
- * 需要手动 prepend / append。captureMessagesAndStitch 会按顺序拼接到长图两端。
- */
 function getMessageElements(): HTMLElement[] {
   const root = rootRef.value;
   if (!root) return [];
-  const slots = Array.from(root.querySelectorAll<HTMLElement>(".message-slot"));
-  const out: HTMLElement[] = [];
-  if (showBrandHeader.value && brandHeaderRef.value) {
-    out.push(brandHeaderRef.value);
-  }
-  out.push(...slots);
-  if (showBrandFooter.value && brandFooterRef.value) {
-    out.push(brandFooterRef.value);
-  }
-  return out;
+  return Array.from(root.querySelectorAll<HTMLElement>(
+    ":scope > .screenshot-brand-strip, :scope > .message-stack > .chat-message-rows > .message-slot"
+  ));
 }
 
 defineExpose({
@@ -404,7 +388,6 @@ defineExpose({
     <!-- V5: 顶部品牌标识 -->
     <ScreenshotBrandStrip
       v-if="showBrandHeader"
-      ref="brandHeaderRef"
       :brand="resolvedBrand"
       :session-index="sessionIndex"
       :session-detail="sessionDetail"
@@ -413,53 +396,54 @@ defineExpose({
       class="screenshot-brand-header"
     />
 
-    <div
-      class="messages-container chat-message-rows"
-      :class="[
-        `mode-${bubbleLayout.mode}`,
-        {
-          'continuous-flow': bubbleLayout.continuous,
-          'avatar-outside':
-            isBubbleMode && showAvatar && avatarPlacement === 'outside',
-          'header-outside': isBubbleMode && headerPlacement === 'outside',
-        },
-      ]"
-    >
-      <MessageRow
-        v-for="(msg, index) in messages"
-        :key="msg.id"
-        :session-index="sessionIndex"
-        :session-detail="sessionDetail"
-        :message="msg"
-        :message-depth="messages.length - 1 - index"
-        :is-sending="isSending"
-        :screenshot-mode="true"
-        :readonly="true"
-        :llm-think-rules="llmThinkRules"
-        :rich-text-style-options="
-          msg.role === 'user'
-            ? userRichTextStyleOptions || richTextStyleOptions
-            : richTextStyleOptions
-        "
-        :bubble-layout="bubbleLayout"
-        :layout="getMessageLayout(index)"
-        :sibling-info="getMessageSiblings(msg.id)"
-        :compressed="compressedNodeIds.has(msg.id)"
-        :show-avatar="showAvatar"
-        :hide-header-avatar="screenshotHideHeaderAvatar"
-        :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
-        :presentation="presentation.rows.get(msg.id)!"
-        :group="
-          presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
-        "
-        :character-counts="characterCounts"
-      />
-    </div>
+    <MessageGroupBackgrounds :groups="presentation.groups" :layout="bubbleLayout">
+      <div
+        class="messages-container chat-message-rows"
+        :class="[
+          `mode-${bubbleLayout.mode}`,
+          {
+            'continuous-flow': bubbleLayout.continuous,
+            'avatar-outside':
+              isBubbleMode && showAvatar && avatarPlacement === 'outside',
+            'header-outside': isBubbleMode && headerPlacement === 'outside',
+          },
+        ]"
+      >
+        <MessageRow
+          v-for="(msg, index) in messages"
+          :key="msg.id"
+          :session-index="sessionIndex"
+          :session-detail="sessionDetail"
+          :message="msg"
+          :message-depth="messages.length - 1 - index"
+          :is-sending="isSending"
+          :screenshot-mode="true"
+          :readonly="true"
+          :llm-think-rules="llmThinkRules"
+          :rich-text-style-options="
+            msg.role === 'user'
+              ? userRichTextStyleOptions || richTextStyleOptions
+              : richTextStyleOptions
+          "
+          :bubble-layout="bubbleLayout"
+          :layout="getMessageLayout(index)"
+          :sibling-info="getMessageSiblings(msg.id)"
+          :compressed="compressedNodeIds.has(msg.id)"
+          :show-avatar="showAvatar"
+          :hide-header-avatar="screenshotHideHeaderAvatar"
+          :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
+          :presentation="presentation.rows.get(msg.id)!"
+          :group="
+            presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
+          "
+          :character-counts="characterCounts"
+        />
+      </div>
+    </MessageGroupBackgrounds>
 
     <!-- V5: 底部品牌标识 -->
     <ScreenshotBrandStrip
       v-if="showBrandFooter"
-      ref="brandFooterRef"
       :brand="resolvedBrand"
       :session-index="sessionIndex"
       :session-detail="sessionDetail"
@@ -519,9 +503,11 @@ defineExpose({
 }
 
 /* 确保内容在壁纸层之上 */
-.screenshot-renderer > .messages-container {
+.screenshot-renderer > .message-stack {
   position: relative;
   z-index: 1;
+  /* 预览由缩放和平移控制，可见范围由整个截图画布决定。 */
+  --group-blur-window: 100%;
 }
 
 /* 头/脚外间距控制 */

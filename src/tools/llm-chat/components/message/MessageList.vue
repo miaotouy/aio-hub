@@ -53,6 +53,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
 import MessageRow from "./MessageRow.vue";
+import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 import type { Asset } from "@/types/asset-management";
 
@@ -165,7 +166,8 @@ const selectedSegment = ref<string>();
 function clearSegmentOnBackground(event: MouseEvent) {
   if (!(
     event.target instanceof Element &&
-    event.target.closest(".interactive-segment .message-body")
+    event.target.closest(".interactive-segment .message-body") &&
+    !event.target.closest(".message-header")
   )) {
     selectedSegment.value = undefined;
   }
@@ -199,6 +201,24 @@ const guardedStore = new Proxy(store, {
 // 容器引用
 provide(rendererViewportKey, messagesContainer);
 const messagesInnerContainer = ref<HTMLElement | null>(null);
+const textSelectedGroups = computed(() => {
+  const ids = new Set<string>();
+  const range = readingInteraction.range.value;
+  const rows = messagesInnerContainer.value;
+  if (!isCompactMode.value || !range || !rows) return ids;
+  const node = range.commonAncestorContainer;
+  const element = node instanceof Element ? node : node.parentElement;
+  const row = element?.closest<HTMLElement>(".message-slot");
+  if (row?.parentElement === rows && row.dataset.groupId) {
+    ids.add(row.dataset.groupId);
+  } else {
+    for (const child of rows.children) {
+      if (child instanceof HTMLElement && child.dataset.groupId && range.intersectsNode(child))
+        ids.add(child.dataset.groupId);
+    }
+  }
+  return ids;
+});
 const readingArea = provideMessageReadingArea({
   viewport: messagesContainer,
   rows: messagesInnerContainer,
@@ -828,59 +848,70 @@ defineExpose({
         <p>👋 开始新的对话吧！</p>
       </div>
 
-      <div
+      <MessageGroupBackgrounds
         v-else
-        ref="messagesInnerContainer"
-        class="messages-container chat-message-rows"
-        :class="[
-          `mode-${bubbleLayout.mode}`,
-          {
-            'continuous-flow': bubbleLayout.continuous,
-            'avatar-outside':
-              isBubbleMode && showAvatar && avatarPlacement === 'outside',
-            'header-outside': isBubbleMode && headerPlacement === 'outside',
-          },
-        ]"
-        :style="bubbleLayoutVars"
+        :groups="presentation.groups"
+        :layout="bubbleLayout"
+        :selected-group="selectedSegment && presentation.rows.get(selectedSegment)?.groupId"
+        :interactive="!screenshotMode"
+        :text-groups="textSelectedGroups"
       >
-        <MessageRow
-          v-for="(msg, index) in messages"
-          :key="msg.id"
-          v-message-size="{
-            message: msg,
-            eager: index === messages.length - 1,
-            presentation: rowLayoutKeys.get(msg.id),
-          }"
-          :session-index="sessionIndex"
-          :session-detail="sessionDetail"
-          :message="msg"
-          :message-depth="messages.length - 1 - index"
-          :is-sending="isSending"
-          :screenshot-mode="screenshotMode"
-          :readonly="isSessionReadOnly"
-          :llm-think-rules="llmThinkRules"
-          :rich-text-style-options="
-            msg.role === 'user'
-              ? userRichTextStyleOptions || richTextStyleOptions
-              : richTextStyleOptions
-          "
-          :bubble-layout="bubbleLayout"
-          :layout="getMessageLayout(index)"
-          :sibling-info="getMessageSiblings(msg.id)"
-          :compressed="compressedNodeIds.has(msg.id)"
-          :show-avatar="showAvatar"
-          :hide-header-avatar="shouldHideHeaderAvatar"
-          :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
-          :presentation="presentation.rows.get(msg.id)!"
-          :group="
-            presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
-          "
-          :character-counts="characterCounts"
-          :actions="messageActions(msg)"
-          :segment-selected="selectedSegment === msg.id"
-          @select-segment="selectedSegment = $event"
-        />
-      </div>
+        <div
+          ref="messagesInnerContainer"
+          class="messages-container chat-message-rows"
+          :class="[
+            `mode-${bubbleLayout.mode}`,
+            {
+              'continuous-flow': bubbleLayout.continuous,
+              'avatar-outside':
+                isBubbleMode && showAvatar && avatarPlacement === 'outside',
+              'header-outside': isBubbleMode && headerPlacement === 'outside',
+            },
+          ]"
+          :style="bubbleLayoutVars"
+        >
+          <MessageRow
+            v-for="(msg, index) in messages"
+            :key="msg.id"
+            v-message-size="{
+              message: msg,
+              eager: index === messages.length - 1,
+              presentation: selectedSegment === msg.id
+                ? rowLayoutKeys.get(msg.id) + ':selected'
+                : rowLayoutKeys.get(msg.id),
+            }"
+            :session-index="sessionIndex"
+            :session-detail="sessionDetail"
+            :message="msg"
+            :message-depth="messages.length - 1 - index"
+            :is-sending="isSending"
+            :screenshot-mode="screenshotMode"
+            :readonly="isSessionReadOnly"
+            :llm-think-rules="llmThinkRules"
+            :rich-text-style-options="
+              msg.role === 'user'
+                ? userRichTextStyleOptions || richTextStyleOptions
+                : richTextStyleOptions
+            "
+            :bubble-layout="bubbleLayout"
+            :layout="getMessageLayout(index)"
+            :sibling-info="getMessageSiblings(msg.id)"
+            :compressed="compressedNodeIds.has(msg.id)"
+            :show-avatar="showAvatar"
+            :hide-header-avatar="shouldHideHeaderAvatar"
+            :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
+            :presentation="presentation.rows.get(msg.id)!"
+            :group="
+              presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
+            "
+            :character-counts="characterCounts"
+            :actions="messageActions(msg)"
+            :segment-selected="selectedSegment === msg.id"
+            :class="{ 'text-selected': !screenshotMode && textSelectedGroups.has(msg.id) }"
+            @select-segment="selectedSegment = $event"
+          />
+        </div>
+      </MessageGroupBackgrounds>
       <div
         v-if="compressionTask && !screenshotMode"
         ref="compressionTaskContainer"

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
@@ -26,6 +27,7 @@ import {
   onMounted,
   onUnmounted,
   inject,
+  type ComputedRef,
 } from "vue";
 import { useResizeObserver, useClipboard } from "@vueuse/core";
 import type {
@@ -40,6 +42,7 @@ import type { ButtonVisibility } from "../../types/ui";
 import type { Asset } from "@/types/asset-management";
 import {
   Terminal,
+  Image as ImageIcon,
   Hash,
   ChevronRight,
   Clock,
@@ -89,10 +92,13 @@ import { describeArbitration } from "@/services/decision-arbiter";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
 import type { AsyncTaskMetadata } from "@/shared/runtime/async-task";
+import type { CollapseStrategy } from "../screenshot/screenshotTypes";
 
 interface Props {
+  continuous?: boolean;
   hideStatistics?: boolean;
   compactActions?: boolean;
+  toolbarTarget?: HTMLElement | null;
   siblings?: ChatMessageNode[];
   currentSiblingIndex?: number;
   sessionIndex: ChatSessionIndex | null;
@@ -220,7 +226,20 @@ const asyncTaskStatus = computed(() => {
   };
 });
 
-const isCollapsed = ref(true);
+const screenshotStrategy = inject<ComputedRef<CollapseStrategy> | null>(
+  "screenshotCollapseStrategy",
+  null
+);
+const forcedCollapse = computed(() => {
+  if (!props.screenshotMode) return undefined;
+  if (screenshotStrategy?.value === "override-expand") return false;
+  if (screenshotStrategy?.value === "override-collapse") return true;
+});
+const manuallyCollapsed = ref(true);
+const isCollapsed = computed(
+  () => forcedCollapse.value ?? manuallyCollapsed.value
+);
+const imageDetailsOpen = ref(false);
 const argsCollapsedMap = ref<Record<string, boolean>>({}); // 用于存储每个工具调用的参数折叠状态
 const editingContent = ref("");
 const editorRef = ref<any>(null);
@@ -230,10 +249,14 @@ const previewDialogVisible = ref(false);
 const previewDialogContent = ref("");
 const previewDialogLabel = ref("执行结果");
 
+const collapseLocked = computed(
+  () => isEditing.value || forcedCollapse.value !== undefined ||
+    (props.screenshotMode && !isSessionReadOnly.value)
+);
 const toggleCollapse = () => {
-  if (isEditing.value) return; // 编辑模式不允许折叠
-  if (props.screenshotMode && !isSessionReadOnly.value) return;
-  isCollapsed.value = !isCollapsed.value;
+  if (collapseLocked.value) return;
+  manuallyCollapsed.value = !manuallyCollapsed.value;
+  if (isCollapsed.value) imageDetailsOpen.value = false;
 };
 
 const toggleArgsCollapse = (requestId: string) => {
@@ -252,25 +275,17 @@ provide("chatSettings", settings);
 
 // ----- 布局与背景逻辑 -----
 const messageRef = ref<HTMLElement | null>(null);
-const messageHeight = ref(0);
 const containerWidth = ref(0);
-const BLOCK_SIZE = 2000;
 
 useResizeObserver(messageRef, (entries) => {
   const entry = entries[0];
   const { height, width } = entry.contentRect;
-  messageHeight.value = height;
   containerWidth.value = width;
 
   // 通知父组件（虚拟列表）重新测量高度
   if (height > 0) {
     emit("resize", messageRef.value);
   }
-});
-
-const backgroundBlocks = computed(() => {
-  if (messageHeight.value <= 0) return 1;
-  return Math.ceil(messageHeight.value / BLOCK_SIZE);
 });
 
 // ----- 工具状态与元数据 -----
@@ -319,29 +334,31 @@ const toolCalls = computed(() => {
 });
 
 // A full upstream summary includes hidden calls and owns the batch outcome.
-const vcpCalls = computed(() =>
+const displayCalls = computed(() =>
   vcpDisplay.value?.calls.length ? vcpDisplay.value.calls : toolCalls.value
 );
-const vcpCallStats = computed(() => ({
-  total: vcpCalls.value.length,
-  success: vcpCalls.value.filter((call) => call.status === "success").length,
-  errors: vcpCalls.value.filter(
+const callStats = computed(() => ({
+  total: displayCalls.value.length,
+  success: displayCalls.value.filter(
+    (call) => call.status === "success" || call.status === "completed"
+  ).length,
+  errors: displayCalls.value.filter(
     (call) => call.status === "error" || call.status === "denied"
   ).length,
 }));
 const displayToolNames = computed(() =>
-  (vcpDisplay.value ? vcpCalls.value : toolCalls.value).map(
-    (call) => call.toolName
-  )
+  displayCalls.value.map((call) => call.toolName)
 );
 
 const mainStatus = computed(() => {
+  const stats = callStats.value;
+  const mixed = stats.success > 0 && stats.success < stats.total;
   if (props.message.metadata?.isCancelled) return "cancelled";
   if (vcpDisplay.value) {
+    if (vcpDisplay.value.closed && mixed) return "partial";
     if (props.message.status === "error") return "error";
     if (!vcpDisplay.value.closed)
       return props.message.status === "complete" ? "completed" : "executing";
-    const stats = vcpCallStats.value;
     if (stats.errors) return "error";
     if (stats.total && stats.success === stats.total) return "success";
     if (!stats.total && props.message.metadata?.vcpResponse?.toolStatus)
@@ -357,6 +374,8 @@ const mainStatus = computed(() => {
   if (toolCalls.value.some((t) => t.status === "awaiting_approval"))
     return "pending";
   if (toolCalls.value.some((t) => t.status === "executing")) return "executing";
+  if (toolCalls.value.some((t) => t.status === "pending")) return "executing";
+  if (mixed) return "partial";
   if (toolCalls.value.some((t) => t.status === "cancelled")) return "cancelled";
   if (
     toolCalls.value.some((t) => t.status === "error" || t.status === "denied")
@@ -371,13 +390,15 @@ const vcpStatusLabel = computed(() => {
   if (mainStatus.value === "completed" && !vcpDisplay.value?.closed)
     return "未完成";
   switch (mainStatus.value) {
+    case "partial":
+      return `部分成功 ${callStats.value.success}/${callStats.value.total}`;
     case "success":
-      return vcpCallStats.value.total
-        ? `成功 ${vcpCallStats.value.success}/${vcpCallStats.value.total}`
+      return callStats.value.total
+        ? `成功 ${callStats.value.success}/${callStats.value.total}`
         : "成功";
     case "error":
-      return vcpCallStats.value.total
-        ? `失败 · 成功 ${vcpCallStats.value.success}/${vcpCallStats.value.total}`
+      return callStats.value.total
+        ? `失败 · 成功 ${callStats.value.success}/${callStats.value.total}`
         : "失败";
     case "executing":
       return "进行中";
@@ -480,29 +501,69 @@ const resultIsStreaming = computed(
   () =>
     props.message.status === "waiting" || props.message.status === "generating"
 );
-const {
-  content: displayContent,
-  preview: rawResultPreview,
-  current: getDisplayContent,
-} = useToolResultDisplay({
-  source: () =>
-    asyncTask.value?.status === "completed"
-      ? (asyncTask.value.result ?? "")
-      : getMessageText(props.message),
-  expanded: () => !isCollapsed.value && !isEditing.value,
-  streaming: () => resultIsStreaming.value,
-});
 const resultImages = computed(() =>
   (props.message.localMedia ?? []).filter(
     (media) =>
       media.type === "image" &&
       media.assetPath &&
-      media.agentImageResult !== "inspect"
+      (props.continuous || media.agentImageResult !== "inspect")
   )
 );
 const resultAttachments = computed(() =>
   (props.message.localMedia ?? []).filter((media) => media.vcpToolAttachment)
 );
+const summaryTitle = computed(() => {
+  const names = displayToolNames.value;
+  if (names.length > 1) return `调用了 ${names.length} 个工具`;
+  const images = resultImages.value;
+  if (
+    images.length &&
+    images.every((image) => image.agentImageResult === "inspect")
+  )
+    return `已查看 ${images.length} 张图片`;
+  return names[0] || (vcpDisplay.value ? "上游工具" : "工具调用");
+});
+const summaryMedia = computed(() => {
+  if (resultAttachments.value.length)
+    return `${resultAttachments.value.length} 个附件`;
+  if (resultImages.value.some((image) => image.agentImageResult !== "inspect"))
+    return `${resultImages.value.length} 张图片`;
+  return "";
+});
+const summaryStatus = computed(() => {
+  const task = asyncTaskStatus.value;
+  if (mainStatus.value === "partial")
+    return { label: vcpStatusLabel.value, tone: "partial" };
+  if (
+    task?.isFailed ||
+    props.message.metadata?.error ||
+    props.message.status === "error" ||
+    mainStatus.value === "error"
+  )
+    return { label: "失败", tone: "error" };
+  if (task?.isCancelled || mainStatus.value === "cancelled")
+    return { label: "已取消", tone: "muted" };
+  if (mainStatus.value === "arbitrating")
+    return { label: "等待 AI 审核", tone: "pending" };
+  if (
+    mainStatus.value === "pending" &&
+    toolCalls.value.some((call) => call.status === "awaiting_approval")
+  )
+    return { label: "等待确认", tone: "pending" };
+  if (
+    task?.isRunning ||
+    mainStatus.value === "executing" ||
+    resultIsStreaming.value
+  )
+    return { label: "执行中", tone: "running" };
+  if (
+    mainStatus.value === "completed" &&
+    vcpDisplay.value &&
+    !vcpDisplay.value.closed
+  )
+    return { label: vcpStatusLabel.value, tone: "muted" };
+  return null;
+});
 const resultPreview = computed(() => {
   if (resultAttachments.value.length)
     return `${resultAttachments.value.length} 个附件`;
@@ -611,6 +672,33 @@ const isWideLayout = computed(() => {
   );
 });
 
+const foldImageDetails = computed(
+  () =>
+    props.continuous &&
+    forcedCollapse.value !== false &&
+    resultImages.value.length > 0 &&
+    !isEditing.value &&
+    !summaryStatus.value &&
+    !taskId.value &&
+    !showTranslation.value
+);
+const detailsExpanded = computed(
+  () =>
+    !isCollapsed.value && (!foldImageDetails.value || imageDetailsOpen.value)
+);
+const {
+  content: displayContent,
+  preview: rawResultPreview,
+  current: getDisplayContent,
+} = useToolResultDisplay({
+  source: () =>
+    asyncTask.value?.status === "completed"
+      ? (asyncTask.value.result ?? "")
+      : getMessageText(props.message),
+  expanded: () => detailsExpanded.value && !isEditing.value,
+  streaming: () => resultIsStreaming.value,
+});
+
 // ----- 翻译与重试逻辑 -----
 const handleTranslate = async (targetLang?: string) => {
   if (isSessionReadOnly.value || props.isTranslating) return;
@@ -653,7 +741,7 @@ const handleTranslate = async (targetLang?: string) => {
 const startEdit = () => {
   if (isSessionReadOnly.value) return;
   editingContent.value = getMessageText(props.message);
-  isCollapsed.value = false; // 进入编辑模式强制展开
+  manuallyCollapsed.value = false; // 进入编辑模式强制展开
   isEditing.value = true; // 切换到编辑模式
   nextTick(() => {
     if (editorRef.value) {
@@ -770,6 +858,7 @@ defineExpose({
     ref="messageRef"
     class="tool-call-message chat-message"
     :class="{
+      'compact-tool': continuous,
       'is-disabled': message.isEnabled === false,
       'is-editing': isEditing,
       'screenshot-mode': props.screenshotMode,
@@ -784,28 +873,18 @@ defineExpose({
     "
   >
     <!-- 背景层 -->
-    <div class="message-background-container">
-      <div
-        v-for="i in backgroundBlocks"
-        :key="i"
-        class="message-background-slice"
-        :style="{
-          top: `${(i - 1) * BLOCK_SIZE}px`,
-          height: i === backgroundBlocks ? 'auto' : `${BLOCK_SIZE}px`,
-          bottom: i === backgroundBlocks ? '0' : 'auto',
-        }"
-      ></div>
-    </div>
+    <MessageBackdrop v-if="!continuous" />
 
     <!-- 侧边展开 / 收起按钮 -->
     <button
+      v-if="!continuous"
       type="button"
       class="tool-bar"
       :class="[statusClass, { 'is-collapsed': isCollapsed }]"
       :aria-expanded="!isCollapsed"
       :aria-label="isCollapsed ? '展开工具结果' : '收起工具结果'"
       :title="isCollapsed ? '展开工具结果' : '收起工具结果'"
-      :disabled="isEditing || (props.screenshotMode && !isSessionReadOnly)"
+      :disabled="collapseLocked"
       @click="toggleCollapse"
     >
       <span class="bar-line" aria-hidden="true"></span>
@@ -835,8 +914,61 @@ defineExpose({
       class="tool-content-wrapper"
       :class="{ 'is-wide-layout': isWideLayout }"
     >
-      <!-- 头部信息 -->
-      <div class="tool-header" @click="toggleCollapse">
+      <button
+        v-if="continuous"
+        type="button"
+        class="tool-summary"
+        :aria-expanded="!isCollapsed"
+        :disabled="collapseLocked"
+        @click="toggleCollapse"
+      >
+        <Loader2
+          v-if="summaryStatus?.tone === 'running'"
+          :size="15"
+          class="spinning-icon"
+          aria-hidden="true"
+        />
+        <ImageIcon
+          v-else-if="resultImages.length"
+          :size="15"
+          aria-hidden="true"
+        />
+        <Terminal v-else :size="15" aria-hidden="true" />
+        <span class="summary-title" :title="summaryTitle">{{
+          summaryTitle
+        }}</span>
+        <span v-if="summaryMedia" class="summary-media">{{
+          summaryMedia
+        }}</span>
+        <span
+          v-if="summaryStatus"
+          class="summary-status"
+          :class="summaryStatus.tone"
+          >{{ summaryStatus.label }}</span
+        >
+        <ChevronRight :size="13" class="summary-chevron" aria-hidden="true" />
+      </button>
+      <div
+        v-if="continuous && !isCollapsed && !isEditing && resultImages.length"
+        class="compact-image-result"
+      >
+        <ToolResultMedia :media="resultImages" compact />
+        <button
+          v-if="foldImageDetails"
+          type="button"
+          class="image-details-toggle"
+          :aria-expanded="imageDetailsOpen"
+          @click="imageDetailsOpen = !imageDetailsOpen"
+        >
+          调用详情
+          <ChevronRight :size="12" class="summary-chevron" aria-hidden="true" />
+        </button>
+      </div>
+      <div
+        v-if="!continuous || detailsExpanded"
+        class="tool-header"
+        @click="toggleCollapse"
+      >
         <div class="header-left">
           <span class="role-badge tool" :class="statusClass">
             <Terminal :size="12" />
@@ -893,6 +1025,7 @@ defineExpose({
       </div>
 
       <BackgroundTaskDispatchLink
+        v-if="!continuous || !isCollapsed"
         :message="message"
         :screenshot-mode="props.screenshotMode"
       />
@@ -935,9 +1068,9 @@ defineExpose({
       </div>
 
       <!-- 内容显示区域 -->
-      <transition v-else name="tool-collapse">
+      <transition v-else name="tool-collapse" :css="!props.screenshotMode">
         <div
-          v-if="!isCollapsed"
+          v-if="detailsExpanded"
           class="tool-body-container"
           :class="{ 'is-wide-layout': isWideLayout }"
         >
@@ -1296,7 +1429,7 @@ defineExpose({
       </transition>
 
       <ToolResultMedia
-        v-if="resultImages.length && !isEditing"
+        v-if="!continuous && resultImages.length && !isEditing"
         :media="resultImages"
       />
       <section
@@ -1313,7 +1446,7 @@ defineExpose({
 
       <!-- 折叠时的简短预览 -->
       <div
-        v-if="isCollapsed && !isEditing"
+        v-if="!continuous && isCollapsed && !isEditing"
         class="tool-preview-line"
         @click="toggleCollapse"
       >
@@ -1338,15 +1471,16 @@ defineExpose({
           class="preview-status-tag"
           :class="statusClass"
         >
-          {{ mainStatus }}
+          {{ mainStatus === "partial" ? vcpStatusLabel : mainStatus }}
         </div>
       </div>
 
       <!-- 元数据展示 -->
       <div
         v-if="
-          (!hideStatistics && message.metadata?.usage) ||
-          message.metadata?.error
+          (!continuous || !isCollapsed) &&
+          ((!hideStatistics && message.metadata?.usage) ||
+            message.metadata?.error)
         "
         class="message-meta"
       >
@@ -1366,40 +1500,42 @@ defineExpose({
         </div>
       </div>
       <!-- 悬浮操作栏 (对齐 ChatMessage.vue 逻辑; 截图模式完全不渲染) -->
-      <div
-        ref="toolbarAnchor"
-        class="menubar-wrapper"
-        v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
-        :class="{ 'is-collapsed': isCollapsed }"
-      >
-        <MessageMenubar
-          v-if="showToolbar"
-          ref="toolbar"
-          :compact="compactActions"
-          :message="message"
-          :is-sending="isGenerating"
-          :siblings="siblings"
-          :current-sibling-index="currentSiblingIndex"
-          :button-visibility="buttonVisibility"
-          :session-detail="props.sessionDetail"
-          :session-index="props.sessionIndex"
-          @delete="emit('delete')"
-          @edit="startEdit"
-          @regenerate="onRegenerate"
-          @toggle-enabled="emit('toggle-enabled')"
-          @switch="onSwitchSibling"
-          @switch-branch="onSwitchBranch"
-          @abort="emit('abort')"
-          @continue="onContinue"
-          @create-branch="emit('create-branch')"
-          @analyze-context="emit('analyze-context')"
-          @screenshot="emit('screenshot')"
-          @compress-to-here="emit('compress-to-here')"
-          @translate="handleTranslate"
-          @toggle-translation-visible="onToggleTranslationVisible"
-          @change-translation-mode="onChangeTranslationMode"
-        />
-      </div>
+      <Teleport :to="toolbarTarget ?? 'body'" :disabled="!toolbarTarget">
+        <div
+          ref="toolbarAnchor"
+          class="menubar-wrapper"
+          v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
+          :class="{ 'is-collapsed': isCollapsed && !continuous }"
+        >
+          <MessageMenubar
+            v-if="showToolbar"
+            ref="toolbar"
+            :compact="compactActions"
+            :message="message"
+            :is-sending="isGenerating"
+            :siblings="siblings"
+            :current-sibling-index="currentSiblingIndex"
+            :button-visibility="buttonVisibility"
+            :session-detail="props.sessionDetail"
+            :session-index="props.sessionIndex"
+            @delete="emit('delete')"
+            @edit="startEdit"
+            @regenerate="onRegenerate"
+            @toggle-enabled="emit('toggle-enabled')"
+            @switch="onSwitchSibling"
+            @switch-branch="onSwitchBranch"
+            @abort="emit('abort')"
+            @continue="onContinue"
+            @create-branch="emit('create-branch')"
+            @analyze-context="emit('analyze-context')"
+            @screenshot="emit('screenshot')"
+            @compress-to-here="emit('compress-to-here')"
+            @translate="handleTranslate"
+            @toggle-translation-visible="onToggleTranslationVisible"
+            @change-translation-mode="onChangeTranslationMode"
+          />
+        </div>
+      </Teleport>
     </div>
   </div>
 
@@ -1459,24 +1595,6 @@ defineExpose({
   border-width: 2px;
 }
 
-/* 背景层 */
-.message-background-container {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.message-background-slice {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-}
-
 /* 侧边展开 / 收起按钮 */
 .tool-bar {
   position: relative;
@@ -1524,6 +1642,7 @@ defineExpose({
 .tool-bar.status-cancelled {
   color: var(--el-color-info);
 }
+.tool-bar.status-partial,
 .tool-bar.status-pending {
   color: var(--el-color-warning);
 }
@@ -1595,6 +1714,112 @@ defineExpose({
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+
+.tool-call-message.compact-tool {
+  padding: var(--message-segment-padding, 4px) 16px;
+  margin-block: 0;
+}
+.compact-tool::after {
+  display: none;
+}
+.compact-tool .tool-content-wrapper {
+  gap: 0;
+}
+.tool-summary {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  max-width: 100%;
+  min-height: var(--message-summary-height, 26px);
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-color-light);
+  font: inherit;
+  font-size: 0.9em;
+  text-align: start;
+  cursor: pointer;
+}
+.tool-summary:hover,
+.tool-summary:focus-visible {
+  color: var(--text-color);
+}
+.tool-summary:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+.tool-summary > svg,
+.summary-status {
+  flex: none;
+}
+.summary-title,
+.summary-media {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.summary-media,
+.summary-status {
+  font-size: 0.92em;
+}
+.summary-status.error {
+  color: var(--el-color-danger);
+}
+.summary-status.partial,
+.status-indicator.status-partial,
+.summary-status.pending {
+  color: var(--el-color-warning);
+}
+[aria-expanded="true"] > .summary-chevron {
+  transform: rotate(90deg);
+}
+.compact-tool
+  :is(
+    .tool-header,
+    .tool-body-container,
+    .tool-attachments,
+    .compact-image-result
+  ) {
+  margin: 0 0 0 7px;
+  padding: 4px 0 6px 14px;
+  border-inline-start: 1px solid var(--border-color);
+}
+.compact-tool .header-left {
+  flex-wrap: wrap;
+}
+.compact-tool .role-badge.tool {
+  display: none;
+}
+.image-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 0;
+  margin-top: 3px;
+  background: transparent;
+  border: 0;
+  color: var(--text-color-light);
+  font: inherit;
+  font-size: 0.8em;
+  cursor: pointer;
+}
+.image-details-toggle:hover,
+.image-details-toggle:focus-visible {
+  color: var(--text-color);
+}
+.compact-tool .tool-body-container {
+  gap: 8px;
+}
+.compact-tool .tool-result-text {
+  padding: 4px 0;
+  background: transparent;
+  border: 0;
+}
+.compact-tool .tool-images {
+  margin-block: 0;
 }
 
 .tool-header {
@@ -1669,6 +1894,7 @@ defineExpose({
   );
 }
 
+.role-badge.tool.status-partial,
 .role-badge.tool.status-pending {
   background-color: color-mix(
     in srgb,
@@ -2289,6 +2515,7 @@ defineExpose({
   color: var(--el-color-info);
 }
 
+.preview-status-tag.status-partial,
 .preview-status-tag.status-pending {
   background: color-mix(in srgb, var(--el-color-warning) 15%, transparent);
   color: var(--el-color-warning);

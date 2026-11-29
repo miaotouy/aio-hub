@@ -19,8 +19,13 @@
     class="llm-think-node"
     :class="{ 'is-collapsed': isCollapsed, 'is-thinking': isThinking }"
   >
-    <div class="llm-think-header" @click="toggleCollapse">
-      <div class="llm-think-title">
+    <button
+      type="button"
+      class="llm-think-header"
+      :aria-expanded="!isCollapsed"
+      @click="toggleCollapse"
+    >
+      <span class="llm-think-title">
         <span class="llm-think-icon" :class="{ 'is-expanded': !isCollapsed }">
           <ChevronRight :size="16" />
         </span>
@@ -39,45 +44,53 @@
           thinkingTimeFormatted
         }}</span>
         <!-- 思考中指示器 -->
-        <div v-if="isThinking" class="thinking-indicator">
+        <span v-if="isThinking" class="thinking-indicator" aria-hidden="true">
           <span class="thinking-dot"></span>
           <span class="thinking-dot"></span>
           <span class="thinking-dot"></span>
-        </div>
-      </div>
+        </span>
+      </span>
 
       <!-- 思考预览（仅在折叠时显示） -->
-      <div v-if="isCollapsed && previewContent" class="think-preview">
+      <span
+        v-if="isCollapsed && previewContent"
+        class="think-preview"
+        aria-hidden="true"
+      >
         {{ previewContent }}
-      </div>
+      </span>
+    </button>
 
-      <div class="header-actions">
-        <!-- 切换渲染/原始视图 -->
-        <el-tooltip
-          :content="showRaw ? '显示渲染内容' : '显示原始文本'"
-          :show-after="300"
+    <div v-if="!isCollapsed" class="header-actions">
+      <!-- 切换渲染/原始视图 -->
+      <el-tooltip
+        :content="showRaw ? '显示渲染内容' : '显示原始文本'"
+        :show-after="300"
+      >
+        <button
+          type="button"
+          :aria-label="showRaw ? '显示渲染内容' : '显示原始文本'"
+          class="action-btn"
+          :class="{ 'action-btn-active': showRaw }"
+          @click.stop="toggleRawView"
         >
-          <button
-            class="action-btn"
-            :class="{ 'action-btn-active': showRaw }"
-            @click.stop="toggleRawView"
-          >
-            <Code2 :size="14" />
-          </button>
-        </el-tooltip>
+          <Code2 :size="14" />
+        </button>
+      </el-tooltip>
 
-        <!-- 复制按钮 -->
-        <el-tooltip :content="copied ? '已复制' : '复制内容'" :show-after="300">
-          <button
-            class="action-btn"
-            :class="{ 'action-btn-active': copied }"
-            @click.stop="copyContent"
-          >
-            <Check v-if="copied" :size="14" />
-            <Copy v-else :size="14" />
-          </button>
-        </el-tooltip>
-      </div>
+      <!-- 复制按钮 -->
+      <el-tooltip :content="copied ? '已复制' : '复制内容'" :show-after="300">
+        <button
+          type="button"
+          :aria-label="copied ? '已复制' : '复制内容'"
+          class="action-btn"
+          :class="{ 'action-btn-active': copied }"
+          @click.stop="copyContent"
+        >
+          <Check v-if="copied" :size="14" />
+          <Copy v-else :size="14" />
+        </button>
+      </el-tooltip>
     </div>
     <div v-if="bodyInitialized" v-show="!isCollapsed" class="llm-think-content">
       <!-- 原始文本视图 -->
@@ -403,46 +416,67 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .llm-think-node {
-  margin: 12px 0;
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-  border-radius: 8px;
-  background: var(--card-bg, rgba(255, 255, 255, 0.03));
-  backdrop-filter: blur(var(--ui-blur, 8px));
-  overflow: hidden;
-  transition: all 0.2s ease;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+  margin: 0;
 }
 
-.llm-think-node:hover {
-  border-color: var(--el-color-primary, #409eff);
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.1);
+.llm-think-node:not(.is-collapsed) {
+  margin-block: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  overflow: hidden;
 }
 
 .llm-think-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
+  gap: 12px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 2px 10px;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  line-height: 1.4;
   user-select: none;
   background: var(--el-fill-color-lighter);
-  transition: background 0.2s ease;
   cursor: pointer;
+}
+
+.is-collapsed > .llm-think-header {
+  min-height: var(--message-summary-height, 26px);
+  padding: 0;
+  background: transparent;
+}
+
+.llm-think-header:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .llm-think-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-weight: 500;
-  color: var(--el-text-color-primary);
-  /* 移除 flex: 1，让它只占用必要空间，以便给 preview 留出空间 */
-  flex-shrink: 0;
+  color: var(--think-title-color, var(--el-text-color-primary));
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .llm-think-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--el-color-primary, #409eff);
+  color: inherit;
   transition: transform 0.2s ease;
 }
 
@@ -452,6 +486,17 @@ onBeforeUnmount(() => {
 
 .llm-think-label {
   font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.is-collapsed > .llm-think-header {
+  --think-title-color: var(--el-text-color-secondary);
+}
+
+.is-collapsed.is-thinking > .llm-think-header,
+.llm-think-header:is(:hover, :focus-visible) {
+  --think-title-color: var(--el-color-primary);
 }
 
 .llm-think-title .el-tag {
@@ -459,44 +504,33 @@ onBeforeUnmount(() => {
 }
 
 .thinking-time {
-  margin-left: 8px;
-  padding: 2px 8px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  background-color: var(--el-fill-color-light);
-  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
   font-family: "Monaco", "Consolas", monospace;
 }
 
 .think-preview {
   flex: 1;
-  margin: 0 16px;
+  min-width: 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
-  opacity: 0.6;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  mask-image: linear-gradient(
+    to right,
+    black calc(100% - min(32%, 12rem)),
+    transparent
+  );
   font-family: "Monaco", "Consolas", monospace;
-  animation: fadeIn 0.3s ease;
-  user-select: none;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
-  }
-  to {
-    opacity: 0.6;
-    transform: translateY(0);
-  }
 }
 
 .header-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  padding-inline-end: 6px;
+  background: var(--el-fill-color-lighter);
 }
 
 .action-btn {
@@ -561,6 +595,8 @@ onBeforeUnmount(() => {
 }
 
 .llm-think-content {
+  grid-column: 1 / -1;
+  min-width: 0;
   border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.05));
   animation: slideDown 0.2s ease;
 }
@@ -594,12 +630,12 @@ onBeforeUnmount(() => {
 }
 
 /* 思考中状态的扫光特效 */
-.llm-think-node.is-thinking {
+.llm-think-node.is-thinking:not(.is-collapsed) {
   position: relative;
   overflow: hidden;
 }
 
-.llm-think-node.is-thinking::before {
+.llm-think-node.is-thinking:not(.is-collapsed)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -654,6 +690,16 @@ onBeforeUnmount(() => {
   animation-delay: 0.4s;
 }
 
+.is-collapsed > .llm-think-header .thinking-indicator {
+  gap: 3px;
+  margin: 0;
+}
+
+.is-collapsed > .llm-think-header .thinking-dot {
+  width: 3px;
+  height: 3px;
+}
+
 @keyframes thinkingPulse {
   0%,
   60%,
@@ -668,7 +714,7 @@ onBeforeUnmount(() => {
 }
 
 /* 思考中时的边框呼吸效果 */
-.llm-think-node.is-thinking {
+.llm-think-node.is-thinking:not(.is-collapsed) {
   animation: breathingBorder 2s infinite;
 }
 
@@ -685,9 +731,16 @@ onBeforeUnmount(() => {
 }
 
 /* 确保内容在扫光效果之上 */
-.llm-think-node.is-thinking .llm-think-header,
-.llm-think-node.is-thinking .llm-think-content {
+.llm-think-node.is-thinking:not(.is-collapsed) > * {
   position: relative;
   z-index: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .llm-think-node.is-thinking:not(.is-collapsed),
+  .llm-think-node.is-thinking:not(.is-collapsed)::before,
+  .thinking-dot {
+    animation: none;
+  }
 }
 </style>

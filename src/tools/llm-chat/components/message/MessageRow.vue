@@ -23,6 +23,9 @@ import ToolResultMedia from "./ToolResultMedia.vue";
 import MessageExternalAvatar from "./MessageExternalAvatar.vue";
 import MessageHeader from "./MessageHeader.vue";
 import MessageGroupFooter from "./MessageGroupFooter.vue";
+import MessageStatistics from "./MessageStatistics.vue";
+import MessageBackdrop from "./MessageBackdrop.vue";
+import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
 
 const props = defineProps<{
   sessionIndex: ChatSessionIndex | null;
@@ -64,15 +67,28 @@ const grouped = computed(
 const interactive = computed(
   () => grouped.value && !props.readonly && !props.screenshotMode
 );
+const footerToolbar = shallowRef<HTMLElement | null>(null);
 const sharedHeader = computed(() => grouped.value && !props.presentation.first);
-const hideHeader = computed(() => props.outsideHeader || sharedHeader.value);
+const compactHeader = computed(
+  () =>
+    props.bubbleLayout.continuous &&
+    props.presentation.first &&
+    !props.outsideHeader &&
+    props.message.role !== "tool" &&
+    !props.message.metadata?.isCompressionNode
+);
+const hideHeader = computed(
+  () => props.outsideHeader || sharedHeader.value || compactHeader.value
+);
 const interactiveContent =
   "a,button,input,textarea,select,summary,audio,video,iframe,[contenteditable=true],[role=button],.edit-mode,.is-editing,.attachment-card";
+const segmentTrigger =
+  '[data-testid="message-toolbar-more"],.tool-summary,.llm-think-header';
 
 function selectSegment(event: MouseEvent) {
   if (!interactive.value || !(event.target instanceof Element)) return;
   if (
-    event.target.closest('[data-testid="message-toolbar-more"]') ||
+    event.target.closest(segmentTrigger) ||
     (!event.target.closest(interactiveContent + ",.tool-header") &&
       window.getSelection()?.isCollapsed !== false)
   ) {
@@ -91,7 +107,7 @@ function openSegmentMenu(event: MouseEvent | KeyboardEvent) {
     !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
   )
     return;
-  const trigger = event.target.closest('[data-testid="message-toolbar-more"]');
+  const trigger = event.target.closest(segmentTrigger);
   if (
     (!trigger && event.target.closest(interactiveContent)) ||
     window.getSelection()?.isCollapsed === false
@@ -146,6 +162,7 @@ const common = computed(() => ({
   isSending: props.isSending,
   screenshotMode: props.screenshotMode,
   readonly: props.readonly,
+  continuous: props.bubbleLayout.continuous,
   llmThinkRules: props.llmThinkRules,
   richTextStyleOptions: props.richTextStyleOptions,
 }));
@@ -162,6 +179,7 @@ const common = computed(() => ({
       'group-end': presentation.last,
     }"
     :data-message-id="message.id"
+    :data-group-id="group.id"
     :data-role="layout.role"
     :data-align="layout.align"
     :data-layout-mode="bubbleLayout.mode"
@@ -190,60 +208,100 @@ const common = computed(() => ({
         :screenshot-mode="screenshotMode"
         :readonly="readonly"
       />
-      <div
-        class="segment-surface"
-        @click="selectSegment"
-        @contextmenu="openSegmentMenu"
-        @keydown="openSegmentMenu"
-      >
+      <div class="segment-surface">
         <div
-          v-if="localStatus && !screenshotMode"
-          class="segment-status"
-          :title="localStatus.detail"
-          role="status"
-        >
-          {{ localStatus.label }}
-        </div>
-        <CompressionMessage
-          v-if="message.metadata?.isCompressionNode"
-          v-bind="common"
-          v-on="forwardedActions"
+          v-if="grouped"
+          class="segment-backdrop segment-tint message-background-container"
+          aria-hidden="true"
         />
-        <ToolCallMessage
-          ref="content"
-          v-else-if="message.role === 'tool'"
-          v-bind="common"
-          :siblings="siblingInfo.siblings"
-          :current-sibling-index="siblingInfo.currentIndex"
-          :hide-statistics="grouped"
-          :compact-actions="grouped && !presentation.last"
-          v-on="forwardedActions"
+        <MessageBackdrop
+          v-else-if="bubbleLayout.continuous"
+          class="segment-backdrop"
         />
-        <ChatMessage
-          ref="content"
-          v-else
-          v-bind="common"
-          :siblings="siblingInfo.siblings"
-          :current-sibling-index="siblingInfo.currentIndex"
-          :is-compressed="compressed"
-          :header-status-message="groupStatusMessage"
-          :hide-header="hideHeader"
-          :hide-header-avatar="hideHeaderAvatar"
+        <MessageHeader
+          v-if="compactHeader"
+          class="compact-header"
+          :message="message"
+          :status-message="groupStatusMessage"
+          :hide-avatar="hideHeaderAvatar"
           :inline-status="bubbleLayout.mode === 'bubble'"
-          :hide-statistics="grouped"
-          :compact-actions="grouped && !presentation.last"
-          v-on="forwardedActions"
+          :screenshot-mode="screenshotMode"
+          :readonly="readonly"
         />
-        <ToolResultMedia
-          v-if="inlineResultImages.length"
-          :media="inlineResultImages"
-        />
+        <div
+          class="segment-content"
+          @click="selectSegment"
+          @contextmenu="openSegmentMenu"
+          @keydown="openSegmentMenu"
+        >
+          <div
+            v-if="localStatus && !screenshotMode"
+            class="segment-status"
+            :title="localStatus.detail"
+            role="status"
+          >
+            {{ localStatus.label }}
+          </div>
+          <CompressionMessage
+            v-if="message.metadata?.isCompressionNode"
+            v-bind="common"
+            v-on="forwardedActions"
+          />
+          <ToolCallMessage
+            ref="content"
+            v-else-if="message.role === 'tool'"
+            v-bind="common"
+            :toolbar-target="footerToolbar"
+            :siblings="siblingInfo.siblings"
+            :current-sibling-index="siblingInfo.currentIndex"
+            :hide-statistics="grouped"
+            :compact-actions="grouped && !presentation.last"
+            v-on="forwardedActions"
+          />
+          <ChatMessage
+            ref="content"
+            v-else
+            v-bind="common"
+            :siblings="siblingInfo.siblings"
+            :current-sibling-index="siblingInfo.currentIndex"
+            :is-compressed="compressed"
+            :toolbar-target="footerToolbar"
+            :hide-header="hideHeader"
+            :hide-header-avatar="hideHeaderAvatar"
+            :inline-status="bubbleLayout.mode === 'bubble'"
+            :hide-statistics="grouped"
+            :compact-actions="grouped && !presentation.last"
+            v-on="forwardedActions"
+          />
+          <ToolResultMedia
+            v-if="inlineResultImages.length"
+            :media="inlineResultImages"
+          />
+          <MessageStatistics
+            v-if="interactive && segmentSelected"
+            class="segment-statistics"
+            :message="message"
+            :char-count="getPresentationCharacterCount(characterCounts, message)"
+          />
+        </div>
+        <div v-if="grouped && presentation.last" class="group-footer-row">
+          <MessageGroupFooter
+            :group="group"
+            :tail-selected="interactive && segmentSelected"
+            :character-counts="characterCounts"
+            :screenshot-mode="screenshotMode"
+          />
+          <div
+            v-if="interactive && bubbleLayout.mode === 'card'"
+            ref="footerToolbar"
+            class="group-toolbar"
+          />
+        </div>
       </div>
-      <MessageGroupFooter
-        v-if="grouped && presentation.last"
-        :group="group"
-        :character-counts="characterCounts"
-        :screenshot-mode="screenshotMode"
+      <div
+        v-if="interactive && presentation.last && bubbleLayout.mode === 'bubble'"
+        ref="footerToolbar"
+        class="group-toolbar"
       />
     </div>
   </div>
@@ -252,7 +310,8 @@ const common = computed(() => ({
 .message-body {
   min-width: 0;
 }
-.segment-surface {
+.segment-surface,
+.segment-content {
   display: contents;
 }
 .segment-status {

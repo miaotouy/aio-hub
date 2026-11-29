@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 
 import { ref, computed, inject, defineAsyncComponent } from "vue";
@@ -22,7 +23,6 @@ const PresetCompositionSourceEditor = defineAsyncComponent(
   () =>
     import("@/tools/agent-manager/components/editors/PresetCompositionSourceEditor.vue")
 );
-import { useResizeObserver } from "@vueuse/core";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
   ChatSessionIndex,
@@ -46,9 +46,10 @@ import { customMessage } from "@/utils/customMessage";
 import { resolveMessageDisplayStatus } from "../../../../shared/chat/message-status";
 
 interface Props {
+  continuous?: boolean;
   hideStatistics?: boolean;
-  headerStatusMessage?: ChatMessageNode;
   compactActions?: boolean;
+  toolbarTarget?: HTMLElement | null;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   message: ChatMessageNode;
@@ -145,7 +146,6 @@ const messageDisplayStatus = computed(
   () => resolveMessageDisplayStatus(props.message) || props.message.status
 );
 
-// ----- 背景分块渲染逻辑 (解决超长消息 backdrop-filter 失效问题) -----
 const messageRef = ref<HTMLElement | null>(null);
 const showMessageBody = useMessageBodyPresence(
   messageRef,
@@ -155,22 +155,6 @@ const showMessageBody = useMessageBodyPresence(
     isTranslating.value ||
     getStaticMessageText(props.message) === undefined
 );
-const messageSurfaceRef = ref<HTMLElement | null>(null);
-const messageHeight = ref(0);
-const BLOCK_SIZE = 2000; // 每个背景块的高度限制在 2000px 以内
-
-useResizeObserver(messageSurfaceRef, (entries) => {
-  const entry = entries[0];
-  const { height } = entry.contentRect;
-  messageHeight.value = height;
-});
-
-// 计算需要多少个背景块
-const backgroundBlocks = computed(() => {
-  if (messageHeight.value <= 0) return 1;
-  return Math.ceil(messageHeight.value / BLOCK_SIZE);
-});
-
 // 开始编辑
 const startEdit = () => {
   if (isSessionReadOnly.value) return;
@@ -327,20 +311,9 @@ defineExpose({
     ]"
   >
     <!-- 气泡视觉层只承载消息内容；操作栏作为同级的外置区域，不占气泡内部空间。 -->
-    <div ref="messageSurfaceRef" class="message-surface">
+    <div class="message-surface">
       <!-- 背景层：分块渲染以规避浏览器对大尺寸 backdrop-filter 的限制 -->
-      <div class="message-background-container">
-        <div
-          v-for="i in backgroundBlocks"
-          :key="i"
-          class="message-background-slice"
-          :style="{
-            top: `${(i - 1) * BLOCK_SIZE}px`,
-            height: i === backgroundBlocks ? 'auto' : `${BLOCK_SIZE}px`,
-            bottom: i === backgroundBlocks ? '0' : 'auto',
-          }"
-        ></div>
-      </div>
+      <MessageBackdrop v-if="!continuous" />
 
       <!-- 内容层：提高层级 -->
       <div
@@ -352,7 +325,6 @@ defineExpose({
           v-if="!hideHeader"
           :message="message"
           :hide-avatar="hideHeaderAvatar"
-          :status-message="headerStatusMessage"
           :inline-status="props.inlineStatus"
           :screenshot-mode="props.screenshotMode"
           :readonly="isSessionReadOnly"
@@ -385,40 +357,42 @@ defineExpose({
     </div>
 
     <!-- 外置操作栏使用零高度浮层，悬停和聚焦均不改变消息间距。 -->
-    <div
-      ref="toolbarAnchor"
-      class="menubar-wrapper"
-      v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
-    >
-      <MessageMenubar
-        v-if="showToolbar"
-        ref="toolbar"
-        :compact="compactActions"
-        :message="message"
-        :is-sending="isSending"
-        :siblings="props.siblings"
-        :current-sibling-index="props.currentSiblingIndex"
-        :button-visibility="props.buttonVisibility"
-        :session-detail="props.sessionDetail"
-        :session-index="props.sessionIndex"
-        @edit="startEdit"
-        @delete="emit('delete')"
-        @regenerate="onRegenerate"
-        @toggle-enabled="emit('toggle-enabled')"
-        @switch="onSwitchSibling"
-        @switch-branch="onSwitchBranch"
-        @abort="emit('abort')"
-        @continue="onContinue"
-        @create-branch="emit('create-branch')"
-        @analyze-context="emit('analyze-context')"
-        @screenshot="emit('screenshot')"
-        @compress-to-here="emit('compress-to-here')"
-        @reparse-tools="(opts: any) => emit('reparse-tools', opts)"
-        @translate="handleTranslate"
-        @change-translation-mode="handleChangeTranslationMode"
-        @toggle-translation-visible="handleToggleTranslationVisible"
-      />
-    </div>
+    <Teleport :to="toolbarTarget ?? 'body'" :disabled="!toolbarTarget">
+      <div
+        ref="toolbarAnchor"
+        class="menubar-wrapper"
+        v-if="!isEditing && !props.screenshotMode && !isSessionReadOnly"
+      >
+        <MessageMenubar
+          v-if="showToolbar"
+          ref="toolbar"
+          :compact="compactActions"
+          :message="message"
+          :is-sending="isSending"
+          :siblings="props.siblings"
+          :current-sibling-index="props.currentSiblingIndex"
+          :button-visibility="props.buttonVisibility"
+          :session-detail="props.sessionDetail"
+          :session-index="props.sessionIndex"
+          @edit="startEdit"
+          @delete="emit('delete')"
+          @regenerate="onRegenerate"
+          @toggle-enabled="emit('toggle-enabled')"
+          @switch="onSwitchSibling"
+          @switch-branch="onSwitchBranch"
+          @abort="emit('abort')"
+          @continue="onContinue"
+          @create-branch="emit('create-branch')"
+          @analyze-context="emit('analyze-context')"
+          @screenshot="emit('screenshot')"
+          @compress-to-here="emit('compress-to-here')"
+          @reparse-tools="(opts: any) => emit('reparse-tools', opts)"
+          @translate="handleTranslate"
+          @change-translation-mode="handleChangeTranslationMode"
+          @toggle-translation-visible="handleToggleTranslationVisible"
+        />
+      </div>
+    </Teleport>
   </div>
   <PresetCompositionSourceEditor
     v-if="sourceEditorOpen && message.metadata?.agentId"
@@ -437,21 +411,13 @@ defineExpose({
 
 /* 气泡视觉层：背景、边框和正文都在这里，外置操作栏不再属于气泡。 */
 .message-surface {
+  --message-backdrop-blur: var(--chat-message-bg-blur, var(--ui-blur));
   position: relative;
   display: flow-root;
   padding: 16px;
 }
 
-/* 背景层容器 */
-.message-background-container {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  /* 容器本身负责圆角 */
-  border-radius: 8px;
-  overflow: hidden; /* 确保切片不溢出圆角 */
-  /* 强制触发合成层，确保 overflow: hidden 在圆角处生效 */
+.message-surface > .message-background-container {
   transform: translateZ(0);
 }
 
@@ -465,17 +431,6 @@ defineExpose({
   border-radius: 8px;
   border: var(--border-width) solid var(--border-color);
   transition: border-color 0.2s;
-}
-
-/* 背景切片 */
-.message-background-slice {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--chat-message-bg-blur, var(--ui-blur)));
-  /* 继承容器的圆角，防止在某些浏览器下直角溢出 */
-  border-radius: inherit;
 }
 
 /* 内容层样式 */

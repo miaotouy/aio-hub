@@ -31,10 +31,10 @@ export function migrateDistilleryAgentConfig(
       const flag = methods[`${id}_${name}`];
       return flag === true || flag === undefined ? [engine] : [];
     });
-    const settings = (config.toolSettings ??= {});
-    settings[id] = { ...settings[id], allowedEngines: allowed };
-    changed = true;
     if (allowed.length) {
+      const settings = (config.toolSettings ??= {});
+      settings[id] = { ...settings[id], allowedEngines: allowed };
+      changed = true;
       methods[fetch] = true;
       // A dormant fetchPage approval or a shortcut grant cannot approve the merged method.
       if (config.autoApproveMethods) delete config.autoApproveMethods[fetch];

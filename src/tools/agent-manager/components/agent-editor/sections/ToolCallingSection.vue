@@ -75,10 +75,13 @@ const toolDeliveryOptions = [
 
 const toolDeliveryHelpVisible = ref(false);
 const toolDeliveryMenuOpen = ref(false);
+const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
+  () => editForm.toolCallConfig?.formatMode ?? "text"
+);
 const selectedToolDeliveryDescription = computed(
   () =>
     (toolDeliveryOptions.find(
-      (option) => option.value === (editForm.toolCallConfig?.formatMode ?? "text")
+      (option) => option.value === selectedToolDeliveryMode.value
     ) ?? toolDeliveryOptions[0]).description
 );
 function dismissToolDeliveryHelp(event: KeyboardEvent) {
@@ -87,10 +90,9 @@ function dismissToolDeliveryHelp(event: KeyboardEvent) {
   toolDeliveryHelpVisible.value = false;
 }
 
-const canUseTextToolPrompt = computed(() => {
-  const mode = editForm.toolCallConfig?.formatMode;
-  return mode !== "native";
-});
+const canUseTextToolPrompt = computed(
+  () => selectedToolDeliveryMode.value !== "native"
+);
 
 // 宏检查
 const isToolsMacroMissing = computed(() => {
@@ -714,6 +716,7 @@ const pasteAllToolSettings = async () => {
                 v-for="tool in filteredTools"
                 :key="tool.toolId"
                 :tool="tool"
+                :delivery-mode="selectedToolDeliveryMode"
                 :advanced="advancedTools"
                 :expanded="expandedToolId === tool.toolId"
                 @toggle-expand="toggleToolSettings(tool.toolId)"

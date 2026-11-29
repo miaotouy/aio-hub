@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  fetchEngineCatalog,
   getFetchEngine,
   type FetchEngineId,
 } from "../../shared/web-distillery/catalog";
@@ -154,8 +155,13 @@ export function createDistilleryTool(
         name: "allowedEngines",
         label: "允许的提取引擎",
         type: "array",
+        defaultValue: fetchEngineCatalog.map(({ id }) => id),
+        options: fetchEngineCatalog.map(({ id, name, cloud, browser }) => ({
+          value: id,
+          label: `${name}（${cloud ? "云端" : browser ? "本地浏览器" : "本地 HTTP"}）`,
+        })),
         description:
-          "限制 Agent 的网页提取范围。fast：本地 HTTP，smart：本地浏览器，jina、deepseek：云端。留空继承全部；空数组停用提取。",
+          "选择此智能体可使用的引擎。清空所选引擎会停用网页正文提取。",
       },
     ],
     methods: [

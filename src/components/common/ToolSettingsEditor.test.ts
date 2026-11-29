@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { mount, type VueWrapper } from "@vue/test-utils";
+import { ElCheckbox } from "element-plus";
 import { defineComponent, h, nextTick } from "vue";
 import { expect, it } from "vitest";
 import ToolSettingsEditor from "./ToolSettingsEditor.vue";
@@ -111,5 +112,62 @@ it("keeps malformed JSON drafts unapplied, reports validity, and commits the exp
   await nextTick();
   expect(wrapper.emitted("update:modelValue")?.slice(-1)[0]).toEqual([{}]);
   expect(wrapper.emitted("draft")?.slice(-1)[0]).toEqual([false]);
+  wrapper.unmount();
+});
+
+it("offers typed choices and keeps an empty selection distinct from inheritance", async () => {
+  const wrapper = mount(ToolSettingsEditor, {
+    props: {
+      fields: [
+        {
+          name: "mode",
+          type: "integer",
+          options: [{ label: "自动", value: 0 }],
+        },
+        {
+          name: "engines",
+          type: "array",
+          defaultValue: [1, "1"],
+          options: [
+            { label: "数值", value: 1 },
+            { label: "字符串", value: "1" },
+          ],
+        },
+      ],
+      modelValue: {},
+      inherited: true,
+      "onUpdate:modelValue": (value: ToolArguments) => {
+        void wrapper.setProps({ modelValue: value });
+      },
+    },
+    global: { components: { ElCheckbox }, stubs },
+  });
+  wrapper.findComponent(booleanControl).vm.$emit("update:modelValue", 0);
+  await nextTick();
+  expect(wrapper.props("modelValue")).toEqual({ mode: 0 });
+
+  const engines = wrapper.get('[data-tool-setting="engines"]');
+  const [numberChoice, textChoice] = engines.findAll('input[type="checkbox"]');
+  const checked = () =>
+    Array.from(
+      engines.element.querySelectorAll<HTMLInputElement>(
+        'input[type="checkbox"]'
+      ),
+      (choice) => choice.checked
+    );
+  expect(checked()).toEqual([true, true]);
+  expect(wrapper.props("modelValue")).toEqual({ mode: 0 });
+  await wrapper.setProps({ inheritedSettings: { engines: ["1"] } });
+  expect(checked()).toEqual([false, true]);
+  await numberChoice.setValue(true);
+  expect(wrapper.props("modelValue").engines).toEqual(["1", 1]);
+  await textChoice.setValue(false);
+  await numberChoice.setValue(false);
+  expect(wrapper.props("modelValue").engines).toEqual([]);
+  await engines.get("button").trigger("click");
+  expect(wrapper.props("modelValue")).toEqual({ mode: 0 });
+  expect(checked()).toEqual([false, true]);
+  await engines.get("button").trigger("click");
+  expect(wrapper.props("modelValue").engines).toEqual([]);
   wrapper.unmount();
 });

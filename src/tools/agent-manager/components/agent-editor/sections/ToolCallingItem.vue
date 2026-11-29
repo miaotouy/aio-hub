@@ -25,9 +25,10 @@ import {
   usesSkillPageApproval,
 } from "@/shared/skills/agent-access";
 import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
+import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
 import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
-import { computed, ref, markRaw, inject } from "vue";
+import { computed, ref, markRaw, inject, watch } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
 import { useToolsStore } from "@/stores/tools";
@@ -35,12 +36,15 @@ import { toolPresentationRegistry } from "@/presentation/tools";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
 import ToolSettingsEditor from "@/components/common/ToolSettingsEditor.vue";
 import { toolCatalog } from "@/services/tool-catalog";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import type { ToolArguments } from "@/shared/runtime/tools";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 
 const props = defineProps<{
   tool: any;
+  deliveryMode: ChatToolFormatMode;
   expanded: boolean;
   advanced: boolean;
 }>();
@@ -217,6 +221,32 @@ const toolSettingsFields = computed(() =>
   props.tool.toolId === "process"
     ? []
     : (toolCatalog.get(props.tool.toolId)?.settingsFields ?? [])
+);
+const optionSettingsToolId = computed(() =>
+  props.expanded && toolSettingsFields.value.some((field) => field.options)
+    ? props.tool.toolId
+    : undefined
+);
+const inheritedSettings = ref<ToolArguments>();
+const inheritedSettingsError = ref(false);
+watch(
+  optionSettingsToolId,
+  async (toolId, _, onCleanup) => {
+    inheritedSettings.value = undefined;
+    inheritedSettingsError.value = false;
+    if (!toolId) return;
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    try {
+      const { settings } = await backendToolsClient.getToolSettings(toolId);
+      if (active) inheritedSettings.value = settings;
+    } catch {
+      if (active) inheritedSettingsError.value = true;
+    }
+  },
+  { immediate: true }
 );
 const toolSettingsSchema = computed(() => {
   try {
@@ -708,8 +738,7 @@ const pasteToolSettings = async () => {
 
         <el-divider style="margin: 12px 0" />
 
-        <!-- 提示词注入预览 -->
-        <div class="prompt-preview-section">
+        <div v-if="deliveryMode === 'text'" class="prompt-preview-section">
           <div class="preview-header">
             <span class="preview-label">提示词注入预览</span>
             <el-tag size="small" type="info" effect="plain"
@@ -718,6 +747,13 @@ const pasteToolSettings = async () => {
           </div>
           <pre class="preview-content">{{ toolPromptPreview }}</pre>
         </div>
+        <p v-else class="delivery-preview-note">
+          {{
+            deliveryMode === "native"
+              ? "已启用的方法以原生函数发送。"
+              : "发送时根据模型和渠道选择工具投递方式。"
+          }}可在聊天的「上下文分析」中查看本轮投递。
+        </p>
         <div v-if="tool.toolId === 'process'" class="process-actions">
           <ProcessEnvironmentButton />
           <ProcessPermissionsButton
@@ -731,11 +767,19 @@ const pasteToolSettings = async () => {
           v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
         >
           <el-divider style="margin: 8px 0" />
+          <el-alert
+            v-if="inheritedSettingsError"
+            title="全局配置读取失败，请折叠并重新展开此工具重试。"
+            type="warning"
+            :closable="false"
+          />
           <ToolSettingsEditor
             v-if="toolSettingsFields.length"
             :fields="toolSettingsFields"
             :model-value="toolSettings"
             inherited
+            :inherited-settings="inheritedSettings"
+            :inherited-options-disabled="!!optionSettingsToolId && !inheritedSettings"
             @update:model-value="updateToolSettings"
           />
           <SettingListRenderer
@@ -843,6 +887,12 @@ const pasteToolSettings = async () => {
 .preview-label {
   font-size: 12px;
   font-weight: 500;
+  color: var(--el-text-color-secondary);
+}
+
+.delivery-preview-note {
+  margin: 0 0 4px;
+  font-size: 12px;
   color: var(--el-text-color-secondary);
 }
 

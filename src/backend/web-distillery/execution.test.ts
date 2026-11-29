@@ -514,6 +514,69 @@ it("retains restore exclusion after cancellation until the physical request and 
   await f.execution.shutdown();
 });
 
+it("lets upgraded agents with inherited methods keep using the preferred engine", async () => {
+  const f = fixture();
+  f.config.defaultMode = "jina";
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    toolToggles: { "web-distillery": true },
+    autoApproveTools: { "web-distillery": true },
+    methodToggles: { "web-distillery_quickFetch": true },
+  };
+  migrateDistilleryAgentConfig(config);
+  const agent: ChatAgent = {
+    id: "default-reader",
+    name: "Default reader",
+    createdAt: new Date().toISOString(),
+    profileId: "fixture",
+    modelId: "fixture",
+    repositoryRevision: 1,
+    toolCallConfig: config,
+  };
+  const r = await runtime(f, agent);
+  try {
+    expect(
+      (await r.tools.getToolSettings("web-distillery")).fields
+    ).toMatchObject([
+      {
+        name: "allowedEngines",
+        defaultValue: ["fast", "smart", "jina", "deepseek"],
+      },
+    ]);
+    const receipt = await r.tools.submitAgent({
+      operationId: crypto.randomUUID(),
+      toolId: "web-distillery",
+      method: "fetchPage",
+      agent: { id: agent.id },
+      args: { url: result.url },
+    });
+    expect(await r.client.waitForTask(receipt.id)).toMatchObject({
+      status: "completed",
+    });
+    expect(f.cloud.fetchJina).toHaveBeenCalledOnce();
+  } finally {
+    await r.close();
+  }
+});
+
+it("keeps disabled legacy extraction disabled without creating an empty engine override", () => {
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    methodToggles: {
+      "web-distillery_fetchPage": false,
+      "web-distillery_quickFetch": false,
+      "web-distillery_smartExtract": false,
+      "web-distillery_jinaFetch": false,
+    },
+  };
+  expect(migrateDistilleryAgentConfig(config)).toBe(true);
+  expect(config.methodToggles).toEqual({ "web-distillery_fetchPage": false });
+  expect(
+    config.toolSettings?.["web-distillery"]?.allowedEngines
+  ).toBeUndefined();
+});
+
 it("keeps migrated local-only agents local even when the module defaults to a cloud engine", async () => {
   const f = fixture();
   f.config.defaultMode = "jina";

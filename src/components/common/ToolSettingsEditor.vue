@@ -1,14 +1,19 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy); SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { reactive, watch } from "vue";
-import type { ToolSettingField } from "@/shared/runtime/tool-settings";
-import { isToolSettingValue } from "@/shared/runtime/tool-settings";
+import {
+  isToolSettingValue,
+  type ToolSettingField,
+  type ToolSettingOptionValue,
+} from "@/shared/runtime/tool-settings";
 import type { ToolArguments, JsonValue } from "@/shared/runtime/tools";
 const props = withDefaults(
   defineProps<{
     fields: ToolSettingField[];
     modelValue: ToolArguments;
     inherited?: boolean;
+    inheritedSettings?: ToolArguments;
+    inheritedOptionsDisabled?: boolean;
   }>(),
   { inherited: false }
 );
@@ -28,8 +33,55 @@ const value = (field: ToolSettingField) =>
     : props.inherited
       ? undefined
       : field.defaultValue;
+const optionValue = (field: ToolSettingField) =>
+  owns(field.name)
+    ? props.modelValue[field.name]
+    : (props.inheritedSettings?.[field.name] ?? field.defaultValue);
 const complex = (field: ToolSettingField) =>
   ["array", "object", "json"].includes(field.type);
+function isOptionSelected(
+  field: ToolSettingField,
+  option: ToolSettingOptionValue
+) {
+  const current = optionValue(field);
+  return Array.isArray(current) && current.includes(option);
+}
+function toggleOption(
+  field: ToolSettingField,
+  option: ToolSettingOptionValue,
+  checked: boolean
+) {
+  const current = optionValue(field);
+  const selected = new Set(
+    Array.isArray(current)
+      ? current.filter((item) =>
+          field.options?.some(({ value }) => value === item)
+        )
+      : []
+  );
+  if (checked) selected.add(option);
+  else selected.delete(option);
+  update(field.name, [...selected]);
+}
+function selectedOption(field: ToolSettingField) {
+  return field.options?.find(
+    ({ value }) => value === props.modelValue[field.name]
+  )?.value;
+}
+function hasEmptySelection(field: ToolSettingField) {
+  const current = optionValue(field);
+  return Array.isArray(current) && current.length === 0;
+}
+function optionPlaceholder(field: ToolSettingField) {
+  if (!owns(field.name)) {
+    const option = field.options?.find(
+      ({ value }) => value === optionValue(field)
+    );
+    if (option) return option.label;
+    if (props.inherited) return "沿用全局配置";
+  }
+  return "选择选项";
+}
 function report() {
   emit("valid", !Object.values(errors).some(Boolean));
   emit("draft", Object.keys(text).length > 0);
@@ -101,7 +153,12 @@ watch(
       :data-tool-setting="field.name"
     >
       <div class="field-heading">
-        <label :for="prefix + field.name">{{
+        <span
+          v-if="field.type === 'array' && field.options"
+          class="field-label"
+          >{{ field.label || field.name }}</span
+        >
+        <label v-else :for="prefix + field.name" class="field-label">{{
           field.label || field.name
         }}</label>
         <el-button
@@ -115,9 +172,61 @@ watch(
           inherited ? "沿用全局配置" : "默认值"
         }}</span>
       </div>
+      <template v-if="field.options && field.type === 'array'">
+        <div
+          class="field-options"
+          role="group"
+          :aria-label="field.label || field.name"
+        >
+          <el-checkbox
+            v-for="option in field.options"
+            :key="option.value"
+            :model-value="isOptionSelected(field, option.value)"
+            :disabled="inheritedOptionsDisabled && !owns(field.name)"
+            @update:model-value="
+              toggleOption(field, option.value, $event === true)
+            "
+            >{{ option.label }}</el-checkbox
+          >
+        </div>
+        <el-button
+          v-if="!owns(field.name)"
+          class="empty-options-button"
+          link
+          size="small"
+          :disabled="inheritedOptionsDisabled"
+          @click="update(field.name, [])"
+          >不选任何项</el-button
+        >
+        <p
+          v-if="
+            hasEmptySelection(field) &&
+            (!inheritedOptionsDisabled || owns(field.name))
+          "
+          class="field-description"
+        >
+          未选择任何项
+        </p>
+      </template>
       <el-select
+        v-else-if="field.options"
         :id="prefix + field.name"
-        v-if="field.type === 'boolean'"
+        :model-value="selectedOption(field)"
+        :placeholder="optionPlaceholder(field)"
+        :disabled="inheritedOptionsDisabled && !owns(field.name)"
+        :empty-values="[undefined, null]"
+        @update:model-value="update(field.name, $event)"
+      >
+        <el-option
+          v-for="option in field.options"
+          :key="option.value"
+          :label="option.label"
+          :value="option.value"
+        />
+      </el-select>
+      <el-select
+        v-else-if="field.type === 'boolean'"
+        :id="prefix + field.name"
         :model-value="
           owns(field.name) ? String(modelValue[field.name]) : 'inherit'
         "
@@ -181,6 +290,17 @@ watch(
       <p v-if="errors[field.name]" class="field-error" role="alert">
         {{ errors[field.name] }}
       </p>
+      <p
+        v-else-if="
+          field.options &&
+          owns(field.name) &&
+          !isToolSettingValue(field, value(field))
+        "
+        class="field-error"
+        role="alert"
+      >
+        请重新选择有效的选项。
+      </p>
       <p v-if="field.description" class="field-description">
         {{ field.description }}
       </p>
@@ -206,10 +326,21 @@ watch(
   justify-content: space-between;
   gap: 10px;
 }
-.field-heading label {
+.field-label {
   font-size: 13px;
   color: var(--text-color);
   overflow-wrap: anywhere;
+}
+.field-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.field-options .el-checkbox {
+  margin-inline-end: 0;
+}
+.empty-options-button {
+  align-self: flex-start;
 }
 .inherit-label,
 .field-description {

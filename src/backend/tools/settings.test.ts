@@ -206,3 +206,36 @@ it("validates configuration at save and execution, without exposing invalid valu
   ).rejects.toMatchObject({ code: "INVALID_SETTINGS_SCHEMA" });
   expect((await f.client.getToolSettings("configured")).settings).toEqual({});
 });
+
+it("round-trips enumerated settings and rejects values outside the declared choices", async () => {
+  const options = [{ value: "local", label: "本地" }];
+  const f = setup({
+    ...tool(),
+    defaultSettings: {},
+    settingsFields: [
+      { name: "mode", type: "string", options },
+      { name: "engines", type: "array", options },
+    ],
+  });
+  await f.ready;
+  const before = await f.client.getToolSettings("configured");
+  expect((await f.client.list())[0].settingsFields).toEqual(before.fields);
+  const command = {
+    toolId: "configured",
+    expectedRevision: before.revision,
+    schemaRevision: before.schemaRevision,
+  };
+  await expect(
+    f.client.saveToolSettings({
+      ...command,
+      settings: { mode: "local", engines: ["unknown"] },
+    })
+  ).rejects.toMatchObject({ code: "INVALID_SETTINGS" });
+  const settings = { mode: "local", engines: [] };
+  expect(
+    (await f.client.saveToolSettings({ ...command, settings })).settings
+  ).toEqual(settings);
+  await expect(
+    f.client.execute("configured", "echo", { mode: "unknown" })
+  ).rejects.toMatchObject({ code: "INVALID_SETTINGS" });
+});

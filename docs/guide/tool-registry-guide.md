@@ -110,6 +110,8 @@ const receipt = await backendToolsClient.submit({
 
 工具设置通过 `getSettings()` / `saveSettings()` 读取和提交，提交携带预期 `revision`。服务启停应用失败或持久化失败时恢复先前的可用配置。
 
+有固定取值的 `settingsFields` 字段可声明 `options: [{ value, label }]`。字符串、数字和整数字段会显示为下拉框，数组字段会显示为复选框。`value` 使用实际保存的值，`label` 用于界面展示。Agent 配置在沿用全局设置时显示全局保存值，未配置的字段使用 `defaultValue`。第一次勾选或取消会从当前显示的选择生成覆盖值。显式保存空数组表示一项也未选。新选择按勾选顺序追加，已有选择保留原顺序。
+
 需要人工确认时，后台方法调用 `context.requestApproval(prompt, context.signal)`。客户端用 `listApprovals()` 读取待处理任务，并以 `resolveApproval({ taskId, approvalId, decision })` 结算；决策保存成功后恢复调用。取消、停用和退出会结束等待，重启后原待审批失效。
 
 ### Agent 调用

@@ -3,6 +3,7 @@
 import type { JsonValue, ToolArguments } from "./tools";
 export type ToolSettingType =
   "string" | "number" | "integer" | "boolean" | "array" | "object" | "json";
+export type ToolSettingOptionValue = string | number;
 /** Data-only field metadata; labels/descriptions are always rendered as text. Names are literal keys. */
 export interface ToolSettingField {
   name: string;
@@ -11,6 +12,8 @@ export interface ToolSettingField {
   description?: string;
   defaultValue?: JsonValue;
   secret?: boolean;
+  /** Scalar fields select one value. Array fields select any subset, including an empty list. */
+  options?: { value: ToolSettingOptionValue; label: string }[];
 }
 export interface ToolSettingsSnapshot {
   toolId: string;
@@ -29,6 +32,14 @@ export function isToolSettingValue(
   field: ToolSettingField,
   value: unknown
 ): value is JsonValue {
+  const { options } = field;
+  if (options) {
+    const contains = (item: unknown) =>
+      options.some((option) => option.value === item);
+    return field.type === "array"
+      ? Array.isArray(value) && value.every(contains)
+      : contains(value);
+  }
   switch (field.type) {
     case "string":
       return typeof value === "string";

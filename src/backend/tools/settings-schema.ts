@@ -3,9 +3,38 @@
 import {
   isToolSettingValue,
   type ToolSettingField,
+  type ToolSettingOptionValue,
 } from "../../shared/runtime/tool-settings";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { assertJson, ToolRuntimeError } from "./types";
+
+function validOptions(field: ToolSettingField) {
+  const { options, type } = field;
+  if (options === undefined) return true;
+  if (
+    field.secret ||
+    !["string", "number", "integer", "array"].includes(type) ||
+    !Array.isArray(options) ||
+    !options.length
+  )
+    return false;
+  const values = new Set<ToolSettingOptionValue>();
+  for (const option of options) {
+    if (
+      !option ||
+      typeof option.label !== "string" ||
+      !option.label.trim() ||
+      values.has(option.value) ||
+      !(type === "array"
+        ? typeof option.value === "string" || Number.isFinite(option.value)
+        : isToolSettingValue({ name: field.name, type }, option.value))
+    )
+      return false;
+    values.add(option.value);
+  }
+  return true;
+}
+
 export function validateSettingsFields(fields: ToolSettingField[]) {
   assertJson(fields);
   if (!Array.isArray(fields) || fields.length > 256)
@@ -39,6 +68,7 @@ export function validateSettingsFields(fields: ToolSettingField[]) {
         (typeof field.description !== "string" ||
           field.description.length > 16384)) ||
       (field.secret !== undefined && typeof field.secret !== "boolean") ||
+      !validOptions(field) ||
       (field.defaultValue !== undefined &&
         !isToolSettingValue(field, field.defaultValue))
     )

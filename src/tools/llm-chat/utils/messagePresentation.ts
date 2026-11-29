@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import { getMessageText } from "../../../shared/chat/content";
+import { DEFAULT_SETTINGS } from "../../../shared/chat/default-settings";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 
@@ -85,22 +86,31 @@ function isQuestion(message: ChatMessageNode) {
         origin.channel === "user_intervention"))
   );
 }
-function questionLabel(message: ChatMessageNode) {
-  return (
-    getMessageText(message).replace(/\s+/g, " ").trim().slice(0, 160) ||
+function questionLabel(message: ChatMessageNode, limit: number) {
+  const label =
+    getMessageText(message).replace(/\s+/g, " ").trim() ||
     message.attachments
       ?.map((a) => a.name)
       .filter(Boolean)
       .join("、") ||
-    "用户提问"
-  );
+    "用户提问";
+  if (label.length <= limit) return label;
+  let end = 0;
+  let count = 0;
+  for (const char of label) {
+    if (count === limit) return label.slice(0, end) + "…";
+    end += char.length;
+    count++;
+  }
+  return label;
 }
 
 /** 展示投影保留源节点身份；分组只表达身份连续性，不能充当执行轮次。 */
 export function projectMessagePresentation(
   messages: ChatMessageNode[],
   compact: boolean,
-  joinTools = true
+  joinTools = true,
+  previewLength = DEFAULT_SETTINGS.uiPreferences.navigatorPreviewLength
 ) {
   const groups: MessagePresentationGroup[] = [];
   for (const message of messages) {
@@ -188,7 +198,7 @@ export function projectMessagePresentation(
       navigationPoints.push({
         id: message.id,
         anchorNodeId: message.id,
-        label: question ? questionLabel(message) : "开场消息",
+        label: question ? questionLabel(message, previewLength) : "开场消息",
         startNodeId: message.id,
         endNodeId: message.id,
       });

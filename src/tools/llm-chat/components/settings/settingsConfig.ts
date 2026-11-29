@@ -473,8 +473,21 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         layout: "inline",
         component: "ElSwitch",
         modelPath: "uiPreferences.showMessageNavigator",
-        hint: "在聊天区域左侧显示消息导航器",
+        hint: "在聊天区域显示跳转按钮，连续紧凑布局下可按提问跳转",
         keywords: "ui navigator 导航",
+      },
+      {
+        id: "navigatorPreviewLength",
+        label:
+          "提问预览字数 ({{ localSettings.uiPreferences.navigatorPreviewLength }})",
+        component: "ElSlider",
+        props: { min: 20, max: 160, step: 1 },
+        modelPath: "uiPreferences.navigatorPreviewLength",
+        hint: "悬停在刻度上时，超出此字数的内容以省略号收尾",
+        keywords: "导航 刻度 悬停 提问 预览 长度 截断",
+        visible: (s) =>
+          s.uiPreferences.showMessageNavigator &&
+          s.uiPreferences.bubbleLayout.continuous,
       },
       {
         id: "autoSwitchAgentOnSessionChange",

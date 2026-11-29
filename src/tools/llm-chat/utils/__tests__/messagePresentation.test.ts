@@ -35,6 +35,17 @@ function conversation() {
   ];
 }
 describe("message presentation", () => {
+  it("clips a question preview at the configured number of Unicode characters", () => {
+    const question = node("u", "user", null);
+    const prefix = "问".repeat(19) + "🔍";
+    question.content = textMessageParts(prefix + "结果");
+    const preview = (length: number) =>
+      projectMessagePresentation([question], true, true, length)
+        .navigationPoints[0].label;
+    expect(preview(20)).toBe(prefix + "…");
+    expect(preview(22)).toBe(prefix + "结果");
+  });
+
   it("shares assistant identity across owned tool loops, preserving all source nodes and question ranges", () => {
     const messages = conversation();
     const p = projectMessagePresentation(messages, true);

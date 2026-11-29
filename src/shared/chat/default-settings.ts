@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     lineHeight: 1.6,
     letterSpacing: 0,
     showMessageNavigator: true,
+    navigatorPreviewLength: 60,
     rendererVersion: RendererVersion.V2_CUSTOM_PARSER, // 默认使用 V2 渲染器
     headerBackgroundOpacity: 0.3, // 头部背景不透明度
     headerBlurIntensity: 12, // 头部背景模糊强度

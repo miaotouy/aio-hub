@@ -163,6 +163,8 @@ export interface ChatSettings {
     letterSpacing: number;
     /** 是否显示消息导航器 */
     showMessageNavigator: boolean;
+    /** 紧凑布局中每条提问预览的字符上限 */
+    navigatorPreviewLength: number;
     /** 消息渲染器版本 */
     rendererVersion: RendererVersion;
     /** 头部背景不透明度 */

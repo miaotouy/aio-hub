@@ -158,7 +158,8 @@ const {
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
   computed(() => props.messages),
-  bubbleLayout
+  bubbleLayout,
+  computed(() => settings.value.uiPreferences.navigatorPreviewLength)
 );
 const navigationPoints = computed(() => presentation.value.navigationPoints);
 const navigationIndex = ref(0);

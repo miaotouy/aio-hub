@@ -30,7 +30,8 @@ const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(
 );
 export function useMessagePresentation(
   messages: Ref<ChatMessageNode[]>,
-  layout: Ref<BubbleLayoutConfig>
+  layout: Ref<BubbleLayoutConfig>,
+  navigatorPreviewLength?: Ref<number>
 ) {
   const characterCounts = reactive(new Map<string, number>());
   provide(characterCountsKey, characterCounts);
@@ -38,7 +39,8 @@ export function useMessagePresentation(
     projectMessagePresentation(
       messages.value,
       layout.value.continuous,
-      layout.value.mode !== "bubble" || layout.value.toolAttachment !== "center"
+      layout.value.mode !== "bubble" || layout.value.toolAttachment !== "center",
+      navigatorPreviewLength?.value
     )
   );
   const rowLayoutKeys = computed(() => {

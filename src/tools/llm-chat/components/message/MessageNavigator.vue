@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, watch } from "vue";
 import { useScroll, useThrottleFn } from "@vueuse/core";
 import {
   ArrowUp,
@@ -92,21 +92,7 @@ const handleScrollToBottom = useThrottleFn(() => emit("scroll-to-bottom"), 300);
 const handleScrollToNext = useThrottleFn(() => emit("scroll-to-next"), 200);
 const handleScrollToPrev = useThrottleFn(() => emit("scroll-to-prev"), 200);
 
-// 响应式展开/收起状态
-const isExpanded = ref(false);
-
-// 鼠标进入时展开
-const handleMouseEnter = () => {
-  isExpanded.value = true;
-};
-
-// 鼠标离开时收起
-const handleMouseLeave = () => {
-  isExpanded.value = false;
-};
-
 // 监听触底状态，如果当前有新消息标记且触底了，通知外部清除
-import { watch } from "vue";
 watch(
   () => arrivedState.bottom,
   (isAtBottom) => {
@@ -122,9 +108,7 @@ watch(
     <div
       v-if="showNavigator"
       class="message-navigator"
-      :class="{ 'is-expanded': isExpanded, 'is-compact': compact }"
-      @mouseenter="handleMouseEnter"
-      @mouseleave="handleMouseLeave"
+      :class="{ 'is-compact': compact }"
     >
       <!-- 到顶按钮 -->
       <el-tooltip
@@ -176,11 +160,15 @@ watch(
         <el-tooltip
           v-for="(point, index) in points"
           :key="point.id"
-          :content="point.label"
-          placement="right"
+          placement="left"
+          :trigger="['hover', 'focus']"
+          :enterable="false"
           :show-after="150"
           :hide-after="0"
         >
+          <template #content>
+            <span class="question-preview">{{ point.label }}</span>
+          </template>
           <button
             class="question-point"
             :class="{ active: index + 1 === currentMessageIndex }"
@@ -265,6 +253,13 @@ watch(
 </template>
 
 <style scoped>
+.question-preview {
+  display: block;
+  max-width: min(24em, 65vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
 .question-points {
   display: flex;
   flex-direction: column;
@@ -272,6 +267,7 @@ watch(
   max-height: min(45vh, 360px);
   overflow-y: auto;
   scrollbar-width: thin;
+  pointer-events: auto;
 }
 .question-point {
   display: grid;
@@ -309,17 +305,26 @@ watch(
   border-color: transparent;
   box-shadow: none;
   background: transparent;
+  backdrop-filter: none;
 }
 .message-navigator.is-compact::before {
-  inset: -8px -2px;
+  content: none;
 }
-.message-navigator.is-compact.is-expanded {
+.message-navigator.is-compact:not(:hover, :has(:focus-visible)) {
+  pointer-events: none;
+}
+.message-navigator.is-compact:not(:hover, :has(:focus-visible))
+  :is(.nav-button, .message-counter) {
+  visibility: hidden;
+}
+.message-navigator.is-compact:not(:hover, :has(:focus-visible)) .question-points {
+  scrollbar-color: transparent transparent;
+}
+.message-navigator.is-compact:is(:hover, :has(:focus-visible)) {
   opacity: 1;
-}
-.message-navigator.is-compact:hover,
-.message-navigator.is-compact:focus-within {
   background: var(--card-bg);
   border-color: var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .message-navigator {
@@ -370,7 +375,7 @@ watch(
 }
 
 /* 展开状态 */
-.message-navigator:not(.is-compact).is-expanded {
+.message-navigator:not(.is-compact):is(:hover, :focus-within) {
   left: 10px;
   opacity: 1;
 }

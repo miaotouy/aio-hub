@@ -7,9 +7,11 @@ import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status
 export interface MessageNavigationPoint {
   id: string;
   anchorNodeId: string;
+  kind: "user" | "assistant" | "system" | "opening" | "compression";
   label: string;
   startNodeId: string;
   endNodeId: string;
+  compression?: { enabled: boolean; compressedNodeIds: string[] };
 }
 export interface MessagePresentationGroup {
   id: string;
@@ -87,14 +89,19 @@ function isQuestion(message: ChatMessageNode) {
         origin.channel === "user_intervention"))
   );
 }
-function questionLabel(message: ChatMessageNode, limit: number) {
+function messageLabel(message: ChatMessageNode, limit: number) {
   const label =
     getMessageText(message).replace(/\s+/g, " ").trim() ||
     message.attachments
       ?.map((a) => a.name)
       .filter(Boolean)
       .join("、") ||
-    "用户提问";
+    {
+      user: "用户提问",
+      assistant: "助手回复",
+      system: "系统消息",
+      tool: "工具结果",
+    }[message.role];
   if (label.length <= limit) return label;
   let end = 0;
   let count = 0;
@@ -189,27 +196,79 @@ export function projectMessagePresentation(
   }
   const navigationPoints: MessageNavigationPoint[] = [];
   const navigationByNodeId = new Map<string, number>();
-  for (const [messageIndex, message] of messages.entries()) {
+  let ownerIndex = -1;
+  for (const message of messages) {
     const row = rows.get(message.id)!;
+    const compression = message.metadata?.isCompressionNode;
     const question = compact
       ? isQuestion(message) && row.first
-      : message.role !== "tool" && !message.metadata?.isCompressionNode;
-    if (question || (!navigationPoints.length && !isQuestion(message))) {
-      const previous = navigationPoints[navigationPoints.length - 1];
-      if (previous) previous.endNodeId = messages[messageIndex - 1].id;
+      : message.role !== "tool";
+    if (compression || question || ownerIndex < 0) {
+      const opening = !compression && !question;
       navigationPoints.push({
         id: message.id,
         anchorNodeId: message.id,
-        label: question ? questionLabel(message, previewLength) : "开场消息",
+        kind: compression
+          ? "compression"
+          : opening
+            ? "opening"
+            : (message.role as "user" | "assistant" | "system"),
+        label: compression
+          ? `上下文压缩 · ${message.metadata?.originalMessageCount || 0} 条消息${message.isEnabled === false ? " · 已停用" : ""}`
+          : opening
+            ? "开场消息"
+            : messageLabel(message, previewLength),
         startNodeId: message.id,
         endNodeId: message.id,
+        ...(compression
+          ? {
+              compression: {
+                enabled: message.isEnabled !== false,
+                compressedNodeIds: message.metadata?.compressedNodeIds ?? [],
+              },
+            }
+          : {}),
       });
+      if (!compression) ownerIndex = navigationPoints.length - 1;
     }
-    const index = navigationPoints.length - 1;
+    // 摘要拥有自己的入口，后续回复继续归属原提问。
+    const index = compression ? navigationPoints.length - 1 : ownerIndex;
     if (index >= 0) {
       navigationPoints[index].endNodeId = message.id;
       navigationByNodeId.set(message.id, index);
     }
   }
   return { groups, groupById, rows, navigationPoints, navigationByNodeId };
+}
+
+/** 仅派生刻度；滚动展开历史无需重新生成正文分组与行布局。 */
+export function foldMessageNavigation(
+  points: MessageNavigationPoint[],
+  crossedCompressionIds: ReadonlySet<string>
+) {
+  const foldedBy = new Map<string, string>();
+  // 从新到旧处理，让外层摘要接管被它隐藏的摘要及其历史。
+  for (let i = points.length - 1; i >= 0; i--) {
+    const point = points[i];
+    if (
+      point.compression?.enabled &&
+      (!crossedCompressionIds.has(point.id) || foldedBy.has(point.anchorNodeId))
+    ) {
+      const owner = foldedBy.get(point.anchorNodeId) ?? point.id;
+      for (const id of point.compression.compressedNodeIds) {
+        if (!foldedBy.has(id)) foldedBy.set(id, owner);
+      }
+    }
+  }
+  const visiblePoints = points.filter(
+    (point) => !foldedBy.has(point.anchorNodeId)
+  );
+  const visibleIndices = new Map(
+    visiblePoints.map((point, index) => [point.id, index])
+  );
+  const indices = points.map(
+    (point) =>
+      visibleIndices.get(foldedBy.get(point.anchorNodeId) ?? point.id) ?? 0
+  );
+  return { points: visiblePoints, indices };
 }

@@ -15,7 +15,16 @@
 -->
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onDeactivated,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from "vue";
 import { useScroll, useThrottleFn } from "@vueuse/core";
 import {
   ArrowUp,
@@ -75,10 +84,132 @@ const currentMessageIndex = computed(() => {
   return 1;
 });
 
-// 是否显示导航器：有消息且不是很少的消息时显示
-const showNavigator = computed(() =>
-  props.compact ? props.messageCount > 0 : props.messageCount > 3
+const showNavigator = computed(() => props.messageCount > 0);
+const navigatorElement = ref<HTMLElement>();
+const track = ref<HTMLElement>();
+const pointerInside = ref(false);
+const focusInside = ref(false);
+const hoveredButton = shallowRef<HTMLButtonElement | null>(null);
+const focusedButton = shallowRef<HTMLButtonElement | null>(null);
+const previewButton = computed(
+  () => hoveredButton.value ?? focusedButton.value
 );
+const previewPoint = computed(() =>
+  props.points?.find(
+    (point) => point.id === previewButton.value?.dataset.pointId
+  )
+);
+const previewVisible = ref(false);
+const previewId = useId();
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+const previewReference = computed(() => {
+  const button = previewButton.value;
+  return button
+    ? {
+        getBoundingClientRect: () => button.getBoundingClientRect(),
+        contextElement: button,
+      }
+    : undefined;
+});
+function pointPreview(point: MessageNavigationPoint) {
+  if (props.compact || point.kind === "compression") return point.label;
+  const type = {
+    user: "用户消息",
+    assistant: "助手回复",
+    system: "系统消息",
+    opening: "开场消息",
+  }[point.kind];
+  return `${type} · ${point.label}`;
+}
+function hidePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = undefined;
+  previewVisible.value = false;
+}
+function schedulePreview(button: HTMLButtonElement | null) {
+  hidePreview();
+  if (button)
+    previewTimer = setTimeout(() => {
+      previewTimer = undefined;
+      const viewport = track.value?.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      previewVisible.value =
+        button.isConnected &&
+        !!viewport &&
+        rect.top >= viewport.top &&
+        rect.bottom <= viewport.bottom;
+    }, 150);
+}
+watch(previewButton, schedulePreview);
+function scrollTrack() {
+  hoveredButton.value = null;
+  schedulePreview(focusedButton.value);
+}
+function revealCurrent(force = false) {
+  const container = track.value;
+  const button = container?.querySelector<HTMLElement>('[aria-current="step"]');
+  if (!container || !button) return;
+  const viewport = container.getBoundingClientRect();
+  const rect = button.getBoundingClientRect();
+  const margin = Math.min(20, container.clientHeight / 4);
+  if (
+    force ||
+    rect.top < viewport.top + margin ||
+    rect.bottom > viewport.bottom - margin
+  ) {
+    container.scrollTop +=
+      rect.top - viewport.top - (container.clientHeight - rect.height) / 2;
+  }
+}
+function settleTrack() {
+  if (!pointerInside.value && !focusInside.value) {
+    hidePreview();
+    nextTick(() => revealCurrent(true));
+  }
+}
+function leaveNavigator() {
+  pointerInside.value = false;
+  hoveredButton.value = null;
+  settleTrack();
+}
+function focusNavigator(event: FocusEvent) {
+  focusInside.value = true;
+  hoveredButton.value = null;
+  focusedButton.value =
+    event.target instanceof Element
+      ? event.target.closest<HTMLButtonElement>("[data-point-id]")
+      : null;
+}
+function blurNavigator(event: FocusEvent) {
+  focusedButton.value = null;
+  focusInside.value =
+    event.relatedTarget instanceof Node &&
+    !!navigatorElement.value?.contains(event.relatedTarget);
+  settleTrack();
+}
+watch(
+  [() => props.currentIndex, () => props.points, track],
+  () => {
+    nextTick(() => {
+      if (previewButton.value && !previewButton.value.isConnected) {
+        hoveredButton.value = null;
+        focusedButton.value = null;
+        focusInside.value = !!navigatorElement.value?.contains(
+          document.activeElement
+        );
+        hidePreview();
+      }
+      if (!pointerInside.value && !focusInside.value) revealCurrent();
+    });
+  },
+  { flush: "post" }
+);
+onBeforeUnmount(hidePreview);
+onDeactivated(() => {
+  hidePreview();
+  hoveredButton.value = focusedButton.value = null;
+  pointerInside.value = focusInside.value = false;
+});
 
 // 是否可以向上滚动
 const canScrollUp = computed(() => !arrivedState.top);
@@ -107,8 +238,15 @@ watch(
   <Transition name="slide-left">
     <div
       v-if="showNavigator"
+      ref="navigatorElement"
       class="message-navigator"
       :class="{ 'is-compact': compact }"
+      @pointerenter="pointerInside = true"
+      @pointerleave="leaveNavigator"
+      @focusin="focusNavigator"
+      @focusout="blurNavigator"
+      @keydown.esc="hidePreview"
+      @wheel.stop
     >
       <!-- 到顶按钮 -->
       <el-tooltip
@@ -156,32 +294,56 @@ watch(
         </button>
       </el-tooltip>
 
-      <nav v-if="compact" class="question-points" aria-label="用户提问导航">
-        <el-tooltip
+      <nav
+        ref="track"
+        class="navigation-points"
+        :aria-label="compact ? '提问与压缩历史导航' : '消息与压缩历史导航'"
+        @scroll="scrollTrack"
+      >
+        <button
           v-for="(point, index) in points"
           :key="point.id"
-          placement="left"
-          :trigger="['hover', 'focus']"
-          :enterable="false"
-          :show-after="150"
-          :hide-after="0"
+          type="button"
+          class="navigation-point"
+          :class="[
+            `kind-${point.kind}`,
+            {
+              active: index + 1 === currentMessageIndex,
+              'is-disabled': point.compression?.enabled === false,
+            },
+          ]"
+          :data-point-id="point.id"
+          :aria-label="`第 ${index + 1} 项：${pointPreview(point)}`"
+          :aria-describedby="
+            previewVisible && previewPoint?.id === point.id
+              ? previewId
+              : undefined
+          "
+          :aria-current="index + 1 === currentMessageIndex ? 'step' : undefined"
+          @pointerenter="
+            hoveredButton = $event.currentTarget as HTMLButtonElement
+          "
+          @pointerleave="hoveredButton = null"
+          @click="emit('navigate', point.anchorNodeId)"
         >
-          <template #content>
-            <span class="question-preview">{{ point.label }}</span>
-          </template>
-          <button
-            class="question-point"
-            :class="{ active: index + 1 === currentMessageIndex }"
-            :aria-label="`第 ${index + 1} 个提问：${point.label}`"
-            :aria-current="
-              index + 1 === currentMessageIndex ? 'step' : undefined
-            "
-            @click="emit('navigate', point.anchorNodeId)"
-          >
-            <span />
-          </button>
-        </el-tooltip>
+          <span aria-hidden="true" />
+        </button>
       </nav>
+      <el-tooltip
+        v-if="previewVisible && previewPoint"
+        :visible="true"
+        :virtual-ref="previewReference"
+        virtual-triggering
+        placement="left"
+        :enterable="false"
+        :persistent="false"
+      >
+        <template #content>
+          <span :id="previewId" class="navigation-preview">{{
+            pointPreview(previewPoint)
+          }}</span>
+        </template>
+      </el-tooltip>
       <!-- 消息计数器 -->
       <div class="message-counter">
         <span class="current">{{ currentMessageIndex }}</span>
@@ -253,75 +415,96 @@ watch(
 </template>
 
 <style scoped>
-.question-preview {
+.navigation-preview {
   display: block;
   max-width: min(24em, 65vw);
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
-.question-points {
+.navigation-points {
   display: flex;
   flex-direction: column;
   gap: 2px;
   max-height: min(45vh, 360px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   pointer-events: auto;
 }
-.question-point {
+.navigation-point {
   display: grid;
   place-items: center;
   border: 0;
   background: transparent;
   cursor: pointer;
   width: 28px;
+  flex-shrink: 0;
   min-height: 18px;
   padding: 4px;
+  color: var(--text-color-light);
+  border-radius: 4px;
 }
-.question-point span {
+.navigation-point span {
   display: block;
   height: 3px;
   width: 12px;
   border-radius: 2px;
-  background: var(--text-color-light);
+  background: currentColor;
   opacity: 0.45;
-  transition:
-    width 0.15s,
-    opacity 0.15s;
+  transition: opacity 0.15s;
 }
-.question-point.active span,
-.question-point:hover span,
-.question-point:focus-visible span {
-  width: 20px;
-  opacity: 1;
-  background: var(--primary-color);
+.message-navigator:not(.is-compact) .kind-user span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
 }
-.message-navigator.is-compact {
-  width: 42px;
-  box-sizing: border-box;
-  left: auto;
-  right: 6px;
-  border-color: transparent;
-  box-shadow: none;
+.message-navigator:not(.is-compact) .kind-system span {
+  width: 6px;
+  height: 6px;
   background: transparent;
-  backdrop-filter: none;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  transform: rotate(45deg);
 }
-.message-navigator.is-compact::before {
-  content: none;
+.navigation-point.kind-compression span {
+  width: 14px;
+  height: 6px;
+  border-block: 2px solid currentColor;
+  background: transparent;
+  border-radius: 0;
 }
-.message-navigator.is-compact:not(:hover, :has(:focus-visible)) {
+.navigation-point.is-disabled span {
+  opacity: 0.25;
+}
+.navigation-point.active {
+  color: var(--primary-color);
+}
+.navigation-point.active span {
+  opacity: 1;
+}
+.navigation-point:is(:hover, :focus-visible) {
+  background: var(--hover-bg);
+  outline: 1px solid var(--border-color);
+  outline-offset: -1px;
+}
+.navigation-point:is(:hover, :focus-visible) span {
+  opacity: 1;
+}
+.navigation-point.is-disabled:is(.active, :hover, :focus-visible) span {
+  opacity: 0.55;
+}
+.message-navigator:not(:hover, :focus-within) {
   pointer-events: none;
 }
-.message-navigator.is-compact:not(:hover, :has(:focus-visible))
+.message-navigator:not(:hover, :focus-within)
   :is(.nav-button, .message-counter) {
   visibility: hidden;
 }
-.message-navigator.is-compact:not(:hover, :has(:focus-visible)) .question-points {
+.message-navigator:not(:hover, :focus-within) .navigation-points {
   scrollbar-color: transparent transparent;
 }
-.message-navigator.is-compact:is(:hover, :has(:focus-visible)) {
-  opacity: 1;
+.message-navigator:is(:hover, :focus-within) {
   background: var(--card-bg);
   border-color: var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
@@ -329,7 +512,9 @@ watch(
 
 .message-navigator {
   position: absolute;
-  left: -50px;
+  width: 42px;
+  box-sizing: border-box;
+  right: 6px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 20;
@@ -340,44 +525,17 @@ watch(
   gap: 6px;
   padding: 8px 6px;
 
-  background: var(--el-bg-color);
-  border: var(--border-width) solid var(--border-color);
+  border: var(--border-width) solid transparent;
   border-radius: 16px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  background: transparent;
 
   user-select: none;
-  backdrop-filter: blur(var(--ui-blur));
-  background: color-mix(in srgb, var(--el-bg-color) 90%, transparent);
 
   /* 平滑过渡 */
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-
-  /* 收起状态半透明 */
-  opacity: 0.5;
-
-  /* 防止滚动时布局抖动 */
-  will-change: left, opacity;
+  transition:
+    background-color 0.2s,
+    border-color 0.2s;
   contain: layout style;
-}
-
-/* 触发范围的伪元素 */
-.message-navigator::before {
-  content: "";
-  position: absolute;
-  top: -40px;
-  bottom: -40px;
-  left: -10px;
-  right: -40px;
-  z-index: -1;
-  pointer-events: auto;
-  /* 调试用：取消注释可以看到触发区域 */
-  /* background: rgba(255, 0, 0, 0.1); */
-}
-
-/* 展开状态 */
-.message-navigator:not(.is-compact):is(:hover, :focus-within) {
-  left: 10px;
-  opacity: 1;
 }
 
 /* 导航按钮 */

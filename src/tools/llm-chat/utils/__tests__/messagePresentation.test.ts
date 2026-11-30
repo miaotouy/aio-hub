@@ -1,7 +1,10 @@
 import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
-import { projectMessagePresentation } from "../messagePresentation";
+import {
+  foldMessageNavigation,
+  projectMessagePresentation,
+} from "../messagePresentation";
 function node(
   id: string,
   role: ChatMessageNode["role"],
@@ -131,6 +134,96 @@ describe("message presentation", () => {
     expect(p.groups[0].members).toHaveLength(2);
     expect(p.navigationPoints.map((n) => n.anchorNodeId)).toEqual(["u"]);
     expect(p.navigationByNodeId.get("u2")).toBe(0);
+  });
+
+  it("restores successive compression layers in order, including history behind a hidden summary", () => {
+    const messages = [
+      node("u", "user", null),
+      node("a", "assistant", "u"),
+      node("old", "system", "a", {
+        isCompressionNode: true,
+        compressedNodeIds: ["u", "a"],
+        originalMessageCount: 2,
+      }),
+      node("u2", "user", "old"),
+      node("a2", "assistant", "u2"),
+      node("new", "system", "a2", {
+        isCompressionNode: true,
+        compressedNodeIds: ["old", "u2", "a2"],
+        originalMessageCount: 3,
+      }),
+      node("u3", "user", "new"),
+    ];
+    for (const compact of [true, false]) {
+      const p = projectMessagePresentation(messages, compact);
+      const fold = (...crossed: string[]) =>
+        foldMessageNavigation(p.navigationPoints, new Set(crossed));
+      const ids = (...crossed: string[]) =>
+        fold(...crossed).points.map((point) => point.id);
+      expect(ids()).toEqual(["new", "u3"]);
+      expect(ids("old")).toEqual(["new", "u3"]);
+      expect(ids("new")).toEqual(
+        compact ? ["old", "u2", "new", "u3"] : ["old", "u2", "a2", "new", "u3"]
+      );
+      expect(ids("old", "new")).toEqual(
+        p.navigationPoints.map((point) => point.id)
+      );
+      expect(fold().indices[p.navigationByNodeId.get("a")!]).toBe(0);
+      expect(fold("new").indices[p.navigationByNodeId.get("a")!]).toBe(0);
+    }
+    messages[2].isEnabled = false;
+    const p = projectMessagePresentation(messages, true);
+    expect(
+      foldMessageNavigation(p.navigationPoints, new Set(["new"])).points.map(
+        (point) => point.id
+      )
+    ).toEqual(["u", "old", "u2", "new", "u3"]);
+    expect(
+      foldMessageNavigation(p.navigationPoints, new Set()).points.map(
+        (point) => point.id
+      )
+    ).toEqual(["u", "new", "u3"]);
+    expect(
+      p.navigationPoints.find((point) => point.id === "old")?.compression
+        ?.enabled
+    ).toBe(false);
+  });
+
+  it("folds by the anchor ID and retains question ownership across a summary in the middle of an answer", () => {
+    const messages = [
+      node("u", "user", null),
+      node("a", "assistant", "u"),
+      node("summary", "system", "a", {
+        isCompressionNode: true,
+        compressedNodeIds: ["u", "a"],
+        originalMessageCount: 17,
+      }),
+      node("tail", "assistant", "summary"),
+    ];
+    const p = projectMessagePresentation(messages, true);
+    expect(p.navigationByNodeId.get("tail")).toBe(
+      p.navigationByNodeId.get("u")
+    );
+    const folded = foldMessageNavigation(p.navigationPoints, new Set());
+    expect(folded.points.map((point) => point.id)).toEqual(["summary"]);
+    expect(folded.indices[p.navigationByNodeId.get("tail")!]).toBe(0);
+    expect(folded.points[0].label).toBe("上下文压缩 · 17 条消息");
+    messages[2].metadata!.compressedNodeIds = ["a"];
+    for (const compact of [true, false]) {
+      const presentation = projectMessagePresentation(messages, compact);
+      expect(
+        foldMessageNavigation(
+          presentation.navigationPoints,
+          new Set()
+        ).points.map((point) => point.id)
+      ).toEqual(compact ? ["u", "summary"] : ["u", "summary", "tail"]);
+      expect(
+        foldMessageNavigation(
+          presentation.navigationPoints,
+          new Set(["summary"])
+        ).points
+      ).toEqual(presentation.navigationPoints);
+    }
   });
 });
 

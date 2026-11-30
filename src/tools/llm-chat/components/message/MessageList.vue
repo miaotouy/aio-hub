@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import {
   ref,
+  shallowRef,
   watch,
   nextTick,
   computed,
@@ -55,6 +56,7 @@ import { useContextCompressor } from "../../composables/features/useContextCompr
 import MessageRow from "./MessageRow.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
+import { foldMessageNavigation } from "../../utils/messagePresentation";
 import type { Asset } from "@/types/asset-management";
 
 interface Props {
@@ -154,7 +156,19 @@ const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
   bubbleLayout,
   computed(() => settings.value.uiPreferences.navigatorPreviewLength)
 );
-const navigationPoints = computed(() => presentation.value.navigationPoints);
+const crossedCompressionIds = shallowRef<ReadonlySet<string>>(new Set());
+const navigation = computed(() =>
+  foldMessageNavigation(
+    presentation.value.navigationPoints,
+    crossedCompressionIds.value
+  )
+);
+const navigationPoints = computed(() => navigation.value.points);
+const compressionPoints = computed(() =>
+  presentation.value.navigationPoints.filter(
+    (point) => point.compression?.enabled
+  )
+);
 const navigationIndex = ref(0);
 const selectedSegment = ref<string>();
 function clearSegmentOnBackground(event: MouseEvent) {
@@ -385,21 +399,25 @@ function getMessageSlot(id: string): Element | undefined {
   return row && messagesInnerContainer.value?.children[row.index];
 }
 
-// 导航点沿消息顺序排列，二分统计位于对齐线之前的导航点。
-function countNavigationPointsBefore(isBefore: (top: number) => boolean) {
-  const points = navigationPoints.value;
-  let low = 0;
-  let high = points.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    const slot = getMessageSlot(points[mid].anchorNodeId);
-    if (slot && isBefore(slot.getBoundingClientRect().top)) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
-
 const MESSAGE_NAVIGATION_OFFSET = 120;
+
+function updateCompressionCrossings(referenceY: number, atBottom: boolean) {
+  const crossed = new Set<string>();
+  if (!atBottom) {
+    for (const point of compressionPoints.value) {
+      const slot = getMessageSlot(point.anchorNodeId);
+      if (slot && slot.getBoundingClientRect().top > referenceY)
+        crossed.add(point.id);
+    }
+  }
+  const previous = crossedCompressionIds.value;
+  if (
+    previous.size !== crossed.size ||
+    [...crossed].some((id) => !previous.has(id))
+  ) {
+    crossedCompressionIds.value = crossed;
+  }
+}
 
 // 滚动到指定消息
 const scrollToMessageId = (id: string) => {
@@ -414,22 +432,12 @@ function scrollToNavigation(direction: "next" | "prev") {
   pauseFollowing();
   const container = messagesContainer.value;
   if (!container) return;
-  if (isCompactMode.value) {
-    const index =
-      Math.max(0, navigationIndex.value - 1) + (direction === "next" ? 1 : -1);
-    const point = navigationPoints.value[Math.max(0, index)];
-    if (point) scrollToMessageId(point.anchorNodeId);
-    else if (direction === "next") scrollToEnd();
-    return;
-  }
-  const line =
-    container.getBoundingClientRect().top + MESSAGE_NAVIGATION_OFFSET;
   const index =
-    direction === "next"
-      ? countNavigationPointsBefore((top) => top <= line + 2)
-      : countNavigationPointsBefore((top) => top < line - 2) - 1;
+    Math.max(0, navigationIndex.value - 1) + (direction === "next" ? 1 : -1);
   const point = navigationPoints.value[index];
   if (point) scrollToMessageId(point.anchorNodeId);
+  else if (direction === "next") scrollToEnd();
+  else scrollToTop();
 }
 const scrollToNext = () => scrollToNavigation("next");
 const scrollToPrev = () => scrollToNavigation("prev");
@@ -439,9 +447,17 @@ const updateVisibleIndex = () => {
   if (!messagesContainer.value || props.messages.length === 0) {
     currentVisibleIndex.value = 0;
     navigationIndex.value = 0;
+    if (crossedCompressionIds.value.size)
+      crossedCompressionIds.value = new Set();
     rememberReadingAnchor(null);
     return;
   }
+  const container = messagesContainer.value;
+  const containerRect = container.getBoundingClientRect();
+  const referenceY = containerRect.top + MESSAGE_NAVIGATION_OFFSET + 2;
+  const atBottom =
+    container.scrollHeight - container.clientHeight - container.scrollTop <= 2;
+  updateCompressionCrossings(referenceY, atBottom);
   if (
     isNearBottom.value &&
     shouldStickToBottom.value &&
@@ -453,7 +469,6 @@ const updateVisibleIndex = () => {
     return;
   }
 
-  const containerRect = messagesContainer.value.getBoundingClientRect();
   const slots = messagesInnerContainer.value?.children;
   if (!slots?.length) return;
   const centerY = containerRect.top + containerRect.height / 2;
@@ -469,16 +484,22 @@ const updateVisibleIndex = () => {
   currentVisibleIndex.value = isNearBottom.value
     ? props.messages.length
     : low + 1;
-  // Active question follows the same alignment line as clicking a navigation point.
-  const referenceY = containerRect.top + MESSAGE_NAVIGATION_OFFSET + 2;
-  navigationIndex.value = navigationPoints.value.length
-    ? messagesContainer.value.scrollHeight -
-        messagesContainer.value.clientHeight -
-        messagesContainer.value.scrollTop <=
-      2
+  // 用源节点归属找当前刻度，覆盖摘要从问答中间切开的情况。
+  let lineLow = 0;
+  let lineHigh = slots.length;
+  while (lineLow < lineHigh) {
+    const mid = (lineLow + lineHigh) >>> 1;
+    if (slots[mid].getBoundingClientRect().top <= referenceY) lineLow = mid + 1;
+    else lineHigh = mid;
+  }
+  const lineMessage = props.messages[Math.max(0, lineLow - 1)];
+  const baseIndex =
+    lineMessage && presentation.value.navigationByNodeId.get(lineMessage.id);
+  navigationIndex.value = !navigationPoints.value.length
+    ? 0
+    : atBottom
       ? navigationPoints.value.length
-      : Math.max(1, countNavigationPointsBefore((top) => top <= referenceY))
-    : 0;
+      : (baseIndex === undefined ? 0 : navigation.value.indices[baseIndex]) + 1;
   const message = props.messages[low];
   if (message) {
     rememberReadingAnchor({
@@ -489,13 +510,17 @@ const updateVisibleIndex = () => {
 };
 
 watch(
-  [isCompactMode, () => navigationPoints.value.length],
+  isCompactMode,
   () => {
     preserveReadingPosition();
     nextTick(updateVisibleIndex);
   },
   { flush: "pre" }
 );
+watch(navigationPoints, () => nextTick(updateVisibleIndex), { flush: "post" });
+watch(viewSessionId, () => {
+  crossedCompressionIds.value = new Set();
+});
 
 // 滚动事件处理
 const onScroll = () => {
@@ -796,7 +821,14 @@ defineExpose({
 </script>
 
 <template>
-  <div class="message-list-container" :class="{ 'is-compact': isCompactMode }">
+  <div
+    class="message-list-container"
+    :class="{
+      'is-compact': isCompactMode,
+      'has-navigator':
+        settings.uiPreferences.showMessageNavigator && !screenshotMode,
+    }"
+  >
     <div
       ref="messagesContainer"
       class="message-list"
@@ -897,7 +929,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.message-list-container.is-compact .message-list {
+.message-list-container.has-navigator .message-list {
   padding-right: 56px;
 }
 

@@ -1709,7 +1709,6 @@ defineExpose({
 }
 
 .tool-call-message.compact-tool {
-  padding: var(--message-segment-padding, 4px) 16px;
   margin-block: 0;
 }
 .compact-tool::after {

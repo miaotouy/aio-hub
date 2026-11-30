@@ -126,7 +126,6 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--header-outside-gap, 4px);
   min-width: 0;
   width: fit-content;
 }
@@ -143,9 +142,9 @@
   width: fit-content;
 }
 
-/* 外置 header：解除内置 margin-bottom，避免 gap 重复；缩小尺寸感 */
+/* 外置消息头与气泡之间的距离由头部间距设置控制。 */
 .chat-message-rows.mode-bubble .message-body > .external-header {
-  margin-bottom: 0;
+  margin-bottom: var(--header-outside-gap, 4px);
   max-width: 100%;
   /* 让 header 自身右对齐时，header-right 不要被 margin-left:auto 推远 */
   padding: 0 4px;
@@ -317,8 +316,9 @@
 
 /* 保留逐条测高与截图的行宿主，用每段相接的外沿拼出连续卡片。 */
 .chat-message-rows {
+  --message-frame-padding: 16px;
   --message-summary-height: 26px;
-  --message-segment-padding: 4px;
+  --message-segment-gap: 8px;
 }
 .chat-message-rows .is-continuous .segment-surface {
   display: flow-root;
@@ -345,7 +345,7 @@
   pointer-events: none;
 }
 .segment-statistics {
-  padding: 0 16px 6px;
+  padding-block: 4px 6px;
   color: var(--text-color-light);
   font-size: 12px;
 }
@@ -363,22 +363,32 @@
 .chat-message-rows.avatar-outside .grouped-segment.group-start .message-body {
   min-height: var(--avatar-outside-size);
 }
-.chat-message-rows .grouped-segment .segment-surface {
-  flex-grow: 1;
-  width: 100%;
+/* 每行保留自己的测高宿主；只有消息组的首尾绘制上下边框并留出内边距。 */
+.chat-message-rows .compact-frame {
   box-sizing: border-box;
   border-inline: var(--border-width) solid var(--border-color);
+  padding-inline: var(--message-frame-padding);
 }
-.grouped-segment.group-start .segment-surface {
+.group-start .compact-frame {
   border-top: var(--border-width) solid var(--border-color);
+  padding-top: var(--message-frame-padding);
+}
+.group-end .compact-frame {
+  padding-bottom: var(--message-frame-padding);
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.grouped-segment .compact-frame {
+  flex-grow: 1;
+  width: 100%;
+}
+.grouped-segment.group-start .compact-frame {
   border-radius: var(--segment-radius) var(--segment-radius) 0 0;
 }
-.grouped-segment.group-start .segment-surface:not(:has(> .compact-header)) {
-  padding-top: 8px;
-}
-.grouped-segment.group-end .segment-surface {
-  border-bottom: var(--border-width) solid var(--border-color);
+.grouped-segment.group-end .compact-frame {
   border-radius: 0 0 var(--segment-radius) var(--segment-radius);
+}
+.grouped-segment:not(.group-start) .segment-content {
+  margin-top: var(--message-segment-gap);
 }
 .chat-message-rows .grouped-segment .segment-content {
   display: flow-root;
@@ -389,23 +399,10 @@
   width: 100%;
 }
 .chat-message-rows .compact-header {
-  margin: 0 16px 4px;
+  margin: 0 0 var(--message-segment-gap);
 }
-.mode-bubble .segment-surface > .compact-header {
-  padding-top: 8px;
-}
-/* 外框负责首尾留白，中间正文与工具继续沿用相同的行距。 */
-.mode-card .is-continuous.group-start .segment-surface:has(> .compact-header) {
-  padding-top: 16px;
-}
-.mode-card .is-continuous.group-end:is(.grouped-segment, :has(.compact-header)) .segment-surface {
-  padding-bottom: 12px;
-}
-.is-continuous:not(.grouped-segment) .segment-surface:has(> .compact-header) {
-  border: var(--border-width) solid var(--border-color);
-}
-.is-continuous:not(.grouped-segment) .segment-surface:has(> .compact-header):is(:hover, :has(:focus-visible))::before,
-.is-continuous.text-selected:not(.grouped-segment) .segment-surface::before {
+.is-continuous:not(.grouped-segment) .message-body:is(:hover, :has(:focus-visible)) > .compact-frame::before,
+.is-continuous.text-selected:not(.grouped-segment) .compact-frame::before {
   content: "";
   position: absolute;
   inset: calc(-1 * var(--border-width));
@@ -414,49 +411,31 @@
   border-radius: inherit;
   pointer-events: none;
 }
-.segment-surface:has(> .compact-header):has(.is-live-greeting) {
+.compact-frame:has(.is-live-greeting) {
   border-style: dashed;
   border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color));
 }
 .segment-surface:has(.chat-message.is-disabled) > .compact-header {
   opacity: 0.5;
 }
-.segment-surface:has(> .compact-header) .message-surface::after {
+.compact-frame .message-surface::after {
   display: none;
 }
-.chat-message-rows .is-continuous .message-surface {
-  padding: var(--message-segment-padding) 16px;
+.chat-message-rows .compact-frame :is(.message-surface, .compact-tool) {
+  padding: 0;
+}
+.compact-frame .message-surface {
   box-sizing: border-box;
-  min-height: calc(var(--message-summary-height) + 2 * var(--message-segment-padding));
+  min-height: var(--message-summary-height);
   align-content: center;
 }
 .chat-message-rows .is-continuous .message-content {
   margin-block: 0;
 }
-/* 单独的折叠思考行沿用组背景。原生推理和富文本思考标签都按实际展开状态排版。 */
-.is-continuous .message-surface:has(.original-column .llm-think-node.is-collapsed):not(:has(
-  .original-column > :not(.llm-think-node.is-collapsed, .rich-text-renderer, .streaming-indicator),
-  .original-column > .rich-text-renderer > :not(.llm-think-node.is-collapsed),
-  .attachments-section, .translation-column, .error-info, .diagnostic-info
-)) {
-  padding-block: var(--message-segment-padding, 4px);
-
-  > .message-background-container {
-    display: none;
-  }
-
-  .message-content {
-    margin-block: 0;
-  }
-}
-.chat-message-rows .grouped-segment .message-surface::after,
-.chat-message-rows .grouped-segment .tool-call-message::after {
-  display: none;
-}
 .interactive-segment .segment-content::after {
   content: "";
   position: absolute;
-  inset: 0 6px;
+  inset: 0;
   pointer-events: none;
   z-index: 2;
 }
@@ -500,11 +479,18 @@
 }
 .mode-card .group-footer-row > .group-toolbar {
   margin-inline-start: auto;
-  padding-inline: 12px;
   max-width: 100%;
 }
 .mode-bubble .message-body > .group-toolbar {
+  margin-top: var(--header-outside-gap, 4px);
   width: 100%;
+}
+.message-body:is(:hover, :has(:focus-visible, .has-open-popover)) > .menubar-wrapper {
+  opacity: 1;
+}
+.message-body:is(:hover, :has(:focus-visible, .has-open-popover)) > .menubar-wrapper > *,
+.message-body:hover > .menubar-wrapper::before {
+  pointer-events: auto;
 }
 .group-toolbar {
   min-width: 0;

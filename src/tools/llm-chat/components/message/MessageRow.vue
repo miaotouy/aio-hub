@@ -71,6 +71,14 @@ const hideSegmentDetails = computed(
   () => interactive.value && !props.presentation.last && !props.segmentSelected
 );
 const footerToolbar = shallowRef<HTMLElement | null>(null);
+const messageBody = shallowRef<HTMLElement | null>(null);
+const compactFrame = computed(
+  () =>
+    props.bubbleLayout.continuous && !props.message.metadata?.isCompressionNode
+);
+const toolbarTarget = computed(() =>
+  compactFrame.value && !grouped.value ? messageBody.value : footerToolbar.value
+);
 const sharedHeader = computed(() => grouped.value && !props.presentation.first);
 const compactHeader = computed(
   () =>
@@ -222,7 +230,11 @@ const common = computed(() => ({
       :message="message"
       :size="bubbleLayout.avatarSize"
     />
-    <div class="message-body" :class="{ 'has-external-header': outsideHeader }">
+    <div
+      ref="messageBody"
+      class="message-body"
+      :class="{ 'has-external-header': outsideHeader }"
+    >
       <MessageHeader
         v-if="outsideHeader && !sharedHeader"
         class="external-header"
@@ -233,7 +245,7 @@ const common = computed(() => ({
         :screenshot-mode="screenshotMode"
         :readonly="readonly"
       />
-      <div class="segment-surface">
+      <div class="segment-surface" :class="{ 'compact-frame': compactFrame }">
         <div
           v-if="grouped"
           class="segment-backdrop segment-tint message-background-container"
@@ -279,7 +291,7 @@ const common = computed(() => ({
             ref="content"
             v-else-if="message.role === 'tool'"
             v-bind="common"
-            :toolbar-target="footerToolbar"
+            :toolbar-target="toolbarTarget"
             :siblings="siblingInfo.siblings"
             :current-sibling-index="siblingInfo.currentIndex"
             :hide-statistics="grouped"
@@ -293,7 +305,7 @@ const common = computed(() => ({
             :siblings="siblingInfo.siblings"
             :current-sibling-index="siblingInfo.currentIndex"
             :is-compressed="compressed"
-            :toolbar-target="footerToolbar"
+            :toolbar-target="toolbarTarget"
             :hide-header="hideHeader"
             :hide-diagnostics="hideSegmentDetails"
             :hide-header-avatar="hideHeaderAvatar"
@@ -344,7 +356,7 @@ const common = computed(() => ({
   display: contents;
 }
 .segment-status {
-  padding: 2px 16px;
+  padding-block: 2px;
   font-size: 12px;
   color: var(--text-color-light);
 }

@@ -117,7 +117,7 @@ const latest = computed(() => {
 </template>
 <style scoped>
 .message-group-footer {
-  padding: 6px 16px;
+  padding-top: 6px;
   color: var(--text-color-light);
   font-size: 12px;
 }

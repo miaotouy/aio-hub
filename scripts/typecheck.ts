@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import { createRequire } from "node:module";
+import { existsSync, rmSync } from "node:fs";
+import { parseCommandLine } from "typescript";
 
 const require = createRequire(import.meta.url);
 
@@ -24,13 +26,29 @@ if (!/--max[-_]old[-_]space[-_]size(?:=|\s)/.test(env.NODE_OPTIONS ?? "")) {
   ).trim();
 }
 
-const child = Bun.spawn(
-  ["node", require.resolve("vue-tsc/bin/vue-tsc.js"), ...process.argv.slice(2)],
-  {
-    env,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
+export async function runTypecheck(args: string[]): Promise<number> {
+  const { options } = parseCommandLine(args);
+  const cache = options.incremental ? options.tsBuildInfoFile : undefined;
+  const hadCache = !!cache && existsSync(cache);
+  const run = () =>
+    Bun.spawn(["node", require.resolve("vue-tsc/bin/vue-tsc.js"), ...args], {
+      env,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }).exited;
+
+  let exitCode = await run();
+  // Cached Vue template diagnostics can survive even when a clean check passes.
+  // Rebuild an existing cache once; fresh failures and interruptions exit directly.
+  if (cache && hadCache && (exitCode === 1 || exitCode === 2)) {
+    console.warn("[Typecheck] 增量检查失败，正在清理类型缓存并重新检查一次…");
+    rmSync(cache, { force: true });
+    exitCode = await run();
   }
-);
-process.exit(await child.exited);
+  return exitCode;
+}
+
+if (import.meta.main) {
+  process.exit(await runTypecheck(process.argv.slice(2)));
+}

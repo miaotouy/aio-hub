@@ -48,7 +48,7 @@ bun run dev:static:watch
 
 ### 本地构建提速
 
-`bun run build:tsc` 使用增量类型检查，缓存保存到已忽略的 `.tmp/typecheck/vue-tsc.tsbuildinfo`。`bun run build` 及桌面构建会复用这份缓存，检查范围保持原样。首次运行会生成缓存，后续根据源码和配置变化更新检查结果；需要重新生成缓存时可删除该文件。
+`bun run build:tsc` 使用增量类型检查，缓存保存到已忽略的 `.tmp/typecheck/vue-tsc.tsbuildinfo`。`bun run build` 及桌面构建会复用这份缓存，检查范围保持原样。首次运行会生成缓存，后续根据源码和配置变化更新检查结果。复用已有缓存时若检查报错，脚本会自动删除该缓存并重新检查一次，以重查结果决定构建是否继续；这次重查会增加检查耗时。首次检查和中断直接返回结果。
 
 `bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，在 `src-tauri/target/release/portable/` 导出 EXE、后台运行时、内置资源和 `portable.flag`。移动便携版时请一起复制整个目录。需要安装包时使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
 

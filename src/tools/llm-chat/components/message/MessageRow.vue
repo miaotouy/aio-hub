@@ -67,6 +67,9 @@ const grouped = computed(
 const interactive = computed(
   () => grouped.value && !props.readonly && !props.screenshotMode
 );
+const hideSegmentDetails = computed(
+  () => interactive.value && !props.presentation.last && !props.segmentSelected
+);
 const footerToolbar = shallowRef<HTMLElement | null>(null);
 const sharedHeader = computed(() => grouped.value && !props.presentation.first);
 const compactHeader = computed(
@@ -126,14 +129,28 @@ function openSegmentMenu(event: MouseEvent | KeyboardEvent) {
     emit("select-segment", props.message.id);
   }
 }
-const groupStatusMessage = computed(() =>
-  grouped.value && props.presentation.first
-    ? props.group.activityNode
-    : undefined
-);
-const localStatus = computed(() =>
-  sharedHeader.value ? getMessageStatusPresentation(props.message) : null
-);
+const groupStatusMessage = computed(() => {
+  if (!grouped.value || !props.presentation.first) return undefined;
+  if (props.group.activityNode) return props.group.activityNode;
+  if (
+    hideSegmentDetails.value ||
+    (interactive.value &&
+      (props.message.metadata?.error || props.message.metadata?.emptyResponseDiagnostic))
+  ) return null;
+  return undefined;
+});
+const localStatus = computed(() => {
+  if (!sharedHeader.value || props.screenshotMode) return null;
+  const status = getMessageStatusPresentation(props.message);
+  if (
+    interactive.value &&
+    (status?.status === "error" || status?.status === "abnormal") &&
+    (hideSegmentDetails.value || (props.message.role !== "tool" && status.detail))
+  ) {
+    return null;
+  }
+  return status;
+});
 const forwardedActions = computed(() => {
   const actions = props.actions ?? {};
   const compression = new Set([
@@ -230,12 +247,15 @@ const common = computed(() => ({
         />
         <div
           class="segment-content"
+          :tabindex="interactive ? 0 : undefined"
+          @keydown.enter.self="interactive && emit('select-segment', message.id)"
+          @keydown.space.self.prevent="interactive && emit('select-segment', message.id)"
           @click="selectSegment"
           @contextmenu="openSegmentMenu"
           @keydown="openSegmentMenu"
         >
           <div
-            v-if="localStatus && !screenshotMode"
+            v-if="localStatus"
             class="segment-status"
             :title="localStatus.detail"
             role="status"
@@ -267,6 +287,7 @@ const common = computed(() => ({
             :is-compressed="compressed"
             :toolbar-target="footerToolbar"
             :hide-header="hideHeader"
+            :hide-diagnostics="hideSegmentDetails"
             :hide-header-avatar="hideHeaderAvatar"
             :inline-status="bubbleLayout.mode === 'bubble'"
             :hide-statistics="grouped"

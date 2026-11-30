@@ -373,6 +373,9 @@
   border-top: var(--border-width) solid var(--border-color);
   border-radius: var(--segment-radius) var(--segment-radius) 0 0;
 }
+.grouped-segment.group-start .segment-surface:not(:has(> .compact-header)) {
+  padding-top: 8px;
+}
 .grouped-segment.group-end .segment-surface {
   border-bottom: var(--border-width) solid var(--border-color);
   border-radius: 0 0 var(--segment-radius) var(--segment-radius);
@@ -429,6 +432,12 @@
 }
 .chat-message-rows .is-continuous .message-content {
   margin-block: 0;
+}
+.chat-message-rows .is-continuous .vcp-tool-node {
+  margin-block: var(--message-segment-padding);
+}
+.chat-message-rows .is-continuous .vcp-header {
+  padding-block: 2px;
 }
 /* 单独的折叠思考行沿用组背景。原生推理和富文本思考标签都按实际展开状态排版。 */
 .message-surface:has(.original-column .llm-think-node.is-collapsed):not(:has(

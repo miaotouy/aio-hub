@@ -135,6 +135,7 @@ const macroProcessor = new MacroProcessor();
 
 interface Props {
   hideStatistics?: boolean;
+  hideDiagnostics?: boolean;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   message: ChatMessageNode;
@@ -1162,12 +1163,17 @@ useMessageHeightSource(
 
 // 元数据响应式提取，确保异步更新能被触发
 const messageMetadata = computed(() => props.message.metadata);
+const errorMessage = computed(() =>
+  props.hideDiagnostics ? undefined : messageMetadata.value?.error
+);
+const emptyResponseDiagnostic = computed(() =>
+  props.hideDiagnostics
+    ? undefined
+    : messageMetadata.value?.emptyResponseDiagnostic
+);
 const showMeta = computed(() => {
   if (props.hideStatistics)
-    return (
-      !!messageMetadata.value?.error ||
-      !!messageMetadata.value?.emptyResponseDiagnostic
-    );
+    return !!(errorMessage.value || emptyResponseDiagnostic.value);
   const performance =
     props.message.role === "assistant" &&
     props.message.status === "complete" &&
@@ -1188,14 +1194,10 @@ const showMeta = computed(() => {
   if (!metadata) return false;
   return (
     (showToken && (!!metadata.usage || metadata.contentTokens !== undefined)) ||
-    !!metadata.error ||
-    !!metadata.emptyResponseDiagnostic
+    !!errorMessage.value ||
+    !!emptyResponseDiagnostic.value
   );
 });
-const errorMessage = computed(() => messageMetadata.value?.error);
-const emptyResponseDiagnostic = computed(
-  () => messageMetadata.value?.emptyResponseDiagnostic
-);
 
 const attachmentCharCount = useAttachmentCharacterCount(
   () => ({
@@ -1594,7 +1596,11 @@ reportMessageCharacterCount(() => props.message.id, charCount);
     </div>
 
     <!-- 元数据 -->
-    <div v-if="showMeta" class="message-meta">
+    <div
+      v-if="showMeta"
+      class="message-meta"
+      :class="{ 'compact-diagnostics': hideStatistics }"
+    >
       <MessageStatistics
         v-if="!hideStatistics"
         :message="message"
@@ -1790,6 +1796,22 @@ reportMessageCharacterCount(() => props.message.id, charCount);
   padding-top: 8px;
   border-top: var(--border-width) solid var(--border-color);
   font-size: 12px;
+}
+
+.message-meta.compact-diagnostics {
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+}
+.is-status-only .compact-diagnostics {
+  margin-top: 0;
+}
+.compact-diagnostics :is(.error-info, .diagnostic-info) {
+  margin-top: 2px;
+}
+.compact-diagnostics :is(.error-text, .diagnostic-text) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .error-info {

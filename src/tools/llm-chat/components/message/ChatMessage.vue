@@ -48,6 +48,7 @@ import { resolveMessageDisplayStatus } from "../../../../shared/chat/message-sta
 interface Props {
   continuous?: boolean;
   hideStatistics?: boolean;
+  hideDiagnostics?: boolean;
   compactActions?: boolean;
   toolbarTarget?: HTMLElement | null;
   sessionIndex: ChatSessionIndex | null;
@@ -347,6 +348,7 @@ defineExpose({
           :rich-text-style-options="richTextStyleOptions"
           :message-depth="messageDepth"
           :hide-statistics="hideStatistics"
+          :hide-diagnostics="hideDiagnostics"
           :screenshot-mode="props.screenshotMode"
           :readonly="isSessionReadOnly"
           @save-edit="saveEdit"

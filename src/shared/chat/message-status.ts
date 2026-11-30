@@ -32,6 +32,7 @@ export function resolveMessageDisplayStatus(
 ): MessageDisplayStatus | null {
   const rawStatus = message.status as string;
   const metadata = message.metadata;
+  if (message.status === "error") return "error";
 
   if (
     metadata?.isQueued === true ||
@@ -42,19 +43,12 @@ export function resolveMessageDisplayStatus(
   }
 
   const hasPendingToolApproval =
-    metadata?.toolCalls?.some(
-      (toolCall) => toolCall.status === "awaiting_approval"
-    ) ||
-    metadata?.toolCallsRequested?.some(
-      (toolCall) => toolCall.status === "awaiting_approval"
-    );
+    message.role === "tool" &&
+    message.status === "generating" &&
+    metadata?.toolCalls?.some((call) => call.status === "awaiting_approval");
 
   if (message.status === "waiting" || hasPendingToolApproval) {
     return "waiting";
-  }
-
-  if (message.status === "error") {
-    return "error";
   }
 
   if (message.status === "generating") {

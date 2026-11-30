@@ -3,6 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   BackendGenerationObserver,
+  generationControlNode,
   type GenerationOutput,
 } from "../backendGenerationObserver";
 import type {
@@ -67,6 +68,7 @@ function fixture() {
   };
   const ports = {
     loaded: () => true,
+    sessionNodes: () => undefined,
     needsProjection: vi.fn(() => false),
     ownership: vi.fn(),
     vcpInputTokens: vi.fn(),
@@ -202,6 +204,34 @@ it("shares observers across rediscovery and keeps cancellation separate from obs
   );
 });
 
+it("moves stop from an executing Knowledge tool to the reply, and removes it after settlement", () => {
+  const task = {
+    ...run(),
+    nodeIds: ["knowledge", "assistant"],
+    preparationNodeIds: ["knowledge"],
+  };
+  const knowledge = {
+    id: "knowledge",
+    parentId: "question",
+    childrenIds: ["assistant"],
+    role: "tool" as const,
+    status: "generating" as const,
+    content: [],
+  };
+  expect(generationControlNode(task, { knowledge })).toBe("knowledge");
+  expect(
+    generationControlNode(task, {
+      knowledge: { ...knowledge, status: "complete" },
+    })
+  ).toBe("assistant");
+  expect(
+    generationControlNode({ ...task, status: "completed" })
+  ).toBeUndefined();
+  expect(
+    generationControlNode({ ...task, status: "queued", awaitingStart: true })
+  ).toBeUndefined();
+});
+
 it("keeps durable ownership and refreshes an older waiting node when its run has just finished", async () => {
   const { client, ports, observer } = fixture(),
     response = deferred<ChatGenerationRead>();
@@ -219,6 +249,23 @@ it("keeps durable ownership and refreshes an older waiting node when its run has
     expect.any(AbortSignal)
   );
   expect(ports.settled).toHaveBeenCalledOnce();
+});
+
+it("ignores a completed loop segment on stop and keeps the parallel branch running", async () => {
+  const { client, observer } = fixture();
+  const loop = { ...run(), nodeIds: ["assistant", "tool", "follow-up"] };
+  const sibling = { ...run(), id: "sibling-run", nodeIds: ["sibling"] };
+  client.list.mockResolvedValue([loop, sibling]);
+  const pending = deferred<ChatGenerationRead>();
+  client.read.mockReturnValue(pending.promise);
+  await observer.attach("session");
+  expect(observer.ownsNode("tool")).toBe(true);
+  await observer.cancelNode("tool");
+  expect(client.cancel).not.toHaveBeenCalled();
+  await observer.cancelNode("follow-up");
+  expect(client.cancel).toHaveBeenCalledExactlyOnceWith(loop.id);
+  observer.stop();
+  pending.resolve(read("completed"));
 });
 
 it("wakes a watched run without projecting an unchanged page, including a hint during a read", async () => {

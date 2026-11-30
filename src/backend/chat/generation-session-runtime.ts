@@ -914,11 +914,17 @@ export class ChatGenerationSessionRuntime {
           if (!node || node.status === "complete") continue;
           if (["waiting", "generating", "queued"].includes(node.status ?? "")) {
             node.status = status === "completed" ? "complete" : "error";
+            if (node.metadata) delete node.metadata.isQueued;
             if (status !== "completed")
               (node.metadata ??= {}).error = error ?? "已取消";
           }
           if (status !== "completed")
-            settleGenerationToolCalls(node, status, error ?? "已取消");
+            settleGenerationToolCalls(
+              node,
+              status,
+              error ?? "已取消",
+              node.parentId ? draft.nodes[node.parentId] : undefined
+            );
         }
         await this.save(lane, draft, status, error);
       } catch (failure) {

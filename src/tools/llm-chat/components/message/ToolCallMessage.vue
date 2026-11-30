@@ -57,7 +57,6 @@ import {
 } from "lucide-vue-next";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { customMessage } from "@/utils/customMessage";
@@ -111,7 +110,6 @@ interface Props {
   llmThinkRules?: LlmThinkRule[];
   richTextStyleOptions?: RichTextRendererStyleOptions;
   buttonVisibility?: ButtonVisibility;
-  isSending?: boolean;
   /** 截图模式: 隐藏操作栏 / 预览按钮 / 异步任务操作, 强制展开 */
   screenshotMode?: boolean;
   /** 阻断任务控制与消息写操作，用于会话只读透视 */
@@ -146,7 +144,6 @@ const props = withDefaults(defineProps<Props>(), {
   messageDepth: 0,
   isEditing: false,
   isTranslating: false,
-  isSending: false,
   translationContent: "",
   screenshotMode: false,
   readonly: false,
@@ -167,7 +164,6 @@ const rendererSettingsProps = computed(() =>
   buildRichTextRendererSettings(settings.value.uiPreferences)
 );
 const agentStore = useAgentStore();
-const chatStore = useLlmChatStore();
 const userProfileStore = useUserProfileStore();
 const { copy } = useClipboard();
 const { translateText } = useTranslation();
@@ -806,10 +802,6 @@ const currentSiblingIndex = computed(() => {
     siblings.value.findIndex((s) => s.id === props.message.id)
   );
 });
-
-const isGenerating = computed(
-  () => props.isSending || chatStore.isNodeGenerating(props.message.id)
-);
 
 // 事件处理函数（对齐 ChatMessage.vue，避免模板中的隐式 any）
 const onRegenerate = (options?: { modelId?: string; profileId?: string }) => {
@@ -1513,7 +1505,6 @@ defineExpose({
             ref="toolbar"
             :compact="compactActions"
             :message="message"
-            :is-sending="isGenerating"
             :siblings="siblings"
             :current-sibling-index="currentSiblingIndex"
             :button-visibility="buttonVisibility"

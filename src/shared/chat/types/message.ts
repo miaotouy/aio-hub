@@ -457,6 +457,7 @@ export interface ChatMessageNode {
         | "awaiting_approval"
         | "executing"
         | "completed"
+        | "cancelled"
         | "denied"
         | "error";
       error?: string;

@@ -5,13 +5,19 @@ import type { ChatMessageNode } from "../../shared/chat/types/message";
 export function settleGenerationToolCalls(
   node: ChatMessageNode,
   status: "cancelled" | "interrupted" | "error",
-  reason: string
+  reason: string,
+  parent?: ChatMessageNode
 ) {
   if (node.role !== "tool") return;
-  for (const call of node.metadata?.toolCalls ?? []) {
+  for (const [index, call] of (node.metadata?.toolCalls ?? []).entries()) {
     if (!["pending", "executing", "awaiting_approval"].includes(call.status))
       continue;
     call.status = status === "cancelled" ? "cancelled" : "error";
+    const request = parent?.metadata?.toolCallsRequested?.[index];
+    if (request && request.requestId === call.requestId) {
+      request.status = call.status;
+      request.error = reason;
+    }
     call.resultMetadata = {
       ...call.resultMetadata,
       failureType: status.toUpperCase(),

@@ -67,13 +67,6 @@ export function useDetachedChatArea() {
     });
   };
 
-  const abortSending = () => {
-    logger.info("代理中止发送操作", { sessionId: store.currentSessionId });
-    return bus.requestAction("llm-chat:abort-sending", {
-      sessionId: store.currentSessionId,
-    });
-  };
-
   const regenerateLastMessage = (
     messageId: string,
     options?: { modelId?: string; profileId?: string }
@@ -157,11 +150,6 @@ export function useDetachedChatArea() {
     });
   };
 
-  const abortNode = (nodeId: string) => {
-    logger.info("代理中止节点生成操作", { nodeId });
-    return bus.requestAction("llm-chat:abort-node", { nodeId });
-  };
-
   const analyzeContext = (nodeId: string) => {
     logger.info("代理上下文分析操作", { nodeId });
     return bus.requestAction("llm-chat:analyze-context", { nodeId });
@@ -207,14 +195,13 @@ export function useDetachedChatArea() {
       import("../input/useChatInputManager").then(({ useChatInputManager }) =>
         useChatInputManager().clearContinuationModel()
       ),
-    abortSending,
     deleteMessage,
     regenerateLastMessage,
     switchSibling,
     toggleEnabled,
     editMessage,
     createBranch,
-    abortNode,
+    abortNode: store.abortNodeGeneration,
     analyzeContext,
   };
 }

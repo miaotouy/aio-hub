@@ -81,11 +81,7 @@ const isStreamingEnabled = computed(() => {
 
 const inputStore = useMessageInputStore();
 // 计算当前分支是否正在生成
-const isCurrentBranchGenerating = computed(() => {
-  const detail = chatStore.currentSessionDetail;
-  if (!detail || !detail.activeLeafId) return false;
-  return chatStore.isNodeGenerating(detail.activeLeafId);
-});
+const isCurrentBranchGenerating = computed(() => !!chatStore.currentBranchGenerationNodeId);
 
 // 切换流式输出模式
 const toggleStreaming = () => {
@@ -102,7 +98,6 @@ const toggleStreaming = () => {
 
 interface Props {
   disabled: boolean;
-  isSending: boolean;
   isDetached?: boolean; // 是否在悬浮窗中
   /** 聊天搜索面板是否打开；由 ChatArea 提供 */
   searchOpen?: boolean;
@@ -124,7 +119,7 @@ interface Emits {
       disableMacroParsing?: boolean;
     }
   ): void;
-  (e: "abort"): void;
+  (e: "abort", nodeId: string): void;
   (
     e: "complete-input",
     content: string,
@@ -468,14 +463,17 @@ watch(containerHeight, () => {
 // Provide context for child components (MessageInputToolbar)
 provideChatContext({
   state: {
-    isSending: toRef(props, "isSending"),
+    isSending: isCurrentBranchGenerating,
     disabled: toRef(props, "disabled"),
   },
   actions: {
     send: async () => {
       await inputStore.handleSend();
     },
-    abort: inputStore.handleAbort,
+    abort: () => {
+      const nodeId = chatStore.currentBranchGenerationNodeId;
+      if (nodeId) emit("abort", nodeId);
+    },
     triggerAttachment: async () => {
       const newAssets = await inputStore.handleTriggerAttachment(
         props.disabled
@@ -509,9 +507,6 @@ onMounted(async () => {
   inputStore.registerSendCallback((payload: any) => {
     isExpanded.value = false;
     emit("send", payload);
-  });
-  inputStore.registerAbortCallback(() => {
-    emit("abort");
   });
   inputStore.registerCompleteInputCallback((content: string, options: any) => {
     emit("complete-input", content, options);

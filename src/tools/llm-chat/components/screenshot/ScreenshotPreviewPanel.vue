@@ -92,7 +92,6 @@
               :messages="messages"
               :session-index="sessionIndex"
               :session-detail="sessionDetail"
-              :is-sending="isSending"
               :llm-think-rules="llmThinkRules"
               :rich-text-style-options="richTextStyleOptions"
               :user-rich-text-style-options="userRichTextStyleOptions"
@@ -302,7 +301,6 @@ interface Props {
   messages: ChatMessageNode[];
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
-  isSending?: boolean;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
   richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
@@ -335,7 +333,6 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  isSending: false,
   width: 720,
   padding: 0,
   enableDecoration: false,

@@ -366,11 +366,6 @@ const handleSendMessage = async (payload: {
   });
 };
 
-// 处理中止发送
-const handleAbortSending = () => {
-  store.abortSending(store.currentSessionId || undefined);
-};
-
 // 处理输入补全
 const handleCompleteInput = (
   content: string,
@@ -705,7 +700,7 @@ useStateSyncEngine(parametersToSync, {
                 : undefined
             "
             @send="handleSendMessage"
-            @abort="handleAbortSending"
+            @abort="store.abortNodeGeneration"
             @complete-input="handleCompleteInput"
             @select-continuation-model="handleSelectContinuationModel"
             @clear-continuation-model="inputManager.clearContinuationModel"

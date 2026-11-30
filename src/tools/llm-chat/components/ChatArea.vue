@@ -87,7 +87,7 @@ interface Emits {
       disableMacroParsing?: boolean;
     }
   ): void;
-  (e: "abort"): void;
+  (e: "abort", nodeId: string): void;
   (e: "drag-start", event: MouseEvent): void;
   (e: "detach"): void;
   (
@@ -264,7 +264,6 @@ const handleSendMessage = (payload: {
   knowledgeReference?: KnowledgeReference | null;
   disableMacroParsing?: boolean;
 }) => emit("send", payload);
-const handleAbort = () => emit("abort");
 const handleCompleteInput = (
   content: string,
   options?: { modelId?: string; profileId?: string }
@@ -496,7 +495,6 @@ defineExpose({
               :session-index="llmChatStore.currentSession"
               :session-detail="llmChatStore.currentSessionDetail"
               :messages="finalMessages"
-              :is-sending="finalIsSending"
               :readonly="!!fullChild"
               :llm-think-rules="stableLlmThinkRules"
               :rich-text-style-options="stableMessageStyleOptions"
@@ -551,9 +549,8 @@ defineExpose({
           v-if="isInputVisible && !fullChild"
           class="chat-message-input"
           :disabled="finalDisabled"
-          :is-sending="finalIsSending"
           @send="handleSendMessage"
-          @abort="handleAbort"
+          @abort="emit('abort', $event)"
           @complete-input="handleCompleteInput"
           @select-continuation-model="emit('select-continuation-model')"
           @clear-continuation-model="emit('clear-continuation-model')"
@@ -609,7 +606,6 @@ defineExpose({
       :messages="finalMessages"
       :session-index="llmChatStore.currentSession"
       :session-detail="llmChatStore.currentSessionDetail"
-      :is-sending="finalIsSending"
       :initial-focus-message-id="screenshotFocusMessageId"
       :llm-think-rules="stableLlmThinkRules"
       :rich-text-style-options="stableMessageStyleOptions"

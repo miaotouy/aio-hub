@@ -33,7 +33,6 @@ const props = defineProps<{
   sessionDetail: ChatSessionDetail | null;
   message: ChatMessageNode;
   messageDepth: number;
-  isSending: boolean;
   segmentSelected?: boolean;
   screenshotMode?: boolean;
   readonly?: boolean;
@@ -186,7 +185,6 @@ const common = computed(() => ({
   sessionDetail: props.sessionDetail,
   message: props.message,
   messageDepth: props.messageDepth,
-  isSending: props.isSending,
   screenshotMode: props.screenshotMode,
   readonly: props.readonly,
   continuous: props.bubbleLayout.continuous,

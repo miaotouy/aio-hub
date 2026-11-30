@@ -54,7 +54,6 @@ interface Props {
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   message: ChatMessageNode;
-  isSending: boolean;
   siblings: ChatMessageNode[];
   currentSiblingIndex: number;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
@@ -370,7 +369,6 @@ defineExpose({
           ref="toolbar"
           :compact="compactActions"
           :message="message"
-          :is-sending="isSending"
           :siblings="props.siblings"
           :current-sibling-index="props.currentSiblingIndex"
           :button-visibility="props.buttonVisibility"

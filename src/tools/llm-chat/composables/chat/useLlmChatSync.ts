@@ -318,9 +318,6 @@ export function useLlmChatSync() {
         };
         return store.sendMessage(params.content, options);
       }
-      case "abort-sending":
-        store.abortSending(params.sessionId);
-        return Promise.resolve();
       case "regenerate-from-node":
         return store.regenerateFromNode(params.nodeId || params.messageId, {
           ...params.options,
@@ -365,8 +362,7 @@ export function useLlmChatSync() {
       case "create-branch":
         return (store as any).createBranch(params.nodeId, params.sessionId);
       case "abort-node":
-        store.abortNodeGeneration(params.nodeId);
-        return Promise.resolve();
+        return store.abortNodeGeneration(params.nodeId);
       case "update-agent":
         return executeChatParameterAction({
           kind: "update-agent",

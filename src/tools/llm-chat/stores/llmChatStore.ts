@@ -289,6 +289,10 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   const currentActivePath = computed((): ChatMessageNode[] => {
     return sessionAccess.getActivePath(currentSessionId.value);
   });
+  const currentBranchGenerationNodeId = computed(() => {
+    const detail = currentSessionDetail.value;
+    return detail && sessionRuntime.getPathGenerationNodeId(detail.id, detail.activeLeafId);
+  });
 
   const vcpInputTokens = computed(() => {
     const counts = backendGenerations.vcpInputTokens;
@@ -753,12 +757,10 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   /**
    * 中止指定节点的生成
    */
-  function abortNodeGeneration(nodeId: string): void {
-    const sessionId = sessionAccess.findSessionIdByNodeId(nodeId);
-    if (sessionId) {
-      toolCallingStore.cancelBySession(sessionId, "生成节点已中止");
-    }
-    sessionRuntime.abortNodeGeneration(nodeId);
+  function abortNodeGeneration(nodeId: string) {
+    return executeOrProxy("abort-node", { nodeId }, () =>
+      sessionRuntime.abortNodeGeneration(nodeId)
+    );
   }
 
   /**
@@ -957,6 +959,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     isCurrentSessionGenerating,
     currentSessionWaitingApproval,
     currentActivePath,
+    currentBranchGenerationNodeId,
     vcpInputTokens,
     currentActivePathWithPresets,
     llmContext,

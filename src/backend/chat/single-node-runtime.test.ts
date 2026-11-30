@@ -3457,14 +3457,17 @@ it("retains a concurrent saved edit when input preparation loses its expected se
     release.resolve();
   }
 });
-async function heldToolLoop(followUp?: typeof frames) {
+async function heldToolLoop(
+  followUp?: typeof frames,
+  defaultAutoApprove = true
+) {
   const backend = runtime.backend!,
     agent = (await backend.agents.get("agent"))!;
   agent.toolCallConfig = {
     ...agent.toolCallConfig!,
     enabled: true,
     defaultToolEnabled: true,
-    defaultAutoApprove: true,
+    defaultAutoApprove,
   };
   await backend.agents.save({
     agent,
@@ -3514,6 +3517,23 @@ async function heldToolLoop(followUp?: typeof frames) {
   };
   return { entered, release };
 }
+it("cancels a pending approval on its tool and clears the request on the completed assistant", async () => {
+  const held = await heldToolLoop(undefined, false);
+  const receipt = await generations.submit(await generationCommand());
+  held.release.resolve();
+  await expect
+    .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+    .toBe("waitingApproval");
+  const run = await generations.cancel(receipt.id);
+  const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+  const [assistant, tool] = run.nodeIds.map((id) => nodes[id]);
+  expect(assistant.status).toBe("complete");
+  expect(assistant.metadata?.error).toBeUndefined();
+  expect(assistant.metadata?.toolCallsRequested?.[0].status).toBe("cancelled");
+  expect(tool.metadata?.toolCalls?.[0].status).toBe("cancelled");
+  expect(await runtime.backend!.tools.listApprovals()).toHaveLength(0);
+});
+
 it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   const followUp = heldFrames();
   const held = await heldToolLoop(frames);

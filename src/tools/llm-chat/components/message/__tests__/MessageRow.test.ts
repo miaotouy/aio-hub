@@ -79,7 +79,6 @@ function rowProps() {
     messageDepth: 0,
     sessionIndex: null,
     sessionDetail: null,
-    isSending: false,
     bubbleLayout: { ...layout },
     layout: { role: "assistant", align: "left" } as const,
     siblingInfo: { siblings: [message], currentIndex: 0 },

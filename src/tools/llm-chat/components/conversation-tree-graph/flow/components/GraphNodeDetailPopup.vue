@@ -216,7 +216,6 @@ const chatMessageProps = computed(() => {
     sessionIndex: props.sessionIndex,
     sessionDetail: props.sessionDetail,
     message: props.message,
-    isSending: false, // 在详情弹窗中，消息永远不是正在发送状态
     siblings: [props.message], // 传自身组成的数组，禁用分支切换
     currentSiblingIndex: 0, // 索引为0
     llmThinkRules: props.llmThinkRules,
@@ -286,6 +285,7 @@ const chatMessageProps = computed(() => {
             @edit="handleEdit"
             @save-to-branch="handleSaveToBranch"
             @regenerate="handleRegenerate"
+            @abort="message && store.abortNodeGeneration(message.id)"
           />
         </template>
       </div>

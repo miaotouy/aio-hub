@@ -1169,13 +1169,19 @@ export class ChatGenerationJournal {
           if (!node) continue;
           node.content = stream.parts;
           node.metadata ??= {};
-          settleGenerationToolCalls(node, status, reason);
+          settleGenerationToolCalls(
+            node,
+            status,
+            reason,
+            node.parentId ? current.document.nodes[node.parentId] : undefined
+          );
           if (
             node.status === "waiting" ||
             node.status === "generating" ||
             node.status === "queued"
           ) {
             node.status = "error";
+            delete node.metadata.isQueued;
             node.metadata.error = reason;
           }
         }

@@ -116,7 +116,6 @@ function mountMenubar(pinned = false, compact = false, withSession = false) {
               ? h(MessageMenubar, {
                   message: currentMessage.value,
                   compact,
-                  isSending: false,
                   siblings: [],
                   currentSiblingIndex: 0,
                   ...(withSession
@@ -232,7 +231,6 @@ it("keeps the open menu usable when its message scrolls away, then releases the 
               h(MessageMenubar, {
                 ref: toolbar,
                 message: sample,
-                isSending: false,
                 siblings: [],
                 currentSiblingIndex: 0,
                 onScreenshot: screenshot,

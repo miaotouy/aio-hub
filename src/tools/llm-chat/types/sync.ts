@@ -76,7 +76,6 @@ export const CHAT_STATE_KEYS = {
  */
 export type LlmChatAction =
   | "send-message"
-  | "abort-sending"
   | "regenerate-from-node"
   | "delete-message"
   | "switch-sibling"
@@ -109,7 +108,6 @@ export type LlmChatAction =
  */
 export const CHAT_ACTIONS = {
   SEND_MESSAGE: "send-message" as const,
-  ABORT_SENDING: "abort-sending" as const,
   REGENERATE_FROM_NODE: "regenerate-from-node" as const,
   DELETE_MESSAGE: "delete-message" as const,
   SWITCH_SIBLING: "switch-sibling" as const,

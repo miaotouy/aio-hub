@@ -26,7 +26,7 @@ function useDetachedChatAreaAdapter(): {
     })),
     listeners: {
       send: chatArea.sendMessage,
-      abort: chatArea.abortSending,
+      abort: chatArea.abortNode,
       "complete-input": chatArea.completeInput,
       "select-continuation-model": chatArea.selectContinuationModel,
       "clear-continuation-model": chatArea.clearContinuationModel,

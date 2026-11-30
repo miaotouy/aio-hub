@@ -86,7 +86,6 @@ interface Props {
   /** 临时紧凑呈现，保持用户固定操作偏好。 */
   compact?: boolean;
   message: ChatMessageNode;
-  isSending: boolean;
   siblings: ChatMessageNode[];
   currentSiblingIndex: number;
   buttonVisibility?: ButtonVisibility;

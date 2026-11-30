@@ -55,7 +55,6 @@ interface Props {
   messages: ChatMessageNode[];
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
-  isSending?: boolean;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
   richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
@@ -82,7 +81,6 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  isSending: false,
   collapseStrategy: "config",
   width: 720,
   padding: 0,
@@ -419,7 +417,6 @@ defineExpose({
           :session-detail="sessionDetail"
           :message="msg"
           :message-depth="messages.length - 1 - index"
-          :is-sending="isSending"
           :screenshot-mode="true"
           :readonly="true"
           :llm-think-rules="llmThinkRules"

@@ -111,6 +111,28 @@ describe("messageStatus", () => {
     ).toBe("waiting");
   });
 
+  it("preserves the terminal status when an older loop kept an unfinished approval", () => {
+    const metadata = {
+      toolCallsRequested: [
+        {
+          requestId: "r",
+          toolName: "tool",
+          args: {},
+          status: "awaiting_approval" as const,
+        },
+      ],
+    };
+    expect(resolveMessageDisplayStatus(createMessage({ metadata }))).toBeNull();
+    expect(
+      getMessageStatusPresentation(
+        createMessage({
+          status: "error",
+          metadata: { ...metadata, isQueued: true, error: "已取消" },
+        })
+      )?.label
+    ).toBe("已取消");
+  });
+
   it("recognizes an empty-response diagnostic as abnormal", () => {
     const presentation = getMessageStatusPresentation(
       createMessage({

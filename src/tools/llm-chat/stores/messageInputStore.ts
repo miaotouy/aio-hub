@@ -287,7 +287,6 @@ export const useMessageInputStore = defineStore(
     // === 7. 核心交互回调注册 ===
     let _textareaRef: any = null;
     let _sendCallback: ((payload?: any) => void) | null = null;
-    let _abortCallback: (() => void) | null = null;
     let _completeInputCallback:
       ((content: string, options?: any) => void) | null = null;
 
@@ -297,10 +296,6 @@ export const useMessageInputStore = defineStore(
 
     const registerSendCallback = (fn: typeof _sendCallback) => {
       _sendCallback = fn;
-    };
-
-    const registerAbortCallback = (fn: typeof _abortCallback) => {
-      _abortCallback = fn;
     };
 
     const registerCompleteInputCallback = (
@@ -413,27 +408,6 @@ export const useMessageInputStore = defineStore(
         // 主窗口在用户消息保存后同步清理已提交的草稿。
       } else {
         _sendCallback?.(payload);
-      }
-    };
-
-    // 处理中止
-    const handleAbort = () => {
-      if (isDetached.value) {
-        bus.requestAction("llm-chat:abort-sending", {
-          sessionId: chatStore.currentSessionId,
-        });
-        return;
-      }
-
-      const detail = chatStore.currentSessionDetail;
-      if (
-        detail &&
-        detail.activeLeafId &&
-        chatStore.isNodeGenerating(detail.activeLeafId)
-      ) {
-        chatStore.abortNodeGeneration(detail.activeLeafId);
-      } else {
-        _abortCallback?.();
       }
     };
 
@@ -966,10 +940,8 @@ export const useMessageInputStore = defineStore(
       handlePasteDraft,
       registerTextareaRef,
       registerSendCallback,
-      registerAbortCallback,
       registerCompleteInputCallback,
       handleSend,
-      handleAbort,
       handleQuickAction,
       handleInsertMacro,
       handleAnalyzeContextWithInput,

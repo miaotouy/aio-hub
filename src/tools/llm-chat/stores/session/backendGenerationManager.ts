@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
-import { shallowReactive, type Ref } from "vue";
+import { shallowReactive, watch, type Ref } from "vue";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
   BackendGenerationObserver,
+  generationControlNode,
   generationIsActive,
 } from "../../services/backendGenerationObserver";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
@@ -40,6 +41,24 @@ export function createBackendGenerationManager(state: {
   );
   // Nodes made by a running reply are still the same branch as its first output.
   const branchOf = shallowReactive(new Map<string, string>());
+  const activeRuns = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  const sessionNodes = (id: string) =>
+    state.sessionDetailMap.value.get(id)?.nodes;
+  watch(
+    () => {
+      const ids = new Set<string>();
+      for (const run of activeRuns.values()) {
+        const id = generationControlNode(run, sessionNodes(run.sessionId));
+        if (id) ids.add(id);
+      }
+      return ids;
+    },
+    (current, previous) => {
+      for (const id of previous)
+        if (!current.has(id)) state.generatingNodes.value.delete(id);
+      for (const id of current) state.generatingNodes.value.add(id);
+    }
+  );
   const storage = useChatStorageSeparated();
   const applied = new WeakMap<ChatSessionDetail, number>();
   const shown = new Map<string, string>();
@@ -60,6 +79,7 @@ export function createBackendGenerationManager(state: {
       );
     },
     loaded: (id) => state.sessionDetailMap.value.has(id),
+    sessionNodes,
     needsProjection: (run) =>
       run.nodeIds.some((id) =>
         ["waiting", "generating", "queued"].includes(
@@ -76,11 +96,9 @@ export function createBackendGenerationManager(state: {
       if (run.status === "waitingApproval")
         state.waitingGenerationSessions.value.set(run.id, run.sessionId);
       else state.waitingGenerationSessions.value.delete(run.id);
-      for (const id of run.nodeIds) {
-        if (generationIsActive(run) && !run.awaitingStart)
-          state.generatingNodes.value.add(id);
-        else state.generatingNodes.value.delete(id);
-      }
+      if (generationIsActive(run) && !run.awaitingStart)
+        activeRuns.set(run.id, run);
+      else activeRuns.delete(run.id);
     },
     vcpInputTokens: (run, count) => {
       const nodeId = run.nodeIds[run.nodeIds.length - 1];
@@ -207,7 +225,6 @@ export function createBackendGenerationManager(state: {
       }
       for (const id of run.nodeIds) {
         completeAndDisposeStreamingMessageSource(id);
-        state.generatingNodes.value.delete(id);
         shown.delete(id);
       }
       follow.delete(run.id);

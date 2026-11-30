@@ -68,7 +68,16 @@ interface RuntimeState {
 
 export function createSessionRuntimeManager(state: RuntimeState) {
   function isNodeGenerating(nodeId: string): boolean {
-    return state.generatingNodes.value.has(nodeId);
+    if (!state.generatingNodes.value.has(nodeId)) return false;
+    const sessionId = state.findSessionIdByNodeId(nodeId);
+    const node =
+      sessionId && state.sessionDetailMap.value.get(sessionId)?.nodes[nodeId];
+    return (
+      !!node &&
+      (node.status === "generating" ||
+        node.status === "waiting" ||
+        node.status === "queued")
+    );
   }
 
   function getSessionGeneratingNodeIds(sessionId: string): string[] {
@@ -84,28 +93,21 @@ export function createSessionRuntimeManager(state: RuntimeState) {
     return getSessionGeneratingNodeIds(sessionId).length > 0;
   }
 
-  /**
-   * 判断指定节点所在的消息路径上是否存在正在生成的节点。
-   *
-   * 会话内的不同分支可以并行生成，因此不能再用“会话中是否存在任意生成节点”
-   * 作为排队条件。发送消息时应只阻塞与目标父节点处于同一路径的生成任务。
-   */
-  function isNodePathGenerating(
+  /** The nearest running node on the reading path owns the composer's stop action. */
+  function getPathGenerationNodeId(
     sessionId: string,
     targetNodeId: string | null | undefined
-  ): boolean {
-    if (!targetNodeId) return false;
+  ): string | undefined {
+    if (!targetNodeId || !state.generatingNodes.value.size) return;
 
     const detail = state.sessionDetailMap.value.get(sessionId);
-    if (!detail?.nodes) return false;
+    if (!detail?.nodes) return;
 
     let currentId: string | null = targetNodeId;
     while (currentId !== null) {
-      if (state.generatingNodes.value.has(currentId)) return true;
+      if (state.generatingNodes.value.has(currentId)) return currentId;
       currentId = detail.nodes[currentId]?.parentId ?? null;
     }
-
-    return false;
   }
 
   function markNodeAsUserAborted(
@@ -153,20 +155,6 @@ export function createSessionRuntimeManager(state: RuntimeState) {
       : state.currentSessionId.value
         ? state.sessionDetailMap.value.get(state.currentSessionId.value)
         : null;
-
-    if (sessionId) {
-      const cancelledQueuedCount = detail
-        ? markQueuedNodesAsStopped(detail, state.backend?.ownsNode)
-        : 0;
-      state.queuedSessionIds.value.delete(sessionId);
-      state.queuedSessionAgentIds.value.delete(sessionId);
-      if (cancelledQueuedCount > 0) {
-        logger.info("已停止会话中的排队消息", {
-          sessionId,
-          count: cancelledQueuedCount,
-        });
-      }
-    }
 
     markNodeAsUserAborted(nodeId, detail);
     logger.info("已中止节点生成", { nodeId, sessionId });
@@ -234,7 +222,11 @@ export function createSessionRuntimeManager(state: RuntimeState) {
     isNodeGenerating,
     getSessionGeneratingNodeIds,
     isSessionGenerating,
-    isNodePathGenerating,
+    getPathGenerationNodeId,
+    isNodePathGenerating: (
+      sessionId: string,
+      nodeId: string | null | undefined
+    ) => !!getPathGenerationNodeId(sessionId, nodeId),
     abortNodeGeneration,
     abortSessionGeneration,
     clearSessionRuntime,

@@ -5,11 +5,24 @@ import type {
   ChatGenerationRead,
   ChatGenerationSnapshot,
 } from "@/shared/runtime/chat-generation";
+import type { ChatSessionDetail } from "@/shared/chat/session";
 export type GenerationOutput = NonNullable<
   ChatGenerationRead["projection"]
 >[number];
 export const generationIsActive = (run: ChatGenerationSnapshot) =>
   ["queued", "running", "waitingApproval"].includes(run.status);
+export function generationControlNode(
+  run: ChatGenerationSnapshot,
+  nodes?: ChatSessionDetail["nodes"]
+): string | undefined {
+  if (!generationIsActive(run) || run.awaitingStart) return;
+  // Knowledge tools execute before the already-created assistant placeholder.
+  return (
+    run.preparationNodeIds?.find(
+      (id) => nodes?.[id]?.status === "generating"
+    ) ?? run.nodeIds[run.nodeIds.length - 1]
+  );
+}
 interface Client {
   list(
     sessionId?: string,
@@ -22,6 +35,7 @@ interface Ports {
   subscribeChanges?(wake: (ids: string[]) => void): Promise<() => void>;
   projectionCurrent?(run: ChatGenerationSnapshot): boolean;
   loaded(sessionId: string): boolean;
+  sessionNodes(sessionId: string): ChatSessionDetail["nodes"] | undefined;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
   ownership(run: ChatGenerationSnapshot): void;
   vcpInputTokens?(run: ChatGenerationSnapshot, count?: number): void;
@@ -50,13 +64,6 @@ export class BackendGenerationObserver {
   ) {}
   ownsNode(id: string) {
     return [...this.runs.values()].some((run) => run.nodeIds.includes(id));
-  }
-  activeNodes(sessionId: string) {
-    return new Set(
-      [...this.runs.values()]
-        .filter((run) => run.sessionId === sessionId && generationIsActive(run))
-        .flatMap((run) => run.nodeIds)
-    );
   }
   private remember(run: ChatGenerationSnapshot) {
     const previous = this.runs.get(run.id);
@@ -287,7 +294,9 @@ export class BackendGenerationObserver {
   }
   async cancelNode(id: string) {
     const runs = [...this.runs.values()].filter(
-      (run) => generationIsActive(run) && run.nodeIds.includes(id)
+      (run) =>
+        generationControlNode(run, this.ports.sessionNodes(run.sessionId)) ===
+        id
     );
     await Promise.all(runs.map((run) => this.client.cancel(run.id)));
   }

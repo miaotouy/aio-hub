@@ -3,7 +3,8 @@
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import ignore, { type Ignore } from "ignore";
+import ignore from "ignore";
+import { isSearchIgnored, type IgnoreScope } from "./search-ignore";
 import type { FileContentMatch } from "../../shared/file-operator/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { ToolRuntimeError } from "../tools/types";
@@ -76,25 +77,6 @@ const stopWarnings = {
   time: "已达到搜索时限，请缩小目录或限定文件扩展名。",
 };
 type StopReason = keyof typeof stopWarnings;
-type IgnoreScope = { base: string; matcher: Ignore };
-
-function isIgnored(
-  relative: string,
-  isDirectory: boolean,
-  scopes: IgnoreScope[]
-) {
-  // The innermost matching rule wins; ignored directories are pruned before their children.
-  for (let index = scopes.length - 1; index >= 0; index--) {
-    const { base, matcher } = scopes[index];
-    const local =
-      relative.slice(base ? base.length + 1 : 0) + (isDirectory ? "/" : "");
-    if (!ignore.isPathValid(local)) continue;
-    const verdict = matcher.test(local);
-    if (verdict.ignored || verdict.unignored) return verdict.ignored;
-  }
-  return false;
-}
-
 export async function searchFileContent(
   root: string,
   args: ToolArguments,
@@ -231,7 +213,7 @@ export async function searchFileContent(
         )
           continue;
         const rel = relative ? `${relative}/${entry.name}` : entry.name;
-        if (isIgnored(rel, isDirectory, active)) continue;
+        if (isSearchIgnored(rel, isDirectory, active)) continue;
         if (isDirectory) {
           pending.push({ relative: rel, scopes: active });
           continue;

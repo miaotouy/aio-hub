@@ -373,7 +373,7 @@ export async function runChatOrchestration(
               requestId: req.requestId,
               toolName: req.toolName,
               args: req.args,
-              status: "awaiting_approval",
+              status: "pending",
             })),
           };
 
@@ -384,17 +384,17 @@ export async function runChatOrchestration(
             childrenIds: [],
             role: "tool",
             content: [],
-            status: "waiting",
+            status: "generating",
             timestamp: new Date().toISOString(),
             metadata: {
               agentId: executionAgent.id,
               isReparse: isReparse || undefined,
               ...(nativePlan ? { toolCallFormat: "native" as const } : {}),
-              // 提前注入工具调用信息，初始状态为等待审批
+              // 后台提交前保持排队，审批状态由真实任务回执更新。
               toolCalls: parsedRequests.map((req) => ({
                 requestId: req.requestId,
                 toolName: req.toolName,
-                status: "awaiting_approval",
+                status: "pending",
                 rawArgs: req.args,
               })),
             },
@@ -471,7 +471,7 @@ export async function runChatOrchestration(
                   );
                   if (hasPendingApproval) {
                     node.status = "waiting";
-                  } else if (status === "executing") {
+                  } else {
                     node.status = "generating";
                   }
 
@@ -629,10 +629,7 @@ export async function runChatOrchestration(
           }
           // Load exchanges in branch order when the pipeline must resolve their attachments
           // or when mixed history can contain server-owned calls between local calls.
-          if (
-            !replayThroughHistory &&
-            localMedia.some(replayMediaAttachment)
-          ) {
+          if (!replayThroughHistory && localMedia.some(replayMediaAttachment)) {
             replayThroughHistory = true;
             nativeReplay.length = 0;
             nativeReplayNodeIds.clear();

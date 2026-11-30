@@ -92,13 +92,13 @@ export interface MoveFileParams {
 }
 
 /** 文件搜索命中项 */
-export interface FileSearchHit {
+export type FileSearchHit = {
   name: string;
   relativePath: string;
   absolutePath: string;
   isDir: boolean;
   size: number;
-}
+};
 
 export type FileContentMatch = {
   relativePath: string;

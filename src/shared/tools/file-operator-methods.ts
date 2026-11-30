@@ -276,7 +276,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "search_files",
     displayName: "搜索文件",
     description:
-      "在指定目录下按文件名搜索文件/目录。pattern 支持 * 与 ? 通配符；不含通配符时按子串包含匹配，不区分大小写。默认递归子目录。",
+      "在指定目录下按文件名搜索文件/目录。pattern 支持 * 与 ? 通配符；不含通配符时按子串包含匹配，不区分大小写。默认递归并遵循 .gitignore，跳过 .git 和 node_modules 子目录；需要查这些目录时可直接指定为搜索起点。扫描最多 20,000 个条目或约 10 秒，达到上限返回已有结果并提示缩小范围。",
     parameters: [
       {
         name: "directoryPath",

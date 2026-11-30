@@ -33,6 +33,7 @@ import {
 import { relocate, publishFile } from "./transfer";
 import { createDirectory } from "./directory";
 import { searchFileContent } from "./search-content";
+import { searchFiles } from "./search-files";
 import { FileReplacementJournals } from "./transfer-journal";
 import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
@@ -132,17 +133,11 @@ export function createFileOperatorTool(
   async function entries(
     directory: string,
     access: FileAccess,
-    context: ToolCallContext,
-    candidate?: (name: string, isDirectory: boolean) => boolean
+    context: ToolCallContext
   ) {
     await access.guard([directory]);
     const items = [];
-    // Discard names that cannot be returned or traversed before resolving their security policy.
-    const names = candidate
-      ? (await fs.readdir(directory, { withFileTypes: true }))
-          .filter((entry) => candidate(entry.name, entry.isDirectory()))
-          .map((entry) => entry.name)
-      : await fs.readdir(directory);
+    const names = await fs.readdir(directory);
     for (const name of names.sort()) {
       context.signal.throwIfAborted();
       const filename = path.join(directory, name);
@@ -508,57 +503,15 @@ export function createFileOperatorTool(
         case "search_files": {
           const pattern = text(args.pattern, "搜索模式").trim();
           if (!pattern) fail("INVALID_ARGUMENTS", "请输入搜索模式");
-          const limit = integer(args.maxResults, 100, 1, 1000),
-            recursive = bool(args.recursive, true),
-            wild = /[*?]/.test(pattern),
-            expression = new RegExp(
-              (wild ? "^" : "") +
-                pattern
-                  .split("")
-                  .map((c) =>
-                    c === "*"
-                      ? ".*"
-                      : c === "?"
-                        ? "."
-                        : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-                  )
-                  .join("") +
-                (wild ? "$" : ""),
-              "i"
-            );
-          const hits: JsonValue[] = [];
-          const candidate = (name: string, isDirectory: boolean) =>
-            (recursive && isDirectory) || expression.test(name);
-          const stack = [real];
-          // Look for one additional authorized match to distinguish a full result from truncation.
-          while (stack.length && hits.length <= limit) {
-            const directory = stack.pop()!;
-            for (const entry of await entries(
-              directory,
-              access,
-              context,
-              candidate
-            )) {
-              if (expression.test(entry.name))
-                hits.push({
-                  name: entry.name,
-                  relativePath: path.relative(real, entry.path),
-                  absolutePath: entry.path,
-                  isDir: entry.isDirectory,
-                  size: entry.size,
-                });
-              if (hits.length > limit) break;
-              if (recursive && entry.isDirectory) stack.push(entry.path);
-            }
-          }
-          const truncated = hits.length > limit;
-          if (truncated) hits.pop();
-          return result(`搜索命中 ${hits.length} 项`, {
-            directoryPath: real,
-            hits,
+          const search = await searchFiles(
+            real,
             pattern,
-            truncated,
-          });
+            bool(args.recursive, true),
+            integer(args.maxResults, 100, 1, 1000),
+            access,
+            context.signal
+          );
+          return result(`搜索命中 ${search.hits.length} 项`, search);
         }
         default:
           return fail("METHOD_NOT_FOUND", "文件方法不存在");
@@ -606,7 +559,7 @@ export function createFileOperatorTool(
             : []),
         ],
       },
-      timeoutMs: null,
+      timeoutMs: metadata.name === "search_files" ? 15_000 : null,
       completionBound: [
         "copy_file",
         "move_file",

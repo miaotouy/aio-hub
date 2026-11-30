@@ -126,34 +126,36 @@ VCP 的原始文件请求及媒体引用通过共享客户端调用 Bun 的 `Fil
 
 ### 4.1. Agent 方法清单
 
-| 方法                    | 用途                                      | 关键保护                             |
-| ----------------------- | ----------------------------------------- | ------------------------------------ |
-| `get_working_directory` | 获取常驻任务工作目录的绝对路径            | 按需查询路径，后续读写仍校验安全规则 |
-| `read_file`             | 读取文本、Office、PDF、CSV 及本地媒体引用 | 路径沙箱、文件大小上限、文件类型校验 |
-| `write_file`            | 写入文本文件                              | 路径沙箱、覆盖策略、父目录自动创建   |
-| `append_file`           | 追加文本内容                              | 路径沙箱、审计日志                   |
-| `delete_file`           | 删除文件到系统回收站                      | 路径沙箱、非粉碎删除                 |
-| `list_directory`        | 列出目录条目与元数据                      | 路径沙箱、逐项元数据容错             |
-| `apply_diff`            | 对文本文件应用 Search/Replace 修改        | 路径沙箱、换行符保持、diff 匹配策略  |
-| `create_directory`      | 递归创建目录                              | 路径沙箱                             |
-| `path_exists`           | 检查路径是否存在                          | 路径沙箱                             |
-| `copy_file`             | 复制文件/目录（递归）                     | 双路径沙箱、覆盖策略                 |
-| `move_file`             | 移动/重命名文件/目录                      | 双路径沙箱、覆盖策略、跨盘回退       |
-| `get_file_info`         | 查询文件/目录元数据                       | 路径沙箱、不读取内容                 |
-| `search_files`          | 按通配符/子串递归搜索文件名               | 路径沙箱、结果数上限（≤1000）        |
-| `search_content`        | 递归搜索 UTF-8 正文，返回路径、行号和片段 | 路径沙箱、扫描与结果限额、取消       |
+| 方法                    | 用途                                      | 关键保护                                      |
+| ----------------------- | ----------------------------------------- | --------------------------------------------- |
+| `get_working_directory` | 获取常驻任务工作目录的绝对路径            | 按需查询路径，后续读写仍校验安全规则          |
+| `read_file`             | 读取文本、Office、PDF、CSV 及本地媒体引用 | 路径沙箱、文件大小上限、文件类型校验          |
+| `write_file`            | 写入文本文件                              | 路径沙箱、覆盖策略、父目录自动创建            |
+| `append_file`           | 追加文本内容                              | 路径沙箱、审计日志                            |
+| `delete_file`           | 删除文件到系统回收站                      | 路径沙箱、非粉碎删除                          |
+| `list_directory`        | 列出目录条目与元数据                      | 路径沙箱、逐项元数据容错                      |
+| `apply_diff`            | 对文本文件应用 Search/Replace 修改        | 路径沙箱、换行符保持、diff 匹配策略           |
+| `create_directory`      | 递归创建目录                              | 路径沙箱                                      |
+| `path_exists`           | 检查路径是否存在                          | 路径沙箱                                      |
+| `copy_file`             | 复制文件/目录（递归）                     | 双路径沙箱、覆盖策略                          |
+| `move_file`             | 移动/重命名文件/目录                      | 双路径沙箱、覆盖策略、跨盘回退                |
+| `get_file_info`         | 查询文件/目录元数据                       | 路径沙箱、不读取内容                          |
+| `search_files`          | 按通配符/子串递归搜索文件名               | 路径沙箱、扫描时限、结果数上限（≤1000）、取消 |
+| `search_content`        | 递归搜索 UTF-8 正文，返回路径、行号和片段 | 路径沙箱、扫描与结果限额、取消                |
 
 ### 4.2. Agent 结果输出
 
 动作层与审计日志使用 `FileOperationResult` 的 `success / message / data` 结构。后台文件工具通过 `src/shared/file-operator/agent-result.ts` 添加顶层 `content: [{ type: "text", text }]`，供本地执行器和 VCP 服务端消费：
 
-- 目录结果整理为名称、类型、文件大小与修改时间表格；搜索结果带搜索目录和命中项相对路径。文件名搜索仅在确认还有符合权限和搜索条件的匹配项时提示截断。
+- 目录结果整理为名称、类型、文件大小与修改时间表格；搜索结果带搜索目录和命中项相对路径。文件名搜索的 `truncated` 仅在确认还有符合权限和搜索条件的匹配项时为真；扫描到限通过 `stopReason` 和 `warnings` 提示结果可能不完整。
 - 文本与文档读取在文件说明、内容版本、大小、可选 PDF 总页数与行范围之后附加正文，保留正文的空白、引号、反斜杠与换行符。
 - 元数据与任务工作目录使用可读字段；写入、追加与 Diff 返回保存后的内容版本，Diff 还返回修改前的匹配行和警告。复制与移动结果列出源路径、目标路径。
 - 媒体结果附带类型与大小说明，`localMedia` 继续由本地发送管道或分布式安全外传入口处理。
 - 本地执行器读取文本内容块，并将业务结果的 `success: false` 标为失败；VCP 单次与批量结果统一使用合法内容块。
 
-### 4.3. Agent 正文搜索
+### 4.3. Agent 搜索
+
+`search_files` 默认遵循搜索起点及子目录中的 `.gitignore`，剪枝 `.git` 和 `node_modules` 子目录；直接将这些目录指定为起点时可以搜索其内容。隐藏项沿原有文件名搜索行为参与匹配。最多扫描 20,000 个目录条目或运行约 10 秒，先到即返回已有命中项，扫描停止原因通过 `stopReason: "entries" | "time"` 和警告传给 Agent。方法另有 15 秒执行预算，等待权限审批时暂停；取消由每个条目的信号检查及时收尾。结果上限仍通过额外一个已授权命中项确认 `truncated`。
 
 `search_content` 在共享后台运行。传入绝对 `directoryPath` 和单行 `query`；默认按不区分大小写的字面文本匹配，每行最多返回一个结果。可选 `extensions`（如 `["ts", "vue"]`）、`caseSensitive`、`includeHidden` 和 `maxResults`（默认 40，上限 100）。结果包含实际搜索根目录 `directoryPath`，每项有 `relativePath`、从 1 开始的 `lineNumber` 和围绕命中的 `snippet`，可据此调用 `read_file` 读取上下文。
 
@@ -356,21 +358,21 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 ### 9.1. Tauri 命令
 
-| 命令                      | 用途                                   |
-| ------------------------- | -------------------------------------- |
-| `get_file_metadata`       | 获取大小、文件/目录类型、创建/修改时间 |
-| `read_text_file_force`    | 读取文本文件                           |
-| `read_file_binary`        | 读取二进制文件供文档解析和本地媒体引用 |
-| `write_text_file_force`   | 写入文本文件                           |
-| `append_file_force`       | 追加字节内容                           |
-| `delete_file_to_trash`    | 移入系统回收站                         |
-| `list_directory`          | 列出目录直接子项                       |
-| `create_dir_force`        | 创建目录                               |
+| 命令                      | 用途                                     |
+| ------------------------- | ---------------------------------------- |
+| `get_file_metadata`       | 获取大小、文件/目录类型、创建/修改时间   |
+| `read_text_file_force`    | 读取文本文件                             |
+| `read_file_binary`        | 读取二进制文件供文档解析和本地媒体引用   |
+| `write_text_file_force`   | 写入文本文件                             |
+| `append_file_force`       | 追加字节内容                             |
+| `delete_file_to_trash`    | 移入系统回收站                           |
+| `list_directory`          | 列出目录直接子项                         |
+| `create_dir_force`        | 创建目录                                 |
 | `path_exists`             | 判断路径是否存在，Agent 文本直接给出结论 |
-| `copy_path_force`         | 复制文件/递归复制目录                  |
-| `move_path_force`         | 移动/重命名，跨盘自动回退复制+删除     |
-| `search_files`            | 按通配符/子串递归搜索文件名            |
-| `convert_legacy_document` | 将旧版 Office 文档转换为现代格式后读取 |
+| `copy_path_force`         | 复制文件/递归复制目录                    |
+| `move_path_force`         | 移动/重命名，跨盘自动回退复制+删除       |
+| `search_files`            | 按通配符/子串递归搜索文件名              |
+| `convert_legacy_document` | 将旧版 Office 文档转换为现代格式后读取   |
 
 ### 9.2. 前端解析器和共享逻辑
 

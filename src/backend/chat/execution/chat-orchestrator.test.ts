@@ -43,14 +43,46 @@ it.each([undefined, 2])(
     }));
     const ports = {
       executeSingleNode: execute,
-      parseRequests: () => [
-        { requestId: "request", toolName: "fixture", args: {} },
-      ],
-      processCycle: async () => ({
-        hasToolRequests: true,
-        parsedRequests: [{ args: {} }],
-        executionResults: [{ status: "completed" }],
-      }),
+      parseRequests: () =>
+        [0, 1, 2].map(() => ({
+          requestId: "request",
+          toolName: "fixture",
+          args: {},
+        })),
+      processCycle: async (
+        ...[_input, _config, _approve, status]: Parameters<
+          ChatOrchestrationPorts["processCycle"]
+        >
+      ) => {
+        const node = Object.values(params.session.nodes!)
+          .reverse()
+          .find((node) => node.role === "tool")!;
+        const states = () =>
+          node.metadata!.toolCalls!.map((call) => call.status);
+        expect(node.status).toBe("generating");
+        expect(states()).toEqual(["pending", "pending", "pending"]);
+        status("request", "completed", undefined, 0);
+        status("request", "executing", undefined, 1);
+        expect(node.status).toBe("generating");
+        expect(states()).toEqual(["completed", "executing", "pending"]);
+        status("request", "awaiting_approval", undefined, 1);
+        expect(node.status).toBe("waiting");
+        status("request", "completed", undefined, 1);
+        expect(node.status).toBe("generating");
+        expect(states()).toEqual(["completed", "completed", "pending"]);
+        status("request", "completed", undefined, 2);
+        return {
+          hasToolRequests: true,
+          parsedRequests: [{ args: {} }, { args: {} }, { args: {} }],
+          executionResults: [0, 1, 2].map(() => ({
+            requestId: "request",
+            toolName: "fixture",
+            status: "success",
+            result: "ok",
+            durationMs: 0,
+          })),
+        };
+      },
       formatCycleResults: () => "ok",
       waitForContextCompression: async () => false,
       getNodePath: () => [],

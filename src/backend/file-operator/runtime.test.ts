@@ -215,6 +215,107 @@ it("filters blocked or unapproved descendants in directory reads and bounded rec
     "visible.txt",
   ]);
 });
+it("prunes ignored trees in filename search while allowing a directly selected dependency root", async () => {
+  await fs.mkdir(file("sub"));
+  await fs.mkdir(file("node_modules"));
+  await fs.mkdir(file(".git"));
+  await fs.mkdir(file("dist"));
+  for (const name of [
+    "sub/keep.omit.ts",
+    "sub/skip.omit.ts",
+    "node_modules/dependency.ts",
+    ".git/internal.ts",
+    "dist/bundle.ts",
+    ".hidden.ts",
+  ])
+    await fs.writeFile(file(name), "text");
+  await fs.writeFile(file(".gitignore"), "dist/\n*.omit.ts\n");
+  await fs.writeFile(file("sub/.gitignore"), "!keep.omit.ts\n");
+  const search = await invoke("search_files", {
+    directoryPath: allowed,
+    pattern: "*.ts",
+  });
+  expect(search.data.hits.map((hit: any) => hit.relativePath).sort()).toEqual([
+    ".hidden.ts",
+    path.join("sub", "keep.omit.ts"),
+  ]);
+  expect(search.data).toMatchObject({ stopReason: null, truncated: false });
+  const direct = await invoke("search_files", {
+    directoryPath: file("node_modules"),
+    pattern: "*.ts",
+  });
+  expect(direct.data.hits.map((hit: any) => hit.name)).toEqual([
+    "dependency.ts",
+  ]);
+});
+it.each(["time", "entries"])(
+  "returns partial filename results when the %s budget is reached",
+  async (reason) => {
+    await fs.writeFile(file("match.txt"), "text");
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const original = fs.opendir.bind(fs);
+    const opened = await original(allowed);
+    let closed = false;
+    vi.spyOn(fs, "opendir").mockResolvedValue({
+      async *[Symbol.asyncIterator]() {
+        try {
+          for await (const entry of opened) yield entry;
+          if (reason === "time") now = 10_001;
+          for (let index = 0; index < 20_001; index++)
+            yield {
+              name: "unrelated.bin",
+              isDirectory: () => false,
+              isFile: () => true,
+            };
+        } finally {
+          closed = true;
+        }
+      },
+    } as any);
+    const result = await invoke("search_files", {
+      directoryPath: allowed,
+      pattern: "*.txt",
+    });
+    expect(result.data.hits.map((hit: any) => hit.name)).toEqual(["match.txt"]);
+    expect(result.data).toMatchObject({ stopReason: reason, truncated: false });
+    expect(result.data.warnings).toHaveLength(1);
+    expect(stringifyToolResult(result)).toContain(result.data.warnings[0]);
+    expect(closed).toBe(true);
+  }
+);
+it("cancels filename scanning and releases the directory for the next operation", async () => {
+  await fs.writeFile(file("match.txt"), "text");
+  const controller = new AbortController();
+  const original = fs.opendir.bind(fs);
+  let closed = false;
+  vi.spyOn(fs, "opendir").mockImplementationOnce(async (...args) => {
+    const opened = await original(...args);
+    return {
+      async *[Symbol.asyncIterator]() {
+        try {
+          for await (const entry of opened) {
+            controller.abort(Error("cancelled"));
+            yield entry;
+          }
+        } finally {
+          closed = true;
+        }
+      },
+    } as any;
+  });
+  await expect(
+    invoke(
+      "search_files",
+      { directoryPath: allowed, pattern: "*" },
+      context(controller.signal)
+    )
+  ).rejects.toThrow("cancelled");
+  expect(closed).toBe(true);
+  expect(
+    (await invoke("read_file", { path: file("match.txt") })).data.content
+  ).toBe("text");
+});
 it("searches literal text with file and ignore filters and presents read_file locations to the agent", async () => {
   await fs.mkdir(file("sub"));
   await fs.mkdir(file("node_modules"));

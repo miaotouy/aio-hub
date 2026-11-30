@@ -246,7 +246,9 @@ const previewDialogContent = ref("");
 const previewDialogLabel = ref("执行结果");
 
 const collapseLocked = computed(
-  () => isEditing.value || forcedCollapse.value !== undefined ||
+  () =>
+    isEditing.value ||
+    forcedCollapse.value !== undefined ||
     (props.screenshotMode && !isSessionReadOnly.value)
 );
 const toggleCollapse = () => {
@@ -346,6 +348,20 @@ const displayToolNames = computed(() =>
   displayCalls.value.map((call) => call.toolName)
 );
 
+const toolStatusLabels: Record<string, string> = {
+  pending: "排队中",
+  queued: "排队中",
+  executing: "执行中",
+  arbitrating: "等待 AI 审核",
+  awaiting_approval: "等待确认",
+  completed: "已完成",
+  success: "已完成",
+  error: "失败",
+  denied: "已拒绝",
+  cancelled: "已取消",
+};
+const toolStatusLabel = (status: string) => toolStatusLabels[status] || status;
+
 const mainStatus = computed(() => {
   const stats = callStats.value;
   const mixed = stats.success > 0 && stats.success < stats.total;
@@ -370,7 +386,7 @@ const mainStatus = computed(() => {
   if (toolCalls.value.some((t) => t.status === "awaiting_approval"))
     return "pending";
   if (toolCalls.value.some((t) => t.status === "executing")) return "executing";
-  if (toolCalls.value.some((t) => t.status === "pending")) return "executing";
+  if (toolCalls.value.some((t) => t.status === "pending")) return "queued";
   if (mixed) return "partial";
   if (toolCalls.value.some((t) => t.status === "cancelled")) return "cancelled";
   if (
@@ -547,6 +563,8 @@ const summaryStatus = computed(() => {
     toolCalls.value.some((call) => call.status === "awaiting_approval")
   )
     return { label: "等待确认", tone: "pending" };
+  if (mainStatus.value === "queued")
+    return { label: "排队中", tone: "queued" };
   if (
     task?.isRunning ||
     mainStatus.value === "executing" ||
@@ -977,8 +995,30 @@ defineExpose({
             v-if="vcpDisplay"
             class="status-indicator"
             :class="statusClass"
-            >{{ vcpStatusLabel }}</span
           >
+            <Loader2
+              v-if="mainStatus === 'executing'"
+              :size="12"
+              class="spinning-icon"
+              aria-hidden="true"
+            />
+            {{ vcpStatusLabel }}
+          </span>
+          <span
+            v-else-if="summaryStatus"
+            class="header-status summary-status"
+            :class="summaryStatus.tone"
+          >
+            <Loader2
+              v-if="
+                summaryStatus.tone === 'running' || mainStatus === 'arbitrating'
+              "
+              :size="12"
+              class="spinning-icon"
+              aria-hidden="true"
+            />
+            {{ summaryStatus.label }}
+          </span>
           <span
             v-if="
               toolCalls.length === 1 &&
@@ -1007,11 +1047,6 @@ defineExpose({
             :data-audit-key="auditBadge.key"
           >
             {{ auditBadge.label }}
-          </span>
-          <!-- JEV 仲裁等待态（§2.4） -->
-          <span v-if="mainStatus === 'arbitrating'" class="arbitrating-hint">
-            <Loader2 :size="10" class="spinning-icon" />
-            等待 AI 审核
           </span>
           <span class="time">{{ formattedTime }}</span>
         </div>
@@ -1088,7 +1123,13 @@ defineExpose({
                     >{{ tc.durationMs }}ms</span
                   >
                   <div class="item-status" :class="`status-${tc.status}`">
-                    {{ tc.status }}
+                    <Loader2
+                      v-if="tc.status === 'executing'"
+                      :size="11"
+                      class="spinning-icon"
+                      aria-hidden="true"
+                    />
+                    {{ toolStatusLabel(tc.status) }}
                   </div>
                 </div>
               </div>
@@ -1292,7 +1333,13 @@ defineExpose({
                       class="status-indicator"
                       :class="`status-${toolCalls[0].status}`"
                     >
-                      {{ toolCalls[0].status.toUpperCase() }}
+                      <Loader2
+                        v-if="toolCalls[0].status === 'executing'"
+                        :size="11"
+                        class="spinning-icon"
+                        aria-hidden="true"
+                      />
+                      {{ toolStatusLabel(toolCalls[0].status) }}
                     </div>
                     <button
                       v-if="!props.screenshotMode"
@@ -1464,7 +1511,12 @@ defineExpose({
           class="preview-status-tag"
           :class="statusClass"
         >
-          {{ mainStatus === "partial" ? vcpStatusLabel : mainStatus }}
+          {{
+            summaryStatus?.label ||
+            (mainStatus === "partial"
+              ? vcpStatusLabel
+              : toolStatusLabel(mainStatus))
+          }}
         </div>
       </div>
 
@@ -1640,6 +1692,16 @@ defineExpose({
 }
 .tool-bar.status-arbitrating {
   color: var(--el-color-warning);
+}
+.tool-bar.status-executing,
+.preview-status-tag.status-executing,
+.summary-status.running {
+  color: var(--el-color-primary);
+}
+.tool-bar.status-queued,
+.preview-status-tag.status-queued,
+.summary-status.queued {
+  color: var(--text-color-light);
 }
 
 .bar-line {
@@ -1966,17 +2028,15 @@ defineExpose({
   );
 }
 
-/* JEV 仲裁等待态提示（§3.2） */
-.arbitrating-hint {
+.header-status {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
-  color: var(--el-color-warning);
   white-space: nowrap;
 }
 
-.arbitrating-hint .spinning-icon {
+.header-status.pending .spinning-icon {
+  color: inherit;
   animation: spin 1.2s linear infinite;
 }
 
@@ -2113,6 +2173,10 @@ defineExpose({
 }
 
 .item-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 800;
   padding: 1px 6px;
@@ -2120,7 +2184,8 @@ defineExpose({
   text-transform: uppercase;
 }
 
-.item-status.status-success {
+.item-status.status-success,
+.item-status.status-completed {
   background: color-mix(in srgb, var(--el-color-success) 15%, transparent);
   color: var(--el-color-success);
 }
@@ -2134,6 +2199,17 @@ defineExpose({
 .item-status.status-awaiting_approval {
   background: color-mix(in srgb, var(--el-color-warning) 15%, transparent);
   color: var(--el-color-warning);
+}
+
+.item-status.status-executing,
+.status-indicator.status-executing {
+  background: color-mix(in srgb, var(--el-color-primary) 15%, transparent);
+  color: var(--el-color-primary);
+}
+
+.item-status.status-pending,
+.item-status.status-cancelled {
+  color: var(--text-color-light);
 }
 
 /* 参数展示 */
@@ -2280,6 +2356,9 @@ defineExpose({
 }
 
 .status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   font-weight: 800;
   padding: 2px 6px;

@@ -218,8 +218,20 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
           "format-tooltip": (val: number) => `${val}次`,
         },
         modelPath: "requestSettings.maxRetries",
-        hint: "请求失败（超时或网络错误）时的最大重试次数，设为 0 表示不重试",
+        hint: "请求异常及工具后回复落空的最大重试次数，设为 0 时仅提示失败",
         keywords: "request retry 请求 重试",
+      },
+      {
+        id: "toolReplyAutoRetry",
+        label: "工具后回复落空",
+        component: "ElRadioGroup",
+        modelPath: "requestSettings.toolReplyAutoRetry",
+        options: [
+          { label: "自动重试", value: true },
+          { label: "仅提醒", value: false },
+        ],
+        hint: "工具结果已返回，模型未生成正文时，从已有结果后重新请求回复；次数与请求重试共用。",
+        keywords: "工具 回复 空白 思考 重试 VCP",
       },
       {
         id: "retryInterval",

@@ -19,6 +19,8 @@ export interface ChatGenerationCommand {
   targetNodeId: string;
   /** For send, targetNodeId is the explicit parent of the new user message. */
   mode: "send" | "reply" | "continue" | "reparse";
+  /** Reply from the saved tool-result boundary of the target's recovery state. */
+  retryToolReply?: boolean;
   /** Required for send; other modes use the saved target. */
   input?: ChatMessageInput;
   /** Send queue policy; omitted uses the saved chat preference. */

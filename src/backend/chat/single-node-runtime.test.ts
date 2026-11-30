@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { getMessageText, textMessageParts } from "../../shared/chat/content";
+import { getMessageText, getMessageReasoning, textMessageParts } from "../../shared/chat/content";
 import {
   beforeAll,
   beforeEach,
@@ -2243,6 +2243,525 @@ async function completed(id: string) {
     .toBe("completed");
   return (await generations.read(id)).snapshot;
 }
+async function recoverySettings(
+  split: boolean,
+  extra: Record<string, unknown> = {}
+) {
+  await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "llm-chat/chat-settings.json"),
+    JSON.stringify({
+      uiPreferences: { splitVcpResponses: split, isStreaming: true },
+      requestSettings: { maxRetries: 2, retryInterval: 1, ...extra },
+    })
+  );
+}
+async function hostedRecoveryProfile(split: boolean) {
+  await recoverySettings(split);
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    config.profiles.map((p) => ({
+      ...p,
+      type: "vcp",
+      toolHandling: undefined,
+    })),
+    config.revision
+  );
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: false,
+        formatMode: "native",
+      },
+    },
+  });
+}
+const recoveryReceipt =
+  "\n<<<[ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_START:2026-11-30T12:00:00.000Z]>>>\nSaved receipt\n<<<[VCP_TOOL_BATCH_END:2026-11-30T12:00:00.000Z]>>>\n<<<[END_ROLE_DIVIDE_USER]>>>\n";
+function recoveryCall() {
+  return frame("upstream", {
+    tool_calls: [
+      {
+        index: 0,
+        id: "saved-call",
+        type: "function",
+        function: { name: "vcptools", arguments: '{"tool_name":"read"}' },
+      },
+    ],
+  });
+}
+it.each([false, true])(
+  "recovers the last hosted VCP reply with saved call IDs and receipts (split=%s)",
+  async (split) => {
+    await hostedRecoveryProfile(split);
+    let round = 0;
+    frames = async function* () {
+      if (round++ === 0) {
+        // No leading assistant text: split mode starts by converting the placeholder to a tool node.
+        yield recoveryCall();
+        yield frame("chatcmpl-vcp-batch-1", { content: recoveryReceipt });
+        yield frame(
+          "after-tool",
+          { reasoning_content: "failed thinking" },
+          "stop"
+        );
+      } else yield frame("recovered", { content: "Recovered answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    await completed(receipt.id);
+    expect(requests).toHaveLength(2);
+    const wire = requests[1].body;
+    if (wire?.kind !== "json") throw Error("expected json");
+    const messages = (wire.value as any).messages;
+    expect(
+      messages
+        .filter((m: any) => m.role === "tool")
+        .map((m: any) => m.tool_call_id)
+    ).toEqual(["saved-call"]);
+    expect(JSON.stringify(messages).split("Saved receipt")).toHaveLength(2);
+    expect(JSON.stringify(messages)).not.toContain("failed thinking");
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(getMessageText(saved.nodes[saved.activeLeafId])).toBe(
+      "Recovered answer"
+    );
+    expect(
+      saved.nodes[saved.activeLeafId].metadata?.toolReplyRecovery
+    ).toBeUndefined();
+  }
+);
+it.each([false, true])(
+  "bounds VCP empty retries and manually replies from the receipt (split=%s)",
+  async (split) => {
+    await hostedRecoveryProfile(split);
+    let round = 0;
+    frames = async function* () {
+      if (round++ === 0) {
+        yield recoveryCall();
+        yield frame("chatcmpl-vcp-batch-1", { content: recoveryReceipt });
+      } else yield frame("empty", { content: "  " }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    await expect
+      .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+      .toBe("error");
+    expect(
+      requests,
+      JSON.stringify((await generations.read(receipt.id)).snapshot)
+    ).toHaveLength(3);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const failed = saved.nodes[saved.activeLeafId];
+    expect(failed.metadata?.toolReplyRecovery).toMatchObject({
+      state: "failed",
+      retries: 2,
+      source: { nodeId: expect.any(String) },
+    });
+    expect(
+      saved.nodes[failed.metadata!.toolReplyRecovery!.source!.nodeId].status
+    ).toBe("complete");
+    frames = async function* () {
+      yield frame("manual", { content: "Manual answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const manual = await generations.submit(
+      await generationCommand({ targetNodeId: failed.id, retryToolReply: true })
+    );
+    await completed(manual.id);
+    const wire = JSON.stringify(requests[3].body);
+    expect(wire).toContain("saved-call");
+    expect(wire.split("Saved receipt")).toHaveLength(2);
+    expect(wire).not.toContain("模型未生成回复");
+  }
+);
+it("renews the reply budget only when another hosted batch completes", async () => {
+  await hostedRecoveryProfile(false);
+  let round = 0;
+  frames = async function* () {
+    const turn = round++;
+    if (turn < 2) {
+      yield recoveryCall().replace("saved-call", "saved-call-" + turn);
+      yield frame("chatcmpl-vcp-batch-" + turn, {
+        content: recoveryReceipt.replace("Saved receipt", "Receipt " + turn),
+      });
+    } else
+      yield frame(
+        "reply",
+        { content: turn === 3 ? "Final answer" : " " },
+        "stop"
+      );
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await generations.submit(await generationCommand());
+  await completed(receipt.id);
+  expect(requests).toHaveLength(4);
+  const wire = requests[3].body;
+  if (wire?.kind !== "json") throw Error("expected json");
+  expect(
+    (wire.value as any).messages
+      .filter((m: any) => m.role === "tool")
+      .map((m: any) => m.tool_call_id)
+  ).toEqual(["saved-call-0", "saved-call-1"]);
+});
+it.each([
+  { mode: "unsplit", batchesPerRequest: 1 },
+  { mode: "split", batchesPerRequest: 1 },
+  { mode: "non-streaming", batchesPerRequest: 1 },
+  { mode: "unsplit", batchesPerRequest: 2 },
+])(
+  "stops VCP recovery at the tool iteration limit ($mode, $batchesPerRequest batches per request)",
+  async ({ mode, batchesPerRequest }) => {
+    await hostedRecoveryProfile(mode === "split");
+    if (mode === "non-streaming") {
+      await fs.writeFile(
+        path.join(root, "llm-chat/chat-settings.json"),
+        JSON.stringify({
+          uiPreferences: { isStreaming: false },
+          requestSettings: { maxRetries: 2, retryInterval: 1 },
+        })
+      );
+    }
+    const agent = (await runtime.backend!.agents.get("agent"))!;
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent: {
+        ...agent,
+        toolCallConfig: { ...agent.toolCallConfig!, maxIterations: 2 },
+      },
+    });
+    let batch = 0;
+    const nextReceipt = () =>
+      recoveryReceipt.replace("Saved receipt", "Saved receipt " + batch++);
+    frames = async function* () {
+      // Bound the fixture too, so a regression fails without leaving a live loop.
+      if (batch >= 5) yield frame("stop", { content: "Fixture stop" }, "stop");
+      else
+        for (let i = 0; i < batchesPerRequest; i++) {
+          yield recoveryCall().replace("saved-call", "saved-call-" + batch);
+          yield frame("chatcmpl-vcp-batch-" + batch, {
+            content: nextReceipt(),
+          });
+          yield frame("thinking-" + batch, {
+            reasoning_content: "No answer yet",
+          });
+        }
+      yield "data: [DONE]\n\n";
+    };
+    maintenanceReply = async () =>
+      batch >= 5 ? "Fixture stop" : nextReceipt();
+    const receipt = await generations.submit(await generationCommand());
+    await completed(receipt.id);
+    expect(requests).toHaveLength(2 / batchesPerRequest);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const stopped = saved.nodes[saved.activeLeafId];
+    expect(stopped.metadata?.toolReplyRecovery).toMatchObject({
+      state: "failed",
+      source: { nodeId: expect.any(String) },
+      message: expect.stringContaining("轮次上限"),
+    });
+    expect(JSON.stringify(saved.nodes)).toContain("Saved receipt 0");
+    expect(JSON.stringify(saved.nodes)).toContain("Saved receipt 1");
+    frames = async function* () {
+      yield frame("manual", { content: "Manual answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    maintenanceReply = async () => "Manual answer";
+    const manual = await generations.submit(
+      await generationCommand({
+        targetNodeId: stopped.id,
+        retryToolReply: true,
+      })
+    );
+    await completed(manual.id);
+    const wire = JSON.stringify(requests[requests.length - 1].body);
+    expect(wire.split("Saved receipt 0")).toHaveLength(2);
+    expect(wire.split("Saved receipt 1")).toHaveLength(2);
+  }
+);
+
+it.each(["manual", "automatic"])(
+  "keeps the saved VCP reply boundary in later requests and previews after %s recovery",
+  async (mode) => {
+    await hostedRecoveryProfile(false);
+    let round = 0;
+    frames = async function* () {
+      if (round++ === 0) {
+        yield recoveryCall();
+        yield frame("chatcmpl-vcp-batch-1", { content: recoveryReceipt });
+        if (mode === "manual") {
+          yield frame("partial", { content: "Obsolete partial answer" });
+          throw Error("stream disconnected");
+        }
+        yield frame(
+          "thinking",
+          { reasoning_content: "Obsolete thinking" },
+          "stop"
+        );
+      } else yield frame("reply", { content: "Replacement answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const first = await generations.submit(await generationCommand());
+    if (mode === "manual") {
+      await expect
+        .poll(async () => (await generations.read(first.id)).snapshot.status)
+        .toBe("error");
+      const failed = (await runtime.backend!.sessions.get("session"))!.detail;
+      const manual = await generations.submit(
+        await generationCommand({
+          targetNodeId: failed.activeLeafId,
+          retryToolReply: true,
+        })
+      );
+      await completed(manual.id);
+    } else await completed(first.id);
+    expect(requests).toHaveLength(2);
+    const assertHistory = (value: unknown) => {
+      const wire = JSON.stringify(value);
+      expect(wire).not.toContain("Obsolete partial answer");
+      expect(wire).not.toContain("Obsolete thinking");
+      expect(wire).toContain("saved-call");
+      expect(wire.split("Saved receipt")).toHaveLength(2);
+    };
+    assertHistory(requests[1].body);
+    const replaced = (await runtime.backend!.sessions.get("session"))!.detail;
+    const source = replaced.nodes[first.assistantNodeId];
+    const originalContent = structuredClone(source.content);
+    const answer = replaced.nodes[replaced.activeLeafId];
+    expect(getMessageText(answer)).toBe("Replacement answer");
+    expect(answer.metadata?.toolReplyRecovery).toBeUndefined();
+    await runtime.shutdown();
+    runtime = createRuntime();
+    const preview = await runtime.chatContexts!.preview({
+      requestId: crypto.randomUUID(),
+      sessionId: "session",
+      targetNodeId: answer.id,
+      agent: { id: "agent" },
+    });
+    assertHistory(preview?.nativeRequestMessages);
+    const next = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: answer.id,
+        input: { text: "Next question" },
+      })
+    );
+    await completed(next.id);
+    assertHistory(requests[2].body);
+    expect(JSON.stringify(requests[2].body)).toContain("Replacement answer");
+    // Regeneration of a successful reply still starts at its saved tool receipt.
+    const regenerate = await generations.submit(
+      await generationCommand({ targetNodeId: answer.id, retryToolReply: true })
+    );
+    await completed(regenerate.id);
+    assertHistory(requests[3].body);
+    expect(JSON.stringify(requests[3].body)).not.toContain(
+      "Replacement answer"
+    );
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[source.id].content).toEqual(originalContent);
+    if (mode === "manual") {
+      const original = await runtime.chatContexts!.preview({
+        requestId: crypto.randomUUID(),
+        sessionId: "session",
+        targetNodeId: source.id,
+        agent: { id: "agent" },
+      });
+      expect(JSON.stringify(original?.nativeRequestMessages)).toContain(
+        "Obsolete partial answer"
+      );
+    }
+  }
+);
+it("recovers a non-streaming VCP reply after a complete tagged result", async () => {
+  await hostedRecoveryProfile(false);
+  await fs.writeFile(
+    path.join(root, "llm-chat/chat-settings.json"),
+    JSON.stringify({
+      uiPreferences: { isStreaming: false },
+      requestSettings: { maxRetries: 2, retryInterval: 1 },
+    })
+  );
+  let round = 0;
+  maintenanceReply = async () =>
+    round++ === 0 ? recoveryReceipt : "Non-stream answer";
+  const receipt = await generations.submit(await generationCommand());
+  await completed(receipt.id);
+  expect(requests).toHaveLength(2);
+  expect(JSON.stringify(requests[1].body)).toContain("Saved receipt");
+});
+it("keeps an unclosed upstream tool call for inspection without replaying it", async () => {
+  await hostedRecoveryProfile(true);
+  frames = async function* () {
+    yield recoveryCall();
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await generations.submit(await generationCommand());
+  await expect
+    .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+    .toBe("error");
+  expect(requests).toHaveLength(1);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(
+    saved.nodes[saved.activeLeafId].metadata?.toolReplyRecovery
+  ).toMatchObject({
+    state: "failed",
+    message: expect.stringContaining("核对"),
+  });
+  expect(
+    saved.nodes[saved.activeLeafId].metadata?.toolReplyRecovery?.source
+  ).toBeUndefined();
+});
+it.each(["empty", "text", "network-empty", "length", "partial", "filtered", "notify", "cancel"])(
+  "preserves local native results during reply recovery (%s)",
+  async (outcome) => {
+    await recoverySettings(
+      false,
+      outcome === "notify"
+        ? { toolReplyAutoRetry: false }
+        : outcome === "cancel"
+          ? { retryInterval: 30000 }
+          : {}
+    );
+    const backend = runtime.backend!;
+    const invoke = vi.fn(() => "Completed local result");
+    await backend.registry.register({
+      id: "reply-fixture",
+      name: "Reply fixture",
+      methods: [
+        {
+          metadata: {
+            name: "read",
+            returnType: "string",
+            agentCallable: true,
+            parameters: [],
+          },
+          invoke,
+        },
+      ],
+    });
+    const config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      config.profiles.map((p) => ({
+        ...p,
+        toolHandling: { callConsumer: "aio", upstreamProtocol: "none" },
+        models: p.models.map((m) => ({
+          ...m,
+          capabilities: { toolUse: true },
+        })),
+      })),
+      config.revision
+    );
+    const agent = (await backend.agents.get("agent"))!;
+    await backend.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent: {
+        ...agent,
+        toolCallConfig: {
+          ...agent.toolCallConfig!,
+          enabled: true,
+          formatMode: outcome === "text" ? "text" : "native",
+          defaultToolEnabled: false,
+          toolToggles: { "reply-fixture": true },
+          defaultAutoApprove: true,
+        },
+      },
+    });
+    let round = 0;
+    frames = async function* () {
+      const turn = round++;
+      if (turn === 0) {
+        if (outcome === "text") {
+          yield frame("call", {content: "<<<[TOOL_REQUEST]>>>\ntool_name:「始」reply-fixture「末」,\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>"}, "stop");
+          yield "data: [DONE]\n\n";
+          return;
+        }
+        const wire = requests[0].body;
+        if (wire?.kind !== "json") throw Error("expected json");
+        const name = (wire.value as any).tools[0].function.name;
+        yield frame(
+          "call",
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: "local-call",
+                type: "function",
+                function: { name, arguments: "{}" },
+              },
+            ],
+          },
+          "tool_calls"
+        );
+      } else if (outcome === "network-empty" && turn === 1)
+        throw Error("network disconnected");
+      else if (outcome === "partial") {
+        yield frame("reply", { content: "Partial answer" });
+        throw Error("stream disconnected");
+      } else if (outcome === "length")
+        yield frame(
+          "reply",
+          { reasoning_content: "Retained thought" },
+          "length"
+        );
+      else if (outcome === "filtered") yield frame("reply", {}, "content_filter");
+      else if (outcome !== "network-empty" && turn > 1)
+        yield frame("reply", { content: "Recovered local answer" }, "stop");
+      else
+        yield frame(
+          "reply",
+          { reasoning_content: "Retry thought", content: "  " },
+          "stop"
+        );
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    const success = outcome === "empty" || outcome === "text";
+    if (outcome === "cancel") {
+      await expect
+        .poll(async () => {
+          const detail = (await backend.sessions.get("session"))!.detail;
+          return Object.values(detail.nodes).some(
+            (n) => n.metadata?.toolReplyRecovery?.state === "retrying"
+          );
+        })
+        .toBe(true);
+      await generations.cancel(receipt.id);
+      await expect
+        .poll(async () => (await generations.read(receipt.id)).snapshot.status, {timeout: 10000})
+        .toBe("cancelled");
+    } else if (success) await completed(receipt.id);
+    else
+      await expect
+        .poll(async () => (await generations.read(receipt.id)).snapshot.status, {timeout: 10000})
+        .toBe("error");
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(
+      success ? 3 : outcome === "network-empty" ? 4 : 2
+    );
+    const saved = (await backend.sessions.get("session"))!.detail;
+    const reply = saved.nodes[saved.activeLeafId];
+    if (success) {
+      expect(getMessageText(reply)).toBe("Recovered local answer");
+      if (outcome !== "text") expect(JSON.stringify(requests[2].body)).toContain("local-call");
+      expect(JSON.stringify(requests[2].body)).toContain(
+        "Completed local result"
+      );
+      expect(getMessageReasoning(reply)).not.toContain("Retry thought");
+    } else if (outcome === "partial")
+      expect(getMessageText(reply)).toBe("Partial answer");
+    else if (outcome === "length")
+      expect(getMessageReasoning(reply)).toBe("Retained thought");
+    else if (outcome === "network-empty")
+      expect(reply.metadata?.toolReplyRecovery?.retries).toBe(2);
+  }
+);
 it("reports exhausted output when the model streams only reasoning and preserves the reasoning in the session", async () => {
   frames = async function* () {
     yield frame("reasoning-only", { reasoning_content: "Checking the brief" });

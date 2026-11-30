@@ -30,6 +30,8 @@ export function cleanMetadataForClone(
   const clean = { ...metadata };
   for (const field of [
     "error",
+    "toolReplyRecovery",
+    "emptyResponseDiagnostic",
     "usage",
     "contentTokens",
     "tokenCount",

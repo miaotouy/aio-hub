@@ -6,7 +6,7 @@
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
-| [工具后回复落空恢复](./tool-followup-recovery-investigation.md) | 调研完成，待实施。本地与 VCP 均从已有工具结果后有限重试最后一轮回复；部分输出与执行状态不明时提供提醒和恢复入口。 |
+| [工具后回复落空恢复](./tool-followup-recovery-investigation.md) | 已实施。本地与 VCP 从已有工具结果后有限重试，网络失败与空回复共用额度；行内提示支持重新回复、更换模型及续写。 |
 | [消息导航器刻度与压缩历史](./message-navigator-ticks.md) | 交互方案已记录，待实施。涵盖两种布局的刻度、滚过摘要展开历史、区内浏览与归位。 |
 | [工具执行中插话](./tool-boundary-interjection-investigation.md) | 分支等待区、本地工具及直连 VCP 托管流交接已实现；Electron 隔离实例已验证服务端让位。 |
 | [VCP 托管工具调用](./vcp-hosted-function-calling.md) | 隔离 VCPToolBox 接真实模型已通过单批、拆分双批及续聊重放。日用 VCP 渠道本次未收到调用帧；缓存收益留待对照测量。 |

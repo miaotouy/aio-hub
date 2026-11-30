@@ -350,6 +350,10 @@ export interface ChatMessageNode {
     reasoningStateWarning?: string;
     /** Successful API response had no visible text; stores a diagnostic hint. */
     emptyResponseDiagnostic?: string;
+    /** Recovery of the model reply after a completed tool batch. */
+    toolReplyRecovery?: import("../tool-reply-recovery").ToolReplyRecovery;
+    /** Branch history ends the source at this receipt, including after recovery succeeds. */
+    toolReplySource?: import("../tool-reply-recovery").ToolReplySource;
     /** 推理开始时间戳 */
     reasoningStartTime?: number;
     /** 推理结束时间戳 */

@@ -22,6 +22,7 @@ import type { Asset } from "../../../types/asset-management";
 import type { LlmMessage, LlmReasoningArtifact } from "@/llm-apis/common";
 
 export interface OrchestrateParams {
+  toolReplySource?: import("../../../shared/chat/tool-reply-recovery").ToolReplySource;
   /** The execution owner can provide its lifetime controller. */
   abortController?: AbortController;
   session: ChatSessionDetail;
@@ -54,6 +55,11 @@ export interface OrchestrateParams {
 }
 
 export interface SingleNodeExecuteParams {
+  retryBudget?: import("./tool-reply-recovery").ReplyRetryBudget;
+  toolReplySource?: import("../../../shared/chat/tool-reply-recovery").ToolReplySource;
+  onReplyAttempt?: (
+    attempt: import("./tool-reply-recovery").ReplyAttempt
+  ) => void;
   toolDelivery?: import("../../../shared/chat/tool-delivery").ChatToolDelivery;
   nativeTools?: {
     adapterId: NonNullable<

@@ -73,6 +73,8 @@ import type { Asset } from "@/types/asset-management";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useModelReselection } from "../../composables/ui/useModelReselection";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
@@ -182,6 +184,38 @@ const isSessionReadOnly = computed(
 const { currentAgentId } = useLlmChatUiState();
 const agentStore = useAgentStore();
 const llmChatStore = useLlmChatStore();
+const recoveryErrorHandler = createModuleErrorHandler("MessageContent");
+const { openModelReselectDialog } = useModelReselection();
+const recoveryBusy = ref(false);
+const recovery = computed(() =>
+  props.hideDiagnostics || props.screenshotMode
+    ? undefined
+    : props.message.metadata?.toolReplyRecovery
+);
+async function recoverToolReply(action: "reply" | "model" | "continue") {
+  if (recoveryBusy.value || isSessionReadOnly.value) return;
+  recoveryBusy.value = true;
+  try {
+    const selection =
+      action === "model"
+        ? await openModelReselectDialog(props.message.metadata)
+        : undefined;
+    if (action === "model" && !selection) return;
+    const options = {
+      sessionId: props.sessionDetail?.id,
+      ...(selection
+        ? { modelId: selection.model.id, profileId: selection.profile.id }
+        : {}),
+    };
+    if (action === "continue")
+      await llmChatStore.continueGeneration(props.message.id, options);
+    else await llmChatStore.regenerateFromNode(props.message.id, options);
+  } catch (error) {
+    recoveryErrorHandler.handle(error, { userMessage: "重新请求回复失败" });
+  } finally {
+    recoveryBusy.value = false;
+  }
+}
 const userProfileStore = useUserProfileStore();
 async function saveTextAttachment(
   original: VirtualTextAttachment | null,
@@ -1164,10 +1198,12 @@ useMessageHeightSource(
 // 元数据响应式提取，确保异步更新能被触发
 const messageMetadata = computed(() => props.message.metadata);
 const errorMessage = computed(() =>
-  props.hideDiagnostics ? undefined : messageMetadata.value?.error
+  props.hideDiagnostics || recovery.value
+    ? undefined
+    : messageMetadata.value?.error
 );
 const emptyResponseDiagnostic = computed(() =>
-  props.hideDiagnostics
+  props.hideDiagnostics || recovery.value
     ? undefined
     : messageMetadata.value?.emptyResponseDiagnostic
 );
@@ -1595,6 +1631,40 @@ reportMessageCharacterCount(() => props.message.id, charCount);
       </div>
     </div>
 
+    <div
+      v-if="recovery"
+      class="tool-reply-recovery"
+      role="status"
+      aria-live="polite"
+    >
+      <span>{{ recovery.message }}</span>
+      <div
+        v-if="recovery.state === 'failed' && !isSessionReadOnly"
+        class="recovery-actions"
+      >
+        <el-button
+          v-if="recovery.source"
+          size="small"
+          :disabled="recoveryBusy"
+          @click="recoverToolReply('reply')"
+          >重新回复</el-button
+        >
+        <el-button
+          v-if="recovery.source"
+          size="small"
+          :disabled="recoveryBusy"
+          @click="recoverToolReply('model')"
+          >更换模型</el-button
+        >
+        <el-button
+          v-if="getMessageText(message).trim() && message.role === 'assistant'"
+          size="small"
+          :disabled="recoveryBusy"
+          @click="recoverToolReply('continue')"
+          >继续回复</el-button
+        >
+      </div>
+    </div>
     <!-- 元数据 -->
     <div
       v-if="showMeta"
@@ -1652,6 +1722,24 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 </template>
 
 <style scoped>
+.tool-reply-recovery {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  color: var(--el-text-color-regular);
+  background: var(--el-color-warning-light-9);
+  font-size: 13px;
+}
+.recovery-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.recovery-actions .el-button + .el-button {
+  margin-left: 0;
+}
 .message-content {
   margin: 8px 0;
   font-size: var(

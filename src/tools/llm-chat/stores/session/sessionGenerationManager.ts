@@ -271,8 +271,13 @@ export function createSessionGenerationManager(
             ? getAgentId() || node.metadata?.agentId
             : undefined)
     );
+    const retryToolReply =
+      mode === "reply" &&
+      !!(node.metadata?.toolReplyRecovery?.source ?? node.metadata?.toolReplySource);
     const targetNodeId =
-      mode === "reply" && node.role === "assistant" ? node.parentId : nodeId;
+      mode === "reply" && node.role === "assistant" && !retryToolReply
+        ? node.parentId
+        : nodeId;
     if (!targetNodeId) throw new Error("消息缺少上下文，请重新选择");
     if (mode !== "reparse" && (await startQueued(sessionId, nodeId))) return;
     await submit(
@@ -281,6 +286,7 @@ export function createSessionGenerationManager(
       async () => ({
         sessionId,
         targetNodeId,
+        ...(retryToolReply ? { retryToolReply: true } : {}),
         mode: mode === "continue" && node.role === "user" ? "reply" : mode,
         agent: selectedAgent,
         ...(options?.profileId && options.modelId

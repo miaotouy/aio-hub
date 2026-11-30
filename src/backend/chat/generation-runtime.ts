@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { resolveToolReplySource } from "../../shared/chat/tool-reply-recovery";
 import { getMessageText } from "../../shared/chat/content";
 import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
@@ -86,6 +87,14 @@ export class ChatGenerationRuntime {
       command,
       async (session, context) => {
         const target = session.nodes[command.targetNodeId];
+        const replySource = command.retryToolReply
+          ? resolveToolReplySource(session.nodes, command.targetNodeId)
+          : undefined;
+        if (command.retryToolReply && !replySource)
+          fail(
+            "INVALID_CHAT_GENERATION_TARGET",
+            "工具结果已变化，请重新选择回复位置"
+          );
         if (
           !target ||
           target.isEnabled === false ||
@@ -216,8 +225,9 @@ export class ChatGenerationRuntime {
             parentId:
               command.mode === "continue"
                 ? target.parentId
-                : (user?.id ?? target.id),
+                : (replySource?.nodeId ?? user?.id ?? target.id),
             metadata: {
+              ...(replySource ? { toolReplySource: replySource } : {}),
               ...(command.mode === "continue"
                 ? cleanMetadataForClone(target.metadata)
                 : {}),
@@ -402,6 +412,9 @@ export class ChatGenerationRuntime {
       await executeKnowledgeReferences(this.backend, pipeline, owner);
       owner.signal.throwIfAborted();
       const assistant = owner.session.nodes[owner.receipt.assistantNodeId];
+      const replySource = command.retryToolReply
+        ? resolveToolReplySource(owner.session.nodes, command.targetNodeId)
+        : undefined;
       let path = executionNodes.getNodePath(
         owner.session,
         command.mode === "send"
@@ -409,7 +422,7 @@ export class ChatGenerationRuntime {
               owner.snapshot.inputNodeIds.length - 1
             ] ?? owner.receipt.userNodeId!)
           : command.mode === "reply"
-            ? command.targetNodeId
+            ? (replySource?.nodeId ?? command.targetNodeId)
             : assistant.id
       );
       if (command.mode === "reparse") {
@@ -421,6 +434,7 @@ export class ChatGenerationRuntime {
         session: owner.session,
         assistantNode: assistant,
         pathToUserNode: path,
+        toolReplySource: replySource,
         isContinuation: command.mode === "continue",
         isReparse: command.mode === "reparse",
         executionAgent: pipeline.agent,

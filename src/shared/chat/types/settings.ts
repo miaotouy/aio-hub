@@ -327,6 +327,8 @@ export interface ChatSettings {
     timeout: number;
     /** 最大重试次数 */
     maxRetries: number;
+    /** Retry missing replies after completed tools, including reasoning-only output. */
+    toolReplyAutoRetry?: boolean;
     /** 重试间隔（毫秒） */
     retryInterval: number;
     /** 重试模式：固定间隔或指数退避 */

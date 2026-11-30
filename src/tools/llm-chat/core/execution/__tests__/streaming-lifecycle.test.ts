@@ -383,7 +383,12 @@ describe("reasoning across tool-call iterations", () => {
         hasToolRequests: true,
         parsedRequests: [toolRequest],
         executionResults: [
-          { ...toolRequest, status: "success", durationMs: 1 },
+          {
+            ...toolRequest,
+            status: "success",
+            result: "lookup result",
+            durationMs: 1,
+          },
         ],
       })
       .mockResolvedValueOnce({ hasToolRequests: false });
@@ -409,7 +414,7 @@ describe("reasoning across tool-call iterations", () => {
     });
 
     try {
-      await orchestration().orchestrate({
+      const result = await orchestration().orchestrate({
         session,
         assistantNode: first,
         pathToUserNode: [],
@@ -424,6 +429,7 @@ describe("reasoning across tool-call iterations", () => {
         consumeTextCallsLocally: true,
       });
 
+      expect(result.error).toBeUndefined();
       const last = session.nodes[session.activeLeafId];
       expect(getMessageText(last)).toBe("answer");
       expect(liveReasoning).toBe("reasoning 2");
@@ -476,6 +482,7 @@ describe("tool result local media", () => {
           {
             ...request,
             status: "success",
+            result: "tool result",
             durationMs: 1,
             localMedia: [media],
           },
@@ -484,7 +491,7 @@ describe("tool result local media", () => {
       .mockResolvedValueOnce({ hasToolRequests: false });
     mocks.sendRequest.mockResolvedValue({ content: "answer" });
     try {
-      await orchestration().orchestrate({
+      const result = await orchestration().orchestrate({
         session,
         assistantNode: first,
         pathToUserNode: [],
@@ -499,6 +506,7 @@ describe("tool result local media", () => {
         generatingNodes: new Set(),
         consumeTextCallsLocally: true,
       });
+      expect(result.error).toBeUndefined();
       const toolNode = Object.values(session.nodes).find(
         (node) => node.role === "tool"
       );

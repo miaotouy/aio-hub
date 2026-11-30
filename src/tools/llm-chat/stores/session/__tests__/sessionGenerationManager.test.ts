@@ -415,6 +415,37 @@ it("preserves a concurrent reading selection and declines to overwrite an unconf
   expect(f.observer.attach).toHaveBeenCalledWith("session");
   expect(f.observer.watch).toHaveBeenCalledWith("run");
 });
+it("sends the saved tool-reply target when regenerating an unsplit VCP response", async () => {
+  const f = fixture();
+  f.detail.nodes.failed = f.node("failed", "user", "assistant");
+  f.detail.nodes.failed.metadata = {
+    toolReplyRecovery: {
+      source: { nodeId: "failed", textEnd: 128 },
+      state: "failed",
+      retries: 2,
+      limit: 2,
+      message: "回复落空",
+    },
+  };
+  await f.manager.regenerateFromNode("failed", {
+    profileId: "other",
+    modelId: "model",
+  });
+  expect(f.client.submit.mock.calls[0][0]).toMatchObject({
+    mode: "reply",
+    targetNodeId: "failed",
+    retryToolReply: true,
+    modelOverride: { profileId: "other", modelId: "model" },
+  });
+  f.detail.nodes.answer = f.node("answer", "failed", "assistant");
+  f.detail.nodes.answer.metadata = {
+    toolReplySource: { nodeId: "failed", textEnd: 128 },
+  };
+  await f.manager.regenerateFromNode("answer");
+  expect(f.client.submit.mock.calls[1][0]).toMatchObject({
+    mode: "reply", targetNodeId: "answer", retryToolReply: true,
+  });
+});
 it("regenerates after the actual tool result and maps user continuation and reparse to explicit backend operations", async () => {
   const f = fixture();
   f.detail.nodes.tool = f.node("tool", "user", "tool");

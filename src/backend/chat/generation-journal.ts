@@ -11,6 +11,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { generationCommand } from "./generation-command";
 import { executionNodes } from "./execution-nodes";
 import { generationCheckpointSession } from "./generation-preparation";
+import { resolveToolReplySource } from "../../shared/chat/tool-reply-recovery";
 import {
   findCombinedGeneration,
   followGenerationQueue,
@@ -408,7 +409,16 @@ export class ChatGenerationJournal {
           ? document.nodes[frozen.userNodeId]
           : undefined;
         const preparation = frozen.preparationNodeIds ?? [];
-        let expectedParent = user?.id ?? command.targetNodeId;
+        const replySource = command.retryToolReply
+          ? resolveToolReplySource(current.document.nodes, command.targetNodeId)
+          : undefined;
+        if (command.retryToolReply && !replySource)
+          fail(
+            "INVALID_CHAT_GENERATION_TARGET",
+            "工具结果已变化，请重新选择回复位置"
+          );
+        let expectedParent =
+          replySource?.nodeId ?? user?.id ?? command.targetNodeId;
         if (
           !Array.isArray(preparation) ||
           new Set(preparation).size !== preparation.length ||
@@ -579,9 +589,11 @@ export class ChatGenerationJournal {
           (run) =>
             run.nodeIds.includes(command.targetNodeId) ||
             (run.deferredAssistant &&
-              (run.inputNodeIds ?? [
-                run.preparationSourceId ?? run.branchAnchorId!,
-              ]).includes(command.targetNodeId))
+              (
+                run.inputNodeIds ?? [
+                  run.preparationSourceId ?? run.branchAnchorId!,
+                ]
+              ).includes(command.targetNodeId))
         );
         const branchAnchorId =
           owner?.branchAnchorId ??

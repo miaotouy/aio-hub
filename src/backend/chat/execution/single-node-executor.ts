@@ -48,6 +48,7 @@ import {
 } from "../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import { HostedVcpObserver } from "../../../shared/chat/tool-calling/hosted-vcp-calls";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
+import { getMessageText } from "../../../shared/chat/content";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 import {
   DEFAULT_RETRY_STATUS_CODES,
@@ -59,9 +60,16 @@ import {
 } from "./request-snapshot-projection";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
+import {
+  ToolReplyObserver,
+  consumeReplyRetry,
+  observeNonStreamToolReply,
+} from "./tool-reply-recovery";
+import { projectToolReplySource } from "../../../shared/chat/tool-reply-recovery";
 
 /** Host services for the production single-request execution path. */
 export interface SingleNodeExecutionPorts {
+  wasToolHandoff?(): boolean;
   getSettings(): ChatSettings;
   getSessionIndex(sessionId: string): ChatSessionIndex | undefined;
   getProfileById(profileId: string): LlmProfile | undefined;
@@ -163,6 +171,26 @@ function readErrorStatusCode(error: unknown): number | undefined {
   return undefined;
 }
 
+/** Reply recovery shares the request error policy, while inspecting output separately. */
+export function canRetryReplyError(
+  error: unknown,
+  statusConfig = DEFAULT_RETRY_STATUS_CODES
+): boolean {
+  const value = error as
+    { retryable?: boolean; name?: string; status?: unknown } | undefined;
+  if (
+    value?.retryable === false ||
+    value?.name === "AbortError" ||
+    value?.status === "INVALID_ARGUMENT"
+  )
+    return false;
+  const code = readErrorStatusCode(error);
+  return (
+    code === undefined ||
+    (code !== 400 && isRetryableStatusCodeFromConfig(code, statusConfig))
+  );
+}
+
 /** Executes one model turn without owning a window or reactive store. */
 export async function executeSingleNode(
   params: SingleNodeExecuteParams,
@@ -235,7 +263,18 @@ export async function executeSingleNode(
     signal: abortController.signal,
     messages: [],
     index: sessionIndex as ChatSessionIndex,
-    detail: session,
+    detail: params.toolReplySource
+      ? {
+          ...session,
+          nodes: {
+            ...session.nodes,
+            [params.toolReplySource.nodeId]: projectToolReplySource(
+              session.nodes[params.toolReplySource.nodeId],
+              params.toolReplySource
+            ),
+          },
+        }
+      : session,
     userProfile: effectiveUserProfile || undefined,
     agentConfig: executionAgent,
     settings: ports.getSettings(),
@@ -275,6 +314,12 @@ export async function executeSingleNode(
     nativeReplay: params.nativeTools?.replay,
     nativeDeclarations: params.nativeTools?.declarations,
   });
+
+  if (params.toolReplySource)
+    pipelineContext.sharedData.set(
+      "contextPreviewTargetNodeId",
+      params.toolReplySource.nodeId
+    );
 
   // 填充额外数据
   pipelineContext.sharedData.set("pathToUserNode", currentPathToUserNode);
@@ -425,15 +470,14 @@ export async function executeSingleNode(
   const messagesForRequest = messages.flatMap((msg, index): LlmMessage[] => {
     const sourceKeys = snapshotSources?.messageKeys[index];
     if (msg.nativeToolExchange) {
-      const exchangeMessages: LlmMessage[] = msg.nativeToolExchange.messages.map(
-        (message, i, exchange) => ({
+      const exchangeMessages: LlmMessage[] =
+        msg.nativeToolExchange.messages.map((message, i, exchange) => ({
           ...message,
           ...(index === continuationIndex &&
             i === exchange.length - 1 &&
             message.role === "assistant" && { prefix: true }),
           sourceKeys,
-        })
-      );
+        }));
       if (msg.nativeToolExchange.appendAttachments && msg.content.length)
         exchangeMessages.push({
           role: "user",
@@ -458,10 +502,16 @@ export async function executeSingleNode(
   if (params.nativeTools) messagesForRequest.push(...params.nativeTools.replay);
 
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
+  const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };
+  const replyObserver = params.splitVcpResponses
+    ? new ToolReplyObserver()
+    : undefined;
   const retryInterval = ports.getSettings().requestSettings.retryInterval;
   const retryMode = ports.getSettings().requestSettings.retryMode;
 
   let hasReceivedStreamData = false;
+  // Network retries here are limited to attempts that never published stream state.
+  // Missing replies re-enter this function through the orchestrator with fresh observers.
   let response: any = null;
   const { isStreaming, splitVcpResponses: splitEnabled } =
     ports.getSettings().uiPreferences;
@@ -571,6 +621,12 @@ export async function executeSingleNode(
     if (usage && !usage.isLocalEstimated && usage.promptTokens > 0)
       reportVcpInputTokens?.(usage.promptTokens);
     const hostedCall = !!hosted && !!chunk.toolCallDeltas?.length;
+    replyObserver?.push(
+      chunk,
+      hostedCall,
+      params.toolDelivery?.transport === "vcp_mixed" &&
+        chunk.finishReason === "tool_calls"
+    );
     if (hostedCall) hasReceivedStreamData = true;
     if (!segmenter) {
       observedParts +=
@@ -741,7 +797,9 @@ export async function executeSingleNode(
           sources: snapshotSources.sources,
           transformations: snapshotTrace?.finish(),
           toolDelivery: params.toolDelivery,
-          presetConditionSkips: pipelineContext.sharedData.get("presetConditionSkips"),
+          presetConditionSkips: pipelineContext.sharedData.get(
+            "presetConditionSkips"
+          ),
           epoch: snapshotEpoch,
           saveTextPreview: snapshotPreview,
           assistantNodeIds: () => [
@@ -902,12 +960,12 @@ export async function executeSingleNode(
           !isBadRequest &&
           !hasReceivedStreamData &&
           statusAllowsRetry &&
-          attempt < maxRetries;
+          consumeReplyRetry(retryBudget);
 
         if (shouldRetry) {
           let delayTime =
             retryMode === "exponential"
-              ? retryInterval * Math.pow(2, attempt)
+              ? retryInterval * Math.pow(2, retryBudget.used - 1)
               : retryInterval;
 
           // 如果是限流错误，追加 5000ms 惩罚性等待
@@ -1080,6 +1138,28 @@ export async function executeSingleNode(
       referenceMediaAssetIds,
     };
   } finally {
+    await Promise.allSettled(
+      [...segmentUsageUpdates.values()].map((update) => update.promise)
+    );
+    const replyAttempt = replyObserver
+      ? !isStreaming && response
+        ? observeNonStreamToolReply(assistantNode, response)
+        : replyObserver.snapshot(
+            session.nodes[assistantNode.id] ?? assistantNode,
+            segmentNodes,
+            response ?? undefined
+          )
+      : {
+          text:
+            response?.content ??
+            getMessageText(session.nodes[assistantNode.id] ?? assistantNode),
+          pendingTools: false,
+          response: response ?? undefined,
+        };
+    params.onReplyAttempt?.({
+      ...replyAttempt,
+      handoff: ports.wasToolHandoff?.(),
+    });
     await snapshotRecorder?.flush();
   }
 }

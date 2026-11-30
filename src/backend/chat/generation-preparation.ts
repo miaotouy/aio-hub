@@ -12,6 +12,7 @@ export function generationCheckpointSession(
   const pending = Object.values(session.nodes).filter(
     (node) =>
       node.role === "assistant" &&
+      !node.metadata?.toolReplyRecovery &&
       !published.has(node.id) &&
       (cancelled || node.metadata?.waitingPhase === "preparing") &&
       (cancelled || node.status !== "error") &&

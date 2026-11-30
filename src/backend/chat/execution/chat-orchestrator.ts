@@ -44,10 +44,22 @@ import { replayMediaAttachment } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
+import { cleanMetadataForClone } from "../../../shared/chat/treeMutations";
+import type { ChatSettings } from "../../../shared/chat/types/settings";
+import type { ToolReplySource } from "../../../shared/chat/tool-reply-recovery";
+import {
+  consumeReplyRetry,
+  type ReplyAttempt,
+  type ReplyRetryBudget,
+} from "./tool-reply-recovery";
+import { canRetryReplyError } from "./single-node-executor";
 export type { OrchestrateParams } from "./types";
 
 /** Host ports for the existing Agent loop; no store, window, or UI ownership here. */
 export interface ChatOrchestrationPorts {
+  getRequestSettings?(): ChatSettings["requestSettings"];
+  resetReplyOutput?(nodeId: string): void;
+  publishReplyOutput?(nodeId: string): Promise<void>;
   claimToolHandoff?(): Promise<boolean>;
   readToolConfig?(): Promise<ToolCallConfig | undefined>;
   executeSingleNode(
@@ -159,8 +171,105 @@ export async function runChatOrchestration(
   let currentAssistantNode = assistantNode;
   let currentPathToUserNode = [...pathToUserNode];
   let iterationCount = 0;
+  // Upstream batches can complete inside a request or a recovery attempt.
+  let completedToolRounds = 0;
   let activeToolNodeId: string | undefined;
   let stopReason: ChatOrchestrationResult["stopReason"];
+  const requestSettings = ports.getRequestSettings?.();
+  let replySource: ToolReplySource | undefined =
+    params.toolReplySource ??
+    (pathToUserNode[pathToUserNode.length - 1]?.role === "tool"
+      ? { nodeId: pathToUserNode[pathToUserNode.length - 1].id }
+      : undefined);
+  const retryBudget: ReplyRetryBudget = {
+    limit: requestSettings?.maxRetries ?? 0,
+    used: 0,
+  };
+  const prepareRecoveryNode = async (source: ToolReplySource) => {
+    if (
+      currentAssistantNode.id === source.nodeId ||
+      currentAssistantNode.role !== "assistant"
+    ) {
+      const prior = currentAssistantNode;
+      const next: ChatMessageNode = {
+        id: `assistant-${crypto.randomUUID()}`,
+        parentId: source.nodeId,
+        childrenIds: [],
+        role: "assistant",
+        content: [],
+        status: "waiting",
+        timestamp: new Date().toISOString(),
+        metadata: cleanMetadataForClone(prior.metadata),
+      };
+      // Tool/call metadata belongs to the source, never to the new model reply.
+      next.metadata = {
+        ...next.metadata,
+        hostedVcpBatches: undefined,
+        vcpResponse: undefined,
+        toolCalls: undefined,
+        toolCallsRequested: undefined,
+        reasoningArtifacts: undefined,
+      };
+      session.nodes[next.id] = next;
+      session.nodes[source.nodeId].childrenIds.push(next.id);
+      const parent = session.nodes[source.nodeId];
+      const queued = parent.childrenIds.filter(
+        (id) =>
+          id !== next.id &&
+          (session.nodes[id]?.status === "queued" ||
+            (session.nodes[id]?.role === "user" &&
+              session.nodes[id].childrenIds.some(
+                (child) => session.nodes[child]?.status === "queued"
+              )))
+      );
+      for (const id of queued) {
+        parent.childrenIds = parent.childrenIds.filter((child) => child !== id);
+        session.nodes[id].parentId = next.id;
+        next.childrenIds.push(id);
+      }
+      if (
+        parent.lastSelectedChildId &&
+        queued.includes(parent.lastSelectedChildId)
+      ) {
+        next.lastSelectedChildId = parent.lastSelectedChildId;
+        parent.lastSelectedChildId = next.id;
+      }
+      if (prior.id === source.nodeId) prior.status = "complete";
+      currentAssistantNode = next;
+      registerNode(next.id);
+      if (session.activeLeafId === parent.id)
+        ports.updateActiveLeaf(session, next.id);
+      else if (
+        ports
+          .getNodePath(session, session.activeLeafId)
+          .some((node) => node.id === next.id)
+      )
+        ports.updateActiveLeaf(session, session.activeLeafId);
+    }
+    if (source.textEnd !== undefined)
+      currentAssistantNode.metadata = {
+        ...currentAssistantNode.metadata,
+        toolReplySource: source,
+      };
+    currentPathToUserNode = ports.getNodePath(session, source.nodeId);
+  };
+  const stopAtToolIterationLimit = async (source: ToolReplySource) => {
+    stopReason = "iteration-limit";
+    replySource = source;
+    await prepareRecoveryNode(source);
+    currentAssistantNode.status = "complete";
+    currentAssistantNode.metadata = {
+      ...currentAssistantNode.metadata,
+      toolReplyRecovery: {
+        source,
+        state: "failed",
+        retries: retryBudget.used,
+        limit: retryBudget.limit,
+        message: "已达到工具调用轮次上限，可从现有结果重新回复。",
+      },
+    };
+    await ports.persistSession(session);
+  };
   const readToolConfig = async () =>
     (ports.readToolConfig
       ? await ports.readToolConfig()
@@ -243,52 +352,221 @@ export async function runChatOrchestration(
 
         lastRequestStartTime = Date.now();
 
-        const waitedForCompression = await ports.waitForContextCompression(
-          session.id,
-          abortController.signal
-        );
-        if (waitedForCompression) {
-          const pathEnd =
-            currentPathToUserNode[currentPathToUserNode.length - 1]?.id;
-          currentPathToUserNode = ports.getNodePath(
-            session,
-            pathEnd || currentAssistantNode.parentId || ""
+        let result: SingleNodeExecuteResult | undefined;
+        let recovering = false;
+        for (;;) {
+          const waitedForCompression = await ports.waitForContextCompression(
+            session.id,
+            abortController.signal
           );
-        }
+          if (waitedForCompression) {
+            const pathEnd =
+              currentPathToUserNode[currentPathToUserNode.length - 1]?.id;
+            currentPathToUserNode = ports.getNodePath(
+              session,
+              pathEnd || currentAssistantNode.parentId || ""
+            );
+          }
 
-        abortController.signal.throwIfAborted();
-        const result = await executeSingleNode({
-          session,
-          assistantNode: currentAssistantNode,
-          currentPathToUserNode,
-          toolFollowup: iterationCount > 1 || params.isReparse,
-          isContinuation: iterationCount === 1 ? isContinuation : false,
-          agentConfig,
-          executionAgent,
-          effectiveUserProfile,
-          abortController,
-          splitVcpResponses:
-            toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
-          toolDelivery: delivery,
-          nativeTools: nativePlan && {
-            adapterId: nativePlan.adapterId,
-            declarations: nativePlan.declarations,
-            replay: nativeReplay,
-            replayNodeIds: nativeReplayNodeIds,
-          },
-          onResponseNode: (node) => {
-            generatingNodes.delete(currentAssistantNode.id);
-            currentAssistantNode = node;
-            registerNode(node.id);
-          },
-        });
+          abortController.signal.throwIfAborted();
+          let attempt: ReplyAttempt | undefined;
+          let requestError: unknown;
+          try {
+            result = await executeSingleNode({
+              session,
+              assistantNode: currentAssistantNode,
+              currentPathToUserNode,
+              toolFollowup:
+                !!replySource || iterationCount > 1 || params.isReparse,
+              retryBudget,
+              toolReplySource: replySource,
+              onReplyAttempt: (value) => {
+                attempt = value;
+              },
+              isContinuation:
+                iterationCount === 1 && !recovering ? isContinuation : false,
+              agentConfig,
+              executionAgent,
+              effectiveUserProfile,
+              abortController,
+              splitVcpResponses:
+                toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
+              toolDelivery: delivery,
+              nativeTools: nativePlan && {
+                adapterId: nativePlan.adapterId,
+                declarations: nativePlan.declarations,
+                replay: nativeReplay,
+                replayNodeIds: nativeReplayNodeIds,
+              },
+              onResponseNode: (node) => {
+                generatingNodes.delete(currentAssistantNode.id);
+                currentAssistantNode = node;
+                registerNode(node.id);
+              },
+            });
+          } catch (error) {
+            requestError = error;
+          }
+          abortController.signal.throwIfAborted();
+          const observed = attempt as ReplyAttempt | undefined;
+          if (observed?.handoff) {
+            stopReason = "handoff";
+            break;
+          }
+          if (observed?.source && observed.batch !== retryBudget.batch) {
+            replySource = observed.source;
+            retryBudget.batch = observed.batch;
+            retryBudget.used = 0;
+            completedToolRounds += observed.completedToolBatches ?? 1;
+          }
+          const response = observed?.response ?? result?.response;
+          const text =
+            observed?.text ??
+            response?.content ??
+            getMessageText(currentAssistantNode);
+          const pending =
+            observed?.pendingTools ||
+            !!response?.toolCalls?.length ||
+            (consumeTextCallsLocally &&
+              ports.parseRequests(text, requestToolConfig.protocol).length > 0);
+          const media =
+            (currentAssistantNode.id !== replySource?.nodeId &&
+              (currentAssistantNode.localMedia?.length ||
+                currentAssistantNode.attachments?.length)) ||
+            hasResponseMedia(response ?? {});
+          const limited =
+            response?.finishReason === "length" ||
+            response?.finishReason === "max_tokens";
+          const blocked =
+            limited ||
+            response?.refusal ||
+            response?.finishReason === "content_filter";
+          const errorText =
+            requestError instanceof Error
+              ? requestError.message
+              : requestError
+                ? String(requestError)
+                : undefined;
+          if (observed?.pendingTools && !response?.toolCalls?.length) {
+            // An incomplete upstream call has no safe recovery boundary.
+            await prepareRecoveryNode({ nodeId: currentAssistantNode.id });
+            const message = "回复连接已中断，请核对工具执行结果后重试。";
+            currentAssistantNode.metadata = {
+              ...currentAssistantNode.metadata,
+              toolReplyRecovery: {
+                state: "failed",
+                retries: retryBudget.used,
+                limit: retryBudget.limit,
+                message,
+              },
+            };
+            throw new Error(message);
+          }
+          const noReply = !!replySource && !pending && !text.trim() && !media;
+          const processedEmpty =
+            !!replySource &&
+            !pending &&
+            !!text.trim() &&
+            currentAssistantNode.id !== replySource.nodeId &&
+            !getMessageText(currentAssistantNode).trim() &&
+            !media;
+          const eligibleError =
+            !requestError ||
+            (!!attempt &&
+              canRetryReplyError(
+                requestError,
+                requestSettings?.retryStatusCodes
+              ));
+          if (!noReply && !processedEmpty) {
+            if (requestError && replySource && text.trim()) {
+              currentAssistantNode.metadata = {
+                ...currentAssistantNode.metadata,
+                toolReplyRecovery: {
+                  source: replySource,
+                  state: "failed",
+                  retries: retryBudget.used,
+                  limit: retryBudget.limit,
+                  message: errorText || "回复中断，可继续回复或重新回复。",
+                },
+              };
+            }
+            if (requestError) throw requestError;
+            if (currentAssistantNode.metadata?.toolReplyRecovery)
+              delete currentAssistantNode.metadata.toolReplyRecovery;
+            break;
+          }
+          await prepareRecoveryNode(replySource!);
+          if (noReply) {
+            toolConfig = await readToolConfig();
+            abortController.signal.throwIfAborted();
+            if (
+              completedToolRounds >=
+              (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+            ) {
+              await stopAtToolIterationLimit(replySource!);
+              break;
+            }
+          }
+          const retry =
+            noReply &&
+            !blocked &&
+            eligibleError &&
+            requestSettings?.toolReplyAutoRetry !== false &&
+            consumeReplyRetry(retryBudget);
+          const message = processedEmpty
+            ? "模型已返回正文，内容处理规则将其清空，请检查规则后重新回复。"
+            : limited
+              ? "模型在思考阶段用完了输出额度，请提高最大输出 Token 后重新回复。"
+              : response?.refusal ||
+                (response?.finishReason === "content_filter"
+                  ? "模型回复被内容过滤，请调整请求后重新回复。"
+                  : retry
+                    ? `工具结果已保存，正在重新请求回复（${retryBudget.used}/${retryBudget.limit}）`
+                    : errorText ||
+                      `工具结果已保存，模型未生成回复。${retryBudget.used ? `已自动重试 ${retryBudget.used} 次。` : ""}`);
+          const recovery = {
+            source: replySource,
+            state: retry ? ("retrying" as const) : ("failed" as const),
+            retries: retryBudget.used,
+            limit: retryBudget.limit,
+            message,
+          };
+          currentAssistantNode.metadata = {
+            ...currentAssistantNode.metadata,
+            toolReplyRecovery: recovery,
+          };
+          if (!retry) throw new Error(message);
+          ports.resetReplyOutput?.(currentAssistantNode.id);
+          currentAssistantNode.content = [];
+          currentAssistantNode.metadata = {
+            ...cleanMetadataForClone(currentAssistantNode.metadata),
+            toolReplyRecovery: recovery,
+            hostedVcpBatches: undefined,
+            vcpResponse: undefined,
+            reasoningArtifacts: undefined,
+            toolCalls: undefined,
+            toolCallsRequested: undefined,
+            waitingPhase: "preparing",
+          };
+          currentAssistantNode.status = "waiting";
+          await ports.publishReplyOutput?.(currentAssistantNode.id);
+          await ports.persistSession(session);
+          const delay =
+            (requestSettings?.retryInterval ?? 3000) *
+            (requestSettings?.retryMode === "exponential"
+              ? 2 ** Math.max(0, retryBudget.used - 1)
+              : 1);
+          await waitForExecutionDelay(delay, abortController.signal);
+          recovering = true;
+          result = undefined;
+        }
 
         lastStreamEndTime = Date.now();
 
         // 节点完成后立即从生成集合中移除
         generatingNodes.delete(currentAssistantNode.id);
 
-        if (!result.response) break;
+        if (stopReason || !result?.response) break;
         const response: LlmResponse = result.response;
         // A reasoning-only final turn is visible in the thinking panel but delivers no answer.
         // Check after finalization so the retained stream and usage are still available on error.
@@ -507,6 +785,7 @@ export async function runChatOrchestration(
         await Promise.all(statusCheckpoints);
 
         if (cycleResult.hasToolRequests) {
+          completedToolRounds++;
           const fitToolResult = createToolTextBudget();
           const modelResults = cycleResult.executionResults.map((result) => ({
             ...result,
@@ -617,10 +896,12 @@ export async function runChatOrchestration(
           toolConfig = await readToolConfig();
           abortController.signal.throwIfAborted();
           if (
-            iterationCount >=
+            completedToolRounds >=
             (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
           ) {
-            stopReason = "iteration-limit";
+            currentAssistantNode = toolNode!;
+            retryBudget.used = 0;
+            await stopAtToolIterationLimit({ nodeId: toolNode!.id });
             break;
           }
           if (await ports.claimToolHandoff?.()) {
@@ -687,6 +968,9 @@ export async function runChatOrchestration(
             toolNode!,
           ];
           currentAssistantNode = nextAssistantNode;
+          replySource = { nodeId: toolNode!.id };
+          retryBudget.used = 0;
+          retryBudget.batch = toolNode!.id;
           continue;
         }
       }
@@ -703,6 +987,16 @@ export async function runChatOrchestration(
       stopReason,
     };
   } catch (error) {
+    if (
+      abortController.signal.aborted &&
+      currentAssistantNode.metadata?.toolReplyRecovery
+    ) {
+      currentAssistantNode.metadata.toolReplyRecovery = {
+        ...currentAssistantNode.metadata.toolReplyRecovery,
+        state: "failed",
+        message: "已停止回复，工具结果已保存。",
+      };
+    }
     handleNodeError(
       session,
       currentAssistantNode.id,

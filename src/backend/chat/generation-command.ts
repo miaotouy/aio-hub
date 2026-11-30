@@ -17,6 +17,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "expectedSessionRevision",
           "targetNodeId",
           "mode",
+          "retryToolReply",
           "input",
           "queueMode",
           "branchQueue",
@@ -41,6 +42,11 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
   )
     fail("INVALID_CHAT_GENERATION", "子智能体派发深度无效");
   identity(input.sessionId);
+  if (
+    input.retryToolReply !== undefined &&
+    (typeof input.retryToolReply !== "boolean" || input.mode !== "reply")
+  )
+    fail("INVALID_CHAT_GENERATION", "补答参数无效，请重新发起");
   identity(input.targetNodeId);
   assertArguments(input.agent);
   identity(input.agent.id);

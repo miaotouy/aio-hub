@@ -31,6 +31,7 @@ import {
 import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
+import { projectToolReplyHistory } from "../../../../shared/chat/tool-reply-recovery";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -233,10 +234,15 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
       const previewTargetNodeId = context.sharedData.get(
         "contextPreviewTargetNodeId"
       ) as string | undefined;
-      const historyNodes = getBranchHistory(
-        context.detail,
-        previewTargetNodeId
+      const nodes = projectToolReplyHistory(
+        context.detail.nodes,
+        previewTargetNodeId ?? context.detail.activeLeafId
       );
+      const detail =
+        nodes === context.detail.nodes
+          ? context.detail
+          : { ...context.detail, nodes };
+      const historyNodes = getBranchHistory(detail, previewTargetNodeId);
 
       const { convertHtmlToMd, htmlToMdLastMessages } = context.settings
         .contextOptimization || {
@@ -503,7 +509,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
       ) {
         messages = mergeVcpResponseHistory(
           messages,
-          context.detail.nodes,
+          nodes,
           !!context.toolDelivery?.hostedVcpCalls,
           context.settings.uiPreferences?.mergeVcpHistory !== false
         );

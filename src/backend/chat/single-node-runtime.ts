@@ -53,7 +53,8 @@ export class ChatSingleNodeRuntime {
     private maintenance: ChatMaintenanceRuntime,
     private models: () => ChannelModelServices | undefined,
     private transcriptions: ChatTranscriptionPreparation,
-    private resolveControlProxy: (url: string) => Promise<string> = async () => ""
+    private resolveControlProxy: (url: string) => Promise<string> = async () =>
+      ""
   ) {}
   createScope(
     owner: ChatGenerationSessionScope,
@@ -251,6 +252,7 @@ export class ChatSingleNodeRuntime {
           "请求需要使用本次生成的会话与消息"
         );
       executing = true;
+      let toolHandoff = false;
       let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
       const vcpMedia = new Map<string, LocalMediaReference>();
       const task = (async () => {
@@ -376,15 +378,20 @@ export class ChatSingleNodeRuntime {
                 readText
               ) => {
                 const result = value as
-                  | { localMedia?: LocalMediaReference[]; question?: string; task_id?: string }
+                  | {
+                      localMedia?: LocalMediaReference[];
+                      question?: string;
+                      task_id?: string;
+                    }
                   | undefined;
-                const media = result?.localMedia?.filter((item) => item.assetPath) ?? [];
+                const media =
+                  result?.localMedia?.filter((item) => item.assetPath) ?? [];
                 const assetIds = media.map((item) => item.id);
                 // A generation owns its gallery. Inspection reuses the existing asset.
                 if (result?.task_id)
                   for (const item of media) vcpMedia.set(item.id, item);
                 const images = media.filter((item) => item.agentImageResult);
-                if (!images.length) return {value, assetIds};
+                if (!images.length) return { value, assetIds };
                 const { modelId, profileId } = request;
                 const receiver = pipeline.profiles
                   .find((profile) => profile.id === profileId)
@@ -458,7 +465,9 @@ export class ChatSingleNodeRuntime {
                             text:
                               JSON.stringify({
                                 success: true,
-                                ...(result?.task_id && {task_id: result.task_id}),
+                                ...(result?.task_id && {
+                                  task_id: result.task_id,
+                                }),
                                 count: assetIds.length,
                                 assetIds,
                                 ...(result?.question
@@ -492,7 +501,10 @@ export class ChatSingleNodeRuntime {
                             owner.receipt.id,
                             owner.receipt.sessionId,
                             current,
-                            dispatch
+                            () => {
+                              toolHandoff = true;
+                              return dispatch();
+                            }
                           ),
                       },
                       request.signal ?? signal,
@@ -555,6 +567,7 @@ export class ChatSingleNodeRuntime {
             },
             // A call can be the only output while the server is busy executing it.
             // Publish the metadata even when no text delta or periodic save is due.
+            wasToolHandoff: () => toolHandoff,
             publishHostedCalls: () => {
               if (hostedCheckpoint) return;
               hostedCheckpoint = setTimeout(() => {
@@ -662,14 +675,16 @@ export class ChatSingleNodeRuntime {
         const result = await runChatOrchestration(
           {
             ...params,
-            toolPlan: params.toolPlan ?? resolveChatToolPlan({
-              profile: pipeline.profile,
-              profiles: pipeline.profiles,
-              modelId: binding.modelId,
-              config: pipeline.agent.toolCallConfig,
-              vcpWsUrl: pipeline.vcpWsUrl,
-              discover: pipeline.macros.getToolDefinitions,
-            }),
+            toolPlan:
+              params.toolPlan ??
+              resolveChatToolPlan({
+                profile: pipeline.profile,
+                profiles: pipeline.profiles,
+                modelId: binding.modelId,
+                config: pipeline.agent.toolCallConfig,
+                vcpWsUrl: pipeline.vcpWsUrl,
+                discover: pipeline.macros.getToolDefinitions,
+              }),
             session: owner.session,
             executionAgent: pipeline.agent,
             effectiveUserProfile: pipeline.userProfile ?? null,
@@ -682,9 +697,18 @@ export class ChatSingleNodeRuntime {
           },
           {
             executeSingleNode: execute,
-            claimToolHandoff: () => this.backend.chatSessions.claimToolHandoff(
-              owner.receipt.id, owner.receipt.sessionId
-            ),
+            getRequestSettings: () => pipeline.settings.requestSettings,
+            resetReplyOutput: (id) => {
+              completeBuffers();
+              response.completeStreamSegment(owner.session, id);
+            },
+            publishReplyOutput: (id) =>
+              owner.replaceOutput(owner.session, [id]),
+            claimToolHandoff: () =>
+              this.backend.chatSessions.claimToolHandoff(
+                owner.receipt.id,
+                owner.receipt.sessionId
+              ),
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
             ...tools,

@@ -157,31 +157,48 @@ it("uses live ownership to withdraw an empty directory if its creation checkpoin
   await expect(call()).rejects.toThrow("Checkpoint failed");
   expect(await fs.readdir(files)).toEqual([]);
 });
-it("reads policy and Agent context without creating a workspace, then explicitly creates and retains it", async () => {
-  const reader = new ContextFilePolicyReader(data, async () => []),
-    workspace = path.join(data, "workspace");
-  expect((await reader.load()).allowedDirectories).toEqual([workspace]);
-  const service = tool(true);
-  await service.getExtraPromptContext?.({}, new AbortController().signal);
-  await expect(fs.stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
-  await call(
-    service,
-    workspace,
-    new AbortController().signal,
-    "get_working_directory"
-  );
-  await fs.writeFile(path.join(workspace, "kept.txt"), "persistent");
-  for (const value of tools.splice(0)) await value.dispose?.();
-  await call(
-    tool(true),
-    workspace,
-    new AbortController().signal,
-    "get_working_directory"
-  );
-  expect(await fs.readFile(path.join(workspace, "kept.txt"), "utf8")).toBe(
-    "persistent"
-  );
-});
+it.each(["default", "custom"])(
+  "reads the %s workspace without creating it, then explicitly creates and retains it",
+  async (kind) => {
+    const workspace =
+      kind === "custom"
+        ? path.join(files, "work")
+        : path.join(data, "workspace");
+    if (kind === "custom") {
+      await fs.mkdir(path.join(data, "app-settings"));
+      await fs.writeFile(
+        path.join(data, "app-settings/settings.json"),
+        JSON.stringify({ customToolWorkDir: workspace })
+      );
+    }
+    const reader = new ContextFilePolicyReader(data, async () => []);
+    expect((await reader.load()).allowedDirectories).toEqual([workspace]);
+    const service = tool(true);
+    const prompt = await service.getExtraPromptContext?.(
+      {},
+      new AbortController().signal
+    );
+    expect(prompt).toContain(workspace);
+    await expect(fs.stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+    await call(
+      service,
+      workspace,
+      new AbortController().signal,
+      "get_working_directory"
+    );
+    await fs.writeFile(path.join(workspace, "kept.txt"), "persistent");
+    for (const value of tools.splice(0)) await value.dispose?.();
+    await call(
+      tool(true),
+      workspace,
+      new AbortController().signal,
+      "get_working_directory"
+    );
+    expect(await fs.readFile(path.join(workspace, "kept.txt"), "utf8")).toBe(
+      "persistent"
+    );
+  }
+);
 it("honors a blocked workspace before any creation", async () => {
   await fs.mkdir(path.join(data, "aio-file-operator"));
   await fs.writeFile(

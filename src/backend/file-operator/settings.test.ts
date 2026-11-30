@@ -6,6 +6,7 @@ import os from "node:os";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { FileOperatorSettingsRepository } from "./settings";
 import { ContextFilePolicyReader } from "../../background-runtime/host/context-file-policy";
+import { FileSecurity } from "../../background-runtime/host/file-security";
 import { BackendServices } from "../services";
 import type { FileOperatorSettingsSave } from "../../shared/file-operator/settings";
 let root: string;
@@ -79,6 +80,42 @@ it("preserves business fields and atomically publishes policy and security audit
   expect(JSON.parse(await fs.readFile(filename(), "utf8")).customData).toEqual({
     retained: true,
   });
+});
+it("replaces the implicit workspace grant when the storage directory changes", async () => {
+  const settingsFile = path.join(root, "app-settings/settings.json");
+  const first = path.join(root, "first workspace");
+  const second = path.join(root, "second workspace");
+  await fs.mkdir(path.dirname(settingsFile));
+  await fs.writeFile(
+    settingsFile,
+    JSON.stringify({ customToolWorkDir: first })
+  );
+  const pending = await command();
+  await repository.save(pending);
+  expect((await repository.read()).workspace).toBe(first);
+
+  await fs.writeFile(
+    settingsFile,
+    JSON.stringify({ customToolWorkDir: second })
+  );
+  const state = await repository.read();
+  expect(state.workspace).toBe(second);
+  const reader = new ContextFilePolicyReader(root, async () => []);
+  const security = new FileSecurity(await reader.load());
+  await expect(
+    security.needsApproval(path.join(second, "new.txt"))
+  ).resolves.toBe(false);
+  await expect(
+    security.needsApproval(path.join(first, "existing.txt"))
+  ).rejects.toThrow("白名单");
+  await expect(
+    repository.save({ ...pending, operationId: crypto.randomUUID() })
+  ).rejects.toMatchObject({ code: "FILE_SETTINGS_CONFLICT" });
+
+  await fs.writeFile(settingsFile, JSON.stringify({ customToolWorkDir: "" }));
+  expect((await repository.read()).workspace).toBe(
+    path.join(root, "workspace")
+  );
 });
 it("persists the text return limit independently of the file access limit", async () => {
   const initial = (await repository.read()).config;
@@ -248,6 +285,7 @@ it("keeps policy reads pure, ignores obsolete metadata and synchronizes restored
   await repository.save(save);
   expect(JSON.parse(await fs.readFile(filename(), "utf8"))).toEqual({
     ...save.config,
+    allowedDirectories: [path.join(root, "documents")],
     customData: { keep: true },
     audit: expect.objectContaining({ securityAudit: expect.any(Array) }),
   });

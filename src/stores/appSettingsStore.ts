@@ -60,17 +60,19 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
   /**
    * 立即保存当前设置，用于变更后马上需要后端读取 settings.json 的场景
    */
-  async function saveNow(): Promise<void> {
+  async function saveNow(updates?: Partial<AppSettings>): Promise<void> {
     _debouncedSave.cancel();
-    await appSettingsManager.save(settings.value);
+    await appSettingsManager.save({ ...settings.value, ...updates });
+    if (updates) settings.value = { ...settings.value, ...updates };
   }
 
   /**
    * 重置所有设置为默认值
    */
   async function reset(): Promise<AppSettings> {
-    settings.value = { ...defaultAppSettings };
+    _debouncedSave.cancel();
     await appSettingsManager.save(defaultAppSettings);
+    settings.value = { ...defaultAppSettings };
     return defaultAppSettings;
   }
 

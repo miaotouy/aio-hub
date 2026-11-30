@@ -65,7 +65,7 @@ export const settingsModules: SettingsModule[] = [
   },
   {
     id: "asset-management",
-    title: "资产管理",
+    title: "存储目录",
     component: defineAsyncComponent(
       () => import("../views/Settings/general/AssetSettings.vue")
     ),
@@ -140,7 +140,7 @@ export const settingsPages: SettingsPage[] = [
   {
     id: "storage",
     title: "数据与存储",
-    description: "管理附件、图片等应用资产的存储位置。",
+    description: "管理应用资产和工具文件的存储位置。",
     groupId: "general",
     moduleIds: ["asset-management"],
   },

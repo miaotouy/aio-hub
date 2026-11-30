@@ -188,8 +188,9 @@ export interface AppSettings {
   // CSS 覆盖配置
   cssOverride?: UserCssSettings;
 
-  // 资产管理配置
+  // 存储目录
   customAssetPath?: string; // 自定义资产存储路径
+  customToolWorkDir?: string; // 自定义工具任务工作目录
 
   // 插件管理器配置
   pluginManagerPanelWidth?: number; // 插件管理器右侧面板宽度（百分比）
@@ -387,6 +388,7 @@ export const appSettingsManager = createConfigManager<AppSettings>({
   moduleName: "app-settings",
   fileName: "settings.json",
   version: "1.0.0",
+  atomicSave: true,
   createDefault: () => defaultAppSettings,
   mergeConfig: (defaultConfig, loadedConfig) => {
     // 深度合并 toolsVisible 对象

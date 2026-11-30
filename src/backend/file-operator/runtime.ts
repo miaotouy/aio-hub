@@ -7,7 +7,7 @@ import {
   FileSecurity,
   type AgentFileSecurity,
 } from "../../background-runtime/host/file-security";
-import { applicationPath } from "../../background-runtime/host/application-files";
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import {
   ContextFilePolicyReader,
   type ContextFilePolicy,
@@ -172,7 +172,7 @@ export function createFileOperatorTool(
   ): Promise<JsonValue> {
     const filename =
       method === "get_working_directory"
-        ? applicationPath(root, "workspace")
+        ? await getToolWorkDirectory(root)
         : targetPath(
             text(args.path ?? args.directoryPath ?? args.sourcePath, "路径")
           );
@@ -626,7 +626,7 @@ export function createFileOperatorTool(
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
     async getExtraPromptContext(_settings, signal) {
-      const workspace = applicationPath(root, "workspace");
+      const workspace = await getToolWorkDirectory(root);
       const policy = await load();
       signal.throwIfAborted();
       const security = new FileSecurity(policy);

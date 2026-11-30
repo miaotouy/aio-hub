@@ -85,6 +85,41 @@ const command = (executable: string, args: string[], cwd = root) => ({
   args: { executable, args, cwd },
 });
 
+it("uses the selected tool workspace when cwd is omitted and rechecks it after approval", async () => {
+  const executable = await fs.realpath(process.execPath);
+  const workspace = path.join(root, "tool workspace");
+  const next = path.join(root, "another workspace");
+  const file = path.join(root, "app-settings/settings.json");
+  await fs.mkdir(workspace);
+  await fs.mkdir(next);
+  await fs.mkdir(path.dirname(file));
+  await fs.writeFile(file, JSON.stringify({ customToolWorkDir: workspace }));
+  const submit = () =>
+    fixture.runtime.submitUser({
+      ...command(executable, []),
+      args: { executable, args: [] },
+    });
+  const approve = (task: ToolTaskSnapshot) =>
+    fixture.runtime.resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision: "approve",
+    });
+  const stale = await waiting(await submit());
+  expect(stale.approval?.details.cwd).toBe(workspace);
+  await fs.writeFile(file, JSON.stringify({ customToolWorkDir: next }));
+  await approve(stale);
+  await expect(fixture.client.waitForTask(stale.id)).resolves.toMatchObject({
+    error: { code: "PROCESS_TARGET_CHANGED" },
+  });
+  expect(run).not.toHaveBeenCalled();
+
+  const current = await waiting(await submit());
+  await approve(current);
+  await fixture.client.waitForTask(current.id);
+  expect(run.mock.calls[0][2].cwd).toBe(next);
+});
+
 it.skipIf(process.platform !== "win32")(
   "discovers Git Bash next to git on PATH and skips WSL launchers for commands and Skill files",
   async () => {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import path from "node:path";
-import { applicationPath } from "./application-files";
+import { getToolWorkDirectory } from "./tool-work-directory";
 import type { AgentFileSecurity } from "./file-security";
 import {
   DEFAULT_MAX_FILE_SIZE,
@@ -35,7 +35,10 @@ export class ContextFilePolicyReader {
       await file.shutdown();
     }
   }
-  async normalize(loaded: Record<string, unknown>): Promise<ContextFilePolicy> {
+  async normalize(
+    loaded: Record<string, unknown>,
+    workspace?: string
+  ): Promise<ContextFilePolicy> {
     const mode =
       loaded.sandboxMode === undefined ? "whitelist" : loaded.sandboxMode;
     if (mode !== "whitelist" && mode !== "blacklist")
@@ -89,7 +92,7 @@ export class ContextFilePolicyReader {
         type: rule.type as "block" | "approve",
       };
     });
-    const workspace = applicationPath(this.root, "workspace");
+    workspace ??= await getToolWorkDirectory(this.root);
     const key = (value: string) =>
       process.platform === "win32"
         ? path.resolve(value).toLowerCase()

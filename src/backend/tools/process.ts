@@ -3,10 +3,8 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  applicationPath,
-  canonicalPath,
-} from "../../background-runtime/host/application-files";
+import { canonicalPath } from "../../background-runtime/host/application-files";
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import { ProcessExecutionError } from "../../background-runtime/host/process-runner";
 import {
   ProcessExecutionService,
@@ -120,7 +118,7 @@ export function createProcessTool(
     const workspace = explicit === undefined && !saved;
     const input =
       explicit === undefined
-        ? saved || applicationPath(root, "workspace")
+        ? saved || (await getToolWorkDirectory(root))
         : text(explicit, "工作目录");
     if (!path.isAbsolute(input))
       throw new ToolRuntimeError("INVALID_DIRECTORY", "请填写绝对工作目录");
@@ -138,7 +136,7 @@ export function createProcessTool(
       });
     if (directory && !directory.isDirectory())
       throw new ToolRuntimeError("INVALID_DIRECTORY", "工作目录需为已有目录");
-    return { cwd, directory, workspace };
+    return { cwd, directory, workspace, input };
   }
   async function prepareTarget(
     context: ToolCallContext,
@@ -146,12 +144,12 @@ export function createProcessTool(
     executable: string,
     programId: string
   ) {
-    const { cwd, directory, workspace } = target;
+    const { cwd, directory, workspace, input } = target;
     const directoryId = directory && [directory.dev, directory.ino].join(":");
     const guardWorkspace = async () => {
       context.signal.throwIfAborted();
       if (
-        applicationPath(root, "workspace") !== cwd ||
+        (await getToolWorkDirectory(root)) !== cwd ||
         (await canonicalPath(executable)) !== executable ||
         identity(await fs.stat(executable)) !== programId
       )
@@ -173,7 +171,8 @@ export function createProcessTool(
     }
     const currentDirectory = await fs.stat(cwd);
     if (
-      (await canonicalPath(cwd)) !== cwd ||
+      (workspace && (await getToolWorkDirectory(root)) !== input) ||
+      (await canonicalPath(workspace ? input : cwd)) !== cwd ||
       !currentDirectory.isDirectory() ||
       (directoryId !== undefined &&
         [currentDirectory.dev, currentDirectory.ino].join(":") !==
@@ -489,7 +488,9 @@ export function createProcessTool(
             };
           throw error;
         });
-      return `默认 Shell：${selected.shell}。默认工作目录：${settings.defaultCwd || applicationPath(root, "workspace")}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
+      const cwd =
+        typeof settings.defaultCwd === "string" && settings.defaultCwd.trim();
+      return `默认 Shell：${selected.shell}。默认工作目录：${cwd || (await getToolWorkDirectory(root))}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
     },
     async dispose() {
       await sessions.closeAll();

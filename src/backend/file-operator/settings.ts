@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import path from "node:path";
-import { applicationPath } from "../../background-runtime/host/application-files";
 import { ContextFilePolicyReader } from "../../background-runtime/host/context-file-policy";
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import type {
   AioFileOperatorConfig,
   OperationLogEntry,
@@ -147,9 +147,10 @@ export class FileOperatorSettingsRepository {
     return structuredClone(state);
   }
   private async configuration(
-    loaded: Record<string, unknown>
+    loaded: Record<string, unknown>,
+    workspace?: string
   ): Promise<AioFileOperatorConfig> {
-    const policy = await this.reader.normalize(loaded);
+    const policy = await this.reader.normalize(loaded, workspace);
     const boolean = (name: string, fallback: boolean) => {
       if (loaded[name] !== undefined && typeof loaded[name] !== "boolean")
         fail("FILE_SETTINGS_INVALID", "文件配置的开关值无效");
@@ -187,12 +188,13 @@ export class FileOperatorSettingsRepository {
   private async snapshot(
     loaded: Record<string, unknown>
   ): Promise<FileOperatorSettingsSnapshot> {
-    const config = await this.configuration(loaded);
+    const workspace = await getToolWorkDirectory(this.root);
+    const config = await this.configuration(loaded, workspace);
     const state = this.state(loaded);
     return {
       config,
       revision: hash(config),
-      workspace: applicationPath(this.root, "workspace"),
+      workspace,
       securityAudit: state.securityAudit,
       auditRevision: hash(state.securityAudit),
     };
@@ -242,10 +244,10 @@ export class FileOperatorSettingsRepository {
             "FILE_SETTINGS_CONFLICT",
             "文件安全配置已有更新，请保留草稿并重新加载"
           );
-        const config = await this.configuration({
-          maxReadTextBytes: before.config.maxReadTextBytes,
-          ...frozen.config,
-        });
+        const config = await this.configuration(
+          { maxReadTextBytes: before.config.maxReadTextBytes, ...frozen.config },
+          before.workspace
+        );
         const state = this.state(loaded);
         if (config.enableAuditLog) {
           const changes = getSecurityChanges(before.config, config);
@@ -286,7 +288,15 @@ export class FileOperatorSettingsRepository {
         }
         return {
           result: { revision: hash(config) },
-          next: { ...loaded, ...config, audit: state },
+          next: {
+            ...loaded,
+            ...config,
+            // The workspace is projected dynamically, so switching it drops the implicit grant.
+            allowedDirectories: config.allowedDirectories.filter(
+              (directory) => path.relative(before.workspace, directory) !== ""
+            ),
+            audit: state,
+          },
         };
       },
       {

@@ -15,265 +15,293 @@
 -->
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
-import { InfoFilled, FolderOpened } from "@element-plus/icons-vue";
-import { customMessage } from "@/utils/customMessage";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { open as openDialog } from "@/platform/native/dialog";
-import { invokeAsset } from "@/services/backend-assets-client";
+import { computed, onMounted, reactive, ref } from "vue";
+import { FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
+import { open as openDialog } from "@/platform/native/dialog";
+import { isAbsolute, join, normalize } from "@/platform/native/path";
+import { platform } from "@/platform/native/os";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { resetAssetBasePathCache } from "@/composables/useAssetManager";
+import { getAppConfigDir, getDefaultAppWorkDir } from "@/utils/appPath";
+import { customMessage } from "@/utils/customMessage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const errorHandler = createModuleErrorHandler("Settings/AssetSettings");
 const appSettingsStore = useAppSettingsStore();
+const defaultAssetPath = ref("");
+const defaultToolPath = ref("");
+const busy = ref(false);
+type StorageKey = "customAssetPath" | "customToolWorkDir";
+const drafts = reactive<Partial<Record<StorageKey, string>>>({});
 
-// 资产路径配置
-const customAssetPath = ref<string>("");
-const defaultAssetPath = ref<string>("");
-const currentAssetPath = ref<string>("");
-const isLoading = ref(false);
+const directories = computed(() =>
+  (
+    [
+      {
+        key: "customAssetPath",
+        title: "资产存储目录",
+        description:
+          "保存新导入的附件、图片和文档。更改目录后，已有资产留在原处。",
+        defaultPath: defaultAssetPath.value,
+      },
+      {
+        key: "customToolWorkDir",
+        title: "工具工作目录",
+        description:
+          "文件操作器和进程工具的默认工作目录。此目录自动加入文件操作器白名单，已有文件留在原处。",
+        defaultPath: defaultToolPath.value,
+      },
+    ] as const
+  ).map((directory) => {
+    const customPath = appSettingsStore.settings[directory.key] || "";
+    return {
+      ...directory,
+      customPath,
+      draftPath: drafts[directory.key] ?? customPath,
+      currentPath: customPath || directory.defaultPath,
+    };
+  })
+);
 
-// 加载当前配置
-const loadConfig = async () => {
-  try {
-    isLoading.value = true;
-    customAssetPath.value = appSettingsStore.settings.customAssetPath || "";
+type StorageDirectory = (typeof directories.value)[number];
 
-    // 获取默认路径
-    defaultAssetPath.value = await invokeAsset<string>("get_asset_base_path");
-
-    // 获取当前实际使用的路径
-    currentAssetPath.value = customAssetPath.value || defaultAssetPath.value;
-  } catch (error) {
-    errorHandler.error(error, "加载配置失败");
-  } finally {
-    isLoading.value = false;
+async function saveDirectory(key: StorageKey, path: string) {
+  if ((appSettingsStore.settings[key] || "") !== path) {
+    await appSettingsStore.saveNow({ [key]: path });
+    if (key === "customAssetPath") resetAssetBasePathCache();
+    customMessage.success(path ? "目录已更新" : "已恢复默认目录");
   }
-};
+  delete drafts[key];
+}
 
-// 选择自定义路径
-const selectCustomPath = async () => {
+async function selectDirectory(directory: StorageDirectory) {
+  if (busy.value) return;
+  busy.value = true;
   try {
     const selected = await openDialog({
       directory: true,
       multiple: false,
-      title: "选择资产存储目录",
+      title: `选择${directory.title}`,
+      defaultPath: directory.currentPath,
     });
-
-    if (selected) {
-      customAssetPath.value = selected as string;
-      saveConfig();
-    }
+    if (typeof selected === "string")
+      await saveDirectory(directory.key, selected);
   } catch (error) {
-    errorHandler.error(error, "选择目录失败");
+    errorHandler.error(error, "更改目录失败");
+  } finally {
+    busy.value = false;
   }
-};
-// 保存配置
-const saveConfig = () => {
+}
+
+async function applyDirectory(directory: StorageDirectory, input: string) {
+  if (busy.value) return;
+  busy.value = true;
   try {
-    if (appSettingsStore.settings.customAssetPath === customAssetPath.value) {
-      customMessage.info("资产路径未发生变化");
+    const path = input.trim().replace(/^"(.*)"$/, "$1");
+    if (!path) {
+      await saveDirectory(directory.key, "");
       return;
     }
-
-    appSettingsStore.update({ customAssetPath: customAssetPath.value });
-    currentAssetPath.value = customAssetPath.value || defaultAssetPath.value;
-
-    // 清除 useAssetManager 中的路径缓存，以便下次能获取到最新路径
-    resetAssetBasePathCache();
-
-    customMessage.success("资产路径配置已保存，将在下次资源加载时生效");
+    if (
+      path.includes("\0") ||
+      (platform() === "windows" && /^[\\/](?![\\/])/.test(path)) ||
+      !(await isAbsolute(path))
+    ) {
+      customMessage.warning("请输入完整的绝对目录路径");
+      return;
+    }
+    const target = await normalize(path);
+    if (await invoke("path_exists", { path: target })) {
+      if (!(await invoke("is_directory", { path: target }))) {
+        customMessage.warning("该路径指向文件，请输入目录路径");
+        return;
+      }
+    } else {
+      await invoke("create_dir_force", { path: target });
+    }
+    await saveDirectory(directory.key, target);
   } catch (error) {
-    errorHandler.error(error, "保存配置失败");
+    errorHandler.error(error, "保存目录失败，请检查路径和访问权限");
+  } finally {
+    busy.value = false;
   }
-};
+}
 
-// 重置为默认路径
-const resetToDefault = () => {
-  customAssetPath.value = "";
-  saveConfig();
-};
-
-// 打开资产目录
-const openAssetDirectory = async () => {
+async function openDirectory(directory: StorageDirectory) {
   try {
-    await invoke("open_file_directory", {
-      filePath: currentAssetPath.value,
-    });
+    if (!directory.customPath)
+      await invoke("create_dir_force", { path: directory.currentPath });
+    await invoke("open_file_directory", { filePath: directory.currentPath });
   } catch (error) {
     errorHandler.error(error, "打开目录失败");
   }
-};
+}
 
-onMounted(() => {
-  loadConfig();
+onMounted(async () => {
+  try {
+    [defaultAssetPath.value, defaultToolPath.value] = await Promise.all([
+      getAppConfigDir().then((root) => join(root, "assets")),
+      getDefaultAppWorkDir(),
+    ]);
+  } catch (error) {
+    errorHandler.error(error, "加载默认目录失败");
+  }
 });
 </script>
 
 <template>
-  <div class="asset-settings" v-loading="isLoading">
-    <div class="setting-group">
-      <div class="group-title">资产存储位置</div>
-      <div class="group-description">
-        配置应用资产（图片、文档等文件）的存储位置。修改后，新导入的资产将保存到新位置，已有资产不会自动迁移。
+  <div class="storage-settings">
+    <section
+      v-for="directory in directories"
+      :key="directory.key"
+      class="storage-directory"
+      :aria-labelledby="directory.key"
+    >
+      <h4 :id="directory.key" class="directory-title">{{ directory.title }}</h4>
+      <p class="directory-description">{{ directory.description }}</p>
+
+      <div class="directory-location default-location">
+        <span class="location-label">默认目录</span>
+        <p class="location-path">
+          {{ directory.defaultPath || "目录暂不可用" }}
+        </p>
       </div>
 
-      <div class="setting-item">
-        <div class="setting-label">
-          <span>默认路径</span>
-          <el-tooltip content="应用数据目录下的 assets 文件夹" placement="top">
-            <el-icon class="info-icon">
-              <InfoFilled />
-            </el-icon>
-          </el-tooltip>
-        </div>
-        <div class="path-display">
-          <el-input :model-value="defaultAssetPath" readonly />
-        </div>
-      </div>
-
-      <div class="setting-item">
-        <div class="setting-label">
-          <span>自定义路径</span>
-          <el-tooltip
-            content="指定一个自定义的资产存储位置，留空则使用默认路径"
-            placement="top"
-          >
-            <el-icon class="info-icon">
-              <InfoFilled />
-            </el-icon>
-          </el-tooltip>
-        </div>
-        <div class="path-input-group">
+      <form
+        class="directory-editor"
+        @submit.prevent="applyDirectory(directory, directory.draftPath)"
+      >
+        <label :for="`${directory.key}-input`" class="location-label"
+          >自定义目录</label
+        >
+        <div class="directory-row">
           <el-input
-            v-model="customAssetPath"
-            placeholder="留空使用默认路径"
-            readonly
-          >
-            <template #append>
-              <el-button :icon="FolderOpened" @click="selectCustomPath">
-                选择目录
-              </el-button>
-            </template>
-          </el-input>
-          <el-button
-            v-if="customAssetPath"
-            @click="resetToDefault"
-            type="warning"
-            plain
-            style="margin-top: 8px"
-          >
-            重置为默认
-          </el-button>
+            :id="`${directory.key}-input`"
+            class="directory-input"
+            :model-value="directory.draftPath"
+            :disabled="busy"
+            placeholder="输入或粘贴路径，留空使用默认目录"
+            @update:model-value="drafts[directory.key] = $event"
+          />
+          <div class="directory-actions">
+            <el-button
+              :icon="FolderOpened"
+              :disabled="busy"
+              @click="selectDirectory(directory)"
+            >
+              选择目录
+            </el-button>
+            <el-button
+              type="primary"
+              plain
+              native-type="submit"
+              :disabled="busy || directory.draftPath === directory.customPath"
+            >
+              保存
+            </el-button>
+            <el-button
+              v-if="directory.customPath"
+              text
+              :disabled="busy"
+              @click="applyDirectory(directory, '')"
+            >
+              恢复默认
+            </el-button>
+          </div>
         </div>
-      </div>
+      </form>
 
-      <div class="setting-item">
-        <div class="setting-label">
-          <span>当前使用路径</span>
-          <el-tooltip content="当前实际使用的资产存储路径" placement="top">
-            <el-icon class="info-icon">
-              <InfoFilled />
-            </el-icon>
-          </el-tooltip>
+      <div class="directory-row">
+        <div class="directory-location">
+          <span class="location-label">当前目录</span>
+          <p class="location-path">
+            {{ directory.currentPath || "目录暂不可用" }}
+          </p>
         </div>
-        <div class="current-path-display">
-          <el-input :model-value="currentAssetPath" readonly />
-          <el-button @click="openAssetDirectory" type="primary" plain>
+        <div class="directory-actions">
+          <el-button
+            :icon="FolderOpened"
+            :disabled="busy || !directory.currentPath"
+            @click="openDirectory(directory)"
+          >
             打开目录
           </el-button>
         </div>
       </div>
-    </div>
-
-    <el-divider />
-
-    <div class="setting-group">
-      <div class="group-title">说明</div>
-      <el-alert title="关于资产管理" type="info" :closable="false" show-icon>
-        <ul class="info-list">
-          <li>资产包括 LLM 聊天中的附件、OCR 处理的图片等文件</li>
-          <li>默认存储在应用数据目录，可能占用系统盘空间</li>
-          <li>可以设置自定义路径到其他磁盘，避免占用系统盘</li>
-          <li>修改路径后仅对新导入的资产生效，已有资产需要手动迁移</li>
-          <li>资产按类型和日期自动分类存储（如 images/2025-10/）</li>
-        </ul>
-      </el-alert>
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.asset-settings {
-  padding: 0;
+.storage-directory {
+  padding: 12px 8px 20px;
 }
 
-.setting-group {
-  margin-bottom: 24px;
-  padding: 8px;
-  border-radius: 8px;
-  backdrop-filter: blur(var(--ui-blur));
+.storage-directory + .storage-directory {
+  padding-top: 20px;
+  border-top: var(--border-width) solid var(--border-color);
 }
 
-.group-title {
+.directory-title {
+  margin: 0 0 6px;
+  color: var(--text-color);
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-color);
-  margin-bottom: 8px;
 }
 
-.group-description {
+.directory-description,
+.location-label {
+  color: var(--text-color-secondary);
   font-size: 13px;
-  color: var(--text-color-secondary);
   line-height: 1.6;
-  margin-bottom: 16px;
 }
 
-.setting-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 0;
+.directory-description {
+  margin: 0 0 16px;
 }
 
-.setting-item:not(:last-child) {
-  border-bottom: var(--border-width) solid var(--border-color);
-}
-
-.setting-label {
+.directory-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.default-location,
+.directory-editor {
+  margin-bottom: 14px;
+}
+
+.directory-editor .directory-row {
   gap: 8px;
-  font-size: 14px;
+  margin-top: 4px;
+}
+
+.directory-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.directory-location {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.location-path {
+  margin: 3px 0 0;
   color: var(--text-color);
-  font-weight: 500;
+  line-height: 1.5;
 }
 
-.info-icon {
-  color: var(--text-color-secondary);
-  cursor: help;
-}
-
-.path-display,
-.current-path-display {
+.directory-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  align-items: center;
 }
 
-.path-input-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.info-list {
-  margin: 0;
-  padding-left: 20px;
-}
-
-.info-list li {
-  margin-bottom: 4px;
-  line-height: 1.6;
+.directory-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

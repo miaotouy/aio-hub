@@ -49,12 +49,7 @@ export interface BubbleLayoutOverride {
 export interface UseMessageLayoutOptions {
   messages: Ref<ChatMessageNode[]> | ComputedRef<ChatMessageNode[]>;
   settings: Ref<ChatSettings> | ComputedRef<ChatSettings>;
-  /**
-   * 用于查询兄弟节点 / 判断激活路径。
-   * 必须返回 ChatMessageNode[] / 布尔值,语义对齐 LlmChatStore.getSiblings 与 isNodeInActivePath
-   */
   getSiblings: (nodeId: string) => ChatMessageNode[];
-  isNodeInActivePath: (nodeId: string) => boolean;
   /**
    * 临时布局覆盖 (与系统设置合并, 不写入持久化设置)。
    * 仅覆盖 mode、continuous 和 borderRadius, 其余字段 (对齐/头像/header/最大宽度等)
@@ -102,13 +97,7 @@ export interface UseMessageLayoutReturn {
 export function useMessageLayout(
   options: UseMessageLayoutOptions
 ): UseMessageLayoutReturn {
-  const {
-    messages,
-    settings,
-    getSiblings,
-    isNodeInActivePath,
-    layoutOverrides,
-  } = options;
+  const { messages, settings, getSiblings, layoutOverrides } = options;
 
   // 系统值 + 临时覆盖 合并, 供下游 bubbleLayoutVars / isBubbleMode 等消费
   const bubbleLayout = computed<BubbleLayoutConfig>(() => {
@@ -160,7 +149,9 @@ export function useMessageLayout(
         continue;
       }
       const siblings = getSiblings(message.id);
-      const currentIndex = siblings.findIndex((s) => isNodeInActivePath(s.id));
+      const currentIndex = siblings.findIndex(
+        (sibling) => sibling.id === message.id
+      );
       map.set(message.id, { siblings, currentIndex });
     }
     return map;

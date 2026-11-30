@@ -18,6 +18,7 @@ export interface MessagePresentationGroup {
   activityNode?: ChatMessageNode;
 }
 export interface MessagePresentationRow {
+  index: number;
   groupId: string;
   first: boolean;
   last: boolean;
@@ -157,6 +158,7 @@ export function projectMessagePresentation(
       const last = i === group.members.length - 1;
       const grouped = compact && group.members.length > 1;
       rows.set(member.id, {
+        index: rows.size,
         groupId: group.id,
         first,
         last,

@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watchPostEffect } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  ref,
+  watch,
+  type ObjectDirective,
+} from "vue";
 import type { BubbleLayoutConfig } from "@/shared/chat/types/settings";
 import type { MessagePresentationGroup } from "../../utils/messagePresentation";
 
 const props = defineProps<{
   groups: MessagePresentationGroup[];
   layout: BubbleLayoutConfig;
+  showAvatar: boolean;
   interactive?: boolean;
   selectedGroup?: string;
   textGroups?: ReadonlySet<string>;
@@ -26,71 +33,98 @@ const tracks = computed(() => {
         const first = count;
         count += group.members.length;
         return group.members.length > 1
-          ? [{ id: group.id, first, last: count - 1 }]
+          ? [
+              {
+                id: group.id,
+                tailId: group.members[group.members.length - 1].id,
+                first,
+                last: count - 1,
+              },
+            ]
           : [];
       })
     : [];
   return { count, ranges };
 });
 
-// 网格自动跟随组内每条消息的高度，只需从背景四边扣掉头像、外置头和组尾操作区。
-watchPostEffect((onCleanup) => {
-  const host = stack.value;
-  const rows = host?.firstElementChild?.children;
-  const { ranges } = tracks.value;
-  if (!host || !rows || !ranges.length) return;
-  const layers = host.querySelectorAll<HTMLElement>(":scope > .group-frame");
-  const active = new Map<Element, ResizeObserver>();
-  const visibility = new IntersectionObserver(
-    (entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!isIntersecting) {
-          active.get(target)?.disconnect();
-          active.delete(target);
-          continue;
+// 每个组框只观察自己的首尾行。行的位置由 subgrid 跟随，统计更新沿用已有观察器。
+const active = new Map<
+  Element,
+  { observer: ResizeObserver; fit: () => void }
+>();
+let visibility: IntersectionObserver | undefined;
+
+function observeEdges(layer: HTMLElement) {
+  const rows = stack.value?.firstElementChild?.children;
+  const head = rows?.[Number(layer.dataset.first)] as HTMLElement | undefined;
+  const tail = rows?.[Number(layer.dataset.last)];
+  const start = head?.querySelector<HTMLElement>(".segment-surface");
+  const end = tail?.querySelector<HTMLElement>(".segment-surface");
+  if (!head || !tail || !start || !end) return;
+  const fit = () => {
+    const row = head.getBoundingClientRect();
+    if (!row.width) return;
+    const scale = head.offsetWidth / row.width;
+    const a = start.getBoundingClientRect();
+    const b = end.getBoundingClientRect();
+    const frame = layer.getBoundingClientRect();
+    const inset = [
+      a.top - frame.top,
+      frame.right - a.right,
+      frame.bottom - b.bottom,
+      a.left - frame.left,
+    ]
+      .map((value) => value * scale + "px")
+      .join(" ");
+    layer.style.setProperty("--surface-inset", inset);
+    layer.toggleAttribute("data-long-group", (b.bottom - a.top) * scale > 2000);
+  };
+  const observer = new ResizeObserver(fit);
+  for (const el of [head, tail, start, end, layer]) observer.observe(el);
+  active.set(layer, { observer, fit });
+  fit();
+}
+
+function stopMeasuring(layer: Element) {
+  active.get(layer)?.observer.disconnect();
+  active.delete(layer);
+}
+
+const vGroupFrame: ObjectDirective<HTMLElement, string> = {
+  mounted(layer) {
+    visibility ??= new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) stopMeasuring(target);
+          else if (target.parentElement === stack.value && !active.has(target))
+            observeEdges(target as HTMLElement);
         }
-        if (active.has(target)) continue;
-        const layer = target as HTMLElement;
-        const { first, last } = ranges[Number(layer.dataset.index)];
-        const head = rows[first] as HTMLElement;
-        const tail = rows[last] as HTMLElement;
-        const start = head.querySelector<HTMLElement>(".segment-surface")!;
-        const end = tail.querySelector<HTMLElement>(".segment-surface")!;
-        function fit() {
-          const row = head.getBoundingClientRect();
-          if (!row.width) return;
-          const scale = head.offsetWidth / row.width;
-          const a = start.getBoundingClientRect();
-          const b = end.getBoundingClientRect();
-          const frame = layer.getBoundingClientRect();
-          const inset = [
-            a.top - frame.top,
-            frame.right - a.right,
-            frame.bottom - b.bottom,
-            a.left - frame.left,
-          ]
-            .map((value) => value * scale + "px")
-            .join(" ");
-          layer.style.setProperty("--surface-inset", inset);
-          layer.toggleAttribute(
-            "data-long-group",
-            (b.bottom - a.top) * scale > 2000
-          );
-        }
-        const observer = new ResizeObserver(fit);
-        for (const el of [head, tail, start, end, layer]) observer.observe(el);
-        active.set(layer, observer);
-        fit();
-      }
-    },
-    { rootMargin: "600px" }
-  );
-  layers.forEach((layer) => visibility.observe(layer));
-  onCleanup(() => {
-    visibility.disconnect();
-    active.forEach((observer) => observer.disconnect());
-  });
-});
+      },
+      { rootMargin: "600px" }
+    );
+    visibility.observe(layer);
+  },
+  updated(layer, { value, oldValue }) {
+    // Vue 按组首复用背景，只有组尾换成了另一条消息才需换绑 DOM。
+    if (value !== oldValue && active.has(layer)) {
+      stopMeasuring(layer);
+      observeEdges(layer);
+    }
+  },
+  unmounted(layer) {
+    visibility?.unobserve(layer);
+    stopMeasuring(layer);
+  },
+};
+// 对齐和外置头像可能只移动气泡，不改变尺寸。
+watch(
+  [() => props.layout, () => props.showAvatar],
+  () => {
+    for (const frame of active.values()) frame.fit();
+  },
+  { deep: true, flush: "post" }
+);
+onBeforeUnmount(() => visibility?.disconnect());
 </script>
 
 <template>
@@ -104,9 +138,11 @@ watchPostEffect((onCleanup) => {
   >
     <slot />
     <div
-      v-for="({ id, first, last }, index) in tracks.ranges"
+      v-for="{ id, tailId, first, last } in tracks.ranges"
       :key="id"
-      :data-index="index"
+      v-group-frame="tailId"
+      :data-first="first"
+      :data-last="last"
       class="group-frame"
       :class="{
         highlighted:

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
+import { useChatSettings } from "../../composables/settings/useChatSettings";
 import "./messageRowLayout.css";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
@@ -135,17 +136,26 @@ const groupStatusMessage = computed(() => {
   if (
     hideSegmentDetails.value ||
     (interactive.value &&
-      (props.message.metadata?.error || props.message.metadata?.emptyResponseDiagnostic))
-  ) return null;
+      (props.message.metadata?.error ||
+        props.message.metadata?.emptyResponseDiagnostic))
+  )
+    return null;
   return undefined;
 });
+const { settings } = useChatSettings();
 const localStatus = computed(() => {
-  if (!sharedHeader.value || props.screenshotMode) return null;
+  if (
+    !sharedHeader.value ||
+    props.screenshotMode ||
+    !settings.value.uiPreferences.showMessageStatus
+  )
+    return null;
   const status = getMessageStatusPresentation(props.message);
+  if (status?.status !== "error" && status?.status !== "abnormal") return null;
   if (
     interactive.value &&
-    (status?.status === "error" || status?.status === "abnormal") &&
-    (hideSegmentDetails.value || (props.message.role !== "tool" && status.detail))
+    (hideSegmentDetails.value ||
+      (props.message.role !== "tool" && status.detail))
   ) {
     return null;
   }

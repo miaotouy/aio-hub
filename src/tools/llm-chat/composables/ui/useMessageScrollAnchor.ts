@@ -32,6 +32,7 @@ export function useMessageScrollAnchor(options: MessageScrollAnchorOptions) {
   const shouldStickToBottom = ref(true);
   const isNearBottom = ref(true);
   const lastKnownScrollTop = ref(0);
+  const navigationTargetId = ref<string | null>(null);
   let canResumeOnScroll = false;
   let active = true;
   let resumeTop: number | null = null;
@@ -45,6 +46,7 @@ export function useMessageScrollAnchor(options: MessageScrollAnchorOptions) {
       lastKnownScrollTop.value = options.container.value.scrollTop;
     resumeTop = null;
     resumeAnchor = null;
+    navigationTargetId.value = null;
   };
 
   const pauseFollowing = () => {
@@ -185,6 +187,7 @@ export function useMessageScrollAnchor(options: MessageScrollAnchorOptions) {
     const container = options.container.value;
     if (!container || !active) return;
     pauseFollowing();
+    navigationTargetId.value = anchor.id;
     readingAnchor = anchor;
     resumeAnchor = anchor;
     resumeTop = container.scrollTop;
@@ -239,6 +242,7 @@ export function useMessageScrollAnchor(options: MessageScrollAnchorOptions) {
     preserveReadingPosition,
     onContentResize,
     navigateToMessage,
+    navigationTargetId,
     shouldStickToBottom,
     isNearBottom,
     lastKnownScrollTop,

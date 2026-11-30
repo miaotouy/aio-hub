@@ -121,7 +121,6 @@ const {
   messages: computed(() => props.messages),
   settings,
   getSiblings: (id) => store.getSiblings(id),
-  isNodeInActivePath: (id) => store.isNodeInActivePath(id),
   layoutOverrides: () => props.layoutOverrides,
 });
 
@@ -396,7 +395,11 @@ defineExpose({
       class="screenshot-brand-header"
     />
 
-    <MessageGroupBackgrounds :groups="presentation.groups" :layout="bubbleLayout">
+    <MessageGroupBackgrounds
+      :groups="presentation.groups"
+      :layout="bubbleLayout"
+      :show-avatar="showAvatar"
+    >
       <div
         class="messages-container chat-message-rows"
         :class="[

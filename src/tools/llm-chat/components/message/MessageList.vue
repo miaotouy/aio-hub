@@ -147,12 +147,6 @@ const {
       ? store.getSiblingsInSession(id, sessionId)
       : store.getSiblings(id);
   },
-  isNodeInActivePath: (id) => {
-    const sessionId = scopedSessionId.value;
-    return sessionId
-      ? store.isNodeInActivePathInSession(id, sessionId)
-      : store.isNodeInActivePath(id);
-  },
 });
 
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
@@ -235,6 +229,7 @@ const {
   rememberReadingAnchor,
   preserveReadingPosition,
   navigateToMessage,
+  navigationTargetId,
   shouldStickToBottom,
   isNearBottom,
   onScroll: updateScrollAnchor,
@@ -248,8 +243,7 @@ const {
   autoScroll: () => settings.value.uiPreferences.autoScroll,
   threshold: () => settings.value.uiPreferences.autoScrollThreshold,
   resolveMessageOffset: (id) => {
-    const index = props.messages.findIndex((message) => message.id === id);
-    const slot = messagesInnerContainer.value?.children[index];
+    const slot = getMessageSlot(id);
     const container = messagesContainer.value;
     if (!slot || !container) return;
     return (
@@ -287,12 +281,6 @@ provide(rendererLayoutRevisionKey, layoutRevision);
 
 // 当前可见的消息索引 (1-based)
 const currentVisibleIndex = ref(0);
-
-// 追踪正在切换的消息 ID 和其在视口中的相对位置
-const switchingMessageId = ref<string | null>(null);
-const switchingMessageViewportOffset = ref<number>(0);
-// 记录捕获时的原始滚动位置，用于检测浏览器强制修正
-const switchingOriginalScrollTop = ref<number>(0);
 
 // -------------------- ResizeObserver：内容高度变化时自动跟随底部 --------------------
 let resizeObserver: ResizeObserver | null = null;
@@ -393,11 +381,24 @@ const scrollToTop = () => {
   }
 };
 // Row shells keep navigable geometry while their content is outside the reading range.
-const getMessageSlot = (id: string) => {
-  const index = props.messages.findIndex((message) => message.id === id);
-  return messagesInnerContainer.value?.children[index] as
-    HTMLElement | undefined;
-};
+function getMessageSlot(id: string): Element | undefined {
+  const row = presentation.value.rows.get(id);
+  return row && messagesInnerContainer.value?.children[row.index];
+}
+
+// 导航点沿消息顺序排列，二分统计位于对齐线之前的导航点。
+function countNavigationPointsBefore(isBefore: (top: number) => boolean) {
+  const points = navigationPoints.value;
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const slot = getMessageSlot(points[mid].anchorNodeId);
+    if (slot && isBefore(slot.getBoundingClientRect().top)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 
 const MESSAGE_NAVIGATION_OFFSET = 120;
 
@@ -424,16 +425,11 @@ function scrollToNavigation(direction: "next" | "prev") {
   }
   const line =
     container.getBoundingClientRect().top + MESSAGE_NAVIGATION_OFFSET;
-  const points =
-    direction === "prev"
-      ? [...navigationPoints.value].reverse()
-      : navigationPoints.value;
-  const point = points.find((point) => {
-    const slot = getMessageSlot(point.anchorNodeId);
-    if (!slot) return false;
-    const top = slot.getBoundingClientRect().top;
-    return direction === "next" ? top > line + 2 : top < line - 2;
-  });
+  const index =
+    direction === "next"
+      ? countNavigationPointsBefore((top) => top <= line + 2)
+      : countNavigationPointsBefore((top) => top < line - 2) - 1;
+  const point = navigationPoints.value[index];
   if (point) scrollToMessageId(point.anchorNodeId);
 }
 const scrollToNext = () => scrollToNavigation("next");
@@ -476,22 +472,13 @@ const updateVisibleIndex = () => {
     : low + 1;
   // Active question follows the same alignment line as clicking a navigation point.
   const referenceY = containerRect.top + MESSAGE_NAVIGATION_OFFSET + 2;
-  let navigationLow = 0;
-  let navigationHigh = navigationPoints.value.length - 1;
-  while (navigationLow < navigationHigh) {
-    const mid = Math.ceil((navigationLow + navigationHigh) / 2);
-    const slot = getMessageSlot(navigationPoints.value[mid].anchorNodeId);
-    if (slot && slot.getBoundingClientRect().top <= referenceY)
-      navigationLow = mid;
-    else navigationHigh = mid - 1;
-  }
   navigationIndex.value = navigationPoints.value.length
     ? messagesContainer.value.scrollHeight -
         messagesContainer.value.clientHeight -
         messagesContainer.value.scrollTop <=
       2
       ? navigationPoints.value.length
-      : navigationLow + 1
+      : Math.max(1, countNavigationPointsBefore((top) => top <= referenceY))
     : 0;
   const message = props.messages[low];
   if (message) {
@@ -503,7 +490,7 @@ const updateVisibleIndex = () => {
 };
 
 watch(
-  () => [isCompactMode.value, navigationPoints.value.length],
+  [isCompactMode, () => navigationPoints.value.length],
   () => {
     preserveReadingPosition();
     nextTick(updateVisibleIndex);
@@ -586,29 +573,17 @@ watch(
   }
 );
 
-// 监听消息列表引用变化，处理分支切换等场景的位置保持
 watch(
   () => props.messages,
-  (newMsgs, oldMsgs) => {
-    if (newMsgs === oldMsgs) return;
-
-    const container = messagesContainer.value;
-    if (!container) return;
-
-    const isAtBottom = shouldStickToBottom.value;
-
-    // 如果正在追踪切换的消息，优先恢复其位置
-    if (switchingMessageId.value) {
-      // 增加多次尝试，应对异步渲染
-      nextTick(() => restoreSwitchingMessagePosition());
-      setTimeout(() => restoreSwitchingMessagePosition(), 50);
-      setTimeout(() => restoreSwitchingMessagePosition(), 150);
-      return;
+  () => {
+    if (
+      navigationTargetId.value &&
+      !presentation.value.rows.has(navigationTargetId.value)
+    ) {
+      cancelResume();
+      rememberReadingAnchor(null);
     }
-
-    if (isAtBottom) {
-      scrollToBottom();
-    }
+    if (shouldStickToBottom.value) scrollToBottom();
   }
 );
 
@@ -659,58 +634,52 @@ const handleReparseTools = async (
   }
 };
 
-/**
- * 捕获正在切换的消息在视口中的位置
- */
-const captureSwitchingMessagePosition = (messageId: string) => {
+// 切换和新建版本共用这条路径。数据真正替换时从旧 DOM 取位置，异步创建期间仍可滚动。
+async function changeBranch(
+  source: ChatMessageNode,
+  change: () => void | Promise<void>
+) {
+  if (isSessionReadOnly.value) return;
+  const sessionId = viewSessionId.value;
+  const slot = getMessageSlot(source.id);
   const container = messagesContainer.value;
-  if (!container) return;
+  if (!slot || !container) return change();
 
-  const messageEl = getMessageSlot(messageId);
-  if (!messageEl) return;
-
-  const containerRect = container.getBoundingClientRect();
-  const messageRect = messageEl.getBoundingClientRect();
-
-  // 记录消息顶部相对于容器顶部的偏移量
-  switchingMessageId.value = messageId;
-  switchingMessageViewportOffset.value = messageRect.top - containerRect.top;
-  switchingOriginalScrollTop.value = container.scrollTop;
-};
-
-/**
- * 恢复切换后的消息位置
- */
-const restoreSwitchingMessagePosition = () => {
-  if (!switchingMessageId.value) return;
-
-  const container = messagesContainer.value;
-  if (!container) return;
-
-  const messageEl = getMessageSlot(switchingMessageId.value);
-
-  if (!messageEl) return;
-
-  const containerRect = container.getBoundingClientRect();
-  const messageRect = messageEl.getBoundingClientRect();
-
-  // 计算当前偏移量
-  const currentOffset = messageRect.top - containerRect.top;
-  // 我们希望 currentOffset 等于 switchingMessageViewportOffset
-  const scrollDelta = currentOffset - switchingMessageViewportOffset.value;
-
-  if (Math.abs(scrollDelta) > 0.5) {
-    const targetScrollTop = container.scrollTop + scrollDelta;
-    const maxScroll = container.scrollHeight - container.clientHeight;
-    const finalScrollTop = Math.max(0, Math.min(targetScrollTop, maxScroll));
-
-    container.scrollTop = finalScrollTop;
+  const stop = watch(
+    () => props.messages,
+    (messages) => {
+      if (
+        !slot.isConnected ||
+        !listActive.value ||
+        sessionId !== viewSessionId.value
+      )
+        return;
+      const target = messages.find(
+        (node) =>
+          !node.metadata?.isPresetDisplay && node.parentId === source.parentId
+      );
+      if (!target || target.id === source.id) return;
+      const rect = slot.getBoundingClientRect();
+      const viewport = container.getBoundingClientRect();
+      if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) return;
+      const offset = rect.top - viewport.top;
+      pauseFollowing();
+      nextTick(() => {
+        if (sessionId === viewSessionId.value && getMessageSlot(target.id)) {
+          navigateToMessage({ id: target.id, offset });
+          readingArea.refresh();
+        }
+      });
+    },
+    { flush: "sync" }
+  );
+  try {
+    await change();
+    await nextTick();
+  } finally {
+    stop();
   }
-
-  // 只要尝试恢复了（不管有没有 delta），就清除状态，避免反复触发
-  switchingMessageId.value = null;
-  switchingMessageViewportOffset.value = 0;
-};
+}
 
 interface ListEmits {
   (e: "screenshot", messageId: string): void;
@@ -719,23 +688,22 @@ const emit = defineEmits<ListEmits>();
 
 function messageActions(msg: ChatMessageNode) {
   type RequestOptions = Parameters<typeof store.regenerateFromNode>[1];
-  const capture = () => captureSwitchingMessagePosition(msg.id);
   return {
     delete: () => guardedStore.deleteMessage(msg.id, scopedSessionId.value),
     regenerate: (options: RequestOptions) =>
       guardedStore.regenerateFromNode(msg.id, withScopedSession(options)),
-    "switch-sibling": (direction: "prev" | "next") => {
-      capture();
-      guardedStore.switchToSiblingBranch(
-        msg.id,
-        direction,
-        scopedSessionId.value
-      );
-    },
-    "switch-branch": (id: string) => {
-      capture();
-      guardedStore.switchBranch(id, scopedSessionId.value);
-    },
+    "switch-sibling": (direction: "prev" | "next") =>
+      changeBranch(msg, () =>
+        guardedStore.switchToSiblingBranch(
+          msg.id,
+          direction,
+          scopedSessionId.value
+        )
+      ),
+    "switch-branch": (id: string) =>
+      changeBranch(msg, () =>
+        guardedStore.switchBranch(id, scopedSessionId.value)
+      ),
     "toggle-enabled": () =>
       guardedStore.toggleNodeEnabled(msg.id, scopedSessionId.value),
     edit: (
@@ -752,19 +720,21 @@ function messageActions(msg: ChatMessageNode) {
       content: string | ChatMessageNode["content"],
       attachments?: Asset[]
     ) =>
-      guardedStore.createBranchFromEdit(
-        msg.id,
-        content,
-        attachments,
-        scopedSessionId.value
+      changeBranch(msg, () =>
+        guardedStore.createBranchFromEdit(
+          msg.id,
+          content,
+          attachments,
+          scopedSessionId.value
+        )
       ),
     abort: () => guardedStore.abortNodeGeneration(msg.id),
     continue: (options: RequestOptions) =>
       guardedStore.continueGeneration(msg.id, withScopedSession(options)),
-    "create-branch": () => {
-      capture();
-      guardedStore.createBranch(msg.id, scopedSessionId.value);
-    },
+    "create-branch": () =>
+      changeBranch(msg, () =>
+        guardedStore.createBranch(msg.id, scopedSessionId.value)
+      ),
     "analyze-context": () => {
       guardedStore.contextAnalyzerNodeId = msg.id;
       guardedStore.contextAnalyzerVisible = true;
@@ -834,7 +804,7 @@ defineExpose({
       :style="{
         overflowAnchor:
           (shouldStickToBottom && settings.uiPreferences.autoScroll) ||
-          switchingMessageId
+          navigationTargetId
             ? 'none'
             : 'auto',
       }"
@@ -853,6 +823,7 @@ defineExpose({
         v-else
         :groups="presentation.groups"
         :layout="bubbleLayout"
+        :show-avatar="showAvatar"
         :selected-group="selectedSegment && presentation.rows.get(selectedSegment)?.groupId"
         :interactive="!screenshotMode"
         :text-groups="textSelectedGroups"

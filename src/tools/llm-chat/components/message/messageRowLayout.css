@@ -434,7 +434,7 @@
   margin-block: 0;
 }
 /* 单独的折叠思考行沿用组背景。原生推理和富文本思考标签都按实际展开状态排版。 */
-.message-surface:has(.original-column .llm-think-node.is-collapsed):not(:has(
+.is-continuous .message-surface:has(.original-column .llm-think-node.is-collapsed):not(:has(
   .original-column > :not(.llm-think-node.is-collapsed, .rich-text-renderer, .streaming-indicator),
   .original-column > .rich-text-renderer > :not(.llm-think-node.is-collapsed),
   .attachments-section, .translation-column, .error-info, .diagnostic-info

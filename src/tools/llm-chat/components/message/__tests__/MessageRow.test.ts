@@ -3,6 +3,7 @@ import { mount } from "@vue/test-utils";
 import { defineComponent, h, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageRow from "../MessageRow.vue";
+import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import type { BubbleLayoutConfig } from "../../../../../shared/chat/types/settings";
 const layout: BubbleLayoutConfig = {
   mode: "card",
@@ -51,7 +52,12 @@ vi.mock("../MessageGroupFooter.vue", () => ({
   default: { template: "<div />" },
 }));
 
-it("切换内外头栏与连续布局时保留正文实例和编辑状态，动作始终转发给源消息", async () => {
+vi.mock("../../../composables/settings/useChatSettings", () => {
+  const settings = ref({ uiPreferences: { showMessageStatus: true } });
+  return { useChatSettings: () => ({ settings }) };
+});
+
+function rowProps() {
   const message = {
     id: "a",
     parentId: null,
@@ -60,33 +66,38 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
     status: "complete" as const,
     content: textMessageParts("body"),
   };
-  const edit = vi.fn();
   const row = {
+    index: 0,
     groupId: "a",
     first: true,
     last: true,
     grouped: false,
     layoutKey: "single",
   };
+  return {
+    message,
+    messageDepth: 0,
+    sessionIndex: null,
+    sessionDetail: null,
+    isSending: false,
+    bubbleLayout: { ...layout },
+    layout: { role: "assistant", align: "left" } as const,
+    siblingInfo: { siblings: [message], currentIndex: 0 },
+    compressed: false,
+    showAvatar: true,
+    hideHeaderAvatar: false,
+    outsideHeader: false,
+    presentation: row,
+    group: { id: "a", actor: message, members: [message] },
+    characterCounts: new Map(),
+  };
+}
+
+it("切换内外头栏与连续布局时保留正文实例和编辑状态，动作始终转发给源消息", async () => {
+  const props = rowProps();
+  const edit = vi.fn();
   const wrapper = mount(MessageRow, {
-    props: {
-      message,
-      messageDepth: 0,
-      sessionIndex: null,
-      sessionDetail: null,
-      isSending: false,
-      bubbleLayout: { ...layout },
-      layout: { role: "assistant", align: "left" },
-      siblingInfo: { siblings: [message], currentIndex: 0 },
-      compressed: false,
-      showAvatar: true,
-      hideHeaderAvatar: false,
-      outsideHeader: false,
-      presentation: row,
-      group: { id: "a", actor: message, members: [message] },
-      characterCounts: new Map(),
-      actions: { edit },
-    },
+    props: { ...props, actions: { edit } },
   });
   try {
     const input = wrapper.get("input");
@@ -96,12 +107,47 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
     await wrapper.setProps({
       outsideHeader: false,
       bubbleLayout: { ...layout, mode: "bubble", continuous: true },
-      presentation: { ...row, first: false, grouped: true },
+      presentation: { ...props.presentation, first: false, grouped: true },
     });
     expect(wrapper.get("input").element).toBe(input.element);
     expect((input.element as HTMLInputElement).value).toBe("保留草稿");
     expect(edit).toHaveBeenLastCalledWith("保留草稿");
   } finally {
     wrapper.unmount();
+  }
+});
+
+it("组内活动状态归组头，分段的错误标记随显示偏好切换", async () => {
+  const props = rowProps();
+  const tail = {
+    ...props.message,
+    id: "tail",
+    parentId: props.message.id,
+    status: "generating" as const,
+  };
+  const { settings } = useChatSettings();
+  const wrapper = mount(MessageRow, {
+    props: {
+      ...props,
+      message: tail,
+      bubbleLayout: { ...layout, continuous: true },
+      presentation: { ...props.presentation, grouped: true, first: false },
+      group: {
+        ...props.group,
+        members: [props.message, tail],
+        activityNode: tail,
+      },
+    },
+  });
+  try {
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    await wrapper.setProps({ message: { ...tail, status: "error" } });
+    expect(wrapper.get('[role="status"]').text()).toBe("错误");
+    settings.value.uiPreferences.showMessageStatus = false;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+    settings.value.uiPreferences.showMessageStatus = true;
   }
 });

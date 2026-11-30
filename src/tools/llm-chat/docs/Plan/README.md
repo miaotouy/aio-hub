@@ -1,11 +1,12 @@
 # LLM Chat 计划索引
 
-> 更新：2026-11-28。跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
+> 更新：2026-11-30。跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
 
 ## 仍需推进
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [消息导航器刻度与压缩历史](./message-navigator-ticks.md) | 交互方案已记录，待实施。涵盖两种布局的刻度、滚过摘要展开历史、区内浏览与归位。 |
 | [工具执行中插话](./tool-boundary-interjection-investigation.md) | 分支等待区、本地工具及直连 VCP 托管流交接已实现；Electron 隔离实例已验证服务端让位。 |
 | [VCP 托管工具调用](./vcp-hosted-function-calling.md) | 隔离 VCPToolBox 接真实模型已通过单批、拆分双批及续聊重放。日用 VCP 渠道本次未收到调用帧；缓存收益留待对照测量。 |
 | [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 宿主与示例插件已接线；在真实 Tauri 验证启停、设置、持久化、上下文改写与日志。 |

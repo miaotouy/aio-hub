@@ -52,6 +52,8 @@ bun run dev:static:watch
 
 `bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，在 `src-tauri/target/release/portable/` 导出 EXE、后台运行时、内置资源和 `portable.flag`。移动便携版时请一起复制整个目录。需要安装包时使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
 
+Windows 桌面打包与开发启动共用 Ninja 自动发现逻辑，优先使用 PATH 或 Visual Studio「用于 Windows 的 C++ CMake 工具」组件中的 Ninja。打包的中间产物放在各 Rust workspace 的 `target/build-ninja/`，开发使用 `target/dev-ninja/`，以避免与原有 MSBuild 的 CMake 缓存冲突。安装包和便携版的输出路径保持原样；显式设置的 `CMAKE_GENERATOR` 和 `CARGO_BUILD_BUILD_DIR` 继续沿用。
+
 ### Monaco 依赖升级
 
 统一入口为 `src/utils/monaco.ts`。升级 `monaco-editor` 后，同步运行：

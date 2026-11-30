@@ -18,6 +18,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { resolveTauriVersion } from "./app-version";
 import { captureBuildLog } from "./build-log";
+import { prepareTauriBuild } from "./tauri-dev";
 
 await captureBuildLog("desktop");
 
@@ -79,6 +80,8 @@ if (process.argv.includes("--patch-config")) {
     process.exit(1);
   }
 }
+
+prepareTauriBuild();
 
 // 检查关键变量和参数
 const hasKey = !!process.env.TAURI_SIGNING_PRIVATE_KEY;

@@ -23,7 +23,7 @@ function findVisualStudioNinja() {
   if (result.status === 0) return result.stdout.trim().split(/\r?\n/, 1)[0];
 }
 
-export function prepareTauriDev() {
+function prepareTauriCmake(buildDirectory: string) {
   if (process.platform !== "win32") return;
   const generator = process.env.CMAKE_GENERATOR;
   if (generator && generator !== "Ninja") return;
@@ -37,7 +37,15 @@ export function prepareTauriDev() {
   }
   process.env.CMAKE_GENERATOR = "Ninja";
   // Keep Ninja's CMake cache separate from regular Cargo/MSBuild invocations.
-  process.env.CARGO_BUILD_BUILD_DIR ??= "{workspace-root}/target/dev-ninja";
+  process.env.CARGO_BUILD_BUILD_DIR ??= `{workspace-root}/target/${buildDirectory}`;
+}
+
+export function prepareTauriDev() {
+  prepareTauriCmake("dev-ninja");
+}
+
+export function prepareTauriBuild() {
+  prepareTauriCmake("build-ninja");
 }
 
 if (import.meta.main) {

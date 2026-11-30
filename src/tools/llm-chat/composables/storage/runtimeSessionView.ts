@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MessagePart } from "@aiohub/llm-core";
 import { toRaw } from "vue";
+import { isEqual } from "lodash-es";
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
@@ -19,7 +20,14 @@ export function runtimeDraft(
   detail: ChatSessionDetail
 ): SessionDocument {
   const value = JSON.parse(
-    JSON.stringify({ ...index, ...detail })
+    JSON.stringify({
+      ...toRaw(index),
+      ...toRaw(detail),
+      // These have separate owners and sessionContent omits them. Avoid
+      // copying request capture history just to discard it after cloning.
+      contextTrajectory: undefined,
+      subAgent: undefined,
+    })
   ) as SessionDocument;
   for (const [id, overlay] of overlays.get(toRaw(detail)) ?? []) {
     const node = value.nodes[id];
@@ -74,20 +82,35 @@ export function applyRuntimeDetail(
       continue;
     }
     const selected = previous.lastSelectedChildId;
+    const keepSelection =
+      preserveReading && !!selected && next.childrenIds.includes(selected);
     // Sync subscribers can read required fields during each reactive assignment.
     for (const key of Object.keys(previous))
-      if (!Object.prototype.hasOwnProperty.call(next, key))
+      if (
+        !Object.prototype.hasOwnProperty.call(next, key) &&
+        !(key === "lastSelectedChildId" && keepSelection)
+      )
         delete (previous as unknown as Record<string, unknown>)[key];
-    Object.assign(previous, next);
-    if (preserveReading && selected && previous.childrenIds.includes(selected))
-      previous.lastSelectedChildId = selected;
+    const fields = previous as unknown as Record<string, unknown>;
+    const raw = toRaw(fields);
+    for (const [key, value] of Object.entries(next)) {
+      if (key === "lastSelectedChildId" && keepSelection) continue;
+      // Backend snapshots deserialize the whole tree. Keep equal nested values
+      // so historical bodies and height watchers remain asleep at checkpoints.
+      if (!isEqual(toRaw(raw[key]), value)) fields[key] = value;
+    }
   }
   for (const key of Object.keys(detail))
     if (!Object.prototype.hasOwnProperty.call(incoming, key))
       delete (detail as unknown as Record<string, unknown>)[key];
-  Object.assign(detail, incoming, {
+  const nextDetail = {
+    ...incoming,
     nodes,
     activeLeafId: nodes[leaf] ? leaf : incoming.rootNodeId,
-  });
+  };
+  const fields = detail as unknown as Record<string, unknown>;
+  const raw = toRaw(fields);
+  for (const [key, value] of Object.entries(nextDetail))
+    if (!isEqual(toRaw(raw[key]), toRaw(value))) fields[key] = value;
   overlays.delete(toRaw(detail));
 }

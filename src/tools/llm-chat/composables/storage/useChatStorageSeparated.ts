@@ -29,7 +29,7 @@ import type {
 import { getAppConfigDir } from "@/utils/appPath";
 import { join } from "@/platform/native/path";
 export type { FavoriteFolder } from "../../../../shared/chat/types/persistence";
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(toRaw(value)));
 const key = (value: unknown) => stableJson(value as JsonValue);
 const contentKey = async (session: SessionDocument) => {
   const { updatedAt: _updatedAt, ...value } = session;

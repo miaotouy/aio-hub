@@ -541,6 +541,51 @@ describe("backend generation projections", () => {
       stop();
     }
   });
+  it("updates changed checkpoint fields without waking unchanged historical message consumers", async () => {
+    const { owner, current: loaded, saved } = await live();
+    const current = reactive(loaded);
+    current.detail.nodes.root.lastSelectedChildId = "b";
+    const historyChanged = vi.fn();
+    const textChanged = vi.fn();
+    const stopHistory = watch(
+      () => [
+        current.detail.nodes.root.content,
+        current.detail.nodes.root.childrenIds,
+        current.detail.nodes.root.lastSelectedChildId,
+        current.detail.nodes.b.content,
+      ],
+      historyChanged,
+      { flush: "sync" }
+    );
+    const stopText = watch(() => current.detail.nodes.a.content, textChanged, {
+      flush: "sync",
+    });
+    try {
+      const accepted = structuredClone(saved);
+      accepted.index.repositoryRevision =
+        accepted.detail.repositoryRevision = 2;
+      accepted.detail.nodes.a.status = "complete";
+      expect(
+        await owner.applyRuntimeSession(current.index, current.detail, accepted)
+      ).toBe(true);
+      expect(current.detail.nodes.a.status).toBe("complete");
+      expect(historyChanged).not.toHaveBeenCalled();
+      expect(textChanged).not.toHaveBeenCalled();
+
+      const changed = structuredClone(accepted);
+      changed.index.repositoryRevision = changed.detail.repositoryRevision = 3;
+      changed.detail.nodes.a.content = textMessageParts("Updated reply");
+      expect(
+        await owner.applyRuntimeSession(current.index, current.detail, changed)
+      ).toBe(true);
+      expect(getMessageText(current.detail.nodes.a)).toBe("Updated reply");
+      expect(textChanged).toHaveBeenCalledTimes(1);
+      expect(historyChanged).not.toHaveBeenCalled();
+    } finally {
+      stopHistory();
+      stopText();
+    }
+  });
   it("shows streaming text and reasoning without sending them back as editor changes, then adopts the accepted checkpoint in place", async () => {
     const { owner, current, saved, projection } = await live(),
       node = current.detail.nodes.a,

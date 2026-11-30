@@ -14,6 +14,8 @@ export const CONTROL_ROOT = path.join(
   ".dev-data",
   "dev-control"
 );
+export const NO_AGENT_INSTANCE_HINT =
+  "查找日常运行的 Tauri / Electron dev 或安装版，请运行 bun run control -- instances；需要独立实例时，使用 bun run dev -- --agent 或 bun run electron:dev -- --agent 启动。";
 export interface DevInstance {
   protocolVersion: 1;
   host?: "tauri" | "electron";
@@ -295,10 +297,10 @@ export async function getInstance(
   if (matches.length !== 1)
     throw new ControlError(
       matches.length ? "INSTANCE_AMBIGUOUS" : "INSTANCE_NOT_FOUND",
-      matches.length ? "发现多个开发实例。" : "找不到正在运行的开发控制实例。",
+      matches.length ? "发现多个 --agent 独立开发实例。" : "找不到匹配的 --agent 独立开发实例。",
       matches.length
         ? "使用 --instance 指定目标。"
-        : "使用 bun run dev -- --agent 启动。",
+        : NO_AGENT_INSTANCE_HINT,
       instances.map((item) => ({
         instanceId: item.instanceId,
         status: item.status,

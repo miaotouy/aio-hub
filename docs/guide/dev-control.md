@@ -2,7 +2,9 @@
 
 AIO Hub 提供本机开发控制 CLI，用于操作真实桌面窗口、读取界面结构与保存 PNG。入口位于项目中，各类 agent 和开发者终端都可以调用。Tauri 支持 Windows / WebView2 和 Linux / WebKitGTK，Electron 通过 CDP 复用同一套命令协议。Electron 已在 Windows 验证，macOS/Linux 的监听检查与传输适配待对应系统验收。
 
-正式版日常使用的现场接管见[正式版 CLI 接管与现场记录](production-control.md)。
+日常正在运行的 Tauri 与 Electron dev 均始终开启本机调试接管，直接使用 `bun run control -- instances` 和 `bun run control -- state --pid <进程号>` 连接，详见[CLI 接管与现场记录](production-control.md)。本页的 `--agent` 启动方式用于创建独立数据的开发控制实例。
+
+`bun scripts/dev-control/cli.ts instances` 仅列出本页的 `--agent` 实例。返回空列表时，使用 `bun run control -- instances` 查找当前日常运行实例。
 
 ## 启动
 

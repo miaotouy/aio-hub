@@ -1,20 +1,20 @@
-# 正式版 CLI 接管与现场记录
+# 当前运行实例 CLI 接管与现场记录
 
-正式桌面应用可以通过本机 CLI 查看和操作当前窗口。应用照常使用原有数据目录，开发实例继续独立运行。Tauri 与 Electron 使用同一组命令。
+正在运行的 dev 和日用安装版均可以通过本机 CLI 查看和操作当前窗口，沿用各自的应用数据目录。Tauri 与 Electron 使用同一组命令。
 
 ## 开启与连接
 
-1. 安装包含本功能的桌面构建。
-2. 打开 **设置 → 高级与维护 → 日志与诊断**，开启 **本机调试接管**。设置会在下次启动时沿用。开发（debug）构建始终开启接管，设置中的开关只决定正式版启动时是否开启；在 dev 中切换不会关闭接管。
-3. 在仓库终端调用：
+Tauri debug 构建和 Electron dev（未打包运行）始终开启本机调试接管，直接连接当前进程即可。安装版需要打开 **设置 → 高级与维护 → 日志与诊断**，开启 **本机调试接管**，设置会在下次启动时沿用。
+
+在仓库终端先发现实例，再读取当前状态：
 
 ```powershell
 bun run control -- instances
-bun run control -- state
-bun run control -- observe
+bun run control -- state --pid 12345
+bun run control -- observe --pid 12345
 ```
 
-同时运行多个受控实例时，用 `--pid <进程号>` 直接连接指定实例，无需遍历其他实例。`windows` 列出该实例的窗口，`--window <标签>` 选择分离窗口，默认操作主窗口。
+将 `12345` 替换为实例列表中的目标进程号。只有一个实例时可以省略 `--pid`；同时运行多个实例时需要明确指定。`windows` 列出该实例的窗口，`--window <标签>` 选择分离窗口，默认操作主窗口。
 
 ```powershell
 bun run control -- windows --pid 12345
@@ -28,7 +28,9 @@ bun C:\Tools\aiohubctl.mjs instances
 node C:\Tools\aiohubctl.mjs observe --pid 12345
 ```
 
-关闭设置中的开关会停止采样、清理当前窗口的临时记录，并断开 CLI。已经提交到业务工具的任务沿用各自的取消入口；执行超时时，应先观察当前状态，再决定是否重试。
+安装版关闭设置中的开关会停止采样、清理当前窗口的临时记录，并断开 CLI；dev 的接管保持开启。已经提交到业务工具的任务沿用各自的取消入口；执行超时时，应先观察当前状态，再决定是否重试。
+
+需要独立数据实例、PNG 截图、批量指令或页面脚本求值时，使用[开发界面控制](dev-control.md)中的 `--agent` 启动方式和 `bun scripts/dev-control/cli.ts`。该 CLI 的 `instances` 只列出独立开发实例；日常运行实例由本页的 `bun run control -- instances` 发现。
 
 ## 发生跳动、滚动条异常时
 

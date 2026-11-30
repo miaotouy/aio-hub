@@ -1,13 +1,61 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "./cli";
 import { executeRequest } from "./commands";
+import { liveInstances, type DevInstance } from "./discovery";
 import { validateRequest } from "./protocol";
 
 vi.mock("./commands", () => ({
   executeRequest: vi.fn(async () => ({ ok: true })),
 }));
+vi.mock("./discovery", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./discovery")>()),
+  liveInstances: vi.fn(),
+}));
 
 beforeEach(() => vi.clearAllMocks());
+
+describe("isolated instance discovery", () => {
+  it("keeps an empty list successful and directs current-app discovery to control without executing page commands", async () => {
+    vi.mocked(liveInstances).mockResolvedValueOnce([]);
+    expect(await main(["instances"])).toEqual({
+      ok: true,
+      instances: [],
+      hint: expect.stringContaining("bun run control -- instances"),
+    });
+    expect(executeRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns only public isolated-instance metadata for both hosts", async () => {
+    const instance: DevInstance = {
+      protocolVersion: 1,
+      instanceId: "demo",
+      startupId: "startup",
+      launcherPid: 12345,
+      endpoint: "http://127.0.0.1:9222",
+      frontendUrl: "http://localhost:1430",
+      dataDir: ".dev-data/example",
+      frontendMode: "hmr",
+      status: "ready",
+      startedAt: "2026-11-30T00:00:00Z",
+    };
+    vi.mocked(liveInstances).mockResolvedValueOnce([
+      instance,
+      { ...instance, instanceId: "electron-demo", host: "electron" },
+    ]);
+    expect(await main(["instances"])).toEqual({
+      ok: true,
+      instances: ["tauri", "electron"].map((host) => ({
+        instanceId: host === "tauri" ? "demo" : "electron-demo",
+        host,
+        status: "ready",
+        frontendMode: "hmr",
+        startedAt: instance.startedAt,
+        error: undefined,
+      })),
+    });
+    expect(executeRequest).not.toHaveBeenCalled();
+  });
+});
 
 describe("double-click control contract", () => {
   it("sends a native double-click request using the same scoped targeting and timeout options as click", async () => {

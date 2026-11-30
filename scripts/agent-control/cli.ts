@@ -92,7 +92,7 @@ export function send(
     socket.on("error", () =>
       reject(
         new CliError(
-          "连接失败，请在应用的设置 → 日志与诊断中开启本机调试接管。"
+          "连接失败，请运行 bun run control -- instances 核对当前进程。Tauri / Electron dev 始终开启接管；安装版需在设置 → 高级与维护 → 日志与诊断中开启本机调试接管。"
         )
       )
     );
@@ -103,7 +103,12 @@ export function send(
     });
   });
 }
-const help = `aiohubctl <instances|windows|observe|inspect|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
+const help = `AIO Hub 当前运行实例接管（Tauri / Electron）
+Tauri debug 与 Electron dev 始终开启接管；安装版在设置 → 高级与维护 → 日志与诊断中开启。
+仓库内：bun run control -- <操作> [参数]
+独立 --agent 实例的 PNG 截图、批量指令与 eval：bun scripts/dev-control/cli.ts --help
+
+aiohubctl <instances|windows|observe|inspect|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
   --pid <进程号>             多实例时选择目标，默认仅在唯一实例时连接
   --window <窗口标签>        默认 main；windows 查看可用窗口
   --data-dir <应用数据目录>  直接读取该目录的 control.json
@@ -117,6 +122,8 @@ const help = `aiohubctl <instances|windows|observe|inspect|click|fill|select|pre
   --out <文件路径>           export 保存当前观察和滚动/布局记录
   --stdin                    从标准输入读取 JSON 指令，可避免内容进入 shell 历史
 示例：
+  bun run control -- instances
+  bun run control -- state --pid <进程号>
   aiohubctl observe
   aiohubctl inspect --css .sessions-list
   aiohubctl export --out evidence.json`;
@@ -223,7 +230,7 @@ export async function main(argv: string[]) {
     throw new CliError(
       targets.length
         ? "发现多个实例，请用 --pid 选择目标。"
-        : "未找到目标实例，请在应用设置 → 日志与诊断中开启本机调试接管。"
+        : "未找到目标实例，请确认应用已启动，并运行 bun run control -- instances 核对 --pid。Tauri / Electron dev 始终开启接管；安装版需在设置 → 高级与维护 → 日志与诊断中开启本机调试接管。"
     );
   let command: ControlCommand = { op };
   if (flags.has("--stdin")) {

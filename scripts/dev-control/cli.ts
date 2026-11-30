@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { executeRequest } from "./commands";
 import { connectSession } from "./session";
-import { getInstance, liveInstances } from "./discovery";
+import { getInstance, liveInstances, NO_AGENT_INSTANCE_HINT } from "./discovery";
 import { ControlError, errorResult } from "./errors";
 import {
   validateRequest,
@@ -10,7 +10,13 @@ import {
   type ControlTarget,
 } from "./protocol";
 
-const help = `AIO Hub 开发界面控制
+const help = `AIO Hub 独立开发实例控制（--agent）
+
+排查当前正在运行的 Tauri / Electron dev 或安装版：
+  bun run control -- instances
+  bun run control -- state --pid <进程号>
+两种宿主的普通 dev 均始终开启本机调试接管。
+以下命令用于带独立数据目录的 --agent 实例。
 
 启动：bun run dev -- --agent [--agent-instance <名称>]
 静态：bun run dev:static -- --agent [--agent-instance <名称>]
@@ -19,7 +25,7 @@ Electron 生产资源：bun run electron:preview -- --agent [--agent-instance <�
 
 用法：bun scripts/dev-control/cli.ts <操作> [参数]
 
-instances                         查看开发实例
+instances                         查看 --agent 独立开发实例
 windows                           查看应用窗口及就绪状态
 navigate /settings                跳转应用路由
 inspect [--limit 60]               读取精简界面结构
@@ -44,7 +50,7 @@ batch --stdin | --file <JSON>      连续执行 JSON steps，失败即停止
 点击：--modifiers Alt；多个修饰键重复传入 --modifiers
 公共：--instance <名称> --window main --timeout 15000
 
-结果以 JSON 输出，截图返回本机绝对路径。仅连接明确开启控制的开发实例。`;
+结果以 JSON 输出，截图返回本机绝对路径。仅连接 --agent 独立开发实例。`;
 
 async function stdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -165,10 +171,11 @@ export async function main(
     );
   if (extra.length) throw new ControlError("INVALID_REQUEST", "位置参数过多。");
   const deadline = Date.now() + Number(values.timeout ?? 15000);
-  if (command === "instances")
+  if (command === "instances") {
+    const instances = await liveInstances(deadline);
     return {
       ok: true,
-      instances: (await liveInstances(deadline)).map(
+      instances: instances.map(
         ({ instanceId, host, status, frontendMode, startedAt, error }) => ({
           instanceId,
           host: host ?? "tauri",
@@ -178,7 +185,13 @@ export async function main(
           error,
         })
       ),
+      ...(instances.length === 0
+        ? {
+            hint: NO_AGENT_INSTANCE_HINT,
+          }
+        : {}),
     };
+  }
   if (command === "windows") {
     const instance = await getInstance(values.instance, deadline);
     const connection = await connectSession(

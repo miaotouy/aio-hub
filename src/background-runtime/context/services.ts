@@ -8,6 +8,7 @@ import path from "node:path";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { assetPath } from "../host/asset-path";
 import { NodeContextAttachments } from "./attachments";
+import type { ContextAttachmentHost } from "./attachments";
 import { NodeContextImages } from "./images";
 import { NodeTokenCalculator } from "./token-calculator";
 import type { BackgroundContextHostCapabilities } from "../host/capabilities";
@@ -50,7 +51,8 @@ export class BackgroundContextServices {
   }
   constructor(
     private root: string,
-    private host: BackgroundContextHostCapabilities
+    private host: BackgroundContextHostCapabilities,
+    private resolveVcpToolMedia?: ContextAttachmentHost["resolveVcpToolMedia"]
   ) {
     this.images = new NodeContextImages(host.runtimeRoot);
     this.pdf = new NodeContextPdf(host.runtimeRoot);
@@ -93,6 +95,7 @@ export class BackgroundContextServices {
         root: this.root,
         getAssetRoot: () => this.host.getAssetRoot(signal),
         getLocalSecurity: () => this.host.getLocalSecurity(signal),
+        resolveVcpToolMedia: this.resolveVcpToolMedia,
       },
       signal
     );
@@ -167,6 +170,7 @@ export class BackgroundContextServices {
       root: this.root,
       getAssetRoot: () => this.host.getAssetRoot(signal),
       getLocalSecurity: () => this.host.getLocalSecurity(signal),
+      resolveVcpToolMedia: this.resolveVcpToolMedia,
     });
     const pending = new Set<Promise<unknown>>();
     let disposal: Promise<void> | undefined;

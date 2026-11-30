@@ -5,7 +5,9 @@ import { ImageOff } from "lucide-vue-next";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { toLocalAssetUrl } from "@/platform/modules/assets";
+import { resolveMediaSource } from "@/platform/modules/media";
 import { join } from "@/platform/native/path";
+import { vcpRuntimeClient } from "@/services/backend-vcp-runtime-client";
 import { getAppConfigDir } from "@/utils/appPath";
 import type { LocalMediaReference } from "@/types/local-media";
 import { vcpToolMediaPath } from "@/shared/vcp/tool-media";
@@ -28,29 +30,45 @@ watch(
   () => props.media,
   (images, _, onCleanup) => {
     let current = true;
+    const releases: (() => Promise<void>)[] = [];
     onCleanup(() => {
       current = false;
+      for (const release of releases) void release();
     });
     entries.value = images.map((image) => ({ image }));
     for (const [index, image] of images.entries()) {
       void (async () => {
-        if (image.vcpToolAttachment) {
-          const path = vcpToolMediaPath(image);
-          if (!path) return { image, unavailable: true };
-          const original = toLocalAssetUrl(
-            await join(await getAppConfigDir(), path)
+        let original: string;
+        let thumbnail: string | undefined;
+        if (image.vcpLocal) {
+          const url = new URL(
+            toLocalAssetUrl(
+              await vcpRuntimeClient.resolveToolMedia(image.path, image.vcpLocal)
+            )
           );
-          return { image, original, thumbnail: original };
+          // VCP can overwrite an output at the same path between card openings.
+          url.searchParams.set("v", crypto.randomUUID());
+          original = url.href;
+        } else if (image.vcpToolAttachment && !image.assetPath) {
+          const relative = vcpToolMediaPath(image);
+          if (!relative) return { image, unavailable: true };
+          original = toLocalAssetUrl(
+            await join(await getAppConfigDir(), relative)
+          );
+        } else {
+          const asset = await assetManagerEngine.getAssetById(image.id);
+          if (asset?.type !== image.type) return { image, unavailable: true };
+          original = await assetManagerEngine.getAssetUrl(asset);
+          if (image.type === "image")
+            thumbnail = await assetManagerEngine.getAssetUrl(asset, true);
         }
-        const asset = await assetManagerEngine.getAssetById(image.id);
-        if (asset?.type !== "image") return { image, unavailable: true };
-        const [original, thumbnail] = await Promise.all([
-          assetManagerEngine.getAssetUrl(asset),
-          assetManagerEngine.getAssetUrl(asset, true),
-        ]);
-        return original
-          ? { image, original, thumbnail: thumbnail || original }
-          : { image, unavailable: true };
+        if (!original || !current) return { image, unavailable: true };
+        if (image.type === "image")
+          return { image, original, thumbnail: thumbnail || original };
+        const lease = await resolveMediaSource(original);
+        if (current) releases.push(lease.release);
+        else await lease.release();
+        return { image, original: lease.url };
       })()
         .catch(() => ({ image, unavailable: true }))
         .then((entry) => {

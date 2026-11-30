@@ -23,8 +23,9 @@ import type {
   VcpToolStatusData,
 } from "../../shared/vcp/distributed";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
-import type { VcpDistributedConfig } from "../../shared/vcp/settings";
+import type { VcpConfig, VcpDistributedConfig } from "../../shared/vcp/settings";
 import { storeVcpToolMedia } from "./tool-media";
+import { localVcpConnection } from "./local-tool-media";
 // Preserve existing method names; use identifiers to disambiguate shared commands.
 function methodName(command: VcpBridgeCommand, commands: VcpBridgeCommand[]) {
   const name = command?.command || command?.commandIdentifier;
@@ -63,12 +64,13 @@ export class VcpBridge {
     reject: (e: Error) => void;
   };
   constructor(
-    private root: string,
     private registry: BackendToolRegistry,
     private config: () => Promise<VcpDistributedConfig>,
     private send: (data: unknown) => void,
     private current: () => boolean,
-    private changed: () => void
+    private changed: () => void,
+    private connection: () => VcpConfig | undefined,
+    private media: Omit<Parameters<typeof storeVcpToolMedia>[2], "connection">
   ) {}
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const task = this.registryQueue.catch(() => {}).then(fn);
@@ -321,13 +323,27 @@ export class VcpBridge {
                     )
                   )
                     throw failed("此 VCP 桥接命令已关闭");
+                  const connection = this.connection();
                   const value = await this.execute(
                     m.name,
                     remoteCommand,
                     args,
                     context
                   );
-                  return storeVcpToolMedia(this.root, value, context.signal);
+                  const current = this.connection();
+                  const local =
+                    current &&
+                    connection?.wsUrl === current.wsUrl &&
+                    connection.vcpPath === current.vcpPath &&
+                    connection.useLocalToolMedia
+                      ? await localVcpConnection(current)
+                      : undefined;
+                  return storeVcpToolMedia(
+                    value,
+                    { plugin: m.name, command: remoteCommand, args },
+                    { ...this.media, connection: local },
+                    context.signal
+                  );
                 },
               };
             }),

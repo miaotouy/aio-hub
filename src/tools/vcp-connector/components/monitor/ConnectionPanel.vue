@@ -54,6 +54,15 @@
         </div>
 
         <div class="form-item">
+          <el-checkbox
+            :model-value="store.config.useLocalToolMedia"
+            @change="store.updateConfig({ useLocalToolMedia: $event === true })"
+          >
+            直接引用本机 VCP 工具附件
+          </el-checkbox>
+        </div>
+
+        <div class="form-item">
           <label class="form-label">表情包索引</label>
           <div class="path-input-row">
             <span>{{ emoticonStatus }}</span>

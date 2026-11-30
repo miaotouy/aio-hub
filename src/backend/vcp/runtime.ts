@@ -9,6 +9,10 @@ import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
 import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
 import type { VcpToolCommand } from "../../shared/vcp/tools";
+import type { VcpLocalMediaBinding } from "../../types/local-media";
+import type { AgentFileSecurity } from "../../background-runtime/host/file-security";
+import { resolveVcpToolMediaPath } from "./local-tool-media";
+import type { ImportVcpToolAsset } from "./tool-media";
 import type {
   VcpCallbackCaller,
   VcpImageResultProjection,
@@ -56,6 +60,8 @@ export interface VcpRuntimePorts {
   appVersion?: string;
   appMode?: VcpNodeMetadata["appMode"];
   settings: VcpSettingsRepository;
+  loadFilePolicy(): Promise<AgentFileSecurity>;
+  importToolAsset?: ImportVcpToolAsset;
   registry: BackendToolRegistry;
   tools: BackendToolRuntime;
   call(method: string, payload: unknown): Promise<any>;
@@ -183,15 +189,23 @@ export class VcpRuntime {
   ) {
     this.history = new VcpHistory(root, () => this.changed());
     this.bridge = new VcpBridge(
-      root,
       ports.registry,
       async () => (await ports.settings.read("distributed")).config,
       (data) => this.send("distributed", data),
       () =>
         this.sockets.get("distributed")?.live === true &&
         this.state.endpoints.distributed === "connected",
-      () => this.changed()
+      () => this.changed(),
+      () => this.config,
+      { loadPolicy: ports.loadFilePolicy, importAsset: ports.importToolAsset }
     );
+  }
+  async resolveToolMediaPath(location: {
+    path: string;
+    vcpLocal: VcpLocalMediaBinding;
+  }) {
+    const { config } = await this.ports.settings.read("connection");
+    return resolveVcpToolMediaPath(location, config, this.ports.loadFilePolicy);
   }
   readonly approvalTool: ToolService = {
     id: "vcp-connector",
@@ -1084,6 +1098,22 @@ export class VcpRuntime {
     if (this.closing)
       throw new ToolRuntimeError("VCP_RUNTIME_STOPPED", "VCP 服务正在退出");
     const keys = Object.keys(payload);
+    if (method === "vcpRuntime.resolveToolMedia") {
+      const binding = payload.vcpLocal;
+      assertArguments(binding);
+      if (
+        keys.some((key) => key !== "path" && key !== "vcpLocal") ||
+        typeof payload.path !== "string" ||
+        typeof binding.root !== "string" ||
+        typeof binding.server !== "string" ||
+        (binding.output !== undefined && typeof binding.output !== "string"))
+        throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 附件引用无效");
+      const { root, server, output } = binding;
+      return this.resolveToolMediaPath({
+        path: payload.path,
+        vcpLocal: { root, server, ...(typeof output === "string" ? { output } : {}) },
+      });
+    }
     if (method === "vcpRuntime.clearMessages") {
       if (keys.some((k) => !["operationId", "expectedSequence"].includes(k)))
         throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 清空参数无效");

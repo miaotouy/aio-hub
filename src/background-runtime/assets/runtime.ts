@@ -22,6 +22,7 @@ import {
 } from "../host/generated-assets";
 import { assertArguments } from "../../backend/tools/types";
 import type { AssetHostMethod } from "./private-protocol";
+import { assetPath } from "../host/asset-path";
 const commands: ReadonlySet<string> = new Set([
   ...ASSET_QUERY_COMMANDS,
   ...ASSET_TASK_COMMANDS,
@@ -152,6 +153,25 @@ export class AssetRuntime {
     if (!commands.has(command))
       return Promise.reject(new Error("资产管理命令无效"));
     return this.manager.run(command, args);
+  }
+  async importVcpToolAsset(
+    bytes: Uint8Array,
+    originalName: string,
+    plugin: string,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+    const asset = (await this.run("import_asset_from_bytes", {
+      bytes,
+      originalName,
+      options: {
+        generateThumbnail: true,
+        origin: { type: "generated", source: plugin, sourceModule: "vcp-connector" },
+      },
+    })) as Asset;
+    signal.throwIfAborted();
+    const root = (await this.run("get_asset_base_path")) as string;
+    return { asset, path: await assetPath(root, asset.path) };
   }
   contextCapabilities(): Pick<
     BackgroundContextHostCapabilities,

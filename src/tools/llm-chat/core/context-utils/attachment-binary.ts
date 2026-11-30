@@ -15,6 +15,7 @@
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { appConfigDir, join } from "@/platform/native/path";
 import { readFile } from "@/platform/native/fs";
+import { vcpRuntimeClient } from "@/services/backend-vcp-runtime-client";
 import { getAgentStorageSubdirectory } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
 
@@ -47,8 +48,14 @@ export async function getAttachmentBuffer(
       const { readLocalMediaFile } =
         await import("@/tools/aio-file-operator/actions");
       return readLocalMediaFile(
-        attachment.source.path,
-        attachment.source.approvalGranted === true
+        attachment.source.vcpLocal
+          ? await vcpRuntimeClient.resolveToolMedia(
+              attachment.source.path,
+              attachment.source.vcpLocal
+            )
+          : attachment.source.path,
+        !attachment.source.vcpLocal &&
+          attachment.source.approvalGranted === true
       );
     }
 

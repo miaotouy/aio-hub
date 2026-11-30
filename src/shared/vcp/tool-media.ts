@@ -13,6 +13,11 @@ const extensions = new Map(
     .map(([ext, mime]) => [mime, ext])
 );
 
+// FileOperator forms some MIME types by prefixing the file extension.
+extensions.set("audio/m4a", "m4a");
+extensions.set("audio/x-wav", "wav");
+extensions.set("video/mov", "mov");
+
 export function vcpToolMediaExtension(mime: string) {
   return extensions.get(mime);
 }

@@ -12,7 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/** 本地媒体引用；消息仅保存路径和元数据，媒体文件保留在原位置。 */
+export interface VcpLocalMediaBinding {
+  root: string;
+  server: string;
+  /** The path is relative to the VCP installation when supplied by an output or service link. */
+  output?: string;
+}
+
+/** 工具媒体引用。文件可留在原处，也可由资产库管理。 */
 export interface LocalMediaReference {
   id: string;
   type: "image" | "audio" | "video";
@@ -21,8 +28,9 @@ export interface LocalMediaReference {
   path: string;
   /** Relative catalog path for a generated asset; the chat pipeline reads it as a library attachment. */
   assetPath?: string;
-  /** File written by the VCP tool bridge under the application workspace. */
+  /** Attachment shown in the VCP tool card, including legacy workspace files. */
   vcpToolAttachment?: true;
+  vcpLocal?: VcpLocalMediaBinding;
   /** Model delivery for image tool results. An explicit inspection has no separate chat gallery. */
   agentImageResult?: "auto" | "receipt" | "inspect";
   mimeType: string;

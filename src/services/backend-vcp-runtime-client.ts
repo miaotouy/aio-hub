@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { backgroundJsRuntimeBridge } from "./background-js-runtime-bridge";
 import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
+import type { VcpLocalMediaBinding } from "@/types/local-media";
 export const vcpRuntimeClient = {
   read: () =>
     backgroundJsRuntimeBridge.call<VcpRuntimeSnapshot>("vcpRuntime.read", {}),
@@ -19,4 +20,9 @@ export const vcpRuntimeClient = {
       "vcpRuntime.clearMessages",
       command
     ),
+  resolveToolMedia: (path: string, vcpLocal: VcpLocalMediaBinding) =>
+    backgroundJsRuntimeBridge.call<string>("vcpRuntime.resolveToolMedia", {
+      path,
+      vcpLocal,
+    }),
 };

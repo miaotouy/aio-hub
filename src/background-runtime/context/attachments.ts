@@ -11,12 +11,17 @@ import { assetPath } from "../host/asset-path";
 import { FileSecurity, type AgentFileSecurity } from "../host/file-security";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
+import type { VcpLocalMediaBinding } from "../../types/local-media";
 
 const MAX_BYTES = 64 * 1024 * 1024;
 export interface ContextAttachmentHost {
   root: string;
   getAssetRoot(): Promise<string>;
   getLocalSecurity(): Promise<AgentFileSecurity>;
+  resolveVcpToolMedia?(location: {
+    path: string;
+    vcpLocal: VcpLocalMediaBinding;
+  }): Promise<string>;
 }
 
 /** Task-scoped immutable byte snapshots. Every local access rechecks current path policy. */
@@ -53,9 +58,15 @@ export class NodeContextAttachments {
       security = new FileSecurity({
         ...config,
         maxFileSize: Math.min(config.maxFileSize ?? MAX_BYTES, MAX_BYTES),
-        approvalGranted: source.approvalGranted === true,
+        approvalGranted: !source.vcpLocal && source.approvalGranted === true,
       });
-      file = source.path;
+      if (source.vcpLocal) {
+        if (!this.host.resolveVcpToolMedia) throw Error("VCP 附件服务尚未就绪");
+        file = await this.host.resolveVcpToolMedia({
+          path: source.path,
+          vcpLocal: source.vcpLocal,
+        });
+      } else file = source.path;
       await security.ensurePath(file);
     } else if (source.kind === "asset-library") {
       file = await assetPath(await this.host.getAssetRoot(), source.path);

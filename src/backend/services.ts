@@ -178,6 +178,7 @@ export interface BackendServicesOptions {
   defaultFileDirectories?: () => Promise<string[]>;
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
+  importVcpToolAsset?: VcpRuntimePorts["importToolAsset"];
   mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask">;
   assetMedia?: AssetMediaPorts;
   publishVcpSettingsChanged?: () => void;
@@ -509,6 +510,8 @@ export class BackendServices {
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
+      loadFilePolicy: loadPolicy ?? (async () => (await this.fileSettings.read()).config),
+      importToolAsset: options.importVcpToolAsset,
       appVersion: options.appVersion,
       appMode: options.appMode,
       registry,

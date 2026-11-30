@@ -18,6 +18,7 @@ export interface VcpConfig {
   wsUrl: string;
   vcpKey: string;
   vcpPath: string;
+  useLocalToolMedia: boolean;
   maxHistory: number;
   mode: VcpConnectionMode;
   vcpChatKey: string;
@@ -40,6 +41,7 @@ export function defaultVcpConfig(): VcpConfig {
     wsUrl: "",
     vcpKey: "",
     vcpPath: "",
+    useLocalToolMedia: false,
     maxHistory: 500,
     mode: "both",
     vcpChatKey: "",

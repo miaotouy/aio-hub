@@ -41,7 +41,12 @@ export type AttachmentSource =
   | { kind: "message-text"; text: string }
   | { kind: "inline"; base64: string; mimeType: string }
   | { kind: "asset-library"; path: string }
-  | { kind: "local-file"; path: string; approvalGranted?: boolean }
+  | {
+      kind: "local-file";
+      path: string;
+      approvalGranted?: boolean;
+      vcpLocal?: LocalMediaReference["vcpLocal"];
+    }
   | { kind: "agent-private"; agentId: string; relativePath: string };
 
 export type AttachmentLike = Asset | PipelineAttachment;
@@ -105,6 +110,7 @@ export function fromLocalMedia(media: LocalMediaReference): PipelineAttachment {
           kind: "local-file",
           path: media.path,
           ...(media.approvalGranted ? { approvalGranted: true } : {}),
+          ...(media.vcpLocal ? { vcpLocal: media.vcpLocal } : {}),
         },
   };
 }

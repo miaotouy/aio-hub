@@ -765,6 +765,7 @@ pub async fn background_runtime_call(
             | "vcpRuntime.registerTools"
             | "vcpRuntime.refreshBridge"
             | "vcpRuntime.clearMessages"
+            | "vcpRuntime.resolveToolMedia"
             | "vcpSettings.read"
             | "vcpSettings.save"
             | "transcription.result.read"

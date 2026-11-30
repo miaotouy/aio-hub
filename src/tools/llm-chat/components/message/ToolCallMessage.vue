@@ -506,6 +506,7 @@ const resultImages = computed(() =>
     (media) =>
       media.type === "image" &&
       media.assetPath &&
+      !media.vcpToolAttachment &&
       (props.continuous || media.agentImageResult !== "inspect")
   )
 );

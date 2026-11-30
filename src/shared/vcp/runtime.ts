@@ -31,4 +31,5 @@ export const VCP_RUNTIME_METHODS = [
   "vcpRuntime.registerTools",
   "vcpRuntime.refreshBridge",
   "vcpRuntime.clearMessages",
+  "vcpRuntime.resolveToolMedia",
 ] as const;

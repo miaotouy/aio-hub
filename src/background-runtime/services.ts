@@ -224,7 +224,10 @@ export class BackgroundRuntimeServices {
             .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
       if (context) {
-        this.contexts = new BackgroundContextServices(root, context);
+        this.contexts = new BackgroundContextServices(root, context, (location) => {
+          if (!this.backend) throw Error("VCP 附件服务尚未就绪");
+          return this.backend.vcpRuntime.resolveToolMediaPath(location);
+        });
         if (context.runtimeRoot)
           this.phpFormatter = new PhpFormatter(context.runtimeRoot);
       }
@@ -273,6 +276,7 @@ export class BackgroundRuntimeServices {
             }
           : undefined,
         assets: context?.manageAssets,
+        importVcpToolAsset: this.assets?.importVcpToolAsset.bind(this.assets),
         assetMedia: context?.getAssetById
           ? { getAsset: context.getAssetById.bind(context), resolveAssetPath }
           : undefined,

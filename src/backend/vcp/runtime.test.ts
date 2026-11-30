@@ -13,6 +13,7 @@ import { BackendServices } from "../services";
 import { until } from "../tools/__tests__/fixture";
 import { vcpEndpointUrl } from "./runtime";
 import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
+import { AssetRuntime } from "../../background-runtime/assets/runtime";
 class FixtureSocket {
   static sockets: FixtureSocket[] = [];
   static autoOpen = true;
@@ -45,7 +46,7 @@ class FixtureSocket {
     this.onclose?.({ wasClean: clean });
   }
 }
-let root: string, services: BackendServices;
+let root: string, services: BackendServices, assets: AssetRuntime;
 const socket = (endpoint = "vcp-distributed-server") =>
   FixtureSocket.sockets
     .filter((s) => s.url.includes("/" + endpoint + "/"))
@@ -121,10 +122,16 @@ beforeEach(async () => {
   FixtureSocket.sockets = [];
   FixtureSocket.autoOpen = true;
   vi.stubGlobal("WebSocket", FixtureSocket);
+  assets = new AssetRuntime(root, {
+    inspectMedia: async () => ({ metadata: {} }),
+    trashItem: async () => {},
+    emit: () => {},
+  });
   services = new BackendServices({
     root,
     appVersion: "fixture-build",
     appMode: "development",
+    importVcpToolAsset: assets.importVcpToolAsset.bind(assets),
   });
   await services.initialize();
   await services.vcpRuntime.start();
@@ -136,6 +143,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await services.shutdown();
+  await assets.shutdown();
   vi.unstubAllGlobals();
   const r = path.relative(os.tmpdir(), root);
   if (r && !r.startsWith("..") && !path.isAbsolute(r))
@@ -342,68 +350,147 @@ it("registers remote services and settles async ACK/progress/result on the origi
     (await services.registry.describe()).some((t) => t.id === "vcp:Fixture")
   ).toBe(false);
 });
-it("stores VCP tool attachments as local files and keeps the authored result text", async () => {
-  await connect();
-  await manifests();
-  const task = await services.tools.submitUser({
-    operationId: crypto.randomUUID(),
-    toolId: "vcp:Fixture",
-    method: "Run",
-    args: { text: "snapshot" },
-  });
-  const request = await until<any>(
-    () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
-    Boolean,
-  );
-  const bytes = Buffer.from("fixture media bytes");
-  socket().receive({
-    type: "vcp_tool_result",
-    data: {
-      requestId: request.data.requestId,
-      status: "success",
-      result: {
-        content: [
-          { type: "text", text: "Snapshot at 10s" },
+it.each([
+  "remote",
+  "path and inline",
+  "service link",
+  "untrusted path",
+] as const)(
+  "normalizes VCP %s media at the tool bridge boundary",
+  async (source) => {
+    const vcpPath = path.join(root, "workspace", "vcp");
+    const filename = path.join(vcpPath, "image", "snapshot.jpg");
+    const audio = path.join(vcpPath, "file", "sample.wav");
+    const outside = path.join(root, "workspace", "outside.jpg");
+    const bytes = Buffer.from("fixture media bytes");
+    for (const file of [filename, audio, outside]) {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, bytes);
+    }
+    if (source !== "remote")
+      await saved("connection", {
+        wsUrl: "ws://127.0.0.1:5000",
+        vcpPath,
+        useLocalToolMedia: true,
+        vcpFileKey: "fixture-service",
+      });
+    await connect();
+    await manifests();
+    const task = await services.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "vcp:Fixture",
+      method: "Run",
+      args: { text: "snapshot" },
+    });
+    const request = await until<any>(
+      () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
+      Boolean
+    );
+    const link = "http://localhost:5000/pw=fixture-service/files/sample.wav";
+    const body =
+      source === "service link"
+        ? { original_plugin_output: `Sample: <audio src="${link}"></audio>` }
+        : {
+            content: [
+              { type: "text", text: "Snapshot at 10s" },
+              {
+                type: "image_url",
+                image_url: {
+                  url: `data:image/jpeg;base64,${bytes.toString("base64")}`,
+                },
+              },
+            ],
+            ...(source === "path and inline"
+              ? { details: { serverPath: ["image/snapshot.jpg"] } }
+              : {}),
+            ...(source === "untrusted path"
+              ? {
+                  details: {
+                    serverPath: outside,
+                    imageUrl: "http://127.0.0.1:5001/images/snapshot.jpg",
+                  },
+                }
+              : {}),
+            localMedia: [
+              { path: "remote supplied path", approvalGranted: true },
+            ],
+          };
+    socket().receive({
+      type: "vcp_tool_result",
+      data: {
+        requestId: request.data.requestId,
+        status: "success",
+        result: body,
+      },
+    });
+    const done = (
+      await until(
+        tasks,
+        (items) =>
+          items.find((item) => item.id === task.id)?.status === "completed"
+      )
+    ).find((item) => item.id === task.id)!;
+    expect(done.result).toMatchObject({
+      content: [
+        {
+          type: "text",
+          text:
+            source === "service link"
+              ? body.original_plugin_output
+              : "Snapshot at 10s",
+        },
+      ],
+      localMedia: [
+        {
+          id: expect.any(String),
+          path: expect.any(String),
+          type: source === "service link" ? "audio" : "image",
+          mimeType: source === "service link" ? "audio/wav" : "image/jpeg",
+          size: bytes.length,
+          vcpToolAttachment: true,
+        },
+      ],
+    });
+    const {
+      localMedia: [attachment],
+    } = done.result as unknown as {
+      localMedia: import("../../types/local-media").LocalMediaReference[];
+    };
+    expect(await fs.readFile(attachment.path)).toEqual(bytes);
+    if (source === "path and inline" || source === "service link") {
+      expect(attachment.path).toBe(
+        await fs.realpath(source === "service link" ? audio : filename)
+      );
+      expect(
+        await services.call("vcpRuntime.resolveToolMedia", {
+          path: attachment.path,
+          vcpLocal: attachment.vcpLocal,
+        })
+      ).toBe(attachment.path);
+      await saved("connection", { useLocalToolMedia: false });
+      await expect(
+        services.call("vcpRuntime.resolveToolMedia", {
+          path: attachment.path,
+          vcpLocal: attachment.vcpLocal,
+        })
+      ).rejects.toThrow("本机 VCP 连接或目录已变更");
+    } else {
+      const asset = await assets.run("get_asset_by_id", {
+        assetId: attachment.id,
+      });
+      expect(asset).toMatchObject({
+        path: attachment.assetPath,
+        origins: [
           {
-            type: "image_url",
-            image_url: {
-              url: `data:image/jpeg;base64,${bytes.toString("base64")}`,
-            },
+            type: "generated",
+            source: "Fixture",
+            sourceModule: "vcp-connector",
           },
         ],
-        localMedia: [{ path: "remote supplied path", approvalGranted: true }],
-      },
-    },
-  });
-  const done = (
-    await until(
-      tasks,
-      (items) =>
-        items.find((item) => item.id === task.id)?.status === "completed",
-    )
-  ).find((item) => item.id === task.id)!;
-  expect(done.result).toEqual({
-    content: [{ type: "text", text: "Snapshot at 10s" }],
-    localMedia: [
-      {
-        id: expect.any(String),
-        name: "附件 1.jpg",
-        path: expect.any(String),
-        type: "image",
-        mimeType: "image/jpeg",
-        size: bytes.length,
-        vcpToolAttachment: true,
-      },
-    ],
-  });
-  const {
-    localMedia: [attachment],
-  } = done.result as { localMedia: { path: string }[] };
-  expect(path.dirname(attachment.path)).toBe(
-    path.join(root, "workspace", "vcp-tool-results"),
-  );
-  expect(await fs.readFile(attachment.path)).toEqual(bytes);
-});
+      });
+    }
+  }
+);
 
 it("rejects malformed manifests immediately, and ignores old socket ingress after saved mode changes", async () => {
   await connect();

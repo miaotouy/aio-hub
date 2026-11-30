@@ -15,87 +15,73 @@
 -->
 
 <template>
-  <div
-    class="vcp-tool-node"
-    :class="{ 'is-pending': isExecuting, 'has-fence-error': fenceError }"
-  >
-    <div class="vcp-header" @click="toggleCollapse">
-      <div class="vcp-title">
-        <span class="vcp-icon" :class="{ 'is-expanded': !isCollapsed }">
-          <ChevronRight :size="16" />
-        </span>
+  <div class="vcp-tool-node">
+    <div class="tool-summary-row">
+      <button
+        type="button"
+        class="vcp-header inline-summary"
+        :aria-expanded="!isCollapsed"
+        @click="toggleCollapse"
+      >
+        <ChevronRight class="summary-chevron" :size="16" aria-hidden="true" />
         <component
           :is="statusIcon"
-          class="status-icon"
-          :class="{
-            spinning: isExecuting,
-            'is-success': isSuccess,
-            'is-error': isError,
-            'is-warning': fenceError,
-          }"
+          :size="14"
+          :class="{ spinning: isExecuting }"
+          aria-hidden="true"
         />
-        <span class="tool-name">
-          {{ tool_name || "Unknown Tool" }}
-          <span v-if="!closed && !isExecuting" class="interrupted-text"
-            >(内容中断)</span
-          >
-        </span>
-        <el-tag
+        <span class="tool-name">{{ tool_name || "Unknown Tool" }}</span>
+        <span
           v-if="isResult"
-          size="small"
-          :type="isSuccess ? 'success' : 'danger'"
-          effect="plain"
-          class="vcp-tag result-tag"
+          :class="isSuccess ? 'success-text' : 'error-text'"
         >
           {{ isSuccess ? "成功" : "失败" }}
-        </el-tag>
-        <el-tag
-          v-else-if="command && !commandInDetails"
-          size="small"
-          type="success"
-          effect="light"
-          class="vcp-tag"
-          >{{ command }}</el-tag
+        </span>
+        <span v-else-if="command && !commandInDetails" class="command-name">{{
+          command
+        }}</span>
+        <span v-if="maid" class="summary-meta">{{ maid }}</span>
+        <span
+          v-if="!closed"
+          :class="isExecuting ? 'pending-text' : 'error-text'"
+          >{{ isExecuting ? "调度中" : "内容生成中断" }}</span
         >
-        <span v-if="maid" class="maid-info">{{ maid }}</span>
         <el-tooltip
           v-if="fenceError"
           :content="fenceError"
           placement="top"
           :show-after="200"
         >
-          <el-tag size="small" type="warning" effect="plain">
-            围栏格式错误 · 已修复显示
-          </el-tag>
+          <span class="warning-text">围栏格式错误 · 已修复显示</span>
         </el-tooltip>
-        <!-- Token 计数 -->
-        <span v-if="context?.showTokenCount?.value" class="token-info">
+        <span
+          v-if="context?.showTokenCount?.value"
+          class="summary-meta token-info"
+        >
           {{ raw.length }} 字 / ~{{ tokenCount }} tokens
         </span>
-      </div>
-
-      <div class="header-actions">
-        <!-- 复制按钮 -->
-        <el-tooltip
-          :content="copied ? '已复制' : '复制调用详情'"
-          :show-after="300"
+      </button>
+      <el-tooltip
+        :content="copied ? '已复制' : '复制调用详情'"
+        :show-after="300"
+      >
+        <button
+          type="button"
+          class="copy-action"
+          :class="{ 'is-copied': copied }"
+          :aria-label="copied ? '已复制' : '复制调用详情'"
+          @click.stop="copyContent"
         >
-          <button
-            class="action-btn"
-            :class="{ 'action-btn-active': copied }"
-            @click.stop="copyContent"
-          >
-            <Check v-if="copied" :size="14" />
-            <Copy v-else :size="14" />
-          </button>
-        </el-tooltip>
-      </div>
+          <Check v-if="copied" :size="14" />
+          <Copy v-else :size="14" />
+        </button>
+      </el-tooltip>
     </div>
 
-    <div v-show="!isCollapsed" class="vcp-content">
+    <div v-show="!isCollapsed" class="vcp-content inline-details">
       <!-- 结果内容 -->
       <div v-if="isResult && resultContent" class="vcp-body result-body">
-        <div class="result-label">返回内容:</div>
+        <div class="result-label">返回内容</div>
         <div v-if="parsedJson" class="result-json">
           <el-table
             v-if="isJsonArray"
@@ -130,9 +116,16 @@
       <!-- 参数列表 -->
       <div v-if="displayArgs.length" class="vcp-body">
         <div class="args-list">
-          <div v-for="([key, value], index) in displayArgs" :key="key" class="arg-item">
+          <div
+            v-for="([key, value], index) in displayArgs"
+            :key="key"
+            class="arg-item"
+          >
             <span class="arg-key">{{ key }}:</span>
-            <span class="arg-value" :class="{ 'command-value': key === 'command' }">
+            <span
+              class="arg-value"
+              :class="{ 'command-value': key === 'command' }"
+            >
               {{ value
               }}<span
                 v-if="!closed && index === displayArgs.length - 1"
@@ -141,20 +134,6 @@
             </span>
           </div>
         </div>
-      </div>
-    </div>
-
-    <div
-      v-if="!closed"
-      class="vcp-footer"
-      :class="{ 'interrupted-footer': !isExecuting }"
-    >
-      <div class="loading-status">
-        <Loader2 v-if="isExecuting" class="spinning" :size="12" />
-        <AlertCircle v-else :size="12" />
-        <span class="pulse-text">{{
-          isExecuting ? "正在调度工具资源..." : "内容生成中断"
-        }}</span>
       </div>
     </div>
   </div>
@@ -176,7 +155,10 @@ import {
   AlertCircle,
 } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type RichTextContext,
+} from "../../../../shared/rich-text/types";
 import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.proxy";
 
 const props = defineProps<{
@@ -217,7 +199,6 @@ const isExecuting = computed(() => {
 });
 
 const isSuccess = computed(() => props.status?.includes("SUCCESS"));
-const isError = computed(() => props.status?.includes("ERROR"));
 
 const statusIcon = computed(() => {
   if (isExecuting.value) return Loader2;
@@ -231,11 +212,12 @@ const statusIcon = computed(() => {
 });
 
 // VCP 的 command 既可表示操作名，也可携带完整脚本。
-const commandInDetails = computed(() =>
-  !props.isResult && !!props.command && (
-    props.tool_name === "ServerPowerShellExecutor" ||
-    !/^[\p{L}\p{N}_.:-]{1,40}$/u.test(props.command)
-  )
+const commandInDetails = computed(
+  () =>
+    !props.isResult &&
+    !!props.command &&
+    (props.tool_name === "ServerPowerShellExecutor" ||
+      !/^[\p{L}\p{N}_.:-]{1,40}$/u.test(props.command))
 );
 const displayArgs = computed(() => {
   const entries = Object.entries(props.args);
@@ -374,391 +356,152 @@ const copyContent = async () => {
 };
 </script>
 
+<style scoped src="./inlineDisclosure.css"></style>
+
 <style scoped>
-.vcp-tool-node {
-  margin: 12px 0;
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-  border-radius: 8px;
-  background: var(--card-bg, rgba(255, 255, 255, 0.03));
-  backdrop-filter: blur(var(--ui-blur, 8px));
-  overflow: hidden;
-  transition: all 0.2s ease;
-}
-
-.vcp-tool-node:hover {
-  border-color: var(--el-color-success, #67c23a);
-  box-shadow: 0 2px 8px rgba(103, 194, 58, 0.1);
-}
-
-.vcp-tool-node.has-fence-error {
-  border-color: var(--el-color-warning);
-}
-
-.vcp-tool-node.has-fence-error:hover {
-  border-color: var(--el-color-warning);
-  box-shadow: 0 2px 8px rgba(var(--el-color-warning-rgb), 0.16);
+.tool-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .vcp-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  user-select: none;
-  background: var(--el-fill-color-lighter);
-  transition: background 0.2s ease;
-  cursor: pointer;
-}
-
-.vcp-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-  color: var(--el-text-color-primary);
-  min-width: 0;
+  flex: 1;
   flex-wrap: wrap;
+  row-gap: 2px;
   overflow-wrap: anywhere;
 }
 
-.vcp-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--el-color-success);
-  transition: transform 0.2s ease;
-}
-
-.vcp-icon.is-expanded {
-  transform: rotate(90deg);
-}
-
-.status-icon {
-  width: 14px;
-  height: 14px;
-  opacity: 0.8;
-}
-
-.status-icon.is-success {
-  color: var(--el-color-success);
-  opacity: 1;
-}
-
-.status-icon.is-error {
-  color: var(--el-color-danger);
-  opacity: 1;
-}
-
-.status-icon.is-warning {
-  color: var(--el-color-warning);
-  opacity: 1;
-}
-
-.spinning {
-  animation: spin 2s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .tool-name {
-  font-size: 14px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  font-weight: 500;
 }
 
-.interrupted-text {
-  font-size: 12px;
-  font-weight: normal;
-  color: var(--el-color-danger);
-  opacity: 0.8;
+.command-name,
+.token-info {
+  font-family: var(--el-font-family-mono, monospace);
 }
 
-.vcp-tag {
-  font-family: var(--el-font-family-mono);
-  font-weight: bold;
-}
-
-.maid-info {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  opacity: 0.7;
+.command-name,
+.summary-meta {
+  font-size: 0.9em;
 }
 
 .token-info {
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-  opacity: 0.6;
-  font-family: var(--el-font-family-mono);
-  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
 }
 
-.header-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background-color: transparent;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.action-btn:hover {
+.success-text,
+.copy-action.is-copied {
   color: var(--el-color-success);
-  background-color: var(--el-fill-color);
-  transform: translateY(-1px);
 }
 
-.action-btn-active {
-  background-color: var(--el-color-success);
-  color: white;
+.error-text {
+  color: var(--el-color-danger);
+}
+
+.warning-text {
+  color: var(--el-color-warning);
+}
+
+.pending-text {
+  color: var(--el-color-primary);
+}
+
+.copy-action {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-color-light);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .tool-summary-row:not(:hover):not(:focus-within)
+    .copy-action:not(.is-copied) {
+    opacity: 0;
+  }
+}
+
+.copy-action:hover {
+  background: var(--el-fill-color-light);
+  color: var(--text-color);
+}
+
+.copy-action:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
 }
 
 .vcp-content {
-  border-top: 1px solid var(--border-color, rgba(255, 255, 0.05));
-  animation: slideDown 0.2s ease;
   max-height: 600px;
-  overflow-y: auto;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.vcp-content:empty {
+  display: none;
 }
 
-.vcp-body {
-  padding: 14px;
-}
-
-.result-body {
-  background: rgba(var(--el-color-info-rgb), 0.03);
-  border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.05));
+.vcp-body + .vcp-body {
+  margin-block-start: 4px;
 }
 
 .result-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary);
-  margin-bottom: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  margin-block-end: 4px;
 }
 
-.result-text {
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--el-text-color-primary);
+.result-label,
+.arg-key,
+.json-key {
+  color: var(--text-color-light);
+}
+
+.result-text,
+.arg-value {
   white-space: pre-wrap;
-  word-break: break-all;
 }
 
-.result-json {
-  margin-top: 4px;
+.result-text,
+.arg-item,
+.json-row {
+  overflow-wrap: anywhere;
 }
 
 .vcp-json-table {
   --el-table-border-color: var(--border-color);
   --el-table-header-bg-color: var(--el-fill-color-light);
-  border-radius: 4px;
-  overflow: hidden;
 }
 
+.args-list,
 .json-object-view {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px;
-  background: rgba(var(--el-color-primary-rgb), 0.02);
-  border-radius: 4px;
-  border: var(--border-width) solid var(--border-color);
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  gap: 4px 12px;
 }
 
+.arg-item,
 .json-row {
-  display: flex;
-  gap: 8px;
-  font-size: 13px;
+  display: contents;
 }
 
-.json-key {
-  font-weight: 600;
-  color: var(--el-text-color-secondary);
-  min-width: 60px;
-}
-
-.json-val {
-  color: var(--el-text-color-primary);
-  word-break: break-all;
-}
-
-.args-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.arg-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.arg-key {
-  font-family: var(--el-font-family-mono);
-  color: var(--el-text-color-secondary);
-  font-weight: 500;
-  min-width: 80px;
-  text-align: right;
-  flex-shrink: 0;
-  opacity: 0.8;
-}
-
-.arg-value {
-  color: var(--el-text-color-primary);
-  word-break: break-all;
-  white-space: pre-wrap;
-  flex-grow: 1;
-  position: relative;
-}
-
+.arg-key,
 .command-value {
-  min-width: 0;
   font-family: var(--el-font-family-mono, monospace);
-  word-break: normal;
-  overflow-wrap: anywhere;
 }
 
 .streaming-cursor {
   display: inline-block;
   width: 2px;
-  height: 14px;
-  background: var(--el-color-success);
-  margin-left: 2px;
-  vertical-align: middle;
-  animation: cursor-blink 1s infinite;
-}
-
-@keyframes cursor-blink {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.vcp-footer {
-  padding: 8px 12px;
-  background: rgba(var(--el-color-success-rgb), 0.05);
-  border-top: 1px dashed var(--border-color);
-}
-
-.interrupted-footer {
-  background: rgba(var(--el-color-danger-rgb), 0.05);
-  color: var(--el-color-danger);
-}
-
-.interrupted-footer .loading-status {
-  color: var(--el-color-danger);
-}
-
-.loading-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--el-color-success);
-}
-
-.pulse-text {
-  font-size: 12px;
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-/* 正在执行时的扫光特效 */
-.vcp-tool-node.is-pending {
-  position: relative;
-  overflow: hidden;
-  animation: breathingBorder 2s infinite;
-}
-
-.vcp-tool-node.is-pending::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(103, 194, 58, 0.15) 50%,
-    transparent
-  );
-  animation: shimmer 2s infinite;
-  pointer-events: none;
-  z-index: 1;
-}
-
-@keyframes shimmer {
-  0% {
-    left: -100%;
-  }
-  100% {
-    left: 100%;
-  }
-}
-
-@keyframes breathingBorder {
-  0%,
-  100% {
-    border-color: var(--el-color-success);
-    box-shadow: 0 0 10px rgba(103, 194, 58, 0.2);
-  }
-  50% {
-    border-color: var(--el-color-success-light-3);
-    box-shadow: 0 0 20px rgba(103, 194, 58, 0.4);
-  }
-}
-
-:deep(.dark) .vcp-body {
-  background: rgba(255, 255, 0.02);
+  height: 1em;
+  margin-inline-start: 2px;
+  vertical-align: text-bottom;
+  background: var(--primary-color);
 }
 </style>

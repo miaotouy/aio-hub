@@ -1,0 +1,54 @@
+/* 正文折叠行与聊天工具摘要共用行高，详情竖线对准箭头中心。 */
+.inline-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--message-summary-height, 26px);
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-color-light);
+  font: inherit;
+  font-size: 0.9em;
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+
+.inline-summary:is(:hover, :focus-visible) {
+  color: var(--text-color);
+}
+
+.inline-summary:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
+}
+
+.inline-summary > svg {
+  flex: none;
+}
+
+.inline-summary[aria-expanded="true"] > .summary-chevron {
+  transform: rotate(90deg);
+}
+
+.inline-details {
+  min-width: 0;
+  margin-inline-start: 7px;
+  padding: 4px 0 6px 14px;
+  border-inline-start: 1px solid var(--border-color);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinning {
+    animation: spin 1.5s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}

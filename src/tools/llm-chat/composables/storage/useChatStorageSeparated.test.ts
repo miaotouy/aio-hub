@@ -698,6 +698,72 @@ describe("backend generation projections", () => {
     ).toBe(false);
     expect(current.detail.repositoryRevision).toBe(2);
   });
+  it("preserves an edit made while a runtime checkpoint's baseline hash is pending", async () => {
+    const { owner, current, saved } = await live();
+    const incoming = structuredClone(saved);
+    incoming.index.repositoryRevision = incoming.detail.repositoryRevision = 2;
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const hash = vi
+      .spyOn(crypto.subtle, "digest")
+      .mockImplementationOnce(async (...args) => {
+        await gate;
+        return digest(...args);
+      });
+    try {
+      const applying = owner.applyRuntimeSession(
+        current.index,
+        current.detail,
+        incoming
+      );
+      await vi.waitFor(() => expect(hash).toHaveBeenCalled());
+      current.detail.nodes.b.content = textMessageParts("Edit during hashing");
+      release();
+      expect(await applying).toBe(false);
+      expect(getMessageText(current.detail.nodes.b)).toBe(
+        "Edit during hashing"
+      );
+      expect(current.detail.repositoryRevision).toBe(1);
+    } finally {
+      release();
+      hash.mockRestore();
+    }
+  });
+  it("keeps stream reconciliation drafts independent and skips identical stream content", async () => {
+    const { owner, current: loaded, projection } = await live();
+    const current = reactive(loaded);
+    const shown = textMessageParts("Streamed text");
+    expect(projection.projectRuntimeStream(current.detail, "a", shown)).toBe(
+      true
+    );
+    const contentChanged = vi.fn();
+    const stop = watch(() => current.detail.nodes.a.content, contentChanged, {
+      flush: "sync",
+    });
+    try {
+      expect(
+        projection.projectRuntimeStream(
+          current.detail,
+          "a",
+          structuredClone(shown)
+        )
+      ).toBe(false);
+      expect(contentChanged).not.toHaveBeenCalled();
+      const draft = projection.runtimeDraft(current.index, current.detail);
+      draft.nodes.a.content[0].text = "Changed clone";
+      expect(
+        projection.runtimeDraft(current.index, current.detail).nodes.a.content
+      ).toEqual(textMessageParts("A"));
+      expect(getMessageText(current.detail.nodes.a)).toBe("Streamed text");
+      await owner.persistSession(current.index, current.detail);
+      expect(state.client.save).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
   it("submits an explicit tree command without checkpointing projected stream text as authored content", async () => {
     const { owner, current, saved, projection } = await live();
     projection.projectRuntimeStream(current.detail, "a", [

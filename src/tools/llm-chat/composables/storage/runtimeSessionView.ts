@@ -8,7 +8,7 @@ import type {
   ChatSessionIndex,
 } from "@/shared/chat/session";
 import type { SessionDocument } from "@/shared/runtime/sessions";
-import { sessionContent } from "@/shared/chat/content";
+import { normalizeSessionContent } from "@/shared/chat/content";
 interface Overlay {
   content: MessagePart[];
   shown: MessagePart[];
@@ -33,9 +33,9 @@ export function runtimeDraft(
     const node = value.nodes[id];
     if (!node) continue;
     if (JSON.stringify(node.content) === JSON.stringify(overlay.shown))
-      node.content = overlay.content;
+      node.content = overlay.content.map((part) => ({ ...part }));
   }
-  return sessionContent(value);
+  return normalizeSessionContent(value);
 }
 export function projectRuntimeStream(
   detail: ChatSessionDetail,
@@ -48,6 +48,7 @@ export function projectRuntimeStream(
   const entries = overlays.get(toRaw(detail)) ?? new Map<string, Overlay>();
   const previous = entries.get(id);
   if (previous && toRaw(node.content) !== previous.shown) return false;
+  if (previous && isEqual(previous.shown, parts)) return false;
   const shown = parts.map((part) => ({ ...part }));
   entries.set(id, { content: previous?.content ?? toRaw(node.content), shown });
   overlays.set(toRaw(detail), entries);

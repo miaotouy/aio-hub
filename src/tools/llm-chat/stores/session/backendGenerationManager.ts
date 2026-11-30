@@ -13,6 +13,7 @@ import {
 } from "../../services/backendGenerationObserver";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { sessionViews } from "../../composables/storage/sessionViews";
+import { BranchNavigator } from "../../utils/BranchNavigator";
 import { projectRuntimeStream } from "../../composables/storage/runtimeSessionView";
 import {
   appendStreamingMessageChunk,
@@ -163,8 +164,9 @@ export function createBackendGenerationManager(state: {
         (detail.activeLeafId === previousLeaf || detail.activeLeafId === tail)
       ) {
         follow.set(run.id, tail);
-        if (detail.activeLeafId !== tail) {
+        if (previousLeaf !== tail || detail.activeLeafId !== tail) {
           detail.activeLeafId = tail;
+          BranchNavigator.updateSelectionMemory(detail, tail);
           sessionViews.remember(detail);
         }
       }
@@ -172,8 +174,8 @@ export function createBackendGenerationManager(state: {
       for (const item of output) {
         const node = detail.nodes[item.nodeId];
         if (!node) continue;
-        if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
         setStreamingActiveParts(item.nodeId, item.activePartIds);
+        if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
         const content = getMessageText(node);
         if (node.role !== "assistant") continue;
         const previous = shown.get(item.nodeId);

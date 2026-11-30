@@ -293,7 +293,7 @@ it("ignores a completed loop segment on stop and keeps the parallel branch runni
   pending.resolve(read("completed"));
 });
 
-it("wakes a watched run without projecting an unchanged page, including a hint during a read", async () => {
+it("coalesces burst hints at the read cadence and retains a hint received during an in-flight read", async () => {
   vi.useFakeTimers();
   const { client, ports } = fixture();
   let hint!: (ids: string[]) => void;
@@ -318,9 +318,15 @@ it("wakes a watched run without projecting an unchanged page, including a hint d
   hint(["run"]);
   await vi.advanceTimersByTimeAsync(0);
   hint(["run"]);
+  await vi.advanceTimersByTimeAsync(159);
+  expect(client.read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(client.read).toHaveBeenCalledTimes(2);
+  hint(["run"]);
   pending.resolve(
     read("running", { reconcile: false, events: [], projection: undefined })
   );
+  await vi.advanceTimersByTimeAsync(160);
   expect((await done).status).toBe("completed");
   expect(ports.project).toHaveBeenCalledTimes(2);
   observer.stop();

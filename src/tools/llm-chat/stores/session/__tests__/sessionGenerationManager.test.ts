@@ -202,17 +202,63 @@ it("follows accepted input while request preparation has no assistant node", asy
   expect(draft.clearSubmittedDraft).toHaveBeenCalledOnce();
 });
 it.each([false, true])(
-  "follows a delayed continuation only while its original reply is still selected (navigated=%s)",
+  "follows a send from an earlier message onto its new sibling branch unless the reader navigates during acceptance (navigated=%s)",
   async (navigated) => {
+    const f = fixture(),
+      gate = deferred<ChatGenerationReceipt>();
+    f.detail.nodes.greeting = f.node("greeting", "root", "assistant");
+    f.detail.nodes.root.childrenIds = ["greeting"];
+    f.detail.nodes.greeting.childrenIds = ["user"];
+    f.detail.nodes.greeting.lastSelectedChildId = "user";
+    f.detail.nodes.user.parentId = "greeting";
+    f.detail.nodes.user.childrenIds = ["old-reply"];
+    f.detail.nodes["old-reply"] = f.node("old-reply", "user", "assistant");
+    f.detail.activeLeafId = "old-reply";
+    f.client.submit.mockReturnValueOnce(gate.promise);
+    f.storage.applyRuntimeSession.mockImplementationOnce(async () => {
+      f.detail.nodes["new-user"] = f.node("new-user", "greeting", "user");
+      f.detail.nodes["new-user"].childrenIds = ["answer"];
+      f.detail.nodes.answer = f.node("answer", "new-user", "assistant");
+      f.detail.nodes.greeting.childrenIds.push("new-user");
+      return true;
+    });
+    const sending = f.manager.sendMessage("choice", { parentId: "greeting" });
+    await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
+    if (navigated) f.detail.activeLeafId = "root";
+    gate.resolve(f.receipt);
+    await sending;
+    expect(f.client.submit.mock.calls[0][0].targetNodeId).toBe("greeting");
+    expect(f.detail.activeLeafId).toBe(navigated ? "root" : "answer");
+    expect(f.detail.nodes.greeting.lastSelectedChildId).toBe(
+      navigated ? "user" : "new-user"
+    );
+  }
+);
+it.each([
+  ["continue", false],
+  ["continue", true],
+  ["send", false],
+  ["send", true],
+] as const)(
+  "follows a delayed %s only while its original reply is still selected (navigated=%s)",
+  async (mode, navigated) => {
     const f = fixture();
-    delete f.receipt.userNodeId;
+    if (mode === "continue") delete f.receipt.userNodeId;
     f.detail.nodes.original = f.node("original", "user", "assistant");
     f.detail.nodes.other = f.node("other", "user", "assistant");
     f.detail.nodes.user.childrenIds.push("original", "other");
+    f.detail.nodes.user.lastSelectedChildId = "original";
     f.detail.activeLeafId = "original";
     const saved = structuredClone(toRaw(f.detail));
-    saved.nodes.answer = f.node("answer", "user", "assistant");
-    saved.nodes.user.childrenIds.push("answer");
+    const parentId = mode === "send" ? "new-user" : "user";
+    if (mode === "send") {
+      saved.nodes["new-user"] = f.node("new-user", "user", "user");
+      saved.nodes["new-user"].childrenIds.push("answer");
+    }
+    saved.nodes.answer = f.node("answer", parentId, "assistant");
+    saved.nodes.user.childrenIds.push(
+      parentId === "user" ? "answer" : parentId
+    );
     saved.repositoryRevision = 4;
     const run: ChatGenerationSnapshot = {
       ...f.receipt,
@@ -267,9 +313,11 @@ it.each([false, true])(
       waitingGenerationSessions: ref(new Map<string, string>()),
     });
     try {
-      const continuing = f
-        .createManager(observer)
-        .continueGeneration("original");
+      const manager = f.createManager(observer);
+      const continuing =
+        mode === "send"
+          ? manager.sendMessage("choice", { parentId: "user" })
+          : manager.continueGeneration("original");
       await vi.waitFor(() =>
         expect(backendChatGenerationClient.read).toHaveBeenCalled()
       );
@@ -283,8 +331,11 @@ it.each([false, true])(
         cursor: { ownerId: "backend", sequence: 2 },
       });
       await continuing;
-      expect(f.detail.nodes.answer.parentId).toBe("user");
+      expect(f.detail.nodes.answer.parentId).toBe(parentId);
       expect(f.detail.activeLeafId).toBe(navigated ? "other" : "answer");
+      expect(f.detail.nodes.user.lastSelectedChildId).toBe(
+        navigated ? "original" : mode === "send" ? "new-user" : "answer"
+      );
     } finally {
       observer.stop();
       vi.restoreAllMocks();

@@ -23,9 +23,9 @@ export function generationControlNode(
     ) ??
     run.nodeIds[run.nodeIds.length - 1] ??
     (run.deferredAssistant && !run.pendingBranch
-      ? run.inputNodeIds?.[run.inputNodeIds.length - 1] ??
+      ? (run.inputNodeIds?.[run.inputNodeIds.length - 1] ??
         run.preparationSourceId ??
-        run.branchAnchorId
+        run.branchAnchorId)
       : undefined)
   );
 }
@@ -179,12 +179,19 @@ export class BackendGenerationObserver {
   private async observe(id: string) {
     let cursor: ChatGenerationCursor | undefined;
     let appliedRevision: number | undefined;
+    let nextReadAt = 0;
     const output = new Map<string, GenerationOutput>();
     while (true) {
       this.lifetime.signal.throwIfAborted();
       try {
+        // Notifications wake an idle reader, while bursts share one read at the
+        // configured cadence. A wakeup must not turn token delivery into UI polling.
+        const delay = nextReadAt - Date.now();
+        if (delay > 0) await this.pause(delay);
         this.hinted.delete(id);
+        const startedAt = Date.now();
         const read = await this.client.read(id, cursor);
+        nextReadAt = read.hasMore ? 0 : startedAt + this.interval;
         this.lifetime.signal.throwIfAborted();
         if (read.reconcile) {
           output.clear();

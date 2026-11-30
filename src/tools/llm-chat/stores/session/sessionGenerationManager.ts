@@ -17,6 +17,7 @@ import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { createGenerationSubmissionStorage } from "../../composables/storage/generationSubmissionStorage";
 import { sessionViews } from "../../composables/storage/sessionViews";
+import { BranchNavigator } from "../../utils/BranchNavigator";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
@@ -102,23 +103,24 @@ export function createSessionGenerationManager(
           saved && (await storage.applyRuntimeSession(index, detail, saved));
         const followNodeId = detail.nodes[receipt.assistantNodeId]
           ? receipt.assistantNodeId
-          : receipt.userNodeId;
+          : receipt.userNodeId && detail.nodes[receipt.userNodeId]
+            ? receipt.userNodeId
+            : undefined;
         if (
           saved &&
           (applied || (followNodeId && detail.nodes[followNodeId])) &&
           followNodeId &&
           detail.nodes[followNodeId] &&
-          (entry.command.mode !== "send" ||
-            entry.readingLeaf === entry.command.targetNodeId) &&
           detail.activeLeafId === entry.readingLeaf
         ) {
           detail.activeLeafId = followNodeId;
+          BranchNavigator.updateSelectionMemory(detail, followNodeId);
           sessionViews.remember(detail);
         } else if (
           applied &&
           !followNodeId &&
           detail.activeLeafId === entry.readingLeaf &&
-          (entry.command.mode === "reply" || entry.command.mode === "continue")
+          ["send", "reply", "continue"].includes(entry.command.mode)
         ) {
           managers.observer.followFrom(receipt.id, entry.readingLeaf);
         }

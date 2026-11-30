@@ -120,6 +120,9 @@ import { shallowReactive } from "vue";
 
 const activeParts = shallowReactive(new Map<string, ReadonlySet<string>>());
 export function setStreamingActiveParts(nodeId: string, ids: string[]): void {
+  const previous = activeParts.get(nodeId);
+  if (previous?.size === ids.length && ids.every((id) => previous.has(id)))
+    return;
   if (ids.length) activeParts.set(nodeId, new Set(ids));
   else activeParts.delete(nodeId);
 }

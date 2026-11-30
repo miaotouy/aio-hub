@@ -251,7 +251,13 @@ export function visitSessionMessageNodes(
 
 /** Strip client reading position and transport metadata from authoritative content. */
 export function sessionContent(value: SessionDocument): SessionDocument {
-  const session = structuredClone(value);
+  return normalizeSessionContent(structuredClone(value));
+}
+
+/** Normalize a caller-owned snapshot; live editor objects must be copied first. */
+export function normalizeSessionContent(
+  session: SessionDocument
+): SessionDocument {
   // Capture history has its own writer and never participates in editing baselines.
   delete session.contextTrajectory;
   delete session.subAgent;

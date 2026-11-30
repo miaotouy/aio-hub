@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Renderer command/projection adapter. Bun owns session content and acceptance. */
 import { toRaw } from "vue";
+import { isEqual } from "lodash-es";
 import { runtimeDraft, applyRuntimeDetail } from "./runtimeSessionView";
 import { useDebounceFn } from "@vueuse/core";
 import { backendSessionsClient as client } from "@/services/backend-sessions-client";
@@ -337,16 +338,15 @@ async function applyRuntimeSession(
       nextRevision < revision
     )
       return false;
-    const before = runtimeDraft(index, detail),
-      beforeKey = key(before);
+    const before = runtimeDraft(index, detail);
     const original = await contentKey(before);
     if (baselines.get(index.id + ":" + revision) !== original) return false;
     // Hashing yields: a user edit made while waiting must remain in this draft.
     const accepted = await contentKey(
-      sessionContent(clone({ ...incoming.index, ...incoming.detail }))
+      runtimeDraft(incoming.index, incoming.detail)
     );
     signal?.throwIfAborted();
-    if (key(runtimeDraft(index, detail)) !== beforeKey) return false;
+    if (!isEqual(before, runtimeDraft(index, detail))) return false;
     sessionViews.remember(detail);
     applyRuntimeDetail(detail, clone(incoming.detail), true, true);
     sessionViews.remember(detail);

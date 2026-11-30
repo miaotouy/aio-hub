@@ -1174,27 +1174,6 @@ const containerClasses = computed(() => ({
   "smooth-enabled": settings.value.uiPreferences.smoothAutoScroll,
 }));
 
-useMessageHeightSource(
-  () => props.message.id,
-  () => ({
-    text:
-      !isGenerating.value &&
-      !props.isEditing &&
-      !props.isTranslating &&
-      showOriginal.value &&
-      !showTranslation.value &&
-      !hasAttachments.value &&
-      processedRules.value.length === 0
-        ? originalRendererContent.value
-        : undefined,
-    appearance: JSON.stringify([
-      frozenStyleOptions.value,
-      frozenLlmThinkRules.value,
-      processedRules.value,
-    ]),
-  })
-);
-
 // 元数据响应式提取，确保异步更新能被触发
 const messageMetadata = computed(() => props.message.metadata);
 const errorMessage = computed(() =>
@@ -1207,6 +1186,50 @@ const emptyResponseDiagnostic = computed(() =>
     ? undefined
     : messageMetadata.value?.emptyResponseDiagnostic
 );
+// 空回合仍保留在消息组中，供用户选中、编辑和重新生成。
+const emptyContentPlaceholder = computed(() => {
+  if (
+    props.message.role !== "assistant" ||
+    showStreamingIndicator.value ||
+    hasAttachments.value ||
+    props.message.virtualAttachments?.length ||
+    props.message.localMedia?.length ||
+    recovery.value ||
+    errorMessage.value ||
+    emptyResponseDiagnostic.value ||
+    displayRegions.value.some((part) =>
+      part.type === "hosted" ? part.batch.calls.length > 0 : !!part.text.trim()
+    )
+  )
+    return "";
+
+  return props.message.metadata?.toolCallsRequested?.length
+    ? "（调用了工具）"
+    : "（回复内容为空）";
+});
+
+useMessageHeightSource(
+  () => props.message.id,
+  () => ({
+    text:
+      !isGenerating.value &&
+      !props.isEditing &&
+      !props.isTranslating &&
+      showOriginal.value &&
+      !showTranslation.value &&
+      !hasAttachments.value &&
+      !emptyContentPlaceholder.value &&
+      processedRules.value.length === 0
+        ? originalRendererContent.value
+        : undefined,
+    appearance: JSON.stringify([
+      frozenStyleOptions.value,
+      frozenLlmThinkRules.value,
+      processedRules.value,
+    ]),
+  })
+);
+
 const showMeta = computed(() => {
   if (props.hideStatistics)
     return !!(errorMessage.value || emptyResponseDiagnostic.value);
@@ -1487,7 +1510,7 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           <LlmThinkNode
             v-else-if="
               part.type === 'reasoning' &&
-              (part.text || isStreamingPartActive(message.id, part.id))
+              (part.text.trim() || isStreamingPartActive(message.id, part.id))
             "
             :rule-id="part.id"
             display-name="深度思考"
@@ -1547,6 +1570,9 @@ reportMessageCharacterCount(() => props.message.id, charCount);
             :enable-enter-animation="originalRendererEnterAnimation"
           />
         </template>
+        <div v-if="emptyContentPlaceholder" class="empty-content-placeholder">
+          {{ emptyContentPlaceholder }}
+        </div>
         <div
           v-if="showStreamingIndicator && !props.screenshotMode"
           class="streaming-indicator"
@@ -1748,6 +1774,12 @@ reportMessageCharacterCount(() => props.message.id, charCount);
   );
   line-height: v-bind("settings.uiPreferences.lineHeight");
   letter-spacing: v-bind('settings.uiPreferences.letterSpacing + "px"');
+}
+
+.empty-content-placeholder {
+  padding: 4px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 0.9em;
 }
 
 /* 仅状态消息紧凑展示，已有正文、附件或翻译时保留完整内容布局。 */

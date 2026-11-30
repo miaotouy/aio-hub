@@ -68,6 +68,13 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
     );
   });
 
+  // 粘贴和路径导入会先展示临时附件；后台只接受已经入库的资产 ID。
+  const hasUnavailableAttachments = computed(() =>
+    attachments.value.some(
+      (asset) => asset.importStatus && asset.importStatus !== "complete"
+    )
+  );
+
   /**
    * 确定当前应使用的智能体 ID（用于读取图片压缩等智能体参数）
    */
@@ -150,7 +157,8 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
       (!inputText.value.trim() &&
         attachments.value.length === 0 &&
         !options.virtualAttachments?.value.length) ||
-      !resolveModelId()
+      !resolveModelId() ||
+      hasUnavailableAttachments.value
     ) {
       tokenCount.value = 0;
       tokenEstimated.value = false;
@@ -208,11 +216,12 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
   });
 
   // 监听所有可能影响 Token 计算的状态
-  // 注意：attachments 监听引用变化即可，内部元数据变化通过转写任务监听器处理
+  // 附件通过 push/splice 添加和替换，粘贴导入完成还会原地更新 ID 与状态。
+  // 转写元数据继续由下面的任务状态监听处理。
   watch(
     [
       inputText,
-      () => attachments.value,
+      () => attachments.value.map((asset) => [asset.id, asset.importStatus]),
       () => options.virtualAttachments?.value,
       temporaryModel,
     ],

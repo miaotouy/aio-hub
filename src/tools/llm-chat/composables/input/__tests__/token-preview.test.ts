@@ -162,3 +162,59 @@ it("measures an unsaved conversation draft without submitting its temporary sess
   );
   expect(owner.tokenCount.value).toBe(7);
 });
+
+it.each(["pending", "importing", "error"] as const)(
+  "waits for a %s attachment to become available before measuring the full draft",
+  async (importStatus) => {
+    state.measure.mockResolvedValue({ count: 42, isEstimated: false });
+    const owner = view();
+    await owner.calculateTokens();
+    state.measure.mockClear();
+
+    owner.attachments.value.push({ id: "temporary", importStatus } as Asset);
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10);
+    await owner.calculateTokens();
+    expect(state.measure).not.toHaveBeenCalled();
+    expect(owner.tokenCount.value).toBe(0);
+
+    // Clipboard imports update the same reactive object when storage is ready.
+    Object.assign(owner.attachments.value[0], {
+      id: "stored",
+      importStatus: "complete",
+    });
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(state.measure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ assetIds: ["stored"] })
+    );
+    expect(owner.tokenCount.value).toBe(42);
+  }
+);
+
+it("recalculates when path imports replace an attachment and when it is removed in place", async () => {
+  state.measure.mockResolvedValue({ count: 20, isEstimated: false });
+  const owner = view();
+  owner.attachments.value.push({
+    id: "temporary",
+    importStatus: "importing",
+  } as Asset);
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(10);
+  owner.attachments.value.splice(0, 1, {
+    id: "stored",
+    importStatus: "complete",
+  } as Asset);
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.measure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ assetIds: ["stored"] })
+  );
+  owner.attachments.value.splice(0, 1);
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.measure).toHaveBeenLastCalledWith(
+    expect.objectContaining({ assetIds: [] })
+  );
+  expect(state.measure).toHaveBeenCalledTimes(2);
+});

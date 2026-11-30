@@ -27,7 +27,10 @@ import { ref, computed } from "vue";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { getSerializableBuiltinProfiles } from "../../../shared/tokenizers/builtin-tokenizer-index";
+import {
+  getSerializableBuiltinProfiles,
+  LEGACY_TOKENIZER_ALIASES,
+} from "../../../shared/tokenizers/builtin-tokenizer-index";
 import { calculatorProxy } from "../worker/calculator.proxy";
 import { tokenCalculatorEngine } from "../../../shared/tokenizers/token-calculator-engine";
 import { applyBuiltinTokenizerOverrides } from "../../../shared/tokenizers/registry-snapshot";
@@ -158,7 +161,12 @@ export const useTokenizerRegistryStore = defineStore(
 
     /** 通过 ID 查 profile */
     function getProfile(profileId: string): TokenizerProfile | undefined {
-      return allProfiles.value.find((p) => p.id === profileId);
+      return (
+        allProfiles.value.find((p) => p.id === profileId) ??
+        allProfiles.value.find(
+          (p) => p.id === LEGACY_TOKENIZER_ALIASES[profileId]
+        )
+      );
     }
 
     /** 构造可序列化的注册表快照（用于推 Worker / 推 engine） */
@@ -216,6 +224,11 @@ export const useTokenizerRegistryStore = defineStore(
         userProfiles.value = profilesStore.profiles ?? [];
         userRules.value = rulesStore.rules ?? [];
         builtinOverrides.value = { ...(profilesStore.builtinOverrides ?? {}) };
+        if (builtinOverrides.value.deepseek_v3) {
+          builtinOverrides.value.deepseek ??=
+            builtinOverrides.value.deepseek_v3;
+          delete builtinOverrides.value.deepseek_v3;
+        }
         applyBuiltinOverrides();
         isLoaded.value = true;
 
@@ -446,7 +459,9 @@ export const useTokenizerRegistryStore = defineStore(
     } {
       const resolved = tokenCalculatorEngine.resolveProfile(modelId);
       return {
-        profile: resolved?.profile ?? null,
+        profile: resolved
+          ? { ...resolved.profile, confidence: resolved.confidence }
+          : null,
         matchSource: resolved?.matchSource ?? "fallback",
       };
     }

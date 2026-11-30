@@ -17,7 +17,7 @@ Token Calculator 既是一个**面向用户**的 Token 计数器，也是 AIO Hu
 
 Profile 由 [`tokenizerRegistryStore`](./stores/tokenizerRegistryStore.ts) 集中管理，分为：
 
-- **内置 Profile**：由 [`builtin-tokenizer-index.ts`](../../shared/tokenizers/builtin-tokenizer-index.ts) 提供，对应 7 个 `@lenml/tokenizer-*` 资产来源，每次启动从轻量元数据重建；模型 JSON 在构建期静态压缩为 `dist/tokenizers/<profile>/*.json.gz`。彻底移除了运行时从外部动态下载或执行动态 JS 分词脚本的机制，实现资产化纯静态加载。
+- **内置 Profile**：由 [`builtin-tokenizer-index.ts`](../../shared/tokenizers/builtin-tokenizer-index.ts) 提供三套资产：OpenAI `o200k_base`（`gpt4o`，兼任通用估算）、Gemini 近似词表（`gemini`）和官方 DeepSeek V4.1-Flash-1017（`deepseek`）。前两套来自 npm 包，DeepSeek 的固定版本 JSON 与 MIT 许可保存在 `src/shared/tokenizers/assets/deepseek/`。每次启动从轻量元数据重建；构建期输出 `tokenizers/<profile>/*.json.gz`，仓库资产的许可证随资源分发。
 - **用户 Profile**：本地导入或远端下载，持久化在 AppData `tokenizer-registry/profiles.json`。
 - **匹配规则**：用户在「匹配规则」Tab 添加的显式覆盖，存于 `tokenizer-registry/rules.json`。
 
@@ -67,6 +67,8 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 - `tokenizerProfileId` / `tokenizerConfidence`：命中的 Profile 信息
 - `appliedCalibration`：实际应用的校准参数
 
+跨模型借用 OpenAI 词表时，结果使用 `estimated`；Gemini 和 DeepSeek 的家族匹配使用 `close`。这两种结果均标记 `isEstimated: true`。消息与媒体聚合保留文本结果的 profile、置信度与校准信息；`rawCount` 对应原始文本 Token，`count` 对应最终总数。
+
 `count` 字段的语义保持不变（始终是最终值），LLM Chat 等下游模块**零改动**继续工作。
 
 ### 1.6. 多模态 Token 计算
@@ -81,7 +83,7 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 
 ### 1.7. Electron Agent 的 Node 执行端口
 
-`electron/token-calculator.ts` 复用同一个 `TokenCalculatorEngine`，以按上下文固定的注册表和模型快照提供 `createScope()`。它直接读取 Vite 构建的 gzip 内置资产及应用目录中的本地/远端缓存，保持规则、模型 tokenizer、模式匹配和字符估算的原优先级。Renderer 的 Pinia/Web Worker 路径继续服务现有界面与生产聊天。
+`electron/token-calculator.ts` 复用同一个 `TokenCalculatorEngine`，以按上下文固定的注册表和模型快照提供 `createScope()`。它直接读取 Vite 构建的 gzip 内置资产及应用目录中的本地/远端缓存，与 Renderer / Worker 共用解析与回退行为。Renderer 的 Pinia/Web Worker 路径继续服务现有界面与生产聊天。
 
 `core/messageTokenCalculator.ts` 承接文本结果与媒体成本合并，`core/registrySnapshot.ts` 承接内置覆盖；这两处由 Renderer 与 Node 共用。纯尺寸缩放算法位于 `src/utils/imageDimensions.ts`，原 `imageProcessor` 继续重导出。Node 服务覆盖文本、图片尺寸计费及音视频时长计费。`electron/context-images.ts` 的任务 scope 复用原生像素分析及共享切点算法，按真实切片尺寸包装消息计费；实际图片发送复用相同的字节快照与计划。PDF/Office 与转写转换继续接线。
 
@@ -151,9 +153,12 @@ sequenceDiagram
 引擎为 `modelId` 寻找 Profile 的顺序：
 
 1. **用户匹配规则**（store.rules，按优先级排序）
-2. **`metadata.tokenizer`**（来自 [model-metadata 系统](../../config/model-metadata-presets.ts) 的字符串字段，直接作为 profileId 查表）
+2. **已保存模型的 `tokenizerProfileId`**（由模型元数据在创建、导入、刷新或应用预设时固化）
 3. **Profile.modelPatterns**（注册表里所有 enabled profile 的正则匹配）
-4. **字符级估算**（[`estimateTokens`](../../shared/tokenizers/token-calculator-engine.ts) 的中英文混合启发式）
+4. **OpenAI 通用估算**（已启用的 `gpt4o`）
+5. **字符级估算**（通用词表禁用或加载失败时，使用 [`estimateTokens`](../../shared/tokenizers/token-calculator-engine.ts) 的中英文混合启发式）
+
+命中的资产加载或编码失败时也先尝试 OpenAI，再使用字符估算。存量 `gpt4` / `claude` / `llama3_2` / `qwen3` 标识在共享引擎中兼容为 `gpt4o`，`deepseek_v3` 兼容为 `deepseek`；用户规则与仍可用的用户资产绑定优先。DeepSeek 旧覆盖继续生效；其他已删除资产的校准设置留在其原标识下。
 
 匹配命中后，叠加该 Profile 的 `calibration`：
 

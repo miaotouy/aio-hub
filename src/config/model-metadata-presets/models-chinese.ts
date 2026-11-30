@@ -32,7 +32,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zhipu-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 128000,
         capabilities: {
@@ -63,7 +63,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zai.svg`,
         group: "Z AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -108,7 +108,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zai.svg`,
         group: "Z AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           video: true,
@@ -164,7 +164,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zhipu-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         capabilities: {
           toolUse: true,
@@ -197,7 +197,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zhipu-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 128000,
         pricing: {
@@ -236,7 +236,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zhipu-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         capabilities: {
           vision: true,
@@ -271,7 +271,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/zai.svg`,
         group: "Z AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           document: true,
@@ -295,7 +295,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/chatglm-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -308,7 +308,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/chatglm-color.svg`,
         group: "Zhipu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -323,7 +323,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/moonshot.svg`,
         group: "Kimi",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -336,7 +336,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/kimi-color.svg`,
         group: "Kimi",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         description:
           "Kimi 系列模型（Moonshot AI）：面向长上下文对话、推理与 Agent 工作流；具体能力以模型版本和渠道为准。",
       },
@@ -352,7 +352,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/kimi-color.svg`,
         group: "Kimi",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           toolUse: true,
           thinking: true,
@@ -379,7 +379,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/kimi-color.svg`,
         group: "Kimi",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           toolUse: true,
           thinking: true,
@@ -406,7 +406,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/kimi-color.svg`,
         group: "Kimi",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           thinking: true,
@@ -429,7 +429,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -443,7 +443,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 262144,
         pricing: {
@@ -487,7 +487,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 262144,
         pricing: {
@@ -549,7 +549,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 262144,
         pricing: {
@@ -595,7 +595,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 262144,
         pricing: {
@@ -635,7 +635,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 131072,
         pricing: {
@@ -675,7 +675,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 131072,
         pricing: {
@@ -716,7 +716,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 131072,
         pricing: {
@@ -757,7 +757,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 131072,
         pricing: {
@@ -793,7 +793,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 131072,
         maxOutputTokens: 32768,
         pricing: {
@@ -844,7 +844,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 4096,
         maxOutputTokens: 3072,
         pricing: {
@@ -872,7 +872,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         pricing: {
           input: 0.7,
@@ -1000,7 +1000,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         capabilities: {
           vision: true,
@@ -1031,7 +1031,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/doubao-color.svg`,
         group: "ByteDance",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           toolUse: true,
@@ -1057,7 +1057,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/hunyuan-color.svg`,
         group: "Hunyuan",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1071,7 +1071,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/hunyuan-color.svg`,
         group: "Hunyuan",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         description:
           "Hunyuan-MT-7B：腾讯混元机器翻译模型，适合多语言翻译与本地化；它不是通用工具调用模型。",
         recommendedFor: ["机器翻译", "多语言本地化"],
@@ -1088,7 +1088,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/hunyuan-color.svg`,
         group: "Hunyuan",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           toolUse: true,
           thinking: true,
@@ -1114,7 +1114,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/hunyuan-color.svg`,
         group: "Hunyuan",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         capabilities: {
           toolUse: true,
@@ -1150,7 +1150,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/wenxin-color.svg`,
         group: "Baidu",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1166,7 +1166,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         capabilities: {
           thinking: true,
@@ -1201,7 +1201,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 204800,
         capabilities: {
           thinking: true,
@@ -1235,7 +1235,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           thinking: true,
           thinkingConfigType: "switch",
@@ -1359,7 +1359,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           thinking: true,
           toolUse: true,
@@ -1378,7 +1378,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1391,7 +1391,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/minimax-color.svg`,
         group: "MiniMax",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1419,7 +1419,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/yi-color.svg`,
         group: "Yi",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -1438,7 +1438,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/baichuan-color.svg`,
         group: "Baichuan",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -1457,7 +1457,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/internlm-color.svg`,
         group: "InternLM",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         capabilities: {
           thinking: true,
           thinkingConfigType: "switch",
@@ -1476,7 +1476,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/internlm-color.svg`,
         group: "InternLM",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
         },
@@ -1493,7 +1493,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/internlm-color.svg`,
         group: "InternLM",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -1511,7 +1511,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       matchValue: "minicpm",
       properties: {
         group: "MiniCPM",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
         },
@@ -1534,7 +1534,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/skywork-color.svg`,
         group: "Skywork",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1549,7 +1549,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/rwkv-color.svg`,
         group: "RWKV",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1593,7 +1593,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/stepfun-color.svg`,
         group: "StepFun",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 65536,
         capabilities: {
@@ -1625,7 +1625,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/stepfun-color.svg`,
         group: "StepFun",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -1833,7 +1833,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       useRegex: true,
       properties: {
         group: "PaddleOCR",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           document: true,
@@ -1931,7 +1931,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           thinking: true,
@@ -1958,7 +1958,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           vision: true,
           thinking: true,
@@ -2030,7 +2030,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 512000,
         maxOutputTokens: 65536,
         capabilities: {
@@ -2060,7 +2060,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           thinking: true,
           thinkingConfigType: "budget",
@@ -2085,7 +2085,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           thinking: true,
           thinkingConfigType: "budget",
@@ -2199,7 +2199,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 65500,
         pricing: {
@@ -2232,7 +2232,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 65500,
         pricing: {
@@ -2263,7 +2263,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 256000,
         pricing: {
@@ -2340,7 +2340,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       properties: {
         icon: `/model-icons/agnes.png`,
         group: "Agnes AI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         description: "Agnes AI / Sapiens AI 系列模型",
       },
       priority: 20,

@@ -124,7 +124,7 @@ describe("model-metadata presets", () => {
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "agnes-2.5-pro")
     ).toMatchObject({
       group: "Agnes AI",
-      tokenizer: "gpt4",
+      tokenizer: "gpt4o",
       capabilities: { thinking: true, toolUse: true },
       features: { streaming: true, functionCalling: true },
     });

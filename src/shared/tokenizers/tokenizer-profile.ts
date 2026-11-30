@@ -47,8 +47,8 @@ export type TokenizerSource =
   | {
       /** 应用打包内置 */
       type: "bundled";
-      /** 构建期 tokenizer 资产来源包，用于查找压缩资产 URL */
-      packageName: string;
+      /** 构建期资产清单中的 ID，用于查找压缩资产 URL */
+      assetId: string;
     }
   | {
       /** 用户从本地导入的 tokenizer 资产 */

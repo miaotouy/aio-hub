@@ -517,7 +517,7 @@ function getMatchSourceTag(source: string): {
     case "pattern":
       return { type: "warning", label: "Profile 自带正则" };
     default:
-      return { type: "info", label: "未命中（估算）" };
+      return { type: "info", label: "通用估算" };
   }
 }
 
@@ -641,7 +641,8 @@ function openCreateDialogWithPattern(modelId: string) {
 function openEditDialog(rule: TokenizerRule) {
   editingRule.value = rule;
   formData.pattern = rule.pattern;
-  formData.profileId = rule.profileId;
+  formData.profileId =
+    registryStore.getProfile(rule.profileId)?.id ?? rule.profileId;
   formData.priority = rule.priority ?? 100;
   formData.description = rule.description ?? "";
   formData.enabled = rule.enabled !== false;

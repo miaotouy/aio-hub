@@ -74,7 +74,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -103,7 +103,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -132,7 +132,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -162,7 +162,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -193,7 +193,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -223,7 +223,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -253,7 +253,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -283,7 +283,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -313,7 +313,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -343,7 +343,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 1000000,
         maxOutputTokens: 128000,
         pricing: {
@@ -373,7 +373,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 64000,
         pricing: {
@@ -402,7 +402,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 64000,
         pricing: {
@@ -431,7 +431,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 64000,
         pricing: {
@@ -460,7 +460,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 32000,
         pricing: {
@@ -489,7 +489,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 64000,
         pricing: {
@@ -520,7 +520,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         contextLength: 200000,
         maxOutputTokens: 32000,
         pricing: {
@@ -552,7 +552,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 4",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         capabilities: claudeExtendedThinkingCapabilities,
         description:
           "Claude 4 系列模型（Opus / Sonnet / Haiku，支持视觉、工具调用、文档处理；多数 4.x 模型支持扩展思考）",
@@ -569,7 +569,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 5",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         capabilities: claudeAdaptiveThinkingCapabilities,
         description:
           "Claude 5 系列模型（Fable / Mythos / Opus / Sonnet / Haiku，支持视觉、工具调用、文档处理与自适应思考）",
@@ -586,7 +586,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 3",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         capabilities: claudeExtendedThinkingCapabilities,
         deprecated: true,
         deprecationDate: "2025-10-28",
@@ -604,7 +604,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 3",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         capabilities: claudeBaseCapabilities,
         deprecated: true,
         retirementDate: "2026-02-19",
@@ -621,7 +621,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude 3",
-        tokenizer: "claude",
+        tokenizer: "gpt4o",
         capabilities: claudeBaseCapabilities,
         deprecated: true,
         description: "Claude 3 系列旧模型（多数已退役）",
@@ -637,7 +637,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
       properties: {
         icon: `/model-icons/claude-color.svg`,
         group: "Claude",
-        tokenizer: "claude", // Claude 系列使用专用分词器
+        tokenizer: "gpt4o", // 借用 OpenAI 词表估算
         capabilities: claudeExtendedThinkingCapabilities,
         description: "Claude 系列模型（支持视觉、工具调用和文档处理）",
       },

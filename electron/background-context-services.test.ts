@@ -324,7 +324,7 @@ describe("assembled Worker context resources", () => {
       imageTokenCount: 1020,
       textTokenCount: 2,
       count: 1022,
-      isEstimated: false,
+      isEstimated: true,
     });
     first.dispose();
     await expect(first.getAttachmentBuffer(attachment)).rejects.toThrow();

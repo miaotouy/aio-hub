@@ -131,6 +131,7 @@ export function createMessageTokenCalculator(
       });
 
     return {
+      ...textResult,
       count: totalTokens,
       textTokenCount,
       mediaTokenCount,

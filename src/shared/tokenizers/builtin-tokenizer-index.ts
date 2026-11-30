@@ -22,23 +22,30 @@
  */
 
 import type { BuiltinTokenizerEntry } from "./tokenizer-profile";
-import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "./builtin-tokenizer-assets-manifest";
 
-/**
- * 内置 profile 的 ID 与现有 ModelMetadataProperties.tokenizer 字符串一致，
- * 保证老配置零迁移。
- */
+export const DEFAULT_TOKENIZER_ID = "gpt4o";
+
+/** 存量模型、规则和工作台选择继续解析到现有资产。 */
+export const LEGACY_TOKENIZER_ALIASES: Readonly<Record<string, string>> = {
+  gpt4: DEFAULT_TOKENIZER_ID,
+  claude: DEFAULT_TOKENIZER_ID,
+  llama3_2: DEFAULT_TOKENIZER_ID,
+  qwen3: DEFAULT_TOKENIZER_ID,
+  deepseek_v3: "deepseek",
+};
+
 export const BUILTIN_TOKENIZERS: BuiltinTokenizerEntry[] = [
   {
     id: "gpt4o",
-    name: "GPT-4o / GPT-5 / o-series",
+    name: "OpenAI / 通用估算",
     version: "1",
-    description:
-      "OpenAI GPT-4o / GPT-5 / o1, o3, o4 等系列使用的 o200k_base 分词器",
-    modelPatterns: ["^(gpt-5|gpt-4o|o[134])"],
+    description: "o200k_base 文本词表；其他模型默认借用此词表估算 Token",
+    modelPatterns: [
+      "^(?:gpt-5(?:[.-]|$)|gpt-4(?:o|\\.1|\\.5)(?:[.-]|$)|chatgpt-4o(?:[.-]|$)|o[134](?:[.-]|$))",
+    ],
     source: {
       type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.gpt4o.packageName,
+      assetId: "gpt4o",
     },
     confidence: "exact",
     license: "MIT",
@@ -46,94 +53,35 @@ export const BUILTIN_TOKENIZERS: BuiltinTokenizerEntry[] = [
     enabled: true,
   },
   {
-    id: "gpt4",
-    name: "GPT-4 / GPT-3.5",
-    version: "1",
-    description: "OpenAI GPT-4, GPT-3.5 等使用的 cl100k_base 分词器",
-    modelPatterns: ["^gpt-4(?!o)", "^gpt-3"],
-    source: {
-      type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.gpt4.packageName,
-    },
-    confidence: "exact",
-    license: "MIT",
-    tags: ["openai", "cl100k"],
-    enabled: true,
-  },
-  {
-    id: "claude",
-    name: "Claude (近似)",
-    version: "1",
-    description:
-      "Anthropic Claude 系列分词器（基于公开数据近似实现，新版本可能存在偏差，建议结合 calibration 使用）",
-    modelPatterns: ["^claude-"],
-    source: {
-      type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.claude.packageName,
-    },
-    confidence: "close",
-    license: "MIT",
-    tags: ["anthropic"],
-    enabled: true,
-  },
-  {
     id: "gemini",
-    name: "Gemini / Gemma / Veo",
+    name: "Gemini（近似）",
     version: "1",
-    description: "Google Gemini, Gemma, Veo 系列分词器",
+    description: "基于 Gemma 公开词表估算 Gemini / Gemma / Veo 文本 Token",
     modelPatterns: ["^(gemini-|gemma|veo-)"],
     source: {
       type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.gemini.packageName,
+      assetId: "gemini",
     },
-    confidence: "exact",
+    confidence: "close",
     license: "MIT",
     tags: ["google"],
     enabled: true,
   },
   {
-    id: "llama3_2",
-    name: "Llama (3.2)",
-    version: "1",
-    description: "Llama 全系列使用的 3.2 分词器",
-    modelPatterns: ["^(llama|meta-llama)"],
-    source: {
-      type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.llama3_2.packageName,
-    },
-    confidence: "exact",
-    license: "Llama 3 Community License",
-    tags: ["meta", "llama"],
-    enabled: true,
-  },
-  {
-    id: "deepseek_v3",
-    name: "DeepSeek V3",
-    version: "1",
-    description: "DeepSeek 全系列（V3 / R1 等）分词器",
+    id: "deepseek",
+    name: "DeepSeek V4.1",
+    version: "4.1-Flash-1017",
+    description:
+      "DeepSeek 官方 V4.1-Flash-1017 词表，用于 DeepSeek 系列文本参考计数",
     modelPatterns: ["^deepseek-"],
     source: {
       type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.deepseek_v3.packageName,
+      assetId: "deepseek",
     },
-    confidence: "exact",
+    confidence: "close",
     license: "MIT",
+    homepage: "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017",
     tags: ["deepseek"],
-    enabled: true,
-  },
-  {
-    id: "qwen3",
-    name: "Qwen (Qwen3)",
-    version: "1",
-    description: "Qwen 全系列使用的 Qwen3 分词器",
-    modelPatterns: ["^(qwen|qwq-)"],
-    source: {
-      type: "bundled",
-      packageName: BUILTIN_TOKENIZER_ASSET_SOURCES.qwen3.packageName,
-    },
-    confidence: "exact",
-    license: "Apache-2.0",
-    tags: ["alibaba", "qwen"],
     enabled: true,
   },
 ];

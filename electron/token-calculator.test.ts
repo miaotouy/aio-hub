@@ -100,6 +100,45 @@ afterEach(async () => {
 
 // These integrations protect the host/asset/registry boundary; existing engine tests cover formula details.
 describe("Node production token services", () => {
+  it("loads official DeepSeek JSON offline and preserves legacy bindings, rules and overrides", async () => {
+    await installBundledTokenizerFixture(assets, "deepseek");
+    await save(
+      [],
+      { deepseek_v3: { calibration: { multiplier: 2, fixedOverhead: 1 } } },
+      [{ id: "legacy", pattern: "gateway", profileId: "deepseek_v3" }]
+    );
+    const scope = await service.createScope([
+      { ...model, tokenizerProfileId: "deepseek_v3" },
+    ]);
+    const direct = await scope.calculateTokens("hello world", model.id);
+    expect(direct).toMatchObject({
+      count: 5,
+      rawCount: 2,
+      isEstimated: true,
+      tokenizerProfileId: "deepseek",
+      tokenizerConfidence: "close",
+    });
+    expect(await scope.calculateTokens("hello world", "gateway-model")).toEqual(
+      direct
+    );
+    await save([], { deepseek_v3: { enabled: false } });
+    const disabled = await service.createScope([
+      { ...model, tokenizerProfileId: "deepseek_v3" },
+    ]);
+    // No OpenAI fixture is installed in this scope; unavailable assets reach the character estimator.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(
+        await disabled.calculateTokens("hello world", model.id)
+      ).toMatchObject({
+        count: 3,
+        isEstimated: true,
+        tokenizerName: "estimator",
+      });
+    } finally {
+      error.mockRestore();
+    }
+  });
   it("loads the real bundled gzip tokenizer and shares concurrent cold loads without renderer globals", async () => {
     await installBundledTokenizerFixture(assets);
     const scope = await service.createScope([model]);
@@ -113,7 +152,7 @@ describe("Node production token services", () => {
         (r) =>
           r.count === 2 &&
           r.rawCount === 2 &&
-          !r.isEstimated &&
+          r.isEstimated &&
           r.tokenizerProfileId === "gpt4o"
       )
     ).toBe(true);
@@ -124,9 +163,9 @@ describe("Node production token services", () => {
     expect(
       await scope.calculateTokens("hello world", "unknown-provider")
     ).toMatchObject({
-      count: 3,
+      count: 2,
       isEstimated: true,
-      tokenizerName: "estimator",
+      tokenizerName: "gpt4o",
     });
   });
 
@@ -198,7 +237,7 @@ describe("Node production token services", () => {
     ).toMatchObject({ count: 3, isEstimated: true });
     expect(await first.calculateTokens("hello world", model.id)).toMatchObject({
       count: 2,
-      isEstimated: false,
+      isEstimated: true,
     });
     expect(
       await first.calculateMessageTokens("", model.id, [
@@ -229,7 +268,7 @@ describe("Node production token services", () => {
       videoTokenCount: 526,
       audioTokenCount: 96,
       mediaTokenCount: 877,
-      isEstimated: false,
+      isEstimated: true,
     });
     expect(attachments[0].metadata.width).toBe(1024);
     expect(
@@ -360,7 +399,7 @@ describe("Node production token services", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     const survivor = second.calculateTokens("hello world", model.id);
     release();
-    expect(await survivor).toMatchObject({ count: 2, isEstimated: false });
+    expect(await survivor).toMatchObject({ count: 2, isEstimated: true });
     await expect(
       first.calculateTokens("hello", model.id)
     ).rejects.toMatchObject({ name: "AbortError" });
@@ -400,7 +439,7 @@ it("drains shared tokenizer asset IO after observers cancel and keeps a second s
     await canceled;
     const independent = second.calculateTokens("hello world", model.id);
     release();
-    expect(await independent).toMatchObject({ count: 2, isEstimated: false });
+    expect(await independent).toMatchObject({ count: 2, isEstimated: true });
   } finally {
     release();
   }

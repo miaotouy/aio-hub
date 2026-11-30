@@ -108,7 +108,7 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
       properties: {
         icon: `/model-icons/deepseek-color.svg`,
         group: "DeepSeek",
-        tokenizer: "deepseek_v3",
+        tokenizer: "deepseek",
         contextLength: 1024000,
         maxOutputTokens: 384000,
         capabilities: {
@@ -214,7 +214,7 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
       properties: {
         icon: `/model-icons/deepseek-color.svg`,
         group: "DeepSeek",
-        tokenizer: "deepseek_v3",
+        tokenizer: "deepseek",
         capabilities: {
           vision: true,
           document: true,
@@ -239,7 +239,7 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
       properties: {
         icon: `/model-icons/deepseek-color.svg`,
         group: "DeepSeek",
-        tokenizer: "deepseek_v3", // DeepSeek 系列使用专用分词器
+        tokenizer: "deepseek", // DeepSeek 系列使用专用分词器
         capabilities: {
           thinking: true,
           thinkingConfigType: "effort",

@@ -446,7 +446,7 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       properties: {
         icon: `/model-icons/openai.svg`,
         group: "OpenAI",
-        tokenizer: "gpt4", // 使用 cl100k_base 编码
+        tokenizer: "gpt4o", // 借用 o200k_base 估算旧模型
         capabilities: {
           vision: true, // GPT-4 Turbo 等支持视觉
           toolUse: true,
@@ -466,7 +466,7 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       properties: {
         icon: `/model-icons/openai.svg`,
         group: "OpenAI",
-        tokenizer: "gpt4", // GPT-3.5-turbo 使用 cl100k_base 编码
+        tokenizer: "gpt4o", // 借用 o200k_base 估算 GPT-3.5
         capabilities: {
           toolUse: true,
           jsonOutput: true,

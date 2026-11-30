@@ -23,6 +23,8 @@ vi.mock("@lenml/tokenizers", () => ({
 }));
 import { TokenCalculatorEngine } from "../../../../shared/tokenizers/token-calculator-engine";
 import type { TokenizerProfile } from "../../../../shared/tokenizers/tokenizer-profile";
+import { getSerializableBuiltinProfiles } from "../../../../shared/tokenizers/builtin-tokenizer-index";
+import { applyBuiltinTokenizerOverrides } from "../../../../shared/tokenizers/registry-snapshot";
 
 function createProfile(
   overrides: Partial<TokenizerProfile> = {}
@@ -35,7 +37,7 @@ function createProfile(
     modelPatterns: ["^test-model$"],
     source: {
       type: "bundled",
-      packageName: "@test/tokenizer",
+      assetId: "@test/tokenizer",
     },
     confidence: "exact",
     ...overrides,
@@ -144,6 +146,127 @@ describe("TokenCalculatorEngine", () => {
     expect(result.tokenizerName).toBe(profile.id);
     expect(result.tokenizerProfileId).toBe(profile.id);
     expect(result.appliedCalibration).toEqual(profile.calibration);
+  });
+
+  it("旧内置绑定和未知模型使用 OpenAI 估算，用户资产与显式规则继续优先", async () => {
+    const engine = new TokenCalculatorEngine();
+    const profiles = applyBuiltinTokenizerOverrides(
+      getSerializableBuiltinProfiles(),
+      {
+        claude: { calibration: { multiplier: 99 } },
+        deepseek_v3: { calibration: { multiplier: 2 } },
+      }
+    );
+    engine.setRegistry({ profiles, rules: [] });
+    engine.setProfileDataFetcher(async () => ({ tokenizerJSON: "{}" }));
+    fromPreTrainedMock.mockReturnValue({ encode: () => [1, 2] });
+    for (const id of ["claude", "gpt4", "llama3_2", "qwen3"]) {
+      expect(
+        await engine.calculateTokens("hello", "custom-model", id)
+      ).toMatchObject({
+        count: 2,
+        isEstimated: true,
+        tokenizerProfileId: "gpt4o",
+        tokenizerConfidence: "estimated",
+      });
+      expect(
+        await engine.calculateTokensByTokenizer("hello", id)
+      ).toMatchObject({
+        count: 2,
+        isEstimated: true,
+        tokenizerProfileId: "gpt4o",
+      });
+    }
+    expect(
+      await engine.calculateTokens("hello", "unknown-model")
+    ).toMatchObject({
+      count: 2,
+      isEstimated: true,
+      tokenizerProfileId: "gpt4o",
+    });
+    expect(
+      await engine.calculateTokens("hello", "gemini-latest")
+    ).toMatchObject({
+      isEstimated: true,
+      tokenizerConfidence: "close",
+      tokenizerProfileId: "gemini",
+    });
+    expect(
+      await engine.calculateTokens("hello", "deepseek-chat", "deepseek_v3")
+    ).toMatchObject({
+      count: 4,
+      isEstimated: true,
+      tokenizerProfileId: "deepseek",
+    });
+    expect(await engine.calculateTokens("hello", "gpt-4.1-mini")).toMatchObject(
+      {
+        count: 2,
+        isEstimated: false,
+        tokenizerConfidence: "exact",
+      }
+    );
+    const imported = createProfile({
+      id: "user.claude",
+      modelPatterns: ["^claude-"],
+    });
+    engine.setRegistry({ profiles: [...profiles, imported], rules: [] });
+    expect(engine.resolveProfile("claude-opus")?.profile.id).toBe(imported.id);
+    engine.setRegistry({
+      profiles: [...profiles, imported],
+      rules: [{ id: "legacy", pattern: "claude", profileId: "claude" }],
+    });
+    expect(engine.resolveProfile("claude-opus")?.profile.id).toBe("gpt4o");
+    engine.setRegistry({
+      profiles: [...profiles, imported],
+      rules: [{ id: "custom", pattern: "claude", profileId: imported.id }],
+    });
+    expect(
+      engine.resolveProfile("claude-opus", undefined, "claude")?.profile.id
+    ).toBe(imported.id);
+    engine.setRegistry({
+      profiles: profiles.map((p) => ({ ...p, enabled: p.id !== "gpt4o" })),
+      rules: [],
+    });
+    expect(await engine.calculateTokens("hello", "claude-opus")).toMatchObject({
+      isEstimated: true,
+      tokenizerName: "estimator",
+    });
+  });
+
+  it("词表加载失败时先用 OpenAI，OpenAI 也失败后使用字符估算", async () => {
+    const engine = new TokenCalculatorEngine();
+    engine.setRegistry({
+      profiles: getSerializableBuiltinProfiles(),
+      rules: [],
+    });
+    engine.setProfileDataFetcher(async (id) => {
+      if (id === "gemini") throw new Error("unavailable");
+      return { tokenizerJSON: "{}" };
+    });
+    fromPreTrainedMock.mockReturnValue({ encode: () => [1, 2] });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await engine.calculateTokens("hello", "gemini-pro")).toMatchObject(
+        {
+          count: 2,
+          isEstimated: true,
+          tokenizerProfileId: "gpt4o",
+          tokenizerConfidence: "estimated",
+        }
+      );
+      engine.setProfileDataFetcher(async () => {
+        throw new Error("unavailable");
+      });
+      expect(await engine.calculateTokens("hello", "gemini-pro")).toMatchObject(
+        {
+          count: 2,
+          isEstimated: true,
+          tokenizerName: "estimator",
+        }
+      );
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("应缓存同一个 profile 的 tokenizer 实例", async () => {

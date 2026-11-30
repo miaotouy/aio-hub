@@ -69,11 +69,11 @@ async function readGzipJsonAsset(url: string, label: string): Promise<string> {
 
 async function readBundledProfileFiles(
   profileId: string,
-  packageName: string
+  assetId: string
 ): Promise<ProfileFileContents> {
-  const assets = builtinTokenizerAssetUrls[packageName];
+  const assets = builtinTokenizerAssetUrls[assetId];
   if (!assets) {
-    throw new Error(`内置 Tokenizer 资产未注册：${packageName}`);
+    throw new Error(`内置 Tokenizer 资产未注册：${assetId}`);
   }
 
   const [tokenizerJSON, tokenizerConfigJSON] = await Promise.all([
@@ -393,7 +393,7 @@ export async function readProfileFiles(profile: TokenizerProfile): Promise<{
 }> {
   try {
     if (profile.source.type === "bundled") {
-      return readBundledProfileFiles(profile.id, profile.source.packageName);
+      return readBundledProfileFiles(profile.id, profile.source.assetId);
     }
 
     if (profile.source.type === "local") {

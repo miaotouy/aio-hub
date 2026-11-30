@@ -50,7 +50,7 @@ for (const concurrency of [1, 8, 64]) {
         version: "1",
         description: "Cold-load diagnostic",
         modelPatterns: [],
-        source: { type: "bundled", packageName: "synthetic" },
+        source: { type: "bundled", assetId: "synthetic" },
         confidence: "exact",
         enabled: true,
       },

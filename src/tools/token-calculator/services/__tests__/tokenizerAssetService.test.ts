@@ -18,7 +18,7 @@ import type { TokenizerProfile } from "../../../../shared/tokenizers/tokenizer-p
 
 vi.mock("virtual:aiohub-builtin-tokenizer-assets", () => ({
   default: {
-    "@lenml/tokenizer-test": {
+    test: {
       tokenizerUrl: "/tokenizers/test/tokenizer.json.gz",
       tokenizerConfigUrl: "/tokenizers/test/tokenizer_config.json.gz",
     },
@@ -32,7 +32,7 @@ const profile: TokenizerProfile = {
   name: "Test tokenizer",
   version: "1",
   modelPatterns: [],
-  source: { type: "bundled", packageName: "@lenml/tokenizer-test" },
+  source: { type: "bundled", assetId: "test" },
   confidence: "exact",
 };
 

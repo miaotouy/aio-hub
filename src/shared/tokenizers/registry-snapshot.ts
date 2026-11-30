@@ -15,7 +15,9 @@ export function applyBuiltinTokenizerOverrides(
     const next = { ...profile };
     const override = Object.prototype.hasOwnProperty.call(overrides, profile.id)
       ? overrides[profile.id]
-      : undefined;
+      : profile.id === "deepseek"
+        ? overrides.deepseek_v3
+        : undefined;
     if (override?.enabled !== undefined) next.enabled = override.enabled;
     if (override?.calibration !== undefined)
       next.calibration = { ...override.calibration };

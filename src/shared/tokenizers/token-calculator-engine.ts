@@ -25,6 +25,10 @@
  */
 
 import type { VisionTokenCost } from "../../types/llm-profiles";
+import {
+  DEFAULT_TOKENIZER_ID,
+  LEGACY_TOKENIZER_ALIASES,
+} from "./builtin-tokenizer-index";
 import type {
   TokenizerProfile,
   TokenizerRule,
@@ -52,6 +56,7 @@ export type ProfileDataFetcher = (profileId: string) => Promise<{
 interface ResolvedProfile {
   profile: TokenizerProfile;
   matchSource: "rule" | "metadata" | "pattern" | "fallback";
+  confidence: TokenizerConfidence;
 }
 
 /**
@@ -144,7 +149,38 @@ export class TokenCalculatorEngine {
    * 通过 ID 拿到 profile（缺失返回 undefined）
    */
   getProfile(profileId: string): TokenizerProfile | undefined {
-    return this.profiles.get(profileId);
+    return (
+      this.profiles.get(profileId) ??
+      this.profiles.get(LEGACY_TOKENIZER_ALIASES[profileId])
+    );
+  }
+
+  private defaultProfile(): TokenizerProfile | undefined {
+    const profile = this.profiles.get(DEFAULT_TOKENIZER_ID);
+    return profile?.enabled !== false ? profile : undefined;
+  }
+
+  private resolvedProfile(
+    profile: TokenizerProfile,
+    matchSource: ResolvedProfile["matchSource"],
+    modelId: string
+  ): ResolvedProfile {
+    const usesGenericEstimate =
+      matchSource === "fallback" ||
+      (profile.id === DEFAULT_TOKENIZER_ID &&
+        profile.source.type === "bundled" &&
+        !profile.modelPatterns.some((pattern) => {
+          try {
+            return new RegExp(pattern, "i").test(modelId);
+          } catch {
+            return false;
+          }
+        }));
+    return {
+      profile,
+      matchSource,
+      confidence: usesGenericEstimate ? "estimated" : profile.confidence,
+    };
   }
 
   // =================================================================
@@ -156,7 +192,7 @@ export class TokenCalculatorEngine {
    * 1. 用户在 rules 中配置的显式 override
    * 2. 已物化模型的 tokenizerProfileId 指向的 profile
    * 3. profile.modelPatterns 匹配
-   * 4. 返回 undefined（调用方退到字符级估算）
+   * 4. OpenAI 通用估算；不可用时调用方退到字符级估算
    */
   resolveProfile(
     modelId: string,
@@ -171,9 +207,9 @@ export class TokenCalculatorEngine {
     for (const rule of sortedRules) {
       try {
         if (new RegExp(rule.pattern, "i").test(modelId)) {
-          const profile = this.profiles.get(rule.profileId);
+          const profile = this.getProfile(rule.profileId);
           if (profile && profile.enabled !== false) {
-            return { profile, matchSource: "rule" };
+            return this.resolvedProfile(profile, "rule", modelId);
           }
         }
       } catch {
@@ -183,9 +219,9 @@ export class TokenCalculatorEngine {
 
     // 2. Persisted model snapshot. Do not consult mutable metadata rules here.
     if (tokenizerProfileId) {
-      const profile = this.profiles.get(tokenizerProfileId);
+      const profile = this.getProfile(tokenizerProfileId);
       if (profile && profile.enabled !== false) {
-        return { profile, matchSource: "metadata" };
+        return this.resolvedProfile(profile, "metadata", modelId);
       }
     }
 
@@ -195,7 +231,7 @@ export class TokenCalculatorEngine {
       for (const pattern of profile.modelPatterns) {
         try {
           if (new RegExp(pattern, "i").test(modelId)) {
-            return { profile, matchSource: "pattern" };
+            return this.resolvedProfile(profile, "pattern", modelId);
           }
         } catch {
           // 忽略坏正则
@@ -203,7 +239,10 @@ export class TokenCalculatorEngine {
       }
     }
 
-    return null;
+    const fallback = this.defaultProfile();
+    return fallback
+      ? this.resolvedProfile(fallback, "fallback", modelId)
+      : null;
   }
 
   // =================================================================
@@ -263,7 +302,7 @@ export class TokenCalculatorEngine {
   async getTokenizerByName(
     profileId: string
   ): Promise<PreTrainedTokenizer | null> {
-    const profile = this.profiles.get(profileId);
+    const profile = this.getProfile(profileId);
     if (!profile) return null;
     return this.loadTokenizerForProfile(profile);
   }
@@ -275,7 +314,14 @@ export class TokenCalculatorEngine {
   ): Promise<PreTrainedTokenizer | null> {
     const resolved = this.resolveProfile(modelId, provider, tokenizerProfileId);
     if (!resolved) return null;
-    return this.loadTokenizerForProfile(resolved.profile);
+    const tokenizer = await this.loadTokenizerForProfile(resolved.profile);
+    const fallback = this.defaultProfile();
+    return (
+      tokenizer ??
+      (fallback && fallback.id !== resolved.profile.id
+        ? this.loadTokenizerForProfile(fallback)
+        : null)
+    );
   }
 
   // =================================================================
@@ -293,6 +339,51 @@ export class TokenCalculatorEngine {
     const multiplier = calibration.multiplier ?? 1;
     const overhead = calibration.fixedOverhead ?? 0;
     return Math.max(0, Math.round(rawCount * multiplier + overhead));
+  }
+
+  private async calculateProfileTokens(
+    text: string,
+    profile: TokenizerProfile,
+    confidence: TokenizerConfidence
+  ): Promise<TokenCalculationResult | null> {
+    const tokenizer = await this.loadTokenizerForProfile(profile);
+    if (!tokenizer) return null;
+    try {
+      const rawCount = tokenizer.encode(text, undefined, {
+        add_special_tokens: true,
+      }).length;
+      return {
+        count: this.applyCalibration(rawCount, profile.calibration),
+        rawCount,
+        isEstimated: confidence !== "exact",
+        tokenizerName: profile.id,
+        tokenizerProfileId: profile.id,
+        tokenizerConfidence: confidence,
+        appliedCalibration: profile.calibration,
+      };
+    } catch (error) {
+      console.error(
+        `[TokenCalculator] Error encoding text with profile "${profile.id}":`,
+        error
+      );
+      return null;
+    }
+  }
+
+  private async calculateFallbackTokens(
+    text: string,
+    failedProfileId?: string
+  ): Promise<TokenCalculationResult> {
+    const fallback = this.defaultProfile();
+    if (fallback && fallback.id !== failedProfileId) {
+      const result = await this.calculateProfileTokens(
+        text,
+        fallback,
+        "estimated"
+      );
+      if (result) return result;
+    }
+    return this.estimateTokens(text);
   }
 
   async calculateTokens(
@@ -317,36 +408,15 @@ export class TokenCalculatorEngine {
     );
 
     if (resolved) {
-      const tokenizer = await this.loadTokenizerForProfile(resolved.profile);
-      if (tokenizer) {
-        try {
-          const encoded = tokenizer.encode(sanitizedText, undefined, {
-            add_special_tokens: true,
-          });
-          const rawCount = encoded.length;
-          const finalCount = this.applyCalibration(
-            rawCount,
-            resolved.profile.calibration
-          );
-          return {
-            count: finalCount,
-            rawCount,
-            isEstimated: false,
-            tokenizerName: resolved.profile.id,
-            tokenizerProfileId: resolved.profile.id,
-            tokenizerConfidence: resolved.profile.confidence,
-            appliedCalibration: resolved.profile.calibration,
-          };
-        } catch (error) {
-          console.error(
-            `[TokenCalculator] Error encoding text with profile "${resolved.profile.id}":`,
-            error
-          );
-        }
-      }
+      const result = await this.calculateProfileTokens(
+        sanitizedText,
+        resolved.profile,
+        resolved.confidence
+      );
+      if (result) return result;
     }
 
-    return this.estimateTokens(sanitizedText);
+    return this.calculateFallbackTokens(sanitizedText, resolved?.profile.id);
   }
 
   estimateTokens(text: string): TokenCalculationResult {
@@ -384,39 +454,22 @@ export class TokenCalculatorEngine {
     }
 
     const sanitizedText = this._sanitizeText(text);
-    const profile = this.profiles.get(profileId);
+    const profile = this.getProfile(profileId);
 
-    if (profile) {
-      const tokenizer = await this.loadTokenizerForProfile(profile);
-      if (tokenizer) {
-        try {
-          const encoded = tokenizer.encode(sanitizedText, undefined, {
-            add_special_tokens: true,
-          });
-          const rawCount = encoded.length;
-          const finalCount = this.applyCalibration(
-            rawCount,
-            profile.calibration
-          );
-          return {
-            count: finalCount,
-            rawCount,
-            isEstimated: false,
-            tokenizerName: profile.id,
-            tokenizerProfileId: profile.id,
-            tokenizerConfidence: profile.confidence,
-            appliedCalibration: profile.calibration,
-          };
-        } catch (error) {
-          console.error(
-            `[TokenCalculator] Error encoding text with profile "${profileId}":`,
-            error
-          );
-        }
-      }
+    if (profile && profile.enabled !== false) {
+      const confidence =
+        profile.id === DEFAULT_TOKENIZER_ID && profileId !== profile.id
+          ? "estimated"
+          : profile.confidence;
+      const result = await this.calculateProfileTokens(
+        sanitizedText,
+        profile,
+        confidence
+      );
+      if (result) return result;
     }
 
-    return this.estimateTokens(sanitizedText);
+    return this.calculateFallbackTokens(sanitizedText, profile?.id);
   }
 
   async getTokenizedText(

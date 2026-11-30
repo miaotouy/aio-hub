@@ -1,24 +1,27 @@
 import { readFileSync } from "node:fs";
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip, gzipSync } from "node:zlib";
 import type { Plugin, ViteDevServer } from "vite";
 import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../src/shared/tokenizers/builtin-tokenizer-assets-manifest";
+import type { BuiltinTokenizerAssetSource } from "../../src/shared/tokenizers/builtin-tokenizer-assets-manifest";
 
 const VIRTUAL_MODULE_ID = "virtual:aiohub-builtin-tokenizer-assets";
 const RESOLVED_VIRTUAL_MODULE_ID = `\0${VIRTUAL_MODULE_ID}`;
 const DEV_ASSET_PREFIX = "/@aiohub-tokenizer-assets/";
 const require = createRequire(import.meta.url);
 const gzipAsync = promisify(gzip);
+const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 type SourceFileName = "tokenizer.json" | "tokenizer_config.json";
 
 interface AssetSource {
   profileId: string;
-  packageName: string;
+  source: BuiltinTokenizerAssetSource;
   sourceFileName: SourceFileName;
 }
 
@@ -28,8 +31,14 @@ interface CompressedAsset {
 }
 
 function getSourcePath(source: AssetSource): string {
+  if ("directory" in source.source)
+    return path.resolve(
+      repositoryRoot,
+      source.source.directory,
+      source.sourceFileName
+    );
   return require.resolve(
-    `${source.packageName}/models/${source.sourceFileName}`
+    `${source.source.packageName}/models/${source.sourceFileName}`
   );
 }
 
@@ -54,7 +63,21 @@ async function loadDevAsset(source: AssetSource): Promise<CompressedAsset> {
 
 /** Stages the same gzip assets for a filesystem-backed desktop Worker during HMR development. */
 export async function writeBundledTokenizerAssets(rendererRoot: string) {
-  for (const [profileId, { packageName }] of Object.entries(
+  const tokenizerRoot = path.resolve(rendererRoot, "tokenizers");
+  // These are application-generated assets left by earlier builds.
+  for (const retired of [
+    "gpt4",
+    "claude",
+    "llama3_2",
+    "qwen3",
+    "deepseek_v3",
+  ]) {
+    const target = path.resolve(tokenizerRoot, retired);
+    if (path.dirname(target) !== tokenizerRoot)
+      throw new Error("Unexpected tokenizer asset path");
+    await rm(target, { recursive: true, force: true });
+  }
+  for (const [profileId, source] of Object.entries(
     BUILTIN_TOKENIZER_ASSET_SOURCES
   )) {
     for (const sourceFileName of [
@@ -63,21 +86,29 @@ export async function writeBundledTokenizerAssets(rendererRoot: string) {
     ] as const) {
       const asset = await loadDevAsset({
         profileId,
-        packageName,
+        source,
         sourceFileName,
       });
       const target = path.join(rendererRoot, asset.fileName);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, asset.bytes);
     }
+    if ("directory" in source) {
+      await writeFile(
+        path.join(rendererRoot, "tokenizers", profileId, "LICENSE"),
+        await readFile(
+          path.resolve(repositoryRoot, source.directory, "LICENSE")
+        )
+      );
+    }
   }
 }
 
 function createAssetMap(getUrl: (source: AssetSource) => string): string {
   const entries = Object.entries(BUILTIN_TOKENIZER_ASSET_SOURCES).map(
-    ([profileId, { packageName }]) => {
-      const source = { profileId, packageName };
-      return `${JSON.stringify(packageName)}: {
+    ([profileId, assetSource]) => {
+      const source = { profileId, source: assetSource };
+      return `${JSON.stringify(profileId)}: {
         tokenizerUrl: ${getUrl({ ...source, sourceFileName: "tokenizer.json" })},
         tokenizerConfigUrl: ${getUrl({ ...source, sourceFileName: "tokenizer_config.json" })}
       }`;
@@ -88,7 +119,7 @@ function createAssetMap(getUrl: (source: AssetSource) => string): string {
 }
 
 /**
- * 将 @lenml/tokenizer-* 包内嵌在 JS 中的模型数据改为独立 gzip 资产。
+ * 将 npm 包及仓库内的模型 JSON 输出为独立 gzip 资产。
  *
  * - Tauri bundle: references the background runtime copy.
  * - build：通过 Rollup emitFile 输出到 dist/tokenizers/<id>/；
@@ -129,6 +160,19 @@ export function tokenizerAssetsPlugin(): Plugin {
         return createAssetMap((source) =>
           JSON.stringify(`renderer/${getFileName(source)}`)
         );
+
+      for (const [profileId, source] of Object.entries(
+        BUILTIN_TOKENIZER_ASSET_SOURCES
+      )) {
+        if ("directory" in source)
+          this.emitFile({
+            type: "asset",
+            fileName: `tokenizers/${profileId}/LICENSE`,
+            source: readFileSync(
+              path.resolve(repositoryRoot, source.directory, "LICENSE")
+            ),
+          });
+      }
 
       return createAssetMap((source) => {
         const asset = loadCompressedAsset(source);

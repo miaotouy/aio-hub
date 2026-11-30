@@ -19,7 +19,8 @@ vi.mock(
   "../../src/shared/tokenizers/builtin-tokenizer-assets-manifest",
   () => ({
     BUILTIN_TOKENIZER_ASSET_SOURCES: {
-      fixture: { packageName: "@lenml/tokenizer-gpt4" },
+      fixture: { packageName: "@lenml/tokenizer-gpt4o" },
+      deepseek: { directory: "src/shared/tokenizers/assets/deepseek" },
     },
   })
 );
@@ -28,7 +29,7 @@ const { readFile } =
   await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 const require = createRequire(import.meta.url);
 const configPath =
-  require.resolve("@lenml/tokenizer-gpt4/models/tokenizer_config.json");
+  require.resolve("@lenml/tokenizer-gpt4o/models/tokenizer_config.json");
 const virtualModule = "virtual:aiohub-builtin-tokenizer-assets";
 let root: string;
 let vite: ViteDevServer | undefined;
@@ -78,7 +79,7 @@ it("loads only the URL map, then shares a requested gzip asset across concurrent
     return readFile(file, options);
   });
   const { origin, urls } = await serveAssets();
-  expect(urls["@lenml/tokenizer-gpt4"]).toEqual({
+  expect(urls.fixture).toEqual({
     tokenizerUrl: "/@aiohub-tokenizer-assets/fixture/tokenizer.json.gz",
     tokenizerConfigUrl:
       "/@aiohub-tokenizer-assets/fixture/tokenizer_config.json.gz",
@@ -90,7 +91,7 @@ it("loads only the URL map, then shares a requested gzip asset across concurrent
     )
   ).toHaveLength(0);
 
-  const url = origin + urls["@lenml/tokenizer-gpt4"].tokenizerConfigUrl;
+  const url = origin + urls.fixture.tokenizerConfigUrl;
   const responses = Promise.all([fetch(url), fetch(url)]);
   const configReads = () =>
     reads.readFile.mock.calls.filter(([file]) => String(file) === configPath);
@@ -124,7 +125,7 @@ it("returns a request error for an unavailable asset and retries successfully on
     return readFile(file, options);
   });
   const { origin, urls } = await serveAssets();
-  const url = origin + urls["@lenml/tokenizer-gpt4"].tokenizerConfigUrl;
+  const url = origin + urls.fixture.tokenizerConfigUrl;
   const failed = await fetch(url);
   expect(failed.status, await failed.text()).toBe(500);
 
@@ -151,22 +152,33 @@ it("builds both gzip assets at their existing paths with the original JSON conte
   });
   if (Array.isArray(output) || !("output" in output))
     throw new Error("Unexpected build result");
-  for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {
-    const asset = output.output.find(
-      (file) => file.fileName === `tokenizers/fixture/${fileName}.gz`
-    );
-    if (!asset || asset.type !== "asset")
-      throw new Error(`Missing gzip asset: ${fileName}`);
-    const bytes =
-      typeof asset.source === "string"
-        ? Buffer.from(asset.source)
-        : asset.source;
-    expect(gunzipSync(bytes)).toEqual(
-      fs.readFileSync(
-        require.resolve(`@lenml/tokenizer-gpt4/models/${fileName}`)
-      )
-    );
-  }
+  for (const id of ["fixture", "deepseek"])
+    for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {
+      const asset = output.output.find(
+        (file) => file.fileName === `tokenizers/${id}/${fileName}.gz`
+      );
+      if (!asset || asset.type !== "asset")
+        throw new Error(`Missing gzip asset: ${fileName}`);
+      const bytes =
+        typeof asset.source === "string"
+          ? Buffer.from(asset.source)
+          : asset.source;
+      expect(
+        gunzipSync(bytes).equals(
+          fs.readFileSync(
+            id === "fixture"
+              ? require.resolve(`@lenml/tokenizer-gpt4o/models/${fileName}`)
+              : path.resolve("src/shared/tokenizers/assets/deepseek", fileName)
+          )
+        )
+      ).toBe(true);
+    }
+  const license = output.output.find(
+    (file) => file.fileName === "tokenizers/deepseek/LICENSE"
+  );
+  expect(
+    license?.type === "asset" && Buffer.from(license.source).toString()
+  ).toContain("Copyright (c) 2023 DeepSeek");
 }, 30000);
 
 it("builds Tauri tokenizer URLs against the shared runtime files without embedding copies", async () => {
@@ -199,16 +211,26 @@ it("builds Tauri tokenizer URLs against the shared runtime files without embeddi
 });
 
 it("stages Worker gzip assets with the same manifest and bytes as the renderer", async () => {
+  const retired = path.join(root, "tokenizers/deepseek_v3");
+  fs.mkdirSync(retired, { recursive: true });
+  fs.writeFileSync(path.join(retired, "tokenizer.json.gz"), "old");
   await writeBundledTokenizerAssets(root);
-  for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {
-    expect(
-      gunzipSync(
-        fs.readFileSync(path.join(root, `tokenizers/fixture/${fileName}.gz`))
-      )
-    ).toEqual(
-      fs.readFileSync(
-        require.resolve(`@lenml/tokenizer-gpt4/models/${fileName}`)
-      )
-    );
-  }
+  expect(fs.existsSync(retired)).toBe(false);
+  for (const id of ["fixture", "deepseek"])
+    for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {
+      expect(
+        gunzipSync(
+          fs.readFileSync(path.join(root, `tokenizers/${id}/${fileName}.gz`))
+        ).equals(
+          fs.readFileSync(
+            id === "fixture"
+              ? require.resolve(`@lenml/tokenizer-gpt4o/models/${fileName}`)
+              : path.resolve("src/shared/tokenizers/assets/deepseek", fileName)
+          )
+        )
+      ).toBe(true);
+    }
+  expect(
+    fs.readFileSync(path.join(root, "tokenizers/deepseek/LICENSE"), "utf8")
+  ).toContain("Copyright (c) 2023 DeepSeek");
 }, 30000);

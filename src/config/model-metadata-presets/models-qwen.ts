@@ -73,7 +73,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 131072,
         capabilities: {
@@ -100,7 +100,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 131072,
         capabilities: qwenFlagshipCapabilities,
@@ -118,7 +118,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 65536,
         capabilities: {
@@ -141,7 +141,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 65536,
         capabilities: {
@@ -163,7 +163,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           ...qwenThinkingCapabilities,
           ...qwenBaseCapabilities,
@@ -181,7 +181,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: qwenBaseCapabilities,
         description: "通义千问系列模型",
       },
@@ -196,7 +196,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: qwenThinkingCapabilities,
         description: "通义千问 QwQ 推理系列模型",
       },
@@ -211,7 +211,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 65536,
         capabilities: qwenFlagshipCapabilities,
@@ -229,7 +229,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         maxOutputTokens: 65536,
         capabilities: qwenFlagshipCapabilities,
@@ -247,7 +247,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 262144,
         maxOutputTokens: 65536,
         capabilities: {
@@ -275,7 +275,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           audio: true,
           audioGeneration: true,
@@ -294,7 +294,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           ...qwenVisionVideoCapabilities,
           ...qwenThinkingCapabilities,
@@ -314,7 +314,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen VL",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: qwenVisionCapabilities,
         description: "通义千问视觉语言模型系列（含 OCR 等视觉理解变体）",
       },
@@ -329,7 +329,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           audio: true,
           thinking: false,
@@ -351,7 +351,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen3",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           audioGeneration: true,
           thinking: false,
@@ -373,7 +373,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         capabilities: {
           ...qwenVisionCapabilities,
           ...qwenThinkingCapabilities,
@@ -391,7 +391,7 @@ export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] 
       properties: {
         icon: `/model-icons/qwen-color.svg`,
         group: "Qwen MT",
-        tokenizer: "qwen3",
+        tokenizer: "gpt4o",
         contextLength: 16384,
         maxOutputTokens: 8192,
         capabilities: {

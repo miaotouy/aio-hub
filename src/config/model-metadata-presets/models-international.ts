@@ -31,7 +31,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/perplexity-color.svg`,
         group: "Perplexity",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           webSearch: true,
           toolUse: true,
@@ -50,7 +50,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/perplexity-color.svg`,
         group: "Perplexity",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           webSearch: true,
           toolUse: true,
@@ -72,7 +72,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/perplexity-color.svg`,
         group: "Perplexity",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           webSearch: true,
           fileSearch: true,
@@ -95,7 +95,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/grok.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -109,7 +109,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/grok.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         capabilities: {
           toolUse: true,
           thinking: true,
@@ -136,7 +136,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/xai.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -167,7 +167,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/grok.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 500000,
         maxOutputTokens: 128000,
         pricing: {
@@ -205,7 +205,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/grok.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 500000,
         maxOutputTokens: 500000,
         pricing: {
@@ -249,7 +249,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/grok.svg`,
         group: "xAI",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 2000000,
         maxOutputTokens: 30000,
         pricing: {
@@ -283,7 +283,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/meta-color.svg`,
         group: "Meta",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         contextLength: 1048576,
         capabilities: {
           vision: true,
@@ -323,7 +323,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/meta-color.svg`,
         group: "Meta",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         capabilities: {
           toolUse: true,
@@ -351,7 +351,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/meta-color.svg`,
         group: "Meta",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         capabilities: {
           toolUse: true,
@@ -378,7 +378,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/meta-color.svg`,
         group: "Meta",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -397,7 +397,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/meta-color.svg`,
         group: "Meta",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -418,7 +418,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/mistral-color.svg`,
         group: "Mistral",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         contextLength: 32768,
         capabilities: {
           toolUse: true,
@@ -443,7 +443,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/mistral-color.svg`,
         group: "Mistral",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -460,7 +460,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/mistral-color.svg`,
         group: "Mistral",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -480,7 +480,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         maxOutputTokens: 64000,
         capabilities: {
@@ -506,7 +506,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 32000,
         capabilities: {
@@ -531,7 +531,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         maxOutputTokens: 8000,
         capabilities: {
@@ -555,7 +555,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 8000,
         maxOutputTokens: 8000,
         capabilities: {
@@ -577,7 +577,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 8000,
         capabilities: {
@@ -599,7 +599,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 8000,
         capabilities: {
@@ -623,7 +623,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 256000,
         maxOutputTokens: 8000,
         pricing: {
@@ -652,7 +652,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 128000,
         maxOutputTokens: 4000,
         pricing: {
@@ -680,7 +680,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 4000,
         maxOutputTokens: 4000,
         deprecated: true,
@@ -699,7 +699,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -716,7 +716,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/cohere-color.svg`,
         group: "Cohere",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -731,7 +731,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/aionlabs-color.svg`,
         group: "AI21",
-        tokenizer: "llama3_2",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -751,7 +751,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/microsoft-color.svg`,
         group: "Microsoft",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 4096,
         maxOutputTokens: 4096,
         defaultPostProcessingRules: [
@@ -774,7 +774,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/microsoft-color.svg`,
         group: "Microsoft",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         defaultPostProcessingRules: [
           "convert-system-to-user",
           "merge-consecutive-roles",
@@ -804,7 +804,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/microsoft-color.svg`,
         group: "Microsoft",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
       },
       priority: 20,
       enabled: true,
@@ -818,7 +818,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       properties: {
         icon: `/model-icons/microsoft-color.svg`,
         group: "Microsoft",
-        tokenizer: "gpt4",
+        tokenizer: "gpt4o",
         contextLength: 16384,
         description:
           "Phi-4：Microsoft 14B 开放权重推理模型，适合数学、科学与代码等文本推理任务；本地运行时的上下文和工具能力取决于宿主。",

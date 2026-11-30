@@ -28,6 +28,7 @@ import {
 } from "./useTokenCalculator";
 import { calculatorProxy } from "../worker/calculator.proxy";
 import { useTokenizerRegistryStore } from "../stores/tokenizerRegistryStore";
+import { LEGACY_TOKENIZER_ALIASES } from "../../../shared/tokenizers/builtin-tokenizer-index";
 import {
   loadTokenCalculatorConfig,
   debouncedSaveConfig,
@@ -154,7 +155,12 @@ export function useTokenCalculator() {
         calculationMode.value = config.calculationMode;
       }
       if (config.selectedModelId) {
-        selectedModelId.value = config.selectedModelId;
+        const savedId = config.selectedModelId;
+        selectedModelId.value =
+          config.calculationMode === "tokenizer" &&
+          !registryStore.allProfiles.some((profile) => profile.id === savedId)
+            ? (LEGACY_TOKENIZER_ALIASES[savedId] ?? savedId)
+            : savedId;
       }
       if (config.maxDisplayTokens) {
         maxDisplayTokens.value = config.maxDisplayTokens;

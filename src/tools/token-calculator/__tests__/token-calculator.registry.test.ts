@@ -32,8 +32,44 @@ vi.mock("../worker/calculator.proxy", () => ({
   },
 }));
 import { tokenCalculatorService } from "../token-calculator.registry";
+import { createMessageTokenCalculator } from "../../../shared/tokenizers/message-token-calculator";
 
 describe("scoped multimodal token calculation", () => {
+  it("keeps tokenizer provenance and calibration when adding media costs", async () => {
+    const calculate = createMessageTokenCalculator(
+      {
+        getModel: () => undefined,
+        media: {
+          calculateImageTokens: () => 258,
+          calculateVideoTokens: () => 0,
+          calculateAudioTokens: () => 0,
+        },
+      },
+      async () => ({
+        count: 7,
+        rawCount: 3,
+        isEstimated: true,
+        tokenizerName: "gpt4o",
+        tokenizerProfileId: "gpt4o",
+        tokenizerConfidence: "estimated",
+        appliedCalibration: { multiplier: 2, fixedOverhead: 1 },
+      })
+    );
+    expect(
+      await calculate("hello", "claude", [
+        { type: "image", metadata: { width: 100, height: 100 } },
+      ])
+    ).toMatchObject({
+      count: 265,
+      textTokenCount: 7,
+      imageTokenCount: 258,
+      rawCount: 3,
+      isEstimated: true,
+      tokenizerProfileId: "gpt4o",
+      tokenizerConfidence: "estimated",
+      appliedCalibration: { multiplier: 2, fixedOverhead: 1 },
+    });
+  });
   // The same text must use the configured tokenizer in every stage; media options remain live.
   it("reuses explicit-tokenizer text across text and media requests without reusing image costs", async () => {
     const scope = tokenCalculatorService.createScope();

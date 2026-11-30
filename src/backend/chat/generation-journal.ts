@@ -10,6 +10,7 @@ import {
 import { isDeepStrictEqual as equal } from "node:util";
 import { generationCommand } from "./generation-command";
 import { executionNodes } from "./execution-nodes";
+import { generationCheckpointSession } from "./generation-preparation";
 import {
   findCombinedGeneration,
   followGenerationQueue,
@@ -82,6 +83,7 @@ export interface ChatGenerationSeed {
   subAgentOwner?: { taskId: string; epoch: string | undefined };
   session: SessionDocument;
   assistantNodeId: string;
+  deferredAssistant?: boolean;
   userNodeId?: string;
   preparationNodeIds?: string[];
   queueMode?: "combined" | "chained";
@@ -496,7 +498,16 @@ export class ChatGenerationJournal {
           document.history = current.document.history;
           document.historyIndex = current.document.historyIndex;
           const saved = this.ports.put(
-            normalizeDocument(document),
+            normalizeDocument(
+              grouped.deferredAssistant
+                ? generationCheckpointSession(
+                    document,
+                    Object.keys(document.nodes).filter(
+                      (id) => id !== grouped.assistantNodeId
+                    )
+                  )
+                : document
+            ),
             current.revision + 1
           );
           grouped.inputNodeIds!.push(user!.id);
@@ -508,7 +519,7 @@ export class ChatGenerationJournal {
             grouped.nodeIds = [
               ...grouped.nodeIds.filter((id) => id !== grouped.assistantNodeId),
               ...preparation,
-              grouped.assistantNodeId,
+              ...(grouped.deferredAssistant ? [] : [grouped.assistantNodeId]),
             ];
             for (const id of preparation)
               this.setStream(grouped, id, document.nodes[id].content);
@@ -539,7 +550,17 @@ export class ChatGenerationJournal {
           const run = JSON.parse(
             String(row.body_json)
           ) as ChatGenerationSnapshot;
-          if (run.nodeIds.some((id) => ancestors.has(id)))
+          if (
+            [
+              ...run.nodeIds,
+              ...(run.deferredAssistant
+                ? (run.inputNodeIds ??
+                  (command.mode === "send"
+                    ? [run.preparationSourceId ?? run.branchAnchorId!]
+                    : []))
+                : []),
+            ].some((id) => ancestors.has(id))
+          )
             blockedBy.push(run.id);
           if (run.nodeIds.includes(assistant.id))
             fail(
@@ -554,8 +575,13 @@ export class ChatGenerationJournal {
         const runs = active.map(
           (row) => JSON.parse(String(row.body_json)) as ChatGenerationSnapshot
         );
-        const owner = runs.find((run) =>
-          run.nodeIds.includes(command.targetNodeId)
+        const owner = runs.find(
+          (run) =>
+            run.nodeIds.includes(command.targetNodeId) ||
+            (run.deferredAssistant &&
+              (run.inputNodeIds ?? [
+                run.preparationSourceId ?? run.branchAnchorId!,
+              ]).includes(command.targetNodeId))
         );
         const branchAnchorId =
           owner?.branchAnchorId ??
@@ -606,7 +632,15 @@ export class ChatGenerationJournal {
         }
         const receipt = stage
           ? { revision: current.revision }
-          : this.ports.put(document, current.revision + 1);
+          : this.ports.put(
+              frozen.deferredAssistant
+                ? generationCheckpointSession(document, [
+                    ...Object.keys(current.document.nodes),
+                    ...preparation,
+                  ])
+                : document,
+              current.revision + 1
+            );
         const now = Date.now();
         const accepted: ChatGenerationReceipt = {
           id: crypto.randomUUID(),
@@ -627,6 +661,13 @@ export class ChatGenerationJournal {
           sequence: 0,
           updatedAt: now,
           ...(frozen.localToolLoop ? { localToolLoop: true } : {}),
+          ...(frozen.deferredAssistant
+            ? {
+                deferredAssistant: true,
+                branchAnchorId: user?.id ?? assistant.id,
+                ...(user ? {} : { preparationSourceId: command.targetNodeId }),
+              }
+            : {}),
           ...(stage
             ? {
                 branchAnchorId: previous?.branchAnchorId ?? branchAnchorId,
@@ -640,7 +681,12 @@ export class ChatGenerationJournal {
                 },
               }
             : {}),
-          nodeIds: stage ? [] : [...preparation, assistant.id],
+          nodeIds: stage
+            ? []
+            : [
+                ...preparation,
+                ...(frozen.deferredAssistant ? [] : [assistant.id]),
+              ],
           ...(preparation.length ? { preparationNodeIds: preparation } : {}),
           streamBytes: 0,
           ...(blockedBy.length ? { blockedBy } : {}),
@@ -751,7 +797,7 @@ export class ChatGenerationJournal {
       });
     });
   }
-  /** Publish the prepared inputs and the first assistant together, only after their dependencies settle. */
+  /** Publish accepted inputs after dependencies settle; a reserved reply stays private during preparation. */
   async admitPending(id: string, acceptedBase: SessionDocument) {
     return this.ports.track(async () => {
       await this.ports.ready();
@@ -813,13 +859,25 @@ export class ChatGenerationJournal {
         run.preparationNodeIds = pending.entries.flatMap((e) =>
           e.tools.map((t) => t.id)
         );
-        run.nodeIds = [...run.preparationNodeIds, run.assistantNodeId];
+        run.nodeIds = [
+          ...run.preparationNodeIds,
+          ...(run.deferredAssistant ? [] : [run.assistantNodeId]),
+        ];
         delete run.pendingBranch;
         for (const nodeId of run.nodeIds)
           this.setStream(run, nodeId, document.nodes[nodeId].content);
         this.checkpointHashes(run, document);
         run.sessionRevision = this.ports.put(
-          normalizeDocument(document),
+          normalizeDocument(
+            run.deferredAssistant
+              ? generationCheckpointSession(
+                  document,
+                  Object.keys(document.nodes).filter(
+                    (nodeId) => nodeId !== run.assistantNodeId
+                  )
+                )
+              : document
+          ),
           revision + 1
         ).revision;
         run.status = "running";
@@ -939,10 +997,11 @@ export class ChatGenerationJournal {
           const ids = command.nodeIds ?? record.nodeIds;
           if (
             !Array.isArray(ids) ||
-            !ids.length ||
+            (!ids.length && !record.deferredAssistant) ||
             ids.length > 4096 ||
             record.nodeIds.some((id) => !ids.includes(id)) ||
-            !ids.includes(record.assistantNodeId) ||
+            (!ids.includes(record.assistantNodeId) &&
+              !record.deferredAssistant) ||
             new Set(ids).size !== ids.length ||
             ids.some(
               (id) =>
@@ -969,6 +1028,10 @@ export class ChatGenerationJournal {
             this.setStream(record, id, node.content);
           }
           record.nodeIds = [...ids];
+          if (ids.includes(record.assistantNodeId)) {
+            delete record.deferredAssistant;
+            delete record.preparationSourceId;
+          }
           document.history = current.document.history;
           document.historyIndex = current.document.historyIndex;
           if (command.status && terminal(command.status))
@@ -1472,11 +1535,14 @@ export class ChatGenerationJournal {
       !record.binding.modelId ||
       record.binding.modelId.length > 512 ||
       !Array.isArray(record.nodeIds) ||
+      (record.deferredAssistant !== undefined &&
+        typeof record.deferredAssistant !== "boolean") ||
       (!record.nodeIds.length && !record.branchAnchorId) ||
       record.nodeIds.length > 4096 ||
       new Set(record.nodeIds).size !== record.nodeIds.length ||
       (record.nodeIds.length > 0 &&
-        !record.nodeIds.includes(record.assistantNodeId)) ||
+        !record.nodeIds.includes(record.assistantNodeId) &&
+        !record.deferredAssistant) ||
       ![
         "queued",
         "running",
@@ -1491,6 +1557,8 @@ export class ChatGenerationJournal {
     )
       fail("INVALID_SESSION_ARCHIVE", "生成记录备份无效");
     if (record.branchAnchorId !== undefined) identity(record.branchAnchorId);
+    if (record.preparationSourceId !== undefined)
+      identity(record.preparationSourceId);
     const pending = record.pendingBranch;
     if (pending) {
       if (

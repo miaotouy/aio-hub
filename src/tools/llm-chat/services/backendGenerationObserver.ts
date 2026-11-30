@@ -16,11 +16,17 @@ export function generationControlNode(
   nodes?: ChatSessionDetail["nodes"]
 ): string | undefined {
   if (!generationIsActive(run) || run.awaitingStart) return;
-  // Knowledge tools execute before the already-created assistant placeholder.
+  // Preparation can run before the first assistant is published.
   return (
     run.preparationNodeIds?.find(
       (id) => nodes?.[id]?.status === "generating"
-    ) ?? run.nodeIds[run.nodeIds.length - 1]
+    ) ??
+    run.nodeIds[run.nodeIds.length - 1] ??
+    (run.deferredAssistant && !run.pendingBranch
+      ? run.inputNodeIds?.[run.inputNodeIds.length - 1] ??
+        run.preparationSourceId ??
+        run.branchAnchorId
+      : undefined)
   );
 }
 interface Client {
@@ -63,7 +69,9 @@ export class BackendGenerationObserver {
     private interval = 160
   ) {}
   ownsNode(id: string) {
-    return [...this.runs.values()].some((run) => run.nodeIds.includes(id));
+    return [...this.runs.values()].some(
+      (run) => run.nodeIds.includes(id) || generationControlNode(run) === id
+    );
   }
   private remember(run: ChatGenerationSnapshot) {
     const previous = this.runs.get(run.id);

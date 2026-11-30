@@ -79,6 +79,10 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   inputNodeIds?: string[];
   /** Accepted explicit Knowledge tools preceding the initial assistant. */
   preparationNodeIds?: string[];
+  /** Initial reply is reserved outside the conversation while preparing its request. */
+  deferredAssistant?: boolean;
+  /** Existing message used to stop a reply or continuation before its first output. */
+  preparationSourceId?: string;
   /** Stable branch address; retained after admission so subsequent queued inputs follow its tail. */
   branchAnchorId?: string;
   localToolLoop?: boolean;

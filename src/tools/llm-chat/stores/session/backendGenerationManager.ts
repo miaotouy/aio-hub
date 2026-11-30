@@ -124,6 +124,7 @@ export function createBackendGenerationManager(state: {
               run.branchAnchorId))
       )
         follow.set(run.id, detail.activeLeafId);
+      const previousLeaf = detail.activeLeafId;
       if (
         !applied.has(detail) ||
         (detail.repositoryRevision ?? 0) < run.sessionRevision
@@ -135,7 +136,6 @@ export function createBackendGenerationManager(state: {
           snapshot.index.repositoryRevision! < run.sessionRevision
         )
           throw new Error("生成消息正在同步，请稍后重试");
-        const previousLeaf = detail.activeLeafId;
         if (
           !(await storage.applyRuntimeSession(index, detail, snapshot, signal))
         ) {
@@ -150,15 +150,21 @@ export function createBackendGenerationManager(state: {
           return false as const;
         }
         applied.set(detail, snapshot.index.repositoryRevision!);
-        const tail = run.nodeIds[run.nodeIds.length - 1];
-        if (
-          tail &&
-          detail.nodes[tail] &&
-          detail.activeLeafId === previousLeaf &&
-          previousLeaf === follow.get(run.id)
-        ) {
+      }
+      const tail =
+        run.nodeIds[run.nodeIds.length - 1] ??
+        (run.deferredAssistant && !run.pendingBranch
+          ? run.inputNodeIds?.[run.inputNodeIds.length - 1]
+          : undefined);
+      if (
+        tail &&
+        detail.nodes[tail] &&
+        previousLeaf === follow.get(run.id) &&
+        (detail.activeLeafId === previousLeaf || detail.activeLeafId === tail)
+      ) {
+        follow.set(run.id, tail);
+        if (detail.activeLeafId !== tail) {
           detail.activeLeafId = tail;
-          follow.set(run.id, tail);
           sessionViews.remember(detail);
         }
       }
@@ -236,5 +242,12 @@ export function createBackendGenerationManager(state: {
       }
     },
   });
-  return Object.assign(observer, { queued, branchOf, vcpInputTokens });
+  return Object.assign(observer, {
+    queued,
+    branchOf,
+    vcpInputTokens,
+    followFrom(runId: string, leaf: string) {
+      follow.set(runId, leaf);
+    },
+  });
 }

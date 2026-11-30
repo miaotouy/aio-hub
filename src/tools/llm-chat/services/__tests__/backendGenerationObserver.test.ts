@@ -232,6 +232,31 @@ it("moves stop from an executing Knowledge tool to the reply, and removes it aft
   ).toBeUndefined();
 });
 
+it("cancels preparation through the accepted input before the reply is published", async () => {
+  const { client, ports, observer } = fixture();
+  const task = {
+    ...run(),
+    nodeIds: [],
+    deferredAssistant: true,
+    preparationSourceId: "question",
+    branchAnchorId: "assistant",
+  };
+  const pending = deferred<ChatGenerationRead>();
+  client.list.mockResolvedValue([task]);
+  client.read.mockReturnValue(pending.promise);
+  await observer.attach("session");
+  expect(generationControlNode(task)).toBe("question");
+  expect(observer.ownsNode("question")).toBe(true);
+  await observer.cancelNode("question");
+  expect(client.cancel).toHaveBeenCalledExactlyOnceWith(task.id);
+  expect(ports.settled).not.toHaveBeenCalled();
+  observer.stop();
+  pending.resolve({
+    ...read("cancelled"),
+    snapshot: { ...task, status: "cancelled" },
+  });
+});
+
 it("keeps durable ownership and refreshes an older waiting node when its run has just finished", async () => {
   const { client, ports, observer } = fixture(),
     response = deferred<ChatGenerationRead>();

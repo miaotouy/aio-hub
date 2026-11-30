@@ -11,7 +11,7 @@ import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { ModelIdentifier } from "../../../../shared/chat/llm";
 import type { ChatGenerationCommand } from "@/shared/runtime/chat-generation";
 import type { createSessionAccessManager } from "./sessionAccessManager";
-import type { BackendGenerationObserver } from "../../services/backendGenerationObserver";
+import type { createBackendGenerationManager } from "./backendGenerationManager";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
@@ -53,7 +53,10 @@ interface GenerationState {
 }
 interface Managers {
   access: ReturnType<typeof createSessionAccessManager>;
-  observer: Pick<BackendGenerationObserver, "attach" | "watch">;
+  observer: Pick<
+    ReturnType<typeof createBackendGenerationManager>,
+    "attach" | "watch" | "followFrom"
+  >;
   executeOrProxy: <T>(
     action: string,
     params: unknown,
@@ -95,16 +98,29 @@ export function createSessionGenerationManager(
         const saved = await (managers.sessions ?? backendSessionsClient).get(
           receipt.sessionId
         );
+        const applied =
+          saved && (await storage.applyRuntimeSession(index, detail, saved));
+        const followNodeId = detail.nodes[receipt.assistantNodeId]
+          ? receipt.assistantNodeId
+          : receipt.userNodeId;
         if (
           saved &&
-          ((await storage.applyRuntimeSession(index, detail, saved)) ||
-            detail.nodes[receipt.assistantNodeId]) &&
-          detail.nodes[receipt.assistantNodeId] &&
-          (entry.command.mode !== "send" || entry.readingLeaf === entry.command.targetNodeId) &&
+          (applied || (followNodeId && detail.nodes[followNodeId])) &&
+          followNodeId &&
+          detail.nodes[followNodeId] &&
+          (entry.command.mode !== "send" ||
+            entry.readingLeaf === entry.command.targetNodeId) &&
           detail.activeLeafId === entry.readingLeaf
         ) {
-          detail.activeLeafId = receipt.assistantNodeId;
+          detail.activeLeafId = followNodeId;
           sessionViews.remember(detail);
+        } else if (
+          applied &&
+          !followNodeId &&
+          detail.activeLeafId === entry.readingLeaf &&
+          (entry.command.mode === "reply" || entry.command.mode === "continue")
+        ) {
+          managers.observer.followFrom(receipt.id, entry.readingLeaf);
         }
       }
       if (entry.draft) {

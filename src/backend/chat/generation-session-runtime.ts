@@ -6,6 +6,7 @@ import {
   ownedGenerationOutput,
 } from "./generation-merge";
 import { executionNodes } from "./execution-nodes";
+import { generationCheckpointSession } from "./generation-preparation";
 import { followGenerationQueue } from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
 import type { SessionRepository } from "./repository";
@@ -153,7 +154,13 @@ export class ChatGenerationSessionRuntime {
   resourceRuns(sessionId: string) {
     return [...this.lanes.values(), ...this.releasing.values()]
       .filter((lane) => lane.run.sessionId === sessionId)
-      .map(({ run }) => ({ id: run.id, nodeIds: [...run.nodeIds] }));
+      .map(({ run }) => ({
+        id: run.id,
+        nodeIds: [
+          ...run.nodeIds,
+          ...(run.deferredAssistant ? (run.inputNodeIds ?? []) : []),
+        ],
+      }));
   }
   private released = new Set<() => void>();
   onReleased(listener: () => void) {
@@ -246,13 +253,29 @@ export class ChatGenerationSessionRuntime {
             groupedLane.output[id] ??= ownedGenerationOutput(
               document.nodes[id]
             );
+          if (run.deferredAssistant) {
+            const reserved = groupedLane.session.nodes[run.assistantNodeId];
+            reserved.parentId = seed.session.nodes[seed.assistantNodeId].parentId;
+            executionNodes.addNodeToSession(
+              document,
+              structuredClone(reserved)
+            );
+            executionNodes.updateActiveLeaf(document, reserved.id);
+          }
           refreshSession(groupedLane.session, document);
           return receipt;
         }
         seed.session.history = saved.detail.history;
         seed.session.historyIndex = saved.detail.historyIndex;
         const base = normalizeDocument(
-          run.pendingBranch ? { ...saved.index, ...saved.detail } : seed.session
+          run.pendingBranch
+            ? { ...saved.index, ...saved.detail }
+            : run.deferredAssistant
+              ? generationCheckpointSession(seed.session, [
+                  ...Object.keys(saved.detail.nodes),
+                  ...run.nodeIds,
+                ])
+              : seed.session
         );
         const session = {
           ...structuredClone(run.pendingBranch ? base : seed.session),
@@ -391,7 +414,9 @@ export class ChatGenerationSessionRuntime {
     );
     while (added.length) {
       const index = added.findIndex(
-        (node) => !!node.parentId && ids.has(node.parentId)
+        (node) =>
+          node.id === lane.run.assistantNodeId ||
+          (!!node.parentId && ids.has(node.parentId))
       );
       if (index < 0)
         fail(
@@ -410,6 +435,11 @@ export class ChatGenerationSessionRuntime {
     replaceOutputNodes?: string[]
   ) {
     this.ensure(lane);
+    draft = generationCheckpointSession(
+      draft,
+      [...Object.keys(lane.base.nodes), ...lane.run.nodeIds],
+      status === "cancelled" || status === "interrupted"
+    );
     try {
       const accepted = await this.repository.generations.checkpointSession({
         id: lane.run.id,
@@ -529,7 +559,14 @@ export class ChatGenerationSessionRuntime {
                 lane.base
               );
             lane.run = run;
-            lane.base = normalizeDocument(document);
+            lane.base = normalizeDocument(
+              generationCheckpointSession(
+                document,
+                Object.keys(document.nodes).filter(
+                  (nodeId) => nodeId !== run.assistantNodeId
+                )
+              )
+            );
             refreshSession(lane.session, document);
             executionNodes.updateActiveLeaf(lane.session, run.assistantNodeId);
             for (const id of run.nodeIds)

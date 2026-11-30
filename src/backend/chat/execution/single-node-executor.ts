@@ -78,6 +78,8 @@ export interface SingleNodeExecutionPorts {
     generatedAssetIds?: Set<string>
   ): Promise<Map<string, Asset>>;
   executePipeline(context: PipelineContext): Promise<unknown>;
+  /** Publish the reserved reply after all request preparation, before any stream event. */
+  beforeRequest?(): Promise<void>;
   /** Keep the host's existing channel selection, fallback and request capture. */
   sendRequest(
     options: LlmRequestOptions,
@@ -852,6 +854,8 @@ export async function executeSingleNode(
           metadata.waitingPhase = "requesting";
           metadata.requestStartTime = Date.now();
           assistantNode.metadata = metadata;
+          await ports.beforeRequest?.();
+          throwIfCancelled();
         }
         response = await ports.sendRequest(request, referenceMediaAssetIds);
         activeAttempt = undefined;

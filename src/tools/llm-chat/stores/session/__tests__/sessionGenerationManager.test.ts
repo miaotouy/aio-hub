@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, it, expect, vi } from "vitest";
-import { ref } from "vue";
+import { ref, toRaw } from "vue";
+import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
+import { backendSessionsClient } from "@/services/backend-sessions-client";
+import * as chatStorage from "../../../composables/storage/useChatStorageSeparated";
+import { applyRuntimeDetail } from "../../../composables/storage/runtimeSessionView";
+import { createBackendGenerationManager } from "../backendGenerationManager";
 import {
   completeChatInput,
   cancelChatInputCompletion,
@@ -111,6 +116,7 @@ function fixture() {
   const observer = {
     attach: vi.fn(async () => new Set<string>()),
     watch: vi.fn(async () => completed),
+    followFrom: vi.fn(),
   };
   const sessions = {
     get: vi.fn(async () => ({
@@ -118,18 +124,22 @@ function fixture() {
       detail: structuredClone(detail),
     })),
   };
-  const manager = createSessionGenerationManager(state, {
-    access: createSessionAccessManager(state),
-    client,
-    storage: storage as any,
-    observer,
-    submissions,
-    sessions: sessions as any,
-    getAgentId: () => "selected-agent",
-    executeOrProxy: async (_action, _params, local) => local(),
-  });
+  const createManager = (
+    projection: Parameters<typeof createSessionGenerationManager>[1]["observer"]
+  ) =>
+    createSessionGenerationManager(state, {
+      access: createSessionAccessManager(state),
+      client,
+      storage: storage as any,
+      observer: projection,
+      submissions,
+      sessions: sessions as any,
+      getAgentId: () => "selected-agent",
+      executeOrProxy: async (_action, _params, local) => local(),
+    });
   return {
-    manager,
+    manager: createManager(observer),
+    createManager,
     state,
     detail: state.sessionDetailMap.value.get(detail.id)!,
     client,
@@ -181,6 +191,106 @@ it("clears only the captured submitted draft after acceptance and waits for back
   await sending;
   expect(f.detail.activeLeafId).toBe("answer");
 });
+it("follows accepted input while request preparation has no assistant node", async () => {
+  const f = fixture();
+  f.storage.applyRuntimeSession.mockImplementationOnce(async () => {
+    f.detail.nodes["new-user"] = f.node("new-user", "user", "user");
+    return true;
+  });
+  await f.manager.sendMessage("question");
+  expect(f.detail.activeLeafId).toBe("new-user");
+  expect(draft.clearSubmittedDraft).toHaveBeenCalledOnce();
+});
+it.each([false, true])(
+  "follows a delayed continuation only while its original reply is still selected (navigated=%s)",
+  async (navigated) => {
+    const f = fixture();
+    delete f.receipt.userNodeId;
+    f.detail.nodes.original = f.node("original", "user", "assistant");
+    f.detail.nodes.other = f.node("other", "user", "assistant");
+    f.detail.nodes.user.childrenIds.push("original", "other");
+    f.detail.activeLeafId = "original";
+    const saved = structuredClone(toRaw(f.detail));
+    saved.nodes.answer = f.node("answer", "user", "assistant");
+    saved.nodes.user.childrenIds.push("answer");
+    saved.repositoryRevision = 4;
+    const run: ChatGenerationSnapshot = {
+      ...f.receipt,
+      revision: 3,
+      sequence: 2,
+      sessionRevision: 4,
+      nodeIds: ["answer"],
+      branchAnchorId: "answer",
+      updatedAt: 2,
+      status: "completed",
+      ownerId: "backend",
+      streamBytes: 0,
+      binding: {
+        agentId: "agent",
+        agentRevision: 1,
+        modelId: "model",
+        profileId: "profile",
+      },
+    };
+    vi.spyOn(backendChatGenerationClient, "list").mockResolvedValue([
+      {
+        ...run,
+        id: "previous",
+        assistantNodeId: "original",
+        nodeIds: ["original"],
+        branchAnchorId: "user",
+      },
+    ]);
+    const published =
+      deferred<Awaited<ReturnType<typeof backendChatGenerationClient.read>>>();
+    vi.spyOn(backendChatGenerationClient, "read").mockReturnValue(
+      published.promise
+    );
+    vi.spyOn(backendSessionsClient, "get").mockResolvedValue({
+      index: {
+        ...f.state.sessionIndexMap.value.get("session")!,
+        repositoryRevision: 4,
+      },
+      detail: saved,
+      contentHash: "saved",
+    });
+    vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
+      ...chatStorage.useChatStorageSeparated(),
+      async applyRuntimeSession(_index, detail, snapshot) {
+        applyRuntimeDetail(detail, snapshot.detail);
+        return true;
+      },
+    });
+    const observer = createBackendGenerationManager({
+      ...f.state,
+      generatingNodes: ref(new Set<string>()),
+      waitingGenerationSessions: ref(new Map<string, string>()),
+    });
+    try {
+      const continuing = f
+        .createManager(observer)
+        .continueGeneration("original");
+      await vi.waitFor(() =>
+        expect(backendChatGenerationClient.read).toHaveBeenCalled()
+      );
+      expect(f.detail.activeLeafId).toBe("original");
+      if (navigated) f.detail.activeLeafId = "other";
+      published.resolve({
+        snapshot: run,
+        events: [],
+        reconcile: true,
+        hasMore: false,
+        cursor: { ownerId: "backend", sequence: 2 },
+      });
+      await continuing;
+      expect(f.detail.nodes.answer.parentId).toBe("user");
+      expect(f.detail.activeLeafId).toBe(navigated ? "other" : "answer");
+    } finally {
+      observer.stop();
+      vi.restoreAllMocks();
+    }
+  }
+);
 it("sends an explicit non-current target with asset identities, reference and model without using another session's path", async () => {
   const f = fixture();
   f.state.currentSessionId.value = "another";

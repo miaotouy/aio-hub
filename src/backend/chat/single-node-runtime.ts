@@ -258,6 +258,12 @@ export class ChatSingleNodeRuntime {
           const upkeep = await waitForOwnerOperation(() => maintenance, signal);
           registerNode(params.assistantNode.id);
           const ports: SingleNodeExecutionPorts = {
+            beforeRequest: async () => {
+              await waitForOwnerOperation(getModels, signal);
+              signal.throwIfAborted();
+              params.assistantNode.metadata!.requestStartTime = Date.now();
+              await owner.persistSession(owner.session);
+            },
             getSettings: () => pipeline.settings,
             getSessionIndex: (id) =>
               id === owner.session.id ? currentIndex() : undefined,

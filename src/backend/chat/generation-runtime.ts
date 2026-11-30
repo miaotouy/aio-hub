@@ -187,6 +187,12 @@ export class ChatGenerationRuntime {
               session
             )
           : undefined;
+        if (combined?.deferredAssistant) {
+          const reserved = this.backend.chatSessions.getScope(combined.id)
+            ?.session.nodes[combined.assistantNodeId];
+          if (reserved)
+            executionNodes.addNodeToSession(session, structuredClone(reserved));
+        }
         const user =
           command.mode === "send"
             ? await prepareMessageInput(
@@ -231,6 +237,9 @@ export class ChatGenerationRuntime {
         assistant.metadata = {
           ...assistant.metadata,
           isQueued: true,
+          ...(command.mode !== "reparse"
+            ? { waitingPhase: "preparing" as const }
+            : {}),
           agentId: pipeline.agent.id,
           agentName: pipeline.agent.name,
           agentDisplayName: pipeline.agent.displayName || pipeline.agent.name,
@@ -274,6 +283,7 @@ export class ChatGenerationRuntime {
           ...(subAgentOwner ? { subAgentOwner } : {}),
           session,
           assistantNodeId: assistant.id,
+          deferredAssistant: command.mode !== "reparse",
           preparationNodeIds,
           localToolLoop: ["local_text", "local_native", "vcp_mixed"].includes(
             toolPlan.delivery.transport

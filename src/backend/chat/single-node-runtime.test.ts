@@ -2834,13 +2834,13 @@ async function descendant(parentId: string) {
     await generationCommand({ targetNodeId: "next-user" })
   );
 }
-function heldFrames() {
+function heldFrames(heldRounds = 1) {
   const entered = deferred<void>(),
     release = deferred<void>();
   let round = 0;
   frames = async function* (options) {
     const current = ++round;
-    if (current === 1) {
+    if (current <= heldRounds) {
       yield frame("parent", { content: "partial " });
       entered.resolve();
       await Promise.race([
@@ -2861,10 +2861,16 @@ function heldFrames() {
 }
 
 async function waitForPartialCheckpoint(nodeId: string) {
-  await vi.waitFor(async () => {
-    const saved = (await runtime.backend!.sessions.get("session"))!;
-    expect(getMessageText(saved.detail.nodes[nodeId])).toBe("partial ");
-  });
+  await expect
+    .poll(
+      async () => {
+        const saved = (await runtime.backend!.sessions.get("session"))!;
+        const node = saved.detail.nodes[nodeId];
+        return node && getMessageText(node);
+      },
+      { timeout: 5000 }
+    )
+    .toBe("partial ");
 }
 
 it("accepts public generation against saved bindings and parameter overrides and replays its receipt without executing twice", async () => {
@@ -3340,7 +3346,7 @@ it("persists a newly sent message behind its active ancestor and starts its repl
       parentId: parent.assistantNodeId,
       status: "complete",
     });
-    expect(saved.nodes[child.assistantNodeId].status).toBe("queued");
+    expect(saved.nodes[child.assistantNodeId]).toBeUndefined();
     expect(requests).toHaveLength(1);
     held.release.resolve();
     await completed(child.id);
@@ -3534,6 +3540,40 @@ it("cancels a pending approval on its tool and clears the request on the complet
   expect(await runtime.backend!.tools.listApprovals()).toHaveLength(0);
 });
 
+it("keeps the next assistant private during tool-loop rate limiting and cancels without an empty reply", async () => {
+  const held = await heldToolLoop();
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.toolCallConfig!.rateLimitInterval = 30;
+  await runtime.backend!.agents.save({
+    agent,
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+  });
+  const receipt = await generations.submit(await generationCommand());
+  held.release.resolve();
+  await expect
+    .poll(async () => {
+      const run = (await generations.read(receipt.id)).snapshot;
+      const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+      return (
+        run.nodeIds.length === 2 &&
+        saved.nodes[run.nodeIds[1]]?.status === "complete"
+      );
+    })
+    .toBe(true);
+  const run = await generations.cancel(receipt.id);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(run.nodeIds).toHaveLength(2);
+  expect(run.nodeIds.map((id) => saved.nodes[id].status)).toEqual([
+    "complete",
+    "complete",
+  ]);
+  expect(
+    Object.values(saved.nodes).filter((node) => node.role === "assistant")
+  ).toHaveLength(1);
+  expect(requests).toHaveLength(1);
+});
+
 it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   const followUp = heldFrames();
   const held = await heldToolLoop(frames);
@@ -3618,6 +3658,35 @@ it("holds composer inputs outside the tree and admits the surviving batch once a
     expect(saved.nodes[second.assistantNodeId].parentId).toBe(
       second.userNodeId
     );
+  } finally {
+    held.release.resolve();
+  }
+});
+it("keeps composer follow-ups on their respective parallel replies to the same message", async () => {
+  const held = heldFrames(2);
+  try {
+    const first = await generations.submit(await generationCommand());
+    await waitForPartialCheckpoint(first.assistantNodeId);
+    const second = await generations.submit(await generationCommand());
+    await waitForPartialCheckpoint(second.assistantNodeId);
+    const follow = async (targetNodeId: string, text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          branchQueue: true,
+          queueMode: "combined",
+          targetNodeId,
+          input: { text },
+        })
+      );
+    const a = await follow(first.assistantNodeId, "Follow first reply");
+    const b = await follow(second.assistantNodeId, "Follow second reply");
+    expect(a.id).not.toBe(b.id);
+    held.release.resolve();
+    await Promise.all([completed(a.id), completed(b.id)]);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[a.userNodeId!].parentId).toBe(first.assistantNodeId);
+    expect(nodes[b.userNodeId!].parentId).toBe(second.assistantNodeId);
   } finally {
     held.release.resolve();
   }
@@ -3802,7 +3871,7 @@ it("combines consecutive pending inputs into one frozen reply and replays every 
     const first = await generations.submit(firstCommand);
     const secondCommand = await generationCommand({
       mode: "send",
-      targetNodeId: first.assistantNodeId,
+      targetNodeId: first.userNodeId!,
       input: { text: "Second after {{lastMessage}}" },
     });
     const second = await generations.submit(secondCommand);
@@ -3826,13 +3895,13 @@ it("combines consecutive pending inputs into one frozen reply and replays every 
       inputNodeIds: [first.userNodeId, second.userNodeId, third.userNodeId],
     });
     const queued = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(Object.keys(queued.nodes)).toHaveLength(7);
+    expect(Object.keys(queued.nodes)).toHaveLength(6);
     expect(queued.nodes[second.userNodeId!]).toMatchObject({
       parentId: first.userNodeId,
       content: textMessageParts("Second after First queued input"),
     });
     expect(queued.nodes[third.userNodeId!].parentId).toBe(second.userNodeId);
-    expect(queued.nodes[first.assistantNodeId].parentId).toBe(third.userNodeId);
+    expect(queued.nodes[first.assistantNodeId]).toBeUndefined();
     expect(requests).toHaveLength(1);
     held.release.resolve();
     await completed(first.id);
@@ -3878,7 +3947,7 @@ it("keeps changed execution bindings and explicit chained inputs in separate ord
     const second = await generations.submit(
       await generationCommand({
         mode: "send",
-        targetNodeId: first.assistantNodeId,
+        targetNodeId: first.userNodeId!,
         modelOverride: { profileId: "profile", modelId: "temporary" },
         input: { text: "Second binding" },
       })
@@ -3887,7 +3956,7 @@ it("keeps changed execution bindings and explicit chained inputs in separate ord
       await generationCommand({
         mode: "send",
         queueMode: "chained",
-        targetNodeId: second.assistantNodeId,
+        targetNodeId: second.userNodeId!,
         modelOverride: { profileId: "profile", modelId: "temporary" },
         input: { text: "Explicit chained binding" },
       })
@@ -3919,7 +3988,7 @@ it("cancels a combined pending reply as one task while retaining all accepted us
     );
     const command = await generationCommand({
       mode: "send",
-      targetNodeId: first.assistantNodeId,
+      targetNodeId: first.userNodeId!,
       input: { text: "Retained second input" },
     });
     const second = await generations.submit(command);
@@ -3939,54 +4008,6 @@ it("cancels a combined pending reply as one task while retaining all accepted us
     expect(saved.nodes[second.userNodeId!].content).toMatchObject([
       { type: "text", text: "Retained second input" },
     ]);
-  } finally {
-    held.release.resolve();
-  }
-});
-it("keeps an edited pending reply intact and accepts the next input in its own task", async () => {
-  const held = heldFrames();
-  try {
-    const parent = await generations.submit(await generationCommand());
-    await held.entered.promise;
-    const first = await generations.submit(
-      await generationCommand({
-        mode: "send",
-        targetNodeId: parent.assistantNodeId,
-        input: { text: "First queued input" },
-      })
-    );
-    const latest = (await runtime.backend!.sessions.get("session"))!;
-    await runtime.backend!.sessions.mutateTree({
-      id: "session",
-      operationId: crypto.randomUUID(),
-      expectedRevision: latest.index.repositoryRevision!,
-      mutation: {
-        kind: "edit",
-        nodeId: first.assistantNodeId,
-        content: "Authored pending reply",
-      },
-    });
-    const second = await generations.submit(
-      await generationCommand({
-        mode: "send",
-        targetNodeId: first.assistantNodeId,
-        input: { text: "Input after {{lastMessage}}" },
-      })
-    );
-    expect(second.id).not.toBe(first.id);
-    held.release.resolve();
-    await completed(second.id);
-    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(saved.nodes[first.assistantNodeId].content).toMatchObject([
-      { type: "text", text: "Authored pending reply" },
-    ]);
-    expect(saved.nodes[second.userNodeId!].content).toMatchObject([
-      { type: "text", text: "Input after Authored pending reply" },
-    ]);
-    expect(JSON.stringify(requests[1].body)).toContain(
-      "Input after Authored pending reply"
-    );
-    expect((await generations.read(first.id)).snapshot.status).toBe("error");
   } finally {
     held.release.resolve();
   }
@@ -4090,9 +4111,10 @@ it("accepts explicit Knowledge search with saved authorization and persists its 
     const accepted = (await generations.read(receipt.id)).snapshot;
     expect(accepted).toMatchObject({
       status: "running",
-      nodeIds: [expect.any(String), receipt.assistantNodeId],
+      nodeIds: [expect.any(String)],
     });
     expect(accepted.preparationNodeIds).toHaveLength(1);
+    expect((await runtime.backend!.sessions.get("session"))!.detail.nodes[receipt.assistantNodeId]).toBeUndefined();
     expect(requests).toHaveLength(0);
     const changed = (await runtime.backend!.agents.get("agent"))!;
     changed.knowledgeAccess!.enabled = false;
@@ -4279,7 +4301,7 @@ it("combines pending explicit search and research inputs while preserving each e
     const second = await generations.submit(
       await generationCommand({
         mode: "send",
-        targetNodeId: first.assistantNodeId,
+        targetNodeId: first.userNodeId!,
         input: {
           text: "Second explicit research",
           knowledgeReference: reference("research"),
@@ -4290,16 +4312,31 @@ it("combines pending explicit search and research inputs while preserving each e
     expect(
       (await generations.read(first.id)).snapshot.preparationNodeIds
     ).toHaveLength(2);
+    const append = async (targetNodeId: string, text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          targetNodeId,
+          input: { text },
+        })
+      );
+    const third = await append(second.userNodeId!, "Compare both sources");
+    const fourth = await append(third.userNodeId!, "Keep the comparison short");
+    expect([third.id, fourth.id]).toEqual([first.id, first.id]);
     held.release.resolve();
     const run = await completed(first.id);
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
     const [firstTool, secondTool] = run.preparationNodeIds!;
     expect(saved.nodes[second.userNodeId!].parentId).toBe(firstTool);
-    expect(saved.nodes[first.assistantNodeId].parentId).toBe(secondTool);
+    expect(saved.nodes[third.userNodeId!].parentId).toBe(secondTool);
+    expect(saved.nodes[fourth.userNodeId!].parentId).toBe(third.userNodeId);
+    expect(saved.nodes[first.assistantNodeId].parentId).toBe(fourth.userNodeId);
     expect(run.nodeIds).toEqual([firstTool, secondTool, first.assistantNodeId]);
     const body = JSON.stringify(requests[1].body);
     expect(body).toContain("First explicit search");
     expect(body).toContain("Second explicit research");
+    expect(body).toContain("Compare both sources");
+    expect(body).toContain("Keep the comparison short");
     expect(body).toContain("Full saved knowledge evidence");
     expect(requests).toHaveLength(2);
   } finally {
@@ -4332,6 +4369,7 @@ it("cancels an accepted explicit Knowledge query through its native signal and k
   await expect.poll(() => nativeSignal?.aborted).toBe(true);
   const cancelled = (await generations.read(receipt.id)).snapshot;
   const document = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(document.nodes[receipt.assistantNodeId]).toBeUndefined();
   expect(document.nodes[cancelled.preparationNodeIds![0]]).toMatchObject({
     status: "error",
     metadata: { toolCalls: [{ status: "cancelled" }] },
@@ -4442,7 +4480,7 @@ it("holds a saved manual queue through ancestor completion and explicitly starts
     const second = await generations.submit(
       await generationCommand({
         mode: "send",
-        targetNodeId: first.assistantNodeId,
+        targetNodeId: first.userNodeId!,
         input: { text: "Manual second" },
       })
     );
@@ -4580,6 +4618,60 @@ async function compressionStatus(status: string) {
     .toBe(status);
   return (await compressions.list("session"))[0];
 }
+it.each(["send", "reply", "continue"] as const)(
+  "cancels %s during shared compression while keeping its source and omitting the reserved assistant",
+  async (mode) => {
+    if (mode === "continue")
+      await editSession((saved) => {
+        saved.nodes.user.childrenIds.push("original");
+        saved.nodes.original = {
+          id: "original",
+          role: "assistant",
+          parentId: "user",
+          childrenIds: [],
+          content: textMessageParts("Original response"),
+          status: "complete",
+        };
+      });
+    const { release } = await heldCompression();
+    try {
+      const receipt = await generations.submit(
+        await generationCommand({
+          mode,
+          targetNodeId: mode === "continue" ? "original" : "user",
+          ...(mode === "send"
+            ? { input: { text: "Accepted while compressing" } }
+            : {}),
+        })
+      );
+      await expect
+        .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+        .toBe("running");
+      const before = (await runtime.backend!.sessions.get("session"))!.detail;
+      expect(before.nodes[receipt.assistantNodeId]).toBeUndefined();
+      await generations.cancel(receipt.id);
+      const after = (await runtime.backend!.sessions.get("session"))!.detail;
+      expect(after.nodes[receipt.assistantNodeId]).toBeUndefined();
+      expect(
+        getMessageText(
+          after.nodes[
+            receipt.userNodeId ?? (mode === "continue" ? "original" : "user")
+          ]
+        )
+      ).toBe(
+        mode === "send"
+          ? "Accepted while compressing"
+          : mode === "continue"
+            ? "Original response"
+            : "Saved history"
+      );
+      expect(requests).toHaveLength(1);
+    } finally {
+      release.resolve("Shared compression completes independently");
+      await compressionStatus("completed");
+    }
+  }
+);
 it("owns public manual compression across receipt replay and new accepted questions, then recovers its committed result after restart", async () => {
   await editSession((saved) => {
     saved.nodes.user.virtualAttachments = [
@@ -4615,6 +4707,7 @@ it("owns public manual compression across receipt replay and new accepted questi
   ).toMatchObject([
     { type: "text", text: "A question accepted during compression" },
   ]);
+  expect((await runtime.backend!.sessions.get("session"))!.detail.nodes[pending.assistantNodeId]).toBeUndefined();
   release.resolve("Committed shared summary");
   await completed(pending.id);
   const compressed = await compressionStatus("completed");

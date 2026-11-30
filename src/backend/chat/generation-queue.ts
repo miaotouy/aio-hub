@@ -8,11 +8,19 @@ function pendingInputPath(
   session: SessionDocument
 ) {
   const source = run.inputNodeIds?.[run.inputNodeIds.length - 1];
-  for (
-    let id = session.nodes[run.assistantNodeId]?.parentId;
-    id && id !== source;
-  ) {
-    const node = session.nodes[id];
+  if (!source || !session.nodes[source]) return false;
+  const lastTool = run.preparationNodeIds?.[run.preparationNodeIds.length - 1];
+  let id: string | null | undefined =
+    session.nodes[run.assistantNodeId]?.parentId;
+  if (!id && run.deferredAssistant)
+    id =
+      lastTool &&
+      session.nodes[lastTool]?.metadata?.knowledgeReferenceUserMessageId ===
+        source
+        ? lastTool
+        : source;
+  while (id && id !== source) {
+    const node: SessionDocument["nodes"][string] = session.nodes[id];
     if (
       !node ||
       node.role !== "tool" ||
@@ -22,9 +30,8 @@ function pendingInputPath(
     )
       return false;
     id = node.parentId;
-    if (id === source) return true;
   }
-  return !!source && session.nodes[run.assistantNodeId]?.parentId === source;
+  return id === source;
 }
 /** Only a pending reply with identical accepted execution may absorb another input. */
 export function findCombinedGeneration(
@@ -41,12 +48,13 @@ export function findCombinedGeneration(
           run.queueKey === queueKey &&
           !!run.inputNodeIds?.length &&
           run.inputNodeIds.length < 256 &&
-          session.nodes[run.assistantNodeId]?.role === "assistant" &&
-          session.nodes[run.assistantNodeId].status === "queued" &&
-          session.nodes[run.assistantNodeId].isEnabled !== false &&
-          !session.nodes[run.assistantNodeId].content.some(
-            (part) => part.text
-          ) &&
+          (run.deferredAssistant ||
+            (session.nodes[run.assistantNodeId]?.role === "assistant" &&
+              session.nodes[run.assistantNodeId].status === "queued" &&
+              session.nodes[run.assistantNodeId].isEnabled !== false &&
+              !session.nodes[run.assistantNodeId].content.some(
+                (part) => part.text
+              ))) &&
           pendingInputPath(run, session) &&
           (run.assistantNodeId === targetNodeId ||
             run.inputNodeIds[run.inputNodeIds.length - 1] === targetNodeId)
@@ -63,7 +71,12 @@ export function followGenerationQueue(
   for (const dependency of dependencies) {
     const tail = dependency.nodeIds[dependency.nodeIds.length - 1];
     if (!tail || !session.nodes[tail]) continue;
-    const owned = new Set(dependency.nodeIds);
+    const owned = new Set([
+      ...dependency.nodeIds,
+      ...(dependency.inputNodeIds?.includes(dependency.branchAnchorId ?? "")
+        ? dependency.inputNodeIds
+        : []),
+    ]);
     const path: string[] = [];
     for (let id: string | null = assistantNodeId; id;) {
       path.unshift(id);

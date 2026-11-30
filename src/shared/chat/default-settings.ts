@@ -95,7 +95,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
       systemMaxWidthPercent: 60,
       toolAttachment: "follow-prev",
       avatarPlacement: "inside",
-      avatarSize: 36,
+      avatarSize: 48,
       avatarGap: 8,
       headerPlacement: "inside",
       headerGap: 4,

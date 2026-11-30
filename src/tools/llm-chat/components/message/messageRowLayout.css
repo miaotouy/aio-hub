@@ -66,7 +66,7 @@
       0px,
       calc(
         var(--bubble-max-width-percent, 75%) -
-          var(--avatar-outside-size, 36px) - var(--avatar-outside-gap, 8px)
+          var(--avatar-outside-size, 48px) - var(--avatar-outside-gap, 8px)
       )
     ),
     var(--bubble-max-width-px, 720px)
@@ -198,6 +198,16 @@
   .message-info {
   align-items: flex-end;
   text-align: right;
+}
+.chat-message-rows.mode-bubble
+  .message-slot[data-align="right"]
+  .message-header
+  .message-details,
+.chat-message-rows.mode-bubble
+  .message-slot[data-align="right"]
+  .message-header
+  .message-subtitle {
+  justify-content: flex-end;
 }
 /* 外置 header + 右对齐：header-right 跟随名字行右对齐 */
 .chat-message-rows.mode-bubble

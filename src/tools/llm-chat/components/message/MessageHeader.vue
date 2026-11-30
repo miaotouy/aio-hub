@@ -270,6 +270,12 @@ const shouldShowSubtitle = computed(() => {
   );
 });
 
+const shouldShowTimestamp = computed(
+  () =>
+    (props.screenshotMode || settings.value.uiPreferences.showTimestamp) &&
+    !!props.message.timestamp
+);
+
 const greetingLabel = computed(() => {
   if (!props.message.metadata?.isGreeting) return "";
   return props.message.metadata.greetingLive ? "开局" : "开局快照";
@@ -304,7 +310,7 @@ const formatLatency = (ms: number) => {
 </script>
 
 <template>
-  <div class="message-header">
+  <div class="message-header" :class="{ 'bubble-header': props.inlineStatus }">
     <div class="header-left">
       <template v-if="!hideAvatar">
         <div v-if="message.role === 'tool'" class="tool-avatar">
@@ -314,7 +320,7 @@ const formatLatency = (ms: number) => {
           v-else
           :src="typeof displayIcon === 'string' ? displayIcon : ''"
           :alt="nameForAlt"
-          :size="40"
+          :size="props.inlineStatus ? 48 : 40"
           shape="square"
           :radius="6"
         />
@@ -364,31 +370,47 @@ const formatLatency = (ms: number) => {
           }}</span>
         </div>
         <div
-          v-if="shouldShowSubtitle && agentProfileInfo"
-          class="message-subtitle"
+          v-if="
+            shouldShowSubtitle || (props.inlineStatus && shouldShowTimestamp)
+          "
+          class="message-details"
         >
-          <!-- 模型信息 -->
-          <div class="subtitle-item">
-            <DynamicIcon
-              :src="agentProfileInfo.modelIcon || ''"
-              :alt="agentProfileInfo.modelName"
-              class="subtitle-icon"
-            />
-            <span class="subtitle-text">{{ agentProfileInfo.modelName }}</span>
+          <div
+            v-if="shouldShowSubtitle && agentProfileInfo"
+            class="message-subtitle"
+          >
+            <!-- 模型信息 -->
+            <div class="subtitle-item">
+              <DynamicIcon
+                :src="agentProfileInfo.modelIcon || ''"
+                :alt="agentProfileInfo.modelName"
+                class="subtitle-icon"
+              />
+              <span class="subtitle-text">{{
+                agentProfileInfo.modelName
+              }}</span>
+            </div>
+            <!-- 分隔符 -->
+            <span class="subtitle-separator">·</span>
+            <!-- 渠道信息 -->
+            <div class="subtitle-item">
+              <DynamicIcon
+                :src="agentProfileInfo.profileIcon || ''"
+                :alt="agentProfileInfo.profileName"
+                class="subtitle-icon"
+              />
+              <span class="subtitle-text">{{
+                agentProfileInfo.profileName
+              }}</span>
+            </div>
           </div>
-          <!-- 分隔符 -->
-          <span class="subtitle-separator">·</span>
-          <!-- 渠道信息 -->
-          <div class="subtitle-item">
-            <DynamicIcon
-              :src="agentProfileInfo.profileIcon || ''"
-              :alt="agentProfileInfo.profileName"
-              class="subtitle-icon"
-            />
-            <span class="subtitle-text">{{
-              agentProfileInfo.profileName
-            }}</span>
-          </div>
+          <span
+            v-if="
+              props.inlineStatus && shouldShowTimestamp && message.timestamp
+            "
+            class="message-time"
+            >{{ formatRelativeTime(message.timestamp) }}</span
+          >
         </div>
       </div>
     </div>
@@ -449,10 +471,7 @@ const formatLatency = (ms: number) => {
       </div>
 
       <span
-        v-if="
-          (props.screenshotMode || settings.uiPreferences.showTimestamp) &&
-          message.timestamp
-        "
+        v-if="!props.inlineStatus && shouldShowTimestamp && message.timestamp"
         class="message-time"
         >{{ formatRelativeTime(message.timestamp) }}</span
       >
@@ -491,6 +510,35 @@ const formatLatency = (ms: number) => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.bubble-header .header-left,
+.bubble-header .message-info {
+  min-width: 0;
+}
+
+.message-details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.bubble-header .message-subtitle {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.bubble-header .subtitle-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bubble-header .subtitle-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .message-name {
@@ -569,6 +617,10 @@ const formatLatency = (ms: number) => {
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+.header-right:empty {
+  display: none;
 }
 
 .tool-status-tag {
@@ -674,14 +726,10 @@ const formatLatency = (ms: number) => {
   color: var(--text-color-light);
   font-size: 12px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
-/* -----------------------------------------------------------
- * 外置 Header 模式 (.external-header)
- * 当 header 渲染在气泡外部（headerPlacement === "outside"）时，
- * 名字行和 header-right（性能指标 / 时间戳等）并列一行容易拥挤，
- * 改为上下两行布局：名字行在上，header-right 在下。
- * ----------------------------------------------------------- */
+/* 外置消息头：名称独占首行，模型、渠道与时间在次行按可用宽度换行。 */
 .message-header.external-header {
   flex-direction: column;
   align-items: stretch;

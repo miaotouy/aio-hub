@@ -4,7 +4,7 @@
 
 ## 消息内文本附件
 
-- 单次粘贴默认达到 6,000 Unicode 字符时转换成文本卡片，可在输入设置中关闭或调整阈值；输入区也支持手动创建。
+- 单次粘贴默认达到 3,000 Unicode 字符时转换成文本卡片，可在输入设置中关闭或调整阈值；输入区也支持手动创建。
 - `VirtualTextAttachment` 包含 `id`、`kind: "text"`、`title`、`text`。草稿保存于聊天专用 `input-drafts.json`；发送后全文保存于对应消息，跟随会话导出和恢复。
 - “路径转附件”同时扫描正文与文本材料中的本地文件链接，成功导入后在原位置写入文件占位符；重复路径合并处理，失败链接保留原文。文件导入完成后同步更新材料内的占位符，发送时沿用正文的文件引用解析。
 - 草稿卡片支持编辑、移除、插入正文、复制和另存文件。历史消息支持预览、保存到当前消息或新分支；保存进入现有会话历史与同步通道。
@@ -12,12 +12,12 @@
 - 草稿、消息和复制出来的分支持有独立快照。跨窗口草稿编辑由主窗口检查原版本后保存；发送完成仅清理已提交且未继续改动的草稿。
 - 迁移时先读取旧 localStorage 草稿，写入聊天草稿文件成功后清理旧数据。单份材料上限为 16 MiB（UTF-8），超过 1 MiB 提示确认。
 
-类型见 `types/virtual-attachment.ts`，卡片与编辑器见 `components/VirtualTextAttachments.vue`。
+类型见 [`shared/chat/types/virtual-attachment.ts`](../../../../shared/chat/types/virtual-attachment.ts)，默认阈值与大小限制见[共享文本材料工具](../../../../shared/chat/virtual-attachments.ts)，卡片与编辑器见 [`VirtualTextAttachments.vue`](../../components/VirtualTextAttachments.vue)。
 
 ## 1. 智能文件类型检测
 
 - **实现位置**: 全部在**前端**完成，由 [`src/utils/fileTypeDetector.ts`](../../../../utils/fileTypeDetector.ts) 提供 `detectFileType(path, fileName)` 入口，[`useAttachmentManager.handleFile()`](../../composables/features/useAttachmentManager.ts:337) 在导入时调用。
-- **魔数检测**: 使用 [`file-type`](https://www.npmjs.com/package/file-type) 库的 `fileTypeFromBuffer`，通过 Tauri `@tauri-apps/plugin-fs` 的 `readFile` 读取文件前 **4100 字节**（库推荐最小值）做魔数识别。
+- **魔数检测**: 使用 [`file-type`](https://www.npmjs.com/package/file-type) 库的 `fileTypeFromBuffer`，通过平台文件适配器读取后，将前 **4100 字节**交给类型检测。
 - **安全过滤**: 外部受限路径（不在 `com.mty.aiohub` 或 `AppData` 下的绝对路径）直接跳过魔数读取，避免触发 Tauri 的 `forbidden path` 错误。
 - **回退策略**: 魔数检测失败或返回 null 时，回退到扩展名映射表 [`MIME_TYPE_MAP`](../../../../utils/fileTypeDetector.ts:46)；再失败则使用 `application/octet-stream` 作为兜底 MIME 类型。
 
@@ -41,11 +41,11 @@
 
 ### 2.5 文档 (Document)
 
-在 [`asset-resolver.ts:processDocumentAsset`](../../core/context-processors/asset-resolver.ts:77) 中处理，格式选择**完全由模型 `capabilities.documentFormat` 决定**（`'base64' | 'openai_file'`），**与文件大小无关**：
+在 [`asset-resolver.ts:processDocumentAsset`](../../../../backend/chat/pipeline/processors/asset-resolver.ts:77) 中处理，格式选择**完全由模型 `capabilities.documentFormat` 决定**（`'base64' | 'openai_file'`），**与文件大小无关**：
 
 - `'base64'`：Claude / Gemini / 默认行为，输出 `{ type: 'document', source: { type: 'base64', media_type, data } }`。
-- `'openai_file'`：OpenAI Responses 协议（`file_url` / `file_id` / `file_data` 三种 source 形态），**当前实现尚未完全支持，运行时会打 warn 日志并临时回退到 base64**（见 [`asset-resolver.ts:111-114`](../../core/context-processors/asset-resolver.ts:111)）。
-- **PDF 特殊路径**：当 `mimeType === 'application/pdf' && !capabilities.document && capabilities.vision` 时，asset-resolver 会现场调用 [`convertPdfToImages(buffer)`](../../../../utils/pdfUtils.ts) 把 PDF 转成图片序列发送，作为视觉降级方案。
+- `'openai_file'`：OpenAI Responses 协议（`file_url` / `file_id` / `file_data` 三种 source 形态），**当前实现尚未完全支持，运行时会打 warn 日志并临时回退到 base64**（见 [`asset-resolver.ts:111-114`](../../../../backend/chat/pipeline/processors/asset-resolver.ts:111)）。
+- **PDF 特殊路径**：当 `mimeType === 'application/pdf' && !capabilities.document && capabilities.vision` 时，asset-resolver 通过后台注入的 PDF 服务把 PDF 转成图片序列发送，作为视觉降级方案。
 
 ### 2.6 其他类型 (Other)
 
@@ -57,7 +57,7 @@ AttachmentCard 通过计算属性 `isBarLayout = computed(() => !isImage)` 决�
 - `characters` 用途按保存的转写策略、模型能力和消息深度决定使用文本或媒体，返回格式化材料的 Unicode 字符数；`export` 用途读取可用的既有转写，并返回文件标题／代码块等共享格式化文本。两种读取都只消费已保存的材料。
 - 附件阅读作用域独立于 Tokenizer 注册表和管道开关配置，包含文件快照、元数据查询及资源排空。后台最多同时读取 4 组附件，排队总量有界，取消立即结束观察，正在结束的底层工作继续由原作用域持有。
 - 消息正文与虚拟文本材料在窗口即时计数，附件计数按资产、绑定和深度更新。正文流式变化沿用既有附件计数，旧消息／旧绑定的迟到结果保持隔离。
-- Markdown 导出在窗口完成排版，通过资产 ID 获取材料并替换文件占位符、追加未认领文本。关闭的弹窗保持空闲；切换格式、选项或关闭时取消旧读取。等待和读取失败期间禁用导出及复制，失败展示原因和重试入口，关闭附件信息后可导出其余内容。
+- 分支与完整会话导出的排版、附件读取和预览冻结由后台完成，窗口展示结果并处理选项和保存位置。关闭的弹窗保持空闲；切换选项或关闭时释放旧预览。读取失败保留错误与重试入口。客户端及任务范围见[导出管理](./composables-reference.md#9-导出管理)。
 
 ## 3. 转写协作
 

@@ -21,7 +21,7 @@
 ## 输入
 
 - `context.messages`：当前线性消息列表。
-- `useChatSettings().settings.regexConfig`：全局正则配置。
+- `context.settings?.regexConfig`：全局正则配置。
 - `context.agentConfig.regexConfig`：智能体正则配置。
 - `context.userProfile?.regexConfig`：用户档案正则配置。
 - `parseRegexString()`：兼容 `/pattern/flags` 字符串与普通 pattern。
@@ -29,7 +29,8 @@
 ## 输出
 
 - 就地修改每条消息的文本内容。
-- 对多模态数组内容，只修改第一个 `type: "text"` 的部分。
+- 通过正文编辑区间更新有序文本块，保留其他内容和多模态部分；跳过原生工具交换。
+- 正文改变时清理失效的精确回放信息。
 - 在 `context.logs` 中记录替换次数或单条规则执行错误。
 
 ## 规则过滤顺序

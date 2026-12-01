@@ -4,7 +4,7 @@
 
 ## 1. 执行与界面分工
 
-- 共享算法位于 [`core/execution/contextCompressor.ts`](../../../../backend/chat/execution/context-compressor.ts)，负责触发判断、范围选取、摘要材料、Token 统计及树变换。
+- 共享算法位于 [`backend/chat/execution/context-compressor.ts`](../../../../backend/chat/execution/context-compressor.ts)，负责触发判断、范围选取、摘要材料、Token 统计及树变换。
 - [`ChatMaintenanceRuntime`](../../../../backend/chat/maintenance-runtime.ts) 装配保存态 Agent、模型、附件、Token 与持久化端口，执行自动压缩，并为手动任务提供受管作用域。
 - [`ChatCompressionRuntime`](../../../../backend/chat/compression-runtime.ts) 受理手动命令。操作身份、进度与终态保存在会话 SQLite 仓储，成功摘要与完成回执通过同一事务提交。
 - 窗口的 [`backendCompressionManager`](../../stores/session/backendCompressionManager.ts) 负责命令提交、观察、显式取消和安全投影。[`useContextCompressor`](../../composables/features/useContextCompressor.ts) 仅为工具栏和消息菜单提供手动操作入口。

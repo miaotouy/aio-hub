@@ -1,59 +1,43 @@
-# 图片压缩 (Image Compression)
+# 图片压缩
 
-图片压缩是 `llm-chat` 在发送图片附件给 LLM 之前的**用户侧可选优化层**。
+> 核对：2026-12-01。生产处理在 Bun 后台执行，原附件继续保留在资产库。
 
-它的存在源于现实痛点：原始相机或截图工具产出的图片往往动辄数千像素、几 MB 体积，直接 Base64 化后会显著拉高 vision 类请求的 Token 消耗与上行带宽，部分 Provider 还会对超大图片直接拒绝或自动降采样。该功能让用户按 Agent 维度自行决定"是否额外压缩、压到多大、用什么格式、保留多少质量"，与模型侧的硬性安全约束缩放（`capabilities.maxImageDimension`）协同但相互独立。
+## 配置
 
-## 1. 配置入口与数据结构 (Configuration)
+Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控制用户压缩策略，编辑入口为 [ModelParametersEditor.vue](../../../agent-manager/components/parameters/ModelParametersEditor.vue) 的图片压缩面板。
 
-由 [`LlmParameters.imageCompression`](../../types/llm.ts:232) 字段承载，结构为：
+| 字段 | 行为 |
+| --- | --- |
+| `enabled` | 开启用户压缩；模型声明的尺寸限制独立生效。 |
+| `maxDimension` | 等比缩小后的最长边上限，缺省为 4096。 |
+| `format` | `original` 省略显式编码格式；`jpeg` / `webp` 指定输出格式。 |
+| `quality` | 指定 JPEG / WebP 质量，缺省为 0.85；`original` 时省略此参数。 |
 
-```ts
-imageCompression?: {
-  enabled: boolean;             // 是否启用用户侧压缩
-  maxDimension?: number;        // 目标最大尺寸（像素），未设置则按 4096 兜底
-  format: "original" | "jpeg" | "webp"; // 输出格式
-  quality: number;              // 0.1~1.0，仅对 jpeg/webp 有效
-}
-```
+## 执行链路
 
-UI 入口位于 Agent 参数编辑器 [`ModelParametersEditor.vue`](../../../agent-manager/components/parameters/ModelParametersEditor.vue:741) 的"图片压缩"折叠面板，提供启用开关、最大尺寸滑块（256~8192，含 1024/2048/4096 快捷标签）、格式下拉与质量滑块；当 `format === 'original'` 时质量滑块自动隐藏，避免误配置。
+生产实现为后台 [`createAssetResolver`](../../../../backend/chat/pipeline/processors/asset-resolver.ts)，默认优先级 10000。最终保留在上下文中的图片才进入二进制处理：
 
-## 2. 触发时机与执行位置 (Execution)
+1. 读取图片尺寸；无效图片进入附件错误处理。
+2. 按模型 `capabilities.maxImageDimension` 等比缩小超限图片。
+3. 用户压缩开启时，再按 Agent 的最大尺寸、格式和质量处理。
+4. 检查内联媒体预算，编码 Base64 后生成 `LlmMessageContent`，交给协议适配层。
 
-压缩**不在发送前的输入阶段**触发，而是位于统一上下文管道末端的 [`asset-resolver`](../../core/context-processors/asset-resolver.ts:149)（priority 10000）内部，作为图片附件 Base64 化前的最后一步。这样可以确保经过会话加载、转写、注入、Token 限制器、消息格式化等所有处理后的最终消息列表中，残留的图片附件才会被真正压缩，避免对中间被截断或丢弃的附件做无意义的转码工作。
+图片尺寸读取和编码通过注入端口调用 [`NodeContextImages`](../../../../background-runtime/context/images.ts)，由后台原生编解码服务执行。窗口的 [`core/context-processors/asset-resolver.ts`](../../core/context-processors/asset-resolver.ts) 保留适配与测试入口。取消和依赖失效沿任务作用域传播；普通缩放或用户压缩失败时记录日志并保留最近一次可用的图片缓冲区。
 
-具体执行函数为 [`processImageAsset`](../../core/context-processors/asset-resolver.ts:17)，按以下两步顺序处理：
+`original` 的含义是让缩放服务选择编码格式。当前后台在需要重采样且未显式指定格式时使用 PNG；无需缩小时可返回原始字节。因此，缩放后的文件格式和字节体积仍应以实际编码结果为准。
 
-1. **模型安全约束缩放**：先读取 `context.capabilities.maxImageDimension`，若图片任一边超出该阈值则用 [`resizeImage`](../../../../utils/imageProcessor.ts) 等比缩放到模型可接受范围。此步骤始终生效，不受用户开关控制。
-2. **用户压缩策略**：仅当 `agentConfig.parameters.imageCompression.enabled === true` 时执行（见 [`asset-resolver.ts:48-68`](../../core/context-processors/asset-resolver.ts:48)），构造 `ResizeOptions` 后再次调用 `resizeImage` 完成缩放与格式转换。
+## 长图切分
 
-### 2.1. 可选长图切分
+「聊天设置 → 通用设置 → 发送长图时自动切分」使用 `requestSettings.longImageSlicing`，默认关闭。
 
-「聊天设置 → 通用设置 → 发送长图时自动切分」由 `requestSettings.longImageSlicing` 控制，默认关闭。开启后，最终图片附件先在原始尺寸下沿空白横带规划切点，再按从上到下的顺序裁成切片；每片独立执行上述模型安全缩放和 Agent 压缩。
+开启后按原始图片的空白横带规划切点，从上到下生成切片；各切片分别执行模型缩放和 Agent 压缩。默认长宽比阈值为 `height / width > 3`，最小切片高度为 680px。缺少有效切点时沿用原图；切片准备失败时回退原图，任务取消继续向上返回。
 
-默认长宽比阈值为 `height / width > 3`，最小切片高度为 680px。没有有效切点时沿用原图；切片裁图或编码失败时整组回退原图。聊天记录和资产库保留原附件。
+切点算法与 OCR 共享，聊天发送配置独立。Token 预算和完整预览按各切片处理后的尺寸累计；被动统计可复用已准备结果，未准备时显示估算。切图可能增加图片数量与 Token 用量。
 
-切点算法与 Smart OCR 共享，配置独立于图片转写。Token 预算和完整预览按每张切片缩放后的尺寸累计；被动统计优先复用缓存，未准备的长图显示估算。切图可能增加图片数量和 Token 用量。
+相关入口：后台 [images.ts](../../../../background-runtime/context/images.ts)、共享[切片规划](../../../../shared/ocr/image-slice-plan.ts)、窗口[切片适配](../../core/context-utils/image-slicing.ts)。
 
-实现入口：[`image-slicing.ts`](../../core/context-utils/image-slicing.ts)。
+## 相关说明
 
-## 3. 各字段真实行为 (Field Semantics)
-
-- **`enabled`**：总开关。关闭时整个用户压缩分支被短路，图片仅保留模型安全约束缩放的结果。
-- **`maxDimension`**：作用于 `ResizeOptions` 的 `maxWidth` 与 `maxHeight`，等比缩放图片使长短边均不超过该值；**未设置（undefined）时代码使用 4096 作为兜底上限**（见 [`asset-resolver.ts:53-54`](../../core/context-processors/asset-resolver.ts:53)），并非"不缩放"。如需真正保留原始尺寸，应将其设为足够大的值（如 8192）或保持 `enabled: false`。
-- **`format`**：
-  - `"original"`：保持源文件原始格式（PNG/JPEG/WebP 等），仅做尺寸缩放，**不会传入 `quality`**，因此质量参数被忽略。
-  - `"jpeg"` / `"webp"`：转码为有损格式，同时把 `quality` 一并传入 `resizeImage`。
-- **`quality`**：取值 0.1~1.0，UI 默认 0.85。仅在 `format !== "original"` 时生效；对 `original` 模式无效（代码层面根本不会写入 `resizeOpts.quality`）。
-
-## 4. 与项目 Base64 规范的一致性 (CSP Compliance)
-
-- 底层缩放与格式转换在 [`src/utils/imageProcessor.ts`](../../../../utils/imageProcessor.ts) 中实现，使用 `new Uint8Array(buffer)` + `new Blob([bytes])` 构造图片输入、`canvas.toBlob` 输出最终二进制，全程**不出现 `fetch(dataUrl)`**，符合项目"Data URL 转换禁令"的 CSP 合规要求。
-- 最终通过 [`convertArrayBufferToBase64`](../../core/context-processors/asset-resolver.ts:6) 一次性把压缩后的 `ArrayBuffer` 编码为 Base64 字符串注入 `LlmMessageContent.imageBase64`，下游 LLM 适配层（OpenAI / Claude / Gemini 等）按各自协议封装即可。
-
-## 5. 与上下文压缩、模型缩放的关系 (Relations)
-
-- **与模型安全缩放并存**：模型缩放是"必做的合规裁剪"，由 `capabilities.maxImageDimension` 自动驱动；用户压缩是"可选的体积优化"，由 Agent 参数决定，二者顺序执行不冲突。
-- **与上下文压缩正交**：上下文压缩针对的是**消息文本与历史长度**，图片压缩针对的是**单张图片附件的字节数与像素尺寸**，两者作用域、触发链路、节省维度完全不同，不会互相影响。
-- **失败容错**：缩放失败时通过 `logger.warn` 记录但不抛错，自动回退到"当前最近一次成功的图片缓冲区"（即可能是模型缩放后的版本，或彻底未处理的原始图片），保证消息发送链路不被压缩异常打断（见 [`asset-resolver.ts:62-67`](../../core/context-processors/asset-resolver.ts:62)）。
+- [附件系统](./attachment-system.md)：文本、图片、音视频和文档的统一上下文入口。
+- [上下文管道](./context-pipeline.md)：统计、预览与正式请求的执行范围。
+- [上下文压缩](./context-compression.md)：将历史消息概括为摘要的独立功能。

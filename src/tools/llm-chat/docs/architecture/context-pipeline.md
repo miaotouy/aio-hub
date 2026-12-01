@@ -84,7 +84,7 @@ Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模�
 
 `macro-engine/runtime/` 提供执行所有者隔离的注册表工厂、完整三阶段处理类及上下文/批量处理函数。原 `MacroRegistry` 入口传入 Vue 响应式 Map，原 `MacroProcessor` 入口传入全局注册表与现有错误服务；宏枚举和元数据位于纯 `definitions.ts`，原导出保留。`MacroContext.signal` 与管道相同，阻止迟到的宏结果进入后续阶段或执行跟踪。Renderer 继续通过原初始化函数注册全部内置宏；Node 宿主按能力注入完整服务后注册对应宏。
 
-Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实际预设、世界书、Recall、任务、附件与本地音频结果送入原 OpenAI 兼容映射和 Node HTTP 传输。预算、Recall、转写及 Office 拆分使用显式夹具服务，音频使用实际临时文件字节。生产 Node 的配置/Token、检索、任务与媒体服务，以及工具/资产/系统/检索/CSS 宏仍在接线；真实 Agent 任务所有权继续按 Electron 迁移计划推进。
+Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实际预设、世界书、Recall、任务、附件与本地音频结果送入原 OpenAI 兼容映射和 Node HTTP 传输。预算、Recall、转写及 Office 拆分使用显式夹具服务，音频使用实际临时文件字节。生产装配由 [`ChatPipelineRuntime`](../../../../backend/chat/pipeline-runtime.ts) 读取配置、插件目录与模型快照，创建宏、Recall、附件、Token 和媒体作用域，供生成、预览与统计使用。
 
 ### 2.4. 配置目录与保存所有者
 
@@ -92,9 +92,9 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 - `ChatPipelineSettingsRepository` 沿用 `llm-chat/pipeline-settings.json`。首次后台保存前备份原文；保存使用跨进程锁、版本比较、原子替换及有界操作回执，重复命令可恢复原结果。已受理保存随后台退出排空。
 - 0.7.1 写入的 `version: "1.0.0"` 配置在启用列表为空或全部 ID 都已失效时，沿用旧版的默认处理器。后台保存的显式选择始终含核心处理器，即使只勾选核心项，重启后也保持原选择。尚未注册的插件 ID 和文件扩展字段继续保留，窗口目录只展示当前可执行项。
 - 保存后由宿主广播 `chat-pipeline://changed`。各窗口重新读取，读取中到达的通知补读；保存失败保留草稿和原操作身份，重试沿用该身份，显式重新加载取得最新保存态。
-- 新后台作用域读取最新保存态，已运行作用域继续使用自己的快照。旧窗口插件 `registerProcessor` 明确提示需后台运行支持；插件执行注册随后台插件宿主继续接入。
+- 新后台作用域读取最新保存态，已运行作用域继续使用自己的快照。窗口旧插件注册入口提示在后台 JavaScript 插件的 `activate` 中注册，生产处理器由后台插件宿主持有。
 
-### 2.4. 插件处理器
+### 2.5. 插件处理器
 
 `BackendPluginRuntime` 缓存每个 JavaScript 插件代的注册目录，执行函数留在插件进程。新管道作用域捕获同一份目录和函数代理，管道配置仓储合并内置与插件元数据，生成保存态开关与排序。目录变更使旧编辑版本失效，暂时不可用的选择在保存时保留。
 
@@ -219,20 +219,13 @@ Recall 保留独立的被动召回 processor。共享信封 tokenizer 只登记 
 
 **位置**: Token 限制器 ([`token-limiter.ts`](../../../../backend/chat/pipeline/processors/token-limiter.ts)) 位于注入组装器之后（`priority: 600`）、消息格式化之前运行。这意味着它能感知到所有将被发送的消息（包括刚刚注入的预设、档案、Recall 结果、会话变量替换结果）。
 
-**智能截断算法**（[`token-limiter.ts`](../../../../backend/chat/pipeline/processors/token-limiter.ts)）:
+**预算与裁剪**：
 
-1.  **「必须保留」判定标准**: 按 `message.sourceType` 区分 —— **所有 `sourceType !== 'session_history'` 的消息均视为「预设/必须保留」**，包括 System Prompt、注入的预设、用户档案、世界书条目、Recall 结果、压缩节点摘要等；只有 `sourceType === 'session_history'` 的消息才参与截断。代码中**不存在「锚点深度」概念** —— 锚点机制属于注入组装阶段（`injection-assembler`），与截断器解耦。
-2.  **预算分配**: 先累加所有预设消息的 Token 得到 `presetTokens`，然后 `availableForHistory = maxContextTokens - presetTokens`，剩余空间全部分配给历史消息。
-3.  **预算超出的极端处理**: 当 `availableForHistory <= 0`（即预设消息本身就超过总预算）时，**预设消息仍然全部保留**（不会反向截断预设），历史消息被**完全清空**，并记录一条 `warn` 级别日志。这一策略保证了预设/系统提示的完整性优先级最高。
-4.  **历史滑动方向**: **从最新到最旧倒序遍历**（`for (let i = historyMessages.length - 1; i >= 0; i--)`），保留尽量靠近当前轮次的消息，丢弃最早的消息。**不做 user/assistant 成对保留** —— 每条消息独立计算预算，可能出现孤立的 assistant 回复（缺少对应的 user 提问），由模型/上层自行兼容。
-5.  **工具调用消息链（tool 角色）**: 代码层面**不存在 tool 整链保护策略**，`tool` 角色的消息与普通 user/assistant 消息一样按 `sourceType` 区分截断。工具调用上下文若来源于历史节点（`session_history`），同样可能被中段截断；若是当轮工具调用产生（仍在 pathToUserNode 内），通常因位置靠后而自然保留。
-
-**关键特性**：
-
-- **预设优先**：先计算预设消息的 Token 占用，剩余预算分配给历史
-- **从后往前截断**：保留最新的历史消息
-- **部分截断**: 当一条历史消息整体放不下、但仍有部分预算时，若配置了 `retainedCharacters > 0` 且消息内容为纯文本，会截取其开头 N 个字符并追加 `\n...(已截断)` 后尝试放入，作为对长消息的「摘要式」保留，避免信息完全丢失。
-- **统计输出**: 截断完成后会向 `context.sharedData` 写入 `tokenLimiterStats`（含 `originalHistoryCount` / `finalHistoryCount` / `truncatedCount` / `presetTokens` / `historyTokens` / `savedTokens` / `savedChars` 等字段），供「上下文分析器」预览面板使用。
+- 当前请求预算包括正文、附件、原生工具声明及内存回放。请求标记的必需历史通过 `requiredHistoryIds` 及合并来源识别，与预设和注入一起优先保留。
+- 旧历史从新到旧保留。遇到原生工具交换且整段放不下时停止向前保留；其协议交换保持整体。
+- 配置 `retainedCharacters` 后，可尝试保留首条超额历史的开头；有序内容块通过共享截断函数处理，精确回放材料沿用保护规则。截断后的消息重新计费。
+- 生产请求中，必需材料已超出预算时返回可行动的预算错误。自动裁剪关闭时保留原历史，由最终请求校验判断容量。
+- `tokenLimiterStats` 记录历史裁剪与节省信息；回放信息被丢弃时记录对应原因。详细输入与算法见[Token 限制器](./context-processors/token-limiter.md)。
 
 ### 4.6. 会话变量处理器 (Variable Processor)
 
@@ -433,9 +426,9 @@ export interface ProcessorConfigField {
 }
 ```
 
-## 性能调查
+## 性能与统计调度
 
-处理器、自动统计、Token Worker 与刷新调度的测量结果、诊断脚手架和处理顺序见[上下文组织管线性能调查](../Plan/context-pipeline-performance-investigation.md)（2026-10-28）。该调查保留媒体延后物化和预览沿用已有转写的边界，分别记录统计、发送组装和 CPU 对照。
+性能复查使用 `bun run perf:context:tauri`，分词器冷加载使用 `bun run perf:context:cold`。按统计、发送组装及具体处理器分别采样；新结果记录当前版本与样本条件。
 
 ### 性能复用与统计调度约定
 

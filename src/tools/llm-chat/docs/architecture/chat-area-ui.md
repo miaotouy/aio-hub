@@ -4,20 +4,15 @@
 
 ## 1. 布局概览 (Layout Overview)
 
-`ChatArea` 采用 **Flex Column** 布局（[`ChatArea.vue:584`](../../components/ChatArea.vue:584) `.chat-area-container { display: flex; flex-direction: column; height: 100% }`），**不使用 CSS Grid**。容器内有三个并列子结构：
+`ChatArea` 使用垂直 Flex 布局。主内容区依次承载悬浮头部、可选的子会话横幅、消息视图、工具审批栏和输入框；消息区占据剩余高度，输入区保持自身高度。
 
-- **CSS 实现**: 容器 `.chat-area-container` 是垂直 Flex 容器，并附加 `contain: size layout style` + `overscroll-behavior: none` 实现渲染隔离与滚动链阻断。`tabindex="0"` 用于接收键盘导航事件（如 `ArrowUp` / `ArrowDown` 触发消息滚动）。
-- **头部 (`.chat-header`)**: 由 [`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue) 渲染，**使用 `position: absolute; top: 0; z-index: 10`**——头部是悬浮在容器最顶部的层，**不参与 Flex 文档流的高度分配**。`min-height: 64px`，并通过 `mask-image: linear-gradient(to bottom, black 60%, transparent 100%)` 让底部 40% 高度向下虚化淡出（[`ChatAreaHeader.vue:268`](../../components/ChatAreaHeader.vue:268)），与下方消息列表形成"消息从头部下方淡入"的视觉效果。
-- **主内容区 (`.main-content` → `.chat-content`)**: 占据剩余空间（`flex: 1; min-height: 0`），内部又是 `flex-direction: column`，按顺序排列三个子元素：
-  - **消息列表容器 (`.message-list-wrapper`)**: `flex: 1 1 0%; height: 0; overflow: hidden`，关键是同时使用 `flex-basis: 0%` 和 `height: 0` 强制让浏览器把剩余空间分配给它，同时不会因内容增长撑大父容器（这是 Flex 滚动容器的标准做法）。内部根据 `viewMode` 渲染 `MessageList` 或 `FlowTreeGraph`。顶部还通过 `::before` 伪元素叠加一道 60px 高度的渐变遮罩（避免 mask 与 backdrop-filter 冲突，[`ChatArea.vue:656`](../../components/ChatArea.vue:656)）。
-  - **工具调用确认栏 (`ToolCallingApprovalBar`)**: 当前会话的后台待审任务与窗口请求共用确认栏、逐项和批量操作；画布写入可按文件展开差异。批量决定只覆盖当时列出的请求。
-  - **输入框 (`.chat-message-input`)**: 显式 `flex-shrink: 0`（[`ChatArea.vue:676`](../../components/ChatArea.vue:676)），**关键防止被消息列表挤压消失**——这是处理"输入框区域不能被压缩"这一硬约束的核心方式。
-- **工作区外壳**：`ChatWorkspace` 在正文外承载多功能区，负责分离根元素、壁纸、圆角、阴影与右下角缩放手柄。标题手柄的几何配置向外传递，测量范围覆盖正文及功能区。`ChatArea` 内保留输入框分离判断与正文交互。
-  +- **多功能区**：`ChatSidePane` 提供唯一功能起始页和可关闭标签，参数页跟随当前 Agent，子会话以显式身份独立观察。标签切换保留已挂载内容，关闭时释放内容观察。小于 840px 的工作区自动收起，主动展开采用内部覆盖层，恢复宽度继续并排布局。
+- **消息区**：`.message-list-wrapper` 根据 `viewMode` 切换 `MessageList` 与 `FlowTreeGraph`。列表管理自身滚动，容器限制滚动链，避免内部定位带动整个工作区。
+- **工具审批**：`ToolCallingApprovalBar` 展示当前会话待审请求，提供逐项和批量操作；画布写入可展开文件差异。批量决定覆盖当时列出的请求。
+- **输入区**：独立分离输入框时隐藏工作区内的输入组件；子会话阅读态保留其只读与输入限制。
+- **工作区外壳**：[ChatWorkspace.vue](../../components/ChatWorkspace.vue) 承载分离根元素、壁纸、圆角、阴影和缩放手柄，测量范围覆盖正文与功能区。
+- **多功能区**：[ChatSidePane.vue](../../components/workspace/ChatSidePane.vue) 提供功能起始页与可关闭标签，参数页跟随当前 Agent，子会话按显式身份观察。窄工作区自动收起，主动展开采用内部覆盖层。
 
-*
-
-+### 1.1 聊天入口与首次发送
+### 1.1 聊天入口与首次发送
 
 聊天页加载已有模型、智能体与会话后直接展示工作区。已有可用配置时恢复智能体，并按需进入新会话草稿。缺少模型时保留输入区；用户发送消息后，由 [useChatEntryPreparation](../../composables/ui/useChatEntryPreparation.ts) 请求选择模型，补齐智能体与会话后继续发送原消息。取消选择保留当前输入；有效的临时模型可直接用于本次发送。
 
@@ -27,20 +22,20 @@
 
 ### 2.1 `ComponentHeader` 在分离/内嵌模式的差异
 
-- **内嵌模式 (`!isDetached`)**: 仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue:131`](../../components/ChatAreaHeader.vue:131)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，外壳 `ChatWorkspace.vue` 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动"拖拽分离会话"，把 ChatArea 拖出成独立 Tauri 悬浮窗。`config` 中的窗口尺寸与手柄偏移会基于整个 `.chat-workspace` 而非 ComponentHeader 自身重新计算（[`ChatArea.vue:145`](../../components/ChatArea.vue:145)），以确保拖出窗口的初始位置与视觉一致。
-- **分离模式 (`isDetached`)**: 始终渲染；传入 `drag-mode="window"`，此时 ComponentHeader 自身不再处理分离逻辑，而是配合头部 `-webkit-app-region: drag` 让整个头部区域作为 OS 原生窗口拖动条；右上角"右键菜单 → 分离"功能通过 `@detach` 上抛给外壳 `ChatWorkspace.handleDetach`，再触发 [`begin_detach_session` + `finalize_detach_session`](../../components/ChatArea.vue:229) 走 Tauri 命令式分离。
+- **内嵌模式 (`!isDetached`)**: 仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，外壳 `ChatWorkspace.vue` 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动"拖拽分离会话"，把 ChatArea 拖出成独立 Tauri 悬浮窗。`config` 中的窗口尺寸与手柄偏移会基于整个 `.chat-workspace` 而非 ComponentHeader 自身重新计算（[`ChatArea.vue`](../../components/ChatArea.vue)），以确保拖出窗口的初始位置与视觉一致。
+- **分离模式 (`isDetached`)**: 始终渲染；传入 `drag-mode="window"`，此时 ComponentHeader 自身不再处理分离逻辑，而是配合头部 `-webkit-app-region: drag` 让整个头部区域作为 OS 原生窗口拖动条；右上角"右键菜单 → 分离"功能通过 `@detach` 上抛给外壳 `ChatWorkspace.handleDetach`，再触发 [`begin_detach_session` + `finalize_detach_session`](../../components/ChatArea.vue) 走 Tauri 命令式分离。
 
 ### 2.2 左侧 `.agent-model-info`（智能体 + 模型）
 
 - **智能体切换与编辑**：点击头像打开 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue)，可切换智能体，也可从菜单进入当前智能体的编辑器。
-- **模型点击**: 触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts:121) → `useModelSelectDialog().open()` 弹出**全局模型选择器**（不是 EditAgentDialog 的"模型"标签页，是 `@/composables/useModelSelectDialog` 提供的独立 Dialog），选择后通过 `useChatParameterActions.updateAgent` 等待后台接受，并更新上游 Agent 投影；分离组件使用同一参数客户端代理。
-- **模型失效降级**: 当 `currentModel` 找不到时（profile 被删 / model id 改了），显示 `AlertCircle` 警告图标 + "未选择模型"占位文案 + 黄色虚线边框（`.model-info.model-invalid` 样式 [`ChatAreaHeader.vue:353`](../../components/ChatAreaHeader.vue:353)），点击同样进入模型选择器但提示"模型未选择或已失效，点击重新选择"。
+- **模型点击**: 触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts) → `useModelSelectDialog().open()` 弹出**全局模型选择器**（不是 EditAgentDialog 的"模型"标签页，是 `@/composables/useModelSelectDialog` 提供的独立 Dialog），选择后通过 `useChatParameterActions.updateAgent` 等待后台接受，并更新上游 Agent 投影；分离组件使用同一参数客户端代理。
+- **模型失效降级**: 当 `currentModel` 找不到时（profile 被删 / model id 改了），显示 `AlertCircle` 警告图标 + "未选择模型"占位文案 + 黄色虚线边框（`.model-info.model-invalid` 样式 [`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)），点击同样进入模型选择器但提示"模型未选择或已失效，点击重新选择"。
 
 ### 2.3 用户档案与右侧操作区
 
-- **用户档案点击**: 触发 context 中的 [`handleEditUserProfile`](../../composables/useChatAreaContext.ts:204) → 打开 [`EditUserProfileDialog`](../../../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)（[`ChatArea.vue:557`](../../components/ChatArea.vue:557)），显示的是 `getEffectiveProfile(agent.userProfileId)` 计算出的"智能体绑定优先于全局默认"的生效档案。
-- **视图切换器 (`ViewModeSwitcher`) 的持久化字段**: 状态字段为 [`LlmChatUiState.viewMode: "linear" | "force-graph"`](../../composables/ui/useLlmChatUiState.ts:45)，持久化到 `{appConfigDir}/llm-chat/ui-state.json`，由 [`createConfigManager`](../../../../utils/configManager.ts) 管理，**防抖 300ms** 自动保存（[`useLlmChatUiState.ts:79`](../../composables/ui/useLlmChatUiState.ts:79)），与侧边栏宽度、参数面板折叠态等 17 项 UI 偏好共用同一份 JSON。`viewMode === "linear"` 时渲染 `MessageList`，`"force-graph"` 时渲染 `FlowTreeGraph`。
-- **设置按钮**: 打开 [`ChatSettingsDialog`](../../components/settings/ChatSettingsDialog.vue) 全局聊天设置弹窗（[`ChatArea.vue:565`](../../components/ChatArea.vue:565)）。
+- **用户档案点击**: 触发 context 中的 [`handleEditUserProfile`](../../composables/useChatAreaContext.ts) → 打开 [`EditUserProfileDialog`](../../../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)（[`ChatArea.vue`](../../components/ChatArea.vue)），显示的是 `getEffectiveProfile(agent.userProfileId)` 计算出的"智能体绑定优先于全局默认"的生效档案。
+- **视图切换器 (`ViewModeSwitcher`) 的持久化字段**: 状态字段为 [`LlmChatUiState.viewMode: "linear" | "force-graph"`](../../composables/ui/useLlmChatUiState.ts)，持久化到 `{appConfigDir}/llm-chat/ui-state.json`，由 [`createConfigManager`](../../../../utils/configManager.ts) 管理，**防抖 300ms** 自动保存（[`useLlmChatUiState.ts`](../../composables/ui/useLlmChatUiState.ts)），与侧边栏宽度、参数面板折叠态等 17 项 UI 偏好共用同一份 JSON。`viewMode === "linear"` 时渲染 `MessageList`，`"force-graph"` 时渲染 `FlowTreeGraph`。
+- **设置按钮**: 打开 [`ChatSettingsDialog`](../../components/settings/ChatSettingsDialog.vue) 全局聊天设置弹窗（[`ChatArea.vue`](../../components/ChatArea.vue)）。
 - **功能区**：打开右侧功能区，从起始页选择「后台任务」可查看列表并进入任务中心。输入框工具栏提供「搜索聊天记录」和「Agent 参数」；搜索也可通过 `Ctrl+F` 开关。
 
 ### 2.4 响应式收缩策略
@@ -49,7 +44,7 @@
 
 ### 2.5 动态毛玻璃样式
 
-头部 `:style="chatHeaderStyle"` 由 [`chatHeaderStyle` computed](../../components/ChatAreaHeader.vue:109) 实时生成，**独立于全局 `--card-bg` 与 `--ui-blur`**——根据 `settings.uiPreferences.headerBackgroundOpacity`（默认 0.7）与 `headerBlurIntensity`（默认 12px）调用 [`getBlendedBackgroundColor("--card-bg-rgb", opacity)`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再叠加 `backdrop-filter: blur(...)` 形成毛玻璃。这套独立配置允许用户为头部单独调透明度，与主题面板的整体毛玻璃强度解耦。
+头部 `:style="chatHeaderStyle"` 由 [`chatHeaderStyle` computed](../../components/ChatAreaHeader.vue) 实时生成，**独立于全局 `--card-bg` 与 `--ui-blur`**——根据 `settings.uiPreferences.headerBackgroundOpacity`（默认 0.7）与 `headerBlurIntensity`（默认 12px）调用 [`getBlendedBackgroundColor("--card-bg-rgb", opacity)`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再叠加 `backdrop-filter: blur(...)` 形成毛玻璃。这套独立配置允许用户为头部单独调透明度，与主题面板的整体毛玻璃强度解耦。
 
 ## 3. 消息列表与渲染 (Message List & Rendering)
 
@@ -66,8 +61,10 @@
 - **末尾消息**: 运行时显式保持最后一条消息可见；CSS 回退选择器限定最后一个 `.message-slot` 中的消息，避免 `.chat-message:last-child` 匹配到每个独立 wrapper 内的末子元素。
 - **阅读锚定**: 阅读历史时使用 `overflow-anchor: auto`，由浏览器补偿视口上方消息的高度修正。底部跟随与显式消息定位期间设为 `none`，滚动交给相应的定位逻辑。
 - **跟随意图**: [`useMessageScrollAnchor`](../../composables/ui/useMessageScrollAnchor.ts) 分别维护底部距离与跟随状态。向上滚轮、键盘上翻、滚动条操作、触屏浏览及消息导航暂停跟随；内部查看器消费或取消默认行为的滚轮保留外层跟随状态；滚动链触达列表后，外层实际下滚回到底部附近再恢复，已触底时继续下滚或点击到底部可直接恢复。布局变化触发的 `scroll` 仅更新位置，保留跟随意图。自动滚动设置控制输出跟随，进入会话时仍定位到最新消息。
-- **尺寸与生命周期**: `ResizeObserver` 在跟随期间对内容增高、缩短都重新对齐实际底部；阅读期间交由浏览器锚定。空会话进入有消息状态时重新绑定尺寸与可见性观察器；keep-alive 恢复时保留进入后台前的跟随意图。
+- **尺寸与生命周期**: `ResizeObserver` 在跟随期间对内容增高、缩短都重新对齐实际底部；阅读期间先保留浏览器已完成的锚定，再按原消息 ID 与视口偏移补偿遗漏的高度变化。若实际 scrollTop 已变化而 scroll 回调尚未派发，先等待滚动回调更新阅读快照，避免抵消用户刚完成的滚动。空会话进入有消息状态时重新绑定尺寸与可见性观察器；keep-alive 恢复时保留进入后台前的跟随意图。
 - **消息导航**: 当前可见序号按外层 `.message-slot` 二分查找，覆盖各类消息，并减少长会话每次滚动的几何测量。切换或新建兄弟版本时，将当前行的视口偏移交给新版本；后续行高变化继续校准，手动滚动后交还控制。
+
+长消息回放、思考显示、工具结果与分离窗口同步的原生复核复用 `bun run chat:pipeline:tauri`；分离窗口场景使用 `--sync`。运行方式与实例参数见[工具测试指南](../../../../../docs/guide/tool-testing-guide.md)。
 
 ### 3.2 消息导航器 (MessageNavigator)
 
@@ -77,7 +74,7 @@
 - 摘要以双横线定位正文压缩卡片，提示条数取卡片的 `originalMessageCount`，停用摘要保留弱化入口。导航折叠按锚点 ID 匹配各启用摘要的 `compressedNodeIds`，向上越过摘要时逐层恢复历史，向下读回时收起；触底时统一收起启用摘要。独立的 `foldMessageNavigation()` 派生刻度与归属，正文分组和行布局保持稳定。
 - 平时仅显示刻度，主题色标出当前阅读项；悬停 / 聚焦以独立背景和轮廓预览，显示跳转按钮与计数。所有刻度共用一个按需创建的预览浮层，普通预览默认截取前 60 个字符，两种布局均可在「界面偏好」中调整；常规布局的预览标明消息类型。
 - 轨道高度上限为 `min(45vh, 360px)`，区内滚动消费滚轮。正文滚动时仅在当前点接近轨道边缘时调整轨道；鼠标或键盘在导航器内浏览时保持轨道位置，两者离开后回到正文当前项附近。
-- 计数与上下条操作统一使用当前展开后的 `navigationPoints`。阅读高亮使用与跳转相同的 120px 对齐线，按源节点归属映射到可见刻度；实际触底时高亮末项。`currentVisibleIndex` 与阅读锚点继续以原节点行测量，搜索 / 分支等通过 `scrollToMessageId` 精确跳转。完整交互与实施记录见 [消息导航器刻度与压缩历史](../Plan/message-navigator-ticks.md)。
+- 计数与上下条操作统一使用当前展开后的 `navigationPoints`。阅读高亮使用与跳转相同的 120px 对齐线，按源节点归属映射到可见刻度；实际触底时高亮末项。`currentVisibleIndex` 与阅读锚点继续以原节点行测量，搜索 / 分支等通过 `scrollToMessageId` 精确跳转。
 - `useScroll` 提供顶部 / 底部按钮状态。新内容标记由 ChatArea 按源消息追加检测，独立于导航点数量；同一提问下继续追加工具 / AI 消息仍可提示，触底清除。
 
 ### 3.3 富文本渲染系统 (Rich Text Rendering System)
@@ -96,7 +93,7 @@
     - `llm_think` 节点：`isThinking = (status === "pending")`，控制思考中动画与折叠交互。
     - `vcp_tool` 节点：`isPending = (status === "pending" && !closed)`，控制工具执行中状态条。
   - 从 pending → stable 时由 `finalizePendingNodes` 自动清除 `isThinking` / `isPending`，让节点呈现「已完成」形态。
-- **更新节流**: 由 `useMarkdownAst` 的混合 `setTimeout` + `requestAnimationFrame` 批处理策略实现，默认 `throttleMs = 80`，可与 `StreamController` 的流式平滑化协同降低 CPU 负载。
+- **更新节流**: 由 `useMarkdownAst` 的 `requestAnimationFrame` 调度与补丁批处理实现，默认 `throttleMs = 80`，可与 `StreamController` 的流式平滑化协同降低 CPU 负载。
 - **特色功能**: 代码块沙箱（CodeMirror + IntersectionObserver 延迟初始化）、Mermaid 图表渲染、动态 CSS 样式与作用域隔离（`StyleNode` + `cssUtils`）、CDN 资源本地化、可交互按钮等。
 - **可交互按钮安全策略 (`<button>` 白名单)**: 由 [`ActionButtonNode.vue`](../../../rich-text-renderer/components/nodes/ActionButtonNode.vue) 实现，对 LLM 输出的 `<button>` 标签做严格收敛：
   - **操作白名单**: 仅允许 `action="send" | "input" | "copy"` 三种，其它取值不会触发任何行为（类型层面已收窄为这三种）。
@@ -142,37 +139,25 @@
 
 ## 5. 输入区域 (Input Area)
 
-输入区域 (`MessageInput`) 是用户指令的入口，由全局单例 [`useChatInputManager`](../../composables/input/useChatInputManager.ts) 管理。
+输入区域由 [MessageInput.vue](../../components/message-input/MessageInput.vue) 承载，正文默认使用 [ChatCodeMirrorEditor.vue](../../components/message-input/ChatCodeMirrorEditor.vue)，也可通过 `useNativeTextarea` 切换为 [ChatTextareaEditor.vue](../../components/message-input/ChatTextareaEditor.vue)。
 
-- **全局单例的初始化时机**: 通过 [`getOrCreateInstance("ChatInputManager", ...)`](../../composables/input/useChatInputManager.ts:18) 实现**进程级单例**，**首次调用 `useChatInputManager()` 时才懒创建**（不在应用启动时主动初始化），由首个调用方（通常是 `ChatArea` 或 `MessageInput` 组件的 `setup`）触发；后续主窗口、分离窗口、Agent 编辑器等任意调用方都拿到同一个实例，确保跨组件状态一致。
-- **草稿持久化的 Key 与作用域**: 使用单一全局 Key [`STORAGE_KEY = "llm-chat-input-draft"`](../../composables/input/useChatInputManager.ts:46)，**作用域为全局而非按会话**——切换会话不会切换草稿，所有会话共用同一份草稿。持久化结构 `ChatInputDraft` 包含 `text` / `attachments` / `temporaryModel` / `continuationModel` / `timestamp`，文本变化通过 `watch` 自动序列化写入 `localStorage`；这与"按会话隔离"的设计是有意取舍——便于跨会话粘贴未完成的草稿，但缺点是切换会话前需要手动清空或发送。
-- **跨窗口同步**: 通过 `registerSyncSource` 把 `inputText` / `attachments` / `temporaryModel` / `continuationModel` 注册到 [`useStateSyncEngine`](../../../../composables/useStateSyncEngine.ts)，本地修改自动通过 `useWindowSyncBus` 广播到所有窗口；远端状态变更时设置 `isApplyingSyncState` 标记避免循环回写。
-- **QuickActionSelector 在工具栏的位置**: **不在主输入框工具栏内**——`QuickActionSelector` 组件被复用于 ① Agent 编辑器的"快捷操作"绑定项（[`PersonalitySection.vue`](../../../agent-manager/components/agent-editor/sections/PersonalitySection.vue)）、② 全局聊天设置中的"全局关联快捷操作"项（[`settingsConfig.ts`](../../components/settings/settingsConfig.ts)）。在工具栏（[`MessageInputToolbar.vue`](../../components/message-input/MessageInputToolbar.vue)）中的入口是不同的呈现形式：① 顶部 `.quick-actions-bar` 平铺栏，按 Agent / Profile / Global 三层合并的 `activeActionSets` 平铺显示所有已激活的快捷操作按钮（支持按组分行展示，由 `groupQuickActionsBySet` 开关控制）；② "更多工具菜单"下拉中的"管理快捷操作"入口打开 `QuickActionManagerDialog`。**无折叠/收起策略**，全部按钮始终展示，依赖 `flex-wrap` 自然换行适配窄屏。
-- **外观服务**: 通过 `llmChat.registry.ts` 提供一个轻量级的外观，为其他工具（如 Agent）提供一个稳定的编程接口来与输入框交互。
-- **编辑器卸载竞态防护**: [`ChatCodeMirrorEditor.vue`](../../components/message-input/ChatCodeMirrorEditor.vue) 在 `onBeforeUnmount` 主动 `destroy()` 编辑器实例并置空引用，`isDestroyed` 标记使 `props.value` / `disabled` / 主题 / `placeholder` 等 watch 回调在卸载后短路，不对已销毁的 `EditorView` 执行 `dispatch`。
+- **状态与作用域**：[useChatInputManager](../../composables/input/useChatInputManager.ts) 在每个窗口进程内懒创建单例，按会话保存独立草稿。切换会话时保存当前草稿并加载目标草稿；各窗口通过同步通道交换状态。
+- **持久化**：[useChatInputDraftStorage](../../composables/storage/useChatInputDraftStorage.ts) 通过配置管理器保存 `{appConfigDir}/llm-chat/input-drafts.json`。草稿包含正文、真实附件、文本材料、Knowledge 引用、临时模型、续写模型和时间；剪贴板随同保存。旧 localStorage 草稿在迁移保存成功后清理。
+- **发送清理**：发送携带当前草稿快照，后台受理后仅清理已提交且随后未继续编辑的内容；保存失败时输入区显示重试入口。
+- **工具栏与面板**：[MessageInputToolbar.vue](../../components/message-input/MessageInputToolbar.vue) 提供输入设置、宏变量、会话、工具、Knowledge 和画布等操作，复用公共输入面板容器。快捷操作按 Agent、用户档案与全局绑定合并显示；管理入口打开快捷操作管理器。
+- **跨工具调用**：[llm-chat.registry.ts](../../llm-chat.registry.ts) 通过 [llmChatService](../../services/llmChatService.ts) 提供读写输入、附件与草稿的接口。
+- **编辑器生命周期**：CodeMirror 卸载时销毁实例并清理引用，后续 watch 跳过已销毁的编辑器。
 
 ## 6. 窗口分离与同步 (Detached Window & Sync)
 
--
+`llm-chat:chat-area` 注册整个 `ChatWorkspace`，输入区可单独分离。工作区外壳处理窗口拖动、分离和回收，正文保留消息交互与输入可见性判断。
 
-+`llm-chat:chat-area` 注册 `ChatWorkspace`。窗口根持有唯一 `useLlmChatSync`，通过 `WORKSPACE_UI` 共享参数标签的打开与选中状态，子会话标签按来源主会话分组，消费者保持 `autoPush: false`。`llm-chat:workspace-ui` 承接打开、关闭、激活、排序、起始页、展开、宽度和 PiP 移交动作；显式回收等待本窗口待受理动作及阅读定位。参数保存经 `llm-chat:parameters` 返回真实回执及已接受 Agent 投影，模型仅传目标、草稿和编辑基线。+
-
-`ChatArea` 支持被"拽出"成为独立的浮动窗口，以适应多任务场景。核心通信层为 [`useWindowSyncBus`](../../../../composables/useWindowSyncBus.ts)（全局单例），LLM Chat 业务侧的同步引擎为 [`useLlmChatSync`](../../composables/chat/useLlmChatSync.ts)。
-
-- **架构模式**: **主从架构 (Master-Slave)**。主窗口是状态的唯一真实来源，分离窗口只负责渲染与用户交互。
-- **`useWindowSyncBus` 的事件分类**: Bus 内部注册 **8 种 `WindowMessageType`**（定义在 [`types/window-sync.ts`](../../../../types/window-sync.ts)），严格分为两类：
-  - **状态广播类**: `handshake`（握手）/ `state-sync`（单字段状态同步）/ `state-sync-batch`（批量状态同步）/ `request-initial-state`（请求初始状态）/ `heartbeat`（心跳）/ `disconnect`（断开通知）—— 单向通知，不期待响应。
-  - **操作请求类**: `action-request`（操作请求）/ `action-response`（操作响应）—— 成对出现，分离窗口的"上行操作"通过这对消息走完整请求/响应链路。
-- **操作上行的请求格式与超时**:
-  - **请求格式**: [`requestAction<TParams, TResult>(action, params)`](../../../../composables/useWindowSyncBus.ts:592) 自动生成 `requestId`（`${windowLabel}-${timestamp}-${random}`）唯一标识；`ActionRequestPayload = { action, requestId, params }` 包装后通过 `tauriEmit("window-sync-message", ...)` 广播。
-  - **超时处理**: 调用方收到 `Promise`，**硬编码 10 秒超时**（[`useWindowSyncBus.ts:610-611`](../../../../composables/useWindowSyncBus.ts:610)）；主窗口收到请求后调用对应 `actionHandler(params)` 处理，结果通过 `action-response` 携带 `requestId` 回传；调用方根据 `requestId` 匹配 Promise 并 `resolve(result)`，超时则 `reject(new Error("操作请求超时: ${action}"))`。
-  - **典型上行操作**: `llm-chat:send-message` / `llm-chat:create-branch` / `llm-chat:update-agent` / `llm-chat:open-agent-settings` / `llm-chat:open-quick-action-manager` 等。
-- **流式同步**：生成期间会话详情暂停深度监听，由正文 / reasoning 绝对偏移增量与 2 秒完整检查点驱动；活跃叶变化和生成结束补完整快照。分离组件的 `useLlmChatStateConsumer` 持有流增量接收器，协调重叠范围、落后快照及尚未收到节点的增量；最终完成态以主窗口快照为准。接收器的展示副本与同步引擎的原始快照分离，工具正文及时写入消费窗口节点。
-- **窗口关闭时的资源清理**:
-  - **业务层清理**: [`useLlmChatSync`](../../composables/chat/useLlmChatSync.ts) 通过 `onUnmounted` 钩子清理所有注册的同步引擎（`stateEngines.forEach(e => e.cleanup())`）；额外提供 `hasDownstreamWindows` computed，当下游窗口数量归零时自动调用 `cleanup()` 释放未使用的引擎，避免常驻无意义订阅。每轮初始化拥有独立 effect scope，发送状态及窗口数量监听随该轮一起停止；生成中打开分离窗口立即采用流式同步间隔。同步引擎清理会取消防抖任务并关闭后续推送。
-  - **总线层清理**: `WindowSyncBus.cleanup()` 停止心跳定时器（`clearInterval(heartbeatInterval)`）、清空所有 `messageHandlers` / `actionHandlers` / `connectionHandlers` / `initialStateRequestHandlers`、调用 `eventUnlisteners.forEach(fn => fn())` 注销所有 Tauri 事件监听器；连接状态映射 `connectedWindows` 重置为空。
-  - **会话状态回收**: 由于状态仅在主窗口持久化，分离窗口关闭不会丢失任何对话数据；分离窗口本地仅缓存广播来的 Store 快照，关闭即销毁。
-- **UI 适配**: 分离模式下，`ChatWorkspace` 调整整体外壳样式（如圆角、阴影、壁纸背景），并显示窗口调整手柄（详见第 1 节分离层样式描述）。
+- **后台内容**：会话仓储、生成、分支调度、取消和工具审批由共享 Bun 后台持有。窗口观察后台快照及增量，关闭观察窗口后已受理生成继续执行。内容、角色与档案的保存边界见[数据持久化](./data-persistence.md)。
+- **窗口投影**：[useLlmChatSync](../../composables/chat/useLlmChatSync.ts) 与 [useLlmChatStateConsumer](../../composables/ui/useLlmChatStateConsumer.ts) 交换会话、角色、设置和工作区 UI 投影。[useWindowSyncBus](../../../../composables/useWindowSyncBus.ts) 提供握手、状态广播和操作请求／响应。窗口操作代理与后台命令分别沿各自通道取得结果。
+- **功能区**：`WORKSPACE_UI` 共享参数标签与子会话标签状态，`llm-chat:workspace-ui` 代理打开、关闭、选中、排序、宽度和 PiP 移交等操作。参数保存经 `llm-chat:parameters` 返回接受回执和 Agent 投影。
+- **流式投影**：正文与思考增量配合完整检查点更新窗口。接收器协调绝对偏移、重叠范围、落后快照和节点尚未到达的增量；后台终态决定生成结果。
+- **阅读与草稿**：阅读分支按窗口保存；输入草稿按会话隔离并跨窗同步。内容命令返回时保留可用阅读位置，创建新分支的窗口定位新节点。
+- **清理**：同步引擎、effect scope、事件监听和待推送任务随所属窗口或观察者释放；后台任务的主动停止使用取消命令。
 
 ## 7. 核心交互 (Core Interactions)
 
@@ -180,20 +165,20 @@
 
 ### 7.1 临时模型切换 (Temporary Model Switch)
 
-- **覆盖范围**: **仅作用于本次发送 / 本次重新生成 / 本次工具重解析**，**不会**修改 Agent 配置或会话默认模型。底层通过 `useChatInputManager.temporaryModel` (`Ref<ModelIdentifier | null>`) 承载，在 [`useChatHandler`](../../composables/chat/useChatHandler.ts:118)、[`useChatExecutor`](../../composables/chat/useChatExecutor.ts:298)、[`MessageMenubar`](../../components/message/MessageMenubar.vue:169) 等多处统一作为 `options.temporaryModel` 注入，临时覆盖 `agentConfig.profileId` / `agentConfig.modelId`。
+- **覆盖范围**：输入管理器保存 `temporaryModel`，发送与消息重试入口将其作为显式选项提交给 [`sessionGenerationManager`](../../stores/session/sessionGenerationManager.ts)。后台按本次请求解析模型覆盖，Agent 保存配置保持原值。
 - **粘性持续**: `temporaryModel` 一旦设置会**持续保留到用户主动清除**（点击工具栏 X 按钮触发 `clearTemporaryModel`），不会在单次发送后自动重置；这是有意设计——支持"连续多轮用 GPT-4 临时验证"的工作流。同时 `temporaryModel` 也被持久化到 `ChatInputDraft` 并跨窗口同步（详见第 5 节）。
-- **UI 反馈**: 工具栏右侧通过 [`temporary-model-indicator`](../../components/message-input/MessageInputToolbar.vue:854) 胶囊标签展示 `@图标 + 模型名 + X 清除按钮`，悬停 Tooltip 显示完整 `渠道名 · 模型名`；标签使用 `rgba(--el-color-primary-rgb, 0.1)` 主题色背景与边框（与续写模型的橙色 `--el-color-warning` 区分）。Token 预览（[`useChatInputTokenPreview`](../../composables/input/useChatInputTokenPreview.ts)）也会优先使用 `temporaryModel.modelId` 计算预览 Token 数。**没有专门的 Toast 提示**——状态由胶囊标签持续可视化，避免重复打扰用户。
+- **UI 反馈**: 工具栏右侧通过 [`temporary-model-indicator`](../../components/message-input/MessageInputToolbar.vue) 胶囊标签展示 `@图标 + 模型名 + X 清除按钮`，悬停 Tooltip 显示完整 `渠道名 · 模型名`；标签使用 `rgba(--el-color-primary-rgb, 0.1)` 主题色背景与边框（与续写模型的橙色 `--el-color-warning` 区分）。Token 预览（[`useChatInputTokenPreview`](../../composables/input/useChatInputTokenPreview.ts)）也会优先使用 `temporaryModel.modelId` 计算预览 Token 数。**没有专门的 Toast 提示**——状态由胶囊标签持续可视化，避免重复打扰用户。
 
 ### 7.2 从编辑创建分支 (Branch from Edit)
 
-- **入口**: 用户编辑消息后，编辑器底部"保存到新分支"按钮触发 [`save-to-branch`](../../components/message/MessageList.vue:851) 事件，最终调用 `store.createBranchFromEdit(msgId, newContent, attachments)`。
-- **实现路径**: **不复用 `useBranchManager.createBranch`**（后者仅创建空白分支节点）。实际由 [`useGraphActions.createBranchFromEdit`](../../composables/visualization/useGraphActions.ts:515) 内部调用 [`useNodeManager.createBranchFromEdit`](../../composables/session/useNodeManager.ts:1075) 完成——后者会**保留源节点角色**（user 编辑得到 user 分支，assistant 编辑得到 assistant 分支）+ **直接附带新内容与附件**（无需事后再调 `editMessage`），等同于 "createBranch + editMessage" 的原子化合并版本。
-- **历史与持久化**: 写入历史栈使用专属 `BRANCH_CREATE_FROM_EDIT` 标签，与普通 `BRANCH_CREATE` 区分；新节点写入后调用 `nodeManager.updateActiveLeaf` 切换为活跃叶节点，并自动重算 Token + 持久化。
+- **入口**: 用户编辑消息后，编辑器底部"保存到新分支"按钮触发 [`save-to-branch`](../../components/message/MessageList.vue) 事件，最终调用 `store.createBranchFromEdit(msgId, newContent, attachments)`。
+- **实现路径**：[`useGraphActions.createBranchFromEdit`](../../composables/visualization/useGraphActions.ts) 提交 `branchFromEdit` 树命令，后台建立新兄弟节点并保留源节点及子树。窗口收到接受结果后选择新分支；新节点角色默认沿用源消息。
+- **历史与持久化**: 写入历史栈使用专属 `BRANCH_CREATE_FROM_EDIT` 标签，与普通 `BRANCH_CREATE` 区分；内容与历史由后台事务保存，发起窗口按接受结果选择新分支，内容变更后的 Token 缓存重新计算。
 
 ### 7.3 输入草稿剪切与粘贴 (Draft Cut & Paste)
 
 - **跨会话复用**: 系统支持在不同会话间剪切和粘贴输入草稿。通过全局草稿剪贴板，用户可一键将当前会话的输入框文本、附件及临时模型配置剪切并粘贴到另一个会话中。
-- **状态同步与持久化**: 草稿剪贴板状态同步至 `localStorage` 和跨窗口状态，确保存久化与多窗口间的一致性。
+- **状态同步与持久化**: 草稿剪贴板随 `input-drafts.json` 保存，并通过输入同步通道更新其他窗口。
 
 ### 7.4 面板尺寸调整 (Resizable Panels)
 
@@ -222,7 +207,7 @@
 
 共享身份依据角色作者、模型渠道、来源和相邻父链；工具还需匹配请求归属。分组表达展示连续性，执行与持久化继续以原消息节点工作。组首按“显示消息状态”设置展示活动成员的状态，身份取自组首消息。`MessageContent` 的错误与空回复诊断、工具审批继续保留在原消息处。
 
-`MessageStatistics` 提供普通统计展示；组尾汇总字数，默认显示最近一次有请求用量或性能记录的消息；没有请求统计时显示最后一段可用数据。展开后可查看逐段明细。跨请求用量累计需要额外的请求归属与覆盖率证据。组首尾、活动状态与组尾显示统计参与高度缓存失效，正文实例在布局切换时保持稳定。完整设计及首版取舍见[消息列表 UI 架构方案](../Plan/message-list-ui-architecture-proposal.md)。
+`MessageStatistics` 提供普通统计展示；组尾汇总字数，默认显示最近一次有请求用量或性能记录的消息；没有请求统计时显示最后一段可用数据。展开后可查看逐段明细。跨请求用量累计需要额外的请求归属与覆盖率证据。组首尾、活动状态与组尾显示统计参与高度缓存失效，正文实例在布局切换时保持稳定。过程整体折叠与跨请求用量累计按实际需求另行评估。
 
 ### 8.2 多维度对齐策略
 
@@ -267,9 +252,9 @@
 
 右对齐场景下，系统对以下三个具体位置自动应用 `row-reverse`，确保所有元素都贴向气泡右侧边界：
 
-- **消息头部** (`.message-header:not(.external-header)`): `flex-direction: row-reverse` + `.header-left` 也 `row-reverse`；同时反转 `.header-right` 的 `margin-left: auto` 为 `margin-right: auto`，并把 `.message-info` 改为 `align-items: flex-end; text-align: right`，保证名字行右对齐（[`MessageList.vue:1166-1197`](../../components/message/MessageList.vue:1166)）。
-- **工具调用** (`.tool-call-message`): 整条 `flex-direction: row-reverse` 让装饰条 `.tool-bar` 贴到气泡右侧；内部 `.tool-header` + `.tool-header .header-left` 也跟随 `row-reverse`（[`MessageList.vue:1199-1216`](../../components/message/MessageList.vue:1199)）。
-- **错误提示** (`.message-meta .error-info`): 内部按钮与文本通过 `flex-direction: row-reverse` + `text-align: right` 镜像（[`MessageList.vue:1243-1248`](../../components/message/MessageList.vue:1243)）。
+- **消息头部** (`.message-header:not(.external-header)`): `flex-direction: row-reverse` + `.header-left` 也 `row-reverse`；同时反转 `.header-right` 的 `margin-left: auto` 为 `margin-right: auto`，并把 `.message-info` 改为 `align-items: flex-end; text-align: right`，保证名字行右对齐（[`MessageList.vue`](../../components/message/MessageList.vue)）。
+- **工具调用** (`.tool-call-message`): 整条 `flex-direction: row-reverse` 让装饰条 `.tool-bar` 贴到气泡右侧；内部 `.tool-header` + `.tool-header .header-left` 也跟随 `row-reverse`（[`MessageList.vue`](../../components/message/MessageList.vue)）。
+- **错误提示** (`.message-meta .error-info`): 内部按钮与文本通过 `flex-direction: row-reverse` + `text-align: right` 镜像（[`MessageList.vue`](../../components/message/MessageList.vue)）。
 - **特例**: 外置 header (`.external-header`) 使用 column 布局（名字在上、操作在下），**不应用 row-reverse**——否则会被错误翻转为 column-reverse；改为通过 `align-self: flex-end` 控制对齐。
 
 ### 8.8 样式驱动架构（`bubbleLayoutVars` 字段映射表）

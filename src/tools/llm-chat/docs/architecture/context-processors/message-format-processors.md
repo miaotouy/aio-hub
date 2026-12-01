@@ -66,7 +66,7 @@
 
 ## 维护注意事项
 
-- 合并时只把多模态内容中的文本部分拼接成字符串，但会保留所有 `_attachments`，让 `asset-resolver` 后续仍能处理附件。
+- 合并通过共享有序内容函数保留正文、思考及多模态部分，同时维护来源和 `_attachments`；原生工具交换及推理回放按各规则的保护条件处理。
 - 如果目标模型不支持 system，应开启 `post:convert-system-to-user`，通常在 system 合并之后执行。
 - `ensureAlternatingRoles` 只处理 user 和 assistant 连续，不会主动处理 system；需要与前面的 system 转换规则搭配。
 - 子处理器优先级 `810-840` 用于配置展示和概念排序，不参与实际管道执行。

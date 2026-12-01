@@ -47,8 +47,8 @@
 - 通过服务端 chunk ID 区分模型生成、工具批次和分隔阶段。
 - 新批次正文完整保留，包括外层角色围栏；旧工具 chunk 清除其外层 user 围栏。
 - 模型自己写出的标签示例留在模型段，AIO 的该分段器没有复刻 VCP 的通用角色标签解析器。
-- [`useSingleNodeExecutor.ts`](../../composables/chat/useSingleNodeExecutor.ts:428) 保存请求关联、段类型、上游响应 ID 等信息；现有 `metadata.vcpResponse` 没有服务端权威历史正文。
-- [`session-loader.ts`](../../core/context-processors/session-loader.ts:295) 在组装历史时将 VCP tool 节点转为 user，正文取 `node.content`。
+- [`single-node-executor.ts`](../../../../backend/chat/execution/single-node-executor.ts) 保存请求关联、段类型、上游响应 ID 等信息；现有 `metadata.vcpResponse` 没有服务端权威历史正文。
+- [`session-loader.ts`](../../../../backend/chat/pipeline/processors/session-loader.ts) 在组装历史时将 VCP tool 节点转为 user，正文取 `node.content`。
 
 因此，将 UI 工具节点改成其它角色，或复制一份 `roleDivider.js` 到客户端，都无法补齐缺失的真实工具结果。
 

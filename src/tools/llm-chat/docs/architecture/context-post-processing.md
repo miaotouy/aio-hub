@@ -23,7 +23,7 @@
 
 ## 3. 配置入口与数据结构 (Configuration)
 
-用户/Agent 配置入口为 [`LlmParameters.contextPostProcessing.rules`](../../types/llm.ts:211)，结构为 `ContextPostProcessRule[]`：
+用户/Agent 配置入口为 [`LlmParameters.contextPostProcessing.rules`](../../../../shared/chat/llm.ts)，结构为 `ContextPostProcessRule[]`：
 
 ```ts
 interface ContextPostProcessRule {
@@ -34,7 +34,7 @@ interface ContextPostProcessRule {
 ```
 
 - 每条子规则的可选字段由 [`AvailableFormatters`](../../../../shared/chat/pipeline/formatter-catalogue.ts) 中各处理器的 `configFields` 声明，例如 `merge-*` 系列支持 `separator`，`ensure-alternating-roles` 支持两个占位符；缺省时回落到 [`DEFAULT_SEPARATOR`](../../../../shared/chat/pipeline/formatter-catalogue.ts) 等常量。
-- 模型侧可通过 [`LlmModelInfo.defaultPostProcessingRules`](../../types/llm.ts:1) 给出兼容默认值，并支持两种历史格式：纯 ID 数组（旧）会在运行时被自动升级为 `{ type, enabled: true }`，新格式则是完整的 `ContextPostProcessRule[]`，兼容逻辑见 [`message-format-processors.ts`](../../../../backend/chat/pipeline/processors/message-format-processors.ts)。
+- 模型侧可通过 [`LlmModelInfo.defaultPostProcessingRules`](../../../../types/llm-profiles.ts) 给出兼容默认值，并支持两种历史格式：纯 ID 数组（旧）会在运行时被自动升级为 `{ type, enabled: true }`，新格式则是完整的 `ContextPostProcessRule[]`，兼容逻辑见 [`message-format-processors.ts`](../../../../backend/chat/pipeline/processors/message-format-processors.ts)。
 
 ## 4. 启用优先级合并 (Rule Merge Priority)
 

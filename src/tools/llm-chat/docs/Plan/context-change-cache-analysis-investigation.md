@@ -16,13 +16,15 @@
 
 本地公共前缀描述输入相似程度。服务端缓存命中还受渠道能力、缓存配置与有效期影响，界面分别呈现结构变化和实际读写量。自动优化安排在 [动静分离方案](./context-cache-auto-optimization-investigation.md) 中。
 
-## 2. 现有代码与采集边界
+## 2. 调研时的代码与采集边界
+
+以下行为与缺口记录于 2026-10-29；链接指向迁移后的对应执行入口，现行实现见 §9、§10 及[上下文轨迹](../architecture/context-trajectory.md)。
 
 | 入口                                                                                                                                                | 当前行为 / 缺口                                                                                   | 接入动作                                                                         |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | [`anthropic-messages.ts`](../../../../../packages/llm-core/src/providers/anthropic-messages.ts)                                                     | 非流式 `parseAnthropicUsage()` 与流式 `mergeUsage()` 只用 `input_tokens` 计算总输入，遗漏缓存写入 | 两条路径统一缓存读写及总输入口径，保留字段是否上报的事实                         |
-| [`useChatResponseHandler.ts`](../../composables/chat/useChatResponseHandler.ts)                                                                     | `validateAndFixUsage()` 在 Usage 缺失或全零且有输出时用本地结果覆盖                               | 覆写前保存上游 Usage，估算结果独立存储                                           |
-| [`useSingleNodeExecutor.ts`](../../composables/chat/useSingleNodeExecutor.ts)                                                                       | 掌握管道来源和助手节点，外层重试沿用节点 `requestId`；此时消息尚未完成 Provider 转换              | 提供来源账本及业务关联，每次发送尝试独立标识                                     |
+| [`useChatResponseHandler.ts`](../../../../backend/chat/execution/response-handler.ts)                                                                     | `validateAndFixUsage()` 在 Usage 缺失或全零且有输出时用本地结果覆盖                               | 覆写前保存上游 Usage，估算结果独立存储                                           |
+| [`useSingleNodeExecutor.ts`](../../../../backend/chat/execution/single-node-executor.ts)                                                                       | 掌握管道来源和助手节点，外层重试沿用节点 `requestId`；此时消息尚未完成 Provider 转换              | 提供来源账本及业务关联，每次发送尝试独立标识                                     |
 | [`useLlmRequest.ts`](../../../../composables/useLlmRequest.ts)                                                                                      | 解析实际执行路由、能力过滤并分发适配器                                                            | 传递实际路由和采集观察者，组合已有观察者回调                                     |
 | [`TransportObserver`](../../../../../packages/llm-core/src/types/transport.ts) 与 [`executor.ts`](../../../../../packages/llm-core/src/executor.ts) | 已有 `onRequest`、响应、流块与错误观察接口；Provider 构造 `WireRequest` 后发送                    | 复用 `transportObserver` 采集最终请求体投影，将其与本次尝试、解码后的 Usage 关联 |
 | [`MacroProcessor.ts`](../../macro-engine/MacroProcessor.ts)                                                                                         | 宏执行摘要仅输出到 debug 日志                                                                     | 增加可选收集回调，按来源与宏出现次序记录摘要                                     |

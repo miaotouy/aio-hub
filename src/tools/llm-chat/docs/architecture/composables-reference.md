@@ -1,11 +1,11 @@
 # 核心逻辑参考 (Composables Reference)
 
-`llm-chat` 把核心业务逻辑封装在多个 Composables 中，遵循单一职责原则。下文按职责域分组列出主要模块。
+窗口 Composables 负责交互、草稿与后台投影；生成、持久化和请求上下文由 Bun 后台执行。下文按职责列出维护入口（2026-12-01 核对相关迁移）。
 
 ## 1. 树形对话管理
 
 - **`useNodeManager`**: **树的底层操作者**。提供原子级别的节点操作功能（创建、删除、获取路径、嫁接子树、单点移动等）。
-- **`useBranchManager`**: **用户的直接交互层**。基于 `useNodeManager`，提供面向用户操作的高级功能（切换分支、编辑消息、创建分支等）。
+- **`useBranchManager`**：窗口阅读导航，负责分支切换与选择记忆。编辑、复制、移动和嫁接由 `useGraphActions` 提交后台树命令。
 
 ## 2. 对话处理核心
 
@@ -26,12 +26,12 @@
 
 正则管道在请求阶段的处理逻辑已统一并入上下文管道处理器，不再通过独立的 composable 暴露给业务层。详见 [`chat-regex-pipeline.md`](./chat-regex-pipeline.md)。
 
-- **`regexProcessor`** ([`core/context-processors/regex-processor.ts`](../../core/context-processors/regex-processor.ts)): **正则管道处理器**。作为 `ContextProcessor` 注册到统一上下文管道（id 为 `primary:regex-processor`，priority 200）。内部完成 Global → Agent → User 三层 `ChatRegexConfig` 的合并、按预设 `priority` 和规则 `order` 排序、按消息角色 (`targetRoles`) 与深度 (`depthRange`) 过滤，并使用 `parseRegexString` 解析与 UI 测试一致的正则语法后对每条消息执行替换。处理结果与日志统一写回 `PipelineContext`。
-- **工具函数 ([`utils/chatRegexUtils.ts`](../../utils/chatRegexUtils.ts))**: 为 `regexProcessor`、渲染阶段以及正则管理 UI 提供共享的纯函数能力，主要导出包括：
+- **`regexProcessor`** ([`backend/chat/pipeline/processors/regex-processor.ts`](../../../../backend/chat/pipeline/processors/regex-processor.ts)): **请求正则处理器**。作为 `ContextProcessor` 注册到统一上下文管道（id 为 `primary:regex-processor`，priority 200）。合并 Global、Agent、User 三层 `ChatRegexConfig`，按预设 `priority` 和规则 `order` 排序，再按角色和深度过滤，通过共享正则解析与正文编辑区间执行替换。结果与日志写回 `PipelineContext`。
+- **工具函数 ([`utils/chatRegexUtils.ts`](../../utils/chatRegexUtils.ts))**: 为渲染阶段和正则管理 UI 提供规则解析、应用与导入能力，主要导出包括：
   - `resolveRawRules` / `collectRulesForPipeline`: 从多个 `ChatRegexConfig` 中按阶段收集已启用规则并完成排序。
   - `filterRulesByRole` / `filterRulesByDepth`: 按消息角色与深度过滤规则。
   - `resolveRulesForMessage`: 一次性完成「收集 + 角色过滤 + 深度过滤」的复合解析。
-  - `processRulesWithMacros`: 在应用前对规则的 `replacement` 等字段进行宏预处理。
+  - `processRulesWithMacros`: 在规则副本上按替换模式处理 `regex` 和 `trimStrings` 中的宏。
   - `applyRegexRules`: 将一组规则按顺序应用到文本内容上，返回替换后的结果。
   - `parseRegexString`: 解析形如 `/pattern/flags` 的字符串，统一前端正则语法。
   - `executeReplacementScript` / `scanScriptForRisks` / `clearScriptCache`: 脚本式替换的执行、风险扫描与缓存控制。
@@ -40,14 +40,14 @@
 ## 5. 附件与输入管理
 
 - **`useAttachmentManager`**: **附件的完整管理者**。负责附件的添加、移除、验证、去重和状态追踪。`addAttachments(paths, { notify })` 支持静默模式：批量路径转换等场景关闭逐条浮动提示，由调用方汇总成功/失败数量后统一反馈。
-- **`useChatInputManager`**: **全局输入状态管理器**。处理输入框文本和附件的跨窗口同步与持久化。
+- **`useChatInputManager`**: **会话草稿管理器**。处理正文、附件、文本材料和模型选择的按会话保存与跨窗口同步。
 - **`useTranscriptionManager`**: **转写业务协调者**。
   - 它是对 `transcriptionRegistry` 的本地封装，处理 `llm-chat` 特有的转写逻辑。
   - **同步配置**: 负责将聊天设置中的转写偏好同步给全局转写引擎。
   - **自动触发**: 监听附件导入事件，根据策略自动发起转写任务。
   - **等待机制**: 实现 `ensureTranscriptions`，在发送消息前确保所有必要的转写任务已完成。
   - **预览边界**: 上下文统计和分析沿用标准管线读取现有转写结果，预览阶段只观察当前状态。任务补建与等待由发送和显式转写操作负责；转写完成后的发送内容与 Token 统计可能更新。 自动统计按下一次发送所用的模型计算（临时选择优先，其次为当前智能体模型），消息分析器沿用目标节点的历史模型。自动统计通过 `purpose: "statistics"` 传递至管线，资产解析器延后媒体二进制物化，沿用最终媒体类型的空消息占位文字并保留附件元数据；有延后媒体的结果标记为估算。分析器默认构建完整请求。
-- **`utils/transcriptionRetryPolicy.ts`**: **转写重试与降级策略**。提供 `shouldAutoCreateTranscriptionTask`（仅 `none` 状态允许自动补建任务）与 `shouldUseFailedTranscriptionFallback`（模型依赖转写而任务已失败时降级为文本占位），由 `useTranscriptionManager` 与 `attachment-resolver` 共享。
+- **[`shared/chat/transcription-retry-policy.ts`](../../../../shared/chat/transcription-retry-policy.ts)**: **转写重试与降级策略**。提供 `shouldAutoCreateTranscriptionTask`（仅 `none` 状态允许自动补建任务）与 `shouldUseFailedTranscriptionFallback`（模型依赖转写而任务已失败时降级为文本占位），由 `useTranscriptionManager` 与 `attachment-resolver` 共享。
 
 ## 6. 会话、工具与同步
 
@@ -79,6 +79,8 @@
 
 ## 9. 导出管理
 
+消息工具栏按打开状态挂载分支导出弹窗，关闭时销毁实例并停止预览监听；后台预览随选项变化或关闭释放。
+
 - **`backend-chat-output-client`**：截图编码后的 PNG、虚拟附件当前草稿和正则预设 JSON 共用同机暂存与持久保存客户端。内容在用户操作时固定，路径选择及编辑继续留在窗口；后台受理后接管输入、轻量原子发布与最终释放。损坏诊断直接提交目标路径，由后台会话仓储生成报告。单份内容上限 64 MiB；回执丢失时查回原操作，确认未受理才清理窗口暂存。
 
 - **`branchExportClient`**：分支导出的预览、释放与持久保存客户端。预览只提交保存态会话／Agent 引用及选项，后台取得预设与上下文处理结果，并读取附件；窗口切换选项或关闭时释放旧预览。`shared/chat/branch-reading.ts` 保存三格式排版、范围与角色筛选契约。后台预览缓存最多 8 项／128 MiB，单项上限 64 MiB，保留 10 分钟；正式受理时按任务身份持有缓存，受理失败、调用前取消及执行排空均释放占用，发布结果只含路径与字节数。预览过期时重新生成，已接受任务跨窗口刷新继续。
@@ -98,51 +100,15 @@
 
 ## 11. 渲染引擎集成
 
-富文本渲染引擎是一个**独立模块** [`src/tools/rich-text-renderer/`](../../../rich-text-renderer/)，详细内部架构见其自带的 [`ARCHITECTURE.md`](../../../rich-text-renderer/ARCHITECTURE.md)。本节聚焦 `llm-chat` 侧的**集成契约**：入口组件的 props、AST/Patch 类型来源、流式更新节流策略，以及代码块 / Mermaid / StyleNode 等关键节点的隔离机制。
+消息正文由 [MessageContent.vue](../../components/message/MessageContent.vue) 按有序内容块组织，并交给独立的 [RichTextRenderer.vue](../../../rich-text-renderer/RichTextRenderer.vue) 呈现。渲染器的解析、补丁、Worker、显示回收和交互节点统一见其 [ARCHITECTURE.md](../../../rich-text-renderer/ARCHITECTURE.md)。
 
-### 11.1 `RichTextRenderer` 入口 props
+- **类型**：`AstNode`、`Patch`、`StreamSource`、样式和思考规则来自 [shared/rich-text/types.ts](../../../../shared/rich-text/types.ts)。
+- **聊天配置**：角色和用户档案提供思考规则、富文本样式及交互偏好；显示正则使用派生内容，原文继续用于编辑与保存。
+- **流式输入**：正文与思考按有序块分别接入流源，协议调用和工具回执保留自己的呈现入口。`useMarkdownAst` 负责补丁批处理，平滑输出由渲染器配置控制。
+- **阅读范围**：列表的行测高与正文挂载通过共享阅读区协调，屏外保留可复用的占位与状态；截图按导出选区准备完整正文。
+- **交互边界**：资产解析、HTML 预览、样式和按钮沿用渲染器的专门入口。聊天按钮通过工具注册服务提交业务操作，能力与限制见 [ChatArea UI](./chat-area-ui.md#33-富文本渲染系统-rich-text-rendering-system)。
 
-[`RichTextRenderer.vue`](../../../rich-text-renderer/RichTextRenderer.vue) 同时支持「静态 content + isStreaming」与「订阅 streamSource」两种数据接入方式，关键 props 按用途分为以下几组：
-
-- **内容输入**：`content?: string`（静态文本，默认与流式互斥）、`streamSource?: StreamSource`（可订阅的流数据源，存在时优先于 content）、`isStreaming?: boolean`（流式标记，控制思考块闭合、待定区呈现等行为，默认 false）。
-- **解析与样式**：`version: RendererVersion`（默认 `V2_CUSTOM_PARSER`）、`llmThinkRules: LlmThinkRule[]`（识别 `<think>` / `<thinking>` 等思考标签的规则集，默认含 `standard-think`）、`styleOptions: RichTextRendererStyleOptions`（一组 CSS 变量映射，会被合成到 `cssVariables` 并作为根元素 style）、`regexRules: ChatRegexRule[]`（渲染阶段正则规则，在解析前对 content / buffer 应用 [`applyRegexRules`](../../utils/chatRegexUtils.ts)）。
-- **资产与协议**：`resolveAsset?: (content: string) => string`（资产路径解析钩子，AST 模式下只对纯渲染器全局生效，AST 模式由 `ImageNode` 等具体节点按需调用以避免对 `agent-asset://` 链接的二次编码）、`allowDangerousHtml?: boolean`（是否允许危险 HTML 标签）、`allowExternalScripts?: boolean`（是否允许加载外部脚本/样式）、`enableCdnLocalizer?: boolean`（CDN 资源本地化）。
-- **节流与性能**：`throttleMs?: number`（默认 80ms，传递给 `useMarkdownAst` 作为 patch flush 间隔上限）、`throttleEnabled?: boolean`（默认 true，关闭后 patch 立即应用，仍受 rAF 调度约束）、`smoothingEnabled?: boolean`（默认 true，启用 `StreamController` 对流式 chunk 做"打字机平滑"输出）、`safetyGuardEnabled?: boolean`（默认 true，启用解析器与 AST 状态的硬上限保护）、`verboseLogging?: boolean`（默认 false，启用后会刷屏打印解析/patch 调试日志）。
-- **节点行为**：`defaultRenderHtml?: boolean`（自动预览完整 HTML 页面 / SVG）、`seamlessMode?: boolean`（HTML 预览无边框模式）、`defaultCodeBlockExpanded?: boolean`（代码块默认展开）、`defaultToolCallCollapsed?: boolean`（VCP 工具调用默认折叠）、`shouldFreeze?: boolean`（HTML 预览冻结，配合长会话节流）、`showTokenCount?: boolean`（在代码块头部展示 Token 数）、`enableEnterAnimation?: boolean`（节点进入动画）、`generationMeta?: any`（携带 modelId 等信息供 Token 估算使用）。
-
-### 11.2 AST 节点与 Patch 指令的类型来源
-
-渲染器维护两套独立的类型族，分别用于「解析中间产物」与「渲染状态树」，需要区分以避免混淆。
-
-- **Token 类型**（[`parser/types.ts`](../../../rich-text-renderer/parser/types.ts)）：`CustomParser` 内部的 25+ 种联合 Token（如 `text` / `newline` / `html_open` / `html_close` / `strong_delimiter` / `triple_delimiter` / `code_fence` / `katex_block` / `vcp_tool` / `vcp_role` / `vcp_daily_note` 等），**仅用于解析阶段**，外部不接触。
-- **AST 节点类型**（[`types.ts` 的 `AstNode` 联合类型](../../../rich-text-renderer/types.ts:374)）：是 patch / diff / 渲染层共同消费的稳定结构，包含 30+ 种节点。按类别划分：
-  - **内联节点**：`text` / `strong` / `em` / `strikethrough` / `quote` / `inline_code` / `link` / `html_inline` / `hard_break` / `generic_html` / `katex_inline`。
-  - **基础块级节点**：`paragraph` / `heading` / `code_block` / `mermaid` / `list` / `list_item` / `image` / `video` / `audio` / `blockquote` / `alert` / `hr` / `html_block` / `table` / `table_row` / `table_cell` / `katex_block`。
-  - **专属扩展节点**：`llm_think`（LLM 思考块）、`action_button`（可交互按钮）、`session_variable`（`<svar>` 标签可视化）、`vcp_tool`（VCP 工具调用块）、`vcp_role`（VCP 角色分割块）、`vcp_daily_note`（VCP 日记块）。
-- **Patch 指令类型**（[`types.ts` 的 `Patch` 联合类型](../../../rich-text-renderer/types.ts:588)）：[`useMarkdownAst.applyPatches`](../../../rich-text-renderer/composables/useMarkdownAst.ts:289) 可识别的 8 种指令——`text-append`（追加文本，会被自动合并）、`set-prop`（设置节点属性）、`replace-node`（整体替换单个节点）、`insert-after` / `insert-before`（在指定节点前后插入新节点，支持递归到子节点查找）、`remove-node`（删除节点）、`replace-children-range`（替换指定父节点的子节点区段）、`replace-root`（替换整个根节点列表）。
-
-### 11.3 流式更新节流策略
-
-[`useMarkdownAst`](../../../rich-text-renderer/composables/useMarkdownAst.ts) 的核心调度循环：
-
-- **核心调度循环基于 `requestAnimationFrame`** 实现，由 [`throttleTick`](../../../rich-text-renderer/composables/useMarkdownAst.ts:362) 在每帧检查 `performance.now() - lastFlushTime` 是否达到 `throttleMs`（默认 32ms，`RichTextRenderer` 传入 80ms）；未到时间则 `requestAnimationFrame(throttleTick)` 继续等下一帧，到时间或禁用节流时立即 `flushPatches()`。代码中保留的 `timeoutHandle` 字段是历史兼容残留，**实际调度只走 rAF**，不存在真正的"setTimeout + rAF 混合"实现。
-- **三道安全护栏**保证极端场景下不卡死：
-  - `MAX_QUEUE_SIZE = 1000`：[`enqueuePatch`](../../../rich-text-renderer/composables/useMarkdownAst.ts:403) 入队后若队列超过 1000 条立即同步 flush，避免单帧批处理过载。
-  - `MAX_RAF_RETRIES = 1000`：单次未触达节流间隔的 rAF 重试上限，超出后强制 flush，防止"rAF 持续 < 16ms 节流间隔却跑不满"的死循环。
-  - `MAX_TOTAL_NODES = 10_000_000`：每次 flush 后检查 `nodeMap.size`，触发上限调用 [`emergencyShutdown()`](../../../rich-text-renderer/composables/useMarkdownAst.ts:435) 进入降级，清空队列与 rAF 句柄，停止接受新 patch（但保留已渲染内容）。
-- **`text-append` 合并优化**：flush 前 [`coalesceTextAppends`](../../../rich-text-renderer/composables/useMarkdownAst.ts:60) 会把连续命中同一节点 ID 的 text-append 指令合成一条，减少递归遍历次数。
-- **不可变更新**：[`applySinglePatch`](../../../rich-text-renderer/composables/useMarkdownAst.ts:101) 全部走 `nodes.map(...)` + 浅拷贝路径，引用未变的子树直接复用，触发 `shallowRef` 比较跳过即可阻止下游 Vue 组件重渲染。
-- **`dispose()`** 在 `onBeforeUnmount` 时主动清空 `ast.value` / `nodeMap` / 队列，缓解 WebView2 长会话内存压力。
-
-### 11.4 关键节点的隔离与沙箱机制
-
-富文本渲染器允许 LLM 输出动态 HTML / 样式 / 图表 / 代码 / 交互按钮，这些能力都通过独立的节点组件做收敛，避免污染宿主应用：
-
-- **代码块 HTML 预览沙箱** ([`CodeBlockNode.vue`](../../../rich-text-renderer/components/nodes/CodeBlockNode.vue) → [`HtmlInteractiveViewer.vue`](../../../rich-text-renderer/components/HtmlInteractiveViewer.vue))：HTML / SVG 代码块的"预览模式"通过**真实 `<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals">`** 装载，**不使用 Shadow DOM**。`sandbox` 属性的组合允许脚本与表单交互，同时由浏览器维持文档边界，阻止预览页面修改主应用 DOM、读取 cookie 等敏感资源；iframe 的运行时错误会被宿主捕获并在工具栏显示 `iframeErrors` 列表。
-- **代码块高亮与延迟初始化** ([`CodeMirrorSourceViewer.vue`](../../../rich-text-renderer/components/nodes/code-block/CodeMirrorSourceViewer.vue))：代码块展示固定使用 CodeMirror，编辑器本身在组件进入视口后通过 `IntersectionObserver` 延迟创建实例，避免长会话中所有代码块同时实例化的内存峰值。
-- **Mermaid 延迟加载** ([`MermaidNode.vue`](../../../rich-text-renderer/components/nodes/MermaidNode.vue))：通过 `onMounted` 内的 `await import("mermaid")` **动态分包导入**，Mermaid 主模块仅在首个图表节点挂载时才被网络/磁盘加载并执行 `initialize`，常规消息列表不会引入这份较重的依赖。同时配合"流式状态自动剥离末尾未完成行"、"渲染失败自动调用 `fixMermaidCode` 二次尝试"、以及 `lastRenderId` 并发标识，保证流式期不会反复抛错。
-- **动态 CSS 作用域隔离** ([`StyleNode.vue`](../../../rich-text-renderer/components/nodes/StyleNode.vue) + [`cssUtils.scopeCss`](../../../rich-text-renderer/utils/cssUtils.ts:12))：把 LLM 输出的 `<style>` 内容通过隐藏锚点 `<span id="style-scope-xxxx">` 加缀为 `#style-scope-xxxx ~ {sel}, #style-scope-xxxx ~ * {sel}` 形式，让样式只命中该锚点之后的兄弟节点；同时对 `:root` / `html` / `body` 选择器进行重定向到容器、`@keyframes` / `@font-face` 内部跳过加缀、检测到孤立 `fadeIn` keyframes 时自动补一条 `animation: fadeIn 0.8s ease-out both;` 防漏接。这是**"软隔离"**——浏览器层面没有 Shadow DOM 边界，但通过选择器加缀让样式不会轻易逃逸到宿主 UI。
-- **可交互按钮安全收敛** ([`ActionButtonNode.vue`](../../../rich-text-renderer/components/nodes/ActionButtonNode.vue))：详见 [`chat-area-ui.md`](./chat-area-ui.md) 的"可交互按钮安全策略"小节，其通过 `toolRegistryManager.getRegistry<LlmChatRegistry>("llm-chat")` 间接调用聊天服务，**完全不直接依赖 store 内部实现**，符合渲染器与业务解耦原则。
+本页保留聊天侧集成关系，渲染器内部阈值和节点实现随所属模块文档维护。
 
 ## 12. 对话树图逻辑 (Tree Graph Logic)
 

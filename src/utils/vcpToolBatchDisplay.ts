@@ -1,7 +1,10 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { findVcpRoleEnd, findVcpToolBatch } from "./vcpToolBatch";
+import {
+  splitVcpToolMessageEnvelopes,
+  type VcpToolMessageEnvelope,
+} from "./vcpToolBatch";
 import {
   normalizeToolStatus,
   parseToolSummaryItems,
@@ -76,39 +79,14 @@ export function parseVcpToolBatchDisplay(content: string):
   };
 }
 
-/** Project a split tool message into the host card, retaining literal result values. */
-export function parseVcpToolMessageDisplay(content: string, complete = true) {
-  let body = content.trim();
-  let closed = complete;
-  let roleClosed = true;
-  const open = "<<<[ROLE_DIVIDE_USER]>>>";
-  const end = "<<<[END_ROLE_DIVIDE_USER]>>>";
-  if (body.startsWith(open)) {
-    const endIndex = findVcpRoleEnd(body, end, open.length);
-    if (endIndex >= 0 && endIndex === body.length - end.length) {
-      body = body.slice(open.length, endIndex).trim();
-      closed = true;
-    } else if (endIndex < 0) {
-      body = body.slice(open.length).trim();
-      roleClosed = false;
-      closed = false;
-    }
-  }
-  const candidate = findVcpToolBatch(body);
-  const batch =
-    candidate?.start === 0 && candidate.end === body.length
-      ? candidate
-      : undefined;
-  if (batch) {
-    closed = roleClosed && batch.closed;
-    body = body.slice(batch.contentStart, batch.contentEnd).trim();
-  }
+function projectToolEnvelope(envelope: VcpToolMessageEnvelope) {
+  const body = envelope.content;
   const display =
-    roleClosed && (!batch || batch.closed)
+    !envelope.framed || envelope.closed
       ? parseVcpToolBatchDisplay(body)
       : undefined;
   // Legacy result/summary terminators close their payload before the next role arrives.
-  if (!batch && display) closed = true;
+  const closed = envelope.closed || (!envelope.framed && !!display);
   const results = (display?.results ?? []).map((result) => {
     const sameTool = (name: string) =>
       name.trim().toLowerCase() === result.tool_name.trim().toLowerCase();
@@ -148,5 +126,21 @@ export function parseVcpToolMessageDisplay(content: string, complete = true) {
     calls: display?.calls ?? [],
     content: body,
     closed,
+  };
+}
+
+/** Project consecutive batches independently, including incomplete literal tails. */
+export function parseVcpToolMessageDisplay(content: string, complete = true) {
+  const blocks = splitVcpToolMessageEnvelopes(content, complete).map(
+    projectToolEnvelope
+  );
+  return {
+    blocks,
+    results: blocks.flatMap((block) => block.results),
+    summaryItems: blocks.flatMap((block) => block.summaryItems),
+    calls: blocks.flatMap((block) => block.calls),
+    content: blocks.map((block) => block.content).join("\n\n"),
+    closed: blocks.every((block) => block.closed),
+    completedBatches: blocks.filter((block) => block.closed).length,
   };
 }

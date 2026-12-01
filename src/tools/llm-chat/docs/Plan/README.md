@@ -6,6 +6,7 @@
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 已对照 DSH Web、dsh-Go、OpenCode 源码及 Codex 截图；建议复用 generation 归属，增加过程组内部滚动与完成后的整轮收起，待实施。 |
 | [会话元数据缓存复用](./session-metadata-cache-reuse-investigation.md) | 调研完成，方案待实施；标题持续更新和可选标签仍为建议。 |
 | [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 后台插件处理器与设置贡献已接线；待补真实 Tauri 中的启停、配置保存、上下文改写与重载操作记录。 |
 | [有序消息内容](./ordered-message-content.md) | 桌面首轮已完成，真实渠道样本见[复测记录](../../../../../docs/Plan/llm-agent-ordered-shell-retest.md)；其余供应商及数据兼容待补证据见专项 §10.3。 |
@@ -18,6 +19,7 @@
 
 | 事项 | 交付范围与记录 |
 | --- | --- |
+| [VCP 无正文连续工具批次](./vcp-consecutive-tool-batches-investigation.md) | 已修复后续调用漏记、结果卡显示与回复收尾误判；历史原文回放和隔离 Electron 界面验证通过。 |
 | [Agent 主动压缩与交接](./agent-proactive-context-compaction-investigation.md) | 首期同步交接、容量提醒与压缩后续跑已实现；具体收口见 §9。真实模型自主交接质量和缓存用量继续随实际请求观察。 |
 | [工具后回复落空恢复](./tool-followup-recovery-investigation.md) | 本地与 VCP 从已有工具结果后有限重试，网络失败与空回复共用额度；已补累计工具轮次限制及回复分支的持久历史边界。 |
 | [工具执行中插话](./tool-boundary-interjection-investigation.md) | 分支等待区、本地工具和直连 VCP 托管流交接已实现，隔离 Electron 实例已验证服务端让位。 |
@@ -26,7 +28,7 @@
 ## 性能复查与后续候选
 
 - [会话树性能复查](./tree-graph-performance-investigation-20261101.md)：保留测量方法与独立窗口走查结果。节点展示、尺寸差量、追加和压缩映射优化已交付；删除、移树与通用历史恢复仍使用全图对账，进一步优化随实际瓶颈推进。
-- [连续消息布局](../architecture/chat-area-ui.md#81-消息外观与连续分组)：过程整体折叠与跨请求用量累计按实际需求评估；累计方案需明确请求归属、去重与数据覆盖范围。
+- [连续消息布局](../architecture/chat-area-ui.md#81-消息外观与连续分组)：过程整体折叠已形成[专项调研](./turn-process-collapse-investigation.md)；跨请求用量累计继续按实际需求评估，需明确请求归属、去重与数据覆盖范围。
 - [前端加载边界](../../../../../docs/Plan/frontend-chunk-size-investigation.md)：后续窗口加载和编辑器性能调查统一在跨模块计划维护。
 
 ## 相关专项与候选

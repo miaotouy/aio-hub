@@ -31,6 +31,8 @@ export class ToolReplyObserver {
   private pending = false;
   private closedIndex = -1;
   private completedToolBatches = 0;
+  private countedIndex = -1;
+  private countedBatches = 0;
   push(chunk: LlmResponseChunk, hostedCall: boolean, localHandoff: boolean) {
     if (hostedCall) this.pending = true;
     const update = this.segments.push(chunk, hostedCall || localHandoff);
@@ -45,12 +47,20 @@ export class ToolReplyObserver {
       !hostedCall &&
       update?.contentDelta &&
       segment?.kind === "tool" &&
-      mayClose &&
-      parseVcpToolMessageDisplay(segment.content, false).closed
+      mayClose
     ) {
-      if (this.closedIndex !== index) this.completedToolBatches++;
-      this.closedIndex = index;
-      this.pending = false;
+      const receipt = parseVcpToolMessageDisplay(segment.content, false);
+      if (this.countedIndex !== index) {
+        this.countedIndex = index;
+        this.countedBatches = 0;
+      }
+      this.completedToolBatches += Math.max(
+        0,
+        receipt.completedBatches - this.countedBatches
+      );
+      this.countedBatches = receipt.completedBatches;
+      if (receipt.closed) this.closedIndex = index;
+      this.pending = !receipt.closed;
     } else if (
       (update?.contentDelta && segment?.kind === "tool") ||
       /^chatcmpl-vcp-start-/.test(chunk.responseId ?? "")
@@ -71,11 +81,24 @@ export class ToolReplyObserver {
     if (sourceNode?.role === "tool") source = { nodeId: sourceNode.id };
     else if (sourceNode && receipt) {
       const body = getMessageText(sourceNode);
-      const receiptText = receipt.content;
+      // Unsplit text retains separator whitespace between consecutive batches;
+      // the logical segment stores that framing separately. Locate the final
+      // opaque receipt instead of requiring the whole segment to be contiguous.
+      let receiptText = receipt.content;
+      for (
+        let batch = findVcpToolBatch(receipt.content);
+        batch;
+        batch = findVcpToolBatch(receipt.content, batch.end)
+      ) {
+        if (!batch.closed) break;
+        receiptText = receipt.content.slice(batch.start, batch.end);
+      }
       const offset = body.lastIndexOf(receiptText);
       if (offset >= 0 && receiptText) {
         let textEnd = offset + receiptText.length;
-        textEnd += /^\s*/.exec(body.slice(textEnd))![0].length;
+        textEnd += /^\s*(?:<<<\[END_ROLE_DIVIDE_USER\]>>>\s*)?/.exec(
+          body.slice(textEnd)
+        )![0].length;
         source = { nodeId: sourceNode.id, textEnd };
       }
     }

@@ -2730,6 +2730,78 @@ function recoveryCall() {
     ],
   });
 }
+it.each([
+  { split: false, interrupted: false },
+  { split: true, interrupted: false },
+  { split: false, interrupted: true },
+  { split: true, interrupted: true },
+])(
+  "handles consecutive VCP tool-only batches (split=$split, interrupted=$interrupted)",
+  async ({ split, interrupted }) => {
+    await hostedRecoveryProfile(split);
+    const first = recoveryReceipt.replace(
+      "Saved receipt",
+      `[[VCP调用结果信息汇总:
+- 工具名称: Read
+- 执行状态: SUCCESS
+- 返回内容: read result
+VCP调用结果结束]]`
+    );
+    const second = recoveryReceipt
+      .replace(/12:00:00\.000Z/g, "12:00:00.001Z")
+      .replace(
+        "Saved receipt",
+        `[[VCP调用结果信息汇总:
+- 工具名称: DailyNote
+- 执行状态: SUCCESS
+- 返回内容: saved result
+VCP调用结果结束]]`
+      );
+    frames = async function* () {
+      yield frame("chatcmpl-vcp-batch-1", { content: first });
+      yield frame("chatcmpl-VCP-separator-1", { content: "\n" });
+      // No assistant content or native-call fields between the upstream receipts.
+      yield frame("chatcmpl-vcp-batch-2", {
+        content: interrupted
+          ? second.slice(0, second.indexOf("<<<[VCP_TOOL_BATCH_END:"))
+          : second,
+      });
+      if (!interrupted)
+        yield frame("answer", { content: "Recorded answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    if (interrupted)
+      await expect
+        .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+        .toBe("error");
+    else await completed(receipt.id);
+    expect(requests).toHaveLength(1);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    if (interrupted) {
+      expect(JSON.stringify(saved.nodes)).toContain("saved result");
+      expect(
+        saved.nodes[saved.activeLeafId].metadata?.toolReplyRecovery
+      ).toMatchObject({
+        state: "failed",
+        message: expect.stringContaining("核对工具执行结果"),
+      });
+      return;
+    }
+    expect(getMessageText(saved.nodes[saved.activeLeafId])).toContain(
+      "Recorded answer"
+    );
+    if (split) {
+      const toolNodes = Object.values(saved.nodes).filter(
+        (node) => node.role === "tool"
+      );
+      expect(toolNodes).toHaveLength(1);
+      expect(
+        toolNodes[0].metadata?.toolCalls?.map((call) => call.toolName)
+      ).toEqual(["Read", "DailyNote"]);
+    }
+  }
+);
 it.each([false, true])(
   "recovers the last hosted VCP reply with saved call IDs and receipts (split=%s)",
   async (split) => {
@@ -2848,10 +2920,12 @@ it.each([
   { mode: "split", batchesPerRequest: 1 },
   { mode: "non-streaming", batchesPerRequest: 1 },
   { mode: "unsplit", batchesPerRequest: 2 },
+  { mode: "split-consecutive", batchesPerRequest: 2 },
+  { mode: "unsplit-consecutive", batchesPerRequest: 2 },
 ])(
   "stops VCP recovery at the tool iteration limit ($mode, $batchesPerRequest batches per request)",
   async ({ mode, batchesPerRequest }) => {
-    await hostedRecoveryProfile(mode === "split");
+    await hostedRecoveryProfile(mode.startsWith("split"));
     if (mode === "non-streaming") {
       await fs.writeFile(
         path.join(root, "llm-chat/chat-settings.json"),
@@ -2878,13 +2952,15 @@ it.each([
       if (batch >= 5) yield frame("stop", { content: "Fixture stop" }, "stop");
       else
         for (let i = 0; i < batchesPerRequest; i++) {
-          yield recoveryCall().replace("saved-call", "saved-call-" + batch);
+          if (!mode.endsWith("consecutive"))
+            yield recoveryCall().replace("saved-call", "saved-call-" + batch);
           yield frame("chatcmpl-vcp-batch-" + batch, {
             content: nextReceipt(),
           });
-          yield frame("thinking-" + batch, {
-            reasoning_content: "No answer yet",
-          });
+          if (!mode.endsWith("consecutive"))
+            yield frame("thinking-" + batch, {
+              reasoning_content: "No answer yet",
+            });
         }
       yield "data: [DONE]\n\n";
     };

@@ -18,6 +18,13 @@ const result = (
 VCP调用结果结束]]`;
 const summary = (value: string) =>
   `[本轮工具调用摘要:]${value}[本轮工具调用摘要结束]`;
+const batch = (body: string, index: number, role = true) => {
+  const stamp = `2026-12-01T21:08:42.00${index}+08:00`;
+  const framed = `<<<[VCP_TOOL_BATCH_START:${stamp}]>>>\n${body}\n<<<[VCP_TOOL_BATCH_END:${stamp}]>>>`;
+  return role
+    ? `<<<[ROLE_DIVIDE_USER]>>>\n${framed}\n<<<[END_ROLE_DIVIDE_USER]>>>`
+    : framed;
+};
 
 describe("VCP batch legacy presentation", () => {
   it("projects complete results with literal values and retains only uncovered summary items", () => {
@@ -74,6 +81,67 @@ describe("VCP batch legacy presentation", () => {
 // The host tool card consumes names, status and literal values for both generations.
 // Keep protocol examples inside a value and unfinished batches out of structural parsing.
 describe("split VCP tool message projection", () => {
+  it.each([false, true])(
+    "retains consecutive batch calls, per-batch statuses and literal values (role=%s)",
+    (role) => {
+      const quoted = batch(summary("Fake 调用成功。"), 9);
+      const display = parseVcpToolMessageDisplay(
+        [
+          batch(
+            result("Search", "SUCCESS", quoted) + summary("Search 调用失败。"),
+            1,
+            role
+          ),
+          batch(
+            result("Search", "SUCCESS", "found") + summary("Search 调用成功。"),
+            2,
+            role
+          ),
+          batch(summary("DailyNote 调用成功。"), 3, role),
+        ].join("\n\n"),
+        false
+      );
+      expect(display.closed).toBe(true);
+      expect(display.completedBatches).toBe(3);
+      expect(
+        display.calls.map(({ toolName, status }) => [toolName, status])
+      ).toEqual([
+        ["Search", "error"],
+        ["Search", "success"],
+        ["DailyNote", "success"],
+      ]);
+      expect(display.results.map((entry) => entry.statusKind)).toEqual([
+        "error",
+        "success",
+      ]);
+      expect(display.results[0].resultContent).toBe(quoted);
+      expect(display.blocks[2].summaryItems[0].toolName).toBe("DailyNote");
+    }
+  );
+
+  it("keeps completed results visible while a second batch is interrupted", () => {
+    const first = batch(result("Read", "SUCCESS", "read result"), 1);
+    const second = batch(result("DailyNote", "SUCCESS", "saved"), 2);
+    const partial = second.slice(0, second.indexOf("<<<[VCP_TOOL_BATCH_END:"));
+    const display = parseVcpToolMessageDisplay(first + "\n" + partial, false);
+    expect(display.closed).toBe(false);
+    expect(display.completedBatches).toBe(1);
+    expect(display.calls.map((call) => call.toolName)).toEqual(["Read"]);
+    expect(display.blocks[0].results[0].resultContent).toBe("read result");
+    expect(display.blocks[1]).toMatchObject({
+      results: [],
+      closed: false,
+      content: result("DailyNote", "SUCCESS", "saved"),
+    });
+    const finished = parseVcpToolMessageDisplay(first + "\n" + second, false);
+    expect(finished.closed).toBe(true);
+    expect(finished.completedBatches).toBe(2);
+    expect(finished.calls.map((call) => call.toolName)).toEqual([
+      "Read",
+      "DailyNote",
+    ]);
+  });
+
   it.each([false, true])(
     "projects legacy/new framing (batch: %s) into host-card fields",
     (batch) => {

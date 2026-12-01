@@ -563,8 +563,7 @@ const summaryStatus = computed(() => {
     toolCalls.value.some((call) => call.status === "awaiting_approval")
   )
     return { label: "等待确认", tone: "pending" };
-  if (mainStatus.value === "queued")
-    return { label: "排队中", tone: "queued" };
+  if (mainStatus.value === "queued") return { label: "排队中", tone: "queued" };
   if (
     task?.isRunning ||
     mainStatus.value === "executing" ||
@@ -586,11 +585,14 @@ const resultPreview = computed(() => {
     return `生成了 ${resultImages.value.length} 张图片`;
   const display = vcpDisplay.value;
   if (!display) return rawResultPreview.value;
-  const values = [
-    ...display.results.map((result) => result.resultContent ?? ""),
-    ...display.summaryItems.map((item) => item.label),
-  ];
-  return previewToolResult(values.length ? values.join("；") : display.content);
+  const values = display.blocks.flatMap((block) => {
+    const entries = [
+      ...block.results.map((result) => result.resultContent ?? ""),
+      ...block.summaryItems.map((item) => item.label),
+    ];
+    return entries.length ? entries : [block.content];
+  });
+  return previewToolResult(values.join("；"));
 });
 
 const activeRules = computed(() => {
@@ -991,11 +993,7 @@ defineExpose({
           <span v-else-if="displayToolNames.length > 1" class="tool-name"
             >调用了 {{ displayToolNames.length }} 个工具</span
           >
-          <span
-            v-if="vcpDisplay"
-            class="status-indicator"
-            :class="statusClass"
-          >
+          <span v-if="vcpDisplay" class="status-indicator" :class="statusClass">
             <Loader2
               v-if="mainStatus === 'executing'"
               :size="12"
@@ -1355,62 +1353,67 @@ defineExpose({
                   </div>
                 </div>
                 <div v-if="vcpDisplay" class="vcp-result-list">
-                  <div
-                    v-for="(result, index) in vcpDisplay.results"
-                    :key="index"
-                    class="vcp-result-entry"
+                  <template
+                    v-for="(block, blockIndex) in vcpDisplay.blocks"
+                    :key="blockIndex"
                   >
-                    <div v-if="displayToolNames.length > 1" class="item-header">
-                      <span class="item-name">{{ result.tool_name }}</span>
+                    <div
+                      v-for="(result, index) in block.results"
+                      :key="index"
+                      class="vcp-result-entry"
+                    >
+                      <div
+                        v-if="displayToolNames.length > 1"
+                        class="item-header"
+                      >
+                        <span class="item-name">{{ result.tool_name }}</span>
+                        <span
+                          class="status-indicator"
+                          :class="`status-${result.statusKind}`"
+                          >{{ result.statusLabel }}</span
+                        >
+                      </div>
+                      <CodeMirrorSourceViewer
+                        v-if="(result.resultContent?.length ?? 0) > 100000"
+                        class="tool-result-source"
+                        :content="result.resultContent ?? ''"
+                        :is-expanded="false"
+                        :code-font-size="12"
+                        :word-wrap-enabled="true"
+                        :closed="block.closed"
+                      />
+                      <pre v-else class="tool-result-text">{{
+                        result.resultContent
+                      }}</pre>
+                    </div>
+                    <div
+                      v-for="(item, index) in block.summaryItems"
+                      :key="`summary:${index}`"
+                      class="item-header"
+                    >
+                      <span class="item-name">{{ item.toolName }}</span>
                       <span
                         class="status-indicator"
-                        :class="`status-${result.statusKind}`"
-                        >{{ result.statusLabel }}</span
+                        :class="`status-${item.status}`"
+                        >{{ item.statusLabel }}</span
                       >
                     </div>
-                    <CodeMirrorSourceViewer
-                      v-if="(result.resultContent?.length ?? 0) > 100000"
-                      class="tool-result-source"
-                      :content="result.resultContent ?? ''"
-                      :is-expanded="false"
-                      :code-font-size="12"
-                      :word-wrap-enabled="true"
-                      :closed="vcpDisplay.closed"
-                    />
-                    <pre v-else class="tool-result-text">{{
-                      result.resultContent
-                    }}</pre>
-                  </div>
-                  <div
-                    v-for="(item, index) in vcpDisplay.summaryItems"
-                    :key="`summary:${index}`"
-                    class="item-header"
-                  >
-                    <span class="item-name">{{ item.toolName }}</span>
-                    <span
-                      class="status-indicator"
-                      :class="`status-${item.status}`"
-                      >{{ item.statusLabel }}</span
+                    <template
+                      v-if="!block.results.length && !block.summaryItems.length"
                     >
-                  </div>
-                  <template
-                    v-if="
-                      !vcpDisplay.results.length &&
-                      !vcpDisplay.summaryItems.length
-                    "
-                  >
-                    <CodeMirrorSourceViewer
-                      v-if="vcpDisplay.content.length > 100000"
-                      class="tool-result-source"
-                      :content="vcpDisplay.content"
-                      :is-expanded="false"
-                      :code-font-size="12"
-                      :word-wrap-enabled="true"
-                      :closed="vcpDisplay.closed"
-                    />
-                    <pre v-else class="tool-result-text">{{
-                      vcpDisplay.content
-                    }}</pre>
+                      <CodeMirrorSourceViewer
+                        v-if="block.content.length > 100000"
+                        class="tool-result-source"
+                        :content="block.content"
+                        :is-expanded="false"
+                        :code-font-size="12"
+                        :word-wrap-enabled="true"
+                        :closed="block.closed"
+                      />
+                      <pre v-else class="tool-result-text">{{
+                        block.content
+                      }}</pre>
+                    </template>
                   </template>
                 </div>
                 <CodeMirrorSourceViewer

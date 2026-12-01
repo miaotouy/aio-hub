@@ -32,6 +32,7 @@
 - 前端改动确认前除类型检查外同步运行 Vite 构建，以覆盖打包期导入、插件和 CSS 检查。
 - 普通浏览器用于验证明确具有 mock 或 browser fallback 的纯前端场景；涉及 Tauri WebView、IPC、插件或真实窗口运行态的功能，在真实环境中进行验证。
 - 排查当前正在运行的 Tauri / Electron dev 或日用安装版，优先使用 `bun run control -- instances` 发现目标，再用 `--pid <进程号>` 连接；dev 始终开启本机调试接管，安装版在“设置 → 高级与维护 → 日志与诊断”开启。连接、页面操作和现场导出见[CLI 接管指南](docs/guide/production-control.md)。
+- Electron dev 自动按源码产物变化重启主进程或 Bun 后台。需要手动应用改动时，使用 `bun run electron:restart`；重启整个 Electron 使用 `bun run electron:restart -- host`，隔离实例追加 `--agent-instance <名称>`。原生扩展和启动器脚本改动需重新运行开发命令，见[Electron 开发指南](docs/guide/electron-development.md#调试与后端更新)。
 - 需要独立数据实例、PNG 截图或批量页面指令时，使用 `--agent` 启动和 Dev Control CLI，见[开发界面控制指南](docs/guide/dev-control.md)。该 CLI 的实例列表仅覆盖 `--agent` 实例；列表为空时，继续用 `bun run control -- instances` 查找日常运行实例。
 - Windows 原生文件/目录选择、另存为和取消优先复用现有 helper，资源管理器文件操作先评估 Shell/UIA 定向方式；操作前阅读 [Windows UI Automation 说明](tests/windows-ui-automation/README.md)中的输入占用边界。通用桌面接管须有明确覆盖缺口。
 - Tauri 单测、真实窗口 E2E、原生文件对话框和 Windows UI Automation 的边界与运行方式见[工具测试指南](docs/guide/tool-testing-guide.md)、[Tauri E2E 说明](tests/tauri-e2e/README.md)和[Windows UI Automation 说明](tests/windows-ui-automation/README.md)。

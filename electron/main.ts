@@ -1045,6 +1045,19 @@ if (devOrigin && !app.isPackaged) {
       .catch((error) => reportTrayError("更新后端失败", error));
   });
   app.once("will-quit", () => watcher.close());
+  // The dev launcher keeps Vite and the data directory while this host drains and exits.
+  let restartRevision = "";
+  const hostWatcher = watchFiles(hostRoot, (_event, name) => {
+    if (name !== ".dev-host-restart" || quitting) return;
+    void fs.readFile(path.join(hostRoot, ".dev-host-restart"), "utf8")
+      .then(async (revision) => {
+        if (!revision || revision === restartRevision || quitting) return;
+        restartRevision = revision;
+        await exitApplication(0);
+      })
+      .catch((error) => reportTrayError("开发实例重启失败", error));
+  });
+  app.once("will-quit", () => hostWatcher.close());
 }
 let openingMainWindow: Promise<void> | undefined;
 async function showMainWindow() {

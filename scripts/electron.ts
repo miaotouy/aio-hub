@@ -12,12 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { watchBackgroundRuntime } from "./watch-background-runtime";
+import { watchElectronDev } from "./electron-dev-updates";
+import {
+  compileElectronHost,
+  publishElectronHost,
+} from "./electron-host-build";
 import { prepareBackgroundRuntime } from "./prepare-background-runtime";
 import { prepareElectronSidecars } from "./prepare-electron-sidecars";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 import { mkdir, copyFile, rm } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -96,7 +102,10 @@ if (isLocal && mode === "package") {
   else console.warn("无法读取 Git 版本，使用 package.json 的版本号");
 }
 let backgroundInputs: string[] = [];
+let hostInputs: string[] = [];
 let closeBackgroundWatcher: (() => void) | undefined;
+let restartingHost = false;
+let ownsDevSession = false;
 async function buildHost() {
   await mkdir(output, { recursive: true });
   backgroundInputs = (
@@ -123,24 +132,9 @@ async function buildHost() {
       );
   }
   await prepareElectronSidecars({ repoRoot: root, output });
-  for (const name of [
-    "main",
-    "preload",
-    "window-automation-worker",
-    "code-formatter-worker",
-  ]) {
-    const result = await Bun.build({
-      entrypoints: [path.join(root, "electron", name + ".ts")],
-      outdir: output,
-      naming: name + ".cjs",
-      format: "cjs",
-      target: "node",
-      external: ["electron"],
-      sourcemap: "external",
-    });
-    if (!result.success)
-      throw new AggregateError(result.logs, "Electron " + name + "构建失败");
-  }
+  const host = await compileElectronHost();
+  await publishElectronHost(output, host);
+  hostInputs = host.inputs;
   await Bun.write(
     path.join(output, "package.json"),
     JSON.stringify(
@@ -203,6 +197,8 @@ function stop() {
   if (stopping) return;
   stopping = true;
   closeBackgroundWatcher?.();
+  if (ownsDevSession)
+    rmSync(path.join(output, ".dev-session.json"), { force: true });
   for (const child of children) {
     if (child.exitCode !== null) continue;
     if (process.platform === "win32")
@@ -279,10 +275,6 @@ try {
   } else {
     if (mode === "dev") {
       await buildHost();
-      closeBackgroundWatcher = watchBackgroundRuntime(
-        path.join(output, "background-runtime"),
-        backgroundInputs
-      );
     } else if (!(await Bun.file(path.join(output, "main.cjs")).exists()))
       throw new Error("请先运行 bun run electron:build");
     // Electron 45 downloads its binary lazily on first require. Resolve before starting Vite so failed downloads leave no server behind.
@@ -335,7 +327,22 @@ try {
       if (!ready) throw new Error("Vite 启动超时");
       extra.AIO_ELECTRON_RENDERER_URL = address;
     }
-    const appProcess = spawn([executable, output], extra);
+    if (mode === "dev") {
+      closeBackgroundWatcher = await watchElectronDev(
+        output,
+        [...backgroundInputs, ...hostInputs],
+        async () => {
+          if (stopping) return;
+          await Bun.write(path.join(output, ".dev-host-restart"), randomUUID());
+          restartingHost = true;
+        }
+      );
+      await Bun.write(
+        path.join(output, ".dev-session.json"),
+        JSON.stringify({ pid: process.pid })
+      );
+      ownsDevSession = true;
+    }
     if (control) {
       const activeControl = control;
       void activeControl
@@ -350,15 +357,19 @@ try {
           stop();
         });
     }
-    if (vite)
-      await Promise.race([
-        appProcess.exited,
-        vite.exited.then(() => {
-          if (!stopping) throw new Error("Vite 已停止");
-        }),
-      ]);
-    else await appProcess.exited;
-    if (!stopping) assertProcessSucceeded(appProcess, "Electron");
+    do {
+      restartingHost = false;
+      const appProcess = spawn([executable, output], extra);
+      if (vite)
+        await Promise.race([
+          appProcess.exited,
+          vite.exited.then(() => {
+            if (!stopping) throw new Error("Vite 已停止");
+          }),
+        ]);
+      else await appProcess.exited;
+      if (!stopping) assertProcessSucceeded(appProcess, "Electron");
+    } while (!stopping && restartingHost);
   }
 } finally {
   stop();

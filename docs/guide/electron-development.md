@@ -19,7 +19,7 @@ bun run electron:dev
 
 首次启动会按锁定版本下载 Electron。网络环境要求代理时，可为本次终端设置 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ELECTRON_GET_USE_PROXY=1`，然后重试；代理地址按本机环境配置。
 
-开发前端绑定 `127.0.0.1:1430`，HMR 使用相邻端口，Vue 源码支持热更新。修改主进程或 preload 后重新启动该命令。端口被占用时通过 `bun run electron:dev -- --port 1450` 指定其他端口，或设置 `AIO_ELECTRON_PORT`。关闭 Electron 进程或按 Ctrl+C 后，启动器释放自己启动的前端服务。开发态窗口与托盘复用项目开发版图标，托盘提示为“AIO Hub（开发）”；生产构建和预览沿用正式图标。
+开发前端绑定 `127.0.0.1:1430`，HMR 使用相邻端口，Vue 源码支持热更新。主进程或 preload 改动后，启动器自动重新构建并重启 Electron。端口被占用时通过 `bun run electron:dev -- --port 1450` 指定其他端口，或设置 `AIO_ELECTRON_PORT`。关闭 Electron 进程或按 Ctrl+C 后，启动器释放自己启动的前端服务。开发态窗口与托盘复用项目开发版图标，托盘提示为“AIO Hub（开发）”；生产构建和预览沿用正式图标。
 
 ```powershell
 bun run check:electron
@@ -36,7 +36,17 @@ bun run electron:preview
 
 托盘中的“重启前端”刷新界面，“重启后端”关闭并重新启动 Bun 后台，保持应用窗口与输入草稿。后端重启会中断正在运行的生成、工具调用和预览任务，完成后可重新发起。
 
-`electron:dev` 会监听三个后台 Worker 实际导入的源码，变更后重新打包，全部构建成功再重启后端。构建失败时终端显示错误并保留当前后端，修正源码后自动重试。主进程、preload、原生扩展和构建脚本的修改仍需重新运行启动命令。
+`electron:dev` 监听 Electron 入口与后台 Worker 实际导入的源码。变更后串行重新构建，按产物内容选择重启范围：仅后台变化时重启 Bun，保留窗口与草稿；主进程、preload 或宿主 Worker 变化时，先沿应用退出流程保存窗口、排空后台，再由启动器重开 Electron，沿用数据目录和 Vite。主进程编译失败时保留运行中的版本，修正源码后自动重试。原生扩展和启动器脚本改动仍需重新运行启动命令。
+
+开发时可在另一个终端手动触发构建与重启：
+
+```powershell
+bun run electron:restart
+bun run electron:restart -- host
+bun run electron:restart -- backend --agent-instance electron-demo
+```
+
+默认重启 Bun 后台；`host` 重启整个 Electron。构建发现宿主代码也已变化时会自动扩大到主进程重启，避免前后端版本错开。命令提交后，在 `electron:dev` 终端查看构建和重启结果。主进程重启会重新加载窗口，先保存编辑内容；后台重启会中断当前生成与工具任务。旧启动器首次使用此功能前需完整退出并重新运行 `electron:dev`。
 
 带 `--agent --agent-instance <名称>` 的开发实例将宿主产物放在 `.dev-data/electron/instances/<名称>/app/`，便于与日常开发实例并行验证，避免争用正在加载的原生扩展。数据隔离继续沿用 Dev Control 实例目录。
 

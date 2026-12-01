@@ -137,6 +137,7 @@
     "dev:vm": "bun scripts/ubuntu-vm.ts",
     "monaco:nls": "bun scripts/sync-monaco-nls.ts",
     "electron:dev": "bun scripts/electron.ts dev",
+    "electron:restart": "bun scripts/electron-restart.ts",
     "electron:build": "bun scripts/electron.ts build",
     "electron:preview": "bun scripts/electron.ts preview",
     "check:electron": "tsc --project electron/tsconfig.json --noEmit",

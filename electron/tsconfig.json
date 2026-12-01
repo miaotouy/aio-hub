@@ -18,6 +18,7 @@
   "include": [
     "./**/*.ts",
     "../scripts/electron.ts",
+    "../scripts/electron-restart.ts",
     "./builder.config.cjs",
     "../src/types/prettier-plugins.d.ts"
   ],

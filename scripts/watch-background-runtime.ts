@@ -10,18 +10,39 @@ export function watchBackgroundRuntime(
   output: string,
   initialInputs: string[]
 ) {
+  return watchBuildInputs(initialInputs, {
+    async rebuild() {
+      const result = await buildBackgroundWorkers(output);
+      if (result.changed) {
+        await Bun.write(path.join(output, ".dev-revision"), String(Date.now()));
+        console.info("[Backend] 构建完成，正在重启后端");
+      }
+      return result.inputs;
+    },
+    label: "Backend",
+  });
+}
+
+/** Serialize source builds and retain directory watches when an import is temporarily broken. */
+export function watchBuildInputs(
+  initialInputs: string[],
+  options: {
+    rebuild(): Promise<string[]>;
+    label: string;
+    sourceRoots?: string[];
+  }
+) {
   const watchers = new Map<
     string,
     { watcher: FSWatcher; recursive: boolean }
   >();
   let inputs = new Set(initialInputs.map((input) => path.resolve(input)));
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const sourceRoots = [
-    "src/backend",
-    "src/background-runtime",
-    "src/llm-apis",
-    "src/shared",
-  ].map((directory) => path.join(root, directory));
+  const sourceRoots =
+    options.sourceRoots ??
+    ["src/backend", "src/background-runtime", "src/llm-apis", "src/shared"].map(
+      (directory) => path.join(root, directory)
+    );
   let timer: ReturnType<typeof setTimeout> | undefined;
   let building = false;
   let dirty = false;
@@ -48,9 +69,10 @@ export function watchBackgroundRuntime(
     for (const input of inputs) {
       const directory = path.dirname(input);
       if (
-        ![...directories.keys()].some(
-          (parent) =>
-            directory === parent || directory.startsWith(parent + path.sep)
+        ![...directories].some(
+          ([parent, recursive]) =>
+            directory === parent ||
+            (recursive && directory.startsWith(parent + path.sep))
         )
       )
         directories.set(directory, false);
@@ -107,16 +129,13 @@ export function watchBackgroundRuntime(
     building = true;
     dirty = false;
     try {
-      const { inputs: next, changed } = await buildBackgroundWorkers(output);
+      const next = await options.rebuild();
       if (!closed) {
         updateWatchers(next);
-        if (!changed) return;
-        await Bun.write(path.join(output, ".dev-revision"), String(Date.now()));
-        console.info("[Backend] 构建完成，正在重启后端");
       }
     } catch (error) {
       console.error(
-        "[Backend] 构建失败，保留当前后端；修正源码后会自动重试",
+        `[${options.label}] 更新失败，保留当前实例；修正源码后会自动重试`,
         error
       );
     } finally {
@@ -125,7 +144,7 @@ export function watchBackgroundRuntime(
     }
   }
   updateWatchers(initialInputs);
-  console.info("[Backend] 已启用源码变更监听");
+  console.info(`[${options.label}] 已启用源码变更监听`);
   return () => {
     closed = true;
     clearTimeout(timer);

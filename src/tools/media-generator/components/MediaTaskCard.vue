@@ -34,13 +34,12 @@ import {
   XCircle,
   RefreshCcw,
   RotateCw,
-  Download,
   ImagePlus,
   Trash2 as TrashIcon,
   ChevronLeft,
   ChevronRight,
   Maximize2,
-  FolderOpen,
+  Wallpaper,
 } from "lucide-vue-next";
 import type { MediaTask } from "../types";
 import { isAudioOutputTaskType } from "../types";
@@ -51,6 +50,7 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
 import MediaSourceLinks from "./MediaSourceLinks.vue";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
+import MediaTaskMoreMenu from "./MediaTaskMoreMenu.vue";
 
 const props = defineProps<{
   task: MediaTask;
@@ -614,7 +614,21 @@ const openFileDirectory = async () => {
                 <WallpaperAssetMenu
                   v-if="task.type === 'image' && activeResultAsset"
                   :asset="activeResultAsset"
-                />
+                >
+                  <template #default="{ busy }">
+                    <button
+                      type="button"
+                      class="preview-action-btn"
+                      :disabled="busy"
+                      :aria-busy="busy"
+                      aria-label="壁纸操作"
+                      @click.stop
+                    >
+                      <Loader2 v-if="busy" :size="22" class="is-loading" />
+                      <Wallpaper v-else :size="22" />
+                    </button>
+                  </template>
+                </WallpaperAssetMenu>
                 <el-tooltip content="预览" placement="top">
                   <button
                     type="button"
@@ -779,30 +793,12 @@ const openFileDirectory = async () => {
             @click="emit('copyResult', task)"
           />
         </el-tooltip>
-        <el-tooltip
+        <MediaTaskMoreMenu
           v-if="task.status === 'completed'"
-          content="下载"
-          placement="top"
-        >
-          <el-button
-            :icon="Download"
-            circle
-            size="small"
-            @click="emit('download', task)"
-          />
-        </el-tooltip>
-        <el-tooltip
-          v-if="task.status === 'completed'"
-          content="打开文件所在位置"
-          placement="top"
-        >
-          <el-button
-            :icon="FolderOpen"
-            circle
-            size="small"
-            @click="openFileDirectory"
-          />
-        </el-tooltip>
+          :task="task"
+          @download="emit('download', task)"
+          @open-directory="openFileDirectory"
+        />
         <el-tooltip content="删除" placement="top">
           <el-button
             :icon="TrashIcon"
@@ -842,7 +838,7 @@ const openFileDirectory = async () => {
   display: grid;
   grid-template-columns:
     minmax(145px, 180px) minmax(280px, 1fr) minmax(208px, 228px)
-    232px;
+    208px;
   align-items: center;
   width: 100%;
   box-sizing: border-box;
@@ -1353,7 +1349,7 @@ const openFileDirectory = async () => {
     color 0.2s;
 }
 
-.preview-action-btn:hover {
+.preview-action-btn:hover:not(:disabled) {
   background: var(--el-color-primary);
   color: var(--el-color-white);
 }
@@ -1361,6 +1357,11 @@ const openFileDirectory = async () => {
 .preview-action-btn:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
+}
+
+.preview-action-btn:disabled {
+  color: var(--el-text-color-disabled);
+  cursor: wait;
 }
 
 @media (hover: none) {
@@ -1530,7 +1531,7 @@ const openFileDirectory = async () => {
 
 /* 由列表容器的实际内容宽度选择布局，并与虚拟行高同步。 */
 .task-card-list-wrapped {
-  grid-template-columns: minmax(124px, 180px) minmax(0, 1fr) 232px;
+  grid-template-columns: minmax(124px, 180px) minmax(0, 1fr) 208px;
   grid-template-rows: 64px minmax(0, 1fr);
 }
 

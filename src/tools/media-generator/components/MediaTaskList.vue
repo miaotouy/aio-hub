@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { getBrowserClipboard } from "@/platform/browser";
+import { writeClipboardText } from "@/platform";
+import { writeImage } from "@/platform/native/clipboard";
 
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
@@ -300,38 +301,36 @@ const handleDownloadTask = async (task: MediaTask) => {
   }
 };
 
-const handleCopyPrompt = (prompt: string) => {
-  getBrowserClipboard().writeText(prompt);
-  customMessage.success("提示词已复制到剪贴板");
+const handleCopyPrompt = async (prompt: string) => {
+  try {
+    await writeClipboardText(prompt);
+    customMessage.success("提示词已复制到剪贴板");
+  } catch (err) {
+    logger.error("复制提示词失败", err);
+    customMessage.error("复制提示词失败，请重试");
+  }
 };
 
 const handleCopyResult = async (task: MediaTask) => {
   const asset = task.resultAssets?.[0] || task.resultAsset;
   if (!asset) return;
 
-  const url = await getOrUpdateAssetUrl(task);
-  if (!url) return;
-
   try {
     if (task.type === "image") {
-      const response = await fetch(url);
-      const blob = await response.blob();
-      await getBrowserClipboard().write([
-        new ClipboardItem({
-          [blob.type]: blob,
-        }),
-      ]);
+      const basePath = await getAssetBasePath();
+      await writeImage(await join(basePath, asset.path));
       customMessage.success("图片已复制到剪贴板");
     } else {
-      await getBrowserClipboard().writeText(url);
+      const url = await getOrUpdateAssetUrl(task);
+      if (!url) return;
+      await writeClipboardText(url);
       customMessage.success(
         `${task.type === "video" ? "视频" : "音频"}链接已复制`
       );
     }
   } catch (err) {
     logger.error("复制失败", err);
-    await getBrowserClipboard().writeText(url);
-    customMessage.success("已复制媒体链接");
+    customMessage.error("复制失败，请重试或下载文件");
   }
 };
 

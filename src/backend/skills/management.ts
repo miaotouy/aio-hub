@@ -24,8 +24,9 @@ export function createSkillTools(
     id: SKILL_MANAGEMENT_TOOL_ID,
     name: "技能管理",
     description: "扫描、安装及管理技能资源",
-    start() {
+    async start() {
       manager = new SkillManager({ ...ports, root });
+      await manager.updateInstalledBuiltins();
     },
     methods: [...SKILL_QUERY_COMMANDS, ...SKILL_TASK_COMMANDS].map(
       (command) => ({

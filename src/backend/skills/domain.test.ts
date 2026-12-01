@@ -122,6 +122,80 @@ it("rolls back the file tree and saved configuration together when their final c
     code: "ENOENT",
   });
 });
+it.each(["# user comment\r\nFIXTURE=custom\r\n", ""])(
+  "preserves the exact saved environment on builtin reset (%j)",
+  async (content) => {
+    const template = await source("demo", true);
+    await fs.writeFile(path.join(template, ".env.example"), "FIXTURE=old\n");
+    await manager.run("install_builtin_skill", { skillId: "demo" });
+    await fs.writeFile(installed("demo", ".env"), content);
+    await fs.writeFile(installed("demo", "obsolete.md"), "old reference");
+    await fs.writeFile(
+      path.join(template, ".env.example"),
+      "FIXTURE=new\nNEW=added\n"
+    );
+    await manager.run("reset_skill_to_builtin", { skillId: "demo" });
+    expect(await fs.readFile(installed("demo", ".env"), "utf8")).toBe(content);
+    expect(await fs.readFile(installed("demo", ".env.example"), "utf8")).toBe(
+      "FIXTURE=new\nNEW=added\n"
+    );
+    await expect(
+      fs.stat(installed("demo", "obsolete.md"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  }
+);
+it("rolls back a failed builtin refresh with legacy environment, then retries with the new template and saved variables", async () => {
+  const template = await source("demo", true);
+  await manager.run("install_builtin_skill", { skillId: "demo" });
+  const values = { FIXTURE: "user # value", CUSTOM: "retained" };
+  await configure({
+    skillEnvVars: { demo: values },
+    disabledSkillIds: ["demo"],
+  });
+  await fs.writeFile(installed("demo", "obsolete.md"), "old reference");
+  await fs.writeFile(
+    path.join(template, "SKILL.md"),
+    "---\nname: demo\ndescription: Updated\nmetadata:\n  version: 4.0.0\n---\nNew instructions\n"
+  );
+  await fs.writeFile(
+    path.join(template, ".env.example"),
+    "FIXTURE=default\nNEW=added\n"
+  );
+  const before = await manager.settings.read();
+  const rename = fs.rename.bind(fs);
+  let failed = false;
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (to === configFile() && !failed) {
+      failed = true;
+      throw new Error("fixture config publication failure");
+    }
+    return rename(from, to);
+  });
+  await manager.updateInstalledBuiltins();
+  expect(failed).toBe(true);
+  expect(await manager.settings.read()).toEqual(before);
+  expect(await fs.readFile(installed("demo"), "utf8")).toContain(
+    "Fixture instructions"
+  );
+  expect(await fs.readFile(installed("demo", "obsolete.md"), "utf8")).toBe(
+    "old reference"
+  );
+  expect((await env()).exists).toBe(false);
+  await manager.updateInstalledBuiltins();
+  expect(await fs.readFile(installed("demo"), "utf8")).toContain(
+    "New instructions"
+  );
+  expect((await env()).variables).toEqual({ ...values, NEW: "added" });
+  expect((await manager.settings.read()).config).toMatchObject({
+    disabledSkillIds: ["demo"],
+    skillEnvVars: {},
+    builtinInstallRecords: { demo: { version: "4.0.0", userModified: false } },
+  });
+  await expect(fs.stat(installed("demo", "obsolete.md"))).rejects.toMatchObject(
+    { code: "ENOENT" }
+  );
+});
 it("migrates legacy environment only after the .env and config commit succeeds, retaining exact values and leaving existing empty files authoritative", async () => {
   await manager.run("install_skill_from_dir", {
     sourceDir: await source("demo"),

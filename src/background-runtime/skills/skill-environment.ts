@@ -12,7 +12,7 @@ import type { SkillEnvironmentSnapshot } from "../../shared/runtime/skill-enviro
 import type { SkillManifest } from "../../shared/skills/types";
 import { ToolRuntimeError } from "../../backend/tools/types";
 async function optional(
-  manifest: SkillManifest,
+  manifest: Pick<SkillManifest, "basePath">,
   relative: string
 ): Promise<string | null> {
   try {
@@ -23,7 +23,7 @@ async function optional(
   }
 }
 export async function readSkillEnvironment(
-  manifest: SkillManifest
+  manifest: Pick<SkillManifest, "basePath">
 ): Promise<SkillEnvironmentSnapshot> {
   const [env, example] = await Promise.all([
     optional(manifest, ".env"),

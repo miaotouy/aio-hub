@@ -14,6 +14,14 @@
 - `scripts/generate-updater-manifest.ts` 会扫描 `release-files` 中有同名 `.sig` 的 updater artifact，并生成 `latest.json`。
 - 如果没有签名 updater artifact，脚本会跳过生成清单，普通 Release 仍可发布。
 
+## 内置 Skill 随版本更新
+
+Windows Tauri 安装器在写入新版资源前清空安装目录的 `skills/`，覆盖安装及应用内更新都会清除旧模板。模板目录与新旧应用数据目录重叠，或旧文件占用导致清理失败时，安装会停止并提示调整位置或关闭占用程序。Electron 安装包沿用 electron-builder 整体替换旧程序目录的流程。
+
+`bun run build:portable` 复用输出目录时，也会先清空随包 `skills/`，保留 `data/`。用户手动更新便携版时，退出应用，保留 `data/`，移除旧的随包 `skills/` 后再解压新版完整文件。
+
+应用启动后，技能管理服务再按各 Skill 的 `metadata.version` 更新已安装的内置副本，保留 `.env`、启用状态和智能体绑定。发布时修改了内置 Skill 的说明、脚本或资源，需要同步提升其资料版本，详见 [Skill Manager 架构](../../src/tools/skill-manager/ARCHITECTURE.md#52-内置技能更新)。
+
 ## 你需要准备
 
 ### 1. 生成 updater signing key

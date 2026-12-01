@@ -544,6 +544,8 @@ LangString AioHubDataDirectoryRequired ${LANG_ENGLISH} "Choose a location for AI
 LangString AioHubDataDirectoryCreateFailed ${LANG_ENGLISH} "The selected location cannot be created. Choose a location you can write to."
 LangString AioHubMigratingDataDirectory ${LANG_ENGLISH} "Copying existing application data to the selected location..."
 LangString AioHubDataMigrationFailed ${LANG_ENGLISH} "Existing application data could not be copied. Your original data has been kept and the installation was cancelled."
+LangString AioHubSkillTemplateDataOverlap ${LANG_ENGLISH} "The bundled skill folder overlaps an application data location. Choose separate installation and data locations, then retry."
+LangString AioHubSkillTemplateCleanupFailed ${LANG_ENGLISH} "Bundled skills could not be replaced. Close programs using files in the installation folder, then retry."
 
 LangString AioHubDataDirectoryTitle ${LANG_SIMPCHINESE} "数据存储位置"
 LangString AioHubDataDirectorySubtitle ${LANG_SIMPCHINESE} "选择 AIO Hub 保存数据的位置"
@@ -554,6 +556,8 @@ LangString AioHubDataDirectoryRequired ${LANG_SIMPCHINESE} "请选择 AIO Hub �
 LangString AioHubDataDirectoryCreateFailed ${LANG_SIMPCHINESE} "无法创建所选位置，请选择具有写入权限的位置。"
 LangString AioHubMigratingDataDirectory ${LANG_SIMPCHINESE} "正在将已有应用数据复制到所选位置..."
 LangString AioHubDataMigrationFailed ${LANG_SIMPCHINESE} "无法复制已有应用数据。原数据已保留，安装已取消。"
+LangString AioHubSkillTemplateDataOverlap ${LANG_SIMPCHINESE} "内置技能目录与应用数据位置重叠，请将安装位置和数据位置分开后重试。"
+LangString AioHubSkillTemplateCleanupFailed ${LANG_SIMPCHINESE} "无法替换内置技能，请关闭占用安装目录文件的程序后重试。"
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
   !include "{{this}}"
@@ -735,6 +739,52 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; Both current and previous user data must remain outside the template tree.
+!macro AIOHUB_CHECK_SKILL_TEMPLATE_DATA_LOCATION DATA_PATH
+  ${If} "${DATA_PATH}" != ""
+    GetFullPathName $R1 "${DATA_PATH}"
+    StrCpy $R1 "$R1\"
+    StrLen $R2 $R0
+    StrCpy $R3 $R1 $R2
+    ${If} $R3 == $R0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(AioHubSkillTemplateDataOverlap)" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    StrLen $R2 $R1
+    StrCpy $R3 $R0 $R2
+    ${If} $R3 == $R1
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(AioHubSkillTemplateDataOverlap)" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function PrepareBuiltinSkillTemplates
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  GetFullPathName $R0 "$INSTDIR\skills"
+  StrCpy $R0 "$R0\"
+  !insertmacro AIOHUB_CHECK_SKILL_TEMPLATE_DATA_LOCATION "$AppDataDir"
+  !insertmacro AIOHUB_CHECK_SKILL_TEMPLATE_DATA_LOCATION "$PreviousDataDir"
+  ${If} ${FileExists} "$INSTDIR\skills"
+    ClearErrors
+    RMDir /r "$INSTDIR\skills"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(AioHubSkillTemplateCleanupFailed)" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -763,6 +813,9 @@ Section Install
     MessageBox MB_ICONEXCLAMATION "$(AioHubDataMigrationFailed)"
     Abort
   data_directory_ready:
+
+  ; Updater mode skips uninstalling; replace the complete bundled skill tree.
+  Call PrepareBuiltinSkillTemplates
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"

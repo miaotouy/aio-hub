@@ -29,7 +29,8 @@ function runFixture(
   local: boolean,
   fail = false,
   missingRuntime = false,
-  fromRelease = false
+  fromRelease = false,
+  prepareOutput?: (directory: string, portable: string) => void
 ) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aiohub-portable-"));
   directories.push(directory);
@@ -84,6 +85,7 @@ function runFixture(
     fs.writeFileSync(path.join(runtime, "bun.exe"), "Bun executable");
     fs.writeFileSync(path.join(runtime, "worker.cjs"), "Worker bundle");
   }
+  prepareOutput?.(directory, portable);
   const result = spawnSync(
     "bun",
     [
@@ -197,6 +199,65 @@ describe("portable build", () => {
     const { result, portable } = runFixture(false, false, true);
     expect(result.status).toBe(1);
     expect(fs.existsSync(portable)).toBe(false);
+  });
+
+  it("replaces bundled skill templates in a reused output directory while keeping portable user data", () => {
+    const { result, portable } = runFixture(
+      false,
+      false,
+      false,
+      false,
+      (_directory, output) => {
+        fs.mkdirSync(path.join(output, "skills", "retired-skill"), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          path.join(output, "skills", "retired-skill", "SKILL.md"),
+          "retired template"
+        );
+        fs.mkdirSync(path.join(output, "data", "skills", "custom"), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          path.join(output, "data", "skills", "custom", ".env"),
+          "FIXTURE=user-value\n"
+        );
+      }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readdirSync(path.join(portable, "skills"))).toEqual([
+      "resource.txt",
+    ]);
+    expect(
+      fs.readFileSync(
+        path.join(portable, "data", "skills", "custom", ".env"),
+        "utf8"
+      )
+    ).toBe("FIXTURE=user-value\n");
+  });
+
+  it("rejects an output skill directory pointing at the source before removing templates", () => {
+    let templatesSource = "";
+    const { result } = runFixture(
+      false,
+      false,
+      false,
+      false,
+      (directory, output) => {
+        templatesSource = path.join(directory, "public", "skills");
+        fs.mkdirSync(output, { recursive: true });
+        fs.symlinkSync(
+          templatesSource,
+          path.join(output, "skills"),
+          "junction"
+        );
+      }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("便携版输出技能目录与源码目录重叠");
+    expect(
+      fs.readFileSync(path.join(templatesSource, "resource.txt"), "utf8")
+    ).toBe("skills");
   });
 
   it("stops exporting when the build fails, even if an old executable exists", () => {

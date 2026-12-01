@@ -165,7 +165,7 @@ export interface BuiltinInstallInfo {
   version: string;
   /** 安装时间 */
   installedAt: string; // ISO 8601
-  /** 用户是否修改过（可选，用于更新提示） */
+  /** 用户是否修改过；内置副本仍随模板版本更新 */
   userModified?: boolean;
 }
 

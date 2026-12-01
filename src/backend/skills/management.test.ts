@@ -11,6 +11,7 @@ import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { SKILL_MANAGEMENT_TOOL_ID as id } from "../../shared/runtime/skills";
 import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
 import type { SkillManifest } from "../../shared/skills/types";
+import type { SkillSettingsSnapshot } from "../../shared/runtime/skill-settings";
 let directory: string, root: string, source: string, backend: BackendServices;
 function start(extra: Partial<SkillManagementPorts> = {}) {
   return new BackendServices({
@@ -63,6 +64,101 @@ afterEach(async () => {
   const relative = path.relative(os.tmpdir(), directory);
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(directory, { recursive: true, force: true });
+});
+it("refreshes installed builtins before serving after restart, keeps env and saved policy, and leaves same-version, removed and user skills alone", async () => {
+  const template = path.join(directory, "builtin", "demo");
+  await fs.cp(source, template, { recursive: true });
+  await fs.writeFile(
+    path.join(template, "SKILL.md"),
+    "---\nname: demo\ndescription: Builtin\nmetadata:\n  version: 1.0.0\n---\nOriginal instructions\n"
+  );
+  const client = connect();
+  await client.execute(id, "install_builtin_skill", { skillId: "demo" });
+  const installedRoot = path.join(root, "skills", "demo");
+  const savedEnv = "# user comment\r\nFIXTURE=preserved\r\n";
+  await client.execute(id, "write_skill_resource", {
+    skillId: "demo",
+    relativePath: ".env",
+    content: savedEnv,
+  });
+  await client.execute(id, "write_skill_resource", {
+    skillId: "demo",
+    relativePath: "obsolete.md",
+    content: "old reference",
+  });
+  const settings = await client.query<SkillSettingsSnapshot>(
+    id,
+    "get_skill_settings",
+    {}
+  );
+  await client.execute(id, "save_skill_settings", {
+    operationId: crypto.randomUUID(),
+    expectedRevision: settings.revision,
+    config: { ...settings.config, enabled: false, disabledSkillIds: ["demo"] },
+  } as unknown as ToolArguments);
+  await fs.writeFile(
+    path.join(template, "SKILL.md"),
+    "---\nname: demo\ndescription: Builtin\nmetadata:\n  version: 2.0.0\n---\nNew instructions\n"
+  );
+  await fs.writeFile(
+    path.join(template, "scripts", "run.js"),
+    "console.log('updated');"
+  );
+  await fs.writeFile(
+    path.join(template, ".env.example"),
+    "FIXTURE=new-default\n"
+  );
+  await backend.shutdown();
+  backend = start();
+  await backend.initialize();
+  expect(await fs.readFile(path.join(installedRoot, ".env"), "utf8")).toBe(
+    savedEnv
+  );
+  expect(
+    await fs.readFile(path.join(installedRoot, "scripts", "run.js"), "utf8")
+  ).toBe("console.log('updated');");
+  expect(
+    await fs.readFile(path.join(installedRoot, ".env.example"), "utf8")
+  ).toBe("FIXTURE=new-default\n");
+  await expect(
+    fs.stat(path.join(installedRoot, "obsolete.md"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  const updated = await client.query(id, "get_skill_settings", {});
+  expect(updated).toMatchObject({
+    config: {
+      enabled: false,
+      disabledSkillIds: ["demo"],
+      builtinInstallRecords: {
+        demo: { version: "2.0.0", userModified: false },
+      },
+    },
+  });
+  await fs.writeFile(
+    path.join(installedRoot, "same-version.md"),
+    "keep until version changes"
+  );
+  await backend.shutdown();
+  backend = start();
+  await backend.initialize();
+  expect(await client.query(id, "get_skill_settings", {})).toEqual(updated);
+  expect(
+    await fs.readFile(path.join(installedRoot, "same-version.md"), "utf8")
+  ).toBe("keep until version changes");
+  await client.execute(id, "uninstall_skill", { skillId: "demo" });
+  await backend.shutdown();
+  backend = start();
+  await backend.initialize();
+  expect(await client.query(id, "get_all_skill_manifests", {})).toEqual([]);
+  await client.execute(id, "install_skill_from_dir", { sourceDir: source });
+  await backend.shutdown();
+  backend = start();
+  await backend.initialize();
+  expect(
+    await client.query(id, "read_skill_resource", {
+      skillId: "demo",
+      relativePath: "SKILL.md",
+    })
+  ).toContain("Fixture instructions");
 });
 it("keeps installation owned after observers detach, replays its receipt after reconnect/restart, and keeps resource contents out of task storage", async () => {
   const rename = fs.rename.bind(fs);

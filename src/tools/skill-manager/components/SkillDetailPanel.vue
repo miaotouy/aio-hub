@@ -22,7 +22,7 @@
         <div class="title-row">
           <el-tooltip
             v-if="isFromBuiltin"
-            content="此技能从内置模板安装，你可以自由修改或重置为默认版本"
+            content="内置技能随应用更新说明、脚本和资源，保留已保存的环境变量"
             placement="top"
           >
             <div class="skill-badge" :class="sourceInfo.class">
@@ -305,7 +305,7 @@ async function handleUninstall() {
 async function handleReset() {
   try {
     await ElMessageBox.confirm(
-      `确定要将技能 "${props.manifest.name}" 重置为内置默认版本吗？这将覆盖你对此技能的所有修改。`,
+      `确定要将技能 "${props.manifest.name}" 重置为内置默认版本吗？这将替换说明、脚本和资源，保留已保存的环境变量。`,
       "重置确认",
       {
         confirmButtonText: "确定重置",

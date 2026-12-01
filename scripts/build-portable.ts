@@ -112,6 +112,27 @@ try {
 
   console.log(`🚚 正在导出便携版到: ${targetPath}`);
   fs.mkdirSync(outDir, { recursive: true });
+  const templatesSource = fs.realpathSync("public/skills");
+  const templatesTarget = path.join(fs.realpathSync(outDir), "skills");
+  const resolvedTemplatesTarget = fs.existsSync(templatesTarget)
+    ? fs.realpathSync(templatesTarget)
+    : templatesTarget;
+  const contains = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      !relative ||
+      (!relative.startsWith(".." + path.sep) &&
+        relative !== ".." &&
+        !path.isAbsolute(relative))
+    );
+  };
+  if (
+    contains(templatesSource, resolvedTemplatesTarget) ||
+    contains(resolvedTemplatesTarget, templatesSource)
+  )
+    throw new Error("便携版输出技能目录与源码目录重叠，请更换 --out-dir");
+  // Reusing an output directory must also remove resources retired by this version.
+  fs.rmSync(templatesTarget, { recursive: true, force: true });
   for (const [source, name] of resources)
     fs.cpSync(source, path.join(outDir, name), { recursive: true });
   fs.copyFileSync(sourceExe, targetPath);

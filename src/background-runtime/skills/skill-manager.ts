@@ -154,6 +154,44 @@ export class SkillManager {
   ): Promise<unknown> {
     return this.enqueue(() => this.dispatch(name, args), signal);
   }
+  /** Refresh installed managed copies before exposing the service to callers. */
+  async updateInstalledBuiltins(): Promise<void> {
+    try {
+      await this.enqueue(async () => {
+        const { config } = await this.settings.read(this.operationSignal);
+        if (!Object.keys(config.builtinInstallRecords).length) return;
+        for (const template of await this.builtinList()) {
+          const installed = config.builtinInstallRecords[template.id];
+          if (!installed || installed.version === template.version) continue;
+          try {
+            const current = await parseSkill(
+              await this.target("skills/" + skillName(template.id)),
+              "user"
+            );
+            if (
+              !current ||
+              current.name !== template.id ||
+              current.metadata?.installedFrom !== "builtin"
+            )
+              continue;
+            await this.installSingle(
+              await skillPath(await this.builtinRoot(), template.id),
+              template.id,
+              true,
+              true
+            );
+          } catch (error) {
+            logger.error("内置技能更新失败，将在下次启动重试", {
+              skillId: template.id,
+              error,
+            });
+          }
+        }
+      });
+    } catch (error) {
+      logger.error("内置技能版本检查失败，将在下次启动重试", error);
+    }
+  }
   private enqueue<T>(
     action: () => Promise<T>,
     signal?: AbortSignal
@@ -585,7 +623,7 @@ export class SkillManager {
           relative: "skills/_bundles/" + component(removeBundle) + ".json",
         });
       await this.settings.transact(
-        (config) => {
+        async (config) => {
           const renamedEnv = rename
             ? config.skillEnvVars[rename.from]
             : undefined;
@@ -604,9 +642,39 @@ export class SkillManager {
               config.disabledSkillIds.push(rename.to);
             if (renamedEnv) config.skillEnvVars[rename.to] = renamedEnv;
           }
-          for (const item of install) {
-            if (item.builtin && item.replace)
-              delete config.skillEnvVars[item.name];
+          for (const [index, item] of install.entries()) {
+            if (item.builtin && item.replace) {
+              const previous = await skillPath(
+                await this.target("skills/" + item.name),
+                ".env"
+              );
+              const info = await fs
+                .lstat(previous)
+                .catch((error: NodeJS.ErrnoException) => {
+                  if (error.code === "ENOENT") return undefined;
+                  throw error;
+                });
+              const staged = path.join(workspace, "new-" + index);
+              if (info) {
+                if (!info.isFile()) throw new Error("技能 .env 需要为普通文件");
+                await fs.copyFile(previous, path.join(staged, ".env"));
+              } else if (
+                Object.keys(config.skillEnvVars[item.name] ?? {}).length
+              ) {
+                const example = await readSkillEnvironment({
+                  basePath: staged,
+                });
+                await fs.writeFile(
+                  path.join(staged, ".env"),
+                  serializeSkillEnvironment(
+                    config.skillEnvVars[item.name],
+                    example.example.definitions
+                  ),
+                  { encoding: "utf8", mode: 0o600 }
+                );
+                delete config.skillEnvVars[item.name];
+              }
+            }
             if (item.builtin)
               config.builtinInstallRecords[item.name] = {
                 version: item.version!,

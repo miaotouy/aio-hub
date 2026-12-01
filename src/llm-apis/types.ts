@@ -331,6 +331,8 @@ export interface LlmRequestOptions {
     | "openai-responses"
     | "anthropic-messages"
     | "gemini-generate-content";
+  /** Internal summary requests retain declarations while pausing managed calls. */
+  disableManagedToolCalls?: boolean;
   /** Chat owns the tool format and has not selected native declarations. */
   omitNativeToolParameters?: boolean;
   /** Read-only VCP stream projection, confined to Chat Completions. */

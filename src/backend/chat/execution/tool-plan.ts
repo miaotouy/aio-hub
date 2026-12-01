@@ -3,6 +3,8 @@
 
 import { resolveChannelCandidates } from "@aiohub/llm-core";
 import type { ToolCallConfig } from "../../../shared/agents/types";
+import type { ContextCompressionConfig } from "../../../shared/chat/llm";
+import { COMPACTION_TOOL } from "./agent-compaction";
 import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
 import type { ChatToolDelivery } from "../../../shared/chat/tool-delivery";
 import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
@@ -18,6 +20,7 @@ export interface ChatToolPlan {
   delivery: ChatToolDelivery;
   isVcpTextChannel: boolean;
   native?: NativeToolPlan;
+  compaction?: boolean;
 }
 
 /** Resolve once against the accepted target. Preview uses the same decision and declarations. */
@@ -28,6 +31,7 @@ export function resolveChatToolPlan({
   config,
   vcpWsUrl,
   discover,
+  compression,
 }: {
   profile: LlmProfile;
   profiles: LlmProfile[];
@@ -35,6 +39,7 @@ export function resolveChatToolPlan({
   config?: ToolCallConfig;
   vcpWsUrl?: string;
   discover: () => ToolDefinitionInput[];
+  compression?: ContextCompressionConfig;
 }): ChatToolPlan {
   const channel = resolveChannelToolHandling(profile, vcpWsUrl);
   const { isVcpTextChannel, handling, source } = channel;
@@ -122,10 +127,13 @@ export function resolveChatToolPlan({
     warning?: string
   ): ChatToolPlan => {
     const result = plan(transport, warning ? { warning } : undefined);
+    result.compaction =
+      transport === "local_text" && compression?.enabled === true;
     result.delivery.textToolCount = (definitions ?? discover()).reduce(
       (count, tool) => count + tool.methods.length,
       0
     );
+    if (result.compaction) result.delivery.textToolCount!++;
     return result;
   };
   const textPlan = (): ChatToolPlan => {
@@ -188,7 +196,11 @@ export function resolveChatToolPlan({
       "当前模型未启用工具调用能力。请检查模型能力设置，或改用 VCP 文本。"
     );
 
-  const native = createNativeToolPlan(adapterId, definitions ?? discover());
+  const compaction = !isVcpTextChannel && compression?.enabled === true;
+  const native = createNativeToolPlan(adapterId, [
+    ...(definitions ?? discover()),
+    ...(compaction ? [COMPACTION_TOOL] : []),
+  ]);
   if (isVcpTextChannel && !native.declarations.length)
     return blocked(
       "请为智能体启用要在 AIO 执行的方法；只使用 VCP 工具时请关闭 AIO 工具调用。"
@@ -202,5 +214,6 @@ export function resolveChatToolPlan({
       declarationCount: native.declarations.length,
     },
     native,
+    compaction,
   };
 }

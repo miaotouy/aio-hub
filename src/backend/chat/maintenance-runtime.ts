@@ -539,6 +539,66 @@ export class ChatMaintenanceRuntime {
         signal.addEventListener("abort", onAbort, { once: true });
         this.scopes.add(dispose);
         return {
+          runAgentCompression: <T>(
+            sessionId: string,
+            getRevision: () => number,
+            messageCount: number,
+            operation: (signal: AbortSignal) => Promise<T>
+          ): Promise<T> => {
+            signal.throwIfAborted();
+            // Admission stays synchronous until holdCompression registers the task.
+            if (this.heldCompressions.has(sessionId))
+              fail("COMPRESSION_BUSY", "此会话正在压缩，请等待完成后重试");
+            const controller = new AbortController();
+            const combined = AbortSignal.any([signal, controller.signal]);
+            const id = crypto.randomUUID(),
+              now = Date.now();
+            const state: ChatCompressionSnapshot = {
+              id,
+              operationId: id,
+              automatic: true,
+              sessionId,
+              status: "running",
+              acceptedSessionRevision: getRevision(),
+              acceptedAt: now,
+              updatedAt: now,
+              messageCount,
+              visible: true,
+            };
+            this.automaticStates.set(sessionId, state);
+            const task = Promise.resolve()
+              .then(() => operation(combined))
+              .then(
+                (result) => {
+                  Object.assign(state, {
+                    status: "completed",
+                    sessionRevision: getRevision(),
+                    result: { success: true, messageCount },
+                    updatedAt: Date.now(),
+                  });
+                  return result;
+                },
+                (error) => {
+                  Object.assign(state, {
+                    status: combined.aborted ? "cancelled" : "failed",
+                    result: {
+                      success: false,
+                      failureReason: combined.aborted
+                        ? "cancelled"
+                        : "request-failed",
+                    },
+                    error:
+                      error instanceof Error ? error.message : String(error),
+                    updatedAt: Date.now(),
+                  });
+                  throw error;
+                }
+              );
+            const release = this.holdCompression(sessionId, task, () =>
+              controller.abort()
+            );
+            return track(task.finally(release));
+          },
           checkAndCompress: (
             index: ChatSessionIndex,
             detail: ChatSessionDetail,
@@ -611,6 +671,7 @@ export class ChatMaintenanceRuntime {
     );
     if (!task) return null;
     if (task.status === "running") {
+      this.heldCompressions.get(task.sessionId)?.cancel();
       this.compressionTasks.get(task.sessionId)?.controller.abort();
       Object.assign(task, {
         status: "cancelled",

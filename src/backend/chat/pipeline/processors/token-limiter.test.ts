@@ -63,3 +63,24 @@ it("charges live native tool results against the model budget even with automati
     "超过 10 Token"
   );
 });
+
+it("offers the complete assembled request to the generation owner before trimming or rejecting it", async () => {
+  const old = history("old", "evidence".repeat(10));
+  const input = context([old, history("current", "task")]);
+  input.sharedData.set("model", { tokenLimits: { contextLength: 10 } });
+  let observed = false;
+  input.sharedData.get("requestBudget").beforeLimit = async (
+    assembled: PipelineContext,
+    usage: { tokens: number; limit: number }
+  ) => {
+    observed = true;
+    expect(assembled.messages[0]).toBe(old);
+    expect(usage).toEqual({ tokens: 84, limit: 10 });
+    throw new Error("owner compaction");
+  };
+  await limiter.execute(input);
+  await expect(assertAssembledChatBudget(input, calculator)).rejects.toThrow(
+    "owner compaction"
+  );
+  expect(observed).toBe(true);
+});

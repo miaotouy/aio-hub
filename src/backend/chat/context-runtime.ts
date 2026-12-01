@@ -192,6 +192,7 @@ export class ChatContextRuntime {
         profiles: scope.profiles,
         modelId,
         config: executionAgent.toolCallConfig,
+        compression: executionAgent.parameters?.contextCompression,
         vcpWsUrl: scope.vcpWsUrl,
         discover: macros.getToolDefinitions,
       });

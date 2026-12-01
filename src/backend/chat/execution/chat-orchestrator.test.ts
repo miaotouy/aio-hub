@@ -7,6 +7,12 @@ import {
   type ChatOrchestrationPorts,
   type OrchestrateParams,
 } from "./chat-orchestrator";
+import { executionNodes } from "../execution-nodes";
+import { insertCompressionCheckpoint } from "./compression-checkpoint";
+import { resolveToolReplySource } from "../../../shared/chat/tool-reply-recovery";
+import { effectiveChatHistory } from "../../../shared/chat/effective-history";
+import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
+import { textMessageParts } from "../../../shared/chat/content";
 
 it.each([undefined, 2])(
   "uses the shared default iteration limit while respecting explicit %s",
@@ -102,5 +108,136 @@ it.each([undefined, 2])(
     });
     expect(execute).toHaveBeenCalledTimes(expected);
     expect(params.generatingNodes.size).toBe(0);
+  }
+);
+
+it.each(["system", "user", "assistant"] as const)(
+  "resumes from the %s checkpoint after compaction reaches the tool iteration limit",
+  async (summaryRole) => {
+    const root = executionNodes.createNode({
+      role: "system",
+      content: "",
+      parentId: null,
+    });
+    const user = executionNodes.createNode({
+      role: "user",
+      content: "Finish the task",
+      parentId: root.id,
+    });
+    const assistant = executionNodes.createNode({
+      role: "assistant",
+      content: "compact",
+      parentId: user.id,
+    });
+    root.childrenIds.push(user.id);
+    user.childrenIds.push(assistant.id);
+    const params = {
+      session: {
+        id: "session",
+        rootNodeId: root.id,
+        activeLeafId: assistant.id,
+        nodes: { [root.id]: root, [user.id]: user, [assistant.id]: assistant },
+      },
+      assistantNode: assistant,
+      pathToUserNode: [root, user],
+      isReparse: true,
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: {
+        id: "agent",
+        toolCallConfig: {
+          ...DEFAULT_TOOL_CALL_CONFIG,
+          enabled: true,
+          maxIterations: 1,
+        },
+      },
+      toolPlan: { compaction: true, delivery: { transport: "local_text" } },
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+    } as unknown as OrchestrateParams;
+    const request = {
+      requestId: "compact",
+      toolId: "chat-runtime",
+      toolName: "chat-runtime.context_compact",
+      methodName: "context_compact",
+      args: { handoff: "Saved handoff" },
+      rawBlock: "compact",
+    } satisfies ParsedToolRequest;
+    let checkpointId!: string;
+    const ports = {
+      parseRequests: (text: string) => (text === "compact" ? [request] : []),
+      processCycle: async () => ({
+        hasToolRequests: false,
+        parsedRequests: [],
+        executionResults: [],
+      }),
+      formatCycleResults: () => "Context compacted",
+      persistSession: async () => {},
+      generateSessionTopic: () => {},
+      getNodePath: executionNodes.getNodePath,
+      updateActiveLeaf: executionNodes.updateActiveLeaf,
+      logger: { info() {}, warn() {} },
+      handleNodeError: vi.fn(),
+      compactContext: async (parentId: string) => {
+        const checkpoint = executionNodes.createNode({
+          role: summaryRole,
+          parentId,
+          content: "Saved handoff",
+          metadata: {
+            isCompressionNode: true,
+            compressedNodeIds: executionNodes
+              .getNodePath(params.session, parentId)
+              .filter((node) => node.parentId)
+              .map((node) => node.id),
+          },
+        });
+        insertCompressionCheckpoint(params.session, checkpoint);
+        checkpointId = checkpoint.id;
+        return checkpoint;
+      },
+    } as unknown as ChatOrchestrationPorts;
+    const result = await runChatOrchestration(params, ports);
+    expect(result).toMatchObject({
+      status: "complete",
+      stopReason: "iteration-limit",
+    });
+    const saved = params.session.nodes[result.nodeId];
+    expect(saved.metadata?.isCompressionNode).toBeUndefined();
+    expect(saved.parentId).toBe(checkpointId);
+    expect(params.session.activeLeafId).toBe(saved.id);
+    const source = resolveToolReplySource(params.session.nodes, saved.id);
+    expect(source).toEqual({ nodeId: checkpointId });
+    expect(
+      effectiveChatHistory(
+        executionNodes.getNodePath(params.session, source!.nodeId)
+      )
+        .filter((node) => node.parentId)
+        .map((node) => node.id)
+    ).toEqual([checkpointId]);
+    // Public retry acceptance uses this source as the new reply's parent.
+    params.isReparse = false;
+    params.assistantNode = executionNodes.createNode({
+      role: "assistant",
+      parentId: source!.nodeId,
+      content: "",
+    });
+    executionNodes.addNodeToSession(params.session, params.assistantNode);
+    params.pathToUserNode = executionNodes.getNodePath(
+      params.session,
+      source!.nodeId
+    );
+    params.toolReplySource = source;
+    ports.waitForContextCompression = async () => false;
+    ports.executeSingleNode = vi.fn(async (input) => {
+      expect(
+        effectiveChatHistory(input.currentPathToUserNode)
+          .filter((node) => node.parentId)
+          .map((node) => node.id)
+      ).toEqual([checkpointId]);
+      input.assistantNode.content = textMessageParts("Task complete");
+      return { response: { content: "Task complete" }, messagesForRequest: [] };
+    });
+    const continued = await runChatOrchestration(params, ports);
+    expect(continued.status, String(continued.error)).toBe("complete");
+    expect(ports.executeSingleNode).toHaveBeenCalledOnce();
   }
 );

@@ -26,12 +26,17 @@ const INSTRUCTIONS_ID = "runtime-context-instructions";
 
 /** Resolve once against effective history, before preset/Recall injections. */
 export function getRuntimePlacement(
-  context: PipelineContext
+  context: PipelineContext,
+  enabled = !!context.agentConfig.parameters?.contextCacheOptimization?.enabled
 ): RuntimePlacement | undefined {
-  if (!context.agentConfig.parameters?.contextCacheOptimization?.enabled)
-    return;
+  if (!enabled) return;
   if (context.sharedData.has(PLACEMENT_KEY)) {
-    return context.sharedData.get(PLACEMENT_KEY) ?? undefined;
+    const cached = context.sharedData.get(
+      PLACEMENT_KEY
+    ) as RuntimePlacement | null;
+    if (!cached || context.messages.includes(cached.tail ?? cached.anchor))
+      return cached ?? undefined;
+    context.sharedData.delete(PLACEMENT_KEY);
   }
   const history = context.messages.filter(
     (message) => message.sourceType === "session_history"
@@ -103,9 +108,10 @@ export function ensureRuntimeInstructions(context: PipelineContext): void {
 /** Dynamic blocks only live in this request's message array. */
 export function insertRuntimeContext(
   context: PipelineContext,
-  message: ProcessableMessage
+  message: ProcessableMessage,
+  enabled = !!context.agentConfig.parameters?.contextCacheOptimization?.enabled
 ): boolean {
-  const placement = getRuntimePlacement(context);
+  const placement = getRuntimePlacement(context, enabled);
   if (!placement) return false;
   const anchor = placement.tail ?? placement.anchor;
   const index = context.messages.indexOf(anchor);

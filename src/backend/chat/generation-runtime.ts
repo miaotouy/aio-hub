@@ -159,6 +159,7 @@ export class ChatGenerationRuntime {
           profiles: pipeline.profiles,
           modelId,
           config: pipeline.agent.toolCallConfig,
+          compression: pipeline.agent.parameters?.contextCompression,
           vcpWsUrl: pipeline.vcpWsUrl,
           discover: pipeline.macros.getToolDefinitions,
         });

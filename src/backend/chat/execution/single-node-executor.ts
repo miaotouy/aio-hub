@@ -49,6 +49,7 @@ import {
 import { HostedVcpObserver } from "../../../shared/chat/tool-calling/hosted-vcp-calls";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
 import { getMessageText } from "../../../shared/chat/content";
+import { requiredChatHistoryIds } from "../../../shared/chat/effective-history";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 import {
   DEFAULT_RETRY_STATUS_CODES,
@@ -298,19 +299,8 @@ export async function executeSingleNode(
   // 将额外信息放入 sharedData
   if (model) pipelineContext.sharedData.set("model", model);
   if (profile) pipelineContext.sharedData.set("profile", profile);
-  // The current user input and any tools in this turn are required for its reply.
-  let currentTurnStart = currentPathToUserNode.length - 1;
-  while (
-    currentTurnStart > 0 &&
-    currentPathToUserNode[currentTurnStart]?.role !== "user"
-  )
-    currentTurnStart--;
   pipelineContext.sharedData.set("requestBudget", {
-    requiredHistoryIds: new Set(
-      currentPathToUserNode
-        .slice(Math.max(0, currentTurnStart))
-        .map(({ id }) => id)
-    ),
+    requiredHistoryIds: requiredChatHistoryIds(currentPathToUserNode),
     nativeReplay: params.nativeTools?.replay,
     nativeDeclarations: params.nativeTools?.declarations,
   });
@@ -500,6 +490,10 @@ export async function executeSingleNode(
 
   // Keep each live call/result group adjacent, outside text rewriting and truncation.
   if (params.nativeTools) messagesForRequest.push(...params.nativeTools.replay);
+  const compactionTail = pipelineContext.sharedData.get(
+    "compactionTailMessages"
+  ) as LlmMessage[] | undefined;
+  if (compactionTail) messagesForRequest.push(...compactionTail);
 
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };

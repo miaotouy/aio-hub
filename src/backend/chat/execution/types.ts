@@ -55,6 +55,8 @@ export interface OrchestrateParams {
 }
 
 export interface SingleNodeExecuteParams {
+  compaction?: boolean;
+  automaticCompactionAttempted?: boolean;
   retryBudget?: import("./tool-reply-recovery").ReplyRetryBudget;
   toolReplySource?: import("../../../shared/chat/tool-reply-recovery").ToolReplySource;
   onReplyAttempt?: (

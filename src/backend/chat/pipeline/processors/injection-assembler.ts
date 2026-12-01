@@ -1,3 +1,5 @@
+import { COMPACTION_TOOL } from "../../execution/agent-compaction";
+import { VcpToolCallingProtocol } from "../../../../shared/tool-calling/vcp-protocol-core";
 import {
   matchesPresetToolCondition,
   presetToolConditions,
@@ -65,11 +67,12 @@ import {
 import { runContextOperation } from "../runContextOperation";
 import type { InjectionAssemblerPorts } from "../service-ports";
 
-function historyWithoutPastTurns(context: PipelineContext): ProcessableMessage[] {
+function historyWithoutPastTurns(
+  context: PipelineContext
+): ProcessableMessage[] {
   const { messages, sharedData } = context;
   const requiredIds = sharedData.get("requestBudget")?.requiredHistoryIds as
-    | ReadonlySet<string>
-    | undefined;
+    ReadonlySet<string> | undefined;
   const isRequired = (message: ProcessableMessage): boolean =>
     (typeof message.sourceId === "string" &&
       requiredIds?.has(message.sourceId) === true) ||
@@ -280,11 +283,7 @@ export function createInjectionAssembler({
   const injectionAssembler: ContextProcessor = {
     ...BUILTIN_CONTEXT_PROCESSORS.injectionAssembler,
     execute: async (context: PipelineContext) => {
-      const {
-        agentConfig,
-        userProfile,
-        timestamp,
-      } = context;
+      const { agentConfig, userProfile, timestamp } = context;
       const allPresetMessages = normalizePresetGroupState(
         agentConfig.presetMessages || [],
         agentConfig.presetGroups || []
@@ -913,6 +912,22 @@ export function createInjectionAssembler({
       assembleSkeleton(skeletonAfter);
 
       context.messages = finalMessages;
+      if (
+        context.toolDelivery?.transport === "local_text" &&
+        context.agentConfig.parameters?.contextCompression?.enabled
+      ) {
+        context.messages.unshift({
+          role: "system",
+          content:
+            new VcpToolCallingProtocol(logger).generateToolDefinitions([
+              COMPACTION_TOOL,
+            ]) +
+            "\n" +
+            new VcpToolCallingProtocol(logger).generateUsageInstructions(),
+          sourceType: "anchor_injection",
+          sourceId: "context-compaction-tool",
+        });
+      }
       ensureRuntimeInstructions(context);
       if (runtimeToolMessage) insertRuntimeContext(context, runtimeToolMessage);
       const message = `注入组装完成，最终消息数: ${finalMessages.length}。`;

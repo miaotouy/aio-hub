@@ -127,5 +127,24 @@ export function mergeGenerationSession(
     }
     return conflict();
   };
-  return normalizeDocument(merge(base, draft, current, []) as SessionDocument);
+  const merged = merge(base, draft, current, []) as SessionDocument;
+  // Children admitted after the draft was read must pass through its new checkpoint too.
+  for (const node of Object.values(draft.nodes)) {
+    if (
+      !node.metadata?.isCompressionNode ||
+      base.nodes[node.id] ||
+      !node.parentId
+    )
+      continue;
+    const parent = merged.nodes[node.parentId];
+    const checkpoint = merged.nodes[node.id];
+    for (const childId of parent.childrenIds) {
+      if (childId === checkpoint.id) continue;
+      merged.nodes[childId].parentId = checkpoint.id;
+      if (!checkpoint.childrenIds.includes(childId))
+        checkpoint.childrenIds.push(childId);
+    }
+    parent.childrenIds = [checkpoint.id];
+  }
+  return normalizeDocument(merged);
 }

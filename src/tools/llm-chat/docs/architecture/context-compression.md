@@ -8,6 +8,7 @@
 - [`ChatMaintenanceRuntime`](../../../../backend/chat/maintenance-runtime.ts) 装配保存态 Agent、模型、附件、Token 与持久化端口，执行自动压缩，并为手动任务提供受管作用域。
 - [`ChatCompressionRuntime`](../../../../backend/chat/compression-runtime.ts) 受理手动命令。操作身份、进度与终态保存在会话 SQLite 仓储，成功摘要与完成回执通过同一事务提交。
 - 窗口的 [`backendCompressionManager`](../../stores/session/backendCompressionManager.ts) 负责命令提交、观察、显式取消和安全投影。[`useContextCompressor`](../../composables/features/useContextCompressor.ts) 仅为工具栏和消息菜单提供手动操作入口。
+- [`agent-compaction-runtime.ts`](../../../../backend/chat/agent-compaction-runtime.ts) 接收 Agent 的现成交接，或复用当前组装请求生成内部交接；[`chat-orchestrator.ts`](../../../../backend/chat/execution/chat-orchestrator.ts) 在工具结算后提交、重建原生回放并续跑。树插入与原有压缩器共用 `compression-checkpoint.ts`，有效历史通过 `effectiveChatHistory()` 统一投影。
 
 ### 1.1 手动命令
 
@@ -28,6 +29,8 @@
 配置位于 Agent 的 `parameters.contextCompression`，编辑入口为 [`ContextCompressionConfigPanel.vue`](../../../agent-manager/components/parameters/ContextCompressionConfigPanel.vue)。
 
 ### 2.1 自动与手动触发
+
+以下阈值与保护区说明适用于工具栏、消息菜单及原有维护路径。AIO 持有的 `local_native` / `local_text` 工具循环使用 §2.4 的回合内交接。
 
 - `enabled` 控制该 Agent 的压缩功能。
 - `autoTrigger` 默认开启。后台生成链在发送准备和回复完成后的维护阶段检查自动压缩。
@@ -54,6 +57,20 @@
 - 用户回合模式的数量触发、最小历史数量、保护区和压缩量均按回合计算；Token 阈值保持 Token 计数。
 - 两种方式的数量设置分别记入 `countsByUnit`，切换时恢复相应设置。
 - 摘要生成与统计完成后插入完整节点，调整父子关系并保存。连续压缩将原摘要一并纳入遮罩，后续请求使用最新摘要。
+
+### 2.4 Agent 回合内交接
+
+智能体同时开启工具调用和上下文压缩后，`context_compact(handoff)` 从首轮稳定声明。原生名称为 `context_compact`；文本协议使用 `tool_name: chat-runtime`、`command: context_compact`、`handoff` 正文，正文含协议字面量时使用既有 ESCAPE 围栏。该方法只在当前生成中执行，目录预览与协议声明共用同一份方法定义。
+
+Agent 可在合适的阶段独占调用，直接提交目标、范围、最新修正、已完成工作、当前进度、下一步及资源引用。混批中的业务工具继续执行，压缩结果要求独占重试。成功摘要覆盖到控制调用及结果，并继承以前摘要的隐藏集合；最近真实用户要求原文附在交接后。成功结果与摘要由生成所有者一起保存，之后新回复挂在摘要下面，原始调用留在树中。
+
+`autoTrigger: false` 保留主动工具，关闭自动提醒与交接。开启时，完整上下文在裁剪或预算拒绝前计量，包含注入、附件、工具声明与内存回放。输入容量取模型和 Agent 预算并预留输出额度。Token 软提醒取 `tokenThreshold` 和可用容量 65% 的较小值，每个压缩周期一次；85% 容量触发当前模型的内部交接。`count` / `both` 同时沿用数量阈值与最小历史数量，容量兜底独立生效。
+
+内部交接保留已组装消息、原生调用配对及工具声明，末尾追加交接要求，单独接收摘要正文。原生发送层显式禁用调用，忽略约束后返回的工具调用按交接失败处理。该请求使用当前模型；配置的独立摘要模型和模板仍服务于原有维护路径。内部请求参与已有请求日志及 Usage 观察，交接本身创建摘要节点。
+
+每轮普通请求最多交接一次。成功后清空内存回放，由新有效路径加载原生交换并继续同一生成；已受理的新用户消息优先衔接。交接为空、截断、拒绝、取消或保存失败时保留源历史。单批输出已超出交接请求容量，或整理后仍接近上限时，保留结果并提示手动压缩。首期采用同步流程，真实缓存收益按供应商 Usage 观察。
+
+交接提交前，缩减判断复用附件解析与消息 Token 计量，计入文本附件、转写和媒体。并发压缩先检查会话占用，再启动任务。主动压缩达到工具轮次上限时，待恢复回复与后续重试从已保存的摘要节点承接。
 
 ## 3. 等待、取消与失败
 

@@ -13,6 +13,7 @@ import {
 } from "./generation-session-runtime";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
+import { insertCompressionCheckpoint } from "./execution/compression-checkpoint";
 let root: string,
   repository: SessionRepository,
   runtime: ChatGenerationSessionRuntime;
@@ -99,6 +100,57 @@ async function accept(id: string) {
   const receipt = await runtime.accept(command, prepare);
   return { command, prepare, receipt, scope: runtime.getScope(receipt.id)! };
 }
+it("keeps concurrently admitted children under a new checkpoint and accepts the continuing reply", async () => {
+  const { scope } = await accept("answer");
+  await scope.start();
+  scope.session.nodes.answer.status = "complete";
+  await scope.persistSession(scope.session);
+  const concurrent = await saved();
+  concurrent.nodes.answer.childrenIds.push("queued-user");
+  concurrent.nodes["queued-user"] = {
+    id: "queued-user",
+    parentId: "answer",
+    childrenIds: [],
+    role: "user",
+    content: textMessageParts("Latest correction"),
+    status: "complete",
+  };
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: concurrent.repositoryRevision!,
+    session: concurrent,
+  });
+  const draft = scope.session;
+  insertCompressionCheckpoint(draft, {
+    id: "checkpoint",
+    parentId: "answer",
+    childrenIds: [],
+    role: "system",
+    content: textMessageParts("Handoff"),
+    status: "complete",
+    metadata: {
+      isCompressionNode: true,
+      compressedNodeIds: ["user", "answer"],
+    },
+  });
+  await scope.persistSession(draft);
+  const checkpointed = await saved();
+  expect(checkpointed.nodes["queued-user"].parentId).toBe("checkpoint");
+  expect(checkpointed.nodes.checkpoint.childrenIds).toContain("queued-user");
+  await scope.refreshSession();
+  scope.session.nodes.checkpoint.childrenIds.push("continued");
+  scope.session.nodes.continued = {
+    id: "continued",
+    parentId: "checkpoint",
+    childrenIds: [],
+    role: "assistant",
+    content: textMessageParts("Continued"),
+    status: "complete",
+  };
+  await scope.persistSession(scope.session);
+  expect((await saved()).nodes.continued.parentId).toBe("checkpoint");
+});
+
 const partStart = (
   nodeId: string,
   index = 0,

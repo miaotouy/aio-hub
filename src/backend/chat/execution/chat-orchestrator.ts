@@ -53,10 +53,21 @@ import {
   type ReplyRetryBudget,
 } from "./tool-reply-recovery";
 import { canRetryReplyError } from "./single-node-executor";
+import {
+  ContextCompacted,
+  CompactionUserHandoff,
+  isCompactionRequest,
+  compactionCallResult,
+} from "./agent-compaction";
 export type { OrchestrateParams } from "./types";
 
 /** Host ports for the existing Agent loop; no store, window, or UI ownership here. */
 export interface ChatOrchestrationPorts {
+  compactContext?(
+    throughNodeId: string,
+    summary: string,
+    signal: AbortSignal
+  ): Promise<ChatMessageNode>;
   getRequestSettings?(): ChatSettings["requestSettings"];
   resetReplyOutput?(nodeId: string): void;
   publishReplyOutput?(nodeId: string): Promise<void>;
@@ -354,6 +365,7 @@ export async function runChatOrchestration(
 
         let result: SingleNodeExecuteResult | undefined;
         let recovering = false;
+        let automaticCompactionAttempted = false;
         for (;;) {
           const waitedForCompression = await ports.waitForContextCompression(
             session.id,
@@ -364,8 +376,11 @@ export async function runChatOrchestration(
               currentPathToUserNode[currentPathToUserNode.length - 1]?.id;
             currentPathToUserNode = ports.getNodePath(
               session,
-              pathEnd || currentAssistantNode.parentId || ""
+              currentAssistantNode.parentId || pathEnd || ""
             );
+            replayThroughHistory = true;
+            nativeReplay.length = 0;
+            nativeReplayNodeIds.clear();
           }
 
           abortController.signal.throwIfAborted();
@@ -374,6 +389,8 @@ export async function runChatOrchestration(
           try {
             result = await executeSingleNode({
               session,
+              compaction: toolPlan?.compaction,
+              automaticCompactionAttempted,
               assistantNode: currentAssistantNode,
               currentPathToUserNode,
               toolFollowup:
@@ -408,6 +425,27 @@ export async function runChatOrchestration(
             requestError = error;
           }
           abortController.signal.throwIfAborted();
+          if (requestError instanceof CompactionUserHandoff) {
+            stopReason = "handoff";
+            break;
+          }
+          if (requestError instanceof ContextCompacted) {
+            automaticCompactionAttempted = true;
+            if (await ports.claimToolHandoff?.()) {
+              stopReason = "handoff";
+              break;
+            }
+            replayThroughHistory = true;
+            nativeReplay.length = 0;
+            nativeReplayNodeIds.clear();
+            currentPathToUserNode = ports.getNodePath(
+              session,
+              currentAssistantNode.parentId || requestError.summaryNodeId
+            );
+            replySource = { nodeId: requestError.summaryNodeId };
+            result = undefined;
+            continue;
+          }
           const observed = attempt as ReplyAttempt | undefined;
           if (observed?.handoff) {
             stopReason = "handoff";
@@ -501,7 +539,8 @@ export async function runChatOrchestration(
             abortController.signal.throwIfAborted();
             if (
               completedToolRounds >=
-              (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+              (toolConfig.maxIterations ??
+                DEFAULT_TOOL_CALL_CONFIG.maxIterations)
             ) {
               await stopAtToolIterationLimit(replySource!);
               break;
@@ -709,8 +748,18 @@ export async function runChatOrchestration(
         }
 
         abortController.signal.throwIfAborted();
-        const cycleResult = await processCycle(
-          nativePlan ? preParsedRequests : responseContent,
+        const controlRequests = toolPlan?.compaction
+          ? preParsedRequests.filter(isCompactionRequest)
+          : [];
+        const businessRequests = preParsedRequests.filter(
+          (request) => !controlRequests.includes(request)
+        );
+        const businessCycle = await processCycle(
+          toolPlan?.compaction
+            ? businessRequests
+            : nativePlan
+              ? preParsedRequests
+              : responseContent,
           toolConfig,
           ports.requestApproval
             ? async (request, security) => {
@@ -725,6 +774,10 @@ export async function runChatOrchestration(
               }
             : undefined,
           (requestId, status, dispatch, callIndex) => {
+            if (toolPlan?.compaction && callIndex !== undefined)
+              callIndex = preParsedRequests.indexOf(
+                businessRequests[callIndex]
+              );
             // 简化回调：仅更新已有节点的元数据状态
             if (toolNode && session.nodes?.[toolNode.id]) {
               const node = session.nodes[toolNode.id];
@@ -781,6 +834,29 @@ export async function runChatOrchestration(
           abortController.signal,
           referenceMediaAssetIds
         );
+        const controlResults = controlRequests.map((request) =>
+          compactionCallResult(request, preParsedRequests.length === 1)
+        );
+        const cycleResult: ToolCallCycleResult = controlRequests.length
+          ? {
+              hasToolRequests: true,
+              parsedRequests: preParsedRequests,
+              executionResults: preParsedRequests.map((request) =>
+                controlRequests.includes(request)
+                  ? controlResults[controlRequests.indexOf(request)]
+                  : businessCycle.executionResults[
+                      businessRequests.indexOf(request)
+                    ]
+              ),
+            }
+          : businessCycle;
+        const controlRequest =
+          controlRequests.length === 1 &&
+          preParsedRequests.length === 1 &&
+          controlResults[0].status === "success"
+            ? controlRequests[0]
+            : undefined;
+        let compactionSummary: ChatMessageNode | undefined;
 
         await Promise.all(statusCheckpoints);
 
@@ -865,7 +941,7 @@ export async function runChatOrchestration(
             generatingNodes.delete(node.id);
 
             // 确保更新被持久化并触发响应式
-            await ports.persistSession(session);
+            if (!controlRequest) await ports.persistSession(session);
           } else {
             logger.warn(`🛠️ 正常完成时工具节点为 null`);
           }
@@ -879,6 +955,46 @@ export async function runChatOrchestration(
           // Approval cancellation can settle as a denied result. Keep that audit,
           // then classify the run using its owner's cancellation signal.
           abortController.signal.throwIfAborted();
+          if (controlRequest && toolNode) {
+            try {
+              if (!ports.compactContext)
+                throw new Error("当前生成未绑定上下文整理能力。");
+              compactionSummary = await ports.compactContext(
+                toolNode.id,
+                String(
+                  controlRequest.nativeArgs?.handoff ??
+                    controlRequest.args.handoff
+                ),
+                abortController.signal
+              );
+            } catch (error) {
+              const failure = abortController.signal.aborted
+                ? "上下文整理已取消，原始历史已保留。"
+                : error instanceof Error
+                  ? error.message
+                  : String(error);
+              const result = cycleResult.executionResults[0];
+              result.status = "error";
+              result.result = failure;
+              toolNode.content = textMessageParts(
+                nativePlan
+                  ? `${result.toolName}\n${failure}`
+                  : formatCycleResults([result], requestToolConfig.protocol)
+              );
+              toolNode.metadata!.toolCalls![0].status = "error";
+              if (nativeExchange && nativeResponse) {
+                nativeExchange.display.result = getMessageText(toolNode);
+                nativeExchange.messages = nativeToolReplay(
+                  nativePlan!.adapterId,
+                  nativeResponse,
+                  nativeCalls,
+                  [result]
+                );
+              }
+              abortController.signal.throwIfAborted();
+              await ports.persistSession(session);
+            }
+          }
 
           // 检查是否需要停止循环
           // 如果节点元数据中标记了 isSilent (由 UI 层控制)，或者所有请求都被拒绝，则停止循环
@@ -901,7 +1017,9 @@ export async function runChatOrchestration(
           ) {
             currentAssistantNode = toolNode!;
             retryBudget.used = 0;
-            await stopAtToolIterationLimit({ nodeId: toolNode!.id });
+            await stopAtToolIterationLimit({
+              nodeId: compactionSummary?.id ?? toolNode!.id,
+            });
             break;
           }
           if (await ports.claimToolHandoff?.()) {
@@ -910,7 +1028,10 @@ export async function runChatOrchestration(
           }
           // Load exchanges in branch order when the pipeline must resolve their attachments
           // or when mixed history can contain server-owned calls between local calls.
-          if (!replayThroughHistory && localMedia.some(replayMediaAttachment)) {
+          if (
+            compactionSummary ||
+            (!replayThroughHistory && localMedia.some(replayMediaAttachment))
+          ) {
             replayThroughHistory = true;
             nativeReplay.length = 0;
             nativeReplayNodeIds.clear();
@@ -923,7 +1044,7 @@ export async function runChatOrchestration(
           // 创建下一个助手节点
           const nextAssistantNode: ChatMessageNode = {
             id: `assistant-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-            parentId: toolNode!.id,
+            parentId: compactionSummary?.id ?? toolNode!.id,
             childrenIds: [],
             role: "assistant",
             content: [],
@@ -956,19 +1077,20 @@ export async function runChatOrchestration(
 
           if (session.nodes)
             session.nodes[nextAssistantNode.id] = nextAssistantNode;
-          toolNode!.childrenIds.push(nextAssistantNode.id);
+          session.nodes[nextAssistantNode.parentId!].childrenIds.push(
+            nextAssistantNode.id
+          );
           registerNode(nextAssistantNode.id);
 
           ports.updateActiveLeaf(session, nextAssistantNode.id);
           await ports.persistSession(session);
 
-          currentPathToUserNode = [
-            ...currentPathToUserNode,
-            currentAssistantNode,
-            toolNode!,
-          ];
+          currentPathToUserNode = ports.getNodePath(
+            session,
+            nextAssistantNode.parentId!
+          );
           currentAssistantNode = nextAssistantNode;
-          replySource = { nodeId: toolNode!.id };
+          replySource = { nodeId: compactionSummary?.id ?? toolNode!.id };
           retryBudget.used = 0;
           retryBudget.batch = toolNode!.id;
           continue;

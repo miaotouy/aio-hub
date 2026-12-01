@@ -17,6 +17,7 @@ import type {
 } from "../../../shared/tool-calling/types";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { MethodMetadata } from "../../../services/types";
+import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
 
 type NativeCall = NonNullable<LlmResponse["toolCalls"]>[number];
 type NativeDefinitions = NonNullable<LlmRequestOptions["tools"]>;
@@ -69,6 +70,8 @@ function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
 }
 
 function functionName(toolId: string, method: string): string {
+  if (toolId === COMPACTION_TOOL_ID && method === COMPACTION_METHOD)
+    return COMPACTION_METHOD;
   const readable = `${toolId}__${method}`.replace(/[^a-zA-Z0-9_-]/g, "_");
   const hash = createHash("sha256")
     .update(JSON.stringify([toolId, method]))

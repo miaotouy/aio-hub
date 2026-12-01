@@ -255,7 +255,8 @@ export class ChatGenerationSessionRuntime {
             );
           if (run.deferredAssistant) {
             const reserved = groupedLane.session.nodes[run.assistantNodeId];
-            reserved.parentId = seed.session.nodes[seed.assistantNodeId].parentId;
+            reserved.parentId =
+              seed.session.nodes[seed.assistantNodeId].parentId;
             executionNodes.addNodeToSession(
               document,
               structuredClone(reserved)
@@ -413,10 +414,20 @@ export class ChatGenerationSessionRuntime {
         ["assistant", "tool"].includes(node.role)
     );
     while (added.length) {
+      const belongsToLane = (parentId: string | null) => {
+        const seen = new Set<string>();
+        while (parentId && !seen.has(parentId)) {
+          if (ids.has(parentId)) return true;
+          seen.add(parentId);
+          const parent = draft.nodes[parentId];
+          if (!parent?.metadata?.isCompressionNode) return false;
+          parentId = parent.parentId;
+        }
+        return false;
+      };
       const index = added.findIndex(
         (node) =>
-          node.id === lane.run.assistantNodeId ||
-          (!!node.parentId && ids.has(node.parentId))
+          node.id === lane.run.assistantNodeId || belongsToLane(node.parentId)
       );
       if (index < 0)
         fail(

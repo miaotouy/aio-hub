@@ -42,6 +42,8 @@ import { queryMediaTask } from "../media-generation/task-status";
 import { deferred } from "../tools/__tests__/fixture";
 import { storeVcpToolMedia } from "../vcp/tool-media";
 import { localVcpConnection } from "../vcp/local-tool-media";
+import { executionNodes } from "./execution-nodes";
+import { effectiveChatHistory } from "../../shared/chat/effective-history";
 import { vcpToolMediaPath } from "../../shared/vcp/tool-media";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
@@ -433,6 +435,427 @@ async function scope(split = false, resumed?: { parentId: string }) {
     });
   return { owner, executor, execute, pipeline, answerId, userId };
 }
+
+async function prepareCompactionFixture(
+  formatMode: "native" | "text",
+  automatic = false
+) {
+  const backend = runtime.backend!;
+  const output = automatic
+    ? "evidence ".repeat(6800)
+    : "original evidence ".repeat(500);
+  const invoke = vi.fn(() => output);
+  await backend.registry.register({
+    id: "compact-fixture",
+    name: "Evidence",
+    methods: [
+      {
+        metadata: {
+          name: "read",
+          agentCallable: true,
+          parameters: [],
+          returnType: "string",
+        },
+        invoke,
+      },
+    ],
+  });
+  const savedConfig = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    savedConfig.profiles.map((profile) => ({
+      ...profile,
+      type: "openai-compatible",
+      toolHandling: { callConsumer: "aio", upstreamProtocol: "transparent" },
+      models: profile.models.map((model) => ({
+        ...model,
+        capabilities: { toolUse: true },
+        ...(automatic ? { tokenLimits: { contextLength: 8192 } } : {}),
+      })),
+    })),
+    savedConfig.revision
+  );
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      parameters: {
+        ...agent.parameters,
+        maxTokens: 128,
+        contextCompression: {
+          enabled: true,
+          autoTrigger: automatic,
+          summaryMaxTokens: 128,
+        },
+      },
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        formatMode,
+        mode: "manual",
+        defaultToolEnabled: false,
+        toolToggles: { "compact-fixture": true },
+      },
+    },
+  });
+  return { backend, output, invoke };
+}
+
+it.each(["native", "text"] as const)(
+  "continues a long %s tool turn after two model-owned checkpoints without replaying the covered calls",
+  async (formatMode) => {
+    const { backend, output, invoke } =
+      await prepareCompactionFixture(formatMode);
+    let round = 0;
+    frames = async function* () {
+      round++;
+      if (round <= 3) {
+        const body = requests[requests.length - 1].body as {
+          kind: "json";
+          value: { tools?: Array<{ function: { name: string } }> };
+        };
+        const name =
+          round === 1
+            ? body.value.tools?.find((tool) =>
+                tool.function.name.startsWith("compact-fixture__read")
+              )?.function.name
+            : "context_compact";
+        const handoff =
+          round === 2
+            ? "First checkpoint: evidence read; next inspect the task and finish."
+            : "Second checkpoint: first handoff reviewed; next finish the task.";
+        if (formatMode === "native") {
+          expect(
+            body.value.tools?.some(
+              (tool) => tool.function.name === "context_compact"
+            )
+          ).toBe(true);
+          yield frame(
+            `r${round}`,
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: `call-${round}`,
+                  type: "function",
+                  function: {
+                    name,
+                    arguments: round === 1 ? "{}" : JSON.stringify({ handoff }),
+                  },
+                },
+              ],
+            },
+            "tool_calls"
+          );
+        } else {
+          yield frame(
+            `r${round}`,
+            {
+              content: `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${round === 1 ? "compact-fixture" : "chat-runtime"}「末」,\ncommand:「始」${round === 1 ? "read" : "context_compact"}「末」${round === 1 ? "" : `,\nhandoff:「始」${handoff}「末」`}\n<<<[END_TOOL_REQUEST]>>>`,
+            },
+            "stop"
+          );
+        }
+      } else
+        yield frame(
+          "done",
+          { content: "Task completed after handoff" },
+          "stop"
+        );
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, executor, pipeline } = await scope();
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode: [owner.session.nodes.user],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      },
+      async () => "approved"
+    );
+    expect(result.status, String(result.error)).toBe("complete");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(4);
+    const last = requests[3].body as {
+      kind: "json";
+      value: { messages: unknown[] };
+    };
+    const messages = JSON.stringify(last.value.messages);
+    expect(messages).toContain("Second checkpoint");
+    expect(messages).toContain("Saved history");
+    expect(messages).not.toContain("First checkpoint");
+    expect(messages).not.toContain(output);
+    expect(messages).not.toContain("call-3");
+    const saved = (await backend.sessions.get("session"))!.detail;
+    const checkpoints = Object.values(saved.nodes).filter(
+      (node) => node.metadata?.isCompressionNode
+    );
+    expect(checkpoints).toHaveLength(2);
+    const path = executionNodes.getNodePath(saved, result.nodeId);
+    const effective = effectiveChatHistory(path);
+    expect(
+      effective.filter((node) => node.metadata?.isCompressionNode)
+    ).toHaveLength(1);
+    expect(effective.map(getMessageText).join("\n")).toContain(
+      "Task completed after handoff"
+    );
+    expect(
+      Object.values(saved.nodes).some((node) =>
+        getMessageText(node).includes(output)
+      )
+    ).toBe(true);
+  }
+);
+
+it("retries a reply from its saved system checkpoint when compaction reaches the iteration limit", async () => {
+  const { backend } = await prepareCompactionFixture("native");
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: { ...agent.toolCallConfig!, maxIterations: 1 },
+    },
+  });
+  frames = async function* () {
+    yield frame(
+      "compact",
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: "compact-call",
+            type: "function",
+            function: {
+              name: "context_compact",
+              arguments: JSON.stringify({
+                handoff: "Evidence read. Finish the task.",
+              }),
+            },
+          },
+        ],
+      },
+      "tool_calls"
+    );
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await generations.submit(await generationCommand());
+  await completed(receipt.id);
+  const saved = (await backend.sessions.get("session"))!.detail;
+  const stopped = saved.nodes[saved.activeLeafId];
+  const checkpoint = saved.nodes[stopped.parentId!];
+  expect(checkpoint).toMatchObject({
+    role: "system",
+    metadata: { isCompressionNode: true },
+  });
+  expect(stopped.metadata?.isCompressionNode).toBeUndefined();
+  expect(stopped.metadata?.toolReplyRecovery?.source).toEqual({
+    nodeId: checkpoint.id,
+  });
+  frames = async function* () {
+    yield frame("retry", { content: "Task completed from handoff" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const retry = await generations.submit(
+    await generationCommand({ targetNodeId: stopped.id, retryToolReply: true })
+  );
+  await completed(retry.id);
+  const body = JSON.stringify(requests[1].body);
+  expect(body).toContain("Evidence read. Finish the task.");
+  expect(body).not.toContain("compact-call");
+  expect(requests).toHaveLength(2);
+  const final = (await backend.sessions.get("session"))!.detail;
+  expect(getMessageText(final.nodes[final.activeLeafId])).toBe(
+    "Task completed from handoff"
+  );
+});
+
+it("generates an internal handoff with the current native prefix and continues the same owner", async () => {
+  const { backend, output, invoke } = await prepareCompactionFixture(
+    "native",
+    true
+  );
+  maintenanceReply = async () =>
+    "Automatic handoff: evidence read. Finish the current task.";
+  let round = 0;
+  frames = async function* () {
+    if (++round === 1) {
+      const body = requests[requests.length - 1].body as {
+        kind: "json";
+        value: { tools: Array<{ function: { name: string } }> };
+      };
+      const name = body.value.tools.find((tool) =>
+        tool.function.name.startsWith("compact-fixture__read")
+      )!.function.name;
+      yield frame(
+        "call",
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "evidence-call",
+              type: "function",
+              function: { name, arguments: "{}" },
+            },
+          ],
+        },
+        "tool_calls"
+      );
+    } else
+      yield frame(
+        "done",
+        { content: "Finished after automatic handoff" },
+        "stop"
+      );
+    yield "data: [DONE]\n\n";
+  };
+  const { owner, executor, pipeline } = await scope();
+  const result = await executor.orchestrate(
+    {
+      session: owner.session,
+      assistantNode: owner.session.nodes.answer,
+      pathToUserNode: [owner.session.nodes.user],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: pipeline.agent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+    },
+    async () => "approved"
+  );
+  expect(result.status, String(result.error)).toBe("complete");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(requests).toHaveLength(3);
+  const bodies = requests.map(
+    (request) =>
+      (
+        request.body as {
+          kind: "json";
+          value: { messages: unknown[]; tools: unknown; tool_choice?: string };
+        }
+      ).value
+  );
+  expect(bodies[1].tool_choice).toBe("none");
+  expect(bodies[1].tools).toEqual(bodies[0].tools);
+  expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(
+    bodies[0].messages
+  );
+  expect(JSON.stringify(bodies[1].messages)).toContain(output);
+  expect(JSON.stringify(bodies[2].messages)).toContain("Automatic handoff");
+  expect(JSON.stringify(bodies[2].messages)).not.toContain(output);
+  const saved = (await backend.sessions.get("session"))!.detail;
+  expect(
+    Object.values(saved.nodes).filter((node) => node.role === "assistant")
+  ).toHaveLength(2);
+  expect(
+    Object.values(saved.nodes).filter(
+      (node) => node.metadata?.isCompressionNode
+    )
+  ).toHaveLength(1);
+  const compression =
+    runtime.chatMaintenance!.getAutomaticCompressions("session")[0];
+  expect(compression).toMatchObject({
+    status: "completed",
+    result: { success: true },
+  });
+});
+
+it.each(["native", "text"] as const)(
+  "settles business tools and rejects a mixed %s compaction batch",
+  async (formatMode) => {
+    const { backend, invoke, output } =
+      await prepareCompactionFixture(formatMode);
+    let round = 0;
+    frames = async function* () {
+      if (++round === 1) {
+        const body = requests[requests.length - 1].body as {
+          kind: "json";
+          value: { tools?: Array<{ function: { name: string } }> };
+        };
+        if (formatMode === "native") {
+          const name = body.value.tools!.find((tool) =>
+            tool.function.name.startsWith("compact-fixture__read")
+          )!.function.name;
+          yield frame(
+            "mixed",
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "compact-call",
+                  type: "function",
+                  function: {
+                    name: "context_compact",
+                    arguments: JSON.stringify({ handoff: "Premature handoff" }),
+                  },
+                },
+                {
+                  index: 1,
+                  id: "business-call",
+                  type: "function",
+                  function: { name, arguments: "{}" },
+                },
+              ],
+            },
+            "tool_calls"
+          );
+        } else
+          yield frame(
+            "mixed",
+            {
+              content:
+                "<<<[TOOL_REQUEST]>>>\ntool_name:「始」chat-runtime「末」,\ncommand:「始」context_compact「末」,\nhandoff:「始」Premature handoff「末」\n<<<[END_TOOL_REQUEST]>>>\n<<<[TOOL_REQUEST]>>>\ntool_name:「始」compact-fixture「末」,\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>",
+            },
+            "stop"
+          );
+      } else
+        yield frame("done", { content: "Business result retained" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, executor, pipeline } = await scope();
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode: [owner.session.nodes.user],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      },
+      async () => "approved"
+    );
+    expect(result.status, String(result.error)).toBe("complete");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const body = requests[1].body as {
+      kind: "json";
+      value: { messages: unknown[] };
+    };
+    expect(JSON.stringify(body.value.messages)).toContain("须独占");
+    expect(JSON.stringify(body.value.messages)).toContain(output);
+    const saved = (await backend.sessions.get("session"))!.detail;
+    expect(
+      Object.values(saved.nodes).filter(
+        (node) => node.metadata?.isCompressionNode
+      )
+    ).toHaveLength(0);
+    const tool = Object.values(saved.nodes).find(
+      (node) => node.role === "tool"
+    )!;
+    expect(tool.metadata!.toolCalls!.map((call) => call.status)).toEqual([
+      "error",
+      "success",
+    ]);
+  }
+);
 
 it("executes the production saved pipeline and model stream, persisting offsets before incremental checkpoints and draining diagnostics", async () => {
   frames = async function* () {

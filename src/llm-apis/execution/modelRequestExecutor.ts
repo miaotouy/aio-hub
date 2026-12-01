@@ -518,7 +518,9 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           );
         filteredOptions.managedNativeTools = options.managedNativeTools;
         filteredOptions.tools = options.tools;
-        filteredOptions.toolChoice = undefined;
+        filteredOptions.toolChoice = options.disableManagedToolCalls
+          ? "none"
+          : undefined;
         filteredOptions.parallelToolCalls = undefined;
       }
 

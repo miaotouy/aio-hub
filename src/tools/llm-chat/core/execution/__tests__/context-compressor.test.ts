@@ -175,13 +175,16 @@ describe("shared context compressor", () => {
               content: expect.stringContaining("PREVIOUS=old summary"),
             }),
           ],
-        })
+        }),
+        expect.objectContaining({ purpose: "context-compress" })
       );
       expect(mocks.sendRequest.mock.calls[0][0].messages[0].content).toContain(
         "new message 1"
       );
       expect(detail.nodes["new-summary"].metadata.compressedNodeIds).toEqual([
         "previous-summary",
+        "first",
+        "second",
         "third",
         "fourth",
       ]);
@@ -280,7 +283,8 @@ describe("shared context compressor", () => {
     };
     await compressorFixture().manualCompress({} as any, detail as any);
     expect(mocks.sendRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ modelId: "summary-model" })
+      expect.objectContaining({ modelId: "summary-model" }),
+      expect.objectContaining({ purpose: "context-compress" })
     );
     expect(mocks.calculateTokens).toHaveBeenCalledWith(
       "updated summary",
@@ -432,7 +436,8 @@ describe("shared context compressor", () => {
       modelId: "logical",
     });
     expect(mocks.sendRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ profileId: "virtual", modelId: "logical" })
+      expect.objectContaining({ profileId: "virtual", modelId: "logical" }),
+      expect.objectContaining({ purpose: "context-compress" })
     );
   });
   it("requires an explicit summary binding when the parent binding is unavailable", async () => {

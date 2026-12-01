@@ -46,6 +46,11 @@ type RequestBudget = {
   requiredHistoryIds: ReadonlySet<string>;
   nativeReplay?: Parameters<typeof nativeReplayTokenText>[0];
   nativeDeclarations?: unknown;
+  /** The generation owner handles pressure using the full assembled request. */
+  beforeLimit?: (
+    context: PipelineContext,
+    usage: { tokens: number; limit: number }
+  ) => Promise<void>;
 };
 
 function budgetConfiguration(context: PipelineContext) {
@@ -131,7 +136,9 @@ export async function assertAssembledChatBudget(
     ...context.messages.flatMap((msg) =>
       msg.nativeToolExchange
         ? [
-            ...msg.nativeToolExchange.messages.map((message) => message.content),
+            ...msg.nativeToolExchange.messages.map(
+              (message) => message.content
+            ),
             ...(msg.nativeToolExchange.appendAttachments ? [msg.content] : []),
           ]
         : [msg.content]
@@ -152,10 +159,19 @@ export async function assertAssembledChatBudget(
   const replayCount = replayText
     ? (await calculator.calculateMessageTokens(replayText, modelId)).count
     : 0;
-  if (
-    counts.reduce((total, result) => total + result.count, replayCount) >
-    maxTokens
-  )
+  const totalTokens = counts.reduce(
+    (total, result) => total + result.count,
+    replayCount
+  );
+  context.sharedData.set("assembledInputUsage", {
+    tokens: totalTokens,
+    limit: maxTokens,
+  });
+  await request.beforeLimit?.(context, {
+    tokens: totalTokens,
+    limit: maxTokens,
+  });
+  if (totalTokens > maxTokens)
     throw new ContextDependencyError(describeInputBudget(maxTokens));
 }
 
@@ -212,6 +228,7 @@ export function createTokenLimiter({
         autoTrim,
         options: tokenCalcOptions,
       } = budgetConfiguration(context);
+      if (request?.beforeLimit) return;
       // With auto-trim off, final validation checks the unmodified history.
       if (!autoTrim) return;
       const isRequired = (msg: PipelineContext["messages"][number]): boolean =>

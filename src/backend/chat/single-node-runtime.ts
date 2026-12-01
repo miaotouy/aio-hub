@@ -38,6 +38,7 @@ import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";
+import { createAgentCompactionRuntime } from "./agent-compaction-runtime";
 const logger = createModuleLogger("backend/chat/single-node");
 export interface BackendSingleNodeOptions {
   /** Prepared from saved backend state before the generation was accepted. Ownership transfers on success. */
@@ -208,6 +209,36 @@ export class ChatSingleNodeRuntime {
       Object.assign(owner.session, index, {
         repositoryRevision: owner.snapshot.sessionRevision,
       });
+    const compaction = createAgentCompactionRuntime({
+      owner,
+      pipeline,
+      claimUserHandoff: () =>
+        this.backend.chatSessions.claimToolHandoff(
+          owner.receipt.id,
+          owner.receipt.sessionId
+        ),
+      persist: async (draft) => {
+        completeBuffers();
+        await owner.persistSession(draft);
+      },
+      runCompression: async (count, operation) =>
+        (await maintenance).runAgentCompression(
+          owner.session.id,
+          () => owner.snapshot.sessionRevision,
+          count,
+          operation
+        ),
+      sendSummary: async (request) => {
+        const models = await waitForOwnerOperation(getModels, signal);
+        return models.sendRequest(request, {
+          toolId: "llm-chat",
+          purpose: "context-compress",
+          sessionId: owner.session.id,
+          agentId: pipeline.agent.id,
+          taskId: owner.snapshot.id,
+        });
+      },
+    });
     const flush = async () => {
       completeBuffers();
       await response.flush();
@@ -301,6 +332,14 @@ export class ChatSingleNodeRuntime {
               }
             },
             executePipeline: async (context) => {
+              if (
+                params.compaction &&
+                pipeline.agent.parameters?.contextCompression?.autoTrigger !==
+                  false
+              ) {
+                const budget = context.sharedData.get("requestBudget");
+                budget.beforeLimit = compaction.beforeLimit(params);
+              }
               await pipeline.execute(context);
               // Accepted send inputs own their statistics; transcriptions and slicing are now ready.
               const model = pipeline.profile.models.find(
@@ -598,6 +637,11 @@ export class ChatSingleNodeRuntime {
               await owner.replaceOutput(args[0], [args[1]]);
             },
             checkAndCompress: (index, detail) => {
+              if (params.compaction)
+                return Promise.resolve({
+                  success: false,
+                  failureReason: "not-needed" as const,
+                });
               const operation = upkeep
                 .checkAndCompress(index, detail)
                 .then((result) => {
@@ -682,6 +726,7 @@ export class ChatSingleNodeRuntime {
                 profiles: pipeline.profiles,
                 modelId: binding.modelId,
                 config: pipeline.agent.toolCallConfig,
+                compression: pipeline.agent.parameters?.contextCompression,
                 vcpWsUrl: pipeline.vcpWsUrl,
                 discover: pipeline.macros.getToolDefinitions,
               }),
@@ -712,6 +757,8 @@ export class ChatSingleNodeRuntime {
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
             ...tools,
+            compactContext: (throughNodeId, summary, callerSignal) =>
+              compaction.commit(throughNodeId, summary, callerSignal),
             requestApproval,
             waitForContextCompression: async (id, callerSignal) => {
               const waited = await this.maintenance.waitForContextCompression(

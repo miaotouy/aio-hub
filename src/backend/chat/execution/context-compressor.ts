@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "../../../shared/chat/content";
+import { compressionCoveredIds } from "../../../shared/chat/effective-history";
+import { insertCompressionCheckpoint } from "./compression-checkpoint";
 import {
   DEFAULT_CONTEXT_COMPRESSION_CONFIG,
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
@@ -53,8 +55,7 @@ export interface ContextCompressionPorts {
 }
 /** Production compression selection, summary prompts and tree rewrite, shared by both execution owners. */
 export function createContextCompressor(ports: ContextCompressionPorts) {
-  const { getNodePath, createNode, addNodeToSession, sendRequest, logger } =
-    ports;
+  const { getNodePath, createNode, sendRequest, logger } = ports;
   /**
    * 压缩上下文信息
    */
@@ -324,7 +325,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
       status: "complete",
       metadata: {
         isCompressionNode: true,
-        compressedNodeIds: nodesToCompress.map((n) => n.id),
+        compressedNodeIds: compressionCoveredIds(nodesToCompress),
         compressionTimestamp: Date.now(),
         originalTokenCount,
         originalMessageCount,
@@ -365,51 +366,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     }
     options?.signal?.throwIfAborted();
 
-    // 2. 插入到树中
-    // 逻辑：Summary 节点插入到 lastNode 之后
-    // 也就是：lastNode 的所有子节点，现在变成 SummaryNode 的子节点
-    // SummaryNode 的父节点变成 lastNode
-
-    // 1. 记录 lastNode 的当前子节点（这些节点需要转移到 summaryNode 下）
-    // 注意：summaryNode 的 parentId 已经是 lastNode.id，但此时还没添加到 session，所以 childrenToTransfer 不包含它
-    const childrenToTransfer = [...lastNode.childrenIds];
-
-    // 2. 将 summaryNode 添加到会话
-    // 这会将 summaryNode 添加到 lastNode.childrenIds 中
-    addNodeToSession(detail, summaryNode);
-
-    // 3. 将原有的子节点转移到 summaryNode 下
-    // 注意：不能使用 reparentNode，因为它会清空被移动节点的 childrenIds 并将其子节点交给旧父节点
-    // 这里需要保持子树完整，只更新 parentId 关系
-    for (const childId of childrenToTransfer) {
-      const childNode = detail.nodes?.[childId];
-      if (!childNode) {
-        logger.warn("转移子节点失败：子节点不存在", {
-          childId,
-          summaryNodeId: summaryNode.id,
-        });
-        continue;
-      }
-
-      // 从 lastNode 的 childrenIds 中移除（但保留 summaryNode）
-      const lastNodeChildIndex = lastNode.childrenIds.indexOf(childId);
-      if (lastNodeChildIndex !== -1) {
-        lastNode.childrenIds.splice(lastNodeChildIndex, 1);
-      }
-
-      // 更新子节点的 parentId 指向 summaryNode
-      childNode.parentId = summaryNode.id;
-
-      // 将子节点添加到 summaryNode 的 childrenIds
-      if (!summaryNode.childrenIds.includes(childId)) {
-        summaryNode.childrenIds.push(childId);
-      }
-      logger.debug("子节点已转移到压缩节点下", {
-        childId,
-        oldParentId: lastNode.id,
-        newParentId: summaryNode.id,
-      });
-    }
+    insertCompressionCheckpoint(detail, summaryNode);
 
     logger.info("压缩节点创建并插入成功", {
       summaryNodeId: summaryNode.id,

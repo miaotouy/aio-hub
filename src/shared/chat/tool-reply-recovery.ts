@@ -3,7 +3,7 @@
 import type { ChatMessageNode } from "./types/message";
 import { getMessageText, type MessagePart } from "./content";
 
-/** A saved tool result, optionally ending inside an unsplit VCP reply. */
+/** A saved tool result or compression checkpoint; VCP replies may end inside a message. */
 export interface ToolReplySource {
   nodeId: string;
   textEnd?: number;
@@ -27,7 +27,10 @@ export function resolveToolReplySource(
   if (
     !source ||
     !node ||
-    !["tool", "assistant"].includes(node.role) ||
+    (!node.metadata?.isCompressionNode &&
+      !["tool", "assistant"].includes(node.role)) ||
+    (node.metadata?.isCompressionNode &&
+      (node.status !== "complete" || source.textEnd !== undefined)) ||
     node.isEnabled === false ||
     (source.textEnd !== undefined &&
       (!Number.isSafeInteger(source.textEnd) ||
@@ -60,7 +63,8 @@ export function projectToolReplyHistory(
   ) {
     seen.add(node.id);
     const saved = node.metadata?.toolReplySource;
-    if (node.isEnabled === false || !saved || saved.nodeId === node.id) continue;
+    if (node.isEnabled === false || !saved || saved.nodeId === node.id)
+      continue;
     const source = resolveToolReplySource(nodes, node.id, saved);
     if (source?.textEnd !== undefined && !sources.has(source.nodeId))
       sources.set(source.nodeId, source);

@@ -219,7 +219,9 @@ it("compresses complete user turns, preserves live node identities and carries e
   ).toMatchObject([{ type: "text", text: "Summary" }]);
   await scope.checkAndCompress(index, detail);
   const latest = summaries()[1];
-  expect(latest.metadata?.compressedNodeIds).toEqual([summary.id, "u2", "a2"]);
+  expect(new Set(latest.metadata?.compressedNodeIds)).toEqual(
+    new Set([summary.id, "u1", "a1", "u2", "a2"])
+  );
   expect(latest.metadata?.originalMessageCount).toBe(4);
   expect(String(sendRequest.mock.calls[1][0].messages![0].content)).toContain(
     "PREVIOUS=Summary"
@@ -495,6 +497,50 @@ it("projects automatic compression identity, progress, cancellation and successf
     result: { success: true },
     sessionRevision: state.index.repositoryRevision,
   });
+});
+
+it("rejects concurrent agent compression before starting it and keeps cancellation attached to its owner", async () => {
+  const state = await setup();
+  const started = deferred<void>();
+  const operation = vi.fn(async (signal: AbortSignal) => {
+    started.resolve();
+    return new Promise<void>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), {
+        once: true,
+      });
+    });
+  });
+  const first = state.scope.runAgentCompression(
+    "session",
+    () => 1,
+    3,
+    operation
+  );
+  const rejected = expect(first).rejects.toMatchObject({ name: "AbortError" });
+  await started.promise;
+  const active = state.runtime.getAutomaticCompressions("session")[0];
+  const secondOperation = vi.fn(async () => "unexpected summary");
+  expect(() =>
+    state.scope.runAgentCompression("session", () => 1, 3, secondOperation)
+  ).toThrow("此会话正在压缩");
+  await Promise.resolve();
+  expect(secondOperation).not.toHaveBeenCalled();
+  expect(state.runtime.getAutomaticCompressions("session")[0].id).toBe(
+    active.id
+  );
+  state.runtime.cancelAutomaticCompression(active.id);
+  await rejected;
+  expect(state.runtime.getAutomaticCompressions("session")[0].status).toBe(
+    "cancelled"
+  );
+  expect(
+    await state.scope.runAgentCompression(
+      "session",
+      () => 1,
+      3,
+      async () => "next summary"
+    )
+  ).toBe("next summary");
 });
 
 it("manually names the selected branch with automatic naming off and preserves concurrent renames", async () => {

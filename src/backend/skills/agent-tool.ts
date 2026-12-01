@@ -22,7 +22,8 @@ const shared: ToolMethodDescriptor[] = [
   {
     name: "skill_get",
     displayName: "读取技能说明",
-    description: "返回已绑定技能的完整指令和资源索引。",
+    description:
+      "返回已绑定技能的完整指令、实际目录和资源索引，供按需搜索和读取。",
     parameters: [parameter("skill_id", "技能名称")],
     agentCallable: true,
     approval: "always",

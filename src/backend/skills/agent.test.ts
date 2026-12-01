@@ -281,7 +281,18 @@ it("discloses indexed resources and saved runtime state, preserving empty text a
     instruction = await execute(agent, "skill_get", { skill_id: "demo" });
   expect(instruction).toContain("PRIVATE INSTRUCTION demo");
   expect(instruction).toContain("nested/run.js");
-  expect(instruction).not.toContain(root);
+  const disclosedDirectory = JSON.parse(
+    instruction.match(/^技能目录（绝对路径）: (.+)$/m)![1]
+  );
+  expect(disclosedDirectory).toBe(
+    await fs.realpath(path.join(root, "skills/demo"))
+  );
+  expect(
+    await fs.readFile(
+      path.join(disclosedDirectory, "references/guide.md"),
+      "utf8"
+    )
+  ).toBe("Resource body");
   expect(instruction).not.toContain("saved-fixture");
   expect(
     await execute(agent, "skill_read_file", {

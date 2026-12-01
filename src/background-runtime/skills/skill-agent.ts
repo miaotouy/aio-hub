@@ -5,7 +5,7 @@ import { shellPreference } from "../host/process-execution";
 import { scriptEngines } from "../../shared/runtime/process-settings";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SkillManifest } from "../../shared/skills/types";
-/** Disclosure is derived from saved domain state, with no absolute resource or runtime paths. */
+/** Disclosure includes the resolved skill directory for file-tool search and reads. */
 export function skillInstruction(
   manifest: SkillManifest,
   settings: ToolArguments,
@@ -14,11 +14,14 @@ export function skillInstruction(
   const parts = [
     `<skill_context id="skill:${manifest.name}">`,
     `## ${manifest.name}`,
+    `技能目录（绝对路径）: ${JSON.stringify(manifest.basePath)}`,
     manifest.instructions,
   ];
   if (manifest.files.length) {
     parts.push(
       "\n### 可用文件",
+      '> 已启用文件交互工具时，可先调用 `aio-file-operator.search_content`：directoryPath 使用上面的技能目录，query 使用具体关键词，extensions 可设为 ["md"]。这是字面文本搜索，可按需更换关键词。',
+      "> 根据返回的 directoryPath 与 relativePath 拼接绝对路径，调用 `aio-file-operator.read_file`；startLine / endLine 从 1 开始且包含两端。短文可整篇读取，长文按命中位置读取完整章节，保留操作入口、前置条件和保存方式。文件访问遵循文件工具的权限规则。",
       `> 读取文件请调用 \`skill:system.skill_read_file\`（skill_id="${manifest.name}"，path="文件相对路径"）`
     );
     for (const file of manifest.files)

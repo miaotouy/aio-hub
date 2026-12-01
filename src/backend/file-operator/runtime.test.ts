@@ -347,6 +347,13 @@ it("searches literal text with file and ignore filters and presents read_file lo
   expect(result.content[0].text).toContain(
     "| sub/keep.omit.ts | 2 | A+B? \\| yes |"
   );
+  const hit = result.data.matches[0];
+  const read = await invoke("read_file", {
+    path: path.join(result.data.directoryPath, hit.relativePath),
+    startLine: Math.max(1, hit.lineNumber - 1),
+    endLine: hit.lineNumber + 1,
+  });
+  expect(read.data.content).toBe("first\r\nA+B? | yes\r\n");
   const exact = await invoke("search_content", {
     ...search,
     caseSensitive: true,

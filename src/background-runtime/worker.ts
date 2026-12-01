@@ -12,6 +12,7 @@ import {
   type ContextRecallPort,
 } from "./host/context-recall";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type {
   BackgroundModelHostCapabilities,
   BackgroundContextHostCapabilities,
@@ -282,7 +283,8 @@ function receive(message: unknown) {
           }),
       },
       {
-        runtimeRoot: runtimeRoot!,
+        // Tauri resource_dir can use \\?\ paths on Windows; Bun require cannot resolve them.
+        runtimeRoot: fileURLToPath(pathToFileURL(runtimeRoot!)),
         browserCapture:
           frame.browserCaptureEnabled === true
             ? createBrowserCapturePort(host)

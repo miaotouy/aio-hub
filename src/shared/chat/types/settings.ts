@@ -302,7 +302,7 @@ export interface ChatSettings {
     prompt: string;
     /** 温度参数 */
     temperature: number;
-    /** 输出上限（token） */
+    /** 命名请求输出预算（token）；标题长度在提取后单独限制 */
     maxTokens: number;
     /** 思考模型在 max_tokens 中额外预留的推理空间 */
     thinkingTokenReserve: number;

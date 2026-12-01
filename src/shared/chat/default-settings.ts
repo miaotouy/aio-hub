@@ -166,7 +166,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     prompt:
       "快给我为以下对话生成一个简短、精准的标题，不要使用任何标点符号，直接输出标题文本：\n<---------->\n{context}\n</---------->",
     temperature: 1,
-    maxTokens: 128,
+    maxTokens: 4096,
     thinkingTokenReserve: 4096, // 思考模型在 max_tokens 中额外预留的推理空间
     disableThinking: true,
     autoTriggerThreshold: 3, // 当前分支完成 3 轮用户-AI 对话后自动触发，跳过开场预设

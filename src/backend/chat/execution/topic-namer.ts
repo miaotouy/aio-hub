@@ -13,11 +13,13 @@ import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 import {
   TOPIC_NAMING_SYSTEM_PROMPT,
+  TOPIC_NAMING_TOOL_SYSTEM_PROMPT,
   buildTopicNamingRequestOptions,
   countCompletedTopicTurns,
   extractTopicTitle,
   getTopicStructuredOutputMode,
   isLikelyResponseFormatError,
+  isLikelyTopicToolError,
   sanitizeTopicContextContent,
 } from "../../../shared/chat/topic-naming-utils";
 
@@ -44,7 +46,7 @@ export interface TopicNamingPorts {
   generatingSessionIds?: Set<string>;
   unsupportedStructuredOutputModelKeys?: Set<string>;
 }
-/** Shared title generation, thinking budgets and structured-output fallback. */
+/** Shared title generation through tools, structured output or text. */
 export function createTopicNamer(ports: TopicNamingPorts) {
   const { logger, signal } = ports;
   const generatingSessionIds = ports.generatingSessionIds ?? new Set<string>();
@@ -125,6 +127,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
       const canTryStructuredOutput =
         !!structuredOutputMode &&
         !unsupportedStructuredOutputModelKeys.has(structuredOutputModelKey);
+      const canTryToolOutput = modelCapabilities?.toolUse === true;
       const isThinkingModel = !!(
         modelCapabilities?.thinking ||
         (modelCapabilities?.thinkingConfigType &&
@@ -178,22 +181,31 @@ export function createTopicNamer(ports: TopicNamingPorts) {
         ? namingConfig.prompt.split("{context}").join(contextText)
         : `${namingConfig.prompt}\n\n${contextText}`;
 
-      // 发送请求生成标题：结构化输出优先，思考模型自动使用低预算兜底
+      // 支持工具的模型通过专用工具提交标题，兼容路径沿用结构化输出与文本解析。
       const { sendRequest } = ports;
       const attempts: Array<{
         useStructuredOutput: boolean;
+        useToolOutput: boolean;
         isRetry: boolean;
       }> = [];
       const attemptedKeys = new Set<string>();
-      const addAttempt = (useStructuredOutput: boolean, isRetry: boolean) => {
-        const key = `${useStructuredOutput}:${isRetry}`;
+      const addAttempt = (
+        useStructuredOutput: boolean,
+        isRetry: boolean,
+        useToolOutput = false
+      ) => {
+        const key = `${useToolOutput}:${useStructuredOutput}:${isRetry}`;
         if (attemptedKeys.has(key)) return;
         attemptedKeys.add(key);
-        attempts.push({ useStructuredOutput, isRetry });
+        attempts.push({ useStructuredOutput, useToolOutput, isRetry });
       };
 
-      addAttempt(canTryStructuredOutput, false);
-      if (isThinkingModel) {
+      if (canTryToolOutput) {
+        addAttempt(false, false, true);
+        if (isThinkingModel) addAttempt(false, true, true);
+      }
+      addAttempt(canTryStructuredOutput, canTryToolOutput && isThinkingModel);
+      if (isThinkingModel && !canTryToolOutput) {
         addAttempt(canTryStructuredOutput, true);
       }
       if (canTryStructuredOutput) {
@@ -202,10 +214,12 @@ export function createTopicNamer(ports: TopicNamingPorts) {
 
       let generatedTitle: string | null = null;
       let structuredOutputUnavailable = false;
+      let toolOutputUnavailable = false;
       let lastRequestError: unknown = null;
 
       for (const attempt of attempts) {
         signal?.throwIfAborted();
+        if (attempt.useToolOutput && toolOutputUnavailable) continue;
         const useStructuredOutput =
           attempt.useStructuredOutput && !structuredOutputUnavailable;
 
@@ -218,6 +232,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
             thinkingTokenReserve: namingConfig.thinkingTokenReserve,
             capabilities: modelCapabilities,
             useStructuredOutput,
+            useToolOutput: attempt.useToolOutput,
             structuredOutputMode: useStructuredOutput
               ? structuredOutputMode || undefined
               : undefined,
@@ -230,14 +245,19 @@ export function createTopicNamer(ports: TopicNamingPorts) {
               {
                 ...requestOptions,
                 signal,
-                suppressErrorLog: useStructuredOutput,
+                suppressErrorLog: useStructuredOutput || attempt.useToolOutput,
                 inspectorContext: {
                   toolName: "llm-chat",
                   sessionId: session.id,
                   purpose: "regen-title",
                 },
                 messages: [
-                  { role: "system", content: TOPIC_NAMING_SYSTEM_PROMPT },
+                  {
+                    role: "system",
+                    content: attempt.useToolOutput
+                      ? TOPIC_NAMING_TOOL_SYSTEM_PROMPT
+                      : TOPIC_NAMING_SYSTEM_PROMPT,
+                  },
                   { role: "user", content: finalPrompt },
                 ],
               },
@@ -256,6 +276,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
             logger.debug("会话标题解析成功", {
               sessionId: session.id,
               useStructuredOutput,
+              useToolOutput: attempt.useToolOutput,
               isRetry: attempt.isRetry,
               hasReasoningContent: !!response.reasoningContent,
               contentLength: response.content.length,
@@ -266,6 +287,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
           logger.warn("话题命名响应未通过解析，准备尝试兜底策略", {
             sessionId: session.id,
             useStructuredOutput,
+            useToolOutput: attempt.useToolOutput,
             isRetry: attempt.isRetry,
             hasReasoningContent: !!response.reasoningContent,
             contentLength: response.content.length,
@@ -274,6 +296,15 @@ export function createTopicNamer(ports: TopicNamingPorts) {
         } catch (error) {
           signal?.throwIfAborted();
           lastRequestError = error;
+
+          if (attempt.useToolOutput && isLikelyTopicToolError(error)) {
+            toolOutputUnavailable = true;
+            logger.warn("命名渠道不支持标题工具，降级为正文输出", {
+              sessionId: session.id,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            continue;
+          }
 
           if (useStructuredOutput && isLikelyResponseFormatError(error)) {
             structuredOutputUnavailable = true;

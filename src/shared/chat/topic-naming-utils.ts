@@ -83,6 +83,24 @@ export const TOPIC_NAMING_SYSTEM_PROMPT = [
   "如果对话是中文，标题使用中文；否则跟随对话主要语言。",
 ].join("\n");
 
+export const TOPIC_TITLE_TOOL_NAME = "submit_topic_title";
+export const TOPIC_TITLE_TOOL: NonNullable<LlmRequestOptions["tools"]>[number] =
+  {
+    type: "function",
+    function: {
+      name: TOPIC_TITLE_TOOL_NAME,
+      description: "提交聊天会话的最终标题",
+      parameters: TOPIC_TITLE_RESPONSE_FORMAT.json_schema!.schema,
+    },
+  };
+export const TOPIC_NAMING_TOOL_SYSTEM_PROMPT = [
+  "你正在为聊天会话生成侧边栏标题。",
+  `调用 ${TOPIC_TITLE_TOOL_NAME} 工具，将最终标题写入 title 参数。`,
+  "标题简短精准，不含解释、思考内容、标点符号或换行。",
+  "尽快提交标题；如果启用了思考，思考必须尽量短。",
+  "如果对话是中文，标题使用中文；否则跟随对话主要语言。",
+].join("\n");
+
 const TITLE_OUTPUT_MAX_LENGTH = 50;
 const CONTEXT_MESSAGE_MAX_CHARS = 1200;
 const RETRY_THINKING_BUDGET = 256;
@@ -102,6 +120,7 @@ export interface TopicNamingRequestBuildOptions {
   maxTokens: number;
   capabilities?: ModelCapabilities;
   useStructuredOutput: boolean;
+  useToolOutput?: boolean;
   structuredOutputMode?: TopicStructuredOutputMode;
   /** 思考模型额外预留的 reasoning token 数；未传入时使用 4096。 */
   thinkingTokenReserve?: number;
@@ -130,6 +149,8 @@ type TopicNamingRequestOptionsResult = Pick<
   | "thinkingBudget"
   | "reasoningEffort"
   | "responseFormat"
+  | "tools"
+  | "toolChoice"
 >;
 
 function uniqTagNames(tagNames: string[] = []): string[] {
@@ -373,18 +394,29 @@ export function normalizeTopicTitle(
     return null;
   }
 
-  if (title.length > maxTitleLength) {
-    title = `${title.slice(0, maxTitleLength).trim()}...`;
+  const titleCharacters = Array.from(title);
+  if (titleCharacters.length > maxTitleLength) {
+    const suffix = ".".repeat(Math.min(3, maxTitleLength));
+    title = `${titleCharacters
+      .slice(0, maxTitleLength - suffix.length)
+      .join("")
+      .trimEnd()}${suffix}`;
   }
 
   return title || null;
 }
 
 export function extractTopicTitle(
-  response: Pick<LlmResponse, "content" | "reasoningContent">,
+  response: Pick<LlmResponse, "content" | "reasoningContent" | "toolCalls">,
   options: ExtractTopicTitleOptions = {}
 ): string | null {
   const maxTitleLength = options.maxTitleLength ?? TITLE_OUTPUT_MAX_LENGTH;
+  for (const call of response.toolCalls ?? []) {
+    if (call.function.name !== TOPIC_TITLE_TOOL_NAME) continue;
+    const rawTitle = tryParseJsonTitle(call.function.arguments);
+    const title = rawTitle && normalizeTopicTitle(rawTitle, maxTitleLength);
+    if (title) return title;
+  }
   const content = response.content?.trim() || "";
 
   if (!content) return null;
@@ -430,7 +462,13 @@ export function buildTopicNamingRequestOptions(
       : THINKING_MODEL_MIN_MAX_TOKENS
   );
 
-  if (options.useStructuredOutput) {
+  if (options.useToolOutput && options.capabilities?.toolUse) {
+    request.tools = [TOPIC_TITLE_TOOL];
+    request.toolChoice = {
+      type: "function",
+      function: { name: TOPIC_TITLE_TOOL_NAME },
+    };
+  } else if (options.useStructuredOutput) {
     request.responseFormat =
       options.structuredOutputMode === "json_object"
         ? TOPIC_TITLE_JSON_OBJECT_RESPONSE_FORMAT
@@ -443,8 +481,9 @@ export function buildTopicNamingRequestOptions(
   }
 
   if (options.disableThinking) {
-    // 关闭思考时不再人为追加推理预算；关键是把 disabled 明确透传给兼容渠道。
+    // 部分兼容渠道仍会消耗思考 Token，重试时留出输出空间并继续透传关闭指令。
     request.thinkingEnabled = false;
+    if (options.isRetry) request.maxTokens = maxTokensWithThinkingReserve;
     return request;
   }
 
@@ -515,5 +554,12 @@ export function isLikelyResponseFormatError(error: unknown): boolean {
     /response[_\s-]?format|json[_\s-]?schema|schema|json mode/i.test(message) ||
     /choices\s*:\s*null/i.test(message) ||
     /响应格式异常/i.test(message)
+  );
+}
+
+export function isLikelyTopicToolError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /tool[_\s-]?choice|(?:tools?|function calling).*(?:unsupported|not supported|not allowed|unknown|invalid)|(?:unsupported|not supported|not allowed|unknown|invalid).*\btools?\b|不支持.*(?:工具|函数调用)|(?:工具|函数调用).*不支持/i.test(
+    message
   );
 }

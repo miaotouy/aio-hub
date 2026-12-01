@@ -21,6 +21,7 @@ import {
   sanitizeTopicContextContent,
   shouldUseTopicStructuredOutput,
   stripConfiguredThinkingBlocks,
+  TOPIC_TITLE_TOOL_NAME,
 } from "../../../../shared/chat/topic-naming-utils";
 
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -135,6 +136,69 @@ describe("topicNamingUtils", () => {
     });
   });
   describe("extractTopicTitle", () => {
+    it.each(["tool", "json", "text"])(
+      "limits an extracted %s title to 50 characters including the suffix",
+      (format) => {
+        const title = "😀".repeat(60);
+        const response =
+          format === "tool"
+            ? {
+                content: "",
+                toolCalls: [
+                  {
+                    id: "title",
+                    type: "function" as const,
+                    function: {
+                      name: TOPIC_TITLE_TOOL_NAME,
+                      arguments: JSON.stringify({ title }),
+                    },
+                  },
+                ],
+              }
+            : {
+                content: format === "json" ? JSON.stringify({ title }) : title,
+              };
+        const extracted = extractTopicTitle(response);
+        expect(extracted).toBe(`${"😀".repeat(47)}...`);
+        expect(Array.from(extracted!)).toHaveLength(50);
+      }
+    );
+
+    it("prefers the submitted tool title over accompanying assistant text", () => {
+      expect(
+        extractTopicTitle({
+          content: "我认为可以取这个标题",
+          toolCalls: [
+            {
+              id: "title",
+              type: "function",
+              function: {
+                name: TOPIC_TITLE_TOOL_NAME,
+                arguments: '{"title":"工具提交的会话标题"}',
+              },
+            },
+          ],
+        })
+      ).toBe("工具提交的会话标题");
+    });
+
+    it.each([
+      { name: "another_tool", arguments: '{"title":"无关工具"}' },
+      { name: TOPIC_TITLE_TOOL_NAME, arguments: '{"title":' },
+      { name: TOPIC_TITLE_TOOL_NAME, arguments: '{"title":123}' },
+      {
+        name: TOPIC_TITLE_TOOL_NAME,
+        arguments: '{"title":"以下对话直接输出"}',
+      },
+    ])("rejects an unusable title tool call %j", (call) => {
+      expect(
+        extractTopicTitle({
+          content: "",
+          toolCalls: [{ id: "title", type: "function", function: call }],
+        })
+      ).toBeNull();
+    });
+
     it("extracts title from strict JSON content", () => {
       const title = extractTopicTitle({
         content: '{"title":"思考模型命名优化"}',
@@ -259,6 +323,52 @@ describe("topicNamingUtils", () => {
   });
 
   describe("buildTopicNamingRequestOptions", () => {
+    it("requests a title tool call for tool-capable models", () => {
+      const request = buildTopicNamingRequestOptions({
+        profileId: "p1",
+        modelId: "m1",
+        temperature: 0.5,
+        maxTokens: 128,
+        useToolOutput: true,
+        useStructuredOutput: true,
+        isRetry: false,
+        capabilities: { toolUse: true },
+      });
+      expect(request.tools?.[0].function).toMatchObject({
+        name: TOPIC_TITLE_TOOL_NAME,
+        parameters: {
+          required: ["title"],
+          properties: { title: { type: "string" } },
+        },
+      });
+      expect(request.toolChoice).toEqual({
+        type: "function",
+        function: { name: TOPIC_TITLE_TOOL_NAME },
+      });
+      expect(request.responseFormat).toBeUndefined();
+    });
+
+    it("reserves output room on retry when the upstream ignores disabled thinking", () => {
+      const request = buildTopicNamingRequestOptions({
+        profileId: "p1",
+        modelId: "m1",
+        temperature: 0.5,
+        maxTokens: 128,
+        thinkingTokenReserve: 4096,
+        disableThinking: true,
+        useToolOutput: true,
+        useStructuredOutput: false,
+        isRetry: true,
+        capabilities: {
+          thinking: true,
+          thinkingConfigType: "budget",
+          toolUse: true,
+        },
+      });
+      expect(request.thinkingEnabled).toBe(false);
+      expect(request.maxTokens).toBe(4224);
+    });
+
     it("uses low reasoning effort for effort-based thinking models", () => {
       const request = buildTopicNamingRequestOptions({
         profileId: "p1",

@@ -38,12 +38,21 @@ function boundary(message: ChatMessageNode) {
     m?.knowledgeReferenceUserMessageId
   );
 }
-function actorKey(message: ChatMessageNode) {
+function actorKey(message: ChatMessageNode, responseActor?: ChatMessageNode) {
   const m = message.metadata;
-  const o = m?.origin;
+  // Older VCP segments omitted the original actor's names and origin.
+  const inherited =
+    m?.vcpResponse?.requestId &&
+    m.vcpResponse.requestId === responseActor?.metadata?.vcpResponse?.requestId
+      ? responseActor.metadata
+      : undefined;
+  const o = m?.origin ?? inherited?.origin;
   return JSON.stringify([
     m?.agentId,
-    m?.agentDisplayName ?? m?.agentName,
+    m?.agentDisplayName ??
+      m?.agentName ??
+      inherited?.agentDisplayName ??
+      inherited?.agentName,
     m?.modelId ?? m?.modelName,
     m?.profileId ?? m?.profileName,
     o?.kind,
@@ -127,9 +136,17 @@ export function projectMessagePresentation(
     let join = false;
     if (compact && previous && last && !boundary(message) && !boundary(last)) {
       if (message.role === "assistant" && previous.actor.role === "assistant") {
+        const responseActor = message.metadata?.vcpResponse?.requestId
+          ? previous.members.find(
+              (member) =>
+                member.role === "assistant" &&
+                member.metadata?.vcpResponse?.requestId ===
+                  message.metadata!.vcpResponse!.requestId
+            )
+          : undefined;
         join =
           message.parentId === last.id &&
-          actorKey(message) === actorKey(previous.actor);
+          actorKey(message, responseActor) === actorKey(previous.actor);
       } else if (
         message.role === "tool" &&
         previous.actor.role === "assistant"

@@ -660,6 +660,9 @@ export async function executeSingleNode(
           status: "waiting",
           metadata: {
             agentId: original?.agentId,
+            agentName: original?.agentName,
+            agentDisplayName: original?.agentDisplayName,
+            ...(original?.origin ? { origin: { ...original.origin } } : {}),
             profileId: original?.profileId,
             modelId: original?.modelId,
             profileName: original?.profileName,

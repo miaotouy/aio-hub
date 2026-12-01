@@ -38,6 +38,42 @@ function conversation() {
   ];
 }
 describe("message presentation", () => {
+  it("groups legacy VCP segments using the request actor while preserving explicit identity boundaries", () => {
+    const messages = conversation().slice(1, 4);
+    for (const message of messages) {
+      message.metadata!.vcpResponse = {
+        requestId: "vcp-request",
+        kind: message.role === "tool" ? "tool" : "assistant",
+      };
+    }
+    Object.assign(messages[0].metadata!, {
+      agentName: "Agent",
+      agentDisplayName: "Display agent",
+      origin: { kind: "agent", channel: "main_chat", taskId: "task" },
+    });
+    expect(
+      projectMessagePresentation(messages, true).groups[0].members
+    ).toEqual(messages);
+    expect(messages[2].metadata?.origin).toBeUndefined();
+    const preceding = node("preceding", "assistant", null, {
+      ...messages[0].metadata,
+      vcpResponse: { requestId: "preceding-request", kind: "assistant" },
+    });
+    messages[0].parentId = preceding.id;
+    expect(
+      projectMessagePresentation([preceding, ...messages], true).groups
+    ).toHaveLength(1);
+    messages[2].metadata!.vcpResponse!.requestId = "other-request";
+    expect(projectMessagePresentation(messages, true).groups).toHaveLength(2);
+    messages[2].metadata!.vcpResponse!.requestId = "vcp-request";
+    messages[2].metadata!.origin = {
+      kind: "agent",
+      channel: "background_task",
+      taskId: "other-task",
+    };
+    expect(projectMessagePresentation(messages, true).groups).toHaveLength(2);
+  });
+
   it("clips a question preview at the configured number of Unicode characters", () => {
     const question = node("u", "user", null);
     const prefix = "问".repeat(19) + "🔍";

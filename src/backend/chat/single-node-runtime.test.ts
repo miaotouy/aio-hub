@@ -45,6 +45,7 @@ import { localVcpConnection } from "../vcp/local-tool-media";
 import { executionNodes } from "./execution-nodes";
 import { effectiveChatHistory } from "../../shared/chat/effective-history";
 import { vcpToolMediaPath } from "../../shared/vcp/tool-media";
+import { projectMessagePresentation } from "../../tools/llm-chat/utils/messagePresentation";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
 import type {
@@ -1092,6 +1093,12 @@ it("registers all upstream VCP tool and assistant segments before their stream o
     yield "data: [DONE]\n\n";
   };
   const { owner, execute } = await scope(true);
+  const identity = {
+    agentName: "Fixture agent",
+    agentDisplayName: "Display agent",
+    origin: { kind: "agent" as const, channel: "main_chat" as const, taskId: "task" },
+  };
+  Object.assign(owner.session.nodes.answer.metadata!, identity);
   await execute();
   await owner.finish("completed");
   const saved = (await runtime.backend!.sessions.get("session"))!;
@@ -1125,6 +1132,11 @@ it("registers all upstream VCP tool and assistant segments before their stream o
   const run = await runtime.backend!.sessions.generations.get(owner.receipt.id);
   expect(run.nodeIds).toHaveLength(3);
   expect(run.status).toBe("completed");
+  for (const node of output) expect(node.metadata).toMatchObject(identity);
+  const presentation = projectMessagePresentation(output, true);
+  expect(
+    presentation.groups.map((group) => group.members.map((node) => node.id))
+  ).toEqual([output.map((node) => node.id)]);
 });
 
 it.each([true, false])(

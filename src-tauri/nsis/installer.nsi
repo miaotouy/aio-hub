@@ -535,6 +535,10 @@ FunctionEnd
 {{#each languages}}
 !insertmacro MUI_LANGUAGE "{{this}}"
 {{/each}}
+; Match the localized Windows dialog buttons instead of NSIS's English labels.
+LangString ^FileError ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\n点击「中止」停止安装，$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「忽略」跳过此文件。"
+LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「取消」停止安装。"
+
 LangString AioHubDataDirectoryTitle ${LANG_ENGLISH} "Data location"
 LangString AioHubDataDirectorySubtitle ${LANG_ENGLISH} "Choose where AIO Hub stores its data"
 LangString AioHubDataDirectoryDescription ${LANG_ENGLISH} "A dedicated ${BUNDLEID} folder will be created inside the selected location. Existing AIO Hub data is copied there when you change this location."

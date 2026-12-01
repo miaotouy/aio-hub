@@ -408,10 +408,8 @@ const sendToChat = async () => {
 <style scoped>
 .media-info-reader-container {
   display: flex;
-  gap: 16px;
   width: 100%;
   height: 100%;
-  padding: 12px;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -423,9 +421,7 @@ const sendToChat = async () => {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  background-color: var(--card-bg);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  border-left: var(--border-width) solid var(--border-color);
 }
 
 .empty-state {
@@ -433,6 +429,8 @@ const sendToChat = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .info-tabs {
@@ -468,6 +466,7 @@ const sendToChat = async () => {
   padding: 10px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .editor-container-flex {
@@ -487,6 +486,19 @@ const sendToChat = async () => {
   .right-panel {
     flex: 1;
     min-height: 800px;
+  }
+}
+.info-tabs :deep(.el-tabs__header) {
+  margin: 0;
+  padding: 0 16px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+
+@media (max-width: 1000px) {
+  .right-panel {
+    border-left: none;
+    border-top: var(--border-width) solid var(--border-color);
   }
 }
 </style>

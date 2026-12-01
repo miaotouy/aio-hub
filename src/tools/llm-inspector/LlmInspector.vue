@@ -43,7 +43,7 @@
       class="main-split"
       :class="{ 'is-dragging': isDragging }"
       :style="{
-        gridTemplateColumns: `${splitRatio * 100}% 6px 1fr`,
+        gridTemplateColumns: `${splitRatio * 100}% 0 minmax(0, 1fr)`,
       }"
     >
       <div class="pane pane-left">
@@ -254,7 +254,7 @@ async function handleUpdateTargetUrl() {
   width: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  background: var(--bg-color);
+  min-height: 0;
 }
 
 /* 错误提示条 */
@@ -304,7 +304,6 @@ async function handleUpdateTargetUrl() {
 .main-split {
   flex: 1;
   display: grid;
-  padding-top: 12px;
   min-height: 0;
   overflow: hidden;
   gap: 0;
@@ -323,14 +322,6 @@ async function handleUpdateTargetUrl() {
   overflow: hidden;
 }
 
-.pane-left {
-  padding-right: 0;
-}
-
-.pane-right {
-  padding-left: 0;
-}
-
 .pane :deep(.records-panel),
 .pane :deep(.detail-panel) {
   flex: 1;
@@ -347,6 +338,9 @@ async function handleUpdateTargetUrl() {
   cursor: col-resize;
   user-select: none;
   position: relative;
+  width: 8px;
+  margin-left: -4px;
+  z-index: 2;
   transition: background-color 0.2s ease;
 }
 
@@ -357,7 +351,7 @@ async function handleUpdateTargetUrl() {
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: 1px;
+  width: max(1px, var(--border-width));
   background: var(--border-color);
   transition:
     background-color 0.2s ease,

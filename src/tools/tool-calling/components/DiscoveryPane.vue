@@ -420,8 +420,9 @@ const toggleSort = () => {
 }
 
 .pane-header {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 10px 20px;
-  background-color: rgba(var(--text-color-rgb), 0.02);
+  background-color: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
   align-items: center;
@@ -432,6 +433,7 @@ const toggleSort = () => {
 }
 
 .filter-panel {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 12px 20px;
   background-color: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
@@ -517,6 +519,7 @@ const toggleSort = () => {
 }
 
 .tool-card {
+  backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   background-color: var(--card-bg);
@@ -623,6 +626,7 @@ const toggleSort = () => {
 
 /* 详情侧栏 */
 .detail-sidebar {
+  backdrop-filter: blur(var(--ui-blur));
   width: 340px;
   flex-shrink: 0;
   border-left: var(--border-width) solid var(--border-color);
@@ -789,13 +793,16 @@ const toggleSort = () => {
 }
 
 .empty-state {
+  border-radius: 8px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   color: var(--text-color-secondary);
-  padding: 40px;
+  padding: 24px;
   text-align: center;
 }
 

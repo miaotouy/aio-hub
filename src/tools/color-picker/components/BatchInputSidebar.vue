@@ -272,15 +272,11 @@ const formatDuration = (seconds: number) => {
   width: 340px;
   box-sizing: border-box;
   flex-shrink: 0;
-  background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px;
-  padding: 16px;
+  padding: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  border-right: var(--border-width) solid var(--border-color);
 }
 
 @media (max-width: 768px) {
@@ -294,11 +290,13 @@ const formatDuration = (seconds: number) => {
 .sidebar-section {
   flex-shrink: 0;
   min-width: 0;
+  padding: 16px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .sidebar-section + .sidebar-section {
-  border-top: 1px solid var(--border-color);
-  padding-top: 16px;
+  border-top: var(--border-width) solid var(--border-color);
 }
 
 .section-title {
@@ -397,5 +395,11 @@ const formatDuration = (seconds: number) => {
 .progress-value {
   font-weight: 600;
   color: var(--el-color-primary);
+}
+@media (max-width: 768px) {
+  .batch-input-sidebar {
+    border-right: none;
+    border-bottom: var(--border-width) solid var(--border-color);
+  }
 }
 </style>

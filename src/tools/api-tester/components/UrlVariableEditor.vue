@@ -149,11 +149,10 @@ function saveEnumOptions() {
 <style scoped>
 .section {
   background: var(--container-bg);
-  border-radius: 8px;
   padding: 20px;
-  border: var(--border-width) solid var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
   box-sizing: border-box;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .section-header {

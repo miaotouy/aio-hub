@@ -408,8 +408,11 @@ function truncateRef(ref?: string): string {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding-bottom: 8px;
-  border-bottom: var(--border-width) solid var(--border-color);
+  padding: 8px 10px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   flex-wrap: wrap;
 }
 
@@ -597,6 +600,7 @@ function truncateRef(ref?: string): string {
 }
 
 .message-card {
+  backdrop-filter: blur(var(--ui-blur));
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;

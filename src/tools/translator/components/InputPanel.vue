@@ -541,7 +541,6 @@ async function handleEditorFilesDrop(files: File[]) {
   min-height: 0;
   height: 100%;
   border-right: var(--border-width) solid var(--border-color);
-  background: var(--card-bg);
 }
 
 /* 工具条 */
@@ -552,6 +551,8 @@ async function handleEditorFilesDrop(files: File[]) {
   gap: 10px;
   padding: 8px 14px 6px;
   border-bottom: var(--border-width) solid var(--border-color);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .toolbar-left {
@@ -714,6 +715,7 @@ async function handleEditorFilesDrop(files: File[]) {
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   background: var(--input-bg);
+  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
   transition:
     border-color 0.2s ease,
@@ -737,6 +739,7 @@ async function handleEditorFilesDrop(files: File[]) {
 .channel-section {
   border-top: var(--border-width) solid var(--border-color);
   background: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section-header {

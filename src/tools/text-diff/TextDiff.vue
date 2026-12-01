@@ -319,20 +319,17 @@ const { isDraggingOver: isRightDragging } = useFileDrop({
 .text-diff-container {
   display: flex;
   flex-direction: column;
-  padding: 20px;
   height: 100%;
   box-sizing: border-box;
-  gap: 20px;
   overflow: hidden;
 }
 
 .toolbar-card {
   flex-shrink: 0;
-  border-radius: 8px;
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
-  padding: 16px;
+  border-bottom: var(--border-width) solid var(--border-color);
+  padding: 12px 16px;
 }
 
 .toolbar {
@@ -372,16 +369,13 @@ const { isDraggingOver: isRightDragging } = useFileDrop({
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .file-names {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  margin-bottom: 2px;
+  flex-shrink: 0;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .file-name-item {
@@ -389,10 +383,13 @@ const { isDraggingOver: isRightDragging } = useFileDrop({
   align-items: center;
   padding: 8px 12px;
   background: var(--card-bg);
-  border-radius: 8px;
   font-size: 13px;
   backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
+  min-width: 0;
+}
+
+.file-name-item + .file-name-item {
+  border-left: var(--border-width) solid var(--border-color);
 }
 
 .file-name {
@@ -468,5 +465,9 @@ const { isDraggingOver: isRightDragging } = useFileDrop({
   min-height: 0;
   width: 100%;
   background: transparent;
+}
+.editor-container :deep(.rich-code-editor-wrapper) {
+  border: none;
+  border-radius: 0;
 }
 </style>

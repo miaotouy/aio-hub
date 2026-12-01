@@ -429,6 +429,7 @@ onBeforeUnmount(hideTooltip);
     var(--el-color-primary-rgb),
     calc(var(--card-opacity, 1) * 0.35)
   );
+  color: var(--el-color-primary);
   box-shadow: 0 2px 8px rgba(var(--el-color-primary-rgb), 0.2);
 }
 

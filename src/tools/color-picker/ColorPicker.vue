@@ -485,11 +485,10 @@ onUnmounted(() => {
 <style scoped>
 .mode-switch {
   align-self: flex-start;
-  margin-bottom: 16px;
+  margin: 10px 16px;
 }
 
 .color-picker-wrapper {
-  padding: 20px;
   height: 100%;
   box-sizing: border-box;
   display: flex;
@@ -499,13 +498,11 @@ onUnmounted(() => {
 
 /* 顶部操作栏 */
 .header-bar {
-  margin-bottom: 16px;
   flex-shrink: 0;
   background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
   padding: 12px 20px;
-  border-radius: 8px;
   backdrop-filter: blur(var(--ui-blur));
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .header-content {
@@ -557,7 +554,6 @@ onUnmounted(() => {
 .color-picker-container {
   flex: 1;
   display: flex;
-  gap: 16px;
   overflow: hidden;
   min-height: 0;
 }
@@ -571,11 +567,15 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.preview-card {
+.preview-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .preview-card :deep(.el-card__body) {
@@ -591,8 +591,6 @@ onUnmounted(() => {
 .image-preview-area {
   width: 100%;
   height: 100%;
-  border: 2px dashed var(--border-color);
-  border-radius: 8px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -620,6 +618,9 @@ onUnmounted(() => {
   box-sizing: border-box;
   max-width: 100%;
   text-align: center;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 
 .preview-image {
@@ -635,14 +636,11 @@ onUnmounted(() => {
   flex: 2;
   min-width: 0;
   overflow: hidden;
+  border-left: var(--border-width) solid var(--border-color);
 }
 
 /* 响应式 */
 @media (max-width: 768px) {
-  .color-picker-wrapper {
-    padding: 12px;
-  }
-
   .header-bar {
     padding: 8px 12px;
   }
@@ -665,6 +663,23 @@ onUnmounted(() => {
   .right-panel {
     flex: 1;
     min-height: 400px;
+  }
+}
+.preview-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.image-preview-area.highlight {
+  outline: 2px dashed var(--primary-color);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  .right-panel {
+    border-left: none;
+    border-top: var(--border-width) solid var(--border-color);
   }
 }
 </style>

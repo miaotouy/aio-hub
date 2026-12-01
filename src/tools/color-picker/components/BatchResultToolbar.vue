@@ -451,6 +451,8 @@ onUnmounted(() => {
   padding: 14px 16px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   user-select: none;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 .toolbar-heading,
 .toolbar-control-row {

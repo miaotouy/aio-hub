@@ -291,7 +291,6 @@ const selectOutputDirectory = () => {
   align-items: center;
   padding: 12px 16px;
   background-color: var(--card-bg);
-  border-radius: 12px;
   border-bottom: 1px solid var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
   flex-shrink: 0;

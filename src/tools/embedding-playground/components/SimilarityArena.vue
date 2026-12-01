@@ -360,6 +360,9 @@ const handleCompare = async () => {
   gap: 12px;
   padding: 0 20px;
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .title-group {
@@ -405,6 +408,8 @@ const handleCompare = async () => {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .divider {

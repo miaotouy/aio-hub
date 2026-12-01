@@ -600,9 +600,10 @@ defineExpose({ rootEl });
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background-color: transparent;
+  background-color: var(--card-bg);
   flex-shrink: 0;
   box-sizing: border-box;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-title {
@@ -646,6 +647,7 @@ defineExpose({ rootEl });
   display: flex;
   gap: 24px;
   box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 /* 左侧总数区域 */
@@ -805,6 +807,7 @@ defineExpose({ rootEl });
   display: flex;
   flex-direction: column;
   gap: 4px;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .detail-label {
@@ -850,6 +853,7 @@ defineExpose({ rootEl });
   flex-direction: column;
   overflow: hidden;
   min-height: 0; /* 关键：允许 flex item 缩小 */
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section-header {

@@ -289,4 +289,12 @@ th {
   border-bottom: 1px solid var(--border-color);
   overflow-wrap: anywhere;
 }
+.lab > header,
+.lab > p,
+.lab > details,
+.lab > .controls,
+.lab > table {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
 </style>

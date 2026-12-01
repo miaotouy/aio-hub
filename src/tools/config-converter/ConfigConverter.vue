@@ -188,7 +188,6 @@ const selectDirectory = async () => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 12px;
   box-sizing: border-box;
   width: 100%;
   overflow: hidden;
@@ -197,7 +196,7 @@ const selectDirectory = async () => {
 
 .converter-body {
   flex: 1;
-  padding: 16px 0px;
+  min-height: 0;
   overflow: hidden;
   box-sizing: border-box;
   display: flex;
@@ -220,11 +219,14 @@ const selectDirectory = async () => {
   position: relative;
   flex: 1;
   min-height: 0;
-  border-radius: 8px;
   overflow: hidden;
 }
 
 .drop-zone {
-  border-radius: 8px !important;
+  border-radius: 0 !important;
+}
+
+.empty-zone-wrapper {
+  padding: 16px;
 }
 </style>

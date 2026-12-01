@@ -420,7 +420,6 @@ onMounted(async () => {
 <style scoped>
 .user-profile-settings-page {
   height: 100%;
-  padding: 12px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -447,8 +446,7 @@ onMounted(async () => {
 }
 .settings-layout {
   display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 20px;
+  grid-template-columns: 280px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -501,12 +499,32 @@ onMounted(async () => {
 
 .empty-state {
   background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-color-secondary);
   flex: 1;
+  backdrop-filter: blur(var(--ui-blur));
+}
+.settings-layout > :deep(.profile-sidebar),
+.settings-layout > :deep(.profile-editor) {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settings-layout > :deep(.profile-sidebar) {
+  border-right: var(--border-width) solid var(--border-color);
+}
+
+.settings-layout :deep(.sidebar-header),
+.settings-layout :deep(.sidebar-content),
+.settings-layout :deep(.editor-header),
+.settings-layout :deep(.editor-body) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 </style>

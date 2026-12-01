@@ -1002,12 +1002,11 @@ const toggleQuickConfig = () => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
 }
 
 .workbench-toolbar {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 8px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
@@ -1069,6 +1068,7 @@ const toggleQuickConfig = () => {
 }
 
 .quick-config-panel {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   background-color: var(--input-bg);
@@ -1152,7 +1152,6 @@ const toggleQuickConfig = () => {
   flex-direction: column;
   position: relative;
   border-right: var(--border-width) solid var(--border-color);
-  background-color: var(--container-bg);
   transition: flex 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -1161,6 +1160,7 @@ const toggleQuickConfig = () => {
 }
 
 .preview-header {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 8px 12px;
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
@@ -1198,8 +1198,11 @@ const toggleQuickConfig = () => {
 }
 
 .upload-area {
-  width: 100%;
-  height: 100%;
+  overflow-y: auto;
+  max-height: 100%;
+  backdrop-filter: blur(var(--ui-blur));
+  width: min(100%, 480px);
+  height: auto;
   border: 2px dashed var(--border-color);
   border-radius: 12px;
   display: flex;
@@ -1286,7 +1289,7 @@ const toggleQuickConfig = () => {
 }
 
 .result-section.empty {
-  background-color: var(--input-bg);
+  background-color: transparent;
   justify-content: center;
   align-items: center;
 }
@@ -1298,6 +1301,7 @@ const toggleQuickConfig = () => {
 }
 
 .result-header {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 8px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
@@ -1355,6 +1359,14 @@ const toggleQuickConfig = () => {
 }
 
 .empty-result {
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  text-align: center;
+  border-radius: 8px;
+  margin: 16px;
+  padding: 32px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1385,5 +1397,14 @@ const toggleQuickConfig = () => {
   font-size: 14px;
   text-align: center;
   word-break: break-all;
+}
+.document-preview,
+.unknown-preview {
+  padding: 24px;
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 8px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 </style>

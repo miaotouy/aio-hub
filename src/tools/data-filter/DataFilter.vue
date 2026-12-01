@@ -848,7 +848,8 @@ async function doExecuteFilter() {
 .data-filter-container {
   display: flex;
   height: 100%;
-  padding: 12px;
+  min-width: 0;
+  overflow: hidden;
   width: 100%;
   box-sizing: border-box;
 }
@@ -857,10 +858,8 @@ async function doExecuteFilter() {
   flex: 1;
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -872,6 +871,8 @@ async function doExecuteFilter() {
   padding: 12px 20px;
   border-bottom: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .toolbar-left {
@@ -893,6 +894,7 @@ async function doExecuteFilter() {
   padding: 10px 20px;
   border-bottom: var(--border-width) solid var(--border-color);
   background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .mode-hint,
@@ -931,6 +933,7 @@ async function doExecuteFilter() {
 /* 主内容区 */
 .main-content {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -970,6 +973,7 @@ async function doExecuteFilter() {
   justify-content: space-between;
   padding: 0 16px;
   background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-bottom: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
   height: 42px;
@@ -1001,16 +1005,19 @@ async function doExecuteFilter() {
 /* 配置区内部样式 */
 .config-scroll {
   flex: 1;
-  background-color: var(--sidebar-bg);
+  min-height: 0;
 }
 
 .config-form {
   padding: 16px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .condition-card {
   padding: 12px;
   background-color: var(--input-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
   margin-bottom: 12px;
@@ -1054,6 +1061,7 @@ async function doExecuteFilter() {
 .config-footer {
   padding: 16px;
   background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-top: var(--border-width) solid var(--border-color);
 }
 

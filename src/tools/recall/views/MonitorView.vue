@@ -544,6 +544,8 @@ function exportLogs(format: "json" | "md" = "json") {
 
 /* 工具栏 */
 .toolbar {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -630,6 +632,8 @@ function exportLogs(format: "json" | "md" = "json") {
 
 /* 过滤栏 */
 .filter-bar {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -670,7 +674,15 @@ function exportLogs(format: "json" | "md" = "json") {
 }
 
 .empty-state {
-  height: 100%;
+  height: auto;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin: 32px auto;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;

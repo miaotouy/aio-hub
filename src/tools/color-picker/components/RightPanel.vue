@@ -397,10 +397,14 @@ function translateLabel(label: string): string {
 </script>
 
 <style scoped>
-.right-panel-card {
+.right-panel-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .right-panel-card :deep(.el-card__body) {
@@ -428,6 +432,8 @@ function translateLabel(label: string): string {
 /* 分析设置区域 */
 .settings-section {
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .control-group {
@@ -452,6 +458,8 @@ function translateLabel(label: string): string {
 /* 颜色结果区域 */
 .colors-section {
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .analysis-colors {
@@ -595,5 +603,10 @@ function translateLabel(label: string): string {
   .control-label {
     width: 70px;
   }
+}
+.right-panel-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
 }
 </style>

@@ -97,21 +97,24 @@ async function handleDelete() {
 <style scoped>
 .content-deduplicator {
   height: 100%;
-  padding: 16px;
   display: grid;
-  grid-template-columns: 340px 1fr;
-  gap: 16px;
+  grid-template-columns: 340px minmax(0, 1fr);
   box-sizing: border-box;
   overflow: hidden;
+  min-height: 0;
 }
 
 .panel-left {
   overflow-y: auto;
+  border-right: var(--border-width) solid var(--border-color);
+  min-height: 0;
 }
 
 .panel-right {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 </style>

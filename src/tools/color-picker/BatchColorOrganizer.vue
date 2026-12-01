@@ -753,7 +753,6 @@ onMounted(() => {
 .batch-color-organizer {
   height: 100%;
   display: flex;
-  gap: 16px;
   overflow: hidden;
   min-height: 0;
 }
@@ -764,16 +763,11 @@ onMounted(() => {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px;
 }
 
 @media (max-width: 768px) {
   .batch-color-organizer {
     flex-direction: column;
-    gap: 12px;
     overflow-y: auto;
   }
 

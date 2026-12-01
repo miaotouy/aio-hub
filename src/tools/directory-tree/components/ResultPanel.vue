@@ -254,9 +254,14 @@ const toggleFilter = () => {
 </script>
 
 <style scoped>
-.result-card {
+.result-card.info-card {
   flex: 1;
   min-height: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
+  overflow: hidden;
 }
 
 :deep(.el-card__body) {
@@ -272,14 +277,15 @@ const toggleFilter = () => {
   display: flex;
   align-items: center;
   justify-content: center;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .tree-editor-container {
   flex: 1;
   min-height: 0;
   box-sizing: border-box;
-  margin: 8px;
-  border-radius: 8px;
+  margin: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -287,7 +293,8 @@ const toggleFilter = () => {
 
 .tree-editor-container :deep(.rich-code-editor-wrapper) {
   height: 100%;
-  border-radius: 8px;
+  border-radius: 0;
+  border: none;
 }
 
 .tree-editor-container :deep(.cm-editor) {
@@ -326,6 +333,8 @@ const toggleFilter = () => {
   border-radius: 8px;
   overflow: hidden;
   margin: 8px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .filter-header {
@@ -403,5 +412,14 @@ const toggleFilter = () => {
 
 .filter-input {
   flex: 1;
+}
+.result-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.result-card.info-card :deep(.el-card__body) {
+  min-height: 0;
 }
 </style>

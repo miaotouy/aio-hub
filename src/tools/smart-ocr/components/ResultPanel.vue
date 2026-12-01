@@ -600,7 +600,6 @@ watch(
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
   flex-shrink: 0;
-  border-radius: 8px 8px 0 0;
 }
 
 .panel-header h3 {
@@ -630,6 +629,15 @@ watch(
   align-items: center;
   justify-content: center;
   height: 100%;
+}
+
+.empty-state :deep(.el-empty) {
+  padding: 24px;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 .result-list {
   display: flex;

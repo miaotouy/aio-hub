@@ -459,6 +459,7 @@ const generateVcpCommand = () => {
 }
 
 .config-panel {
+  backdrop-filter: blur(var(--ui-blur));
   border-right: var(--border-width) solid var(--border-color);
   padding: 20px;
   display: flex;
@@ -531,6 +532,7 @@ const generateVcpCommand = () => {
 }
 
 .section-header {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 8px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
@@ -607,13 +609,19 @@ const generateVcpCommand = () => {
 }
 
 .empty-results {
-  flex: 1;
+  border-radius: 8px;
+  padding: 24px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
+  flex: 0 0 auto;
+  margin: auto;
+  max-width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   color: var(--text-color-secondary);
-  opacity: 0.4;
   gap: 8px;
 }
 </style>

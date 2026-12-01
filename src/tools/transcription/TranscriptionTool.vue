@@ -135,7 +135,6 @@ onUnmounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--container-bg);
   overflow: hidden;
 }
 
@@ -146,6 +145,7 @@ onUnmounted(() => {
 }
 
 :deep(.el-tabs__header) {
+  backdrop-filter: blur(var(--ui-blur));
   margin: 0;
   padding: 0 16px;
   background-color: var(--sidebar-bg);

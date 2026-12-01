@@ -30,7 +30,45 @@ import SkillManagerPage from "./components/SkillManagerPage.vue";
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: var(--container-bg);
+}
+.skill-manager-container :deep(.skill-list-panel),
+.skill-manager-container :deep(.skill-detail-panel) {
+  border-radius: 0;
+  border: none;
+  min-height: 0;
+  min-width: 0;
+  background: transparent;
+}
+.skill-manager-container :deep(.skill-list-panel) {
+  border-right: var(--border-width) solid var(--border-color);
+}
+.skill-manager-container :deep(.skill-detail-panel .panel-header),
+.skill-manager-container :deep(.detail-tabs > .el-tabs__header),
+.skill-manager-container :deep(.tab-scroll-container),
+.skill-manager-container :deep(.skill-scan-settings .section),
+.skill-manager-container :deep(.remote-sources-placeholder) {
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.skill-manager-container :deep(.skill-item),
+.skill-manager-container :deep(.available-skill-card) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.skill-manager-container :deep(.skill-discovery-panel),
+.skill-manager-container :deep(.skill-scan-settings) {
+  padding: 16px;
+  box-sizing: border-box;
+}
+.skill-manager-container :deep(.skill-scan-settings .section) {
+  padding: 16px;
+  border-radius: 8px;
+}
+.skill-manager-container :deep(.empty-detail > .el-empty),
+.skill-manager-container :deep(.skill-list-panel > .el-empty),
+.skill-manager-container :deep(.empty-discovery > .el-empty) {
+  padding: 24px;
+  border-radius: 8px;
+  background: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
 }
 </style>

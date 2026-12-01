@@ -555,6 +555,8 @@ function goToEditProfile() {
   padding: 16px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--el-border-color);
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section-title {

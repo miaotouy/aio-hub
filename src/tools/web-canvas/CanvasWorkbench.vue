@@ -88,8 +88,7 @@ const handleOpenCanvas = async (id: string) => {
 
 const handleDeleteCanvas = async (id: string) => {
   try {
-    if (await store.deleteCanvas(id))
-      customMessage.success("画布已移到回收站");
+    if (await store.deleteCanvas(id)) customMessage.success("画布已移到回收站");
   } catch (error) {
     reportCanvasError(error, "删除画布失败");
   }
@@ -351,6 +350,8 @@ const handleRebuildIndex = async () => {
 
 <style scoped lang="scss">
 .project-notices {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   padding: 12px 24px;
   display: flex;
   flex-direction: column;
@@ -395,11 +396,10 @@ const handleRebuildIndex = async () => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
 
   .workbench-header {
+    backdrop-filter: blur(var(--ui-blur));
     height: 64px;
     padding: 0 24px;
     display: flex;

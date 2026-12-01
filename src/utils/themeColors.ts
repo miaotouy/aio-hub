@@ -309,10 +309,9 @@ export const applyThemeColors = (
     root.style.setProperty("--primary-color", colors.primary);
     const rgb = hexToRgb(colors.primary);
     if (rgb) {
-      root.style.setProperty(
-        "--primary-color-rgb",
-        `${rgb.r}, ${rgb.g}, ${rgb.b}`
-      );
+      const primaryRgb = `${rgb.r}, ${rgb.g}, ${rgb.b}`;
+      root.style.setProperty("--primary-color-rgb", primaryRgb);
+      root.style.setProperty("--el-color-primary-rgb", primaryRgb);
     }
     root.style.setProperty("--el-color-primary", colors.primary);
     for (let i = 1; i <= 9; i++) {

@@ -413,7 +413,11 @@ onUnmounted(() => {
           >加载更早任务</el-button
         >
       </nav>
-      <article class="task-detail" :aria-busy="detailLoading">
+      <article
+        class="task-detail"
+        :class="{ 'has-selection': selected }"
+        :aria-busy="detailLoading"
+      >
         <p v-if="detailError" class="task-error" role="alert">
           {{ detailError }}
         </p>
@@ -684,7 +688,8 @@ onUnmounted(() => {
   gap: 6px;
   padding: 14px 16px;
   text-align: left;
-  background: transparent;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   color: inherit;
   border: 0;
   border-bottom: var(--border-width) solid var(--border-color);

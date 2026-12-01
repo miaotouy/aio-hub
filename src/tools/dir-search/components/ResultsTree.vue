@@ -392,6 +392,8 @@ defineExpose({ expandAllTree, collapseAllTree, expandDirs });
 }
 
 .results-tree__status {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -420,6 +422,8 @@ defineExpose({ expandAllTree, collapseAllTree, expandDirs });
 }
 
 .results-tree__summary {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   color: var(--el-text-color-regular);
 }
 
@@ -428,6 +432,8 @@ defineExpose({ expandAllTree, collapseAllTree, expandDirs });
 }
 
 .results-tree__notice {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   margin: 0;
   padding: 8px 12px;
   font-size: 12px;
@@ -442,17 +448,24 @@ defineExpose({ expandAllTree, collapseAllTree, expandDirs });
 }
 
 .results-tree__empty {
+  border-radius: 8px;
+  margin: 24px 12px;
+  height: auto;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 40px 20px;
+  padding: 24px 16px;
   color: var(--el-text-color-placeholder);
   font-size: 13px;
 }
 
 .results-tree__file {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   margin-bottom: 2px;
 }
 

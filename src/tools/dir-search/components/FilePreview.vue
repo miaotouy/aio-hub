@@ -466,21 +466,29 @@ watch(
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background-color: var(--card-bg);
 }
 
 .file-preview__empty {
+  border-radius: 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  padding: 32px;
+  margin: auto;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
+  height: auto;
   gap: 12px;
   color: var(--el-text-color-placeholder);
   font-size: 13px;
 }
 
 .file-preview__header {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;

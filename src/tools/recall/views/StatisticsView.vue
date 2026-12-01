@@ -505,7 +505,6 @@ function getBaseProgress(baseId: string): number {
   overflow-y: auto;
   overflow-x: hidden;
   border-right: var(--border-width) solid var(--border-color);
-  background: var(--el-bg-color);
 }
 
 /* 移动端统计网格 */
@@ -720,6 +719,10 @@ function getBaseProgress(baseId: string): number {
 }
 
 .monitor-section .section-title {
+  padding: 12px 16px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
   font-size: 16px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -796,5 +799,9 @@ function getBaseProgress(baseId: string): number {
 
 .arrow-icon {
   color: var(--el-text-color-placeholder);
+}
+.sidebar-section,
+.recall-stat-card {
+  backdrop-filter: blur(var(--ui-blur));
 }
 </style>

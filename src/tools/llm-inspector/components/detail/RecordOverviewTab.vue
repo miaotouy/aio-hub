@@ -667,6 +667,11 @@ const streamMode = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 14px 16px;
+  background: var(--card-bg);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section h4 {

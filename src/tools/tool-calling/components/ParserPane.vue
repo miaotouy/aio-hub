@@ -538,8 +538,9 @@ const copyToClipboard = async (text: string, label: string) => {
 
 /* 顶部工具栏 */
 .pane-header {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 10px 20px;
-  background-color: rgba(var(--text-color-rgb), 0.02);
+  background-color: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
   align-items: center;
@@ -592,6 +593,7 @@ const copyToClipboard = async (text: string, label: string) => {
 
 /* 左侧配置面板 */
 .config-panel {
+  backdrop-filter: blur(var(--ui-blur));
   border-right: var(--border-width) solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -637,6 +639,7 @@ const copyToClipboard = async (text: string, label: string) => {
 }
 
 .section-header {
+  backdrop-filter: blur(var(--ui-blur));
   height: 40px;
   padding: 0 16px;
   border-bottom: var(--border-width) solid var(--border-color);
@@ -668,15 +671,20 @@ const copyToClipboard = async (text: string, label: string) => {
 
 /* 空状态 */
 .empty-results {
-  flex: 1;
+  border-radius: 8px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
+  flex: 0 0 auto;
+  margin: auto;
+  max-width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   color: var(--text-color-secondary);
-  opacity: 0.4;
   gap: 10px;
-  padding: 40px;
+  padding: 24px;
   text-align: center;
 }
 

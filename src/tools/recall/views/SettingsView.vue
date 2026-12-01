@@ -503,6 +503,10 @@ onMounted(() => {
 }
 
 .settings-header {
+  border-radius: 8px;
+  padding: 16px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -625,5 +629,11 @@ onMounted(() => {
 
 :deep(.el-input-number) {
   width: 100%;
+}
+.settings-form > :deep(.el-collapse),
+.migration-panel {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 </style>

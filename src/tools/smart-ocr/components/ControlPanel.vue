@@ -918,7 +918,6 @@ const configureEngine = () => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-header {
@@ -929,7 +928,7 @@ const configureEngine = () => {
   border-bottom: var(--border-width) solid var(--border-color);
   background-color: var(--card-bg);
   flex-shrink: 0;
-  border-radius: 8px 8px 0 0;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-header h3 {
@@ -942,7 +941,7 @@ const configureEngine = () => {
 .panel-content {
   flex: 1;
   overflow-y: auto;
-  background-color: var(--card-bg);
+  padding: 12px;
 }
 
 /* 区块样式 */
@@ -951,6 +950,8 @@ const configureEngine = () => {
   border-radius: 6px;
   margin-bottom: 12px;
   overflow: hidden;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section-block:last-child {
@@ -983,6 +984,8 @@ const configureEngine = () => {
   padding: 12px;
   border-top: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .button-group {

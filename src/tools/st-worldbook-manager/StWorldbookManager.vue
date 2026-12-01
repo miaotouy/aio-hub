@@ -40,8 +40,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
 }
 
@@ -59,5 +57,32 @@ onMounted(() => {
   border-radius: 0;
   background: transparent;
   backdrop-filter: none;
+}
+.st-worldbook-manager-container :deep(.manager-header),
+.st-worldbook-manager-container :deep(.wb-list-sidebar),
+.st-worldbook-manager-container :deep(.sidebar-header),
+.st-worldbook-manager-container :deep(.editor-header),
+.st-worldbook-manager-container :deep(.entry-list-header),
+.st-worldbook-manager-container :deep(.entry-list),
+.st-worldbook-manager-container :deep(.editor-wrapper),
+.st-worldbook-manager-container :deep(.flat-section),
+.st-worldbook-manager-container :deep(.narrow-selection-list .wb-item) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.st-worldbook-manager-container :deep(.flat-section) {
+  background: var(--card-bg);
+  padding: 16px;
+  border-radius: 8px;
+}
+.st-worldbook-manager-container :deep(.empty-drop-zone .el-empty),
+.st-worldbook-manager-container :deep(.empty-state > .el-empty),
+.st-worldbook-manager-container :deep(.empty-selection > .el-empty) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  padding: 24px;
+  border-radius: 8px;
+}
+.st-worldbook-manager-container :deep(.empty-state) {
+  margin: auto;
 }
 </style>

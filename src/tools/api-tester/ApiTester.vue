@@ -113,7 +113,6 @@ async function handleSend() {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 20px;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -122,12 +121,11 @@ async function handleSend() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
   padding: 16px;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
+  border-bottom: var(--border-width) solid var(--border-color);
+  flex-shrink: 0;
 }
 
 .tester-header h2 {
@@ -155,24 +153,23 @@ async function handleSend() {
 /* 工作台布局 */
 .workbench {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   flex: 1;
   min-height: 0; /* 防止 flex 子项撑开容器 */
   overflow: hidden;
-  margin-top: 20px;
 }
 
 .left-panel,
 .right-panel {
   display: flex;
   flex-direction: column;
-  gap: 20px;
   overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
 }
 
 .left-panel {
-  padding-right: 12px;
+  border-right: var(--border-width) solid var(--border-color);
 }
 
 .empty-response {
@@ -180,10 +177,7 @@ async function handleSend() {
   align-items: center;
   justify-content: center;
   height: 100%;
-  background: var(--container-bg);
-  border-radius: 8px;
-  border: 1px dashed var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
+  min-height: 200px;
 }
 
 .empty-response p {
@@ -191,5 +185,9 @@ async function handleSend() {
   font-size: 16px;
   text-align: center;
   padding: 40px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  margin: 16px;
+  border-radius: 8px;
 }
 </style>

@@ -363,8 +363,11 @@ onMounted(async () => {
 }
 
 .workbench-header {
+  border-radius: 8px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   gap: 14px;
-  padding: 10px 12px;
+  padding: 12px;
   border-bottom: var(--border-width) solid var(--border-color);
 }
 
@@ -402,6 +405,8 @@ onMounted(async () => {
 }
 
 .batch-panel {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   padding: 12px;
   border-top: var(--border-width) solid var(--border-color);
 }

@@ -248,11 +248,17 @@ async function selectDirectory() {
 </script>
 
 <style scoped>
-.config-card {
+.config-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .config-card :deep(.el-card__body) {
@@ -266,12 +272,16 @@ async function selectDirectory() {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .button-footer {
   flex-shrink: 0;
   padding-top: 16px;
   border-top: 1px solid var(--el-border-color-lighter);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .config-section {
@@ -372,5 +382,14 @@ async function selectDirectory() {
 
 .action-btn {
   width: 100%;
+}
+.config-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.config-card.info-card :deep(.el-card__body) {
+  min-height: 0;
 }
 </style>

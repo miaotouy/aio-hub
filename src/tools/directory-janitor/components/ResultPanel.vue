@@ -403,15 +403,22 @@ const handleStopCleanup = () => {
 </script>
 
 <style scoped>
-.result-card {
+.result-card.info-card {
   flex: 1;
   min-height: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
+  overflow: hidden;
 }
 
 :deep(.el-card__body) {
-  height: 100%;
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .header-actions {
@@ -425,6 +432,8 @@ const handleStopCleanup = () => {
   display: flex;
   align-items: center;
   justify-content: center;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .result-content {
@@ -432,6 +441,8 @@ const handleStopCleanup = () => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .result-header {
@@ -606,5 +617,14 @@ const handleStopCleanup = () => {
 
 .error-count {
   color: var(--el-color-error);
+}
+.result-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.result-card.info-card :deep(.el-card__body) {
+  min-height: 0;
 }
 </style>

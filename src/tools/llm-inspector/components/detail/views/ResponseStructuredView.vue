@@ -584,11 +584,12 @@ async function copyStandardizedJson() {
 
 /* === 顶部信息条 === */
 .info-bar {
+  backdrop-filter: blur(var(--ui-blur));
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
-  background: rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.06));
+  background: var(--card-bg);
   border: var(--border-width) solid
     rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.2));
   border-radius: 6px;
@@ -716,6 +717,7 @@ async function copyStandardizedJson() {
 }
 
 .tool-call-chip {
+  backdrop-filter: blur(var(--ui-blur));
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;

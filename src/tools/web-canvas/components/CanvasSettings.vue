@@ -125,12 +125,16 @@ const handleReset = async () => {
 }
 
 .settings-header {
+  border-radius: 8px;
+  padding: 16px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   padding-bottom: 16px;
   border-bottom: var(--border-width) solid var(--border-color);
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 
 .header-title {
@@ -165,5 +169,11 @@ const handleReset = async () => {
 
 :deep(.el-input-number) {
   width: 100%;
+}
+.settings-form > :deep(.el-collapse),
+.settings-form > :deep(.backend-tool-settings) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 </style>

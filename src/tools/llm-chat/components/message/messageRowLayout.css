@@ -445,7 +445,7 @@
 .interactive-segment .segment-content::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -4px -8px;
   pointer-events: none;
   z-index: 2;
 }

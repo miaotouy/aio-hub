@@ -228,6 +228,8 @@ watch(
 .panel-section {
   padding: 8px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .section-title {

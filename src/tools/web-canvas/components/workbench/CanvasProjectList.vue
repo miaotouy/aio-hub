@@ -101,6 +101,7 @@ const filteredCanvases = computed(() => {
 }
 
 .empty-state {
+  backdrop-filter: blur(var(--ui-blur));
   padding: 16px;
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;

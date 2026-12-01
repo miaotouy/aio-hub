@@ -147,12 +147,12 @@ onUnmounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--container-bg);
   overflow: hidden;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .catalog-error {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -169,6 +169,7 @@ onUnmounted(() => {
 }
 
 :deep(.el-tabs__header) {
+  backdrop-filter: blur(var(--ui-blur));
   margin: 0;
   padding: 0 16px;
   background-color: var(--sidebar-bg);
@@ -198,5 +199,16 @@ onUnmounted(() => {
 :deep(.el-tabs__active-bar) {
   height: 3px;
   border-radius: 3px;
+}
+.tool-calling-tester-container :deep(.result-header),
+.tool-calling-tester-container :deep(.task-toolbar),
+.tool-calling-tester-container :deep(.task-detail.has-selection),
+.tool-calling-tester-container :deep(.task-placeholder) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.tool-calling-tester-container :deep(.task-placeholder) {
+  padding: 16px;
+  border-radius: 8px;
 }
 </style>

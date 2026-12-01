@@ -272,10 +272,8 @@ onMounted(() => {
 .translator-page {
   width: 100%;
   height: 100%;
-  padding: 6px;
   box-sizing: border-box;
   overflow: hidden;
-  background: var(--bg-color);
 }
 
 .translator-shell {
@@ -286,10 +284,6 @@ onMounted(() => {
   box-sizing: border-box;
   min-height: 0;
   overflow: hidden;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 /* ===== 顶部一行工具栏：预设 · 语言 · 翻译/设置 ===== */
@@ -302,6 +296,7 @@ onMounted(() => {
   padding: 8px 12px;
   border-bottom: var(--border-width) solid var(--border-color);
   background: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 /* 预设下拉触发器 */
@@ -440,6 +435,7 @@ onMounted(() => {
   padding: 9px 12px;
   border-top: var(--border-width) solid var(--border-color);
   background: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .history-item {

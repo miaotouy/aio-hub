@@ -66,7 +66,7 @@
         }}
       </div>
     </div>
-    <el-row :gutter="20" class="input-output-section">
+    <el-row class="input-output-section">
       <el-col :span="12" class="column-wrapper">
         <InfoCard class="full-height-card">
           <template #header>
@@ -325,7 +325,6 @@ watch(
   width: 100%;
   display: flex;
   flex-direction: column;
-  padding: 20px;
   box-sizing: border-box;
   color: var(--text-color);
   overflow: hidden;
@@ -333,31 +332,40 @@ watch(
 
 .input-output-section {
   flex: 1;
-  height: 100%;
   display: flex;
-  margin: 0 -10px;
+  min-height: 0;
 }
 
 .column-wrapper {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 0 10px;
+  min-height: 0;
 }
-.full-height-card {
+.full-height-card.info-card {
   height: 100%;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .full-height-card :deep(.el-card__header) {
   flex-shrink: 0;
   padding: 16px;
+  min-height: 64px;
+  box-sizing: border-box;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
-.full-height-card :deep(.el-card__body) {
+.full-height-card.info-card :deep(.el-card__body) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
   flex: 1;
+  padding: 0;
+  min-height: 0;
 }
 
 .textarea-wrapper {
@@ -376,6 +384,9 @@ watch(
 .full-height-textarea :deep(.el-textarea__inner) {
   height: 100% !important;
   resize: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 16px;
 }
 
 .card-header {
@@ -395,7 +406,9 @@ watch(
 .error-message {
   color: var(--el-color-danger);
   font-size: 14px;
-  margin-top: 10px;
+  padding: 12px 16px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   display: flex;
   align-items: center;
   gap: 5px;
@@ -403,7 +416,10 @@ watch(
 }
 .engine-settings {
   flex-shrink: 0;
-  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-bottom: var(--border-width) solid var(--border-color);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 .engine-controls {
   display: flex;
@@ -426,5 +442,8 @@ watch(
 }
 .engine-error {
   color: var(--el-color-danger);
+}
+.column-wrapper + .column-wrapper {
+  border-left: var(--border-width) solid var(--border-color);
 }
 </style>

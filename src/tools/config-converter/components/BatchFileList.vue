@@ -242,10 +242,6 @@ const copyPreviewContent = async () => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background-color: var(--card-bg);
-  border: 1px solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px;
   overflow: hidden;
 }
 
@@ -255,10 +251,8 @@ const copyPreviewContent = async () => {
   align-items: center;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border-color);
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.02)
-  );
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   gap: 12px;
 }
 
@@ -290,8 +284,8 @@ const copyPreviewContent = async () => {
 }
 
 .file-table {
-  background: transparent !important;
-  backdrop-filter: none !important;
+  background: var(--card-bg) !important;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 :deep(.el-table) {

@@ -356,10 +356,16 @@ function toggleFileSelection(path: string, selected: boolean) {
 </script>
 
 <style scoped>
-.result-card {
+.result-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .result-card :deep(.el-card__body) {
@@ -383,6 +389,8 @@ function toggleFileSelection(path: string, selected: boolean) {
   justify-content: center;
   gap: 12px;
   color: var(--text-color-light);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .empty-icon {
@@ -412,6 +420,8 @@ function toggleFileSelection(path: string, selected: boolean) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .toolbar {
@@ -604,5 +614,14 @@ function toggleFileSelection(path: string, selected: boolean) {
   color: var(--text-color-light);
   text-align: center;
   padding: 8px 0;
+}
+.result-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.result-card.info-card :deep(.el-card__body) {
+  min-height: 0;
 }
 </style>

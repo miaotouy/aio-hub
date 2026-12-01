@@ -82,6 +82,7 @@ html.dark {
 由 `themeColors.ts` 动态注入：
 
 - **`--primary-color`**: 主色调。
+- **`--primary-color-rgb` / `--el-color-primary-rgb`**: 同步生成的主色 RGB 通道值，供透明背景、边框和阴影使用。
 - **`--el-color-primary`**: Element Plus 主色。
 - **`--el-color-primary-light-[1-9]`**: 自动生成的主色变体，用于 hover/active 态。
 

@@ -1616,7 +1616,9 @@ const copyScreenshot = async () => {
     }
 
     const blob = new Blob([buffer], { type: "image/png" });
-    await getBrowserClipboard().write([new ClipboardItem({ "image/png": blob })]);
+    await getBrowserClipboard().write([
+      new ClipboardItem({ "image/png": blob }),
+    ]);
     customMessage.success("图片已复制到剪贴板");
   } catch (err) {
     customMessage.error("复制失败，请检查浏览器权限");
@@ -1751,7 +1753,6 @@ onMounted(async () => {
 }
 
 .rich-text-renderer-tester {
-  padding: 12px;
   height: 100%;
   box-sizing: border-box;
   display: flex;
@@ -1763,7 +1764,6 @@ onMounted(async () => {
 .tester-layout {
   flex: 1;
   display: flex;
-  gap: 16px;
   overflow: hidden;
   min-height: 0;
 }
@@ -1774,9 +1774,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   overflow: hidden;
 }
 
@@ -2090,5 +2087,14 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   justify-content: flex-end;
+}
+.tester-layout > .config-sidebar {
+  border-right: var(--border-width) solid var(--border-color);
+  box-sizing: border-box;
+}
+
+.rich-text-renderer-tester.is-mobile .tester-layout > .config-sidebar {
+  border-right: none;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 </style>

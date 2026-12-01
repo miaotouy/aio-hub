@@ -636,7 +636,6 @@ function locateTagInterval() {
 .control-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -661,9 +660,9 @@ function locateTagInterval() {
 .progress-container {
   padding: 12px 16px;
   background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
   animation: fadeIn 0.3s ease-in;
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .progress-wrapper {
@@ -701,8 +700,8 @@ function locateTagInterval() {
 .toolbar {
   padding: 12px;
   background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .toolbar-row {
@@ -792,8 +791,8 @@ function locateTagInterval() {
 .filters {
   padding: 12px;
   background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .filters-row {
@@ -839,8 +838,8 @@ function locateTagInterval() {
 .range-selector {
   padding: 12px 16px 20px;
   background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .range-row {
@@ -896,8 +895,8 @@ function locateTagInterval() {
 .statistics {
   padding: 8px 16px;
   background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .stat-item-compact {

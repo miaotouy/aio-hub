@@ -16,7 +16,7 @@
 
 <template>
   <div class="single-preview">
-    <el-row :gutter="16" class="editor-row">
+    <el-row class="editor-row">
       <!-- 左栏：输入 -->
       <el-col :span="12" class="editor-col">
         <div class="editor-card">
@@ -224,10 +224,6 @@ const sendToChat = () => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background-color: var(--card-bg);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
   position: relative;
 }
@@ -238,10 +234,8 @@ const sendToChat = () => {
   align-items: center;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-color);
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.02)
-  );
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   flex-shrink: 0;
 }
 
@@ -259,11 +253,16 @@ const sendToChat = () => {
 .editor-container {
   flex: 1;
   overflow: hidden;
-  padding: 12px;
+  min-height: 0;
+}
+
+.editor-col + .editor-col {
+  border-left: var(--border-width) solid var(--border-color);
 }
 
 :deep(.rich-code-editor-wrapper) {
   border: none !important;
+  border-radius: 0;
   height: 100%;
 }
 

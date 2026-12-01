@@ -134,7 +134,5 @@ provide("sketchPadContext", sketchPadContext);
   flex: 1;
   position: relative;
   overflow: hidden;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
 }
 </style>

@@ -348,6 +348,8 @@ onMounted(() => {
 
 <style scoped>
 .search-input {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   padding: 8px 12px;
   display: flex;
   flex-direction: column;

@@ -227,9 +227,7 @@ useGitStatusPolling();
   display: flex;
   width: 100%;
   height: 100%;
-  background-color: var(--container-bg);
   overflow: hidden;
-  backdrop-filter: blur(var(--ui-blur));
   position: relative;
 }
 
@@ -327,5 +325,38 @@ useGitStatusPolling();
   to {
     transform: rotate(360deg);
   }
+}
+.git-committer-container :deep(.git-header-bar),
+.git-committer-container :deep(.repo-bar-container),
+.git-committer-container :deep(.tabs-header),
+.git-committer-container :deep(.diff-toolbar),
+.git-committer-container :deep(.dashboard-toolbar),
+.git-committer-container :deep(.repo-detail-header) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.git-committer-container :deep(.commit-panel),
+.git-committer-container :deep(.changes-list-wrapper),
+.git-committer-container :deep(.section-wrapper) {
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.git-committer-container :deep(.overview-header-card),
+.git-committer-container :deep(.panel-card),
+.git-committer-container :deep(.repo-card) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.git-committer-container :deep(.empty-guide),
+.git-committer-container :deep(.panorama-dashboard .empty-state) {
+  height: auto;
+  max-width: 560px;
+  margin: 32px auto;
+  box-sizing: border-box;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
+}
+.git-committer-container :deep(.git-committer-main-area > .main-content),
+.git-committer-container :deep(.dashboard-content) {
+  background: transparent;
 }
 </style>

@@ -112,12 +112,12 @@ defineEmits<Emits>();
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
-  background-color: transparent;
+  background-color: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
-  border-radius: 12px 12px 0 0;
   z-index: 10;
   flex-shrink: 0;
   box-sizing: border-box;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .toolbar-left,

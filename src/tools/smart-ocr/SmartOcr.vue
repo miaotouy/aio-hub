@@ -476,16 +476,12 @@ const handleReRecognize = async (recordId: string) => {
 .smart-ocr-wrapper {
   height: 100%;
   overflow: hidden;
-  border-radius: 8px;
 }
 
 .smart-ocr-container {
   height: 100%;
   display: flex;
   position: relative;
-  padding: 12px;
-  background-color: var(--bg-color);
-  gap: 12px;
   overflow-x: auto;
   box-sizing: border-box;
 }
@@ -494,19 +490,17 @@ const handleReRecognize = async (recordId: string) => {
 .panel {
   height: 100%;
   box-sizing: border-box;
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
   position: relative;
   flex-shrink: 0;
   display: flex;
 }
 
 .left-panel {
-  border-radius: 8px;
+  border-right: var(--border-width) solid var(--border-color);
 }
 
 .right-panel {
-  border-radius: 8px;
+  border-left: var(--border-width) solid var(--border-color);
 }
 
 .panel-content {
@@ -614,11 +608,11 @@ const handleReRecognize = async (recordId: string) => {
 }
 
 .left-expand {
-  left: -12px;
+  left: 0;
 }
 
 .right-expand {
-  right: -12px;
+  right: 0;
 }
 
 /* 中间内容区 */
@@ -627,9 +621,6 @@ const handleReRecognize = async (recordId: string) => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: var(--card-bg);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
   min-width: 160px;
   position: relative;
 }

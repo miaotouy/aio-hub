@@ -201,14 +201,14 @@ async function copyResponseBody() {
 <style scoped>
 .section {
   background: var(--container-bg);
-  border-radius: 8px;
   padding: 16px;
-  border: var(--border-width) solid var(--border-color);
   height: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-header {

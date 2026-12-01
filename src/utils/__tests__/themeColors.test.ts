@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  applyThemeColors,
   avoidSemanticColorHueCollisions,
   hexToOklch,
 } from "@/utils/themeColors";
@@ -29,6 +30,32 @@ const hueDistance = (first: number, second: number) => {
   const difference = Math.abs(first - second);
   return Math.min(difference, 360 - difference);
 };
+
+describe("applyThemeColors", () => {
+  it.each([false, true])(
+    "keeps app and Element Plus primary colors in sync across theme changes (dark: %s)",
+    (dark) => {
+      const root = document.documentElement;
+      const previousStyle = root.getAttribute("style");
+      try {
+        root.style.setProperty("--el-color-primary-rgb", "64, 158, 255");
+        for (const [primary, rgb] of [
+          ["#cc84b1", "204, 132, 177"],
+          ["#8ab4f8", "138, 180, 248"],
+        ]) {
+          applyThemeColors({ primary }, dark);
+          expect(root.style.getPropertyValue("--primary-color")).toBe(primary);
+          expect(root.style.getPropertyValue("--el-color-primary")).toBe(primary);
+          expect(root.style.getPropertyValue("--primary-color-rgb")).toBe(rgb);
+          expect(root.style.getPropertyValue("--el-color-primary-rgb")).toBe(rgb);
+        }
+      } finally {
+        if (previousStyle === null) root.removeAttribute("style");
+        else root.setAttribute("style", previousStyle);
+      }
+    }
+  );
+});
 
 describe("avoidSemanticColorHueCollisions", () => {
   it("moves an extracted color outside every chromatic semantic hue exclusion range", () => {

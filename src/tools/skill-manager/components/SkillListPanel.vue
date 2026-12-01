@@ -16,31 +16,33 @@
 
 <template>
   <div class="skill-list-panel">
-    <div class="panel-header">
-      <span class="panel-title">技能列表</span>
-      <span class="panel-count">{{ manifests.length }} 个技能</span>
-    </div>
+    <div class="list-controls">
+      <div class="panel-header">
+        <span class="panel-title">技能列表</span>
+        <span class="panel-count">{{ manifests.length }} 个技能</span>
+      </div>
 
-    <!-- 搜索框 -->
-    <el-input
-      v-model="searchQuery"
-      placeholder="搜索技能..."
-      size="small"
-      clearable
-      class="search-input"
-    >
-      <template #prefix>
-        <Search :size="14" />
-      </template>
-    </el-input>
+      <!-- 搜索框 -->
+      <el-input
+        v-model="searchQuery"
+        placeholder="搜索技能..."
+        size="small"
+        clearable
+        class="search-input"
+      >
+        <template #prefix>
+          <Search :size="14" />
+        </template>
+      </el-input>
 
-    <!-- 过滤标签 -->
-    <div class="filter-tabs">
-      <el-radio-group v-model="sourceFilter" size="small">
-        <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button value="user">用户安装</el-radio-button>
-        <el-radio-button value="builtin">内置</el-radio-button>
-      </el-radio-group>
+      <!-- 过滤标签 -->
+      <div class="filter-tabs">
+        <el-radio-group v-model="sourceFilter" size="small">
+          <el-radio-button value="">全部</el-radio-button>
+          <el-radio-button value="user">用户安装</el-radio-button>
+          <el-radio-button value="builtin">内置</el-radio-button>
+        </el-radio-group>
+      </div>
     </div>
 
     <!-- 技能列表 -->
@@ -334,12 +336,24 @@ function isSkillEnabled(name: string): boolean {
   min-width: 280px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   overflow: hidden;
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
+}
+
+.list-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 14px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+
+.skill-list-panel > .el-empty {
+  margin: 16px;
 }
 
 .panel-header {
@@ -384,8 +398,8 @@ function isSkillEnabled(name: string): boolean {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 0 -4px;
-  padding: 0 4px;
+  margin: 0;
+  padding: 12px;
 }
 
 .bundle-group-header,

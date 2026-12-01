@@ -132,10 +132,10 @@ function handleAbort() {
 <style scoped>
 .section {
   background: var(--container-bg);
-  border-radius: 8px;
   padding: 8px;
   padding-bottom: 20px;
-  border: var(--border-width) solid var(--border-color);
+  border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .url-builder {

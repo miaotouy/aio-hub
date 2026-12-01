@@ -622,11 +622,11 @@ provide("dirSearchActions", {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .dir-search__topbar {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   gap: 0;

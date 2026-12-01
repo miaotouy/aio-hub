@@ -289,15 +289,15 @@ function getSourceTooltip(record: CombinedRecord): string {
 <style scoped>
 .records-panel {
   background: var(--container-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .records-header {
+  flex-shrink: 0;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   padding: 10px 14px;
   border-bottom: var(--border-width) solid var(--border-color);
   display: flex;
@@ -308,15 +308,18 @@ function getSourceTooltip(record: CombinedRecord): string {
 }
 
 .filter-bar {
+  flex-shrink: 0;
   display: flex;
   gap: 8px;
   padding: 8px 10px;
   border-bottom: var(--border-width) solid var(--border-color);
-  background: rgba(0, 0, 0, 0.02);
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .search-input {
   flex: 1;
+  min-width: 0;
 }
 
 .search-input :deep(.el-input__wrapper) {
@@ -409,29 +412,26 @@ function getSourceTooltip(record: CombinedRecord): string {
 
 .records-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 10px;
 }
 
 .record-item {
   background: var(--card-bg);
-  border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 10px;
-  margin-bottom: 8px;
+  border-bottom: var(--border-width) solid var(--border-color);
+  padding: 12px 14px;
+  backdrop-filter: blur(var(--ui-blur));
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.2s;
 }
 
 .record-item:hover {
   background: var(--container-bg);
-  border-color: var(--border-color-light);
 }
 
 .record-item.selected {
-  background: var(--primary-color);
-  background: rgba(64, 158, 255, 0.1);
-  border-color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 12%, var(--card-bg));
+  box-shadow: inset 3px 0 var(--primary-color);
 }
 
 .record-header {

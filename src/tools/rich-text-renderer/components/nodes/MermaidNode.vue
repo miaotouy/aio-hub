@@ -1085,7 +1085,7 @@ onBeforeUnmount(() => {
 
 .action-btn-active {
   background-color: var(--el-color-primary);
-  color: white;
+  color: var(--el-color-white);
 }
 
 .action-btn-active::before {
@@ -1094,6 +1094,7 @@ onBeforeUnmount(() => {
 
 .action-btn-active:hover:not(:disabled) {
   background-color: rgba(var(--el-color-primary-rgb), 0.7);
+  color: var(--el-color-white);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 

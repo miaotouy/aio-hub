@@ -396,6 +396,8 @@ async function handleRetry(channelId: string) {
   padding: 32px;
   color: var(--text-color-secondary);
   text-align: center;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .empty-icon {

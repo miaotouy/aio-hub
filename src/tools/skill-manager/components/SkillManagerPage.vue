@@ -244,6 +244,8 @@ function handleInstalled() {
 
 <style scoped>
 .config-status {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -256,15 +258,20 @@ function handleInstalled() {
 }
 
 .skill-manager-page {
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 16px;
-  gap: 12px;
+  padding: 0;
+  gap: 0;
   overflow: hidden;
 }
 
 .page-header {
+  border-bottom: var(--border-width) solid var(--border-color);
+  padding: 16px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -345,6 +352,10 @@ function handleInstalled() {
 }
 
 .skill-tabs :deep(.el-tabs__header) {
+  padding: 0 16px;
+  margin: 0;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
 }
@@ -378,6 +389,7 @@ function handleInstalled() {
 
 /* 禁用提示 */
 .disabled-banner {
+  backdrop-filter: blur(var(--ui-blur));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -416,9 +428,10 @@ function handleInstalled() {
 }
 
 .page-content {
+  min-height: 0;
   flex: 1;
   display: flex;
-  gap: 16px;
+  gap: 0;
   overflow: hidden;
 }
 

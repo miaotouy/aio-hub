@@ -75,7 +75,8 @@ const emit = defineEmits<{
   padding: 8px 12px 0 12px;
   flex-shrink: 0;
   border-bottom: var(--border-width) solid var(--border-color);
-  background-color: transparent;
+  background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .tab-btn {

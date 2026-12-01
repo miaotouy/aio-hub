@@ -479,8 +479,7 @@ const { isDraggingOver } = useFileDrop({
     var(--el-color-primary),
     transparent 90%
   );
-  backdrop-filter: blur(4px);
-  border-radius: 12px;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-header {
@@ -488,9 +487,10 @@ const { isDraggingOver } = useFileDrop({
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background-color: transparent;
+  background-color: var(--card-bg);
   flex-shrink: 0;
   box-sizing: border-box;
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .panel-title {

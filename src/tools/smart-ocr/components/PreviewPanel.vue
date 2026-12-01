@@ -768,7 +768,6 @@ onUnmounted(cleanupPasteListener);
   justify-content: space-between;
   align-items: center;
   flex-shrink: 0;
-  border-radius: 8px 8px 0 0;
 }
 
 .panel-header h3 {
@@ -958,8 +957,19 @@ onUnmounted(cleanupPasteListener);
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
   gap: 16px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(100% - 24px);
+  max-width: 420px;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 
 .empty-text {

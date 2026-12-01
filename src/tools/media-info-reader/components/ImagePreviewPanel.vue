@@ -114,10 +114,14 @@ const { isDraggingOver } = useFileInteraction({
   flex-direction: column;
 }
 
-.preview-card {
+.preview-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .preview-card :deep(.el-card__body) {
@@ -138,15 +142,12 @@ const { isDraggingOver } = useFileInteraction({
   flex: 1;
   width: 100%;
   height: 100%;
-  border: 2px dashed var(--border-color);
-  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   transition: all 0.2s;
   overflow: hidden;
-  background-color: var(--card-bg);
   box-sizing: border-box;
   margin: 0;
 }
@@ -165,6 +166,9 @@ const { isDraggingOver } = useFileInteraction({
   color: var(--el-text-color-placeholder);
   padding: 20px;
   text-align: center;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
 }
 
 .preview-image {
@@ -202,6 +206,25 @@ const { isDraggingOver } = useFileInteraction({
     max-width: none;
     min-height: 300px;
     flex: none;
+  }
+}
+.preview-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
+}
+
+.image-preview-area.highlight {
+  outline: 2px dashed var(--primary-color);
+  outline-offset: -2px;
+}
+
+@media (max-width: 1000px) {
+  .left-panel {
+    min-width: 0;
+    width: 100%;
+    min-height: 300px;
+    flex-shrink: 0;
   }
 }
 </style>

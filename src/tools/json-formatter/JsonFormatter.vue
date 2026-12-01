@@ -516,17 +516,16 @@ onUnmounted(() => {
   height: 100%;
   width: 100%;
   box-sizing: border-box;
-  padding: 20px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .tool-wrapper {
   flex: 1;
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -536,7 +535,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background-color: transparent;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-bottom: var(--border-width) solid var(--border-color);
   z-index: 10;
   flex-shrink: 0;
@@ -580,7 +580,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   overflow: hidden;
-  /* 背景由 .tool-wrapper 提供 */
+  min-height: 0;
 }
 
 .editor-panel {
@@ -618,7 +618,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  background-color: transparent;
+  background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-bottom: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
 }
@@ -741,6 +742,7 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: auto;
   background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   box-sizing: border-box;
 }
 
@@ -752,5 +754,9 @@ onUnmounted(() => {
   color: var(--text-color-light);
   font-family: "Consolas", "Monaco", "Courier New", monospace;
   font-size: 14px;
+}
+.editor-content :deep(.rich-code-editor-wrapper) {
+  border: none;
+  border-radius: 0;
 }
 </style>

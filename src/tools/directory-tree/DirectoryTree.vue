@@ -228,11 +228,11 @@ const handleResetTree = () => {
 <style scoped>
 .directory-tree-container {
   display: flex;
-  gap: 20px;
   width: 100%;
   height: 100%;
-  padding: 20px;
   box-sizing: border-box;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .config-panel {
@@ -240,7 +240,8 @@ const handleResetTree = () => {
   min-width: 350px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  min-height: 0;
+  border-right: var(--border-width) solid var(--border-color);
 }
 
 .result-panel {
@@ -248,5 +249,6 @@ const handleResetTree = () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 </style>

@@ -525,25 +525,27 @@ function formatDate(dateStr: string) {
 
 <style scoped>
 .sketch-gallery {
-  padding: 24px;
   box-sizing: border-box;
   height: 100%;
-  border-radius: 12px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background-color: var(--container-bg);
 }
 
 .gallery-header {
+  border-bottom: var(--border-width) solid var(--border-color);
+  padding: 16px 24px;
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 0;
   flex-shrink: 0;
 }
 
 .gallery-body {
+  padding: 24px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -931,5 +933,15 @@ function formatDate(dateStr: string) {
 .expand-leave-from {
   opacity: 1;
   max-height: 100px;
+}
+.gallery-body > .empty-state {
+  width: fit-content;
+  max-width: 100%;
+  margin: 24px auto;
+  padding: 24px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 </style>

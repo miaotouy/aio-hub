@@ -284,6 +284,8 @@ watch(rows, () => {
   justify-content: center;
   height: 100%;
   color: var(--el-text-color-secondary);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .empty-state .el-icon {
@@ -317,6 +319,7 @@ watch(rows, () => {
     var(--el-fill-color-lighter-rgb),
     calc(var(--card-opacity) * 0.3)
   );
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .group-header {

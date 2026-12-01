@@ -279,6 +279,9 @@ const handleRun = async () => {
   justify-content: space-between;
   padding: 0 20px;
   flex-shrink: 0;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .title-group {
@@ -302,6 +305,8 @@ const handleRun = async () => {
   padding: 20px;
   display: flex;
   flex-direction: column;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 /* 分割线 */

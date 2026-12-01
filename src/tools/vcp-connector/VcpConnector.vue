@@ -163,18 +163,15 @@ watch(showJsonViewer, (visible: boolean) => {
 .vcp-connector {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   height: 100%;
-  padding: 12px;
   box-sizing: border-box;
-  background: var(--bg-color);
+  overflow: hidden;
 }
 
 .vcp-layout {
   display: flex;
   flex: 1;
   min-height: 0;
-  gap: 16px;
   overflow: hidden;
 }
 
@@ -184,12 +181,18 @@ watch(showJsonViewer, (visible: boolean) => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-right: var(--border-width) solid var(--border-color);
+  box-sizing: border-box;
 }
 
-.sidebar-card {
+.sidebar-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .sidebar-card :deep(.el-card__body) {
@@ -204,11 +207,7 @@ watch(showJsonViewer, (visible: boolean) => {
   flex-direction: column;
   min-width: 0;
   position: relative;
-  background: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
   overflow: hidden;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .monitor-tabs {
@@ -223,6 +222,7 @@ watch(showJsonViewer, (visible: boolean) => {
   padding: 0 16px;
   background: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .expand-trigger {
@@ -284,5 +284,10 @@ watch(showJsonViewer, (visible: boolean) => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.sidebar-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
 }
 </style>

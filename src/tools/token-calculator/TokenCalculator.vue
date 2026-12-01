@@ -122,7 +122,6 @@ onMounted(async () => {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  padding: 6px;
   box-sizing: border-box;
 }
 
@@ -131,20 +130,7 @@ onMounted(async () => {
   flex-direction: column;
   flex: 1;
   overflow: hidden;
-  background-color: var(--card-bg);
-  border-radius: 12px;
-  border: var(--border-width) solid var(--border-color);
   box-sizing: border-box;
-  backdrop-filter: blur(var(--ui-blur));
   min-height: 0;
-}
-
-@media (max-width: 768px) {
-  .token-calculator-container {
-    padding: 8px;
-  }
-  .main-wrapper {
-    border-radius: 8px;
-  }
 }
 </style>

@@ -147,16 +147,18 @@ onUnmounted(async () => {
 <style scoped>
 .directory-janitor-container {
   display: flex;
-  gap: 20px;
   width: 100%;
   height: 100%;
-  padding: 20px;
   box-sizing: border-box;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .config-panel {
   flex: 0 0 380px;
   min-width: 380px;
+  min-height: 0;
+  border-right: var(--border-width) solid var(--border-color);
 }
 
 .result-panel {
@@ -164,5 +166,6 @@ onUnmounted(async () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 </style>

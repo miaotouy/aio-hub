@@ -76,7 +76,8 @@ const requestParseResult = computed<RequestParseResult>(() => {
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
-  background: rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.06));
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid
     rgba(var(--primary-rgb), calc(var(--card-opacity) * 0.2));
   border-radius: 6px;

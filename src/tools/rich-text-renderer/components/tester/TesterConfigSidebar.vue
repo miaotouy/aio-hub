@@ -638,10 +638,14 @@ const loadPreset = () => {
   overflow: hidden;
 }
 
-.config-card {
+.config-card.info-card {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 .config-card :deep(.el-card__body) {
@@ -658,6 +662,8 @@ const loadPreset = () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .control-label {
@@ -777,5 +783,10 @@ const loadPreset = () => {
 
 .user-profile-mock :deep(.el-alert) {
   padding: 8px 12px;
+}
+.config-card :deep(.el-card__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  flex-shrink: 0;
 }
 </style>

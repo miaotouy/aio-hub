@@ -87,8 +87,6 @@ const tabs = [
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .recall-tabs {
@@ -98,6 +96,7 @@ const tabs = [
 }
 
 :deep(.el-tabs__header) {
+  backdrop-filter: blur(var(--ui-blur));
   margin: 0;
   padding: 0 16px;
   background-color: var(--sidebar-bg);
@@ -133,5 +132,62 @@ const tabs = [
 :deep(.el-tabs__active-bar) {
   height: 3px;
   border-radius: 3px;
+}
+.recall-container :deep(.indexing-progress-bar),
+.recall-container :deep(.sidebar-header),
+.recall-container :deep(.entry-card),
+.recall-container :deep(.editor-header),
+.recall-container :deep(.attr-card) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.recall-container :deep(.tag-pool-section) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.recall-container :deep(.search-slot) {
+  background: transparent;
+}
+.recall-container :deep(.search-slot .slot-header),
+.recall-container :deep(.search-slot .slot-config),
+.recall-container :deep(.search-slot .result-row),
+.recall-container :deep(.search-slot .el-empty) {
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.recall-container :deep(.search-slot .el-empty) {
+  margin: 16px auto;
+  padding: 24px;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
+.recall-container :deep(.search-slot .result-row:hover) {
+  background: var(--el-fill-color-light);
+}
+.recall-container :deep(.recall-list-sidebar) {
+  background: transparent;
+}
+.recall-container :deep(.recall-list-container .sidebar-top) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.recall-container :deep(.recall-item) {
+  backdrop-filter: blur(var(--ui-blur));
+}
+.recall-container :deep(.recall-list-container .empty-state) {
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  padding: 24px;
+  margin: 24px auto;
+  box-sizing: border-box;
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px;
+}
+.recall-container :deep(.empty-state > .el-empty) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  padding: 24px;
+  border-radius: 8px;
 }
 </style>

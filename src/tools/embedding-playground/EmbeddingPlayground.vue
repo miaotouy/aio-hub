@@ -57,7 +57,8 @@ import RawDebugger from "./components/RawDebugger.vue";
 
 import GeometryLab from "./components/GeometryLab.vue";
 
-type TabKey = "quick" | "similarity" | "multi" | "retrieval" | "raw" | "geometry";
+type TabKey =
+  "quick" | "similarity" | "multi" | "retrieval" | "raw" | "geometry";
 
 const activeTab = ref<TabKey>("quick");
 
@@ -97,7 +98,6 @@ const currentTabComponent = computed(() => {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  padding: 6px;
   box-sizing: border-box;
 }
 
@@ -106,11 +106,8 @@ const currentTabComponent = computed(() => {
   flex-direction: column;
   flex: 1;
   overflow: hidden;
-  background-color: var(--card-bg);
-  border-radius: 12px;
-  border: var(--border-width) solid var(--border-color);
   box-sizing: border-box;
-  backdrop-filter: blur(var(--ui-blur));
+  min-height: 0;
 }
 
 .header-bar {
@@ -120,7 +117,8 @@ const currentTabComponent = computed(() => {
   padding: 0 16px;
   min-height: 56px;
   border-bottom: var(--border-width) solid var(--border-color);
-  background-color: color-mix(in srgb, var(--card-bg) 92%, transparent);
+  background-color: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   flex-shrink: 0;
 }
 

@@ -174,6 +174,8 @@ defineExpose({ expandDirs });
 }
 
 .search-panel__header {
+  backdrop-filter: blur(var(--ui-blur));
+  background-color: var(--card-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;

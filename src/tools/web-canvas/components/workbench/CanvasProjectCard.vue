@@ -278,6 +278,7 @@ const handleDelete = () => emit("delete");
 
 <style scoped lang="scss">
 .canvas-project-card {
+  backdrop-filter: blur(var(--ui-blur));
   background-color: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;

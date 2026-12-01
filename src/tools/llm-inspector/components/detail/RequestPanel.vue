@@ -79,6 +79,7 @@ watch(
 
 /* === Segment Control === */
 .segment-control {
+  backdrop-filter: blur(var(--ui-blur));
   display: flex;
   gap: 4px;
   padding: 4px;

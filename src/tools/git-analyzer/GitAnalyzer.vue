@@ -690,36 +690,39 @@ onUnmounted(() => {
 <style scoped>
 .git-analyzer {
   height: 100%;
-  padding: 12px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.analyzer-card {
+.analyzer-card.info-card {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
   /* 重要：允许 flex 子元素收缩 */
   overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  backdrop-filter: none;
 }
 
 /* InfoCard 内部的内容容器需要正确的 flex 布局 */
-.analyzer-card :deep(.el-card__body) {
+.analyzer-card.info-card :deep(.el-card__body) {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  padding: 0;
 }
 
 .analyzer-content {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-height: 0;
   /* 重要：允许内容收缩 */
   overflow: hidden;
@@ -801,10 +804,6 @@ onUnmounted(() => {
   min-height: 0;
   /* 允许收缩 */
   overflow: hidden;
-  padding: 16px;
-  background: var(--card-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
 }
 
 /* tabs 组件需要占满高度 */
@@ -950,5 +949,19 @@ onUnmounted(() => {
 /* loading 遮罩样式 - 保留半透明效果 */
 :deep(.el-loading-mask) {
   background-color: rgba(0, 0, 0, 0.5);
+}
+.analyzer-card :deep(.el-card__header),
+.main-content :deep(.el-tabs__header) {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+}
+
+.main-content :deep(.el-tabs__header) {
+  margin: 0;
+  padding: 0 16px;
+}
+
+.main-content :deep(.el-tabs__content) {
+  padding: 16px;
 }
 </style>

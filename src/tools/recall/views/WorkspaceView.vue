@@ -335,7 +335,6 @@ const handleDeselectAllEntries = () => {
   position: relative;
   display: flex;
   flex-direction: column;
-  background-color: var(--el-bg-color);
 }
 
 .is-small .manager-main,

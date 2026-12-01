@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 import { ref, onMounted, onUnmounted, watch } from "vue";
 import {
   Search,
@@ -373,6 +374,10 @@ const handleRefresh = () => {
             </div>
             <div class="overlay-bottom">
               <div class="action-buttons">
+                <WallpaperAssetMenu
+                  v-if="asset.type === 'image'"
+                  :asset="asset"
+                />
                 <el-tooltip content="查看参数" placement="top">
                   <el-button
                     circle

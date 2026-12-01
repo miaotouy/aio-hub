@@ -50,6 +50,7 @@ import { useImageViewer } from "@/composables/useImageViewer";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
 import MediaSourceLinks from "./MediaSourceLinks.vue";
+import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 
 const props = defineProps<{
   task: MediaTask;
@@ -610,6 +611,10 @@ const openFileDirectory = async () => {
                 </div>
               </div>
               <div class="overlay">
+                <WallpaperAssetMenu
+                  v-if="task.type === 'image' && activeResultAsset"
+                  :asset="activeResultAsset"
+                />
                 <el-tooltip content="预览" placement="top">
                   <button
                     type="button"

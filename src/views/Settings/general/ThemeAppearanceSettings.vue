@@ -243,6 +243,25 @@
               </el-input>
             </el-form-item>
 
+            <div class="wallpaper-library-actions">
+              <el-button @click="wallpaperPickerVisible = true"
+                >从资产库选择</el-button
+              >
+              <el-button
+                v-if="
+                  wallpaperMode === 'slideshow' && wallpaperSource === 'custom'
+                "
+                :loading="wallpaperLibraryBusy"
+                @click="enableWallpaperLibrary"
+                >使用壁纸目录轮播</el-button
+              >
+              <el-button
+                :disabled="wallpaperLibraryBusy"
+                @click="showWallpaperDirectory"
+                >打开壁纸目录</el-button
+              >
+            </div>
+
             <el-form-item label="填充模式">
               <el-radio-group v-model="wallpaperFit">
                 <el-radio-button value="cover">覆盖</el-radio-button>
@@ -632,11 +651,21 @@
       </div>
     </div>
   </div>
+  <WallpaperAssetPicker
+    v-model="wallpaperPickerVisible"
+    :mode="wallpaperMode"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted } from "vue";
 import InfoCard from "@/components/common/InfoCard.vue";
+import WallpaperAssetPicker from "@/components/common/WallpaperAssetPicker.vue";
+import {
+  openWallpaperDirectory,
+  useWallpaperDirectorySlideshow,
+} from "@/utils/wallpaperAssets";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useElementSize } from "@vueuse/core";
 import { Pipette, RefreshCw } from "lucide-vue-next";
 import { useImageViewer } from "@/composables/useImageViewer";
@@ -681,6 +710,28 @@ const {
   refreshWallpaperList,
   extractColorFromCurrentWallpaper,
 } = useThemeAppearance();
+
+const wallpaperPickerVisible = ref(false);
+const wallpaperLibraryBusy = ref(false);
+const wallpaperErrorHandler = createModuleErrorHandler("wallpaper-settings");
+async function enableWallpaperLibrary() {
+  if (wallpaperLibraryBusy.value) return;
+  wallpaperLibraryBusy.value = true;
+  try {
+    await useWallpaperDirectorySlideshow();
+  } catch (error) {
+    wallpaperErrorHandler.error(error, "启用壁纸目录轮播失败");
+  } finally {
+    wallpaperLibraryBusy.value = false;
+  }
+}
+async function showWallpaperDirectory() {
+  try {
+    await openWallpaperDirectory();
+  } catch (error) {
+    wallpaperErrorHandler.error(error, "打开壁纸目录失败");
+  }
+}
 
 const isGlassEffectActive = computed(
   () =>
@@ -1163,6 +1214,15 @@ const wallpaperPreviewStyle = computed(() => {
 </script>
 
 <style scoped>
+.wallpaper-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.wallpaper-library-actions .el-button {
+  margin-left: 0;
+}
 .card-header {
   display: flex;
   justify-content: space-between;

@@ -35,6 +35,7 @@ import type { Asset } from "@/types/asset-management";
 import { useMediaGenStore } from "../../stores/mediaGenStore";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
+import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 import { useAttachmentManager } from "../../composables/useAttachmentManager";
 import { useMediaGenReferenceInput } from "../../composables/useMediaGenReferenceInput";
 import { useChatFileInteraction } from "@/composables/useFileInteraction";
@@ -483,6 +484,9 @@ const generationMetaForRenderer = computed(() => {
                   <ImagePlus :size="16" />
                 </button>
               </el-tooltip>
+              <div class="image-wallpaper-menu">
+                <WallpaperAssetMenu :asset="item.asset" />
+              </div>
             </div>
           </div>
           <div v-else-if="task.previewUrls?.length" class="image-grid">
@@ -524,6 +528,11 @@ const generationMetaForRenderer = computed(() => {
 </template>
 
 <style scoped>
+.image-wallpaper-menu {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+}
 .message-content {
   position: relative;
   padding: 4px 0;

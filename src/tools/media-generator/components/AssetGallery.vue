@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { useAssetManager } from "@/composables/useAssetManager";
@@ -154,6 +155,7 @@ onUnmounted(() => {
           </div>
           <div class="asset-info">
             <span class="asset-name text-ellipsis">{{ asset.name }}</span>
+            <WallpaperAssetMenu v-if="asset.type === 'image'" :asset="asset" />
           </div>
         </div>
       </div>

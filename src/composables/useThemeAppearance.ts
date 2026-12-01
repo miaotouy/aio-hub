@@ -25,6 +25,11 @@ import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { invoke, convertFileSrc } from "@/platform/native/core";
 import { useTheme } from "@/composables/useTheme";
 import { open } from "@/platform/native/dialog";
+import { listen, type UnlistenFn } from "@/platform/native/events";
+import {
+  WALLPAPER_ASSET_SELECTED,
+  WALLPAPER_DIRECTORY_CHANGED,
+} from "@/utils/wallpaperAssets";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
@@ -233,6 +238,21 @@ const shuffledList = ref<string[]>([]); // 打乱后的列表
 let isInitialized = false; // 防止多次初始化
 let themeObserver: MutationObserver | null = null;
 let isDetachedWindow = false; // 标记当前是否为分离窗口
+let unlistenWallpaperDirectory: UnlistenFn | null = null;
+let unlistenWallpaperSelection: UnlistenFn | null = null;
+
+export async function refreshWallpaperDirectory(directory: string) {
+  const settings = appearanceSettings.value;
+  const normalize = (path: string) =>
+    path.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (
+    settings.wallpaperMode !== "slideshow" ||
+    settings.wallpaperSource !== "custom" ||
+    normalize(settings.wallpaperSlideshowPath) !== normalize(directory)
+  )
+    return;
+  await _startSlideshow(settings);
+}
 
 // --- 模块级函数 ---
 
@@ -703,8 +723,12 @@ async function _startSlideshow(settings: AppearanceSettings) {
     }
 
     if (wallpaperList.value.length > 0) {
-      // 仅在洗牌列表为空或列表长度发生变化时才重新洗牌，避免进入设置页时重新洗牌
-      if (shuffledList.value.length !== wallpaperList.value.length) {
+      // 目录内容变更时更新随机列表，普通刷新保留已有顺序。
+      const knownPaths = new Set(shuffledList.value);
+      if (
+        shuffledList.value.length !== wallpaperList.value.length ||
+        wallpaperList.value.some((path) => !knownPaths.has(path))
+      ) {
         shuffledList.value = shuffle(wallpaperList.value);
       }
 
@@ -764,7 +788,7 @@ async function _startSlideshow(settings: AppearanceSettings) {
         !currentUrl ||
         appearanceSettings.value.wallpaperSlideshowCurrentIndex !== targetIndex
       ) {
-        _switchToWallpaper(targetIndex, settings);
+        await _switchToWallpaper(targetIndex, settings);
       }
 
       // 启动定时器
@@ -1125,6 +1149,37 @@ export async function initThemeAppearance(isDetached = false) {
       });
     }
 
+    try {
+      const stop = await listen<{ directory: string }>(
+        WALLPAPER_DIRECTORY_CHANGED,
+        ({ payload }) => {
+          void refreshWallpaperDirectory(payload.directory);
+        }
+      );
+      if (isInitialized) unlistenWallpaperDirectory = stop;
+      else stop();
+    } catch (error) {
+      logger.warn("订阅壁纸目录变化失败", error);
+    }
+
+    try {
+      const stop = await listen<{ path: string }>(
+        WALLPAPER_ASSET_SELECTED,
+        ({ payload }) => {
+          updateAppearanceSetting({
+            enableWallpaper: true,
+            wallpaperSource: "custom",
+            wallpaperMode: "static",
+            wallpaperPath: payload.path,
+          });
+        }
+      );
+      if (isInitialized) unlistenWallpaperSelection = stop;
+      else stop();
+    } catch (error) {
+      logger.warn("订阅壁纸选择失败", error);
+    }
+
     // 监听主题变化（亮/暗模式切换），如果开启了自动取色，则重新提取适合当前主题的颜色
     watch(isDark, async () => {
       const settings = appearanceSettings.value;
@@ -1284,6 +1339,10 @@ export async function initThemeAppearance(isDetached = false) {
  * 应该在 App.vue 的 onUnmounted 中调用
  */
 export function cleanupThemeAppearance() {
+  unlistenWallpaperDirectory?.();
+  unlistenWallpaperDirectory = null;
+  unlistenWallpaperSelection?.();
+  unlistenWallpaperSelection = null;
   _stopSlideshow();
   if (themeObserver) {
     themeObserver.disconnect();

@@ -75,6 +75,12 @@
       </el-dropdown>
       <template v-if="props.selectedCount > 0">
         <el-divider direction="vertical" />
+        <el-button
+          v-if="props.wallpaperSelectionReady"
+          :loading="props.wallpaperBusy"
+          @click="emit('addSelectedToWallpaper')"
+          >加入壁纸目录</el-button
+        >
         <el-tooltip content="删除已选中的资产文件" placement="bottom">
           <el-button type="danger" plain @click="emit('deleteSelected')">
             <el-icon><Delete /></el-icon>
@@ -208,6 +214,8 @@ interface Props {
   selectedCount?: number;
   hasDuplicates?: boolean;
   sidebarCollapsed?: boolean;
+  wallpaperSelectionReady?: boolean;
+  wallpaperBusy?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -231,6 +239,7 @@ const emit = defineEmits<{
   clearDuplicates: [];
   clearSelection: [];
   deleteSelected: [];
+  addSelectedToWallpaper: [];
   "toggle-sidebar": [];
   refresh: [];
   openDocumentConversionSettings: [];

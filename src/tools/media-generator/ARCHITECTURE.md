@@ -452,6 +452,10 @@ Agent 可在 AIO Hub 回复正文中用 `<audio>` 或 `<video>` 播放成品，`
 2. 如果无衍生数据，尝试从文件内嵌元数据中提取（通过 `extractMetadata`）
 3. 弹出 `GenerationInfoDialog` 展示
 
+### 生成图片的壁纸操作
+
+工作台消息结果、任务结果卡、作品图库和生成历史通过 `WallpaperAssetMenu` 提供「设为壁纸」「加入壁纸目录」。操作以单张已完成入库的图片资产为单位，由共用 `wallpaperAssets` 服务保存独立副本；暂存预览继续等待入库完成。壁纸设置中的资产选择器也可筛选全部生成图片。
+
 ## 4. 存储架构 (Storage Architecture)
 
 ### 4.1. 物理存储布局

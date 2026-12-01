@@ -5,6 +5,7 @@ import type { ToolConfig } from "@/presentation/tools";
 import { markRaw } from "vue";
 import { AssetManagerIcon } from "@aiohub/tool-icons";
 import type { ToolPresentation } from "@/presentation/tools";
+import { getWallpaperSidecarActions } from "@/utils/wallpaperAssets";
 
 export const toolConfig: ToolConfig = {
   ...definition,
@@ -12,4 +13,8 @@ export const toolConfig: ToolConfig = {
   component: () => import("./AssetManager.vue"),
 };
 
-export default { id: definition.id, toolConfig } satisfies ToolPresentation;
+export default {
+  id: definition.id,
+  toolConfig,
+  getAssetSidecarActions: getWallpaperSidecarActions,
+} satisfies ToolPresentation;

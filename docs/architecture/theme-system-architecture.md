@@ -210,6 +210,14 @@ html.dark {
 - **非阻断式悬浮挂载**：挂载于主窗口顶部安全视口中央，采用半透明毛玻璃特效与微动效入场。
 - **优先级与生命周期管理**：自动队列调度、智能时长悬停、多类型（信息、成功、告警）轻量图标与操作入口，提供“润物细无声”的全局反馈。
 
+### 默认壁纸目录与资产导入
+
+共用 `src/utils/wallpaperAssets.ts` 管理 `getAppConfigDir()/wallpapers`。图片按资产 ID 与实际扩展名保存独立副本，重复加入复用同一文件；已有副本大小与原图不一致时重新复制。设为壁纸在保存后更新 `enableWallpaper`、`wallpaperSource: custom`、`wallpaperMode: static` 与 `wallpaperPath`。加入目录仅保存图片；显式启用目录轮播时设置现有 `wallpaperSlideshowPath`。
+
+壁纸设置使用独立分页查询的 `WallpaperAssetPicker` 选图；生图与资产管理器共用图片操作。保存完成后发布 `wallpaper-directory-changed`，主题运行态仅对当前选中的对应自定义轮播目录刷新，保留当前图片和暂停状态。订阅随主题初始化建立、随清理释放。配置格式沿用现有外观设置。
+
+「设为壁纸」还会发布 `wallpaper-asset-selected`，携带副本路径。各窗口通过现有外观更新入口切换为该静态壁纸并停止轮播，后续保存沿用更新后的配置；分离工具窗口中的选择会同步到主窗口及其他已打开窗口。
+
 ### 6.3 壁纸主题色提取语义色相避碰保护 (Semantic Hue Collision Avoidance)
 
 为了让自动提取的壁纸主题色与整个平台的交互规范完美融合，颜色引擎引入了智能避碰机制：

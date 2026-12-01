@@ -25,6 +25,9 @@
       v-model:sort-by="listPayload.sortBy"
       v-model:group-by="groupBy"
       :selected-count="selectedCount"
+      :wallpaper-selection-ready="wallpaperSelectionReady"
+      :wallpaper-busy="wallpaperBusy"
+      @add-selected-to-wallpaper="addSelectedToWallpaper"
       :has-duplicates="!!(duplicateResult && duplicateResult.totalGroups > 0)"
       :sidebar-collapsed="isSidebarCollapsed"
       @rebuild-index="handleRebuildIndex"
@@ -208,6 +211,10 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { formatDateTime } from "@/utils/time";
+import {
+  canUseAssetAsWallpaper,
+  performWallpaperAssetAction,
+} from "@/utils/wallpaperAssets";
 
 const errorHandler = createModuleErrorHandler("AssetManager");
 
@@ -262,6 +269,25 @@ const groupBy = computed({
   },
 });
 const selectedAssetIds = ref<Set<string>>(new Set());
+const wallpaperBusy = ref(false);
+const selectedWallpaperAssets = computed(() =>
+  assets.value.filter((asset) => selectedAssetIds.value.has(asset.id))
+);
+const wallpaperSelectionReady = computed(
+  () =>
+    selectedWallpaperAssets.value.length === selectedAssetIds.value.size &&
+    selectedWallpaperAssets.value.length > 0 &&
+    selectedWallpaperAssets.value.every(canUseAssetAsWallpaper)
+);
+async function addSelectedToWallpaper() {
+  if (wallpaperBusy.value || !wallpaperSelectionReady.value) return;
+  wallpaperBusy.value = true;
+  try {
+    await performWallpaperAssetAction("add", selectedWallpaperAssets.value);
+  } finally {
+    wallpaperBusy.value = false;
+  }
+}
 const lastSelectedAssetId = ref<string | null>(null);
 const isSidebarCollapsed = computed({
   get: () => config.value.sidebarCollapsed,

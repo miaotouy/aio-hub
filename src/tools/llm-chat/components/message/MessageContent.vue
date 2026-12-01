@@ -1751,11 +1751,12 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 .tool-reply-recovery {
   margin-top: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--el-color-warning-light-5);
+  border: 1px solid var(--border-color);
   border-radius: var(--el-border-radius-base);
-  color: var(--el-text-color-regular);
-  background: var(--el-color-warning-light-9);
+  color: var(--text-color);
+  background: var(--card-bg);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .recovery-actions {
   display: flex;

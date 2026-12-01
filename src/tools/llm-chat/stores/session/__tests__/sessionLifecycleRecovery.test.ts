@@ -1,4 +1,8 @@
-import { textMessageParts } from "../../../../../shared/chat/content";
+import {
+  textMessageParts,
+  sessionContent,
+} from "../../../../../shared/chat/content";
+import { runtimeDraft } from "../../../composables/storage/runtimeSessionView";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
@@ -147,6 +151,51 @@ function lifecycleFor(
 }
 
 describe("sessionLifecycleManager 重启恢复", () => {
+  it.each(["startup", "switch"])(
+    "loads a legacy snapshot without introducing an edit (%s)",
+    async (mode) => {
+      const loaded = fullSession("legacy");
+      loaded.index.repositoryRevision = loaded.detail.repositoryRevision = 7;
+      loaded.index.name = "Latest title";
+      Object.assign(loaded.detail, { legacyExtension: { value: "preserved" } });
+      for (const node of Object.values(loaded.detail.nodes))
+        node.status = "complete";
+      const state = {
+        sessionIndexMap: ref(
+          new Map([
+            [
+              "legacy",
+              { ...index("legacy"), repositoryRevision: 6, isFavorite: true },
+            ],
+          ])
+        ),
+        sessionDetailMap: ref(new Map<string, ChatSessionDetail>()),
+        currentSessionId: ref<string | null>(null),
+        favoriteFolders: ref([]),
+        sessionRecovery: ref({ status: "ready" } as any),
+      };
+      const staleIndex = state.sessionIndexMap.value.get("legacy")!;
+      sessionManager.loadSessionsIndex.mockResolvedValue({
+        sessions: [staleIndex],
+        currentSessionId: "legacy",
+        favoriteFolders: [],
+        recoveryState: { status: "ready" },
+      });
+      storage.loadSession.mockResolvedValue(loaded);
+      const lifecycle = lifecycleFor(state);
+      if (mode === "startup") await lifecycle.loadSessions();
+      else await lifecycle.switchSession("legacy");
+      const currentIndex = state.sessionIndexMap.value.get("legacy")!;
+      const currentDetail = state.sessionDetailMap.value.get("legacy")!;
+      expect(currentIndex).toBe(staleIndex);
+      expect(currentIndex.repositoryRevision).toBe(7);
+      expect(runtimeDraft(currentIndex, currentDetail)).toEqual(
+        sessionContent(structuredClone({ ...loaded.index, ...loaded.detail }))
+      );
+      expect(sessionManager.persistSession).not.toHaveBeenCalled();
+    }
+  );
+
   beforeEach(async () => {
     await saveNewSessionDraft(null);
     vi.clearAllMocks();

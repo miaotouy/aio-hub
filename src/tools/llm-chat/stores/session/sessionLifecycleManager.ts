@@ -232,6 +232,7 @@ export function createSessionLifecycleManager(
     if (!nodes || !rootNodeId || !activeLeafId) return null;
 
     return {
+      ...fullSession.detail,
       id: sessionId,
       repositoryRevision: fullSession.detail.repositoryRevision,
       nodes,
@@ -243,6 +244,16 @@ export function createSessionLifecycleManager(
       parameterOverrides: fullSession.detail.parameterOverrides,
       agentUsage: fullSession.detail.agentUsage,
     };
+  }
+
+  function refreshLoadedIndex(incoming: ChatSessionIndex): ChatSessionIndex {
+    const index = state.sessionIndexMap.value.get(incoming.id) || incoming;
+    for (const key of Object.keys(index)) {
+      if (!Object.prototype.hasOwnProperty.call(incoming, key))
+        Reflect.deleteProperty(index, key);
+    }
+    Object.assign(index, incoming);
+    return index;
   }
 
   async function ensureSessionDetail(
@@ -257,8 +268,7 @@ export function createSessionLifecycleManager(
 
     const detail = normalizeLoadedDetail(sessionId, fullSession);
     if (detail) {
-      const index =
-        state.sessionIndexMap.value.get(sessionId) || fullSession.index;
+      const index = refreshLoadedIndex(fullSession.index);
       state.sessionIndexMap.value.set(sessionId, index);
       state.sessionDetailMap.value.set(sessionId, detail);
       await persistInterruptedGenerationRepair(index, detail);
@@ -866,8 +876,7 @@ export function createSessionLifecycleManager(
       if (fullSession) {
         const detail = normalizeLoadedDetail(loadedId, fullSession);
         if (detail) {
-          const index =
-            state.sessionIndexMap.value.get(loadedId) || fullSession.index;
+          const index = refreshLoadedIndex(fullSession.index);
           await persistInterruptedGenerationRepair(index, detail);
           state.sessionIndexMap.value.set(loadedId, index);
           state.sessionDetailMap.value.set(loadedId, detail);

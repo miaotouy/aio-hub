@@ -132,8 +132,13 @@ export async function executeProviderWireRequest(
     }
   };
 
-  for await (const chunk of response.body) emit(decoder.push(chunk));
-  emit(decoder.finish());
+  for await (const chunk of response.body) {
+    emit(decoder.push(chunk));
+    // A terminal protocol event completes the request. Some servers keep the
+    // HTTP body open afterwards, or reset it while closing the connection.
+    if (completedResponse) break;
+  }
+  if (!completedResponse) emit(decoder.finish());
 
   if (!completedResponse) {
     throw new Error("Provider stream completed without a final response");

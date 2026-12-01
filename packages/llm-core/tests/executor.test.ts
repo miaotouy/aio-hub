@@ -23,6 +23,41 @@ const request = {
 };
 
 describe("provider executor", () => {
+  it("keeps a completed reply when the server resets the body after DONE", async () => {
+    const closed = vi.fn();
+    const onEvent = vi.fn();
+    const result = await executeProviderRequest({
+      adapter: openAiCompatibleAdapter,
+      profile,
+      request: { ...request, stream: true },
+      transport: {
+        send: async () => ({
+          status: 200,
+          statusText: "OK",
+          headers: { "content-type": "text/event-stream" },
+          body: (async function* () {
+            try {
+              yield new TextEncoder().encode(
+                'data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+              );
+              throw new DOMException("Connection reset", "AbortError");
+            } finally {
+              closed();
+            }
+          })(),
+        }),
+      },
+      transportOptions: { requestId: "completed-before-close" },
+      onEvent,
+    });
+    expect(result.content).toBe("Done");
+    expect(closed).toHaveBeenCalledOnce();
+    expect(onEvent).toHaveBeenLastCalledWith({
+      type: "completed",
+      response: expect.objectContaining({ content: "Done" }),
+    });
+  });
+
   it("builds, sends and parses a non-streaming request", async () => {
     const send = vi.fn<LlmTransport["send"]>(async () => ({
       status: 200,

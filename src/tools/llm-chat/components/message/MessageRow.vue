@@ -49,6 +49,7 @@ const props = defineProps<{
   group: MessagePresentationGroup;
   characterCounts: Map<string, number>;
   actions?: Record<string, (...args: any[]) => unknown>;
+  embedded?: boolean;
 }>();
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
@@ -68,7 +69,17 @@ const interactive = computed(
   () => grouped.value && !props.readonly && !props.screenshotMode
 );
 const hideSegmentDetails = computed(
-  () => interactive.value && !props.presentation.last && !props.segmentSelected
+  () =>
+    interactive.value &&
+    !props.presentation.last &&
+    !props.segmentSelected &&
+    props.message.status !== "error" &&
+    !props.message.metadata?.error &&
+    !props.message.metadata?.emptyResponseDiagnostic &&
+    !props.message.metadata?.toolReplyRecovery
+);
+const headerMessage = computed(() =>
+  grouped.value && props.presentation.first ? props.group.actor : props.message
 );
 const footerToolbar = shallowRef<HTMLElement | null>(null);
 const messageBody = shallowRef<HTMLElement | null>(null);
@@ -85,7 +96,7 @@ const compactHeader = computed(
     props.bubbleLayout.continuous &&
     props.presentation.first &&
     !props.outsideHeader &&
-    props.message.role !== "tool" &&
+    headerMessage.value.role !== "tool" &&
     !props.message.metadata?.isCompressionNode
 );
 const hideHeader = computed(
@@ -98,6 +109,7 @@ const segmentTrigger =
 
 function selectSegment(event: MouseEvent) {
   if (!interactive.value || !(event.target instanceof Element)) return;
+  if (!props.embedded && event.target.closest(".process-step")) return;
   if (
     event.target.closest(segmentTrigger) ||
     (!event.target.closest(interactiveContent + ",.tool-header") &&
@@ -113,6 +125,7 @@ function openSegmentMenu(event: MouseEvent | KeyboardEvent) {
     !(event.target instanceof Element)
   )
     return;
+  if (!props.embedded && event.target.closest(".process-step")) return;
   if (
     event instanceof KeyboardEvent &&
     !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
@@ -202,14 +215,15 @@ const common = computed(() => ({
 </script>
 <template>
   <div
-    class="message-slot"
     :class="{
+      'message-slot': !embedded,
+      'process-step': embedded,
       'is-continuous': bubbleLayout.continuous,
       'grouped-segment': grouped,
       'interactive-segment': interactive,
       'selected-segment': interactive && segmentSelected,
-      'group-start': presentation.first,
-      'group-end': presentation.last,
+      'group-start': !embedded && presentation.first,
+      'group-end': !embedded && presentation.last,
     }"
     :data-message-id="message.id"
     :data-group-id="group.id"
@@ -221,13 +235,14 @@ const common = computed(() => ({
   >
     <MessageExternalAvatar
       v-if="
+        !embedded &&
         bubbleLayout.mode === 'bubble' &&
         !sharedHeader &&
         showAvatar &&
         bubbleLayout.avatarPlacement === 'outside' &&
         layout.align !== 'center'
       "
-      :message="message"
+      :message="headerMessage"
       :size="bubbleLayout.avatarSize"
     />
     <div
@@ -236,29 +251,32 @@ const common = computed(() => ({
       :class="{ 'has-external-header': outsideHeader }"
     >
       <MessageHeader
-        v-if="outsideHeader && !sharedHeader"
+        v-if="!embedded && outsideHeader && !sharedHeader"
         class="external-header"
-        :message="message"
+        :message="headerMessage"
         :status-message="groupStatusMessage"
         :hide-avatar="hideHeaderAvatar"
         :inline-status="true"
         :screenshot-mode="screenshotMode"
         :readonly="readonly"
       />
-      <div class="segment-surface" :class="{ 'compact-frame': compactFrame }">
+      <div
+        class="segment-surface"
+        :class="{ 'compact-frame': compactFrame && !embedded }"
+      >
         <div
-          v-if="grouped"
+          v-if="grouped && !embedded"
           class="segment-backdrop segment-tint message-background-container"
           aria-hidden="true"
         />
         <MessageBackdrop
-          v-else-if="bubbleLayout.continuous"
+          v-else-if="bubbleLayout.continuous && !embedded"
           class="segment-backdrop"
         />
         <MessageHeader
-          v-if="compactHeader"
+          v-if="compactHeader && !embedded"
           class="compact-header"
-          :message="message"
+          :message="headerMessage"
           :status-message="groupStatusMessage"
           :hide-avatar="hideHeaderAvatar"
           :inline-status="bubbleLayout.mode === 'bubble'"
@@ -268,8 +286,12 @@ const common = computed(() => ({
         <div
           class="segment-content"
           :tabindex="interactive ? 0 : undefined"
-          @keydown.enter.self="interactive && emit('select-segment', message.id)"
-          @keydown.space.self.prevent="interactive && emit('select-segment', message.id)"
+          @keydown.enter.self="
+            interactive && emit('select-segment', message.id)
+          "
+          @keydown.space.self.prevent="
+            interactive && emit('select-segment', message.id)
+          "
           @click="selectSegment"
           @contextmenu="openSegmentMenu"
           @keydown="openSegmentMenu"
@@ -282,8 +304,9 @@ const common = computed(() => ({
           >
             {{ localStatus.label }}
           </div>
+          <slot v-if="$slots.default" />
           <CompressionMessage
-            v-if="message.metadata?.isCompressionNode"
+            v-else-if="message.metadata?.isCompressionNode"
             v-bind="common"
             v-on="forwardedActions"
           />
@@ -307,7 +330,7 @@ const common = computed(() => ({
             :is-compressed="compressed"
             :toolbar-target="toolbarTarget"
             :hide-header="hideHeader"
-            :hide-diagnostics="hideSegmentDetails"
+            :hide-diagnostics="hideSegmentDetails && !embedded"
             :hide-header-avatar="hideHeaderAvatar"
             :inline-status="bubbleLayout.mode === 'bubble'"
             :hide-statistics="grouped"
@@ -315,17 +338,22 @@ const common = computed(() => ({
             v-on="forwardedActions"
           />
           <ToolResultMedia
-            v-if="inlineResultImages.length"
+            v-if="!$slots.default && inlineResultImages.length"
             :media="inlineResultImages"
           />
           <MessageStatistics
             v-if="interactive && segmentSelected"
             class="segment-statistics"
             :message="message"
-            :char-count="getPresentationCharacterCount(characterCounts, message)"
+            :char-count="
+              getPresentationCharacterCount(characterCounts, message)
+            "
           />
         </div>
-        <div v-if="grouped && presentation.last" class="group-footer-row">
+        <div
+          v-if="grouped && presentation.last && !embedded"
+          class="group-footer-row"
+        >
           <MessageGroupFooter
             :group="group"
             :tail-selected="interactive && segmentSelected"
@@ -340,7 +368,12 @@ const common = computed(() => ({
         </div>
       </div>
       <div
-        v-if="interactive && presentation.last && bubbleLayout.mode === 'bubble'"
+        v-if="
+          interactive &&
+          presentation.last &&
+          !embedded &&
+          bubbleLayout.mode === 'bubble'
+        "
         ref="footerToolbar"
         class="group-toolbar"
       />

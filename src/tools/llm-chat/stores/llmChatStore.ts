@@ -939,6 +939,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       await backendGenerations.attach(sessionId);
     },
     branchQueue: backendGenerations.queued,
+    generationSnapshots: backendGenerations.snapshots,
     queueBranchOf: backendGenerations.branchOf,
     // Getters
     currentSession,

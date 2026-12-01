@@ -1,0 +1,307 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "@/shared/chat/content";
+import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import type {
+  MessagePresentationGroup,
+  MessagePresentationRow,
+  projectMessagePresentation,
+} from "./messagePresentation";
+
+type Presentation = ReturnType<typeof projectMessagePresentation>;
+export interface MessageProcessSlot {
+  id: string;
+  kind: "message" | "process" | "turn";
+  message: ChatMessageNode;
+  members: ChatMessageNode[];
+  groupId: string;
+  title?: string;
+  expanded?: boolean;
+  active?: boolean;
+  /** A merged L2/L3 entry has the same bounded scrolling as a step group. */
+  bounded?: boolean;
+}
+interface RunChain {
+  runs: ChatGenerationSnapshot[];
+  ids: Set<string>;
+}
+const activeRun = (run: ChatGenerationSnapshot) =>
+  ["queued", "running", "waitingApproval"].includes(run.status);
+const liveNode = (node: ChatMessageNode) =>
+  ["generating", "waiting", "queued"].includes(
+    resolveMessageDisplayStatus(node) ?? ""
+  );
+
+function toolCalls(node: ChatMessageNode) {
+  return (
+    node.metadata?.toolCalls ??
+    (node.metadata?.toolCall ? [node.metadata.toolCall] : [])
+  );
+}
+/** Keep the complete existing card outside folding when it carries a deliverable. */
+function exposed(node: ChatMessageNode) {
+  const m = node.metadata;
+  return !!(
+    node.isEnabled === false ||
+    node.attachments?.length ||
+    node.virtualAttachments?.length ||
+    node.localMedia?.length ||
+    m?.partialImagePreviews?.length ||
+    m?.error ||
+    m?.emptyResponseDiagnostic ||
+    m?.isCancelled ||
+    m?.isTruncated ||
+    m?.toolReplyRecovery ||
+    ["error", "abnormal"].includes(resolveMessageDisplayStatus(node) ?? "") ||
+    toolCalls(node).some((call) =>
+      ["error", "denied", "cancelled"].includes(call.status)
+    ) ||
+    m?.toolCallsRequested?.some((call) =>
+      ["error", "denied", "cancelled"].includes(call.status)
+    )
+  );
+}
+function silent(node: ChatMessageNode) {
+  return (
+    !exposed(node) &&
+    (node.role === "tool" ||
+      (node.role === "assistant" && !getMessageText(node).trim()))
+  );
+}
+function stepsTitle(nodes: ChatMessageNode[]) {
+  const counts = new Map<string, number>();
+  for (const node of nodes) {
+    if (node.role !== "tool") continue;
+    const calls = toolCalls(node);
+    if (!calls.length)
+      counts.set("工具调用", (counts.get("工具调用") ?? 0) + 1);
+    for (const call of calls)
+      counts.set(call.toolName, (counts.get(call.toolName) ?? 0) + 1);
+  }
+  if (!counts.size) return "思考过程";
+  const labels = [...counts]
+    .slice(0, 3)
+    .map(([name, count]) => (count > 1 ? `${name} × ${count}` : name));
+  if (counts.size > 3) labels.push(`等 ${counts.size} 类工具`);
+  return labels.join(" · ");
+}
+function elapsedTitle(runs: ChatGenerationSnapshot[]) {
+  // Continuations can happen hours apart. Sum the union of execution intervals.
+  let elapsed = 0,
+    end = 0;
+  for (const run of runs) {
+    const start = Math.max(end, run.acceptedAt);
+    elapsed += Math.max(0, run.updatedAt - start);
+    end = Math.max(end, run.updatedAt);
+  }
+  if (!Number.isFinite(elapsed) || elapsed <= 0) return "本轮过程";
+  const seconds = Math.max(1, Math.round(elapsed / 1000));
+  return `用时 ${seconds < 60 ? `${seconds}秒` : `${Math.floor(seconds / 60)}分${seconds % 60}秒`}`;
+}
+
+/** Merge overlapping continuation/reparse records using nodes on the selected path. */
+function runChains(runs: ChatGenerationSnapshot[], path: Set<string>) {
+  const owners = new Map<string, RunChain>();
+  for (const run of [...runs].sort(
+    (a, b) => a.acceptedAt - b.acceptedAt || a.id.localeCompare(b.id)
+  )) {
+    const ids = [...(run.preparationNodeIds ?? []), ...run.nodeIds].filter(
+      (id) => path.has(id)
+    );
+    if (!ids.length) continue;
+    const previous = new Set(
+      ids.map((id) => owners.get(id)).filter((chain) => !!chain)
+    );
+    const chain: RunChain = { runs: [run], ids: new Set(ids) };
+    for (const other of previous) {
+      chain.runs.push(...other.runs);
+      for (const id of other.ids) chain.ids.add(id);
+    }
+    chain.runs.sort(
+      (a, b) => a.acceptedAt - b.acceptedAt || a.id.localeCompare(b.id)
+    );
+    for (const id of chain.ids) owners.set(id, chain);
+  }
+  return owners;
+}
+
+/** Every returned slot is exactly one direct child of the message list/subgrid. */
+export function projectMessageProcesses(
+  source: Presentation,
+  runs: ChatGenerationSnapshot[],
+  choices: ReadonlyMap<string, boolean>,
+  enabled: boolean
+) {
+  const slots: MessageProcessSlot[] = [];
+  const rows = new Map<string, MessagePresentationRow>();
+  const groups: MessagePresentationGroup[] = [];
+  const path = new Set(source.rows.keys());
+  const owners = enabled ? runChains(runs, path) : new Map<string, RunChain>();
+  const messageSlot = (
+    node: ChatMessageNode,
+    groupId: string
+  ): MessageProcessSlot => ({
+    id: node.id,
+    kind: "message",
+    message: node,
+    members: [node],
+    groupId,
+  });
+  function steps(nodes: ChatMessageNode[], groupId: string, active: boolean) {
+    const result: MessageProcessSlot[] = [];
+    for (let i = 0; i < nodes.length;) {
+      const start = i++;
+      if (silent(nodes[start]))
+        while (i < nodes.length && silent(nodes[i])) i++;
+      const members = nodes.slice(start, i);
+      if (members.length < 2 || !silent(members[0])) {
+        result.push(messageSlot(members[0], groupId));
+      } else {
+        const id = `process:${members[0].id}`;
+        const running = active || members.some(liveNode);
+        result.push({
+          id,
+          kind: "process",
+          message: members[0],
+          members,
+          groupId,
+          title: stepsTitle(members),
+          active: running,
+          bounded: true,
+          expanded: choices.get(id) ?? running,
+        });
+      }
+    }
+    return result;
+  }
+  function turn(nodes: ChatMessageNode[], groupId: string, chain?: RunChain) {
+    if (!chain) return steps(nodes, groupId, false);
+    const latest = chain.runs[chain.runs.length - 1];
+    const active = chain.runs.some(activeRun) || nodes.some(liveNode);
+    const tail = nodes[nodes.length - 1];
+    const final =
+      tail?.role === "assistant" &&
+      !!getMessageText(tail).trim() &&
+      !tail.metadata?.toolCallsRequested?.length &&
+      !tail.metadata?.hostedVcpBatches?.length
+        ? tail
+        : undefined;
+    // A failed/stopped run keeps its terminal node and retry controls visible.
+    const terminal =
+      !active && latest.status !== "completed" ? tail : undefined;
+    const process = nodes.filter(
+      (node) => node !== final && node !== terminal && !exposed(node)
+    );
+    if (
+      nodes.length < 2 ||
+      !process.length ||
+      !nodes.some(
+        (node) =>
+          node.role === "tool" || node.metadata?.toolCallsRequested?.length
+      )
+    )
+      return steps(nodes, groupId, active);
+    const processIds = new Set(process.map((node) => node.id));
+    const outside = (node: ChatMessageNode) => !processIds.has(node.id);
+    // An exposed card between silent steps also splits their scrollable groups.
+    const first = nodes.indexOf(process[0]);
+    const last = nodes.indexOf(process[process.length - 1]);
+    const hasCommentary =
+      process.some(
+        (node) => node.role === "assistant" && !!getMessageText(node).trim()
+      ) || nodes.slice(first, last + 1).some(outside);
+    const id = `turn:${chain.runs[0].id}:${latest.id}:${nodes[0].id}`;
+    const entry: MessageProcessSlot = {
+      id,
+      kind: hasCommentary ? "turn" : "process",
+      groupId,
+      message: process[0],
+      members: process,
+      active,
+      bounded: !hasCommentary,
+      title: active
+        ? `处理中 · ${stepsTitle(process)}`
+        : chain.ids.size === nodes.length
+          ? elapsedTitle(chain.runs)
+          : stepsTitle(process),
+      expanded: hasCommentary && active ? true : (choices.get(id) ?? active),
+    };
+    if (!hasCommentary) {
+      // Keep deliverables and diagnostics in their original order around the entry.
+      return nodes.flatMap((node) =>
+        node === process[0]
+          ? [entry]
+          : outside(node)
+            ? [messageSlot(node, groupId)]
+            : []
+      );
+    }
+    const result: MessageProcessSlot[] = [];
+    for (let i = 0; i < nodes.length;) {
+      const node = nodes[i];
+      if (node === process[0]) result.push(entry);
+      if (outside(node)) {
+        result.push(messageSlot(node, groupId));
+        i++;
+      } else {
+        const start = i++;
+        while (i < nodes.length && !outside(nodes[i])) i++;
+        if (entry.expanded)
+          result.push(...steps(nodes.slice(start, i), groupId, active));
+      }
+    }
+    return result;
+  }
+  for (const group of source.groups) {
+    const projected: MessageProcessSlot[] = [];
+    if (!enabled || group.actor.role !== "assistant") {
+      projected.push(
+        ...group.members.map((node) => messageSlot(node, group.id))
+      );
+    } else {
+      for (let i = 0; i < group.members.length;) {
+        const start = i++,
+          chain = owners.get(group.members[start].id);
+        while (
+          i < group.members.length &&
+          owners.get(group.members[i].id) === chain
+        )
+          i++;
+        projected.push(...turn(group.members.slice(start, i), group.id, chain));
+      }
+    }
+    const physical = { ...group, slotIds: projected.map((slot) => slot.id) };
+    groups.push(physical);
+    for (const [i, slot] of projected.entries()) {
+      const row: MessagePresentationRow = {
+        index: slots.length,
+        groupId: group.id,
+        first: i === 0,
+        last: i === projected.length - 1,
+        grouped: source.rows.get(slot.message.id)!.grouped,
+        layoutKey: JSON.stringify([
+          source.rows.get(slot.message.id)?.layoutKey,
+          slot.kind,
+          slot.expanded,
+          slot.members.map((node) => [node.id, node.status]),
+          i,
+          projected.length,
+        ]),
+      };
+      rows.set(slot.id, row);
+      // Expanded turn headers own only hidden members; child slots overwrite these addresses.
+      for (const node of slot.members) rows.set(node.id, row);
+      slots.push(slot);
+    }
+  }
+  return {
+    ...source,
+    slots,
+    rows,
+    groups,
+    sourceRows: source.rows,
+    groupById: new Map(groups.map((group) => [group.id, group])),
+  };
+}

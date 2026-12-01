@@ -26,6 +26,7 @@ import {
   onMounted,
   onBeforeUnmount,
   provide,
+  reactive,
 } from "vue";
 import { useThrottleFn } from "@vueuse/core";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -54,10 +55,16 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
 import MessageRow from "./MessageRow.vue";
+import MessageProcess from "./MessageProcess.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 import { foldMessageNavigation } from "../../utils/messagePresentation";
 import type { Asset } from "@/types/asset-management";
+import type { MessageProcessSlot } from "../../utils/messageProcesses";
+import type {
+  MessagePresentationGroup,
+  MessagePresentationRow,
+} from "../../utils/messagePresentation";
 
 interface Props {
   sessionIndex: ChatSessionIndex | null;
@@ -151,11 +158,26 @@ const {
 });
 
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
+const processChoices = reactive(new Map<string, boolean>());
+watch(viewSessionId, () => processChoices.clear());
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
   computed(() => props.messages),
   bubbleLayout,
-  computed(() => settings.value.uiPreferences.navigatorPreviewLength)
+  computed(() => settings.value.uiPreferences.navigatorPreviewLength),
+  {
+    runs: () =>
+      [...store.generationSnapshots.values()].filter(
+        (run) => run.sessionId === viewSessionId.value
+      ),
+    choices: processChoices,
+    enabled: () => !props.screenshotMode,
+  }
 );
+const sourceIndices = computed(
+  () => new Map(props.messages.map((node, index) => [node.id, index]))
+);
+let renderedRows = presentation.value.rows;
+let togglingProcess = false;
 const crossedCompressionIds = shallowRef<ReadonlySet<string>>(new Set());
 const navigation = computed(() =>
   foldMessageNavigation(
@@ -221,7 +243,11 @@ const textSelectedGroups = computed(() => {
     ids.add(row.dataset.groupId);
   } else {
     for (const child of rows.children) {
-      if (child instanceof HTMLElement && child.dataset.groupId && range.intersectsNode(child))
+      if (
+        child instanceof HTMLElement &&
+        child.dataset.groupId &&
+        range.intersectsNode(child)
+      )
         ids.add(child.dataset.groupId);
     }
   }
@@ -395,7 +421,7 @@ const scrollToTop = () => {
 };
 // Row shells keep navigable geometry while their content is outside the reading range.
 function getMessageSlot(id: string): Element | undefined {
-  const row = presentation.value.rows.get(id);
+  const row = renderedRows.get(id);
   return row && messagesInnerContainer.value?.children[row.index];
 }
 
@@ -420,9 +446,27 @@ function updateCompressionCrossings(referenceY: number, atBottom: boolean) {
 }
 
 // 滚动到指定消息
-const scrollToMessageId = (id: string) => {
+const scrollToMessageId = async (id: string) => {
+  const sessionId = viewSessionId.value;
+  // Search and external message links can address a source hidden by either level.
+  for (let level = 0; level < 2; level++) {
+    const row = presentation.value.rows.get(id);
+    const slot = row && presentation.value.slots[row.index];
+    if (!slot || slot.kind === "message" || slot.expanded) break;
+    processChoices.set(slot.id, true);
+    await nextTick();
+    if (sessionId !== viewSessionId.value) return;
+  }
   if (getMessageSlot(id)) {
     navigateToMessage({ id, offset: MESSAGE_NAVIGATION_OFFSET });
+    const step = getMessageSlot(id)?.querySelector<HTMLElement>(
+      `.process-step[data-message-id="${CSS.escape(id)}"]`
+    );
+    const viewport = step?.closest<HTMLElement>(".process-viewport");
+    if (step && viewport) {
+      viewport.scrollTop +=
+        step.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    }
     readingArea.refresh();
   }
 };
@@ -483,7 +527,8 @@ const updateVisibleIndex = () => {
   }
   currentVisibleIndex.value = isNearBottom.value
     ? props.messages.length
-    : low + 1;
+    : (sourceIndices.value.get(presentation.value.slots[low]?.message.id) ??
+        0) + 1;
   // 用源节点归属找当前刻度，覆盖摘要从问答中间切开的情况。
   let lineLow = 0;
   let lineHigh = slots.length;
@@ -492,7 +537,8 @@ const updateVisibleIndex = () => {
     if (slots[mid].getBoundingClientRect().top <= referenceY) lineLow = mid + 1;
     else lineHigh = mid;
   }
-  const lineMessage = props.messages[Math.max(0, lineLow - 1)];
+  const lineMessage =
+    presentation.value.slots[Math.max(0, lineLow - 1)]?.message;
   const baseIndex =
     lineMessage && presentation.value.navigationByNodeId.get(lineMessage.id);
   navigationIndex.value = !navigationPoints.value.length
@@ -500,10 +546,10 @@ const updateVisibleIndex = () => {
     : atBottom
       ? navigationPoints.value.length
       : (baseIndex === undefined ? 0 : navigation.value.indices[baseIndex]) + 1;
-  const message = props.messages[low];
+  const message = presentation.value.slots[low];
   if (message) {
     rememberReadingAnchor({
-      id: message.id,
+      id: message.kind === "turn" ? message.id : message.message.id,
       offset: slots[low].getBoundingClientRect().top - containerRect.top,
     });
   }
@@ -516,6 +562,27 @@ watch(
     nextTick(updateVisibleIndex);
   },
   { flush: "pre" }
+);
+// Snapshot changes and completion can fold several source nodes in one update.
+watch(
+  () =>
+    presentation.value.slots
+      .map((slot) => `${slot.id}:${slot.expanded}`)
+      .join("\0"),
+  () => {
+    if (!togglingProcess) preserveReadingPosition();
+  },
+  { flush: "pre" }
+);
+watch(
+  presentation,
+  (value) => {
+    renderedRows = value.rows;
+    maintainScrollPosition();
+    updateVisibleIndex();
+    readingArea.refresh();
+  },
+  { flush: "post" }
 );
 watch(navigationPoints, () => nextTick(updateVisibleIndex), { flush: "post" });
 watch(viewSessionId, () => {
@@ -804,6 +871,72 @@ function messageActions(msg: ChatMessageNode) {
   };
 }
 
+function rowProps(
+  message: ChatMessageNode,
+  row: MessagePresentationRow,
+  group: MessagePresentationGroup,
+  embedded = false
+) {
+  const index = sourceIndices.value.get(message.id) ?? 0;
+  const layout = getMessageLayout(index);
+  return {
+    sessionIndex: props.sessionIndex,
+    sessionDetail: props.sessionDetail,
+    message,
+    messageDepth: props.messages.length - 1 - index,
+    screenshotMode: screenshotMode.value,
+    readonly: isSessionReadOnly.value,
+    llmThinkRules: props.llmThinkRules,
+    richTextStyleOptions:
+      message.role === "user"
+        ? props.userRichTextStyleOptions || props.richTextStyleOptions
+        : props.richTextStyleOptions,
+    bubbleLayout: bubbleLayout.value,
+    layout,
+    siblingInfo: getMessageSiblings(message.id),
+    compressed: compressedNodeIds.value.has(message.id),
+    showAvatar: showAvatar.value,
+    hideHeaderAvatar: shouldHideHeaderAvatar.value,
+    outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
+    presentation: embedded
+      ? { ...row, first: false, last: false, grouped: true }
+      : row,
+    group,
+    characterCounts,
+    actions: messageActions(message),
+    segmentSelected: selectedSegment.value === message.id,
+    embedded,
+  };
+}
+async function toggleProcess(slot: MessageProcessSlot, button: HTMLElement) {
+  const container = messagesContainer.value;
+  if (!container) return;
+  const sessionId = viewSessionId.value;
+  const offset =
+    button.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  pauseFollowing();
+  togglingProcess = true;
+  processChoices.set(slot.id, !slot.expanded);
+  await nextTick();
+  togglingProcess = false;
+  if (sessionId !== viewSessionId.value || !button.isConnected) return;
+  cancelResume();
+  // Compensate after shrinkage clamps scrollTop, using the still-mounted header.
+  container.scrollTop +=
+    button.getBoundingClientRect().top -
+    container.getBoundingClientRect().top -
+    offset;
+  updateVisibleIndex();
+  const row = getMessageSlot(slot.id);
+  if (row)
+    navigateToMessage({
+      id: slot.id,
+      offset:
+        row.getBoundingClientRect().top - container.getBoundingClientRect().top,
+    });
+  readingArea.refresh();
+}
+
 defineExpose({
   scrollToBottom,
   scrollToEnd,
@@ -855,7 +988,9 @@ defineExpose({
         :groups="presentation.groups"
         :layout="bubbleLayout"
         :show-avatar="showAvatar"
-        :selected-group="selectedSegment && presentation.rows.get(selectedSegment)?.groupId"
+        :selected-group="
+          selectedSegment && presentation.rows.get(selectedSegment)?.groupId
+        "
         :interactive="!screenshotMode"
         :text-groups="textSelectedGroups"
       >
@@ -874,44 +1009,54 @@ defineExpose({
           :style="bubbleLayoutVars"
         >
           <MessageRow
-            v-for="(msg, index) in messages"
-            :key="msg.id"
+            v-for="(slot, index) in presentation.slots"
+            :key="slot.id"
             v-message-size="{
-              message: msg,
-              eager: index === messages.length - 1,
-              presentation: selectedSegment === msg.id
-                ? rowLayoutKeys.get(msg.id) + ':selected'
-                : rowLayoutKeys.get(msg.id),
+              message:
+                slot.kind === 'message'
+                  ? slot.message
+                  : { ...slot.message, id: slot.id },
+              aggregate: slot.kind !== 'message',
+              eager: !!slot.active || index === presentation.slots.length - 1,
+              presentation:
+                rowLayoutKeys.get(slot.id) +
+                (selectedSegment === slot.message.id ? ':selected' : ''),
             }"
-            :session-index="sessionIndex"
-            :session-detail="sessionDetail"
-            :message="msg"
-            :message-depth="messages.length - 1 - index"
-            :screenshot-mode="screenshotMode"
-            :readonly="isSessionReadOnly"
-            :llm-think-rules="llmThinkRules"
-            :rich-text-style-options="
-              msg.role === 'user'
-                ? userRichTextStyleOptions || richTextStyleOptions
-                : richTextStyleOptions
+            v-bind="
+              rowProps(
+                slot.message,
+                presentation.rows.get(slot.id)!,
+                presentation.groupById.get(slot.groupId)!
+              )
             "
-            :bubble-layout="bubbleLayout"
-            :layout="getMessageLayout(index)"
-            :sibling-info="getMessageSiblings(msg.id)"
-            :compressed="compressedNodeIds.has(msg.id)"
-            :show-avatar="showAvatar"
-            :hide-header-avatar="shouldHideHeaderAvatar"
-            :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
-            :presentation="presentation.rows.get(msg.id)!"
-            :group="
-              presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
-            "
-            :character-counts="characterCounts"
-            :actions="messageActions(msg)"
-            :segment-selected="selectedSegment === msg.id"
-            :class="{ 'text-selected': !screenshotMode && textSelectedGroups.has(msg.id) }"
+            :data-message-id="slot.id"
+            :class="{
+              'text-selected':
+                !screenshotMode && textSelectedGroups.has(slot.groupId),
+            }"
             @select-segment="selectedSegment = $event"
-          />
+          >
+            <template v-if="slot.kind !== 'message'" #default>
+              <MessageProcess
+                :process="slot"
+                @toggle="toggleProcess(slot, $event)"
+              >
+                <MessageRow
+                  v-for="member in slot.members"
+                  :key="member.id"
+                  v-bind="
+                    rowProps(
+                      member,
+                      presentation.sourceRows.get(member.id)!,
+                      presentation.groupById.get(slot.groupId)!,
+                      true
+                    )
+                  "
+                  @select-segment="selectedSegment = $event"
+                />
+              </MessageProcess>
+            </template>
+          </MessageRow>
         </div>
       </MessageGroupBackgrounds>
       <div

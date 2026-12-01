@@ -397,6 +397,9 @@
 .grouped-segment.group-end .compact-frame {
   border-radius: 0 0 var(--segment-radius) var(--segment-radius);
 }
+.grouped-segment.group-start.group-end .compact-frame {
+  border-radius: var(--segment-radius);
+}
 .grouped-segment:not(.group-start) .segment-content {
   margin-top: var(--message-segment-gap);
 }
@@ -411,7 +414,9 @@
 .chat-message-rows .compact-header {
   margin: 0 0 var(--message-segment-gap);
 }
-.is-continuous:not(.grouped-segment) .message-body:is(:hover, :has(:focus-visible)) > .compact-frame::before,
+.is-continuous:not(.grouped-segment)
+  .message-body:is(:hover, :has(:focus-visible))
+  > .compact-frame::before,
 .is-continuous.text-selected:not(.grouped-segment) .compact-frame::before {
   content: "";
   position: absolute;
@@ -423,7 +428,11 @@
 }
 .compact-frame:has(.is-live-greeting) {
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color));
+  border-color: color-mix(
+    in srgb,
+    var(--primary-color) 45%,
+    var(--border-color)
+  );
 }
 .segment-surface:has(.chat-message.is-disabled) > .compact-header {
   opacity: 0.5;
@@ -470,10 +479,13 @@
 }
 .chat-message-rows .grouped-segment:not(.group-end) .menubar-wrapper,
 .message-body:is(:hover, :has(:focus-visible, .has-open-popover))
-  .group-toolbar > .menubar-wrapper {
+  .group-toolbar
+  > .menubar-wrapper {
   opacity: 1;
 }
-.chat-message-rows.mode-bubble .grouped-segment.group-end:not([data-align="right"]) .menubar-wrapper {
+.chat-message-rows.mode-bubble
+  .grouped-segment.group-end:not([data-align="right"])
+  .menubar-wrapper {
   justify-content: flex-start;
 }
 .mode-bubble .message-slot[data-align="right"] .message-group-footer {
@@ -495,10 +507,13 @@
   margin-top: var(--header-outside-gap, 4px);
   width: 100%;
 }
-.message-body:is(:hover, :has(:focus-visible, .has-open-popover)) > .menubar-wrapper {
+.message-body:is(:hover, :has(:focus-visible, .has-open-popover))
+  > .menubar-wrapper {
   opacity: 1;
 }
-.message-body:is(:hover, :has(:focus-visible, .has-open-popover)) > .menubar-wrapper > *,
+.message-body:is(:hover, :has(:focus-visible, .has-open-popover))
+  > .menubar-wrapper
+  > *,
 .message-body:hover > .menubar-wrapper::before {
   pointer-events: auto;
 }
@@ -516,9 +531,13 @@
   max-width: 100%;
   transform: none;
 }
-.chat-message-rows .grouped-segment:not(.group-end) .menubar-wrapper .message-menubar,
+.chat-message-rows
+  .grouped-segment:not(.group-end)
+  .menubar-wrapper
+  .message-menubar,
 .message-body:is(:hover, :has(:focus-visible, .has-open-popover))
-  .group-toolbar .message-menubar {
+  .group-toolbar
+  .message-menubar {
   pointer-events: auto;
 }
 .chat-message-rows .grouped-segment .menubar-wrapper::before {

@@ -37,6 +37,7 @@ export function createBackendGenerationManager(state: {
   waitingGenerationSessions: Ref<Map<string, string>>;
 }) {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  const snapshots = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const vcpInputTokens = shallowReactive(
     new Map<string, { nodeId: string; count: number }>()
   );
@@ -89,6 +90,7 @@ export function createBackendGenerationManager(state: {
         )
       ),
     ownership: (run) => {
+      snapshots.set(run.id, run);
       for (const id of run.nodeIds)
         branchOf.set(id, run.branchAnchorId ?? run.assistantNodeId);
       if (run.pendingBranch && run.status !== "cancelled")
@@ -245,6 +247,7 @@ export function createBackendGenerationManager(state: {
     },
   });
   return Object.assign(observer, {
+    snapshots,
     queued,
     branchOf,
     vcpInputTokens,

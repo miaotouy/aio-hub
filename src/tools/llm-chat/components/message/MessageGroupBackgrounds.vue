@@ -31,12 +31,13 @@ const tracks = computed(() => {
   const ranges = props.layout.continuous
     ? props.groups.flatMap((group) => {
         const first = count;
-        count += group.members.length;
+        const ids = group.slotIds ?? group.members.map((member) => member.id);
+        count += ids.length;
         return group.members.length > 1
           ? [
               {
                 id: group.id,
-                tailId: group.members[group.members.length - 1].id,
+                tailId: ids.join("\0"),
                 first,
                 last: count - 1,
               },

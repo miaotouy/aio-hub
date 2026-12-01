@@ -13,7 +13,9 @@ import type { BubbleLayoutConfig } from "@/shared/chat/types/settings";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../../utils/messagePresentation";
 import { textCharacterCount } from "@/shared/chat/virtual-attachments";
-import { getStaticMessageText } from "./useMessageHeightSource";
+import { getMessageText } from "@/shared/chat/content";
+import { projectMessageProcesses } from "../../utils/messageProcesses";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 
 export function getPresentationCharacterCount(
   counts: ReadonlyMap<string, number>,
@@ -21,8 +23,16 @@ export function getPresentationCharacterCount(
 ): number | undefined {
   const reported = counts.get(message.id);
   if (reported !== undefined) return reported;
-  const text = getStaticMessageText(message);
-  if (text !== undefined) return textCharacterCount(text);
+  // Folded bodies are unmounted. Text/virtual counts remain available from source;
+  // binary attachments still use the existing attachment-aware reporter.
+  if (!message.attachments?.length)
+    return (
+      textCharacterCount(getMessageText(message)) +
+      (message.virtualAttachments ?? []).reduce(
+        (sum, item) => sum + textCharacterCount(item.text),
+        0
+      )
+    );
 }
 
 const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(
@@ -31,16 +41,27 @@ const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(
 export function useMessagePresentation(
   messages: Ref<ChatMessageNode[]>,
   layout: Ref<BubbleLayoutConfig>,
-  navigatorPreviewLength?: Ref<number>
+  navigatorPreviewLength?: Ref<number>,
+  processes?: {
+    runs: () => ChatGenerationSnapshot[];
+    choices: ReadonlyMap<string, boolean>;
+    enabled: () => boolean;
+  }
 ) {
   const characterCounts = reactive(new Map<string, number>());
   provide(characterCountsKey, characterCounts);
   const presentation = computed(() =>
-    projectMessagePresentation(
-      messages.value,
-      layout.value.continuous,
-      layout.value.mode !== "bubble" || layout.value.toolAttachment !== "center",
-      navigatorPreviewLength?.value
+    projectMessageProcesses(
+      projectMessagePresentation(
+        messages.value,
+        layout.value.continuous,
+        layout.value.mode !== "bubble" ||
+          layout.value.toolAttachment !== "center",
+        navigatorPreviewLength?.value
+      ),
+      processes?.runs() ?? [],
+      processes?.choices ?? new Map(),
+      layout.value.continuous && !!processes?.enabled()
     )
   );
   const rowLayoutKeys = computed(() => {

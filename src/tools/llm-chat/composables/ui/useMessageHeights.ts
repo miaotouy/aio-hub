@@ -53,6 +53,7 @@ interface SlotBinding {
   message: ChatMessageNode;
   eager: boolean;
   presentation?: string;
+  aggregate?: boolean;
 }
 interface Options {
   readingArea?: RendererReadingArea;
@@ -169,6 +170,7 @@ export function useMessageHeights(options: Options) {
       slot.element.querySelectorAll<HTMLElement>(".markdown-paragraph")
     );
     if (
+      slot.binding.value.aggregate ||
       !paragraphs.length ||
       paragraphs
         .map((p) => p.textContent)
@@ -201,6 +203,7 @@ export function useMessageHeights(options: Options) {
   function metricsFor(slot: Slot): MessageTextMetrics | undefined {
     const message = slot.binding.value.message;
     if (
+      slot.binding.value.aggregate ||
       !["user", "assistant"].includes(message.role) ||
       message.metadata?.isCompressionNode ||
       message.metadata?.isPresetDisplay ||
@@ -427,6 +430,7 @@ export function useMessageHeights(options: Options) {
         slot &&
         (slot.binding.value.message !== binding.value.message ||
           slot.binding.value.eager !== binding.value.eager ||
+          slot.binding.value.aggregate !== binding.value.aggregate ||
           slot.binding.value.presentation !== binding.value.presentation)
       ) {
         slot.binding.value = binding.value;

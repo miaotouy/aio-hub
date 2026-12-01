@@ -3,6 +3,7 @@ import { mount } from "@vue/test-utils";
 import { defineComponent, h, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageRow from "../MessageRow.vue";
+import ChatMessage from "../ChatMessage.vue";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import type { BubbleLayoutConfig } from "../../../../../shared/chat/types/settings";
 const layout: BubbleLayoutConfig = {
@@ -25,7 +26,7 @@ const layout: BubbleLayoutConfig = {
 
 vi.mock("../ChatMessage.vue", () => ({
   default: defineComponent({
-    props: ["hideHeader"],
+    props: ["hideHeader", "hideDiagnostics"],
     emits: ["edit"],
     setup(_, { emit }) {
       const draft = ref("");
@@ -148,5 +149,34 @@ it("组内活动状态归组头，分段的错误标记随显示偏好切换", a
   } finally {
     wrapper.unmount();
     settings.value.uiPreferences.showMessageStatus = true;
+  }
+});
+
+it("保留组中未选中失败节点的诊断，供过程收起后查看和重试", () => {
+  const props = rowProps();
+  const failed = {
+    ...props.message,
+    status: "error" as const,
+    metadata: { error: "request failed" },
+  };
+  const wrapper = mount(MessageRow, {
+    props: {
+      ...props,
+      message: failed,
+      bubbleLayout: { ...layout, continuous: true },
+      presentation: {
+        ...props.presentation,
+        grouped: true,
+        first: false,
+        last: false,
+      },
+    },
+  });
+  try {
+    expect(wrapper.findComponent(ChatMessage).props("hideDiagnostics")).toBe(
+      false
+    );
+  } finally {
+    wrapper.unmount();
   }
 });

@@ -18,6 +18,8 @@ export interface MessagePresentationGroup {
   members: ChatMessageNode[];
   actor: ChatMessageNode;
   activityNode?: ChatMessageNode;
+  /** Physical list tracks after process folding; members retain source statistics. */
+  slotIds?: string[];
 }
 export interface MessagePresentationRow {
   index: number;

@@ -154,7 +154,7 @@ export type ProxyStatus =
 export interface InspectorState {
   /** 总开关：关闭时所有监控均不工作 */
   isGlobalEnabled: boolean;
-  /** 是否监听本地内部 LLM 调用（A/B 组的 hook 路径） */
+  /** 是否开启共享后台的内置 LLM 请求采集 */
   monitorInternal: boolean;
   /** 是否监听外部 HTTP 代理转发的请求 */
   monitorExternal: boolean;

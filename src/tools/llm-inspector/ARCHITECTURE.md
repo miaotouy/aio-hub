@@ -1,6 +1,6 @@
 # LLM Inspector: 架构与开发者指南
 
-> 最后更新：2026-11-16
+> 最后更新：2026-12-01
 
 本文档反映 **LLM Inspector 2.0** 架构（含 detail-panel-rework）。它深入解析工具的内部结构、设计理念和数据流，为后续开发与维护提供清晰指引。
 
@@ -22,28 +22,24 @@
 
 Electron 在端口绑定成功后才报告运行，端口占用时返回可操作错误。目标更新作用于后续请求；SSE 按字节流转发并使用流式 UTF-8 解码发送增量，停止代理或客户端断开时取消上游连接。响应记录最多捕获前 10 MiB，客户端转发保留完整内容；请求体上限为 64 MiB。监听器在启动前订阅，启动失败时回收。
 
-#### 1.1.2. 内部钩子（Internal Hook）
+#### 1.1.2. 内置监控（共享 Bun 后台）
 
-前端 JS 层的钩子注册器，零成本观察宿主应用内自身的 LLM 调用。
+`InternalInspectorService` 在共享后台持有内置监控开关与请求记录。`ChannelModelServices` 在请求执行入口接入采集，覆盖聊天、媒体、向量与模型列表请求，包括由聊天运行时直接发起的请求。
 
-- **目标场景**: 宿主应用内的 llm-chat、translator、media-generator 等工具，通过 [`useLlmRequest`](src/composables/useLlmRequest.ts:1) 发起的 LLM 请求。
-- **技术核心**: [`hookRegistry.ts`](src/tools/llm-inspector/core/hookRegistry.ts:1) 单例，在 [`fetchWithTimeout`](src/llm-apis/common.ts:697) 的三个分支（FormData 代理 / 普通代理 / 直连）埋点。
-- **零运行时开销**: 通过 `shouldCaptureInternal()` 总开关守护，OFF 时所有埋点都是 no-op。
-- **跨窗口广播**: 通过 Tauri `emit('inspector:internal:*')` 让分离窗口的请求也能被主窗口看到，配合 LRU 去重（`${type}:${requestId}:${timestamp}`）避免主窗口收到双倍记录。
-- **上下文关联**: [`useLlmRequest`](src/composables/useLlmRequest.ts:1) 在调用 adapter 前 `setContext(requestId, inspectorContext)`，[`fetchWithTimeout`](src/llm-apis/common.ts:697) 通过 `X-Request-ID` 反查 `getContext()`，从而获得工具名/会话 ID/用途等元数据，**不修改任何 adapter**。
+- **采集**：通过现有 `requestCapture` 和 Transport observer 接收最终请求、响应头、流式片段与完成/错误事件。业务请求快照与监控通过 `combineCaptures` 并行接收，某个记录回调失败时其余接收者继续工作。
+- **脱敏**：复用 `ChannelDiagnosticJournal` 的请求头、URL、正文与跨块密钥脱敏；即时消费模式将脱敏事件交给 `createChannelDiagnosticReceiver`，生成统一的 Inspector 记录与工具诊断。普通渠道任务的诊断回读仍供请求快照和自定义 observer 使用。
+- **保留**：记录存于 Worker 内存，默认 100 条，可配置 10–1000 条，超出后移除最早记录；每次逻辑调用沿用 4 MiB 采集上限。关闭采集后停止接收新请求，已开始采集的请求继续收尾。后台重启后开关恢复关闭、记录清空。
+- **页面生命周期**：关闭检查器页面只停止该窗口读取，后台继续采集。重新打开、刷新或分离窗口后，从后台恢复当前记录和流式进度。
 
-#### 1.1.3. 跨窗口启用状态同步
+#### 1.1.3. 跨窗口读取与操作
 
-由于 `hookRegistry` 是模块级单例、每个 webview 各持一份，且 `fetchWithTimeout` 短路逻辑读取的是**发起请求所在窗口**的 `captureInternal` 状态，所以仅靠 §1.1.2 的事件广播不足以让分离窗口接管主窗口的监控。为此引入**跨窗口启用状态同步协议**：
+桌面端通过后台 RPC 访问同一个 `InternalInspectorService`，Tauri 与 Electron 均显式开放以下四个方法：
 
-- **三事件协议**（定义在 [`types/hooks.ts`](src/tools/llm-inspector/types/hooks.ts:172) 的 `INSPECTOR_SYNC_EVENT`）：
-  - `ENABLE_CHANGED` — 任意窗口切换开关时广播，其他窗口收到后同步本地单例 + UI 开关。
-  - `STATE_REQUEST` — 新窗口启动时主动询问现有窗口的当前状态。
-  - `STATE_RESPONSE` — 已启用窗口收到 `STATE_REQUEST` 后回应，让新窗口对齐。
-- **入口**: [`src/main.ts`](src/main.ts:1) 在每个 webview 启动时显式调用 `inspectorHookRegistry.initGlobalSync()`，注册三个全局监听器并广播一次 `STATE_REQUEST`。`initGlobalSync` 幂等，[`useInspectorManager`](src/tools/llm-inspector/composables/useInspectorManager.ts:1) 在 onMounted 时再保险调一次也无副作用。
-- **防回环**: `enable/disable` 增加 `broadcast` 参数，响应同步事件时传 `false` 静默切换；watch 在调用前比对 `shouldCaptureInternal()`，状态相同直接 return。
-- **UI 同步**: [`useInspectorManager`](src/tools/llm-inspector/composables/useInspectorManager.ts:1) 额外监听 `ENABLE_CHANGED` / `STATE_RESPONSE`，把 `state.monitorInternal` 同步反映出来，确保所有窗口的开关 UI 状态一致。
-- **典型场景**: 用户分离 Inspector → 分离窗口开启监控 → 主窗口的 hookRegistry 同步启用 → 主窗口里 llm-chat 发请求 → 内部钩子触发 → emit 跨窗口事件 → 分离窗口收到记录。
+- `inspector.internal.read({ after })`：返回开关、版本、保留的 ID 列表与版本之后发生变化的记录；首次打开以 0 读取全部。
+- `inspector.internal.configure({ enabled?, maxRecords? })`：设置全局采集开关或数量上限，并返回当前快照。
+- `inspector.internal.clear()` / `inspector.internal.delete({ id })`：清空或删除后台内置记录。后续流片段仅更新仍保留的记录。
+
+`useInternalMonitor` 按 300ms 间隔读取增量快照，替换已变化记录及其流缓冲。各窗口共享后台开关、记录和删除结果，选中项与搜索条件保留在窗口内。页面卸载会清理轮询；重新打开时先读取后台状态。
 
 ### 1.2. 总开关三层架构
 
@@ -51,12 +47,12 @@ Electron 在端口绑定成功后才报告运行，端口占用时返回可操�
 
 ```
 isGlobalEnabled  ─ 总开关（关闭即全停）
-    ├── monitorInternal  ─ 内部钩子（驱动 hookRegistry.enable/disable）
+    ├── monitorInternal  ─ 内置监控（驱动后台 configure）
     └── monitorExternal  ─ 外部代理（驱动 startInspector/stopInspector）
          └── externalProxyStatus ─ 状态机（stopped/starting/running/stopping/error）
 ```
 
-- 总开关 OFF → 内部钩子被 watch 强制 disable + 外部代理自动 stopInspector。
+- 总开关 OFF → 内置监控通过后台 configure 关闭 + 外部代理自动 stopInspector。
 - 总开关 ON → 子开关保持原值（不自动恢复），用户显式控制。
 
 ### 1.3. 请求/响应生命周期 (`CombinedRecord`)
@@ -67,7 +63,7 @@ isGlobalEnabled  ─ 总开关（关闭即全停）
 - **更新**: 响应到达后填充 `response` 字段。
 - **来源标识**（2.0 新增）:
   - `source: "external"` — 来自 Rust 外部代理（默认）。
-  - `source: "internal"` — 来自前端钩子（含 [`inspectorMetadata`](src/tools/llm-inspector/types/records.ts:48)：toolName/purpose/profileId/modelId/sessionId，以及可选的 Provider 工具调用诊断）。
+  - `source: "internal"` — 来自共享后台采集（含 [`inspectorMetadata`](src/tools/llm-inspector/types/records.ts:48)：toolName/purpose/profileId/modelId/sessionId，以及可选的 Provider 工具调用诊断）。
 
 ### 1.4. 实时流式处理 (`StreamProcessor`)
 
@@ -113,56 +109,18 @@ isGlobalEnabled  ─ 总开关（关闭即全停）
 
 ```mermaid
 graph TD
-    subgraph 外部应用
-        EXT[外部 LLM 客户端<br/>IDE/CLI 等]
-    end
-
-    subgraph 宿主应用（Vue 3 前端）
-        TOOLS[llm-chat / translator / OCR<br/>media-gen 等内部工具]
-        UR[useLlmRequest<br/>contextStore]
-        FW[fetchWithTimeout<br/>三处埋点]
-        HR[hookRegistry<br/>单例]
-
-        subgraph Inspector 工具页
-            UI[LlmInspector.vue<br/>Header + Split + Drawer]
-            IM[useInspectorManager<br/>聚合 facade]
-            CFG[useInspectorConfig<br/>持久化层]
-            EXT_P[useExternalProxy<br/>代理生命周期]
-            IMon[useInternalMonitor<br/>本地+Tauri 双通道]
-            TE[useTokenEstimate<br/>缓存 + 偏差对比]
-            PS[proxyService.ts]
-        end
-
-        subgraph Pinia Store
-            RS[inspectorRecordsStore<br/>CombinedRecord 仓库<br/>含 source/metadata]
-            SS[inspectorStreamStore<br/>shallowRef + 100ms 节流]
-        end
-    end
-
-    subgraph 后端 (Rust)
-        RP[Rust Inspector Proxy<br/>axum + hyper]
-    end
-
-    EXT -- HTTP --> RP
-    RP -- emit('inspector-*') --> PS
-
-    TOOLS -- 透传 inspectorContext --> UR
-    UR -- setContext + invoke --> FW
-    FW -- 反查 getContext --> HR
-    HR -- 本地回调 + emit --> IMon
-
-    PS --> EXT_P
-    IMon --> RS
-    IM --> EXT_P
-    IM --> CFG
-    IM --> IMon
-    EXT_P --> RS
-    EXT_P --> SS
-    IMon --> SS
-    RS -- 响应式 --> UI
-    SS -- 响应式 --> UI
-    TE -- 响应式 --> UI
-    CFG <--> IM
+    Tool[聊天与其他内部工具] --> Models[ChannelModelServices]
+    Models --> Adapter[Core Adapter / Transport]
+    Models --> Capture[requestCapture]
+    Capture --> Journal[ChannelDiagnosticJournal 脱敏]
+    Journal --> Receiver[ChannelDiagnosticReceiver]
+    Receiver --> Backend[InternalInspectorService 内存记录]
+    Backend -- 增量 RPC --> Monitor[useInternalMonitor]
+    Monitor --> Records[Pinia 记录与流缓冲]
+    Records --> UI[Inspector 界面]
+    UI -- 开关 / 清空 / 删除 --> Backend
+    External[外部应用] --> Proxy[宿主 HTTP 代理]
+    Proxy -- 平台事件 --> Records
 ```
 
 ## 3. UI Layout 2.0
@@ -219,48 +177,14 @@ graph TD
 - **格式化缓存**: [`useFormattedBody.ts`](src/tools/llm-inspector/composables/useFormattedBody.ts:1) 按 recordId+rawLen 缓存 formatJson 结果。
 - **流式节流**: [`inspectorStreamStore.ts`](src/tools/llm-inspector/stores/inspectorStreamStore.ts:1) `shallowRef` + 100ms 批量刷新（原 streamProcessor 模块级单例已迁入 Pinia store）。
 
-## 4. 数据流：内部钩子捕获一次流式请求
+## 4. 数据流：后台捕获一次流式请求
 
-```mermaid
-sequenceDiagram
-    participant Tool as llm-chat (useChatHandler)
-    participant UR as useLlmRequest
-    participant CS as hookRegistry.contextStore
-    participant FW as fetchWithTimeout
-    participant Adapter as LLM Adapter
-    participant HR as hookRegistry
-    participant IMon as useInternalMonitor
-    participant RS as inspectorRecordsStore
-    participant SS as inspectorStreamStore
-    participant UI as RecordDetail.vue
-
-    Tool->>UR: sendRequest(opts + inspectorContext)
-    UR->>CS: setContext(reqId, ctx)
-    UR->>Adapter: 调用 adapter
-    Adapter->>FW: fetchWithTimeout(req)
-    FW->>CS: getContext(reqId) (反查)
-    FW->>HR: triggerRequest({...metadata})
-    HR-->>IMon: 本地回调
-    HR-->>IMon: emit('inspector:internal:request') 跨窗口
-    IMon->>RS: addRequestRecord(req, "internal", metadata)
-    RS-->>UI: 响应式更新（列表显示 internal 徽章）
-
-    loop SSE chunk
-        FW-->>Adapter: stream chunk
-        Adapter->>HR: triggerStream(chunk)
-        HR-->>IMon: 本地回调
-        IMon->>SS: processStreamUpdate
-        SS->>SS: pendingUpdates 累积
-        Note over SS: 100ms 后批量 triggerRef
-        SS-->>UI: 实时更新流式视图
-    end
-
-    Adapter->>HR: triggerResponse(body, status)
-    HR-->>IMon: 本地回调
-    IMon->>RS: updateResponseRecord
-    UR->>CS: deleteContext(reqId) (finally)
-    RS-->>UI: 完成状态
-```
+1. 调用方通过后台模型 scope 发起请求，携带工具、会话和用途上下文。
+2. `ChannelModelServices` 按内置监控开关创建采集器，和调用方已有的请求快照采集器组合。
+3. 物理渠道确定后，Transport observer 发送最终 HTTP 请求、响应头和原始数据块；先脱敏，再转换为 `CombinedRecord` 与流式快照。
+4. `useInternalMonitor` 读取变化的记录，合并到窗口 Pinia store。流缓冲采用绝对快照替换，避免重复追加。
+5. Adapter 完成解码后补充工具诊断、完成响应和流状态；发生错误时生成错误记录。
+6. 页面关闭后后台仍持有采集器和记录，重开页面读取当前状态。
 
 ## 5. 核心模块
 
@@ -268,7 +192,7 @@ sequenceDiagram
 
 | 模块                                                                                    | 职责                                                                 |
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`hookRegistry.ts`](src/tools/llm-inspector/core/hookRegistry.ts:1)                     | 钩子注册器单例 + contextStore + 本地回调 + Tauri 跨窗口广播          |
+| [`hookRegistry.ts`](src/tools/llm-inspector/core/hookRegistry.ts:1)                     | 兼容旧前端调用路径的钩子注册器；桌面内置记录由后台持有               |
 | [`messageParser.ts`](src/tools/llm-inspector/core/messageParser.ts:1)                   | 5 大 LLM 格式 → 统一 ParsedMessage[] 解析                            |
 | [`tokenEstimator.ts`](src/tools/llm-inspector/core/tokenEstimator.ts:1)                 | 客户端 Token 估算（复用 token-calculator）+ 服务端 usage 提取        |
 | [`inspectorStreamStore.ts`](src/tools/llm-inspector/stores/inspectorStreamStore.ts:1)   | Pinia store：shallowRef 流式缓冲 + 100ms 节流 + 多格式智能提取       |
@@ -280,14 +204,15 @@ sequenceDiagram
 | [`apiFormat.ts`](src/tools/llm-inspector/core/apiFormat.ts:1)                           | 通过 URL 检测 API 格式                                               |
 | [`lruCache.ts`](src/tools/llm-inspector/core/lruCache.ts:1)                             | 轻量 LRU 容器（去重 / 缓存共用）                                     |
 
-### 5.2. 钩子注入层（接入但默认 OFF）
+### 5.2. 后台采集入口
 
-| 模块                                                         | 关键变更                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| [`common.ts: LlmRequestOptions`](src/llm-apis/common.ts:132) | 追加 `inspectorContext` 字段，被 `request-builder.ts` 过滤防止污染上游          |
-| [`common.ts: fetchWithTimeout`](src/llm-apis/common.ts:697)  | 三个 fetch 分支埋点 triggerRequest / triggerResponse / triggerError             |
-| [`useLlmRequest.ts`](src/composables/useLlmRequest.ts:1)     | setContext 在调用前 + finally 清理，X-Request-ID 关联机制（不侵入任何 adapter） |
-| 各工具入口                                                   | 在 `sendRequest` 调用处加 `inspectorContext: { toolName, purpose, sessionId }`  |
+| 模块                                            | 职责                                    |
+| ----------------------------------------------- | --------------------------------------- |
+| `src/backend/llm-inspector/service.ts`          | 内置监控开关、记录保留、增量读取与清理  |
+| `src/shared/runtime/llm-inspector.ts`           | 桌面端与后台共享的 RPC 方法和快照结构   |
+| `src/llm-apis/execution/modelServices.ts`       | 在共享模型执行入口组合业务采集与监控    |
+| `src/background-runtime/channel-diagnostics.ts` | 原始诊断脱敏，支持任务日志与即时消费    |
+| `src/services/channel-diagnostic-receiver.ts`   | 诊断事件转换为 Inspector 事件和工具诊断 |
 
 ### 5.3. Composables 层
 
@@ -296,7 +221,7 @@ sequenceDiagram
 | [`useInspectorManager`](src/tools/llm-inspector/composables/useInspectorManager.ts:1) | 顶层 facade：聚合 config/proxy/monitor + 状态机联动 watch + 跨窗口同步 listener |
 | [`useInspectorConfig`](src/tools/llm-inspector/composables/useInspectorConfig.ts:1)   | 持久化层：config / 布局 / 目标地址历史 / API Key 脱敏复制                       |
 | [`useExternalProxy`](src/tools/llm-inspector/composables/useExternalProxy.ts:1)       | 外部代理生命周期：proxyService 启停 + Tauri event 桥接 + 启动期对账             |
-| [`useInternalMonitor`](src/tools/llm-inspector/composables/useInternalMonitor.ts:1)   | 双通道接入（本地钩子 + Tauri event）+ LRU 去重                                  |
+| [`useInternalMonitor`](src/tools/llm-inspector/composables/useInternalMonitor.ts:1)   | 后台增量快照读取、开关和清理操作                                                |
 | [`useRecordDetail`](src/tools/llm-inspector/composables/useRecordDetail.ts:1)         | 详情面板共享数据（流式状态、复制、提取）                                        |
 | [`useTokenEstimate`](src/tools/llm-inspector/composables/useTokenEstimate.ts:1)       | Token 估算 + 服务端 usage + 偏差对比 + 缓存                                     |
 | [`useSplitPane`](src/tools/llm-inspector/composables/useSplitPane.ts:1)               | 分割条拖拽（@vueuse/core useEventListener 自动清理）                            |
@@ -327,6 +252,7 @@ LlmInspector.vue
 
 ## 6. 数据持久化
 
+- **内置记录**：由共享后台在内存中保留，页面卸载后继续存在；应用退出或后台重启后清空。
 - **配置文件**: `appConfigDir/llm-inspector/settings.json`
 - **存储内容**:
   - `config.port` / `config.target_url` / `config.header_override_rules`

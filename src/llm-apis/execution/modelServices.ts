@@ -9,6 +9,7 @@ import {
   type ModelRequestPorts,
 } from "./modelRequestExecutor";
 import { createDeepSeekToolExecutor } from "./deepseekToolExecutor";
+import { combineCaptures, type InternalCapturePort } from "./internalCapture";
 import type { DeepSeekSearchOptions } from "../adapters/deepseek/tool-protocol";
 import {
   observeCall,
@@ -64,6 +65,7 @@ export interface ModelServicePorts {
   }): LlmTransport & { dispose(): void };
   diagnostics: Diagnostics;
   callLogs?: CallLogPort;
+  inspector?: InternalCapturePort;
 }
 export class ChannelModelServices {
   private scopes = new Set<() => Promise<void>>();
@@ -299,8 +301,9 @@ export class ChannelModelServices {
             ),
         });
 
-        const sendEmbedding = createEmbeddingRequestExecutor({
-          capture: input.onEmbeddingCapture,
+        const embeddingPorts: Parameters<
+          typeof createEmbeddingRequestExecutor
+        >[0] = {
           warn: (error) =>
             this.ports.diagnostics.logger.warn("向量请求诊断失败", error),
           // Task scopes route physical embeddings through the same channel/key owner.
@@ -340,7 +343,28 @@ export class ChannelModelServices {
                 typeof embeddingAdapters.openai | undefined
               >
             )[provider],
-        });
+        };
+        const internalCapture = (
+          request: Pick<
+            LlmRequestOptions,
+            "profileId" | "modelId" | "requestId" | "inspectorContext"
+          >,
+          context?: CallContext
+        ) =>
+          this.ports.inspector?.capture(
+            {
+              profileId: request.profileId,
+              modelId: request.modelId,
+              requestId: request.requestId,
+              inspectorContext: {
+                toolName: context?.toolId,
+                purpose: context?.purpose,
+                sessionId: context?.sessionId,
+                ...request.inspectorContext,
+              },
+            },
+            profiles
+          );
         return {
           revision: snapshot.revision,
           proxy: input.proxy,
@@ -357,6 +381,13 @@ export class ChannelModelServices {
               ? AbortSignal.any([signal, request.signal])
               : signal;
             const options = { ...request, signal: combined };
+            const capture = internalCapture(options, callContext);
+            if (capture)
+              options.requestCapture = (route) =>
+                combineCaptures(
+                  request.requestCapture?.(route),
+                  capture(route)
+                );
             const profile = profiles.find(({ id }) => id === request.profileId);
             const operation = getRequestOperation(options, profile);
             return track(
@@ -433,6 +464,16 @@ export class ChannelModelServices {
               ? AbortSignal.any([signal, request.signal])
               : signal;
             const options = { ...request, signal: combined };
+            const capture = internalCapture(
+              { ...options, profileId, modelId: "" },
+              callContext
+            );
+            if (capture)
+              options.requestCapture = (route) =>
+                combineCaptures(
+                  request.requestCapture?.(route),
+                  capture(route)
+                );
             const target = snapshotTarget(
               profileId,
               undefined,
@@ -493,6 +534,18 @@ export class ChannelModelServices {
               ? AbortSignal.any([signal, request.signal])
               : signal;
             const options = { ...request, signal: combined };
+            const capture = internalCapture(
+              { ...options, profileId },
+              callContext
+            );
+            const sendEmbedding = createEmbeddingRequestExecutor({
+              ...embeddingPorts,
+              capture: (route) =>
+                combineCaptures(
+                  input.onEmbeddingCapture?.(route),
+                  capture?.(route)
+                ),
+            });
             return track(
               observeCall(
                 this.ports.callLogs,

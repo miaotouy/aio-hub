@@ -37,12 +37,14 @@ export class ChannelDiagnosticJournal {
   private events: ChannelDiagnosticEvent[] = [];
   private size = 0;
   private captures = 0;
+  private sequence = 0;
   private truncated = false;
   private secrets: string[];
   constructor(
     secrets: string[],
     private limit = 4 * 1024 * 1024,
-    private now = Date.now
+    private now = Date.now,
+    private publish?: (event: ChannelDiagnosticEvent) => void
   ) {
     this.secrets = [
       ...new Set(
@@ -72,7 +74,7 @@ export class ChannelDiagnosticJournal {
         {
           ...payload,
           captureId,
-          sequence: this.events.length + 1,
+          sequence: ++this.sequence,
           at: this.now(),
         },
         (key, value) =>
@@ -87,7 +89,10 @@ export class ChannelDiagnosticJournal {
         this.truncated = true;
         return;
       }
-      this.events.push(JSON.parse(json));
+      const event: ChannelDiagnosticEvent = JSON.parse(json);
+      // Live consumers own retention; task journals retain their cursor history.
+      if (this.publish) this.publish(event);
+      else this.events.push(event);
       this.size += size;
     } catch {
       this.truncated = true;

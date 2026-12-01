@@ -276,7 +276,7 @@ function getSourceLabel(record: CombinedRecord): string {
 function getSourceTooltip(record: CombinedRecord): string {
   if (record.source === "internal") {
     const meta = record.inspectorMetadata;
-    const parts: string[] = ["来自前端钩子（内部监控）"];
+    const parts: string[] = ["来自应用内模型请求"];
     if (meta?.toolName) parts.push(`工具: ${meta.toolName}`);
     if (meta?.purpose) parts.push(`用途: ${meta.purpose}`);
     if (meta?.modelId) parts.push(`模型: ${meta.modelId}`);

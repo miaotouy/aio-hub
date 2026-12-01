@@ -49,7 +49,7 @@ export interface ResponseRecord {
  * 记录来源（C1 引入，向后兼容可选）
  *
  * - `external`: 来自 Rust 外部 HTTP 代理（旧链路），默认值。
- * - `internal`: 来自前端 `inspectorHookRegistry` 钩子（新链路）。
+ * - `internal`: 来自共享后台的模型请求采集。
  */
 export type RecordSource = "internal" | "external";
 

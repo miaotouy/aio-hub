@@ -154,6 +154,20 @@ export const useInspectorStreamStore = defineStore("llmInspectorStream", () => {
     logger.debug("清理流式缓冲", { recordId });
   }
 
+  function setStreamSnapshot(id: string, body: string, active: boolean): void {
+    pendingUpdates.delete(id);
+    streamBuffer.value = { ...streamBuffer.value, [id]: body };
+    if (active) {
+      activeStreamIds.value.add(id);
+      currentStreamId.value = id;
+    } else {
+      activeStreamIds.value.delete(id);
+      if (currentStreamId.value === id)
+        currentStreamId.value =
+          activeStreamIds.value.values().next().value ?? null;
+    }
+  }
+
   function clearAllStreamBuffers(): void {
     pendingUpdates.clear();
     if (throttleTimer) {
@@ -286,6 +300,7 @@ export const useInspectorStreamStore = defineStore("llmInspectorStream", () => {
 
     // 写入
     processStreamUpdate,
+    setStreamSnapshot,
     clearStreamBuffer,
     clearAllStreamBuffers,
 

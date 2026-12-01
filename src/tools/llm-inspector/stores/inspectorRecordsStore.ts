@@ -121,7 +121,7 @@ export const useInspectorRecordsStore = defineStore(
     /**
      * 添加请求记录
      *
-     * @param source - 默认 `"external"`（来自 Rust 代理）；`"internal"` 表示来自前端钩子
+     * @param source - 默认 `"external"`（来自宿主代理）；`"internal"` 表示应用内模型请求
      * @param inspectorMetadata - 当 source 为 `"internal"` 时携带的上下文元数据
      */
     function addRequestRecord(
@@ -189,6 +189,33 @@ export const useInspectorRecordsStore = defineStore(
       logger.info("清空所有记录", { count: records.value.length });
       records.value = [];
       selectedRecord.value = null;
+    }
+
+    /** Backend owns internal records; external proxy records stay in this window. */
+    function syncInternalRecords(
+      ids: string[],
+      changed: CombinedRecord[]
+    ): void {
+      const retained = new Set(ids);
+      const updates = new Map(changed.map((record) => [record.id, record]));
+      const next = records.value
+        .filter(
+          (record) => record.source !== "internal" || retained.has(record.id)
+        )
+        .map((record) => {
+          const update = updates.get(record.id);
+          updates.delete(record.id);
+          return update ?? record;
+        });
+      next.push(...updates.values());
+      next.sort((a, b) => a.request.timestamp - b.request.timestamp);
+      records.value = next.slice(-maxRecords.value);
+      if (selectedRecord.value)
+        selectedRecord.value =
+          records.value.find(
+            (record) => record.id === selectedRecord.value!.id
+          ) ?? null;
+      else if (records.value.length) selectedRecord.value = records.value[0];
     }
 
     function deleteRecord(recordId: string): boolean {
@@ -328,6 +355,7 @@ export const useInspectorRecordsStore = defineStore(
       updateResponseRecord,
       selectRecord,
       clearAllRecords,
+      syncInternalRecords,
       deleteRecord,
       updateFilterOptions,
       resetFilterOptions,

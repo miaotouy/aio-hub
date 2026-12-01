@@ -122,9 +122,12 @@ import {
   type BackgroundJsRuntimeResponse,
 } from "./protocol";
 import { PhpFormatter } from "./php-formatter";
+import { InternalInspectorService } from "../backend/llm-inspector/service";
+import { INTERNAL_INSPECTOR_METHODS } from "../shared/runtime/llm-inspector";
 
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
+  readonly internalInspector = new InternalInspectorService();
   private readonly phpFormatter?: PhpFormatter;
   private http?: BackgroundHttpRequests;
   readonly assets?: AssetRuntime;
@@ -224,14 +227,21 @@ export class BackgroundRuntimeServices {
             .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
       if (context) {
-        this.contexts = new BackgroundContextServices(root, context, (location) => {
-          if (!this.backend) throw Error("VCP 附件服务尚未就绪");
-          return this.backend.vcpRuntime.resolveToolMediaPath(location);
-        });
+        this.contexts = new BackgroundContextServices(
+          root,
+          context,
+          (location) => {
+            if (!this.backend) throw Error("VCP 附件服务尚未就绪");
+            return this.backend.vcpRuntime.resolveToolMediaPath(location);
+          }
+        );
         if (context.runtimeRoot)
           this.phpFormatter = new PhpFormatter(context.runtimeRoot);
       }
-      const resolveAssetPath = async (relative: string, signal: AbortSignal) => {
+      const resolveAssetPath = async (
+        relative: string,
+        signal: AbortSignal
+      ) => {
         signal.throwIfAborted();
         return assetPath(await context!.getAssetRoot(signal), relative);
       };
@@ -322,7 +332,11 @@ export class BackgroundRuntimeServices {
                 readReferenceImage: async (id, signal) => {
                   const asset = await context!.getAssetById?.(id, signal);
                   signal.throwIfAborted();
-                  if (asset?.type !== "image" || !asset.mimeType.startsWith("image/")) return null;
+                  if (
+                    asset?.type !== "image" ||
+                    !asset.mimeType.startsWith("image/")
+                  )
+                    return null;
                   try {
                     const base64 = await this.assets!.run("get_asset_base64", {
                       relativePath: asset.path,
@@ -526,6 +540,7 @@ export class BackgroundRuntimeServices {
           this.http = new BackgroundHttpRequests(network.resolveProxy);
         this.callLogs = new CallLogService(root);
         this.models = new ChannelModelServices({
+          inspector: this.internalInspector,
           callLogs: this.callLogs,
           loadConfiguration: () => this.configuration!.load(),
           loadPreferences: (signal) =>
@@ -684,6 +699,48 @@ export class BackgroundRuntimeServices {
   ): Promise<BackgroundJsRuntimeResponse> {
     if (request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
       return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (
+      (INTERNAL_INSPECTOR_METHODS as readonly string[]).includes(request.method)
+    ) {
+      try {
+        const payload = request.payload as {
+          after?: number;
+          enabled?: boolean;
+          maxRecords?: number;
+          id?: string;
+        } | null;
+        let result;
+        switch (request.method) {
+          case "inspector.internal.read":
+            result = this.internalInspector.read(payload?.after);
+            break;
+          case "inspector.internal.configure":
+            if (!payload) throw new TypeError("监控设置无效");
+            result = this.internalInspector.configure(payload);
+            break;
+          case "inspector.internal.clear":
+            result = this.internalInspector.clear();
+            break;
+          case "inspector.internal.delete":
+            if (typeof payload?.id !== "string")
+              throw new TypeError("记录 ID 无效");
+            result = this.internalInspector.delete(payload.id);
+            break;
+        }
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          "INSPECTOR_INVALID_REQUEST",
+          error instanceof Error ? error.message : "内置记录操作失败"
+        );
+      }
+    }
     if (
       !this.backend ||
       [

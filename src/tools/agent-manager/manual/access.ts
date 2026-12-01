@@ -1,0 +1,171 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { action, field, group } from "../../../shared/manual/builders";
+const section = (name: string) =>
+  `src/tools/agent-manager/components/agent-editor/sections/${name}.vue`;
+
+export const skills = group(
+  "skill-access",
+  "技能绑定与维护权限",
+  "在编辑器左侧选择「技能」。",
+  [
+    action(
+      "skill-access.refresh",
+      "刷新可选技能",
+      "点击可选技能右侧「刷新」。",
+      "加载当前已启用的技能目录。",
+      { persistence: "更新候选列表。" }
+    ),
+    action(
+      "skill-access.bind",
+      "绑定 / 取消绑定技能",
+      "切换目标技能右侧绑定开关。",
+      "明确选择该智能体可以使用的技能；当前不可用的旧绑定可点击「移除」。",
+      {
+        condition:
+          "先在技能管理安装并启用技能，再在「工具调用」启用工具调用和 Skill 系统工具。",
+      }
+    ),
+    action(
+      "skill-access.approval",
+      "读取说明免审批",
+      "绑定技能后勾选「读取说明免审批」。",
+      "允许读取该技能说明时免审批；脚本与其他维护操作仍遵循自己的调用规则。",
+      { condition: "技能当前可用且已绑定。" }
+    ),
+    action(
+      "skill-access.inject",
+      "自动添加目录 / 宏定位",
+      "设置「自动添加目录」，或在角色预设中放置 {{skill_list}}。",
+      "控制技能目录的注入方式与位置。"
+    ),
+    action(
+      "skill-access.maintain",
+      "允许创建 / 修改共享技能",
+      "在「维护共享技能」中设置「允许创建」「允许修改已绑定技能」。",
+      "开放相应维护能力；共享内容影响使用该技能的智能体，创建和修改时逐次确认。"
+    ),
+    action(
+      "skill-access.legacy",
+      "复核旧技能权限",
+      "遇到旧技能权限提示时，检查绑定列表，再点击「确认已复核」。",
+      "完成迁移后的权限复核。",
+      { condition: "显示旧技能权限复核提示。" }
+    ),
+  ],
+  { sources: [section("SkillSection")] }
+);
+
+export const knowledge = group(
+  "knowledge-access",
+  "知识资料访问权限",
+  "在编辑器左侧选择「知识库」。",
+  [
+    action(
+      "knowledge-access.enable",
+      "启用资料访问",
+      "打开「资料库 (Knowledge)」开关。",
+      "显示该智能体的资料访问选项和已授权资料库。"
+    ),
+    action(
+      "knowledge-access.bind",
+      "添加资料库授权",
+      "点击「添加资料库」，搜索并选择资料库。",
+      "把选定资料库加入授权范围。",
+      {
+        condition: "已启用资料访问，且存在可选资料库。",
+        inputs: [field("搜索资料库")],
+      }
+    ),
+    action(
+      "knowledge-access.revoke",
+      "撤销资料库授权",
+      "点击授权行右侧「撤销授权」。",
+      "从当前智能体的授权列表移除该库，资料本身保留。",
+      { condition: "已有资料库授权。" }
+    ),
+    action(
+      "knowledge-access.scope",
+      "设置检索与阅读范围",
+      "设置「允许省略资料库范围」「允许继续读取文档」「允许高成本研究任务」。",
+      "控制检索默认范围及后续阅读、研究权限；在预设中放置 {{knowledge_list}} 可列出授权目录。",
+      {
+        condition: "已启用资料访问。",
+        inputs: [
+          field("允许省略资料库范围", "省略范围时仍遵循当前智能体授权。"),
+          field("允许继续读取文档"),
+          field("允许高成本研究任务"),
+        ],
+      }
+    ),
+  ],
+  { sources: [section("KnowledgeLibrarySection")] }
+);
+
+export const tools = group(
+  "tool-access",
+  "工具调用与审批",
+  "在编辑器左侧选择「工具调用」。",
+  [
+    action(
+      "tool-access.enable",
+      "启用 AIO 工具调用",
+      "打开「工具调用 (Agent)」总开关。",
+      "显示工具配置与 AI 自动审批设置。"
+    ),
+    action(
+      "tool-access.execution",
+      "设置工具投递与执行",
+      "在「工具配置」调整工具投递、自动批准、并行执行、最大迭代、超时与频率限制。",
+      "控制工具目录投递和当前智能体的调用策略。",
+      {
+        inputs: [
+          field("工具投递"),
+          field("自动批准 / 并行执行"),
+          field("最大迭代 / 超时 (ms) / 频率限制 (s)"),
+          field("保底注入 / 角色转换"),
+        ],
+      }
+    ),
+    action(
+      "tool-access.methods",
+      "选择工具与方法",
+      "在工具列表切换开关并展开工具；高级选项中调整方法开关、审批与工具配置。",
+      "控制该智能体可调用的工具、方法及覆盖配置。",
+      {
+        sources: [section("ToolCallingItem"), section("ToolCallingSection")],
+        inputs: [
+          field("工具开关 / 方法开关"),
+          field("自动批准"),
+          field("继承全局 / 工具配置"),
+          field("名称、说明与示例覆盖"),
+        ],
+      }
+    ),
+    action(
+      "tool-access.refresh",
+      "刷新工具目录",
+      "点击工具列表的刷新按钮。",
+      "重新读取当前可用工具；检查不可用绑定并按需停用。",
+      { persistence: "刷新候选目录；绑定变更继续随智能体保存。" }
+    ),
+    action(
+      "tool-access.approval",
+      "配置 AI 自动审批",
+      "切换「AI 自动审批」标签页，开启并调整当前智能体的审批策略。",
+      "设置风险阈值、意图一致性、置信度与外部来源安全防线；全局模型配置由对应入口管理。",
+      {
+        inputs: [
+          field("仲裁策略模式"),
+          field("自动放行风险上限 / 风险自动拒绝下限"),
+          field("意图一致性最低要求 / 裁决置信度最低要求"),
+          field("外部来源安全防线"),
+        ],
+        condition: "按页面提示配置用于审批的模型。",
+        persistence:
+          "当前智能体策略随智能体保存；全局审批模型配置在对应界面保存。",
+      }
+    ),
+  ],
+  { sources: [section("ToolCallingSection")] }
+);

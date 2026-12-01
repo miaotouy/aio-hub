@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import definition from "./llm-chat.definition";
 import type { ToolConfig } from "@/presentation/tools";
 import type { DetachableComponentRegistration } from "@/types/detachable";
 import { markRaw, computed, type Ref } from "vue";
@@ -43,14 +44,9 @@ function useDetachedChatAreaAdapter(): {
 }
 
 export const toolConfig: ToolConfig = {
-  name: "LLM 对话",
-  path: "/llm-chat",
+  ...definition,
   icon: markRaw(LlmChatIcon),
   component: () => import("./LlmChat.vue"),
-  description:
-    "树状分支对话工具，支持智能体管理、附件上传、多会话系统和上下文分析",
-  category: ["AI 工具"],
-  version: "5.6.0",
 };
 
 export const detachableComponents: Record<
@@ -76,7 +72,7 @@ export const detachableComponents: Record<
 };
 
 export default {
-  id: "llm-chat",
+  id: definition.id,
   toolConfig,
   detachableComponents,
 } satisfies ToolPresentation;

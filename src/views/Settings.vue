@@ -27,6 +27,7 @@ import {
   resolveSettingsPageId,
   settingsGroups,
   settingsPages,
+  settingsLocation,
 } from "../config/settings";
 import { invoke } from "@/platform/native/core";
 import { createModuleErrorHandler } from "@utils/errorHandler";
@@ -90,10 +91,7 @@ const resolvePageFromQuery = (query: Record<string, any>) => {
 const selectPage = (pageId: string) => {
   const resolvedPageId = resolveSettingsPageId(pageId);
   activePageId.value = resolvedPageId;
-  router.replace({
-    path: "/settings",
-    query: { ...route.query, section: resolvedPageId },
-  });
+  router.replace(settingsLocation(resolvedPageId, route.query));
 };
 
 const checkRouteAndSelectPage = (query: Record<string, any>) => {

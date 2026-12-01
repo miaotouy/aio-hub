@@ -17,6 +17,7 @@ src/backend/tools/my-tool.ts               # 后台服务
 src/shared/runtime/                       # 共享 DTO
 src/tools/my-tool/
 ├── MyTool.vue                            # 工作台组件
+├── my-tool.definition.ts                 # 页面元数据与手册关联
 ├── my-tool.presentation.ts               # 展示注册
 └── types.ts                              # 页面类型
 ```
@@ -27,21 +28,35 @@ src/tools/my-tool/
 
 ### 2.2 注册展示
 
+先建立独立的页面定义，供 UI 与手册编译共用：
+
+```typescript
+// my-tool.definition.ts
+import type { ToolDefinition } from "@/presentation/tool-definition";
+
+export default {
+  id: "my-tool",
+  name: "配置查看器",
+  path: "/my-tool",
+  description: "查看与整理配置",
+  category: ["开发工具"],
+  version: "1.0.0",
+  manual: { documents: ["user-guide/tools/my-tool.md"] },
+} satisfies ToolDefinition;
+```
+
 ```typescript
 import { markRaw } from "vue";
 import { Braces } from "lucide-vue-next";
 import type { ToolPresentation } from "@/presentation/tools";
+import definition from "./my-tool.definition";
 
 export default {
-  id: "my-tool",
+  id: definition.id,
   toolConfig: {
-    name: "配置查看器",
-    path: "/my-tool",
+    ...definition,
     icon: markRaw(Braces),
     component: () => import("./MyTool.vue"),
-    description: "查看与整理配置",
-    category: ["开发工具"],
-    version: "1.0.0",
   },
 } satisfies ToolPresentation;
 ```

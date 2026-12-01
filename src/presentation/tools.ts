@@ -4,26 +4,11 @@ import type { SettingItem } from "../types/settings-renderer";
 import type { AssetSidecarAction } from "../types/asset-management";
 import type { Component } from "vue";
 import type { DetachableComponentRegistration } from "../types/detachable";
+import type { ToolPageMetadata } from "./tool-definition";
 
-export interface ToolConfig {
-  name: string;
-  path: string;
+export interface ToolConfig extends ToolPageMetadata {
   icon: Component;
   component: () => Promise<any>; // 组件动态导入函数
-  description?: string;
-  category?: string | string[];
-  /**
-   * 工具版本号（语义化版本）
-   * 用于标识工具的当前版本，便于追踪重大变更和架构迭代。
-   * @example '2.0.0'
-   */
-  version: string;
-  /**
-   * 工具运行模式
-   * - 'main-only': 仅在主窗口运行（默认，保守策略）
-   * - 'any': 可以在任何窗口（包括分离窗口）运行
-   */
-  runMode?: "main-only" | "any";
 }
 
 /** Local view contributions. Service instances and their lifecycle live in Bun. */

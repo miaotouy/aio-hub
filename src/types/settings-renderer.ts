@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { Component } from "vue";
+import type { SettingManual } from "../shared/manual/types";
 
 /**
  * 内置组件类型枚举
@@ -44,6 +45,8 @@ export interface SettingOption {
  * @template T 设置对象的类型，默认为 Record<string, any>
  */
 export interface SettingItem<T = any> {
+  /** Supplement the shared label, hint and options for generated help. */
+  manual?: SettingManual;
   /** Treat external declarations as literal text, without templates or HTML. */
   plainText?: boolean;
   /**

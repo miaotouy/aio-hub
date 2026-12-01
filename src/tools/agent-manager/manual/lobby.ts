@@ -1,0 +1,214 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { action, field, group } from "../../../shared/manual/builders";
+
+const management = "src/tools/agent-manager/components/management/";
+export const browse = group(
+  "browse",
+  "查找与使用智能体",
+  "使用大厅搜索栏和智能体卡片。",
+  [
+    action(
+      "browse.filter",
+      "搜索 / 分类筛选",
+      "输入搜索词，或选择分类。",
+      "按名称、显示名称、描述与分类筛选卡片。",
+      { inputs: [field("搜索智能体名称、描述"), field("分类")] }
+    ),
+    action(
+      "browse.chat",
+      "开聊",
+      "点击智能体卡片「开聊」。",
+      "切换当前聊天所用智能体并打开「AI 聊天」。",
+      { persistence: "聊天选择由聊天工作区接管。" }
+    ),
+    action(
+      "browse.create",
+      "新建智能体",
+      "点击「新建智能体」。",
+      "打开创建编辑器；填写名称并选择模型后保存。",
+      { kind: "dialog" }
+    ),
+    action(
+      "browse.edit",
+      "编辑智能体",
+      "点击卡片上的「编辑」。",
+      "加载所选智能体详情并打开编辑器。",
+      { kind: "dialog" }
+    ),
+  ],
+  {
+    sources: ["src/tools/agent-manager/AgentManager.vue"],
+    persistence: "筛选只改变当前列表显示；创建和编辑在编辑器中保存。",
+  }
+);
+
+export const lifecycle = group(
+  "lifecycle",
+  "副本、刷新与删除",
+  "打开智能体卡片右下角更多操作菜单。",
+  [
+    action(
+      "lifecycle.duplicate",
+      "创建副本",
+      "选择创建副本。",
+      "创建独立智能体副本。",
+      { persistence: "直接创建并保存副本。" }
+    ),
+    action(
+      "lifecycle.refresh",
+      "从配置文件刷新",
+      "选择「从配置文件刷新」。",
+      "重新载入该智能体的磁盘配置并更新列表；文件缺失时按提示处理。"
+    ),
+    action(
+      "lifecycle.directory",
+      "打开配置目录",
+      "选择打开目录。",
+      "在系统文件管理器中定位智能体配置文件。"
+    ),
+    action(
+      "lifecycle.copy",
+      "复制 JSON / YAML 配置",
+      "选择「复制为 JSON」或「复制为 YAML」。",
+      "把可交换的智能体配置写入剪贴板。",
+      { persistence: "写入系统剪贴板。" }
+    ),
+    action(
+      "lifecycle.delete",
+      "删除智能体",
+      "选择删除。",
+      "从列表移除智能体，历史配置和资产保留在本地。",
+      {
+        confirmation: "在「确认删除」中点击「删除」。",
+        persistence: "确认后保存删除状态。",
+      }
+    ),
+    action(
+      "lifecycle.upgrade",
+      "覆盖智能体配置",
+      "选择「覆盖配置升级…」，在弹窗粘贴 JSON/YAML，选择文件或目录，也可拖入文件。",
+      "预览来源内容并应用所选覆盖策略。",
+      {
+        kind: "dialog",
+        sources: [`${management}AgentUpgradeDialog.vue`],
+        inputs: [
+          field("配置来源"),
+          field(
+            "覆盖策略",
+            "深度合并保留当前名称、头像和模型，更新提示词、参数、规则与资产；完全替换采用导入配置并补全默认项，模型留空时沿用当前值，保留身份和使用记录。",
+            { options: ["深度合并", "完全替换"] }
+          ),
+        ],
+        confirmation: "检查配置预览和目标智能体，点击「确认覆盖」。",
+        persistence: "确认后写入覆盖结果；取消关闭。",
+      }
+    ),
+  ],
+  {
+    sources: [
+      "src/tools/agent-manager/composables/useAgentManagementActions.ts",
+      `${management}AgentActionMenuItems.vue`,
+    ],
+  }
+);
+
+export const transfer = group(
+  "transfer",
+  "导入与导出",
+  "打开大厅顶部「导入 / 导出」。",
+  [
+    action(
+      "transfer.file",
+      "从文件导入",
+      "选择导入文件入口，选择 ZIP、JSON、YAML、YML 或 PNG。",
+      "读取配置并打开「导入智能体预检」。",
+      { persistence: "预检只准备导入，确认后写入。" }
+    ),
+    action(
+      "transfer.card",
+      "导入酒馆角色卡",
+      "选择导入酒馆角色卡入口，选择 JSON 或 PNG。",
+      "转换角色卡并进入导入预检。",
+      { persistence: "确认导入后写入。" }
+    ),
+    action(
+      "transfer.clipboard",
+      "从剪贴板导入",
+      "选择「从剪贴板导入」。",
+      "解析剪贴板中的 JSON/YAML，进入导入预检。",
+      { persistence: "确认导入后写入。" }
+    ),
+    action(
+      "transfer.vcpchat",
+      "导入 VCPChat 智能体",
+      "选择对应导入入口，选择 VCPChat 根目录。",
+      "扫描后选择要导入的智能体，再进入预检。",
+      {
+        sources: [
+          `${management}VcpChatAgentImportDialog.vue`,
+          `${management}AgentTransferMenu.vue`,
+        ],
+        persistence: "扫描和选择后仍需确认导入。",
+      }
+    ),
+    action(
+      "transfer.confirm",
+      "确认导入与模型映射",
+      "在「导入智能体预检」检查每项状态、来源告警、资源清单及模型。",
+      "按最终模型和世界书处理选项导入智能体。",
+      {
+        kind: "dialog",
+        sources: [`${management}ImportAgentDialog.vue`],
+        inputs: [
+          field("模型确认", "可逐项选择，也可批量设置。"),
+          field(
+            "世界书处理",
+            "按需导入随包或内嵌世界书；完全相同的复用，同名内容不同的重命名。"
+          ),
+        ],
+        confirmation: "检查预检结果，点击「确认导入」。",
+        persistence: "确认后提交导入；取消关闭预检。",
+      }
+    ),
+    action(
+      "transfer.export",
+      "导出 / 批量导出",
+      "选择「批量导出智能体…」，或从单个卡片菜单导出。",
+      "选择智能体与输出方式后提交导出任务，可在工具任务中查看进度和输出路径。",
+      {
+        kind: "dialog",
+        sources: [`${management}ExportAgentDialog.vue`],
+        inputs: [
+          field("智能体选择"),
+          field("导出方式", undefined, {
+            options: ["ZIP 压缩包", "文件夹", "仅配置文件", "PNG 图片包"],
+          }),
+          field("文件格式", undefined, { options: ["JSON", "YAML"] }),
+          field(
+            "包含私有资产文件 / 包含关联世界书",
+            "仅配置文件模式下不可选；可将世界书内嵌到配置。"
+          ),
+          field(
+            "预览图",
+            "PNG 可用头像或自定义图片；批量 PNG 需要自定义统一封面。"
+          ),
+          field(
+            "批量分目录 / 兼容旧版和移动端",
+            "兼容导出将正文和思考各合并为一段。"
+          ),
+        ],
+        persistence:
+          "点击「导出」选择输出位置并提交任务，任务受理后可关闭窗口。",
+      }
+    ),
+    action(
+      "transfer.worldbooks",
+      "打开世界书库",
+      "选择「世界书库…」。",
+      "打开共享世界书管理弹窗。",
+      { kind: "dialog", persistence: "世界书在自己的编辑器中保存。" }
+    ),
+  ],
+  { sources: [`${management}AgentTransferMenu.vue`] }
+);

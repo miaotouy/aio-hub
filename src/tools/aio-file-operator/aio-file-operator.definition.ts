@@ -1,0 +1,65 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ToolDefinition } from "../../presentation/tool-definition";
+import type { SettingItem } from "../../types/settings-renderer";
+
+export const settingsSchema: SettingItem[] = [
+  {
+    id: "file-operator-allowed-dirs",
+    label: "允许访问的沙箱目录",
+    component: "ElInput",
+    modelPath: "allowedDirectories",
+    hint: "允许 AI 访问的本地绝对路径列表，多个路径用英文逗号或换行分隔。留空则默认允许桌面、文档、下载目录。",
+    keywords: "文件 沙箱 目录 路径 安全",
+    defaultValue: "",
+    props: {
+      type: "textarea",
+      rows: 3,
+      placeholder: "例如: C:/Users/Username/Desktop, D:/Projects",
+    },
+  },
+  {
+    id: "file-operator-max-size",
+    label: "单文件大小上限 (MB)",
+    component: "ElInputNumber",
+    modelPath: "maxFileSize",
+    hint: "读取、写入、追加、差异修改和复制均按单文件大小检查",
+    keywords: "文件 大小 限制 max size",
+    defaultValue: 10,
+    props: { min: 1, max: 100, step: 1 },
+  },
+  {
+    id: "file-operator-enable-log",
+    label: "启用操作审计日志",
+    component: "ElSwitch",
+    modelPath: "enableAuditLog",
+    hint: "启用后，将记录 AI 调用此工具的所有操作历史，便于安全审计",
+    keywords: "文件 审计 日志 历史 log",
+    defaultValue: true,
+  },
+  {
+    id: "file-operator-overwrite-policy",
+    label: "文件覆盖策略",
+    component: "ElSelect",
+    modelPath: "overwritePolicy",
+    hint: "控制写入、复制和移动时的目标冲突。遵循 Agent 传参时按调用参数处理；总是覆盖时替换已有目标；从不覆盖时，写入自动累加序号，复制和移动提示选择其他路径。",
+    keywords: "文件 覆盖 写入 安全 overwrite policy",
+    defaultValue: "follow",
+    props: {
+      options: [
+        { label: "遵循 Agent 传参", value: "follow" },
+        { label: "总是覆盖", value: "always" },
+        { label: "从不覆盖", value: "never" },
+      ],
+    },
+  },
+];
+
+export default {
+  id: "aio-file-operator",
+  name: "文件交互工具",
+  path: "/aio-file-operator",
+  description: "读写本地文件、管理目录、查看聊天中的媒体资产",
+  category: ["系统工具", "AI 工具"],
+  version: "1.0.0",
+} satisfies ToolDefinition;

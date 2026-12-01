@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import definition from "./transcription.definition";
 import { markRaw } from "vue";
 import { TranscriptionIcon } from "@aiohub/tool-icons";
 import type { ToolConfig } from "@/presentation/tools";
@@ -76,18 +77,13 @@ export function getAssetSidecarActions(): AssetSidecarAction[] {
 }
 
 export const toolConfig: ToolConfig = {
-  name: "多模态转写",
-  path: "/transcription",
-  runMode: "main-only",
+  ...definition,
   icon: markRaw(TranscriptionIcon),
   component: () => import("./TranscriptionTool.vue"),
-  description: "从图片、音频、视频和 PDF 中提取文本内容",
-  category: ["AI 工具", "媒体工具"],
-  version: "2.8.1",
 };
 
 export default {
-  id: "transcription",
+  id: definition.id,
   toolConfig,
   getAssetSidecarActions,
 } satisfies ToolPresentation;

@@ -4,14 +4,15 @@
 
 ## 1. 文件与所有权
 
-| 位置                                          | 职责                                           |
-| --------------------------------------------- | ---------------------------------------------- |
-| `src/backend/tools/`                          | 服务实例、方法分派、工厂、依赖和生命周期       |
-| `src/backend/services.ts`                     | 进程级业务装配                                 |
-| `src/shared/runtime/`                         | JSON DTO、任务回执、游标、配置版本及客户端协议 |
-| `src/presentation/tools.ts`                   | 展示契约与展示注册表                           |
-| `src/tools/{toolId}/{toolId}.presentation.ts` | 页面、图标、分离视图、设置表单和资产菜单       |
-| `src/tools/{toolId}/`                         | 组件、输入处理和客户端投影                     |
+| 位置                                          | 职责                                              |
+| --------------------------------------------- | ------------------------------------------------- |
+| `src/backend/tools/`                          | 服务实例、方法分派、工厂、依赖和生命周期          |
+| `src/backend/services.ts`                     | 进程级业务装配                                    |
+| `src/shared/runtime/`                         | JSON DTO、任务回执、游标、配置版本及客户端协议    |
+| `src/presentation/tools.ts`                   | 展示契约与展示注册表                              |
+| `src/tools/{toolId}/{toolId}.definition.ts`   | UI 与手册编译共用的页面元数据、操作说明和静态表单 |
+| `src/tools/{toolId}/{toolId}.presentation.ts` | 页面、图标、分离视图、设置表单和资产菜单          |
+| `src/tools/{toolId}/`                         | 组件、输入处理和客户端投影                        |
 
 `autoRegisterServices()` 独立扫描全部 `.presentation.ts`，将视图贡献加入展示注册表，并将 `toolConfig` 加入工具导航。分离组件从展示注册表解析。服务的启停与页面是否加载分别管理。
 
@@ -23,20 +24,19 @@
 import { markRaw } from "vue";
 import { Braces } from "lucide-vue-next";
 import type { ToolPresentation } from "@/presentation/tools";
+import definition from "./my-tool.definition";
 
 export default {
-  id: "my-tool",
+  id: definition.id,
   toolConfig: {
-    name: "配置查看器",
-    path: "/my-tool",
+    ...definition,
     icon: markRaw(Braces),
     component: () => import("./MyTool.vue"),
-    category: ["开发工具"],
-    description: "查看与整理配置",
-    version: "1.0.0",
   },
 } satisfies ToolPresentation;
 ```
+
+页面名称、路径、说明、分类、版本和窗口范围在同目录的 `.definition.ts` 中导出，类型使用 `ToolDefinition`。定义模块可直接由 Bun 编译为向导参考资料，详细约定见[手册编译](./docs-maintenance.md#从-ui-与配置编译参考资料)。
 
 展示注册可以附加：
 

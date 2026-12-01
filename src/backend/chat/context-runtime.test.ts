@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { pngFixture } from "../../../electron/fixtures/raster-image";
+import {
+  pngFixture,
+  installRasterRuntimeFixture,
+} from "../../../electron/fixtures/raster-image";
 import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
@@ -109,9 +112,9 @@ beforeAll(async () => {
   );
 }, 30000);
 afterAll(() => cleanup(runtimeRoot));
-function createRuntime() {
+function createRuntime(contextRuntimeRoot = runtimeRoot) {
   return new BackgroundRuntimeServices(root, undefined, undefined, {
-    runtimeRoot,
+    runtimeRoot: contextRuntimeRoot,
     listKnowledgeLibraries: () => listLibraries(),
     recall: (command, args, signal) => recall(command, args, signal),
     getAssetRoot: async () => path.join(root, "assets"),
@@ -226,6 +229,72 @@ afterEach(async () => {
   await runtime.shutdown();
   await cleanup(root);
 });
+
+it.each(["missing", "decoder"])(
+  "returns an actionable attachment failure and persists its cause when %s fails",
+  async (failure) => {
+    const relative = "images/attachment.png";
+    const attachment = {
+      id: "diagnostic-image",
+      name: "attachment.png",
+      type: "image",
+      mimeType: "image/png",
+      path: relative,
+    };
+    if (failure === "decoder") {
+      await fs.mkdir(path.join(root, "assets/images"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "assets", relative),
+        new Uint8Array(pngFixture(1, 1, () => [17, 51, 102, 255]).buffer)
+      );
+    }
+    const before = await runtime.backend!.sessions.get("session");
+    const result = await call(
+      "chat.previewContext",
+      command({
+        pendingInput: { text: "diagnostic request", attachments: [attachment] },
+      })
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "CONTEXT_DEPENDENCY_FAILED",
+        message: expect.stringContaining("attachment.png"),
+      },
+    });
+    const records = (
+      await fs.readFile(path.join(root, "logs/chat-context.log"), "utf8")
+    )
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const record = records.find((record) => record.level === "error");
+    expect(record).toMatchObject({
+      sessionId: "session",
+      agentId: "agent",
+      profileId: "profile",
+      modelId: "model",
+      details: {
+        assetId: attachment.id,
+        sourcePath: relative,
+        stage: failure === "missing" ? "读取" : "图片解码",
+      },
+      error: {
+        cause: { message: expect.any(String), stack: expect.any(String) },
+      },
+    });
+    if (failure === "missing") {
+      expect(record.error.cause.message).toContain(
+        path.join(root, "assets", relative)
+      );
+    } else {
+      expect(record.error.cause.message).toContain("knowledge-addon.node");
+      expect(record.error.cause.cause.message).toEqual(expect.any(String));
+      expect(record.details.readBytes).toBeGreaterThan(0);
+    }
+    expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  }
+);
 
 it("assembles saved history and Agent/persona macros with transient raw input, leaving storage untouched and secrets private", async () => {
   const before = await runtime.backend!.sessions.get("session");
@@ -729,6 +798,13 @@ it("decodes text and DOCX in the backend, and rejects unreadable required attach
 });
 
 it("uses persisted transcription metadata and text without starting a transcription job", async () => {
+  // Disabling transcription below sends the actual PNG and requires the production codec.
+  await runtime.shutdown();
+  const nativeRoot = await installRasterRuntimeFixture();
+  await installBundledTokenizerFixture(
+    path.join(nativeRoot, "renderer/tokenizers")
+  );
+  runtime = createRuntime(nativeRoot);
   const filename = path.join(root, "assets/derived/result.txt");
   await fs.mkdir(path.dirname(filename), { recursive: true });
   await fs.writeFile(filename, "Saved transcription content", "utf8");

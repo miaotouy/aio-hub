@@ -1,4 +1,5 @@
 import { PresetConfigurationError } from "@aiohub/agent-preset-core";
+import { ContextDependencyError } from "../../../../../shared/chat/context-errors";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -152,5 +153,33 @@ describe("Shared context pipeline", () => {
       failure
     );
     expect(following).not.toHaveBeenCalled();
+  });
+  it("records a failed context dependency and prevents downstream dispatch", async () => {
+    const failure = new ContextDependencyError("附件读取失败");
+    const downstream = vi.fn();
+    const ctx = createMockContext();
+    const processor: ContextProcessor = {
+      id: "asset-resolver",
+      name: "附件解析",
+      description: "",
+      priority: 1,
+      execute: async () => {
+        throw failure;
+      },
+    };
+    await expect(
+      execute(ctx, [
+        processor,
+        { ...processor, id: "dispatch", execute: downstream },
+      ])
+    ).rejects.toBe(failure);
+    expect(mocks.handleError).toHaveBeenCalledExactlyOnceWith(
+      failure,
+      processor
+    );
+    expect(ctx.logs).toContainEqual(
+      expect.objectContaining({ processorId: "asset-resolver", level: "error" })
+    );
+    expect(downstream).not.toHaveBeenCalled();
   });
 });

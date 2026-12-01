@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
+import { ContextAttachmentError } from "../context-attachment-error";
 import { PresetConfigurationError } from "@aiohub/agent-preset-core";
 import type {
   ContextProcessor,
@@ -45,8 +46,15 @@ export async function executeContextPipeline(
       // A cancelled owner cannot continue to another processor or dispatch a model.
       context.signal?.throwIfAborted();
       if (error instanceof Error && error.name === "AbortError") throw error;
-      if (error instanceof ContextDependencyError) throw error;
+      context.logs.push({
+        processorId: processor.id,
+        level: "error",
+        message: error instanceof Error ? error.message : String(error),
+        details:
+          error instanceof ContextAttachmentError ? error.details : undefined,
+      });
       await ports.reportProcessorError(error, processor);
+      if (error instanceof ContextDependencyError) throw error;
       if (error instanceof PresetConfigurationError) throw error;
     } finally {
       try {

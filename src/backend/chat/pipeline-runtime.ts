@@ -15,6 +15,7 @@ import type { PipelineContext } from "../../shared/chat/pipeline/types";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
+import { ChatContextDiagnostics } from "./context-diagnostics";
 import { createBackendRecallScope } from "./recall";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createContextProcessors } from "./pipeline/createContextProcessors";
@@ -38,6 +39,7 @@ export interface ChatPipelineScopeOptions {
 }
 /** Shared production assembly for previews and accepted chat turns. Flags stay on each caller's context. */
 export class ChatPipelineRuntime {
+  private diagnostics: ChatContextDiagnostics;
   private configuration: ChatContextConfiguration;
   private closing = false;
   private stopping?: Promise<void>;
@@ -53,6 +55,7 @@ export class ChatPipelineRuntime {
     private models: () => ChannelModelServices | undefined = () => undefined
   ) {
     this.configuration = new ChatContextConfiguration(root);
+    this.diagnostics = new ChatContextDiagnostics(root);
   }
   createScope(options: ChatPipelineScopeOptions) {
     if (this.closing)
@@ -295,20 +298,33 @@ export class ChatPipelineRuntime {
                 ? AbortSignal.any([signal, context.signal])
                 : signal,
             };
+            const logStart = working.logs.length;
             return track(
               (async () => {
                 try {
                   await executeContextPipeline(working, selectedProcessors, {
                     logger,
-                    async reportProcessorError(error, processor) {
+                    reportProcessorError: async (error, processor) => {
                       logger.error("上下文处理器执行失败", {
                         id: processor.id,
                         error,
                       });
+                      this.diagnostics.record(
+                        working,
+                        working.logs[working.logs.length - 1],
+                        error
+                      );
                     },
                   });
                   await assertAssembledChatBudget(working, scope!.tokens);
                 } finally {
+                  for (const entry of working.logs.slice(logStart)) {
+                    if (
+                      entry.processorId === "asset-resolver" &&
+                      entry.level !== "error"
+                    )
+                      this.diagnostics.record(working, entry);
+                  }
                   context.messages = working.messages;
                   context.logs = working.logs;
                   executing = false;

@@ -5,6 +5,7 @@ import {
   type TranscriptionReadPorts,
 } from "./context-utils/attachment-resolution";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
+import { ContextAttachmentError } from "./context-attachment-error";
 import { createDocxParser } from "../../utils/docx-core";
 import { createZipDocumentSplitter } from "./context-utils/zip-document-split-runtime";
 import { createTextDecoder } from "../../utils/encoding-core";
@@ -59,13 +60,12 @@ export function createContextAttachments(
     return value;
   };
   const read = async (asset: Parameters<typeof toPipelineAttachment>[0]) => {
+    const attachment = toPipelineAttachment(asset);
     try {
-      return await scope.getAttachmentBuffer(toPipelineAttachment(asset));
+      return await scope.getAttachmentBuffer(attachment);
     } catch (error) {
-      throw new ContextDependencyError(
-        "附件无法读取，请检查资产库或文件访问权限",
-        { cause: error }
-      );
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      throw new ContextAttachmentError(attachment, "读取", error);
     }
   };
   const transcription: TranscriptionReadPorts = {

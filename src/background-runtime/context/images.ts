@@ -91,9 +91,17 @@ export class NodeContextImages {
     try {
       await waitForOwnerOperation(() => previous, signal);
       if (this.closing) throw new Error("图片服务已关闭");
-      this.addon ??= this.loadAddon(
-        path.join(this.appPath, "native-runtime/knowledge-addon.node")
+      const addonPath = path.join(
+        this.appPath,
+        "native-runtime/knowledge-addon.node"
       );
+      try {
+        this.addon ??= this.loadAddon(addonPath);
+      } catch (cause) {
+        throw Object.assign(new Error(`图片处理组件加载失败：${addonPath}`), {
+          cause,
+        });
+      }
       const image = new this.addon.RasterImageRuntime();
       this.active.add(image);
       const abort = () => image.close();

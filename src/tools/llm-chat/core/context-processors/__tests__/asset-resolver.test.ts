@@ -142,6 +142,10 @@ function context(
 
 describe("asset resolver media-only request compatibility", () => {
   beforeEach(() => {
+    vi.mocked(getImageDimensions)
+      .mockReset()
+      .mockResolvedValue({ width: 10, height: 10, byteLength: 1 });
+    vi.mocked(convertArrayBufferToBase64).mockClear();
     vi.mocked(getAttachmentBuffer)
       .mockReset()
       .mockResolvedValue(new ArrayBuffer(1));
@@ -192,7 +196,9 @@ describe("asset resolver media-only request compatibility", () => {
       size: 10 * 1024 * 1024,
     };
     const receipt = '{"task_id":"task","assetIds":["generated","oversized"]}';
-    vi.mocked(getAttachmentBuffer).mockResolvedValue(new ArrayBuffer(upload.size!));
+    vi.mocked(getAttachmentBuffer).mockResolvedValue(
+      new ArrayBuffer(upload.size!)
+    );
     const input = context([
       { role: "tool", content: receipt, _attachments: [video, oversized] },
       { role: "user", content: "Check this upload", _attachments: [upload] },
@@ -346,10 +352,13 @@ describe("asset resolver media-only request compatibility", () => {
       type: "text",
       text: expect.stringContaining("文件已移动或删除"),
     });
-    expect(ctx.logs[0].level).toBe("warn");
+    expect(ctx.logs[0]).toMatchObject({
+      level: "warn",
+      details: { stage: "读取", sourceKind: "local-file" },
+    });
   });
 
-  it("does not fabricate text when all attachments fail to resolve", async () => {
+  it("stops required attachments from silently becoming a text-only request", async () => {
     vi.mocked(getAttachmentBuffer).mockRejectedValue(new Error("unavailable"));
     const ctx = context([
       {
@@ -362,21 +371,25 @@ describe("asset resolver media-only request compatibility", () => {
         })),
       },
     ]);
-    await assetResolver.execute(ctx);
-    expect(ctx.messages[0].content).toEqual([]);
+    await expect(assetResolver.execute(ctx)).rejects.toMatchObject({
+      code: "CONTEXT_DEPENDENCY_FAILED",
+      cause: expect.objectContaining({ message: "unavailable" }),
+      details: { assetId: attachment.id, stage: "读取" },
+    });
   });
 
-  it("uses only successfully resolved media for placeholder labels", async () => {
-    vi.mocked(getAttachmentBuffer).mockRejectedValueOnce(
-      new Error("unavailable")
-    );
+  it("keeps tool media optional and uses successfully resolved media for placeholder labels", async () => {
+    vi.mocked(getAttachmentBuffer).mockImplementation(async (asset) => {
+      if (asset.type === "image") throw new Error("unavailable");
+      return new ArrayBuffer(1);
+    });
     const audio = mediaCases[1];
     const ctx = context([
       {
         role: "user",
         content: "",
         _attachments: [
-          attachment,
+          { ...attachment, toolAssetMedia: true },
           { ...attachment, type: audio.type, mimeType: audio.mimeType },
         ],
       },
@@ -386,6 +399,34 @@ describe("asset resolver media-only request compatibility", () => {
       { type: "text", text: "[音频]" },
       audio.content,
     ]);
+  });
+
+  it("reports image decoding failure with the attachment and original error", async () => {
+    const cause = new Error("native image decoder unavailable");
+    vi.mocked(getImageDimensions).mockRejectedValueOnce(cause);
+    const ctx = context([
+      {
+        role: "user",
+        content: "look at this",
+        _attachments: [
+          {
+            ...attachment,
+            source: { kind: "asset-library", path: "images/custom.png" },
+          },
+        ],
+      },
+    ]);
+    await expect(assetResolver.execute(ctx)).rejects.toMatchObject({
+      code: "CONTEXT_DEPENDENCY_FAILED",
+      message: expect.stringContaining("image.png"),
+      cause,
+      details: {
+        stage: "图片解码",
+        sourcePath: "images/custom.png",
+        readBytes: 1,
+      },
+    });
+    expect(convertArrayBufferToBase64).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(

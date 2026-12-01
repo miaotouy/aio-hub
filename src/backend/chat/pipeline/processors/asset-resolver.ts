@@ -19,6 +19,10 @@ import {
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import {
+  ContextAttachmentError,
+  attachmentDiagnostics,
+} from "../../context-attachment-error";
+import {
   encodedMediaBytes,
   exceedsInlineMediaBudget,
   toolMediaSizeNotice,
@@ -35,6 +39,10 @@ import { runContextOperation } from "../runContextOperation";
 import type { AssetResolverPorts } from "../service-ports";
 
 type ReserveInlineMedia = (encodedBytes: number) => void;
+type RunAttachmentStage = <T>(
+  stage: string,
+  operation: () => T | Promise<T>
+) => Promise<T>;
 
 class InlineMediaSizeError extends ContextDependencyError {}
 
@@ -56,6 +64,27 @@ export function createAssetResolver({
     ["document", "[文档]"],
   ]);
 
+  const recordWarning = (
+    context: PipelineContext,
+    asset: PipelineAttachment,
+    stage: string,
+    message: string,
+    error: unknown,
+    readBytes?: number
+  ) =>
+    context.logs.push({
+      processorId: "asset-resolver",
+      level: "warn",
+      message,
+      details: {
+        ...attachmentDiagnostics(asset),
+        stage,
+        readBytes,
+        reason: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      },
+    });
+
   /**
    * 处理图片附件：包括模型安全缩放、用户压缩策略及 Base64 转换
    */
@@ -63,14 +92,13 @@ export function createAssetResolver({
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
     context: PipelineContext,
-    reserve: ReserveInlineMedia
+    reserve: ReserveInlineMedia,
+    run: RunAttachmentStage
   ): Promise<LlmMessageContent[]> {
     let imageBuffer: ArrayBuffer = buffer;
 
     // 验证图片是否有效（防止损坏的图片或不支持的格式如 wmf/emf 穿透到上游 API 导致 400 报错）
-    const dims = await runContextOperation(context, () =>
-      getImageDimensions(imageBuffer)
-    );
+    const dims = await run("图片解码", () => getImageDimensions(imageBuffer));
     if (dims.width === 0 || dims.height === 0) {
       throw new Error("图片尺寸为 0，可能格式不支持（如 wmf/emf）或已损坏");
     }
@@ -80,7 +108,7 @@ export function createAssetResolver({
     if (maxDim && maxDim > 0) {
       try {
         if (dims.width > maxDim || dims.height > maxDim) {
-          imageBuffer = await runContextOperation(context, () =>
+          imageBuffer = await run("图片缩放", () =>
             resizeImage(imageBuffer, {
               maxWidth: maxDim,
               maxHeight: maxDim,
@@ -99,6 +127,14 @@ export function createAssetResolver({
           assetId: asset.id,
           error: e,
         });
+        recordWarning(
+          context,
+          asset,
+          "图片缩放",
+          "模型安全约束缩放失败，保持原始图片",
+          e,
+          buffer.byteLength
+        );
       }
     }
 
@@ -114,7 +150,7 @@ export function createAssetResolver({
           resizeOpts.format = imgConfig.format;
           resizeOpts.quality = imgConfig.quality ?? 0.85;
         }
-        imageBuffer = await runContextOperation(context, () =>
+        imageBuffer = await run("图片压缩", () =>
           resizeImage(imageBuffer, resizeOpts)
         );
         logger.debug("用户压缩策略已应用", { assetId: asset.id, ...imgConfig });
@@ -125,11 +161,19 @@ export function createAssetResolver({
           assetId: asset.id,
           error: e,
         });
+        recordWarning(
+          context,
+          asset,
+          "图片压缩",
+          "用户压缩策略失败，保持当前图片",
+          e,
+          buffer.byteLength
+        );
       }
     }
 
     reserve(encodedMediaBytes(imageBuffer.byteLength));
-    const finalBase64 = await runContextOperation(context, () =>
+    const finalBase64 = await run("Base64 编码", () =>
       convertArrayBufferToBase64(imageBuffer)
     );
     return [{ type: "image", imageBase64: finalBase64 }];
@@ -142,7 +186,8 @@ export function createAssetResolver({
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
     context: PipelineContext,
-    reserve: ReserveInlineMedia
+    reserve: ReserveInlineMedia,
+    run: RunAttachmentStage
   ): Promise<LlmMessageContent[]> {
     const capabilities = context.capabilities;
 
@@ -157,7 +202,7 @@ export function createAssetResolver({
         { assetName: asset.name }
       );
       try {
-        const pdfImages = await runContextOperation(context, () =>
+        const pdfImages = await run("PDF 渲染", () =>
           convertPdfToImages(buffer)
         );
         if (pdfImages.length > 0) {
@@ -174,11 +219,19 @@ export function createAssetResolver({
           "现场 PDF 转图片失败，回退到原始文档模式",
           pdfError as Error
         );
+        recordWarning(
+          context,
+          asset,
+          "PDF 渲染",
+          "PDF 转图片失败，沿用原始文档",
+          pdfError,
+          buffer.byteLength
+        );
       }
     }
 
     reserve(encodedMediaBytes(buffer.byteLength));
-    const docBase64 = await runContextOperation(context, () =>
+    const docBase64 = await run("Base64 编码", () =>
       convertArrayBufferToBase64(buffer)
     );
     const documentFormat = capabilities?.documentFormat || "base64";
@@ -207,11 +260,11 @@ export function createAssetResolver({
     asset: PipelineAttachment,
     buffer: ArrayBuffer,
     type: "audio" | "video",
-    context: PipelineContext,
-    reserve: ReserveInlineMedia
+    reserve: ReserveInlineMedia,
+    run: RunAttachmentStage
   ): Promise<LlmMessageContent[]> {
     reserve(encodedMediaBytes(buffer.byteLength));
-    const base64 = await runContextOperation(context, () =>
+    const base64 = await run("Base64 编码", () =>
       convertArrayBufferToBase64(buffer)
     );
     return [
@@ -232,6 +285,8 @@ export function createAssetResolver({
       let processedCount = 0;
       let errorCount = 0;
       let encodedMediaTotal = 0;
+      let readBytesTotal = 0;
+      let mediaPartCount = 0;
       const deferredMedia = new Map<
         PipelineContext["messages"][number],
         LlmMessageContent["type"][]
@@ -247,7 +302,6 @@ export function createAssetResolver({
         })
       );
       for (const { msg, attachments } of attachmentGroups) {
-
         const newContentParts: LlmMessageContent[] = [];
 
         // 1. 保留原有内容
@@ -276,16 +330,24 @@ export function createAssetResolver({
             continue;
           }
           const ensureFits = (encodedBytes: number) => {
-            if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal))
+            if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal)) {
+              stage = "大小检查";
               throw new InlineMediaSizeError(
                 `附件「${asset.name}」超出内联媒体大小限制。请压缩、剪成片段，或减少本次发送的附件。`
               );
+            }
           };
           const reserve: ReserveInlineMedia = (encodedBytes) => {
             ensureFits(encodedBytes);
             encodedMediaTotal += encodedBytes;
           };
           const previousMediaTotal = encodedMediaTotal;
+          let stage = "准备";
+          let readBytes: number | undefined;
+          const run: RunAttachmentStage = (name, operation) => {
+            stage = name;
+            return runContextOperation(context, operation);
+          };
           try {
             if (
               asset.type !== "image" &&
@@ -328,47 +390,69 @@ export function createAssetResolver({
             )
               ensureFits(encodedMediaBytes(asset.size));
 
-            const buffer = await runContextOperation(context, () =>
-              getAttachmentBuffer(asset)
-            );
+            const buffer = await run("读取", () => getAttachmentBuffer(asset));
+            readBytes = buffer.byteLength;
+            readBytesTotal += readBytes;
 
             let parts: LlmMessageContent[] = [];
 
             switch (asset.type) {
               case "image":
-                parts = await runContextOperation(context, () =>
+                parts = await run("图片切片", () =>
                   processImageSlices(asset, buffer, context, (slice) =>
-                    processImageAsset(asset, slice, context, reserve)
+                    processImageAsset(asset, slice, context, reserve, run)
                   )
                 );
                 break;
               case "document":
-                parts = await runContextOperation(context, () =>
-                  processDocumentAsset(asset, buffer, context, reserve)
+                parts = await run("文档处理", () =>
+                  processDocumentAsset(asset, buffer, context, reserve, run)
                 );
                 break;
               case "audio":
               case "video": {
                 const mediaType = asset.type;
-                parts = await runContextOperation(context, () =>
-                  processMediaAsset(asset, buffer, mediaType, context, reserve)
+                parts = await run("媒体处理", () =>
+                  processMediaAsset(asset, buffer, mediaType, reserve, run)
                 );
                 break;
               }
             }
 
+            if (!parts.length)
+              throw new Error("附件处理未产生可发送的媒体内容");
             newContentParts.push(...parts);
+            mediaPartCount += parts.length;
             processedCount++;
           } catch (error) {
             if (error instanceof InlineMediaSizeError && asset.toolAssetMedia) {
               encodedMediaTotal = previousMediaTotal;
+              errorCount++;
               newContentParts.push({
                 type: "text",
                 text: toolMediaSizeNotice(asset.name),
               });
+              recordWarning(
+                context,
+                asset,
+                "大小检查",
+                `附件「${asset.name}」超出媒体大小限制，已保留工具回执。`,
+                error,
+                readBytes
+              );
               continue;
             }
+            context.signal?.throwIfAborted();
+            if (error instanceof Error && error.name === "AbortError")
+              throw error;
             if (error instanceof ContextDependencyError) throw error;
+            if (
+              !isAgentImageDelivery(asset) &&
+              !asset.toolAssetMedia &&
+              asset.source.kind !== "local-file"
+            ) {
+              throw new ContextAttachmentError(asset, stage, error, readBytes);
+            }
             encodedMediaTotal = previousMediaTotal;
             if (isAgentImageDelivery(asset)) {
               context.signal?.throwIfAborted();
@@ -389,9 +473,17 @@ export function createAssetResolver({
             }
             errorHandler.handle(error as Error, {
               userMessage: `附件 [${asset.name}] 解析失败`,
-              context: { assetId: asset.id },
+              context: { ...attachmentDiagnostics(asset), stage, readBytes },
               showToUser: false,
             });
+            recordWarning(
+              context,
+              asset,
+              stage,
+              `附件「${asset.name}」${stage}失败，保留已有文字和媒体回执。`,
+              error,
+              readBytes
+            );
           }
         }
 
@@ -431,11 +523,19 @@ export function createAssetResolver({
       }
 
       if (processedCount > 0 || errorCount > 0) {
-        logger.info("资产解析完成", { processedCount, errorCount });
+        const details = {
+          processedCount,
+          errorCount,
+          mediaPartCount,
+          readBytes: readBytesTotal,
+          encodedBytes: encodedMediaTotal,
+        };
+        logger.info("资产解析完成", details);
         context.logs.push({
           processorId: "asset-resolver",
           level: errorCount > 0 ? "warn" : "info",
           message: `解析了 ${processedCount} 个附件，失败 ${errorCount} 个。`,
+          details,
         });
       }
     },

@@ -433,6 +433,52 @@ it("invalidates pre-compression token statistics and consumes a refreshed snapsh
   );
 });
 
+it.each([
+  { modelLimit: 10000, agentLimit: 0, tokens: 5001, expected: false },
+  { modelLimit: 10000, agentLimit: 5000, tokens: 5001, expected: true },
+  { modelLimit: 6000, agentLimit: 0, tokens: 5001, expected: true },
+])(
+  "resolves percentage thresholds from the request model and custom input ceiling: %j",
+  async ({ modelLimit, agentLimit, tokens, expected }) => {
+    const state = await setup();
+    state.pipeline.profile = {
+      ...state.pipeline.profiles[0],
+      models: [
+        {
+          id: "gpt-4o",
+          name: "Default",
+          tokenLimits: { contextLength: 100000 },
+        },
+        {
+          id: "temporary",
+          name: "Temporary",
+          tokenLimits: { contextLength: modelLimit },
+        },
+      ],
+    };
+    state.pipeline.agent.parameters!.contextManagement = {
+      enabled: false,
+      maxContextTokens: agentLimit,
+      retainedCharacters: undefined,
+    };
+    Object.assign(state.pipeline.agent.parameters!.contextCompression!, {
+      triggerMode: "token",
+      tokenThresholdMode: "percentage",
+      tokenThresholdPercent: 80,
+    });
+    const scope = await state.runtime.createScope({
+      pipeline: state.pipeline,
+      modelId: "temporary",
+      persistSession: state.persistSession,
+      getContextStats: () => ({ totalTokenCount: tokens }),
+    });
+    expect(
+      (await scope.checkAndCompress(state.index, state.detail)).success
+    ).toBe(expected);
+    expect(state.sendRequest).toHaveBeenCalledTimes(expected ? 1 : 0);
+  }
+);
+
 it("preserves newer live edits made while an admitted maintenance save drains", async () => {
   const state = await setup();
   const entered = deferred<void>(),

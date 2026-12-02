@@ -17,6 +17,7 @@ import type {
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { MessageRole } from "../../../shared/chat/types/common";
 import { groupCompressionMessages } from "../../../shared/chat/context-compression-counting";
+import { resolveCompressionTokenThreshold } from "../../../shared/chat/context-compression-threshold";
 import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
 import type { CompressionResult } from "../../../shared/chat/types/contextCompression";
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
@@ -35,6 +36,7 @@ export interface ContextCompressionPorts {
     agentId?: string
   ): { profileId: string; modelId: string } | undefined;
   getAgentCompressionConfig(): ContextCompressionConfig | undefined;
+  getInputBudget?(): number;
   getContextStats():
     { totalTokenCount?: number; savedTokenCount?: number } | null | undefined;
   calculateTokens(text: string, modelId: string): Promise<{ count: number }>;
@@ -100,7 +102,10 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     }
 
     const mode = config.triggerMode || "token";
-    const tokenThreshold = config.tokenThreshold || 80000;
+    const tokenThreshold = resolveCompressionTokenThreshold(
+      config,
+      ports.getInputBudget?.()
+    );
     const countThreshold = config.countThreshold || 50;
 
     switch (mode) {

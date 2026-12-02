@@ -18,8 +18,9 @@ import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import type { Asset } from "../../types/asset-management";
 import type { TokenInputPreparationPorts } from "./context-utils/token-input-runtime";
 import type { LlmMessage } from "../../llm-apis/types";
+import type { ContextCompressionConfig } from "../../shared/chat/llm";
 
-function fixture() {
+function fixture(compression: ContextCompressionConfig = {}) {
   const controller = new AbortController();
   const node = (
     id: string,
@@ -80,7 +81,11 @@ function fixture() {
       agent: {
         parameters: {
           maxTokens: 100,
-          contextCompression: { enabled: true, summaryMaxTokens: 100 },
+          contextCompression: {
+            enabled: true,
+            summaryMaxTokens: 100,
+            ...compression,
+          },
         },
       },
       profile: {
@@ -141,6 +146,35 @@ function fixture() {
     calculateMessageTokens,
   };
 }
+
+it.each([
+  {
+    tokenThresholdMode: "percentage" as const,
+    tokenThresholdPercent: 80,
+    expected: 8000,
+  },
+  {
+    tokenThresholdMode: "percentage" as const,
+    tokenThresholdPercent: 90,
+    expected: 9000,
+  },
+  { tokenThreshold: 4000, expected: 4000 },
+])(
+  "uses the configured threshold for internal and remote compaction: %j",
+  async ({ expected, ...config }) => {
+    const state = fixture(config);
+    const check = state.runtime.beforeLimit(state.params);
+    await check(state.context, { tokens: expected - 1, limit: 10000 });
+    expect(state.sendSummary).not.toHaveBeenCalled();
+    expect(state.context.sharedData.get("compactionBudget")).toMatchObject({
+      threshold: expected,
+    });
+    await expect(
+      check(state.context, { tokens: expected, limit: 10000 })
+    ).rejects.toBeInstanceOf(ContextCompacted);
+    expect(state.sendSummary).toHaveBeenCalledOnce();
+  }
+);
 
 it("reuses the prepared prefix for an internal summary and commits before requesting continuation", async () => {
   const state = fixture();

@@ -59,7 +59,7 @@ const stubs = {
   },
   ContextCompressionConfigPanel: {
     name: "ContextCompressionConfigPanel",
-    props: ["modelValue"],
+    props: ["modelValue", "inputBudget"],
     emits: ["update:modelValue"],
     template: "<div />",
   },
@@ -70,6 +70,12 @@ const stubs = {
   "el-form-item": { template: "<div><slot /></div>" },
   "el-tag": { template: "<span><slot /></span>" },
   "el-switch": true,
+  "el-radio-group": {
+    props: ["modelValue"],
+    emits: ["update:modelValue"],
+    template: "<div><slot /></div>",
+  },
+  "el-radio-button": true,
   "el-slider": true,
   "el-select": true,
   "el-input-number": true,
@@ -141,6 +147,52 @@ beforeEach(() => {
 });
 
 describe("shared agent parameter editing", () => {
+  it("follows model settings and preserves a custom ceiling when models change", async () => {
+    const wrapper = mount(ModelParametersEditor, {
+      props: {
+        modelValue: {
+          contextManagement: {
+            enabled: false,
+            maxContextTokens: 0,
+            retainedCharacters: undefined,
+          },
+        },
+        tokenLimits: { contextLength: 128000 },
+        groups: ["contextManagement", "contextCompression"],
+        presentation: "settings",
+      },
+      global: { stubs },
+    });
+    wrappers.push(wrapper);
+    const budget = () =>
+      wrapper.getComponent(CompressionPanel).props("inputBudget");
+    expect(budget()).toBe(128000);
+    const mode = wrapper.getComponent<ComponentPublicInstance>(
+      '[aria-label="上下文上限方式"]'
+    );
+    mode.vm.$emit("update:modelValue", "custom");
+    await flushPromises();
+    const updates = () => {
+      const emitted = wrapper.emitted("update:modelValue")!;
+      return emitted[emitted.length - 1][0] as LlmParameters;
+    };
+    expect(updates().contextManagement).toEqual({
+      enabled: false,
+      maxContextTokens: 128000,
+    });
+    await wrapper.setProps({ tokenLimits: { contextLength: 64000 } });
+    expect(budget()).toBe(64000);
+    expect(updates().contextManagement?.maxContextTokens).toBe(128000);
+    await wrapper.setProps({ tokenLimits: { contextLength: 256000 } });
+    expect(budget()).toBe(128000);
+    mode.vm.$emit("update:modelValue", "model");
+    await flushPromises();
+    expect(updates().contextManagement?.maxContextTokens).toBe(0);
+    expect(budget()).toBe(256000);
+    await wrapper.setProps({ tokenLimits: undefined });
+    expect(budget()).toBe(32000);
+  });
+
   it("retains values, enabled keys and hidden configuration across both pages", async () => {
     const draft = form({
       temperature: 0.4,

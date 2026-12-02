@@ -387,6 +387,8 @@ export const DEFAULT_CONTEXT_COMPRESSION_CONFIG: ContextCompressionConfig = {
   triggerMode: "token",
   countUnit: "message",
   tokenThreshold: 80000,
+  tokenThresholdMode: "absolute",
+  tokenThresholdPercent: 80,
   countThreshold: 50,
   protectRecentCount: 10,
   compressCount: 20,
@@ -415,7 +417,11 @@ export interface ContextCompressionConfig {
   autoTrigger?: boolean;
   /** 触发模式：基于 Token 数量、消息条数或两者 */
   triggerMode?: "token" | "count" | "both";
-  /** Token 阈值 */
+  /** Token 阈值单位；旧配置沿用固定 Token 数。 */
+  tokenThresholdMode?: "absolute" | "percentage";
+  /** 占当前有效上下文预算的百分比（1–100）。 */
+  tokenThresholdPercent?: number;
+  /** 固定 Token 阈值 */
   tokenThreshold?: number;
   /** 数量统计与范围选取的单位；旧配置沿用消息条数。 */
   countUnit?: ContextCompressionCountUnit;

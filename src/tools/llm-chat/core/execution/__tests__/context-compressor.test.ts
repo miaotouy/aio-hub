@@ -10,6 +10,7 @@ const mocks = {
   getAgentById: vi.fn(),
   getNodePath: vi.fn(),
   getContextStats: vi.fn(),
+  getInputBudget: vi.fn(),
   persistSessions: vi.fn(),
   refreshContextStats: vi.fn(),
   sendRequest: vi.fn(),
@@ -31,6 +32,7 @@ function compressorFixture() {
     getAgentCompressionConfig: () =>
       mocks.getAgentById()?.parameters?.contextCompression,
     getContextStats: mocks.getContextStats,
+    getInputBudget: mocks.getInputBudget,
     calculateTokens: mocks.calculateTokens,
     runContextCompression: async (_, operation) =>
       operation(new AbortController().signal, () => {}),
@@ -44,6 +46,7 @@ describe("shared context compressor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getContextStats.mockReturnValue(undefined);
+    mocks.getInputBudget.mockReturnValue(32000);
     mocks.addNodeToSession.mockImplementation((session, summaryNode) => {
       session.nodes[summaryNode.id] = summaryNode;
       session.nodes[summaryNode.parentId].childrenIds.push(summaryNode.id);
@@ -391,6 +394,34 @@ describe("shared context compressor", () => {
         countUnit: "user-turn",
         minHistoryCount: 1,
         tokenThreshold: 100,
+      });
+      const result = await compressorFixture().checkAndCompress(
+        {} as any,
+        detail as any
+      );
+      expect(result.success).toBe(expected);
+      expect(mocks.sendRequest).toHaveBeenCalledTimes(expected ? 1 : 0);
+    }
+  );
+
+  it.each([
+    { budget: 10000, total: 8001, minimum: 1, expected: true },
+    { budget: 20000, total: 8001, minimum: 1, expected: false },
+    { budget: 10000, total: 7999, minimum: 1, expected: false },
+    { budget: 10000, total: 8001, minimum: 100, expected: false },
+    { budget: undefined, total: 25601, minimum: 1, expected: true },
+  ])(
+    "follows the input budget for percentage compression: %j",
+    async ({ budget, total, minimum, expected }) => {
+      const detail = prepareToolHistory();
+      mocks.getInputBudget.mockReturnValue(budget);
+      mocks.getContextStats.mockReturnValue({ totalTokenCount: total });
+      Object.assign(mocks.getAgentById().parameters.contextCompression, {
+        countUnit: "user-turn",
+        minHistoryCount: minimum,
+        tokenThresholdMode: "percentage",
+        tokenThresholdPercent: 80,
+        tokenThreshold: 1,
       });
       const result = await compressorFixture().checkAndCompress(
         {} as any,

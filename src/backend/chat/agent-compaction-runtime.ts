@@ -28,6 +28,7 @@ import { groupCompressionMessages } from "../../shared/chat/context-compression-
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { resolveCompressionTokenThreshold } from "../../shared/chat/context-compression-threshold";
 
 /** One compaction cycle belongs to one accepted generation, including cancellation and saves. */
 export function createAgentCompactionRuntime({
@@ -192,14 +193,20 @@ export function createAgentCompactionRuntime({
         usage.limit,
         Math.max(1, (model?.tokenLimits?.contextLength ?? usage.limit) - output)
       );
-      const hard = Math.floor(limit * 0.85);
-      const soft = Math.min(
-        config?.tokenThreshold || 80000,
-        Math.floor(limit * 0.65)
+      const threshold = resolveCompressionTokenThreshold(config, usage.limit);
+      // 百分比随有效上下文预算变化；预留输出空间后仍须能生成交接。
+      // 旧固定数配置保留原有的 85% 容量保护线。
+      const hard = Math.min(
+        threshold,
+        config?.tokenThresholdMode === "percentage"
+          ? limit
+          : Math.floor(limit * 0.85)
       );
+      const soft = Math.min(hard, Math.floor(limit * 0.65));
       context.sharedData.set("compactionBudget", {
         limit,
         tokens: usage.tokens,
+        threshold: hard,
       });
       const count = groupCompressionMessages(
         effectiveChatHistory(params.currentPathToUserNode).filter(

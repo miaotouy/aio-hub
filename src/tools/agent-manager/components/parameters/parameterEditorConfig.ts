@@ -145,7 +145,7 @@ export const contextParameterSearchItems = [
     label: parameterGroupLabels[group],
     keywords:
       group === "contextCompression"
-        ? "contextCompression summaryModel summaryPrompt continueSummaryPrompt triggerThreshold countUnit 计数方式 消息条数 用户回合 保留消息 摘要模型 提示词 压缩阈值"
+        ? "contextCompression summaryModel summaryPrompt continueSummaryPrompt tokenThreshold tokenThresholdMode tokenThresholdPercent countUnit 百分比 计数方式 消息条数 用户回合 保留消息 摘要模型 提示词 压缩阈值"
         : group === "contextPostProcessing"
           ? "contextPostProcessing rules 合并角色 system user 角色交替"
           : group === "contextCacheOptimization"
@@ -157,7 +157,7 @@ export const contextParameterSearchItems = [
   {
     id: "parameters.contextManagement.maxContextTokens",
     label: "最大上下文 Token 数",
-    keywords: "maxContextTokens 上下文窗口 限制",
+    keywords: "maxContextTokens 上下文窗口 限制 跟随模型 自定义",
   },
   {
     id: "parameters.contextManagement.retainedCharacters",

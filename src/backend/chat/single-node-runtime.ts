@@ -146,6 +146,7 @@ export class ChatSingleNodeRuntime {
     });
     const maintenance = this.maintenance.createScope({
       pipeline,
+      modelId: binding.modelId,
       signal,
       speedTask: owner.speedTask,
       persistSession: async (index, detail) => {
@@ -285,7 +286,8 @@ export class ChatSingleNodeRuntime {
       executing = true;
       let toolHandoff = false;
       let contextHandoff = false;
-      let compactionBudget: { limit: number; tokens: number } | undefined;
+      let compactionBudget:
+        { limit: number; tokens: number; threshold: number } | undefined;
       let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
       const vcpMedia = new Map<string, LocalMediaReference>();
       const task = (async () => {
@@ -538,7 +540,8 @@ export class ChatSingleNodeRuntime {
                 if (
                   capacityEnabled &&
                   observedInput + observedGrowth >=
-                    Math.floor(contextLimit * 0.85)
+                    (compactionBudget?.threshold ??
+                      Math.floor(contextLimit * 0.85))
                 ) {
                   capacityDemand = true;
                   remoteDemand?.(true);
@@ -615,7 +618,8 @@ export class ChatSingleNodeRuntime {
                             onUsage: (event) => {
                               if (event.usage.promptTokens > 0) {
                                 observedInput = event.usage.promptTokens;
-                                observedGrowth = event.usage.completionTokens ?? 0;
+                                observedGrowth =
+                                  event.usage.completionTokens ?? 0;
                                 observeCapacity();
                               }
                             },

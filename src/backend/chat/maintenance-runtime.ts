@@ -25,9 +25,12 @@ import { fail, identity } from "./document";
 import { assertArguments } from "../tools/types";
 import type { SessionRepository } from "./repository";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
+import { resolveChatInputBudget } from "../../shared/chat/request-budget";
 const logger = createModuleLogger("backend/chat/maintenance");
 export interface ChatMaintenanceScopeOptions {
   pipeline: ChatPipelineScope;
+  /** 当前请求临时指定的模型；省略时沿用 Agent 绑定。 */
+  modelId?: string;
   speedTask?: import("../../shared/runtime/call-logs").CallContext["speedTask"];
   signal?: AbortSignal;
   onCompressionProgress?(messageCount: number): void;
@@ -413,6 +416,14 @@ export class ChatMaintenanceRuntime {
               !id || id === pipeline.agent.id ? pipeline.agent : undefined,
             getAgentCompressionConfig: () =>
               pipeline.agent.parameters?.contextCompression,
+            getInputBudget: () =>
+              resolveChatInputBudget(
+                pipeline.profile?.models.find(
+                  (model) =>
+                    model.id === (options.modelId ?? pipeline.agent.modelId)
+                )?.tokenLimits?.contextLength,
+                pipeline.agent.parameters?.contextManagement?.maxContextTokens
+              ),
             getContextStats: () => {
               const stats = options.getContextStats?.();
               return stats === invalidatedStats ? undefined : stats;

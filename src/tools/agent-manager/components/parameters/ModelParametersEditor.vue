@@ -112,6 +112,39 @@ const supportedParameters = computed<LlmParameterSupport>(() => {
 // 本地状态
 const localParams = ref<LlmParameters>(initLocalParams(props.modelValue));
 
+const modelContextLimit = computed(() => {
+  const limit = props.tokenLimits?.contextLength ?? props.contextLengthLimit;
+  return limit && limit > 0 ? limit : undefined;
+});
+const inputBudget = computed(() =>
+  resolveChatInputBudget(
+    modelContextLimit.value,
+    localParams.value.contextManagement?.maxContextTokens
+  )
+);
+const customContextLimit = ref<number>();
+const contextLimitMode = computed({
+  get: () =>
+    (localParams.value.contextManagement?.maxContextTokens ?? 0) > 0
+      ? "custom"
+      : "model",
+  set: (mode: string) => {
+    const current = localParams.value.contextManagement?.maxContextTokens;
+    if (current && current > 0) customContextLimit.value = current;
+    updateContextLimit(
+      mode === "model" ? 0 : (customContextLimit.value ?? inputBudget.value)
+    );
+  },
+});
+function updateContextLimit(value: number | undefined) {
+  updateParameter("contextManagement", {
+    ...localParams.value.contextManagement,
+    enabled: localParams.value.contextManagement?.enabled !== false,
+    retainedCharacters: localParams.value.contextManagement?.retainedCharacters,
+    maxContextTokens: value ?? 0,
+  });
+}
+
 // 监听外部值变化
 watch(
   () => props.modelValue,
@@ -334,7 +367,7 @@ const maxTokensLimit = computed(() => {
   // 优先级：模型显式定义的输出限制 > 上下文长度限制 > 默认硬上限
   return (
     props.tokenLimits?.output ||
-    props.contextLengthLimit ||
+    modelContextLimit.value ||
     OUTPUT_TOKEN_INPUT_MAX
   );
 });
@@ -353,24 +386,6 @@ watch(maxTokensLimit, (limit) => {
   }
 });
 
-// 监听上下文限制变化，调整上下文管理预算
-watch(
-  () => props.contextLengthLimit,
-  (newLimit) => {
-    // 同时检查上下文管理的 maxContextTokens 是否超限
-    if (
-      newLimit &&
-      localParams.value.contextManagement?.maxContextTokens &&
-      localParams.value.contextManagement.maxContextTokens > newLimit
-    ) {
-      updateParameter("contextManagement", {
-        ...localParams.value.contextManagement,
-        maxContextTokens: newLimit,
-      });
-    }
-  }
-);
-
 // --- Gemini 安全设置逻辑 ---
 
 const showSafetySettings = computed(() =>
@@ -378,34 +393,6 @@ const showSafetySettings = computed(() =>
 );
 
 // --- 上下文管理参数配置 ---
-const maxContextTokensConfig: ParameterConfig = {
-  key: "maxContextTokens" as any,
-  label: "最大上下文 Token 数",
-  type: "slider",
-  description:
-    "整轮输入的本地预算。填 0 时使用模型上限；模型上限未知时使用 32,000 Token。",
-  group: "basic", // Not used here, but required by type
-  supportedKey: "maxTokens", // Not used here, but required by type
-  min: 0,
-  step: 512,
-  defaultValue: 8192,
-  hideSwitch: true,
-  suggestions: [
-    { label: "4K", value: 4096 },
-    { label: "8K", value: 8192 },
-    { label: "16K", value: 16384 },
-    { label: "32K", value: 32768 },
-    { label: "64K", value: 65536 },
-    { label: "128K", value: 131072 },
-    { label: "256K", value: 262144 },
-    { label: "512K", value: 524288 },
-    { label: "1M", value: 1000000 },
-    { label: "2M", value: 2000000 },
-    { label: "4M", value: 4000000 },
-    { label: "10M", value: 10000000 },
-  ],
-};
-
 const retainedCharactersConfig: ParameterConfig = {
   key: "retainedCharacters" as any,
   label: "截断保留字符数",
@@ -492,12 +479,7 @@ const hasActivePostProcessingRules = computed(() => {
         :error="props.externalStatsError"
         :loading="props.externalStatsLoading"
         @retry="emit('retry-context-stats')"
-        :max-context-tokens="
-          resolveChatInputBudget(
-            contextLengthLimit,
-            localParams.contextManagement?.maxContextTokens
-          )
-        "
+        :max-context-tokens="inputBudget"
         :enabled="true"
         :has-active-post-processing-rules="hasActivePostProcessingRules"
       />
@@ -524,29 +506,46 @@ const hasActivePostProcessingRules = computed(() => {
         </div>
       </div>
 
-      <!-- 最大上下文 Token 数 -->
-      <ParameterItem
-        :config="maxContextTokensConfig"
+      <div
+        class="param-group context-limit-setting"
         data-setting-id="parameters.contextManagement.maxContextTokens"
-        :model-value="localParams.contextManagement?.maxContextTokens ?? 0"
-        :overrides="{ max: contextLengthLimit || 4000000 }"
-        :enabled="true"
-        @update:model-value="
-          updateParameter('contextManagement', {
-            ...localParams.contextManagement,
-            enabled: localParams.contextManagement?.enabled !== false,
-            retainedCharacters:
-              localParams.contextManagement?.retainedCharacters,
-            maxContextTokens: $event === null ? 0 : $event,
-          })
-        "
       >
-        <template #description-suffix>
-          <span v-if="contextLengthLimit" class="limit-hint">
-            （当前模型上限: {{ contextLengthLimit.toLocaleString() }}）
-          </span>
-        </template>
-      </ParameterItem>
+        <div class="param-label">上下文上限</div>
+        <el-radio-group
+          v-model="contextLimitMode"
+          aria-label="上下文上限方式"
+          size="small"
+        >
+          <el-radio-button value="model">跟随模型</el-radio-button>
+          <el-radio-button value="custom">自定义</el-radio-button>
+        </el-radio-group>
+        <el-input-number
+          v-if="contextLimitMode === 'custom'"
+          :model-value="localParams.contextManagement?.maxContextTokens"
+          aria-label="自定义上下文 Token 上限"
+          :min="1"
+          :precision="0"
+          :step="1024"
+          controls-position="right"
+          class="context-limit-input"
+          @update:model-value="updateContextLimit"
+        />
+        <div class="context-limit-effective">
+          当前生效 <strong>{{ inputBudget.toLocaleString() }}</strong> Token
+        </div>
+        <div class="param-desc">
+          <template v-if="modelContextLimit">
+            模型设置上限 {{ modelContextLimit.toLocaleString() }} Token。
+            <template v-if="contextLimitMode === 'custom'"
+              >取自定义值与模型上限中的较小值。</template
+            >
+            <template v-else>切换模型时自动跟随。</template>
+          </template>
+          <template v-else>
+            当前模型未设置上下文上限，跟随模式使用 32,000 Token。
+          </template>
+        </div>
+      </div>
 
       <!-- 截断保留字符数 -->
       <ParameterItem
@@ -588,6 +587,7 @@ const hasActivePostProcessingRules = computed(() => {
     >
       <ContextCompressionConfigPanel
         :model-value="localParams.contextCompression || {}"
+        :input-budget="inputBudget"
         @update:model-value="updateParameter('contextCompression', $event)"
       />
     </ConfigSection>
@@ -918,9 +918,21 @@ const hasActivePostProcessingRules = computed(() => {
   line-height: 1.5;
 }
 
-.limit-hint {
-  color: var(--text-color-secondary);
-  font-size: 11px;
+.context-limit-input {
+  display: flex;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.context-limit-effective {
+  margin-top: 12px;
+  color: var(--text-color);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-limit-effective strong {
+  color: var(--el-color-primary);
 }
 
 .empty-hint {

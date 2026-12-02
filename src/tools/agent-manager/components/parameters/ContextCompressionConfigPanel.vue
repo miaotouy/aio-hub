@@ -26,6 +26,7 @@ import {
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
 } from "@/shared/chat/llm";
 import { switchCompressionCountUnit } from "@/shared/chat/context-compression-counting";
+import { resolveCompressionTokenThreshold } from "@/shared/chat/context-compression-threshold";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -34,6 +35,7 @@ import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 interface Props {
   modelValue: ContextCompressionConfig;
   disabled?: boolean;
+  inputBudget?: number;
 }
 
 interface Emits {
@@ -63,6 +65,17 @@ const countLabel = computed(() =>
 const countDescription = computed(() =>
   countsUserTurns.value ? "个用户回合" : "条消息"
 );
+const tokenThresholdMode = computed({
+  get: () => config.value.tokenThresholdMode ?? "absolute",
+  set: (value: "absolute" | "percentage") => {
+    config.value.tokenThresholdMode = value;
+    if (value === "percentage") config.value.tokenThresholdPercent ??= 80;
+  },
+});
+const resolvedTokenThreshold = computed(() =>
+  resolveCompressionTokenThreshold(config.value, props.inputBudget)
+);
+const advancedExpanded = ref<string[]>([]);
 
 // 监听 props 变化，同步到本地状态
 watch(
@@ -88,7 +101,7 @@ watch(
 // 容器尺寸响应式
 const containerRef = ref<HTMLElement | null>(null);
 const { width: containerWidth } = useElementSize(containerRef);
-const isCompact = computed(() => containerWidth.value < 500);
+const isCompact = computed(() => containerWidth.value < 400);
 
 // 摘要模型处理：将对象转换为 profileId:modelId 字符串
 const summaryModelValue = computed({
@@ -165,82 +178,114 @@ const handleSavePrompt = () => {
     ref="containerRef"
     :class="{ 'is-compact': isCompact }"
   >
-    <el-form label-position="top" :disabled="disabled">
+    <el-form label-position="top" :disabled="disabled" size="small">
       <!-- 基础开关 -->
       <div class="config-group">
         <div class="switches-grid">
           <div class="switch-group">
             <div class="switch-row">
-              <el-switch v-model="config.enabled" />
+              <el-switch v-model="config.enabled" aria-label="启用上下文压缩" />
               <div class="switch-label">
                 <span class="label-text">启用上下文压缩</span>
               </div>
             </div>
             <div class="form-helper">
-              开启后，系统将根据策略自动或手动将历史消息压缩为摘要，以节省 Token
-              并保持上下文连贯。
+              将较早的历史整理为摘要，供后续对话使用。
             </div>
           </div>
 
           <div class="switch-group" v-if="config.enabled">
             <div class="switch-row">
-              <el-switch v-model="config.autoTrigger" />
+              <el-switch
+                v-model="config.autoTrigger"
+                aria-label="自动触发压缩"
+              />
               <div class="switch-label">
                 <span class="label-text">自动触发压缩</span>
               </div>
             </div>
             <div class="form-helper">
-              当达到触发阈值时，自动在发送消息前执行压缩。
+              达到阈值时自动压缩，工具连续执行时也会检查。
             </div>
           </div>
         </div>
       </div>
 
       <template v-if="config.enabled">
-        <el-divider />
-
-        <div class="config-group">
-          <el-form-item label="压缩计数方式" class="count-unit-setting">
-            <el-radio-group v-model="countUnit">
-              <el-radio-button value="message">按消息条数</el-radio-button>
-              <el-radio-button value="user-turn">按用户回合</el-radio-button>
-            </el-radio-group>
-            <div class="form-helper">
-              {{
-                countsUserTurns
-                  ? "每条用户消息开启一个回合，包含后续助手回复和工具结果，压缩时保留完整回合。"
-                  : "用户消息、助手回复和工具结果各计一条。"
-              }}
-              两种方式分别保存数量设置。
-            </div>
-          </el-form-item>
-        </div>
-
         <!-- 触发条件 -->
-        <div class="config-group">
-          <div class="group-title">触发条件</div>
+        <div
+          v-if="config.autoTrigger !== false"
+          class="config-group section-group"
+        >
+          <div class="group-title">自动压缩条件</div>
 
           <el-form-item label="触发模式">
-            <el-radio-group v-model="config.triggerMode">
-              <el-radio-button value="token">Token 阈值</el-radio-button>
-              <el-radio-button value="count">{{ countLabel }}</el-radio-button>
-              <el-radio-button value="both">两者结合</el-radio-button>
-            </el-radio-group>
+            <el-select
+              :model-value="config.triggerMode ?? 'token'"
+              aria-label="压缩触发模式"
+              @update:model-value="config.triggerMode = $event"
+            >
+              <el-option label="上下文占用" value="token" />
+              <el-option :label="countLabel" value="count" />
+              <el-option label="任一条件达到" value="both" />
+            </el-select>
           </el-form-item>
 
-          <div class="threshold-inputs">
+          <div
+            class="threshold-inputs"
+            :class="{
+              'token-only': (config.triggerMode ?? 'token') === 'token',
+            }"
+          >
             <el-form-item
               v-if="['token', 'both'].includes(config.triggerMode || 'token')"
-              label="Token 阈值"
+              label="上下文触发阈值"
+              class="token-threshold-setting"
             >
-              <el-input-number
-                v-model="config.tokenThreshold"
-                :min="1000"
-                :step="100"
-                style="width: 100%"
-                placeholder="默认: 80000"
-              />
-              <div class="form-helper">当上下文 Token 超过此值时触发</div>
+              <el-radio-group
+                v-model="tokenThresholdMode"
+                aria-label="Token 阈值单位"
+              >
+                <el-radio-button value="percentage">百分比</el-radio-button>
+                <el-radio-button value="absolute">固定 Token</el-radio-button>
+              </el-radio-group>
+              <div class="threshold-value">
+                <el-input-number
+                  v-if="tokenThresholdMode === 'percentage'"
+                  :model-value="config.tokenThresholdPercent ?? 80"
+                  aria-label="上下文触发百分比"
+                  :min="1"
+                  :max="100"
+                  :precision="0"
+                  :step="5"
+                  controls-position="right"
+                  @update:model-value="
+                    config.tokenThresholdPercent = $event ?? 80
+                  "
+                />
+                <el-input-number
+                  v-else
+                  :model-value="config.tokenThreshold ?? 80000"
+                  aria-label="上下文触发 Token 数"
+                  :min="1"
+                  :precision="0"
+                  :step="1000"
+                  controls-position="right"
+                  @update:model-value="config.tokenThreshold = $event ?? 80000"
+                />
+                <span class="threshold-unit">{{
+                  tokenThresholdMode === "percentage" ? "%" : "Token"
+                }}</span>
+              </div>
+              <div
+                class="form-helper"
+                v-if="tokenThresholdMode === 'percentage'"
+              >
+                按当前生效的上下文上限计算，约
+                {{ resolvedTokenThreshold.toLocaleString() }}
+                Token。切换模型或调整上限时自动更新。
+              </div>
+              <div class="form-helper" v-else>上下文占用超过此值时触发。</div>
             </el-form-item>
 
             <el-form-item
@@ -249,7 +294,9 @@ const handleSavePrompt = () => {
             >
               <el-input-number
                 v-model="config.countThreshold"
-                :min="countsUserTurns ? 1 : 10"
+                :min="1"
+                :precision="0"
+                controls-position="right"
                 :step="countsUserTurns ? 1 : 5"
                 style="width: 100%"
                 placeholder="默认: 50"
@@ -264,7 +311,9 @@ const handleSavePrompt = () => {
             >
               <el-input-number
                 v-model="config.minHistoryCount"
-                :min="countsUserTurns ? 1 : 5"
+                :min="1"
+                :precision="0"
+                controls-position="right"
                 :step="1"
                 style="width: 100%"
                 placeholder="默认: 15"
@@ -278,11 +327,22 @@ const handleSavePrompt = () => {
           </div>
         </div>
 
-        <el-divider />
-
         <!-- 压缩范围 -->
-        <div class="config-group">
-          <div class="group-title">压缩范围</div>
+        <div class="config-group section-group">
+          <div class="group-title">保留与压缩范围</div>
+          <el-form-item label="计数单位" class="count-unit-setting">
+            <el-radio-group v-model="countUnit" aria-label="压缩计数单位">
+              <el-radio-button value="message">消息条数</el-radio-button>
+              <el-radio-button value="user-turn">用户回合</el-radio-button>
+            </el-radio-group>
+            <div class="form-helper">
+              {{
+                countsUserTurns
+                  ? "一个回合包含用户消息及后续助手回复、工具结果，压缩时保留完整回合。"
+                  : "用户消息、助手回复和工具结果各计一条。"
+              }}
+            </div>
+          </el-form-item>
           <div class="two-col">
             <el-form-item
               :label="countsUserTurns ? '保护最近回合' : '保护最近消息'"
@@ -290,12 +350,15 @@ const handleSavePrompt = () => {
               <el-input-number
                 v-model="config.protectRecentCount"
                 :min="0"
+                :precision="0"
+                controls-position="right"
                 :step="1"
                 style="width: 100%"
                 placeholder="默认: 10"
               />
               <div class="form-helper">
-                保留最近的 N {{ countDescription }}，维持对话连贯。
+                最近 {{ config.protectRecentCount ?? 10 }}
+                {{ countDescription }}保持原文。
               </div>
             </el-form-item>
 
@@ -305,164 +368,170 @@ const handleSavePrompt = () => {
               <el-input-number
                 v-model="config.compressCount"
                 :min="1"
+                :precision="0"
+                controls-position="right"
                 :step="1"
                 style="width: 100%"
                 placeholder="默认: 20"
               />
               <div class="form-helper">
-                每次最多将最早的 N
-                {{ countDescription }}合并为摘要，已有摘要随新内容续写。
+                每次最多整理 {{ config.compressCount ?? 20 }}
+                {{ countDescription }}，从最早历史开始。
               </div>
             </el-form-item>
           </div>
         </div>
 
-        <el-divider />
-
         <!-- 摘要生成 -->
-        <div class="config-group">
+        <div class="config-group section-group">
           <div class="group-title">摘要生成</div>
 
-          <div class="settings-grid">
-            <el-form-item label="摘要节点角色">
-              <el-select
-                v-model="config.summaryRole"
-                placeholder="默认: System"
-                style="width: 100%"
-              >
-                <el-option label="System (系统)" value="system" />
-                <el-option label="Assistant (助手)" value="assistant" />
-                <el-option label="User (用户)" value="user" />
-              </el-select>
-              <div class="form-helper">
-                压缩后的摘要节点将以什么角色插入对话历史
-              </div>
-            </el-form-item>
-
-            <el-form-item label="摘要生成模型">
-              <LlmModelSelector
-                v-model="summaryModelValue"
-                :disabled="disabled"
-              />
-              <div class="form-helper">
-                指定用于生成摘要的模型，留空则使用当前对话模型
-              </div>
-            </el-form-item>
-
-            <el-form-item label="摘要生成温度">
-              <el-slider
-                v-model="config.summaryTemperature"
-                class="compact-slider"
-                :min="0"
-                :max="1"
-                :step="0.1"
-                show-input
-                :input-size="'small'"
-              />
-              <div class="form-helper">
-                控制摘要生成的随机性，建议保持较低值以获得稳定的结果。
-              </div>
-            </el-form-item>
-
-            <el-form-item label="摘要最大 Token 数">
-              <el-input-number
-                v-model="config.summaryMaxTokens"
-                :min="100"
-                :max="OUTPUT_TOKEN_INPUT_MAX"
-                :step="100"
-                style="width: 100%"
-              />
-              <div class="form-helper">
-                限制生成摘要的最大长度，防止内容被截断。
-              </div>
-            </el-form-item>
-          </div>
-
-          <el-form-item>
-            <template #label>
-              <div class="label-with-action">
-                <div class="label-left">
-                  <span>摘要提示词模板 (初始)</span>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    @click="fillBuiltInPrompt('summaryPrompt')"
-                    style="margin-left: 8px; font-weight: normal"
-                  >
-                    填充默认
-                  </el-button>
-                </div>
-                <el-tooltip content="全屏编辑" placement="top">
-                  <el-button
-                    link
-                    type="primary"
-                    :icon="Maximize2"
-                    @click="openPromptEditor('summaryPrompt')"
-                  />
-                </el-tooltip>
-              </div>
-            </template>
-            <el-input
-              v-model="config.summaryPrompt"
-              type="textarea"
-              :rows="4"
-              placeholder="留空使用内置默认提示词，可输入自定义模板..."
+          <el-form-item label="摘要模型">
+            <LlmModelSelector
+              v-model="summaryModelValue"
+              :disabled="disabled"
             />
-            <div class="form-helper">
-              用于首次压缩。留空则使用内置默认提示词。使用
-              <code>{context}</code> 代表对话内容。
-            </div>
+            <div class="form-helper">留空跟随当前对话模型。</div>
           </el-form-item>
 
-          <el-form-item>
-            <template #label>
-              <div class="label-with-action">
-                <div class="label-left">
-                  <span>摘要提示词模板 (续写)</span>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    @click="fillBuiltInPrompt('continueSummaryPrompt')"
-                    style="margin-left: 8px; font-weight: normal"
+          <el-collapse v-model="advancedExpanded" class="summary-advanced">
+            <el-collapse-item title="摘要参数与提示词" name="advanced">
+              <div class="settings-grid">
+                <el-form-item label="摘要节点角色">
+                  <el-select
+                    v-model="config.summaryRole"
+                    placeholder="默认: System"
+                    style="width: 100%"
                   >
-                    填充默认
-                  </el-button>
-                </div>
-                <el-tooltip content="全屏编辑" placement="top">
-                  <el-button
-                    link
-                    type="primary"
-                    :icon="Maximize2"
-                    @click="openPromptEditor('continueSummaryPrompt')"
-                  />
-                </el-tooltip>
-              </div>
-            </template>
-            <el-input
-              v-model="config.continueSummaryPrompt"
-              type="textarea"
-              :rows="4"
-              placeholder="留空使用内置默认提示词，可输入自定义模板..."
-            />
-            <div class="form-helper">
-              用于在已有摘要基础上追加。留空则使用内置默认提示词。使用
-              <code>{previous_summary}</code> 代表旧摘要，<code>{context}</code>
-              代表新内容。
-            </div>
-          </el-form-item>
+                    <el-option label="System (系统)" value="system" />
+                    <el-option label="Assistant (助手)" value="assistant" />
+                    <el-option label="User (用户)" value="user" />
+                  </el-select>
+                  <div class="form-helper">
+                    压缩后的摘要节点将以什么角色插入对话历史
+                  </div>
+                </el-form-item>
 
-          <div class="prompt-actions">
-            <el-button
-              link
-              type="primary"
-              size="small"
-              @click="fillBuiltInPrompt"
-            >
-              填充所有内置默认提示词
-            </el-button>
-          </div>
+                <el-form-item label="摘要生成温度">
+                  <el-slider
+                    v-model="config.summaryTemperature"
+                    class="compact-slider"
+                    :min="0"
+                    :max="1"
+                    :step="0.1"
+                    show-input
+                    :input-size="'small'"
+                  />
+                  <div class="form-helper">
+                    控制摘要生成的随机性，建议保持较低值以获得稳定的结果。
+                  </div>
+                </el-form-item>
+
+                <el-form-item label="摘要最大 Token 数">
+                  <el-input-number
+                    v-model="config.summaryMaxTokens"
+                    :min="100"
+                    :precision="0"
+                    controls-position="right"
+                    :max="OUTPUT_TOKEN_INPUT_MAX"
+                    :step="100"
+                    style="width: 100%"
+                  />
+                  <div class="form-helper">
+                    限制生成摘要的最大长度，防止内容被截断。
+                  </div>
+                </el-form-item>
+              </div>
+
+              <el-form-item>
+                <template #label>
+                  <div class="label-with-action">
+                    <div class="label-left">
+                      <span>摘要提示词模板 (初始)</span>
+                      <el-button
+                        link
+                        type="primary"
+                        size="small"
+                        @click="fillBuiltInPrompt('summaryPrompt')"
+                        style="margin-left: 8px; font-weight: normal"
+                      >
+                        填充默认
+                      </el-button>
+                    </div>
+                    <el-tooltip content="全屏编辑" placement="top">
+                      <el-button
+                        link
+                        type="primary"
+                        :icon="Maximize2"
+                        @click="openPromptEditor('summaryPrompt')"
+                      />
+                    </el-tooltip>
+                  </div>
+                </template>
+                <el-input
+                  v-model="config.summaryPrompt"
+                  type="textarea"
+                  :rows="4"
+                  placeholder="留空使用内置默认提示词，可输入自定义模板..."
+                />
+                <div class="form-helper">
+                  用于首次压缩。留空则使用内置默认提示词。使用
+                  <code>{context}</code> 代表对话内容。
+                </div>
+              </el-form-item>
+
+              <el-form-item>
+                <template #label>
+                  <div class="label-with-action">
+                    <div class="label-left">
+                      <span>摘要提示词模板 (续写)</span>
+                      <el-button
+                        link
+                        type="primary"
+                        size="small"
+                        @click="fillBuiltInPrompt('continueSummaryPrompt')"
+                        style="margin-left: 8px; font-weight: normal"
+                      >
+                        填充默认
+                      </el-button>
+                    </div>
+                    <el-tooltip content="全屏编辑" placement="top">
+                      <el-button
+                        link
+                        type="primary"
+                        :icon="Maximize2"
+                        @click="openPromptEditor('continueSummaryPrompt')"
+                      />
+                    </el-tooltip>
+                  </div>
+                </template>
+                <el-input
+                  v-model="config.continueSummaryPrompt"
+                  type="textarea"
+                  :rows="4"
+                  placeholder="留空使用内置默认提示词，可输入自定义模板..."
+                />
+                <div class="form-helper">
+                  用于在已有摘要基础上追加。留空则使用内置默认提示词。使用
+                  <code>{previous_summary}</code> 代表旧摘要，<code
+                    >{context}</code
+                  >
+                  代表新内容。
+                </div>
+              </el-form-item>
+
+              <div class="prompt-actions">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  @click="fillBuiltInPrompt"
+                >
+                  填充所有内置默认提示词
+                </el-button>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
         </div>
       </template>
     </el-form>
@@ -515,14 +584,19 @@ const handleSavePrompt = () => {
 
 <style scoped>
 .context-compression-config-panel {
-  padding: 4px;
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
 
 .config-group {
-  margin-bottom: 12px;
   box-sizing: border-box;
+}
+
+.section-group {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color-light);
 }
 
 .group-title {
@@ -534,14 +608,14 @@ const handleSavePrompt = () => {
 
 .switches-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px 24px;
-  margin-bottom: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
 .switch-row {
   display: flex;
-  justify-content: flex-start;
+  flex-direction: row-reverse;
+  justify-content: space-between;
   align-items: center;
   padding: 4px 0;
   gap: 8px;
@@ -559,27 +633,77 @@ const handleSavePrompt = () => {
 }
 
 .threshold-inputs,
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px 24px;
-}
-
+.settings-grid,
 .two-col {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
 }
-.context-compression-config-panel.is-compact .switches-grid,
 .context-compression-config-panel.is-compact .threshold-inputs,
 .context-compression-config-panel.is-compact .settings-grid,
 .context-compression-config-panel.is-compact .two-col {
   grid-template-columns: 1fr;
 }
 
-.context-compression-config-panel.is-compact .switch-row {
-  flex-direction: row-reverse;
-  justify-content: space-between;
+.token-threshold-setting {
+  grid-column: 1 / -1;
+}
+
+.threshold-inputs.token-only > :last-child {
+  grid-column: 1 / -1;
+}
+
+.threshold-value {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.threshold-value .el-input-number {
+  flex: 1;
+  min-width: 0;
+}
+
+.threshold-unit {
+  min-width: 36px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+
+.summary-advanced {
+  border: 0;
+  --el-collapse-header-bg-color: transparent;
+  --el-collapse-content-bg-color: transparent;
+}
+
+.summary-advanced :deep(.el-collapse-item__header) {
+  height: 36px;
+  color: var(--text-color-secondary);
+  border: 0;
+}
+
+.summary-advanced :deep(.el-collapse-item__wrap) {
+  border: 0;
+}
+
+.summary-advanced :deep(.el-collapse-item__content) {
+  padding: 12px 0 0;
+}
+
+:deep(.el-form-item) {
+  min-width: 0;
+  margin-bottom: 12px;
+}
+
+:deep(.el-form-item__label) {
+  line-height: 20px;
+  margin-bottom: 6px;
+}
+
+:deep(.el-select) {
+  width: 100%;
 }
 
 .prompt-actions {
@@ -603,6 +727,7 @@ const handleSavePrompt = () => {
 .label-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .dialog-footer {
@@ -637,6 +762,7 @@ const handleSavePrompt = () => {
 }
 
 .form-helper {
+  width: 100%;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   margin-top: 4px;

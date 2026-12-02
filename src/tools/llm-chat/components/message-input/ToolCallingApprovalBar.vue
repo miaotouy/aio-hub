@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
+import ApprovalRequestDetails from "./ApprovalRequestDetails.vue";
 import { useSessionTaskApprovals } from "../../composables/chat/useSessionTaskApprovals";
 import { computed, ref, watch } from "vue";
 import {
@@ -247,12 +248,21 @@ const handleRejectAll = () =>
           >
         </div>
         <div class="header-actions">
-          <el-button-group size="small">
-            <el-button type="primary" plain @click="handleApproveAll">
+          <el-button-group v-if="hasRequests" size="small">
+            <el-button
+              type="primary"
+              plain
+              :disabled="backend.busy.size > 0"
+              @click="handleApproveAll"
+            >
               <template #icon><Play :size="14" /></template>
               全部允许
             </el-button>
-            <el-button type="danger" plain @click="handleRejectAll">
+            <el-button
+              plain
+              :disabled="backend.busy.size > 0"
+              @click="handleRejectAll"
+            >
               <template #icon><X :size="14" /></template>
               全部拒绝
             </el-button>
@@ -285,7 +295,7 @@ const handleRejectAll = () =>
         </div>
       </div>
 
-      <div v-if="backend.loadFailed.value" role="alert">
+      <div v-if="backend.loadFailed.value" class="load-error" role="alert">
         读取待审批请求失败
         <el-button link @click="backend.refresh">重试</el-button>
       </div>
@@ -383,6 +393,54 @@ const handleRejectAll = () =>
               >
                 {{ item.request.validation.reason || "解析或验证错误" }}
               </div>
+              <div class="item-actions">
+                <el-tooltip
+                  v-if="item.request.validation?.isValid === false"
+                  content="该工具调用可能存在错误，是否仍要尝试执行？"
+                  placement="top"
+                >
+                  <el-button
+                    size="small"
+                    plain
+                    type="warning"
+                    aria-label="允许"
+                    :disabled="backend.busy.has(item.id)"
+                    data-testid="approval-allow"
+                    @click="handleApprove(item.id)"
+                  >
+                    <template #icon><Play :size="12" /></template>
+                    允许
+                  </el-button>
+                </el-tooltip>
+                <el-tooltip v-else content="允许" placement="top">
+                  <el-button
+                    size="small"
+                    plain
+                    type="primary"
+                    aria-label="允许"
+                    :disabled="backend.busy.has(item.id)"
+                    data-testid="approval-allow"
+                    @click="handleApprove(item.id)"
+                  >
+                    <template #icon><Play :size="12" /></template>
+                    允许
+                  </el-button>
+                </el-tooltip>
+
+                <el-tooltip content="拒绝" placement="top">
+                  <el-button
+                    size="small"
+                    plain
+                    aria-label="拒绝"
+                    :disabled="backend.busy.has(item.id)"
+                    data-testid="approval-reject"
+                    @click="handleReject(item.id)"
+                  >
+                    <template #icon><X :size="12" /></template>
+                    拒绝
+                  </el-button>
+                </el-tooltip>
+              </div>
             </div>
             <template
               v-if="
@@ -403,26 +461,14 @@ const handleRejectAll = () =>
                 :candidate-id="item.request.args.candidateId"
               />
             </template>
-            <details v-else-if="'approval' in item">
-              <summary>请求详情</summary>
-              <pre>{{
-                JSON.stringify(
-                  item.approval.details.args ?? item.approval.details,
-                  null,
-                  2
-                )
-              }}</pre>
-            </details>
-            <div class="item-args" v-else-if="item.request.args">
-              <ChevronRight :size="12" />
-              <span class="args-preview">
-                {{
-                  Object.entries(item.request.args)
-                    .map(([k, v]) => `${k}: ${v}`)
-                    .join(", ")
-                }}
-              </span>
-            </div>
+            <ApprovalRequestDetails
+              v-else
+              :details="
+                'approval' in item
+                  ? item.approval.details
+                  : (item.request.nativeArgs ?? item.request.args)
+              "
+            />
             <!-- 可折叠仲裁证据面板（§3.1） -->
             <button
               v-if="getPresentation(item.request.requestId)"
@@ -517,52 +563,6 @@ const handleRejectAll = () =>
               {{ formatApprovalWait(item.expiresAt) }}
             </div>
           </div>
-          <div class="item-actions">
-            <el-tooltip
-              v-if="item.request.validation?.isValid === false"
-              content="该工具调用可能存在错误，是否仍要尝试执行？"
-              placement="top"
-            >
-              <el-button
-                size="small"
-                circle
-                type="warning"
-                aria-label="允许"
-                :disabled="backend.busy.has(item.id)"
-                data-testid="approval-allow"
-                @click="handleApprove(item.id)"
-              >
-                <template #icon><Play :size="12" /></template>
-              </el-button>
-            </el-tooltip>
-            <el-tooltip v-else content="允许" placement="top">
-              <el-button
-                size="small"
-                circle
-                type="primary"
-                aria-label="允许"
-                :disabled="backend.busy.has(item.id)"
-                data-testid="approval-allow"
-                @click="handleApprove(item.id)"
-              >
-                <template #icon><Play :size="12" /></template>
-              </el-button>
-            </el-tooltip>
-
-            <el-tooltip content="拒绝" placement="top">
-              <el-button
-                size="small"
-                circle
-                type="danger"
-                aria-label="拒绝"
-                :disabled="backend.busy.has(item.id)"
-                data-testid="approval-reject"
-                @click="handleReject(item.id)"
-              >
-                <template #icon><X :size="12" /></template>
-              </el-button>
-            </el-tooltip>
-          </div>
         </div>
       </div>
 
@@ -586,13 +586,11 @@ const handleRejectAll = () =>
 .tool-approval-bar {
   margin: 0 8px 12px;
   padding: 14px;
-  background-color: var(--card-bg);
+  background-color: color-mix(in srgb, var(--card-bg) 94%, var(--el-bg-color));
   backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid rgba(var(--el-color-primary-rgb), 0.3);
-  border-radius: 14px;
-  box-shadow:
-    0 8px 24px -4px rgba(0, 0, 0, 0.1),
-    var(--el-box-shadow-light);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: var(--el-box-shadow-light);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -606,12 +604,13 @@ const handleRejectAll = () =>
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -630,43 +629,31 @@ const handleRejectAll = () =>
 .header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .security-icon {
   color: var(--el-color-primary);
-  filter: drop-shadow(0 0 4px rgba(var(--el-color-primary-rgb), 0.4));
 }
 
 .header-title {
-  font-weight: 700;
-  font-size: 15px;
+  font-weight: 600;
+  font-size: 14px;
   color: var(--text-color-primary);
-  letter-spacing: 0.5px;
 }
 
 .request-count {
   font-size: 11px;
   font-weight: 600;
-  color: var(--el-color-primary);
-  background: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.15)
-  );
-  padding: 2px 10px;
-  border-radius: 20px;
-  border: 1px solid rgba(var(--el-color-primary-rgb), 0.1);
+  color: var(--text-color-secondary);
 }
 
-.item-info pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .request-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: min(40vh, 420px);
+  max-height: min(45vh, 480px);
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -690,12 +677,11 @@ const handleRejectAll = () =>
 }
 
 .request-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+  display: block;
+  flex-shrink: 0;
   padding: 10px 12px;
-  background: rgba(var(--el-fill-color-rgb), calc(var(--card-opacity) * 0.3));
-  border-radius: 10px;
+  background: var(--el-fill-color-blank);
+  border-radius: 8px;
   border: var(--border-width) solid var(--border-color);
   transition:
     border-color 0.2s ease,
@@ -706,28 +692,12 @@ const handleRejectAll = () =>
   overflow: hidden;
 }
 
-/* 状态侧边条 */
-.request-item::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--el-color-primary);
-  opacity: 0.8;
-}
-
-.request-item:has(.is-invalid)::after {
-  background: var(--el-color-danger);
+.request-item:has(.is-invalid) {
+  border-color: var(--el-color-danger);
 }
 
 .request-item:hover {
   border-color: rgba(var(--el-color-primary-rgb), 0.4);
-  background: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.05)
-  );
 }
 
 .item-info {
@@ -741,8 +711,9 @@ const handleRejectAll = () =>
 .item-main {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .tool-tag {
@@ -750,12 +721,16 @@ const handleRejectAll = () =>
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+
+.tool-tag > svg {
+  flex-shrink: 0;
   color: var(--el-color-primary);
-  white-space: nowrap;
-  background: rgba(var(--el-color-primary-rgb), 0.1);
-  padding: 2px 8px;
-  border-radius: 6px;
 }
 
 .tool-tag.is-invalid {
@@ -783,27 +758,6 @@ const handleRejectAll = () =>
   white-space: nowrap;
 }
 
-.item-args {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-color-secondary);
-  min-width: 0;
-  flex: 1;
-  opacity: 0.85;
-}
-
-.args-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-family-mono);
-  background: rgba(var(--el-fill-color-rgb), 0.5);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-
 .approval-countdown {
   width: fit-content;
   font-size: 11px;
@@ -820,7 +774,8 @@ const handleRejectAll = () =>
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 4px;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  line-height: 1.5;
   background-color: rgba(
     var(--el-color-warning-rgb),
     calc(var(--card-opacity) * 0.15)
@@ -931,20 +886,44 @@ const handleRejectAll = () =>
 
 .item-actions {
   display: flex;
-  gap: 8px;
-  margin-left: 16px;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.item-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.item-actions :deep(.el-button) {
+  padding: 5px 8px;
 }
 
 .bar-footer {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 0 2px;
   font-size: 11px;
   color: var(--text-color-secondary);
-  background: rgba(var(--el-fill-color-rgb), calc(var(--card-opacity) * 0.2));
-  border-radius: 8px;
-  border: 1px dashed var(--border-color);
+  line-height: 1.5;
+}
+
+.bar-footer > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.load-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-up-enter-active,
+  .slide-up-leave-active {
+    transition: none;
+  }
 }
 
 /* 动画 */

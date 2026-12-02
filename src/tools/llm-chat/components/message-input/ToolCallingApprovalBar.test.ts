@@ -192,7 +192,7 @@ it("reviews a parallel canvas batch in the same bar and bulk settles only the di
   await flushPromises();
   expect(view.findAll('[data-testid="approval-request-item"]')).toHaveLength(6);
   await view
-    .get('[data-request-id="approval-view.js"] button')
+    .get('[data-request-id="approval-view.js"] button[aria-expanded]')
     .trigger("click");
   expect(view.get("output").text()).toBe("view.js");
   await view
@@ -209,4 +209,55 @@ it("reviews a parallel canvas batch in the same bar and bulk settles only the di
     }))
   );
   expect(view.find('[data-request-id="approval-later"]').exists()).toBe(true);
+});
+
+it("exposes the resolved program and full script from a backend permission request", async () => {
+  const details = {
+    executable: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    shell: "pwsh",
+    script: "Get-ChildItem\nWrite-Output '<check>'",
+    cwd: "E:\\workspace",
+    args: ["-NoProfile", "-Command", "Get-ChildItem\nWrite-Output '<check>'"],
+  };
+  fixture.listApprovals.mockResolvedValue([
+    {
+      id: "process-task",
+      toolId: "process",
+      method: "shell",
+      owner: { sessionId: "current" },
+      approval: {
+        id: "process-approval",
+        title: "运行本机 Shell 脚本",
+        status: "pending",
+        details,
+      },
+    },
+  ]);
+  const view = open();
+  await flushPromises();
+  const request = view.get('[data-request-id="process-approval"]');
+  expect(request.get("summary code").text()).toBe(
+    "Get-ChildItem Write-Output '<check>'"
+  );
+  expect(request.get(".command-content").text()).toBe(details.script);
+  expect(request.findAll("dd code").map((row) => row.text())).toEqual([
+    details.executable,
+    details.shell,
+    details.cwd,
+  ]);
+  expect(JSON.parse(request.get(".raw-details pre").text())).toEqual(details);
+});
+
+it("retains structured native arguments and complete nested values when reviewing a window request", () => {
+  const nativeArgs = {
+    target: { path: "reports/example.json" },
+    entries: [1, 2],
+  };
+  fixture.pendingRequests[0].request.nativeArgs = nativeArgs;
+  const view = open();
+  const request = view.get('[data-request-id="request-local"]');
+  expect(request.get("summary code").text()).toContain(
+    JSON.stringify(nativeArgs.target)
+  );
+  expect(JSON.parse(request.get("pre").text())).toEqual(nativeArgs);
 });

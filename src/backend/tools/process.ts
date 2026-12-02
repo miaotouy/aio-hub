@@ -401,29 +401,42 @@ export function createProcessTool(
         }
         const launch = current?.launch ?? fresh!.launch;
         const cwd = current?.cwd ?? launch.cwd;
-        await context.requestApproval(
-          {
-            kind: "permission",
-            title:
-              action === "reset"
-                ? "重置会话 Shell 并执行脚本"
-                : "运行会话 Shell 脚本",
-            details: {
-              executable: launch.executable,
-              args: [],
-              shell: launch.shell,
-              script,
-              cwd,
-              timeoutMs,
-              maxOutputBytes,
-              permission: current
-                ? "脚本将沿用此聊天的 Shell 环境，包括已有变量、函数和目录，并使用当前系统账户权限。"
-                : "脚本将在此聊天的新 Shell 环境中运行，使用当前系统账户权限。",
+        const decision = processDecision(context.processPermissions, {
+          method: "shell",
+          executable: launch.executable,
+          shell: launch.shell,
+          script,
+          cwd,
+        });
+        if (decision === "deny")
+          throw new ToolRuntimeError(
+            "PROCESS_RULE_DENIED",
+            "此命令被智能体的进程规则拒绝"
+          );
+        if (decision !== "allow")
+          await context.requestApproval(
+            {
+              kind: "permission",
+              title:
+                action === "reset"
+                  ? "重置会话 Shell 并执行脚本"
+                  : "运行会话 Shell 脚本",
+              details: {
+                executable: launch.executable,
+                args: [],
+                shell: launch.shell,
+                script,
+                cwd,
+                timeoutMs,
+                maxOutputBytes,
+                permission: current
+                  ? "脚本将沿用此聊天的 Shell 环境，包括已有变量、函数和目录，并使用当前系统账户权限。"
+                  : "脚本将在此聊天的新 Shell 环境中运行，使用当前系统账户权限。",
+              },
             },
-          },
-          signal,
-          true
-        );
+            signal,
+            decision === "manual"
+          );
         signal.throwIfAborted();
         if (fresh) {
           await prepareTarget(
@@ -510,7 +523,7 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "显式启用后，仅当前智能体聊天可用。使用 Windows PowerShell 或 pwsh，保留目录、变量和函数；脚本串行执行并逐次人工确认。run 执行脚本（默认），reset 在新环境执行，status 查看目录，close 结束会话。请提交能自行结束的命令，避免交互输入和后台作业。",
+            "显式启用后，仅当前智能体聊天可用。使用 Windows PowerShell 或 pwsh，保留目录、变量和函数；脚本串行执行，遵循智能体的进程权限与审批设置。run 执行脚本（默认），reset 在新环境执行，status 查看目录，close 结束会话。请提交能自行结束的命令，避免交互输入和后台作业。",
           parameters: [
             { name: "action", type: "string" },
             {

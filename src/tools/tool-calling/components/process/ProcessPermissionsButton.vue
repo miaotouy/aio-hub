@@ -32,7 +32,7 @@ const modeDescription = computed(
       confirm: "每条本机命令都由你确认。",
       rules:
         "优先应用拒绝规则；其他规则优先匹配指定目录。同范围的询问优先于允许，未命中时沿用人工或 AI 审批设置。",
-      full: "已启用的进程方法直接运行命令，保留显式拒绝规则。",
+      full: "已启用的程序、脚本和会话 Shell 直接运行命令，保留显式拒绝规则。",
     })[mode.value]
 );
 function newDraft(rule?: ProcessRule, index = -1) {

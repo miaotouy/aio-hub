@@ -3,6 +3,7 @@
 
 import {
   bunSnippetMethod,
+  sessionShellMethod,
   shellKinds,
   type ShellKind,
 } from "./process-settings";
@@ -126,8 +127,8 @@ export function ruleFromProcessApproval(
 ): ProcessRule | undefined {
   const { executable, cwd, shell, script, args } = details;
   const rule =
-    method === "shell"
-      ? { method, executable, cwd, shell, script, action }
+    method === "shell" || method === sessionShellMethod
+      ? { method: "shell" as const, executable, cwd, shell, script, action }
       : {
           method: method === bunSnippetMethod ? "run" : method,
           executable,

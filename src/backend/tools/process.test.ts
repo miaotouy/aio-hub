@@ -16,7 +16,10 @@ import {
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { ProcessPermissions } from "../../shared/runtime/process-permissions";
 import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
-import { ProcessExecutionService } from "../../background-runtime/host/process-execution";
+import {
+  ProcessExecutionService,
+  executionEnvironment,
+} from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
 
@@ -411,6 +414,164 @@ it("requires explicit session opt-in and trusted chat provenance even with a sav
 });
 
 it.skipIf(process.platform !== "win32")(
+  "runs session commands with full access, honors denies in the current directory, and remembers shell rules",
+  async () => {
+    const agent = fixture.saveAgent({
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        enabled: true,
+        toolToggles: { process: true },
+        methodToggles: { process_shell_session: true },
+      },
+    });
+    const submit = (script: string, action = "run") =>
+      fixture.runtime.submitOwnedAgent(
+        {
+          operationId: crypto.randomUUID(),
+          toolId: "process",
+          method: sessionShellMethod,
+          args: { shell: "powershell", script, action },
+          agent: { id: agent.id },
+        },
+        {
+          kind: "chatGeneration",
+          sessionId: "session",
+          generationId: crypto.randomUUID(),
+        }
+      );
+    const work = path.join(root, "session workspace");
+    await fs.mkdir(work);
+    const executable = (
+      await new ProcessExecutionService().shell(
+        "powershell",
+        {},
+        executionEnvironment({})
+      )
+    ).executable;
+    const deniedScript =
+      "$FixtureLabel = 'blocked'; Write-Output $FixtureLabel";
+    await savePolicy(
+      agent.id,
+      {
+        mode: "full",
+        rules: [
+          {
+            method: "shell",
+            action: "deny",
+            executable,
+            shell: "powershell",
+            cwd: work,
+            script: deniedScript,
+          },
+        ],
+      },
+      true
+    );
+    const first = await submit(
+      `Set-Location -LiteralPath '${work.replace(/'/g, "''")}'; $FixtureLabel = 'ready'`
+    );
+    expect(await fixture.client.waitForTask(first.id)).toMatchObject({
+      status: "completed",
+      result: { cwd: work },
+    });
+    const blocked = await submit(deniedScript);
+    expect(await fixture.client.waitForTask(blocked.id)).toMatchObject({
+      error: { code: "PROCESS_RULE_DENIED" },
+    });
+    const reused = await submit("Write-Output $FixtureLabel");
+    expect(await fixture.client.waitForTask(reused.id)).toMatchObject({
+      status: "completed",
+      result: {
+        stdout: expect.stringMatching(/^ready\r?\n$/),
+        sessionState: "reused",
+      },
+    });
+    expect(await fixture.client.listApprovals()).toHaveLength(0);
+
+    await savePolicy(agent.id, { mode: "rules", rules: [] });
+    const script = "Write-Output $FixtureLabel";
+    const pending = await waiting(await submit(script));
+    expect(pending.approval).toMatchObject({
+      processRuleAgentId: agent.id,
+      details: { cwd: work, script },
+    });
+    await fixture.runtime.resolveApproval({
+      taskId: pending.id,
+      approvalId: pending.approval!.id,
+      decision: "approve",
+      rememberProcessRule: true,
+    });
+    await fixture.client.waitForTask(pending.id);
+    expect(
+      (await fixture.runtime.getProcessPermissions(agent.id)).permissions?.rules
+    ).toEqual([
+      {
+        method: "shell",
+        action: "allow",
+        executable,
+        shell: "powershell",
+        cwd: work,
+        script,
+      },
+    ]);
+    const remembered = await submit(script);
+    expect(await fixture.client.waitForTask(remembered.id)).toMatchObject({
+      status: "completed",
+    });
+    expect(await fixture.client.listApprovals()).toHaveLength(0);
+  }
+);
+
+it.skipIf(process.platform !== "win32").each(["shell", sessionShellMethod])(
+  "routes %s permission requests to AI review in rules mode",
+  async (method) => {
+    const agent = fixture.saveAgent({
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        enabled: true,
+        toolToggles: { process: true },
+        methodToggles: { process_shell_session: true },
+        decisionArbitration: {
+          ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+          enabled: true,
+          mode: "aggressive",
+        },
+      },
+    });
+    await savePolicy(agent.id, { mode: "rules", rules: [] });
+    const script = "Write-Output 'reviewed'";
+    const receipt = await fixture.runtime.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId: "process",
+        method,
+        args: { shell: "powershell", cwd: root, script },
+        agent: { id: agent.id },
+      },
+      {
+        kind: "chatGeneration",
+        sessionId: "session",
+        generationId: crypto.randomUUID(),
+      }
+    );
+    expect(await fixture.client.waitForTask(receipt.id)).toMatchObject({
+      status: "completed",
+      approval: { status: "approved" },
+    });
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(review.mock.calls[0]).toMatchObject([
+      {
+        prompt: {
+          kind: "permission",
+          details: { script, cwd: root, shell: "powershell" },
+        },
+      },
+      expect.any(AbortSignal),
+    ]);
+  }
+);
+
+it.skipIf(process.platform !== "win32")(
   "serializes approved commands within one chat, keeps directory and functions, and drops the environment on timeout or close",
   async () => {
     const agent = fixture.saveAgent({
@@ -425,7 +586,7 @@ it.skipIf(process.platform !== "win32")(
         },
       },
     });
-    await savePolicy(agent.id, { mode: "full", rules: [] }, true);
+    await savePolicy(agent.id, { mode: "confirm", rules: [] });
     const submit = (args: ToolArguments, sessionId = "session") =>
       fixture.runtime.submitOwnedAgent(
         {

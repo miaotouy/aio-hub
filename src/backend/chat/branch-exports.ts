@@ -412,7 +412,7 @@ export class BranchExports {
         (method) => ({
           ...(method !== "save" ? { kind: "query" as const } : {}),
           completionBound: true,
-          timeoutMs: 120000,
+          defaultTimeoutMs: 120000,
           summarizeRequest: () => null,
           ...(method === "save"
             ? {

@@ -22,6 +22,7 @@ import {
 } from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
+import { PowerShellSession } from "../../background-runtime/host/powershell-session";
 
 let root: string;
 let fixture: ReturnType<typeof createToolFixtureWithPolicy>;
@@ -52,6 +53,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await fixture.runtime.shutdown();
+  vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -87,6 +89,43 @@ const command = (executable: string, args: string[], cwd = root) => ({
   method: "run",
   args: { executable, args, cwd },
 });
+
+it.each(["run", "shell"])(
+  "uses explicit and default per-call timeouts for %s above the Agent fallback",
+  async (method) => {
+    const agent = fixture.saveAgent({
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        enabled: true,
+        timeout: 1000,
+        toolToggles: { process: true },
+      },
+    });
+    await savePolicy(agent.id, { mode: "full", rules: [] }, true);
+    const executable = await fs.realpath(process.execPath);
+    const base: ToolArguments =
+      method === "run" ? { executable, args: [] } : { script: "echo fixture" };
+    for (const requested of [120000, undefined]) {
+      const receipt = await fixture.runtime.submitAgent({
+        operationId: crypto.randomUUID(),
+        toolId: "process",
+        method,
+        args: {
+          ...base,
+          cwd: root,
+          ...(requested === undefined ? {} : { timeoutMs: requested }),
+        },
+        agent: { id: agent.id, expectedRevision: agent.repositoryRevision },
+      });
+      expect(await fixture.client.waitForTask(receipt.id)).toMatchObject({
+        status: "completed",
+      });
+      expect(run.mock.calls[run.mock.calls.length - 1]?.[2].timeoutMs).toBe(
+        requested ?? 60000
+      );
+    }
+  }
+);
 
 it("uses the selected tool workspace when cwd is omitted and rechecks it after approval", async () => {
   const executable = await fs.realpath(process.execPath);
@@ -574,10 +613,12 @@ it.skipIf(process.platform !== "win32").each(["shell", sessionShellMethod])(
 it.skipIf(process.platform !== "win32")(
   "serializes approved commands within one chat, keeps directory and functions, and drops the environment on timeout or close",
   async () => {
+    const sessionRun = vi.spyOn(PowerShellSession.prototype, "run");
     const agent = fixture.saveAgent({
       toolCallConfig: {
         ...DEFAULT_TOOL_CALL_CONFIG,
         enabled: true,
+        timeout: 50,
         toolToggles: { process: true },
         methodToggles: { process_shell_session: true },
         decisionArbitration: {
@@ -607,6 +648,7 @@ it.skipIf(process.platform !== "win32")(
     const work = path.join(root, "project with spaces");
     await fs.mkdir(work);
     const init = await submit({
+      timeoutMs: 120000,
       shell: "powershell",
       cwd: root,
       script: `Set-Location -LiteralPath '${work.replace(/'/g, "''")}'; $FixtureLabel='ready'; function Get-FixtureLabel { "build:$FixtureLabel" }`,
@@ -631,6 +673,7 @@ it.skipIf(process.platform !== "win32")(
     ).toBeUndefined();
     await approve(firstApproval);
     const nextApproval = await waiting(next);
+    expect(sessionRun.mock.calls[0][1]).toBe(120000);
     expect(nextApproval.approval).toMatchObject({
       phase: "manual",
       details: { cwd: work },
@@ -645,6 +688,7 @@ it.skipIf(process.platform !== "win32")(
         sessionState: "reused",
       },
     });
+    expect(sessionRun.mock.calls[1][1]).toBe(60000);
     const isolated = await submit({ action: "status" }, "other-chat");
     expect(await fixture.client.waitForTask(isolated.id)).toMatchObject({
       result: { state: "closed" },

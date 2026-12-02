@@ -38,6 +38,7 @@ export interface ToolCallContext {
   readonly chatSessionId?: string;
   readonly referenceMediaAssetIds?: readonly string[];
   readonly settings: Readonly<ToolArguments>;
+  /** Agent fallback for methods without their own default; domain timers use their own rules. */
   readonly timeoutMs?: number;
   readonly processPermissions?: import("../../shared/runtime/process-permissions").ProcessPermissions;
   /** Backend orchestration hook; covered by the invocation lease and cancellation. */
@@ -57,8 +58,12 @@ export interface ToolCallContext {
 }
 export interface ToolMethod {
   kind?: "query";
-  /** null keeps the lease cancellable while the service manages execution timeouts. */
-  timeoutMs?: number | null;
+  /** Domain ownership keeps the lease cancellable while the service manages execution timeouts. */
+  timeoutPolicy?: "runtime" | "domain";
+  /** Method default takes precedence over the Agent fallback. */
+  defaultTimeoutMs?: number;
+  /** Apply only when the method has an explicit execution limit. */
+  maxTimeoutMs?: number;
   /** Keep the invocation outcome attached until physical side effects and compensation have settled. */
   completionBound?: boolean;
   metadata: ToolMethodDescriptor;

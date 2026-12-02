@@ -40,7 +40,7 @@
 
 `tools.submitAgent` 在接受前检查绑定、方法开放和协议参数，并捕获全局设置与 Agent 预设。调用方提交 Agent ID，后台每次受理新调用时读取当前已保存配置，并为本次任务记录权限、预设和知识库范围。方法预算在审批等待时暂停，停用、取消和退出仍会结束租约。
 
-需审批的操作通过 `context.requestApproval(prompt, context.signal)` 等待后台结算。`tools.listApprovals` 返回待处理任务，`tools.resolveApproval` 按任务与审批标识处理。决策先落盘，再恢复调用；重启后待审批失效。方法可设置 `timeoutMs: null`，由领域执行器控制实际运行时限，同时保持取消和服务资源租约。
+需审批的操作通过 `context.requestApproval(prompt, context.signal)` 等待后台结算。`tools.listApprovals` 返回待处理任务，`tools.resolveApproval` 按任务与审批标识处理。决策先落盘，再恢复调用；重启后待审批失效。统一计时按方法 `defaultTimeoutMs`、Agent 默认调用超时、30 秒兜底的顺序选取预算，并应用方法 `maxTimeoutMs` 硬上限。方法可声明 `timeoutPolicy: "domain"`，由领域执行器控制实际运行时限，同时保持取消和服务资源租约。
 
 通用进程每次调用都确认主机权限。调用参数和工具设置均未指定目录时，使用「数据与存储」中的工具工作目录。进程使用精简环境。Windows 采用挂起入 Job 与所有者存活监视；POSIX 采用独立命令进程组与非阻塞存活通道，监督器在命令自然退出时及时结算。命令结束、取消、超时或 Bun 退出时回收所属资源。
 

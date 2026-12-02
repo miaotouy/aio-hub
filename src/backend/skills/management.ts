@@ -33,9 +33,9 @@ export function createSkillTools(
         ...((SKILL_QUERY_COMMANDS as readonly string[]).includes(command)
           ? { kind: "query" as const }
           : {}),
-        timeoutMs: (SKILL_QUERY_COMMANDS as readonly string[]).includes(command)
-          ? 120000
-          : null,
+        ...((SKILL_QUERY_COMMANDS as readonly string[]).includes(command)
+          ? { defaultTimeoutMs: 120000 }
+          : { timeoutPolicy: "domain" as const }),
         metadata: {
           name: command,
           parameters: [],

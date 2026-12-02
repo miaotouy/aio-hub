@@ -100,7 +100,8 @@ export function createProcessTool(
       name: "timeoutMs",
       type: "number",
       defaultValue: 60000,
-      description: "执行超时，100 至 3600000 毫秒；审批等待单独保留",
+      description:
+        "本次脚本或程序的执行超时，默认 60000 毫秒，范围 100 至 3600000 毫秒；排队与审批等待单独保留",
     },
     {
       name: "maxOutputBytes",
@@ -242,10 +243,7 @@ export function createProcessTool(
     );
     const { cwd } = resolvedDirectory;
     const programId = identity(await fs.stat(executable));
-    const timeoutMs = Math.min(
-      integer(args.timeoutMs, 60000, 100, 3600000),
-      context.timeoutMs ?? Infinity
-    );
+    const timeoutMs = integer(args.timeoutMs, 60000, 100, 3600000);
     const maxOutputBytes = integer(
       args.maxOutputBytes,
       256 * 1024,
@@ -343,10 +341,7 @@ export function createProcessTool(
         "INVALID_ARGUMENTS",
         "脚本正文过长，请改用工作目录中的脚本文件"
       );
-    const timeoutMs = Math.min(
-      integer(args.timeoutMs, 60000, 100, 3600000),
-      context.timeoutMs ?? Infinity
-    );
+    const timeoutMs = integer(args.timeoutMs, 60000, 100, 3600000);
     const maxOutputBytes = integer(
       args.maxOutputBytes,
       256 * 1024,
@@ -514,7 +509,7 @@ export function createProcessTool(
       "在后台运行本机程序和 Shell；外部命令优先按参数数组执行，跨平台脚本优先使用已启用的 JS/TS 方法。",
     methods: [
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         metadata: {
           name: sessionShellMethod,
@@ -572,7 +567,7 @@ export function createProcessTool(
       },
       {
         kind: "query",
-        timeoutMs: 15000,
+        defaultTimeoutMs: 15000,
         metadata: {
           name: "test_environment",
           agentCallable: false,
@@ -624,7 +619,7 @@ export function createProcessTool(
         },
       },
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         metadata: {
           name: "run",
@@ -645,7 +640,7 @@ export function createProcessTool(
         invoke: (args, context) => execute(args, context, "run"),
       },
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         metadata: {
           name: bunSnippetMethod,
@@ -664,7 +659,7 @@ export function createProcessTool(
         invoke: (args, context) => execute(args, context, bunSnippetMethod),
       },
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         metadata: {
           name: "shell",

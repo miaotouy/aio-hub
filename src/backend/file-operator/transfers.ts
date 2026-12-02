@@ -154,7 +154,7 @@ export class FileTransferRuntime {
       ],
       returnType: "object",
     },
-    timeoutMs: null,
+    timeoutPolicy: "domain" as const,
     invoke: (args, context) => this.execute(args, context),
   };
   private async execute(

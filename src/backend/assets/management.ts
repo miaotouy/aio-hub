@@ -48,7 +48,9 @@ export function createAssetManagementTool(
         );
         return {
           ...(query ? { kind: "query" as const } : {}),
-          timeoutMs: query ? 120000 : null,
+          ...(query
+            ? { defaultTimeoutMs: 120000 }
+            : { timeoutPolicy: "domain" as const }),
           metadata: {
             name: command,
             displayName: labels[command],

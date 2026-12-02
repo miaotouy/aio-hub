@@ -120,7 +120,7 @@ export function canvasProjectMethods(projects: CanvasProjects): ToolMethod[] {
       "checkpoint_canvas_project",
     ].map((name): ToolMethod => ({
       completionBound: true,
-      timeoutMs: null,
+      timeoutPolicy: "domain" as const,
       metadata: {
         name,
         displayName: (

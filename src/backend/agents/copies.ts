@@ -198,7 +198,7 @@ export class AgentCopies {
       name: "智能体复制",
       methods: [
         {
-          timeoutMs: null,
+          timeoutPolicy: "domain" as const,
           completionBound: true,
           summarizeRequest: () => null,
           metadata: {

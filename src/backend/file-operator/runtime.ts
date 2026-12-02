@@ -579,7 +579,9 @@ export function createFileOperatorTool(
             : []),
         ],
       },
-      timeoutMs: metadata.name === "search_files" ? 15_000 : null,
+      ...(metadata.name === "search_files"
+        ? { maxTimeoutMs: 15_000 }
+        : { timeoutPolicy: "domain" as const }),
       completionBound: [
         "copy_file",
         "move_file",

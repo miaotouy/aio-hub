@@ -94,6 +94,28 @@ const approve = (fixture: ReturnType<typeof setup>, task: ToolTaskSnapshot) =>
   });
 
 describe("backend Agent admission and observer contracts", () => {
+  it("resolves legacy zero timeouts to the default execution budget", async () => {
+    const f = setup({
+      metadata: {
+        name: "budget",
+        agentCallable: true,
+        parameters: [],
+        returnType: "number",
+      },
+      invoke: (_args, context) => context.timeoutMs!,
+    });
+    const receipt = await f.client.submitAgent(
+      command(f, {
+        method: "budget",
+        policy: policy({ timeout: 0 }),
+      })
+    );
+    expect(await f.client.waitForTask(receipt.id)).toMatchObject({
+      status: "completed",
+      result: DEFAULT_TOOL_CALL_CONFIG.timeout,
+    });
+  });
+
   it("requires manual approval for a legacy Agent without the default auto-approval field", async () => {
     const f = setup();
     const saved = f.saveAgent({
@@ -293,7 +315,7 @@ describe("backend Agent admission and observer contracts", () => {
 
   it("suspends the execution deadline while awaiting routine and domain decisions", async () => {
     const f = setup({
-      timeoutMs: 80,
+      defaultTimeoutMs: 80,
       metadata: {
         name: "twoPrompts",
         agentCallable: true,

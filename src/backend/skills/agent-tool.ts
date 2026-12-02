@@ -112,7 +112,8 @@ export function createSkillAgentTool(owner: () => SkillManager): ToolService {
         (metadata) =>
           ({
             metadata,
-            timeoutMs: metadata.name === "skill_run_script" ? 1800000 : 120000,
+            defaultTimeoutMs:
+              metadata.name === "skill_run_script" ? 1800000 : 120000,
             completionBound: true,
             summarizeRequest: () => null,
             async invoke(args, context) {

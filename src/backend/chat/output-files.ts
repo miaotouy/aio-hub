@@ -142,7 +142,7 @@ export class ChatOutputFiles {
       name: "聊天文件保存",
       methods: (["save", "diagnostics"] as const).map((method) => ({
         completionBound: true,
-        timeoutMs: 30000,
+        defaultTimeoutMs: 30000,
         summarizeRequest: () => null,
         ...(method === "save"
           ? {

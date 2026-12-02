@@ -148,7 +148,7 @@ export class SessionTransfers {
       id: SESSION_TRANSFER_TOOL,
       name: "会话导入导出",
       methods: (["import", "export"] as const).map<ToolMethod>((method) => ({
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         summarizeRequest: () => null,
         metadata: {

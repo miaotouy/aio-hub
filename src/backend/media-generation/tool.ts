@@ -167,7 +167,7 @@ function buildMethods(
         parameters,
       });
     return {
-      timeoutMs: null,
+      timeoutPolicy: "domain" as const,
       completionBound: true,
       metadata: {
         name: `generate_${kind}`,

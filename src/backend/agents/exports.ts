@@ -602,7 +602,7 @@ export class AgentExports {
       },
       methods: [
         {
-          timeoutMs: null,
+          timeoutPolicy: "domain" as const,
           completionBound: true,
           summarizeRequest: () => null,
           metadata: {

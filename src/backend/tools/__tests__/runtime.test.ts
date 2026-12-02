@@ -512,7 +512,7 @@ it("reports a tool timeout promptly while retaining resource ownership until the
       },
       methods: [
         {
-          timeoutMs: 10,
+          defaultTimeoutMs: 10,
           metadata: { name: "run", parameters: [], returnType: "string" },
           async invoke(_args, context) {
             context.signal.addEventListener(
@@ -669,7 +669,7 @@ function approvalService(effect: () => void): ToolService {
   return service("approved", {
     methods: [
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         metadata: { name: "run", parameters: [], returnType: "boolean" },
         async invoke(_args, context) {
           await context.requestApproval(

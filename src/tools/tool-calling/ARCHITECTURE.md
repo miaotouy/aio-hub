@@ -66,18 +66,18 @@ VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解
 
 工具调用的行为由 [`ToolCallConfig`](../../shared/agents/types.ts) 控制，该配置挂载在智能体 (ChatAgent) 上，支持以下维度：
 
-| 字段                 | 类型                      | 说明                                                 |
-| -------------------- | ------------------------- | ---------------------------------------------------- |
-| `enabled`            | `boolean`                 | 总开关                                               |
-| `mode`               | `"auto" \| "manual"`      | 自动批准总开关（auto=开启，manual=关闭）             |
-| `toolToggles`        | `Record<string, boolean>` | 按工具 ID 的独立启用开关                             |
-| `autoApproveTools`   | `Record<string, boolean>` | 按工具 ID 的独立自动批准开关                         |
-| `defaultToolEnabled` | `boolean`                 | 未在 toolToggles 中指定的工具的默认状态              |
-| `defaultAutoApprove` | `boolean`                 | 未在 autoApproveTools 中指定的工具的默认自动批准状态 |
-| `maxIterations`      | `number`                  | 最大迭代轮次（防止死循环）                           |
-| `timeout`            | `number`                  | 单次方法执行超时（ms）                               |
-| `parallelExecution`  | `boolean`                 | 同一轮次多个请求是否并行执行                         |
-| `protocol`           | `"vcp"`                   | 使用的通信协议                                       |
+| 字段                 | 类型                      | 说明                                                                    |
+| -------------------- | ------------------------- | ----------------------------------------------------------------------- |
+| `enabled`            | `boolean`                 | 总开关                                                                  |
+| `mode`               | `"auto" \| "manual"`      | 自动批准总开关（auto=开启，manual=关闭）                                |
+| `toolToggles`        | `Record<string, boolean>` | 按工具 ID 的独立启用开关                                                |
+| `autoApproveTools`   | `Record<string, boolean>` | 按工具 ID 的独立自动批准开关                                            |
+| `defaultToolEnabled` | `boolean`                 | 未在 toolToggles 中指定的工具的默认状态                                 |
+| `defaultAutoApprove` | `boolean`                 | 未在 autoApproveTools 中指定的工具的默认自动批准状态                    |
+| `maxIterations`      | `number`                  | 最大迭代轮次（防止死循环）                                              |
+| `timeout`            | `number`                  | 普通方法默认执行时长（ms），方法默认值和领域计时优先；旧值 0 使用 30 秒 |
+| `parallelExecution`  | `boolean`                 | 同一轮次多个请求是否并行执行                                            |
+| `protocol`           | `"vcp"`                   | 使用的通信协议                                                          |
 
 请求、执行结果、审批安全上下文与协议接口归 `src/shared/tool-calling/{types,protocol}.ts`，Agent 的 `ToolCallConfig` 直接引用 `src/shared/agents/types.ts`，异步任务契约直接引用 `src/shared/runtime/async-task.ts`。工作台持有 Vue 适配、目录展示与人工操作。
 
@@ -464,7 +464,8 @@ interface ToolCallingProtocol {
 
 ## 10. 取消、审批和超时
 
-- 默认方法执行预算为 30 秒，并取 Agent 配置上限；等待常规审批及领域审批时暂停预算。领域拥有完整时限时可声明 `timeoutMs: null`。
+- 统一层按方法 `defaultTimeoutMs`、Agent 默认调用超时、30 秒兜底的顺序选择预算，声明 `maxTimeoutMs` 时再施加硬上限。等待常规审批及领域审批时暂停预算。领域拥有完整时限时声明 `timeoutPolicy: "domain"`，与统一层默认值、硬上限互斥。
+- 进程和会话 Shell 使用本次调用的 `timeoutMs`，默认 60 秒，参数范围 100 毫秒到 1 小时，按单次执行重新计时，排除排队与审批等待。普通插件默认 5 分钟，Skill 脚本默认 30 分钟，其他 Skill 方法默认 2 分钟。领域任务及分布式协议沿各自时限处理，详见[超时归属调整](../../../docs/Plan/tool-execution-timeout-ownership.md)。
 - 观察者通过 `signal` 退出轮询和提示。后台任务继续存活，重新连接可从 `listTasks`、`getTask`、`listApprovals` 对账。
 - `tools.cancel` 显式取消后台任务；停用服务和退出宿主结束执行租约。工具响应 `context.signal` 后释放自身资源。受管进程使用 Job Object／进程组回收。
 - 工具测试界面的“后台任务”页读取同一任务清单，可查看结果、批准、拒绝和取消；刷新页面后仍可处理原任务。完整任务归档与旧任务中心继续迁移。

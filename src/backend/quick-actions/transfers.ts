@@ -237,7 +237,7 @@ export class QuickActionTransfers {
       id: QUICK_ACTION_TRANSFER_TOOL,
       name: "快捷操作导入导出",
       methods: (["import", "export"] as const).map<ToolMethod>((method) => ({
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         summarizeRequest: () => null,
         metadata: {

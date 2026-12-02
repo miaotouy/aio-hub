@@ -792,7 +792,7 @@ export class AgentPrivateAssets {
         ...(!["import", "remove", "restore"].includes(name)
           ? { kind: "query" as const }
           : {}),
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         completionBound: true,
         summarizeRequest: () => null,
         ...(["import", "restore"].includes(name)

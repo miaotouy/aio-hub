@@ -320,7 +320,7 @@ export function createCanvasFileTool(
       ...(["write_canvas_file", "apply_canvas_diff"] as const).map(
         (method) => ({
           completionBound: true,
-          timeoutMs: null,
+          timeoutPolicy: "domain" as const,
           metadata: {
             name: method,
             displayName:

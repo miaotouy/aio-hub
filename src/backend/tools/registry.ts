@@ -56,11 +56,17 @@ export class BackendToolRegistry {
     const methods = new Set<string>();
     for (const method of values) {
       if (
-        method.timeoutMs !== undefined &&
-        method.timeoutMs !== null &&
-        (!Number.isSafeInteger(method.timeoutMs) ||
-          method.timeoutMs <= 0 ||
-          method.timeoutMs > 2147483647)
+        (method.timeoutPolicy !== undefined &&
+          method.timeoutPolicy !== "runtime" &&
+          method.timeoutPolicy !== "domain") ||
+        [method.defaultTimeoutMs, method.maxTimeoutMs].some(
+          (value) =>
+            value !== undefined &&
+            (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647)
+        ) ||
+        (method.timeoutPolicy === "domain" &&
+          (method.defaultTimeoutMs !== undefined ||
+            method.maxTimeoutMs !== undefined))
       )
         throw new ToolRuntimeError("INVALID_TIMEOUT", "工具超时配置无效");
       const name = method.metadata.name;
@@ -506,9 +512,12 @@ export class BackendToolRegistry {
     return this.withLease(
       entry,
       context.signal,
-      method.timeoutMs === null
+      method.timeoutPolicy === "domain"
         ? null
-        : Math.min(method.timeoutMs ?? 30000, context.timeoutMs ?? Infinity),
+        : Math.min(
+            method.defaultTimeoutMs ?? context.timeoutMs ?? 30000,
+            method.maxTimeoutMs ?? Infinity
+          ),
       async (signal, pauseTimeout) => {
         if (context.beforeInvoke) {
           const resume = pauseTimeout();

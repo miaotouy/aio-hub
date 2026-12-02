@@ -175,6 +175,7 @@ export interface ToolCallConfig {
   /** 新发现工具是否默认开启自动批准 */
   defaultAutoApprove: boolean;
   maxIterations: number;
+  /** 普通方法的默认执行时长（毫秒）；方法默认值和领域计时优先。旧值 0 使用 30 秒缺省值。 */
   timeout: number;
   parallelExecution: boolean;
   protocol?: "vcp";

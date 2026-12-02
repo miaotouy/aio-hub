@@ -112,7 +112,7 @@ export function createPluginPackageTool(
         ? { kind: "query" as const }
         : {}),
       completionBound: true,
-      timeoutMs: null,
+      timeoutPolicy: "domain" as const,
       metadata: {
         name,
         agentCallable: false,

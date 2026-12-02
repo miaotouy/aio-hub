@@ -28,7 +28,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
         },
       },
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         metadata: {
           name: "ask",
           displayName: "询问子智能体",
@@ -93,7 +93,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
         },
       },
       {
-        timeoutMs: null,
+        timeoutPolicy: "domain" as const,
         metadata: {
           name: "send_task_message",
           displayName: "追加指导",

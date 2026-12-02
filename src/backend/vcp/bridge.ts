@@ -298,7 +298,7 @@ export class VcpBridge {
               const command = methodName(c, m.capabilities.invocationCommands)!;
               const remoteCommand = c.command || command;
               return {
-                timeoutMs: null,
+                timeoutPolicy: "domain" as const,
                 metadata: {
                   name: command,
                   displayName: c.displayName || command,

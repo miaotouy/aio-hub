@@ -204,6 +204,17 @@ const ensureConfig = () => {
   }
 };
 
+const defaultCallTimeout = computed<number>({
+  get: () =>
+    editForm.toolCallConfig?.timeout > 0
+      ? editForm.toolCallConfig.timeout
+      : DEFAULT_TOOL_CALL_CONFIG.timeout,
+  set: (value) => {
+    ensureConfig();
+    editForm.toolCallConfig.timeout = value;
+  },
+});
+
 const approvalEngine = ref<DecisionEngine>(
   getDecisionChannelSettings().engine ?? "jev"
 );
@@ -547,29 +558,30 @@ const pasteAllToolSettings = async () => {
               />
             </el-form-item>
 
-            <el-form-item label="超时 (ms)">
+            <el-form-item label="默认超时 (ms)">
               <template #label>
                 <el-tooltip placement="top" :show-after="200">
                   <template #content>
                     <div class="tool-setting-help">
+                      <div>普通工具单次执行的默认时长，30000 ms = 30 秒。</div>
                       <div>
-                        单次工具执行的超时上限，单位为毫秒，30000 ms = 30 秒。
+                        工具自身的默认时长和独立计时规则优先；进程与会话 Shell
+                        使用本次调用的超时参数。
                       </div>
-                      <div>
-                        等待审批时暂停计时；超时后请求停止并提示错误。部分工具有独立的超时规则。
-                      </div>
+                      <div>等待审批时暂停计时；超时后请求停止并提示错误。</div>
                     </div>
                   </template>
                   <span class="tool-setting-label" tabindex="0">
-                    <span>超时 (ms)</span>
+                    <span>默认超时 (ms)</span>
                     <el-icon :size="14"><InfoFilled /></el-icon>
                   </span>
                 </el-tooltip>
               </template>
               <el-input-number
-                aria-label="单次工具执行超时（毫秒）"
-                v-model="editForm.toolCallConfig.timeout"
+                aria-label="默认调用超时（毫秒）"
+                v-model="defaultCallTimeout"
                 :min="1000"
+                :max="2147483647"
                 :step="5000"
                 size="small"
               />

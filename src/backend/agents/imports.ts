@@ -427,7 +427,7 @@ export class AgentImports {
       name: "智能体导入",
       methods: [
         {
-          timeoutMs: null,
+          timeoutPolicy: "domain" as const,
           completionBound: true,
           summarizeRequest: () => null,
           reserveRequest: (args, taskId) =>

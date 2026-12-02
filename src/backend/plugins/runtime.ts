@@ -749,9 +749,9 @@ export class BackendPluginRuntime {
     ).map((metadata) => ({
       metadata,
       completionBound: true,
-      timeoutMs: jobDefinition(current.entry.manifest, metadata.name)
-        ? null
-        : 300000,
+      ...(jobDefinition(current.entry.manifest, metadata.name)
+        ? { timeoutPolicy: "domain" as const }
+        : { defaultTimeoutMs: 300000 }),
       summarizeRequest: () => null,
       invoke: (args: ToolArguments, context: ToolCallContext) =>
         this.invoke(current, metadata.name, args, context),

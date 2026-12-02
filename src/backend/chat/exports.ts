@@ -222,7 +222,7 @@ export class SessionExports {
         (method) => ({
           ...(method !== "save" ? { kind: "query" as const } : {}),
           completionBound: true,
-          timeoutMs: 30000,
+          defaultTimeoutMs: 30000,
           summarizeRequest: () => null,
           ...(method === "save"
             ? {

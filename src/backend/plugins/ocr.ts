@@ -108,7 +108,7 @@ export function createPluginOcrTool(
     methods: ["list", "check", "recognize"].map((name) => ({
       ...(name !== "recognize" ? { kind: "query" as const } : {}),
       completionBound: true,
-      timeoutMs: null,
+      timeoutPolicy: "domain" as const,
       summarizeRequest: () => null,
       metadata: {
         name,

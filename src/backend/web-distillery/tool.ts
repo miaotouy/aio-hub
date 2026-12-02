@@ -89,7 +89,7 @@ export function createDistilleryTool(
       executionMode: "async",
       asyncConfig: { hasProgress: true, cancellable: true },
     },
-    timeoutMs: null,
+    timeoutPolicy: "domain" as const,
     completionBound: true,
     summarizeRequest: summary,
     invoke: (args, ctx) =>
@@ -135,7 +135,7 @@ export function createDistilleryTool(
       parameters: [{ name: parameter, type: "object", required: true }],
       returnType: "object",
     } satisfies ToolMethodDescriptor,
-    timeoutMs: null,
+    timeoutPolicy: "domain" as const,
     completionBound: true,
     summarizeRequest: summary,
     invoke: (args, ctx) =>

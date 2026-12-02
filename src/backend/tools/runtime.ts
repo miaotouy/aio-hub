@@ -1017,7 +1017,7 @@ export class BackendToolRuntime {
               }
             : {}),
           settings,
-          ...(policy?.timeout ? { timeoutMs: policy.timeout } : {}),
+          ...(policy ? { timeoutMs: policy.timeout } : {}),
           ...(policy || boundary
             ? {
                 beforeInvoke: async (

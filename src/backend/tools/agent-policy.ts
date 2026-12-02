@@ -138,7 +138,8 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
     autoApproveMethods: config.autoApproveMethods ?? {},
     defaultToolEnabled: config.defaultToolEnabled,
     defaultAutoApprove: config.defaultAutoApprove,
-    timeout: config.timeout,
+    timeout:
+      config.timeout === 0 ? DEFAULT_TOOL_CALL_CONFIG.timeout : config.timeout,
     toolSettings: config.toolSettings ?? {},
   };
   validateAgentPolicy(policy);

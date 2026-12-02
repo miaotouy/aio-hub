@@ -259,7 +259,7 @@ export class AgentPresetAssets {
       name: "预设资源本地化",
       methods: [
         {
-          timeoutMs: null,
+          timeoutPolicy: "domain" as const,
           completionBound: true,
           summarizeRequest: () => null,
           metadata: {

@@ -147,6 +147,40 @@ beforeEach(() => {
 });
 
 describe("shared agent parameter editing", () => {
+  it.each([65536, "123456"])(
+    "stores preset or typed context limit %s as a numeric budget",
+    async (value) => {
+      const wrapper = mount(ModelParametersEditor, {
+        props: {
+          modelValue: {
+            contextManagement: {
+              enabled: true,
+              maxContextTokens: 524288,
+              retainedCharacters: undefined,
+            },
+          },
+          groups: ["contextManagement", "contextCompression"],
+          presentation: "settings",
+        },
+        global: { stubs },
+      });
+      wrappers.push(wrapper);
+      wrapper
+        .getComponent<ComponentPublicInstance>(
+          '[aria-label="自定义上下文 Token 上限"]'
+        )
+        .vm.$emit("update:modelValue", value);
+      await flushPromises();
+      const updated = wrapper.emitted(
+        "update:modelValue"
+      )![0][0] as LlmParameters;
+      expect(updated.contextManagement?.maxContextTokens).toBe(Number(value));
+      expect(wrapper.getComponent(CompressionPanel).props("inputBudget")).toBe(
+        Number(value)
+      );
+    }
+  );
+
   it("follows model settings and preserves a custom ceiling when models change", async () => {
     const wrapper = mount(ModelParametersEditor, {
       props: {

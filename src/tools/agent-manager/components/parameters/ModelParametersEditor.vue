@@ -123,6 +123,14 @@ const inputBudget = computed(() =>
   )
 );
 const customContextLimit = ref<number>();
+const contextLimitPresets = [
+  { label: "32K", value: 32768 },
+  { label: "64K", value: 65536 },
+  { label: "128K", value: 131072 },
+  { label: "256K", value: 262144 },
+  { label: "512K", value: 524288 },
+  { label: "1M", value: 1000000 },
+];
 const contextLimitMode = computed({
   get: () =>
     (localParams.value.contextManagement?.maxContextTokens ?? 0) > 0
@@ -143,6 +151,12 @@ function updateContextLimit(value: number | undefined) {
     retainedCharacters: localParams.value.contextManagement?.retainedCharacters,
     maxContextTokens: value ?? 0,
   });
+}
+function updateCustomContextLimit(value: string | number) {
+  const tokens = Number(value);
+  if (Number.isSafeInteger(tokens) && tokens > 0) {
+    updateContextLimit(tokens);
+  }
 }
 
 // 监听外部值变化
@@ -519,17 +533,31 @@ const hasActivePostProcessingRules = computed(() => {
           <el-radio-button value="model">跟随模型</el-radio-button>
           <el-radio-button value="custom">自定义</el-radio-button>
         </el-radio-group>
-        <el-input-number
+        <el-select
           v-if="contextLimitMode === 'custom'"
           :model-value="localParams.contextManagement?.maxContextTokens"
           aria-label="自定义上下文 Token 上限"
-          :min="1"
-          :precision="0"
-          :step="1024"
-          controls-position="right"
+          filterable
+          allow-create
+          default-first-option
+          placeholder="选择预设或输入 Token 数"
           class="context-limit-input"
-          @update:model-value="updateContextLimit"
-        />
+          @update:model-value="updateCustomContextLimit"
+        >
+          <el-option
+            v-for="preset in contextLimitPresets"
+            :key="preset.value"
+            :label="preset.label"
+            :value="preset.value"
+          >
+            <div class="context-limit-preset">
+              <span>{{ preset.label }}</span>
+              <span class="context-limit-preset-value">{{
+                preset.value.toLocaleString()
+              }}</span>
+            </div>
+          </el-option>
+        </el-select>
         <div class="context-limit-effective">
           当前生效 <strong>{{ inputBudget.toLocaleString() }}</strong> Token
         </div>
@@ -922,6 +950,18 @@ const hasActivePostProcessingRules = computed(() => {
   display: flex;
   width: 100%;
   margin-top: 12px;
+}
+
+.context-limit-preset {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.context-limit-preset-value {
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .context-limit-effective {

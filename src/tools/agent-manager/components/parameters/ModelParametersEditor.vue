@@ -200,6 +200,7 @@ const expandedState =
         advancedParamsExpanded: ref(true),
         contextManagementExpanded: ref(true),
         contextCompressionExpanded: ref(true),
+        cacheOptimizationExpanded: ref(true),
         postProcessingExpanded: ref(true),
         safetySettingsExpanded: ref(true),
         specialFeaturesExpanded: ref(true),
@@ -210,6 +211,7 @@ const {
   advancedParamsExpanded,
   contextManagementExpanded,
   contextCompressionExpanded,
+  cacheOptimizationExpanded,
   postProcessingExpanded,
   safetySettingsExpanded,
   specialFeaturesExpanded,
@@ -218,7 +220,6 @@ const {
 
 // 图片压缩配置的折叠状态（本地，不持久化）
 const imageCompressionExpanded = ref(props.presentation === "settings");
-const cacheOptimizationExpanded = ref(true);
 const editorRef = ref<HTMLElement | null>(null);
 const expandedGroups = {
   basic: basicParamsExpanded,

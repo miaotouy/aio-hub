@@ -55,6 +55,7 @@ export interface LlmChatUiState {
   advancedParamsExpanded: boolean;
   contextManagementExpanded: boolean;
   contextCompressionExpanded: boolean;
+  cacheOptimizationExpanded: boolean;
   postProcessingExpanded: boolean;
   safetySettingsExpanded: boolean;
   specialFeaturesExpanded: boolean;
@@ -84,6 +85,7 @@ const defaultUiState: LlmChatUiState = {
   advancedParamsExpanded: false,
   contextManagementExpanded: true,
   contextCompressionExpanded: false,
+  cacheOptimizationExpanded: false,
   postProcessingExpanded: false,
   safetySettingsExpanded: false,
   specialFeaturesExpanded: false,

@@ -131,6 +131,7 @@ beforeEach(() => {
     "advancedParamsExpanded",
     "contextManagementExpanded",
     "contextCompressionExpanded",
+    "cacheOptimizationExpanded",
     "postProcessingExpanded",
     "safetySettingsExpanded",
     "specialFeaturesExpanded",
@@ -253,7 +254,6 @@ describe("shared agent parameter editing", () => {
       props: {
         ...settingsEditor.props(),
         presentation: "sidebar",
-        groups: undefined,
       },
       global: { stubs },
     });
@@ -326,6 +326,45 @@ it("hides unsupported sampling while retaining the saved value for a later model
 
 // Protect the shared Agent/session parameter contract, including independent time-window selection.
 describe("cache optimization settings", () => {
+  it("retains the sidebar fold choice when reopened and keeps settings expansion independent", async () => {
+    const openSidebar = () => {
+      const wrapper = mount(ModelParametersEditor, {
+        props: { modelValue: {}, groups: ["contextCacheOptimization"] },
+        global: { stubs },
+      });
+      wrappers.push(wrapper);
+      return wrapper;
+    };
+    const cacheSection = (wrapper: ReturnType<typeof mount>) =>
+      wrapper
+        .findAllComponents(ConfigSection)
+        .find(
+          (item) =>
+            item.attributes("data-setting-id") ===
+            "parameters.contextCacheOptimization"
+        )!;
+
+    let sidebar = openSidebar();
+    expect(cacheSection(sidebar).props("expanded")).toBe(false);
+    await cacheSection(sidebar).get(".config-section-header").trigger("click");
+    sidebar.unmount();
+    sidebar = openSidebar();
+    expect(cacheSection(sidebar).props("expanded")).toBe(true);
+    await cacheSection(sidebar).get(".config-section-header").trigger("click");
+    sidebar.unmount();
+    sidebar = openSidebar();
+    expect(cacheSection(sidebar).props("expanded")).toBe(false);
+
+    const settings = section(form({}), "context");
+    expect(cacheSection(settings).props("expanded")).toBe(true);
+    await cacheSection(settings).get(".config-section-header").trigger("click");
+    await settings
+      .getComponent(ModelParametersEditor)
+      .vm.revealSetting("parameters.contextCacheOptimization");
+    expect(cacheSection(settings).props("expanded")).toBe(true);
+    expect(cacheSection(sidebar).props("expanded")).toBe(false);
+  });
+
   it("persists independent time windows and the opt-in flag across parameter pages", async () => {
     const draft = form({ temperature: 0.4 });
     const wrapper = section(draft, "context");

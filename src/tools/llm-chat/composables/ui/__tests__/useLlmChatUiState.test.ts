@@ -113,12 +113,20 @@ describe("useLlmChatUiState", () => {
       isLeftSidebarCollapsed: true,
     });
 
-    const { loadUiState, currentAgentId, isLeftSidebarCollapsed } =
-      useLlmChatUiState();
+    const {
+      loadUiState,
+      currentAgentId,
+      isLeftSidebarCollapsed,
+      cacheOptimizationExpanded,
+    } = useLlmChatUiState();
     await loadUiState();
 
     expect(currentAgentId.value).toBe("agent-1");
     expect(isLeftSidebarCollapsed.value).toBe(true);
+    expect(cacheOptimizationExpanded.value).toBe(false);
+    mockLoad.mockResolvedValue({ cacheOptimizationExpanded: true });
+    await loadUiState();
+    expect(cacheOptimizationExpanded.value).toBe(true);
   });
 
   it("should select agent and update last used (without active session)", async () => {

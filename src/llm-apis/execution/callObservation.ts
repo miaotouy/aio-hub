@@ -26,6 +26,7 @@ import type {
   MediaGenerationOptions,
 } from "../types";
 import type { EmbeddingResponse } from "../embedding-types";
+import { describeLlmError } from "../error-diagnostics";
 
 export interface CallLogPort {
   start(record: CallRecord): boolean;
@@ -151,57 +152,18 @@ function errorDetails(
   error: unknown,
   signal?: AbortSignal
 ): { code: string; status: "failed" | "cancelled"; httpStatus?: number } {
-  const value = error as
-    | {
-        name?: string;
-        code?: unknown;
-        status?: number;
-        statusCode?: number;
-        cause?: unknown;
-      }
-    | undefined;
-  const leaf =
-    value?.name === "ChannelExecutionError"
-      ? errorDetails(value.cause, signal)
-      : undefined;
   const reason = signal?.aborted
     ? (signal.reason as { name?: string } | undefined)
     : undefined;
-  if (
-    reason?.name === "TimeoutError" ||
-    value?.name === "TimeoutError" ||
-    value?.code === "ETIMEDOUT"
-  )
+  const diagnostic = describeLlmError(error);
+  if (reason?.name === "TimeoutError" || diagnostic.code === "TIMEOUT")
     return { code: "TIMEOUT", status: "failed" };
   if (signal?.aborted) return { code: "CANCELLED", status: "cancelled" };
-  if (leaf) return leaf;
-  if (value?.code === "UPSTREAM_INCOMPLETE")
-    return { code: value.code, status: "failed" };
-  if (value?.code === "STREAM_INTERRUPTED" || value?.name === "AbortError")
-    return { code: "NETWORK", status: "failed" };
-  const status = value?.status ?? value?.statusCode;
-  if (
-    typeof status === "number" &&
-    Number.isInteger(status) &&
-    status >= 400 &&
-    status <= 599
-  )
-    return { code: `HTTP_${status}`, status: "failed", httpStatus: status };
-  if (value?.name === "ChannelConfigurationError")
-    return { code: "CHANNEL_CONFIGURATION", status: "failed" };
-  if (
-    value?.name === "ApiKeyUnavailableError" ||
-    value?.name === "KeyUnavailableError"
-  )
-    return { code: "KEY_UNAVAILABLE", status: "failed" };
-  if (
-    typeof value?.code === "string" &&
-    /^(ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|EPIPE)$/.test(
-      value.code
-    )
-  )
-    return { code: "NETWORK", status: "failed" };
-  return { code: "REQUEST_FAILED", status: "failed" };
+  return {
+    code: diagnostic.code,
+    status: "failed",
+    httpStatus: diagnostic.httpStatus,
+  };
 }
 
 export function combineTransportObservers(
@@ -380,21 +342,13 @@ export class CallObservation {
           status >= 200 &&
           status < 300
         ) {
-          const code = (error as { code?: unknown } | null)?.code;
           attempt.streamReadFailure = {
             receivedBytes,
             silentMs:
               lastByteAt === undefined
                 ? undefined
                 : Math.max(0, occurredAt - lastByteAt),
-            // Arbitrary adapter error text/codes can include credentials or response data.
-            code:
-              typeof code === "string" &&
-              /^(ECONNRESET|EPIPE|ETIMEDOUT|ERR_STREAM_PREMATURE_CLOSE|ABORT_ERR)$/.test(
-                code
-              )
-                ? code
-                : undefined,
+            code: describeLlmError(error).reasonCode,
           };
         }
       },

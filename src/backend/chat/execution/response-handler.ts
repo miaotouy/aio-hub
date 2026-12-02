@@ -35,6 +35,7 @@ import type {
 } from "../../../shared/assets/inline-data";
 import { buildEmptyResponseDiagnostic } from "./empty-response-diagnostics";
 import { ContinuationTextFilter } from "../../../shared/chat/continuation-text";
+import { describeLlmError } from "../../../llm-apis/error-diagnostics";
 export interface ChatStreamDelta {
   sessionId: string;
   nodeId: string;
@@ -838,38 +839,24 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       };
     }
 
-    // 兼容 Tauri HTTP 插件的 "Request canceled" 错误
-    if (ports.isTimeoutError(error)) {
-      errorNode.status = "error";
-      errorNode.metadata = {
-        ...errorNode.metadata,
-        error:
-          error instanceof Error &&
-          error.name === "TimeoutError" &&
-          error.message.includes("超时")
-            ? error.message
-            : "请求超时（请检查网络或在设置中增加超时时间）",
-      };
-      logger.warn(`${context}超时`, { nodeId, error });
-    } else if (ports.isCancelled()) {
-      errorNode.status = "error";
-      errorNode.metadata = {
-        ...errorNode.metadata,
-        error: "已取消",
-      };
+    const diagnostic = describeLlmError(error, {
+      cancelled: ports.isCancelled() && !ports.isTimeoutError(error),
+      responseStarted: errorNode.content.some(
+        (part) =>
+          (part.type === "text" || part.type === "reasoning") && !!part.text
+      ),
+    });
+    errorNode.status = "error";
+    errorNode.metadata = {
+      ...errorNode.metadata,
+      error: diagnostic.summary,
+      errorDetail:
+        diagnostic.code === "CANCELLED" ? undefined : diagnostic.detail,
+    };
+    const details = { nodeId, diagnostic };
+    if (diagnostic.code === "CANCELLED")
       logger.info(`${context}已取消`, { nodeId });
-    } else if (ports.isAbortError(error)) {
-      errorNode.status = "error";
-      errorNode.metadata = { ...errorNode.metadata, error: "模型响应连接中断" };
-      logger.warn(`${context}连接中断`, { nodeId });
-    } else {
-      errorNode.status = "error";
-      errorNode.metadata = {
-        ...errorNode.metadata,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      ports.reportError(error, `${context}失败`, { nodeId });
-    }
+    else logger.warn(`${context}失败`, details);
 
     // 清理缓冲和保存状态
     lastPersistTimeMap.delete(session.id);

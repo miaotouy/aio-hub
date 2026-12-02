@@ -34,6 +34,25 @@ const session = () =>
       },
     },
   }) as unknown as ChatSessionDetail;
+
+it("keeps partial output and serializable root causes when a response connection fails", async () => {
+  const { scope } = setup();
+  const detail = session();
+  scope.handleStreamUpdate(detail, "answer", "partial");
+  const cause = Object.assign(new Error("read ECONNRESET"), {
+    code: "ECONNRESET",
+  });
+  const error = Object.assign(new Error("模型响应连接中断"), {
+    cause,
+    code: "STREAM_INTERRUPTED",
+  });
+  scope.handleNodeError(detail, "answer", error, "生成");
+  const stored = JSON.parse(JSON.stringify(detail)).nodes.answer;
+  expect(stored.status).toBe("error");
+  expect(getMessageText(stored)).toBe("partial");
+  expect(stored.metadata.errorDetail).toContain("read ECONNRESET");
+  expect(stored.metadata.error).toContain("重置");
+});
 function setup(
   importGeneratedAsset: (
     request: GeneratedAssetRequest

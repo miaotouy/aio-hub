@@ -68,6 +68,7 @@ export const failureLabel = (code?: string, received = false) =>
           CHANNEL_CONFIGURATION: "渠道或模型配置无效",
           KEY_UNAVAILABLE: "渠道没有可用密钥",
           UPSTREAM_INCOMPLETE: "上游响应未完成",
+          INVALID_RESPONSE: "响应或工具参数解析失败",
           NETWORK: received ? "响应连接中断" : "上游网络连接失败",
           REQUEST_FAILED: "模型请求失败",
         } as Record<string, string>

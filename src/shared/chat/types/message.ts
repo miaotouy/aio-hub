@@ -328,6 +328,8 @@ export interface ChatMessageNode {
     isTruncated?: boolean;
     /** 错误信息 */
     error?: string;
+    /** 可展开和复制的原始错误链、错误码及 HTTP 状态。 */
+    errorDetail?: string;
     /** 如果这是一个摘要节点，记录它总结了哪些节点的ID */
     summarizedFrom?: string[];
     /** Token 使用情况（API 返回的完整请求统计） */

@@ -65,6 +65,21 @@ describe("decorateLlmError", () => {
     expect(decorated.message).toBe("[渠道 · 模型] canceled");
     expect(decorated.name).toBe("Error");
     expect((decorated as unknown as Record<string, unknown>).code).toBe(400);
+    expect(decorated.cause).toBe(error);
+  });
+
+  it("retains structured exceptions and their status when adding channel context", () => {
+    const error = {
+      message: "upstream denied",
+      status: 403,
+      code: "access_denied",
+    };
+    const decorated = decorateLlmError(error, {
+      profileName: "渠道",
+    }) as Error & { status: number };
+    expect(decorated.message).toBe("[渠道] upstream denied");
+    expect(decorated.status).toBe(403);
+    expect(decorated.cause).toBe(error);
   });
 
   it("returns the original value when no context is available", () => {

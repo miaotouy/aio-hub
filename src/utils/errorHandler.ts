@@ -404,7 +404,7 @@ class GlobalErrorHandler {
 
     // 检查是否有匹配的友好消息
     for (const [key, value] of Object.entries(friendlyMessages)) {
-      if (error.message.includes(key)) {
+      if (error.message.trim() === key) {
         return value;
       }
     }

@@ -36,7 +36,9 @@ export function decorateLlmError(
       error.message = `${prefix}${error.message}`;
       return error;
     } catch {
-      const wrapped = new Error(`${prefix}${error.message}`);
+      const wrapped = Object.assign(new Error(`${prefix}${error.message}`), {
+        cause: error,
+      });
       wrapped.name = error.name;
       if (error.stack) wrapped.stack = error.stack;
       copyErrorExtras(error, wrapped);
@@ -44,10 +46,26 @@ export function decorateLlmError(
     }
   }
 
-  return new Error(`${prefix}${String(error)}`);
+  if (error !== null && typeof error === "object") {
+    const value = error as Record<string, unknown>;
+    const wrapped = Object.assign(
+      new Error(
+        `${prefix}${typeof value.message === "string" ? value.message : "模型请求失败"}`
+      ),
+      { cause: error }
+    );
+    copyErrorExtras(value, wrapped);
+    return wrapped;
+  }
+  return Object.assign(new Error(`${prefix}${String(error)}`), {
+    cause: error,
+  });
 }
 
-function copyErrorExtras(source: Error, target: Error): void {
+function copyErrorExtras(
+  source: Error | Record<string, unknown>,
+  target: Error
+): void {
   for (const key of ["status", "statusCode", "statusText", "code", "body"]) {
     const value = (source as unknown as Record<string, unknown>)[key];
     if (value !== undefined) {

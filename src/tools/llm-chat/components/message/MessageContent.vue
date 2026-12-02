@@ -851,7 +851,11 @@ const copyError = async () => {
   if (!props.message.metadata?.error) return;
 
   try {
-    await getBrowserClipboard().writeText(props.message.metadata.error);
+    await getBrowserClipboard().writeText(
+      [props.message.metadata.error, props.message.metadata.errorDetail]
+        .filter(Boolean)
+        .join("\n\n")
+    );
     errorCopied.value = true;
     customMessage.success("错误信息已复制");
 
@@ -1713,7 +1717,13 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           size="small"
           text
         />
-        <span class="error-text"> {{ errorMessage }}</span>
+        <div class="error-text">
+          <span>{{ errorMessage }}</span>
+          <details v-if="messageMetadata?.errorDetail" class="error-detail">
+            <summary>错误详情</summary>
+            <pre>{{ messageMetadata.errorDetail }}</pre>
+          </details>
+        </div>
       </div>
       <div v-if="emptyResponseDiagnostic" class="diagnostic-info">
         <el-button
@@ -1950,6 +1960,21 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 }
 .error-copy-btn.copied {
   color: var(--success-color, #67c23a);
+}
+
+.error-detail {
+  margin-top: 6px;
+  color: var(--text-color-light);
+  font-size: 12px;
+}
+.error-detail summary {
+  cursor: pointer;
+}
+.error-detail pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .diagnostic-info {

@@ -177,346 +177,366 @@ export function createFileOperatorTool(
         ? [targetPath(text(args.targetPath, "目标路径"))]
         : []),
     ];
-    return lanes.run(targets, context.signal, async () => {
-      const access = await authorize(method, targets, context),
-        real = access.paths.get(filename)!;
-      switch (method) {
-        case "get_working_directory":
-          await createDirectory(
-            method,
-            real,
-            access,
-            context,
-            replacementJournals
-          );
-          return result("任务工作目录", { path: real });
-        case "path_exists":
-          return result("路径检查已完成", {
-            exists: await fs.stat(real).then(
-              () => true,
-              (error) => {
-                if (missing(error)) return false;
-                throw error;
-              }
-            ),
-          });
-        case "get_file_info":
-          return result("文件元数据", {
-            metadata: metadata(await fs.stat(real)),
-          });
-        case "create_directory":
-          await createDirectory(
-            method,
-            real,
-            access,
-            context,
-            replacementJournals
-          );
-          await access.guard();
-          return result("目录已创建", { path: real });
-        case "list_directory":
-          return result("目录读取已完成", {
-            entries: await entries(real, access, context),
-          });
-        case "read_file": {
-          const name = path.basename(real),
-            extension = path.extname(name).slice(1).toLowerCase(),
-            mimeType = MIME_TYPE_MAP[extension] ?? "application/octet-stream",
-            mediaType = mimeType.split("/")[0];
-          if (["image", "audio", "video"].includes(mediaType)) {
-            const info = await fs.stat(real);
-            if (!info.isFile()) fail("INVALID_FILE", "请选择普通文件");
-            access.security.ensureSize(info.size);
-            await access.guard();
-            if (
-              args.startLine !== undefined ||
-              args.endLine !== undefined ||
-              args.offset !== undefined
-            )
-              fail("INVALID_ARGUMENTS", "媒体读取请省略行范围和正文偏移");
-            const details = {
-              path: real,
-              name,
-              mimeType,
-              mediaType,
-              size: info.size,
-            };
-            if (!bool(args.includeMedia, mediaType === "image"))
-              return result(
-                "已读取媒体信息。需要查看原始媒体时，请用 includeMedia: true",
-                details
-              );
-            return {
-              ...result("本地媒体引用已读取", details),
-              localMedia: [
-                {
-                  id: crypto.randomUUID(),
-                  type: mediaType,
-                  name,
-                  path: real,
-                  mimeType,
-                  size: info.size,
-                  ...(access.policy.approvalGranted
-                    ? { approvalGranted: true }
-                    : {}),
-                },
-              ],
-            };
-          }
-          const data = await readBytes(filename, access, context.signal);
-          let content: string;
-          let pageCount: number | undefined;
-          if (["docx", "pptx", "xlsx"].includes(extension))
-            content = await extractOfficeText(data.bytes, extension);
-          else if (extension === "pdf") {
-            if (!ports.extractPdfText)
-              fail(
-                "FILE_DOCUMENT_UNAVAILABLE",
-                "PDF 读取服务暂不可用，请重启应用后重试"
-              );
-            const document = await ports.extractPdfText(
-              data.bytes,
-              context.signal
+    const mode = [
+      "read_file",
+      "list_directory",
+      "get_file_info",
+      "path_exists",
+      "search_files",
+      "search_content",
+    ].includes(method)
+      ? "read"
+      : "write";
+    return lanes.run(
+      targets,
+      context.signal,
+      async () => {
+        const access = await authorize(method, targets, context),
+          real = access.paths.get(filename)!;
+        switch (method) {
+          case "get_working_directory":
+            await createDirectory(
+              method,
+              real,
+              access,
+              context,
+              replacementJournals
             );
-            content = document.text;
-            pageCount = document.pageCount;
-          } else if (["doc", "ppt", "xls"].includes(extension))
-            content = await (
-              ports.extractLegacyText ??
-              legacyDocuments.read.bind(legacyDocuments)
-            )(name, data.bytes, access.security.maxSize, context.signal);
-          else {
-            content = new TextDecoder("utf-8", {
-              fatal: true,
-              ignoreBOM: true,
-            }).decode(data.bytes);
-            if (content.includes("\0"))
-              fail("BINARY_FILE", "请选择文本、文档或媒体文件");
-          }
-          context.signal.throwIfAborted();
-          await access.guard();
-          const details: Record<string, JsonValue> = {
-            content,
-            size: data.info.size,
-            contentHash: hash(data.bytes),
-            ...(pageCount === undefined ? {} : { pageCount }),
-          };
-          if (args.startLine !== undefined || args.endLine !== undefined) {
-            const start = integer(args.startLine, 1),
-              end = integer(args.endLine, Number.MAX_SAFE_INTEGER, start);
-            const lines =
-                content.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g)?.filter(Boolean) ??
-                [],
-              selected = lines.slice(start - 1, end);
-            details.content = selected.join("");
-            details.lineRange = {
-              startLine: selected.length ? start : null,
-              endLine: selected.length ? start + selected.length - 1 : null,
-              totalLines: lines.length,
-              returnedLines: selected.length,
-            };
-          }
-          const selected = details.content as string;
-          const offset = integer(args.offset, 0, 0, selected.length);
-          if (offset > 0 && /^[\udc00-\udfff]/.test(selected.slice(offset)))
-            fail("INVALID_ARGUMENTS", "正文偏移无效，请使用上次返回的 offset");
-          const page = readTextPage(
-            selected.slice(offset),
-            access.maxReadTextBytes ?? DEFAULT_MAX_READ_TEXT_BYTES
-          );
-          details.content = page;
-          const nextOffset = offset + page.length;
-          if (nextOffset < selected.length) details.nextOffset = nextOffset;
-          return result("文件读取已完成", details);
-        }
-        case "write_file":
-        case "append_file":
-        case "apply_diff": {
-          let existing = await fs.stat(real).catch((error) => {
-            if (missing(error)) return undefined;
-            throw error;
-          });
-          if (existing && !existing.isFile())
-            fail("INVALID_FILE", "请选择普通文件");
-          const overwritePolicy = access.overwritePolicy;
-          let target = filename,
-            expected = existing ? version(existing) : null,
-            content: string;
-          let diffDetails: Record<string, JsonValue> = {};
-          if (method === "write_file") {
-            content = text(args.content, "文件内容");
-            const overwrite =
-              overwritePolicy === "always" ||
-              (overwritePolicy === "follow" && bool(args.allowOverwrite));
-            if (existing && !overwrite) {
-              const extension = path.extname(real),
-                base = extension ? real.slice(0, -extension.length) : real;
-              let counter = 1;
-              do {
-                target = `${base}(${counter++})${extension}`;
-              } while (
-                await fs.lstat(target).then(
-                  () => true,
-                  (error) => {
-                    if (missing(error)) return false;
-                    throw error;
-                  }
-                )
-              );
-              // Auto-renaming may cross an exact-path rule. Only the original target's approved boundary can be reused.
+            return result("任务工作目录", { path: real });
+          case "path_exists":
+            return result("路径检查已完成", {
+              exists: await fs.stat(real).then(
+                () => true,
+                (error) => {
+                  if (missing(error)) return false;
+                  throw error;
+                }
+              ),
+            });
+          case "get_file_info":
+            return result("文件元数据", {
+              metadata: metadata(await fs.stat(real)),
+            });
+          case "create_directory":
+            await createDirectory(
+              method,
+              real,
+              access,
+              context,
+              replacementJournals
+            );
+            await access.guard();
+            return result("目录已创建", { path: real });
+          case "list_directory":
+            return result("目录读取已完成", {
+              entries: await entries(real, access, context),
+            });
+          case "read_file": {
+            const name = path.basename(real),
+              extension = path.extname(name).slice(1).toLowerCase(),
+              mimeType = MIME_TYPE_MAP[extension] ?? "application/octet-stream",
+              mediaType = mimeType.split("/")[0];
+            if (["image", "audio", "video"].includes(mediaType)) {
+              const info = await fs.stat(real);
+              if (!info.isFile()) fail("INVALID_FILE", "请选择普通文件");
+              access.security.ensureSize(info.size);
+              await access.guard();
               if (
-                await new FileSecurity({
-                  ...access.policy,
-                  approvalGranted: false,
-                }).needsApproval(target)
+                args.startLine !== undefined ||
+                args.endLine !== undefined ||
+                args.offset !== undefined
               )
-                fail(
-                  "FILE_APPROVAL_REQUIRED",
-                  "重命名后的文件需要独立授权，请用该路径重新发起操作"
+                fail("INVALID_ARGUMENTS", "媒体读取请省略行范围和正文偏移");
+              const details = {
+                path: real,
+                name,
+                mimeType,
+                mediaType,
+                size: info.size,
+              };
+              if (!bool(args.includeMedia, mediaType === "image"))
+                return result(
+                  "已读取媒体信息。需要查看原始媒体时，请用 includeMedia: true",
+                  details
                 );
-              expected = null;
-            }
-          } else {
-            if (!existing && method === "apply_diff")
-              fail("FILE_NOT_FOUND", "待修改的文件已不存在");
-            const before = existing
-              ? await readBytes(filename, access, context.signal)
-              : undefined;
-            if (
-              args.expectedContentHash !== undefined &&
-              (!before ||
-                text(args.expectedContentHash, "内容版本") !==
-                  hash(before.bytes))
-            )
-              fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
-            const original = before
-              ? new TextDecoder("utf-8", {
-                  fatal: true,
-                  ignoreBOM: true,
-                }).decode(before.bytes)
-              : "";
-            if (original.includes("\0")) fail("BINARY_FILE", "请选择文本文件");
-            expected = before?.version ?? null;
-            if (method === "append_file")
-              content = original + text(args.content, "追加内容");
-            else {
-              const helper = createLineEndingHelper(original),
-                diff = applySearchReplaceDiff(
-                  helper.normalize(original),
-                  helper.normalize(text(args.search, "搜索文本")),
-                  helper.normalize(text(args.replace, "替换文本")),
-                  args.startLine === undefined
-                    ? {}
-                    : { startLine: integer(args.startLine, 1) }
-                );
-              content = helper.restore(diff.content);
-              diffDetails = {
-                strategy: diff.strategy,
-                confidence: diff.confidence,
-                matchRange: diff.matchRange,
-                duplicateCount: diff.duplicateCount,
-                warnings: diff.warnings,
+              return {
+                ...result("本地媒体引用已读取", details),
+                localMedia: [
+                  {
+                    id: crypto.randomUUID(),
+                    type: mediaType,
+                    name,
+                    path: real,
+                    mimeType,
+                    size: info.size,
+                    ...(access.policy.approvalGranted
+                      ? { approvalGranted: true }
+                      : {}),
+                  },
+                ],
               };
             }
+            const data = await readBytes(filename, access, context.signal);
+            let content: string;
+            let pageCount: number | undefined;
+            if (["docx", "pptx", "xlsx"].includes(extension))
+              content = await extractOfficeText(data.bytes, extension);
+            else if (extension === "pdf") {
+              if (!ports.extractPdfText)
+                fail(
+                  "FILE_DOCUMENT_UNAVAILABLE",
+                  "PDF 读取服务暂不可用，请重启应用后重试"
+                );
+              const document = await ports.extractPdfText(
+                data.bytes,
+                context.signal
+              );
+              content = document.text;
+              pageCount = document.pageCount;
+            } else if (["doc", "ppt", "xls"].includes(extension))
+              content = await (
+                ports.extractLegacyText ??
+                legacyDocuments.read.bind(legacyDocuments)
+              )(name, data.bytes, access.security.maxSize, context.signal);
+            else {
+              content = new TextDecoder("utf-8", {
+                fatal: true,
+                ignoreBOM: true,
+              }).decode(data.bytes);
+              if (content.includes("\0"))
+                fail("BINARY_FILE", "请选择文本、文档或媒体文件");
+            }
+            context.signal.throwIfAborted();
+            await access.guard();
+            const details: Record<string, JsonValue> = {
+              content,
+              size: data.info.size,
+              contentHash: hash(data.bytes),
+              ...(pageCount === undefined ? {} : { pageCount }),
+            };
+            if (args.startLine !== undefined || args.endLine !== undefined) {
+              const start = integer(args.startLine, 1),
+                end = integer(args.endLine, Number.MAX_SAFE_INTEGER, start);
+              const lines =
+                  content.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g)?.filter(Boolean) ??
+                  [],
+                selected = lines.slice(start - 1, end);
+              details.content = selected.join("");
+              details.lineRange = {
+                startLine: selected.length ? start : null,
+                endLine: selected.length ? start + selected.length - 1 : null,
+                totalLines: lines.length,
+                returnedLines: selected.length,
+              };
+            }
+            const selected = details.content as string;
+            const offset = integer(args.offset, 0, 0, selected.length);
+            if (offset > 0 && /^[\udc00-\udfff]/.test(selected.slice(offset)))
+              fail(
+                "INVALID_ARGUMENTS",
+                "正文偏移无效，请使用上次返回的 offset"
+              );
+            const page = readTextPage(
+              selected.slice(offset),
+              access.maxReadTextBytes ?? DEFAULT_MAX_READ_TEXT_BYTES
+            );
+            details.content = page;
+            const nextOffset = offset + page.length;
+            if (nextOffset < selected.length) details.nextOffset = nextOffset;
+            return result("文件读取已完成", details);
           }
-          if (
-            args.expectedContentHash !== undefined &&
-            method === "write_file"
-          ) {
-            const before = existing
-              ? await readBytes(filename, access, context.signal)
-              : undefined;
+          case "write_file":
+          case "append_file":
+          case "apply_diff": {
+            let existing = await fs.stat(real).catch((error) => {
+              if (missing(error)) return undefined;
+              throw error;
+            });
+            if (existing && !existing.isFile())
+              fail("INVALID_FILE", "请选择普通文件");
+            const overwritePolicy = access.overwritePolicy;
+            let target = filename,
+              expected = existing ? version(existing) : null,
+              content: string;
+            let diffDetails: Record<string, JsonValue> = {};
+            if (method === "write_file") {
+              content = text(args.content, "文件内容");
+              const overwrite =
+                overwritePolicy === "always" ||
+                (overwritePolicy === "follow" && bool(args.allowOverwrite));
+              if (existing && !overwrite) {
+                const extension = path.extname(real),
+                  base = extension ? real.slice(0, -extension.length) : real;
+                let counter = 1;
+                do {
+                  target = `${base}(${counter++})${extension}`;
+                } while (
+                  await fs.lstat(target).then(
+                    () => true,
+                    (error) => {
+                      if (missing(error)) return false;
+                      throw error;
+                    }
+                  )
+                );
+                // Auto-renaming may cross an exact-path rule. Only the original target's approved boundary can be reused.
+                if (
+                  await new FileSecurity({
+                    ...access.policy,
+                    approvalGranted: false,
+                  }).needsApproval(target)
+                )
+                  fail(
+                    "FILE_APPROVAL_REQUIRED",
+                    "重命名后的文件需要独立授权，请用该路径重新发起操作"
+                  );
+                expected = null;
+              }
+            } else {
+              if (!existing && method === "apply_diff")
+                fail("FILE_NOT_FOUND", "待修改的文件已不存在");
+              const before = existing
+                ? await readBytes(filename, access, context.signal)
+                : undefined;
+              if (
+                args.expectedContentHash !== undefined &&
+                (!before ||
+                  text(args.expectedContentHash, "内容版本") !==
+                    hash(before.bytes))
+              )
+                fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
+              const original = before
+                ? new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true,
+                  }).decode(before.bytes)
+                : "";
+              if (original.includes("\0"))
+                fail("BINARY_FILE", "请选择文本文件");
+              expected = before?.version ?? null;
+              if (method === "append_file")
+                content = original + text(args.content, "追加内容");
+              else {
+                const helper = createLineEndingHelper(original),
+                  diff = applySearchReplaceDiff(
+                    helper.normalize(original),
+                    helper.normalize(text(args.search, "搜索文本")),
+                    helper.normalize(text(args.replace, "替换文本")),
+                    args.startLine === undefined
+                      ? {}
+                      : { startLine: integer(args.startLine, 1) }
+                  );
+                content = helper.restore(diff.content);
+                diffDetails = {
+                  strategy: diff.strategy,
+                  confidence: diff.confidence,
+                  matchRange: diff.matchRange,
+                  duplicateCount: diff.duplicateCount,
+                  warnings: diff.warnings,
+                };
+              }
+            }
             if (
-              !before ||
-              text(args.expectedContentHash, "内容版本") !== hash(before.bytes)
-            )
-              fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
-            if (target === filename) expected = before.version;
+              args.expectedContentHash !== undefined &&
+              method === "write_file"
+            ) {
+              const before = existing
+                ? await readBytes(filename, access, context.signal)
+                : undefined;
+              if (
+                !before ||
+                text(args.expectedContentHash, "内容版本") !==
+                  hash(before.bytes)
+              )
+                fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
+              if (target === filename) expected = before.version;
+            }
+            const bytes = Buffer.from(content, "utf8");
+            const saved = await publishFile(
+              target,
+              bytes,
+              expected,
+              access,
+              context,
+              replacementJournals
+            );
+            const details = {
+              path: saved,
+              size: bytes.length,
+              contentHash: hash(bytes),
+              ...diffDetails,
+            };
+            if (context.signal.aborted)
+              throw new ToolRecoveryError(
+                "FILE_WRITE_SAVED",
+                "文件修改已保存，取消发生于发布完成后，请检查保存结果",
+                details
+              );
+            return result("文件修改已保存", details);
           }
-          const bytes = Buffer.from(content, "utf8");
-          const saved = await publishFile(
-            target,
-            bytes,
-            expected,
-            access,
-            context,
-            replacementJournals
-          );
-          const details = {
-            path: saved,
-            size: bytes.length,
-            contentHash: hash(bytes),
-            ...diffDetails,
-          };
-          if (context.signal.aborted)
-            throw new ToolRecoveryError(
-              "FILE_WRITE_SAVED",
-              "文件修改已保存，取消发生于发布完成后，请检查保存结果",
-              details
+          case "delete_file": {
+            const recycle = ports.recycle;
+            if (!recycle)
+              fail(
+                "FILE_RECYCLE_UNAVAILABLE",
+                "系统回收站尚未连接，请重启应用后重试"
+              );
+            if (path.dirname(real) === real)
+              fail("FILE_PATH_CONFLICT", "请指定具体文件或子目录");
+            await access.guard();
+            await access.security.ensureDeletion(filename, context.signal);
+            await access.guard();
+            await recycle(
+              { path: filename, security: access.policy },
+              context.signal
             );
-          return result("文件修改已保存", details);
-        }
-        case "delete_file": {
-          const recycle = ports.recycle;
-          if (!recycle)
-            fail(
-              "FILE_RECYCLE_UNAVAILABLE",
-              "系统回收站尚未连接，请重启应用后重试"
+            return result("文件已移入回收站", { path: filename });
+          }
+          case "copy_file":
+          case "move_file":
+            await relocate(
+              method,
+              filename,
+              targets[1],
+              access.overwritePolicy === "always" ||
+                (access.overwritePolicy === "follow" &&
+                  bool(args.allowOverwrite)),
+              access,
+              context,
+              replacementJournals
             );
-          if (path.dirname(real) === real)
-            fail("FILE_PATH_CONFLICT", "请指定具体文件或子目录");
-          await access.guard();
-          await access.security.ensureDeletion(filename, context.signal);
-          await access.guard();
-          await recycle(
-            { path: filename, security: access.policy },
-            context.signal
-          );
-          return result("文件已移入回收站", { path: filename });
+            return result(
+              method === "copy_file" ? "文件复制已完成" : "文件移动已完成",
+              { sourcePath: filename, targetPath: targets[1] }
+            );
+          case "search_content": {
+            const search = await searchFileContent(
+              real,
+              args,
+              access,
+              context.signal
+            );
+            return result(`正文搜索命中 ${search.matches.length} 行`, search);
+          }
+          case "search_files": {
+            const pattern = text(args.pattern, "搜索模式").trim();
+            if (!pattern) fail("INVALID_ARGUMENTS", "请输入搜索模式");
+            const search = await searchFiles(
+              real,
+              pattern,
+              bool(args.recursive, true),
+              integer(args.maxResults, 100, 1, 1000),
+              access,
+              context.signal
+            );
+            return result(`搜索命中 ${search.hits.length} 项`, search);
+          }
+          default:
+            return fail("METHOD_NOT_FOUND", "文件方法不存在");
         }
-        case "copy_file":
-        case "move_file":
-          await relocate(
-            method,
-            filename,
-            targets[1],
-            access.overwritePolicy === "always" ||
-              (access.overwritePolicy === "follow" &&
-                bool(args.allowOverwrite)),
-            access,
-            context,
-            replacementJournals
-          );
-          return result(
-            method === "copy_file" ? "文件复制已完成" : "文件移动已完成",
-            { sourcePath: filename, targetPath: targets[1] }
-          );
-        case "search_content": {
-          const search = await searchFileContent(
-            real,
-            args,
-            access,
-            context.signal
-          );
-          return result(`正文搜索命中 ${search.matches.length} 行`, search);
-        }
-        case "search_files": {
-          const pattern = text(args.pattern, "搜索模式").trim();
-          if (!pattern) fail("INVALID_ARGUMENTS", "请输入搜索模式");
-          const search = await searchFiles(
-            real,
-            pattern,
-            bool(args.recursive, true),
-            integer(args.maxResults, 100, 1, 1000),
-            access,
-            context.signal
-          );
-          return result(`搜索命中 ${search.hits.length} 项`, search);
-        }
-        default:
-          return fail("METHOD_NOT_FOUND", "文件方法不存在");
-      }
-    });
+      },
+      mode
+    );
   }
   return {
     id: "aio-file-operator",

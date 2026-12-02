@@ -10,6 +10,7 @@ import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { stringifyToolResult } from "../../utils/toolResult";
+import { deferred } from "../tools/__tests__/fixture";
 let root: string,
   allowed: string,
   policy: ContextFilePolicy,
@@ -61,6 +62,40 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 const file = (name: string) => path.join(allowed, name);
+it("reads a file while a directory search is awaiting authorization", async () => {
+  await fs.writeFile(file("notes.txt"), "ready");
+  const entered = deferred(),
+    release = deferred();
+  let first = true;
+  ports.loadPolicy = async () => {
+    if (first) {
+      first = false;
+      entered.resolve();
+      await release.promise;
+    }
+    return structuredClone(policy);
+  };
+  const service = createFileOperatorTool(root, ports);
+  const call = (method: string, args: ToolArguments) =>
+    Promise.resolve(
+      service.methods
+        .find((item) => item.metadata.name === method)!
+        .invoke(args, context())
+    ) as Promise<any>;
+  const search = call("search_files", { path: allowed, pattern: "*.txt" });
+  await entered.promise;
+  let content: string | undefined;
+  const read = call("read_file", { path: file("notes.txt") }).then((result) => {
+    content = result.data.content;
+  });
+  try {
+    await vi.waitFor(() => expect(content).toBe("ready"));
+  } finally {
+    release.resolve();
+    await Promise.all([search, read]);
+    await service.dispose?.();
+  }
+});
 it("writes, appends in one owner lane, reads literal ranges and protects an existing filename without overwrite", async () => {
   await invoke("write_file", {
     path: file("notes.txt"),

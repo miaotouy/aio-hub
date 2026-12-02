@@ -8,11 +8,16 @@ import {
 
 /** One backend reservation covers all source/destination aliases and their descendants. */
 export class FileOperationLanes {
-  private pending = new Set<{ paths: string[]; done: Promise<void> }>();
+  private pending = new Set<{
+    paths: string[];
+    mode: "read" | "write";
+    done: Promise<void>;
+  }>();
   async run<T>(
     paths: string[],
     signal: AbortSignal,
-    action: () => Promise<T>
+    action: () => Promise<T>,
+    mode: "read" | "write" = "write"
   ): Promise<T> {
     signal.throwIfAborted();
     const resolved = [
@@ -20,15 +25,18 @@ export class FileOperationLanes {
     ].sort();
     signal.throwIfAborted();
     const previous = [...this.pending]
-      .filter((entry) =>
-        entry.paths.some((a) =>
-          resolved.some((b) => withinPath(a, b) || withinPath(b, a))
-        )
+      .filter(
+        (entry) =>
+          (mode === "write" || entry.mode === "write") &&
+          entry.paths.some((a) =>
+            resolved.some((b) => withinPath(a, b) || withinPath(b, a))
+          )
       )
       .map((entry) => entry.done);
     let release!: () => void;
     const entry = {
       paths: resolved,
+      mode,
       done: new Promise<void>((resolve) => {
         release = resolve;
       }),

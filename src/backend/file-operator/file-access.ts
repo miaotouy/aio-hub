@@ -204,10 +204,15 @@ export function createFileReader(
   return {
     readFileBytes(filename, context) {
       const target = targetPath(filename);
-      return lanes.run([target], context.signal, async () => {
-        const access = await authorize("read_file", [target], context);
-        return (await readBytes(target, access, context.signal)).bytes;
-      });
+      return lanes.run(
+        [target],
+        context.signal,
+        async () => {
+          const access = await authorize("read_file", [target], context);
+          return (await readBytes(target, access, context.signal)).bytes;
+        },
+        "read"
+      );
     },
   };
 }

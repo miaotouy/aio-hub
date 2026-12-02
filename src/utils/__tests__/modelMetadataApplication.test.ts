@@ -19,6 +19,421 @@ import {
 } from "@/config/model-metadata";
 import { resolveAppliedModelGroup } from "../modelMetadataApplication";
 
+describe("Leaderboard model coverage", () => {
+  const resolve = (id: string) =>
+    getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai");
+
+  it("resolves official and hosted model IDs through OpenAI-compatible channels", () => {
+    for (const [id, group, vision] of [
+      ["meta/muse-wonder-1.0", "Meta", true],
+      ["muse-ember-1.0", "Meta", true],
+      ["meta-models/Muse-Spark-Open-816B-A42B", "Meta", true],
+      ["meta-models/Muse-Glimmer-30B", "Meta", true],
+      ["mistralai/mistral-large-4-0", "Mistral", true],
+      ["thinkingmachines/Inkling-2-Small-MXFP8", "Thinking Machines", true],
+      ["inkling-2-mini:q4_k_m", "Thinking Machines", true],
+      ["reflection/Beam-1.0-501B-A23B-NVFP4", "Reflection", false],
+      ["baidu/ERNIE-5.5-Flash-Preview-FP8", "Baidu", false],
+      ["inclusionAI/Ling-3.1-flash-1019", "InclusionAI", false],
+      ["inclusionAI/Ling-3.2-air", "InclusionAI", true],
+    ] as const) {
+      expect(resolve(id), id).toMatchObject({
+        group,
+        capabilities: { vision, thinking: true, toolUse: true },
+      });
+    }
+  });
+
+  it("keeps native multimodal input separate from text-only reasoning", () => {
+    expect(resolve("muse-wonder-1.0")).toMatchObject({
+      contextLength: 1048576,
+      capabilities: {
+        vision: true,
+        audio: true,
+        video: true,
+        document: true,
+        computerUse: true,
+        reasoningEffortOptions: [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+        ],
+      },
+      pricing: { input: 4, output: 20, cacheHitInput: 0.2 },
+    });
+    expect(resolve("muse-ember-1.0")).toMatchObject({
+      maxOutputTokens: 524288,
+      pricing: { input: 0.1, output: 0.5, cacheHitInput: 0.004 },
+    });
+    expect(resolve("muse-spark-open")).toMatchObject({
+      capabilities: {
+        audio: true,
+        video: true,
+        reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
+      },
+    });
+    expect(resolve("muse-glimmer:latest")).toMatchObject({
+      contextLength: 131072,
+      capabilities: { audio: false, video: false },
+    });
+  });
+
+  it("applies Terra and M3.1 Flash limits and distinct reasoning controls", () => {
+    expect(resolve("gpt-6.1-terra")).toMatchObject({
+      contextLength: 1050000,
+      maxOutputTokens: 128000,
+      pricing: { input: 1, output: 5, cacheHitInput: 0.05 },
+      capabilities: {
+        thinkingConfigType: "effort",
+        reasoningEffortOptions: [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+        ],
+      },
+    });
+    expect(resolve("minimax/MiniMax-M3.1-Flash")).toMatchObject({
+      group: "MiniMax",
+      contextLength: 1000000,
+      maxOutputTokens: 524288,
+      pricing: { input: 0.15, output: 0.6, cacheHitInput: 0.015 },
+      capabilities: {
+        video: true,
+        audio: false,
+        thinkingConfigType: "effort",
+        reasoningEffortOptions: ["low", "medium", "high", "xhigh", "max"],
+      },
+    });
+    expect(resolve("MiniMax-M3")).toMatchObject({
+      capabilities: { thinkingConfigType: "switch" },
+    });
+  });
+
+  it("uses the requested Bedrock region and Solar billing variant", () => {
+    for (const id of [
+      "ergo-1.0",
+      "amazon.ergo-1.0",
+      "global.amazon.ergo-1.0",
+    ]) {
+      expect(resolve(id), id).toMatchObject({
+        group: "Amazon",
+        maxOutputTokens: 131072,
+        releaseDate: "2026-12-01",
+        capabilities: { vision: false, audio: false, video: false },
+        pricing: { input: 1, output: 3, cacheHitInput: 0.03 },
+      });
+    }
+    expect(resolve("us.amazon.ergo-1.0")).toMatchObject({
+      pricing: { input: 1.1, output: 3.3, cacheHitInput: 0.033 },
+    });
+    for (const id of ["solar-pro-4", "upstage/solar-pro-4-260806"]) {
+      expect(resolve(id), id).toMatchObject({
+        group: "Upstage",
+        contextLength: 512000,
+        pricing: { input: 0.15, output: 0.6, cacheHitInput: 0.03 },
+      });
+    }
+    for (const id of [
+      "solar-pro-4-contributor",
+      "solar-pro-4-260806-contributor",
+    ]) {
+      expect(resolve(id), id).toMatchObject({
+        group: "Upstage",
+        pricing: { input: 0.09, output: 0.36, cacheHitInput: 0.018 },
+      });
+    }
+  });
+
+  it("keeps API limits and sampling billing qualifiers visible", () => {
+    expect(resolve("mistral-large")).toMatchObject({
+      group: "Mistral",
+      pricing: { input: 0.7, output: 2.1, cacheHitInput: 0.07 },
+    });
+    expect(resolve("thinkingmachines/Inkling-2-Small")).toMatchObject({
+      pricing: { input: 0.3, output: 1, cacheHitInput: 0.03 },
+      releaseDate: "2026-11-05",
+    });
+    const mini = resolve("thinkingmachines/Inkling-2-Mini");
+    expect(mini?.contextLength).toBe(1048576);
+    expect(mini?.pricing?.input).toBeUndefined();
+    expect(mini?.pricing?.output).toBeUndefined();
+  });
+});
+
+describe("December Google model catalog", () => {
+  it.each([
+    {
+      id: "gemini-4-carbon",
+      input: 4,
+      output: 20,
+      cache: 0.2,
+      efforts: ["low", "medium", "high"],
+    },
+    {
+      id: "gemini-4-neon",
+      input: 3,
+      output: 15,
+      cache: 0.15,
+      efforts: ["low", "medium", "high", "xhigh"],
+    },
+    {
+      id: "gemini-4-hydrogen",
+      input: 1.5,
+      output: 7.5,
+      cache: 0.075,
+      efforts: ["low", "medium", "high", "xhigh"],
+    },
+  ])("applies $id pricing and supported thinking levels", (model) => {
+    for (const provider of ["google", "openai"]) {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, model.id, provider)
+      ).toMatchObject({
+        group: "Gemini 4",
+        icon: "/model-icons/gemini-color.svg",
+        tokenizer: "gemini",
+        contextLength: 1048576,
+        maxOutputTokens: 65536,
+        knowledgeCutoff: "2026-03",
+        pricing: {
+          input: model.input,
+          output: model.output,
+          cacheHitInput: model.cache,
+          unit: "USD",
+        },
+        capabilities: {
+          vision: true,
+          audio: true,
+          video: true,
+          toolUse: true,
+          computerUse: true,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: model.efforts,
+        },
+      });
+    }
+  });
+
+  it.each([
+    {
+      id: "gemini-4-carbon-cyber-permissive",
+      group: "Gemini 4",
+      input: 4,
+      output: 20,
+      cache: 0.2,
+      computerUse: false,
+    },
+    {
+      id: "gemini-4-neon-cyber-permissive",
+      group: "Gemini 4",
+      input: 3,
+      output: 15,
+      cache: 0.15,
+      computerUse: true,
+    },
+    {
+      id: "gemini-3.8-flash-cyber",
+      group: "Gemini 3",
+      input: 1.5,
+      output: 7.5,
+      cache: 0.15,
+      computerUse: false,
+    },
+  ])("keeps $id cyber pricing and capabilities distinct", (model) => {
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, model.id, "openai")
+    ).toMatchObject({
+      group: model.group,
+      contextLength: 1048576,
+      maxOutputTokens: 65536,
+      pricing: {
+        input: model.input,
+        output: model.output,
+        cacheHitInput: model.cache,
+      },
+      capabilities: {
+        computerUse: model.computerUse,
+        thinking: true,
+        toolUse: true,
+      },
+    });
+  });
+
+  it("materializes Nano Banana 2.1 image options and modality limits", () => {
+    const metadata = getMatchedModelProperties(
+      DEFAULT_METADATA_RULES,
+      "gemini-nano-banana-2.1",
+      "openai"
+    );
+    expect(metadata).toMatchObject({
+      group: "Gemini",
+      contextLength: 131072,
+      maxOutputTokens: 32768,
+      pricing: { input: 1.5, output: 7.5, cacheHitInput: 0.15, unit: "USD" },
+      capabilities: {
+        vision: true,
+        video: true,
+        audio: false,
+        document: true,
+        imageGeneration: true,
+        iterativeRefinement: true,
+        webSearch: true,
+        toolUse: false,
+        jsonOutput: false,
+      },
+      mediaGenParams: {
+        geminiImageConfig: {
+          defaultImageSize: "1K",
+          defaultAspectRatio: "1:1",
+        },
+        seed: { supported: false },
+      },
+    });
+    const config = metadata?.mediaGenParams?.geminiImageConfig;
+    expect(config?.imageSizes?.map((option) => option.value)).toEqual([
+      "1K",
+      "2K",
+      "4K",
+    ]);
+    expect(config?.aspectRatios.map((option) => option.value)).toEqual([
+      "1:1",
+      "16:9",
+      "9:16",
+      "4:3",
+      "3:4",
+      "3:2",
+      "2:3",
+      "4:5",
+      "5:4",
+      "21:9",
+      "1:4",
+      "4:1",
+      "1:8",
+      "8:1",
+    ]);
+  });
+
+  it("overrides generic Gemini thinking and structured output for 3.8 Live", () => {
+    expect(
+      getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        "gemini-3.8-live",
+        "openai"
+      )
+    ).toMatchObject({
+      group: "Gemini 3",
+      contextLength: 131072,
+      maxOutputTokens: 65536,
+      pricing: { input: 0.75, output: 4.5, unit: "USD" },
+      capabilities: {
+        audio: true,
+        audioGeneration: true,
+        video: true,
+        videoGeneration: true,
+        toolUse: true,
+        webSearch: true,
+        thinking: false,
+        thinkingConfigType: "none",
+        jsonOutput: false,
+        document: false,
+      },
+    });
+  });
+
+  it.each(["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"])(
+    "applies %s speech limits without treating count prices as chat tokens",
+    (id) => {
+      const metadata = getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        id,
+        "openai"
+      );
+      expect(metadata).toMatchObject({
+        group: "Gemini 3",
+        contextLength: 8192,
+        maxOutputTokens: 16384,
+        releaseDate: "2026-10-28",
+        capabilities: {
+          audioGeneration: true,
+          vision: false,
+          video: false,
+          document: false,
+          toolUse: false,
+          jsonOutput: false,
+          thinking: false,
+        },
+        features: { streaming: true },
+        pricing: { unit: "USD" },
+      });
+      expect(metadata?.pricing?.input).toBeUndefined();
+      expect(metadata?.pricing?.output).toBeUndefined();
+    }
+  );
+
+  it.each([
+    { id: "gemini-omni-1.2-flash", output: 260640, deprecated: false },
+    { id: "gemini-omni-1.1-flash-preview", output: 57920, deprecated: true },
+  ])("applies $id video limits and lifecycle", (model) => {
+    const metadata = getMatchedModelProperties(
+      DEFAULT_METADATA_RULES,
+      model.id,
+      "openai"
+    );
+    expect(metadata).toMatchObject({
+      group: "Gemini",
+      contextLength: 131072,
+      maxOutputTokens: model.output,
+      deprecated: model.deprecated,
+      pricing: { input: 1.5, output: 9, unit: "USD" },
+      capabilities: {
+        vision: true,
+        video: true,
+        videoGeneration: true,
+        thinking: true,
+        audio: false,
+        document: false,
+        toolUse: false,
+        jsonOutput: false,
+      },
+    });
+    if (!model.deprecated) {
+      expect(metadata?.mediaGenParams).toMatchObject({
+        duration: { supported: true, min: 3, max: 15 },
+        aspectRatioMode: {
+          ratios: [
+            { label: "16:9 (横屏)", value: "16:9" },
+            { label: "9:16 (竖屏)", value: "9:16" },
+          ],
+          resolutions: ["360p", "720p", "1080p", "4k"].map((value) => ({
+            label: value,
+            value,
+          })),
+        },
+      });
+    }
+  });
+
+  it.each(["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"])(
+    "keeps %s current introductory pricing",
+    (id) => {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "google")?.pricing
+      ).toMatchObject({
+        input: 0.75,
+        output: 3.75,
+        cacheHitInput: 0.075,
+        unit: "USD",
+      });
+    }
+  );
+});
+
 describe("resolveAppliedModelGroup", () => {
   it("prefers model metadata over an OpenAI-compatible channel group", () => {
     const claudeMetadata = getMatchedModelProperties(
@@ -116,7 +531,7 @@ describe("current vendor model metadata", () => {
         tokenizer: "gemini",
         contextLength: 1048576,
         maxOutputTokens: 65536,
-        pricing: { input: 2, output: 10, cacheHitInput: 0.1, unit: "USD" },
+        pricing: { input: 4, output: 20, cacheHitInput: 0.2, unit: "USD" },
         capabilities: {
           vision: true,
           audio: true,
@@ -145,7 +560,7 @@ describe("current vendor model metadata", () => {
     expect(metadata).toMatchObject({
       group: "Claude 5",
       icon: "/model-icons/claude-color.svg",
-      tokenizer: "claude",
+      tokenizer: "gpt4o",
       capabilities: { thinking: true, toolUse: true, vision: true },
     });
   });
@@ -223,6 +638,58 @@ describe("current vendor model metadata", () => {
 });
 
 describe("current OpenAI model metadata", () => {
+  it.each([
+    {
+      id: "gpt-6.2-astra",
+      input: 8,
+      output: 40,
+      cached: 0.4,
+      cutoff: "2026-05-18",
+    },
+    {
+      id: "gpt-6.2-sol",
+      input: 2,
+      output: 10,
+      cached: 0.1,
+      cutoff: "2026-06-01",
+    },
+  ])("applies GPT-6.2 specs to $id and dated snapshots", (model) => {
+    for (const id of [model.id, `${model.id}-2026-11-17`]) {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({
+        group: "OpenAI",
+        contextLength: 1050000,
+        maxInputTokens: 922000,
+        maxOutputTokens: 128000,
+        releaseDate: "2026-11-17",
+        knowledgeCutoff: model.cutoff,
+        pricing: {
+          input: model.input,
+          output: model.output,
+          cacheHitInput: model.cached,
+          unit: "USD",
+        },
+        capabilities: {
+          vision: true,
+          toolUse: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh", "max"],
+        },
+      });
+    }
+  });
+
+  it("keeps GPT-6.2 specific prices scoped to the actual version", () => {
+    expect(
+      getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        "gpt-6x2-astra",
+        "openai"
+      )?.pricing
+    ).toBeUndefined();
+  });
+
   it("applies GPT-6.1 Sol limits and supported reasoning efforts", () => {
     const metadata = getMatchedModelProperties(
       DEFAULT_METADATA_RULES,
@@ -306,4 +773,99 @@ describe("current OpenAI model metadata", () => {
       });
     }
   );
+});
+
+describe("December 2026 vendor metadata", () => {
+  it("keeps Claude version prices distinct after merging family rules", () => {
+    for (const family of ["fable", "mythos"]) {
+      const v52 = getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        `claude-${family}-5-2-20261109`,
+        "anthropic"
+      );
+      expect(v52).toMatchObject({
+        group: "Claude 5",
+        contextLength: 1000000,
+        maxOutputTokens: 128000,
+        releaseDate: "2026-11-09",
+        knowledgeCutoff: "2026-06",
+        notBeforeRetirementDate: "2027-11-09",
+        pricing: { input: 8, output: 40, cacheHitInput: 0.2, unit: "USD" },
+        capabilities: {
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh", "max"],
+        },
+      });
+      for (const [id, cached] of [
+        [`claude-${family}-5`, 1],
+        [`claude-${family}-5-1`, 0.25],
+      ] as const) {
+        expect(
+          getMatchedModelProperties(DEFAULT_METADATA_RULES, id)?.pricing
+        ).toMatchObject({
+          input: 10,
+          output: 50,
+          cacheHitInput: cached,
+          unit: "USD",
+        });
+      }
+    }
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, "claude-haiku-5-5")
+    ).toMatchObject({
+      contextLength: 1000000,
+      maxOutputTokens: 128000,
+      releaseDate: "2026-10-07",
+      pricing: { input: 0.1, output: 0.5, cacheHitInput: 0.01, unit: "USD" },
+      capabilities: { thinkingConfigType: "effort" },
+    });
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, "claude-sonnet-5-5")
+        ?.pricing
+    ).toMatchObject({ input: 2, output: 10, cacheHitInput: 0.1, unit: "USD" });
+  });
+
+  it("applies Qwen4 and Kimi K3.1 capabilities through compatible channels", () => {
+    for (const id of ["qwen4-max", "qwen/qwen4-max-preview"]) {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({
+        group: "Qwen4",
+        contextLength: 1000000,
+        maxInputTokens: 983616,
+        maxOutputTokens: 262144,
+        pricing: { input: 10, output: 30, unit: "CNY" },
+        capabilities: {
+          vision: true,
+          video: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high", "xhigh"],
+        },
+      });
+    }
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, "qwen4-max-preview")
+    ).toMatchObject({ deprecated: true });
+    for (const id of [
+      "kimi-k3",
+      "kimi-k3.1-pro",
+      "moonshotai/kimi-k3.1-pro-highspeed",
+    ]) {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({
+        group: "Kimi",
+        contextLength: 1048576,
+        maxOutputTokens: 1048576,
+        capabilities: {
+          vision: true,
+          video: true,
+          toolUse: true,
+          jsonOutput: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high", "max"],
+        },
+      });
+    }
+  });
 });

@@ -1,7 +1,7 @@
 # 模型元数据系统架构
 
 > **状态**: Stable（v3 分层目录与跨端物化已落地）
-> **最后更新**: 2026-09-24
+> **最后更新**: 2026-12-02
 
 ---
 
@@ -36,7 +36,7 @@
 - **独占规则**：`exclusive: true` 可截断优先级更低的所有匹配，实现"完全覆盖"语义
 - **v3 分层持久化**：内置目录随版本重载，本地仅持久化 override、屏蔽项和自定义规则
 - **全量内置目录自动更新与刷新预览**：内置元数据目录随版本升级自动应用；设置界面提供覆盖分析视图、合并链与最终规则详情透视，以及模型刷新预览弹窗（`ModelMetadataRefreshPreviewDialog`），支持受管属性的精准回写确认。
-- **主流模型生态收录**：出厂全量收录 DeepSeek V4/V4.1（原生视觉多模态与 `deepseek_image_v41` 计费）、Claude 5 系列、GLM-5.2/5.3、Gemini 3 系列及数十种国产大模型的最新定价与能力参数。
+- **主流模型生态收录**：内置目录覆盖 GPT-6.2 Astra / Sol、Claude Fable / Mythos 5.2 与 Haiku 5.5、Gemini 4、Qwen4-Max、Kimi K3.1 Pro、DeepSeek V4/V4.1、GLM 等系列；能力、限制与价格按具体型号维护。
 - **迁移与自动更新**：v2 规则可迁移为 v3；内置目录在加载时自动切换为当前应用版本，用户改动不被覆盖
 
 ### 文件清单
@@ -44,12 +44,12 @@
 | 文件                                                                                                                                                                             | 职责                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | [`src/types/model-metadata.ts`](../../src/types/model-metadata.ts)                                                                                                               | 全部 TypeScript 类型定义                           |
-| [`src/config/model-metadata-presets.ts`](../../src/config/model-metadata-presets.ts)                                                                                             | 出厂默认规则数据（只读，纯数据）                   |
+| [`src/config/model-metadata-presets/index.ts`](../../src/config/model-metadata-presets/index.ts)                                                                                 | 出厂默认规则聚合与 v3 规范化                       |
 | [`src/config/model-metadata.ts`](../../src/config/model-metadata.ts)                                                                                                             | 匹配引擎纯函数 + 图标路径处理                      |
 | [`src/config/preset-icons.ts`](../../src/config/preset-icons.ts)                                                                                                                 | 预设图标清单（`PRESET_ICONS` / `AVAILABLE_ICONS`） |
 | [`src/stores/modelMetadataStore.ts`](../../src/stores/modelMetadataStore.ts)                                                                                                     | Pinia Store，全局唯一真理源                        |
 | [`src/composables/useModelMetadata.ts`](../../src/composables/useModelMetadata.ts)                                                                                               | Store 的薄包装，供 Vue 组件使用                    |
-| [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)                                               | 模型元数据页签                                       |
+| [`src/views/Settings/model-metadata/ModelMetadataSettings.vue`](../../src/views/Settings/model-metadata/ModelMetadataSettings.vue)                                               | 模型元数据页签                                     |
 | [`src/views/Settings/model-metadata/components/ModelMetadataConfigEditor.vue`](../../src/views/Settings/model-metadata/components/ModelMetadataConfigEditor.vue)                 | 规则编辑对话框                                     |
 | [`src/views/Settings/model-metadata/components/MediaGenParamsEditor.vue`](../../src/views/Settings/model-metadata/components/MediaGenParamsEditor.vue)                           | 媒体生成参数可视化编辑器                           |
 | [`src/views/Settings/model-metadata/components/ModelMetadataRefreshPreviewDialog.vue`](../../src/views/Settings/model-metadata/components/ModelMetadataRefreshPreviewDialog.vue) | 模型刷新属性变更预览弹窗                           |
@@ -60,6 +60,48 @@
 ---
 
 ## 2. 数据层
+
+### 2026-12-02 目录校准
+
+本轮补充 GPT-6.2 Astra / Sol、Claude Fable / Mythos 5.2、Haiku 5.5、Qwen4-Max（含 preview 旧别名）及 Kimi K3.1 Pro / Highspeed。Google 目录补充 Gemini 4 Carbon / Neon / Hydrogen、Carbon / Neon Cyber、Gemini 3.8 Flash Cyber、3.8 Live、3.8 Flash TTS / Flash-Lite TTS、Nano Banana 2.1、Omni 1.2 Flash 与已废弃的 Omni 1.1 Flash Preview，共 12 个具体型号。
+
+价格数值使用每百万 token 的官方价格；长输入阶梯、缓存写入、部署地域及峰闲时段写入 `pricing.note`。Google 本轮通过 Google Cloud 官方文档核对，价格说明明确区分全球与非全球端点。Gemini 4 Argon / Carbon 使用 2026-12-01 起的常规定价（输入 $4、输出 $20、缓存命中 $0.20）；Neon 为 $3/$15/$0.15，Hydrogen 为 $1.50/$7.50/$0.075。3.6 / 3.7 / 3.8 Flash 补充截至 2026-12-31 的优惠价和 2027-01-01 起的常规定价；3.5 Flash-Lite 补齐价格。TTS 价格表以 `count` 标注计费单位，价格与返还期限保留在说明中，避免用于聊天 token 估算。图像、视频和 Live 音频等模态的独立价格同样写入说明。
+
+Nano Banana 2.1 补齐 14 种宽高比与 1K/2K/4K 图像尺寸；Omni 1.2 Flash 补齐 3–15 秒与最高 4K 的视频生成参数。专用模型通过精确型号规则覆盖 Gemini 通用能力，例如 3.8 Live 无思考能力，TTS 为文本转语音，Omni 使用 Interactions API。此轮维护元数据与参数目录；各 API 的调用适配由现有执行层负责。已保存模型通过“刷新模型配置”预览并应用更新。
+
+Claude Fable / Mythos 5、5.1、5.2 分别维护缓存价格。Kimi 价格页的公开响应未提供表格数值，本轮只补已确认的规格与能力。DeepSeek Flash 对齐 `DeepSeek-V4.1-Flash-1017`，价格说明补充中国法定节假日的闲时计费。
+
+核对入口：
+
+- OpenAI：[Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra)、[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)、[更新日志](https://developers.openai.com/api/docs/changelog)。
+- Anthropic：[模型目录](https://platform.claude.com/docs/en/about-claude/models/overview)、[价格表](https://platform.claude.com/docs/en/about-claude/pricing)、[思考强度](https://platform.claude.com/docs/en/build-with-claude/effort)。
+- Google：[模型目录](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/google-models)、[价格表](https://cloud.google.com/vertex-ai/generative-ai/pricing)、[Carbon](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-carbon)、[Neon](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-neon)、[Hydrogen](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-hydrogen)、[Nano Banana 2.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1)、[Live](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-live)、[TTS](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash-tts)、[Flash-Lite TTS](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash-lite-tts)、[Omni 1.2](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-2-flash)、[Omni 1.1](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-1-flash)、[Flash Cyber](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash-cyber)。
+- Qwen：[Qwen4-Max](https://help.aliyun.com/zh/model-studio/qwen4-max)。
+- Kimi：[K3.1 Pro](https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart)、[请求与输出上限](https://platform.kimi.com/docs/api/chat)、[价格页](https://platform.kimi.com/docs/pricing/chat)。
+- DeepSeek：[规格与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
+
+### 榜单补漏核对（2026-12-02）
+
+对照 [Artificial Analysis 模型榜单](https://artificialanalysis.ai/leaderboards/models) 与 [LiveBench](https://livebench.ai/) 当前公开模型列表，新增 16 个型号或计费变体：GPT-6.1 Terra、Muse Wonder 1.0 / Ember 1.0 / Spark Open / Glimmer、Amazon Ergo 1.0、MiniMax M3.1 Flash、Mistral Large 4、Inkling 2 Small / Mini、Reflection Beam 1.0、ERNIE 5.5 Flash Preview、Ling 3.1 Flash / 1019 与 Ling 3.2 Air、Solar Pro 4 / Contributor。榜单用于发现候选，模型 ID、能力和价格再通过厂商资料核实；榜单分数随评测集变化，目录只维护模型本身的元数据。
+
+- Ergo 同时识别 Bedrock 原始 ID、Global / US 跨区域 ID，US 价格单独覆盖；使用 2026-12-01 发布信息。
+- Muse Wonder 与 Ember 的官方型号分别为 `muse-wonder-1.0`、`muse-ember-1.0`。Wonder Full 只在 Muse Code 订阅提供，保留在核对说明中。Ember 输入超过 200K 时的整次请求阶梯价格写入说明。
+- Solar Pro 4 标准版使用当前优惠价 $0.15/$0.60/$0.03，原价与优惠期限信息写入说明；Contributor 的 $0.09/$0.36/$0.018 和训练数据条款单独维护。
+- Inkling 2 Small 的数字价格来自 Tinker Serverless inference Beta，该服务当前上下文为 256K；开放权重最高支持 1M。Mini 的 Tinker 采样价格保留在说明中，避免把训练平台采样费直接用于聊天 token 估算。
+- Ling 3.2 Air 的官方 README 给出 256K 部署示例，未明确模型硬上限，暂留宿主确定。Beam、Ling、ERNIE 与 Meta 开放权重型号的托管价格按所接入渠道确定。
+
+本轮发现的后续候选还有：Inkling 第一代、Nemotron 3.5 Super VL / Lightning、Agnes 2.5 Pro Theta、Quasar 1.2 358B、Nanbeige4.3-33B、JoyAI-VL-Preview，以及 K2 Horizon 等长尾型号。它们的精确型号、官方 API 可用性、上限或计费仍需逐项核实；JoyAI 榜单页当前标记无公开 API。部分型号已有品牌或家族匹配，尚缺具体型号规格。Arena 页面本次触发访问验证，未计入已完成的榜单比对。
+
+官方来源：
+
+- [OpenAI Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)。
+- Meta：[型号目录](https://dev.meta.ai/docs/models)、[Wonder](https://dev.meta.ai/docs/muse-wonder)、[Ember](https://dev.meta.ai/docs/muse-ember)、[价格表](https://dev.meta.ai/docs/pricing-rate-limits)、[Spark Open](https://dev.meta.ai/docs/muse-spark-open)、[Glimmer](https://dev.meta.ai/docs/muse-glimmer)。
+- [Amazon Ergo 模型卡与价格](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)。
+- MiniMax：[调用与推理档位](https://platform.minimax.io/docs/guides/text-generation)、[输出上限](https://platform.minimax.io/docs/api-reference/text-chat)、[价格表](https://platform.minimax.io/docs/pricing/overview)。
+- Mistral：[Large 4](https://docs.mistral.ai/models/mistral-large-4-0)、[价格表](https://docs.mistral.ai/inference/pricing)。
+- Thinking Machines：[Inkling 2 Small 模型卡](https://huggingface.co/thinkingmachines/Inkling-2-Small)、[Inkling 2 Mini 模型卡](https://huggingface.co/thinkingmachines/Inkling-2-Mini)、[Tinker 价格](https://thinkingmachines.ai/tinker/pricing/)。
+- [Reflection Beam 模型卡](https://huggingface.co/reflection/Beam-1.0-501B-A23B)、[ERNIE 5.5 Flash Preview 模型卡](https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview)、[Ling 3.1 Flash 1019 模型卡](https://huggingface.co/inclusionAI/Ling-3.1-flash-1019)、[Ling 3.2 Air 模型卡](https://huggingface.co/inclusionAI/Ling-3.2-air)。
+- [Solar Pro 4 型号、版本与价格](https://console.upstage.ai/docs/models/solar-pro-4)。
 
 ### 2.1 类型体系
 

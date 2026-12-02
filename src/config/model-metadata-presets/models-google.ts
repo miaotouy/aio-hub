@@ -20,9 +20,9 @@
 import type { LegacyModelMetadataRule } from "@aiohub/model-metadata-core";
 import type { ModelMetadataProperties } from "../../types/model-metadata";
 
-// 官方规格与价格（2026-10-15 核对）：
-// https://ai.google.dev/gemini-api/docs/models/gemini-4-argon
-// https://ai.google.dev/gemini-api/docs/pricing
+// 官方规格与价格（2026-12-02 核对）：
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/google-models
+// https://cloud.google.com/vertex-ai/generative-ai/pricing
 export const gemini4ArgonCapabilities = {
   vision: true,
   audio: true,
@@ -39,9 +39,305 @@ export const gemini4ArgonCapabilities = {
   reasoningEffortOptions: ["low", "medium", "high"],
 };
 
+const gemini4NewModels = [
+  {
+    id: "gemini-4-carbon",
+    input: 4,
+    output: 20,
+    cache: 0.2,
+    release: "2026-11-10",
+    xhigh: false,
+    computerUse: true,
+    cyber: false,
+  },
+  {
+    id: "gemini-4-carbon-cyber-permissive",
+    input: 4,
+    output: 20,
+    cache: 0.2,
+    release: "2026-11-10",
+    xhigh: false,
+    computerUse: false,
+    cyber: true,
+  },
+  {
+    id: "gemini-4-neon",
+    input: 3,
+    output: 15,
+    cache: 0.15,
+    release: "2026-11-18",
+    xhigh: true,
+    computerUse: true,
+    cyber: false,
+  },
+  {
+    id: "gemini-4-neon-cyber-permissive",
+    input: 3,
+    output: 15,
+    cache: 0.15,
+    release: "2026-11-18",
+    xhigh: true,
+    computerUse: true,
+    cyber: true,
+  },
+  {
+    id: "gemini-4-hydrogen",
+    input: 1.5,
+    output: 7.5,
+    cache: 0.075,
+    release: "2026-11-12",
+    xhigh: true,
+    computerUse: true,
+    cyber: false,
+  },
+];
+
+const geminiFlashIntroPricing = {
+  input: 0.75,
+  output: 3.75,
+  cacheHitInput: 0.075,
+  unit: "USD",
+  note: "每百万 token，Google Cloud 全球端点优惠价，非全球端点加价 10%；输出含思考 token。优惠至 2026-12-31，2027-01-01 起输入/输出/缓存恢复 $1.50/$7.50/$0.15",
+};
+
 export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
-    // === Gemini 当前具体模型信息（官方模型页/价格页，2026-10） ===
+    // === Gemini 当前具体模型信息 ===
+    ...gemini4NewModels.map((model) => ({
+      id: `model-${model.id}`,
+      matchType: "model" as const,
+      matchValue: model.id,
+      properties: {
+        capabilities: {
+          ...gemini4ArgonCapabilities,
+          computerUse: model.computerUse,
+          reasoningEffortOptions: model.xhigh
+            ? ["low", "medium", "high", "xhigh"]
+            : ["low", "medium", "high"],
+        },
+        contextLength: 1048576,
+        maxOutputTokens: 65536,
+        pricing: {
+          input: model.input,
+          output: model.output,
+          cacheHitInput: model.cache,
+          unit: "USD",
+          note: `每百万 token，Google Cloud 全球端点标准价，非全球端点加价 10%；输出含思考 token，仅支持隐式缓存。${model.xhigh ? "缓存写入计费于 2027-01-12 生效" : model.cyber ? "Cyber 版本使用常规定价" : "2026-12-01 起恢复常规定价"}`,
+        },
+        ...(model.cyber ? {} : { releaseDate: model.release }),
+        knowledgeCutoff: "2026-03",
+        description: `${model.id}：多模态推理与智能体模型，输入、思考与输出共享 1M 上下文；单段输出最高 65K${model.xhigh ? "" : "（非流式 32K）"}，长解码通过 continuation_token 使用剩余上下文${model.cyber ? "；防御性网络安全专用版本，需申请访问" : ""}`,
+        recommendedFor: model.cyber
+          ? ["漏洞分析", "安全审计", "补丁生成"]
+          : ["代码生成", "多步智能体", "多模态分析"],
+      },
+      priority: 36,
+      enabled: true,
+      description: `模型 ${model.id} 元数据规则`,
+    })),
+    {
+      id: "model-gemini-nano-banana-2.1",
+      matchType: "model",
+      matchValue: "gemini-nano-banana-2.1",
+      properties: {
+        contextLength: 131072,
+        maxOutputTokens: 32768,
+        capabilities: {
+          vision: true,
+          video: true,
+          audio: false,
+          document: true,
+          imageGeneration: true,
+          iterativeRefinement: true,
+          thinking: true,
+          thinkingConfigType: "none",
+          toolUse: false,
+          jsonOutput: false,
+          prefixCompletion: false,
+          webSearch: true,
+          codeExecution: false,
+          fileSearch: false,
+        },
+        pricing: {
+          input: 1.5,
+          output: 7.5,
+          cacheHitInput: 0.15,
+          unit: "USD",
+          note: "每百万 token，Google Cloud 全球端点标准价；output 为文本与思考输出，图片输出 $30/百万 image tokens，1K/2K/4K 每张约 $0.034/$0.050/$0.113",
+        },
+        releaseDate: "2026-10-06",
+        description:
+          "Nano Banana 2.1：图像生成与多轮编辑，支持视频参考、最多 14 张参考图、14 种宽高比和 1K/2K/4K 输出；temperature/topP/topK/seed/logprobs 参数会被 API 拒绝",
+        recommendedFor: ["图像生成", "多轮图像编辑", "角色一致性"],
+      },
+      priority: 36,
+      enabled: true,
+      description: "模型 gemini-nano-banana-2.1 元数据规则",
+    },
+    {
+      id: "model-gemini-3.8-live",
+      matchType: "model",
+      matchValue: "gemini-3.8-live",
+      properties: {
+        contextLength: 131072,
+        maxOutputTokens: 65536,
+        capabilities: {
+          vision: true,
+          audio: true,
+          video: true,
+          audioGeneration: true,
+          videoGeneration: true,
+          toolUse: true,
+          webSearch: true,
+          thinking: false,
+          thinkingConfigType: "none",
+          jsonOutput: false,
+          document: false,
+          prefixCompletion: false,
+          codeExecution: false,
+          fileSearch: false,
+          computerUse: false,
+        },
+        pricing: {
+          input: 0.75,
+          output: 4.5,
+          unit: "USD",
+          note: "每百万 token，Google Cloud 非全球端点标准价；数值为文本输入/输出，图像与视频输入 $1、音频输入 $3、音频输出 $12、Live Avatar 视频输出 $1；仅通过 Gemini Live API 使用",
+        },
+        releaseDate: "2026-09-24",
+        knowledgeCutoff: "2025-01",
+        description:
+          "Gemini 3.8 Live：低延迟双向语音与视频交互，支持多语言切换、情感对话、主动音频、函数调用与 Live Avatar；使用 Gemini Live API",
+      },
+      priority: 36,
+      enabled: true,
+      description: "模型 gemini-3.8-live 元数据规则",
+    },
+    ...[
+      {
+        id: "gemini-3.8-flash-tts",
+        audioPrice: 18,
+        netAudioPrice: 9,
+        languages: 132,
+      },
+      {
+        id: "gemini-3.8-flash-lite-tts",
+        audioPrice: 12,
+        netAudioPrice: 6,
+        languages: 103,
+      },
+    ].map((model) => ({
+      id: `model-${model.id}`,
+      matchType: "model" as const,
+      matchValue: model.id,
+      properties: {
+        contextLength: 8192,
+        maxOutputTokens: 16384,
+        capabilities: {
+          audio: true,
+          audioGeneration: true,
+          vision: false,
+          video: false,
+          document: false,
+          toolUse: false,
+          jsonOutput: false,
+          prefixCompletion: false,
+          thinking: false,
+          thinkingConfigType: "none" as const,
+          webSearch: false,
+          codeExecution: false,
+          fileSearch: false,
+        },
+        features: { streaming: true },
+        pricing: {
+          unit: "USD",
+          // Cloud 价格表以 count 标注单位；保留说明，避免将其当作聊天 token 估算。
+          note: `Google Cloud 价格表按百万 count 标价：文本输入 $1、音频输出 $${model.audioPrice}；2026-12-31 前通过净支出返还 50% 优惠，折合文本 $0.50、音频 $${model.netAudioPrice}；2027-01-01 起恢复标价`,
+        },
+        releaseDate: "2026-10-28",
+        description: `${model.id}：文本转语音，支持 ${model.languages} 种语言、单人与多人语音、流式合成及声音复刻；通过 generateContent 生成音频`,
+      },
+      priority: 36,
+      enabled: true,
+      description: `模型 ${model.id} 元数据规则`,
+    })),
+    ...[
+      {
+        id: "gemini-omni-1.2-flash",
+        output: 260640,
+        videoPrice: 12,
+        release: "2026-11-05",
+        deprecated: false,
+        seconds: 15,
+      },
+      {
+        id: "gemini-omni-1.1-flash-preview",
+        output: 57920,
+        videoPrice: 17.5,
+        release: "2026-08-27",
+        deprecated: true,
+        seconds: 10,
+      },
+    ].map((model) => ({
+      id: `model-${model.id}`,
+      matchType: "model" as const,
+      matchValue: model.id,
+      properties: {
+        contextLength: 131072,
+        maxOutputTokens: model.output,
+        capabilities: {
+          vision: true,
+          video: true,
+          videoGeneration: true,
+          audio: false,
+          document: false,
+          toolUse: false,
+          jsonOutput: false,
+          prefixCompletion: false,
+          thinking: true,
+          thinkingConfigType: "none" as const,
+          webSearch: false,
+          codeExecution: false,
+          fileSearch: false,
+          computerUse: false,
+        },
+        pricing: {
+          input: 1.5,
+          output: 9,
+          unit: "USD",
+          note: `每百万 token，Google Cloud 标准价；output 为文本与思考输出，带同步音频的视频输出 $${model.videoPrice}/百万 video tokens，分辨率影响每秒 token 数；通过 Interactions API 使用`,
+        },
+        deprecated: model.deprecated,
+        releaseDate: model.release,
+        description: `${model.id}：视频生成、编辑与延长，最长 ${model.seconds} 秒，支持同步音轨与 360p/720p/1080p/4K 输出${model.deprecated ? "；已废弃，建议迁移至 gemini-omni-1.2-flash" : "，支持独立视频超分辨率"}`,
+      },
+      priority: 36,
+      enabled: true,
+      description: `模型 ${model.id} 元数据规则`,
+    })),
+    {
+      id: "model-gemini-3.8-flash-cyber",
+      matchType: "model",
+      matchValue: "gemini-3.8-flash-cyber",
+      properties: {
+        contextLength: 1048576,
+        maxOutputTokens: 65536,
+        capabilities: { computerUse: false, fileSearch: false },
+        pricing: {
+          input: 1.5,
+          output: 7.5,
+          cacheHitInput: 0.15,
+          unit: "USD",
+          note: "每百万 token，Google Cloud 全球端点标准价，非全球端点加价 10%；Cyber 版本单独计价",
+        },
+        releaseDate: "2026-09-16",
+        description:
+          "Gemini 3.8 Flash Cyber：面向防御性网络安全的 Flash 后训练版本，需申请访问",
+      },
+      priority: 36,
+      enabled: true,
+      description: "模型 gemini-3.8-flash-cyber 元数据规则",
+    },
     {
       id: "model-gemini-4-argon",
       matchType: "model",
@@ -51,11 +347,11 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
         contextLength: 1048576,
         maxOutputTokens: 65536,
         pricing: {
-          input: 2,
-          output: 10,
-          cacheHitInput: 0.1,
+          input: 4,
+          output: 20,
+          cacheHitInput: 0.2,
           unit: "USD",
-          note: "每百万 token，标准计费；优惠价格至 2026-11-30，2026-12-01 起输入 $4、输出 $20、缓存命中 $0.20；输出含 thinking tokens，仅支持隐式缓存",
+          note: "每百万 token，Google Cloud 全球端点标准价，非全球端点加价 10%；2026-12-01 起恢复常规定价，输出含思考 token，仅支持隐式缓存",
         },
         releaseDate: "2026-10",
         description:
@@ -78,13 +374,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       properties: {
         contextLength: 1048576,
         maxOutputTokens: 65536,
-        pricing: {
-          input: 0.75,
-          output: 3.75,
-          cacheHitInput: 0.075,
-          unit: "USD",
-          note: "每百万 token，标准计费；输出含 thinking tokens",
-        },
+        pricing: geminiFlashIntroPricing,
         releaseDate: "2026-09",
         knowledgeCutoff: "2025-01",
         description:
@@ -99,6 +389,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       matchType: "model",
       matchValue: "gemini-3.7-flash",
       properties: {
+        pricing: geminiFlashIntroPricing,
         releaseDate: "2026-08",
         knowledgeCutoff: "2025-01",
         description:
@@ -113,6 +404,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       matchType: "model",
       matchValue: "gemini-3.6-flash",
       properties: {
+        pricing: geminiFlashIntroPricing,
         releaseDate: "2026-07",
         knowledgeCutoff: "2025-01",
         description:
@@ -127,6 +419,13 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       matchType: "model",
       matchValue: "gemini-3.5-flash-lite",
       properties: {
+        pricing: {
+          input: 0.3,
+          output: 2.5,
+          cacheHitInput: 0.03,
+          unit: "USD",
+          note: "每百万 token，Google Cloud 全球端点标准价，非全球端点加价 10%；输出含思考 token",
+        },
         releaseDate: "2026-07",
         knowledgeCutoff: "2025-01",
         description:

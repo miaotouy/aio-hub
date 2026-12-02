@@ -65,6 +65,98 @@ export const claudeOpus55Capabilities = {
 
 export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
+    // 官方模型页与价格页，2026-12-02 核对：
+    // https://platform.claude.com/docs/en/about-claude/models/overview
+    // https://platform.claude.com/docs/en/about-claude/pricing
+    // https://platform.claude.com/docs/en/models/haiku-5-5/overview
+    ...[
+      {
+        id: "claude-fable-5-2",
+        name: "Claude Fable 5.2",
+        input: 8,
+        output: 40,
+        cacheHitInput: 0.2,
+        releaseDate: "2026-11-09",
+        knowledgeCutoff: "2026-06",
+        notBeforeRetirementDate: "2027-11-09",
+        note: "每百万 token；5 分钟缓存写入 $10，1 小时缓存写入 $16；Batch 为标准价格的 50%",
+        description:
+          "Claude Fable 5.2：面向复杂研究、长程智能体与专业任务，1M 上下文、128K 输出，支持自适应思考",
+      },
+      {
+        id: "claude-mythos-5-2",
+        name: "Claude Mythos 5.2",
+        input: 8,
+        output: 40,
+        cacheHitInput: 0.2,
+        releaseDate: "2026-11-09",
+        knowledgeCutoff: "2026-06",
+        notBeforeRetirementDate: "2027-11-09",
+        note: "每百万 token；5 分钟缓存写入 $10，1 小时缓存写入 $16；面向通过官方验证的机构开放",
+        description:
+          "Claude Mythos 5.2：受限访问的网络安全与生命科学研究模型，1M 上下文、128K 输出，支持自适应思考",
+      },
+      {
+        id: "claude-haiku-5-5",
+        name: "Claude Haiku 5.5",
+        input: 0.1,
+        output: 0.5,
+        cacheHitInput: 0.01,
+        releaseDate: "2026-10-07",
+        knowledgeCutoff: "2026-06",
+        notBeforeRetirementDate: "2027-10-07",
+        note: "每百万 token，输入不超过 100K；超过 100K 时输入 $0.50、输出 $2.50、缓存命中 $0.05；5 分钟/1 小时缓存写入为输入价的 1.25/2 倍",
+        description:
+          "Claude Haiku 5.5：面向低延迟编码、分类、抽取与高吞吐智能体，1M 上下文、128K 输出，支持自适应思考",
+      },
+    ].map((model) => ({
+      id: `model-${model.id}`,
+      matchType: "modelPrefix" as const,
+      matchValue: `^${model.id}(?:-|$)`,
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/claude-color.svg",
+        group: "Claude 5",
+        tokenizer: "gpt4o",
+        contextLength: 1000000,
+        maxOutputTokens: 128000,
+        pricing: {
+          input: model.input,
+          output: model.output,
+          cacheHitInput: model.cacheHitInput,
+          unit: "USD",
+          note: model.note,
+        },
+        capabilities: claudeOpus55Capabilities,
+        adaptiveThinking: true,
+        releaseDate: model.releaseDate,
+        knowledgeCutoff: model.knowledgeCutoff,
+        trainingDataCutoff: model.knowledgeCutoff,
+        notBeforeRetirementDate: model.notBeforeRetirementDate,
+        description: model.description,
+      },
+      priority: 38,
+      enabled: true,
+      description: `${model.name} 模型元数据规则`,
+    })),
+    ...["fable", "mythos"].map((family) => ({
+      id: `model-claude-${family}-5-1-pricing`,
+      matchType: "modelPrefix" as const,
+      matchValue: `^claude-${family}-5-1(?:-|$)`,
+      useRegex: true,
+      properties: {
+        pricing: {
+          input: 10,
+          output: 50,
+          cacheHitInput: 0.25,
+          unit: "USD",
+          note: "每百万 token；5 分钟缓存写入 $12.50，1 小时缓存写入 $20",
+        },
+      },
+      priority: 38,
+      enabled: true,
+      description: `Claude ${family} 5.1 缓存定价`,
+    })),
     // === Claude 当前具体模型信息（官方模型页/价格页，2026-09） ===
     {
       id: "model-claude-mythos-5",
@@ -80,9 +172,9 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
         pricing: {
           input: 10.0,
           output: 50.0,
-          cacheHitInput: 0.25,
+          cacheHitInput: 1,
           unit: "USD",
-          note: "每百万 token；Cache Hits & Refreshes 为 $0.25/MTok；仅面向受信任的网络安全/生命科学机构开放",
+          note: "每百万 token；5 分钟缓存写入 $12.50，1 小时缓存写入 $20；面向通过官方验证的机构开放",
         },
         capabilities: claudeAdaptiveThinkingCapabilities,
         adaptiveThinking: true,
@@ -109,9 +201,9 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
         pricing: {
           input: 2.0,
           output: 10.0,
-          cacheHitInput: 0.2,
+          cacheHitInput: 0.1,
           unit: "USD",
-          note: "每百万 token；Cache Hits & Refreshes 为 $0.20/MTok",
+          note: "每百万 token；5 分钟缓存写入 $2.50，1 小时缓存写入 $4",
         },
         capabilities: claudeAdaptiveThinkingCapabilities,
         adaptiveThinking: true,

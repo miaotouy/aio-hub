@@ -15,7 +15,7 @@
 /**
  * 通义千问 (Qwen) 系列模型前缀匹配规则
  *
- * 包括 Qwen3.7、Qwen3.6、Qwen3.5、Qwen3、Qwen-Omni、Qwen3-Coder、
+ * 包括 Qwen4、Qwen3.8、Qwen3.7、Qwen3.6、Qwen3.5、Qwen3、Qwen-Omni、Qwen3-Coder、
  * Qwen Image、Wan、QwQ、QVQ 等。
  */
 import type { LegacyModelMetadataRule } from "@aiohub/model-metadata-core";
@@ -66,6 +66,53 @@ const qwenFlagshipCapabilities = {
 export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
     // === 通义千问系列模型 ===
+    // 官方模型页与缓存价格，2026-12-02 核对：
+    // https://help.aliyun.com/zh/model-studio/qwen4-max
+    // https://help.aliyun.com/zh/model-studio/explicit-cache-qwen4
+    {
+      id: "model-qwen4-max",
+      matchType: "model",
+      matchValue: "(?:^|/)qwen4-max(?:-preview)?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/qwen-color.svg",
+        group: "Qwen4",
+        tokenizer: "gpt4o",
+        contextLength: 1000000,
+        maxInputTokens: 983616,
+        maxOutputTokens: 262144,
+        capabilities: {
+          ...qwenVisionVideoCapabilities,
+          ...qwenBaseCapabilities,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high", "xhigh"],
+          webSearch: true,
+          prefixCompletion: true,
+        },
+        pricing: {
+          input: 10,
+          output: 30,
+          unit: "CNY",
+          note: "每百万 token，北京/全球部署标准价；新加坡国际部署与弗吉尼亚本地部署输入 ¥10.938、输出 ¥32.813；缓存按隐式/显式及 TTL 单独计费",
+        },
+        description:
+          "Qwen4-Max：原生图像/视频理解与深度思考模型，1M 上下文；思考模式最大输出 262K，非思考模式最大输出 131K；兼容 OpenAI 与 Anthropic API，旧 preview 名称已路由至正式版",
+      },
+      priority: 32,
+      enabled: true,
+      description: "Qwen4-Max 与旧 preview 别名元数据规则",
+    },
+    {
+      id: "model-qwen4-max-preview-deprecated",
+      matchType: "model",
+      matchValue: "(?:^|/)qwen4-max-preview$",
+      useRegex: true,
+      properties: { deprecated: true },
+      priority: 33,
+      enabled: true,
+      description: "Qwen4-Max Preview 旧别名状态",
+    },
     {
       id: "model-prefix-qwen3.8-omni",
       matchType: "modelPrefix",

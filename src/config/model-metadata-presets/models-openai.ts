@@ -15,7 +15,7 @@
 /**
  * OpenAI 系列模型前缀匹配规则
  *
- * 包括 GPT-6.1/GPT-6、GPT-4o、GPT-5.6/GPT-5.5/GPT-5、GPT-4.1、GPT-4、GPT-3.5、o1/o3/o4 推理系列、ChatGPT 等。
+ * 包括 GPT-6.2/GPT-6.1/GPT-6、GPT-4o、GPT-5.6/GPT-5.5/GPT-5、GPT-4.1、GPT-4、GPT-3.5、o1/o3/o4 推理系列、ChatGPT 等。
  */
 import type { LegacyModelMetadataRule } from "@aiohub/model-metadata-core";
 import type { ModelMetadataProperties } from "../../types/model-metadata";
@@ -100,6 +100,44 @@ const gpt6OptionalReasoningCapabilities = {
 };
 
 export const gpt6ModelDefinitions = [
+  {
+    id: "gpt-6.1-terra",
+    name: "GPT-6.1 Terra",
+    capabilities: gpt6OptionalReasoningCapabilities,
+    pricing: {
+      input: 1,
+      output: 5,
+      cacheHitInput: 0.05,
+      cacheWriteInput: 1.25,
+    },
+    knowledgeCutoff: "2026-06-01",
+    description:
+      "GPT-6.1 Terra：面向视觉推理、精确计算机操作和写作，1.05M 上下文、128K 输出，支持 none 至 max 推理；工具调用使用 Responses API",
+  },
+  // 官方模型页与更新日志，2026-12-02 核对：
+  // https://developers.openai.com/api/docs/models/gpt-6.2-astra
+  // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+  // https://developers.openai.com/api/docs/changelog
+  {
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    capabilities: gpt61SolCapabilities,
+    pricing: { input: 8, output: 40, cacheHitInput: 0.4, cacheWriteInput: 10 },
+    releaseDate: "2026-11-17",
+    knowledgeCutoff: "2026-05-18",
+    description:
+      "GPT-6.2 Astra：面向复杂编码、专业知识工作与长程智能体任务，1.05M 上下文、128K 输出；工具调用使用 Responses API",
+  },
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    capabilities: gpt61SolCapabilities,
+    pricing: { input: 2, output: 10, cacheHitInput: 0.1, cacheWriteInput: 2.5 },
+    releaseDate: "2026-11-17",
+    knowledgeCutoff: "2026-06-01",
+    description:
+      "GPT-6.2 Sol：面向日常编码与规模化智能体工作流，1.05M 上下文、128K 输出；推理等级从 low 起，工具调用使用 Responses API",
+  },
   {
     id: "gpt-6-astra",
     name: "GPT-6 Astra",
@@ -191,7 +229,7 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
     ...gpt6ModelDefinitions.map((model) => ({
       id: `model-prefix-${model.id}`,
       matchType: "modelPrefix" as const,
-      matchValue: `^${model.id}(?:-|$)`,
+      matchValue: `^${model.id.replace(/\./g, "\\.")}(?:-|$)`,
       useRegex: true,
       properties: {
         icon: "/model-icons/openai.svg",
@@ -226,7 +264,7 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
         group: "OpenAI",
         capabilities: openaiFlagshipCapabilities,
         description:
-          "GPT-6 旗舰模型家族（包括 GPT-6 Astra、GPT-6 Sol / Luna 与 GPT-6.1 Sol；支持高级推理、工具调用和多模态工作流）",
+          "GPT-6 旗舰模型家族（包括 GPT-6.2 Astra / Sol、GPT-6.1 Sol 与 GPT-6 Astra / Sol / Luna；支持高级推理、工具调用和多模态工作流）",
       },
       priority: 30,
       enabled: true,

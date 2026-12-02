@@ -1159,6 +1159,49 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
 
     // === Gemini 图像模型 ===
     {
+      id: "media-params-gemini-nano-banana-2.1",
+      matchType: "model",
+      matchValue: "gemini-nano-banana-2.1",
+      properties: {
+        capabilities: { imageGeneration: true },
+        mediaGenParams: {
+          geminiImageConfig: {
+            aspectRatios: [
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "4:5",
+              "5:4",
+              "21:9",
+              "1:4",
+              "4:1",
+              "1:8",
+              "8:1",
+            ].map((value) => ({ label: value, value })),
+            imageSizes: ["1K", "2K", "4K"].map((value) => ({
+              label: value,
+              value,
+            })),
+            defaultAspectRatio: "1:1",
+            defaultImageSize: "1K",
+          },
+          negativePrompt: { supported: false },
+          seed: { supported: false },
+          steps: { supported: false },
+          guidanceScale: { supported: false },
+          quality: { supported: false },
+          batchSize: { supported: false },
+        },
+      },
+      priority: 15,
+      enabled: true,
+      description: "Nano Banana 2.1 图像参数：14 种宽高比与 1K/2K/4K 输出",
+    },
+    {
       id: "media-params-gemini-2.5-flash-image",
       matchType: "modelPrefix",
       matchValue: "gemini-2.5-flash-image",

@@ -20,6 +20,9 @@ import type { ModelMetadataProperties } from "../../types/model-metadata";
 
 export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
+    // 官方版本、时段价格与 Chatbot 能力，2026-12-02 核对：
+    // https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+    // https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot/
     {
       id: "model-deepseek-v4-pro",
       matchType: "model",
@@ -33,7 +36,7 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
           output: 27.0,
           cacheHitInput: 0.3,
           unit: "CNY",
-          note: "每百万 token；高峰时段价格，闲时为一半（北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰）",
+          note: "每百万 token；高峰时段价格，闲时为一半；北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰，中国法定节假日全天按闲时计费",
         },
         version: "DeepSeek-V4-Pro-0813",
         description:
@@ -56,17 +59,20 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
           output: 8.0,
           cacheHitInput: 0.04,
           unit: "CNY",
-          note: "每百万 token；高峰时段价格，闲时为一半（北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰）",
+          note: "每百万 token；高峰时段价格，闲时为一半；北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰，中国法定节假日全天按闲时计费",
         },
-        version: "DeepSeek-V4.1-Flash",
+        version: "DeepSeek-V4.1-Flash-1017",
         capabilities: {
           vision: true,
+          webSearch: true,
+          document: true,
           visionTokenCost: {
             calculationMethod: "deepseek_image_v41",
             parameters: {},
           },
         },
-        description: "DeepSeek V4.1 Flash 正式版模型详情（支持视觉理解）",
+        description:
+          "DeepSeek V4.1 Flash 1017：支持视觉理解、服务端联网搜索、链接阅读与文件输入；联网搜索和文件解析需使用官方扩展接口",
       },
       priority: 30,
       enabled: true,
@@ -145,12 +151,12 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
           output: 8.0,
           cacheHitInput: 0.04,
           unit: "CNY",
-          note: "每百万 token；高峰时段价格，闲时为一半（北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰）",
+          note: "每百万 token；高峰时段价格，闲时为一半；北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰，中国法定节假日全天按闲时计费",
         },
-        version: "DeepSeek-V4.1-Flash",
+        version: "DeepSeek-V4.1-Flash-1017",
         deprecated: true,
         description:
-          "旧模型名 deepseek-v4-flash 对应模型已下线，请求由 DeepSeek-V4.1-Flash 提供服务并按 Flash 价格计费",
+          "旧模型名 deepseek-v4-flash 对应模型已下线，请求由 DeepSeek-V4.1-Flash-1017 提供服务并按 Flash 价格计费",
       },
       priority: 30,
       enabled: true,
@@ -169,9 +175,9 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
           output: 8.0,
           cacheHitInput: 0.04,
           unit: "CNY",
-          note: "每百万 token；高峰时段价格，闲时为一半（北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰）；图片按官方规则折算 token",
+          note: "每百万 token；高峰时段价格，闲时为一半；北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰，中国法定节假日全天按闲时计费；图片按官方规则折算 token",
         },
-        version: "DeepSeek-V4.1-Flash",
+        version: "DeepSeek-V4.1-Flash-1017",
         deprecated: true,
         capabilities: {
           vision: true,
@@ -187,7 +193,7 @@ export const deepseekModelRules: LegacyModelMetadataRule<ModelMetadataProperties
           jsonOutput: true,
         },
         description:
-          "旧模型名 deepseek-v4-flash-vision-exp 对应模型已下线，请求由 DeepSeek-V4.1-Flash 提供服务并按 Flash 价格计费",
+          "旧模型名 deepseek-v4-flash-vision-exp 对应模型已下线，请求由 DeepSeek-V4.1-Flash-1017 提供服务并按 Flash 价格计费",
       },
       priority: 30,
       enabled: true,

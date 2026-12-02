@@ -51,6 +51,39 @@ const agnesVideoResolutions = [
 
 export const videoGenParamsRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
+    // 官方规格：https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-2-flash
+    {
+      id: "media-params-gemini-omni-1.2-flash",
+      matchType: "model",
+      matchValue: "gemini-omni-1.2-flash",
+      properties: {
+        mediaGenParams: {
+          aspectRatioMode: {
+            ratios: [
+              { label: "16:9 (横屏)", value: "16:9" },
+              { label: "9:16 (竖屏)", value: "9:16" },
+            ],
+            resolutions: ["360p", "720p", "1080p", "4k"].map((value) => ({
+              label: value,
+              value,
+            })),
+            defaultRatio: "16:9",
+            defaultResolution: "720p",
+          },
+          duration: { supported: true, min: 3, max: 15, step: 1, default: 8 },
+          negativePrompt: { supported: false },
+          steps: { supported: false },
+          guidanceScale: { supported: false },
+          quality: { supported: false },
+          style: { supported: false },
+          batchSize: { supported: false },
+        },
+      },
+      priority: 16,
+      enabled: true,
+      description:
+        "Gemini Omni 1.2 Flash 视频生成参数：3-15 秒、最高 4K；首尾帧模式最长 10 秒",
+    },
     // === OpenAI Sora ===
     {
       id: "media-params-sora-video",

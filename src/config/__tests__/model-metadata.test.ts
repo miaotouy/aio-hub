@@ -427,7 +427,7 @@ describe("model-metadata presets", () => {
     ).toMatchObject({
       contextLength: 1024000,
       maxOutputTokens: 384000,
-      version: "DeepSeek-V4.1-Flash",
+      version: "DeepSeek-V4.1-Flash-1017",
       pricing: {
         input: 2,
         output: 8,
@@ -446,7 +446,7 @@ describe("model-metadata presets", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "deepseek-v4-flash")
     ).toMatchObject({
-      version: "DeepSeek-V4.1-Flash",
+      version: "DeepSeek-V4.1-Flash-1017",
       deprecated: true,
       pricing: {
         input: 2,
@@ -464,7 +464,7 @@ describe("model-metadata presets", () => {
     ).toMatchObject({
       contextLength: 1024000,
       maxOutputTokens: 384000,
-      version: "DeepSeek-V4.1-Flash",
+      version: "DeepSeek-V4.1-Flash-1017",
       deprecated: true,
       pricing: {
         input: 2,

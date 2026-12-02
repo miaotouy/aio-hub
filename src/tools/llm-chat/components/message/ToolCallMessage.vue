@@ -525,15 +525,28 @@ const resultImages = computed(() =>
 const resultAttachments = computed(() =>
   (props.message.localMedia ?? []).filter((media) => media.vcpToolAttachment)
 );
+function formatToolSummaryNames(names: string[]) {
+  const counts = new Map<string, number>();
+  for (const name of names) {
+    const label = name || "工具调用";
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const labels = [...counts]
+    .slice(0, 3)
+    .map(([name, count]) => (count > 1 ? `${name} × ${count}` : name));
+  if (counts.size > 3) labels.push(`等 ${counts.size} 类工具`);
+  return labels.join(" · ");
+}
+
 const summaryTitle = computed(() => {
-  const names = displayToolNames.value;
-  if (names.length > 1) return `调用了 ${names.length} 个工具`;
   const images = resultImages.value;
   if (
     images.length &&
     images.every((image) => image.agentImageResult === "inspect")
   )
     return `已查看 ${images.length} 张图片`;
+  const names = displayToolNames.value;
+  if (names.length > 1) return formatToolSummaryNames(names);
   return names[0] || (vcpDisplay.value ? "上游工具" : "工具调用");
 });
 const summaryMedia = computed(() => {
@@ -937,16 +950,16 @@ defineExpose({
       >
         <Loader2
           v-if="summaryStatus?.tone === 'running'"
-          :size="15"
+          :size="13"
           class="spinning-icon"
           aria-hidden="true"
         />
         <ImageIcon
           v-else-if="resultImages.length"
-          :size="15"
+          :size="13"
           aria-hidden="true"
         />
-        <Terminal v-else :size="15" aria-hidden="true" />
+        <Terminal v-else :size="13" aria-hidden="true" />
         <span class="summary-title" :title="summaryTitle">{{
           summaryTitle
         }}</span>
@@ -1786,16 +1799,17 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 7px;
+  gap: 6px;
   max-width: 100%;
-  min-height: var(--message-summary-height, 26px);
+  min-height: 24px;
   padding: 2px 0;
   border: 0;
   border-radius: 3px;
   background: transparent;
   color: var(--text-color-light);
   font: inherit;
-  font-size: 0.9em;
+  font-size: 12.5px;
+  line-height: 1.4;
   text-align: start;
   cursor: pointer;
 }
@@ -1810,6 +1824,10 @@ defineExpose({
 .tool-summary > svg,
 .summary-status {
   flex: none;
+}
+.summary-chevron {
+  opacity: 0.72;
+  transition: transform 0.16s ease;
 }
 .summary-title,
 .summary-media {
@@ -1839,9 +1857,10 @@ defineExpose({
     .tool-attachments,
     .compact-image-result
   ) {
-  margin: 0 0 0 7px;
-  padding: 4px 0 6px 14px;
-  border-inline-start: 1px solid var(--border-color);
+  margin: 0 0 0 6px;
+  padding: 4px 0 6px 12px;
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--text-color) 16%, transparent);
 }
 .compact-tool .header-left {
   flex-wrap: wrap;

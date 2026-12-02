@@ -130,7 +130,9 @@ export function provideMessageReadingArea(options: {
       visible.add(row);
     }
     const membership = new Map<Element, boolean>();
-    for (const entry of entries.values()) {
+    for (const [anchor, entry] of entries) {
+      // Teleported actions can move from an inner step to the outer footer.
+      entry.row = anchor.closest(".message-slot") ?? anchor;
       if (!entry.includeAll) {
         entry.nearby.value = includes(entry.row, false);
         continue;

@@ -1,12 +1,58 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { mount, flushPromises } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { h, nextTick, Teleport } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageProcess from "../MessageProcess.vue";
 import type { MessageProcessSlot } from "../../../utils/messageProcesses";
 
-it("follows a growing live group, pauses for reading and resumes at the bottom; history reopens at the top", async () => {
+it("keeps the external stop action mounted when live steps are collapsed", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const stop = vi.fn();
+  const process: MessageProcessSlot = {
+    id: "process:live",
+    kind: "process",
+    message: {} as MessageProcessSlot["message"],
+    members: [],
+    groupId: "group",
+    bounded: true,
+    expanded: true,
+    active: true,
+  };
+  const wrapper = mount(MessageProcess, {
+    props: { process },
+    slots: {
+      default: () =>
+        h(Teleport, { to: host }, h("button", { onClick: stop }, "Stop")),
+    },
+  });
+  try {
+    const button = host.querySelector("button")!;
+    await wrapper.setProps({ process: { ...process, expanded: false } });
+    expect(wrapper.get(".process-viewport").isVisible()).toBe(false);
+    expect(host.querySelector("button")).toBe(button);
+    button.click();
+    expect(stop).toHaveBeenCalledOnce();
+    await wrapper.setProps({
+      process: { ...process, expanded: false, active: false },
+    });
+    expect(host.querySelector("button")).toBeNull();
+  } finally {
+    wrapper.unmount();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("follows a growing live group, pauses for reading and resumes when reopened; history reopens at the top", async () => {
   const callbacks: Array<() => void> = [];
   vi.stubGlobal(
     "ResizeObserver",
@@ -71,6 +117,18 @@ it("follows a growing live group, pauses for reading and resumes at the bottom; 
     height = 2000;
     resize();
     expect(top).toBe(1800);
+    // Reopening live steps should show the latest step and resume following.
+    viewport.element.scrollTop = 300;
+    await viewport.trigger("scroll");
+    await wrapper.setProps({ process: { ...process, expanded: false } });
+    height = 2200;
+    await wrapper.setProps({ process });
+    await flushPromises();
+    expect(wrapper.get(".process-viewport").element).toBe(viewport.element);
+    expect(top).toBe(2000);
+    height = 2400;
+    resize();
+    expect(top).toBe(2200);
     await wrapper.setProps({
       process: { ...process, active: false, expanded: false },
     });

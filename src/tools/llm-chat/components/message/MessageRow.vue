@@ -50,6 +50,7 @@ const props = defineProps<{
   characterCounts: Map<string, number>;
   actions?: Record<string, (...args: any[]) => unknown>;
   embedded?: boolean;
+  toolbarHost?: HTMLElement | null;
 }>();
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
@@ -87,8 +88,12 @@ const compactFrame = computed(
   () =>
     props.bubbleLayout.continuous && !props.message.metadata?.isCompressionNode
 );
-const toolbarTarget = computed(() =>
-  compactFrame.value && !grouped.value ? messageBody.value : footerToolbar.value
+const toolbarTarget = computed(
+  () =>
+    props.toolbarHost ??
+    (compactFrame.value && !grouped.value
+      ? messageBody.value
+      : footerToolbar.value)
 );
 const sharedHeader = computed(() => grouped.value && !props.presentation.first);
 const compactHeader = computed(
@@ -304,7 +309,7 @@ const common = computed(() => ({
           >
             {{ localStatus.label }}
           </div>
-          <slot v-if="$slots.default" />
+          <slot v-if="$slots.default" :toolbar-target="toolbarTarget" />
           <CompressionMessage
             v-else-if="message.metadata?.isCompressionNode"
             v-bind="common"
@@ -342,7 +347,7 @@ const common = computed(() => ({
             :media="inlineResultImages"
           />
           <MessageStatistics
-            v-if="interactive && segmentSelected"
+            v-if="interactive && segmentSelected && !$slots.default"
             class="segment-statistics"
             :message="message"
             :char-count="

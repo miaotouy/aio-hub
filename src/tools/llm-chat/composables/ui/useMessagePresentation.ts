@@ -46,6 +46,7 @@ export function useMessagePresentation(
     runs: () => ChatGenerationSnapshot[];
     choices: ReadonlyMap<string, boolean>;
     enabled: () => boolean;
+    autoCollapseTurnProcess?: () => boolean;
   }
 ) {
   const characterCounts = reactive(new Map<string, number>());
@@ -61,7 +62,8 @@ export function useMessagePresentation(
       ),
       processes?.runs() ?? [],
       processes?.choices ?? new Map(),
-      layout.value.continuous && !!processes?.enabled()
+      layout.value.continuous && !!processes?.enabled(),
+      processes?.autoCollapseTurnProcess?.() ?? true
     )
   );
   const rowLayoutKeys = computed(() => {

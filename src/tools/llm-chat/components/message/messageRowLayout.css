@@ -370,7 +370,7 @@
   content: "";
   flex: 0 0 var(--avatar-outside-size);
 }
-.chat-message-rows.avatar-outside .grouped-segment.group-start .message-body {
+.chat-message-rows.avatar-outside .grouped-segment.group-start > .message-body {
   min-height: var(--avatar-outside-size);
 }
 /* 每行保留自己的测高宿主；只有消息组的首尾绘制上下边框并留出内边距。 */
@@ -379,11 +379,11 @@
   border-inline: var(--border-width) solid var(--border-color);
   padding-inline: var(--message-frame-padding);
 }
-.group-start .compact-frame {
+.group-start > .message-body > .compact-frame {
   border-top: var(--border-width) solid var(--border-color);
   padding-top: var(--message-frame-padding);
 }
-.group-end .compact-frame {
+.group-end > .message-body > .compact-frame {
   padding-bottom: var(--message-frame-padding);
   border-bottom: var(--border-width) solid var(--border-color);
 }
@@ -400,7 +400,10 @@
 .grouped-segment.group-start.group-end .compact-frame {
   border-radius: var(--segment-radius);
 }
-.grouped-segment:not(.group-start) .segment-content {
+.grouped-segment:not(.group-start)
+  > .message-body
+  > .segment-surface
+  > .segment-content {
   margin-top: var(--message-segment-gap);
 }
 .chat-message-rows .grouped-segment .segment-content {
@@ -437,35 +440,73 @@
 .segment-surface:has(.chat-message.is-disabled) > .compact-header {
   opacity: 0.5;
 }
-.compact-frame .message-surface::after {
+:is(.compact-frame, .process-step) .message-surface::after {
   display: none;
 }
-.chat-message-rows .compact-frame :is(.message-surface, .compact-tool) {
+.chat-message-rows
+  :is(.compact-frame, .process-step)
+  :is(.message-surface, .compact-tool) {
   padding: 0;
 }
-.compact-frame .message-surface {
+:is(.compact-frame, .process-step) .message-surface {
   box-sizing: border-box;
   min-height: var(--message-summary-height);
   align-content: center;
 }
+.chat-message-rows
+  .process-step
+  > .message-body
+  > .segment-surface
+  > .segment-content {
+  margin-top: 0;
+}
 .chat-message-rows .is-continuous .message-content {
   margin-block: 0;
 }
-.interactive-segment .segment-content::after {
+.chat-message-rows .process-step .empty-content-placeholder {
+  padding: 2px 0;
+  font-size: 12.5px;
+  line-height: 20px;
+  opacity: 0.78;
+}
+.interactive-segment
+  > .message-body
+  > .segment-surface
+  > .segment-content::after {
   content: "";
   position: absolute;
   inset: -4px -8px;
   pointer-events: none;
   z-index: 2;
 }
+.chat-message-rows
+  .process-step
+  > .message-body
+  > .segment-surface
+  > .segment-content::after {
+  inset: -2px -6px;
+}
 .chat-message-rows:not(:has(.has-open-popover))
   .interactive-segment
-  .segment-content:hover::after,
-.interactive-segment .segment-content:has(:focus-visible)::after,
-.interactive-segment.selected-segment .segment-content::after {
+  > .message-body
+  > .segment-surface
+  > .segment-content:hover:not(:has(.process-step:hover))::after,
+.interactive-segment
+  > .message-body
+  > .segment-surface
+  > .segment-content:has(:focus-visible):not(
+    :has(.process-step :focus-visible)
+  )::after,
+.interactive-segment.selected-segment
+  > .message-body
+  > .segment-surface
+  > .segment-content::after {
   border-block: 1px solid color-mix(in srgb, var(--text-color) 18%, transparent);
 }
-.interactive-segment.selected-segment .segment-content::after {
+.interactive-segment.selected-segment
+  > .message-body
+  > .segment-surface
+  > .segment-content::after {
   box-shadow: inset 2px 0 var(--primary-color);
 }
 /* 中间段只保留选中入口；版本与停止操作始终可见。 */
@@ -527,6 +568,12 @@
 .chat-message-rows .group-toolbar > .menubar-wrapper {
   padding: 0;
 }
+.group-toolbar > .menubar-wrapper:has(.menu-btn-abort) {
+  opacity: 1;
+}
+.group-toolbar > .menubar-wrapper:has(.menu-btn-abort) .message-menubar {
+  pointer-events: auto;
+}
 .chat-message-rows .grouped-segment .menubar-wrapper .message-menubar {
   max-width: 100%;
   transform: none;
@@ -554,6 +601,12 @@
   padding: 0;
 }
 .chat-message-rows
+  .process-step
+  .menubar-wrapper:not(:has(.branch-control, .menu-btn-abort)) {
+  top: -1px;
+  right: 0;
+}
+.chat-message-rows
   .grouped-segment:not(.group-end)
   .segment-content
   > .chat-message {
@@ -568,6 +621,10 @@
 }
 .chat-message-rows
   .grouped-segment:not(.group-end, .selected-segment)
+  > .message-body
+  > .segment-surface
+  > .segment-content
+  > :is(.chat-message, .tool-call-message)
   [data-testid="message-toolbar-more"]:not(:focus-visible) {
   opacity: 0;
   pointer-events: none;
@@ -578,6 +635,12 @@
   .message-menubar {
   pointer-events: none;
 }
-.chat-message-rows .selected-segment [data-testid="message-toolbar-more"] {
+.chat-message-rows
+  .selected-segment
+  > .message-body
+  > .segment-surface
+  > .segment-content
+  > :is(.chat-message, .tool-call-message)
+  [data-testid="message-toolbar-more"] {
   pointer-events: auto;
 }

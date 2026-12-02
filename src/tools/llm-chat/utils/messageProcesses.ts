@@ -41,7 +41,7 @@ function toolCalls(node: ChatMessageNode) {
   );
 }
 /** Keep the complete existing card outside folding when it carries a deliverable. */
-function exposed(node: ChatMessageNode) {
+function exposed(node: ChatMessageNode, foldToolFailures = false) {
   const m = node.metadata;
   return !!(
     node.isEnabled === false ||
@@ -54,18 +54,22 @@ function exposed(node: ChatMessageNode) {
     m?.isCancelled ||
     m?.isTruncated ||
     m?.toolReplyRecovery ||
-    ["error", "abnormal"].includes(resolveMessageDisplayStatus(node) ?? "") ||
-    toolCalls(node).some((call) =>
-      ["error", "denied", "cancelled"].includes(call.status)
+    ["error", "abnormal", "waiting"].includes(
+      resolveMessageDisplayStatus(node) ?? ""
     ) ||
-    m?.toolCallsRequested?.some((call) =>
-      ["error", "denied", "cancelled"].includes(call.status)
-    )
+    toolCalls(node).some((call) => call.status === "awaiting_approval") ||
+    m?.toolCallsRequested?.some(
+      (call) => call.status === "awaiting_approval"
+    ) ||
+    (!foldToolFailures &&
+      [...toolCalls(node), ...(m?.toolCallsRequested ?? [])].some((call) =>
+        ["error", "denied", "cancelled"].includes(call.status)
+      ))
   );
 }
-function silent(node: ChatMessageNode) {
+function silent(node: ChatMessageNode, foldToolFailures = false) {
   return (
-    !exposed(node) &&
+    !exposed(node, foldToolFailures) &&
     (node.role === "tool" ||
       (node.role === "assistant" && !getMessageText(node).trim()))
   );
@@ -132,7 +136,8 @@ export function projectMessageProcesses(
   source: Presentation,
   runs: ChatGenerationSnapshot[],
   choices: ReadonlyMap<string, boolean>,
-  enabled: boolean
+  enabled: boolean,
+  autoCollapseTurnProcess = true
 ) {
   const slots: MessageProcessSlot[] = [];
   const rows = new Map<string, MessagePresentationRow>();
@@ -149,14 +154,20 @@ export function projectMessageProcesses(
     members: [node],
     groupId,
   });
-  function steps(nodes: ChatMessageNode[], groupId: string, active: boolean) {
+  function steps(
+    nodes: ChatMessageNode[],
+    groupId: string,
+    active: boolean,
+    foldToolFailures = false
+  ) {
     const result: MessageProcessSlot[] = [];
+    const isSilent = (node: ChatMessageNode) => silent(node, foldToolFailures);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
-      if (silent(nodes[start]))
-        while (i < nodes.length && silent(nodes[i])) i++;
+      if (isSilent(nodes[start]))
+        while (i < nodes.length && isSilent(nodes[i])) i++;
       const members = nodes.slice(start, i);
-      if (members.length < 2 || !silent(members[0])) {
+      if (members.length < 2 || !isSilent(members[0])) {
         result.push(messageSlot(members[0], groupId));
       } else {
         const id = `process:${members[0].id}`;
@@ -192,7 +203,10 @@ export function projectMessageProcesses(
     const terminal =
       !active && latest.status !== "completed" ? tail : undefined;
     const process = nodes.filter(
-      (node) => node !== final && node !== terminal && !exposed(node)
+      (node) =>
+        node !== final &&
+        node !== terminal &&
+        !exposed(node, node !== tail || active)
     );
     if (
       nodes.length < 2 ||
@@ -226,7 +240,10 @@ export function projectMessageProcesses(
         : chain.ids.size === nodes.length
           ? elapsedTitle(chain.runs)
           : stepsTitle(process),
-      expanded: hasCommentary && active ? true : (choices.get(id) ?? active),
+      expanded:
+        hasCommentary && active
+          ? true
+          : (choices.get(id) ?? (active || !autoCollapseTurnProcess)),
     };
     if (!hasCommentary) {
       // Keep deliverables and diagnostics in their original order around the entry.
@@ -249,7 +266,7 @@ export function projectMessageProcesses(
         const start = i++;
         while (i < nodes.length && !outside(nodes[i])) i++;
         if (entry.expanded)
-          result.push(...steps(nodes.slice(start, i), groupId, active));
+          result.push(...steps(nodes.slice(start, i), groupId, active, true));
       }
     }
     return result;

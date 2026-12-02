@@ -76,13 +76,15 @@ function project(
   nodes: ChatMessageNode[],
   runs: ChatGenerationSnapshot[] = [],
   choices = new Map<string, boolean>(),
-  compact = true
+  compact = true,
+  autoCollapseTurnProcess = true
 ) {
   return projectMessageProcesses(
     projectMessagePresentation(nodes, compact),
     runs,
     choices,
-    compact
+    compact,
+    autoCollapseTurnProcess
   );
 }
 function topology(p: ReturnType<typeof project>) {
@@ -166,6 +168,48 @@ describe("message process projection", () => {
     topology(p);
   });
 
+  it.each(["", "先检查文件"])(
+    "keeps a completed turn expanded with auto collapse disabled and honors manual choices (commentary: %s)",
+    (commentary) => {
+      const nodes = loop(commentary);
+      nodes.splice(2, 0, node("thinking", "assistant", "a"));
+      nodes[3].parentId = "thinking";
+      const runs = [run(nodes)];
+      const open = project(nodes, runs, new Map(), true, false);
+      const entry = open.slots.find((s) => s.id.startsWith("turn:"))!;
+      expect(entry.expanded).toBe(true);
+      expect(open.slots[open.slots.length - 1]?.message).toBe(
+        nodes[nodes.length - 1]
+      );
+      if (commentary) {
+        expect(open.slots.find((s) => s.kind === "process")).toMatchObject({
+          expanded: false,
+          members: nodes.slice(2, 4),
+        });
+      }
+      const closed = project(
+        nodes,
+        runs,
+        new Map([[entry.id, false]]),
+        true,
+        false
+      );
+      expect(closed.slots.find((s) => s.id === entry.id)?.expanded).toBe(false);
+      expect(project(nodes, runs).slots[1].expanded).toBe(false);
+      const live = project(
+        nodes,
+        [{ ...runs[0], status: "running" }],
+        new Map(),
+        true,
+        false
+      );
+      expect(live.slots.find((s) => s.id === entry.id)?.expanded).toBe(true);
+      topology(open);
+      topology(closed);
+      topology(live);
+    }
+  );
+
   it("keeps running commentary and the most recent silent batch expanded until the turn settles", () => {
     const nodes = loop("检查中");
     nodes.splice(2, 0, node("thinking", "assistant", "a"));
@@ -183,7 +227,7 @@ describe("message process projection", () => {
     topology(live);
   });
 
-  it("keeps failed calls, stopped terminal nodes and their retry actions outside collapsed process", () => {
+  it("keeps stopped terminal nodes and their retry actions outside collapsed process", () => {
     for (const status of ["error", "cancelled", "interrupted"] as const) {
       const nodes = loop();
       const terminal = nodes[3];
@@ -200,10 +244,51 @@ describe("message process projection", () => {
       ).not.toContain(terminal);
       topology(p);
     }
+  });
+
+  it.each(["error", "denied", "cancelled"] as const)(
+    "folds an intermediate %s tool call after continuation and preserves its status in the steps",
+    (status) => {
+      const nodes = loop();
+      nodes[1].metadata!.toolCallsRequested![0].status = status;
+      nodes[2].metadata!.toolCall!.status = status;
+      for (const runStatus of ["running", "completed"] as const) {
+        const runs = [run(nodes, { status: runStatus })];
+        const p = project(nodes, runs);
+        const entry = p.slots.find((s) => s.kind === "process")!;
+        expect(entry.members).toEqual(nodes.slice(1, 3));
+        expect(entry.members[1].metadata!.toolCall!.status).toBe(status);
+        expect(p.slots[p.slots.length - 1]?.message).toBe(nodes[3]);
+        topology(p);
+      }
+      // A failed final tool batch still needs an accessible result/retry card.
+      const unfinished = nodes.slice(0, 3);
+      const stopped = project(unfinished, [
+        run(unfinished, { status: "error" }),
+      ]);
+      expect(stopped.slots[stopped.slots.length - 1]).toMatchObject({
+        kind: "message",
+        message: nodes[2],
+      });
+      const legacy = project(nodes);
+      expect(
+        legacy.slots.some((s) => s.kind === "message" && s.message === nodes[2])
+      ).toBe(true);
+    }
+  );
+
+  it("keeps pending approvals and message diagnostics visible while folding recovered tool failures", () => {
     const nodes = loop();
-    nodes[2].metadata!.toolCall!.status = "error";
+    nodes[2].metadata!.toolCall!.status = "awaiting_approval";
+    const waiting = project(nodes, [run(nodes, { status: "waitingApproval" })]);
     expect(
-      project(nodes, [run(nodes)]).slots.some(
+      waiting.slots.some((s) => s.kind === "message" && s.message === nodes[2])
+    ).toBe(true);
+    nodes[2].metadata!.toolCall!.status = "error";
+    nodes[2].metadata!.error = "message-level failure";
+    const diagnostic = project(nodes, [run(nodes)]);
+    expect(
+      diagnostic.slots.some(
         (s) => s.kind === "message" && s.message === nodes[2]
       )
     ).toBe(true);

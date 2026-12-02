@@ -171,6 +171,8 @@ const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
       ),
     choices: processChoices,
     enabled: () => !props.screenshotMode,
+    autoCollapseTurnProcess: () =>
+      settings.value.uiPreferences.autoCollapseTurnProcess,
   }
 );
 const sourceIndices = computed(
@@ -875,7 +877,8 @@ function rowProps(
   message: ChatMessageNode,
   row: MessagePresentationRow,
   group: MessagePresentationGroup,
-  embedded = false
+  embedded = false,
+  last = false
 ) {
   const index = sourceIndices.value.get(message.id) ?? 0;
   const layout = getMessageLayout(index);
@@ -899,7 +902,7 @@ function rowProps(
     hideHeaderAvatar: shouldHideHeaderAvatar.value,
     outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
     presentation: embedded
-      ? { ...row, first: false, last: false, grouped: true }
+      ? { ...row, first: false, last, grouped: true }
       : row,
     group,
     characterCounts,
@@ -989,7 +992,12 @@ defineExpose({
         :layout="bubbleLayout"
         :show-avatar="showAvatar"
         :selected-group="
-          selectedSegment && presentation.rows.get(selectedSegment)?.groupId
+          selectedSegment &&
+          presentation.slots[
+            presentation.rows.get(selectedSegment)?.index ?? -1
+          ]?.kind === 'message'
+            ? presentation.rows.get(selectedSegment)?.groupId
+            : undefined
         "
         :interactive="!screenshotMode"
         :text-groups="textSelectedGroups"
@@ -1030,13 +1038,19 @@ defineExpose({
               )
             "
             :data-message-id="slot.id"
+            :segment-selected="
+              slot.kind === 'message' && selectedSegment === slot.message.id
+            "
             :class="{
               'text-selected':
                 !screenshotMode && textSelectedGroups.has(slot.groupId),
             }"
             @select-segment="selectedSegment = $event"
           >
-            <template v-if="slot.kind !== 'message'" #default>
+            <template
+              v-if="slot.kind !== 'message'"
+              #default="{ toolbarTarget }"
+            >
               <MessageProcess
                 :process="slot"
                 @toggle="toggleProcess(slot, $event)"
@@ -1049,8 +1063,15 @@ defineExpose({
                       member,
                       presentation.sourceRows.get(member.id)!,
                       presentation.groupById.get(slot.groupId)!,
-                      true
+                      true,
+                      presentation.rows.get(slot.id)!.last &&
+                        member === slot.members[slot.members.length - 1]
                     )
+                  "
+                  :toolbar-host="
+                    member === slot.members[slot.members.length - 1]
+                      ? toolbarTarget
+                      : undefined
                   "
                   @select-segment="selectedSegment = $event"
                 />

@@ -577,6 +577,16 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
           "bubble layout card compact continuous 气泡 卡片 布局 连续 紧凑 分组 右键",
       },
       {
+        id: "autoCollapseTurnProcess",
+        label: "自动折叠整轮过程",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.autoCollapseTurnProcess",
+        hint: "回复完成后自动收起整轮过程；关闭后保持展开，仍可手动收起。",
+        keywords: "auto collapse turn process 自动 折叠 整轮 过程 展开",
+        visible: (s) => s.uiPreferences.bubbleLayout.continuous,
+      },
+      {
         id: "bubbleUserAlign",
         label: "用户消息对齐",
         component: "ElRadioGroup",

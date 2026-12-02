@@ -23,7 +23,8 @@ function updateHover(target: EventTarget | null) {
   if (!props.interactive || !tracks.value.ranges.length) return;
   const body = target instanceof Element && target.closest(".message-body");
   hoveredGroup.value = body
-    ? body.closest<HTMLElement>(".grouped-segment")?.dataset.groupId
+    ? body.closest<HTMLElement>(".message-slot.grouped-segment")?.dataset
+        .groupId
     : undefined;
 }
 const tracks = computed(() => {

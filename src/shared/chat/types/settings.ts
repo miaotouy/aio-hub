@@ -183,6 +183,8 @@ export interface ChatSettings {
     defaultCodeBlockExpanded: boolean;
     /** 工具调用是否默认折叠 */
     defaultToolCallCollapsed: boolean;
+    /** 连续紧凑布局下，回复完成后是否自动收起整轮过程 */
+    autoCollapseTurnProcess: boolean;
     /** 全局 Markdown 样式 */
     markdownStyle?: RichTextRendererStyleOptions;
     /** 是否启用内容宽度限制 */

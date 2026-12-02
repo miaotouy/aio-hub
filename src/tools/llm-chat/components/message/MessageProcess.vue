@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ChevronRight, Loader2 } from "lucide-vue-next";
+import { ChevronRight, Layers, Loader2 } from "lucide-vue-next";
 import type { MessageProcessSlot } from "../../utils/messageProcesses";
 
 const props = defineProps<{ process: MessageProcessSlot }>();
@@ -62,14 +62,14 @@ function keydown(event: KeyboardEvent) {
     event.stopPropagation();
 }
 watch(
-  [viewport, content],
+  [viewport, content, () => props.process.expanded],
   async () => {
     observer?.disconnect();
-    if (!viewport.value || !content.value) return;
+    if (!props.process.expanded || !viewport.value || !content.value) return;
     following.value = !!props.process.active;
     await nextTick();
     const el = viewport.value;
-    if (!el || !content.value) return;
+    if (!props.process.expanded || !el || !content.value) return;
     el.scrollTop = props.process.active ? el.scrollHeight : 0;
     observer = new ResizeObserver(resize);
     observer.observe(el);
@@ -82,7 +82,14 @@ onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
-  <section class="message-process" :class="{ 'is-expanded': process.expanded }">
+  <section
+    class="message-process"
+    :class="{
+      'is-expanded': process.expanded,
+      'is-bounded': process.bounded,
+      'is-active': process.active,
+    }"
+  >
     <button
       type="button"
       class="process-toggle"
@@ -91,12 +98,22 @@ onBeforeUnmount(() => observer?.disconnect());
       :disabled="process.kind === 'turn' && process.active"
       @click="emit('toggle', $event.currentTarget as HTMLElement)"
     >
-      <ChevronRight class="process-chevron" :size="14" />
-      <Loader2 v-if="process.active" class="process-spinner" :size="14" />
-      <span>{{ process.title }}</span>
+      <Loader2 v-if="process.active" class="process-spinner" :size="13" />
+      <Layers
+        v-else-if="process.kind === 'process'"
+        class="process-kind-icon"
+        :size="13"
+      />
+      <span class="process-title">{{ process.title }}</span>
+      <ChevronRight
+        v-if="!(process.kind === 'turn' && process.active)"
+        class="process-chevron"
+        :size="13"
+      />
     </button>
     <div
-      v-if="process.bounded && process.expanded"
+      v-if="process.bounded && (process.expanded || process.active)"
+      v-show="process.expanded"
       :id="contentId"
       ref="viewport"
       class="process-viewport"
@@ -119,42 +136,57 @@ onBeforeUnmount(() => observer?.disconnect());
 .message-process {
   min-width: 0;
 }
+.message-process.is-expanded.is-bounded {
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-color) 8%, transparent);
+}
 .process-toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  min-height: var(--message-summary-height, 26px);
-  padding: 3px 0;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-color-light);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
   text-align: start;
   cursor: pointer;
 }
-.process-toggle:hover {
+.process-toggle:hover,
+.process-toggle:focus-visible {
   color: var(--text-color);
 }
 .process-toggle:disabled {
   cursor: default;
 }
+.process-toggle:disabled:hover {
+  color: var(--text-color-light);
+}
 .process-toggle:focus-visible {
   outline: 1px solid var(--primary-color);
   outline-offset: 2px;
 }
-.process-toggle span {
+.process-title {
   overflow-wrap: anywhere;
 }
-.process-chevron {
+.process-kind-icon,
+.process-chevron,
+.process-spinner {
   flex-shrink: 0;
+}
+.process-chevron {
+  opacity: 0.72;
+  transition: transform 0.16s ease;
 }
 .is-expanded > .process-toggle .process-chevron {
   transform: rotate(90deg);
 }
 .process-spinner {
-  flex-shrink: 0;
   animation: process-spin 1s linear infinite;
 }
 .process-viewport {
@@ -163,7 +195,7 @@ onBeforeUnmount(() => observer?.disconnect());
   overflow-x: hidden;
   overscroll-behavior-y: auto;
   scrollbar-gutter: stable;
-  margin-top: 6px;
+  margin-top: 4px;
   --fade-top: 0px;
   --fade-bottom: 0px;
   mask-image: linear-gradient(
@@ -174,19 +206,37 @@ onBeforeUnmount(() => observer?.disconnect());
     transparent
   );
 }
+.process-viewport::-webkit-scrollbar {
+  width: 5px;
+}
+.process-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+.process-viewport::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  transition: background-color 0.2s ease;
+}
+.process-viewport:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-color);
+}
+.process-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover-color);
+}
 .has-above {
-  --fade-top: 12px;
+  --fade-top: 18px;
 }
 .has-below {
-  --fade-bottom: 12px;
+  --fade-bottom: 18px;
 }
 .process-steps {
-  border-inline-start: 1px solid var(--border-color);
-  margin-inline-start: 6px;
-  padding: 0 8px 8px 12px;
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--text-color) 16%, transparent);
+  margin-inline-start: 5px;
+  padding: 2px 8px 4px 12px;
 }
 .process-steps :deep(.process-step + .process-step) {
-  margin-top: 10px;
+  margin-top: 6px;
 }
 .process-steps :deep(.process-step > .message-body) {
   width: 100%;
@@ -203,12 +253,44 @@ onBeforeUnmount(() => observer?.disconnect());
   :deep(.process-step > .message-body > .segment-surface > .segment-content) {
   margin-top: 0;
 }
+.process-steps :deep(.llm-think-node.is-collapsed > .llm-think-header) {
+  min-height: 24px;
+  gap: 8px;
+}
+.process-steps :deep(.llm-think-node.is-collapsed .llm-think-title) {
+  gap: 6px;
+  font-weight: 400;
+}
+.process-steps :deep(.llm-think-node .llm-think-label) {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.process-steps :deep(.llm-think-node.is-collapsed .llm-think-icon) {
+  order: 10;
+  opacity: 0.72;
+}
+.process-steps :deep(.llm-think-node.is-collapsed .llm-think-icon svg) {
+  width: 13px;
+  height: 13px;
+}
+.process-steps :deep(.llm-think-node.is-collapsed .thinking-time) {
+  font-size: 11.5px;
+  font-family: inherit;
+}
+.process-steps :deep(.llm-think-node.is-collapsed .think-preview) {
+  font-size: 11.5px;
+  font-family: inherit;
+  opacity: 0.72;
+}
 @keyframes process-spin {
   to {
     transform: rotate(360deg);
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .process-chevron {
+    transition: none;
+  }
   .process-spinner {
     animation: none;
   }

@@ -484,7 +484,28 @@ const pasteAllToolSettings = async () => {
             </el-form-item>
 
             <el-form-item label="自动批准">
+              <template #label>
+                <el-tooltip placement="top" :show-after="200">
+                  <template #content>
+                    <div class="tool-setting-help">
+                      <div>
+                        开启：下方允许自动批准的工具或方法可直接执行，其余调用进入审批流程。
+                      </div>
+                      <div>关闭：工具调用均进入审批流程。</div>
+                      <div>
+                        若启用「AI 自动审批」，待审批调用会先交给 AI
+                        审核，需要人工确认时再提示你。
+                      </div>
+                    </div>
+                  </template>
+                  <span class="tool-setting-label" tabindex="0">
+                    <span>自动批准</span>
+                    <el-icon :size="14"><InfoFilled /></el-icon>
+                  </span>
+                </el-tooltip>
+              </template>
               <el-switch
+                aria-label="自动批准工具调用"
                 v-model="editForm.toolCallConfig.mode"
                 active-value="auto"
                 inactive-value="manual"
@@ -500,7 +521,26 @@ const pasteAllToolSettings = async () => {
             </el-form-item>
 
             <el-form-item label="最大迭代">
+              <template #label>
+                <el-tooltip placement="top" :show-after="200">
+                  <template #content>
+                    <div class="tool-setting-help">
+                      <div>
+                        一次回复中连续执行工具调用的轮次上限，同一轮可包含多个工具调用。
+                      </div>
+                      <div>
+                        达到上限后停止自动续答，可从已有工具结果重新回复。调大可支持更长的任务，也会增加耗时与模型用量。
+                      </div>
+                    </div>
+                  </template>
+                  <span class="tool-setting-label" tabindex="0">
+                    <span>最大迭代</span>
+                    <el-icon :size="14"><InfoFilled /></el-icon>
+                  </span>
+                </el-tooltip>
+              </template>
               <el-input-number
+                aria-label="最大工具调用轮次"
                 v-model="editForm.toolCallConfig.maxIterations"
                 :min="1"
                 size="small"
@@ -508,7 +548,26 @@ const pasteAllToolSettings = async () => {
             </el-form-item>
 
             <el-form-item label="超时 (ms)">
+              <template #label>
+                <el-tooltip placement="top" :show-after="200">
+                  <template #content>
+                    <div class="tool-setting-help">
+                      <div>
+                        单次工具执行的超时上限，单位为毫秒，30000 ms = 30 秒。
+                      </div>
+                      <div>
+                        等待审批时暂停计时；超时后请求停止并提示错误。部分工具有独立的超时规则。
+                      </div>
+                    </div>
+                  </template>
+                  <span class="tool-setting-label" tabindex="0">
+                    <span>超时 (ms)</span>
+                    <el-icon :size="14"><InfoFilled /></el-icon>
+                  </span>
+                </el-tooltip>
+              </template>
               <el-input-number
+                aria-label="单次工具执行超时（毫秒）"
                 v-model="editForm.toolCallConfig.timeout"
                 :min="1000"
                 :step="5000"
@@ -928,6 +987,21 @@ const pasteAllToolSettings = async () => {
 
 .tool-delivery-option-tip {
   max-width: min(240px, calc(100vw - 44px));
+  line-height: 1.5;
+}
+
+.tool-setting-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: help;
+}
+
+.tool-setting-help {
+  display: grid;
+  gap: 4px;
+  max-width: min(30em, 80vw);
+  white-space: normal;
   line-height: 1.5;
 }
 

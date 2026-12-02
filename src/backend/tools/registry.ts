@@ -303,11 +303,16 @@ export class BackendToolRegistry {
   }
   /** Refresh live domain providers under their resource leases. */
   async describe(
-    id?: string,
+    id?: string | readonly string[],
     signal = new AbortController().signal,
     taskId?: string
   ): Promise<ToolDescriptor[]> {
-    const entries = id ? [this.entry(id)] : [...this.entries.values()];
+    const entries =
+      typeof id === "string"
+        ? [this.entry(id)]
+        : id
+          ? [...new Set(id)].map((value) => this.entry(value))
+          : [...this.entries.values()];
     await Promise.all(
       entries
         .filter(

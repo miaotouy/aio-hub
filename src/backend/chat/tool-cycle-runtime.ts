@@ -189,10 +189,18 @@ export class ChatToolCycleRuntime {
     const createCycle = (referenceMediaAssetIds?: readonly string[]) =>
       createToolCallCycle({
         parseRequests,
-        refresh: async () => {
+        refresh: async (requests) => {
           await this.ready();
           signal.throwIfAborted();
-          catalog = await this.registry.describe(undefined, signal);
+          const available = new Set(
+            this.registry.list().map((tool) => tool.id)
+          );
+          catalog = await this.registry.describe(
+            requests
+              .map((request) => request.toolId)
+              .filter((id) => available.has(id)),
+            signal
+          );
         },
         validateRequest: (request) =>
           validateToolRequest(request, (id) =>

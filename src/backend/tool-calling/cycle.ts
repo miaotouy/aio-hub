@@ -54,7 +54,7 @@ export interface ToolCallCyclePorts {
     text: string,
     protocol: ToolCallingProtocol
   ): ParsedToolRequest[];
-  refresh(): Promise<unknown>;
+  refresh(requests: readonly ParsedToolRequest[]): Promise<unknown>;
   validateRequest(request: ParsedToolRequest): ParsedToolRequest;
   executeRequests: ReturnType<
     typeof import("./request-executor").createToolRequestExecutor
@@ -77,7 +77,7 @@ export function createToolCallCycle(ports: ToolCallCyclePorts) {
         executionResults: [],
       };
     options.signal?.throwIfAborted();
-    await ports.refresh();
+    await ports.refresh(requests);
     const parsedRequests = requests.map(ports.validateRequest);
     const executionResults = await ports.executeRequests(
       parsedRequests,

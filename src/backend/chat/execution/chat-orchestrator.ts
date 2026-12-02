@@ -43,6 +43,7 @@ import { hasResponseMedia } from "./empty-response-diagnostics";
 import { replayMediaAttachment } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
+import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
 import { cleanMetadataForClone } from "../../../shared/chat/treeMutations";
 import type { ChatSettings } from "../../../shared/chat/types/settings";
@@ -468,7 +469,8 @@ export async function runChatOrchestration(
             if (
               replySource &&
               completedToolRounds >=
-                (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+                (toolConfig.maxIterations ??
+                  DEFAULT_TOOL_CALL_CONFIG.maxIterations)
             ) {
               await stopAtToolIterationLimit(replySource);
               break;
@@ -684,7 +686,9 @@ export async function runChatOrchestration(
             (toolConfig.enabled || requestToolConfig.enabled)
       ) {
         let toolNode: ChatMessageNode | null = null;
-        const statusCheckpoints: Promise<void>[] = [];
+        const statusCheckpoints = createToolStatusCheckpoint(() =>
+          ports.persistSession(session)
+        );
 
         const ensureNodesCreated = async (
           parsedRequests: Array<{
@@ -814,6 +818,16 @@ export async function runChatOrchestration(
                   );
                 const tc = node.metadata.toolCalls[index];
                 if (tc) {
+                  const backgroundTask = tc.resultMetadata?.backgroundTask as
+                    { taskId?: string; childSessionId?: string } | undefined;
+                  if (
+                    tc.status === status &&
+                    (!dispatch ||
+                      (backgroundTask?.taskId === dispatch.taskId &&
+                        backgroundTask?.childSessionId ===
+                          dispatch.childSessionId))
+                  )
+                    return;
                   tc.status = status;
                   if (dispatch)
                     tc.resultMetadata = {
@@ -836,16 +850,7 @@ export async function runChatOrchestration(
                     currentAssistantNode.metadata?.toolCallsRequested?.[index];
                   if (req) req.status = status;
 
-                  // 持久化以触发 UI 更新
-                  const previous =
-                    statusCheckpoints[statusCheckpoints.length - 1] ??
-                    Promise.resolve();
-                  const checkpoint = previous.then(() =>
-                    ports.persistSession(session)
-                  );
-                  statusCheckpoints.push(checkpoint);
-                  // processCycle status callbacks are notifications; drain writes below.
-                  void checkpoint.catch(() => {});
+                  statusCheckpoints.schedule();
                 }
               }
             }
@@ -858,7 +863,7 @@ export async function runChatOrchestration(
           { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
           abortController.signal,
           referenceMediaAssetIds
-        );
+        ).finally(() => statusCheckpoints.flush());
         const controlResults = controlRequests.map((request) =>
           compactionCallResult(request, preParsedRequests.length === 1)
         );
@@ -882,8 +887,6 @@ export async function runChatOrchestration(
             ? controlRequests[0]
             : undefined;
         let compactionSummary: ChatMessageNode | undefined;
-
-        await Promise.all(statusCheckpoints);
 
         if (cycleResult.hasToolRequests) {
           completedToolRounds++;

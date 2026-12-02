@@ -159,6 +159,15 @@ afterEach(async () => {
 
 // Protect the production cycle and durable parent/cancellation contract, across real owners.
 it("runs production VCP parsing, typed task admission and result formatting under the generation identity", async () => {
+  const unrelatedMethods = vi.fn(async () => {
+    throw new Error("Unrelated provider unavailable");
+  });
+  await backend.registry.register({
+    id: "unrelated-dynamic-provider",
+    name: "Unrelated provider",
+    methods: [],
+    getMethods: unrelatedMethods,
+  });
   const invoke = vi.fn(async (args: Parameters<ToolMethod["invoke"]>[0]) => ({
     result: { text: args.text },
     executionMetadata: { sourceCount: 2 },
@@ -188,6 +197,7 @@ it("runs production VCP parsing, typed task admission and result formatting unde
     { status: "success", result: '{"text":"second"}' },
   ]);
   expect(invoke).toHaveBeenCalledTimes(2);
+  expect(unrelatedMethods).not.toHaveBeenCalled();
   const tasks = await backend.tools.list();
   expect(tasks).toHaveLength(2);
   expect(

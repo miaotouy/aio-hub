@@ -108,6 +108,9 @@ export class BackendToolRuntime {
   private state = initial();
   private loaded?: Promise<void>;
   private writes: Promise<unknown> = Promise.resolve();
+  private availabilityWrites: Promise<unknown> = Promise.resolve();
+  private changingAvailability = false;
+  private submissions = new Map<string, Set<Promise<ToolTaskSnapshot>>>();
   private queries = new Set<{
     controller: AbortController;
     done: Promise<JsonValue>;
@@ -492,6 +495,8 @@ export class BackendToolRuntime {
     if (this.closing)
       throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
     this.assertNotRestoring();
+    if (this.state.settings.tools[toolId]?.enabled === false)
+      throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
     const controller = new AbortController();
     const done = this.registry.query(toolId, method, args, {
       taskId: randomUUID(),
@@ -526,6 +531,8 @@ export class BackendToolRuntime {
     validateArguments(settings);
     const controller = new AbortController();
     this.assertNotRestoring();
+    if (this.state.settings.tools[toolId]?.enabled === false)
+      throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
     const done = this.registry.getExtraPromptContext(
       toolId,
       {
@@ -628,6 +635,50 @@ export class BackendToolRuntime {
     referenceMediaAssetIds?: readonly string[]
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
+    const operationId = command.operationId;
+    const submission = this.acceptTask(
+      command,
+      caller,
+      owner,
+      recentUserMessage,
+      boundary,
+      referenceMediaAssetIds
+    );
+    const pending = this.submissions.get(operationId) ?? new Set();
+    this.submissions.set(operationId, pending);
+    pending.add(submission);
+    const remove = () => {
+      pending.delete(submission);
+      if (!pending.size) this.submissions.delete(operationId);
+    };
+    void submission.then(remove, remove);
+    return submission;
+  }
+  private async existingReceipt(operationId: string, fingerprint: string) {
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    const hot = this.state.tasks.find(
+      (record) => record.snapshot.operationId === operationId
+    );
+    const existing = hot ?? (await this.storage.findTask({ operationId }));
+    if (!existing) return undefined;
+    if (existing.fingerprint !== fingerprint)
+      throw new ToolRuntimeError(
+        "OPERATION_CONFLICT",
+        "同一操作标识已用于其他调用"
+      );
+    return structuredClone(
+      hot ? this.current(hot.snapshot.id) : this.validateRecord(existing)
+    );
+  }
+  private async acceptTask(
+    command: ToolTaskCommand | ToolAgentTaskCommand,
+    caller?: "agent" | "user" | "vcp",
+    owner?: ToolTaskOwner,
+    recentUserMessage?: string,
+    boundary?: DistributedTaskBoundary,
+    referenceMediaAssetIds?: readonly string[]
+  ): Promise<ToolTaskSnapshot> {
     if (
       typeof command.operationId !== "string" ||
       !command.operationId ||
@@ -662,26 +713,38 @@ export class BackendToolRuntime {
         )
       )
       .digest("hex");
+    const existing = await this.transaction(() =>
+      this.existingReceipt(input.operationId, fingerprint)
+    );
+    if (existing) return existing;
+    this.assertNotRestoring();
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    await boundary?.authorize();
+    this.assertNotRestoring();
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    // Dynamic providers can start plugins or read domain state. Keep that wait out of task writes.
+    const controller = new AbortController();
+    const done = this.registry
+      .describe(input.toolId, controller.signal)
+      .then(() => null);
+    const query = { controller, done };
+    this.queries.add(query);
+    try {
+      await done;
+    } finally {
+      this.queries.delete(query);
+    }
     let releaseRequest: (() => void | Promise<void>) | undefined;
     const receipt = await this.transaction(async () => {
-      if (this.closing)
-        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
-      const hot = this.state.tasks.find(
-        (record) => record.snapshot.operationId === input.operationId
+      const existing = await this.existingReceipt(
+        input.operationId,
+        fingerprint
       );
-      const existing =
-        hot ??
-        (await this.storage.findTask({ operationId: input.operationId }));
       if (existing) {
-        if (existing.fingerprint !== fingerprint)
-          throw new ToolRuntimeError(
-            "OPERATION_CONFLICT",
-            "同一操作标识已用于其他调用"
-          );
         return {
-          snapshot: structuredClone(
-            hot ? this.current(hot.snapshot.id) : this.validateRecord(existing)
-          ),
+          snapshot: existing,
           fresh: false,
         };
       }
@@ -691,8 +754,7 @@ export class BackendToolRuntime {
           "工具结果等待保存，请稍后重试"
         );
       await boundary?.authorize();
-      // Check durable receipts before reading mutable Agent state. Retrying an
-      // accepted operation keeps its original policy, even after edits/deletion.
+      // Accepted retries keep their policy; new tasks use the Agent saved after discovery.
       const agentReference =
         caller === "agent"
           ? (input as ToolAgentTaskCommand).agent
@@ -707,11 +769,14 @@ export class BackendToolRuntime {
       if (admission && recentUserMessage !== undefined)
         admission.recentUserMessage = recentUserMessage;
       const policy = admission?.policy;
-      const descriptor = (await this.registry.describe(input.toolId)).find(
-        (tool) => tool.id === input.toolId
-      );
+      const descriptor = this.registry
+        .list()
+        .find((tool) => tool.id === input.toolId);
       if (!descriptor) throw unavailableTool(input.toolId);
-      if (!descriptor.enabled)
+      if (
+        !descriptor.enabled ||
+        this.state.settings.tools[input.toolId]?.enabled === false
+      )
         throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
       const method = descriptor.methods.find(
         (method) => method.name === input.method
@@ -1211,6 +1276,8 @@ export class BackendToolRuntime {
           "后台工具正在退出或恢复，请稍后重试"
         );
       if (
+        this.changingAvailability ||
+        this.submissions.size ||
         this.running.size ||
         this.queries.size ||
         this.state.tasks.some((record) => !terminal(record.snapshot))
@@ -1263,6 +1330,8 @@ export class BackendToolRuntime {
       if (this.closing)
         throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
       if (
+        this.changingAvailability ||
+        this.submissions.size ||
         this.running.size ||
         this.queries.size ||
         this.state.tasks.some((record) => !terminal(record.snapshot))
@@ -1542,6 +1611,7 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("INVALID_COMMAND", "工具操作标识无效");
     await this.initialize();
     // A recovery lookup must observe submissions already waiting for durable acceptance.
+    await Promise.allSettled([...(this.submissions.get(operationId) ?? [])]);
     await this.writes.catch(() => {});
     if (!this.closing) await this.flushResults().catch(() => {});
     const hot = this.state.tasks.find(
@@ -2047,51 +2117,77 @@ export class BackendToolRuntime {
     if (!Number.isSafeInteger(value.revision) || value.revision < 0)
       throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置版本无效");
     const input = structuredClone(value);
-    return this.transaction(async () => {
-      if (this.closing)
-        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
-      if (input.revision !== this.state.settings.revision)
-        throw new ToolRuntimeError(
-          "VERSION_CONFLICT",
-          "工具设置已更新，请刷新后重试"
-        );
-      const catalog = this.registry.list();
-      for (const [id, config] of Object.entries(input.tools)) {
-        if (
-          !catalog.some((tool) => tool.id === id) ||
-          !config ||
-          typeof config.enabled !== "boolean"
-        )
-          throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置无效");
-        validateArguments(config.settings);
-        this.registry.validateSettings(id, config.settings);
-      }
-      const next = this.copyState();
-      next.settings = {
-        ...next.settings,
-        revision: input.revision + 1,
-        tools: input.tools,
-      };
-      try {
-        await this.applyAvailability(next.settings);
-        await this.commit(next, []);
-      } catch (error) {
+    const change = this.availabilityWrites
+      .catch(() => {})
+      .then(async () => {
+        await this.transaction(async () => {
+          if (this.closing)
+            throw new ToolRuntimeError(
+              "RUNTIME_STOPPED",
+              "后台工具服务正在退出"
+            );
+          if (input.revision !== this.state.settings.revision)
+            throw new ToolRuntimeError(
+              "VERSION_CONFLICT",
+              "工具设置已更新，请刷新后重试"
+            );
+          const catalog = this.registry.list();
+          for (const [id, config] of Object.entries(input.tools)) {
+            if (
+              !catalog.some((tool) => tool.id === id) ||
+              !config ||
+              typeof config.enabled !== "boolean"
+            )
+              throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置无效");
+            validateArguments(config.settings);
+            this.registry.validateSettings(id, config.settings);
+          }
+          this.assertNotRestoring();
+          this.changingAvailability = true;
+        });
         try {
-          await this.applyAvailability(this.state.settings);
-        } catch (rollback) {
-          throw Object.assign(
-            new ToolRuntimeError(
-              "SETTINGS_RECOVERY_FAILED",
-              "工具设置应用失败，请重启后台后重试"
-            ),
-            { errors: [error, rollback] }
-          );
+          // Stopping a service drains methods that may still need to save task/approval state.
+          await this.applyAvailability(input);
+          return await this.transaction(async () => {
+            if (this.closing)
+              throw new ToolRuntimeError(
+                "RUNTIME_STOPPED",
+                "后台工具服务正在退出"
+              );
+            if (input.revision !== this.state.settings.revision)
+              throw new ToolRuntimeError(
+                "VERSION_CONFLICT",
+                "工具设置已更新，请刷新后重试"
+              );
+            const next = this.copyState();
+            next.settings = {
+              ...next.settings,
+              revision: input.revision + 1,
+              tools: input.tools,
+            };
+            await this.commit(next, []);
+            this.notifySettings();
+            return this.publicSettings(next.settings);
+          });
+        } catch (error) {
+          try {
+            await this.applyAvailability(this.state.settings);
+          } catch (rollback) {
+            throw Object.assign(
+              new ToolRuntimeError(
+                "SETTINGS_RECOVERY_FAILED",
+                "工具设置应用失败，请重启后台后重试"
+              ),
+              { errors: [error, rollback] }
+            );
+          }
+          throw error;
+        } finally {
+          this.changingAvailability = false;
         }
-        throw error;
-      }
-      this.notifySettings();
-      return this.publicSettings(next.settings);
-    });
+      });
+    this.availabilityWrites = change;
+    return change;
   }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
@@ -2109,6 +2205,7 @@ export class BackendToolRuntime {
         await Promise.allSettled(
           [...this.running.values()].map((active) => active.done)
         );
+        await this.availabilityWrites.catch(() => {});
         await this.writes.catch(() => {});
         await this.flushResults();
       } finally {

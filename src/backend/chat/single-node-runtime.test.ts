@@ -68,6 +68,7 @@ let vcpHandoffHeader = false;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
+let wireChatReply: (() => Promise<string>) | undefined;
 let imageReply: ((request: WireRequest) => Promise<string>) | undefined;
 let maintenanceReply: (() => Promise<string>) | undefined;
 let asrReply: (() => Promise<string>) | undefined;
@@ -100,6 +101,7 @@ const send: LlmTransport["send"] = async (request, options) => {
           yield JSON.stringify({ text: await asrReply() });
           return;
         }
+        if (wireChatReply) { yield await wireChatReply(); return; }
         yield JSON.stringify({
           choices: [
             {
@@ -205,6 +207,7 @@ beforeEach(async () => {
   requests = [];
   vcpHandoffHeader = false;
   nonStreamReply = "Maintenance response";
+  wireChatReply = undefined;
   imageReply = undefined;
   maintenanceReply = undefined;
   frames = async function* () {
@@ -503,11 +506,27 @@ async function prepareCompactionFixture(
   return { backend, output, invoke };
 }
 
-it.each(["native", "text"] as const)(
+it.each(["native", "text", "mixed"] as const)(
   "continues a long %s tool turn after two model-owned checkpoints without replaying the covered calls",
-  async (formatMode) => {
+  async (mode) => {
+    const formatMode = mode === "mixed" ? "native" : mode;
     const { backend, output, invoke } =
       await prepareCompactionFixture(formatMode);
+    if (mode === "mixed") {
+      const config = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        config.profiles.map((profile) => ({
+          ...profile,
+          type: "vcp",
+          toolHandling: {
+            callConsumer: "upstream",
+            upstreamProtocol: "vcp-text",
+            aioDistributedExposure: "complete",
+          },
+        })),
+        config.revision
+      );
+    }
     let round = 0;
     frames = async function* () {
       round++;
@@ -612,6 +631,248 @@ it.each(["native", "text"] as const)(
       )
     ).toBe(true);
   }
+);
+
+it.each([
+  {
+    confirmed: true,
+    split: true,
+    enabled: true,
+    format: "text",
+    cycles: 1,
+    usage: true,
+    limited: true,
+  },
+  {
+    confirmed: true,
+    split: true,
+    enabled: true,
+    format: "text",
+    cycles: 2,
+    usage: true,
+    limited: false,
+  },
+  {
+    confirmed: true,
+    split: true,
+    enabled: true,
+    format: "text",
+    cycles: 1,
+    usage: false,
+    limited: false,
+  },
+  {
+    confirmed: true,
+    split: false,
+    enabled: false,
+    format: "text",
+    cycles: 1,
+    usage: true,
+    limited: false,
+  },
+  {
+    confirmed: true,
+    split: false,
+    enabled: true,
+    format: "native",
+    cycles: 1,
+    usage: true,
+    limited: false,
+  },
+  {
+    confirmed: false,
+    split: true,
+    enabled: true,
+    format: "text",
+    cycles: 1,
+    usage: true,
+    limited: false,
+  },
+] as const)(
+  "compacts VCP tool batches through existing handoff (confirmed=$confirmed, split=$split, enabled=$enabled, format=$format, usage=$usage, limited=$limited)",
+  async ({ confirmed, split, enabled, format, cycles, usage, limited }) => {
+    const { backend, output, invoke } = await prepareCompactionFixture(format);
+    let prepared = deferred(),
+      stopped = deferred();
+    const controls: Array<{ action?: string }> = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      controls.push(body);
+      if (!body.action && !confirmed) {
+        res.writeHead(409).end();
+        stopped.resolve();
+        return;
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ success: true, revision: body.revision }));
+      if (body.action === "prepare_handoff") prepared.resolve();
+      if (!body.action) stopped.resolve();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve)
+    );
+    try {
+      vcpHandoffHeader = true;
+      const config = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        config.profiles.map((profile) => ({
+          ...profile,
+          type: "vcp",
+          ...(!usage && {
+            models: profile.models.map((model) => ({
+              ...model,
+              tokenLimits: { contextLength: 8192 },
+            })),
+          }),
+          baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
+          toolHandling: {
+            callConsumer: "upstream",
+            upstreamProtocol: "vcp-text",
+            aioDistributedExposure: "complete",
+          },
+        })),
+        config.revision
+      );
+      const agent = (await backend.agents.get("agent"))!;
+      await backend.agents.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: agent.repositoryRevision!,
+        agent: {
+          ...agent,
+          toolCallConfig: {
+            ...agent.toolCallConfig!,
+            enabled,
+            ...(limited ? { maxIterations: 1 } : {}),
+          },
+          parameters: {
+            ...agent.parameters,
+            contextCompression: {
+              ...agent.parameters!.contextCompression!,
+              autoTrigger: true,
+            },
+          },
+        },
+      });
+      let round = 0;
+      frames = async function* () {
+        round++;
+        if (round <= cycles) {
+          if (round > 1) {
+            prepared = deferred();
+            stopped = deferred();
+          }
+          yield frame(
+            "initial",
+            { content: usage ? output : "evidence ".repeat(2500) },
+            "stop"
+          );
+          if (usage)
+            yield `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 850000, completion_tokens: 50000 } })}\n\n`;
+          await Promise.race([
+            prepared.promise,
+            new Promise((_, reject) =>
+              setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      `Capacity reservation missing: ${JSON.stringify(controls)}`
+                    )
+                  ),
+                3000
+              )
+            ),
+          ]);
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          yield frame("chatcmpl-vcp-batch-1", {
+            content:
+              "<<<[VCP_TOOL_BATCH_START:2026-12-02T00:00:00.000Z]>>>Evidence retained<<<[VCP_TOOL_BATCH_END:2026-12-02T00:00:00.000Z]>>>",
+          });
+          yield frame("chatcmpl-VCP-separator-1", { content: "\n" });
+          await Promise.race([
+            stopped.promise,
+            new Promise((_, reject) =>
+              setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      `Capacity stop missing: ${JSON.stringify(controls)}`
+                    )
+                  ),
+                3000
+              )
+            ),
+          ]);
+          if (!confirmed)
+            yield frame(
+              "original-reply",
+              { content: "Original request finished" },
+              "stop"
+            );
+        } else
+          yield frame(
+            "done",
+            { content: "Finished after capacity compaction" },
+            "stop"
+          );
+        yield "data: [DONE]\n\n";
+      };
+      maintenanceReply = async () => {
+        // The old stream has settled and its complete batch is saved before summary generation.
+        const saved = (await backend.sessions.get("session"))!.detail;
+        expect(
+          Object.values(saved.nodes).some((node) =>
+            getMessageText(node).includes("Evidence retained")
+          )
+        ).toBe(true);
+        return "Evidence retained. Next finish the current task.";
+      };
+      const { owner, executor, pipeline } = await scope();
+      pipeline.settings.uiPreferences.splitVcpResponses = split;
+      const result = await executor.orchestrate({
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode: [owner.session.nodes.user],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      });
+      expect(result.status, String(result.error)).toBe("complete");
+      if (limited) expect(result.stopReason).toBe("iteration-limit");
+      expect(invoke).toHaveBeenCalledTimes(0);
+      expect(
+        controls.some((control) => control.action === "prepare_handoff")
+      ).toBe(true);
+      expect(controls.filter((control) => !control.action)).toHaveLength(
+        cycles
+      );
+      expect(requests).toHaveLength(confirmed && !limited ? cycles * 2 + 1 : 1);
+      if (confirmed && !limited) {
+        const summary = (
+          requests[1].body as { kind: "json"; value: { messages: unknown[] } }
+        ).value;
+        expect(JSON.stringify(summary.messages[0])).toContain(
+          "[[VCPToolUse=Forbidden]]"
+        );
+      }
+      const saved = (await backend.sessions.get("session"))!.detail;
+      expect(
+        Object.values(saved.nodes).filter(
+          (node) => node.metadata?.isCompressionNode
+        )
+      ).toHaveLength(confirmed && !limited ? cycles : 0);
+    } finally {
+      prepared.resolve();
+      stopped.resolve();
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+  20000
 );
 
 it("retries a reply from its saved system checkpoint when compaction reaches the iteration limit", async () => {

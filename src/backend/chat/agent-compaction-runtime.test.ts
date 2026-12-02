@@ -17,6 +17,7 @@ import type { SingleNodeExecuteParams } from "./execution/types";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import type { Asset } from "../../types/asset-management";
 import type { TokenInputPreparationPorts } from "./context-utils/token-input-runtime";
+import type { LlmMessage } from "../../llm-apis/types";
 
 function fixture() {
   const controller = new AbortController();
@@ -110,6 +111,7 @@ function fixture() {
   } as unknown as Parameters<typeof createAgentCompactionRuntime>[0];
   const runtime = createAgentCompactionRuntime(options);
   const params = {
+    compaction: true,
     currentPathToUserNode: [nodes.root, nodes.user, nodes.call, nodes.result],
     abortController: controller,
   } as SingleNodeExecuteParams;
@@ -177,6 +179,47 @@ it("reuses the prepared prefix for an internal summary and commits before reques
     ])
   ).toEqual(new Set([checkpoint.id, "answer"]));
 });
+
+it.each(["text", "parts", "no-system"] as const)(
+  "disables VCP text execution while preserving the prepared %s prefix",
+  async (format) => {
+    const state = fixture();
+    if (format === "parts")
+      state.context.messages[0].content = [
+        { type: "text", text: "Stable instructions\n" },
+        { type: "text", text: "More instructions" },
+      ];
+    else if (format === "no-system") state.context.messages.shift();
+    const original = structuredClone(state.context.messages);
+    state.params.splitVcpResponses = true;
+    state.params.forceCompaction = true;
+    await expect(
+      state.runtime.beforeLimit(state.params)(state.context, {
+        tokens: 3000,
+        limit: 10000,
+      })
+    ).rejects.toBeInstanceOf(ContextCompacted);
+    const request = (
+      state.sendSummary.mock.calls as unknown as [{ messages: LlmMessage[] }][]
+    )[0][0];
+    const prefix = structuredClone(request.messages.slice(0, -1));
+    const first = prefix[0];
+    const marker = "[[VCPToolUse=Forbidden]]";
+    expect(first.role).toBe("system");
+    expect(JSON.stringify(first.content)).toContain(marker);
+    // Match VCP's consumption: strip the marker, leaving message boundaries intact.
+    if (typeof first.content === "string")
+      first.content = first.content.replace(marker, "");
+    else
+      for (const part of first.content)
+        if (part.type === "text") part.text = part.text.replace(marker, "");
+    const expected = original.map(({ role, content }) => ({ role, content }));
+    if (format === "no-system")
+      expected.unshift({ role: "system", content: "" });
+    expect(prefix).toEqual(expected);
+    expect(state.context.messages).toEqual(original);
+  }
+);
 
 it.each(["empty", "truncated", "tools", "cancelled", "save-failed"])(
   "preserves the original tree when internal compaction is %s",

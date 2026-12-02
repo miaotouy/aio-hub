@@ -1,11 +1,12 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-01。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
+> 更新：2026-12-02。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
 
 ## 待实施与待补验证
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |
 | [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 已对照 DSH Web、dsh-Go、OpenCode 源码及 Codex 截图；建议复用 generation 归属，增加过程组内部滚动与完成后的整轮收起，待实施。 |
 | [会话元数据缓存复用](./session-metadata-cache-reuse-investigation.md) | 调研完成，方案待实施；标题持续更新和可选标签仍为建议。 |
 | [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 后台插件处理器与设置贡献已接线；待补真实 Tauri 中的启停、配置保存、上下文改写与重载操作记录。 |
@@ -20,7 +21,7 @@
 | 事项 | 交付范围与记录 |
 | --- | --- |
 | [VCP 无正文连续工具批次](./vcp-consecutive-tool-batches-investigation.md) | 已修复后续调用漏记、结果卡显示与回复收尾误判；历史原文回放和隔离 Electron 界面验证通过。 |
-| [Agent 主动压缩与交接](./agent-proactive-context-compaction-investigation.md) | 首期同步交接、容量提醒与压缩后续跑已实现；具体收口见 §9。真实模型自主交接质量和缓存用量继续随实际请求观察。 |
+| [Agent 主动压缩与交接](./agent-proactive-context-compaction-investigation.md) | 本地及混合原生调用沿 AIO 轮次边界交接；VCP 托管流沿现有批次预约、中止、保存和摘要后续跑，实施记录见 §5。 |
 | [工具后回复落空恢复](./tool-followup-recovery-investigation.md) | 本地与 VCP 从已有工具结果后有限重试，网络失败与空回复共用额度；已补累计工具轮次限制及回复分支的持久历史边界。 |
 | [工具执行中插话](./tool-boundary-interjection-investigation.md) | 分支等待区、本地工具和直连 VCP 托管流交接已实现，隔离 Electron 实例已验证服务端让位。 |
 | [VCP 托管工具调用](./vcp-hosted-function-calling.md) | 隔离 VCPToolBox 接真实模型已通过单批、拆分双批与续聊重放。日用渠道当时未收到调用帧，适用条件见原记录。 |

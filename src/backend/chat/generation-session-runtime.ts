@@ -835,11 +835,16 @@ export class ChatGenerationSessionRuntime {
     id: string,
     sessionId: string,
     current: () => boolean,
-    stop: () => Promise<boolean>
+    stop: () => Promise<boolean>,
+    compact?: () => Promise<boolean>
   ) {
     const dispatch = await this.serial(sessionId, async () => {
       const first = this.handoffHead(id);
-      if (!first?.run.pendingBranch?.interject || !current()) return;
+      if (!current()) return;
+      if (!first?.run.pendingBranch?.interject)
+        return compact
+          ? { lane: undefined, sent: true, ack: compact() }
+          : undefined;
       first.run = await this.repository.generations.editPending(
         first.run.id,
         (r) => {
@@ -851,6 +856,7 @@ export class ChatGenerationSessionRuntime {
     });
     if (!dispatch) return false;
     if (await dispatch.ack) return true;
+    if (!dispatch.lane) return false;
     // After a sent Stop without an ACK, leave the next reply parked for an explicit start.
     await this.serial(sessionId, async () => {
       const lane = dispatch.lane;

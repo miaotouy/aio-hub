@@ -196,7 +196,7 @@ export function resolveChatToolPlan({
       "当前模型未启用工具调用能力。请检查模型能力设置，或改用 VCP 文本。"
     );
 
-  const compaction = !isVcpTextChannel && compression?.enabled === true;
+  const compaction = compression?.enabled === true;
   const native = createNativeToolPlan(adapterId, [
     ...(definitions ?? discover()),
     ...(compaction ? [COMPACTION_TOOL] : []),

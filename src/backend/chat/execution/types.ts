@@ -55,6 +55,7 @@ export interface OrchestrateParams {
 }
 
 export interface SingleNodeExecuteParams {
+  forceCompaction?: boolean;
   compaction?: boolean;
   automaticCompactionAttempted?: boolean;
   retryBudget?: import("./tool-reply-recovery").ReplyRetryBudget;

@@ -16,6 +16,7 @@ export interface ReplyRetryBudget {
   batch?: string;
 }
 export interface ReplyAttempt {
+  contextCompaction?: boolean;
   handoff?: boolean;
   source?: ToolReplySource;
   batch?: string;

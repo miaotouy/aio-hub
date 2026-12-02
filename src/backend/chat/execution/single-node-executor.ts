@@ -71,6 +71,7 @@ import { projectToolReplySource } from "../../../shared/chat/tool-reply-recovery
 /** Host services for the production single-request execution path. */
 export interface SingleNodeExecutionPorts {
   wasToolHandoff?(): boolean;
+  wasContextCompaction?(): boolean;
   getSettings(): ChatSettings;
   getSessionIndex(sessionId: string): ChatSessionIndex | undefined;
   getProfileById(profileId: string): LlmProfile | undefined;
@@ -1096,7 +1097,11 @@ export async function executeSingleNode(
 
         try {
           const sessionIndex = ports.getSessionIndex(session.id);
-          if (sessionIndex && !consumesNativeToolCalls) {
+          if (
+            sessionIndex &&
+            !consumesNativeToolCalls &&
+            !ports.wasContextCompaction?.()
+          ) {
             // 摘要任务独立于本次流式回复收尾；下一次请求在编排层等待。
             void ports
               .checkAndCompress(sessionIndex, session)
@@ -1156,6 +1161,7 @@ export async function executeSingleNode(
     params.onReplyAttempt?.({
       ...replyAttempt,
       handoff: ports.wasToolHandoff?.(),
+      contextCompaction: ports.wasContextCompaction?.(),
     });
     await snapshotRecorder?.flush();
   }

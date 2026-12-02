@@ -229,6 +229,14 @@ URL 修复先匹配 origin 与基础路径边界，再进行分类／文件模�
 
 2026-11-27 用本机 VCPToolBox 主服务的 `protocolBridge` 路由和模拟模型做了隔离联调：上表后三项的普通、流式文本回复均通过；Responses 两种模式都保留了函数调用 ID，并能带工具结果续答。本机 VCP 同步修正了 Gemini `{text}` 用户消息被跳过的问题。旧服务若报 `No valid messages ... contents` 或只收到系统提示词，可先选 Responses。真实模型的日记召回仍待验证。
 
+### 工具循环中的上下文压缩
+
+VCP 托管循环时，AIO 沿用 VCPChat 的客户端流程：结合最近一轮输入／输出 Usage 和其后新增正文估算容量，到可用输入的 85% 时预约交接。通过既有 `x-vcp-tool-loop-handoff: 1`、`prepare_handoff` 与 `/v1/interrupt`，在完整工具批次和分隔帧之间停止旧请求。中止确认、旧流结束且历史保存后，AIO 生成摘要并用新请求继续同一生成任务；用户插话优先处理。
+
+该流程使用现有 VCP 接口，由 AIO 保存摘要和接续状态。工具批次的观察独立于界面的拆分显示设置，也适用于只使用 VCP 工具的请求。预约窗口为两秒；中止失败时继续旧响应，保留收到的历史。容量来自客户端可见内容和供应商 Usage，服务端展开的内容会影响估算精度。非流式沿发送前和完成后的压缩处理。
+
+AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式中的 AIO 原生 `context_compact` 沿同一路径处理。内部摘要经 VCP 时，在首条 system 消息添加既有 `[[VCPToolUse=Forbidden]]`，同时禁用原生工具调用。详见 [上下文压缩架构](../llm-chat/docs/architecture/context-compression.md#24-agent-回合内交接)。
+
 ### 同一轮使用两边的工具
 
 - AIO 的 VCP 渠道选 Chat Completions 或 Responses，模型开启工具调用能力。智能体的工具投递选「模型原生」或「自动」，勾选由 AIO 本地执行的方法。

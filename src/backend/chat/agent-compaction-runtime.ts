@@ -197,6 +197,10 @@ export function createAgentCompactionRuntime({
         config?.tokenThreshold || 80000,
         Math.floor(limit * 0.65)
       );
+      context.sharedData.set("compactionBudget", {
+        limit,
+        tokens: usage.tokens,
+      });
       const count = groupCompressionMessages(
         effectiveChatHistory(params.currentPathToUserNode).filter(
           (node) => !!node.parentId && !node.metadata?.isCompressionNode
@@ -207,8 +211,8 @@ export function createAgentCompactionRuntime({
         (config?.triggerMode === "count" || config?.triggerMode === "both") &&
         count > (config.countThreshold ?? 50) &&
         count >= (config.minHistoryCount ?? 15);
-      if (usage.tokens < hard && !countTriggered) {
-        if (!reminded && usage.tokens >= soft) {
+      if (usage.tokens < hard && !countTriggered && !params.forceCompaction) {
+        if (params.compaction && !reminded && usage.tokens >= soft) {
           const reminder = `上下文容量提醒：本轮组装估算 ${usage.tokens} Token，可用输入约 ${limit} Token（模型容量与智能体预算）。请在合适的工作边界独占调用 context_compact，交接后将自动继续当前任务。`;
           const message = {
             role: "user" as const,
@@ -248,12 +252,33 @@ export function createAgentCompactionRuntime({
             params.abortController.signal,
             compressionSignal,
           ]);
+          const messages = preparedChatMessages(context);
+          if (params.splitVcpResponses) {
+            const marker = "[[VCPToolUse=Forbidden]]";
+            const first = messages[0];
+            // VCP consumes only the marker; preserve the existing message prefix.
+            if (first?.role === "system") {
+              if (typeof first.content === "string") first.content += marker;
+              else {
+                const textIndex = first.content.findIndex(
+                  (part) => part.type === "text"
+                );
+                first.content = first.content.map((part, index) =>
+                  index === textIndex && part.type === "text"
+                    ? { ...part, text: part.text + marker }
+                    : part
+                );
+                if (textIndex < 0)
+                  first.content.push({ type: "text", text: marker });
+              }
+            } else messages.unshift({ role: "system", content: marker });
+          }
           const request: LlmRequestOptions = {
             ...buildEffectiveParameters(pipeline.agent.parameters ?? {}),
             profileId: owner.snapshot.binding.profileId,
             modelId,
             messages: [
-              ...preparedChatMessages(context),
+              ...messages,
               ...(params.nativeTools?.replay ?? []),
               { role: "user", content: CONTINUATION_SUMMARY_PROMPT },
             ],

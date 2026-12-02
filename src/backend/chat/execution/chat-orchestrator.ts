@@ -366,6 +366,7 @@ export async function runChatOrchestration(
         let result: SingleNodeExecuteResult | undefined;
         let recovering = false;
         let automaticCompactionAttempted = false;
+        let forceCompaction = false;
         for (;;) {
           const waitedForCompression = await ports.waitForContextCompression(
             session.id,
@@ -391,6 +392,7 @@ export async function runChatOrchestration(
               session,
               compaction: toolPlan?.compaction,
               automaticCompactionAttempted,
+              forceCompaction,
               assistantNode: currentAssistantNode,
               currentPathToUserNode,
               toolFollowup:
@@ -430,6 +432,7 @@ export async function runChatOrchestration(
             break;
           }
           if (requestError instanceof ContextCompacted) {
+            forceCompaction = false;
             automaticCompactionAttempted = true;
             if (await ports.claimToolHandoff?.()) {
               stopReason = "handoff";
@@ -456,6 +459,28 @@ export async function runChatOrchestration(
             retryBudget.batch = observed.batch;
             retryBudget.used = 0;
             completedToolRounds += observed.completedToolBatches ?? 1;
+          }
+          if (observed?.contextCompaction && !requestError) {
+            if (await ports.claimToolHandoff?.()) {
+              stopReason = "handoff";
+              break;
+            }
+            if (
+              replySource &&
+              completedToolRounds >=
+                (toolConfig.maxIterations ?? DEFAULT_TOOL_CALL_CONFIG.maxIterations)
+            ) {
+              await stopAtToolIterationLimit(replySource);
+              break;
+            }
+            automaticCompactionAttempted = false;
+            await prepareRecoveryNode({ nodeId: currentAssistantNode.id });
+            replayThroughHistory = true;
+            nativeReplay.length = 0;
+            nativeReplayNodeIds.clear();
+            forceCompaction = true;
+            result = undefined;
+            continue;
           }
           const response = observed?.response ?? result?.response;
           const text =

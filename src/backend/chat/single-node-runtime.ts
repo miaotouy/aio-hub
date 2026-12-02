@@ -284,6 +284,8 @@ export class ChatSingleNodeRuntime {
         );
       executing = true;
       let toolHandoff = false;
+      let contextHandoff = false;
+      let compactionBudget: { limit: number; tokens: number } | undefined;
       let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
       const vcpMedia = new Map<string, LocalMediaReference>();
       const task = (async () => {
@@ -333,7 +335,8 @@ export class ChatSingleNodeRuntime {
             },
             executePipeline: async (context) => {
               if (
-                params.compaction &&
+                (params.compaction || params.splitVcpResponses) &&
+                pipeline.agent.parameters?.contextCompression?.enabled &&
                 pipeline.agent.parameters?.contextCompression?.autoTrigger !==
                   false
               ) {
@@ -341,6 +344,7 @@ export class ChatSingleNodeRuntime {
                 budget.beforeLimit = compaction.beforeLimit(params);
               }
               await pipeline.execute(context);
+              compactionBudget = context.sharedData.get("compactionBudget");
               // Accepted send inputs own their statistics; transcriptions and slicing are now ready.
               const model = pipeline.profile.models.find(
                 (model) => model.id === binding.modelId
@@ -520,6 +524,26 @@ export class ChatSingleNodeRuntime {
                 };
               };
               const transport = params.toolDelivery?.transport;
+              let userDemand = false,
+                capacityDemand = false;
+              let remoteDemand: ((wanted: boolean) => void) | undefined;
+              const contextLimit = compactionBudget?.limit ?? 0;
+              const capacityEnabled =
+                contextLimit > 0 &&
+                pipeline.agent.parameters?.contextCompression?.autoTrigger !==
+                  false;
+              let observedInput = compactionBudget?.tokens ?? 0,
+                observedGrowth = 0;
+              const observeCapacity = () => {
+                if (
+                  capacityEnabled &&
+                  observedInput + observedGrowth >=
+                    Math.floor(contextLimit * 0.85)
+                ) {
+                  capacityDemand = true;
+                  remoteDemand?.(true);
+                }
+              };
               const handoff =
                 pipeline.profile.type !== "virtual" &&
                 request.stream &&
@@ -529,12 +553,17 @@ export class ChatSingleNodeRuntime {
                   transport === "vcp_mixed")
                   ? observeVcpHandoff(
                       {
-                        subscribe: (demand) =>
-                          this.backend.chatSessions.observeRemoteHandoff(
+                        subscribe: (demand) => {
+                          remoteDemand = demand;
+                          return this.backend.chatSessions.observeRemoteHandoff(
                             owner.receipt.id,
                             owner.receipt.sessionId,
-                            demand
-                          ),
+                            (wanted) => {
+                              userDemand = wanted;
+                              demand(userDemand || capacityDemand);
+                            }
+                          );
+                        },
                         stop: (current, dispatch) =>
                           this.backend.chatSessions.stopAtRemoteBoundary(
                             owner.receipt.id,
@@ -543,7 +572,15 @@ export class ChatSingleNodeRuntime {
                             () => {
                               toolHandoff = true;
                               return dispatch();
-                            }
+                            },
+                            capacityDemand
+                              ? async () => {
+                                  contextHandoff = true;
+                                  const stopped = await dispatch();
+                                  if (!stopped) contextHandoff = false;
+                                  return stopped;
+                                }
+                              : undefined
                           ),
                       },
                       request.signal ?? signal,
@@ -573,10 +610,28 @@ export class ChatSingleNodeRuntime {
                       {
                         ...request,
                         ...(handoff && {
-                          transportObserver: handoff.observer,
+                          transportObserver: {
+                            ...handoff?.observer,
+                            onUsage: (event) => {
+                              if (event.usage.promptTokens > 0) {
+                                observedInput = event.usage.promptTokens;
+                                observedGrowth = event.usage.completionTokens ?? 0;
+                                observeCapacity();
+                              }
+                            },
+                          },
                           onResponseChunk: (chunk) => {
                             request.onResponseChunk?.(chunk);
-                            handoff.chunk(chunk);
+                            if (capacityEnabled && chunk.content) {
+                              // Growth is an estimate; the next provider input usage replaces its anchor.
+                              observedGrowth +=
+                                (chunk.content.length +
+                                  (chunk.content.match(/[\u3400-\u9fff]/g)
+                                    ?.length ?? 0)) /
+                                3;
+                              observeCapacity();
+                            }
+                            handoff?.chunk(chunk);
                           },
                         }),
                         signal: request.signal
@@ -607,6 +662,7 @@ export class ChatSingleNodeRuntime {
             // A call can be the only output while the server is busy executing it.
             // Publish the metadata even when no text delta or periodic save is due.
             wasToolHandoff: () => toolHandoff,
+            wasContextCompaction: () => contextHandoff,
             publishHostedCalls: () => {
               if (hostedCheckpoint) return;
               hostedCheckpoint = setTimeout(() => {

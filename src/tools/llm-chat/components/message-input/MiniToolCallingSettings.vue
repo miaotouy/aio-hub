@@ -84,9 +84,6 @@ const ensureConfig = () => {
   if (!currentAgent.value.toolCallConfig.autoApproveMethods) {
     currentAgent.value.toolCallConfig.autoApproveMethods = {};
   }
-  if (currentAgent.value.toolCallConfig.showMethodsCount === undefined) {
-    currentAgent.value.toolCallConfig.showMethodsCount = true;
-  }
 };
 
 const toggleGlobal = (val: boolean | string | number) => {
@@ -139,13 +136,6 @@ const toggleParallel = (val: boolean | string | number) => {
   if (!currentAgent.value) return;
   ensureConfig();
   currentAgent.value.toolCallConfig!.parallelExecution = val === true;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const toggleShowMethodsCount = (val: boolean | string | number) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  currentAgent.value.toolCallConfig!.showMethodsCount = val as boolean;
   agentStore.persistAgent(currentAgent.value);
 };
 
@@ -249,15 +239,6 @@ const effectiveIsVcp = computed(() => {
             size="small"
           />
         </div>
-        <div class="settings-toggle">
-          <span>显示统计</span>
-          <el-switch
-            :model-value="config.showMethodsCount"
-            aria-label="显示工具方法统计"
-            @update:model-value="toggleShowMethodsCount"
-            size="small"
-          />
-        </div>
         <el-input
           v-if="config.enabled"
           v-model="searchQuery"
@@ -306,7 +287,6 @@ const effectiveIsVcp = computed(() => {
                 tool.toolName
               }}</span>
               <span
-                v-if="config.showMethodsCount"
                 class="methods-count"
                 :class="{
                   'methods-count--full':

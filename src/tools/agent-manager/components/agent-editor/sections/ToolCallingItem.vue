@@ -348,7 +348,6 @@ const pasteToolSettings = async () => {
           <span class="tool-name">{{ tool.toolName }}</span>
           <span v-if="advanced" class="tool-id">({{ tool.toolId }})</span>
           <el-tag
-            v-if="editForm.toolCallConfig.showMethodsCount"
             size="small"
             :type="
               enabledMethodsCount.enabled === enabledMethodsCount.total

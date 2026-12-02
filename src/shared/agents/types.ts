@@ -174,8 +174,6 @@ export interface ToolCallConfig {
   defaultToolEnabled: boolean;
   /** 新发现工具是否默认开启自动批准 */
   defaultAutoApprove: boolean;
-  /** 是否显示方法统计 */
-  showMethodsCount?: boolean;
   maxIterations: number;
   timeout: number;
   parallelExecution: boolean;
@@ -309,7 +307,6 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   autoApproveMethods: {},
   defaultToolEnabled: false,
   defaultAutoApprove: false,
-  showMethodsCount: true,
   maxIterations: 20,
   timeout: 30000,
   parallelExecution: false,

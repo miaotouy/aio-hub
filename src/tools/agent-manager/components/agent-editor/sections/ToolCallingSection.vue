@@ -190,9 +190,6 @@ const ensureConfig = () => {
   if (!editForm.toolCallConfig.autoApproveMethods) {
     editForm.toolCallConfig.autoApproveMethods = {};
   }
-  if (editForm.toolCallConfig.showMethodsCount === undefined) {
-    editForm.toolCallConfig.showMethodsCount = true;
-  }
   if (editForm.toolCallConfig.autoInjectIfMacroMissing === undefined) {
     editForm.toolCallConfig.autoInjectIfMacroMissing = false;
   }
@@ -631,13 +628,6 @@ const pasteAllToolSettings = async () => {
                 </div>
               </div>
               <div class="box-actions">
-                <div class="action-item">
-                  <span class="form-hint">显示方法统计:</span>
-                  <el-switch
-                    v-model="editForm.toolCallConfig.showMethodsCount"
-                    size="small"
-                  />
-                </div>
                 <div class="action-item">
                   <span class="form-hint">默认启用:</span>
                   <el-switch

@@ -697,7 +697,11 @@ const handleRejectAll = () =>
   background: rgba(var(--el-fill-color-rgb), calc(var(--card-opacity) * 0.3));
   border-radius: 10px;
   border: var(--border-width) solid var(--border-color);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   position: relative;
   overflow: hidden;
 }
@@ -724,7 +728,6 @@ const handleRejectAll = () =>
     var(--el-color-primary-rgb),
     calc(var(--card-opacity) * 0.05)
   );
-  transform: translateX(2px);
 }
 
 .item-info {

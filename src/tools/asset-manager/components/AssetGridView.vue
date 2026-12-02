@@ -230,7 +230,11 @@ const formatFileSize = (bytes: number) => {
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background-color: var(--card-bg);
   user-select: none;
   backdrop-filter: blur(var(--ui-blur));
@@ -238,8 +242,6 @@ const formatFileSize = (bytes: number) => {
 
 .asset-card:hover {
   border-color: var(--primary-color);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-  transform: translateY(-2px);
 }
 .asset-card:hover .selection-checkbox {
   opacity: 1;
@@ -247,12 +249,11 @@ const formatFileSize = (bytes: number) => {
 
 .asset-card.is-selected {
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px
+  box-shadow: inset 0 0 0 2px
     color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 .asset-card.is-selected:hover {
-  box-shadow: 0 0 0 2px
-    color-mix(in srgb, var(--primary-color) 40%, transparent);
+  border-color: var(--el-color-primary);
 }
 .asset-card.is-selected .selection-checkbox {
   opacity: 1;

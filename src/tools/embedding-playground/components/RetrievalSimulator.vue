@@ -537,16 +537,18 @@ const handleSearch = async () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   position: relative;
   cursor: pointer;
   user-select: none;
 }
 
 .doc-item:hover {
-  border-color: var(--primary-color-light);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
+  border-color: var(--el-color-primary);
 }
 
 .doc-item.is-embedded {
@@ -711,12 +713,14 @@ const handleSearch = async () => {
   border: 1px solid var(--border-color-light);
   border-radius: 12px;
   padding: 16px;
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .hit-card:hover {
-  transform: translateY(-2px);
   border-color: var(--primary-color);
 }
 

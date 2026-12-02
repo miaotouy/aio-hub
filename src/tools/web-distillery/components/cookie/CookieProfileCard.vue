@@ -174,14 +174,15 @@ function handleExportNetscape() {
   cursor: pointer;
   transition:
     border-color 0.2s ease,
-    box-shadow 0.2s ease;
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   min-width: 180px;
   user-select: none;
 }
 
 .profile-card:hover {
   border-color: rgba(var(--el-color-primary-rgb), 0.4);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .profile-card.is-active {

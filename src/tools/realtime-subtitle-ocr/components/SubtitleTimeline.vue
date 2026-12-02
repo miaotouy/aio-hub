@@ -446,12 +446,13 @@ function onExportSrt() {
   justify-content: center;
   cursor: pointer;
   transition:
-    transform 0.2s,
-    border-color 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .frame-preview-box:hover {
-  transform: scale(1.05);
   border-color: var(--el-color-primary);
 }
 

@@ -840,13 +840,16 @@ onUnmounted(() => {
 
 .commit-card {
   cursor: pointer;
-  transition: all 0.3s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background: var(--container-bg) !important;
 }
 
 .commit-card:hover {
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.3);
-  transform: translateY(-2px);
+  border-color: var(--el-color-primary);
 }
 
 :deep(.el-card) {

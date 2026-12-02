@@ -410,14 +410,14 @@ async function onUninstall(profile: TokenizerProfile) {
   border-radius: 12px;
   backdrop-filter: blur(var(--ui-blur));
   transition:
-    box-shadow 0.2s,
-    transform 0.15s,
-    opacity 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .profile-card:hover {
-  box-shadow: var(--el-box-shadow-light);
-  transform: translateY(-1px);
+  border-color: var(--el-color-primary);
 }
 
 .profile-card.disabled {

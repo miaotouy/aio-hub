@@ -743,15 +743,17 @@ function getBaseProgress(baseId: string): number {
   display: flex;
   align-items: center;
   gap: 16px;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   cursor: pointer;
   position: relative;
 }
 
 .recall-stat-card:hover {
   border-color: var(--el-color-primary);
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .recall-icon {

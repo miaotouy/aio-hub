@@ -823,15 +823,17 @@ const openFileDirectory = async () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   min-width: 0;
   height: 350px; /* 统一卡片高度 */
 }
 
 .task-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: var(--el-box-shadow-light);
+  border-color: var(--el-color-primary);
 }
 
 .task-card-list {
@@ -847,10 +849,6 @@ const openFileDirectory = async () => {
   transition:
     border-color 0.2s,
     background-color 0.2s;
-}
-
-.task-card-list:hover {
-  transform: none;
 }
 
 .task-card-list .task-header {

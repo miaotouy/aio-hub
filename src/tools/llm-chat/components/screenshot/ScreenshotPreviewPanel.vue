@@ -733,20 +733,20 @@ function handleSave() {
   overflow: hidden;
   cursor: pointer;
   transition:
-    border-color 0.15s,
-    box-shadow 0.15s,
-    opacity 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background: var(--container-bg);
 }
 
 .thumbnail-item:hover {
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-color: var(--el-color-primary);
 }
 
 .thumbnail-item.is-active {
   border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 2px rgba(var(--el-color-primary-rgb), 0.15);
+  box-shadow: inset 0 0 0 2px rgba(var(--el-color-primary-rgb), 0.15);
 }
 
 .thumbnail-item.is-stale {

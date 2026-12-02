@@ -230,15 +230,17 @@ onUnmounted(() => {
   overflow: hidden;
   border: var(--border-width) solid var(--border-color);
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   display: flex;
   flex-direction: column;
 }
 
 .asset-item:hover {
   border-color: var(--el-color-primary);
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .asset-preview {

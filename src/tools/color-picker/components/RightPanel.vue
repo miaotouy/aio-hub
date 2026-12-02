@@ -480,14 +480,15 @@ function translateLabel(label: string): string {
   position: relative;
   overflow: hidden;
   transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   border: var(--border-width) solid var(--border-color);
 }
 
 .color-chip:hover {
-  transform: scale(1.05);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  border-color: var(--el-color-primary);
 }
 
 .color-chip-overlay {

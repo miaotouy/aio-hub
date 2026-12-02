@@ -897,8 +897,7 @@ const timelineEvents = ref([
 }
 
 .timeline-card.clickable:hover {
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.3);
-  transform: translateY(-2px);
+  border-color: var(--el-color-primary);
 }
 
 .timeline-header {

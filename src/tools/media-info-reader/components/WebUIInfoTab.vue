@@ -199,12 +199,14 @@ const getResourceTypeTag = (type: string) => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .resource-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
   border-color: var(--primary-color);
 }
 

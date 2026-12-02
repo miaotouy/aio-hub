@@ -289,7 +289,11 @@ function handleManagerToolSelected(toolPath: string): void {
   text-decoration: none;
   color: var(--text-color);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   box-sizing: border-box;
   font-family: inherit;
   font-size: inherit;
@@ -299,8 +303,6 @@ function handleManagerToolSelected(toolPath: string): void {
 .quick-card:hover,
 .quick-card:focus-visible {
   border-color: var(--primary-color);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(var(--primary-color-rgb), 0.15);
   outline: none;
 }
 .quick-card-dragging {

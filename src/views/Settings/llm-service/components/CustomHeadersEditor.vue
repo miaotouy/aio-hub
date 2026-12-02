@@ -377,15 +377,17 @@ function handleCancel() {
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background: var(--bg-color);
 }
 
 .preset-card:hover {
   border-color: var(--primary-color);
   background: var(--hover-bg);
-  transform: translateY(-2px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
 .preset-name {

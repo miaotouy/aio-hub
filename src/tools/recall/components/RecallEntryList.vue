@@ -806,16 +806,18 @@ const handleSelect = (id: string) => {
   cursor: pointer;
   background-color: var(--input-bg);
   border: var(--border-width) solid var(--border-color);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .entry-card:hover {
-  border-color: var(--el-color-primary-light-5);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  border-color: var(--el-color-primary);
 }
 
 .entry-card.active {

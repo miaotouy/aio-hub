@@ -283,12 +283,14 @@ const handleDelete = () => emit("delete");
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 
   &:hover {
-    border-color: var(--el-color-primary-light-5);
-    transform: translateY(-2px);
-    box-shadow: var(--el-box-shadow-light);
+    border-color: var(--el-color-primary);
   }
 
   &.is-active {

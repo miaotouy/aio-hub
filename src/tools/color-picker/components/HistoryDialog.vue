@@ -524,14 +524,17 @@ watch(
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   overflow: hidden;
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   display: flex;
   flex-direction: column;
 }
 
 .history-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
+  border-color: var(--el-color-primary);
 }
 
 .card-image {
@@ -547,13 +550,13 @@ watch(
 
 .thumbnail-preview {
   cursor: pointer;
-  transition: transform 0.2s;
+  transition: opacity 0.2s ease;
   width: 100%;
   height: 100%;
 }
 
 .thumbnail-preview:hover {
-  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .card-content {

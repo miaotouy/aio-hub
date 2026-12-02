@@ -1003,14 +1003,11 @@ onUnmounted(cleanupPasteListener);
 
 .clickable-canvas {
   cursor: pointer;
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .clickable-canvas:hover {
-  transform: scale(1.01);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  opacity: 0.9;
 }
 
 .thumbnail-image {
@@ -1062,14 +1059,11 @@ onUnmounted(cleanupPasteListener);
 
 .clickable-block {
   cursor: pointer;
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .clickable-block:hover {
-  transform: scale(1.02);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+  opacity: 0.9;
 }
 
 .panel-footer {

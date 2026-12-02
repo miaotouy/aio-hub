@@ -1005,12 +1005,15 @@ const customParametersJsonString = computed({
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--el-fill-color-lighter);
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .capability-item:hover {
   background: var(--el-fill-color-light);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
 .capability-icon {

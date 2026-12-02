@@ -303,7 +303,11 @@ function handleInsertMacro(macro: MacroDefinition) {
   padding: 8px 12px;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background-color: var(--el-fill-color-light);
 }
 
@@ -313,7 +317,6 @@ function handleInsertMacro(macro: MacroDefinition) {
     var(--el-color-primary-light-5) 20%,
     transparent
   );
-  transform: translateX(2px);
 }
 
 .macro-item:hover .insert-icon {

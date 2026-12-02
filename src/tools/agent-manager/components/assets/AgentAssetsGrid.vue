@@ -219,7 +219,11 @@ const formatSize = (bytes?: number) => {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   overflow: hidden;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -227,9 +231,7 @@ const formatSize = (bytes?: number) => {
 }
 
 .asset-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--el-color-primary);
 }
 
 .asset-card.is-selection-mode {
@@ -242,7 +244,7 @@ const formatSize = (bytes?: number) => {
     var(--el-color-primary-rgb),
     calc(var(--card-opacity) * 0.1)
   );
-  box-shadow: 0 0 0 1px var(--el-color-primary);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary);
 }
 
 .selection-overlay {

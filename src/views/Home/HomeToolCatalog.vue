@@ -433,8 +433,10 @@ function handleToolContextCommand(command: string, toolPath: string): void {
   display: flex;
   text-decoration: none;
   color: var(--text-color);
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
   cursor: pointer;
 }
 
@@ -447,8 +449,6 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 }
 
 .tool-card.card-classic:hover {
-  /* transform: translateY(-5px); */
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
   border-color: var(--primary-color);
 }
 
@@ -462,8 +462,6 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 }
 
 .tool-card.card-compact:hover {
-  /* transform: translateY(-3px); */
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
   border-color: var(--primary-color);
 }
 
@@ -476,8 +474,6 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 }
 
 .tool-card.card-large:hover {
-  /* transform: translateY(-8px); */
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12);
   border-color: var(--primary-color);
 }
 
@@ -491,8 +487,6 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 }
 
 .tool-card.card-list:hover {
-  /* transform: translateX(4px); */
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.06);
   border-color: var(--primary-color);
 }
 
@@ -503,7 +497,10 @@ function handleToolContextCommand(command: string, toolPath: string): void {
   justify-content: center;
   color: var(--primary-color);
   flex-shrink: 0;
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .card-classic .icon-wrapper {
@@ -535,7 +532,6 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 }
 
 .tool-card.card-large:hover .icon-wrapper {
-  transform: scale(1.05);
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
 }
 

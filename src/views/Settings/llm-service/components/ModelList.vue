@@ -745,12 +745,15 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
   border-radius: 6px;
   border: 1px solid var(--border-color-light);
   background: var(--card-bg);
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .model-item:hover {
   border-color: var(--border-color);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 .model-logo {

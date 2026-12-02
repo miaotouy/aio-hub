@@ -254,7 +254,11 @@ const resetRuleConfig = (processorId: string, key: string) => {
   backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .rule-item.enabled {
@@ -269,7 +273,6 @@ const resetRuleConfig = (processorId: string, key: string) => {
 
 .rule-item:hover {
   border-color: var(--primary-color);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
 .rule-header {

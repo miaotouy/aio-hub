@@ -412,7 +412,11 @@ const shouldRenderPreviewImage = (
   border-radius: 10px;
   cursor: pointer;
   border: var(--border-width) solid var(--border-color);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background-color: var(--card-bg);
   position: relative;
 }
@@ -420,8 +424,6 @@ const shouldRenderPreviewImage = (
 .branch-item:hover {
   background-color: var(--hover-bg);
   border-color: var(--primary-color);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
 .branch-item.is-current {
@@ -603,12 +605,16 @@ const shouldRenderPreviewImage = (
   background-color: var(--bg-color-soft);
   border: var(--border-width) solid var(--border-color);
   flex-shrink: 0;
-  transition: transform 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   position: relative;
 }
 
 .media-preview-box:hover {
-  transform: scale(1.05);
+  border-color: var(--el-color-primary);
 }
 
 .media-preview-box.is-placeholder {

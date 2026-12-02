@@ -919,7 +919,11 @@ defineExpose({ rootEl });
   border-radius: 4px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   cursor: default;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   box-sizing: border-box;
   display: inline-flex;
   flex-direction: column;
@@ -943,9 +947,7 @@ defineExpose({ rootEl });
 }
 
 .token-block:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.12);
-  z-index: 1;
+  border-color: var(--el-color-primary);
 }
 
 .empty-placeholder {

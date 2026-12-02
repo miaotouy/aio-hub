@@ -341,14 +341,15 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  box-shadow: var(--el-box-shadow-light);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .wallpaper-card:hover {
-  transform: translateY(-4px);
-  box-shadow: var(--el-box-shadow-medium);
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--el-color-primary);
 }
 
 .card-header {
@@ -396,7 +397,7 @@ onMounted(() => {
 }
 
 .preview-container:enabled:hover .wallpaper-preview {
-  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .no-preview {

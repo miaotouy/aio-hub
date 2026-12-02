@@ -317,7 +317,11 @@ const siblingsWithDisplayInfo = computed(() => {
   border-radius: 8px;
   cursor: pointer;
   border: var(--border-width) solid var(--border-color);
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background-color: var(--card-bg);
   position: relative;
   overflow: hidden;
@@ -326,8 +330,6 @@ const siblingsWithDisplayInfo = computed(() => {
 .branch-item:hover {
   background-color: var(--el-fill-color-light);
   border-color: var(--primary-color);
-  transform: translateY(-1px);
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .branch-item.is-current {

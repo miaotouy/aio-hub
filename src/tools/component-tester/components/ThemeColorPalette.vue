@@ -600,14 +600,15 @@ watch(isDark, async () => {
   border-radius: 4px;
   overflow: hidden;
   transition:
-    transform 0.2s,
-    box-shadow 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   backdrop-filter: blur(var(--ui-blur));
 }
 
 .color-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  border-color: var(--el-color-primary);
 }
 
 .color-card.main-color {

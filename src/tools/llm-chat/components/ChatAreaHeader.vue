@@ -333,7 +333,10 @@ defineExpose({ headerRef });
   align-items: center;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
   -webkit-app-region: no-drag;
   border: 1px solid transparent;
   box-sizing: border-box;
@@ -370,7 +373,6 @@ defineExpose({ headerRef });
 .agent-info.clickable:hover,
 .model-info.clickable:hover,
 .user-profile-info:hover {
-  transform: translateY(-2px);
   border: 1px solid var(--primary-color);
 }
 
@@ -378,7 +380,6 @@ defineExpose({ headerRef });
 .model-info.clickable:active,
 .user-profile-info:active {
   background-color: var(--el-fill-color);
-  transform: translateY(0);
 }
 
 .model-info.model-invalid {
@@ -473,16 +474,6 @@ defineExpose({ headerRef });
 .agent-info :deep(.avatar-container),
 .user-profile-info :deep(.avatar-container) {
   flex-shrink: 0;
-}
-
-.agent-info :deep(.avatar-container),
-.user-profile-info :deep(.avatar-container) {
-  transition: transform 0.2s ease-in-out;
-}
-
-.agent-info :deep(.avatar-container:hover),
-.user-profile-info :deep(.avatar-container:hover) {
-  transform: scale(1.08);
 }
 
 .detachable-handle {

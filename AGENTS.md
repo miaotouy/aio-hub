@@ -58,6 +58,7 @@
 - 桌面端应用自身的持久化文件、缓存和临时工作目录统一通过 `src/utils/appPath.ts` 的 `getAppConfigDir()` 解析根目录；业务代码不得直接调用 Tauri 的 `appDataDir()`。系统路径展示、用户目录扫描等不属于应用持久化的场景可使用对应的平台路径 API。
 - 主人提示使用平台封装：桌面端优先使用 `src/utils/customMessage.ts`，移动端使用 `mobile/src/utils/feedback.ts`。使用 `ElMessageBox` 时设置 `lockScroll: false`；`BaseDialog` 的属性契约见[通用组件说明](src/components/common/README.md)。
 - 背景、边框、文字、模糊等视觉值使用项目主题变量；毛玻璃使用 `backdrop-filter: blur(var(--ui-blur))`。详见[主题系统架构](docs/architecture/theme-system-architecture.md)。
+- 卡片和列表项悬停时保持位置、尺寸稳定，使用边框、背景或文字颜色反馈；避免上浮、缩放和外扩阴影，选中描边优先放在元素内部。
 - 移动端以原生 Vue 结构、项目组件和 AIO Hub token 为主，Varlet 只作为可替换的底层原子组件库。详见[移动端 UI 开发指南](docs/guide/mobile-ui-development.md)。
 - Tauri WebView 内部列表排序复用 `VueDraggableNext`，启用 `:force-fallback="true"` 并设置专用拖拽柄；跨容器浮层可配置 `:fallback-on-body="true"`。窗口原生文件拖放配置保持原样，实际拖动在真实 Tauri 窗口验证。详见[开发界面控制指南](docs/guide/dev-control.md#tauri-内部拖拽排序)。
 - 使用 `DropZone` 时，默认通过内置“选择文件”按钮或拖放区域交互；整块区域需要点击时才配置 `click-zone`。内置按钮的原生点击与键盘交互保持独立可用。

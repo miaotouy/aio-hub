@@ -176,12 +176,15 @@ function getPresetName(presetId: string): string {
   border-radius: 6px;
   border: var(--border-width) solid var(--border-color);
   margin-bottom: 10px;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .profile-item:hover {
   border-color: var(--primary-color);
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .profile-info {

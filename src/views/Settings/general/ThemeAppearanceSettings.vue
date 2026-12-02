@@ -1355,8 +1355,10 @@ const wallpaperPreviewStyle = computed(() => {
   border: 2px solid transparent;
   flex-shrink: 1; /* 允许收缩 */
   transition:
-    border-color 0.3s ease,
-    transform 0.2s ease;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   overflow: hidden;
 }
 
@@ -1365,7 +1367,7 @@ const wallpaperPreviewStyle = computed(() => {
 }
 
 .thumbnail-item:hover {
-  transform: scale(1.05);
+  border-color: var(--el-color-primary);
 }
 
 .thumbnail-image {
@@ -1505,20 +1507,23 @@ const wallpaperPreviewStyle = computed(() => {
   border-radius: 8px;
   overflow: hidden;
   border: 2px solid transparent;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   position: relative;
   aspect-ratio: 16 / 9;
   background-color: var(--card-bg);
 }
 
 .builtin-wallpaper-item:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
+  border-color: var(--el-color-primary);
 }
 
 .builtin-wallpaper-item.active {
   border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 2px var(--el-color-primary-light-5);
+  box-shadow: inset 0 0 0 2px var(--el-color-primary-light-5);
 }
 
 .builtin-wallpaper-item img {

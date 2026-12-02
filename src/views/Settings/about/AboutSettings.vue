@@ -794,12 +794,14 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   border: 2px solid var(--el-border-color);
   cursor: pointer;
-  transition: all 0.3s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .support-action-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   border-color: var(--el-color-primary);
 }
 
@@ -818,7 +820,6 @@ onBeforeUnmount(() => {
     color-mix(in srgb, var(--el-color-primary) 15%, transparent),
     color-mix(in srgb, #ff69b4 12%, transparent)
   );
-  box-shadow: 0 6px 16px rgba(255, 105, 180, 0.2);
 }
 
 .action-icon {

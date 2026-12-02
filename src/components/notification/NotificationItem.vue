@@ -149,7 +149,11 @@ const displaySummary = computed(() => {
   padding: 12px;
   margin-bottom: 8px;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   position: relative;
   overflow: hidden;
 }
@@ -157,8 +161,6 @@ const displaySummary = computed(() => {
 .notification-item:hover {
   background-color: var(--input-bg);
   border-color: color-mix(in srgb, var(--el-color-primary) 30%, transparent);
-  transform: translateY(-1px);
-  box-shadow: var(--el-box-shadow-lighter);
 }
 
 /* 类型边框与背景 */

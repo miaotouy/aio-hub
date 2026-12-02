@@ -802,9 +802,10 @@ watch(userRules, (next) => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 10px;
   transition:
-    box-shadow 0.2s,
-    background-color 0.2s,
-    opacity 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .rule-card:hover {
@@ -812,7 +813,6 @@ watch(userRules, (next) => {
     var(--el-color-primary-rgb),
     calc(var(--card-opacity) * 0.08)
   );
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .rule-card.disabled {

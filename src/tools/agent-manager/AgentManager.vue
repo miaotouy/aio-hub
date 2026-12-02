@@ -383,16 +383,18 @@ const {
   border: var(--border-width) solid var(--border-color);
   border-radius: 12px;
   overflow: hidden;
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 
 .agent-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--el-color-primary);
 }
 
 .card-body {

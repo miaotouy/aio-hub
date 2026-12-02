@@ -675,11 +675,11 @@ const generationMetaForRenderer = computed(() => {
   height: 100%;
   object-fit: cover;
   cursor: pointer;
-  transition: transform 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .partial-image:hover {
-  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .partial-image-badge {
@@ -822,11 +822,11 @@ const generationMetaForRenderer = computed(() => {
 
 .media-preview.clickable {
   cursor: zoom-in;
-  transition: transform 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .media-preview.clickable:hover {
-  transform: scale(1.01);
+  opacity: 0.9;
 }
 
 .preview-placeholder {

@@ -406,12 +406,14 @@ onErrorCaptured((err) => {
 
 .recipe-card {
   transition:
-    transform 0.2s,
-    box-shadow 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .recipe-card:hover {
-  transform: translateY(-2px);
+  border-color: var(--el-color-primary);
 }
 
 .recipe-card.is-disabled {

@@ -520,7 +520,11 @@ const getDisplayColor = (type: ColorType): string => {
   border: 2px solid transparent;
   cursor: pointer;
   position: relative;
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -529,13 +533,12 @@ const getDisplayColor = (type: ColorType): string => {
 }
 
 .color-item:hover {
-  transform: scale(1.1);
-  box-shadow: 0 0 8px rgba(0, 0, 0, 0.2);
+  border-color: var(--el-color-primary);
 }
 
 .color-item.active {
   border-color: var(--text-color);
-  box-shadow: 0 0 0 2px rgba(var(--primary-color-rgb), 0.2);
+  box-shadow: inset 0 0 0 2px rgba(var(--primary-color-rgb), 0.2);
 }
 
 .check-mark {

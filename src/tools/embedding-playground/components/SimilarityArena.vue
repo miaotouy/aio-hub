@@ -471,13 +471,15 @@ const handleCompare = async () => {
   border-radius: 10px;
   height: 64px;
   overflow: hidden;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .result-card:hover {
   border-color: var(--score-color);
-  transform: translateX(4px);
-  box-shadow: var(--shadow-sm);
 }
 
 .card-bg-progress {

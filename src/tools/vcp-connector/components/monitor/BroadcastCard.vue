@@ -164,13 +164,16 @@ const formattedTime = computed(() => {
   background: var(--el-bg-color);
   backdrop-filter: blur(var(--ui-blur));
   cursor: default;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   overflow: hidden;
 }
 
 .broadcast-card:hover {
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  border-color: var(--el-color-primary);
 }
 
 .broadcast-card {

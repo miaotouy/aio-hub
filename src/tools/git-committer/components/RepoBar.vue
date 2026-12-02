@@ -624,18 +624,11 @@ const selectScanFolders = async () => {
     0 1px 2px rgba(0, 0, 0, 0.06),
     inset 0 0 0 1px rgba(255, 255, 255, 0.12),
     inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease,
-    filter 0.15s ease;
+  transition: filter 0.15s ease;
 }
 
 .repo-item:hover .repo-avatar {
-  transform: scale(1.03);
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.1),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  filter: brightness(1.08);
 }
 
 .repo-item.active .repo-avatar {

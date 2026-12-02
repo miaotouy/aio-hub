@@ -461,12 +461,15 @@ li {
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
-  transition: transform 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .use-case-item:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-box-shadow-light);
+  border-color: var(--el-color-primary);
 }
 
 .uc-icon {

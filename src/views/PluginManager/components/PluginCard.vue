@@ -239,20 +239,23 @@ const pluginTypeInfo = computed(() => {
   background-color: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   cursor: pointer;
   backdrop-filter: blur(var(--ui-blur));
 }
 
 .plugin-card:hover {
   border-color: var(--primary-color);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .plugin-card.selected {
   border-color: var(--primary-color);
   background-color: var(--primary-color-light-9);
-  box-shadow: 0 2px 12px rgba(64, 158, 255, 0.15);
+  box-shadow: inset 0 2px 12px rgba(64, 158, 255, 0.15);
 }
 
 .plugin-left {

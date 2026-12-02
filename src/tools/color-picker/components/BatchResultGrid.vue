@@ -375,17 +375,15 @@ watch(rows, () => {
   padding: 10px;
   cursor: pointer;
   transition:
-    border-color 0.2s,
-    background-color 0.2s,
-    transform 0.2s,
-    box-shadow 0.2s;
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   overflow: hidden;
 }
 
 .image-card:hover {
   border-color: var(--el-color-primary);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
 .image-card.selected {

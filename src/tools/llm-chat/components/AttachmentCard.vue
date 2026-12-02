@@ -1073,7 +1073,11 @@ onUnmounted(() => {
   border-radius: 8px;
   overflow: visible;
   background: var(--bg-color);
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   flex-shrink: 0;
   align-self: flex-start; /* 防止在 flex 容器中被拉伸 */
 }
@@ -1152,7 +1156,6 @@ onUnmounted(() => {
 
 .attachment-card:hover {
   border-color: var(--primary-color);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
 .attachment-card.has-error {
@@ -1190,11 +1193,11 @@ onUnmounted(() => {
 
 .preview-image.clickable {
   cursor: pointer;
-  transition: transform 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .preview-image.clickable:hover {
-  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .file-icon {
@@ -1418,7 +1421,7 @@ onUnmounted(() => {
 }
 
 .attachment-card.is-bar-layout:hover .file-type-badge {
-  transform: scale(1.05);
+  border-color: var(--el-color-primary);
 }
 
 /* 不同类型的图标背景色微调 */

@@ -777,12 +777,15 @@ const maskKey = (key: string) => {
   border-radius: 10px;
   padding: 12px 16px;
   backdrop-filter: blur(var(--ui-blur));
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .stats-card:hover {
-  border-color: var(--el-color-primary-light-5);
-  transform: translateY(-1px);
+  border-color: var(--el-color-primary);
 }
 
 .stats-card .card-body {

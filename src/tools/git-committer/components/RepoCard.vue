@@ -289,13 +289,16 @@ const handleCommit = async () => {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   backdrop-filter: blur(var(--ui-blur));
 }
 
 .repo-card:hover {
   border-color: rgba(var(--el-color-primary-rgb), 0.3);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
 }
 
 .repo-card.has-changes {

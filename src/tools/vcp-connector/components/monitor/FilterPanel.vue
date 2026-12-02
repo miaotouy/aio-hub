@@ -264,14 +264,17 @@ watch(
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   user-select: none;
   backdrop-filter: blur(var(--ui-blur));
 }
 
 .type-filter-item:hover {
   background: var(--el-fill-color-light);
-  transform: translateX(2px);
 }
 
 .type-indicator {

@@ -250,14 +250,16 @@ const getCategoryLabel = (category: string | "all") => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   background: var(--card-bg);
 }
 .preset-card:hover {
   border-color: var(--primary-color);
   background: rgba(var(--primary-color-rgb), 0.05);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
 .preset-info {

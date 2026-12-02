@@ -350,7 +350,11 @@ watch([searchText, selectedCategory], () => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -364,8 +368,6 @@ watch([searchText, selectedCategory], () => {
 
 .preset-item:hover {
   border-color: var(--primary-color);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }
 
 .copy-btn {

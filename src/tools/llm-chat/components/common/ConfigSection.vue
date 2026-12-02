@@ -118,17 +118,10 @@ const toggle = () => {
     color-mix(in srgb, var(--primary-color) 4%, transparent)
   );
   border-color: var(--primary-color);
-  box-shadow: 0 2px 8px
-    color-mix(in srgb, var(--primary-color) 15%, transparent);
-  transform: translateY(-1px);
 }
 
 .config-section-header.clickable:hover::before {
   opacity: 1;
-}
-
-.config-section-header.clickable:active {
-  transform: translateY(0);
 }
 
 .section-title-wrapper {
@@ -143,14 +136,9 @@ const toggle = () => {
 .section-icon {
   font-size: 16px;
   color: var(--primary-color);
-  transition: transform 0.25s;
   flex-shrink: 0;
   width: 16px;
   height: 16px;
-}
-
-.config-section-header:hover .section-icon {
-  transform: scale(1.1);
 }
 
 .config-section-title {

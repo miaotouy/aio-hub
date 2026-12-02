@@ -543,11 +543,11 @@ onUnmounted(() => {
 
 .thumbnail-preview {
   cursor: pointer;
-  transition: transform 0.2s;
+  transition: opacity 0.2s ease;
 }
 
 .thumbnail-preview:hover {
-  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .loading-more,

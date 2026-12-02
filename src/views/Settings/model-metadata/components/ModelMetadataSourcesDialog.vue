@@ -20,6 +20,7 @@
     title="模型元数据源"
     width="min(820px, 92vw)"
     max-height="82vh"
+    :enable-transition="false"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #content>

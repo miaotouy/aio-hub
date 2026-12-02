@@ -42,7 +42,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("BaseDialog keyboard focus", () => {
+describe("BaseDialog", () => {
+  it("shows immediately without animation on initial mount and reopening", async () => {
+    const wrapper = openDialog();
+    await nextTick();
+    const dialog = () =>
+      document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog().classList.contains("dialog-enter")).toBe(true);
+    expect(dialog().parentElement!.classList.contains("backdrop-visible")).toBe(
+      true
+    );
+
+    await wrapper.setProps({ modelValue: false });
+    await wrapper.setProps({ modelValue: true });
+    expect(dialog().classList.contains("dialog-enter")).toBe(true);
+    expect(dialog().parentElement!.classList.contains("backdrop-visible")).toBe(
+      true
+    );
+  });
+
   it("takes focus on initial mount and returns it when closed or reopened", async () => {
     const trigger = focusTrigger();
     const wrapper = openDialog();

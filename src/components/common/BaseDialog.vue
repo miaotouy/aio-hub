@@ -259,6 +259,12 @@ watch(
   (newValue) => {
     if (newValue) {
       hasOpened.value = true;
+      // 无动画时随本次 DOM 更新直接显示，避免等待动画起始帧。
+      if (!props.enableTransition) {
+        showContentTransition.value = true;
+        emit("open");
+        return;
+      }
       emit("open");
 
       // DOM 更新后启动入场动画

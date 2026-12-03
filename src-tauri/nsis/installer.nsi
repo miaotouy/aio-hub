@@ -248,7 +248,7 @@ Function PageReinstall
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
   ; Upgrading
   ${ElseIf} $R0 = 1
-    StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
+    StrCpy $R1 "$(AioHubUpgradeDetected)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
     StrCpy $R3 "$(dontUninstall)"
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
@@ -540,6 +540,7 @@ LangString ^FileError ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\
 LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「取消」停止安装。"
 
 LangString AioHubDataDirectoryTitle ${LANG_ENGLISH} "Data location"
+LangString AioHubUpgradeDetected ${LANG_ENGLISH} "An existing AIO Hub installation was detected. Choose how to install."
 LangString AioHubDataDirectorySubtitle ${LANG_ENGLISH} "Choose where AIO Hub stores its data"
 LangString AioHubDataDirectoryDescription ${LANG_ENGLISH} "A dedicated ${BUNDLEID} folder will be created inside the selected location. Existing AIO Hub data is copied there when you change this location."
 LangString AioHubDataDirectoryBrowse ${LANG_ENGLISH} "Browse..."
@@ -552,6 +553,7 @@ LangString AioHubSkillTemplateDataOverlap ${LANG_ENGLISH} "The bundled skill fol
 LangString AioHubSkillTemplateCleanupFailed ${LANG_ENGLISH} "Bundled skills could not be replaced. Close programs using files in the installation folder, then retry."
 
 LangString AioHubDataDirectoryTitle ${LANG_SIMPCHINESE} "数据存储位置"
+LangString AioHubUpgradeDetected ${LANG_SIMPCHINESE} "检测到已安装的 AIO Hub，请选择安装方式。"
 LangString AioHubDataDirectorySubtitle ${LANG_SIMPCHINESE} "选择 AIO Hub 保存数据的位置"
 LangString AioHubDataDirectoryDescription ${LANG_SIMPCHINESE} "安装程序会在所选位置中创建专用的 ${BUNDLEID} 子文件夹。更改位置时，已有的 AIO Hub 数据会复制到新位置。"
 LangString AioHubDataDirectoryBrowse ${LANG_SIMPCHINESE} "浏览..."

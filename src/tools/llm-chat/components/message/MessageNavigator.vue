@@ -119,6 +119,11 @@ function pointPreview(point: MessageNavigationPoint) {
     system: "系统消息",
     opening: "开场消息",
   }[point.kind];
+  if (
+    point.label === type ||
+    (point.kind === "assistant" && point.label === "工具调用")
+  )
+    return point.label;
   return `${type} · ${point.label}`;
 }
 function hidePreview() {

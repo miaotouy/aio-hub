@@ -76,7 +76,7 @@ watchPostEffect(() => {
 </script>
 <style scoped>
 .trajectory {
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-bottom: var(--border-width) solid var(--border-color);
   padding-bottom: 12px;
 }
 .trajectory header,
@@ -103,6 +103,7 @@ watchPostEffect(() => {
 .trajectory summary {
   cursor: pointer;
   padding: 6px;
+  border-radius: 6px;
 }
 .trajectory summary::before {
   content: "▸";
@@ -125,6 +126,7 @@ watchPostEffect(() => {
   padding: 6px 12px 6px 32px;
   background: transparent;
   border: 0;
+  border-radius: 6px;
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -132,10 +134,11 @@ watchPostEffect(() => {
 }
 .trajectory button:hover,
 .trajectory summary:hover {
-  background: var(--el-fill-color-light);
+  background: var(--input-bg);
 }
 .trajectory button[aria-pressed="true"] {
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary);
   color: var(--el-color-primary);
 }
 .trajectory button > span:not(.note) {

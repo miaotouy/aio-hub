@@ -98,6 +98,7 @@
           placement="bottom-end"
           :width="360"
           trigger="click"
+          popper-class="context-snapshot-settings-popover"
         >
           <template #reference>
             <el-button text :icon="Setting">
@@ -1540,6 +1541,14 @@ async function clearRecords() {
 </script>
 
 <style scoped>
+:global(.el-popper.context-snapshot-settings-popover),
+:global(
+  .el-popper.context-snapshot-settings-popover > .el-popper__arrow::before
+) {
+  background: var(--card-bg);
+  border-color: var(--border-color);
+}
+
 .changes-view {
   padding: 16px;
   display: flex;
@@ -1557,7 +1566,7 @@ async function clearRecords() {
   gap: 16px;
   flex-wrap: wrap;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-color, var(--el-border-color-lighter));
+  border-bottom: 1px solid var(--border-color);
 }
 
 .compare-flow {
@@ -1717,7 +1726,7 @@ async function clearRecords() {
   align-items: flex-start;
   padding: 12px;
   border-radius: 6px;
-  border: 1px solid var(--border-color, var(--el-border-color-lighter));
+  border: 1px solid var(--border-color);
   background-color: rgba(
     var(--el-color-info-rgb),
     calc(var(--card-opacity, 1) * 0.06)
@@ -1852,7 +1861,7 @@ async function clearRecords() {
   height: 10px;
   border-radius: 6px;
   overflow: hidden;
-  background-color: var(--el-fill-color-light);
+  background-color: var(--input-bg);
   margin-bottom: 8px;
 }
 
@@ -1931,7 +1940,7 @@ async function clearRecords() {
   flex-direction: column;
   gap: 6px;
   padding-right: 12px;
-  border-right: 1px solid var(--el-border-color-lighter);
+  border-right: 1px solid var(--border-color);
   min-width: 0;
 }
 
@@ -1980,7 +1989,7 @@ async function clearRecords() {
   user-select: none;
   white-space: nowrap;
   background-color: var(--card-bg, var(--el-fill-color-blank));
-  border: 1px solid var(--border-color, var(--el-border-color-lighter));
+  border: 1px solid var(--border-color);
   color: var(--el-text-color-primary);
   transition:
     background-color 0.15s ease,
@@ -2102,7 +2111,7 @@ async function clearRecords() {
 }
 
 .block-detail {
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--border-color);
   padding-top: 12px;
   display: flex;
   flex-direction: column;
@@ -2166,7 +2175,7 @@ async function clearRecords() {
   font-family: var(--el-font-family-monospace);
   font-size: 12px;
   line-height: 20px;
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--border-color);
   border-radius: 6px;
   overflow: auto;
   max-height: 420px;
@@ -2184,8 +2193,8 @@ async function clearRecords() {
   text-align: right;
   padding-right: 8px;
   color: var(--el-text-color-placeholder);
-  background-color: var(--el-fill-color-lighter);
-  border-right: 1px solid var(--el-border-color-lighter);
+  background-color: var(--card-bg);
+  border-right: 1px solid var(--border-color);
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
@@ -2259,7 +2268,7 @@ async function clearRecords() {
   font-size: 12px;
   line-height: 1.6;
   border-radius: 6px;
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--border-color);
   background-color: var(--input-bg, var(--el-fill-color-blank));
   font-family: var(--el-font-family-monospace);
 }
@@ -2329,7 +2338,7 @@ async function clearRecords() {
 
 /* ========== 调试明细 ========== */
 .debug-details {
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--border-color);
 }
 
 .debug-details summary {
@@ -2348,7 +2357,7 @@ async function clearRecords() {
   margin: 0;
   font-size: 12px;
   padding: 12px;
-  background: var(--el-fill-color-light);
+  background: var(--input-bg);
   border-radius: 6px;
 }
 

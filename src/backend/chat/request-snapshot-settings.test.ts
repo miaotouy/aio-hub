@@ -39,14 +39,34 @@ it("reads defaults without a settings write and preserves exact legacy bytes and
     '\uFEFF{ "enabled":false, "saveTextPreview":false, "future":{"keep":true} }\r\n';
   await fs.mkdir(path.dirname(file()), { recursive: true });
   await fs.writeFile(file(), raw);
-  expect((await repository.read()).config).toEqual(config(false));
+  expect((await repository.read()).config).toEqual(config(true, true));
+  expect(await fs.readFile(file(), "utf8")).toBe(raw);
   await repository.save(await command(config(true, true)));
   expect(JSON.parse(await fs.readFile(file(), "utf8"))).toMatchObject({
     ...config(true, true),
     future: { keep: true },
+    version: "2.0.0",
   });
   expect(changed).toHaveBeenCalledOnce();
 });
+it.each([
+  { enabled: false },
+  { enabled: true, saveTextPreview: false, version: "1.0.0" },
+  { enabled: false, saveTextPreview: false, version: "1.0.0" },
+])(
+  "enables capture for legacy opt-in settings %j and retains later choices across restarts",
+  async (legacy) => {
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    await fs.writeFile(file(), JSON.stringify(legacy));
+    expect((await repository.read()).config).toEqual(config(true, true));
+    await repository.save(await command(config(false, false)));
+    await repository.shutdown();
+    repository = new RequestSnapshotSettingsRepository(root, changed);
+    expect((await repository.read()).config).toEqual(config(false, false));
+    await repository.save(await command(config(true, false)));
+    expect((await repository.read()).config).toEqual(config(true, false));
+  }
+);
 it("serializes concurrent editors and deduplicates live retries before reopening from saved content", async () => {
   const input = await command(config(false));
   const other = new RequestSnapshotSettingsRepository(root);

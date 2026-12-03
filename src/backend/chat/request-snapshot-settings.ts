@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { JsonSettingsRepository } from "../storage/json-document";
-import { normalizeRequestSnapshotSettings } from "../../shared/runtime/request-snapshot-settings";
+import {
+  defaultRequestSnapshotSettings,
+  normalizeRequestSnapshotSettings,
+} from "../../shared/runtime/request-snapshot-settings";
 
 export class RequestSnapshotSettingsRepository extends JsonSettingsRepository<
   ReturnType<typeof normalizeRequestSnapshotSettings>
@@ -12,7 +15,16 @@ export class RequestSnapshotSettingsRepository extends JsonSettingsRepository<
       file: "llm-chat/request-snapshot-settings.json",
       code: "REQUEST_SNAPSHOT_SETTINGS",
       label: "请求记录设置",
-      normalize: normalizeRequestSnapshotSettings,
+      normalize: (value, full) => {
+        const config = normalizeRequestSnapshotSettings(value, full);
+        // Legacy files persisted the former opt-in defaults. Apply the new
+        // defaults until the user saves a choice under the current version.
+        const version = (value as { version?: unknown }).version;
+        return !full && (version === undefined || version === "1.0.0")
+          ? defaultRequestSnapshotSettings()
+          : config;
+      },
+      merge: (value, config) => ({ ...value, ...config, version: "2.0.0" }),
       changed,
     });
   }

@@ -20,8 +20,20 @@
 export interface CompressionResult {
   success: boolean;
   failureReason?: "not-needed" | "request-failed" | "cancelled";
+  error?: string;
   messageCount?: number;
   savedTokenCount?: number;
+}
+
+/** 请求错误沿用原有摘要，任务卡片与操作提示共用。 */
+export function compressionErrorMessage(error: unknown): string {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : undefined;
+  return message?.trim() || "上下文压缩失败，请检查模型设置后重试";
 }
 
 /** 会话运行态的展示投影；仅成功摘要进入持久化消息树。 */

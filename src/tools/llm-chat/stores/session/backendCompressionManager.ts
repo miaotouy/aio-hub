@@ -68,6 +68,16 @@ export function createBackendCompressionManager(
     lastWarning = 0;
   const conflict = () =>
     new Error("压缩结果已保存；当前会话有新编辑，请先保存或导出后重新加载");
+  const taskResult = (task: ChatCompressionSnapshot): CompressionResult => ({
+    ...(task.result ?? {
+      success: false,
+      failureReason:
+        task.status === "cancelled" || task.status === "interrupted"
+          ? "cancelled"
+          : "request-failed",
+    }),
+    error: task.result?.error ?? task.error,
+  });
   async function project(task: ChatCompressionSnapshot): Promise<boolean> {
     if (task.status !== "completed" || !task.result?.success) return true;
     const index = state.sessionIndexMap.value.get(task.sessionId),
@@ -130,16 +140,7 @@ export function createBackendCompressionManager(
       waiter = waiters.get(task.id);
     if (waiter) {
       waiters.delete(task.id);
-      if (applied)
-        waiter.resolve(
-          task.result ?? {
-            success: false,
-            failureReason:
-              task.status === "cancelled" || task.status === "interrupted"
-                ? "cancelled"
-                : "request-failed",
-          }
-        );
+      if (applied) waiter.resolve(taskResult(task));
       else waiter.reject(conflict());
     }
   }
@@ -195,15 +196,7 @@ export function createBackendCompressionManager(
   ): Promise<CompressionResult> {
     if (task.status !== "running") {
       if (!(await project(task))) throw conflict();
-      return (
-        task.result ?? {
-          success: false,
-          failureReason:
-            task.status === "cancelled" || task.status === "interrupted"
-              ? "cancelled"
-              : "request-failed",
-        }
-      );
+      return taskResult(task);
     }
     let waiting = waiters.get(task.id);
     if (!waiting) {
@@ -302,7 +295,7 @@ export function createBackendCompressionManager(
             : "failed",
       messageCount: task.messageCount,
       visible: true,
-      error: task.error,
+      error: task.result?.error ?? task.error,
     };
   }
   function forget(sessionId: string) {

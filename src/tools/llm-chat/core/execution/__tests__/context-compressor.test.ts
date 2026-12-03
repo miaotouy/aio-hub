@@ -195,48 +195,58 @@ describe("shared context compressor", () => {
     }
   );
 
-  it("preserves the tree across repeated request failures", async () => {
-    const first: any = {
-      id: "first",
-      content: "first message",
-      childrenIds: ["recent"],
-      role: "user",
-      status: "complete",
-      metadata: { tokenCount: 10 },
-    };
-    const recent: any = {
-      id: "recent",
-      content: "recent message",
-      parentId: first.id,
-      childrenIds: [],
-      role: "assistant",
-      status: "complete",
-      metadata: { tokenCount: 10 },
-    };
-    const detail = {
-      activeLeafId: recent.id,
-      nodes: {
-        [first.id]: first,
-        [recent.id]: recent,
-      },
-    };
+  it.each(["request", "empty"])(
+    "preserves the tree and explains %s summary failures",
+    async (failure) => {
+      const first: any = {
+        id: "first",
+        content: "first message",
+        childrenIds: ["recent"],
+        role: "user",
+        status: "complete",
+        metadata: { tokenCount: 10 },
+      };
+      const recent: any = {
+        id: "recent",
+        content: "recent message",
+        parentId: first.id,
+        childrenIds: [],
+        role: "assistant",
+        status: "complete",
+        metadata: { tokenCount: 10 },
+      };
+      const detail = {
+        activeLeafId: recent.id,
+        nodes: {
+          [first.id]: first,
+          [recent.id]: recent,
+        },
+      };
 
-    mocks.getNodePath.mockReturnValue([first, recent]);
-    mocks.sendRequest.mockRejectedValue(new Error("API request failed"));
+      mocks.getNodePath.mockReturnValue([first, recent]);
+      if (failure === "request")
+        mocks.sendRequest.mockRejectedValue(
+          new Error("API request failed: 401")
+        );
+      else mocks.sendRequest.mockResolvedValue({ content: "  " });
 
-    const before = JSON.stringify(detail);
-    const { manualCompress } = compressorFixture();
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(
-        manualCompress({} as any, detail as any)
-      ).resolves.toMatchObject({
-        success: false,
-        failureReason: "request-failed",
-      });
+      const before = JSON.stringify(detail);
+      const { manualCompress } = compressorFixture();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(
+          manualCompress({} as any, detail as any)
+        ).resolves.toMatchObject({
+          success: false,
+          failureReason: "request-failed",
+          error: expect.stringContaining(
+            failure === "request" ? "401" : "空内容"
+          ),
+        });
+      }
+      expect(JSON.stringify(detail)).toBe(before);
+      expect(mocks.persistSessions).not.toHaveBeenCalled();
     }
-    expect(JSON.stringify(detail)).toBe(before);
-    expect(mocks.persistSessions).not.toHaveBeenCalled();
-  });
+  );
 
   // 第一回合为原生工具链，第二回合为 VCP 拆分链，第三回合受保护。
   const prepareToolHistory = () => {

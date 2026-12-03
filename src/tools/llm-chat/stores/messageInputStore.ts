@@ -847,7 +847,9 @@ export const useMessageInputStore = defineStore(
         } else if (result.failureReason === "not-needed") {
           customMessage.info("没有可压缩的消息，或历史记录不足");
         } else if (result.failureReason === "request-failed") {
-          customMessage.error("上下文压缩失败，请重试");
+          customMessage.error(
+            result.error || "上下文压缩失败，请检查模型设置后重试"
+          );
         }
       } catch (error) {
         errorHandler.handle(error, { showToUser: false });

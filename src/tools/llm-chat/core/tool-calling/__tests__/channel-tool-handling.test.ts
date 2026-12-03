@@ -13,6 +13,9 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
+import { resolveChatToolPlan } from "../../../../../backend/chat/execution/tool-plan";
+import type { LlmProfile } from "../../../../../types/llm-profiles";
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../../../../shared/agents/types";
 import {
   isChannelToolHandling,
   isSameHost,
@@ -20,6 +23,52 @@ import {
 } from "../../../../../shared/chat/channel-tool-handling";
 
 describe("channel tool handling", () => {
+  it.each(["openai", "new-api"] as const)(
+    "keeps old %s profiles usable with automatic and native tools",
+    (type) => {
+      const profile = {
+        id: "legacy",
+        type,
+        baseUrl: "https://proxy.example/v1",
+        models: [{ id: "model", capabilities: { toolUse: true } }],
+      } as LlmProfile;
+      for (const formatMode of ["auto", "native"] as const) {
+        const plan = resolveChatToolPlan({
+          profile,
+          profiles: [profile],
+          modelId: "model",
+          config: { ...DEFAULT_TOOL_CALL_CONFIG, enabled: true, formatMode },
+          discover: () => [],
+        });
+        expect(plan.delivery.transport).toBe("local_native");
+        expect(plan.delivery.conflict).toBeUndefined();
+      }
+      expect(profile.toolHandling).toBeUndefined();
+      profile.toolHandling = {
+        callConsumer: "upstream",
+        upstreamProtocol: "provider-native",
+      };
+      expect(resolveChannelToolHandling(profile).handling).toMatchObject(
+        profile.toolHandling
+      );
+    }
+  );
+
+  it("uses New API's transparent default before the legacy host heuristic", () => {
+    expect(
+      resolveChannelToolHandling(
+        {
+          type: "new-api",
+          baseUrl: "http://localhost:6505/v1",
+        },
+        "ws://localhost:6505"
+      )
+    ).toMatchObject({
+      source: "provider-default",
+      handling: { callConsumer: "aio", upstreamProtocol: "transparent" },
+      isVcpTextChannel: false,
+    });
+  });
   it("normalizes loopback hostnames when matching VCP endpoints", () => {
     expect(isSameHost("http://127.0.0.1:6505/v1", "ws://localhost:6505")).toBe(
       true

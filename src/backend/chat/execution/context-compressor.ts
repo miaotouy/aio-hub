@@ -20,6 +20,7 @@ import { groupCompressionMessages } from "../../../shared/chat/context-compressi
 import { resolveCompressionTokenThreshold } from "../../../shared/chat/context-compression-threshold";
 import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
 import type { CompressionResult } from "../../../shared/chat/types/contextCompression";
+import { compressionErrorMessage } from "../../../shared/chat/types/contextCompression";
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
 import type { CreateNodeConfig } from "./types";
@@ -280,6 +281,10 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     );
 
     signal?.throwIfAborted();
+    if (!response.content?.trim())
+      throw new Error(
+        "摘要模型返回了空内容，请检查模型响应或更换摘要模型后重试"
+      );
     return response.content;
   };
 
@@ -632,6 +637,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
       return {
         success: false,
         failureReason: cancelled ? "cancelled" : "request-failed",
+        error: cancelled ? undefined : compressionErrorMessage(error),
       };
     }
   };

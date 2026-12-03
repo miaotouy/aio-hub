@@ -154,22 +154,6 @@ export function resolveChatToolPlan({
       "当前渠道由上游执行工具。请关闭 AIO 工具调用，或选择支持 AIO 工具的渠道。"
     );
   if (mode === "text") return textPlan();
-  if (
-    !isVcpTextChannel &&
-    source !== "explicit" &&
-    source !== "official-direct"
-  ) {
-    if (mode === "native")
-      return blocked(
-        "请在模型渠道的「工具调用通道」确认由 AIO 消费调用。经过代理时请选择「透明代理，AIO 消费原生调用」。"
-      );
-    return countedTextPlan(
-      "local_text",
-      source === "default"
-        ? "渠道未确认原生调用的消费方，当前使用 VCP 文本。若由上游处理工具，请先声明渠道归属。"
-        : undefined
-    );
-  }
 
   const adapterId = resolveNativeToolAdapter(profile, modelId);
   const model = profile.models.find((entry) => entry.id === modelId);

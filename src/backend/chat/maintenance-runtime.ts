@@ -17,6 +17,7 @@ import type {
   ContextCompressionTaskView,
 } from "../../shared/chat/types/contextCompression";
 import { createContextCompressor } from "./execution/context-compressor";
+import { compressionErrorMessage } from "../../shared/chat/types/contextCompression";
 import { createTopicNamer } from "./execution/topic-namer";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createModuleLogger } from "../logging";
@@ -498,9 +499,13 @@ export class ChatMaintenanceRuntime {
                 failureReason: combined.aborted
                   ? "cancelled"
                   : "request-failed",
+                error: combined.aborted
+                  ? undefined
+                  : compressionErrorMessage(error),
               };
             })
             .then((result) => {
+              view.error = result.error;
               if (automatic)
                 Object.assign(automatic, {
                   status:
@@ -510,6 +515,7 @@ export class ChatMaintenanceRuntime {
                         ? "cancelled"
                         : "failed",
                   result,
+                  error: result.error,
                   sessionRevision: result.success
                     ? index.repositoryRevision
                     : undefined,

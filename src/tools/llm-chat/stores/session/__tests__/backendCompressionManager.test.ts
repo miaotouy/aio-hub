@@ -27,6 +27,32 @@ vi.mock("../../../composables/session/useSessionManager", () => ({
   isSessionVolatile: () => false,
 }));
 const managers: ReturnType<typeof createBackendCompressionManager>[] = [];
+it.each([false, true])(
+  "passes failure details through immediate and observed results (running=%s)",
+  async (running) => {
+    const f = fixture();
+    const fail = () =>
+      Object.assign(f.task, {
+        status: "failed",
+        error: "鉴权失败，请检查摘要模型的密钥",
+        updatedAt: 2,
+        result: { success: false, failureReason: "request-failed" },
+      });
+    if (!running) fail();
+    const pending = f.manager.manualCompress(f.index, f.detail, "question");
+    if (running) {
+      await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
+      fail();
+      await f.manager.refresh();
+    }
+    expect(await pending).toMatchObject({
+      success: false,
+      error: f.task.error,
+    });
+    expect(f.manager.getTask("session")?.error).toBe(f.task.error);
+    expect(f.storage.applyRuntimeSession).not.toHaveBeenCalled();
+  }
+);
 afterEach(() => {
   for (const manager of managers.splice(0)) manager.stop();
 });

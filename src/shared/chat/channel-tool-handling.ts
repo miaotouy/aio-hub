@@ -22,6 +22,7 @@ import type {
 export type ChannelToolHandlingSource =
   | "explicit"
   | "official-direct"
+  | "provider-default"
   | "vcp-channel-type"
   | "same-host-heuristic"
   | "default";
@@ -137,7 +138,7 @@ function isOfficialDirect(profile?: ToolChannelProfile): boolean {
 /**
  * 解析当前渠道的工具调用消费方。
  *
- * 手动设置优先，其次识别已知官方直连；旧 VCP 渠道仍可通过同主机识别。
+ * 手动设置优先；已知渠道按类型解析，旧 VCP 渠道仍可通过同主机识别。
  */
 export function resolveChannelToolHandling(
   profile: ToolChannelProfile | undefined,
@@ -163,6 +164,15 @@ export function resolveChannelToolHandling(
       handling: { callConsumer: "aio", upstreamProtocol: "none" },
       source: "official-direct",
       evidence: ["已识别官方直连渠道，由 AIO 执行工具"],
+      isVcpTextChannel: false,
+    };
+  }
+
+  if (profile?.type === "new-api") {
+    return {
+      handling: { callConsumer: "aio", upstreamProtocol: "transparent" },
+      source: "provider-default",
+      evidence: ["New API 默认透传工具调用，由 AIO 执行工具"],
       isVcpTextChannel: false,
     };
   }
@@ -197,7 +207,9 @@ export function resolveChannelToolHandling(
       evidence: "heuristic",
     },
     source: "default",
-    evidence: ["未声明上游工具调用消费方"],
+    evidence: [
+      "沿用兼容默认值，由 AIO 执行工具；上游执行工具时请手动选择工具调用通道",
+    ],
     isVcpTextChannel: false,
   };
 }

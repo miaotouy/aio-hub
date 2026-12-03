@@ -1743,6 +1743,9 @@ it.each([
   ["Anthropic", "approved"],
   ["Gemini", "approved"],
   ["DeepSeek", "auto"],
+  ["New API", "auto"],
+  ["New API", "approved"],
+  ["Chat Completions", "legacy"],
 ] as const)(
   "runs the %s native path with %s handling",
   async (protocol, decision) => {
@@ -1775,7 +1778,7 @@ it.each([
       [
         {
           ...profile,
-          type: useResponses
+          type: protocol === "New API" ? "new-api" : useResponses
             ? "openai-responses"
             : useAnthropic
               ? "claude"
@@ -1786,7 +1789,7 @@ it.each([
                   : "openai-compatible",
           ...(useDeepSeek && { baseUrl: "https://api.deepseek.com" }),
           toolHandling:
-            useDeepSeek ? undefined : decision === "upstream"
+            useDeepSeek || protocol === "New API" || decision === "legacy" ? undefined : decision === "upstream"
               ? { callConsumer: "upstream", upstreamProtocol: "provider-native" }
               : mixed
                 ? { callConsumer: "upstream", upstreamProtocol: "vcp-text" }
@@ -1826,7 +1829,7 @@ it.each([
         toolCallConfig: {
           ...agent.toolCallConfig!,
           enabled: true,
-          formatMode: useDeepSeek ? "auto" : "native",
+          formatMode: decision === "auto" ? "auto" : "native",
           mode: "manual",
           defaultToolEnabled: false,
           toolToggles: { "native-fixture": true },
@@ -1978,7 +1981,7 @@ it.each([
     const { owner, executor, pipeline } = await scope();
     if (mixed) pipeline.settings.uiPreferences.splitVcpResponses = split;
     const approve = vi.fn(async () =>
-      decision === "approved" || mixed || useDeepSeek
+      decision === "approved" || decision === "auto" || decision === "legacy" || mixed
         ? ("approved" as const) : ("rejected" as const)
     );
     const result = await executor.orchestrate(
@@ -3555,7 +3558,11 @@ it("reports exhausted output when the model streams only reasoning and preserves
 it.each([
   { mode: "auto", channel: "direct", transport: "local_native", text: false },
   { mode: "native", channel: "partial", transport: "vcp_mixed", text: false },
-  { mode: "auto", channel: "unknown", transport: "local_text", text: true },
+  { mode: "auto", channel: "unknown", transport: "local_native", text: false },
+  { mode: "text", channel: "unknown", transport: "local_text", text: true },
+  { mode: "native", channel: "unknown", transport: "local_native", text: false },
+  { mode: "auto", channel: "new-api", transport: "local_native", text: false },
+  { mode: "native", channel: "new-api", transport: "local_native", text: false },
   {
     mode: "text",
     channel: "complete",
@@ -3597,8 +3604,9 @@ it.each([
     await runtime.configuration!.save(
       config.profiles.map((profile) => ({
         ...profile,
+        type: channel === "new-api" ? "new-api" : profile.type,
         toolHandling:
-          channel === "unknown" || channel === "off"
+          channel === "unknown" || channel === "off" || channel === "new-api"
             ? undefined
             : channel === "direct"
               ? { callConsumer: "aio", upstreamProtocol: "none" }
@@ -3716,7 +3724,7 @@ it.each([
       expect(content.includes("delivery-fixture")).toBe(text);
       expect(content.includes("<<<[TOOL_REQUEST]>>>")).toBe(text);
       expect(content).toContain("{{VarToolList}}");
-      expect(content.includes("Explicit tool source")).toBe(useToolAnchor);
+      expect(content.includes("Explicit tool source")).toBe(useToolAnchor && text);
       for (const [condition, expected] of conditions)
         expect(new RegExp("conditional-" + condition + "\\b").test(content)).toBe(expected);
     }
@@ -5909,6 +5917,58 @@ async function compressionStatus(status: string) {
     .toBe(status);
   return (await compressions.list("session"))[0];
 }
+it.each(["summary", "prepare"] as const)(
+  "shows public compression failure details from %s and keeps the source",
+  async (stage) => {
+    const { release } = await heldCompression();
+    release.resolve(" ");
+    const first = await compressionStatus("failed");
+    expect(first).toMatchObject({
+      visible: true,
+      error: expect.stringContaining("空内容"),
+      result: { success: false, error: first.error },
+    });
+    if (stage === "prepare") {
+      const createScope = vi
+        .spyOn(runtime.chatPipelines!, "createScope")
+        .mockRejectedValueOnce(new Error("模型渠道尚未配置，请先选择模型"));
+      try {
+        const saved = (await runtime.backend!.sessions.get("session"))!;
+        const task = await compressions.submit({
+          operationId: crypto.randomUUID(),
+          sessionId: "session",
+          expectedSessionRevision: saved.index.repositoryRevision!,
+          agent: { id: "agent" },
+          targetNodeId: "user",
+        });
+        await expect
+          .poll(
+            async () =>
+              (await compressions.list("session")).find(
+                (item) => item.id === task.id
+              )?.status
+          )
+          .toBe("failed");
+        const failed = (await compressions.list("session")).find(
+          (item) => item.id === task.id
+        )!;
+        expect(failed).toMatchObject({
+          visible: true,
+          error: "模型渠道尚未配置，请先选择模型",
+          result: { error: failed.error },
+        });
+      } finally {
+        createScope.mockRestore();
+      }
+    }
+    const saved = (await runtime.backend!.sessions.get("session"))!;
+    expect(
+      Object.values(saved.detail.nodes).some(
+        (node) => node.metadata?.isCompressionNode
+      )
+    ).toBe(false);
+  }
+);
 it.each(["send", "reply", "continue"] as const)(
   "cancels %s during shared compression while keeping its source and omitting the reserved assistant",
   async (mode) => {

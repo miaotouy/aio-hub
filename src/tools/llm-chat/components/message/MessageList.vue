@@ -842,16 +842,19 @@ function messageActions(msg: ChatMessageNode) {
         !props.sessionDetail
       )
         return;
-      void manualCompress(
-        props.sessionIndex,
-        props.sessionDetail,
-        msg.id
-      ).catch((error) => {
-        compressionErrors.handle(error, { showToUser: false });
-        customMessage.error(
-          error instanceof Error ? error.message : "上下文压缩失败，请重试"
-        );
-      });
+      void manualCompress(props.sessionIndex, props.sessionDetail, msg.id)
+        .then((result) => {
+          if (result.failureReason === "request-failed")
+            customMessage.error(
+              result.error || "上下文压缩失败，请检查模型设置后重试"
+            );
+        })
+        .catch((error) => {
+          compressionErrors.handle(error, { showToUser: false });
+          customMessage.error(
+            error instanceof Error ? error.message : "上下文压缩失败，请重试"
+          );
+        });
     },
     "update-translation": (
       translation: NonNullable<ChatMessageNode["metadata"]>["translation"]

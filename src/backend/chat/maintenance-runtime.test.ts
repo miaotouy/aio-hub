@@ -167,6 +167,25 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-maintenance-"));
   repository = new SessionRepository(root);
 });
+it("projects summary request failures with the same reason and preserves source history", async () => {
+  const f = await setup(async () => {
+    throw new Error("429 请求限流，请稍后重试");
+  });
+  const before = JSON.stringify(f.detail);
+  const result = await f.scope.checkAndCompress(f.index, f.detail);
+  expect(result).toMatchObject({
+    success: false,
+    failureReason: "request-failed",
+    error: "429 请求限流，请稍后重试",
+  });
+  expect(f.runtime.getAutomaticCompressions("session")[0]).toMatchObject({
+    status: "failed",
+    error: result.error,
+    result,
+  });
+  expect(JSON.stringify(f.detail)).toBe(before);
+  expect(f.persistSession).not.toHaveBeenCalled();
+});
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.shutdown()));
   await repository.close();
@@ -287,6 +306,7 @@ it("leaves both caller buffers and stored edits authoritative when the session v
   expect(await task).toEqual({
     success: false,
     failureReason: "request-failed",
+    error: "会话已被其他窗口更新，请保留当前内容并重新加载",
   });
   expect(detail).toEqual(before);
   expect((await repository.get("session"))!.index.name).toBe("User name");
@@ -305,6 +325,7 @@ it("rejects in-memory concurrent edits and aborts token counting before any tree
   expect(await task).toEqual({
     success: false,
     failureReason: "request-failed",
+    error: "会话已更新，请重新执行压缩或命名",
   });
   expect(state.detail.nodes.u1.content).toMatchObject([
     { type: "text", text: "New input" },
@@ -498,6 +519,7 @@ it("preserves newer live edits made while an admitted maintenance save drains", 
   expect(await task).toEqual({
     success: false,
     failureReason: "request-failed",
+    error: "会话已有新编辑，已保存的维护结果可重新加载",
   });
   expect(state.detail.nodes.u2.content).toMatchObject([
     { type: "text", text: "New edit during save" },

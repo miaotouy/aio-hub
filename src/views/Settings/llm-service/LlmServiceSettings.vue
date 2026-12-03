@@ -67,6 +67,8 @@ import { useConnectionTest } from "./composables/useConnectionTest";
 import type { ParsedLlmProfileDraft } from "@/utils/llm-config-import";
 import { findPresetModel } from "./utils/model-preset-lookup";
 import { customMessage } from "@/utils/customMessage";
+import { resolveChannelToolHandling } from "@/shared/chat/channel-tool-handling";
+import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 
 // ─── Composables ───
 const {
@@ -187,6 +189,10 @@ const getProviderIcon = (profile: LlmProfile) => {
 };
 
 const showPresetIconDialog = ref(false);
+const vcpConnector = useVcpStore();
+const resolvedToolHandling = computed(() =>
+  resolveChannelToolHandling(editForm.value, vcpConnector.config.wsUrl)
+);
 
 type ToolHandlingPreset =
   "auto" | "aio-local" | "transparent-native" | "vcp-text" | "upstream-native";
@@ -256,7 +262,9 @@ const toolHandlingPreset = computed<ToolHandlingPreset>({
 
 const distributedExposure = computed({
   get: () => editForm.value.toolHandling?.aioDistributedExposure ?? "unknown",
-  set: (exposure: NonNullable<ChannelToolHandling["aioDistributedExposure"]>) => {
+  set: (
+    exposure: NonNullable<ChannelToolHandling["aioDistributedExposure"]>
+  ) => {
     if (toolHandlingPreset.value === "vcp-text" && editForm.value.toolHandling)
       editForm.value.toolHandling = {
         ...editForm.value.toolHandling,
@@ -868,7 +876,11 @@ const networkSettingSummary = computed(() => {
                   />
                 </el-select>
                 <div class="form-hint">
-                  已识别的官方直连渠道由 AIO 执行工具，VCP 渠道默认由服务端执行。自定义代理请按实际处理方式选择。
+                  当前处理方式：{{
+                    resolvedToolHandling.handling.callConsumer === "aio"
+                      ? "AIO 执行工具"
+                      : "上游执行工具"
+                  }}。 {{ resolvedToolHandling.evidence.join("；") }}。
                 </div>
               </el-form-item>
 
@@ -878,12 +890,16 @@ const networkSettingSummary = computed(() => {
               >
                 <el-select v-model="distributedExposure" style="width: 100%">
                   <el-option label="尚未确认" value="unknown" />
-                  <el-option label="已确认所用工具与方法全部注册" value="complete" />
+                  <el-option
+                    label="已确认所用工具与方法全部注册"
+                    value="complete"
+                  />
                   <el-option label="仅部分注册" value="partial" />
                   <el-option label="未注册" value="none" />
                 </el-select>
                 <div class="form-hint">
-                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP 自有工具时，关闭智能体的 AIO 工具调用。
+                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP
+                  自有工具时，关闭智能体的 AIO 工具调用。
                 </div>
               </el-form-item>
 

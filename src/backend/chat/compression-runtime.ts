@@ -11,6 +11,7 @@ import type { SessionDocument } from "../../shared/runtime/sessions";
 import { assertArguments } from "../tools/types";
 import { fail, identity, SessionRepositoryError } from "./document";
 import { createModuleLogger } from "../logging";
+import { compressionErrorMessage } from "../../shared/chat/types/contextCompression";
 const logger = createModuleLogger("backend/chat/compression");
 function command(value: unknown): ChatCompressionCommand {
   assertArguments(value);
@@ -189,21 +190,25 @@ export class ChatCompressionRuntime {
                   ? "completed"
                   : "failed",
             result,
+            error: result.error,
           });
       } catch (error) {
         if (!controller.signal.aborted) logger.warn("手动压缩未完成", error);
         await this.backend.sessions.compressions.update(task.id, {
           status: controller.signal.aborted ? "cancelled" : "failed",
+          visible: true,
           result: {
             success: false,
             failureReason: controller.signal.aborted
               ? "cancelled"
               : "request-failed",
+            error: controller.signal.aborted
+              ? undefined
+              : compressionErrorMessage(error),
           },
-          error:
-            error instanceof SessionRepositoryError
-              ? error.message
-              : "上下文压缩失败，请检查模型设置后重试",
+          error: controller.signal.aborted
+            ? undefined
+            : compressionErrorMessage(error),
         });
       } finally {
         clearInterval(checkOwner);

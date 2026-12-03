@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createRequire } from "node:module";
-import { mkdir, copyFile, cp } from "node:fs/promises";
+import { mkdir, copyFile, cp, rm } from "node:fs/promises";
 /** Keep N-API outside the JS bundle and ship the target's locked Koffi runtime. */
 export async function prepareNativePluginRuntime(
   output: string,
@@ -38,5 +38,12 @@ export async function prepareNativePluginRuntime(
       "@koromix/koffi-" + platform + "-" + arch
     )
   );
-  await cp(binary, path.join(destination, "build/koffi"), { recursive: true });
+  const runtime = path.join(destination, "build/koffi");
+  const abi = `${platform}_${arch}`;
+  // Linux packages include both glibc and musl. Ship only the target ABI so
+  // linuxdeploy does not try to resolve musl dependencies in a GNU AppImage.
+  await rm(runtime, { recursive: true, force: true });
+  await cp(path.join(binary, abi), path.join(runtime, abi), {
+    recursive: true,
+  });
 }

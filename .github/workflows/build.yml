@@ -30,7 +30,7 @@ jobs:
           - platform: "macos-latest"
             target: "aarch64-apple-darwin"
             bundles: "dmg"
-          - platform: "macos-latest"
+          - platform: "macos-15-intel"
             target: "x86_64-apple-darwin"
             bundles: "dmg"
 
@@ -61,7 +61,7 @@ jobs:
           sudo apt-get install -y build-essential libssl-dev pkg-config libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev libfuse2 nasm libclang-dev
 
       - name: 安装依赖 (macOS)
-        if: matrix.platform == 'macos-latest'
+        if: runner.os == 'macOS'
         run: |
           # macOS 无需额外依赖：
           # - native-tls 使用 Security.framework
@@ -102,7 +102,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           # 不传递 tagName/releaseName/releaseBody，禁用自动创建 Release
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --verbose
       - name: 获取版本号
         id: get-version
         shell: bash

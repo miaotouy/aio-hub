@@ -60,7 +60,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --target x86_64-unknown-linux-gnu --bundles appimage
+          args: --target x86_64-unknown-linux-gnu --bundles appimage --verbose
 
       - name: AppImage 后处理 (移除底层图形栈库)
         run: |

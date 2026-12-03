@@ -18,6 +18,11 @@
 - ✅ macOS (Apple Silicon) - 生成 `.dmg` 镜像
 - ✅ Linux (x64) - 生成 `.deb` 和 `.AppImage`
 
+macOS Intel 使用 `macos-15-intel`，Apple Silicon 使用 `macos-latest`，让 Bun
+安装的 Koffi、Canvas 原生依赖与构建目标保持一致。Linux GNU 包中的 Koffi 仅携带
+`linux_<arch>` 运行库；同一 npm 包内的 `musl_<arch>` 运行库会让 AppImage 打包器
+因缺少 musl 依赖而退出。Tauri Action 构建开启 `--verbose`，便于直接查看打包器错误。
+
 **发布流程：**
 
 1. 检出代码

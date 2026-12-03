@@ -254,6 +254,34 @@ it("keeps private storage portable and rejects traversal, redirected paths and r
   expect((await storage("remove", "nested")).status).toBe("completed");
   expect((await storage("exists", "nested/text.txt")).result).toBe(false);
 });
+it("drains deactivation writes before capture and resumes JavaScript after a failed ZIP", async () => {
+  await fixture();
+  await runtime.refresh();
+  const first = (await call()).result as { pid: number };
+  await expect(
+    runtime.archiveScope(async () => {
+      expect(alive(first.pid)).toBe(false);
+      await expect(registry.describe("js")).rejects.toMatchObject({
+        code: "REPOSITORY_SNAPSHOT_BUSY",
+      });
+      expect(runtime.snapshot().entries[0].status).toBe("stopped");
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(root, "plugins-data/js/deactivated.json"),
+            "utf8"
+          )
+        )
+      ).toMatchObject({ pid: first.pid, counter: 1 });
+      throw new Error("zip failed");
+    }, false)
+  ).rejects.toThrow("zip failed");
+  expect((await call()).result).toMatchObject({ settings: { counter: 2 } });
+  expect(runtime.snapshot().entries[0]).toMatchObject({
+    enabled: true,
+    status: "running",
+  });
+});
 it("awaits deactivation context writes on disable and backend shutdown", async () => {
   await fixture();
   await runtime.refresh();
@@ -645,6 +673,10 @@ it("saved configuration replacement interrupts pending processors without publis
     (v) => !!v
   );
   const saved = await management.readSettings("js");
+  await expect(
+    runtime.archiveScope(async () => {}, false)
+  ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+  expect(alive(pids.pid)).toBe(true);
   await management.saveSettings({
     id: "js",
     operationId: crypto.randomUUID(),

@@ -105,6 +105,10 @@ describe("Electron configuration backups", () => {
     await write("root.json", "{}");
     for (const name of [
       "logs/current.log",
+      "control.json",
+      "llm-runtime/call-logs.sqlite",
+      "llm-runtime/call-logs.sqlite-wal",
+      "llm-runtime/call-logs.sqlite-shm",
       "module/logs/trace.json",
       "module/trace.log",
       "Network/Cookies",
@@ -176,6 +180,28 @@ describe("Electron configuration backups", () => {
       )
     ).toEqual({ timezone: "Asia/Shanghai", theme: "dark" });
   }, 20000);
+  it("restores older backups while preserving the current control connection and live call logs", async () => {
+    const runtimeFiles = [
+      "control.json",
+      "llm-runtime/call-logs.sqlite",
+      "llm-runtime/call-logs.sqlite-wal",
+    ];
+    for (const name of runtimeFiles) await write(name, "current owner");
+    const incoming = await archive(
+      Object.fromEntries([
+        ["module/config.json", "restored"],
+        ...runtimeFiles.map((name) => [name, "previous owner"]),
+      ])
+    );
+    await importZip(incoming, false);
+    expect(
+      await fs.readFile(path.join(root, "module/config.json"), "utf8")
+    ).toBe("restored");
+    for (const name of runtimeFiles)
+      expect(await fs.readFile(path.join(root, name), "utf8")).toBe(
+        "current owner"
+      );
+  });
   it("deep-merges objects, appends unique array values and safely preserves JSON keys; overwrite keeps imported bytes", async () => {
     await write(
       "module/config.json",

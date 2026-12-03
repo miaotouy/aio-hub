@@ -504,16 +504,38 @@ it("reloads an initialized idle request plugin after restore, even when only exe
     settings: { name: "restored" },
   });
 });
-it("blocks archives while a resident generation owns files, then permits retry after disable and physical exit", async () => {
+it.each([false, true])(
+  "pauses idle residents for capture and resumes after capture failure=%s",
+  async (fail) => {
+    await fixture("archive-resident", true);
+    await runtime.refresh();
+    const running = await call("archive-resident");
+    const pid = (running.result as { pid: number }).pid;
+    const states = await management.readStates();
+    const capture = runtime.archiveScope(async () => {
+      expect(await alive(pid)).toBe(false);
+      expect(runtime.snapshot().entries[0].status).toBe("stopped");
+      const blocked = await call("archive-resident");
+      expect(blocked.status).toBe("failed");
+      if (fail) throw new Error("zip write failed");
+      return "captured";
+    }, false);
+    if (fail) await expect(capture).rejects.toThrow("zip write failed");
+    else await expect(capture).resolves.toBe("captured");
+    expect(await management.readStates()).toEqual(states);
+    expect(runtime.snapshot().entries[0].status).toBe("running");
+    const next = await call("archive-resident");
+    expect(next.status).toBe("completed");
+    expect((next.result as { pid: number }).pid).not.toBe(pid);
+  }
+);
+it("requires resident exit before restoring configuration", async () => {
   await fixture("archive-resident", true);
   await runtime.refresh();
   const running = await call("archive-resident");
   const pid = (running.result as { pid: number }).pid;
   await expect(
     runtime.withRepositoryRestore(async () => {})
-  ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
-  await expect(
-    runtime.archiveScope(async () => {}, false)
   ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
   expect(await alive(pid)).toBe(true);
   await policy({ "archive-resident": false });

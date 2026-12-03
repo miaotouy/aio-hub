@@ -108,10 +108,17 @@ const runtimeFiles = new Set([
   "last version",
   "browsermetrics-spare.pma",
 ]);
+function isVolatileConfigPath(relative: string): boolean {
+  return (
+    relative.toLowerCase() === "control.json" ||
+    /^llm-runtime\/call-logs\.sqlite(?:-(?:wal|shm|journal))?$/i.test(relative)
+  );
+}
 function excluded(relative: string): boolean {
   const parts = relative.toLowerCase().split("/");
   const name = parts.at(-1)!;
   return (
+    isVolatileConfigPath(relative) ||
     parts[0] === ".aiohub-data.lock" ||
     parts.slice(0, 2).join("/") === "tmp/agent-asset-inputs" ||
     runtimeRoots.has(parts[0]) ||
@@ -455,6 +462,7 @@ export class ConfigArchive {
     if (entries.length > this.limits.entries * 2 + 1)
       throw new Error("ZIP 条目数量超出导入上限");
     const names = new Set<string>();
+    const ignored: JSZip.JSZipObject[] = [];
     const files: {
       entry: JSZip.JSZipObject;
       relative: string;
@@ -475,6 +483,10 @@ export class ConfigArchive {
       if ((Number(entry.unixPermissions) & 0o170000) === 0o120000)
         throw new Error("ZIP 中含符号链接: " + relative);
       if (relative === "manifest.json") continue;
+      if (isVolatileConfigPath(relative)) {
+        ignored.push(entry);
+        continue;
+      }
       if (excluded(relative))
         throw new Error("ZIP 中含运行缓存或保留路径: " + relative);
       await applicationDomainPath(this.root, relative);
@@ -529,9 +541,13 @@ export class ConfigArchive {
         typeof manifest.timestamp !== "string" ||
         typeof manifest.app_version !== "string" ||
         !Number.isSafeInteger(manifest.file_count) ||
-        manifest.file_count !== files.length
+        manifest.file_count !== files.length + ignored.length
       )
         throw new Error("配置清单格式或文件数量不匹配");
+      // Older exports included live host state. Validate its bytes with the same
+      // extraction limits, then keep the current owner's files in place.
+      for (let i = 0; i < ignored.length; i++)
+        await staged(ignored[i], "ignored-" + i);
       for (let i = 0; i < files.length; i++)
         await staged(files[i].entry, String(i));
       // CRC validation is deferred until bounded extraction has checked every expanded size.

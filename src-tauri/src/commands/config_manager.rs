@@ -55,7 +55,15 @@ fn is_runtime_config_path(relative: &str) -> bool {
     matches!(
         value.split('/').next().unwrap_or(""),
         "webview2-profile" | "ebwebview"
-    ) || value == "microsoft/windows/caches"
+    ) || value == "control.json"
+        || matches!(
+            value.as_str(),
+            "llm-runtime/call-logs.sqlite"
+                | "llm-runtime/call-logs.sqlite-wal"
+                | "llm-runtime/call-logs.sqlite-shm"
+                | "llm-runtime/call-logs.sqlite-journal"
+        )
+        || value == "microsoft/windows/caches"
         || value.starts_with("microsoft/windows/caches/")
         || value == "runtime/plugin-chat"
         || value.starts_with("runtime/plugin-chat/")
@@ -268,7 +276,7 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
         Some(2),
     )
     .await
-    .map_err(|error| format!("数据库备份失败: {error:?}"))
+    .map_err(|error| format!("数据库备份失败: {error}"))
     .and_then(|value| {
         serde_json::from_value(value).map_err(|e| format!("数据库备份回执无效: {e}"))
     });
@@ -422,7 +430,7 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
         Some(2),
     )
     .await
-    .map_err(|error| format!("释放配置快照失败: {error:?}"));
+    .map_err(|error| format!("释放配置快照失败: {error}"));
     if result.is_ok() {
         released?;
     }
@@ -570,7 +578,7 @@ pub async fn import_all_configs_from_zip(
                 Some(2),
             )
             .await
-            .map_err(|error| format!("准备导入暂存失败: {error:?}"))?;
+            .map_err(|error| format!("准备导入暂存失败: {error}"))?;
             let input_directory = lease
                 .get("directory")
                 .and_then(Value::as_str)
@@ -652,7 +660,7 @@ pub async fn import_all_configs_from_zip(
                 Some(2),
             )
             .await
-            .map_err(|error| format!("核对导入暂存失败: {error:?}"))?;
+            .map_err(|error| format!("核对导入暂存失败: {error}"))?;
             let method = if sessions.is_some() {
                 "repositories.import"
             } else {
@@ -680,7 +688,7 @@ pub async fn import_all_configs_from_zip(
                 Some(2),
             )
             .await
-            .map_err(|error| format!("恢复配置备份失败: {error:?}"))?;
+            .map_err(|error| format!("恢复配置备份失败: {error}"))?;
             imported_count += (if session_index.is_some() {
                 (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len()
             } else {
@@ -718,7 +726,7 @@ pub async fn import_all_configs_from_zip(
             Some(2),
         )
         .await
-        .map_err(|error| format!("配置恢复收尾失败: {error:?}"));
+        .map_err(|error| format!("配置恢复收尾失败: {error}"));
         finish_error = released.err();
     }
     if let Some(lease) = input_lease {
@@ -731,7 +739,7 @@ pub async fn import_all_configs_from_zip(
             Some(2),
         )
         .await
-        .map_err(|error| format!("导入暂存收尾失败: {error:?}"));
+        .map_err(|error| format!("导入暂存收尾失败: {error}"));
         if finish_error.is_none() {
             finish_error = released.err();
         }

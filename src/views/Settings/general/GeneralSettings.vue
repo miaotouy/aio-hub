@@ -36,6 +36,7 @@ import type {
 
 const recoveryVisible = ref(false);
 const storageVisible = ref(false);
+const configOperation = ref<"export" | "import" | null>(null);
 const logger = createModuleLogger("GeneralSettings");
 const errorHandler = createModuleErrorHandler("GeneralSettings");
 
@@ -229,10 +230,12 @@ const handleOpenConfigDir = async () => {
 
 // 导出配置
 const handleExportConfig = async () => {
+  if (configOperation.value) return;
+  configOperation.value = "export";
   try {
     const filePath = await save({
       title: "导出配置",
-      defaultPath: `AIO-Tools-Backup-${formatDateTime(new Date(), "yyyy-MM-dd")}.zip`,
+      defaultPath: `AIO-Hub-Backup-${formatDateTime(new Date(), "yyyy-MM-dd")}.zip`,
       filters: [
         {
           name: "ZIP 压缩包",
@@ -264,11 +267,15 @@ const handleExportConfig = async () => {
     }
   } catch (error) {
     errorHandler.error(error as Error, "导出配置失败");
+  } finally {
+    configOperation.value = null;
   }
 };
 
 // 导入配置
 const handleImportConfig = async () => {
+  if (configOperation.value) return;
+  configOperation.value = "import";
   try {
     const filePath = await openDialog({
       title: "导入配置",
@@ -291,7 +298,7 @@ const handleImportConfig = async () => {
       await ElMessageBox({
         title: "选择导入模式",
         message:
-          "请选择如何导入配置：\n\n• 合并导入：保留现有配置，仅更新导入文件中存在的项\n• 覆盖导入：完全替换为导入文件中的配置",
+          "请选择如何导入配置：\n\n• 合并导入：合并配置和数据库记录，同名普通文件使用备份内容\n• 覆盖导入：替换备份中对应的配置文件和数据库，其他文件保留\n\n备份可能包含渠道密钥、聊天记录和插件数据，请确认来源可信。",
         showCancelButton: true,
         confirmButtonText: "合并导入",
         cancelButtonText: "覆盖导入",
@@ -325,6 +332,8 @@ const handleImportConfig = async () => {
     if (error !== "cancel") {
       errorHandler.error(error as Error, "导入配置失败");
     }
+  } finally {
+    configOperation.value = null;
   }
 };
 </script>
@@ -334,7 +343,7 @@ const handleImportConfig = async () => {
     <div class="setting-label">
       <span>配置管理</span>
       <el-tooltip
-        content="打开配置文件目录、导出或导入配置文件"
+        content="备份应用目录内的配置、数据库和资产。导出时临时暂停空闲插件，完成后恢复。备份含渠道密钥等私密数据，请妥善保存。"
         placement="top"
       >
         <el-icon class="info-icon">
@@ -346,8 +355,22 @@ const handleImportConfig = async () => {
       <el-button @click="handleOpenConfigDir" size="small">
         打开配置目录
       </el-button>
-      <el-button @click="handleExportConfig" size="small"> 导出配置 </el-button>
-      <el-button @click="handleImportConfig" size="small"> 导入配置 </el-button>
+      <el-button
+        @click="handleExportConfig"
+        size="small"
+        :loading="configOperation === 'export'"
+        :disabled="configOperation !== null"
+      >
+        导出配置
+      </el-button>
+      <el-button
+        @click="handleImportConfig"
+        size="small"
+        :loading="configOperation === 'import'"
+        :disabled="configOperation !== null"
+      >
+        导入配置
+      </el-button>
       <el-button @click="storageVisible = true" size="small"
         >数据库空间</el-button
       >

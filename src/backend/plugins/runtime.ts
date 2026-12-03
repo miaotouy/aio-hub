@@ -132,12 +132,27 @@ export class BackendPluginRuntime {
       .catch(() => {})
       .then(async () => {
         this.fileFrozen = true;
+        const paused: Loaded[] = [];
         try {
-          if (!restoring && this.hasPhysicalWork())
-            pluginError(
-              "REPOSITORY_PLUGINS_ACTIVE",
-              "请等待插件操作完成，并停用常驻插件后再备份配置"
-            );
+          if (!restoring) {
+            if (
+              this.invocations > 0 ||
+              [...this.loaded.values()].some((c) => c.starting || c.stopping)
+            )
+              pluginError(
+                "REPOSITORY_PLUGINS_ACTIVE",
+                "插件任务正在执行，请等待完成后再备份配置"
+              );
+            // Keep factories and saved availability intact; freeze the files only
+            // after idle residents have exited and drained their context writes.
+            for (const current of this.loaded.values()) {
+              if (!this.engine.residentGeneration(current.entry.id)) continue;
+              paused.push(current);
+              current.generation = undefined;
+              await this.stop(current);
+              this.status(current, "stopped");
+            }
+          }
           if (restoring) {
             // Availability reload eagerly starts services after the file scope returns.
             this.reloadRequired = true;
@@ -149,6 +164,15 @@ export class BackendPluginRuntime {
         } finally {
           if (restoring) this.reloadRequired = true;
           this.fileFrozen = false;
+          // The file owner has released its locks, including failed captures.
+          // resident() publishes startup failures through the normal plugin state.
+          await Promise.allSettled(
+            paused
+              .filter(
+                (c) => !this.closing && c.scope && !c.scope.signal.aborted
+              )
+              .map((c) => this.resident(c, c.scope!.signal))
+          );
         }
       });
     this.queue = task;
@@ -705,6 +729,7 @@ export class BackendPluginRuntime {
       ...(entry.manifest.type === "javascript"
         ? {
             getMethods: async (signal: AbortSignal) => {
+              this.assertExecutionAvailable();
               try {
                 await this.resident(current, signal);
               } catch (error) {
@@ -943,6 +968,8 @@ export class BackendPluginRuntime {
     };
     const signal = context.signal ?? this.lifetime.signal;
     check();
+    this.assertExecutionAvailable();
+    this.invocations++;
     try {
       await this.registry.runInServiceScope(
         current.entry.id,
@@ -1016,6 +1043,8 @@ export class BackendPluginRuntime {
         "插件上下文处理失败，请检查插件状态后重新发起请求",
         { cause: error }
       );
+    } finally {
+      this.invocations--;
     }
   }
   private receiveContext(id: string, generation: string, raw: string) {

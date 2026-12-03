@@ -185,7 +185,7 @@ const sessionVariableSnapshot = computed(
 const hasVariables = computed(() => !!sessionVariableSnapshot.value);
 
 // 复制消息
-const copyMessage = async () => {
+const copyMessage = async (format?: "markdown" | "text") => {
   copied.value = false;
   const text = getMessageText(props.message);
   if (!text) {
@@ -193,7 +193,16 @@ const copyMessage = async () => {
     return;
   }
   try {
-    await writeClipboardText(text);
+    let output = text;
+    if (format) {
+      const { messageToMarkdown, messageToPlainText } =
+        await import("../../utils/messageCopy");
+      output =
+        format === "markdown"
+          ? messageToMarkdown(text)
+          : messageToPlainText(text);
+    }
+    await writeClipboardText(output);
     copied.value = true;
     resetCopyFeedback();
   } catch (error) {
@@ -586,6 +595,8 @@ const handlers: Partial<
   Record<MessageToolbarActionId, () => void | Promise<void>>
 > = {
   copy: copyMessage,
+  "copy-markdown": () => copyMessage("markdown"),
+  "copy-text": () => copyMessage("text"),
   edit: handleEdit,
   "create-branch": handleCreateBranch,
   delete: handleDelete,

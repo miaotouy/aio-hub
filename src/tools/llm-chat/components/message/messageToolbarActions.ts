@@ -2,6 +2,8 @@
 import type { Component } from "vue";
 import {
   Copy,
+  FileText,
+  FileCode,
   Edit,
   GitFork,
   Trash2,
@@ -34,6 +36,8 @@ export interface MessageToolbarAction {
 
 export const MESSAGE_TOOLBAR_ACTIONS: MessageToolbarAction[] = [
   { id: "copy", label: "复制", icon: Copy },
+  { id: "copy-markdown", label: "复制为 Markdown", icon: FileCode },
+  { id: "copy-text", label: "复制为纯文本", icon: FileText },
   { id: "edit", label: "编辑", icon: Edit },
   { id: "regenerate", label: "重新生成", icon: RefreshCw },
   { id: "regenerate-model", label: "切换模型重新生成", icon: AtSign },
@@ -74,6 +78,8 @@ export function resolveMessageToolbarActions(
   const more = !!buttons.moreMenu;
   const visible: Record<MessageToolbarActionId, boolean> = {
     copy: !!buttons.copy,
+    "copy-markdown": !!buttons.copy,
+    "copy-text": !!buttons.copy,
     edit: editableRole && !generating && !!buttons.edit,
     regenerate: editableRole && !!buttons.regenerate,
     "regenerate-model": editableRole && !preset && !!buttons.regenerate,

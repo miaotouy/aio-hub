@@ -132,6 +132,8 @@ describe("message toolbar user preferences", () => {
     ).toEqual(["copy"]);
     expect(restricted.map((action) => action.id)).toEqual([
       "copy",
+      "copy-markdown",
+      "copy-text",
       "variables",
     ]);
   });

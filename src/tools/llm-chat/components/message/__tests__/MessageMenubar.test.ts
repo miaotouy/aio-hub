@@ -478,3 +478,24 @@ it("copies the current message body and reports a rejected write", async () => {
     else Reflect.deleteProperty(navigator, "clipboard");
   }
 });
+
+it.each(["copy-markdown", "copy-text"])("copies the selected format through %s and returns focus", async (action) => {
+  const writeText = vi.fn<Clipboard["writeText"]>().mockResolvedValue(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const { currentMessage } = mountMenubar();
+    currentMessage.value.content = textMessageParts("<h2>标题</h2><p>正文 <b>加粗</b></p>");
+    const before = JSON.stringify(currentMessage.value);
+    await click('[data-testid="message-toolbar-more"]');
+    await waitPresent(`[data-action-id="${action}"]`);
+    await click(`[data-action-id="${action}"]`);
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    expect(writeText.mock.calls[0][0]).toBe(action === "copy-markdown" ? "## 标题\n\n正文 **加粗**" : "标题\n\n正文 加粗");
+    expect(JSON.stringify(currentMessage.value)).toBe(before);
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("message-toolbar-more"));
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

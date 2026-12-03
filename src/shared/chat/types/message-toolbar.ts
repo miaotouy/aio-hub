@@ -1,6 +1,8 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 export type MessageToolbarActionId =
   | "copy"
+  | "copy-markdown"
+  | "copy-text"
   | "edit"
   | "create-branch"
   | "delete"

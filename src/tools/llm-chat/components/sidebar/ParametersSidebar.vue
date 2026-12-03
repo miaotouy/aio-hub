@@ -317,6 +317,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
           </label>
           <div class="model-selector-row">
             <LlmModelSelector
+              :clearable="false"
               v-model="selectedModelCombo"
               class="model-selector"
               :capabilities="{ embedding: false, rerank: false }"

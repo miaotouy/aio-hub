@@ -111,6 +111,10 @@ export interface ChatOrchestrationPorts {
     sessionId: string,
     signal: AbortSignal
   ): Promise<boolean>;
+  adoptContextCompression?(
+    tailId: string,
+    signal: AbortSignal
+  ): Promise<string | null>;
   getNodePath(session: ChatSessionDetail, nodeId: string): ChatMessageNode[];
   updateActiveLeaf(session: ChatSessionDetail, nodeId: string): void;
   persistSession(session: ChatSessionDetail): void | Promise<void>;
@@ -372,13 +376,24 @@ export async function runChatOrchestration(
             session.id,
             abortController.signal
           );
-          if (waitedForCompression) {
+          const adoptedCompression = await ports.adoptContextCompression?.(
+            currentAssistantNode.id,
+            abortController.signal
+          );
+          if (waitedForCompression || adoptedCompression) {
             const pathEnd =
               currentPathToUserNode[currentPathToUserNode.length - 1]?.id;
             currentPathToUserNode = ports.getNodePath(
               session,
               currentAssistantNode.parentId || pathEnd || ""
             );
+            const sourceId = currentPathToUserNode.slice(-1)[0]?.id;
+            if (
+              sourceId &&
+              (adoptedCompression || replySource) &&
+              sourceId !== replySource?.nodeId
+            )
+              replySource = { nodeId: sourceId };
           }
 
           abortController.signal.throwIfAborted();
@@ -427,8 +442,8 @@ export async function runChatOrchestration(
             break;
           }
           if (requestError instanceof ContextCompacted) {
-            forceCompaction = false;
-            automaticCompactionAttempted = true;
+            forceCompaction &&= !requestError.recoveryAttempted;
+            automaticCompactionAttempted ||= requestError.recoveryAttempted;
             if (await ports.claimToolHandoff?.()) {
               stopReason = "handoff";
               break;
@@ -437,7 +452,11 @@ export async function runChatOrchestration(
               session,
               currentAssistantNode.parentId || requestError.summaryNodeId
             );
-            replySource = { nodeId: requestError.summaryNodeId };
+            replySource = {
+              nodeId:
+                currentPathToUserNode.slice(-1)[0]?.id ??
+                requestError.summaryNodeId,
+            };
             result = undefined;
             continue;
           }

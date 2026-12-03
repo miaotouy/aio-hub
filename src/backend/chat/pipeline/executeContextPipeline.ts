@@ -9,6 +9,10 @@ import type {
   PipelineContext,
 } from "../../../shared/chat/pipeline/types";
 import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
+import {
+  captureSummaryMaterial,
+  markSummaryTail,
+} from "../execution/summary-material";
 
 export interface ContextPipelinePorts {
   logger: ContextLogger;
@@ -33,6 +37,30 @@ export async function executeContextPipeline(
 
   for (const processor of processors) {
     context.signal?.throwIfAborted();
+    if (context.purpose === "compression") {
+      if (
+        [
+          "primary:recall-processor",
+          "primary:vcp-context-processor",
+          "async-task-processor",
+          "primary:token-limiter",
+        ].includes(processor.id)
+      )
+        continue;
+      if (processor.id === "message-formatter") {
+        markSummaryTail(context.messages);
+        const material = captureSummaryMaterial(
+          context.messages,
+          context.sharedData.get("compressionSelectedIds"),
+          true
+        );
+        if (!material)
+          throw new ContextDependencyError(
+            "摘要材料的来源已变化，请重新发起压缩"
+          );
+        context.messages = material;
+      }
+    }
     let trace: ((messages: PipelineContext["messages"]) => void) | undefined;
     try {
       trace = context.traceProcessor?.(processor.name, context.messages);

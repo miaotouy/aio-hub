@@ -8,6 +8,7 @@ import {
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
   resolveContextCompressionPromptTemplate,
+  contextCompressionPromptFormat,
   type ContextCompressionConfig,
 } from "../../../shared/chat/llm";
 import type {
@@ -25,6 +26,7 @@ import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
 import type { CreateNodeConfig } from "./types";
 import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
+import { completeSummary } from "./compression-summary";
 export interface ContextCompressionPorts {
   getNodePath(detail: ChatSessionDetail, leaf: string): ChatMessageNode[];
   createNode(config: CreateNodeConfig): ChatMessageNode;
@@ -37,6 +39,13 @@ export interface ContextCompressionPorts {
     agentId?: string
   ): { profileId: string; modelId: string } | undefined;
   getAgentCompressionConfig(): ContextCompressionConfig | undefined;
+  prepareSummaryRequest?(input: {
+    messages: ChatMessageNode[];
+    config: ContextCompressionConfig;
+    binding: { profileId: string; modelId: string };
+    previousSummary?: string;
+    signal: AbortSignal;
+  }): Promise<LlmRequestOptions>;
   getInputBudget?(): number;
   getContextStats():
     { totalTokenCount?: number; savedTokenCount?: number } | null | undefined;
@@ -257,13 +266,42 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
 
     // 4. 发送请求
     signal?.throwIfAborted();
+    const prepared = ports.prepareSummaryRequest
+      ? await ports.prepareSummaryRequest({
+          messages,
+          config,
+          binding: { profileId, modelId },
+          previousSummary,
+          signal: signal ?? new AbortController().signal,
+        })
+      : undefined;
     const response = await awaitWithSignal(
       sendRequest(
-        {
+        prepared ?? {
           signal,
           profileId,
           modelId,
-          messages: [{ role: "user", content: prompt }], // 摘要任务通常作为单次 Prompt
+          messages:
+            contextCompressionPromptFormat(
+              config,
+              previousSummary ? "continueSummaryPrompt" : "summaryPrompt"
+            ) === "legacy"
+              ? [{ role: "user", content: prompt }]
+              : [
+                  ...(previousSummary
+                    ? [{ role: "system" as const, content: previousSummary }]
+                    : []),
+                  ...messages.map((message) => ({
+                    role:
+                      message.role === "tool"
+                        ? ("user" as const)
+                        : message.role,
+                    content:
+                      getMessageText(message) +
+                      formatVirtualAttachments(message.virtualAttachments),
+                  })),
+                  { role: "user", content: prompt },
+                ],
           inspectorContext: {
             toolName: "llm-chat",
             purpose: "context-compress",
@@ -281,11 +319,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     );
 
     signal?.throwIfAborted();
-    if (!response.content?.trim())
-      throw new Error(
-        "摘要模型返回了空内容，请检查模型响应或更换摘要模型后重试"
-      );
-    return response.content;
+    return completeSummary(response);
   };
 
   /**
@@ -301,6 +335,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     options?: {
       signal?: AbortSignal;
       binding?: { profileId: string; modelId: string };
+      branch?: { successorId?: string };
     }
   ): Promise<ChatMessageNode | null> => {
     if (nodesToCompress.length === 0) return null;
@@ -335,6 +370,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
       status: "complete",
       metadata: {
         isCompressionNode: true,
+        ...(options?.branch ? { compressionBranch: options.branch } : {}),
         compressedNodeIds: compressionCoveredIds(nodesToCompress),
         compressionTimestamp: Date.now(),
         originalTokenCount,
@@ -448,7 +484,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
         effectiveConfig,
         signal,
         showProgress,
-        compressThroughNodeId
+        compressThroughNodeId,
+        !manual
       );
     });
 
@@ -484,7 +521,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     effectiveConfig: ContextCompressionConfig,
     signal: AbortSignal,
     showProgress: (messageCount: number) => void,
-    compressThroughNodeId?: string
+    compressThroughNodeId?: string,
+    branchOnly = false
   ): Promise<CompressionResult> => {
     // 4. 确定压缩范围
     // 策略：保护最近 N 个计数单位，从之前最早的历史中压缩 M 个单位。
@@ -538,12 +576,23 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     }
 
     // 按选中的单位保护末尾历史，再从最早处选取；用户回合保持完整。
-    const nodesToCompress = compressThroughNodeId
+    let nodesToCompress = compressThroughNodeId
       ? units.flat()
       : units
           .slice(0, units.length - protectCount)
           .slice(0, compressCount)
           .flat();
+    while (nodesToCompress.length) {
+      const last = nodesToCompress[nodesToCompress.length - 1];
+      if (
+        last.status === "complete" &&
+        !(
+          last.role === "assistant" && last.metadata?.toolCallsRequested?.length
+        )
+      )
+        break;
+      nodesToCompress = nodesToCompress.slice(0, -1);
+    }
 
     if (nodesToCompress.length === 0) {
       return { success: false, failureReason: "not-needed" };
@@ -572,23 +621,7 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
     try {
       signal.throwIfAborted();
       // 新增对话只放在 context 中；已有摘要作为 previous_summary 触发连续压缩模板。
-      const latestAssistant = [...path]
-        .reverse()
-        .find(
-          (node) =>
-            node.role === "assistant" &&
-            node.metadata?.profileId &&
-            node.metadata?.modelId
-        );
-      const callerBinding =
-        latestAssistant?.metadata?.channelExecution?.requested ??
-        (latestAssistant?.metadata?.profileId &&
-        latestAssistant.metadata.modelId
-          ? {
-              profileId: latestAssistant.metadata.profileId,
-              modelId: latestAssistant.metadata.modelId,
-            }
-          : undefined);
+      const callerBinding = ports.getAgentBinding();
       const summary = await generateSummary(
         nodesToCompress,
         effectiveConfig,
@@ -614,7 +647,21 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
         compressionNodes,
         summary,
         effectiveConfig,
-        { signal, binding: callerBinding }
+        {
+          signal,
+          binding: callerBinding,
+          ...(branchOnly && {
+            branch: {
+              successorId:
+                path[
+                  path.findIndex(
+                    (node) =>
+                      node.id === nodesToCompress[nodesToCompress.length - 1].id
+                  ) + 1
+                ]?.id,
+            },
+          }),
+        }
       );
       if (!summaryNode) return { success: false, failureReason: "cancelled" };
 

@@ -1,11 +1,12 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-02。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
+> 更新：2026-12-03。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
 
 ## 待实施与待补验证
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |
 | [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |
 | [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 已对照 DSH Web、dsh-Go、OpenCode 源码及 Codex 截图；建议复用 generation 归属，增加过程组内部滚动与完成后的整轮收起，待实施。 |
 | [会话元数据缓存复用](./session-metadata-cache-reuse-investigation.md) | 调研完成，方案待实施；标题持续更新和可选标签仍为建议。 |

@@ -37,7 +37,7 @@ function fixture(compression: ContextCompressionConfig = {}) {
     status: "complete",
     timestamp: "2026-12-01",
   });
-  const nodes = {
+  const nodes: Record<string, ChatMessageNode> = {
     root: node("root", null, "system", "", ["user"]),
     user: node("user", "root", "user", "Finish the current task", ["call"]),
     call: node("call", "user", "assistant", "Call details ".repeat(700), [
@@ -56,9 +56,11 @@ function fixture(compression: ContextCompressionConfig = {}) {
     nodes,
   };
   const persist = vi.fn(async () => {});
-  const sendSummary = vi.fn(async () => ({
-    content: "Work completed: read evidence. Next finish the current task.",
-  }));
+  const sendSummary = vi.fn(
+    async (_request: import("../../llm-apis/types").LlmRequestOptions) => ({
+      content: "Work completed: read evidence. Next finish the current task.",
+    })
+  );
   const claimUserHandoff = vi.fn(async () => false);
   const resolveAttachmentsBatch = vi.fn<
     TokenInputPreparationPorts["resolveAttachmentsBatch"]
@@ -117,6 +119,7 @@ function fixture(compression: ContextCompressionConfig = {}) {
   const runtime = createAgentCompactionRuntime(options);
   const params = {
     compaction: true,
+    assistantNode: nodes.answer,
     currentPathToUserNode: [nodes.root, nodes.user, nodes.call, nodes.result],
     abortController: controller,
   } as SingleNodeExecuteParams;
@@ -128,6 +131,18 @@ function fixture(compression: ContextCompressionConfig = {}) {
         sourceType: "session_history",
         sourceId: "user",
         content: "Finish the current task",
+      },
+      {
+        role: "assistant",
+        sourceType: "session_history",
+        sourceId: "call",
+        content: "Call details",
+      },
+      {
+        role: "user",
+        sourceType: "session_history",
+        sourceId: "result",
+        content: "Tool evidence",
       },
     ],
     sharedData: new Map(),
@@ -163,6 +178,7 @@ it.each([
   "uses the configured threshold for internal and remote compaction: %j",
   async ({ expected, ...config }) => {
     const state = fixture(config);
+    state.params.splitVcpResponses = true;
     const check = state.runtime.beforeLimit(state.params);
     await check(state.context, { tokens: expected - 1, limit: 10000 });
     expect(state.sendSummary).not.toHaveBeenCalled();
@@ -187,7 +203,7 @@ it("reuses the prepared prefix for an internal summary and commits before reques
   const request = state.sendSummary.mock.calls[0] as unknown as [
     { messages: unknown[]; stream: boolean; toolChoice: string },
   ];
-  expect(request[0]).toMatchObject({ stream: false, toolChoice: "none" });
+  expect(request[0]).toMatchObject({ stream: true, toolChoice: "none" });
   expect(request[0].messages.slice(0, -1)).toEqual(
     state.context.messages.map(({ role, content }) => ({ role, content }))
   );
@@ -362,12 +378,6 @@ it("gives new user input priority and bounds capacity recovery", async () => {
     })
   ).rejects.toBeInstanceOf(CompactionUserHandoff);
   await expect(
-    state.runtime.beforeLimit(state.params)(state.context, {
-      tokens: 11000,
-      limit: 10000,
-    })
-  ).rejects.toThrow("本批结果");
-  await expect(
     state.runtime.beforeLimit({
       ...state.params,
       automaticCompactionAttempted: true,
@@ -376,23 +386,225 @@ it("gives new user input priority and bounds capacity recovery", async () => {
   expect(state.sendSummary).not.toHaveBeenCalled();
 });
 
-it.each([false, true])(
-  "reminds once per cycle with cache optimization disabled and native tools=%s",
-  async (nativeTools) => {
-    const state = fixture();
+it("waits at capacity, adopts the actual checkpoint and allows one recovery for the newer tail", async () => {
+  const state = fixture();
+  let finish!: (value: { content: string }) => void;
+  state.sendSummary.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const check = state.runtime.beforeLimit(state.params);
+  await check(state.context, { tokens: 7000, limit: 10000 });
+  await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
+  const tail: ChatMessageNode = {
+    ...structuredClone(state.session.nodes.result),
+    id: "new-evidence",
+    parentId: "result",
+    childrenIds: ["answer"],
+    content: textMessageParts("More evidence. ".repeat(250)),
+  };
+  (state.session.nodes as Record<string, ChatMessageNode>)[tail.id] = tail;
+  state.session.nodes.result.childrenIds = [tail.id];
+  state.session.nodes.answer.parentId = tail.id;
+  state.params.currentPathToUserNode.push(tail);
+  let settled = false;
+  const waiting = check(state.context, { tokens: 8600, limit: 10000 })
+    .catch((error) => error as ContextCompacted)
+    .finally(() => {
+      settled = true;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(settled).toBe(false);
+  expect(state.persist).not.toHaveBeenCalled();
+  finish({ content: "Earlier work completed; use the newer evidence next." });
+  const adopted = await waiting;
+  expect(adopted).toBeInstanceOf(ContextCompacted);
+  if (!(adopted instanceof ContextCompacted))
+    throw Error("Expected checkpoint");
+  expect(adopted.recoveryAttempted).toBe(false);
+  expect(
+    state.session.nodes[adopted.summaryNodeId].metadata?.isCompressionNode
+  ).toBe(true);
+  expect(tail.parentId).toBe(adopted.summaryNodeId);
+  state.params.currentPathToUserNode = [
+    state.session.nodes.root,
+    state.session.nodes[adopted.summaryNodeId],
+    tail,
+  ];
+  state.params.automaticCompactionAttempted = adopted.recoveryAttempted;
+  state.context.messages = state.params.currentPathToUserNode
+    .slice(1)
+    .map((node) => ({
+      role: node.role,
+      content: getMessageText(node),
+      sourceType: "session_history",
+      sourceId: node.id,
+    }));
+  await expect(
+    check(state.context, { tokens: 8600, limit: 10000 })
+  ).rejects.toMatchObject({ recoveryAttempted: true });
+  expect(state.sendSummary).toHaveBeenCalledTimes(2);
+  state.params.automaticCompactionAttempted = true;
+  await expect(
+    check(state.context, { tokens: 8600, limit: 10000 })
+  ).rejects.toThrow("整理后");
+  expect(state.sendSummary).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  { nativeTools: false, config: {}, tokens: 7000 },
+  { nativeTools: true, config: {}, tokens: 7000 },
+  { nativeTools: false, config: { tokenThreshold: 4000 }, tokens: 3900 },
+  {
+    nativeTools: false,
+    config: {
+      tokenThresholdMode: "percentage" as const,
+      tokenThresholdPercent: 40,
+    },
+    tokens: 3900,
+  },
+])(
+  "continues ordinary turns while a background summary is pending: %j",
+  async ({ nativeTools, config, tokens }) => {
+    const state = fixture(config);
     if (nativeTools)
       state.params.nativeTools = {
         adapterId: "openai-chat-completions",
         declarations: [],
       };
+    let finish!: (value: { content: string }) => void;
+    state.sendSummary.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
     const check = state.runtime.beforeLimit(state.params);
-    await check(state.context, { tokens: 7000, limit: 10000 });
-    await check(state.context, { tokens: 7000, limit: 10000 });
-    expect(
-      state.context.messages.filter(
-        (message) => message.sourceId === "context-compaction-reminder"
-      )
-    ).toHaveLength(1);
+    await check(state.context, { tokens: tokens / 2, limit: 10000 });
     expect(state.sendSummary).not.toHaveBeenCalled();
+    await check(state.context, { tokens, limit: 10000 });
+    await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
+    await check(state.context, { tokens: tokens + 50, limit: 10000 });
+    expect(
+      await state.runtime.adoptReady("answer", state.controller.signal)
+    ).toBeNull();
+    expect(state.persist).not.toHaveBeenCalled();
+    finish({
+      content: "Completed the evidence review; continue implementation.",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sibling = {
+      ...structuredClone(state.session.nodes.answer),
+      id: "sibling",
+      content: textMessageParts("Other branch"),
+    };
+    state.session.nodes.result.childrenIds.push("sibling");
+    (state.session.nodes as Record<string, ChatMessageNode>).sibling = sibling;
+    state.session.activeLeafId = "sibling";
+    const adoptedId = await state.runtime.adoptReady(
+      "answer",
+      state.controller.signal
+    );
+    expect(adoptedId).toEqual(expect.any(String));
+    expect(sibling.parentId).toBe("result");
+    expect(state.session.activeLeafId).toBe("sibling");
+    const summary = Object.values(state.session.nodes).find(
+      (node) => node.metadata?.isCompressionNode
+    )!;
+    expect(adoptedId).toBe(summary.id);
+    expect(state.session.nodes.answer.parentId).toBe(summary.id);
+    expect(summary.childrenIds).toEqual(["answer"]);
   }
 );
+
+it.each(["expanded", "edited", "finished", "handoff"] as const)(
+  "discards a background candidate when %s without delaying the generation",
+  async (reason) => {
+    const state = fixture();
+    let finish!: (value: { content: string }) => void;
+    let summarySignal: AbortSignal | undefined;
+    state.sendSummary.mockImplementation((...args) => {
+      summarySignal = (args[0] as { signal: AbortSignal } | undefined)?.signal;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    await state.runtime.beforeLimit(state.params)(state.context, {
+      tokens: 7000,
+      limit: 10000,
+    });
+    await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
+    if (reason === "finished") {
+      await state.runtime.finish("answer", state.controller.signal);
+      expect(summarySignal?.aborted).toBe(true);
+    } else if (reason === "handoff") {
+      await state.runtime.commit(
+        "result",
+        "Evidence reviewed; continue task.",
+        state.controller.signal
+      );
+      expect(summarySignal?.aborted).toBe(true);
+    } else {
+      if (reason === "edited")
+        state.session.nodes.user.content = textMessageParts(
+          "User corrected the scope"
+        );
+      finish({
+        content: reason === "expanded" ? "x".repeat(50000) : "Useful summary",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(
+        await state.runtime.adoptReady("answer", state.controller.signal)
+      ).toBeNull();
+    }
+    if (reason === "finished" || reason === "handoff") {
+      finish({ content: "Late summary must be discarded" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(state.persist).toHaveBeenCalledTimes(reason === "handoff" ? 1 : 0);
+  }
+);
+
+it("waits for enough input growth before retrying a count-triggered summary that expanded short history", async () => {
+  const state = fixture({
+    triggerMode: "count",
+    countThreshold: 1,
+    minHistoryCount: 1,
+  });
+  state.session.nodes.call.content = textMessageParts("Short call");
+  state.session.nodes.result.content = textMessageParts("Short result");
+  state.sendSummary.mockResolvedValue({
+    content: "Summary detail ".repeat(40),
+  });
+  const check = state.runtime.beforeLimit(state.params);
+  await check(state.context, { tokens: 200, limit: 10000 });
+  await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(
+    await state.runtime.adoptReady("answer", state.controller.signal)
+  ).toBeNull();
+  const tail = {
+    ...structuredClone(state.session.nodes.result),
+    id: "short-followup",
+    parentId: "result",
+    childrenIds: ["answer"],
+    content: textMessageParts("More"),
+  };
+  state.session.nodes[tail.id] = tail;
+  state.session.nodes.result.childrenIds = [tail.id];
+  state.session.nodes.answer.parentId = tail.id;
+  state.params.currentPathToUserNode.push(tail);
+  state.context.messages.push({
+    role: "user",
+    content: "More",
+    sourceType: "session_history",
+    sourceId: tail.id,
+  });
+  await check(state.context, { tokens: 210, limit: 10000 });
+  expect(state.sendSummary).toHaveBeenCalledOnce();
+  await check(state.context, { tokens: 2000, limit: 10000 });
+  await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledTimes(2));
+  state.runtime.cancel();
+});

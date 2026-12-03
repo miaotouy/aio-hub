@@ -82,6 +82,11 @@ function pipeline() {
   const value = {
     signal: signal.signal,
     settings,
+    profile: {
+      id: "profile",
+      type: "openai",
+      models: [{ id: "gpt-4o", capabilities: {} }],
+    },
     profiles: [
       {
         id: "profile",
@@ -543,11 +548,13 @@ it("projects automatic compression identity, progress, cancellation and successf
     messageCount: 2,
     visible: true,
   });
-  expect(state.runtime.cancelAutomaticCompression("unknown")).toBeNull();
-  expect(state.runtime.cancelAutomaticCompression(task.id)).toMatchObject({
-    id: task.id,
-    status: "cancelled",
-  });
+  expect(await state.runtime.cancelAutomaticCompression("unknown")).toBeNull();
+  expect(await state.runtime.cancelAutomaticCompression(task.id)).toMatchObject(
+    {
+      id: task.id,
+      status: "cancelled",
+    }
+  );
   expect(await pending).toMatchObject({
     success: false,
     failureReason: "cancelled",
@@ -567,7 +574,7 @@ it("projects automatic compression identity, progress, cancellation and successf
   });
 });
 
-it("rejects concurrent agent compression before starting it and keeps cancellation attached to its owner", async () => {
+it("queues agent compression behind the current owner and keeps cancellation attached to that owner", async () => {
   const state = await setup();
   const started = deferred<void>();
   const operation = vi.fn(async (signal: AbortSignal) => {
@@ -588,19 +595,21 @@ it("rejects concurrent agent compression before starting it and keeps cancellati
   await started.promise;
   const active = state.runtime.getAutomaticCompressions("session")[0];
   const secondOperation = vi.fn(async () => "unexpected summary");
-  expect(() =>
-    state.scope.runAgentCompression("session", () => 1, 3, secondOperation)
-  ).toThrow("此会话正在压缩");
+  const second = state.scope.runAgentCompression(
+    "session",
+    () => 1,
+    3,
+    secondOperation
+  );
   await Promise.resolve();
   expect(secondOperation).not.toHaveBeenCalled();
   expect(state.runtime.getAutomaticCompressions("session")[0].id).toBe(
     active.id
   );
-  state.runtime.cancelAutomaticCompression(active.id);
+  await state.runtime.cancelAutomaticCompression(active.id);
   await rejected;
-  expect(state.runtime.getAutomaticCompressions("session")[0].status).toBe(
-    "cancelled"
-  );
+  expect(await second).toBe("unexpected summary");
+  expect(secondOperation).toHaveBeenCalledOnce();
   expect(
     await state.scope.runAgentCompression(
       "session",
@@ -609,6 +618,87 @@ it("rejects concurrent agent compression before starting it and keeps cancellati
       async () => "next summary"
     )
   ).toBe("next summary");
+});
+
+it("drains a cancelled candidate commit before returning cancellation and admitting a new owner", async () => {
+  const state = await setup();
+  const controller = new AbortController();
+  const lock = await state.runtime.acquireCompression(
+    "session",
+    controller.signal,
+    () => controller.abort()
+  );
+  let candidate!: ReturnType<
+    ChatMaintenanceRuntime["registerBackgroundCompression"]
+  >;
+  candidate = state.runtime.registerBackgroundCompression(
+    "session",
+    1,
+    new Set(["u1"]),
+    () => {
+      controller.abort();
+      candidate.update({ status: "cancelled" });
+    }
+  );
+  candidate.update({ phase: "committing" });
+  const task = state.runtime.getAutomaticCompressions("session")[0];
+  let cancelled = false;
+  const pending = state.runtime
+    .cancelAutomaticCompression(task.id)
+    .then((result) => {
+      cancelled = true;
+      return result;
+    });
+  const next = state.runtime.acquireCompression(
+    "session",
+    new AbortController().signal,
+    () => {}
+  );
+  let admitted = false;
+  void next.then(() => {
+    admitted = true;
+  });
+  await Promise.resolve();
+  expect(controller.signal.aborted).toBe(true);
+  expect(cancelled).toBe(false);
+  expect(admitted).toBe(false);
+  lock.release();
+  expect(await pending).toMatchObject({ status: "cancelled" });
+  const nextLock = await next;
+  expect(nextLock.waited).toBe(true);
+  nextLock.release();
+  candidate.release();
+});
+
+it("retains current background branches and only the latest finished automatic snapshot", async () => {
+  const state = await setup();
+  const first = state.runtime.registerBackgroundCompression(
+    "session",
+    1,
+    new Set(["u1"]),
+    () => {}
+  );
+  const second = state.runtime.registerBackgroundCompression(
+    "session",
+    1,
+    new Set(["u2"]),
+    () => {}
+  );
+  expect(state.runtime.getAutomaticCompressions("session")).toHaveLength(2);
+  first.update({ status: "completed" });
+  first.release();
+  expect(state.runtime.getAutomaticCompressions("session")).toHaveLength(1);
+  second.update({ status: "completed" });
+  second.release();
+  const third = state.runtime.registerBackgroundCompression(
+    "session",
+    1,
+    new Set(["u3"]),
+    () => {}
+  );
+  expect(state.runtime.getAutomaticCompressions("session")).toHaveLength(1);
+  third.update({ status: "cancelled" });
+  third.release();
 });
 
 it("manually names the selected branch with automatic naming off and preserves concurrent renames", async () => {

@@ -95,6 +95,12 @@ export interface ProcessableMessage {
   sourceIndex?: number;
   /** 用于存储被合并的原始消息 */
   _mergedSources?: ProcessableMessage[];
+  /** Final body at merge time; later rewrites require rebuilding mixed summary ranges. */
+  _mergedContent?: ProcessableMessage["content"];
+  _mergeSeparator?: string;
+  /** Request-only blocks excluded from summary material before role reordering. */
+  _summaryTail?: boolean;
+  _summaryTransient?: boolean;
   /** Retrieval fragments retained through role merges for diagnostics. */
   _snapshotIdentity?: { type: string; id?: string | number };
   _snapshotFragments?: Array<{

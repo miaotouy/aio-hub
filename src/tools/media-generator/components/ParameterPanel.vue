@@ -111,6 +111,7 @@ watch(
       <div class="section">
         <div class="section-title">生成模型</div>
         <LlmModelSelector
+          :clearable="false"
           v-model="selectedModelCombo"
           :capabilities="modelCapabilities"
           placeholder="选择生成引擎"

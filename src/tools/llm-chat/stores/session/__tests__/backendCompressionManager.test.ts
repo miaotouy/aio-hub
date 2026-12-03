@@ -56,6 +56,29 @@ it.each([false, true])(
 afterEach(() => {
   for (const manager of managers.splice(0)) manager.stop();
 });
+it.each([undefined, "summarizing"] as const)(
+  "replaces an automatic task with the requested manual scope, phase=%s",
+  async (phase) => {
+    const f = fixture();
+    f.task.automatic = true;
+    f.task.phase = phase;
+    await f.manager.refresh();
+    f.client.submit.mockImplementationOnce(async (command) => ({
+      ...f.task,
+      id: "manual-task",
+      operationId: command.operationId,
+      automatic: undefined,
+      phase: undefined,
+      status: "completed",
+      result: { success: false, failureReason: "not-needed" },
+    }));
+    expect(
+      await f.manager.manualCompress(f.index, f.detail, "question")
+    ).toMatchObject({ failureReason: "not-needed" });
+    expect(f.client.cancel).toHaveBeenCalledWith("task");
+    expect(f.client.submit).toHaveBeenCalledOnce();
+  }
+);
 function fixture() {
   const detail: ChatSessionDetail = {
     id: "session",

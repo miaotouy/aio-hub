@@ -216,7 +216,8 @@ export function createBackendCompressionManager(
   async function submit(
     index: ChatSessionIndex,
     detail: ChatSessionDetail,
-    targetNodeId?: string
+    targetNodeId?: string,
+    modelOverride?: { profileId: string; modelId: string }
   ) {
     if (
       (ports.isVolatile ?? isSessionVolatile)(index.id) ||
@@ -224,7 +225,10 @@ export function createBackendCompressionManager(
     )
       throw Error("请先保存会话后再压缩上下文");
     const selected = snapshots.get(index.id);
-    if (selected?.status === "running") return wait(selected);
+    if (selected?.status === "running") {
+      if (selected.automatic) await observe(await client.cancel(selected.id));
+      else return wait(selected);
+    }
     await storage.flushSession(index.id);
     lifetime.signal.throwIfAborted();
     if (state.sessionDetailMap.value.get(index.id) !== detail)
@@ -239,6 +243,7 @@ export function createBackendCompressionManager(
       sessionId: index.id,
       expectedSessionRevision: detail.repositoryRevision!,
       agent: { id: agentId },
+      ...(modelOverride ? { modelOverride: { ...modelOverride } } : {}),
       activeLeafId: detail.activeLeafId,
       ...(targetNodeId ? { targetNodeId } : {}),
     };
@@ -259,13 +264,16 @@ export function createBackendCompressionManager(
   function manualCompress(
     index: ChatSessionIndex,
     detail: ChatSessionDetail,
-    targetNodeId?: string
+    targetNodeId?: string,
+    modelOverride?: { profileId: string; modelId: string }
   ) {
     const existing = submissions.get(index.id);
     if (existing) return existing;
-    const pending = submit(index, detail, targetNodeId).finally(() => {
-      if (submissions.get(index.id) === pending) submissions.delete(index.id);
-    });
+    const pending = submit(index, detail, targetNodeId, modelOverride).finally(
+      () => {
+        if (submissions.get(index.id) === pending) submissions.delete(index.id);
+      }
+    );
     submissions.set(index.id, pending);
     return pending;
   }
@@ -294,6 +302,7 @@ export function createBackendCompressionManager(
             ? "cancelled"
             : "failed",
       messageCount: task.messageCount,
+      phase: task.phase,
       visible: true,
       error: task.result?.error ?? task.error,
     };
@@ -326,6 +335,7 @@ export function createBackendCompressionManager(
     cancel,
     getTask,
     isRunning: (id: string) =>
-      snapshots.get(id)?.status === "running" || submissions.has(id),
+      (snapshots.get(id)?.status === "running" && !snapshots.get(id)?.phase) ||
+      submissions.has(id),
   };
 }

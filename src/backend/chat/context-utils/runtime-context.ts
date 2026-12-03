@@ -126,6 +126,7 @@ export function insertRuntimeContext(
   }
   const offset = placement.tail || placement.position === "after" ? 1 : 0;
   context.messages.splice(index + offset, 0, message);
+  message._summaryTransient = true;
   placement.tail = message;
   return true;
 }

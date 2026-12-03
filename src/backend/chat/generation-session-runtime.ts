@@ -473,6 +473,7 @@ export class ChatGenerationSessionRuntime {
       }
       lane.session.repositoryRevision = lane.run.sessionRevision;
     } catch (error) {
+      if (code(error) === "COMPRESSION_SOURCE_CHANGED") throw error;
       await this.failed(lane, error);
       throw error;
     }

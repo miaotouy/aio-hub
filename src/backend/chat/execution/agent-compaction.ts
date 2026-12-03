@@ -71,7 +71,10 @@ export function compactionCallResult(
 
 /** Signals an internal preparation change, before a public model reply has started. */
 export class ContextCompacted extends ContextDependencyError {
-  constructor(readonly summaryNodeId: string) {
+  constructor(
+    readonly summaryNodeId: string,
+    readonly recoveryAttempted = true
+  ) {
     super("上下文已整理，继续当前任务");
   }
 }
@@ -91,7 +94,7 @@ export function preparedChatMessages(context: PipelineContext): LlmMessage[] {
   return context.messages.flatMap((message): LlmMessage[] =>
     message.nativeToolExchange
       ? [
-          ...message.nativeToolExchange.messages,
+          ...structuredClone(message.nativeToolExchange.messages),
           ...(message.nativeToolExchange.appendAttachments &&
           message.content.length
             ? [{ role: "user" as const, content: message.content }]
@@ -100,7 +103,7 @@ export function preparedChatMessages(context: PipelineContext): LlmMessage[] {
       : [
           {
             role: message.role,
-            content: message.content,
+            content: structuredClone(message.content),
             reasoningContent: message.reasoningContent,
             reasoningArtifacts: message.reasoningArtifacts,
           },

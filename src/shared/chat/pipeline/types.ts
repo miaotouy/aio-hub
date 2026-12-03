@@ -25,6 +25,8 @@ import type { ChatSettings } from "@/shared/chat/types/settings";
 export interface PipelineContext {
   /** Execution-owner cancellation, shared by all processors and the model request. */
   readonly signal?: AbortSignal;
+  /** Isolated summary assembly skips dynamic retrieval and preserves the selected history. */
+  readonly purpose?: "compression";
 
   // --- 核心可变数据 ---
   /**

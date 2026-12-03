@@ -126,7 +126,8 @@ export interface SingleNodeExecutionPorts {
   ): Promise<void>;
   checkAndCompress(
     index: ChatSessionIndex,
-    session: ChatSessionDetail
+    session: ChatSessionDetail,
+    targetLeafId?: string
   ): Promise<unknown>;
   isAbortError(error: unknown, signal?: AbortSignal): boolean;
   nodes: {
@@ -1085,7 +1086,7 @@ export async function executeSingleNode(
           ) {
             // 摘要任务独立于本次流式回复收尾；下一次请求在编排层等待。
             void ports
-              .checkAndCompress(sessionIndex, session)
+              .checkAndCompress(sessionIndex, session, activeStreamNode.id)
               .catch((error) => {
                 logger.warn("自动上下文压缩执行失败", error);
               });

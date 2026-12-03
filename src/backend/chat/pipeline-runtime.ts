@@ -12,6 +12,7 @@ import type { BackgroundContextServices } from "../../background-runtime/context
 import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
 import type { BackendServices } from "../services";
 import type { PipelineContext } from "../../shared/chat/pipeline/types";
+import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
@@ -29,6 +30,17 @@ import { projectAsyncTask } from "../../shared/runtime/async-task-projection";
 import { ToolRuntimeError } from "../tools/types";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { resolveChatToolPlan } from "./execution/tool-plan";
+import {
+  captureSummaryMaterial,
+  markSummaryTail,
+} from "./execution/summary-material";
+import type {
+  SummaryAssemblyInput,
+  SummaryAssemblyResult,
+} from "./execution/compression-summary";
+import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
+import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
   themeVariables?: Record<string, string>;
@@ -275,6 +287,150 @@ export class ChatPipelineRuntime {
           vcpWsUrl: typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined,
           loadWorldbooks: (ids: string[]) =>
             track(this.configuration.worldbooks([...ids], signal)),
+          countCompressionInput: async (
+            binding: SummaryAssemblyInput["binding"],
+            inputs: { text: string; attachments?: PipelineAttachment[] }[],
+            parameters: SummaryAssemblyInput["parameters"],
+            requestSignal: AbortSignal
+          ) => {
+            const target = profiles.find(
+              (entry) => entry.id === binding.profileId
+            );
+            const model = target?.models.find(
+              (entry) => entry.id === binding.modelId
+            );
+            if (!model || target?.enabled === false)
+              throw new ContextDependencyError(
+                "摘要使用的渠道或模型已变化，请重新选择"
+              );
+            const resources = await this.resources.createScope({
+              models: [model],
+              signal: requestSignal,
+              logger,
+            });
+            try {
+              const maxImageDimension = resolveEffectiveImageMaxDimension(
+                model.capabilities,
+                parameters?.imageCompression
+              );
+              const counts = await Promise.all(
+                inputs.map((input) =>
+                  resources.tokens.calculateMessageTokens(
+                    input.text,
+                    binding.modelId,
+                    input.attachments,
+                    { maxImageDimension }
+                  )
+                )
+              );
+              return counts.reduce((sum, count) => sum + count.count, 0);
+            } finally {
+              await resources.dispose();
+            }
+          },
+          assembleCompression: async (
+            input: SummaryAssemblyInput
+          ): Promise<SummaryAssemblyResult> => {
+            const summary = await this.createScope({
+              agent: options.agent,
+              profileId: input.binding.profileId,
+              signal: input.signal,
+            });
+            try {
+              const model = summary.profile.models.find(
+                (model) => model.id === input.binding.modelId
+              );
+              if (!model || summary.profile.enabled === false)
+                throw new ContextDependencyError(
+                  "摘要使用的渠道或模型已变化，请重新选择"
+                );
+              const agentConfig = {
+                ...macros!.agent,
+                profileId: summary.profile.id,
+                modelId: model.id,
+                parameters: input.parameters ?? macros!.agent.parameters,
+              };
+              const plan = resolveChatToolPlan({
+                profile: summary.profile,
+                profiles: summary.profiles,
+                modelId: model.id,
+                config: agentConfig.toolCallConfig,
+                compression: agentConfig.parameters?.contextCompression,
+                vcpWsUrl: summary.vcpWsUrl,
+                discover: summary.macros.getToolDefinitions,
+              });
+              const selected = new Set(input.selected.map((node) => node.id));
+              const sharedData = new Map<string, any>([
+                ["model", model],
+                ["profile", summary.profile],
+                ["anchorDefinitions", structuredClone(CONTEXT_ANCHORS)],
+                ["compressionSelectedIds", selected],
+                [
+                  "contextPreviewTargetNodeId",
+                  input.selected[input.selected.length - 1]?.id,
+                ],
+                [
+                  "requestBudget",
+                  {
+                    requiredHistoryIds: selected,
+                    nativeDeclarations: plan.native?.declarations,
+                  },
+                ],
+              ]);
+              const worldbooks = [
+                ...new Set([
+                  ...(summary.settings.worldbookIds ?? []),
+                  ...(summary.userProfile?.worldbookIds ?? []),
+                  ...(agentConfig.worldbookIds ?? []),
+                ]),
+              ];
+              if (worldbooks.length)
+                sharedData.set(
+                  "loadedWorldbooks",
+                  await summary.loadWorldbooks(worldbooks)
+                );
+              const context: PipelineContext = {
+                purpose: "compression",
+                signal: input.signal,
+                messages: [],
+                index: structuredClone(input.index),
+                detail: structuredClone(input.detail),
+                agentConfig,
+                userProfile: summary.userProfile,
+                settings: summary.settings,
+                capabilities: model.capabilities,
+                isVcpTextChannel: plan.isVcpTextChannel,
+                toolDelivery: plan.delivery,
+                nativeToolTurn: plan.native && {
+                  target: {
+                    adapterId: plan.native.adapterId,
+                    ...input.binding,
+                  },
+                },
+                timestamp: Date.now(),
+                sharedData,
+                logs: [],
+              };
+              await summary.execute(context);
+              markSummaryTail(context.messages);
+              const messages = captureSummaryMaterial(
+                context.messages,
+                selected,
+                true
+              );
+              if (!messages)
+                throw new ContextDependencyError(
+                  "摘要材料的来源已变化，请重新发起压缩"
+                );
+              return {
+                messages,
+                nativeTools: plan.native,
+                isVcpTextChannel: plan.isVcpTextChannel,
+              };
+            } finally {
+              await summary.dispose();
+            }
+          },
           execute: (context: PipelineContext): Promise<void> => {
             signal.throwIfAborted();
             context.signal?.throwIfAborted();
@@ -316,6 +472,22 @@ export class ChatPipelineRuntime {
                       );
                     },
                   });
+                  if (working.purpose === "compression") {
+                    markSummaryTail(working.messages);
+                    const selected = working.sharedData.get(
+                      "compressionSelectedIds"
+                    ) as Set<string>;
+                    const messages = captureSummaryMaterial(
+                      working.messages,
+                      selected,
+                      true
+                    );
+                    if (!messages)
+                      throw new ContextDependencyError(
+                        "摘要材料的来源已变化，请重新发起压缩"
+                      );
+                    working.messages = messages;
+                  }
                   await assertAssembledChatBudget(working, scope!.tokens);
                 } finally {
                   for (const entry of working.logs.slice(logStart)) {

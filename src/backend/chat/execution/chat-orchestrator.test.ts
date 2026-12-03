@@ -13,6 +13,7 @@ import { resolveToolReplySource } from "../../../shared/chat/tool-reply-recovery
 import { effectiveChatHistory } from "../../../shared/chat/effective-history";
 import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 import { textMessageParts } from "../../../shared/chat/content";
+import { ContextCompacted } from "./agent-compaction";
 
 it.each([undefined, 2])(
   "uses the shared default iteration limit while respecting explicit %s",
@@ -239,5 +240,156 @@ it.each(["system", "user", "assistant"] as const)(
     const continued = await runChatOrchestration(params, ports);
     expect(continued.status, String(continued.error)).toBe("complete");
     expect(ports.executeSingleNode).toHaveBeenCalledOnce();
+  }
+);
+it.each([false, true])(
+  "keeps the latest tail and capacity recovery budget after adopting an older candidate, forced=%s",
+  async (forced) => {
+    const root = executionNodes.createNode({
+      role: "system",
+      content: "",
+      parentId: null,
+    });
+    const user = executionNodes.createNode({
+      role: "user",
+      content: "Task",
+      parentId: root.id,
+    });
+    const tail = executionNodes.createNode({
+      role: "tool",
+      content: "New tool evidence",
+      parentId: user.id,
+    });
+    const assistant = executionNodes.createNode({
+      role: "assistant",
+      content: "",
+      parentId: tail.id,
+      status: "waiting",
+    });
+    root.childrenIds = [user.id];
+    user.childrenIds = [tail.id];
+    tail.childrenIds = [assistant.id];
+    const session = {
+      id: "session",
+      rootNodeId: root.id,
+      activeLeafId: assistant.id,
+      updatedAt: "2026-12-04",
+      history: [],
+      historyIndex: -1,
+      nodes: {
+        [root.id]: root,
+        [user.id]: user,
+        [tail.id]: tail,
+        [assistant.id]: assistant,
+      },
+    };
+    const params = {
+      session,
+      assistantNode: assistant,
+      pathToUserNode: [root, user, tail],
+      executionAgent: {
+        id: "agent",
+        toolCallConfig: { ...DEFAULT_TOOL_CALL_CONFIG, enabled: false },
+      },
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+    } as unknown as OrchestrateParams;
+    let stage = forced ? -1 : 0;
+    let olderId = "",
+      latestId = "";
+    const execute = vi.fn<ChatOrchestrationPorts["executeSingleNode"]>(
+      async (input) => {
+        if (stage === -1) {
+          stage++;
+          input.onReplyAttempt?.({
+            contextCompaction: true,
+            pendingTools: false,
+            text: "Saved VCP evidence",
+          });
+          input.assistantNode.content = textMessageParts("Saved VCP evidence");
+          return {
+            response: { content: "Saved VCP evidence" },
+            messagesForRequest: [],
+          };
+        }
+        if (stage === 0) {
+          stage++;
+          const checkpoint = executionNodes.createNode({
+            role: "system",
+            parentId: user.id,
+            content: "Older summary",
+            metadata: { isCompressionNode: true, compressedNodeIds: [user.id] },
+          });
+          insertCompressionCheckpoint(session, checkpoint);
+          olderId = checkpoint.id;
+          throw new ContextCompacted(checkpoint.id, false);
+        }
+        if (stage === 1) {
+          expect(input.automaticCompactionAttempted).toBe(false);
+          expect(input.forceCompaction).toBe(forced);
+          expect(
+            effectiveChatHistory(input.currentPathToUserNode).map(
+              (node) => node.id
+            )
+          ).toContain(olderId);
+          expect(input.currentPathToUserNode.map((node) => node.id)).toContain(
+            tail.id
+          );
+          stage++;
+          if (!forced)
+            return { response: { content: "" }, messagesForRequest: [] };
+        }
+        if (stage === 2) {
+          expect(input.automaticCompactionAttempted).toBe(false);
+          expect(input.currentPathToUserNode.map((node) => node.id)).toContain(
+            tail.id
+          );
+          stage++;
+          const boundary =
+            input.currentPathToUserNode[input.currentPathToUserNode.length - 1];
+          const checkpoint = executionNodes.createNode({
+            role: "system",
+            parentId: boundary.id,
+            content: "Latest complete summary",
+            metadata: {
+              isCompressionNode: true,
+              compressedNodeIds: effectiveChatHistory(
+                input.currentPathToUserNode
+              )
+                .filter((node) => node.parentId)
+                .map((node) => node.id),
+            },
+          });
+          insertCompressionCheckpoint(session, checkpoint);
+          latestId = checkpoint.id;
+          throw new ContextCompacted(checkpoint.id);
+        }
+        expect(input.automaticCompactionAttempted).toBe(true);
+        expect(input.forceCompaction).toBe(false);
+        expect(
+          effectiveChatHistory(input.currentPathToUserNode)
+            .filter((node) => node.parentId)
+            .map((node) => node.id)
+        ).toEqual([latestId]);
+        input.assistantNode.content = textMessageParts("Done");
+        return { response: { content: "Done" }, messagesForRequest: [] };
+      }
+    );
+    const ports = {
+      executeSingleNode: execute,
+      getRequestSettings: () => ({ maxRetries: 1, retryInterval: 0 }),
+      waitForContextCompression: async () => false,
+      getNodePath: executionNodes.getNodePath,
+      updateActiveLeaf: executionNodes.updateActiveLeaf,
+      persistSession: async () => {},
+      parseRequests: () => [],
+      generateSessionTopic: () => {},
+      handleNodeError: vi.fn(),
+      logger: { info() {}, warn() {} },
+    } as unknown as ChatOrchestrationPorts;
+    const result = await runChatOrchestration(params, ports);
+    expect(result.status, String(result.error)).toBe("complete");
+    expect(execute).toHaveBeenCalledTimes(4);
   }
 );

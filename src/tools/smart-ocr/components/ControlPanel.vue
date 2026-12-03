@@ -643,6 +643,7 @@ const configureEngine = () => {
           <template v-if="engineType === 'vlm'">
             <el-form-item label="视觉模型">
               <LlmModelSelector
+                :clearable="false"
                 v-model="selectedModelCombo"
                 :capabilities="{
                   vision: true,

@@ -39,6 +39,7 @@ import type { LlmModelInfo } from "../../../../types/llm-profiles";
 import type { ContextPostProcessRule } from "../../../../shared/chat/llm";
 
 import type { ContextTokenPorts } from "../../../../shared/chat/pipeline/ports";
+import { markSummaryTail } from "../../execution/summary-material";
 
 /** Original processor implementation, with execution-owner services. */
 export function createMessageFormatters({
@@ -82,6 +83,8 @@ export function createMessageFormatters({
       content: mergedSystemContent,
       sourceType: "merged",
       _mergedSources: systemMessages,
+      _mergedContent: structuredClone(mergedSystemContent),
+      _mergeSeparator: separator,
       _attachments: systemMessages.flatMap((msg) => msg._attachments || []),
     };
 
@@ -113,6 +116,8 @@ export function createMessageFormatters({
           content: mergedContent,
           sourceType: "merged",
           _mergedSources: currentGroup,
+          _mergedContent: structuredClone(mergedContent),
+          _mergeSeparator: separator,
           _attachments: currentGroup.flatMap((msg) => msg._attachments || []),
         });
       } else if (currentGroup.length === 1) {
@@ -192,6 +197,7 @@ export function createMessageFormatters({
   const messageFormatter: ContextProcessor = {
     ...BUILTIN_CONTEXT_PROCESSORS.messageFormatter,
     execute: async (context: PipelineContext) => {
+      markSummaryTail(context.messages);
       const tokenCalculatorService = getContextTokenCalculator(context);
       // 计算 Token 和字符数辅助函数
       const calculateTotals = async (

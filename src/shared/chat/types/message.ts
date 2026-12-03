@@ -488,6 +488,8 @@ export interface ChatMessageNode {
     isCompressionNode?: boolean;
     /** 被此节点压缩/隐藏的节点 ID 列表 */
     compressedNodeIds?: string[];
+    /** Generation checkpoint adopts only the recorded direct branch successor. */
+    compressionBranch?: { successorId?: string };
     /** 压缩时间戳 */
     compressionTimestamp?: number;
     /** 压缩前的 Token 总数 */

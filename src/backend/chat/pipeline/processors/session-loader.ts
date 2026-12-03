@@ -217,7 +217,11 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         nodes === context.detail.nodes
           ? context.detail
           : { ...context.detail, nodes };
-      const historyNodes = getBranchHistory(detail, previewTargetNodeId);
+      const selectedIds = context.sharedData.get("compressionSelectedIds") as
+        Set<string> | undefined;
+      const historyNodes = getBranchHistory(detail, previewTargetNodeId).filter(
+        (node) => !selectedIds || selectedIds.has(node.id)
+      );
 
       const { convertHtmlToMd, htmlToMdLastMessages } = context.settings
         .contextOptimization || {

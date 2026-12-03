@@ -7,6 +7,7 @@ export interface ChatCompressionCommand {
   sessionId: string;
   expectedSessionRevision: number;
   agent: ToolAgentReference;
+  modelOverride?: { profileId: string; modelId: string };
   /** Window reading position; selecting a branch never rewrites the saved tree. */
   activeLeafId?: string;
   /** Omitted compresses the selected path using the Agent's configured protected range. */
@@ -16,6 +17,7 @@ export interface ChatCompressionSnapshot {
   id: string;
   operationId: string;
   automatic?: true;
+  phase?: "summarizing" | "ready" | "committing";
   sessionId: string;
   status: "running" | "completed" | "cancelled" | "failed" | "interrupted";
   acceptedSessionRevision: number;

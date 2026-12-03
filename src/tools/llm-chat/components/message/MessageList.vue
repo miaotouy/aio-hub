@@ -54,6 +54,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
+import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import MessageRow from "./MessageRow.vue";
 import MessageProcess from "./MessageProcess.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
@@ -85,6 +86,7 @@ const props = defineProps<Props>();
 
 const store = useLlmChatStore();
 const { manualCompress } = useContextCompressor();
+const inputManager = useChatInputManager();
 const compressionErrors = createModuleErrorHandler(
   "llm-chat/manual-compression"
 );
@@ -842,7 +844,15 @@ function messageActions(msg: ChatMessageNode) {
         !props.sessionDetail
       )
         return;
-      void manualCompress(props.sessionIndex, props.sessionDetail, msg.id)
+      const model = inputManager.getDraftSnapshot(
+        viewSessionId.value
+      ).temporaryModel;
+      void manualCompress(
+        props.sessionIndex,
+        props.sessionDetail,
+        msg.id,
+        model ?? undefined
+      )
         .then((result) => {
           if (result.failureReason === "request-failed")
             customMessage.error(

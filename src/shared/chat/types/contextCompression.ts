@@ -38,6 +38,7 @@ export function compressionErrorMessage(error: unknown): string {
 
 /** 会话运行态的展示投影；仅成功摘要进入持久化消息树。 */
 export interface ContextCompressionTaskView {
+  phase?: "summarizing" | "ready" | "committing";
   status: "running" | "cancelled" | "failed";
   messageCount: number;
   visible: boolean;

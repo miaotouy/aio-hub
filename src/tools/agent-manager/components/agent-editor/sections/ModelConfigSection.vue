@@ -96,6 +96,7 @@ defineExpose({
     >
       <div class="model-selector-field">
         <LlmModelSelector
+          :clearable="false"
           v-model="selectedModelCombo"
           :capabilities="{ embedding: false, rerank: false }"
           test-id="agent-model-selector"

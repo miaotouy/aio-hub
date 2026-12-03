@@ -24,6 +24,7 @@ function command(value: unknown): ChatCompressionCommand {
           "sessionId",
           "expectedSessionRevision",
           "agent",
+          "modelOverride",
           "targetNodeId",
           "activeLeafId",
         ].includes(key)
@@ -49,6 +50,17 @@ function command(value: unknown): ChatCompressionCommand {
   )
     fail("INVALID_COMPRESSION_COMMAND", "压缩使用的智能体无效，请重新选择");
   if (v.targetNodeId !== undefined) identity(v.targetNodeId);
+  if (v.modelOverride !== undefined) {
+    assertArguments(v.modelOverride);
+    if (
+      Object.keys(v.modelOverride).some(
+        (key) => !["profileId", "modelId"].includes(key)
+      )
+    )
+      fail("INVALID_COMPRESSION_COMMAND", "压缩模型参数无效，请重新选择");
+    identity(v.modelOverride.profileId);
+    identity(v.modelOverride.modelId);
+  }
   if (v.activeLeafId !== undefined) identity(v.activeLeafId);
   return structuredClone(v);
 }
@@ -68,6 +80,7 @@ export class ChatCompressionRuntime {
   private closing = false;
   private stopped?: Promise<void>;
   private ready: Promise<void>;
+  private admission = new AbortController();
   constructor(
     private backend: BackendServices,
     private pipelines: ChatPipelineRuntime,
@@ -92,6 +105,31 @@ export class ChatCompressionRuntime {
   private async accept(input: ChatCompressionCommand) {
     await this.ready;
     if (this.closing) fail("COMPRESSION_STOPPED", "后台压缩服务正在退出");
+    for (const job of this.jobs.values()) {
+      if (job.sessionId !== input.sessionId || !job.active) continue;
+      if (job.operationId === input.operationId)
+        return this.backend.sessions.compressions.accept(input);
+      fail("COMPRESSION_BUSY", "此会话正在压缩，请等待完成或取消后重试");
+    }
+    const controller = new AbortController();
+    const lock = await this.maintenance.acquireCompression(
+      input.sessionId,
+      AbortSignal.any([controller.signal, this.admission.signal]),
+      () => controller.abort()
+    );
+    try {
+      return await this.acceptHeld(input, controller, lock.release);
+    } catch (error) {
+      lock.release();
+      throw error;
+    }
+  }
+  private async acceptHeld(
+    input: ChatCompressionCommand,
+    controller: AbortController,
+    release: () => void
+  ) {
+    if (this.closing) fail("COMPRESSION_STOPPED", "后台压缩服务正在退出");
     const source = await this.backend.sessions.get(input.sessionId);
     if (
       [...this.jobs.values()].some(
@@ -103,13 +141,10 @@ export class ChatCompressionRuntime {
     )
       fail("COMPRESSION_BUSY", "此会话正在压缩，请等待完成或取消后重试");
     const task = await this.backend.sessions.compressions.accept(input);
-    if (task.status !== "running" || this.jobs.has(task.id)) return task;
-    const controller = new AbortController();
-    let release = () => {};
-    let releaseWait!: () => void;
-    const settled = new Promise<void>((resolve) => {
-      releaseWait = resolve;
-    });
+    if (task.status !== "running" || this.jobs.has(task.id)) {
+      release();
+      return task;
+    }
     // Repository deletion/restoration invalidates the durable owner even while a provider is stalled.
     const checkOwner = setInterval(() => {
       void this.backend.sessions.compressions
@@ -145,11 +180,43 @@ export class ChatCompressionRuntime {
         source.detail.activeLeafId = target;
         pipeline = await this.pipelines.createScope({
           agent: input.agent,
+          profileId: input.modelOverride?.profileId,
           signal: controller.signal,
         });
+        const modelId = input.modelOverride?.modelId ?? pipeline.agent.modelId;
+        if (
+          pipeline.profile.enabled === false ||
+          !pipeline.profile.models.some((model) => model.id === modelId)
+        )
+          fail(
+            "COMPRESSION_MODEL_UNAVAILABLE",
+            "压缩使用的渠道或模型已变化，请重新选择"
+          );
+        const baseParameters = pipeline.agent.parameters ?? {};
+        const overrides = source.detail.parameterOverrides ?? {};
+        pipeline.agent = {
+          ...pipeline.agent,
+          profileId: pipeline.profile.id,
+          modelId,
+          parameters: {
+            ...baseParameters,
+            ...overrides,
+            custom: {
+              enabled:
+                overrides.custom?.enabled ??
+                baseParameters.custom?.enabled ??
+                false,
+              params: {
+                ...baseParameters.custom?.params,
+                ...overrides.custom?.params,
+              },
+            },
+          },
+        };
         let draft: SessionDocument | undefined;
         scope = await this.maintenance.createScope({
           pipeline,
+          modelId,
           signal: controller.signal,
           onCompressionProgress: (messageCount) => {
             writes.push(
@@ -215,7 +282,6 @@ export class ChatCompressionRuntime {
         const job = this.jobs.get(task.id);
         if (job) job.active = false;
         release();
-        releaseWait();
         // The provider scope retains its actual resource drain after the logical wait has ended.
         try {
           await scope?.dispose();
@@ -241,8 +307,25 @@ export class ChatCompressionRuntime {
       operationId: input.operationId,
       active: true,
     });
-    release = this.maintenance.holdCompression(task.sessionId, settled, () =>
-      controller.abort()
+    this.maintenance.cancelBackgroundCompressions(
+      task.sessionId,
+      source
+        ? new Set(
+            (() => {
+              const ids: string[] = [];
+              for (
+                let id: string | null =
+                  input.targetNodeId ??
+                  input.activeLeafId ??
+                  source.detail.activeLeafId;
+                id;
+                id = source.detail.nodes[id]?.parentId ?? null
+              )
+                ids.push(id);
+              return ids;
+            })()
+          )
+        : undefined
     );
     void running.catch((error) => logger.error("压缩任务状态保存失败", error));
     return task;
@@ -266,7 +349,7 @@ export class ChatCompressionRuntime {
       fail("INVALID_COMPRESSION_COMMAND", "请选择需要取消的压缩任务");
     identity(v.id);
     await this.ready;
-    const automatic = this.maintenance.cancelAutomaticCompression(v.id);
+    const automatic = await this.maintenance.cancelAutomaticCompression(v.id);
     if (automatic) return automatic;
     const task = await this.backend.sessions.compressions.update(v.id, {
       status: "cancelled",
@@ -278,6 +361,7 @@ export class ChatCompressionRuntime {
   shutdown(reason?: "restart") {
     if (this.stopped) return this.stopped;
     this.closing = true;
+    this.admission.abort();
     return (this.stopped = (async () => {
       await this.ready;
       await Promise.allSettled(this.preparing);

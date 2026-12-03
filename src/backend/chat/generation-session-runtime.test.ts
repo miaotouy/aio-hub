@@ -151,6 +151,71 @@ it("keeps concurrently admitted children under a new checkpoint and accepts the 
   expect((await saved()).nodes.continued.parentId).toBe("checkpoint");
 });
 
+it("reparents only the generation successor when a sibling is admitted after the summary snapshot", async () => {
+  const a = await accept("a");
+  await a.scope.start();
+  const b = await accept("b");
+  const draft = structuredClone(a.scope.session);
+  insertCompressionCheckpoint(draft, {
+    id: "summary",
+    parentId: "user",
+    childrenIds: [],
+    role: "system",
+    content: textMessageParts("User task summarized"),
+    status: "complete",
+    metadata: {
+      isCompressionNode: true,
+      compressedNodeIds: ["user"],
+      compressionBranch: { successorId: "a" },
+    },
+  });
+  await a.scope.persistSession(draft);
+  const result = await saved();
+  expect(result.nodes.a.parentId).toBe("summary");
+  expect(result.nodes.b.parentId).toBe("user");
+  expect(result.nodes.summary.childrenIds).toEqual(["a"]);
+  expect(result.nodes.user.childrenIds).toEqual(
+    expect.arrayContaining(["summary", "b"])
+  );
+  await b.scope.cancel();
+});
+
+it("skips a summary over edited source history while keeping its generation usable", async () => {
+  const { scope } = await accept("answer");
+  await scope.start();
+  const draft = structuredClone(scope.session);
+  insertCompressionCheckpoint(draft, {
+    id: "summary",
+    parentId: "user",
+    childrenIds: [],
+    role: "system",
+    content: textMessageParts("Old task"),
+    status: "complete",
+    metadata: {
+      isCompressionNode: true,
+      compressedNodeIds: ["user"],
+      compressionBranch: { successorId: "answer" },
+    },
+  });
+  const current = await saved();
+  current.nodes.user.content = textMessageParts("Corrected task");
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: current.repositoryRevision!,
+    session: current,
+  });
+  await expect(scope.persistSession(draft)).rejects.toMatchObject({
+    code: "COMPRESSION_SOURCE_CHANGED",
+  });
+  expect(scope.snapshot.status).toBe("running");
+  await scope.refreshSession();
+  await scope.finish("completed");
+  const result = await saved();
+  expect(result.nodes.summary).toBeUndefined();
+  expect(result.nodes.user.content).toEqual(textMessageParts("Corrected task"));
+  expect(result.nodes.answer.parentId).toBe("user");
+});
+
 const partStart = (
   nodeId: string,
   index = 0,

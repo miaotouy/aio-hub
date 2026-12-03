@@ -134,8 +134,7 @@ const selectableModels = computed(() => {
 const selectedModelCombo = computed({
   get: () => props.modelValue,
   set: (value: string) => {
-    if (!value) return;
-    emit("update:modelValue", value);
+    emit("update:modelValue", value || "");
   },
 });
 

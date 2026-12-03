@@ -265,6 +265,7 @@
               >
                 <span class="channel-index">{{ idx + 1 }}</span>
                 <LlmModelSelector
+                  :clearable="false"
                   :model-value="`${channel.profileId}:${channel.modelId}`"
                   :capabilities="modelCapabilities"
                   placeholder="选择文本模型"

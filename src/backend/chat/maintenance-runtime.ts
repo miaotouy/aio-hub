@@ -27,6 +27,7 @@ import { assertArguments } from "../tools/types";
 import type { SessionRepository } from "./repository";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { resolveChatInputBudget } from "../../shared/chat/request-budget";
+import { buildCompressionSummaryRequest } from "./execution/compression-summary";
 const logger = createModuleLogger("backend/chat/maintenance");
 export interface ChatMaintenanceScopeOptions {
   pipeline: ChatPipelineScope;
@@ -106,6 +107,14 @@ export class ChatMaintenanceRuntime {
     { completion: Promise<unknown>; cancel(): void }
   >();
   private automaticStates = new Map<string, ChatCompressionSnapshot>();
+  private backgroundCompressions = new Map<
+    string,
+    {
+      sessionId: string;
+      coveredIds: ReadonlySet<string>;
+      cancel(): void;
+    }
+  >();
   private namingSessions = new Set<string>();
   private unsupportedTitleModels = new Set<string>();
   constructor(
@@ -405,7 +414,10 @@ export class ChatMaintenanceRuntime {
                 messageCount: 0,
                 visible: false,
               };
-          if (automatic) this.automaticStates.set(detail.id, automatic);
+          if (automatic) {
+            this.automaticStates.set(id, automatic);
+            this.pruneAutomaticStates(detail.id);
+          }
           const baseline = draftState(index, detail);
           const nextIndex = structuredClone(index),
             nextDetail = structuredClone(detail);
@@ -414,9 +426,42 @@ export class ChatMaintenanceRuntime {
             getNodePath,
             sendRequest,
             getAgentBinding: (id) =>
-              !id || id === pipeline.agent.id ? pipeline.agent : undefined,
+              !id || id === pipeline.agent.id
+                ? {
+                    profileId: pipeline.profile.id,
+                    modelId: options.modelId ?? pipeline.agent.modelId,
+                  }
+                : undefined,
             getAgentCompressionConfig: () =>
               pipeline.agent.parameters?.contextCompression,
+            prepareSummaryRequest: ({
+              messages,
+              config,
+              binding,
+              previousSummary,
+              signal,
+            }) => {
+              const previous = previousSummary
+                ? getNodePath(nextDetail, messages[0].id)
+                    .filter((node) => node.metadata?.isCompressionNode)
+                    .slice(-1)[0]
+                : undefined;
+              return buildCompressionSummaryRequest({
+                pipeline,
+                config,
+                binding,
+                currentBinding: {
+                  profileId: pipeline.profile.id,
+                  modelId: options.modelId ?? pipeline.agent.modelId,
+                },
+                selected: previous ? [previous, ...messages] : messages,
+                index: nextIndex,
+                detail: nextDetail,
+                previousSummary,
+                parameters: pipeline.agent.parameters,
+                signal,
+              });
+            },
             getInputBudget: () =>
               resolveChatInputBudget(
                 pipeline.profile?.models.find(
@@ -526,6 +571,7 @@ export class ChatMaintenanceRuntime {
             .finally(() => {
               if (this.compressionTasks.get(detail.id)?.promise === promise)
                 this.compressionTasks.delete(detail.id);
+              this.pruneAutomaticStates(detail.id);
             });
           this.compressionTasks.set(detail.id, {
             owner,
@@ -560,61 +606,74 @@ export class ChatMaintenanceRuntime {
             sessionId: string,
             getRevision: () => number,
             messageCount: number,
-            operation: (signal: AbortSignal) => Promise<T>
+            operation: (signal: AbortSignal) => Promise<T>,
+            afterWait?: () => Promise<void>
           ): Promise<T> => {
             signal.throwIfAborted();
-            // Admission stays synchronous until holdCompression registers the task.
-            if (this.heldCompressions.has(sessionId))
-              fail("COMPRESSION_BUSY", "此会话正在压缩，请等待完成后重试");
             const controller = new AbortController();
             const combined = AbortSignal.any([signal, controller.signal]);
-            const id = crypto.randomUUID(),
-              now = Date.now();
-            const state: ChatCompressionSnapshot = {
-              id,
-              operationId: id,
-              automatic: true,
-              sessionId,
-              status: "running",
-              acceptedSessionRevision: getRevision(),
-              acceptedAt: now,
-              updatedAt: now,
-              messageCount,
-              visible: true,
-            };
-            this.automaticStates.set(sessionId, state);
-            const task = Promise.resolve()
-              .then(() => operation(combined))
-              .then(
-                (result) => {
-                  Object.assign(state, {
-                    status: "completed",
-                    sessionRevision: getRevision(),
-                    result: { success: true, messageCount },
-                    updatedAt: Date.now(),
-                  });
-                  return result;
-                },
-                (error) => {
-                  Object.assign(state, {
-                    status: combined.aborted ? "cancelled" : "failed",
-                    result: {
-                      success: false,
-                      failureReason: combined.aborted
-                        ? "cancelled"
-                        : "request-failed",
-                    },
-                    error:
-                      error instanceof Error ? error.message : String(error),
-                    updatedAt: Date.now(),
-                  });
-                  throw error;
+            return track(
+              (async () => {
+                const lock = await this.acquireCompression(
+                  sessionId,
+                  combined,
+                  () => controller.abort()
+                );
+                try {
+                  if (lock.waited) await afterWait?.();
+                  const id = crypto.randomUUID(),
+                    now = Date.now();
+                  const state: ChatCompressionSnapshot = {
+                    id,
+                    operationId: id,
+                    automatic: true,
+                    sessionId,
+                    status: "running",
+                    acceptedSessionRevision: getRevision(),
+                    acceptedAt: now,
+                    updatedAt: now,
+                    messageCount,
+                    visible: true,
+                  };
+                  this.automaticStates.set(id, state);
+                  this.pruneAutomaticStates(sessionId);
+                  const task = Promise.resolve()
+                    .then(() => operation(combined))
+                    .then(
+                      (result) => {
+                        Object.assign(state, {
+                          status: "completed",
+                          sessionRevision: getRevision(),
+                          result: { success: true, messageCount },
+                          updatedAt: Date.now(),
+                        });
+                        return result;
+                      },
+                      (error) => {
+                        Object.assign(state, {
+                          status: combined.aborted ? "cancelled" : "failed",
+                          result: {
+                            success: false,
+                            failureReason: combined.aborted
+                              ? "cancelled"
+                              : "request-failed",
+                          },
+                          error:
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          updatedAt: Date.now(),
+                        });
+                        throw error;
+                      }
+                    );
+                  return await task;
+                } finally {
+                  lock.release();
+                  this.pruneAutomaticStates(sessionId);
                 }
-              );
-            const release = this.holdCompression(sessionId, task, () =>
-              controller.abort()
+              })()
             );
-            return track(task.finally(release));
           },
           checkAndCompress: (
             index: ChatSessionIndex,
@@ -677,24 +736,125 @@ export class ChatMaintenanceRuntime {
         this.heldCompressions.delete(sessionId);
     };
   }
+  /** Register the next owner immediately after the previous write has drained. */
+  async acquireCompression(
+    sessionId: string,
+    signal: AbortSignal,
+    cancel: () => void
+  ) {
+    let waited = false;
+    for (;;) {
+      signal.throwIfAborted();
+      const pending =
+        this.heldCompressions.get(sessionId)?.completion ??
+        this.compressionTasks.get(sessionId)?.promise;
+      if (!pending) break;
+      waited = true;
+      try {
+        await awaitWithSignal(pending, signal);
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    let complete!: () => void;
+    const completion = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    const release = this.holdCompression(sessionId, completion, cancel);
+    return {
+      waited,
+      release: () => {
+        release();
+        complete();
+      },
+    };
+  }
+  private pruneAutomaticStates(sessionId: string) {
+    const entries = [...this.automaticStates.entries()].filter(
+      ([, task]) => task.sessionId === sessionId
+    );
+    const latest = entries[entries.length - 1]?.[1];
+    for (const [key, task] of entries)
+      if (task !== latest && task.status !== "running")
+        this.automaticStates.delete(key);
+  }
+  /** Candidate generation never owns the blocking compression wait. */
+  registerBackgroundCompression(
+    sessionId: string,
+    revision: number,
+    coveredIds: ReadonlySet<string>,
+    cancel: () => void
+  ) {
+    const id = crypto.randomUUID(),
+      now = Date.now();
+    const state: ChatCompressionSnapshot = {
+      id,
+      operationId: id,
+      sessionId,
+      automatic: true,
+      acceptedSessionRevision: revision,
+      acceptedAt: now,
+      updatedAt: now,
+      messageCount: coveredIds.size,
+      visible: true,
+      status: "running",
+      phase: "summarizing",
+    };
+    this.automaticStates.set(id, state);
+    this.pruneAutomaticStates(sessionId);
+    this.backgroundCompressions.set(id, { sessionId, coveredIds, cancel });
+    return {
+      update: (patch: Partial<ChatCompressionSnapshot>) =>
+        Object.assign(state, patch, { updatedAt: Date.now() }),
+      release: () => {
+        this.backgroundCompressions.delete(id);
+        this.pruneAutomaticStates(sessionId);
+      },
+    };
+  }
+  cancelBackgroundCompressions(
+    sessionId: string,
+    pathIds?: ReadonlySet<string>
+  ) {
+    for (const task of this.backgroundCompressions.values())
+      if (
+        task.sessionId === sessionId &&
+        (!pathIds || [...pathIds].some((id) => task.coveredIds.has(id)))
+      )
+        task.cancel();
+  }
   getAutomaticCompressions(sessionId?: string): ChatCompressionSnapshot[] {
     return [...this.automaticStates.values()]
       .filter((task) => sessionId === undefined || task.sessionId === sessionId)
       .map((task) => structuredClone(task));
   }
-  cancelAutomaticCompression(id: string): ChatCompressionSnapshot | null {
+  async cancelAutomaticCompression(
+    id: string
+  ): Promise<ChatCompressionSnapshot | null> {
     const task = [...this.automaticStates.values()].find(
       (task) => task.id === id
     );
     if (!task) return null;
     if (task.status === "running") {
-      this.heldCompressions.get(task.sessionId)?.cancel();
-      this.compressionTasks.get(task.sessionId)?.controller.abort();
+      const completion =
+        task.phase === "committing" || !task.phase
+          ? (this.heldCompressions.get(task.sessionId)?.completion ??
+            this.compressionTasks.get(task.sessionId)?.promise)
+          : undefined;
+      const background = this.backgroundCompressions.get(task.id);
+      if (background) background.cancel();
+      else {
+        this.heldCompressions.get(task.sessionId)?.cancel();
+        this.compressionTasks.get(task.sessionId)?.controller.abort();
+      }
       Object.assign(task, {
         status: "cancelled",
         updatedAt: Date.now(),
         result: { success: false, failureReason: "cancelled" },
       });
+      // A cancelled commit may already be inside the repository transaction.
+      // Its final saved result wins, and the next manual request sees a released lock.
+      if (completion) await completion.catch(() => {});
     }
     return structuredClone(task);
   }
@@ -703,6 +863,7 @@ export class ChatMaintenanceRuntime {
     return task ? { ...task.view } : null;
   }
   cancelCompression(sessionId: string) {
+    this.cancelBackgroundCompressions(sessionId);
     this.heldCompressions.get(sessionId)?.cancel();
     this.compressionTasks.get(sessionId)?.controller.abort();
   }
@@ -723,6 +884,7 @@ export class ChatMaintenanceRuntime {
     if (this.stopping) return this.stopping;
     this.closing = true;
     for (const task of this.heldCompressions.values()) task.cancel();
+    for (const task of this.backgroundCompressions.values()) task.cancel();
     for (const lifetime of this.lifetimes)
       lifetime.abort(new DOMException("会话维护服务已退出", "AbortError"));
     return (this.stopping = (async () => {

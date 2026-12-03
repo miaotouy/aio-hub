@@ -4,6 +4,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import { fail, normalizeDocument } from "./document";
+import { compressionSourceVersion } from "./execution/summary-material";
 export function replayState(node: ChatMessageNode) {
   return {
     artifacts: node.metadata?.reasoningArtifacts ?? null,
@@ -43,6 +44,20 @@ export function mergeGenerationSession(
   base = normalizeDocument(base);
   draft = normalizeDocument(draft);
   if (base.id !== current.id || draft.id !== current.id) conflict();
+  for (const node of Object.values(draft.nodes)) {
+    if (base.nodes[node.id] || !node.metadata?.compressionBranch) continue;
+    for (const id of node.metadata.compressedNodeIds ?? []) {
+      if (
+        base.nodes[id] &&
+        compressionSourceVersion(base.nodes[id]) !==
+          compressionSourceVersion(current.nodes[id])
+      )
+        fail(
+          "COMPRESSION_SOURCE_CHANGED",
+          "摘要覆盖的历史已变化，本次候选已跳过"
+        );
+    }
+  }
   for (const [id, output] of Object.entries(owned)) {
     const node = current.nodes[id];
     if (!matchesGenerationOutput(node, output)) conflict();
@@ -136,6 +151,7 @@ export function mergeGenerationSession(
       !node.parentId
     )
       continue;
+    if (node.metadata.compressionBranch) continue;
     const parent = merged.nodes[node.parentId];
     const checkpoint = merged.nodes[node.id];
     for (const childId of parent.childrenIds) {

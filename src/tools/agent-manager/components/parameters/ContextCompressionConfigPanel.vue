@@ -24,6 +24,7 @@ import {
   type ContextCompressionCountUnit,
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
+  contextCompressionPromptFormat,
 } from "@/shared/chat/llm";
 import { switchCompressionCountUnit } from "@/shared/chat/context-compression-counting";
 import { resolveCompressionTokenThreshold } from "@/shared/chat/context-compression-threshold";
@@ -53,6 +54,16 @@ const emit = defineEmits<Emits>();
 
 // 本地状态，避免直接修改 props
 const config = ref<ContextCompressionConfig>({ ...props.modelValue });
+const markPromptFormat = (key: "summaryPrompt" | "continueSummaryPrompt") => {
+  const formatKey =
+    key === "summaryPrompt"
+      ? "summaryPromptFormat"
+      : "continueSummaryPromptFormat";
+  config.value[formatKey] ??= contextCompressionPromptFormat(
+    props.modelValue,
+    key
+  );
+};
 
 const countUnit = computed({
   get: () => config.value.countUnit ?? "message",
@@ -122,6 +133,19 @@ const summaryModelValue = computed({
     }
   },
 });
+const summaryModelMode = ref(config.value.summaryModel ? "fixed" : "follow");
+watch(
+  () => props.modelValue.summaryModel,
+  (value, previous) => {
+    if (JSON.stringify(value) !== JSON.stringify(previous))
+      summaryModelMode.value = value ? "fixed" : "follow";
+  }
+);
+const changeSummaryModelMode = (
+  mode: string | number | boolean | undefined
+) => {
+  if (mode === "follow") config.value.summaryModel = undefined;
+};
 
 type PromptKey = "summaryPrompt" | "continueSummaryPrompt";
 
@@ -134,6 +158,11 @@ const getBuiltInPrompt = (key: PromptKey) =>
 const fillBuiltInPrompt = (key?: PromptKey) => {
   if (key) {
     config.value[key] = getBuiltInPrompt(key);
+    config.value[
+      key === "summaryPrompt"
+        ? "summaryPromptFormat"
+        : "continueSummaryPromptFormat"
+    ] = "structured";
     // 如果弹窗开启且正在编辑该 key，同步更新临时值
     if (promptEditorVisible.value && editingPromptKey.value === key) {
       tempPromptValue.value = getBuiltInPrompt(key);
@@ -141,6 +170,8 @@ const fillBuiltInPrompt = (key?: PromptKey) => {
   } else {
     config.value.summaryPrompt = DEFAULT_CONTEXT_COMPRESSION_PROMPT;
     config.value.continueSummaryPrompt = CONTINUE_CONTEXT_COMPRESSION_PROMPT;
+    config.value.summaryPromptFormat = "structured";
+    config.value.continueSummaryPromptFormat = "structured";
     if (promptEditorVisible.value) {
       tempPromptValue.value = getBuiltInPrompt(editingPromptKey.value);
     }
@@ -151,6 +182,7 @@ const fillBuiltInPrompt = (key?: PromptKey) => {
 const promptEditorVisible = ref(false);
 const editingPromptKey = ref<PromptKey>("summaryPrompt");
 const tempPromptValue = ref("");
+const tempPromptFormat = ref<"legacy" | "structured">("structured");
 
 const editorTitle = computed(() => {
   return editingPromptKey.value === "summaryPrompt"
@@ -161,14 +193,21 @@ const editorTitle = computed(() => {
 const openPromptEditor = (key: PromptKey) => {
   editingPromptKey.value = key;
   tempPromptValue.value = config.value[key] || "";
+  tempPromptFormat.value = contextCompressionPromptFormat(config.value, key);
   promptEditorVisible.value = true;
 };
 
 const fillBuiltInPromptInEditor = () => {
   tempPromptValue.value = getBuiltInPrompt(editingPromptKey.value);
+  tempPromptFormat.value = "structured";
 };
 
 const handleSavePrompt = () => {
+  config.value[
+    editingPromptKey.value === "summaryPrompt"
+      ? "summaryPromptFormat"
+      : "continueSummaryPromptFormat"
+  ] = tempPromptFormat.value;
   config.value[editingPromptKey.value] = tempPromptValue.value;
   promptEditorVisible.value = false;
 };
@@ -207,7 +246,7 @@ const handleSavePrompt = () => {
               </div>
             </div>
             <div class="form-helper">
-              达到阈值时自动压缩，工具连续执行时也会检查。
+              接近容量或达到数量阈值时后台整理，摘要就绪后接入下一轮。
             </div>
           </div>
         </div>
@@ -343,7 +382,7 @@ const handleSavePrompt = () => {
               <div class="form-helper">
                 至少积累指定数量的{{
                   countsUserTurns ? "用户回合" : "历史消息"
-                }}才允许触发压缩
+                }}后按数量触发；容量保护按实际输入检查。
               </div>
             </el-form-item>
           </div>
@@ -351,7 +390,7 @@ const handleSavePrompt = () => {
 
         <!-- 压缩范围 -->
         <div class="config-group section-group">
-          <div class="group-title">保留与压缩范围</div>
+          <div class="group-title">计数与手动压缩范围</div>
           <el-form-item label="计数单位" class="count-unit-setting">
             <el-radio-group v-model="countUnit" aria-label="压缩计数单位">
               <el-radio-button value="message">消息条数</el-radio-button>
@@ -379,7 +418,7 @@ const handleSavePrompt = () => {
                 placeholder="默认: 10"
               />
               <div class="form-helper">
-                最近 {{ config.protectRecentCount ?? 10 }}
+                手动压缩时，最近 {{ config.protectRecentCount ?? 10 }}
                 {{ countDescription }}保持原文。
               </div>
             </el-form-item>
@@ -397,7 +436,7 @@ const handleSavePrompt = () => {
                 placeholder="默认: 20"
               />
               <div class="form-helper">
-                每次最多整理 {{ config.compressCount ?? 20 }}
+                手动压缩每次最多整理 {{ config.compressCount ?? 20 }}
                 {{ countDescription }}，从最早历史开始。
               </div>
             </el-form-item>
@@ -409,11 +448,26 @@ const handleSavePrompt = () => {
           <div class="group-title">摘要生成</div>
 
           <el-form-item label="摘要模型">
+            <el-radio-group
+              v-model="summaryModelMode"
+              @change="changeSummaryModelMode"
+            >
+              <el-radio-button value="follow">跟随当前对话模型</el-radio-button>
+              <el-radio-button value="fixed">指定摘要模型</el-radio-button>
+            </el-radio-group>
             <LlmModelSelector
+              v-if="summaryModelMode === 'fixed'"
               v-model="summaryModelValue"
               :disabled="disabled"
+              :clearable="false"
             />
-            <div class="form-helper">留空跟随当前对话模型。</div>
+            <div class="form-helper">
+              {{
+                summaryModelMode === "follow"
+                  ? "发起压缩时使用当前对话选择的渠道和模型。"
+                  : "选择用于生成摘要的渠道和模型。"
+              }}
+            </div>
           </el-form-item>
 
           <el-collapse v-model="advancedExpanded" class="summary-advanced">
@@ -492,13 +546,18 @@ const handleSavePrompt = () => {
                 </template>
                 <el-input
                   v-model="config.summaryPrompt"
+                  @input="markPromptFormat('summaryPrompt')"
                   type="textarea"
                   :rows="4"
                   placeholder="留空使用内置默认提示词，可输入自定义模板..."
                 />
                 <div class="form-helper">
-                  用于首次压缩。留空则使用内置默认提示词。使用
-                  <code>{context}</code> 代表对话内容。
+                  {{
+                    contextCompressionPromptFormat(config, "summaryPrompt") ===
+                    "legacy"
+                      ? "沿用旧模板展开方式，{context} 代表对话内容。点击“填充默认”可切换到结构化历史。"
+                      : "历史消息放在前面，本段要求追加在末尾。留空使用内置要求。"
+                  }}
                 </div>
               </el-form-item>
 
@@ -529,16 +588,20 @@ const handleSavePrompt = () => {
                 </template>
                 <el-input
                   v-model="config.continueSummaryPrompt"
+                  @input="markPromptFormat('continueSummaryPrompt')"
                   type="textarea"
                   :rows="4"
                   placeholder="留空使用内置默认提示词，可输入自定义模板..."
                 />
                 <div class="form-helper">
-                  用于在已有摘要基础上追加。留空则使用内置默认提示词。使用
-                  <code>{previous_summary}</code> 代表旧摘要，<code
-                    >{context}</code
-                  >
-                  代表新内容。
+                  {{
+                    contextCompressionPromptFormat(
+                      config,
+                      "continueSummaryPrompt"
+                    ) === "legacy"
+                      ? "沿用旧模板展开方式，{previous_summary} 代表旧摘要，{context} 代表新内容。点击“填充默认”可切换格式。"
+                      : "已有摘要随历史一起提供，要求生成完整的新摘要。"
+                  }}
                 </div>
               </el-form-item>
 
@@ -566,7 +629,13 @@ const handleSavePrompt = () => {
       height="75vh"
     >
       <div class="prompt-editor-container">
-        <div class="editor-helper" v-if="editingPromptKey === 'summaryPrompt'">
+        <div class="editor-helper" v-if="tempPromptFormat === 'structured'">
+          历史消息放在前面，本段要求追加在末尾。已有摘要随历史一起提供。
+        </div>
+        <div
+          class="editor-helper"
+          v-else-if="editingPromptKey === 'summaryPrompt'"
+        >
           使用 <code>{context}</code> 代表对话内容。
         </div>
         <div class="editor-helper" v-else>

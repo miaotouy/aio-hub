@@ -39,6 +39,7 @@ import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimen
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";
 import { createAgentCompactionRuntime } from "./agent-compaction-runtime";
+import { ContextCompacted } from "./execution/agent-compaction";
 const logger = createModuleLogger("backend/chat/single-node");
 export interface BackendSingleNodeOptions {
   /** Prepared from saved backend state before the generation was accepted. Ownership transfers on success. */
@@ -227,8 +228,39 @@ export class ChatSingleNodeRuntime {
           owner.session.id,
           () => owner.snapshot.sessionRevision,
           count,
-          operation
+          operation,
+          async () => {
+            await owner.refreshSession();
+            const tail =
+              owner.snapshot.nodeIds.slice(-1)[0] ??
+              owner.snapshot.assistantNodeId;
+            throw new ContextCompacted(
+              owner.session.nodes[tail]?.parentId ?? tail,
+              false
+            );
+          }
         ),
+      registerBackground: (_count, ids, cancel) =>
+        this.maintenance.registerBackgroundCompression(
+          owner.session.id,
+          owner.snapshot.sessionRevision,
+          ids,
+          cancel
+        ),
+      withCommit: async (operation) => {
+        const controller = new AbortController();
+        const lock = await this.maintenance.acquireCompression(
+          owner.session.id,
+          signal,
+          () => controller.abort()
+        );
+        try {
+          if (lock.waited) await owner.refreshSession();
+          return await operation(AbortSignal.any([signal, controller.signal]));
+        } finally {
+          lock.release();
+        }
+      },
       sendSummary: async (request) => {
         const models = await waitForOwnerOperation(getModels, signal);
         return models.sendRequest(request, {
@@ -236,7 +268,9 @@ export class ChatSingleNodeRuntime {
           purpose: "context-compress",
           sessionId: owner.session.id,
           agentId: pipeline.agent.id,
-          taskId: owner.snapshot.id,
+          agentName: pipeline.agent.displayName || pipeline.agent.name,
+          taskId: owner.speedTask?.id ?? owner.snapshot.id,
+          speedTask: owner.speedTask,
         });
       },
     });
@@ -250,6 +284,7 @@ export class ChatSingleNodeRuntime {
     const dispose = () =>
       (disposed ??= (async () => {
         closeBuffers();
+        compaction.cancel();
         lifetime.abort();
         try {
           await Promise.allSettled(executions);
@@ -337,7 +372,6 @@ export class ChatSingleNodeRuntime {
             },
             executePipeline: async (context) => {
               if (
-                (params.compaction || params.splitVcpResponses) &&
                 pipeline.agent.parameters?.contextCompression?.enabled &&
                 pipeline.agent.parameters?.contextCompression?.autoTrigger !==
                   false
@@ -696,14 +730,14 @@ export class ChatSingleNodeRuntime {
               await response.finalizeNode(...args);
               await owner.replaceOutput(args[0], [args[1]]);
             },
-            checkAndCompress: (index, detail) => {
-              if (params.compaction)
+            checkAndCompress: (index, detail, targetLeafId) => {
+              if (compaction.hasManagedCycle())
                 return Promise.resolve({
                   success: false,
                   failureReason: "not-needed" as const,
                 });
               const operation = upkeep
-                .checkAndCompress(index, detail)
+                .checkAndCompress(index, detail, undefined, targetLeafId)
                 .then((result) => {
                   publishIndex(index);
                   return result;
@@ -819,6 +853,8 @@ export class ChatSingleNodeRuntime {
             ...tools,
             compactContext: (throughNodeId, summary, callerSignal) =>
               compaction.commit(throughNodeId, summary, callerSignal),
+            adoptContextCompression: (tailId, callerSignal) =>
+              compaction.adoptReady(tailId, callerSignal),
             requestApproval,
             waitForContextCompression: async (id, callerSignal) => {
               const waited = await this.maintenance.waitForContextCompression(
@@ -851,6 +887,9 @@ export class ChatSingleNodeRuntime {
             logger,
           }
         );
+        if (result.status !== "cancelled")
+          await compaction.finish(result.nodeId, signal);
+        else compaction.cancel();
         await Promise.allSettled(background);
         await tools.flush();
         await flush();
@@ -875,6 +914,9 @@ export class ChatSingleNodeRuntime {
       flush,
       dispose,
       async drainMaintenance() {
+        const ids = owner.snapshot.nodeIds;
+        const tailId = ids[ids.length - 1] ?? owner.snapshot.assistantNodeId;
+        await compaction.finish(tailId, signal);
         await Promise.allSettled(background);
       },
       async generateTopic() {

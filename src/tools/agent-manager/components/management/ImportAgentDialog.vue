@@ -540,6 +540,7 @@ const handleCancel = () => {
                   </template>
                 </p>
                 <LlmModelSelector
+                  :clearable="false"
                   :model-value="`${resolvedAgents[index].finalProfileId}:${resolvedAgents[index].finalModelId}`"
                   :capabilities="{ embedding: false, rerank: false }"
                   @update:model-value="

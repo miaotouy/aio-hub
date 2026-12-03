@@ -48,6 +48,10 @@ import { vcpToolMediaPath } from "../../shared/vcp/tool-media";
 import { projectMessagePresentation } from "../../tools/llm-chat/utils/messagePresentation";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
+import {
+  DEFAULT_CONTEXT_COMPRESSION_PROMPT,
+  CONTINUE_CONTEXT_COMPRESSION_PROMPT,
+} from "../../shared/chat/llm";
 import type {
   ContextKnowledgePort,
   ContextKnowledgeRequest,
@@ -71,6 +75,8 @@ let nonStreamReply: string;
 let wireChatReply: (() => Promise<string>) | undefined;
 let imageReply: ((request: WireRequest) => Promise<string>) | undefined;
 let maintenanceReply: (() => Promise<string>) | undefined;
+let summaryChunkGate: (() => Promise<void>) | undefined;
+let summaryFinishReason: string | null;
 let asrReply: (() => Promise<string>) | undefined;
 const frame = (
   id: string,
@@ -78,6 +84,19 @@ const frame = (
   finish_reason: string | null = null
 ) =>
   `data: ${JSON.stringify({ id, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+const isSummaryRequest = (request: WireRequest) => {
+  if (request.body?.kind !== "json") return false;
+  const messages = Object(request.body.value).messages;
+  const instruction = Array.isArray(messages)
+    ? messages[messages.length - 1]?.content
+    : "";
+  return (
+    typeof instruction === "string" &&
+    (instruction === DEFAULT_CONTEXT_COMPRESSION_PROMPT ||
+      instruction === CONTINUE_CONTEXT_COMPRESSION_PROMPT ||
+      /^(?:SUMMARY |Summarize )/.test(instruction))
+  );
+};
 const send: LlmTransport["send"] = async (request, options) => {
   requests.push(request);
   options.observer?.onRequest?.({
@@ -91,9 +110,32 @@ const send: LlmTransport["send"] = async (request, options) => {
     "content-type": streaming ? "text/event-stream" : "application/json",
   };
   const payload = streaming
-    ? frames(options)
+    ? isSummaryRequest(request)
+      ? (async function* () {
+          const text = maintenanceReply
+            ? await maintenanceReply()
+            : nonStreamReply;
+          const middle = Math.floor(text.length / 2);
+          yield frame("summary", { content: text.slice(0, middle) });
+          await summaryChunkGate?.();
+          yield frame(
+            "summary",
+            { content: text.slice(middle) },
+            summaryFinishReason
+          );
+          if (summaryFinishReason === null) return;
+          yield `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`;
+          yield "data: [DONE]\n\n";
+        })()
+      : frames(options)
     : (async function* () {
-        if ((request.url.includes("/images/") || request.url.endsWith("/responses") || (request.body?.kind === "json" && Object(request.body.value).model === "picture")) && imageReply) {
+        if (
+          (request.url.includes("/images/") ||
+            request.url.endsWith("/responses") ||
+            (request.body?.kind === "json" &&
+              Object(request.body.value).model === "picture")) &&
+          imageReply
+        ) {
           yield await imageReply(request);
           return;
         }
@@ -101,7 +143,10 @@ const send: LlmTransport["send"] = async (request, options) => {
           yield JSON.stringify({ text: await asrReply() });
           return;
         }
-        if (wireChatReply) { yield await wireChatReply(); return; }
+        if (wireChatReply) {
+          yield await wireChatReply();
+          return;
+        }
         yield JSON.stringify({
           choices: [
             {
@@ -210,6 +255,8 @@ beforeEach(async () => {
   wireChatReply = undefined;
   imageReply = undefined;
   maintenanceReply = undefined;
+  summaryChunkGate = undefined;
+  summaryFinishReason = "stop";
   frames = async function* () {
     yield frame("chatcmpl-answer", { content: "answer" });
     yield "data: [DONE]\n\n";
@@ -1254,90 +1301,319 @@ it("publishes generated titles through the generation owner without overwriting 
   ]);
 });
 
-it("persists assistant-role compression summaries without claiming historical nodes as streamed outputs", async () => {
-  const backend = runtime.backend!;
-  const saved = (await backend.sessions.get("session"))!;
-  const doc = { ...saved.index, ...saved.detail };
-  doc.nodes.root.childrenIds = ["u0"];
-  doc.nodes.u0 = {
-    id: "u0",
-    parentId: "root",
-    childrenIds: ["a0"],
-    role: "user",
-    content: textMessageParts("Earlier question"),
-    status: "complete",
-  };
-  doc.nodes.a0 = {
-    id: "a0",
-    parentId: "u0",
-    childrenIds: ["user"],
-    role: "assistant",
-    content: textMessageParts("Earlier answer"),
-    status: "complete",
-  };
-  doc.nodes.user.parentId = "a0";
-  await backend.sessions.save({
-    operationId: crypto.randomUUID(),
-    expectedRevision: saved.index.repositoryRevision!,
-    session: doc,
-  });
+it.each(["complete", "error"] as const)(
+  "persists ready assistant-role compression summaries when the main reply ends with %s",
+  async (outcome) => {
+    const backend = runtime.backend!;
+    const saved = (await backend.sessions.get("session"))!;
+    const doc = { ...saved.index, ...saved.detail };
+    doc.nodes.root.childrenIds = ["u0"];
+    doc.nodes.u0 = {
+      id: "u0",
+      parentId: "root",
+      childrenIds: ["a0"],
+      role: "user",
+      content: textMessageParts("Earlier question"),
+      status: "complete",
+    };
+    doc.nodes.a0 = {
+      id: "a0",
+      parentId: "u0",
+      childrenIds: ["user"],
+      role: "assistant",
+      content: textMessageParts("Earlier answer with evidence. ".repeat(200)),
+      status: "complete",
+    };
+    doc.nodes.user.parentId = "a0";
+    await backend.sessions.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: saved.index.repositoryRevision!,
+      session: doc,
+    });
+    const agent = (await backend.agents.get("agent"))!;
+    agent.parameters!.contextCompression = {
+      enabled: true,
+      triggerMode: "count",
+      countUnit: "user-turn",
+      countThreshold: 1,
+      minHistoryCount: 1,
+      protectRecentCount: 1,
+      compressCount: 1,
+      summaryRole: "assistant",
+      summaryPrompt: "SUMMARY {context}",
+    };
+    await backend.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    const { owner, executor, pipeline } = await scope();
+    owner.session.activeLeafId = "answer";
+    nonStreamReply = "Earlier summary";
+    frames = async function* () {
+      await vi.waitFor(() =>
+        expect(
+          runtime.chatMaintenance!.getAutomaticCompressions("session")
+        ).toEqual(
+          expect.arrayContaining([expect.objectContaining({ phase: "ready" })])
+        )
+      );
+      if (outcome === "error")
+        throw Object.assign(new Error("context_length_exceeded"), {
+          code: 400,
+        });
+      yield frame("chatcmpl-response", { content: "Current reply" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const params = {
+      session: owner.session,
+      assistantNode: owner.session.nodes.answer,
+      currentPathToUserNode: executionNodes.getNodePath(owner.session, "user"),
+      abortController: owner.abortController,
+      agentConfig: {
+        profileId: "profile",
+        modelId: "model",
+        parameters: pipeline.agent.parameters ?? {},
+      },
+      executionAgent: pipeline.agent,
+      effectiveUserProfile: null,
+      splitVcpResponses: false,
+    };
+    if (outcome === "complete") {
+      await executor.execute(params);
+      await executor.drainMaintenance();
+    } else {
+      const result = await executor.orchestrate({
+        ...params,
+        pathToUserNode: params.currentPathToUserNode,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      });
+      expect(result.status).toBe("error");
+    }
+    const summary = Object.values(owner.session.nodes).find(
+      (node) => node.metadata?.isCompressionNode
+    );
+    expect(summary).toMatchObject({
+      role: "assistant",
+      parentId: "user",
+      childrenIds: ["answer"],
+    });
+    expect(owner.snapshot.nodeIds).toEqual(["answer"]);
+    if (outcome === "complete") await owner.finish("completed");
+    expect(
+      await runtime.callLogs!.speedDetail({
+        range: { from: 0, to: Date.now() + 1000 },
+        selection: { kind: "task", id: owner.receipt.id },
+      })
+    ).toMatchObject({
+      calls: expect.arrayContaining(
+        [{ purpose: "chat" }, { purpose: "context-compress" }].map((call) =>
+          expect.objectContaining(call)
+        )
+      ),
+    });
+    const final = (await backend.sessions.get("session"))!.detail;
+    expect(getMessageText(final.nodes[summary!.id])).toContain(
+      "Earlier summary"
+    );
+    expect(final.nodes.answer.parentId).toBe(summary!.id);
+    if (outcome === "complete")
+      expect(final.nodes.answer.content).toMatchObject([
+        { type: "text", text: "Current reply" },
+      ]);
+  }
+);
+
+it.each([false, true])(
+  "checks completed replies for compression when no asynchronous cycle ran, VCP=%s",
+  async (vcp) => {
+    const backend = runtime.backend!;
+    if (vcp) {
+      const config = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        config.profiles.map((profile) => ({
+          ...profile,
+          type: "vcp" as const,
+          toolHandling: {
+            callConsumer: "upstream" as const,
+            upstreamProtocol: "vcp-text" as const,
+            aioDistributedExposure: "complete" as const,
+          },
+        })),
+        config.revision
+      );
+    }
+    const agent = (await backend.agents.get("agent"))!;
+    await backend.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent: {
+        ...agent,
+        parameters: {
+          ...agent.parameters,
+          contextCompression: {
+            enabled: true,
+            triggerMode: "count",
+            countThreshold: 1,
+            minHistoryCount: 1,
+            protectRecentCount: 1,
+            compressCount: 1,
+          },
+        },
+      },
+    });
+    await editSession((saved) => {
+      saved.nodes.user.childrenIds.push("other-branch");
+      saved.nodes["other-branch"] = {
+        id: "other-branch",
+        parentId: "user",
+        childrenIds: [],
+        role: "assistant",
+        status: "complete",
+        content: textMessageParts("Other branch evidence"),
+      };
+    });
+    const { owner, executor, execute } = await scope(vcp);
+    const readingLeaf = owner.session.activeLeafId;
+    await execute();
+    await executor.drainMaintenance();
+    expect(
+      runtime.chatMaintenance!.getAutomaticCompressions("session")
+    ).toEqual([
+      expect.objectContaining({
+        status: "completed",
+        result: expect.objectContaining({ success: true }),
+      }),
+    ]);
+    expect(
+      Object.values(owner.session.nodes).filter(
+        (node) => node.metadata?.isCompressionNode
+      )
+    ).toHaveLength(1);
+    expect(requests.filter(isSummaryRequest)).toHaveLength(1);
+    expect(owner.session.nodes["other-branch"].parentId).toBe("user");
+    expect(owner.session.activeLeafId).toBe(readingLeaf);
+  }
+);
+
+it("continues native tool work during summary generation and adopts only the captured prefix", async () => {
+  const { backend, invoke } = await prepareCompactionFixture("native");
   const agent = (await backend.agents.get("agent"))!;
   agent.parameters!.contextCompression = {
     enabled: true,
+    autoTrigger: true,
     triggerMode: "count",
-    countUnit: "user-turn",
-    countThreshold: 1,
+    countThreshold: 2,
     minHistoryCount: 1,
-    protectRecentCount: 1,
-    compressCount: 1,
-    summaryRole: "assistant",
-    summaryPrompt: "SUMMARY {context}",
+    summaryMaxTokens: 128,
   };
   await backend.agents.save({
     operationId: crypto.randomUUID(),
     expectedRevision: agent.repositoryRevision!,
     agent,
   });
-  const { owner, executor, execute } = await scope();
-  owner.session.activeLeafId = "answer";
-  nonStreamReply = "Earlier summary";
+  const release = deferred<string>();
+  maintenanceReply = () => release.promise;
+  let round = 0;
   frames = async function* () {
-    yield frame(
-      "chatcmpl-response",
-      { content: requests.length === 1 ? "Current reply" : "Earlier summary" },
-      "stop"
-    );
+    round++;
+    if (round <= 2) {
+      if (round === 2) {
+        await vi.waitFor(() =>
+          expect(
+            runtime.chatMaintenance!.getAutomaticCompressions("session")
+          ).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ phase: "summarizing" }),
+            ])
+          )
+        );
+      }
+      const body = requests.filter((request) => request.streaming).slice(-1)[0]
+        .body as {
+        kind: "json";
+        value: { tools: { function: { name: string } }[] };
+      };
+      const name = body.value.tools.find((tool) =>
+        tool.function.name.startsWith("compact-fixture__read")
+      )!.function.name;
+      yield frame(
+        "call-" + round,
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "evidence-" + round,
+              type: "function",
+              function: { name, arguments: "{}" },
+            },
+          ],
+        },
+        "tool_calls"
+      );
+      if (round === 2) {
+        release.resolve(
+          "First evidence read. Continue with the latest result."
+        );
+        await vi.waitFor(() =>
+          expect(
+            runtime.chatMaintenance!.getAutomaticCompressions("session")
+          ).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ phase: "ready" }),
+            ])
+          )
+        );
+      }
+    } else {
+      yield frame(
+        "done",
+        { content: "Completed using the latest evidence" },
+        "stop"
+      );
+    }
     yield "data: [DONE]\n\n";
   };
-  await execute();
-  await executor.drainMaintenance();
-  const summary = Object.values(owner.session.nodes).find(
-    (node) => node.metadata?.isCompressionNode
-  );
-  expect(summary).toMatchObject({
-    content: textMessageParts("Earlier summary"),
-    role: "assistant",
-    parentId: "a0",
-    childrenIds: ["user"],
-  });
-  expect(owner.snapshot.nodeIds).toEqual(["answer"]);
-  await owner.finish("completed");
-  expect(
-    await runtime.callLogs!.speedDetail({
-      range: { from: 0, to: Date.now() + 1000 },
-      selection: { kind: "task", id: owner.receipt.id },
-    })
-  ).toMatchObject({
-    calls: [{ purpose: "chat" }, { purpose: "context-compress" }],
-  });
-  const final = (await backend.sessions.get("session"))!.detail;
-  expect(final.nodes[summary!.id].content).toMatchObject([
-    { type: "text", text: "Earlier summary" },
-  ]);
-  expect(final.nodes.user.parentId).toBe(summary!.id);
-  expect(final.nodes.answer.content).toMatchObject([
-    { type: "text", text: "Current reply" },
-  ]);
+  const { owner, executor, pipeline } = await scope();
+  try {
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes.answer,
+        pathToUserNode: [owner.session.nodes.user],
+        agentConfig: {
+          profileId: "profile",
+          modelId: "model",
+          parameters: pipeline.agent.parameters ?? {},
+        },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      },
+      async () => "approved"
+    );
+    expect(result.status, String(result.error)).toBe("complete");
+    expect(round).toBe(3);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    const final = JSON.stringify(
+      requests.filter((request) => request.streaming).slice(-1)[0].body
+    );
+    expect(final).toContain("First evidence read");
+    expect(final).not.toContain("evidence-1");
+    expect(final).toContain("evidence-2");
+    expect(
+      runtime.chatMaintenance!.getAutomaticCompressions("session")
+    ).toEqual([
+      expect.objectContaining({
+        status: "completed",
+        result: expect.objectContaining({ success: true }),
+      }),
+    ]);
+  } finally {
+    release.resolve("Released fixture");
+  }
 });
 
 it("registers all upstream VCP tool and assistant segments before their stream offsets and finalization", async () => {
@@ -6140,7 +6416,11 @@ const compressions = createChatCompressionClient({
     return reply.result as ChatCompressionRpc[M]["result"];
   },
 });
-async function heldCompression(activeLeafId?: string) {
+async function heldCompression(
+  activeLeafId?: string,
+  modelOverride?: { profileId: string; modelId: string },
+  summaryModel?: { profileId: string; modelId: string }
+) {
   const agent = (await runtime.backend!.agents.get("agent"))!;
   await runtime.backend!.agents.save({
     operationId: crypto.randomUUID(),
@@ -6155,6 +6435,7 @@ async function heldCompression(activeLeafId?: string) {
           summaryPrompt: "Summarize {context}",
           protectRecentCount: 1,
           compressCount: 1,
+          ...(summaryModel && { summaryModel }),
         },
       },
     },
@@ -6171,12 +6452,46 @@ async function heldCompression(activeLeafId?: string) {
     sessionId: "session",
     expectedSessionRevision: saved.index.repositoryRevision!,
     agent: { id: "agent" },
+    ...(modelOverride && { modelOverride }),
     ...(activeLeafId ? { activeLeafId } : { targetNodeId: "user" }),
   };
   const task = await compressions.submit(command);
   await entered.promise;
   return { task, command, release };
 }
+it.each([false, true])(
+  "uses the click-time model override for manual compression unless a summary model is fixed: %s",
+  async (fixed) => {
+    const config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      config.profiles.map((profile) => ({
+        ...profile,
+        models: [
+          ...profile.models,
+          { ...profile.models[0], id: "temporary" },
+          { ...profile.models[0], id: "summary" },
+        ],
+      })),
+      config.revision
+    );
+    const { release } = await heldCompression(
+      undefined,
+      { profileId: "profile", modelId: "temporary" },
+      fixed ? { profileId: "profile", modelId: "summary" } : undefined
+    );
+    try {
+      expect(requests[0].body).toMatchObject({
+        kind: "json",
+        value: { model: fixed ? "summary" : "temporary" },
+      });
+      release.resolve("Saved task summary");
+      await compressionStatus("completed");
+    } finally {
+      release.resolve("Released fixture");
+    }
+  }
+);
+
 async function compressionStatus(status: string) {
   await expect
     .poll(async () => (await compressions.list("session"))[0]?.status, {
@@ -6185,6 +6500,46 @@ async function compressionStatus(status: string) {
     .toBe(status);
   return (await compressions.list("session"))[0];
 }
+it("preserves the user profile template when rebuilding manual summary material", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: [
+        {
+          id: "persona-template",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          type: "user_profile",
+          content: textMessageParts("User background: {{persona}}"),
+          status: "complete",
+        },
+        ...agent.presetMessages!,
+      ],
+      parameters: {
+        ...agent.parameters,
+        contextCompression: { enabled: true, autoTrigger: false },
+      },
+    },
+  });
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  await compressions.submit({
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    agent: { id: "agent" },
+    targetNodeId: "user",
+  });
+  await compressionStatus("completed");
+  expect(requests).toHaveLength(1);
+  expect(JSON.stringify(requests[0].body)).toContain(
+    "User background: Persona context"
+  );
+  expect(JSON.stringify(requests[0].body)).toContain("Saved history");
+});
 it.each(["summary", "prepare"] as const)(
   "shows public compression failure details from %s and keeps the source",
   async (stage) => {
@@ -6379,9 +6734,20 @@ it("owns public manual compression across receipt replay and new accepted questi
   ).toMatchObject([{ type: "text", text: "Committed shared summary" }]);
   expect(requests).toHaveLength(2);
 });
-it("cancels accepted manual compression without saving a late summary", async () => {
+it("cancels accepted manual compression without saving partial or late streamed summary text", async () => {
   const before = (await runtime.backend!.sessions.get("session"))!.contentHash;
+  const entered = deferred<void>(),
+    remaining = deferred<void>();
+  summaryChunkGate = () => {
+    entered.resolve();
+    return remaining.promise;
+  };
   const { task, release } = await heldCompression();
+  release.resolve("Partial summary still being streamed");
+  await entered.promise;
+  expect((await runtime.backend!.sessions.get("session"))!.contentHash).toBe(
+    before
+  );
   expect(await compressions.cancel(task.id)).toMatchObject({
     status: "cancelled",
     result: { failureReason: "cancelled" },
@@ -6392,7 +6758,7 @@ it("cancels accepted manual compression without saving a late summary", async ()
       AbortSignal.timeout(3000)
     );
   } finally {
-    release.resolve("Late summary");
+    remaining.resolve();
   }
   expect((await runtime.backend!.sessions.get("session"))!.contentHash).toBe(
     before
@@ -6401,6 +6767,22 @@ it("cancels accepted manual compression without saving a late summary", async ()
     status: "cancelled",
   });
 });
+it.each(["length", null])(
+  "preserves source history when a streamed summary ends with %s",
+  async (reason) => {
+    summaryFinishReason = reason;
+    const before = (await runtime.backend!.sessions.get("session"))!
+      .contentHash;
+    const { release } = await heldCompression();
+    release.resolve("Incomplete summary");
+    expect(await compressionStatus("failed")).toMatchObject({
+      result: { success: false },
+    });
+    expect((await runtime.backend!.sessions.get("session"))!.contentHash).toBe(
+      before
+    );
+  }
+);
 it("commits manual compression alongside concurrent token statistics and preserves the accepted count", async () => {
   const { release } = await heldCompression();
   await editSession((saved) => {

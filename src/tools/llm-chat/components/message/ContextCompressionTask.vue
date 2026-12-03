@@ -9,11 +9,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ cancel: [] }>();
 const expanded = ref(false);
-const statusLabel = computed(
-  () =>
-    ({ running: "正在压缩…", cancelled: "已取消", failed: "压缩失败" })[
-      props.task.status
-    ]
+const statusLabel = computed(() =>
+  props.task.status === "running" && props.task.phase === "ready"
+    ? "摘要已就绪"
+    : props.task.status === "running" && props.task.phase === "summarizing"
+      ? "后台整理中…"
+      : { running: "正在压缩…", cancelled: "已取消", failed: "压缩失败" }[
+          props.task.status
+        ]
 );
 </script>
 
@@ -53,7 +56,11 @@ const statusLabel = computed(
     <p v-if="expanded" class="task-detail">
       {{
         task.status === "running"
-          ? "正在生成摘要，新消息将在摘要完成后继续请求。"
+          ? task.phase === "ready"
+            ? "摘要将在下一次模型请求前接入。"
+            : task.phase === "summarizing"
+              ? "正在后台生成摘要，当前任务继续执行。"
+              : "正在整理上下文，完成后继续请求。"
           : task.status === "cancelled"
             ? "压缩已取消，继续使用原始上下文。"
             : task.error || "压缩失败，继续使用原始上下文，可重新发起压缩。"

@@ -9,17 +9,13 @@ import {
   compressionCoveredIds,
   effectiveChatHistory,
 } from "../../shared/chat/effective-history";
-import { buildEffectiveParameters } from "../../shared/chat/parameter-config";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { executionNodes } from "./execution-nodes";
 import { insertCompressionCheckpoint } from "./execution/compression-checkpoint";
 import { nativeReplayTokenText } from "./execution/native-tools";
-import { insertRuntimeContext } from "./context-utils/runtime-context";
 import {
-  CONTINUATION_SUMMARY_PROMPT,
   ContextCompacted,
   CompactionUserHandoff,
-  preparedChatMessages,
   type ChatInputUsage,
 } from "./execution/agent-compaction";
 import type { SingleNodeExecuteParams } from "./execution/types";
@@ -28,6 +24,15 @@ import { groupCompressionMessages } from "../../shared/chat/context-compression-
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import {
+  buildCompressionSummaryRequest,
+  completeSummary,
+} from "./execution/compression-summary";
+import { compressionSourceVersion } from "./execution/summary-material";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
+import { awaitWithSignal } from "../../shared/async/await-with-signal";
+import { createModuleLogger } from "../logging";
+import type { ChatCompressionSnapshot } from "../../shared/runtime/chat-compression";
 import { resolveCompressionTokenThreshold } from "../../shared/chat/context-compression-threshold";
 
 /** One compaction cycle belongs to one accepted generation, including cancellation and saves. */
@@ -38,7 +43,18 @@ export function createAgentCompactionRuntime({
   claimUserHandoff,
   persist,
   runCompression,
+  registerBackground,
+  withCommit,
 }: {
+  registerBackground?(
+    count: number,
+    ids: ReadonlySet<string>,
+    cancel: () => void
+  ): {
+    update(patch: Partial<ChatCompressionSnapshot>): unknown;
+    release(): void;
+  };
+  withCommit?<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T>;
   owner: ChatGenerationSessionScope;
   pipeline: ChatPipelineScope;
   sendSummary(request: LlmRequestOptions): Promise<LlmResponse>;
@@ -49,7 +65,33 @@ export function createAgentCompactionRuntime({
     operation: (signal: AbortSignal) => Promise<T>
   ): Promise<T>;
 }) {
-  let reminded = false;
+  const logger = createModuleLogger("backend/chat/async-compaction");
+  type Candidate = {
+    through: string;
+    selected: ChatMessageNode[];
+    versions: string[];
+    controller: AbortController;
+    promise: Promise<void>;
+    inputTokens: number;
+    summary?: string;
+    view?: ReturnType<NonNullable<typeof registerBackground>>;
+  };
+  let candidate: Candidate | undefined;
+  let lastAttempt = "";
+  let retryAtTokens = 0;
+  let managed = false;
+  let lastTailId: string | undefined;
+  const cancelCandidate = () => {
+    const pending = candidate;
+    if (!pending) return;
+    candidate = undefined;
+    pending.controller.abort();
+    pending.view?.update({
+      status: "cancelled",
+      result: { success: false, failureReason: "cancelled" },
+    });
+    pending.view?.release();
+  };
   const config = pipeline.agent.parameters?.contextCompression;
   const modelId = owner.snapshot.binding.modelId;
   const countTokens = async (text: string) =>
@@ -62,7 +104,9 @@ export function createAgentCompactionRuntime({
   const commit = async (
     throughNodeId: string,
     summary: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    captured?: Candidate,
+    tailId?: string
   ) => {
     signal.throwIfAborted();
     if (!config?.enabled || !summary.trim())
@@ -75,9 +119,17 @@ export function createAgentCompactionRuntime({
       boundary.status !== "complete"
     )
       throw new Error("请等待本批工具完成后整理上下文。");
-    const selected = effectiveChatHistory(path).filter(
-      (node) => !!node.parentId
-    );
+    const selected =
+      captured?.selected ??
+      effectiveChatHistory(path).filter((node) => !!node.parentId);
+    const matches = () =>
+      !captured ||
+      selected.every(
+        (node, i) =>
+          compressionSourceVersion(owner.session.nodes[node.id]) ===
+          captured.versions[i]
+      );
+    if (!matches()) return null;
     if (!selected.length) throw new Error("当前没有可整理的历史。");
     const latestUser = [...path]
       .reverse()
@@ -135,11 +187,28 @@ export function createAgentCompactionRuntime({
     ]);
     const before = originalCounts.reduce((sum, item) => sum + item.count, 0);
     signal.throwIfAborted();
+    if (captured && tokens >= before) {
+      retryAtTokens = captured.inputTokens + (tokens - before) + 1;
+      return null;
+    }
+    if (captured && !matches()) return null;
     if (tokens >= before)
       throw new Error("交接仍然过长，请精简已完成工作的细节后重新整理上下文。");
     const draft = JSON.parse(
       JSON.stringify(owner.session)
     ) as ChatSessionDetail;
+    const currentTail = tailId ?? lastTailId;
+    const branchPath = currentTail
+      ? executionNodes.getNodePath(owner.session, currentTail)
+      : [];
+    const cutIndex = branchPath.findIndex((node) => node.id === throughNodeId);
+    if (captured && cutIndex < 0) return null;
+    const successorId =
+      cutIndex >= 0
+        ? branchPath[cutIndex + 1]?.id
+        : owner.session.nodes[throughNodeId].childrenIds.find(
+            (id) => id === currentTail
+          );
     const node = executionNodes.createNode({
       role: config.summaryRole ?? "system",
       content,
@@ -147,6 +216,7 @@ export function createAgentCompactionRuntime({
       status: "complete",
       metadata: {
         isCompressionNode: true,
+        ...(currentTail ? { compressionBranch: { successorId } } : {}),
         compressedNodeIds: compressionCoveredIds(selected),
         compressionTimestamp: Date.now(),
         originalTokenCount: before,
@@ -172,13 +242,209 @@ export function createAgentCompactionRuntime({
       } else owner.session.nodes[id] = incoming;
     }
     owner.session.activeLeafId = draft.activeLeafId;
-    reminded = false;
+    lastAttempt = "";
+    retryAtTokens = 0;
     return owner.session.nodes[node.id];
+  };
+
+  const adoptReady = async (tailId: string, signal: AbortSignal) => {
+    lastTailId = tailId;
+    const ready = candidate;
+    if (!ready?.summary || ready.controller.signal.aborted) return null;
+    // Clear before entering the write lock, so no late completion can publish twice.
+    candidate = undefined;
+    const adopt = async (commitSignal: AbortSignal) => {
+      const combined = AbortSignal.any([
+        signal,
+        commitSignal,
+        ready.controller.signal,
+      ]);
+      ready.view?.update({ phase: "committing" });
+      try {
+        const node = await commit(
+          ready.through,
+          ready.summary!,
+          combined,
+          ready,
+          tailId
+        );
+        ready.view?.update({
+          status: "completed",
+          sessionRevision: owner.snapshot.sessionRevision,
+          result: node
+            ? { success: true, messageCount: ready.selected.length }
+            : { success: false, failureReason: "not-needed" },
+        });
+        return node?.id ?? null;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const changed =
+          (error as { code?: string })?.code === "COMPRESSION_SOURCE_CHANGED";
+        ready.view?.update({
+          status: changed
+            ? "completed"
+            : combined.aborted
+              ? "cancelled"
+              : "failed",
+          result: {
+            success: false,
+            failureReason: changed
+              ? "not-needed"
+              : combined.aborted
+                ? "cancelled"
+                : "request-failed",
+          },
+        });
+        logger.warn("异步摘要已跳过", error);
+        return null;
+      }
+    };
+    try {
+      return await (withCommit ? withCommit(adopt) : adopt(signal));
+    } catch (error) {
+      ready.view?.update({
+        status:
+          signal.aborted || ready.controller.signal.aborted
+            ? "cancelled"
+            : "failed",
+        result: {
+          success: false,
+          failureReason:
+            signal.aborted || ready.controller.signal.aborted
+              ? "cancelled"
+              : "request-failed",
+        },
+      });
+      if (signal.aborted) throw error;
+      logger.warn("异步摘要提交已跳过", error);
+      return null;
+    } finally {
+      ready.view?.release();
+    }
+  };
+
+  const selectedHistory = (params: SingleNodeExecuteParams) => {
+    const parentId = params.assistantNode?.parentId;
+    const path = parentId
+      ? executionNodes.getNodePath(owner.session, parentId)
+      : params.currentPathToUserNode;
+    let end = path.length;
+    while (end > 0) {
+      const node = path[end - 1];
+      if (
+        node.status === "complete" &&
+        !(
+          node.role === "assistant" && node.metadata?.toolCallsRequested?.length
+        )
+      )
+        break;
+      end--;
+    }
+    return effectiveChatHistory(path.slice(0, end)).filter(
+      (node) => !!node.parentId
+    );
+  };
+
+  const summaryRequest = (
+    params: SingleNodeExecuteParams,
+    context: PipelineContext,
+    selected: ChatMessageNode[],
+    signal: AbortSignal
+  ) =>
+    buildCompressionSummaryRequest({
+      pipeline,
+      config: config!,
+      selected,
+      binding: owner.snapshot.binding,
+      currentBinding: owner.snapshot.binding,
+      index: context.index,
+      detail: structuredClone(owner.session),
+      parameters: pipeline.agent.parameters,
+      signal,
+      previousSummary: selected.find((node) => node.metadata?.isCompressionNode)
+        ? getMessageText(
+            selected.find((node) => node.metadata?.isCompressionNode)!
+          )
+        : undefined,
+      snapshot: {
+        messages: structuredClone(context.messages),
+        nativeTools: params.nativeTools && structuredClone(params.nativeTools),
+        isVcpTextChannel: params.splitVcpResponses,
+      },
+    });
+
+  const startCandidate = (
+    params: SingleNodeExecuteParams,
+    context: PipelineContext,
+    inputTokens: number
+  ) => {
+    if (candidate) return;
+    const selected = structuredClone(selectedHistory(params));
+    const through = selected[selected.length - 1]?.id;
+    if (!through) return;
+    const versions = selected.map(compressionSourceVersion);
+    const signature = JSON.stringify(versions);
+    if (lastAttempt === signature) return;
+    lastAttempt = signature;
+    managed = true;
+    const controller = new AbortController();
+    const combined = AbortSignal.any([
+      params.abortController.signal,
+      controller.signal,
+    ]);
+    const pending: Candidate = {
+      through,
+      selected,
+      versions,
+      controller,
+      promise: Promise.resolve(),
+      inputTokens,
+    };
+    candidate = pending;
+    pending.view = registerBackground?.(
+      selected.length,
+      new Set(selected.map((node) => node.id)),
+      () => {
+        pending.controller.abort();
+        if (candidate === pending) cancelCandidate();
+      }
+    );
+    // Capture now; all later preparation works on isolated input.
+    const request = summaryRequest(params, context, selected, combined);
+    pending.promise = (async () => {
+      try {
+        const response = await awaitWithSignal(
+          sendSummary(await request),
+          combined
+        );
+        combined.throwIfAborted();
+        if (candidate !== pending) return;
+        pending.summary = completeSummary(response);
+        pending.view?.update({ phase: "ready" });
+      } catch (error) {
+        if (candidate === pending) candidate = undefined;
+        pending.view?.update({
+          status: combined.aborted ? "cancelled" : "failed",
+          result: {
+            success: false,
+            failureReason: combined.aborted ? "cancelled" : "request-failed",
+          },
+          error: combined.aborted
+            ? undefined
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        });
+        pending.view?.release();
+        if (!combined.aborted) logger.warn("后台上下文整理未完成", error);
+      }
+    })();
   };
 
   const beforeLimit =
     (params: SingleNodeExecuteParams) =>
     async (context: PipelineContext, usage: ChatInputUsage) => {
+      lastTailId = params.assistantNode?.id ?? lastTailId;
       const model = pipeline.profile.models.find(
         (entry) => entry.id === modelId
       );
@@ -194,148 +460,125 @@ export function createAgentCompactionRuntime({
         Math.max(1, (model?.tokenLimits?.contextLength ?? usage.limit) - output)
       );
       const threshold = resolveCompressionTokenThreshold(config, usage.limit);
-      // 百分比随有效上下文预算变化；预留输出空间后仍须能生成交接。
-      // 旧固定数配置保留原有的 85% 容量保护线。
       const hard = Math.min(
         threshold,
         config?.tokenThresholdMode === "percentage"
           ? limit
           : Math.floor(limit * 0.85)
       );
-      const soft = Math.min(hard, Math.floor(limit * 0.65));
+      const soft = Math.min(Math.floor(hard * 0.8), Math.floor(limit * 0.65));
       context.sharedData.set("compactionBudget", {
         limit,
         tokens: usage.tokens,
         threshold: hard,
       });
+      if (!config?.enabled || config.autoTrigger === false) return;
       const count = groupCompressionMessages(
         effectiveChatHistory(params.currentPathToUserNode).filter(
           (node) => !!node.parentId && !node.metadata?.isCompressionNode
         ),
-        config?.countUnit ?? "message"
+        config.countUnit ?? "message"
       ).length;
       const countTriggered =
-        (config?.triggerMode === "count" || config?.triggerMode === "both") &&
+        (config.triggerMode === "count" || config.triggerMode === "both") &&
         count > (config.countThreshold ?? 50) &&
         count >= (config.minHistoryCount ?? 15);
-      if (usage.tokens < hard && !countTriggered && !params.forceCompaction) {
-        if (params.compaction && !reminded && usage.tokens >= soft) {
-          const reminder = `上下文容量提醒：本轮组装估算 ${usage.tokens} Token，可用输入约 ${limit} Token（模型容量与智能体预算）。请在合适的工作边界独占调用 context_compact，交接后将自动继续当前任务。`;
-          const message = {
-            role: "user" as const,
-            content: reminder,
-            sourceType: "anchor_injection" as const,
-            sourceId: "context-compaction-reminder",
-          };
-          if (usage.tokens + (await countTokens(reminder)) <= limit) {
-            if (insertRuntimeContext(context, message, true))
-              reminded = true;
-          }
-        }
+      if (usage.tokens < hard && !params.forceCompaction) {
+        // Mixed native turns are owned locally. Hosted VCP receipts can omit server evidence,
+        // so those paths retain the complete-batch interruption and summary flow.
+        const localTurn =
+          !params.splitVcpResponses ||
+          (params.nativeTools &&
+            !params.currentPathToUserNode.some(
+              (node) =>
+                node.metadata?.hostedVcpBatches?.length ||
+                node.metadata?.vcpResponse
+            ));
+        if (
+          localTurn &&
+          (usage.tokens >= soft ||
+            (countTriggered && usage.tokens >= retryAtTokens))
+        )
+          startCandidate(params, context, usage.tokens);
         return;
       }
       if (await claimUserHandoff()) throw new CompactionUserHandoff();
       params.abortController.signal.throwIfAborted();
-      if (usage.tokens > limit)
-        throw new ContextDependencyError(
-          "本批结果已超出可用于生成交接的上下文容量。结果已保留，请手动压缩历史或缩小输入后继续。"
+      const pending = candidate;
+      if (pending) {
+        const latestBoundary = selectedHistory(params).slice(-1)[0]?.id;
+        await awaitWithSignal(pending.promise, params.abortController.signal);
+        const adoptedId = await adoptReady(
+          lastTailId ?? pending.through,
+          params.abortController.signal
         );
+        if (adoptedId)
+          throw new ContextCompacted(
+            adoptedId,
+            latestBoundary === pending.through
+          );
+      }
       if (params.automaticCompactionAttempted)
         throw new ContextDependencyError(
           "整理后上下文仍接近容量上限，请进一步压缩历史或缩小输入后继续。"
         );
-      const boundary =
-        params.currentPathToUserNode[params.currentPathToUserNode.length - 1];
+      const selected = selectedHistory(params);
+      const boundary = selected[selected.length - 1];
       if (!boundary) return;
       const summary = await runCompression(
-        params.currentPathToUserNode.length,
+        selected.length,
         async (compressionSignal) => {
           const requestSignal = AbortSignal.any([
             params.abortController.signal,
             compressionSignal,
           ]);
-          const messages = preparedChatMessages(context);
-          if (params.splitVcpResponses) {
-            const marker = "[[VCPToolUse=Forbidden]]";
-            const first = messages[0];
-            // VCP consumes only the marker; preserve the existing message prefix.
-            if (first?.role === "system") {
-              if (typeof first.content === "string") first.content += marker;
-              else {
-                const textIndex = first.content.findIndex(
-                  (part) => part.type === "text"
-                );
-                first.content = first.content.map((part, index) =>
-                  index === textIndex && part.type === "text"
-                    ? { ...part, text: part.text + marker }
-                    : part
-                );
-                if (textIndex < 0)
-                  first.content.push({ type: "text", text: marker });
-              }
-            } else messages.unshift({ role: "system", content: marker });
-          }
-          const request: LlmRequestOptions = {
-            ...buildEffectiveParameters(pipeline.agent.parameters ?? {}),
-            profileId: owner.snapshot.binding.profileId,
-            modelId,
-            messages: [
-              ...messages,
-              { role: "user", content: CONTINUATION_SUMMARY_PROMPT },
-            ],
-            tools: params.nativeTools?.declarations,
-            managedNativeTools: params.nativeTools?.adapterId,
-            disableManagedToolCalls: true,
-            omitNativeToolParameters: !params.nativeTools,
-            toolChoice: "none",
-            maxTokens: config?.summaryMaxTokens ?? 4096,
-            maxCompletionTokens: config?.summaryMaxTokens ?? 4096,
-            stream: false,
-            signal: requestSignal,
-            timeout: pipeline.settings.requestSettings.timeout,
-            inspectorContext: {
-              toolName: "llm-chat",
-              sessionId: owner.session.id,
-              purpose: "context-compress",
-            },
-          };
-          const instructionTokens = await countTokens(
-            CONTINUATION_SUMMARY_PROMPT
+          const request = await summaryRequest(
+            params,
+            context,
+            selected,
+            requestSignal
           );
-          if (usage.tokens + instructionTokens > limit)
-            throw new ContextDependencyError(
-              "当前上下文已放不下交接请求，请手动压缩历史后继续。"
-            );
-          const response = await sendSummary(request);
+          const response = await awaitWithSignal(
+            sendSummary(request),
+            requestSignal
+          );
           requestSignal.throwIfAborted();
-          if (
-            !response.content?.trim() ||
-            response.toolCalls?.length ||
-            response.refusal ||
-            ["length", "max_tokens", "content_filter"].includes(
-              response.finishReason ?? ""
-            )
-          )
-            throw new ContextDependencyError(
-              "上下文交接未完整生成，历史已保留，请重试或手动压缩。"
-            );
-          return commit(boundary.id, response.content, requestSignal);
+          return commit(
+            boundary.id,
+            completeSummary(response),
+            requestSignal,
+            undefined,
+            lastTailId
+          );
         }
       );
-      throw new ContextCompacted(summary.id);
+      if (summary) throw new ContextCompacted(summary.id);
     };
 
   return {
-    commit: (throughNodeId: string, summary: string, signal: AbortSignal) =>
-      runCompression(
+    commit: (throughNodeId: string, summary: string, signal: AbortSignal) => {
+      cancelCandidate();
+      return runCompression(
         executionNodes.getNodePath(owner.session, throughNodeId).length,
-        (compressionSignal) =>
-          commit(
+        async (compressionSignal) => {
+          const node = await commit(
             throughNodeId,
             summary,
             AbortSignal.any([signal, compressionSignal])
-          )
-      ),
+          );
+          if (!node)
+            throw new Error("摘要覆盖的历史已变化，请重新整理上下文。");
+          return node;
+        }
+      );
+    },
     beforeLimit,
+    adoptReady,
+    hasManagedCycle: () => managed,
+    cancel: cancelCandidate,
+    finish: async (tailId: string, signal: AbortSignal) => {
+      if (candidate?.summary) await adoptReady(tailId, signal);
+      cancelCandidate();
+    },
   };
 }

@@ -229,6 +229,7 @@
           <div class="channel-item">
             <span class="channel-index">{{ index + 1 }}</span>
             <LlmModelSelector
+              :clearable="false"
               :model-value="`${channel.profileId}:${channel.modelId}`"
               :capabilities="modelCapabilities"
               :disabled="store.isTranslating"

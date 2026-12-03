@@ -837,7 +837,9 @@ export const useMessageInputStore = defineStore(
       try {
         const result = await manualCompress(
           fullSession.index,
-          fullSession.detail
+          fullSession.detail,
+          undefined,
+          temporaryModel.value ? { ...temporaryModel.value } : undefined
         );
         if (result.success) {
           customMessage.success(

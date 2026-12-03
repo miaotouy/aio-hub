@@ -1,0 +1,311 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ChatPipelineScope } from "../pipeline-runtime";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../shared/chat/session";
+import type {
+  LlmParameters,
+  ContextCompressionConfig,
+} from "../../../shared/chat/llm";
+import {
+  DEFAULT_CONTEXT_COMPRESSION_PROMPT,
+  CONTINUE_CONTEXT_COMPRESSION_PROMPT,
+  contextCompressionPromptFormat,
+  stripDefaultContextCompressionPrompts,
+} from "../../../shared/chat/llm";
+import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/types";
+import { getMessageText } from "../../../shared/chat/content";
+import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
+import { buildEffectiveParameters } from "../../../shared/chat/parameter-config";
+import { resolveChatInputBudget } from "../../../shared/chat/request-budget";
+import { requestText } from "../../../shared/chat/request-content";
+import { ContextDependencyError } from "../../../shared/chat/context-errors";
+import { preparedChatMessages } from "./agent-compaction";
+import { captureSummaryMaterial, markSummaryTail } from "./summary-material";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
+import type { SingleNodeExecuteParams } from "./types";
+import { nativeReplayTokenText } from "./native-tools";
+import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
+import { awaitWithSignal } from "../../../shared/async/await-with-signal";
+
+export type SummaryBinding = { profileId: string; modelId: string };
+export interface SummaryAssemblyInput {
+  binding: SummaryBinding;
+  selected: ChatMessageNode[];
+  index: ChatSessionIndex;
+  detail: ChatSessionDetail;
+  parameters?: LlmParameters;
+  signal: AbortSignal;
+}
+export interface SummaryAssemblyResult {
+  messages: PipelineContext["messages"];
+  nativeTools?: SingleNodeExecuteParams["nativeTools"];
+  isVcpTextChannel?: boolean;
+}
+
+/** The one entry for manual, background and capacity summaries. */
+export async function buildCompressionSummaryRequest(
+  input: SummaryAssemblyInput & {
+    pipeline: ChatPipelineScope;
+    config: ContextCompressionConfig;
+    currentBinding: SummaryBinding;
+    snapshot?: SummaryAssemblyResult;
+    previousSummary?: string;
+  }
+): Promise<LlmRequestOptions> {
+  const { pipeline, signal } = input;
+  const config = stripDefaultContextCompressionPrompts(input.config)!;
+  const binding = config.summaryModel ?? input.binding;
+  const key = input.previousSummary ? "continueSummaryPrompt" : "summaryPrompt";
+  const template = config[key]?.trim()
+    ? config[key]!
+    : input.previousSummary
+      ? CONTINUE_CONTEXT_COMPRESSION_PROMPT
+      : DEFAULT_CONTEXT_COMPRESSION_PROMPT;
+  const legacy = contextCompressionPromptFormat(config, key) === "legacy";
+  const materialText = input.selected
+    .filter((node) => !node.metadata?.isCompressionNode)
+    .map((node, index) => {
+      const role =
+        node.role === "user"
+          ? `👤 ${node.metadata?.userProfileName ?? "用户"}`
+          : node.role === "assistant"
+            ? `🤖 ${node.metadata?.agentName ?? "助手"}`
+            : node.role === "system"
+              ? "⚙️ 系统"
+              : node.role;
+      const separator = "─".repeat(40);
+      return `${separator}\n【${index + 1}】${role}\n${separator}\n${getMessageText(node)}${formatVirtualAttachments(node.virtualAttachments)}`;
+    })
+    .join("\n\n");
+  const instruction = legacy
+    ? template
+        .replace("{previous_summary}", input.previousSummary ?? "")
+        .replace("{context}", materialText)
+    : template;
+  let material: SummaryAssemblyResult | undefined;
+  const sameBinding =
+    binding.profileId === input.currentBinding.profileId &&
+    binding.modelId === input.currentBinding.modelId;
+  if (
+    !legacy &&
+    sameBinding &&
+    pipeline.profile.type !== "virtual" &&
+    input.snapshot
+  ) {
+    markSummaryTail(input.snapshot.messages);
+    const messages = captureSummaryMaterial(
+      input.snapshot.messages,
+      new Set(input.selected.map((node) => node.id))
+    );
+    const included = new Set<string>();
+    const collect = (message: PipelineContext["messages"][number]) => {
+      if (message.sourceType === "session_history") {
+        included.add(String(message.sourceId));
+        if (message.nativeToolExchange) {
+          const parent = input.detail.nodes[String(message.sourceId)]?.parentId;
+          if (parent) included.add(parent);
+        }
+      }
+      message._mergedSources?.forEach(collect);
+    };
+    messages?.forEach(collect);
+    // Directives still awaiting upstream expansion cannot be frozen locally.
+    const unresolved = messages?.some(
+      (message) =>
+        message.sourceType !== "session_history" &&
+        /\[\[[^\]]*(?:日记本|知识库|VCP元思考|AIMemo=True|VCPTimeLine)[^\]]*\]\]|<<[^>]*日记本[^>]*>>|《《[^》]*(?:日记本|知识库)[^》]*》》|\{\{[^}]*日记本[^}]*\}\}|【recall(?:::|】)/.test(
+          requestText(message)
+        )
+    );
+    if (
+      messages &&
+      !unresolved &&
+      input.selected.every((node) => included.has(node.id))
+    )
+      material = { ...input.snapshot, messages };
+  }
+  const rebuild = async () =>
+    pipeline.assembleCompression({ ...input, binding });
+  if (!legacy && !material) material = await rebuild();
+  const makeRequest = (
+    assembled?: SummaryAssemblyResult
+  ): LlmRequestOptions => {
+    const messages = legacy
+      ? []
+      : preparedChatMessages({
+          messages: assembled!.messages,
+        } as PipelineContext);
+    const targetProfile =
+      pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
+      pipeline.profile;
+    if (
+      assembled?.isVcpTextChannel ||
+      (targetProfile.id &&
+        resolveChannelToolHandling(targetProfile, pipeline.vcpWsUrl)
+          .isVcpTextChannel)
+    ) {
+      const marker = "[[VCPToolUse=Forbidden]]";
+      const first = messages[0];
+      if (first?.role === "system") {
+        if (typeof first.content === "string") first.content += marker;
+        else {
+          const index = first.content.findIndex((part) => part.type === "text");
+          if (index < 0) first.content.push({ type: "text", text: marker });
+          else
+            first.content = first.content.map((part, i) =>
+              i === index && part.type === "text"
+                ? { ...part, text: part.text + marker }
+                : part
+            );
+        }
+      } else messages.unshift({ role: "system", content: marker });
+    }
+    return {
+      ...buildEffectiveParameters(
+        input.parameters ?? pipeline.agent.parameters ?? {}
+      ),
+      ...binding,
+      messages: [...messages, { role: "user", content: instruction }],
+      tools: assembled?.nativeTools?.declarations,
+      managedNativeTools: assembled?.nativeTools?.adapterId,
+      disableManagedToolCalls: true,
+      omitNativeToolParameters: !assembled?.nativeTools,
+      toolChoice: "none",
+      stream: true,
+      // Adapters require a consumer to enable streaming; only the complete response is committed.
+      onStream: () => {},
+      streamOptions: { includeUsage: true },
+      thinkingEnabled: false,
+      thinkingBudget: undefined,
+      reasoningEffort: undefined,
+      includeThoughts: false,
+      signal,
+      temperature: config.summaryTemperature ?? 0.3,
+      maxTokens: config.summaryMaxTokens ?? 4096,
+      maxCompletionTokens: config.summaryMaxTokens ?? 4096,
+      timeout: pipeline.settings.requestSettings.timeout,
+      inspectorContext: {
+        toolName: "llm-chat",
+        sessionId: input.detail.id,
+        purpose: "context-compress",
+      },
+    };
+  };
+  const fits = async (
+    request: LlmRequestOptions,
+    assembled?: SummaryAssemblyResult
+  ) => {
+    const profile =
+      pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
+      pipeline.profile;
+    const model = profile.models.find((model) => model.id === binding.modelId);
+    const limit = Math.min(
+      resolveChatInputBudget(
+        model?.tokenLimits?.contextLength,
+        input.parameters?.contextManagement?.maxContextTokens
+      ),
+      Math.max(
+        1,
+        (model?.tokenLimits?.contextLength ?? Infinity) -
+          (config.summaryMaxTokens ?? 4096)
+      )
+    );
+    const calculator = pipeline.tokenPorts.getContextTokenCalculator();
+    if (pipeline.countCompressionInput) {
+      const inputs = assembled
+        ? [
+            ...assembled.messages.map((message) => ({
+              text: message.nativeToolExchange
+                ? nativeReplayTokenText(message.nativeToolExchange.messages)
+                : requestText(message),
+              attachments: message._attachments,
+            })),
+            { text: instruction },
+          ]
+        : (request.messages ?? []).map((message) => ({
+            text: requestText(message),
+          }));
+      if (
+        assembled &&
+        request.messages?.some((message) =>
+          requestText(message).includes("[[VCPToolUse=Forbidden]]")
+        )
+      )
+        inputs.push({ text: "[[VCPToolUse=Forbidden]]" });
+      if (request.tools?.length)
+        inputs.push({ text: JSON.stringify(request.tools) });
+      return (
+        (await pipeline.countCompressionInput(
+          binding,
+          inputs,
+          input.parameters ?? pipeline.agent.parameters,
+          signal
+        )) <= limit
+      );
+    }
+    const counts = assembled
+      ? await Promise.all([
+          ...assembled.messages.map((message) =>
+            pipeline.tokens.calculateMessageTokens(
+              message.nativeToolExchange
+                ? nativeReplayTokenText(message.nativeToolExchange.messages)
+                : requestText(message),
+              binding.modelId,
+              message._attachments
+            )
+          ),
+          calculator.calculateTokens(instruction, binding.modelId),
+        ])
+      : await Promise.all(
+          (request.messages ?? []).map((message) =>
+            calculator.calculateTokens(requestText(message), binding.modelId)
+          )
+        );
+    const declarations = request.tools?.length
+      ? (
+          await calculator.calculateTokens(
+            JSON.stringify(request.tools),
+            binding.modelId
+          )
+        ).count
+      : 0;
+    return (
+      counts.reduce((sum, count) => sum + count.count, declarations) <= limit
+    );
+  };
+  let request = makeRequest(material);
+  if (!(await awaitWithSignal(fits(request, material), signal))) {
+    if (!legacy) {
+      material = await rebuild();
+      request = makeRequest(material);
+    }
+    if (!(await awaitWithSignal(fits(request, material), signal)))
+      throw new ContextDependencyError(
+        "摘要输入超出模型容量，请缩小压缩范围或选择容量更大的摘要模型。"
+      );
+  }
+  signal.throwIfAborted();
+  return request;
+}
+
+export function completeSummary(response: LlmResponse): string {
+  if (!response.content?.trim())
+    throw new ContextDependencyError(
+      "摘要模型返回了空内容，请检查模型响应或更换摘要模型后重试。"
+    );
+  if (
+    response.toolCalls?.length ||
+    response.refusal ||
+    ["length", "max_tokens", "content_filter"].includes(
+      response.finishReason ?? ""
+    )
+  )
+    throw new ContextDependencyError(
+      "上下文交接未完整生成，历史已保留，请重试或手动压缩。"
+    );
+  return response.content;
+}

@@ -288,7 +288,9 @@ export function createInjectionAssembler({
         agentConfig.presetMessages || [],
         agentConfig.presetGroups || []
       );
-      const historyDisabled = isChatHistoryDisabled(agentConfig.presetMessages);
+      const historyDisabled =
+        context.purpose !== "compression" &&
+        isChatHistoryDisabled(agentConfig.presetMessages);
       if (historyDisabled) context.messages = historyWithoutPastTurns(context);
       const history = context.messages;
       const modelId = agentConfig.modelId;
@@ -534,19 +536,26 @@ export function createInjectionAssembler({
       ) =>
         text.includes("{{")
           ? runContextOperation(context, () =>
-              processMacros(macroProcessor, text, macroContext, {
-                silent: true,
-                onExecution:
-                  observe || context.traceProcessor
-                    ? (execution) => {
-                        observe?.(execution);
-                        if (!context.traceProcessor) return;
-                        const entries = macroExecutions.get(sourceId) ?? [];
-                        entries.push(execution);
-                        macroExecutions.set(sourceId, entries);
-                      }
-                    : undefined,
-              })
+              processMacros(
+                macroProcessor,
+                context.purpose === "compression"
+                  ? text.replace(toolContextSlots, "")
+                  : text,
+                macroContext,
+                {
+                  silent: true,
+                  onExecution:
+                    observe || context.traceProcessor
+                      ? (execution) => {
+                          observe?.(execution);
+                          if (!context.traceProcessor) return;
+                          const entries = macroExecutions.get(sourceId) ?? [];
+                          entries.push(execution);
+                          macroExecutions.set(sourceId, entries);
+                        }
+                      : undefined,
+                }
+              )
             )
           : text;
       for (const msg of activePresetMessages) {

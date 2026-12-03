@@ -334,7 +334,9 @@ describe("shared context compressor", () => {
       expect(summary.childrenIds).toEqual([
         count === 2 ? "u3" : unit ? "u2" : "a1",
       ]);
-      const prompt = mocks.sendRequest.mock.calls[0][0].messages[0].content;
+      const prompt = JSON.stringify(
+        mocks.sendRequest.mock.calls[0][0].messages
+      );
       for (const id of expected) expect(prompt).toContain(id);
     }
   );

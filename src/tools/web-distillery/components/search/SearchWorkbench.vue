@@ -294,9 +294,11 @@ async function openSource() {
   cursor: pointer;
   font: inherit;
 }
-.result-item:hover,
+.result-item:hover {
+  background: var(--hover-bg);
+}
 .result-item.selected {
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
 }
 .result-item.selected {
   box-shadow: inset 3px 0 var(--el-color-primary);

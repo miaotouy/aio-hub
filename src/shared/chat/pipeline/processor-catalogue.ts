@@ -41,7 +41,8 @@ export const BUILTIN_CONTEXT_PROCESSORS = {
   vcpContextProcessor: {
     id: "primary:vcp-context-processor",
     name: "VCP 记忆上下文",
-    description: "将组装完成的消息交给 VCP 记忆处理器。",
+    description:
+      "预设含日记本、知识库等记忆指令时，通过上下文桥调用 VCP 的 RAG 检索。",
     priority: 10100,
     defaultEnabled: true,
   },

@@ -116,6 +116,32 @@
           <div class="processor-description">
             {{ processor.description }}
           </div>
+          <div
+            v-if="
+              processor.id === BUILTIN_CONTEXT_PROCESSORS.vcpContextProcessor.id
+            "
+            class="processor-description"
+          >
+            <p>
+              此开关控制请求前的记忆处理。连接器需连接分布式端点、开启工具桥接，并加载
+              AIOContextBridge。当前使用 VCP
+              工具通道时会跳过本地桥，交由服务端处理。
+            </p>
+            <p>
+              检索参数沿用服务端 RAGDiaryPlugin
+              配置；日记本与检索修饰符填在智能体预设中。
+            </p>
+            <p role="status">{{ vcpMemoryStatus }}</p>
+            <el-button
+              link
+              type="primary"
+              @click="router.push('/vcp-connector')"
+              >连接与工具桥接设置</el-button
+            >
+            <el-button link type="primary" @click="showMemoryHelp = true"
+              >使用说明</el-button
+            >
+          </div>
         </div>
         <div class="processor-actions">
           <el-switch
@@ -128,11 +154,43 @@
         </div>
       </div>
     </VueDraggableNext>
+    <BaseDialog
+      v-model="showMemoryHelp"
+      title="VCP 记忆上下文"
+      width="600px"
+      height="auto"
+    >
+      <ol class="memory-help">
+        <li>在 VCP 服务端安装并启用 AIOContextBridge，然后重启 VCP。</li>
+        <li>
+          打开 VCP
+          连接器，连接模式选择分布式或完整模式并连接；在分布式节点中开启工具桥接，刷新清单。
+        </li>
+        <li>
+          确认桥接工具中包含 AIO
+          上下文桥接，在智能体预设中填写日记本或知识库占位符，例如
+          <code>《《工作日记本::RiverMemo::Time》》</code>。
+        </li>
+        <li>
+          聊天使用其他模型渠道时，本处理器先调用 VCP
+          展开记忆，再发送给对话模型。聊天走 VCP
+          工具通道时，记忆处理交由服务端。
+        </li>
+        <li>
+          日记检索参数在 VCP 服务端 RAGDiaryPlugin
+          中配置；桥接工具清单声明的设置在对应工具配置中调整。
+        </li>
+      </ol>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import BaseDialog from "@/components/common/BaseDialog.vue";
+import { useVcpRuntimeStore } from "@/tools/vcp-connector/stores/vcpRuntimeStore";
+import { toolCatalog } from "@/services/tool-catalog";
 import { VueDraggableNext } from "vue-draggable-next";
 import { useContextPipelineStore } from "@/tools/llm-chat/stores/contextPipelineStore";
 import {
@@ -153,6 +211,23 @@ const emit = defineEmits<{
 }>();
 
 const pipelineStore = useContextPipelineStore();
+const router = useRouter();
+const vcpRuntime = useVcpRuntimeStore();
+const showMemoryHelp = ref(false);
+const vcpMemoryStatus = computed(() => {
+  if (vcpRuntime.error)
+    return `VCP 状态读取失败：${vcpRuntime.error}。请打开连接器重试。`;
+  if (!vcpRuntime.snapshot) return "正在读取 VCP 连接状态…";
+  if (vcpRuntime.snapshot.endpoints.distributed !== "connected")
+    return "请在 VCP 连接器连接分布式端点。";
+  const bridge = toolCatalog.snapshot.value.find(
+    (tool) => tool.id === "vcp:AIOContextBridge"
+  );
+  return bridge?.enabled &&
+    bridge.methods.some((method) => method.name === "ResolveContext")
+    ? "上下文桥已就绪，发送含记忆指令的上下文时调用。"
+    : "请开启工具桥接并刷新清单，确认 AIOContextBridge 已启用。";
+});
 
 // 创建一个可用于拖拽的本地 ref
 const draggableProcessors = ref<ContextProcessorDescriptor[]>([

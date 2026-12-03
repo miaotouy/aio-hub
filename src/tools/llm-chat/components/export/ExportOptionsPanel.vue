@@ -151,6 +151,17 @@
           <span class="option-label">附件信息</span>
         </el-checkbox>
 
+        <el-checkbox
+          :model-value="format === 'backup' || includeReasoning"
+          @update:model-value="includeReasoning = !!$event"
+          class="option-checkbox"
+          :disabled="format === 'backup'"
+        >
+          <span class="option-label"
+            >思考内容{{ format === "backup" ? "（完整保留）" : "" }}</span
+          >
+        </el-checkbox>
+
         <el-checkbox v-model="includeErrors" class="option-checkbox">
           <span class="option-label">错误信息</span>
         </el-checkbox>
@@ -233,6 +244,9 @@ const includeTokenUsage = defineModel<boolean>("includeTokenUsage", {
   default: true,
 });
 const includeAttachments = defineModel<boolean>("includeAttachments", {
+  default: true,
+});
+const includeReasoning = defineModel<boolean>("includeReasoning", {
   default: true,
 });
 const includeErrors = defineModel<boolean>("includeErrors", { default: true });

@@ -121,6 +121,7 @@ function previewCommand(value: unknown): BranchPreviewCommand {
     "includeTokenUsage",
     "includeAttachments",
     "includeErrors",
+    "includeReasoning",
     "useContextPipeline",
   ];
   const o = value.options;

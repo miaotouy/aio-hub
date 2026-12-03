@@ -82,7 +82,11 @@ export function getMessageReasoning(message: MessageTextSource): string {
 }
 
 /** A readable export labels thinking in place; adjacent body pieces concatenate verbatim. */
-export function getReadableMessageContent(message: MessageTextSource): string {
+export function getReadableMessageContent(
+  message: MessageTextSource,
+  includeReasoning = true
+): string {
+  if (!includeReasoning) return getMessageText(message);
   const parts =
     typeof message.content === "string"
       ? legacyMessageParts(message.content, getMessageReasoning(message))

@@ -67,6 +67,7 @@
           v-model:include-token-usage="includeTokenUsage"
           v-model:include-attachments="includeAttachments"
           v-model:include-errors="includeErrors"
+          v-model:include-reasoning="includeReasoning"
           is-session
         />
 
@@ -156,6 +157,7 @@ const includeModelInfo = ref(true);
 const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
+const includeReasoning = ref(true);
 
 const exporting = ref(false);
 const errorHandler = createModuleErrorHandler("LlmChat/ExportSessionDialog");
@@ -216,6 +218,7 @@ watch(
     includeTokenUsage,
     includeAttachments,
     includeErrors,
+    includeReasoning,
   ],
   async (_value, _previous, onCleanup) => {
     previewError.value = "";
@@ -260,6 +263,7 @@ watch(
           includeTokenUsage: includeTokenUsage.value,
           includeAttachments: includeAttachments.value,
           includeErrors: includeErrors.value,
+          includeReasoning: includeReasoning.value,
         },
         exportedAt: new Date().toISOString(),
         timezone: getAppTimezone(),

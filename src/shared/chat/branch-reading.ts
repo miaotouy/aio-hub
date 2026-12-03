@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { getReadableMessageContent } from "./content";
+import {
+  filterSessionExportReasoning,
+  getBranchExportPath,
+} from "./export-content";
 import { portableSessionPart } from "./content";
 import {
   cloneVirtualAttachments,
@@ -22,6 +26,7 @@ import { filterExportMessages, filterSessionExportRoles } from "./export-roles";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
+import type { ProcessableMessage } from "./context";
 import type {
   SessionReadingOptions,
   SessionReadingPorts,
@@ -78,6 +83,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
     return content
       .map((part) => {
         if (part.type === "text") return part.text || "";
+        if (part.type === "reasoning")
+          return `\n\n**思考**\n\n${part.text || ""}\n\n**正文**\n\n`;
         if (part.type === "image_url") {
           return "\n> [图片占位符]\n";
         }
@@ -87,7 +94,25 @@ export function createBranchReader(ports: BranchReadingPorts) {
         return "";
       })
       .filter(Boolean)
-      .join("\n");
+      .join("");
+  };
+  const processedContent = (
+    msg: Pick<ProcessableMessage, "content" | "reasoningContent">,
+    includeReasoning = true
+  ) => {
+    const content =
+      Array.isArray(msg.content) && !includeReasoning
+        ? msg.content.filter((part) => part.type !== "reasoning")
+        : msg.content;
+    const hasReasoningParts =
+      Array.isArray(content) &&
+      content.some((part) => part.type === "reasoning");
+    return {
+      content,
+      ...(includeReasoning && !hasReasoningParts && msg.reasoningContent
+        ? { reasoningContent: msg.reasoningContent }
+        : {}),
+    };
   };
 
   const exportBranchAsMarkdown = async (
@@ -147,7 +172,10 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
         lines.push(`## ${roleMap[msg.role] || msg.role}`);
         lines.push("");
-        lines.push(formatProcessedContent(msg.content));
+        const exported = processedContent(msg, options.includeReasoning);
+        if (exported.reasoningContent)
+          lines.push(`**思考**\n\n${exported.reasoningContent}\n\n**正文**\n`);
+        lines.push(formatProcessedContent(exported.content));
         lines.push("");
         lines.push("---");
         lines.push("");
@@ -156,35 +184,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
       return lines.join("\n");
     }
 
-    // 构建从根节点到目标节点的路径
-    const path: ChatMessageNode[] = [];
-    let currentId: string | null = nodeId;
-
-    while (currentId !== null) {
-      const node: ChatMessageNode | undefined = detail.nodes?.[currentId];
-      if (!node) {
-        throw new Error("导出消息路径已变化，请重新选择消息");
-      }
-      path.unshift(node);
-      currentId = node.parentId;
-    }
-
-    // 收集所有被压缩隐藏的节点 ID
-    const hiddenNodeIds = new Set<string>();
-    path.forEach((node) => {
-      if (
-        node.metadata?.isCompressionNode &&
-        node.metadata.compressedNodeIds &&
-        node.isEnabled !== false
-      ) {
-        node.metadata.compressedNodeIds.forEach((id) => hiddenNodeIds.add(id));
-      }
-    });
-
-    // 过滤掉系统根节点和被压缩隐藏的节点
-    let messagePath = path.filter(
-      (node) => node.id !== detail.rootNodeId && !hiddenNodeIds.has(node.id)
-    );
+    let messagePath = getBranchExportPath(detail, nodeId);
 
     // 应用导出范围过滤
     if (options.range) {
@@ -259,7 +259,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### 系统提示${nameStr}`);
             lines.push("");
             lines.push(
-              getReadableMessageContent(node) +
+              getReadableMessageContent(node, options.includeReasoning) +
                 formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
@@ -273,7 +273,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### ${role}${nameStr}`);
             lines.push("");
             lines.push(
-              getReadableMessageContent(node) +
+              getReadableMessageContent(node, options.includeReasoning) +
                 formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
@@ -394,7 +394,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
       // 消息内容
       let messageContent =
-        getReadableMessageContent(node) +
+        getReadableMessageContent(node, options.includeReasoning) +
         formatVirtualAttachments(node.virtualAttachments);
       // 解析附件并替换占位符/追加内容
       if (
@@ -537,42 +537,14 @@ export function createBranchReader(ports: BranchReadingPorts) {
         messageCount: processedMessages.length,
         messages: processedMessages.map((msg) => ({
           role: msg.role,
-          content: msg.content,
+          ...processedContent(msg, options.includeReasoning),
           sourceType: msg.sourceType,
           sourceId: msg.sourceId,
         })),
       };
     }
 
-    // 构建从根节点到目标节点的路径
-    const path: ChatMessageNode[] = [];
-    let currentId: string | null = nodeId;
-
-    while (currentId !== null) {
-      const node: ChatMessageNode | undefined = detail.nodes?.[currentId];
-      if (!node) {
-        throw new Error("导出消息路径已变化，请重新选择消息");
-      }
-      path.unshift(node);
-      currentId = node.parentId;
-    }
-
-    // 收集所有被压缩隐藏的节点 ID
-    const hiddenNodeIds = new Set<string>();
-    path.forEach((node) => {
-      if (
-        node.metadata?.isCompressionNode &&
-        node.metadata.compressedNodeIds &&
-        node.isEnabled !== false
-      ) {
-        node.metadata.compressedNodeIds.forEach((id) => hiddenNodeIds.add(id));
-      }
-    });
-
-    // 过滤掉系统根节点和被压缩隐藏的节点
-    let messagePath = path.filter(
-      (node) => node.id !== detail.rootNodeId && !hiddenNodeIds.has(node.id)
-    );
+    let messagePath = getBranchExportPath(detail, nodeId);
 
     // 应用导出范围过滤
     if (options.range) {
@@ -632,7 +604,10 @@ export function createBranchReader(ports: BranchReadingPorts) {
           const msg: any = {
             role: node.role,
             name: node.name,
-            content: node.content,
+            content:
+              options.includeReasoning === false
+                ? node.content.filter((part) => part.type !== "reasoning")
+                : node.content,
             timestamp: node.timestamp,
           };
           return msg;
@@ -649,7 +624,10 @@ export function createBranchReader(ports: BranchReadingPorts) {
       const msg: any = {
         role: node.role,
         name: node.name,
-        content: node.content,
+        content:
+          options.includeReasoning === false
+            ? node.content.filter((part) => part.type !== "reasoning")
+            : node.content,
         timestamp: node.timestamp,
         isEnabled: node.isEnabled,
       };
@@ -786,10 +764,13 @@ export function createBranchReader(ports: BranchReadingPorts) {
     const rawBranchData = {
       index: portableSessionPart(index),
       detail: portableSessionPart(
-        filterSessionExportRoles(
-          detail,
-          options.roles,
-          new Set(Object.keys(finalNodes))
+        filterSessionExportReasoning(
+          filterSessionExportRoles(
+            detail,
+            options.roles,
+            new Set(Object.keys(finalNodes))
+          ),
+          options.includeReasoning
         )
       ),
     };

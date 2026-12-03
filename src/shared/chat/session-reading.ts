@@ -25,6 +25,7 @@ export interface SessionReadingOptions {
   includeTokenUsage?: boolean;
   includeAttachments?: boolean;
   includeErrors?: boolean;
+  includeReasoning?: boolean;
 }
 export interface ExportProfile {
   id: string;
@@ -229,7 +230,7 @@ export async function renderSessionMarkdownTree(
 
     // 添加消息内容（需要适当缩进和换行处理）
     const contentLines = (
-      getReadableMessageContent(node) +
+      getReadableMessageContent(node, options.includeReasoning) +
       formatVirtualAttachments(node.virtualAttachments)
     ).split("\n");
     contentLines.forEach((line, index) => {

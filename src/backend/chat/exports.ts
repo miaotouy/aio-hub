@@ -8,6 +8,7 @@ import {
   type ExportProfile,
 } from "../../shared/chat/session-reading";
 import { portableSessionPart } from "../../shared/chat/content";
+import { filterSessionExportReasoning } from "../../shared/chat/export-content";
 import {
   exportSessionAsBackupJson,
   SESSION_BACKUP_MAX_BYTES,
@@ -87,6 +88,7 @@ function command(value: unknown): SessionPreviewCommand {
     "includeTokenUsage",
     "includeAttachments",
     "includeErrors",
+    "includeReasoning",
   ];
   if (
     Object.keys(options).some((k) => !["roles", ...flags].includes(k)) ||
@@ -150,7 +152,10 @@ export class SessionExports {
     }
     const detail =
       input.format === "raw" || input.format === "json"
-        ? filterSessionExportRoles(saved.detail, input.options.roles)
+        ? filterSessionExportReasoning(
+            filterSessionExportRoles(saved.detail, input.options.roles),
+            input.options.includeReasoning
+          )
         : saved.detail;
     let content: string;
     if (input.format === "backup")

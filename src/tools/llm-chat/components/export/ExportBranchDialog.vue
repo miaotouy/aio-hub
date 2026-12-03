@@ -82,6 +82,7 @@
           v-model:include-token-usage="includeTokenUsage"
           v-model:include-attachments="includeAttachments"
           v-model:include-errors="includeErrors"
+          v-model:include-reasoning="includeReasoning"
           v-model:use-context-pipeline="useContextPipeline"
           :preset-count="presetCount"
           v-model:range="exportRange"
@@ -135,6 +136,7 @@ import type {
   BranchPreviewCommand,
   BranchPreviewResult,
 } from "@/shared/runtime/branch-exports";
+import { getBranchExportPath } from "@/shared/chat/export-content";
 import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
 import { ElButton, ElIcon } from "element-plus";
 import { Camera } from "lucide-vue-next";
@@ -146,7 +148,6 @@ import type {
   ChatSessionDetail,
   ChatSessionIndex,
 } from "../../../../shared/chat/session";
-import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
@@ -203,6 +204,7 @@ const includeModelInfo = ref(true);
 const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
+const includeReasoning = ref(true);
 const useContextPipeline = ref(false);
 
 // 导出范围 [开始, 结束] (1-based)
@@ -217,17 +219,12 @@ const storage = useChatStorageSeparated();
 // 计算路径中的所有参与节点
 const pathNodes = computed(() => {
   if (!props.session || !props.session.nodes || !props.messageId) return [];
-  const nodes: ChatMessageNode[] = [];
-  let currentId: string | null = props.messageId;
-  while (currentId !== null) {
-    const node: ChatMessageNode | undefined = props.session.nodes[currentId];
-    if (!node) break;
-    if (node.id !== props.session.rootNodeId) {
-      nodes.unshift(node);
-    }
-    currentId = node.parentId;
-  }
-  return nodes;
+  if (!props.session.nodes[props.messageId]) return [];
+  return getBranchExportPath(
+    props.session,
+    props.messageId,
+    exportFormat.value === "raw"
+  );
 });
 
 // 获取所有参与的智能体信息
@@ -341,6 +338,7 @@ watch(
     includeTokenUsage,
     includeAttachments,
     includeErrors,
+    includeReasoning,
     exportRange,
     useContextPipeline,
     () =>
@@ -413,6 +411,7 @@ watch(
           includeTokenUsage: includeTokenUsage.value,
           includeAttachments: includeAttachments.value,
           includeErrors: includeErrors.value,
+          includeReasoning: includeReasoning.value,
           range: [...exportRange.value],
           useContextPipeline: useContextPipeline.value,
         },

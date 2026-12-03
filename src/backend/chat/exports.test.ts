@@ -368,6 +368,35 @@ const branchArgs = (preview: BranchPreviewResult) => ({
   expectedDigest: preview.digest,
   destination: path.join(external, "branch.md"),
 });
+it("accepts reasoning selection over RPC for session and branch formats and preserves complete backups", async () => {
+  const doc = document();
+  doc.nodes.assistant.content.unshift({
+    id: "thought",
+    type: "reasoning",
+    text: "Export-only private thought",
+  });
+  await saveDocument(doc);
+  for (const format of ["markdown", "json", "raw", "backup"] as const) {
+    const input = await options(format);
+    input.options.includeReasoning = false;
+    const result = await preview(input);
+    expect(result.content).toContain("真实助手正文");
+    expect(result.content.includes("Export-only private thought")).toBe(
+      format === "backup"
+    );
+    if (format !== "backup") {
+      const branch = await branchOptions(format);
+      branch.options.includeReasoning = false;
+      const shown = await branchPreview(branch);
+      expect(shown.content).toContain("真实助手正文");
+      expect(shown.content).not.toContain("Export-only private thought");
+    }
+  }
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes.assistant
+      .content
+  ).toEqual(doc.nodes.assistant.content);
+});
 // Protects the public preview/save handoff: exact bytes, accepted lifetime, saved versions and durable receipt replay.
 it("exports saved branches in all formats, pins accepted previews across release, and replays the original receipt after restart", async () => {
   const before = await runtime.backend!.sessions.get("session");

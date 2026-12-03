@@ -50,6 +50,7 @@ const branchReader = () =>
       ).texts,
   });
 import { filterSessionExportRoles } from "./export-roles";
+import { getBranchExportPath } from "./export-content";
 
 const timestamp = "2026-09-01T08:00:00.000Z";
 const root = {
@@ -172,12 +173,10 @@ describe("导出消息角色筛选", () => {
     "预设消息沿用相同角色筛选（合并：%s）",
     async (mergePresetIntoMessages) => {
       const manager = branchReader();
-      const presets = roleNodes
-        .slice(0, 2)
-        .map((node) => ({
-          ...node,
-          content: textMessageParts("preset-" + node.role),
-        }));
+      const presets = roleNodes.slice(0, 2).map((node) => ({
+        ...node,
+        content: textMessageParts("preset-" + node.role),
+      }));
       const options = {
         roles: ["system"] as MessageRole[],
         mergePresetIntoMessages,
@@ -449,4 +448,156 @@ it("keeps thinking between body blocks in Markdown and reading JSON", async () =
     options
   );
   expect(json.messages[0].content).toEqual(content);
+});
+
+it("omits thinking from branch, preset, tree and raw exports while preserving body order and saved data", async () => {
+  const conversation = structuredClone(roleDetail);
+  const node = conversation.nodes["message-2"];
+  node.content = [
+    { id: "before", type: "text", text: "Before" },
+    { id: "thinking", type: "reasoning", text: "Private thought" },
+    { id: "after", type: "text", text: "After" },
+  ];
+  node.metadata = {
+    hostedVcpBatches: [{ afterParts: 2, calls: [], receiptChars: 0 }],
+    reasoningArtifacts: [
+      {
+        provider: "test",
+        kind: "test",
+        replayPolicy: "always",
+        payload: "Private thought",
+      },
+    ],
+  };
+  const original = structuredClone(conversation);
+  const options = {
+    includeReasoning: false,
+    includeAttachments: false,
+    mergePresetIntoMessages: false,
+  };
+  const reader = branchReader();
+  const markdown = await reader.exportBranchAsMarkdown(
+    index,
+    conversation,
+    "message-4",
+    true,
+    [node],
+    options
+  );
+  const json = await reader.exportBranchAsJson(
+    index,
+    conversation,
+    "message-4",
+    true,
+    [node],
+    options
+  );
+  const raw = reader.exportBranchAsRaw(
+    index,
+    conversation,
+    "message-4",
+    options
+  );
+  const tree = await renderSessionMarkdownTree(index, conversation, options, {
+    now: () => new Date(timestamp),
+    formatDateTime,
+    getProfileById: () => undefined,
+  });
+  for (const output of [markdown, JSON.stringify(json), raw, tree]) {
+    expect(output).toContain("Before");
+    expect(output).toContain("After");
+    expect(output).not.toContain("Private thought");
+  }
+  expect(
+    json.messages[2].content.map((part: { text: string }) => part.text)
+  ).toEqual(["Before", "After"]);
+  expect(json.presetMessages[0].content).toEqual(json.messages[2].content);
+  expect(
+    JSON.parse(raw).detail.nodes["message-2"].metadata.hostedVcpBatches[0]
+      .afterParts
+  ).toBe(1);
+  expect(conversation).toEqual(original);
+});
+
+it("applies the reasoning preference to pipeline text and structured content", async () => {
+  const reader = branchReader();
+  for (const includeReasoning of [true, false]) {
+    const options = {
+      includeReasoning,
+      useContextPipeline: true,
+      processedMessages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Answer" },
+            { type: "reasoning", text: "Block thought" },
+          ],
+          reasoningContent: "Block thought",
+        },
+        {
+          role: "assistant",
+          content: "Answer in a string",
+          reasoningContent: "Field thought",
+        },
+      ],
+    };
+    const json = await reader.exportBranchAsJson(
+      index,
+      roleDetail,
+      "message-4",
+      false,
+      [],
+      options
+    );
+    const markdown = await reader.exportBranchAsMarkdown(
+      index,
+      roleDetail,
+      "message-4",
+      false,
+      [],
+      options
+    );
+    for (const output of [JSON.stringify(json), markdown]) {
+      expect(output).toContain("Answer");
+      expect(output.includes("Block thought")).toBe(includeReasoning);
+      expect(output.includes("Field thought")).toBe(includeReasoning);
+    }
+  }
+});
+
+it("uses visible message numbering after compression for the selector and reading exports", async () => {
+  const conversation = structuredClone(roleDetail);
+  conversation.nodes["message-3"].metadata = {
+    isCompressionNode: true,
+    compressedNodeIds: ["message-0", "message-1", "message-2"],
+  };
+  const path = getBranchExportPath(conversation, "message-4");
+  expect(path.map((node) => node.id)).toEqual(["message-3", "message-4"]);
+  expect(getBranchExportPath(conversation, "message-4", true)).toHaveLength(5);
+  const options = {
+    range: [2, 2] as [number, number],
+    includeAttachments: false,
+  };
+  const reader = branchReader();
+  const json = await reader.exportBranchAsJson(
+    index,
+    conversation,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  const markdown = await reader.exportBranchAsMarkdown(
+    index,
+    conversation,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  expect(json.messages.map((node: ChatMessageNode) => node.content)).toEqual([
+    path[1].content,
+  ]);
+  expect(markdown).toContain("content-4");
+  expect(markdown).not.toContain("content-3");
 });

@@ -47,6 +47,7 @@ const props = defineProps<{
   model: LlmModelInfo | null;
   isEditing: boolean; // true 表示编辑现有模型，false 表示新增
   providerType?: string;
+  profileOptions?: import("@aiohub/llm-core").LlmExecutionProfile["options"];
   saveModel?: (model: LlmModelInfo) => Promise<void>;
 }>();
 
@@ -683,13 +684,14 @@ const customParametersJsonString = computed({
                 </div>
               </template>
               <p class="advanced-section-description">
-                通常使用渠道默认设置。服务商要求此模型使用其他协议或接口地址时，在这里单独设置。
+                聚合渠道按模型协议偏好选择服务商支持的接口。需要固定协议或专用地址时，在这里单独设置。
               </p>
               <el-form-item label="请求协议">
                 <ModelRoutingEditor
                   v-model="modelEditForm.routing"
                   :operations="routingOperations"
                   :provider-type="providerType"
+                  :profile-options="profileOptions"
                 />
               </el-form-item>
             </el-collapse-item>

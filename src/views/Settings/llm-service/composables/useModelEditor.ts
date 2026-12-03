@@ -20,6 +20,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
  */
 import { mergeDiscoveredModelRouting } from "@aiohub/llm-core";
 import { fetchModelsFromApi } from "@/llm-apis/model-fetcher";
+import { useModelMetadata } from "@/composables/useModelMetadata";
 import { customMessage } from "@/utils/customMessage";
 import type { Ref, ComputedRef } from "vue";
 import { getCurrentScope, onScopeDispose, ref, watch } from "vue";
@@ -45,6 +46,7 @@ export function useModelEditor(
   editForm: Ref<LlmProfile>,
   selectedProfile: ComputedRef<LlmProfile | null>
 ) {
+  const { loadRules, materializeModel } = useModelMetadata();
   // 模型编辑对话框状态
   const showModelDialog = ref(false);
   const editingModel = ref<LlmModelInfo | null>(null);
@@ -141,10 +143,15 @@ export function useModelEditor(
       }
 
       // A refresh may update only remote endpoint declarations. Keep the
-      // model's local capabilities and any manual/probe bindings untouched.
+      // model's local capabilities and bindings; materialize protocol preferences separately.
+      await loadRules();
+      if (epoch !== fetchEpoch) return;
       editForm.value.models = mergeFetchedRouteDeclarations(
         editForm.value.models,
         models
+      ).map(
+        (model) =>
+          materializeModel(model, { fields: ["protocolPreferences"] }).model
       );
       fetchedModels.value = models;
       fetchedRawResponse.value = rawResponse;

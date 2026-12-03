@@ -230,6 +230,7 @@ const MODEL_ROUTE_SOURCE_LABELS: Record<string, string> = {
   manual: "手动",
   probe: "探测",
   discovered: "发现",
+  "model-preference": "模型协议偏好",
   "profile-default": "渠道默认",
 };
 

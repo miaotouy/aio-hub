@@ -225,6 +225,13 @@
             </el-form-item>
           </el-collapse-item>
 
+          <el-collapse-item title="请求协议偏好" name="protocols">
+            <ProtocolPreferencesEditor
+              v-model="localConfig.properties!.protocolPreferences"
+              :operations="protocolOperations"
+            />
+          </el-collapse-item>
+
           <!-- JSON 兜底 -->
           <el-collapse-item title="高级：原始 JSON 编辑" name="json">
             <div class="json-editor-wrapper">
@@ -269,6 +276,9 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import MediaGenParamsEditor from "./MediaGenParamsEditor.vue";
+import ProtocolPreferencesEditor from "@/components/common/ProtocolPreferencesEditor.vue";
+import { OPERATION_LABELS } from "@/config/llm-routing";
+import type { LlmOperation } from "@aiohub/llm-core";
 
 interface Props {
   modelValue: Partial<ModelMetadataRule> | null;
@@ -301,6 +311,7 @@ const isDialogVisible = computed({
 
 // 使用 ref 维护本地状态，避免 computed 直接修改 props 导致的警告或同步延迟
 const localConfig = ref<Partial<ModelMetadataRule>>({});
+const protocolOperations = Object.keys(OPERATION_LABELS) as LlmOperation[];
 
 // 深度监听 props 变化并同步到本地
 watch(

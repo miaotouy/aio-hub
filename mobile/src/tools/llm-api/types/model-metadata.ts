@@ -21,6 +21,9 @@ export interface ModelMetadataProperties {
   /** 请求协议家族，仅在模型物化时写入 apiFamily。 */
   apiFamily?: import("./common").ModelApiFamily;
 
+  /** Ordered protocol preferences, materialized into model.routing.preferences. */
+  protocolPreferences?: import("@aiohub/llm-core").ModelProtocolPreferences;
+
   /** 分组名称 */
   group?: string;
 

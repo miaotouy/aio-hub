@@ -164,6 +164,17 @@ function validateModelRouting(
 
   const routing = value.routing;
   if (
+    routing.preferences !== undefined &&
+    (!isRecord(routing.preferences) ||
+      !Object.values(routing.preferences).every(
+        (items) =>
+          Array.isArray(items) &&
+          items.every((item) => typeof item === "string")
+      ))
+  ) {
+    return `渠道 ${profileId} 的模型协议偏好格式无效`;
+  }
+  if (
     routing.supportedEndpointTypes !== undefined &&
     (!Array.isArray(routing.supportedEndpointTypes) ||
       !routing.supportedEndpointTypes.every((item) => typeof item === "string"))

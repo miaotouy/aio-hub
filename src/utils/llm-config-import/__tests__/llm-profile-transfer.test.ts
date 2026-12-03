@@ -42,6 +42,7 @@ function profile(): LlmProfile {
         capabilities: { embedding: true },
         tokenLimits: { contextLength: 8192 },
         routing: {
+          preferences: { embedding: ["openai-embeddings"] },
           bindings: {
             embedding: {
               adapterId: "openai-embeddings",
@@ -57,6 +58,31 @@ function profile(): LlmProfile {
 }
 
 describe("LLM profile transfer bundle", () => {
+  it("rejects malformed preferences while retaining future protocol identifiers", () => {
+    const bundle = createLlmProfileBundle([profile()]);
+    const raw = JSON.parse(JSON.stringify(bundle));
+    raw.profiles[0].models[0].routing.preferences = {
+      embedding: ["future-adapter"],
+    };
+    const restored = parseLlmProfileBundle(raw);
+    expect(restored).toMatchObject({
+      recognized: true,
+      bundle: {
+        profiles: [
+          {
+            models: [
+              { routing: { preferences: { embedding: ["future-adapter"] } } },
+            ],
+          },
+        ],
+      },
+    });
+    raw.profiles[0].models[0].routing.preferences.embedding = "future-adapter";
+    expect(parseLlmProfileBundle(raw)).toMatchObject({
+      recognized: true,
+      error: expect.any(String),
+    });
+  });
   it("redacts credentials without mutating non-sensitive profile fields", () => {
     const source = profile();
     const bundle = createLlmProfileBundle([source], {
@@ -82,6 +108,7 @@ describe("LLM profile transfer bundle", () => {
       contextLength: 8192,
     });
     expect(bundle.profiles[0].models[0].routing).toEqual({
+      preferences: { embedding: ["openai-embeddings"] },
       bindings: {
         embedding: {
           adapterId: "openai-embeddings",

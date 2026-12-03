@@ -22,6 +22,7 @@ import {
 import type { ModelMetadataRule } from "@/types/model-metadata";
 import { chineseModelRules } from "../model-metadata-presets/models-chinese";
 import { materializeModelMetadata } from "@/utils/modelMetadataMaterialization";
+import { resolveModelExecution } from "@aiohub/llm-core";
 
 function makeRule(
   id: string,
@@ -41,6 +42,29 @@ function makeRule(
 }
 
 describe("model-metadata rule chain", () => {
+  it.each([
+    ["anthropic/claude-sonnet-4-5", "anthropic", "anthropic-messages"],
+    ["google/gemini-2.5-pro", "gemini", "gemini-generate-content"],
+    ["openai/gpt-5.1", "openai-response", "openai-responses"],
+    ["gpt-6", "openai-response", "openai-responses"],
+    ["o3-mini", "openai-response", "openai-responses"],
+  ])(
+    "materializes %s protocol preferences for declared aggregate routes",
+    (id, endpoint, adapterId) => {
+      const properties = getMatchedModelProperties(DEFAULT_METADATA_RULES, id);
+      const { model } = materializeModelMetadata(
+        { id, routing: { supportedEndpointTypes: ["openai", endpoint] } },
+        properties
+      );
+      expect(
+        resolveModelExecution({
+          profile: { type: "new-api" },
+          model,
+          operation: "chat",
+        })
+      ).toMatchObject({ adapterId, routeSource: "model-preference" });
+    }
+  );
   it("returns matching rules from low to high priority and merges in the same order", () => {
     const rules = [
       makeRule("provider-openai", 5, { group: "OpenAI" }),

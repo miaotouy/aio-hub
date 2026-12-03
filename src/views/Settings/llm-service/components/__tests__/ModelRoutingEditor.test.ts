@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import ModelRoutingEditor from "../ModelRoutingEditor.vue";
+import type { LlmModelRouting } from "@aiohub/llm-core";
 
 const stubs = {
   ElSelect: { template: "<div><slot /></div>" },
@@ -26,6 +27,51 @@ function stateOf(wrapper: ReturnType<typeof mountEditor>) {
 }
 
 describe("ModelRoutingEditor", () => {
+  it("uses the edited channel fallback when preferences cannot select a declared endpoint", () => {
+    const wrapper = mountEditor({
+      providerType: "new-api",
+      profileOptions: { routingDefaults: { chat: "openai-responses" } },
+    });
+    expect(stateOf(wrapper).effectiveExecution("chat")).toMatchObject({
+      adapterId: "openai-responses",
+      routeSource: "profile-default",
+    });
+  });
+  it("changes ordered preferences without replacing explicit bindings or discovered endpoints", async () => {
+    const routing: LlmModelRouting = {
+      bindings: {
+        chat: { adapterId: "openai-chat-completions", source: "manual" },
+      },
+      supportedEndpointTypes: ["openai", "anthropic"],
+    };
+    const wrapper = mountEditor({
+      providerType: "new-api",
+      modelValue: routing,
+    });
+    const state = stateOf(wrapper);
+    state.onPreferencesChange({
+      chat: ["anthropic-messages", "openai-chat-completions"],
+    });
+    const updated = wrapper.emitted(
+      "update:modelValue"
+    )![0][0] as LlmModelRouting;
+    expect(updated).toEqual({
+      ...routing,
+      preferences: { chat: ["anthropic-messages", "openai-chat-completions"] },
+    });
+    await wrapper.setProps({ modelValue: updated });
+    expect(state.effectiveExecution("chat").adapterId).toBe(
+      "openai-chat-completions"
+    );
+    state.clearBinding("chat");
+    await wrapper.setProps({
+      modelValue: wrapper.emitted("update:modelValue")![1][0] as LlmModelRouting,
+    });
+    expect(state.effectiveExecution("chat")).toMatchObject({
+      adapterId: "anthropic-messages",
+      routeSource: "model-preference",
+    });
+  });
   it("shows the channel default as the effective route when no routing exists", () => {
     const wrapper = mountEditor();
     const hint = wrapper.find(".route-hint").text();

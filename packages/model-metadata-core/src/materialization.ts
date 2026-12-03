@@ -25,6 +25,12 @@ export interface MaterializableModel {
   capabilities?: object;
   tokenLimits?: { contextLength?: number };
   mediaGenParams?: unknown;
+  routing?: {
+    preferences?: Partial<Record<string, string[]>>;
+    bindings?: object;
+    supportedEndpointTypes?: string[];
+    discoveredAt?: string;
+  };
   metadataBinding?: ModelMetadataBindingLike;
 }
 
@@ -38,6 +44,7 @@ export interface MaterializableMetadataProperties {
   capabilities?: object;
   contextLength?: number;
   mediaGenParams?: unknown;
+  protocolPreferences?: object;
 }
 
 export interface ModelMetadataFieldChange {
@@ -47,6 +54,8 @@ export interface ModelMetadataFieldChange {
 }
 
 export interface MaterializeModelMetadataOptions {
+  /** Limit an explicit refresh to selected metadata fields. */
+  fields?: readonly (keyof MaterializableMetadataProperties)[];
   mode?: ModelMetadataBindingMode;
   sourceId?: string;
   sourceRevision?: string;
@@ -125,7 +134,7 @@ export function materializeModelMetadata<
   TProperties extends MaterializableMetadataProperties,
 >(
   sourceModel: TModel,
-  properties: TProperties | undefined,
+  resolvedProperties: TProperties | undefined,
   options: MaterializeModelMetadataOptions = {}
 ): MaterializeModelMetadataResult<TModel> {
   const model = deepClone(sourceModel);
@@ -139,13 +148,21 @@ export function materializeModelMetadata<
     return { model, changes, binding };
   }
 
-  if (!properties) {
+  if (!resolvedProperties) {
     return {
       model,
       changes,
       binding: sourceModel.metadataBinding ?? { mode },
     };
   }
+
+  const properties: MaterializableMetadataProperties = options.fields
+    ? Object.fromEntries(
+        options.fields
+          .filter((key) => resolvedProperties[key] !== undefined)
+          .map((key) => [key, resolvedProperties[key]])
+      )
+    : resolvedProperties;
 
   const applyScalar = (
     path: "group" | "icon" | "description" | "tokenizerProfileId" | "apiFamily",
@@ -164,7 +181,29 @@ export function materializeModelMetadata<
   applyScalar("icon", properties.icon);
   applyScalar("description", properties.description);
   applyScalar("tokenizerProfileId", properties.tokenizer);
-  applyScalar("apiFamily", inferApiFamily(properties, model.provider));
+  if (!options.fields || options.fields.includes("apiFamily")) {
+    applyScalar("apiFamily", inferApiFamily(properties, model.provider));
+  }
+
+  for (const [operation, next] of Object.entries(
+    properties.protocolPreferences ?? {}
+  )) {
+    if (!Array.isArray(next) || !next.every((item) => typeof item === "string"))
+      continue;
+    const path = `routing.preferences.${operation}`;
+    const previous = model.routing?.preferences?.[operation];
+    if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
+      if (!valuesEqual(previous, next)) changes.push({ path, previous, next });
+      model.routing = {
+        ...model.routing,
+        preferences: {
+          ...model.routing?.preferences,
+          [operation]: deepClone(next),
+        },
+      };
+      managedPaths.add(path);
+    }
+  }
 
   if (properties.contextLength !== undefined) {
     const path = "tokenLimits.contextLength";
@@ -237,6 +276,7 @@ function readPath(target: unknown, path: string): unknown {
 }
 
 function valuesEqual(left: unknown, right: unknown): boolean {
+  if (left === undefined || right === undefined) return left === right;
   return stableFingerprint(left) === stableFingerprint(right);
 }
 

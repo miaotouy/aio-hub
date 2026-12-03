@@ -122,7 +122,10 @@ function mergeFetchedRouteDeclarations(
       existing.routing,
       fetched?.routing
     );
-    return routing === existing.routing ? existing : { ...existing, routing };
+    return materializeModel(
+      routing === existing.routing ? existing : { ...existing, routing },
+      { fields: ["protocolPreferences"] }
+    ).model;
   });
 }
 

@@ -1126,6 +1126,7 @@ const networkSettingSummary = computed(() => {
       :model="editingModel"
       :is-editing="isEditingModel"
       :provider-type="editForm.type"
+      :profile-options="editForm.options"
       @save="handleSaveModel"
     />
 

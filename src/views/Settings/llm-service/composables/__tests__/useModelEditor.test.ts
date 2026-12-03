@@ -6,6 +6,28 @@ const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/llm-apis/model-fetcher", () => ({
   fetchModelsFromApi: mocks.fetch,
 }));
+vi.mock("@/composables/useModelMetadata", async () => {
+  const { materializeModelMetadata } =
+    await import("@aiohub/model-metadata-core");
+  return {
+    useModelMetadata: () => ({
+      loadRules: async () => {},
+      materializeModel: (
+        model: LlmModelInfo,
+        options?: Parameters<typeof materializeModelMetadata>[2]
+      ) =>
+        materializeModelMetadata(
+          model,
+          {
+            group: "Rule group",
+            capabilities: { vision: true },
+            protocolPreferences: { chat: ["anthropic-messages"] },
+          },
+          options
+        ),
+    }),
+  };
+});
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
@@ -40,6 +62,37 @@ function openEditor() {
 }
 
 describe("model fetching during channel editing", () => {
+  it("adds protocol preferences on refresh while preserving saved capabilities and explicit routes", async () => {
+    const { draft, editor } = openEditor();
+    draft.value.models[0].capabilities = { vision: false };
+    draft.value.models[0].routing = {
+      bindings: {
+        chat: { adapterId: "openai-chat-completions", source: "manual" },
+      },
+    };
+    mocks.fetch.mockResolvedValue({
+      models: [
+        {
+          id: "existing",
+          name: "Existing",
+          routing: { supportedEndpointTypes: ["openai", "anthropic"] },
+        },
+      ],
+      rawResponse: {},
+    });
+    await editor.fetchModels();
+    expect(draft.value.models[0]).toMatchObject({
+      capabilities: { vision: false },
+      routing: {
+        bindings: {
+          chat: { adapterId: "openai-chat-completions", source: "manual" },
+        },
+        preferences: { chat: ["anthropic-messages"] },
+        supportedEndpointTypes: ["openai", "anthropic"],
+      },
+    });
+    expect(draft.value.models[0].group).toBeUndefined();
+  });
   it("uses the current draft endpoint instead of the previously saved channel", async () => {
     mocks.fetch.mockResolvedValue({
       models: [{ id: "found", name: "Found" }],

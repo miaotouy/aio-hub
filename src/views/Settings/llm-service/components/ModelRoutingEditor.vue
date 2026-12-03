@@ -25,14 +25,17 @@ import {
   type LlmOperation,
   type ModelRouteBinding,
   type ModelRouteSource,
+  type LlmExecutionProfile,
 } from "@aiohub/llm-core";
 import { getAdapterLabel, OPERATION_LABELS } from "@/config/llm-routing";
 import { Delete } from "@element-plus/icons-vue";
+import ProtocolPreferencesEditor from "@/components/common/ProtocolPreferencesEditor.vue";
 
 const props = defineProps<{
   modelValue?: LlmModelRouting;
   operations?: LlmOperation[];
   providerType?: string;
+  profileOptions?: LlmExecutionProfile["options"];
 }>();
 
 const emit = defineEmits<{
@@ -49,6 +52,7 @@ const SOURCE_LABELS: Readonly<Record<ModelRouteSource, string>> = {
   manual: "手动设置",
   probe: "检查结果",
   discovered: "服务商提供",
+  "model-preference": "模型协议偏好",
   "profile-default": "渠道默认",
 };
 
@@ -96,11 +100,15 @@ function clearBinding(operation: LlmOperation) {
   setBinding(operation, undefined);
 }
 
+function onPreferencesChange(preferences: LlmModelRouting["preferences"]) {
+  emit("update:modelValue", { ...props.modelValue, preferences });
+}
+
 function effectiveExecution(operation: LlmOperation) {
   if (!props.providerType) return null;
   try {
     return resolveModelExecution({
-      profile: { type: props.providerType },
+      profile: { type: props.providerType, options: props.profileOptions },
       model: { id: "", routing: props.modelValue },
       operation,
     });
@@ -113,7 +121,7 @@ function isRouteUnresolved(operation: LlmOperation): boolean {
   if (!props.providerType) return false;
   try {
     resolveModelExecution({
-      profile: { type: props.providerType },
+      profile: { type: props.providerType, options: props.profileOptions },
       model: { id: "", routing: props.modelValue },
       operation,
     });
@@ -159,7 +167,7 @@ function isRouteUnresolved(operation: LlmOperation): boolean {
         <el-select
           :model-value="bindingFor(operation)?.adapterId ?? ''"
           class="route-adapter-select"
-          placeholder="跟随渠道默认"
+          placeholder="自动选择"
           clearable
           :aria-label="`${OPERATION_LABELS[operation]}请求协议`"
           @update:model-value="
@@ -192,10 +200,10 @@ function isRouteUnresolved(operation: LlmOperation): boolean {
           link
           type="danger"
           :icon="Delete"
-          title="恢复渠道默认设置"
+          title="恢复自动选择"
           @click="clearBinding(operation)"
         >
-          恢复默认
+          自动选择
         </el-button>
       </div>
 
@@ -219,6 +227,11 @@ function isRouteUnresolved(operation: LlmOperation): boolean {
         </template>
       </div>
     </div>
+    <ProtocolPreferencesEditor
+      :model-value="modelValue?.preferences"
+      :operations="operations"
+      @update:model-value="onPreferencesChange"
+    />
   </div>
 </template>
 

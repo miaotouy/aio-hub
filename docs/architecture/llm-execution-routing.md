@@ -48,7 +48,7 @@ resolveModelExecution({ profile, model, operation });
 聚合渠道在 `PROVIDER_EXECUTION_DEFAULTS` 中标记 `aggregate: true`，并满足：
 
 1. **渠道级默认协议可配置**：`profile.options.routingDefaults`（`Partial<Record<LlmOperation, LlmAdapterId>>`）是用户配置的回退协议，优先级高于内置路由表。清空或未知 adapter 视为未设置，继续回退。
-2. **回退优先级**：模型 binding → 唯一发现端点 → 用户渠道默认（routingDefaults）→ 内置模型路由表（opencode-go）→ 渠道静态默认 → 否则抛出可恢复的 `UnresolvedModelRouteError`（禁止按模型名猜测协议）。
+2. **回退优先级**：模型 binding → 聚合渠道中模型偏好与服务商声明的交集 → 唯一发现端点 → 用户渠道默认（routingDefaults）→ 内置模型路由表（opencode-go）→ 渠道静态默认 → 否则抛出可恢复的 `UnresolvedModelRouteError`。运行时直接读取保存态偏好。
 3. **兼容视图重映射**：聚合渠道的 profile-default 路径会把 `effectiveProfile.type` 重映射为实际协议适配器的旧渠道类型（如 `openai-compatible` / `claude` / `openai-responses`），并在兼容视图的 `channelType` 保留原渠道身份供专用媒体接口使用；请求构建、参数过滤和鉴权头因此看到真实协议；旧渠道路径保持返回原 profile 不变。
 4. **桌面注册**：`src/llm-apis/adapters/index.ts` 与 `src/utils/llm-api-url.ts` 为聚合类型提供防御性的 OpenAI 兼容条目（运行时实际经过解析器重映射，不会命中）；模型列表解析通过共享聚合注册表识别所有聚合平台，以便 `/v1/models` 解析与 `supported_endpoint_types` 保留；渠道包白名单与 Probe 自动端点集合同步加入。
 5. **UI 提示**：模型列表对聚合渠道中无法解析对话协议的模型显示"待选协议"标签；路由编辑器显示"待选择/待探测"提示并引导选择或探测。Probe 服务对未解析模型返回"该模型尚未选择协议"的配置错误而不是猜测协议。
@@ -150,11 +150,16 @@ Phase 3 提供以下写入入口，全部只覆盖对应 operation 的 binding�
 ## 解析优先级
 
 1. `model.routing.bindings[operation]`。
-2. 模型声明的 `supportedEndpointTypes` 中，唯一可识别且与 operation 匹配的端点。
-3. 聚合渠道：用户配置的渠道默认（`profile.options.routingDefaults`）→ 内置模型路由表（`modelRoutes`，OpenCode Go）→ 渠道静态默认；旧渠道直接使用渠道静态默认。
-4. 全部缺失时，聚合渠道抛出 `UnresolvedModelRouteError`（可恢复配置错误，UI 标记"待选择/待探测"）；未知渠道没有默认映射时抛出可恢复的配置错误。
+2. 聚合渠道中，按 `model.routing.preferences[operation]` 顺序选择 `supportedEndpointTypes` 中已识别且兼容 operation 的协议，来源为 `model-preference`。
+3. 模型声明的 `supportedEndpointTypes` 中，唯一可识别且与 operation 匹配的端点。
+4. 聚合渠道：用户配置的渠道默认（`profile.options.routingDefaults`）→ 内置模型路由表（`modelRoutes`，OpenCode Go）→ 渠道静态默认；旧渠道直接使用渠道静态默认。
+5. 全部缺失时，聚合渠道抛出 `UnresolvedModelRouteError`（可恢复配置错误，UI 标记"待选择/待探测"）；未知渠道没有默认映射时抛出可恢复的配置错误。
 
-多个候选发现端点不会按模型名猜测；解析器回退渠道默认值。`UnresolvedModelRouteError` 与 `isAggregateChannelType()` 由 `@aiohub/llm-core` 导出，供 UI 与 Probe 服务复用。
+模型元数据规则通过 `protocolPreferences` 描述按操作排列的偏好。共享物化器逐操作写入 `routing.preferences`，沿用 fillMissing / followSource / manual 及手动编辑脱管语义。刷新列表保留本地绑定与偏好，并单独物化协议偏好；运行时读取模型快照。清空某操作偏好会保存空数组，继续使用唯一发现和渠道回退。偏好只选择当前渠道声明支持的协议；VCP 的 `preferModelProtocols: false` 跳过这一步，保留其 Chat 默认和既有显式绑定、发现行为。设计依据与实施记录见[协议偏好方案](../Plan/llm-model-protocol-preferences.md)。
+
+自动偏好选中其他协议时，共享解析器在临时执行视图中移除 `customEndpoints.chatCompletions`，让适配器使用所选协议的专用路径或默认路径；保存态渠道配置保持原值。偏好选中 Chat Completions 时继续使用渠道的 Chat 路径。显式模型绑定和旧渠道回退沿用现有端点语义。
+
+多个候选端点在缺少可用偏好时回退渠道默认值。`UnresolvedModelRouteError` 与 `isAggregateChannelType()` 由 `@aiohub/llm-core` 导出，供 UI 与 Probe 服务复用。
 
 ## 桌面调用点与行为快照
 

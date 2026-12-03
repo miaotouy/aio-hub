@@ -118,6 +118,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
   },
   vcp: {
     aggregate: true,
+    preferModelProtocols: false,
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
@@ -477,9 +478,9 @@ export function isAggregateChannelType(
 
 /**
  * Resolves the protocol adapter and compatibility profile used for one model
- * operation. The order is binding, uniquely-recognized discovery, then legacy
- * provider default. Ambiguous discoveries intentionally fall back to the
- * profile default instead of guessing from model identifiers.
+ * operation. Explicit bindings win, followed by model preferences intersected
+ * with an aggregate channel's declared endpoints, unique discovery and channel
+ * defaults. The runtime never infers protocol preferences from model names.
  */
 export function resolveModelExecution<
   TProfile extends LlmExecutionProfile,
@@ -493,6 +494,45 @@ export function resolveModelExecution<
     return resolveBoundExecution(profile, operation, binding);
   }
 
+  const defaults = options.providerDefaults ?? PROVIDER_EXECUTION_DEFAULTS;
+  const providerDefault = defaults[profile.type];
+  if (
+    providerDefault?.aggregate &&
+    providerDefault.preferModelProtocols !== false
+  ) {
+    const supported = new Set(
+      (model.routing?.supportedEndpointTypes ?? [])
+        .map((type) => resolveAdapterIdForEndpointType(type, operation))
+        .filter((adapter) => adapter !== undefined)
+    );
+    const preferences = model.routing?.preferences?.[operation];
+    const preferred = Array.isArray(preferences)
+      ? preferences.find((adapter) => supported.has(adapter))
+      : undefined;
+    if (preferred) {
+      const execution = resolveBoundExecution(profile, operation, {
+        adapterId: preferred,
+      });
+      // Native adapters accept chatCompletions for legacy direct-provider
+      // configs. An automatic protocol switch must use its own endpoint.
+      if (preferred !== "openai-chat-completions" && profile.customEndpoints) {
+        const customEndpoints = { ...profile.customEndpoints } as Record<
+          string,
+          string | undefined
+        >;
+        delete customEndpoints.chatCompletions;
+        execution.effectiveProfile = {
+          ...execution.effectiveProfile,
+          customEndpoints,
+        };
+      }
+      return {
+        ...execution,
+        routeSource: "model-preference",
+      };
+    }
+  }
+
   const discoveredAdapter = resolveUniqueDiscoveredAdapter(
     model.routing?.supportedEndpointTypes,
     operation
@@ -504,8 +544,6 @@ export function resolveModelExecution<
     });
   }
 
-  const defaults = options.providerDefaults ?? PROVIDER_EXECUTION_DEFAULTS;
-  const providerDefault = defaults[profile.type];
   if (!providerDefault) {
     throw new Error(
       `No default execution adapter is registered for provider type: ${profile.type}`

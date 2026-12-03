@@ -29,6 +29,152 @@ function model(routing?: LlmExecutionModel["routing"]): LlmExecutionModel {
 }
 
 describe("resolveModelExecution", () => {
+  it.each([
+    ["anthropic-messages", "anthropic", "claude"],
+    ["gemini-generate-content", "gemini", "gemini"],
+    ["openai-responses", "openai-response", "openai-responses"],
+  ] as const)(
+    "selects declared %s using saved model preferences",
+    (adapterId, endpointType, type) => {
+      const source = profile("new-api");
+      source.customEndpoints!.embeddings = "/tenant/embeddings";
+      const execution = resolveModelExecution({
+        profile: source,
+        model: model({
+          preferences: { chat: [adapterId, "openai-chat-completions"] },
+          supportedEndpointTypes: ["openai", endpointType, "future-protocol"],
+        }),
+        operation: "chat",
+      });
+      expect(execution).toMatchObject({
+        adapterId,
+        routeSource: "model-preference",
+        effectiveProfile: { type },
+      });
+      expect(execution.effectiveProfile.customEndpoints).toEqual({
+        embeddings: "/tenant/embeddings",
+      });
+      expect(source.customEndpoints).toEqual({
+        chatCompletions: "/legacy/chat",
+        embeddings: "/tenant/embeddings",
+      });
+      expect(source.type).toBe("new-api");
+    }
+  );
+
+  it("keeps the custom Chat endpoint when preferences select Chat", () => {
+    const source = profile("new-api");
+    const execution = resolveModelExecution({
+      profile: source,
+      model: model({
+        preferences: {
+          chat: ["anthropic-messages", "openai-chat-completions"],
+        },
+        supportedEndpointTypes: ["openai", "openai-response"],
+      }),
+      operation: "chat",
+    });
+    expect(execution).toMatchObject({
+      adapterId: "openai-chat-completions",
+      routeSource: "model-preference",
+      effectiveProfile: { customEndpoints: source.customEndpoints },
+    });
+  });
+
+  it.each(["manual", "probe"] as const)(
+    "keeps a %s binding ahead of preferences",
+    (source) => {
+      const execution = resolveModelExecution({
+        profile: profile("new-api"),
+        model: model({
+          bindings: {
+            chat: {
+              adapterId: "openai-chat-completions",
+              endpoint: "/selected/chat",
+              source,
+            },
+          },
+          preferences: { chat: ["anthropic-messages"] },
+          supportedEndpointTypes: ["openai", "anthropic"],
+        }),
+        operation: "chat",
+      });
+      expect(execution).toMatchObject({
+        adapterId: "openai-chat-completions",
+        routeSource: source,
+        endpoint: "/selected/chat",
+      });
+    }
+  );
+
+  it.each(
+    [undefined, [], ["unknown"], ["openai", "gemini"]].map(
+      (endpoints) => [endpoints] as const
+    )
+  )(
+    "uses the channel default when preferences have no supported candidate: %j",
+    (supportedEndpointTypes) => {
+      const execution = resolveModelExecution({
+        profile: profile("new-api"),
+        model: model({
+          preferences: { chat: ["anthropic-messages", "openai-embeddings"] },
+          supportedEndpointTypes,
+        }),
+        operation: "chat",
+      });
+      expect(execution).toMatchObject({
+        adapterId: "openai-chat-completions",
+        routeSource: "profile-default",
+      });
+    }
+  );
+
+  it.each(["vcp", "openai"])(
+    "preserves %s defaults for ambiguous endpoint declarations",
+    (type) => {
+      const execution = resolveModelExecution({
+        profile: profile(type),
+        model: model({
+          preferences: { chat: ["anthropic-messages"] },
+          supportedEndpointTypes: ["openai", "anthropic"],
+        }),
+        operation: "chat",
+      });
+      expect(execution).toMatchObject({
+        adapterId: "openai-chat-completions",
+        routeSource: "profile-default",
+      });
+    }
+  );
+
+  it("retains unique discovery after clearing preferences and ignores incompatible preferred operations", () => {
+    expect(
+      resolveModelExecution({
+        profile: profile("new-api"),
+        model: model({
+          preferences: { chat: [] },
+          supportedEndpointTypes: ["anthropic"],
+        }),
+        operation: "chat",
+      })
+    ).toMatchObject({
+      adapterId: "anthropic-messages",
+      routeSource: "discovered",
+    });
+    expect(
+      resolveModelExecution({
+        profile: profile("new-api"),
+        model: model({
+          preferences: { chat: ["openai-embeddings"] },
+          supportedEndpointTypes: ["embeddings"],
+        }),
+        operation: "chat",
+      })
+    ).toMatchObject({
+      adapterId: "openai-chat-completions",
+      routeSource: "profile-default",
+    });
+  });
   it.each(["openai", "cohere"])(
     "routes %s rerank requests through the rerank adapter",
     (type) => {
@@ -210,6 +356,7 @@ describe("resolveModelExecution", () => {
     };
     const existing = {
       bindings: { chat: binding },
+      preferences: { chat: ["anthropic-messages" as const] },
       supportedEndpointTypes: ["openai"],
       discoveredAt: "2026-08-05T00:00:00.000Z",
     };
@@ -221,6 +368,7 @@ describe("resolveModelExecution", () => {
 
     expect(merged).toEqual({
       bindings: { chat: binding },
+      preferences: { chat: ["anthropic-messages"] },
       supportedEndpointTypes: ["openai-response", "future-protocol"],
       discoveredAt: "2026-08-06T00:00:00.000Z",
     });

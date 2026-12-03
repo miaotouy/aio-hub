@@ -49,7 +49,12 @@ export type LlmOperation =
   | "music";
 
 export type ModelRouteSource =
-  "manual" | "discovered" | "probe" | "profile-default";
+  "manual" | "discovered" | "probe" | "model-preference" | "profile-default";
+
+/** Ordered protocol preferences, restricted at execution to channel-declared support. */
+export type ModelProtocolPreferences = Partial<
+  Record<LlmOperation, LlmAdapterId[]>
+>;
 
 /** A user-selected or system-confirmed route for one model operation. */
 export interface ModelRouteBinding {
@@ -58,12 +63,14 @@ export interface ModelRouteBinding {
   endpointType?: string;
   /** Explicit endpoint path or URL for this route. */
   endpoint?: string;
-  source?: Exclude<ModelRouteSource, "profile-default">;
+  source?: Exclude<ModelRouteSource, "profile-default" | "model-preference">;
 }
 
 /** Persistable model routing information. */
 export interface LlmModelRouting {
   bindings?: Partial<Record<LlmOperation, ModelRouteBinding>>;
+  /** Model-owned preferences materialized from metadata or edited locally. */
+  preferences?: ModelProtocolPreferences;
   /** Endpoint types reported by the remote model-list API. */
   supportedEndpointTypes?: string[];
   discoveredAt?: string;
@@ -82,7 +89,7 @@ export function mergeDiscoveredModelRouting(
   if (discovered?.supportedEndpointTypes === undefined) return existing;
 
   return {
-    ...(existing?.bindings ? { bindings: existing.bindings } : {}),
+    ...existing,
     supportedEndpointTypes: [...discovered.supportedEndpointTypes],
     ...(discovered.discoveredAt
       ? { discoveredAt: discovered.discoveredAt }
@@ -140,6 +147,8 @@ export interface ProviderExecutionDefault {
    * instead so request builders and parameter filters see the real protocol.
    */
   aggregate?: boolean;
+  /** False for gateways whose compatibility endpoints all convert through Chat. */
+  preferModelProtocols?: boolean;
 }
 
 /**

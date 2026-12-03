@@ -29,6 +29,7 @@ import type {
 
 import { capabilityRules } from "./capabilities";
 import { providerRules } from "./providers";
+import { protocolPreferenceRules } from "./protocol-preferences";
 import { openaiModelRules } from "./models-openai";
 import { anthropicModelRules } from "./models-anthropic";
 import { googleModelRules } from "./models-google";
@@ -46,6 +47,7 @@ export const LEGACY_DEFAULT_METADATA_RULES: LegacyModelMetadataRule<ModelMetadat
   [
     ...capabilityRules,
     ...providerRules,
+    ...protocolPreferenceRules,
     ...openaiModelRules,
     ...anthropicModelRules,
     ...googleModelRules,
@@ -76,6 +78,7 @@ export const DEFAULT_METADATA_RULES: ModelMetadataRule[] =
 export {
   capabilityRules,
   providerRules,
+  protocolPreferenceRules,
   openaiModelRules,
   anthropicModelRules,
   googleModelRules,

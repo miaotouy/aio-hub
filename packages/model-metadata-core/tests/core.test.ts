@@ -280,6 +280,93 @@ describe("built-in catalog auto-update", () => {
 });
 
 describe("shared model metadata materialization", () => {
+  it("materializes ordered protocol preferences, refreshes managed operations and respects cleared user choices", () => {
+    const properties = {
+      protocolPreferences: {
+        chat: ["anthropic-messages", "openai-chat-completions"],
+      },
+    };
+    const initial = materializeModelMetadata(
+      { id: "claude-test" },
+      properties,
+      { mode: "followSource" }
+    );
+    expect(initial.model.routing?.preferences?.chat).toEqual(
+      properties.protocolPreferences.chat
+    );
+    expect(initial.model.routing?.preferences?.chat).not.toBe(
+      properties.protocolPreferences.chat
+    );
+    expect(initial.binding.managedPaths).toContain("routing.preferences.chat");
+
+    const next = { protocolPreferences: { chat: ["openai-chat-completions"] } };
+    const refreshed = materializeModelMetadata(initial.model, next);
+    expect(refreshed.model.routing?.preferences?.chat).toEqual(
+      next.protocolPreferences.chat
+    );
+
+    const edited = detachModifiedMetadataPaths(initial.model, {
+      ...initial.model,
+      routing: { preferences: { chat: [] } },
+    });
+    expect(edited.metadataBinding?.managedPaths).not.toContain(
+      "routing.preferences.chat"
+    );
+    expect(
+      materializeModelMetadata(edited, properties).model.routing?.preferences
+        ?.chat
+    ).toEqual([]);
+  });
+
+  it("refreshes only selected metadata fields and preserves model route bindings", () => {
+    const source = {
+      id: "claude-test",
+      provider: "anthropic",
+      group: "My group",
+      capabilities: { vision: false },
+      routing: {
+        bindings: { chat: { adapterId: "openai-chat-completions" } },
+        supportedEndpointTypes: ["anthropic", "openai"],
+      },
+    };
+    const result = materializeModelMetadata(
+      source,
+      {
+        group: "Claude",
+        capabilities: { vision: true },
+        protocolPreferences: { chat: ["anthropic-messages"] },
+      },
+      { fields: ["protocolPreferences"] }
+    );
+    expect(result.model).toMatchObject({
+      group: "My group",
+      capabilities: { vision: false },
+      routing: {
+        ...source.routing,
+        preferences: { chat: ["anthropic-messages"] },
+      },
+    });
+    expect(result.model.apiFamily).toBeUndefined();
+    expect(result.changes.map((change) => change.path)).toEqual([
+      "routing.preferences.chat",
+    ]);
+    expect(source.routing).not.toHaveProperty("preferences");
+  });
+
+  it("preserves existing fill-missing and manual preferences", () => {
+    const source = { id: "model", routing: { preferences: { chat: [] } } };
+    const properties = {
+      protocolPreferences: { chat: ["anthropic-messages"] },
+    };
+    expect(
+      materializeModelMetadata(source, properties).model.routing?.preferences
+        ?.chat
+    ).toEqual([]);
+    expect(
+      materializeModelMetadata({ id: "model" }, properties, { mode: "manual" })
+        .model.routing
+    ).toBeUndefined();
+  });
   it("persists resolved metadata on the model and only refreshes managed follow-source fields", () => {
     const source: MaterializableModel & { name: string } = {
       id: "gpt-4o",

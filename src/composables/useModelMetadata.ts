@@ -58,6 +58,7 @@ export function useModelMetadata() {
       Boolean(model.group && model.provider) &&
       model.group!.toLocaleLowerCase() === model.provider!.toLocaleLowerCase();
     const shouldApplyMetadataGroup =
+      (!options?.fields || options.fields.includes("group")) &&
       model.metadataBinding?.mode !== "manual" &&
       (!model.metadataBinding || sourceGroupIsTransportProvider);
     const sourceModel =

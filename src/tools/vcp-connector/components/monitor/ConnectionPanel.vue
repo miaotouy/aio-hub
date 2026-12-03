@@ -192,7 +192,7 @@
           <el-button
             type="primary"
             size="small"
-            :loading="isConnecting"
+            :loading="commandPending || awaitingConnection || isConnecting"
             @click="handleConnect"
             style="width: 100%"
           >
@@ -219,12 +219,13 @@
 <script setup lang="ts">
 import StartupSettingsNotice from "@/components/common/StartupSettingsNotice.vue";
 import VcpSettingsNotice from "../VcpSettingsNotice.vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { channelLocation } from "@/tools/channel-manager/navigation";
 import { useRouter } from "vue-router";
 import { CircleCheck, CircleClose } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { useVcpStore } from "../../stores/vcpConnectorStore";
+import { useVcpRuntimeStore } from "../../stores/vcpRuntimeStore";
 import { useVcpWebSocket } from "../../composables/useVcpWebSocket";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { invoke } from "@/platform/native/core";
@@ -250,6 +251,9 @@ async function refreshEmoticons() {
   }
 }
 const store = useVcpStore();
+const runtime = useVcpRuntimeStore();
+const commandPending = ref(false);
+const awaitingConnection = ref(false);
 const router = useRouter();
 const { connect, disconnect, isConnecting, connectionStatus } =
   useVcpWebSocket();
@@ -286,13 +290,47 @@ const matchedProfile = computed(() => {
   );
 });
 
-function handleConnect() {
-  if (isConnected.value) {
-    disconnect();
-    customMessage.info("已断开连接");
-  } else {
-    connect();
-    customMessage.info("正在连接...");
+watch(
+  () => [awaitingConnection.value, runtime.snapshot] as const,
+  ([waiting, snapshot]) => {
+    if (!waiting || !snapshot) return;
+    const selected =
+      store.config.mode === "observer"
+        ? [snapshot.endpoints.observer, snapshot.endpoints.log]
+        : store.config.mode === "distributed"
+          ? [snapshot.endpoints.distributed]
+          : Object.values(snapshot.endpoints);
+    if (selected.every((status) => status === "connected")) {
+      awaitingConnection.value = false;
+      customMessage.success("VCP 连接成功");
+    } else if (
+      selected.some((status) => status === "error" || status === "disconnected")
+    ) {
+      awaitingConnection.value = false;
+      customMessage.error(
+        snapshot.error || "VCP 连接失败，请检查服务端地址、密钥和网络后重试"
+      );
+    }
+  }
+);
+
+async function handleConnect() {
+  if (commandPending.value || awaitingConnection.value) return;
+  commandPending.value = true;
+  try {
+    const disconnecting = isConnected.value;
+    const accepted = await (disconnecting ? disconnect() : connect());
+    if (!accepted) {
+      customMessage.error(
+        store.settingsError || store.runtimeError || "VCP 连接操作失败，请重试"
+      );
+    } else if (disconnecting) {
+      customMessage.success("已断开连接");
+    } else {
+      awaitingConnection.value = true;
+    }
+  } finally {
+    commandPending.value = false;
   }
 }
 

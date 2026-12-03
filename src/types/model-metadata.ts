@@ -56,6 +56,9 @@ export interface ModelMetadataProperties {
   /** 上下文长度（token 数） */
   contextLength?: number;
 
+  /** 单次响应最大输出 token 数（包含推理 token） */
+  maxOutputTokens?: number;
+
   /** 价格信息 */
   pricing?: {
     /** 输入价格（每百万 token） */

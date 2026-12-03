@@ -335,6 +335,7 @@ describe("shared model metadata materialization", () => {
         group: "Claude",
         capabilities: { vision: true },
         protocolPreferences: { chat: ["anthropic-messages"] },
+        maxOutputTokens: 8192,
       },
       { fields: ["protocolPreferences"] }
     );
@@ -379,6 +380,7 @@ describe("shared model metadata materialization", () => {
         group: "OpenAI",
         tokenizer: "gpt4o",
         contextLength: 128000,
+        maxOutputTokens: 16384,
         capabilities: { vision: true },
       },
       {
@@ -393,7 +395,7 @@ describe("shared model metadata materialization", () => {
       group: "OpenAI",
       tokenizerProfileId: "gpt4o",
       apiFamily: "openai",
-      tokenLimits: { contextLength: 128000 },
+      tokenLimits: { contextLength: 128000, output: 16384 },
       capabilities: { vision: true },
       metadataBinding: {
         mode: "followSource",
@@ -403,16 +405,52 @@ describe("shared model metadata materialization", () => {
 
     const refreshed = materializeModelMetadata(
       initial.model,
-      { group: "OpenAI Next", contextLength: 200000 },
+      { group: "OpenAI Next", contextLength: 200000, maxOutputTokens: 32768 },
       { sourceRevision: "2026.08.25.1" }
     );
     expect(refreshed.model.group).toBe("OpenAI Next");
     expect(refreshed.model.tokenLimits?.contextLength).toBe(200000);
+    expect(refreshed.model.tokenLimits?.output).toBe(32768);
+    expect(refreshed.changes).toContainEqual({
+      path: "tokenLimits.output",
+      previous: 16384,
+      next: 32768,
+    });
 
     const detached = detachModifiedMetadataPaths(refreshed.model, {
       ...refreshed.model,
       group: "My group",
+      tokenLimits: { ...refreshed.model.tokenLimits, output: 4096 },
     });
     expect(detached.metadataBinding?.managedPaths).not.toContain("group");
+    expect(
+      materializeModelMetadata(detached, { maxOutputTokens: 65536 }).model
+        .tokenLimits?.output
+    ).toBe(4096);
+  });
+
+  it("fills a missing output limit independently and preserves explicit model limits", () => {
+    const properties = { contextLength: 128000, maxOutputTokens: 16384 };
+    const source = {
+      id: "chat-pro",
+      tokenLimits: { contextLength: 64000, contextLengthRange: [4096, 64000] },
+    };
+    const filled = materializeModelMetadata(source, properties);
+    expect(filled.model.tokenLimits).toEqual({
+      ...source.tokenLimits,
+      output: 16384,
+    });
+    expect(filled.binding.managedPaths).toContain("tokenLimits.output");
+    expect(
+      materializeModelMetadata(filled.model, { maxOutputTokens: 32768 }).model
+        .tokenLimits?.output
+    ).toBe(16384);
+    expect(
+      materializeModelMetadata(source, properties, { mode: "manual" }).model
+    ).toEqual(source);
+    expect(source.tokenLimits).toEqual({
+      contextLength: 64000,
+      contextLengthRange: [4096, 64000],
+    });
   });
 });

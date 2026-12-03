@@ -1,13 +1,13 @@
 # 模型元数据系统架构
 
 > **状态**: Stable（v3 分层目录与跨端物化已落地）
-> **最后更新**: 2026-12-02
+> **最后更新**: 2026-12-04
 
 ---
 
 ## 1. 模块概览
 
-模型元数据系统负责维护模型元数据目录，并在模型创建、导入、刷新或显式应用预设时把匹配结果物化到模型对象。内置规则随应用版本自动更新，只有用户修改过（override）、删除过（屏蔽）或自定义的规则保留；业务运行时读取已保存模型的图标、分组、能力、分词器、上下文长度、请求家族和媒体生成参数，不会因全局规则更新而隐式改变。
+模型元数据系统负责维护模型元数据目录，并在模型创建、导入、刷新或显式应用预设时把匹配结果物化到模型对象。内置规则随应用版本自动更新，只有用户修改过（override）、删除过（屏蔽）或自定义的规则保留；业务运行时读取已保存模型的图标、分组、能力、分词器、上下文长度、输出上限、请求家族和媒体生成参数，不会因全局规则更新而隐式改变。
 
 ### v3 生命周期与跨端边界
 
@@ -148,6 +148,7 @@ interface ModelMetadataRule {
 | `capabilities`   | `ModelCapabilities`  | 模型能力开关（视觉/思考/工具调用/图像生成等）                       |
 | `tokenizer`      | `string`             | 分词器名称（`tiktoken`/`llama`/`huggingface`），供 Token 计算器使用 |
 | `contextLength`  | `number`             | 上下文窗口长度（token 数）                                          |
+| `maxOutputTokens` | `number`             | 单次响应输出上限（含推理 token），写入 `model.tokenLimits.output`     |
 | `mediaGenParams` | `MediaGenParamRules` | 媒体生成参数约束（见§2.3）                                          |
 | `pricing`        | `object`             | 输入/输出价格（每百万 token，含单位和备注）                         |
 | `description`    | `string`             | 模型描述                                                            |
@@ -444,7 +445,7 @@ getModelIconPath(rules, modelId, provider):
   → 嵌套 MediaGenParamsEditor 组件
 
 [扩展属性] — el-collapse-item，默认折叠
-  contextLength / tokenizer / recommendedFor / description
+  contextLength / maxOutputTokens / tokenizer / recommendedFor / description
 
 [高级：原始 JSON 编辑] — el-collapse-item，默认折叠
   RichCodeEditor（language=json）双向同步 properties 对象

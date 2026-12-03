@@ -42,6 +42,15 @@ function makeRule(
 }
 
 describe("model-metadata rule chain", () => {
+  it("applies the built-in output limit to the persisted model", () => {
+    const properties = getMatchedModelProperties(
+      DEFAULT_METADATA_RULES,
+      "gpt-6-sol"
+    );
+    const { model } = materializeModelMetadata({ id: "gpt-6-sol" }, properties);
+    expect(model.tokenLimits?.output).toBe(128000);
+  });
+
   it.each([
     ["anthropic/claude-sonnet-4-5", "anthropic", "anthropic-messages"],
     ["google/gemini-2.5-pro", "gemini", "gemini-generate-content"],

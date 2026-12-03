@@ -58,6 +58,7 @@ function buildProperties(item: Record<string, unknown>): MetadataProperties {
 
   return compactObject({
     contextLength,
+    maxOutputTokens: asNumber(item.max_output_tokens),
     pricing,
     capabilities: compactObject(capabilities),
   }) ?? {};

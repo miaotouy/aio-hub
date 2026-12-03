@@ -190,6 +190,19 @@
                 </el-form-item>
               </el-col>
               <el-col :span="12">
+                <el-form-item label="输出限制">
+                  <el-input-number
+                    v-model="localConfig.properties!.maxOutputTokens"
+                    :min="1"
+                    :step="1024"
+                    :precision="0"
+                    controls-position="right"
+                    placeholder="最大输出 token 数"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
                 <el-form-item label="分词器">
                   <el-select
                     v-model="localConfig.properties!.tokenizer"
@@ -420,6 +433,8 @@ function cleanProperties(
   if (!cleaned.tokenizer) delete cleaned.tokenizer;
   if (cleaned.contextLength === undefined || cleaned.contextLength === null)
     delete cleaned.contextLength;
+  if (cleaned.maxOutputTokens === undefined || cleaned.maxOutputTokens === null)
+    delete cleaned.maxOutputTokens;
 
   if (
     Array.isArray(cleaned.recommendedFor) &&

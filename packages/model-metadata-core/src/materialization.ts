@@ -23,7 +23,7 @@ export interface MaterializableModel {
   tokenizerProfileId?: string;
   apiFamily?: string;
   capabilities?: object;
-  tokenLimits?: { contextLength?: number };
+  tokenLimits?: { contextLength?: number; output?: number };
   mediaGenParams?: unknown;
   routing?: {
     preferences?: Partial<Record<string, string[]>>;
@@ -43,6 +43,7 @@ export interface MaterializableMetadataProperties {
   apiFamily?: string;
   capabilities?: object;
   contextLength?: number;
+  maxOutputTokens?: number;
   mediaGenParams?: unknown;
   protocolPreferences?: object;
 }
@@ -205,16 +206,20 @@ export function materializeModelMetadata<
     }
   }
 
-  if (properties.contextLength !== undefined) {
-    const path = "tokenLimits.contextLength";
-    const previous = model.tokenLimits?.contextLength;
+  for (const [key, next] of [
+    ["contextLength", properties.contextLength],
+    ["output", properties.maxOutputTokens],
+  ] as const) {
+    if (next === undefined) continue;
+    const path = `tokenLimits.${key}`;
+    const previous = model.tokenLimits?.[key];
     if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
-      if (previous !== properties.contextLength) {
-        changes.push({ path, previous, next: properties.contextLength });
+      if (previous !== next) {
+        changes.push({ path, previous, next });
       }
       model.tokenLimits = {
         ...model.tokenLimits,
-        contextLength: properties.contextLength,
+        [key]: next,
       };
       managedPaths.add(path);
     }

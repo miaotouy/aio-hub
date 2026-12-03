@@ -73,11 +73,16 @@ describe("models.dev adapter", () => {
     expect(parsedRule.sourceId).toBe("models-dev");
     expect(parsedRule.properties).toMatchObject({
       contextLength: 200000,
+      maxOutputTokens: 8192,
       description: "A capable chat model",
       releaseDate: "2026-02-01",
       pricing: { input: 1.5, output: 6, cacheHitInput: 0.3, unit: "USD" },
       capabilities: { vision: true, toolUse: true, thinking: true },
     });
+    expect(
+      materializeModelMetadata({ id: "chat-pro" }, parsedRule.properties).model
+        .tokenLimits
+    ).toEqual({ contextLength: 200000, output: 8192 });
   });
 
   it("keeps canonical ids without duplicating match values", () => {
@@ -106,6 +111,7 @@ describe("litellm adapter", () => {
           litellm_provider: "openai",
           mode: "chat",
           max_input_tokens: 100000,
+          max_output_tokens: 16384,
           input_cost_per_token: 0.0000025,
           output_cost_per_token: 0.00001,
           cache_read_input_token_cost: 0.00000125,
@@ -122,6 +128,7 @@ describe("litellm adapter", () => {
     expect(parsedRule.matchValue).toBe("gpt-test");
     expect(parsedRule.properties).toMatchObject({
       contextLength: 100000,
+      maxOutputTokens: 16384,
       pricing: {
         input: 2.5,
         output: 10,
@@ -134,6 +141,17 @@ describe("litellm adapter", () => {
         thinking: true,
       },
     });
+    expect(
+      materializeModelMetadata({ id: "gpt-test" }, parsedRule.properties).model
+        .tokenLimits
+    ).toEqual({ contextLength: 100000, output: 16384 });
+  });
+
+  it("keeps legacy max_tokens separate from the explicit output limit", () => {
+    const parsed = litellmAdapter.parse({
+      "openai/legacy-chat": { mode: "chat", max_tokens: 64000 },
+    });
+    expect(parsed.rules[0].properties).toEqual({ contextLength: 64000 });
   });
 
   it("filters non-chat and size-spec entries", () => {

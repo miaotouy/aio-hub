@@ -19,6 +19,7 @@
 字段映射：
 
 - `contextLength`：models.dev `limit.context`；LiteLLM `max_input_tokens ?? max_tokens`
+- `maxOutputTokens`：models.dev `limit.output`；LiteLLM `max_output_tokens`，物化为 `model.tokenLimits.output`
 - `pricing`：统一为每百万 token；LiteLLM 的 per-token 价格乘以 1e6
 - `capabilities`：`vision` / `audio` / `toolUse` / `thinking` / `webSearch` / `computerUse` / `embedding` / `rerank` / `imageGeneration`
 - `description` / `releaseDate`：仅 models.dev 提供
@@ -64,6 +65,7 @@ externalSourceStates?: Record<string, {
 - 手动更新：设置页「元数据源」对话框逐源更新，展示规则数、更新时间与错误。
 - 自动更新：源级开关，默认关闭；应用启动后延迟静默检查已启用源，失败只记录状态，不阻塞启动。
 - 更新只替换外部目录快照，不自动改写已有模型；用户通过「刷新模型配置」显式物化。
+- 已拉取的旧目录需重新更新一次，才能补入输出限制；随后在模型列表应用预设，或对跟随目录的模型使用「刷新模型配置」。已有输出限制沿用模型的字段管理设置。
 - 拉取先走 Tauri HTTP 插件，失败回落到带代理的 `fetchWithTimeout`。
 
 ## 6. UI

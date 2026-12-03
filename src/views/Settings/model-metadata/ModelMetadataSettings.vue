@@ -674,10 +674,8 @@ function handleCoverageCreateRule(config: Partial<ModelMetadataRule>) {
 }
 
 // 处理保存
-async function handleSave() {
+async function handleSave(config: Partial<ModelMetadataRule>) {
   if (!editingConfig.value) return;
-
-  const config = editingConfig.value;
 
   // 验证必填字段
   if (!config.matchValue) {

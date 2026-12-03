@@ -58,6 +58,7 @@ function buildProperties(model: ModelsDevModel): MetadataProperties {
 
   return compactObject({
     contextLength: asNumber(model.limit?.context),
+    maxOutputTokens: asNumber(model.limit?.output),
     pricing,
     capabilities: compactObject(capabilities),
     description: asString(model.description),

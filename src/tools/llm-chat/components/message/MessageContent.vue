@@ -113,6 +113,7 @@ import {
   rendererRowGeometryKey,
 } from "@/tools/rich-text-renderer/composables/useRendererDisplay";
 import LlmThinkNode from "@/tools/rich-text-renderer/components/nodes/LlmThinkNode.vue";
+import VcpToolNode from "@/tools/rich-text-renderer/components/nodes/VcpToolNode.vue";
 import AttachmentCard from "../AttachmentCard.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
@@ -426,16 +427,33 @@ const displayRegions = computed(() => {
   return [...regions, ...plan(renderedParts.value.slice(from))];
 });
 
-function hostedToolName(call: HostedVcpBatch["calls"][number]) {
-  if (call.name === "vcptools") {
-    try {
-      const name = JSON.parse(call.arguments)?.tool_name;
-      if (typeof name === "string" && name) return name;
-    } catch {
-      /* Arguments may still be streaming. */
+function hostedToolProps(call: HostedVcpBatch["calls"][number]) {
+  let toolName = call.name || "上游工具";
+  let command = "";
+  let args: Record<string, string> = { 参数: call.arguments };
+  try {
+    const parsed: unknown = JSON.parse(call.arguments);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const values = { ...parsed } as Record<string, unknown>;
+      if (call.name === "vcptools" && typeof values.tool_name === "string") {
+        toolName = values.tool_name || toolName;
+        delete values.tool_name;
+      }
+      if (typeof values.command === "string") {
+        command = values.command;
+        delete values.command;
+      }
+      args = Object.fromEntries(
+        Object.entries(values).map(([key, value]) => [
+          key,
+          typeof value === "string" ? value : JSON.stringify(value, null, 2),
+        ])
+      );
     }
+  } catch {
+    // Keep incomplete streaming arguments visible until the JSON is complete.
   }
-  return call.name || "上游工具";
+  return { tool_name: toolName, command, args, raw: call.arguments };
 }
 
 // 编辑状态
@@ -1498,22 +1516,27 @@ reportMessageCharacterCount(() => props.message.id, charCount);
         </div>
         <template v-for="part in displayRegions" :key="part.id">
           <div v-if="part.type === 'hosted'" class="hosted-call-list">
-            <details
+            <div class="hosted-call-label">
+              <span
+                >工具调用<template v-if="message.metadata?.vcpResponse?.round">
+                  · 第 {{ message.metadata.vcpResponse.round }} 轮</template
+                ></span
+              >
+              <span v-if="!part.batch.receiptChars" class="hosted-call-status">
+                {{ isGenerating ? "等待回执" : "未收到回执" }}
+              </span>
+            </div>
+            <VcpToolNode
               v-for="call in part.batch.calls"
               :key="call.index"
-              class="hosted-call"
-            >
-              <summary>
-                <template v-if="message.metadata?.vcpResponse?.round"
-                  >第 {{ message.metadata.vcpResponse.round }} 轮 · </template
-                >{{ hostedToolName(call) }} · 调用参数<span
-                  v-if="!part.batch.receiptChars"
-                >
-                  · {{ isGenerating ? "等待回执" : "未收到回执" }}</span
-                >
-              </summary>
-              <pre>{{ call.arguments }}</pre>
-            </details>
+              :node-id="`${message.id}:${part.id}:${call.index}`"
+              v-bind="hostedToolProps(call)"
+              :closed="!!part.batch.receiptChars || !isGenerating"
+              :collapsed-by-default="
+                currentAgent?.defaultToolCallCollapsed ??
+                settings.uiPreferences.defaultToolCallCollapsed
+              "
+            />
           </div>
           <LlmThinkNode
             v-else-if="
@@ -2088,19 +2111,21 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 }
 
 .hosted-call-list {
-  margin: 0.5em 0;
+  min-width: 0;
+  margin-block: 8px;
 }
-.hosted-call {
-  border-left: 2px solid var(--border-color);
-  padding: 0.25em 0.75em;
+.hosted-call-label {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block-end: 2px;
+  color: var(--text-color-light);
+  font-size: 12px;
+  line-height: 1.6;
 }
-.hosted-call summary {
-  cursor: pointer;
-  color: var(--text-color);
-}
-.hosted-call pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.hosted-call-status {
+  color: var(--text-color-secondary);
 }
 
 /* 编辑模式附件快捷操作栏 */

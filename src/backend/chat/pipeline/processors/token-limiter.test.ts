@@ -52,11 +52,17 @@ it("falls back to an input budget and drops old history while preserving current
 });
 
 it("charges live native tool results against the model budget even with automatic trimming disabled", async () => {
-  const input = context([history("current", "12345")], false);
+  const input = context([
+    history("current", "12345"),
+    {
+      ...history("result", ""),
+      role: "tool",
+      nativeToolExchange: { messages: [{ role: "tool", content: "123456" }] },
+    },
+  ], false);
   input.sharedData.set("model", { tokenLimits: { contextLength: 10 } });
   input.sharedData.set("requestBudget", {
-    requiredHistoryIds: new Set(["current"]),
-    nativeReplay: [{ role: "tool", content: "123456" }],
+    requiredHistoryIds: new Set(["current", "result"]),
   });
   await limiter.execute(input);
   await expect(assertAssembledChatBudget(input, calculator)).rejects.toThrow(

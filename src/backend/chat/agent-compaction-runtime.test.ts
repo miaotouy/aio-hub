@@ -377,33 +377,22 @@ it("gives new user input priority and bounds capacity recovery", async () => {
 });
 
 it.each([false, true])(
-  "reminds once per cycle with cache optimization disabled and live replay=%s",
-  async (liveReplay) => {
+  "reminds once per cycle with cache optimization disabled and native tools=%s",
+  async (nativeTools) => {
     const state = fixture();
-    if (liveReplay)
+    if (nativeTools)
       state.params.nativeTools = {
         adapterId: "openai-chat-completions",
         declarations: [],
-        replayNodeIds: new Set(),
-        replay: [
-          { role: "assistant", content: "call" },
-          { role: "tool", content: "result" },
-        ],
       };
     const check = state.runtime.beforeLimit(state.params);
     await check(state.context, { tokens: 7000, limit: 10000 });
     await check(state.context, { tokens: 7000, limit: 10000 });
-    if (liveReplay) {
-      expect(state.context.sharedData.get("compactionTailMessages")).toEqual([
-        { role: "user", content: expect.stringContaining("上下文容量提醒") },
-      ]);
-      expect(state.context.messages).toHaveLength(2);
-    } else
-      expect(
-        state.context.messages.filter(
-          (message) => message.sourceId === "context-compaction-reminder"
-        )
-      ).toHaveLength(1);
+    expect(
+      state.context.messages.filter(
+        (message) => message.sourceId === "context-compaction-reminder"
+      )
+    ).toHaveLength(1);
     expect(state.sendSummary).not.toHaveBeenCalled();
   }
 );

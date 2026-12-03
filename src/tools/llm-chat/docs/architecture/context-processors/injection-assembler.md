@@ -87,6 +87,7 @@
 - 仅 `sourceType: session_history` 参与目标查找；待发送预览输入以该来源加入，因此与发送后的节点使用同一规则。
 - `session-loader` 保留 `_historyRole`。转为 User 展示的工具结果仍按 Tool 定位，其他注入同角色消息保持独立。
 - 所有深度点基于插入前的历史长度计算。多个深度钳制到头部时也共享同一边界；动态与深度注入统一按 `order` 升序、预设原顺序排列。
+- 原生工具循环每次续轮都从当前分支加载已完成的调用与结果，参与深度和动态锚点定位。兼容的原生调用与结果合为一个受保护历史槽位，发送时在该位置展开；深度 `0` 和 `last_message` 后置注入跟随最新结果，时间宏按本次请求重新展开。前缀可复用到注入实际落点之前；System 头部合并和 Provider 指令抽取仍会影响最终位置。
 - Assistant 及后续连续 Tool 构成完整区段。落在区段内的 before 动态注入前移到调用前；after 动态注入和深度注入后移到结果后。无结果或并行结果尚未齐全的调用，尾部注入跳过；结果身份通过 `toolCall` / `toolCalls` 与 `toolCallsRequested` 对应。
 - 缺失目标跳过；`context.logs` 提供带预设名称的说明，`sharedData.historyInjectionDiagnostics` 保留 `sourceId`、`target`、`reason` 与调整前后边界。原因包括 `target_missing`、`tool_chain_relocated`、`tool_results_pending`。
 - `AnchorDefinition.kind` 区分结构占位符、动态消息目标和来源锚点。编辑器只自动补齐结构占位符。作者可添加或删除工具说明与世界书来源锚点。来源落位及模板约定见[预设消息设计](../../../../../../docs/Plan/agent-preset-conditional-messages.md)。

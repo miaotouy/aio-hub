@@ -218,7 +218,6 @@ export class ChatContextRuntime {
         toolDelivery: toolPlan.delivery,
         nativeToolTurn: toolPlan.native && {
           target: { profileId, modelId, adapterId: toolPlan.native.adapterId },
-          replayNodeIds: new Set(),
         },
         timestamp: Number.isFinite(time) ? time : Date.now(),
         logs: [],

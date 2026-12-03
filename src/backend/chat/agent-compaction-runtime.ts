@@ -228,12 +228,7 @@ export function createAgentCompactionRuntime({
             sourceId: "context-compaction-reminder",
           };
           if (usage.tokens + (await countTokens(reminder)) <= limit) {
-            if (params.nativeTools?.replay.length) {
-              context.sharedData.set("compactionTailMessages", [
-                { role: "user", content: reminder },
-              ]);
-              reminded = true;
-            } else if (insertRuntimeContext(context, message, true))
+            if (insertRuntimeContext(context, message, true))
               reminded = true;
           }
         }
@@ -286,7 +281,6 @@ export function createAgentCompactionRuntime({
             modelId,
             messages: [
               ...messages,
-              ...(params.nativeTools?.replay ?? []),
               { role: "user", content: CONTINUATION_SUMMARY_PROMPT },
             ],
             tools: params.nativeTools?.declarations,

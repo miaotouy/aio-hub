@@ -71,8 +71,6 @@ export interface SingleNodeExecuteParams {
     declarations: NonNullable<
       import("@/llm-apis/types").LlmRequestOptions["tools"]
     >;
-    replay: readonly LlmMessage[];
-    replayNodeIds: ReadonlySet<string>;
   };
   toolFollowup?: boolean;
   session: ChatSessionDetail;

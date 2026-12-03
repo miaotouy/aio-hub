@@ -250,7 +250,6 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
       for (let i = 0; i < historyCount; i++) {
         const node = historyNodes[i];
         const nativeTurn = context.nativeToolTurn;
-        if (nativeTurn?.replayNodeIds.has(node.id)) continue;
         const body = getMessageText(node);
         const resultNode = historyNodes[i + 1];
         const exchange = resultNode?.metadata?.nativeToolExchange;

@@ -44,7 +44,6 @@ type BudgetMessage = PipelineContext["messages"][number];
 
 type RequestBudget = {
   requiredHistoryIds: ReadonlySet<string>;
-  nativeReplay?: Parameters<typeof nativeReplayTokenText>[0];
   nativeDeclarations?: unknown;
   /** The generation owner handles pressure using the full assembled request. */
   beforeLimit?: (
@@ -79,17 +78,10 @@ function budgetMessageText(msg: BudgetMessage): string {
     : requestText(msg);
 }
 
-function budgetReplayText(request?: RequestBudget): string {
-  return [
-    request?.nativeReplay?.length
-      ? nativeReplayTokenText(request.nativeReplay)
-      : "",
-    request?.nativeDeclarations
-      ? JSON.stringify(request.nativeDeclarations)
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+function budgetDeclarationText(request?: RequestBudget): string {
+  return request?.nativeDeclarations
+    ? JSON.stringify(request.nativeDeclarations)
+    : "";
 }
 
 function assertInlineMedia(contents: (string | LlmMessageContent[])[]) {
@@ -132,8 +124,8 @@ export async function assertAssembledChatBudget(
 ) {
   const { request, maxTokens, modelId, options } = budgetConfiguration(context);
   if (!request) return;
-  assertInlineMedia([
-    ...context.messages.flatMap((msg) =>
+  assertInlineMedia(
+    context.messages.flatMap((msg) =>
       msg.nativeToolExchange
         ? [
             ...msg.nativeToolExchange.messages.map(
@@ -142,9 +134,8 @@ export async function assertAssembledChatBudget(
             ...(msg.nativeToolExchange.appendAttachments ? [msg.content] : []),
           ]
         : [msg.content]
-    ),
-    ...(request.nativeReplay?.map((msg) => msg.content) ?? []),
-  ]);
+    )
+  );
   const counts = await Promise.all(
     context.messages.map((msg) =>
       calculator.calculateMessageTokens(
@@ -155,13 +146,13 @@ export async function assertAssembledChatBudget(
       )
     )
   );
-  const replayText = budgetReplayText(request);
-  const replayCount = replayText
-    ? (await calculator.calculateMessageTokens(replayText, modelId)).count
+  const declarations = budgetDeclarationText(request);
+  const declarationCount = declarations
+    ? (await calculator.calculateMessageTokens(declarations, modelId)).count
     : 0;
   const totalTokens = counts.reduce(
     (total, result) => total + result.count,
-    replayCount
+    declarationCount
   );
   context.sharedData.set("assembledInputUsage", {
     tokens: totalTokens,
@@ -237,11 +228,11 @@ export function createTokenLimiter({
         !!msg._mergedSources?.some(isRequired);
       const isHistory = (msg: PipelineContext["messages"][number]) =>
         msg.sourceType === "session_history" && !isRequired(msg);
-      const replayText = budgetReplayText(request);
-      const replayTokens = replayText
+      const declarations = budgetDeclarationText(request);
+      const declarationTokens = declarations
         ? (
             await tokenCalculatorService.calculateMessageTokens(
-              replayText,
+              declarations,
               modelId
             )
           ).count
@@ -270,7 +261,7 @@ export function createTokenLimiter({
       // sourceType === 'session_history' 为历史消息，其他均为预设/注入消息
       const historyMessages: typeof messagesWithTokens = [];
       const presetMessages: typeof messagesWithTokens = [];
-      let presetTokens = replayTokens;
+      let presetTokens = declarationTokens;
 
       for (const msg of messagesWithTokens) {
         if (isHistory(msg)) {

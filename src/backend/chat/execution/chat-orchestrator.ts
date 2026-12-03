@@ -38,9 +38,8 @@ import type {
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,
 } from "./types";
-import type { LlmMessage, LlmResponse } from "../../../llm-apis/types";
+import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
-import { replayMediaAttachment } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
@@ -303,9 +302,6 @@ export async function runChatOrchestration(
     const nativePlan = toolPlan?.native;
     if (isReparse && delivery && !consumeTextCallsLocally)
       throw new Error("当前工具投递方式无法重新解析文本调用，请重新生成回复。");
-    const nativeReplay: LlmMessage[] = [];
-    const nativeReplayNodeIds = new Set<string>();
-    let replayThroughHistory = delivery?.transport === "vcp_mixed";
     let toolConfig = await readToolConfig();
     while (
       iterationCount <
@@ -383,9 +379,6 @@ export async function runChatOrchestration(
               session,
               currentAssistantNode.parentId || pathEnd || ""
             );
-            replayThroughHistory = true;
-            nativeReplay.length = 0;
-            nativeReplayNodeIds.clear();
           }
 
           abortController.signal.throwIfAborted();
@@ -418,8 +411,6 @@ export async function runChatOrchestration(
               nativeTools: nativePlan && {
                 adapterId: nativePlan.adapterId,
                 declarations: nativePlan.declarations,
-                replay: nativeReplay,
-                replayNodeIds: nativeReplayNodeIds,
               },
               onResponseNode: (node) => {
                 generatingNodes.delete(currentAssistantNode.id);
@@ -442,9 +433,6 @@ export async function runChatOrchestration(
               stopReason = "handoff";
               break;
             }
-            replayThroughHistory = true;
-            nativeReplay.length = 0;
-            nativeReplayNodeIds.clear();
             currentPathToUserNode = ports.getNodePath(
               session,
               currentAssistantNode.parentId || requestError.summaryNodeId
@@ -480,9 +468,6 @@ export async function runChatOrchestration(
             }
             automaticCompactionAttempted = false;
             await prepareRecoveryNode({ nodeId: currentAssistantNode.id });
-            replayThroughHistory = true;
-            nativeReplay.length = 0;
-            nativeReplayNodeIds.clear();
             forceCompaction = true;
             result = undefined;
             continue;
@@ -1068,21 +1053,8 @@ export async function runChatOrchestration(
             stopReason = "handoff";
             break;
           }
-          // Load exchanges in branch order when the pipeline must resolve their attachments
-          // or when mixed history can contain server-owned calls between local calls.
-          if (
-            compactionSummary ||
-            (!replayThroughHistory && localMedia.some(replayMediaAttachment))
-          ) {
-            replayThroughHistory = true;
-            nativeReplay.length = 0;
-            nativeReplayNodeIds.clear();
-          }
-          if (nativeExchange && toolNode && !replayThroughHistory) {
-            nativeReplay.push(...nativeExchange.messages);
-            nativeReplayNodeIds.add(currentAssistantNode.id);
-            nativeReplayNodeIds.add((toolNode as ChatMessageNode).id);
-          }
+          // Completed exchanges re-enter through session-loader so injections see
+          // the same branch and protected call/result groups as saved-history replay.
           // 创建下一个助手节点
           const nextAssistantNode: ChatMessageNode = {
             id: `assistant-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,

@@ -1504,6 +1504,160 @@ it.each(["cancel", "shutdown"] as const)(
   }
 );
 
+it.each([
+  { type: "depth", depth: 0 },
+  { type: "advanced_depth", depthConfig: "0" },
+  { type: "anchor", anchorTarget: "last_message", anchorPosition: "after" },
+] as const)(
+  "moves a changing time injection after each native tool round ($type)",
+  async (injectionStrategy) => {
+    const backend = runtime.backend!;
+    let now = Date.now();
+    const dateNow = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await backend.registry.register({
+        id: "clock-fixture",
+        name: "Clock fixture",
+        methods: [
+          {
+            metadata: {
+              name: "read",
+              agentCallable: true,
+              parameters: [],
+              returnType: "string",
+            },
+            invoke: () => {
+              now += 2000;
+              return "Clock evidence";
+            },
+          },
+        ],
+      });
+      const config = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        config.profiles.map((profile) => ({
+          ...profile,
+          models: profile.models.map((model) => ({
+            ...model,
+            capabilities: { toolUse: true },
+          })),
+        })),
+        config.revision,
+      );
+      const agent = (await backend.agents.get("agent"))!;
+      await backend.agents.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: agent.repositoryRevision!,
+        agent: {
+          ...agent,
+          presetMessages: [
+            ...agent.presetMessages!,
+            {
+              id: "clock",
+              parentId: null,
+              childrenIds: [],
+              role: "user",
+              status: "complete",
+              content: textMessageParts("CLOCK {{datetime}}"),
+              injectionStrategy,
+            },
+          ],
+          toolCallConfig: {
+            ...agent.toolCallConfig!,
+            enabled: true,
+            formatMode: "native",
+            mode: "manual",
+            defaultToolEnabled: false,
+            toolToggles: { "clock-fixture": true },
+          },
+        },
+      });
+      const body = (index: number) => {
+        const request = requests[index].body;
+        if (request?.kind !== "json") throw Error("Expected JSON chat request");
+        return request.value as {
+          messages: {
+            role: string;
+            content: string;
+            tool_call_id?: string;
+            tool_calls?: { id: string }[];
+          }[];
+          tools: { function: { name: string } }[];
+        };
+      };
+      frames = async function* () {
+        const round = requests.length;
+        if (round <= 2)
+          yield frame(
+            `clock-${round}`,
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: `call_clock_${round}`,
+                  type: "function",
+                  function: {
+                    name: body(0).tools[0].function.name,
+                    arguments: "{}",
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          );
+        else yield frame("clock-final", { content: "Done" }, "stop");
+        yield "data: [DONE]\n\n";
+      };
+      const { owner, executor, pipeline } = await scope();
+      const result = await executor.orchestrate(
+        {
+          session: owner.session,
+          assistantNode: owner.session.nodes.answer,
+          pathToUserNode: [owner.session.nodes.user],
+          agentConfig: {
+            profileId: "profile",
+            modelId: "model",
+            parameters: {},
+          },
+          executionAgent: pipeline.agent,
+          effectiveUserProfile: null,
+          abortControllers: new Map(),
+          generatingNodes: new Set(),
+        },
+        async () => "approved" as const,
+      );
+      expect(result).toMatchObject({ status: "complete", iterations: 3 });
+      for (const round of [1, 2]) {
+        const messages = body(round).messages;
+        const previous = body(round - 1).messages;
+        expect(messages[messages.length - 1]).toMatchObject({
+          role: "user",
+          content: expect.stringMatching(/^CLOCK \d{4}-/),
+        });
+        expect(messages[messages.length - 1].content).not.toBe(
+          previous[previous.length - 1].content,
+        );
+        for (let call = 1; call <= round; call++) {
+          const index = messages.findIndex(
+            (message) => message.tool_calls?.[0]?.id === `call_clock_${call}`,
+          );
+          expect(index).toBeGreaterThan(0);
+          expect(messages[index + 1]).toMatchObject({
+            role: "tool",
+            tool_call_id: `call_clock_${call}`,
+            content: "Clock evidence",
+          });
+        }
+      }
+      expect(body(2).messages.slice(0, -3)).toEqual(
+        body(1).messages.slice(0, -1),
+      );
+    } finally {
+      dateNow.mockRestore();
+    }
+  },
+);
+
 it.each(["legacy", "local", "asset"] as const)(
   "sends %s VCP tool attachments after their matched native result on continuation and history replay",
   async (source) => {

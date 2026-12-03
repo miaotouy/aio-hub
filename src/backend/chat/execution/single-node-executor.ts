@@ -15,7 +15,6 @@
 import type { LocalMediaReference } from "../../../types/local-media";
 import {
   collectMediaReferenceIds,
-  toolMediaReferences,
   isAgentImageDelivery,
 } from "../image-references";
 import type { MessagePartEvent } from "@aiohub/llm-core";
@@ -289,7 +288,6 @@ export async function executeSingleNode(
         profileId: agentConfig.profileId,
         modelId: agentConfig.modelId,
       },
-      replayNodeIds: params.nativeTools.replayNodeIds,
     },
     timestamp: Date.now(),
     sharedData: new Map<string, any>(),
@@ -302,7 +300,6 @@ export async function executeSingleNode(
   if (profile) pipelineContext.sharedData.set("profile", profile);
   pipelineContext.sharedData.set("requestBudget", {
     requiredHistoryIds: requiredChatHistoryIds(currentPathToUserNode),
-    nativeReplay: params.nativeTools?.replay,
     nativeDeclarations: params.nativeTools?.declarations,
   });
 
@@ -417,18 +414,7 @@ export async function executeSingleNode(
   await ports.executePipeline(pipelineContext);
   throwIfCancelled();
   const messages = pipelineContext.messages;
-  // Live exchanges are appended below, outside the pipeline's history budget.
-  const liveNodeIds = params.nativeTools?.replayNodeIds;
-  const liveMediaIds = liveNodeIds?.size
-    ? currentPathToUserNode.flatMap((node) =>
-        node.role === "tool" && liveNodeIds.has(node.id)
-          ? toolMediaReferences(node).map((ref) => ref.id)
-          : []
-      )
-    : [];
-  const referenceMediaAssetIds = [
-    ...new Set([...collectMediaReferenceIds(messages), ...liveMediaIds]),
-  ];
+  const referenceMediaAssetIds = collectMediaReferenceIds(messages);
 
   const snapshotSources =
     snapshotEpoch !== undefined
@@ -488,13 +474,6 @@ export async function executeSingleNode(
       },
     ];
   });
-
-  // Keep each live call/result group adjacent, outside text rewriting and truncation.
-  if (params.nativeTools) messagesForRequest.push(...params.nativeTools.replay);
-  const compactionTail = pipelineContext.sharedData.get(
-    "compactionTailMessages"
-  ) as LlmMessage[] | undefined;
-  if (compactionTail) messagesForRequest.push(...compactionTail);
 
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };

@@ -123,7 +123,7 @@ describe("sessionLoader", () => {
         nodes: { root, call, chosen, other },
       } as unknown as ChatSessionDetail);
       Object.assign(ctx, {
-        nativeToolTurn: { target, replayNodeIds: new Set() },
+        nativeToolTurn: { target },
       });
       await sessionLoader.execute(ctx);
       expect(

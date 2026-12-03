@@ -7,7 +7,10 @@ import {
   dataRevision,
   documentHash,
 } from "../storage/json-document";
-import { getBuiltinContextProcessorCatalogue } from "../../shared/chat/pipeline/processor-catalogue";
+import {
+  BUILTIN_CONTEXT_PROCESSORS,
+  getBuiltinContextProcessorCatalogue,
+} from "../../shared/chat/pipeline/processor-catalogue";
 import { assertJson } from "../tools/types";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {
@@ -84,6 +87,21 @@ export class ChatPipelineSettingsRepository {
         ...defaults.orderedProcessorIds,
       ]),
     ];
+    // Older pipelines assembled presets before worldbook scanning. Worldbook
+    // anchors now consume scan results during assembly, so migrate that order.
+    if (value.version === undefined || value.version === "1.0.0") {
+      const { sessionLoader, worldbookProcessor, injectionAssembler } =
+        BUILTIN_CONTEXT_PROCESSORS;
+      for (const [before, after] of [
+        [sessionLoader.id, worldbookProcessor.id],
+        [worldbookProcessor.id, injectionAssembler.id],
+      ]) {
+        if (orderedIds.indexOf(before) > orderedIds.indexOf(after)) {
+          orderedIds.splice(orderedIds.indexOf(after), 1);
+          orderedIds.splice(orderedIds.indexOf(before) + 1, 0, after);
+        }
+      }
+    }
     // Introduced after saved pipelines: run VCP on fully assembled messages.
     const vcpId = "primary:vcp-context-processor";
     if (ordered?.length && !ordered.includes(vcpId)) {
@@ -167,7 +185,7 @@ export class ChatPipelineSettingsRepository {
           );
         const next = {
           ...value,
-          version: value.version ?? "1.0.0",
+          version: "1.1.0",
           enabledProcessorIds: [
             ...command.settings.enabledProcessorIds,
             ...unknown("enabledProcessorIds"),

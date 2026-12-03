@@ -493,6 +493,18 @@ it("loads saved worldbooks and respects the saved processor order on each previe
       },
     },
   });
+  const legacyOrder = [
+    "primary:session-loader",
+    "primary:regex-processor",
+    "primary:injection-assembler",
+    "transcription-processor",
+    "primary:worldbook-processor",
+  ];
+  await put("llm-chat/pipeline-settings.json", {
+    version: "1.0.0",
+    enabledProcessorIds: legacyOrder,
+    orderedProcessorIds: legacyOrder,
+  });
   expect(JSON.stringify((await preview()).finalMessages)).toContain(
     "Saved worldbook fact"
   );

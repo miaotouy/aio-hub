@@ -33,6 +33,59 @@ const command = (
   expectedRevision: snapshot.revision,
   settings,
 });
+it.each([undefined, "1.0.0"])(
+  "upgrades legacy worldbook order (%s), preserves selections, and honors subsequent custom order",
+  async (version) => {
+    const loader = "primary:session-loader";
+    const scanner = "primary:worldbook-processor";
+    const assembler = "primary:injection-assembler";
+    const transcription = "transcription-processor";
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    await fs.writeFile(
+      file(),
+      JSON.stringify({
+        version,
+        enabledProcessorIds: [loader, scanner, assembler],
+        orderedProcessorIds: [
+          loader,
+          "primary:regex-processor",
+          assembler,
+          transcription,
+          scanner,
+          "plugin:future",
+        ],
+      }),
+      "utf8"
+    );
+    const upgraded = await repository.read();
+    expect(upgraded.settings.orderedProcessorIds.slice(0, 5)).toEqual([
+      loader,
+      "primary:regex-processor",
+      transcription,
+      scanner,
+      assembler,
+    ]);
+    expect(upgraded.settings.enabledProcessorIds).toContain(scanner);
+    expect(upgraded.settings.enabledProcessorIds).not.toContain(transcription);
+    expect((await repository.read()).settings).toEqual(upgraded.settings);
+    await repository.save(command(upgraded));
+    expect(JSON.parse(await fs.readFile(file(), "utf8"))).toMatchObject({
+      version: "1.1.0",
+      orderedProcessorIds: expect.arrayContaining(["plugin:future"]),
+    });
+    const saved = await repository.read();
+    expect(saved.revision).toBe(upgraded.revision);
+    const custom = {
+      ...saved.settings,
+      orderedProcessorIds: [...saved.settings.orderedProcessorIds].reverse(),
+    };
+    await repository.save(command(saved, custom));
+    await repository.shutdown();
+    repository = new ChatPipelineSettingsRepository(root, changed);
+    expect((await repository.read()).settings).toEqual(custom);
+  }
+);
+
 it("preserves unavailable plugin bindings and live retry receipts while reopened owners compare saved content", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   const raw = JSON.stringify({

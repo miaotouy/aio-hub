@@ -16,9 +16,13 @@
 
 <script lang="ts">
 import type { DropdownInstance } from "element-plus";
+import { createSharedComposable, useNow } from "@vueuse/core";
 
 // Shared by all session rows, including the sidebar and the input panel.
 let activeSessionMenu: DropdownInstance | undefined;
+const useSessionClock = createSharedComposable(() =>
+  useNow({ interval: 30_000 })
+);
 </script>
 
 <script setup lang="ts">
@@ -64,6 +68,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const now = useSessionClock();
 const emit = defineEmits<{
   (e: "click", session: ChatSessionIndex): void;
   (e: "command", command: string, session: ChatSessionIndex): void;
@@ -243,7 +248,7 @@ const handleToggleFavorite = () => {
         >
         <span v-else class="message-count">{{ messageCount }} 条</span>
         <span class="session-time">{{
-          formatRelativeTime(session.updatedAt)
+          formatRelativeTime(session.updatedAt, now)
         }}</span>
         <el-dropdown
           ref="menuRef"

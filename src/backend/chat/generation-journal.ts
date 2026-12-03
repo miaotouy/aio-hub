@@ -165,6 +165,10 @@ function mergeStreamParts(
 export class ChatGenerationJournal {
   readonly ownerId = crypto.randomUUID();
   constructor(private ports: GenerationJournalPorts) {}
+  private putSession(document: SessionDocument, revision: number) {
+    document.updatedAt = new Date().toISOString();
+    return this.ports.put(document, revision);
+  }
   private readonly listeners = new Set<(id: string) => void>();
   onChanged(listener: (id: string) => void) {
     this.listeners.add(listener);
@@ -507,7 +511,7 @@ export class ChatGenerationJournal {
           );
           document.history = current.document.history;
           document.historyIndex = current.document.historyIndex;
-          const saved = this.ports.put(
+          const saved = this.putSession(
             normalizeDocument(
               grouped.deferredAssistant
                 ? generationCheckpointSession(
@@ -644,7 +648,7 @@ export class ChatGenerationJournal {
         }
         const receipt = stage
           ? { revision: current.revision }
-          : this.ports.put(
+          : this.putSession(
               frozen.deferredAssistant
                 ? generationCheckpointSession(document, [
                     ...Object.keys(current.document.nodes),
@@ -879,7 +883,7 @@ export class ChatGenerationJournal {
         for (const nodeId of run.nodeIds)
           this.setStream(run, nodeId, document.nodes[nodeId].content);
         this.checkpointHashes(run, document);
-        run.sessionRevision = this.ports.put(
+        run.sessionRevision = this.putSession(
           normalizeDocument(
             run.deferredAssistant
               ? generationCheckpointSession(
@@ -1049,7 +1053,7 @@ export class ChatGenerationJournal {
           if (command.status && terminal(command.status))
             resetTreeHistory(document);
           document = normalizeDocument(document);
-          record.sessionRevision = this.ports.put(
+          record.sessionRevision = this.putSession(
             document,
             current.revision + 1
           ).revision;
@@ -1262,7 +1266,7 @@ export class ChatGenerationJournal {
         }
         resetTreeHistory(current.document);
         this.checkpointHashes(record, current.document);
-        record.sessionRevision = this.ports.put(
+        record.sessionRevision = this.putSession(
           normalizeDocument(current.document),
           current.revision + 1
         ).revision;

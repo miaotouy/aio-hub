@@ -68,6 +68,19 @@ export function createBackendGenerationManager(state: {
   const follow = new Map<string, string>();
   const warned = new Set<string>();
   let lastError = 0;
+  const updateSessionActivity = (
+    run: ChatGenerationSnapshot,
+    previousActivity = run.updatedAt
+  ) => {
+    const index = state.sessionIndexMap.value.get(run.sessionId);
+    const detail = state.sessionDetailMap.value.get(run.sessionId);
+    const activity = Math.max(run.updatedAt, previousActivity);
+    const timestamp = new Date(activity).toISOString();
+    for (const session of [index, detail]) {
+      if (session && Date.parse(session.updatedAt) < activity)
+        session.updatedAt = timestamp;
+    }
+  };
   const observer = new BackendGenerationObserver(backendChatGenerationClient, {
     subscribeChanges: (wake) =>
       listen<string[]>("chat-generation://changed", ({ payload }) => {
@@ -92,6 +105,7 @@ export function createBackendGenerationManager(state: {
       ),
     ownership: (run) => {
       snapshots.set(run.id, run);
+      updateSessionActivity(run);
       for (const id of run.nodeIds)
         branchOf.set(id, run.branchAnchorId ?? run.assistantNodeId);
       if (run.pendingBranch && run.status !== "cancelled")
@@ -119,6 +133,10 @@ export function createBackendGenerationManager(state: {
       const index = state.sessionIndexMap.value.get(run.sessionId),
         detail = state.sessionDetailMap.value.get(run.sessionId);
       if (!index || !detail) return false as const;
+      const previousActivity = Math.max(
+        Date.parse(index.updatedAt),
+        Date.parse(detail.updatedAt)
+      );
       if (
         !follow.has(run.id) &&
         (run.nodeIds.includes(detail.activeLeafId) ||
@@ -173,6 +191,7 @@ export function createBackendGenerationManager(state: {
           sessionViews.remember(detail);
         }
       }
+      updateSessionActivity(run, previousActivity);
       if (!generationIsActive(run)) return;
       for (const item of output) {
         const node = detail.nodes[item.nodeId];

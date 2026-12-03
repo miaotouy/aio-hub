@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { textMessageParts } from "../../shared/chat/content";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -165,10 +165,46 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-generation-"));
 });
 afterEach(async () => {
+  vi.useRealTimers();
   for (const owner of owners.splice(0)) await owner.close();
   const relative = path.relative(os.tmpdir(), root);
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(root, { recursive: true, force: true });
+});
+
+it("advances saved session activity on acceptance, output checkpoints and completion", async () => {
+  const owner = repository();
+  const prepared = await prepare(owner);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-03T06:00:00Z"));
+  const journal = owner.generations;
+  const receipt = await journal.accept(
+    prepared.command,
+    prepared.seed,
+    journal.ownerId
+  );
+  const expectActivity = async () => {
+    const saved = (await owner.get("session"))!;
+    expect(saved.index.updatedAt).toBe(new Date().toISOString());
+    expect(saved.detail.updatedAt).toBe(saved.index.updatedAt);
+  };
+  await expectActivity();
+  let run = await journal.get(receipt.id);
+  run = await journal.checkpoint({ ...checkpoint(run), status: "running" });
+  const lagging = await document(owner);
+  vi.setSystemTime(new Date("2026-12-03T06:10:00Z"));
+  run = await startPart(journal, run, "answer");
+  run = await journal.checkpoint({ ...checkpoint(run), session: lagging });
+  await expectActivity();
+  vi.setSystemTime(new Date("2026-12-03T06:20:00Z"));
+  const final = await document(owner);
+  final.nodes.assistant.status = "complete";
+  await journal.checkpoint({
+    ...checkpoint(run),
+    status: "completed",
+    session: final,
+  });
+  await expectActivity();
 });
 
 it("accepts session and run atomically, replays receipts before mutable dependencies and survives deletion/restart", async () => {

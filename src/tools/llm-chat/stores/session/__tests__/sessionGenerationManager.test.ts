@@ -342,6 +342,84 @@ it.each([
     }
   }
 );
+it.each([false, true])(
+  "updates observed session activity and preserves newer edits during snapshot adoption (newerEdit=%s)",
+  async (newerEdit) => {
+    const f = fixture();
+    const index = f.state.sessionIndexMap.value.get("session")!;
+    const activity = Date.parse("2026-12-03T06:00:00Z");
+    const saved = structuredClone(toRaw(f.detail));
+    saved.repositoryRevision = 3;
+    const run: ChatGenerationSnapshot = {
+      ...f.receipt,
+      revision: 2,
+      sequence: 1,
+      sessionRevision: 3,
+      nodeIds: [],
+      updatedAt: activity,
+      status: "running",
+      ownerId: "backend",
+      streamBytes: 0,
+      binding: {
+        agentId: "agent",
+        agentRevision: 1,
+        modelId: "model",
+        profileId: "profile",
+      },
+    };
+    vi.spyOn(backendChatGenerationClient, "list").mockResolvedValue([run]);
+    const published =
+      deferred<Awaited<ReturnType<typeof backendChatGenerationClient.read>>>();
+    vi.spyOn(backendChatGenerationClient, "read").mockReturnValue(
+      published.promise
+    );
+    vi.spyOn(backendSessionsClient, "get").mockResolvedValue({
+      index: { ...index, repositoryRevision: 3 },
+      detail: saved,
+      contentHash: "saved",
+    });
+    vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
+      ...chatStorage.useChatStorageSeparated(),
+      async applyRuntimeSession(targetIndex, detail, snapshot) {
+        Object.assign(targetIndex, snapshot.index);
+        applyRuntimeDetail(detail, snapshot.detail);
+        return true;
+      },
+    });
+    const observer = createBackendGenerationManager({
+      ...f.state,
+      generatingNodes: ref(new Set<string>()),
+      waitingGenerationSessions: ref(new Map<string, string>()),
+    });
+    try {
+      await observer.attach("session");
+      expect(index.updatedAt).toBe(new Date(activity).toISOString());
+      expect(f.detail.updatedAt).toBe(index.updatedAt);
+      const expected = new Date(
+        activity + (newerEdit ? 60_000 : 1_000)
+      ).toISOString();
+      if (newerEdit) index.updatedAt = f.detail.updatedAt = expected;
+      published.resolve({
+        snapshot: {
+          ...run,
+          revision: 3,
+          status: "completed",
+          updatedAt: activity + 1_000,
+        },
+        events: [],
+        reconcile: true,
+        hasMore: false,
+        cursor: { ownerId: "backend", sequence: 1 },
+      });
+      await observer.watch(run.id);
+      expect(index.updatedAt).toBe(expected);
+      expect(f.detail.updatedAt).toBe(expected);
+    } finally {
+      observer.stop();
+      vi.restoreAllMocks();
+    }
+  }
+);
 it("sends an explicit non-current target with asset identities, reference and model without using another session's path", async () => {
   const f = fixture();
   f.state.currentSessionId.value = "another";
@@ -443,7 +521,9 @@ it("sends the saved tool-reply target when regenerating an unsplit VCP response"
   };
   await f.manager.regenerateFromNode("answer");
   expect(f.client.submit.mock.calls[1][0]).toMatchObject({
-    mode: "reply", targetNodeId: "answer", retryToolReply: true,
+    mode: "reply",
+    targetNodeId: "answer",
+    retryToolReply: true,
   });
 });
 it("regenerates after the actual tool result and maps user continuation and reparse to explicit backend operations", async () => {

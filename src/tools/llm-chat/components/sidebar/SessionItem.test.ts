@@ -29,6 +29,7 @@ const session: ChatSessionIndex = {
 let wrapper: VueWrapper;
 afterEach(() => {
   wrapper?.unmount();
+  vi.useRealTimers();
   document.body.innerHTML = "";
 });
 const render = () => {
@@ -50,6 +51,19 @@ const render = () => {
 // Protects menu access and target identity without selecting or closing the session list.
 // Uses rendered controls and emitted actions, so internal component refactors stay valid.
 describe("session row actions", () => {
+  it("refreshes relative activity time while idle and when new activity arrives", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(session.updatedAt));
+    render();
+    expect(wrapper.get(".session-time").text()).toBe("刚刚");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wrapper.get(".session-time").text()).toBe("2 分钟前");
+    await wrapper.setProps({
+      session: { ...session, updatedAt: new Date().toISOString() },
+    });
+    expect(wrapper.get(".session-time").text()).toBe("刚刚");
+  });
+
   it.each(["button", "contextmenu"])(
     "opens from %s and dispatches to the target session",
     async (entry) => {

@@ -15,7 +15,14 @@
 -->
 
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject, ref, type Ref } from "vue";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
+import { toolCatalog } from "@/services/tool-catalog";
+import { compactionAvailability } from "../../../utils/compactionAvailability";
+import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
+import { requiresExplicitSkillScript } from "@/shared/skills/agent-access";
+import { requiresExplicitMediaMethod } from "@/shared/runtime/media-generation";
 import type { ChatAgent } from "../../../../../shared/agents/types";
 import { useAgentModelContext } from "../../../composables/useAgentModelContext";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
@@ -28,10 +35,35 @@ import {
 
 const props = defineProps<{ page: "model" | "context" }>();
 const editForm = inject<
-  Pick<ChatAgent, "profileId" | "modelId" | "parameters"> & {
+  Pick<ChatAgent, "profileId" | "modelId" | "parameters" | "toolCallConfig"> & {
     modelCombo: string;
   }
 >("agent-edit-form")!;
+const activeTab = inject<Ref<string>>("active-tab");
+const { enabledProfiles } = useLlmProfiles();
+const vcp = useVcpStore();
+const compactionStatus = computed(() => {
+  const config = editForm.toolCallConfig;
+  const hasLocalTools = toolCatalog.snapshot.value.some(
+    (tool) =>
+      tool.enabled &&
+      (config?.toolToggles?.[tool.id] ?? config?.defaultToolEnabled) &&
+      tool.methods.some(
+        (method) =>
+          method.agentCallable &&
+          (config?.methodToggles?.[`${tool.id}_${method.name}`] ??
+            (!needsExplicitProcessBinding(tool.id, method.name) &&
+              !requiresExplicitSkillScript(tool.id, method.name) &&
+              !requiresExplicitMediaMethod(tool.id, method.name)))
+      )
+  );
+  return compactionAvailability(
+    editForm,
+    enabledProfiles.value,
+    vcp.config.wsUrl,
+    hasLocalTools
+  ).message;
+});
 const { currentModel, currentProviderType, contextLengthLimit } =
   useAgentModelContext(() => editForm);
 const parametersEditor = ref<InstanceType<typeof ModelParametersEditor> | null>(
@@ -88,6 +120,8 @@ defineExpose({
       :token-limits="currentModel?.tokenLimits"
       :supported-features="currentModel?.supportedFeatures"
       :context-length-limit="contextLengthLimit"
+      :compaction-status="compactionStatus"
+      @open-tool-settings="activeTab && (activeTab = 'tool-calling')"
     />
   </div>
 </template>

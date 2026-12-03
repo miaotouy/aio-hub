@@ -36,10 +36,12 @@ interface Props {
   modelValue: ContextCompressionConfig;
   disabled?: boolean;
   inputBudget?: number;
+  compactionStatus?: string;
 }
 
 interface Emits {
   (e: "update:modelValue", value: ContextCompressionConfig): void;
+  (e: "open-tool-settings"): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -209,6 +211,26 @@ const handleSavePrompt = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="config-group section-group">
+        <div class="group-title">模型主动整理（Agent 自主压缩）</div>
+        <p class="form-helper">
+          {{
+            compactionStatus ||
+            "开启上下文压缩与 AIO 工具调用后，模型可主动提交交接摘要，继续当前任务。"
+          }}
+        </p>
+        <p class="form-helper">
+          与阈值自动触发分别生效。关闭自动触发后仍可主动整理，交接正文由当前模型提供；下方摘要模型用于手动和阈值压缩。
+        </p>
+        <el-button
+          v-if="compactionStatus"
+          link
+          type="primary"
+          @click="emit('open-tool-settings')"
+          >前往工具调用设置</el-button
+        >
       </div>
 
       <template v-if="config.enabled">

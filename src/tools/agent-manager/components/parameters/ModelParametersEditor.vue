@@ -83,6 +83,7 @@ interface Props {
   externalStats?: ContextPreviewData["statistics"] | null;
   externalStatsError?: string | null;
   externalStatsLoading?: boolean;
+  compactionStatus?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -94,6 +95,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   (e: "update:modelValue", value: LlmParameters, previous: LlmParameters): void;
   (e: "retry-context-stats"): void;
+  (e: "open-tool-settings"): void;
 }>();
 
 const { getSupportedParameters } = useLlmProfiles();
@@ -616,6 +618,8 @@ const hasActivePostProcessingRules = computed(() => {
       <ContextCompressionConfigPanel
         :model-value="localParams.contextCompression || {}"
         :input-budget="inputBudget"
+        :compaction-status="compactionStatus"
+        @open-tool-settings="emit('open-tool-settings')"
         @update:model-value="updateParameter('contextCompression', $event)"
       />
     </ConfigSection>

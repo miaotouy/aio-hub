@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { resolveModelExecution } from "@aiohub/llm-core";
 import type {
   LlmMessage,
   LlmRequestOptions,
   LlmResponse,
 } from "../../../llm-apis/types";
-import { getRequestOperation } from "../../../llm-apis/execution/channelRequestExecutor";
 import type { ToolArguments } from "../../../shared/runtime/tools";
 import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
 } from "../../../shared/tool-calling/types";
-import type { LlmProfile } from "../../../types/llm-profiles";
 import type { MethodMetadata } from "../../../services/types";
 import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
 
@@ -28,27 +25,7 @@ export interface NativeToolPlan {
   parseCalls(calls: readonly NativeCall[]): ParsedToolRequest[];
 }
 
-/** Bind the loop to the adapter that will encode the declarations and replay. */
-export function resolveNativeToolAdapter(
-  profile: LlmProfile,
-  modelId: string
-): NativeToolPlan["adapterId"] | undefined {
-  const model = profile.models.find((entry) => entry.id === modelId);
-  const operation = getRequestOperation(
-    { profileId: profile.id, modelId },
-    profile
-  );
-  if (!model || profile.type === "virtual" || operation !== "chat")
-    return undefined;
-  const { adapterId } = resolveModelExecution({ profile, model, operation });
-  switch (adapterId) {
-    case "openai-chat-completions":
-    case "openai-responses":
-    case "anthropic-messages":
-    case "gemini-generate-content":
-      return adapterId;
-  }
-}
+export { resolveNativeToolAdapter } from "../../../shared/chat/native-tool-adapter";
 
 function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
   const { type, description } = parameter;

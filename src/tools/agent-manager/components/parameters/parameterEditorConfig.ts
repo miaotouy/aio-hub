@@ -145,7 +145,7 @@ export const contextParameterSearchItems = [
     label: parameterGroupLabels[group],
     keywords:
       group === "contextCompression"
-        ? "contextCompression summaryModel summaryPrompt continueSummaryPrompt tokenThreshold tokenThresholdMode tokenThresholdPercent countUnit 百分比 计数方式 消息条数 用户回合 保留消息 摘要模型 提示词 压缩阈值"
+        ? "contextCompression summaryModel summaryPrompt continueSummaryPrompt tokenThreshold tokenThresholdMode tokenThresholdPercent countUnit 百分比 计数方式 消息条数 用户回合 保留消息 摘要模型 提示词 压缩阈值 Agent 自压缩 主动压缩 自主压缩 交接 模型主动整理"
         : group === "contextPostProcessing"
           ? "contextPostProcessing rules 合并角色 system user 角色交替"
           : group === "contextCacheOptimization"

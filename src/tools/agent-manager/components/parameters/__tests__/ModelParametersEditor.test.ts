@@ -21,6 +21,9 @@ vi.mock("@/composables/useLlmProfiles", () => ({
     }),
   }),
 }));
+vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
+  useVcpStore: () => ({ config: { wsUrl: "" } }),
+}));
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => mocks.sidebarState,
 }));

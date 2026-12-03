@@ -52,19 +52,7 @@ export function resolveChatToolPlan({
     isVcpTextChannel,
   });
   const blocked = (conflict: string) => plan("disabled", { conflict });
-
-  const mode = config?.formatMode ?? "text";
-  // With no client declarations VCP can supply its own hosted functions.
-  const definitions =
-    config?.enabled && isVcpTextChannel && mode === "auto"
-      ? discover()
-      : undefined;
-  if (
-    !config?.enabled ||
-    (definitions && !definitions.some((tool) => tool.methods.length))
-  ) {
-    if (handling.callConsumer !== "upstream") return plan("disabled");
-    const result = plan("upstream_managed");
+  const observeHostedCalls = (result: ChatToolPlan): ChatToolPlan => {
     if (!isVcpTextChannel) return result;
     const supported =
       profile.type === "virtual"
@@ -84,6 +72,20 @@ export function resolveChatToolPlan({
           "openai-chat-completions";
     if (supported) result.delivery.hostedVcpCalls = true;
     return result;
+  };
+
+  const mode = config?.formatMode ?? "text";
+  // With no client declarations VCP can supply its own hosted functions.
+  const definitions =
+    config?.enabled && isVcpTextChannel && mode === "auto"
+      ? discover()
+      : undefined;
+  if (
+    !config?.enabled ||
+    (definitions && !definitions.some((tool) => tool.methods.length))
+  ) {
+    if (handling.callConsumer !== "upstream") return plan("disabled");
+    return observeHostedCalls(plan("upstream_managed"));
   }
   const aioOwnsCalls = handling.callConsumer === "aio";
   const canForwardCalls =
@@ -134,7 +136,9 @@ export function resolveChatToolPlan({
       0
     );
     if (result.compaction) result.delivery.textToolCount!++;
-    return result;
+    return transport === "vcp_distributed_text"
+      ? observeHostedCalls(result)
+      : result;
   };
   const textPlan = (): ChatToolPlan => {
     if (!isVcpTextChannel) return countedTextPlan("local_text");

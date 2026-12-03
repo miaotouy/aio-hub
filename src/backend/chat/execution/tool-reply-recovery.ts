@@ -22,6 +22,7 @@ export interface ReplyAttempt {
   batch?: string;
   pendingTools: boolean;
   completedToolBatches?: number;
+  upstreamIterationLimit?: boolean;
   text: string;
   response?: LlmResponse;
 }
@@ -34,7 +35,13 @@ export class ToolReplyObserver {
   private completedToolBatches = 0;
   private countedIndex = -1;
   private countedBatches = 0;
+  private upstreamIterationLimit = false;
   push(chunk: LlmResponseChunk, hostedCall: boolean, localHandoff: boolean) {
+    if (
+      /^chatcmpl-VCP-final-length-/.test(chunk.responseId ?? "") &&
+      chunk.finishReason === "length"
+    )
+      this.upstreamIterationLimit = true;
     if (hostedCall) this.pending = true;
     const update = this.segments.push(chunk, hostedCall || localHandoff);
     const index = this.segments.segments.length - 1;
@@ -110,6 +117,7 @@ export class ToolReplyObserver {
         initial.id + ":" + this.closedIndex + ":" + receipt.content.length,
       pendingTools: this.pending || (!!receipt && !source),
       completedToolBatches: this.completedToolBatches,
+      upstreamIterationLimit: this.upstreamIterationLimit,
       text: receipt
         ? segments
             .slice(this.closedIndex + 1)

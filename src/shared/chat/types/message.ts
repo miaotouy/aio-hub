@@ -282,6 +282,8 @@ export interface ChatMessageNode {
     vcpResponse?: {
       requestId: string;
       kind: "assistant" | "tool";
+      round?: number;
+      toolRequest?: boolean;
       responseId?: string;
       finishReason?: string;
       toolStatus?: "success" | "error";

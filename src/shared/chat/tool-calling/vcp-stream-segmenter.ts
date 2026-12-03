@@ -14,6 +14,8 @@ import { parseVcpToolMessageDisplay } from "../../../utils/vcpToolBatchDisplay";
 export interface VcpResponseSegment {
   index: number;
   kind: "assistant" | "tool";
+  round: number;
+  toolRequest?: boolean;
   responseId?: string;
   parts: MessagePart[];
   content: string;
@@ -49,6 +51,7 @@ export class VcpStreamSegmenter {
   private localParts = new Map<string, MessagePart>();
   private fallback?: { key: string; type: MessagePart["type"] };
   private nextFallback = 0;
+  private round = 0;
 
   private appendVisibleParts(
     segment: VcpResponseSegment,
@@ -188,14 +191,37 @@ export class VcpStreamSegmenter {
     const reasoningClose = /^chatcmpl-VCP-reasoning-/.test(id);
     const content = chunk.content ?? "";
     const reasoning = chunk.reasoningContent ?? "";
+    const matchingUsage =
+      chunk.usage && id
+        ? [...this.segments]
+            .reverse()
+            .find(
+              (candidate) =>
+                candidate.kind === "assistant" && candidate.responseId === id
+            )
+        : undefined;
+    // Hosted FC turns can expose usage before their call frame, with no text.
+    // Give those turns an owner instead of overwriting an earlier thinking turn.
+    const usageOnlyTurn =
+      !!chunk.usage &&
+      !matchingUsage &&
+      !isTool &&
+      !reasoningClose &&
+      (!this.current || this.current.kind === "tool") &&
+      (!this.lastAssistant ||
+        this.nextAssistant ||
+        (!!id && id !== this.lastAssistant.responseId));
 
     let segment: VcpResponseSegment | undefined;
     let partEvents: MessagePartEvent[] | undefined;
-    if (content || reasoning || hostedCall) {
+    if (content || reasoning || hostedCall || usageOnlyTurn) {
       const kind = isTool && !hostedCall ? "tool" : "assistant";
       const needsSegment =
         !this.current ||
         this.current.kind !== kind ||
+        (kind === "tool" &&
+          (this.nextAssistant ||
+            (isBatch && this.current.responseId !== id))) ||
         (kind === "assistant" &&
           this.nextAssistant &&
           !reasoningClose &&
@@ -204,6 +230,7 @@ export class VcpStreamSegmenter {
         needsSegment &&
         !content.trim() &&
         !reasoning.trim() &&
+        !usageOnlyTurn &&
         !isBatch &&
         !hostedCall
       ) {
@@ -211,10 +238,19 @@ export class VcpStreamSegmenter {
         return this.appendFraming(content);
       }
       if (needsSegment) {
+        if (kind === "tool" && this.lastAssistant)
+          this.lastAssistant.toolRequest = true;
+        if (
+          kind === "assistant" ||
+          this.current?.kind === "tool" ||
+          !this.round
+        )
+          this.round++;
         segment = {
           index: this.segments.length,
           kind,
-          responseId: kind === "assistant" ? chunk.responseId : undefined,
+          round: this.round,
+          responseId: chunk.responseId,
           parts: [],
           content: "",
           reasoningContent: "",
@@ -227,9 +263,9 @@ export class VcpStreamSegmenter {
         this.fallback = undefined;
         this.summaryResponseId = undefined;
         this.summaryContent = "";
+        this.nextAssistant = false;
         if (kind === "assistant") {
           this.lastAssistant = segment;
-          this.nextAssistant = false;
         }
       } else {
         segment = this.current;
@@ -283,9 +319,19 @@ export class VcpStreamSegmenter {
 
     // Usage commonly follows the finish chunk, with choices: []. Keep it on
     // the preceding assistant turn even when the next tool region has begun.
-    if (chunk.usage && this.lastAssistant) {
-      this.lastAssistant.usage = chunk.usage;
-      segment ??= this.lastAssistant;
+    const usageOwner =
+      matchingUsage ??
+      (this.lastAssistant &&
+      (!id ||
+        !this.lastAssistant.responseId ||
+        this.lastAssistant.responseId === id ||
+        hostedCall)
+        ? this.lastAssistant
+        : undefined);
+    if (chunk.usage && usageOwner) {
+      if (id && !usageOwner.responseId) usageOwner.responseId = id;
+      usageOwner.usage = chunk.usage;
+      segment ??= usageOwner;
     }
     if (chunk.finishReason && this.lastAssistant && !isTool) {
       this.lastAssistant.finishReason = chunk.finishReason;

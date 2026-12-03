@@ -1207,9 +1207,11 @@ const emptyContentPlaceholder = computed(() => {
   )
     return "";
 
-  return props.message.metadata?.toolCallsRequested?.length
-    ? "（调用了工具）"
-    : "（回复内容为空）";
+  return props.message.metadata?.vcpResponse?.toolRequest
+    ? "（已发起工具调用，VCP 未返回调用参数）"
+    : props.message.metadata?.toolCallsRequested?.length
+      ? "（调用了工具）"
+      : "（回复内容为空）";
 });
 
 useMessageHeightSource(
@@ -1502,7 +1504,9 @@ reportMessageCharacterCount(() => props.message.id, charCount);
               class="hosted-call"
             >
               <summary>
-                {{ hostedToolName(call) }} · 调用参数<span
+                <template v-if="message.metadata?.vcpResponse?.round"
+                  >第 {{ message.metadata.vcpResponse.round }} 轮 · </template
+                >{{ hostedToolName(call) }} · 调用参数<span
                   v-if="!part.batch.receiptChars"
                 >
                   · {{ isGenerating ? "等待回执" : "未收到回执" }}</span

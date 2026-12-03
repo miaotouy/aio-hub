@@ -2982,6 +2982,120 @@ async function hostedRecoveryProfile(split: boolean) {
 }
 const recoveryReceipt =
   "\n<<<[ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_START:2026-11-30T12:00:00.000Z]>>>\nSaved receipt\n<<<[VCP_TOOL_BATCH_END:2026-11-30T12:00:00.000Z]>>>\n<<<[END_ROLE_DIVIDE_USER]>>>\n";
+it.each([false, true])(
+  "retains hosted calls and per-round usage with distributed text tools (split=%s)",
+  async (split) => {
+    await hostedRecoveryProfile(split);
+    const config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      config.profiles.map((p) => ({
+        ...p,
+        toolHandling: {
+          callConsumer: "upstream",
+          upstreamProtocol: "vcp-text",
+          aioDistributedExposure: "complete",
+        },
+      })),
+      config.revision
+    );
+    const agent = (await runtime.backend!.agents.get("agent"))!;
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent: {
+        ...agent,
+        toolCallConfig: {
+          ...agent.toolCallConfig!,
+          enabled: true,
+          formatMode: "text",
+        },
+      },
+    });
+    frames = async function* () {
+      for (let i = 1; i <= 2; i++) {
+        yield `data: ${JSON.stringify({ id: "round-" + i, choices: [], usage: { prompt_tokens: i * 100, completion_tokens: i * 10, total_tokens: i * 110 } })}\n\n`;
+        yield `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call-" + i, type: "function", function: { name: "vcptools", arguments: JSON.stringify({ tool_name: "Read", path: "file-" + i }) } }] }, finish_reason: null }] })}\n\n`;
+        yield frame("chatcmpl-vcp-batch-" + i, {
+          content: recoveryReceipt.split("12:00:00").join("12:00:0" + i),
+        });
+        yield frame("chatcmpl-VCP-separator-" + i, { content: "\n" });
+      }
+      yield frame("answer", { content: "Completed answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    await completed((await generations.submit(await generationCommand())).id);
+    expect(requests).toHaveLength(1);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const callers = Object.values(saved.nodes).filter(
+      (n) => n.metadata?.hostedVcpBatches?.length
+    );
+    expect(
+      callers.flatMap((n) =>
+        n.metadata!.hostedVcpBatches!.flatMap((b) => b.calls.map((c) => c.id))
+      )
+    ).toEqual(["call-1", "call-2"]);
+    if (split) {
+      expect(callers.map((n) => n.metadata?.usage?.promptTokens)).toEqual([
+        100, 200,
+      ]);
+      expect(callers.map((n) => n.metadata?.vcpResponse?.round)).toEqual([
+        1, 2,
+      ]);
+      expect(
+        Object.values(saved.nodes).filter((n) => n.role === "tool")
+      ).toHaveLength(2);
+    }
+    const wire = requests[0].body;
+    if (wire?.kind !== "json") throw Error("expected JSON");
+    expect((wire.value as any).tools).toBeUndefined();
+    frames = async function* () {
+      yield frame("followup", { content: "Continued answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    await completed((await descendant(saved.activeLeafId!)).id);
+    expect(JSON.stringify(requests[1].body)).toContain("call-1");
+    expect(JSON.stringify(requests[1].body)).toContain("call-2");
+  }
+);
+it.each([false, true])(
+  "preserves VCP loop-limit results for manual reply without retrying (split=%s)",
+  async (split) => {
+    await hostedRecoveryProfile(split);
+    frames = async function* () {
+      yield recoveryCall();
+      yield frame("chatcmpl-vcp-batch-1", { content: recoveryReceipt });
+      yield frame("chatcmpl-VCP-final-length-1", {}, "length");
+      yield "data: [DONE]\n\n";
+    };
+    await completed((await generations.submit(await generationCommand())).id);
+    expect(requests).toHaveLength(1);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const stopped = saved.nodes[saved.activeLeafId];
+    expect(stopped.metadata?.toolReplyRecovery).toMatchObject({
+      state: "failed",
+      retries: 0,
+      source: { nodeId: expect.any(String) },
+      message: expect.stringContaining("VCP 工具循环"),
+    });
+    frames = async function* () {
+      yield frame("manual", { content: "Recovered answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    await completed(
+      (
+        await generations.submit(
+          await generationCommand({
+            targetNodeId: stopped.id,
+            retryToolReply: true,
+          })
+        )
+      ).id
+    );
+    const wire = JSON.stringify(requests[1].body);
+    expect(wire.split("Saved receipt")).toHaveLength(2);
+    expect(wire).toContain("saved-call");
+  }
+);
 function recoveryCall() {
   return frame("upstream", {
     tool_calls: [
@@ -3059,9 +3173,9 @@ VCP调用结果结束]]`
       const toolNodes = Object.values(saved.nodes).filter(
         (node) => node.role === "tool"
       );
-      expect(toolNodes).toHaveLength(1);
+      expect(toolNodes).toHaveLength(2);
       expect(
-        toolNodes[0].metadata?.toolCalls?.map((call) => call.toolName)
+        toolNodes.flatMap((node) => node.metadata?.toolCalls?.map((call) => call.toolName) ?? [])
       ).toEqual(["Read", "DailyNote"]);
     }
   }

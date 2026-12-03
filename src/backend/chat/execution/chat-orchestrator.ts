@@ -265,7 +265,10 @@ export async function runChatOrchestration(
       };
     currentPathToUserNode = ports.getNodePath(session, source.nodeId);
   };
-  const stopAtToolIterationLimit = async (source: ToolReplySource) => {
+  const stopAtToolIterationLimit = async (
+    source: ToolReplySource,
+    message = "已达到工具调用轮次上限，可从现有结果重新回复。"
+  ) => {
     stopReason = "iteration-limit";
     replySource = source;
     await prepareRecoveryNode(source);
@@ -277,7 +280,7 @@ export async function runChatOrchestration(
         state: "failed",
         retries: retryBudget.used,
         limit: retryBudget.limit,
-        message: "已达到工具调用轮次上限，可从现有结果重新回复。",
+        message,
       },
     };
     await ports.persistSession(session);
@@ -527,6 +530,13 @@ export async function runChatOrchestration(
             };
             throw new Error(message);
           }
+          if (observed?.upstreamIterationLimit && replySource) {
+            await stopAtToolIterationLimit(
+              replySource,
+              "VCP 工具循环已达到轮次上限，工具结果已保存，可从现有结果重新回复。"
+            );
+            break;
+          }
           const noReply = !!replySource && !pending && !text.trim() && !media;
           const processedEmpty =
             !!replySource &&
@@ -560,6 +570,8 @@ export async function runChatOrchestration(
               delete currentAssistantNode.metadata.toolReplyRecovery;
             break;
           }
+          const reasoningOnly =
+            !!getMessageReasoning(currentAssistantNode).trim();
           await prepareRecoveryNode(replySource!);
           if (noReply) {
             toolConfig = await readToolConfig();
@@ -582,7 +594,9 @@ export async function runChatOrchestration(
           const message = processedEmpty
             ? "模型已返回正文，内容处理规则将其清空，请检查规则后重新回复。"
             : limited
-              ? "模型在思考阶段用完了输出额度，请提高最大输出 Token 后重新回复。"
+              ? reasoningOnly
+                ? "模型在思考阶段用完了输出额度，请提高最大输出 Token 后重新回复。"
+                : "模型达到输出长度限制，尚未生成回复。请调整最大输出 Token 后重新回复。"
               : response?.refusal ||
                 (response?.finishReason === "content_filter"
                   ? "模型回复被内容过滤，请调整请求后重新回复。"

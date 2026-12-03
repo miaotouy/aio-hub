@@ -649,10 +649,10 @@ export async function executeSingleNode(
         node = session.nodes[assistantNode.id] ?? assistantNode;
         node.role = segment.kind;
       } else {
-        completeResponseSegment(
-          segmenter.segments[segment.index - 1],
-          activeStreamNode
-        );
+        const previous = segmenter.segments[segment.index - 1];
+        if (previous.toolRequest && activeStreamNode.metadata?.vcpResponse)
+          activeStreamNode.metadata.vcpResponse.toolRequest = true;
+        completeResponseSegment(previous, activeStreamNode);
         const original = assistantNode.metadata;
         node = ports.nodes.createNode({
           role: segment.kind,
@@ -730,6 +730,8 @@ export async function executeSingleNode(
       vcpResponse: {
         requestId: assistantNode.id,
         kind: segment.kind,
+        round: segment.round,
+        toolRequest: segment.toolRequest,
         responseId: segment.responseId,
         finishReason: segment.finishReason,
         toolStatus: segment.toolStatus,

@@ -16,6 +16,71 @@ const delta = (responseId: string, content: string): LlmResponseChunk => ({
 });
 
 describe("VCP response segmentation", () => {
+  it("separates tool batches without visible assistant output and keeps fragmented batches together", () => {
+    const segmenter = new VcpStreamSegmenter();
+    segmenter.push(delta("chatcmpl-vcp-batch-1", "first "));
+    segmenter.push(delta("chatcmpl-vcp-batch-1", "receipt"));
+    segmenter.push(delta("chatcmpl-vcp-batch-2", "second receipt"));
+    expect(
+      segmenter.segments.map(({ content, round }) => ({ content, round }))
+    ).toEqual([
+      { content: "first receipt", round: 1 },
+      { content: "second receipt", round: 2 },
+    ]);
+  });
+  it("owns usage-only model rounds before ID-less hosted calls and preserves replay framing", () => {
+    const segmenter = new VcpStreamSegmenter();
+    segmenter.push({
+      responseId: "first",
+      reasoningContent: "checking",
+      usage: usage(100, 10),
+    });
+    segmenter.push(delta("chatcmpl-vcp-batch-1", "receipt one"));
+    segmenter.push(delta("chatcmpl-VCP-separator-1", "\n"));
+    segmenter.push({ responseId: "second", usage: usage(200, 20) });
+    segmenter.push({}, true);
+    segmenter.push(delta("chatcmpl-vcp-batch-2", "receipt two"));
+    expect(
+      segmenter.segments.map(({ kind, round, usage: tokens, toolRequest }) => ({
+        kind,
+        round,
+        tokens,
+        toolRequest,
+      }))
+    ).toEqual([
+      {
+        kind: "assistant",
+        round: 1,
+        tokens: usage(100, 10),
+        toolRequest: true,
+      },
+      { kind: "tool", round: 1 },
+      {
+        kind: "assistant",
+        round: 2,
+        tokens: usage(200, 20),
+        toolRequest: true,
+      },
+      { kind: "tool", round: 2 },
+    ]);
+    expect(
+      segmenter.segments
+        .map((s) => s.contextReplay.prefix + s.content + s.contextReplay.suffix)
+        .join("")
+    ).toBe("receipt one\nreceipt two");
+  });
+  it("assigns delayed usage to the matching upstream response", () => {
+    const segmenter = new VcpStreamSegmenter();
+    segmenter.push(delta("first", "request"));
+    segmenter.push(delta("chatcmpl-vcp-batch-1", "receipt"));
+    segmenter.push({}, true);
+    segmenter.push({ responseId: "second", usage: usage(200, 20) });
+    segmenter.push(delta("chatcmpl-vcp-batch-2", "second receipt"));
+    segmenter.push({ responseId: "first", usage: usage(100, 10) });
+    expect(segmenter.segments).toHaveLength(4);
+    expect(segmenter.segments[0].usage).toEqual(usage(100, 10));
+    expect(segmenter.segments[2].usage).toEqual(usage(200, 20));
+  });
   it("preserves new batch framing and literal role markers across split content deltas", () => {
     const raw =
       "\n<<<[ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_START:2026-10-30T11:16:59.391+08:00]>>>\nquoted <<<[END_ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_END:2026-10-30T11:16:59.391+08:00]>>>\n<<<[END_ROLE_DIVIDE_USER]>>>\n";

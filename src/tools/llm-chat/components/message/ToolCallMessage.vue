@@ -999,8 +999,17 @@ defineExpose({
           <span class="role-badge tool" :class="statusClass">
             <Terminal :size="12" />
             工具
+            <template v-if="message.metadata?.vcpResponse?.round">
+              · 第 {{ message.metadata.vcpResponse.round }} 轮</template
+            >
           </span>
-          <span v-if="displayToolNames.length === 1" class="tool-name">{{
+          <span
+            v-if="vcpDisplay && vcpDisplay.blocks.length > 1"
+            class="tool-name"
+            >{{ vcpDisplay.blocks.length }} 轮 ·
+            {{ displayToolNames.length }} 次调用</span
+          >
+          <span v-else-if="displayToolNames.length === 1" class="tool-name">{{
             displayToolNames[0]
           }}</span>
           <span v-else-if="displayToolNames.length > 1" class="tool-name"
@@ -1370,6 +1379,15 @@ defineExpose({
                     v-for="(block, blockIndex) in vcpDisplay.blocks"
                     :key="blockIndex"
                   >
+                    <div
+                      v-if="vcpDisplay.blocks.length > 1"
+                      class="item-header"
+                    >
+                      <span class="item-name">第 {{ blockIndex + 1 }} 轮</span>
+                      <span class="status-indicator"
+                        >{{ block.calls.length }} 次调用</span
+                      >
+                    </div>
                     <div
                       v-for="(result, index) in block.results"
                       :key="index"

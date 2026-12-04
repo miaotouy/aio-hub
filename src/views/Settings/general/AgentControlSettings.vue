@@ -4,14 +4,18 @@ import { invoke } from "@/platform/native/core";
 import { listen } from "@/platform/native/events";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
+import { writeText } from "@/platform/native/clipboard";
+import { getCurrentWindow } from "@/platform/native/window";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { captureControlEvidence } from "@/services/agent-control/bridge";
+import { formatControlHandoff } from "@/services/agent-control/handoff";
 import type { ControlStatus } from "@/services/agent-control/protocol";
 
 const errorHandler = createModuleErrorHandler("AgentControlSettings");
 const status = ref<ControlStatus>();
 const busy = ref(false);
+const copying = ref(false);
 const loadError = ref(false);
 let unlisten: (() => void) | undefined;
 let alive = true;
@@ -66,6 +70,19 @@ async function capture() {
     errorHandler.error(error, "现场记录保存失败");
   }
 }
+async function copyHandoff() {
+  copying.value = true;
+  try {
+    const current = await invoke<ControlStatus>("agent_control_status");
+    status.value = current;
+    await writeText(formatControlHandoff(current, getCurrentWindow().label));
+    customMessage.success("接管说明已复制，可直接粘贴给 AI");
+  } catch (error) {
+    errorHandler.error(error, "接管说明复制失败，请重试");
+  } finally {
+    copying.value = false;
+  }
+}
 </script>
 
 <template>
@@ -95,9 +112,17 @@ async function capture() {
               : "已开启 · 现场记录中"
             : "已关闭"
       }}</span>
-      <el-button :disabled="!status?.enabled" @click="capture"
-        >保存现场记录</el-button
-      >
+      <div class="control-buttons">
+        <el-button
+          :disabled="!status?.enabled || busy"
+          :loading="copying"
+          @click="copyHandoff"
+          >复制 AI 接管说明</el-button
+        >
+        <el-button :disabled="!status?.enabled" @click="capture"
+          >保存现场记录</el-button
+        >
+      </div>
     </div>
     <p class="control-hint">
       {{
@@ -119,10 +144,19 @@ async function capture() {
 }
 .control-heading,
 .control-actions {
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+.control-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.control-buttons .el-button + .el-button {
+  margin-left: 0;
 }
 h3 {
   margin: 0 0 8px;

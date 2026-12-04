@@ -30,6 +30,7 @@ import { compareModelId } from "@/utils/modelIdUtils";
 interface Props {
   modelValue: string; // combo `profileId:modelId`
   capabilities?: Partial<ModelCapabilities>;
+  excludeValues?: string[];
   disabled?: boolean;
   teleported?: boolean;
   popperClass?: string;
@@ -45,6 +46,7 @@ interface Emits {
 const props = withDefaults(defineProps<Props>(), {
   disabled: false,
   capabilities: () => ({}),
+  excludeValues: () => [],
   teleported: true,
   placeholder: "选择模型",
   clearable: true,
@@ -123,10 +125,14 @@ const allModelOptions = computed(() => {
   return sortModelOptions(models);
 });
 
+const matchingModels = computed(() =>
+  allModelOptions.value.filter((item) => matchesCapabilities(item.model))
+);
+
 // 筛选并格式化所有可选模型
 const selectableModels = computed(() => {
-  return sortModelOptions(
-    allModelOptions.value.filter((item) => matchesCapabilities(item.model))
+  return matchingModels.value.filter(
+    (item) => !props.excludeValues.includes(item.value)
   );
 });
 
@@ -168,7 +174,11 @@ const modelGroups = computed(() => {
   >
     <el-select
       v-model="selectedModelCombo"
-      :placeholder="placeholder"
+      :placeholder="
+        matchingModels.length > 0 && selectableModels.length === 0
+          ? '暂无可选模型'
+          : placeholder
+      "
       :clearable="clearable"
       style="width: 100%"
       :disabled="
@@ -237,7 +247,7 @@ const modelGroups = computed(() => {
       </el-option>
     </el-select>
     <el-link
-      v-if="selectableModels.length === 0"
+      v-if="matchingModels.length === 0"
       type="warning"
       underline="never"
       style="margin-top: 8px; display: block; cursor: pointer"

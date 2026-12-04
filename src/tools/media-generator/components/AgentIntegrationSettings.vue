@@ -134,6 +134,9 @@ onMounted(state.initialize);
               >
                 <LlmModelSelector
                   :model-value="binding"
+                  :exclude-values="
+                    selection(kind).filter((_, at) => at !== index)
+                  "
                   :capabilities="{
                     [MEDIA_AGENT_MODELS[kind].capability]: true,
                   }"
@@ -176,6 +179,7 @@ onMounted(state.initialize);
               </div>
               <LlmModelSelector
                 model-value=""
+                :exclude-values="selection(kind)"
                 :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
                 :clearable="false"
                 :disabled="busy || !ready || hasPendingSave"

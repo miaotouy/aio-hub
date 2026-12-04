@@ -98,6 +98,7 @@ export interface CallRecord {
   usage?: CallUsage;
   resultUsage?: CallUsage;
   errorCode?: string;
+  errorMessage?: string;
 }
 export interface CallAttempt {
   attemptIndex: number;
@@ -129,6 +130,7 @@ export interface CallAttempt {
   reportedModel?: string;
   usage?: CallUsage;
   errorCode?: string;
+  errorMessage?: string;
   retryAction?: "retry" | "stop";
   retryReason?: string;
   media?: {

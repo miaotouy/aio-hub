@@ -26,6 +26,10 @@ import type {
   ChannelModelServices,
 } from "../llm-apis/execution/modelServices";
 import { isAbortError, isTimeoutError } from "../llm-apis/errors";
+import {
+  describeLlmError,
+  redactLlmErrorMessage,
+} from "../llm-apis/error-diagnostics";
 import { waitForOwnerOperation } from "../utils/waitForOwnerOperation";
 import type {
   ChannelTaskChatOptions,
@@ -796,6 +800,7 @@ export class ChannelTaskRuntime {
     let streamedRequestId: string | undefined;
     let releaseMediaSlot: (() => void) | undefined;
     let scope: Scope | undefined;
+    let requestSecrets: string[] = [];
     let executionError: unknown;
     let operation: Promise<NonNullable<ChannelTaskRead["result"]>> | undefined;
     let status: "succeeded" | "cancelled" | "failed" = "succeeded";
@@ -849,6 +854,27 @@ export class ChannelTaskRuntime {
       signal.throwIfAborted();
       task.metadata.configurationRevision = scope.revision;
       const profiles = scope.getProfiles();
+      requestSecrets = profiles.flatMap((value) => [
+        ...value.apiKeys,
+        ...Object.entries(value.customHeaders ?? {})
+          .filter(([name]) =>
+            /authorization|key|token|secret|cookie|password|credential|signature/i.test(
+              name
+            )
+          )
+          .map(([, content]) => content),
+      ]);
+      for (const profile of profiles) {
+        try {
+          const url = new URL(profile.baseUrl);
+          requestSecrets.push(url.username, url.password);
+          for (const [name, value] of url.searchParams)
+            if (/key|token|secret|password|credential|signature/i.test(name))
+              requestSecrets.push(value);
+        } catch {
+          // Invalid addresses are reported by the model service.
+        }
+      }
       const profile = profiles.find(
         (item) => item.id === task.metadata.profileId
       );
@@ -1154,6 +1180,10 @@ export class ChannelTaskRuntime {
         cause instanceof MediaAssetImportError
           ? cause
           : undefined;
+      const diagnostic = describeLlmError(error);
+      const timedOut = signal.aborted
+        ? isTimeoutError(cause, signal)
+        : diagnostic.code === "TIMEOUT";
       task.error = {
         ...errorFields,
         ...(cause instanceof MediaAssetImportError && cause.mediaAssetRetry
@@ -1163,17 +1193,17 @@ export class ChannelTaskRuntime {
           ? knownFailure.code
           : status === "cancelled"
             ? "TASK_CANCELLED"
-            : isTimeoutError(cause, signal)
+            : timedOut
               ? "TASK_TIMEOUT"
               : (errorFields.code ?? "CHANNEL_REQUEST_FAILED"),
         message: knownFailure
           ? knownFailure.message
           : status === "cancelled"
             ? "请求已取消"
-            : isTimeoutError(cause, signal)
+            : timedOut
               ? "模型请求超时，请稍后重试"
               : (errorFields.message ??
-                "模型请求失败，请检查渠道配置和服务状态"),
+                redactLlmErrorMessage(diagnostic.summary, requestSecrets)),
         retryable: false,
       };
       executionError ??= error;

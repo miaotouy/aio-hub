@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { describeLlmError } from "../error-diagnostics";
+import { describeLlmError, redactLlmErrorMessage } from "../error-diagnostics";
 import { LlmApiError, LlmProxyError } from "../errors";
 
 describe("model error presentation", () => {
@@ -65,6 +65,49 @@ describe("model error presentation", () => {
         reasonCode: code,
       });
     }
+  });
+
+  it("prefers a nested upstream message and handles plain text and HTML error responses", () => {
+    for (const body of [
+      JSON.stringify({ error: { message: "余额不足" } }),
+      "余额不足",
+    ]) {
+      expect(
+        describeLlmError(
+          Object.assign(new Error("渠道执行失败"), {
+            cause: new LlmApiError(
+              "API request failed",
+              403,
+              "Forbidden",
+              body
+            ),
+          })
+        ).summary
+      ).toBe("余额不足（HTTP 403）");
+    }
+    expect(
+      describeLlmError(
+        new LlmApiError(
+          "API request failed",
+          502,
+          "Bad Gateway",
+          "<html>gateway</html>"
+        )
+      ).summary
+    ).toContain("上游网关连接失败");
+  });
+
+  it("preserves an HTTP reason after the task client reconstructs the exception", () => {
+    const message = "预扣额度失败，余额不足（HTTP 403）";
+    expect(describeLlmError(new LlmApiError(message, 403, "")).summary).toBe(
+      message
+    );
+    expect(redactLlmErrorMessage("余额不足", ["Bearer "])).toBe("余额不足");
+    expect(
+      redactLlmErrorMessage("账户 private-credential", [
+        "Bearer private-credential",
+      ])
+    ).toBe("账户 [已隐藏]");
   });
 
   it("keeps timeout phases and treats a bare AbortError as a failure until cancellation is confirmed", () => {

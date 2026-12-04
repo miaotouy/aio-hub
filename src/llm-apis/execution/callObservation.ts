@@ -26,7 +26,7 @@ import type {
   MediaGenerationOptions,
 } from "../types";
 import type { EmbeddingResponse } from "../embedding-types";
-import { describeLlmError } from "../error-diagnostics";
+import { describeLlmError, redactLlmErrorMessage } from "../error-diagnostics";
 
 export interface CallLogPort {
   start(record: CallRecord): boolean;
@@ -151,7 +151,12 @@ export function snapshotTarget(
 function errorDetails(
   error: unknown,
   signal?: AbortSignal
-): { code: string; status: "failed" | "cancelled"; httpStatus?: number } {
+): {
+  code: string;
+  message?: string;
+  status: "failed" | "cancelled";
+  httpStatus?: number;
+} {
   const reason = signal?.aborted
     ? (signal.reason as { name?: string } | undefined)
     : undefined;
@@ -161,6 +166,8 @@ function errorDetails(
   if (signal?.aborted) return { code: "CANCELLED", status: "cancelled" };
   return {
     code: diagnostic.code,
+    message:
+      diagnostic.code === "REQUEST_FAILED" ? undefined : diagnostic.summary,
     status: "failed",
     httpStatus: diagnostic.httpStatus,
   };
@@ -386,6 +393,9 @@ export class CallObservation {
       attempt.durationMs = (ended ?? performance.now()) - started;
       attempt.status = failure?.status ?? "succeeded";
       attempt.errorCode = failure?.code;
+      attempt.errorMessage = failure?.message
+        ? redactLlmErrorMessage(failure.message, secrets)
+        : undefined;
       if (failure)
         attempt.httpStatus =
           failure.httpStatus ??
@@ -551,6 +561,7 @@ export class CallObservation {
         ...this.summary(last),
         status: failure?.status ?? "succeeded",
         errorCode: failure?.code,
+        errorMessage: failure ? last?.errorMessage : undefined,
         finishedAt: now,
         durationMs: performance.now() - this.started,
         finishReason:

@@ -228,7 +228,9 @@ Renderer 在 `ChannelTaskSubmit.callContext` 顶层提交已知的描述性来�
 - 在逻辑调用中创建独立观察器，注入模型与 Embedding 执行器。在物理发送边界记录尝试，组合 `requestCapture`、`transportObserver`、返回结果和结构化错误；Inspector 继续订阅自己的诊断回调。
 - `ChannelExecution` 提供路由和回退解释，尝试记录提供用量和网络摘要。逻辑入口创建 `callId`，路由进入实际执行时把 `attemptIndex` 随同一调用的观察器传给物理执行和 transport；直连与模型列表的单次执行也使用同一键规则。按 `(callId, attemptIndex)` 关联，避免按渠道、`requestId` 或完成顺序猜测。
 - 写库服务由 [`BackgroundRuntimeServices`](../../src/background-runtime/services.ts) 装配，在模型服务关闭后收尾。Tauri 和 Electron 共用服务与 DTO，通过现有后台协议开放页面所需操作，采集独立于页面、任务诊断和 Inspector。
-- 入库前按类型投影：稳定错误码、HTTP 状态和本地可读错误分类足以解释首版失败。原始异常消息、响应正文和请求头可能含用户输入或凭据，使用本地摘要，不直接写进 `error_message` 或 `details_json`。上游请求／任务标识只取已知结构化字段，经脱敏且在合理长度内才留存。列表、详情和后续导出共享同一安全摘要边界。
+- 入库前按类型投影：保存稳定错误码、HTTP 状态和可读错误说明。HTTP 错误优先提取上游 `error.message`、`message` 或纯文本原因，经请求凭据脱敏并限制为 2000 字符后写入 `errorMessage`；HTML 网关页沿用本地分类。调用及各次尝试的详情与 JSON 导出共用这份说明。上游请求／任务标识只取已知结构化字段，经脱敏且在合理长度内才留存。
+
+2026-12-04 反馈修复范围：补齐上游错误说明在后台任务、调用记录与尝试详情之间的传递；媒体用途按图片、视频、语音、音乐生成及对应提示词优化展示。排行榜与速度统计复用已保存的模型图标和主题表面。原有记录中缺失的错误说明继续使用分类提示。
 
 ### 7.2 存储选择与生命周期
 

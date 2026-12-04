@@ -57,11 +57,34 @@ const purposes: Record<string, string> = {
   "asset-description": "生成资产描述",
   transcription: "语音转写",
   "media-gen": "媒体生成",
+  "session-naming": "创作会话命名",
+  "media-generator-parameter-panel-diagnostics": "生成参数检查",
 };
 export const toolLabel = (id?: string) =>
   id ? (tools[id] ?? id) : "来源未标记";
-export const purposeLabel = (id?: string, operation?: CallOperation) =>
-  id ? (purposes[id] ?? id) : operation ? operationLabels[operation] : "—";
+export function purposeLabel(id?: string, operation?: CallOperation): string {
+  const media: Record<string, string> = {
+    image: "图片",
+    video: "视频",
+    speech: "语音",
+    audio: "音频",
+    music: "音乐",
+  };
+  if (id?.startsWith("prompt-optimization:")) {
+    const kind = media[id.slice("prompt-optimization:".length)];
+    return kind ? `${kind}提示词优化` : "提示词优化";
+  }
+  if (id === "media-gen" || id?.startsWith("media-gen:")) {
+    const kind =
+      media[id.slice("media-gen:".length)] ?? (operation && media[operation]);
+    return kind ? `${kind}生成` : "媒体生成";
+  }
+  return id
+    ? (purposes[id] ?? id)
+    : operation
+      ? operationLabels[operation]
+      : "—";
+}
 export const failureLabel = (code?: string, received = false) =>
   code?.startsWith("HTTP_")
     ? `上游返回 HTTP ${code.slice(5)}`

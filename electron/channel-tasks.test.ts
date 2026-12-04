@@ -3,6 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ChannelTaskRuntime } from "../src/background-runtime/channel-tasks";
+import { LlmApiError } from "../src/llm-apis/errors";
 import type {
   ChannelTaskRef,
   ChannelTaskSubmit,
@@ -129,6 +130,44 @@ async function terminal(runtime: ChannelTaskRuntime, ref: ChannelTaskRef) {
   );
   return runtime.read(ref);
 }
+
+it.each([
+  "预扣额度失败，用户剩余额度不足",
+  "upstream timeout while checking quota",
+])(
+  "returns the upstream rejection reason through task wrappers: %s",
+  async (reason) => {
+    const f = fixture();
+    const profiles = f.scope.getProfiles();
+    profiles[0].apiKeys = ["fixture-account-secret"];
+    profiles[0].baseUrl += "?key=fixture-query-secret";
+    f.scope.getProfiles = () => profiles;
+    const failure = Object.assign(new Error("渠道执行失败"), {
+      cause: new LlmApiError(
+        "API request failed",
+        403,
+        "Forbidden",
+        JSON.stringify({
+          error: {
+            message: `${reason}，key=fixture-account-secret，query=fixture-query-secret`,
+          },
+        })
+      ),
+    });
+    f.sendRequest.mockRejectedValueOnce(failure);
+    const input = f.input();
+    f.runtime.submit(input);
+    const result = await terminal(f.runtime, input);
+    expect(result).toMatchObject({
+      task: { status: "failed" },
+      error: {
+        status: 403,
+        code: "CHANNEL_REQUEST_FAILED",
+        message: `${reason}，key=[已隐藏]，query=[已隐藏]（HTTP 403）`,
+      },
+    });
+  }
+);
 
 // Protects the public admission/replay contract: an uncertain RPC reply must not repeat an upstream request.
 it("acknowledges without waiting for configuration and deduplicates canonical submissions", async () => {

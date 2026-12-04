@@ -52,9 +52,15 @@ const tokenLine = (usage?: CallUsage) =>
           ><span>{{ operationLabels[detail.call.operation] }}</span>
         </div>
         <p
-          v-if="failureLabel(detail.call.errorCode, detail.call.outputObserved)"
+          v-if="
+            detail.call.errorMessage ||
+            failureLabel(detail.call.errorCode, detail.call.outputObserved)
+          "
+          class="error-message"
         >
-          {{ failureLabel(detail.call.errorCode, detail.call.outputObserved)
+          {{
+            detail.call.errorMessage ||
+            failureLabel(detail.call.errorCode, detail.call.outputObserved)
           }}<template v-if="detail.call.outputObserved">
             · 已收到部分输出</template
           >
@@ -163,8 +169,17 @@ const tokenLine = (usage?: CallUsage) =>
                 · 首输出 {{ duration(attempt.firstOutputMs) }}</template
               >
             </div>
-            <p v-if="failureLabel(attempt.errorCode, attempt.ttfbMs != null)">
-              {{ failureLabel(attempt.errorCode, attempt.ttfbMs != null) }}
+            <p
+              v-if="
+                attempt.errorMessage ||
+                failureLabel(attempt.errorCode, attempt.ttfbMs != null)
+              "
+              class="error-message"
+            >
+              {{
+                attempt.errorMessage ||
+                failureLabel(attempt.errorCode, attempt.ttfbMs != null)
+              }}
             </p>
             <p v-if="attempt.retryAction">
               {{ attempt.retryAction === "retry" ? "切换候选渠道" : "停止尝试"
@@ -379,6 +394,12 @@ p {
 .feedback {
   margin-top: 10px;
   color: var(--el-color-danger);
+}
+.error-message {
+  white-space: pre-wrap;
+  color: var(--el-color-danger);
+  line-height: 1.6;
+  user-select: text;
 }
 details {
   margin-top: 12px;

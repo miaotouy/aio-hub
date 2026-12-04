@@ -74,10 +74,11 @@ const httpReasons: Record<number, string> = {
 function upstreamMessage(value: ErrorRecord | undefined): string {
   let body = value?.body;
   if (typeof body === "string") {
+    const bodyText = body;
     try {
-      body = JSON.parse(body);
+      body = JSON.parse(bodyText);
     } catch {
-      return "";
+      return /^\s*</.test(bodyText) ? "" : text(bodyText);
     }
   }
   const envelope = record(body) ?? value;
@@ -137,10 +138,38 @@ export function describeLlmError(
   if (options.cancelled) return result("CANCELLED", "已取消");
   // An HTTP error body can mention timeout/aborted without being a local cancellation.
   if (status !== undefined) {
-    const prefix = values.some((value) => value?.proxyGenerated === true)
+    const proxyGenerated = values.some(
+      (value) => value?.proxyGenerated === true
+    );
+    const prefix = proxyGenerated
       ? "AIO 本地代理请求失败"
       : (httpReasons[status] ?? "上游请求失败");
-    return result(`HTTP_${status}`, `${prefix}（HTTP ${status}）`);
+    const upstream =
+      values
+        .filter(
+          (value) => value?.body !== undefined || value?.error !== undefined
+        )
+        .map(upstreamMessage)
+        .find(Boolean) ||
+      values
+        .filter(
+          (value) => value?.body === undefined && value?.status === status
+        )
+        .map((value) => text(value?.message))
+        .find(
+          (message) =>
+            message && !/^API (?:request failed|请求失败)/i.test(message)
+        );
+    const summary =
+      proxyGenerated && upstream && !upstream.includes("AIO 本地代理")
+        ? `${prefix}：${upstream}`
+        : upstream || prefix;
+    return result(
+      `HTTP_${status}`,
+      summary.endsWith(`（HTTP ${status}）`)
+        ? summary
+        : `${summary}（HTTP ${status}）`
+    );
   }
   const timeout =
     values.some((value) => value?.name === "TimeoutError") ||
@@ -218,4 +247,34 @@ export function describeLlmError(
     "REQUEST_FAILED",
     messages.find(Boolean) || "请求失败，未提供错误原因"
   );
+}
+
+/** Retain the actionable message, with request credentials removed before storage or IPC. */
+export function redactLlmErrorMessage(
+  message: string,
+  secrets: Iterable<string> = []
+): string {
+  const values = [
+    ...new Set(
+      [...secrets]
+        .filter(Boolean)
+        .flatMap((value) => [
+          value,
+          value.replace(/^(Bearer|Basic)\s+/i, ""),
+          encodeURIComponent(value),
+        ])
+        .filter(Boolean)
+    ),
+  ].sort((a, b) => b.length - a.length);
+  for (const value of values) message = message.split(value).join("[已隐藏]");
+  return message
+    .replace(/\b(Bearer|Basic)\s+[^\s,"'<>]+/gi, "$1 [已隐藏]")
+    .replace(
+      /([?&](?:key|api[_-]?key|access[_-]?token|token|signature)=)[^\s&#"'<>]+/gi,
+      "$1[已隐藏]"
+    )
+    .replace(/\bsk-[a-zA-Z0-9_-]{8,}/g, "[已隐藏]")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ")
+    .trim()
+    .slice(0, 2000);
 }

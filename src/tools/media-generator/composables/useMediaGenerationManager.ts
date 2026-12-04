@@ -818,7 +818,7 @@ export function useMediaGenerationManager() {
           inspectorContext: {
             toolName: "media-generator",
             sessionId: taskId,
-            purpose: "media-gen",
+            purpose: `media-gen:${task.type}`,
           },
           signal: controller.signal,
         },

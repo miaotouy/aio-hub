@@ -2,7 +2,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-vue-next";
+import { ArrowLeft, ChevronDown, ChevronRight, Cpu } from "lucide-vue-next";
+import DynamicIcon from "@/components/common/DynamicIcon.vue";
+import { useCallLogIcons } from "./useCallLogIcons";
 import { backgroundJsRuntimeBridge as bridge } from "@/services/background-js-runtime-bridge";
 import {
   speedReadings,
@@ -24,6 +26,7 @@ const props = defineProps<{
   range?: { from: number; to: number };
   rangeKey: string;
 }>();
+const { modelIcon } = useCallLogIcons();
 const mode = ref<"models" | "sources">("models");
 const expanded = ref("");
 const overview = shallowRef<SpeedOverview>();
@@ -118,6 +121,10 @@ const rate = (value: number | null) =>
 const metrics = (row: SpeedMetrics) => [
   { value: duration(row.firstOutput.median), count: row.firstOutput.samples },
   { value: rate(row.generation.median), count: row.generation.samples },
+  {
+    value: rate(row.requestRate?.median ?? null),
+    count: row.requestRate?.samples ?? 0,
+  },
   { value: duration(row.duration.median), count: row.duration.samples },
 ];
 const isVcp = (provider?: string) => provider === "vcp";
@@ -199,6 +206,10 @@ const steps = computed(() => {
         mode === "models" ? "成功调用 · 中位数" : "任务总耗时 · 中位数"
       }}</span>
     </div>
+    <p v-if="mode === 'models' && !selection" class="metric-guide">
+      请求均速按输出 Token ÷
+      总耗时计算，覆盖流式与非流式请求；首次输出等待和生成速度取自流式响应。
+    </p>
     <p v-if="error" class="notice" role="alert">
       {{ error }} <el-button size="small" @click="refresh">重试</el-button>
     </p>
@@ -209,7 +220,8 @@ const steps = computed(() => {
             <tr>
               <th>模型 / 实际渠道</th>
               <th>首次输出等待</th>
-              <th>生成速度</th>
+              <th>流式生成速度</th>
+              <th>请求均速<small>含等待</small></th>
               <th>单次调用耗时</th>
               <th>成功调用</th>
             </tr>
@@ -225,14 +237,25 @@ const steps = computed(() => {
                   <ChevronDown
                     v-if="expanded === model.key"
                     :size="15"
-                  /><ChevronRight v-else :size="15" />{{ model.name
-                  }}<small v-if="model.channelHint">{{
-                    model.channelHint
-                  }}</small>
+                  /><ChevronRight v-else :size="15" />
+                  <DynamicIcon
+                    v-if="modelIcon(model.target)"
+                    :src="modelIcon(model.target)"
+                    class="model-icon"
+                  />
+                  <Cpu v-else :size="20" class="model-icon" />
+                  <span class="model-name"
+                    >{{ model.name
+                    }}<small v-if="model.channelHint">{{
+                      model.channelHint
+                    }}</small></span
+                  >
                 </button>
               </th>
               <td v-for="(item, i) in metrics(model)" :key="i">
-                {{ item.value }} <small>{{ number(item.count) }} 样本</small>
+                <span class="metric-value">{{ item.value }}</span
+                ><small v-if="item.count">{{ number(item.count) }} 样本</small
+                ><small v-else>暂无样本</small>
               </td>
               <td>{{ number(model.samples) }}</td>
             </tr>
@@ -266,7 +289,9 @@ const steps = computed(() => {
                   </button>
                 </th>
                 <td v-for="(item, i) in metrics(channel)" :key="i">
-                  {{ item.value }} <small>{{ number(item.count) }} 样本</small>
+                  <span class="metric-value">{{ item.value }}</span
+                  ><small v-if="item.count">{{ number(item.count) }} 样本</small
+                  ><small v-else>暂无样本</small>
                 </td>
                 <td>{{ number(channel.samples) }}</td>
               </tr>
@@ -485,6 +510,12 @@ const steps = computed(() => {
   flex: 1;
   overflow: auto;
   color: var(--el-text-color-primary);
+  margin: 10px 12px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: rgba(var(--card-bg-rgb), var(--card-opacity));
+  backdrop-filter: blur(var(--ui-blur));
+  font-size: 13px;
 }
 .view-heading,
 .details > header {
@@ -496,6 +527,16 @@ const steps = computed(() => {
 }
 .view-heading {
   justify-content: space-between;
+  min-height: 40px;
+  flex-wrap: wrap;
+}
+.metric-guide {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .view-heading > span,
 small,
@@ -525,13 +566,33 @@ small,
 }
 .entry {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   padding: 4px 6px;
   margin-inline-start: -6px;
   text-align: start;
   border-radius: 4px;
+}
+.model-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.model-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.model-name small {
+  margin-top: 4px;
+  font-weight: 400;
+}
+.metric-value {
+  font-weight: 600;
+}
+.entry > svg {
+  flex-shrink: 0;
 }
 .entry.link {
   color: var(--el-color-primary);
@@ -544,12 +605,20 @@ table {
   border-collapse: collapse;
   text-align: start;
   font-variant-numeric: tabular-nums;
+  font-size: 13px;
 }
 th,
 td {
   text-align: start;
   border-bottom: 1px solid var(--el-border-color-lighter);
-  padding: 8px 14px;
+  padding: 13px 16px;
+  vertical-align: middle;
+}
+tbody > tr:hover {
+  background: rgba(var(--el-color-primary-rgb), 0.05);
+}
+tbody th {
+  font-weight: 500;
 }
 thead th {
   white-space: nowrap;
@@ -561,9 +630,14 @@ thead th {
 small {
   display: block;
   font-size: 11px;
+  margin-top: 4px;
+  font-weight: 400;
 }
 .channel-row th {
-  padding-inline-start: 36px;
+  padding-inline-start: 52px;
+}
+.channel-row {
+  background: rgba(var(--text-color-rgb), 0.025);
 }
 .details h2 {
   font-size: 14px;

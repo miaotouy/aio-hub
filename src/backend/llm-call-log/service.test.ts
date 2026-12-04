@@ -767,6 +767,7 @@ it("uses native tool arguments as first output and attributes a failover only to
           samples: 1,
           firstOutput: { median: 2000 },
           generation: { median: 50, samples: 1 },
+          requestRate: { median: 3200 / 6, samples: 1 },
           duration: { median: 6000 },
         },
       ],
@@ -793,6 +794,72 @@ it("uses native tool arguments as first output and attributes a failover only to
     expect(await logs.speedOverview({ range })).toEqual({
       models: [],
       sources: [],
+    });
+  } finally {
+    mockClock.mockRestore();
+    await service.shutdown();
+  }
+});
+
+it("includes non-streaming request rates in model and channel summaries", async () => {
+  let clock = 1000;
+  const mockClock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => clock);
+  const service = models(logs, async (wire, options) => {
+    options.observer?.onRequest?.({
+      requestId: options.requestId,
+      request: wire,
+      startedAt: Date.now(),
+    });
+    clock += 2000;
+    async function* body() {
+      yield new TextEncoder().encode(
+        JSON.stringify({
+          choices: [
+            {
+              message: { role: "assistant", content: "answer" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: usage(10, 100),
+        })
+      );
+    }
+    return { headers: {}, status: 200, statusText: "OK", body: body() };
+  });
+  try {
+    const scope = await service.createScope({ headers });
+    const task = {
+      id: "non-stream",
+      moduleId: "llm-chat",
+      startedAt: Date.now(),
+      status: "running" as const,
+    };
+    logs.startSpeedTask(task);
+    await scope.sendRequest(
+      {
+        ...request,
+        profileId: "b",
+        modelId: "b-model",
+        stream: false,
+        onStream: undefined,
+      },
+      {
+        toolId: "llm-chat",
+        taskId: task.id,
+        speedTask: { id: task.id, origin: clock },
+      }
+    );
+    const expected = {
+      samples: 1,
+      firstOutput: { median: null, samples: 0 },
+      generation: { median: null, samples: 0 },
+      requestRate: { median: 50, samples: 1 },
+      duration: { median: 2000, samples: 1 },
+    };
+    expect(await logs.speedOverview({ range: query() })).toMatchObject({
+      models: [{ ...expected, channels: [expected] }],
     });
   } finally {
     mockClock.mockRestore();

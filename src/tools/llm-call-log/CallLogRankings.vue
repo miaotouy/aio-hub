@@ -2,7 +2,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed } from "vue";
-import { ArrowUpRight } from "lucide-vue-next";
+import { ArrowUpRight, Cpu, Network, Wrench } from "lucide-vue-next";
+import DynamicIcon from "@/components/common/DynamicIcon.vue";
+import { useCallLogIcons } from "./useCallLogIcons";
 import type {
   CallLogRanking,
   CallLogRankingDimension,
@@ -11,6 +13,13 @@ import type {
 import { number, ratio, toolLabel } from "./labels";
 
 const props = defineProps<{ ranking?: CallLogRanking; loading: boolean }>();
+const { modelIcon, profileIcon } = useCallLogIcons();
+const icon = (id: string) =>
+  dimension.value === "modelId"
+    ? modelIcon({ modelId: id, profileId: "" })
+    : dimension.value === "profileId"
+      ? profileIcon(id)
+      : "";
 const dimension = defineModel<CallLogRankingDimension>("dimension", {
   required: true,
 });
@@ -84,6 +93,20 @@ function label(row: CallLogRanking["rows"][number]) {
               :title="label(row)"
               @click="emit('group', dimension, row.id)"
             >
+              <span class="entry-icon"
+                ><DynamicIcon
+                  v-if="icon(row.id)"
+                  :src="icon(row.id)" /><component
+                  v-else
+                  :is="
+                    dimension === 'modelId'
+                      ? Cpu
+                      : dimension === 'profileId'
+                        ? Network
+                        : Wrench
+                  "
+                  :size="20"
+              /></span>
               <span>{{ label(row) }}</span
               ><ArrowUpRight :size="13" aria-hidden="true" />
             </button>
@@ -130,6 +153,8 @@ function label(row: CallLogRanking["rows"][number]) {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: rgba(var(--card-bg-rgb), var(--card-opacity));
+  backdrop-filter: blur(var(--ui-blur));
+  color: var(--el-text-color-primary);
   min-width: 0;
   overflow: hidden;
   font-size: 13px;
@@ -140,7 +165,7 @@ function label(row: CallLogRanking["rows"][number]) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 12px;
+  padding: 16px;
 }
 .ranking-head h2 {
   margin: 0;
@@ -164,7 +189,7 @@ table {
 }
 th,
 td {
-  padding: 8px 10px;
+  padding: 12px 14px;
   text-align: left;
   border-top: 1px solid var(--el-border-color-lighter);
 }
@@ -200,6 +225,12 @@ tfoot {
 tbody .numeric {
   font-weight: 650;
 }
+tbody tr:hover {
+  background: rgba(var(--el-color-primary-rgb), 0.05);
+}
+tbody th {
+  font-weight: 600;
+}
 .share {
   width: clamp(60px, 26%, 250px);
   text-align: right;
@@ -233,7 +264,7 @@ tbody .numeric {
   align-items: center;
   text-align: left;
   max-width: 100%;
-  gap: 5px;
+  gap: 10px;
   padding: 3px 0;
   border: 0;
   background: transparent;
@@ -241,10 +272,23 @@ tbody .numeric {
   font: inherit;
   cursor: pointer;
 }
-.ranking-link > span {
+.ranking-link > span:not(.entry-icon) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.entry-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: rgba(var(--text-color-rgb), 0.05);
+}
+.entry-icon :deep(.dynamic-icon) {
+  width: 22px;
+  height: 22px;
 }
 .ranking-link svg {
   flex-shrink: 0;

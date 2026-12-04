@@ -48,11 +48,13 @@ export interface SpeedMetrics {
   samples: number;
   firstOutput: SpeedMetric;
   generation: SpeedMetric;
+  requestRate: SpeedMetric;
   duration: SpeedMetric;
 }
 export interface SpeedModel extends SpeedMetrics {
   key: string;
   name: string;
+  target: SpeedAttempt["target"];
   channelHint?: string;
   channels: Array<
     SpeedMetrics & { key: string; name: string; routeModel?: string }

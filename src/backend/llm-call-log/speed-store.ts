@@ -68,6 +68,7 @@ function summarize(attempts: SpeedAttempt[]): SpeedMetrics {
         exclusion ? null : generation
       )
     ),
+    requestRate: metric(metrics.map(({ requestRate }) => requestRate)),
     duration: metric(samples.map(({ durationMs }) => durationMs)),
   };
 }
@@ -173,6 +174,7 @@ export function speedOverview(db: SqliteDatabase, range: Range): SpeedOverview {
       const target = rows[0].target;
       return {
         key,
+        target,
         name: target.modelName ?? target.modelId ?? "—",
         channelHint: target.modelIdentity
           ? undefined

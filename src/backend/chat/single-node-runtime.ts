@@ -379,7 +379,13 @@ export class ChatSingleNodeRuntime {
                 const budget = context.sharedData.get("requestBudget");
                 budget.beforeLimit = compaction.beforeLimit(params);
               }
-              await pipeline.execute(context);
+              context.reportPreparation = owner.reportPreparation;
+              owner.reportPreparation("正在准备上下文…");
+              try {
+                await pipeline.execute(context);
+              } finally {
+                owner.reportPreparation();
+              }
               compactionBudget = context.sharedData.get("compactionBudget");
               // Accepted send inputs own their statistics; transcriptions and slicing are now ready.
               const model = pipeline.profile.models.find(

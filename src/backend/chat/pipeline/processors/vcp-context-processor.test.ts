@@ -20,6 +20,30 @@ const context = (messages: PipelineContext["messages"]): PipelineContext =>
   }) as unknown as PipelineContext;
 
 describe("VCP request-time memory", () => {
+  it.each([false, true])(
+    "reports recall while the request is pending and leaves recall on settlement (failure: %s)",
+    async (fail) => {
+      const ctx = context([{ role: "system", content: raw }]);
+      const report = vi.fn();
+      ctx.reportPreparation = report;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const executing = createVcpContextProcessor({
+        resolveContext: async (request) => {
+          await pending;
+          if (fail) throw Error("unavailable");
+          return request;
+        },
+      }).execute(ctx);
+      expect(report).toHaveBeenLastCalledWith("正在召回 VCP 记忆…");
+      release();
+      await executing;
+      expect(report).toHaveBeenLastCalledWith("正在准备上下文…");
+      expect(ctx.messages[0].content).toBe(raw);
+    }
+  );
   it("delivers complete assembled messages, surrounding flags and long history with final roles", async () => {
     const messages: PipelineContext["messages"] = [
       {

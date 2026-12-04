@@ -53,6 +53,7 @@ export interface PipelineContext {
     target: import("../types/message").NativeToolReplayTarget;
   };
   readonly timestamp: number;
+  reportPreparation?: (message?: string) => void;
 
   /** Optional, isolated diagnostic trace around each processor. */
   traceProcessor?: (

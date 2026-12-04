@@ -184,9 +184,15 @@ export function createVcpContextProcessor({
         const sent = buildOpenAiCompatibleBody(request, undefined, {
           keepEmptyAssistant: true,
         }).messages as unknown as WireMessage[];
-        const value = await runContextOperation(context, () =>
-          resolveContext({ messages: structuredClone(sent) }, context.signal)
-        );
+        context.reportPreparation?.("正在召回 VCP 记忆…");
+        let value: unknown;
+        try {
+          value = await runContextOperation(context, () =>
+            resolveContext({ messages: structuredClone(sent) }, context.signal)
+          );
+        } finally {
+          context.reportPreparation?.("正在准备上下文…");
+        }
         context.messages = restoreMessages(value, context.messages, sent);
       } catch (error) {
         context.signal?.throwIfAborted();

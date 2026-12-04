@@ -3,10 +3,16 @@ import { computed, ref } from "vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { backendChatGenerationClient as client } from "@/services/backend-chat-generation-client";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useChatInputManager } from "../../composables/input/useChatInputManager";
+import { getMessageText } from "@/shared/chat/content";
+import AttachmentCard from "../AttachmentCard.vue";
+import VirtualTextAttachments from "../VirtualTextAttachments.vue";
+import type { ChatInputDraft } from "../../composables/input/useChatInputManager";
 
 const chat = useLlmChatStore();
 const errors = createModuleErrorHandler("llm-chat/branch-queue");
 const busy = ref(false);
+const input = useChatInputManager();
 const runs = computed(() => {
   const detail = chat.currentSessionDetail;
   if (!detail) return [];
@@ -20,23 +26,53 @@ const runs = computed(() => {
 });
 async function act(
   id: string,
-  action: "remove" | "interject" | "wait" | "start",
+  action: "remove" | "restore" | "interject" | "wait" | "start",
   inputId?: string
 ) {
   if (busy.value) return;
   busy.value = true;
   try {
+    const queued = chat.branchQueue.get(id);
+    const entry = queued?.pendingBranch?.entries.find(
+      (entry) => entry.user.id === inputId
+    );
+    let restored: Partial<ChatInputDraft> | undefined;
+    if (action === "restore") {
+      if (!entry || !queued) return;
+      await input.ready;
+      restored = JSON.parse(
+        JSON.stringify({
+          text: entry.input?.text ?? getMessageText(entry.user),
+          attachments: entry.user.attachments ?? [],
+          virtualAttachments:
+            entry.input?.virtualAttachments ??
+            entry.user.virtualAttachments ??
+            [],
+          knowledgeReference:
+            entry.input?.knowledgeReference ?? entry.user.knowledgeReference,
+          temporaryModel: {
+            profileId: queued.binding.profileId,
+            modelId: queued.binding.modelId,
+          },
+        })
+      );
+    }
     if (action === "start") await client.start(id);
     else {
       const run = await client.updateQueue({
         id,
-        action,
+        action: action === "restore" ? "remove" : action,
         ...(inputId ? { inputId } : {}),
       });
       const shown = chat.branchQueue.get(id);
       if (shown && shown.revision <= run.revision) {
         if (run.pendingBranch) chat.branchQueue.set(id, run);
         else chat.branchQueue.delete(id);
+      }
+      if (restored && queued) {
+        input.mergeDraft(queued.sessionId, restored);
+        if (input.activeSessionId.value === queued.sessionId)
+          input.requestEditorFocus();
       }
     }
   } catch (error) {
@@ -105,12 +141,34 @@ async function act(
         :key="user.id"
         class="queue-row"
       >
-        <span :title="preview">{{
-          preview ||
-          user.attachments?.[0]?.name ||
-          user.virtualAttachments?.[0]?.title ||
-          "附件消息"
-        }}</span>
+        <div class="queue-content">
+          <span class="queue-preview" :title="preview">{{
+            preview ||
+            user.attachments?.[0]?.name ||
+            user.virtualAttachments?.[0]?.title ||
+            "附件消息"
+          }}</span>
+          <div
+            v-if="user.attachments?.length || user.virtualAttachments?.length"
+            class="queue-attachments"
+          >
+            <AttachmentCard
+              v-for="asset in user.attachments"
+              :key="asset.id"
+              :asset="asset"
+              :all-assets="user.attachments"
+              :removable="false"
+              :show-transcription="false"
+              size="small"
+            />
+            <VirtualTextAttachments
+              v-if="user.virtualAttachments?.length"
+              :attachments="user.virtualAttachments"
+              :editable="false"
+              :commit="async () => {}"
+            />
+          </div>
+        </div>
         <small
           v-if="user.attachments?.length || user.virtualAttachments?.length"
           >附件
@@ -122,9 +180,16 @@ async function act(
         <button
           v-if="!run.pendingBranch?.claimed || run.status !== 'queued'"
           :disabled="busy"
+          @click="act(run.id, 'restore', user.id)"
+        >
+          撤回修改
+        </button>
+        <button
+          v-if="!run.pendingBranch?.claimed || run.status !== 'queued'"
+          :disabled="busy"
           @click="act(run.id, 'remove', user.id)"
         >
-          {{ run.status === "queued" ? "撤回" : "移除" }}
+          删除
         </button>
       </div>
     </div>
@@ -135,7 +200,7 @@ async function act(
   max-height: 9rem;
   overflow-y: auto;
   padding: 4px 8px;
-  color: var(--text-color-primary);
+  color: var(--text-color);
   border-bottom: var(--border-width) solid var(--border-color);
   font-size: 12px;
 }
@@ -146,16 +211,37 @@ async function act(
   gap: 8px;
   min-height: 24px;
 }
-.queue-row > span {
+.queue-content {
   flex: 1;
   min-width: 0;
+}
+.queue-preview {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.queue-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+}
 .queue-heading strong,
 .queue-row small {
-  color: var(--text-color-secondary);
+  color: var(--text-color-light);
+}
+.queue-row small,
+.queue-row button {
+  flex-shrink: 0;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+button:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
 }
 button {
   margin-left: auto;

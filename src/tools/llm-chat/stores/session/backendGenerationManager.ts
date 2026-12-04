@@ -39,6 +39,7 @@ export function createBackendGenerationManager(state: {
 }) {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const snapshots = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  const preparation = shallowReactive(new Map<string, string>());
   const vcpInputTokens = shallowReactive(
     new Map<string, { nodeId: string; count: number }>()
   );
@@ -127,6 +128,10 @@ export function createBackendGenerationManager(state: {
       const previous = vcpInputTokens.get(run.id);
       if (!previous || previous.nodeId !== nodeId || previous.count !== count)
         vcpInputTokens.set(run.id, { nodeId, count });
+    },
+    preparation: (run, message) => {
+      if (message && generationIsActive(run)) preparation.set(run.id, message);
+      else preparation.delete(run.id);
     },
     async project(run, output, signal) {
       signal.throwIfAborted();
@@ -267,6 +272,7 @@ export function createBackendGenerationManager(state: {
   });
   return Object.assign(observer, {
     snapshots,
+    preparation,
     queued,
     branchOf,
     vcpInputTokens,

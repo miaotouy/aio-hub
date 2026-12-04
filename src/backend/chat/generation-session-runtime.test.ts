@@ -100,6 +100,22 @@ async function accept(id: string) {
   const receipt = await runtime.accept(command, prepare);
   return { command, prepare, receipt, scope: runtime.getScope(receipt.id)! };
 }
+it("projects preparation without changing stored conversation and clears it when the run ends", async () => {
+  const { scope, receipt } = await accept("answer");
+  await scope.start();
+  const revision = (await saved()).repositoryRevision;
+  scope.reportPreparation("正在召回 VCP 记忆…");
+  expect((await runtime.read(receipt.id)).preparation).toBe(
+    "正在召回 VCP 记忆…"
+  );
+  expect((await saved()).repositoryRevision).toBe(revision);
+  scope.reportPreparation();
+  expect((await runtime.read(receipt.id)).preparation).toBeUndefined();
+  scope.reportPreparation("正在准备上下文…");
+  await scope.cancel();
+  expect((await runtime.read(receipt.id)).preparation).toBeUndefined();
+});
+
 it("keeps concurrently admitted children under a new checkpoint and accepts the continuing reply", async () => {
   const { scope } = await accept("answer");
   await scope.start();

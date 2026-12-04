@@ -84,6 +84,7 @@ export interface ChatSpeedPort {
 }
 type SpeedOrigin = NonNullable<CallContext["speedTask"]>;
 interface Lane {
+  preparation?: string;
   speed?: { origin: SpeedOrigin; task?: SpeedTask };
   run: ChatGenerationSnapshot;
   vcpInputTokens?: number;
@@ -107,6 +108,7 @@ export interface ChatGenerationSessionScope {
   readonly speedTask?: SpeedOrigin;
   recordSpeedTool(step: SpeedToolStep): void;
   reportVcpInputTokens(count: number): void;
+  reportPreparation(message?: string): void;
   start(): Promise<void>;
   setWaitingApproval(waiting: boolean): Promise<void>;
   refreshSession(): Promise<void>;
@@ -556,6 +558,9 @@ export class ChatGenerationSessionRuntime {
       reportVcpInputTokens: (count) => {
         if (!lane.ending) lane.vcpInputTokens = count;
       },
+      reportPreparation: (message) => {
+        if (!lane.ending) lane.preparation = message;
+      },
       start: () => {
         this.admit(lane);
         return this.serial(lane.run.sessionId, async () => {
@@ -680,6 +685,8 @@ export class ChatGenerationSessionRuntime {
     await this.ready();
     const read = await this.repository.generations.read(id, cursor);
     const lane = this.lanes.get(id);
+    if (lane && !lane.ending && lane.preparation)
+      read.preparation = lane.preparation;
     if (lane && !lane.ending && lane.vcpInputTokens !== undefined)
       read.vcpInputTokens = lane.vcpInputTokens;
     return read;

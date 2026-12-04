@@ -144,6 +144,53 @@ describe("useChatInputManager session drafts", () => {
     await manager.flushDrafts();
   });
 
+  it("merges a recalled input with same-turn edits and persists it in the original session", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("queue-session");
+    const current = createAsset("current");
+    const recalled = createAsset("recalled");
+    manager.setContent("new draft");
+    manager.addAsset(current);
+    manager.setKnowledgeReference(createKnowledgeReference("current-library"));
+    manager.mergeDraft("queue-session", {
+      text: "original {{macro}}",
+      attachments: [current, recalled],
+      virtualAttachments: [
+        {
+          id: "material",
+          kind: "text",
+          title: "Material",
+          text: "full material",
+        },
+      ],
+      knowledgeReference: createKnowledgeReference("recalled-library"),
+    });
+    await manager.flushDrafts();
+    manager.setActiveSessionId("other-session");
+    manager.setContent("other draft");
+    manager.mergeDraft("queue-session", { text: "another recall" });
+    expect(manager.inputText.value).toBe("other draft");
+    manager.setActiveSessionId("queue-session");
+    expect(manager.inputText.value).toBe(
+      "new draft\n\noriginal {{macro}}\n\nanother recall"
+    );
+    expect(manager.attachments.value.map((asset) => asset.id)).toEqual([
+      "current",
+      "recalled",
+    ]);
+    expect(manager.virtualAttachments.value[0].text).toBe("full material");
+    expect(manager.knowledgeReference.value?.libraryIds).toEqual([
+      "current-library",
+      "recalled-library",
+    ]);
+    await manager.flushDrafts();
+    expect(
+      (draftDisk.value as { drafts: Record<string, { text: string }> }).drafts[
+        "queue-session"
+      ].text
+    ).toBe(manager.inputText.value);
+  });
+
   it("preserves saved and legacy drafts after a failed restore and recovers on retry", async () => {
     const manager = useChatInputManager();
     manager.setActiveSessionId("restore-session");

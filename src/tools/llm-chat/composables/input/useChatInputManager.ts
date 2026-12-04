@@ -865,6 +865,47 @@ class ChatInputManager {
     return this.cloneDraft(this.getDraft(sessionId));
   }
 
+  public mergeDraft(
+    sessionId: string,
+    restored: Partial<ChatInputDraft>
+  ): void {
+    this.saveCurrentDraftSnapshot();
+    this.updateDraft(sessionId, (draft) => {
+      const empty = this.isEmptyDraft(draft);
+      draft.text = [draft.text, restored.text].filter(Boolean).join("\n\n");
+      const ids = new Set(draft.attachments.map((asset) => asset.id));
+      draft.attachments.push(
+        ...(restored.attachments ?? []).filter((asset) => !ids.has(asset.id))
+      );
+      draft.virtualAttachments = [
+        ...(draft.virtualAttachments ?? []),
+        ...cloneVirtualAttachments(restored.virtualAttachments, true),
+      ];
+      if (restored.knowledgeReference) {
+        const current = draft.knowledgeReference;
+        draft.knowledgeReference = normalizeKnowledgeReference(
+          current
+            ? {
+                ...current,
+                libraryIds: [
+                  ...new Set([
+                    ...current.libraryIds,
+                    ...restored.knowledgeReference.libraryIds,
+                  ]),
+                ],
+                libraries: [
+                  ...current.libraries,
+                  ...restored.knowledgeReference.libraries,
+                ],
+              }
+            : restored.knowledgeReference
+        );
+      }
+      if (empty && restored.temporaryModel)
+        draft.temporaryModel = restored.temporaryModel;
+    });
+  }
+
   public moveDraftToSession(
     fromSessionId: string,
     toSessionId: string,
@@ -2216,6 +2257,7 @@ export function useChatInputManager() {
     setActiveSessionId: manager.setActiveSessionId.bind(manager),
     /** 获取指定会话草稿快照 */
     getDraftSnapshot: manager.getDraftSnapshot.bind(manager),
+    mergeDraft: manager.mergeDraft.bind(manager),
     /** 转移或复制草稿到另一个会话 */
     moveDraftToSession: manager.moveDraftToSession.bind(manager),
     /** 删除指定会话草稿 */

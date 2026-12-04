@@ -617,6 +617,7 @@ export class ChatGenerationJournal {
           !!command.branchQueue && !!user && (!!blockedBy.length || !!previous);
         const entry = user && {
           preview: command.input!.text.slice(0, 512),
+          input: structuredClone(command.input!),
           user,
           tools: preparation.map((id) => document.nodes[id]),
         };

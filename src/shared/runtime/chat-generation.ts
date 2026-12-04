@@ -96,6 +96,7 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
     stopUnconfirmed?: boolean;
     entries: Array<{
       preview: string;
+      input?: ChatMessageInput;
       user: import("../chat/types/message").ChatMessageNode;
       tools: import("../chat/types/message").ChatMessageNode[];
     }>;
@@ -129,6 +130,7 @@ export interface ChatGenerationCursor {
 }
 export interface ChatGenerationRead {
   snapshot: ChatGenerationSnapshot;
+  preparation?: string;
   /** Latest provider-reported input count during a live VCP request. */
   vcpInputTokens?: number;
   events: ChatGenerationEvent[];

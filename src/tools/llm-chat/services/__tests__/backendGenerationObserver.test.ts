@@ -72,6 +72,7 @@ function fixture() {
     needsProjection: vi.fn(() => false),
     ownership: vi.fn(),
     vcpInputTokens: vi.fn(),
+    preparation: vi.fn(),
     project: vi.fn(
       async (_run: ChatGenerationSnapshot, _output: GenerationOutput[]) => {}
     ),
@@ -155,13 +156,19 @@ it("detaches an in-flight observation without cancelling accepted work or applyi
   expect(ports.settled).not.toHaveBeenCalled();
   expect(client.cancel).not.toHaveBeenCalled();
 });
-it("observes VCP input counts that arrive between stream checkpoints", async () => {
+it("observes VCP input counts and preparation that arrive between stream checkpoints", async () => {
   vi.useFakeTimers();
   const { client, ports, observer } = fixture();
   client.read
-    .mockResolvedValueOnce(read("running", { vcpInputTokens: 100 }))
     .mockResolvedValueOnce(
-      read("running", { reconcile: false, vcpInputTokens: 200 })
+      read("running", { vcpInputTokens: 100, preparation: "recalling" })
+    )
+    .mockResolvedValueOnce(
+      read("running", {
+        reconcile: false,
+        vcpInputTokens: 200,
+        preparation: "assembling",
+      })
     )
     .mockResolvedValueOnce(read("completed"));
   const task = observer.watch("run");
@@ -170,6 +177,11 @@ it("observes VCP input counts that arrive between stream checkpoints", async () 
   expect(ports.vcpInputTokens.mock.calls.map(([, count]) => count)).toEqual([
     100,
     200,
+    undefined,
+  ]);
+  expect(ports.preparation.mock.calls.map(([, message]) => message)).toEqual([
+    "recalling",
+    "assembling",
     undefined,
   ]);
 });

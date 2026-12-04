@@ -52,6 +52,7 @@ import CallLogDetails from "./CallLogDetails.vue";
 import CallLogSpeed from "./CallLogSpeed.vue";
 import CallLogRankings from "./CallLogRankings.vue";
 import {
+  cacheUsage,
   duration,
   number,
   purposeLabel,
@@ -836,6 +837,9 @@ onMounted(() => void refresh());
                       ? "未报告"
                       : `${number(row.usage?.input)} / ${number(row.usage?.output)}`
                   }}
+                  <small v-if="cacheUsage(row.usage)">{{
+                    cacheUsage(row.usage)
+                  }}</small>
                 </td>
                 <td class="secondary">
                   <button

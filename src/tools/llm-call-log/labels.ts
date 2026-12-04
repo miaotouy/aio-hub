@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { CallOperation, CallStatus } from "@/shared/runtime/call-logs";
+import type {
+  CallOperation,
+  CallStatus,
+  CallUsage,
+} from "@/shared/runtime/call-logs";
 
 export const statusLabels: Record<CallStatus, string> = {
   running: "进行中",
@@ -87,6 +91,19 @@ export const number = (value?: number | null) =>
   value == null ? "—" : formatter.format(value);
 export const ratio = (part: number, total: number) =>
   total ? `${((part / total) * 100).toFixed(1)}%` : "—";
+export function cacheUsage(usage?: CallUsage): string {
+  const parts: string[] = [];
+  if (usage?.cacheRead != null) {
+    const percentage =
+      usage.input != null && usage.input > 0 && usage.cacheRead <= usage.input
+        ? ` (${ratio(usage.cacheRead, usage.input)})`
+        : "";
+    parts.push(`缓存读取 ${number(usage.cacheRead)}${percentage}`);
+  }
+  if (usage?.cacheWrite != null)
+    parts.push(`缓存写入 ${number(usage.cacheWrite)}`);
+  return parts.join(" · ");
+}
 export const duration = (ms?: number | null) =>
   ms == null
     ? "—"

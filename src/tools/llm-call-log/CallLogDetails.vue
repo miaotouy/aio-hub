@@ -4,6 +4,7 @@
 import { ArrowDownToLine, ArrowUpRight, ListTree } from "lucide-vue-next";
 import type { CallLogDetail, CallUsage } from "@/shared/runtime/call-logs";
 import {
+  cacheUsage,
   duration,
   failureLabel,
   number,
@@ -180,6 +181,9 @@ const tokenLine = (usage?: CallUsage) =>
               >
                 · {{ usageStatus(attempt.usage) }}</template
               >
+            </p>
+            <p v-if="cacheUsage(attempt.usage)" class="muted">
+              {{ cacheUsage(attempt.usage) }}
             </p>
             <p v-if="attempt.media" class="muted">
               <template v-if="attempt.media.images"

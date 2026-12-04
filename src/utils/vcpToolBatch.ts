@@ -6,6 +6,8 @@ import { findVcpBlockBoundary } from "./vcpBlockBoundary";
 const START_PREFIX = "<<<[VCP_TOOL_BATCH_START:";
 const END_PREFIX = "<<<[VCP_TOOL_BATCH_END:";
 const TIMESTAMP = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})`;
+const LEGACY_START = /\[\[(AIO工具|VCP)调用结果信息汇总:/;
+const LEGACY_MARKERS = String.raw`\[\[(AIO工具|VCP)调用结果信息汇总:|(AIO工具|VCP)调用结果结束\]\]|<<<\[VCP_TOOL_BATCH_START:${TIMESTAMP}\]>>>`;
 
 export interface VcpToolBatch {
   start: number;
@@ -15,17 +17,94 @@ export interface VcpToolBatch {
   closed: boolean;
 }
 
+export interface ToolResultRegion extends VcpToolBatch {
+  kind: "batch" | "aio" | "vcp";
+}
+
+/** New local results reuse the opaque batch protocol with a collision-free delimiter. */
+export function wrapToolResultBatch(content: string): string {
+  let time = Date.now();
+  let stamp = new Date(time).toISOString();
+  while (
+    content.includes(`${START_PREFIX}${stamp}]>>>`) ||
+    content.includes(`${END_PREFIX}${stamp}]>>>`)
+  ) {
+    stamp = new Date(++time).toISOString();
+  }
+  return `${START_PREFIX}${stamp}]>>>\n${content}\n${END_PREFIX}${stamp}]>>>`;
+}
+
+/** Old fixed delimiters can nest; an unfinished inner result owns the remaining text. */
+function readLegacyResult(text: string, start: number): ToolResultRegion {
+  const opening = LEGACY_START.exec(text.slice(start))!;
+  const stack = [opening[1]];
+  const contentStart = start + opening[0].length;
+  const scanner = new RegExp(LEGACY_MARKERS, "g");
+  scanner.lastIndex = contentStart;
+  let marker: RegExpExecArray | null;
+  while ((marker = scanner.exec(text))) {
+    if (!marker[1] && !marker[2]) {
+      const batch = findVcpToolBatch(text, marker.index)!;
+      if (!batch.closed) break;
+      scanner.lastIndex = batch.end;
+      continue;
+    }
+    if (marker[1]) stack.push(marker[1]);
+    else if (marker[2] === stack[stack.length - 1]) {
+      stack.pop();
+      if (!stack.length)
+        return {
+          start,
+          contentStart,
+          contentEnd: marker.index,
+          end: scanner.lastIndex,
+          closed: true,
+          kind: opening[1] === "AIO工具" ? "aio" : "vcp",
+        };
+    }
+  }
+  return {
+    start,
+    contentStart,
+    contentEnd: text.length,
+    end: text.length,
+    closed: false,
+    kind: opening[1] === "AIO工具" ? "aio" : "vcp",
+  };
+}
+
 /** Match the original timestamp verbatim; nested markers are payload text. */
 export function findVcpToolBatch(
   text: string,
   from = 0
 ): VcpToolBatch | undefined {
-  if (text.indexOf(START_PREFIX, from) < 0) return;
+  return findToolDataRegion(text, from, false);
+}
+
+/** Execution and display share the same boundaries for current and historical results. */
+export function findToolResultRegion(
+  text: string,
+  from = 0
+): ToolResultRegion | undefined {
+  return findToolDataRegion(text, from, true);
+}
+
+function findToolDataRegion(
+  text: string,
+  from: number,
+  legacy: boolean
+): ToolResultRegion | undefined {
+  if (
+    text.indexOf(START_PREFIX, from) < 0 &&
+    (!legacy || !LEGACY_START.test(text.slice(from)))
+  )
+    return;
   // Request arguments and single-line code spans own their delimiters.
   // Standalone batches retain precedence over Markdown fences, even when
   // their payload contains a closing fence.
   const scanner = new RegExp(
-    String.raw`(\`+)|(<<<\[TOOL_REQUEST\]>>>)|<<<\[VCP_TOOL_BATCH_START:(${TIMESTAMP})\]>>>`,
+    String.raw`(\`+)|(<<<\[TOOL_REQUEST\]>>>)|<<<\[VCP_TOOL_BATCH_START:(${TIMESTAMP})\]>>>` +
+      (legacy ? String.raw`|(\[\[(?:AIO工具|VCP)调用结果信息汇总:)` : ""),
     "g"
   );
   scanner.lastIndex = from;
@@ -59,6 +138,7 @@ export function findVcpToolBatch(
     }
   }
   if (!match) return;
+  if (match[4]) return readLegacyResult(text, match.index);
   const contentStart = match.index + match[0].length;
   const endMarker = `${END_PREFIX}${match[3]}]>>>`;
   const endIndex = text.indexOf(endMarker, contentStart);
@@ -76,6 +156,7 @@ export function findVcpToolBatch(
     }
   }
   return {
+    kind: "batch",
     start: match.index,
     contentStart,
     contentEnd,
@@ -93,7 +174,7 @@ export function findVcpRoleEnd(
   let cursor = from;
   while (cursor < text.length) {
     const end = text.indexOf(endMarker, cursor);
-    const batch = findVcpToolBatch(text, cursor);
+    const batch = findToolResultRegion(text, cursor);
     if (!batch || (end >= 0 && end < batch.start)) return end;
     if (!batch.closed) return -1;
     cursor = batch.end;
@@ -167,7 +248,7 @@ export function transformVcpTextOutsideBatches(
   const parts: string[] = [];
   let cursor = 0;
   let batch: VcpToolBatch | undefined;
-  while ((batch = findVcpToolBatch(text, cursor))) {
+  while ((batch = findToolResultRegion(text, cursor))) {
     if (cursor < batch.start)
       parts.push(transform(text.slice(cursor, batch.start), cursor));
     parts.push(text.slice(batch.start, batch.end));
@@ -178,11 +259,11 @@ export function transformVcpTextOutsideBatches(
 }
 
 /** Keep offsets and line breaks stable for execution parsing. */
-export function maskVcpToolBatches(text: string): string {
+export function maskToolResultRegions(text: string): string {
   const parts: string[] = [];
   let cursor = 0;
   let batch: VcpToolBatch | undefined;
-  while ((batch = findVcpToolBatch(text, cursor))) {
+  while ((batch = findToolResultRegion(text, cursor))) {
     parts.push(
       text.slice(cursor, batch.start),
       text.slice(batch.start, batch.end).replace(/[^\r\n]/g, " ")

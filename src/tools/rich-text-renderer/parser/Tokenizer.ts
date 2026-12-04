@@ -14,7 +14,7 @@
 
 import { Token, type TokenizerOptions } from "./types";
 import {
-  findVcpToolBatch,
+  findToolResultRegion,
   findVcpRoleEnd,
   hideIncompleteVcpBatchStart,
 } from "@/utils/vcpToolBatch";
@@ -77,8 +77,6 @@ const RE_VCP_ARG = new RegExp(VCP_STANDARD_ARG_PATTERN.source, "g");
 const RE_VCP_ARG_SINGLE = new RegExp(VCP_STANDARD_ARG_PATTERN.source);
 const RE_VCP_PENDING = /([a-zA-Z0-9_-]+):\s*「始(?:ESCAPE|exp)?」([\s\S]*)$/y;
 const RE_VCP_PENDING_MARKER = /:\s*「始(?:ESCAPE|exp)?」/g;
-const RE_VCP_RESULT_FIELD =
-  /-\s*(工具名称|执行状态|返回内容):\s*([\s\S]*?)(?=\n-\s*(?:工具名称|执行状态|返回内容):|\nVCP调用结果结束\]\]|$)/g;
 const RE_VCP_ROLE_OPEN = /<<<\[ROLE_DIVIDE_(USER|ASSISTANT|SYSTEM)\]>>>/y;
 const RE_VCP_DAILY_NOTE_OPEN = /<<<DailyNoteStart>>>/y;
 const VCP_TOOL_SUMMARY_START = "[本轮工具调用摘要:]";
@@ -199,7 +197,7 @@ export class Tokenizer {
         tokens.push(token);
     };
     let cursor = 0;
-    let batch = findVcpToolBatch(text);
+    let batch = findToolResultRegion(text);
     // Frame batches before Markdown/HTML can consume or reinterpret the payload.
     while (batch) {
       const roles = /<<<\[ROLE_DIVIDE_(USER|ASSISTANT|SYSTEM)\]>>>/g;
@@ -229,18 +227,40 @@ export class Tokenizer {
       }
       if (!wrapped) {
         addText(cursor, text.slice(cursor, batch.start));
-        tokens.push({
-          type: "vcp_role",
-          role: "user",
-          variant: "tool_batch",
-          content: text.slice(batch.contentStart, batch.contentEnd),
-          closed: batch.closed,
-          raw: text.slice(batch.start, batch.end),
-        });
+        const content = text.slice(batch.contentStart, batch.contentEnd);
+        const raw = text.slice(batch.start, batch.end);
+        if (batch.kind === "vcp") {
+          // Only the three outer fields carry presentation meaning. The value
+          // may contain more result fields, role tags, Markdown or requests.
+          const fields =
+            /^\s*-\s*工具名称:[ \t]*([^\r\n]*)\r?\n[ \t]*-\s*执行状态:[ \t]*([^\r\n]*)\r?\n[ \t]*-\s*返回内容:[ \t]*([\s\S]*)$/.exec(
+              content
+            );
+          tokens.push({
+            type: "vcp_tool",
+            raw,
+            closed: batch.closed,
+            isResult: true,
+            tool_name: fields?.[1].trim() ?? "",
+            command: "",
+            status: fields?.[2].trim() ?? "",
+            resultContent: fields?.[3].trim() ?? content,
+            args: {},
+          });
+        } else {
+          tokens.push({
+            type: "vcp_role",
+            role: "user",
+            variant: "tool_batch",
+            content,
+            closed: batch.closed,
+            raw,
+          });
+        }
         ranges?.push({ start: batch.start, end: batch.end });
         cursor = batch.end;
       }
-      batch = findVcpToolBatch(text, cursor);
+      batch = findToolResultRegion(text, cursor);
     }
     addText(cursor, hideIncompleteVcpBatchStart(text.slice(cursor)));
     return tokens;
@@ -1079,56 +1099,6 @@ export class Tokenizer {
                 VCP_TOOL_SUMMARY_START +
                 content +
                 (closed ? VCP_TOOL_SUMMARY_END : ""),
-            });
-            i = currentPos;
-            atLineStart = true;
-            continue;
-          }
-
-          // VCP 调用结果信息汇总 [[VCP调用结果信息汇总:
-          if (text.startsWith("[[VCP调用结果信息汇总:", posAfterIndent)) {
-            const startMarker = "[[VCP调用结果信息汇总:";
-            const endMarker = "VCP调用结果结束]]";
-            let currentPos = posAfterIndent + startMarker.length;
-
-            const endIdx = text.indexOf(endMarker, currentPos);
-            let vcpContent = "";
-            let closed = false;
-
-            if (endIdx !== -1) {
-              vcpContent = text.slice(currentPos, endIdx);
-              currentPos = endIdx + endMarker.length;
-              closed = true;
-            } else {
-              vcpContent = text.slice(currentPos);
-              currentPos = len;
-              closed = false;
-            }
-
-            let tool_name = "";
-            let status = "";
-            let resultContent = "";
-
-            let match;
-            RE_VCP_RESULT_FIELD.lastIndex = 0;
-            while ((match = RE_VCP_RESULT_FIELD.exec(vcpContent)) !== null) {
-              const key = match[1] as string;
-              const value = match[2].trim();
-              if (key === "工具名称") tool_name = value;
-              else if (key === "执行状态") status = value;
-              else if (key === "返回内容") resultContent = value;
-            }
-
-            tokens.push({
-              type: "vcp_tool",
-              raw: startMarker + vcpContent + (closed ? endMarker : ""),
-              closed,
-              isResult: true,
-              tool_name,
-              command: "",
-              status,
-              resultContent,
-              args: {},
             });
             i = currentPos;
             atLineStart = true;

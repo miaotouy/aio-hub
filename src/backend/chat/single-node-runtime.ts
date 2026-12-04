@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "../../shared/chat/content";
+import { recentUserIntent } from "../../shared/chat/user-intent";
 import { llmHttpFetch } from "../../background-runtime/host/network/node-fetch";
 import { observeVcpHandoff } from "./vcp-stream-handoff";
 import os from "node:os";
@@ -182,13 +183,12 @@ export class ChatSingleNodeRuntime {
                 },
                 referenceMediaAssetIds:
                   requestContext.getStore()?.referenceMediaAssetIds,
-                recentUserMessage:
-                  getMessageText(
-                    executionNodes
-                      .getNodePath(owner.session, owner.receipt.assistantNodeId)
-                      .reverse()
-                      .find((node) => node.role === "user") ?? { content: [] }
-                  ).slice(0, 8192) || undefined,
+                recentUserMessage: recentUserIntent(
+                  executionNodes.getNodePath(
+                    owner.session,
+                    owner.receipt.assistantNodeId
+                  )
+                )?.slice(0, 8192),
               },
               requestSignal,
               requestContext.getStore()?.projectImageResult

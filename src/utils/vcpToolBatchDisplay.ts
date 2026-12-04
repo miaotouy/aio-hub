@@ -3,6 +3,7 @@
 
 import {
   splitVcpToolMessageEnvelopes,
+  findToolResultRegion,
   type VcpToolMessageEnvelope,
 } from "./vcpToolBatch";
 import {
@@ -31,18 +32,21 @@ export function parseVcpToolBatchDisplay(content: string):
   const summaries: ToolSummaryItem[] = [];
   let remaining = content.trim();
   while (remaining) {
+    const region = findToolResultRegion(remaining);
     const result =
-      /^\[\[VCP调用结果信息汇总:[ \t]*\r?\n[ \t]*-\s*工具名称:[ \t]*([^\r\n]+)\r?\n[ \t]*-\s*执行状态:[ \t]*([^\r\n]+)\r?\n[ \t]*-\s*返回内容:[ \t]*([\s\S]*?)\r?\nVCP调用结果结束\]\]/.exec(
-        remaining
-      );
-    if (result) {
+      region?.start === 0 && region.kind === "vcp" && region.closed
+        ? /^\s*-\s*工具名称:[ \t]*([^\r\n]+)\r?\n[ \t]*-\s*执行状态:[ \t]*([^\r\n]+)\r?\n[ \t]*-\s*返回内容:[ \t]*([\s\S]*)$/.exec(
+            remaining.slice(region.contentStart, region.contentEnd)
+          )
+        : null;
+    if (result && region) {
       results.push({
-        raw: result[0],
+        raw: remaining.slice(0, region.end),
         tool_name: result[1].trim(),
         status: result[2].trim(),
         resultContent: result[3].trim(),
       });
-      remaining = remaining.slice(result[0].length).trim();
+      remaining = remaining.slice(region.end).trim();
       continue;
     }
     const summary =

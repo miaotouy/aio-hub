@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { callLogLabel } from "../../shared/runtime/call-logs";
-import { getMessageText } from "../../shared/chat/content";
+import { recentUserIntent } from "../../shared/chat/user-intent";
 import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
@@ -125,11 +125,11 @@ export class ChatToolCycleRuntime {
                 sessionId: owner.receipt.sessionId,
                 generationId: owner.receipt.id,
               },
-              getMessageText(
-                executionNodes
-                  .getNodePath(owner.session, owner.receipt.assistantNodeId)
-                  .reverse()
-                  .find((node) => node.role === "user") ?? { content: [] }
+              recentUserIntent(
+                executionNodes.getNodePath(
+                  owner.session,
+                  owner.receipt.assistantNodeId
+                )
               ) || undefined,
               referenceMediaAssetIds
             )

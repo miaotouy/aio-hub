@@ -69,8 +69,9 @@ export async function buildCompressionSummaryRequest(
   const materialText = input.selected
     .filter((node) => !node.metadata?.isCompressionNode)
     .map((node, index) => {
-      const role =
-        node.role === "user"
+      const role = node.metadata?.vcpResponse
+        ? "工具与渠道返回"
+        : node.role === "user"
           ? `👤 ${node.metadata?.userProfileName ?? "用户"}`
           : node.role === "assistant"
             ? `🤖 ${node.metadata?.agentName ?? "助手"}`

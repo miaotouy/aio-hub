@@ -22,7 +22,7 @@
  */
 
 import {
-  findVcpToolBatch,
+  findToolResultRegion,
   hideIncompleteVcpBatchStart,
 } from "@/utils/vcpToolBatch";
 import type {
@@ -324,9 +324,12 @@ class MarkdownBoundaryDetector {
     }
 
     // 检查调用结果块
-    const resultOpenCount = (text.match(/\[\[VCP调用结果信息汇总:/g) || [])
-      .length;
-    const resultCloseCount = (text.match(/VCP调用结果结束\]\]/g) || []).length;
+    const resultOpenCount = (
+      text.match(/\[\[(?:AIO工具|VCP)调用结果信息汇总:/g) || []
+    ).length;
+    const resultCloseCount = (
+      text.match(/(?:AIO工具|VCP)调用结果结束\]\]/g) || []
+    ).length;
     if (resultOpenCount !== resultCloseCount) {
       return true;
     }
@@ -465,6 +468,8 @@ class MarkdownBoundaryDetector {
       "<<<[END_TOOL_REQUEST",
       "[[VCP调用结果信息汇总",
       "VCP调用结果结束]",
+      "[[AIO工具调用结果信息汇总",
+      "AIO工具调用结果结束]",
       "[本轮工具调用摘要:",
       "[本轮工具调用摘要结束",
       "<<<[ROLE_DIVIDE_",
@@ -498,7 +503,7 @@ class MarkdownBoundaryDetector {
   }
 
   splitByBlockBoundary(text: string): { stable: string; pending: string } {
-    if (findVcpToolBatch(text)) {
+    if (findToolResultRegion(text)) {
       return { stable: "", pending: text };
     }
     text = hideIncompleteVcpBatchStart(text);

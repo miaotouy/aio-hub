@@ -13,7 +13,10 @@
 // limitations under the License.
 
 import { findVcpBlockBoundary } from "../../utils/vcpBlockBoundary";
-import { maskVcpToolBatches } from "../../utils/vcpToolBatch";
+import {
+  maskToolResultRegions,
+  wrapToolResultBatch,
+} from "../../utils/vcpToolBatch";
 import { restoreVcpEscapedLiterals } from "../../utils/vcpEscapedLiterals";
 import {
   buildArgBlock,
@@ -254,7 +257,7 @@ export class VcpToolCallingProtocol implements ToolCallingProtocol {
       return [];
     }
 
-    const text = maskVcpToolBatches(normalizeLineBreaks(finalText));
+    const text = maskToolResultRegions(normalizeLineBreaks(finalText));
     const requests: ParsedToolRequest[] = [];
     let requestIndex = 0;
 
@@ -340,7 +343,7 @@ export class VcpToolCallingProtocol implements ToolCallingProtocol {
 
     lines.push(`AIO工具调用结果结束]]`);
 
-    return lines.join("\n");
+    return wrapToolResultBatch(lines.join("\n"));
   }
 
   /**

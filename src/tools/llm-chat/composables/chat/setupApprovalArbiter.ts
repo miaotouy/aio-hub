@@ -20,7 +20,7 @@
  * 解析并合并默认值。
  */
 
-import { getMessageText } from "../../../../shared/chat/content";
+import { recentUserIntent } from "../../../../shared/chat/user-intent";
 import { setApprovalArbiter } from "@/tools/llm-chat/stores/toolCallingStore";
 import {
   createDecisionArbiter,
@@ -70,16 +70,7 @@ export function getRecentUserMessage(
   try {
     const llmChatStore = useLlmChatStore();
     const path = llmChatStore.getActivePathBySessionId(sessionId);
-    const recentUser = path
-      .slice()
-      .reverse()
-      .find(
-        (node) =>
-          node.role === "user" &&
-          node.isEnabled !== false &&
-          getMessageText(node).trim()
-      );
-    return recentUser && getMessageText(recentUser).slice(0, maxChars);
+    return recentUserIntent(path)?.slice(0, maxChars);
   } catch {
     return undefined;
   }

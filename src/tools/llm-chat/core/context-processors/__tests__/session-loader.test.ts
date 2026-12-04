@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from "vitest";
 import { sessionLoader } from "../session-loader";
 import { createMessageFormatters } from "@/backend/chat/pipeline/processors/message-format-processors";
 import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
+import { wrapToolResultBatch } from "@/utils/vcpToolBatch";
 import type { LlmResponseChunk } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatSessionDetail } from "@/shared/chat/session";
@@ -71,6 +72,46 @@ const createContext = (
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
+  it.each(["legacy", "batch"])(
+    "preserves %s tool data and original role through HTML compatibility and cached history loading",
+    async (format) => {
+      const payload =
+        "<script>diagnostic</script>\n<<<[TOOL_REQUEST]>>>\nquoted\n<<<[END_TOOL_REQUEST]>>>";
+      const legacy = `[[AIO工具调用结果信息汇总:\n${payload}\nAIO工具调用结果结束]]`;
+      const result = format === "batch" ? wrapToolResultBatch(legacy) : legacy;
+      const root = node("root", null, "system", "root");
+      const tool = node(
+        "tool",
+        "root",
+        "tool",
+        `<p>before</p>\n${result}\n<p>after</p>`
+      );
+      const latest = node("latest", "tool", "user", "continue");
+      const session = {
+        id: "tool-history",
+        activeLeafId: "latest",
+        nodes: { root, tool, latest },
+      } as unknown as ChatSessionDetail;
+      const build = async () => {
+        const ctx = createContext(session);
+        ctx.settings.contextOptimization = {
+          convertHtmlToMd: true,
+          htmlToMdLastMessages: 1,
+        };
+        await sessionLoader.execute(ctx);
+        return ctx.messages[0];
+      };
+      const first = await build();
+      expect(first).toMatchObject({
+        role: "user",
+        _historyRole: "tool",
+        sourceId: "tool",
+      });
+      expect(first.content).toContain(`before${result}after`);
+      expect(await build()).toEqual(first);
+    }
+  );
+
   it.each(["receipt", "image", "audio", "video"] as const)(
     "replays the active branch's %s asset after its native tool result",
     async (kind) => {
@@ -713,7 +754,10 @@ describe("VCP history send projection", () => {
     const context = createContext(session(nodes, "b"));
     Object.assign(context, {
       isVcpTextChannel: true,
-      settings: { ...context.settings, uiPreferences: { mergeVcpHistory: false } },
+      settings: {
+        ...context.settings,
+        uiPreferences: { mergeVcpHistory: false },
+      },
     });
 
     await sessionLoader.execute(context);

@@ -5,6 +5,7 @@ import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { PipelineContext } from "../../shared/chat/pipeline/types";
 import type { LlmRequestOptions, LlmResponse } from "../../llm-apis/types";
 import { getMessageText } from "../../shared/chat/content";
+import { recentUserIntent } from "../../shared/chat/user-intent";
 import {
   compressionCoveredIds,
   effectiveChatHistory,
@@ -131,12 +132,7 @@ export function createAgentCompactionRuntime({
       );
     if (!matches()) return null;
     if (!selected.length) throw new Error("当前没有可整理的历史。");
-    const latestUser = [...path]
-      .reverse()
-      .find(
-        (node) => node.role === "user" && !node.metadata?.isCompressionNode
-      );
-    const task = latestUser ? getMessageText(latestUser) : "";
+    const task = recentUserIntent(path);
     const content = [
       summary.trim(),
       task ? "\n当前用户要求原文：\n" + JSON.stringify(task) : "",

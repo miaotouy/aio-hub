@@ -32,6 +32,7 @@ import {
 import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
+import { transformVcpTextOutsideBatches } from "../../../../utils/vcpToolBatch";
 import { projectToolReplyHistory } from "../../../../shared/chat/tool-reply-recovery";
 import type {
   ContextProcessor,
@@ -366,15 +367,20 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           } else {
             try {
               turndownService ??= createContextTurndownService();
-              const { text: safeContent, restore } = protectThinkBlocks(
+              const converted = transformVcpTextOutsideBatches(
                 finalContent,
-                thinkTagNames
-              );
-              const converted = postProcessMarkdown(
-                turndownService.turndown(safeContent)
+                (outside) => {
+                  const { text: safeContent, restore } = protectThinkBlocks(
+                    outside,
+                    thinkTagNames
+                  );
+                  return restore(
+                    postProcessMarkdown(turndownService!.turndown(safeContent))
+                  );
+                }
               );
               finalContent =
-                restore(converted) +
+                converted +
                 "\n[note: this message was converted from HTML to Markdown for context compression]";
               rememberConvertedHtml(cacheKey, finalContent);
             } catch (e) {

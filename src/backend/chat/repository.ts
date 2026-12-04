@@ -28,6 +28,7 @@ import {
   COMPRESSION_SCHEMA,
 } from "./compression-journal";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
+import { SNAPSHOT_LIMITS } from "../../shared/chat/request-snapshot-limits";
 import { SessionSearchIndex, SESSION_SEARCH_SCHEMA } from "./search-index";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../shared/chat/types/requestSnapshot";
@@ -1173,7 +1174,8 @@ export class SessionRepository {
       value.schemaVersion !== 1 ||
       value.sessionId !== id ||
       !Array.isArray(value.attempts) ||
-      Buffer.byteLength(JSON.stringify(value), "utf8") > 4 * 1024 * 1024
+      Buffer.byteLength(JSON.stringify(value), "utf8") >
+        SNAPSHOT_LIMITS.sessionBytes
     )
       fail(
         "INVALID_REQUEST_SNAPSHOTS",

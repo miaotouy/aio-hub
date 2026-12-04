@@ -159,7 +159,13 @@
               文本预览保留发送给模型的正文，用于差异对比。设置从下次发送生效。
             </p>
             <p class="settings-meta">
-              轨迹摘要随会话保留。详细快照最多保留 10 次发送，共 4 MiB。
+              轨迹摘要随会话保留。详细快照最多保留
+              {{ SNAPSHOT_LIMITS.attempts }} 次发送， 单次
+              {{ SNAPSHOT_LIMITS.attemptBytes / 1024 / 1024 }} MiB， 共
+              {{
+                SNAPSHOT_LIMITS.sessionBytes / 1024 / 1024
+              }}
+              MiB。达到上限时清理最早的快照。
             </p>
             <p class="settings-path">请求记录随会话备份保存</p>
             <el-button
@@ -724,6 +730,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { SNAPSHOT_LIMITS } from "@/shared/chat/request-snapshot-limits";
 import { ElMessageBox } from "element-plus";
 import {
   Right,

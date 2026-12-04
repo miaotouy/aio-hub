@@ -209,14 +209,14 @@ export interface SessionRequestSnapshotFile {
 
 ### 5.2. 总量预算
 
-通过 [`getAppConfigDir()`](../../../../utils/appPath.ts) 解析 `{appConfigDir}/llm-chat/request-snapshots/{sessionId}.json`，首期使用以下默认上限：
+通过 [`getAppConfigDir()`](../../../../utils/appPath.ts) 解析 `{appConfigDir}/llm-chat/request-snapshots/{sessionId}.json`，当前使用以下默认上限（2026-12-04 为长 Loop 扩大保留窗口）：
 
 | 维度         | 上限 / 处理                                                            |
 | ------------ | ---------------------------------------------------------------------- |
-| 单会话条数   | 最近 10 次实际发送尝试                                                 |
+| 单会话条数   | 最近 50 次实际发送尝试                                                 |
 | 单文本块预览 | 完整文本超过 64 KiB 时，最多留前 16 KiB 文本预览；摘要始终基于完整输入 |
-| 单次快照     | 1 MiB                                                                  |
-| 单会话文件   | 4 MiB                                                                  |
+| 单次快照     | 4 MiB                                                                  |
+| 单会话文件   | 64 MiB                                                                  |
 
 预算按最终序列化 JSON 的 UTF-8 字节计量，覆盖顶层指令、正文、宏预览、工具与来源元数据。达到上限时先缩减预览，再精简来源明细并标注覆盖质量；单条仍超限时仅保存固定大小的整体摘要与业务标识，使用 `summaryOnly`。会话总量超限从最旧记录淘汰。
 

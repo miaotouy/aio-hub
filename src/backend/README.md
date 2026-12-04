@@ -216,7 +216,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `chat/request-snapshot-journal.ts`：会话仓储内的快照所有者，窗口和后台记录器共享捕获代次、重试序号、单次追加、usage 补全与清空。各会话串行接受操作，SQLite 原子更新记录和版本，清空通过操作回执支持重试。
 - 公开入口为 `sessions.prepareSnapshotCapture`、`sessions.reserveSnapshotAttempt`、`sessions.saveSnapshotAttempt`、`sessions.clearSnapshots`，读取继续使用 `sessions.readSnapshots`。旧整文件写入入口已删除，客户端保留分析器投影与交互。
 - 每个后台实例使用独立捕获身份；清空、单会话导入、删除、归档恢复和重启使旧捕获失效，迟到记录直接结束。归档合并保留被跳过会话的代次。旧 JSON 文件继续惰性迁移，清空可修复损坏记录。
-- 复用生产请求投影、凭据清理及内容降级；最多保留 10 次、单次 1 MiB、会话 4 MiB。重试序号支持异步预约，模型网络观察继续即时返回；前端的浏览器 fallback 独立使用内存记录。
+- 复用生产请求投影、凭据清理及内容降级；最多保留 50 次、单次 4 MiB、会话 64 MiB。容量由 `shared/chat/request-snapshot-limits.ts` 统一维护。重试序号支持异步预约，模型网络观察继续即时返回；前端的浏览器 fallback 独立使用内存记录。
 
 ## 转写执行与结果发布
 

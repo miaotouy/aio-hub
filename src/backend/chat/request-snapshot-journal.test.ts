@@ -76,6 +76,56 @@ afterEach(async () => {
 });
 const records = async () => (await owner.readSnapshots("session"))!.attempts;
 
+it("retains long-loop text previews across restart and imports snapshots larger than the old session budget", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  const messages = Array.from({ length: 80 }, () => ({
+    role: "user",
+    wireHash: "hash",
+    sourceKeys: [],
+    parts: [
+      {
+        kind: "text" as const,
+        contentHash: "hash",
+        sourceKeys: [],
+        textState: "full" as const,
+        textPreview: "段落".repeat(4096),
+      },
+    ],
+  }));
+  for (let i = 0; i < 4; i++)
+    await owner.snapshots.save(
+      attempt("long" + i, { startedAt: i, messages }),
+      epoch
+    );
+  const file = (await owner.readSnapshots("session"))!;
+  expect(snapshotBytes(file)).toBeGreaterThan(4 * 1024 * 1024);
+  await owner.close();
+  owner = new SessionRepository(root);
+  expect((await records()).map((a) => a.messages)).toEqual(
+    Array(4).fill(messages)
+  );
+
+  await owner.save({
+    session: document("legacy"),
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await fs.mkdir(path.join(root, "llm-chat/request-snapshots"), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    path.join(root, "llm-chat/request-snapshots/legacy.json"),
+    JSON.stringify({
+      ...file,
+      sessionId: "legacy",
+      attempts: file.attempts.map((a) => ({ ...a, sessionId: "legacy" })),
+    })
+  );
+  expect(
+    (await owner.readSnapshots("legacy"))?.attempts.map((a) => a.messages)
+  ).toEqual(Array(4).fill(messages));
+});
+
 it("merges concurrent captures and usage supplements, reserves shared retry indices and replays identical writes", async () => {
   const [epochA, epochB] = await Promise.all([
     owner.snapshots.prepare("session"),
@@ -230,7 +280,7 @@ it("bounds records on the backend and recovers corrupt legacy data through clear
   );
   expect((await records())[0].messages[0].parts[0].textPreview).toBeUndefined();
   const largeSkips = attempt("large-skips", {
-    presetConditionSkips: Array.from({ length: 3000 }, (_, index) => ({
+    presetConditionSkips: Array.from({ length: 12000 }, (_, index) => ({
       id: "a".repeat(196) + index,
       name: "b".repeat(160),
       index,
@@ -246,7 +296,7 @@ it("bounds records on the backend and recovers corrupt legacy data through clear
     SNAPSHOT_LIMITS.attemptBytes
   );
   await Promise.all(
-    Array.from({ length: 12 }, (_, index) =>
+    Array.from({ length: SNAPSHOT_LIMITS.attempts + 2 }, (_, index) =>
       owner.snapshots.save(
         attempt("bounded" + index, {
           startedAt: index + 2,
@@ -257,7 +307,10 @@ it("bounds records on the backend and recovers corrupt legacy data through clear
     )
   );
   expect((await records()).map((a) => a.attemptId)).toEqual(
-    Array.from({ length: 10 }, (_, i) => "bounded" + (i + 2))
+    Array.from(
+      { length: SNAPSHOT_LIMITS.attempts },
+      (_, i) => "bounded" + (i + 2)
+    )
   );
   await owner.save({
     session: document("legacy"),
@@ -351,7 +404,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   await capture("sibling", "other", "u", "new", 2);
   await capture("changed", "reply", "next", "new", 3);
   await capture("retry", "reply", "next", "new", 4, 2);
-  for (let n = 0; n < 11; n++)
+  for (let n = 0; n < SNAPSHOT_LIMITS.attempts + 1; n++)
     await capture("later" + n, "other", "u", "new", 5 + n, 2 + n);
   await owner.save({
     session: { ...original, name: "编辑后" },
@@ -361,8 +414,8 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   await owner.close();
   owner = new SessionRepository(root);
   const { entries, attempts } = await owner.readSnapshotHistory("session");
-  expect(attempts).toHaveLength(10);
-  expect(entries).toHaveLength(15);
+  expect(attempts).toHaveLength(SNAPSHOT_LIMITS.attempts);
+  expect(entries).toHaveLength(SNAPSHOT_LIMITS.attempts + 5);
   expect(entries.find((e) => e.attemptId === "changed")).toMatchObject({
     baselineId: "base",
     summary: "记忆变化 1 处：写作约定",

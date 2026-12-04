@@ -476,15 +476,15 @@ describe("request projections and comparison", () => {
   });
 });
 describe("bounded serial snapshot persistence", () => {
-  it("preserves concurrent completion order by actual send order and retains ten latest sends", async () => {
+  it("preserves concurrent completion order by actual send order and retains the latest sends", async () => {
     const io = memoryIO();
     const repository = new RequestSnapshotRepository(io);
     await Promise.all(
-      Array.from({ length: 12 }, (_, index) =>
+      Array.from({ length: SNAPSHOT_LIMITS.attempts + 2 }, (_, index) =>
         repository.save(
-          snapshot(String(11 - index), {
-            startedAt: 11 - index,
-            attemptIndex: 12 - index,
+          snapshot(String(SNAPSHOT_LIMITS.attempts + 1 - index), {
+            startedAt: SNAPSHOT_LIMITS.attempts + 1 - index,
+            attemptIndex: SNAPSHOT_LIMITS.attempts + 2 - index,
           }),
           0
         )
@@ -492,8 +492,10 @@ describe("bounded serial snapshot persistence", () => {
     );
     expect(
       (await repository.list("session")).map((attempt) => attempt.startedAt)
-    ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    expect(io.write).toHaveBeenCalledTimes(12);
+    ).toEqual(
+      Array.from({ length: SNAPSHOT_LIMITS.attempts }, (_, i) => i + 2)
+    );
+    expect(io.write).toHaveBeenCalledTimes(SNAPSHOT_LIMITS.attempts + 2);
   });
   it("bounds final UTF-8 JSON across previews, sources and all messages", async () => {
     const io = memoryIO();
@@ -510,7 +512,7 @@ describe("bounded serial snapshot persistence", () => {
               contentHash: "hash",
               sourceKeys: [],
               textState: "full",
-              textPreview: "汉".repeat(500000),
+              textPreview: "汉".repeat(SNAPSHOT_LIMITS.attemptBytes),
             },
           ],
         },
@@ -520,13 +522,13 @@ describe("bounded serial snapshot persistence", () => {
       textState: "omitted",
     });
     const large = snapshot("summary", {
-      sources: Array.from({ length: 20000 }, (_, index) => ({
+      sources: Array.from({ length: 50000 }, (_, index) => ({
         sourceKey: String(index),
         occurrence: index,
         contentHash: "x".repeat(64),
         charLength: 0,
       })),
-      messages: Array.from({ length: 20000 }, () => ({
+      messages: Array.from({ length: 50000 }, () => ({
         role: "user",
         wireHash: "x".repeat(64),
         sourceKeys: [],
@@ -539,35 +541,40 @@ describe("bounded serial snapshot persistence", () => {
     expect(snapshotBytes(bounded)).toBeLessThanOrEqual(
       SNAPSHOT_LIMITS.attemptBytes
     );
-    await Promise.all(
-      Array.from({ length: 10 }, (_, index) =>
-        repository.save(
-          snapshot(String(index), {
-            startedAt: index,
-            messages: [
+    const largeAttempt = (index: number) =>
+      snapshot(String(index), {
+        startedAt: index,
+        messages: [
+          {
+            role: "user",
+            wireHash: "wire",
+            sourceKeys: [],
+            parts: [
               {
-                role: "user",
-                wireHash: "wire",
+                kind: "text",
+                contentHash: "hash",
                 sourceKeys: [],
-                parts: [
-                  {
-                    kind: "text",
-                    contentHash: "hash",
-                    sourceKeys: [],
-                    textPreview: "汉".repeat(200000),
-                  },
-                ],
+                textPreview: "汉".repeat(1024 * 1024),
               },
             ],
-          }),
-          0
-        )
-      )
-    );
+          },
+        ],
+      });
+    // Start with a valid near-full file so this regression only performs one append.
+    await io.write({
+      schemaVersion: 1,
+      sessionId: "session",
+      updatedAt: 0,
+      attempts: Array.from({ length: 21 }, (_, index) => largeAttempt(index)),
+    });
+    await repository.save(largeAttempt(21), 0);
     expect(
       new TextEncoder().encode(io.files.get("session")!).byteLength
     ).toBeLessThanOrEqual(SNAPSHOT_LIMITS.sessionBytes);
-    expect((await repository.list("session")).length).toBeLessThan(10);
+    const retained = await repository.list("session");
+    expect(retained).toHaveLength(21);
+    expect(retained[0].attemptId).toBe("1");
+    expect(retained[retained.length - 1]?.attemptId).toBe("21");
   });
   it("rejects late writes after clear and deletion while permitting new post-clear attempts", async () => {
     const repository = new RequestSnapshotRepository(memoryIO());

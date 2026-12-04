@@ -4,11 +4,8 @@ import type {
   SessionRequestSnapshotFile,
 } from "../../../shared/chat/types/requestSnapshot";
 
-export const SNAPSHOT_LIMITS = {
-  attempts: 10,
-  attemptBytes: 1024 * 1024,
-  sessionBytes: 4 * 1024 * 1024,
-};
+import { SNAPSHOT_LIMITS } from "../../../shared/chat/request-snapshot-limits";
+export { SNAPSHOT_LIMITS } from "../../../shared/chat/request-snapshot-limits";
 const encoder = new TextEncoder();
 export const snapshotBytes = (value: unknown) =>
   encoder.encode(JSON.stringify(value)).byteLength;

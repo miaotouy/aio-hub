@@ -17,6 +17,16 @@ export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
 export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
 export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
 export type MediaAgentKind = (typeof MEDIA_AGENT_KINDS)[number];
+/** Older installations stored one binding as a string. */
+export function mediaAgentModelBindings(value: unknown): string[] {
+  return [
+    ...new Set(
+      (Array.isArray(value) ? value : [value]).filter(
+        (item): item is string => typeof item === "string" && item.length > 0
+      )
+    ),
+  ];
+}
 export const MEDIA_AGENT_MODELS = {
   image: { label: "图片", capability: "imageGeneration", operation: "image" },
   video: { label: "视频", capability: "videoGeneration", operation: "video" },

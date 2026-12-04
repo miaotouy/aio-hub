@@ -9,6 +9,7 @@ import {
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
+  mediaAgentModelBindings,
   type MediaAgentKind,
 } from "@/shared/runtime/media-generation";
 
@@ -28,7 +29,7 @@ const hasLegacySelection = computed(() => {
   );
 });
 function legacyCandidate(kind: MediaAgentKind) {
-  if (!hasLegacySelection.value || selection(kind)) return;
+  if (!hasLegacySelection.value || selection(kind).length) return;
   const config = props.legacyConfig;
   const byPriority = new Map(
     config.profilePriority.map((id, index) => [id, index])
@@ -66,13 +67,14 @@ const state = useBackendToolSettings(MEDIA_AGENT_TOOL_ID);
 const { config, ready, error, hasPendingSave } = state;
 const busy = computed(() => state.saving.value || state.loading.value);
 const selection = (kind: MediaAgentKind) =>
-  String(config.value.settings[kind] ?? "");
-async function save(kind: MediaAgentKind, value: string) {
+  mediaAgentModelBindings(config.value.settings[kind]);
+async function save(kind: MediaAgentKind, value: string[]) {
+  value = mediaAgentModelBindings(value);
   if (
     !ready.value ||
     busy.value ||
     hasPendingSave.value ||
-    selection(kind) === value
+    JSON.stringify(selection(kind)) === JSON.stringify(value)
   )
     return;
   config.value.settings[kind] = value;
@@ -104,7 +106,8 @@ onMounted(state.initialize);
       <header>
         <h2 id="media-agent-heading">Agent 模型</h2>
         <p>
-          为每类媒体选择生成模型。在角色的「工具调用」中可以开启对应的生成方法。
+          每类媒体可添加多个模型，Agent
+          可查询列表后选择；排在首位的模型为默认模型。在角色的「工具调用」中开启对应的生成方法。
         </p>
       </header>
       <div v-if="error" class="media-agent-error" role="alert">
@@ -123,29 +126,71 @@ onMounted(state.initialize);
             :key="kind"
             :label="MEDIA_AGENT_MODELS[kind].label"
           >
-            <div class="model-field">
+            <div class="binding-list">
+              <div
+                v-for="(binding, index) in selection(kind)"
+                :key="`${index}:${binding}`"
+                class="model-field"
+              >
+                <LlmModelSelector
+                  :model-value="binding"
+                  :capabilities="{
+                    [MEDIA_AGENT_MODELS[kind].capability]: true,
+                  }"
+                  :clearable="false"
+                  :disabled="busy || !ready || hasPendingSave"
+                  placeholder="未绑定"
+                  @update:model-value="
+                    save(
+                      kind,
+                      selection(kind).map((item, at) =>
+                        at === index ? $event : item
+                      )
+                    )
+                  "
+                />
+                <span v-if="index === 0" class="default-label">默认</span>
+                <el-button
+                  v-else
+                  text
+                  :disabled="busy || !ready || hasPendingSave"
+                  @click="
+                    save(kind, [
+                      binding,
+                      ...selection(kind).filter((_, at) => at !== index),
+                    ])
+                  "
+                  >设为默认</el-button
+                >
+                <el-button
+                  text
+                  :disabled="busy || !ready || hasPendingSave"
+                  @click="
+                    save(
+                      kind,
+                      selection(kind).filter((_, at) => at !== index)
+                    )
+                  "
+                  >移除</el-button
+                >
+              </div>
               <LlmModelSelector
-                :model-value="selection(kind)"
+                model-value=""
                 :capabilities="{ [MEDIA_AGENT_MODELS[kind].capability]: true }"
                 :clearable="false"
                 :disabled="busy || !ready || hasPendingSave"
-                placeholder="未绑定"
-                @update:model-value="save(kind, $event)"
+                :placeholder="
+                  selection(kind).length ? '添加模型…' : '选择模型…'
+                "
+                @update:model-value="save(kind, [...selection(kind), $event])"
               />
-              <el-button
-                v-if="selection(kind)"
-                text
-                :disabled="busy || !ready || hasPendingSave"
-                @click="save(kind, '')"
-                >清空</el-button
-              >
             </div>
             <el-button
               v-if="legacyCandidates[kind]"
               link
               type="primary"
               :disabled="busy || !ready || hasPendingSave"
-              @click="save(kind, legacyCandidates[kind]!.value)"
+              @click="save(kind, [legacyCandidates[kind]!.value])"
               >沿用旧模型：{{ legacyCandidates[kind]!.label }}</el-button
             >
           </el-form-item>
@@ -203,14 +248,29 @@ p {
   margin: 0;
 }
 .model-field {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px auto;
   width: 100%;
   align-items: flex-start;
   gap: 8px;
 }
+.binding-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.default-label {
+  text-align: center;
+  line-height: 32px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
 .model-field :deep(.llm-model-selector) {
-  flex: 1;
   min-width: 0;
+}
+.model-field > .el-button {
+  margin-left: 0;
 }
 .legacy-hint {
   margin-bottom: 16px;

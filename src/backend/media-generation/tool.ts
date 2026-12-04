@@ -12,6 +12,7 @@ import {
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
+  mediaAgentModelBindings,
   type MediaAgentKind,
   type MediaAssetResult,
 } from "../../shared/runtime/media-generation";
@@ -99,7 +100,7 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
     settingsFields: [
       ...MEDIA_AGENT_KINDS.map((kind) => ({
         name: kind,
-        type: "string" as const,
+        type: "json" as const,
         label: MEDIA_AGENT_MODELS[kind].label,
       })),
       {
@@ -134,29 +135,80 @@ function buildMethods(
     {
       model: ToolArguments;
       parameters: GenerationParameter[];
-    }
+    }[]
   >();
   const generators = MEDIA_AGENT_KINDS.map((kind): ToolMethod => {
     const spec = MEDIA_AGENT_MODELS[kind];
-    const selected = candidates.find(
-      ({ profile, model }) =>
-        `${profile.id}:${model.id}` === settings[kind] &&
-        model.capabilities?.[spec.capability] === true
+    const selectedModels = mediaAgentModelBindings(settings[kind]).flatMap(
+      (binding) => {
+        const selected = candidates.find(
+          ({ profile, model }) =>
+            `${profile.id}:${model.id}` === binding &&
+            model.capabilities?.[spec.capability] === true
+        );
+        return selected
+          ? [
+              {
+                ...selected,
+                binding,
+                parameters: generationParameters(
+                  kind,
+                  selected.model,
+                  selected.profile.type
+                ),
+              },
+            ]
+          : [];
+      }
     );
-    const parameters = generationParameters(
-      kind,
-      selected?.model,
-      selected?.profile.type
-    );
+    const selected = selectedModels[0];
+    const modelParameter: GenerationParameter = {
+      name: "model",
+      type: "string",
+      required: false,
+      description:
+        "模型标识，使用 list_models 返回的 model；省略时使用默认模型。",
+    };
+    const parameters =
+      selectedModels.length > 1
+        ? [
+            ...new Map(
+              selectedModels.flatMap(({ parameters }) =>
+                parameters.map(
+                  ({ defaultValue, ...parameter }) =>
+                    [parameter.name, parameter] as const
+                )
+              )
+            ).values(),
+          ]
+        : (selected?.parameters ??
+          generationParameters(kind, undefined, undefined));
+    const choose = (value: JsonValue | undefined) => {
+      const entry =
+        value === undefined
+          ? selected
+          : selectedModels.find((entry) => entry.binding === value);
+      if (!entry)
+        throw new ToolRuntimeError(
+          "MEDIA_MODEL_UNAVAILABLE",
+          value === undefined
+            ? bindingHint(kind)
+            : "所选模型未绑定或已不可用，请用 list_models 查询可用模型。"
+        );
+      return entry;
+    };
     const setup = bindingHint(kind);
     const playbackTag = kind === "video" ? "video" : "audio";
     const playback =
       kind === "image"
         ? ""
         : ` 在 AIO Hub 聊天中展示成品时，用 <${playbackTag} controls src="资产的 path"></${playbackTag}>，将 src 替换为回执中的完整 path。`;
-    if (selected)
-      catalog.set(kind, {
+    catalog.set(
+      kind,
+      selectedModels.map((selected, index) => ({
         model: {
+          model: selected.binding,
+          isDefault: index === 0,
           kind,
           method: `generate_${kind}`,
           profileId: selected.profile.id,
@@ -164,8 +216,9 @@ function buildMethods(
           modelId: selected.model.id,
           modelName: selected.model.name || selected.model.id,
         },
-        parameters,
-      });
+        parameters: selected.parameters,
+      }))
+    );
     return {
       timeoutPolicy: "domain" as const,
       completionBound: true,
@@ -173,29 +226,40 @@ function buildMethods(
         name: `generate_${kind}`,
         displayName: `生成${spec.label}`,
         description: selected
-          ? `使用 ${selected.profile.name} / ${selected.model.name || selected.model.id} 生成${spec.label}，完成后返回任务和资产 ID。参数取值可用 get_model_parameters 查询（kind=${kind}）。${playback}`
+          ? `生成${spec.label}，已绑定 ${selectedModels.length} 个模型，默认 ${selected.profile.name} / ${selected.model.name || selected.model.id}。可用 list_models 查询并用 model 选择模型；参数取值用 get_model_parameters 查询（kind=${kind}，可传 model）。${playback}`
           : `生成${spec.label}。当前没有可用绑定。${setup}`,
         agentCallable: true,
         executionMode: "sync",
-        parameters: parameters.map(({ details, ...parameter }) => parameter),
+        parameters: [modelParameter, ...parameters].map(
+          ({ details, ...parameter }) => parameter
+        ),
         returnType: "object",
       },
       summarizeRequest(args) {
         return {
-          模型: selected?.model.name || selected?.model.id || "未绑定",
+          模型:
+            selectedModels.find((entry) => entry.binding === args.model)?.model
+              .name ||
+            selected?.model.name ||
+            "未绑定",
           提示词: String(args.prompt ?? "").slice(0, 500),
         };
       },
       async invoke(args, context) {
-        if (!selected)
-          throw new ToolRuntimeError("MEDIA_MODEL_UNAVAILABLE", setup);
-        const { profile, model } = selected;
+        const { profile, model, parameters } = choose(args.model);
         const prompt =
           typeof args.prompt === "string" ? args.prompt.trim() : "";
         if (!prompt)
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入生成提示词");
         const options = buildOptions(
-          args,
+          {
+            ...Object.fromEntries(
+              parameters
+                .filter((parameter) => parameter.defaultValue !== undefined)
+                .map((parameter) => [parameter.name, parameter.defaultValue!])
+            ),
+            ...args,
+          },
           parameters,
           kind,
           profile,
@@ -275,7 +339,9 @@ function buildMethods(
         returnType: "object",
       },
       invoke: () => ({
-        models: Array.from(catalog.values(), ({ model }) => model),
+        models: Array.from(catalog.values()).flatMap((entries) =>
+          entries.map(({ model }) => model)
+        ),
       }),
     },
     {
@@ -284,7 +350,7 @@ function buildMethods(
         name: "get_model_parameters",
         displayName: "查询模型参数",
         description:
-          "查询指定媒体类型当前绑定模型的生成参数、默认值和取值限制。",
+          "查询指定媒体类型和模型的生成参数、默认值和取值限制；省略 model 时使用默认模型。",
         agentCallable: true,
         parameters: [
           {
@@ -292,6 +358,12 @@ function buildMethods(
             type: "string",
             required: true,
             description: `媒体类型，可选 ${MEDIA_AGENT_KINDS.join("、")}`,
+          },
+          {
+            name: "model",
+            type: "string",
+            required: false,
+            description: "list_models 返回的 model，省略时使用默认模型",
           },
         ],
         returnType: "object",
@@ -303,7 +375,11 @@ function buildMethods(
             "INVALID_ARGUMENTS",
             `kind 可选 ${MEDIA_AGENT_KINDS.join("、")}`
           );
-        const entry = catalog.get(kind);
+        const entries = catalog.get(kind) ?? [];
+        const entry =
+          args.model === undefined
+            ? entries[0]
+            : entries.find((entry) => entry.model.model === args.model);
         if (!entry)
           throw new ToolRuntimeError(
             "MEDIA_MODEL_UNAVAILABLE",

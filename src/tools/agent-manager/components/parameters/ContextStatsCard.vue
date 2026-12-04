@@ -24,6 +24,9 @@ import {
 } from "@element-plus/icons-vue";
 import type { ContextPreviewData } from "@/shared/chat/context";
 import { formatTokenCount } from "@/utils/formatTokenCount";
+import { computed } from "vue";
+import type { ContextCompressionConfig } from "@/shared/chat/llm";
+import { resolveCompressionTokenThreshold } from "@/shared/chat/context-compression-threshold";
 
 interface Props {
   stats: ContextPreviewData["statistics"] | null;
@@ -32,10 +35,27 @@ interface Props {
   maxContextTokens: number;
   enabled: boolean;
   hasActivePostProcessingRules: boolean;
+  compression?: ContextCompressionConfig;
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
 defineEmits<{ retry: [] }>();
+const compressionThreshold = computed(() => {
+  const config = props.compression;
+  if (
+    !config?.enabled ||
+    config.autoTrigger === false ||
+    config.triggerMode === "count"
+  )
+    return undefined;
+  return resolveCompressionTokenThreshold(config, props.maxContextTokens);
+});
+const compressionPercent = computed(() =>
+  Math.min(
+    100,
+    ((compressionThreshold.value ?? 0) / props.maxContextTokens) * 100
+  )
+);
 </script>
 
 <template>
@@ -74,24 +94,47 @@ defineEmits<{ retry: [] }>();
               >/ {{ maxContextTokens.toLocaleString() }}</span
             >
           </div>
-          <el-progress
-            :percentage="
-              Math.min(
-                100,
-                Math.round((stats.totalTokenCount / maxContextTokens) * 100)
-              )
-            "
-            :color="
-              stats.totalTokenCount > maxContextTokens
-                ? '#F56C6C'
-                : stats.totalTokenCount > maxContextTokens * 0.8
-                  ? '#E6A23C'
-                  : '#67C23A'
-            "
-            :show-text="false"
-            :stroke-width="6"
-            class="mini-progress"
-          />
+          <div class="usage-track">
+            <el-progress
+              :percentage="
+                Math.min(
+                  100,
+                  Math.round((stats.totalTokenCount / maxContextTokens) * 100)
+                )
+              "
+              :color="
+                stats.totalTokenCount > maxContextTokens
+                  ? '#F56C6C'
+                  : stats.totalTokenCount > maxContextTokens * 0.8
+                    ? '#E6A23C'
+                    : '#67C23A'
+              "
+              :show-text="false"
+              :stroke-width="6"
+              class="mini-progress"
+            />
+            <span
+              v-if="
+                compressionThreshold && compressionThreshold <= maxContextTokens
+              "
+              class="compression-marker"
+              :style="{ left: `${compressionPercent}%` }"
+              :title="`自动压缩：${compressionThreshold.toLocaleString()} Token`"
+              aria-hidden="true"
+            />
+          </div>
+          <div v-if="compressionThreshold" class="compression-hint">
+            自动压缩线 {{ compressionThreshold.toLocaleString() }} Token
+            <span v-if="stats.totalTokenCount >= compressionThreshold">
+              · 已达到</span
+            >
+            <span v-else>
+              · 还差
+              {{
+                (compressionThreshold - stats.totalTokenCount).toLocaleString()
+              }}</span
+            >
+          </div>
         </div>
 
         <div
@@ -338,6 +381,23 @@ defineEmits<{ retry: [] }>();
 </template>
 
 <style scoped>
+.usage-track {
+  position: relative;
+}
+.compression-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  transform: translateX(-1px);
+  background: var(--text-color);
+}
+.compression-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-color-light);
+  text-align: left;
+}
 .stats-feedback {
   display: flex;
   flex-direction: column;

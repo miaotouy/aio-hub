@@ -498,6 +498,7 @@ const hasActivePostProcessingRules = computed(() => {
         :max-context-tokens="inputBudget"
         :enabled="true"
         :has-active-post-processing-rules="hasActivePostProcessingRules"
+        :compression="localParams.contextCompression"
       />
 
       <!-- 启用上下文限制 -->

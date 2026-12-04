@@ -21,14 +21,30 @@ use std::path::PathBuf;
 use tauri::{DragDropEvent, Emitter, Manager, PhysicalPosition, WindowEvent};
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileDropPayload {
     pub paths: Vec<PathBuf>,
     pub position: PhysicalPosition<f64>,
+    pub alt_key: Option<bool>,
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DragPositionPayload {
     pub position: PhysicalPosition<f64>,
+    pub alt_key: Option<bool>,
+}
+
+fn drag_alt_key() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+        Some(unsafe { GetAsyncKeyState(i32::from(VK_MENU.0)) } < 0)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -52,6 +68,7 @@ pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
                         "custom-drag-enter",
                         DragPositionPayload {
                             position: *position,
+                            alt_key: drag_alt_key(),
                         },
                     )
                     .unwrap();
@@ -63,6 +80,7 @@ pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
                         "custom-drag-over",
                         DragPositionPayload {
                             position: *position,
+                            alt_key: drag_alt_key(),
                         },
                     )
                     .unwrap();
@@ -81,6 +99,7 @@ pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
                         FileDropPayload {
                             paths: paths.clone(),
                             position: *position,
+                            alt_key: drag_alt_key(),
                         },
                     )
                     .unwrap();

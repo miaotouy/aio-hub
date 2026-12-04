@@ -47,6 +47,7 @@ vi.mock("@/utils/errorHandler", () => ({
 }));
 import { useFileDrop } from "../useFileDrop";
 import { invoke } from "@/platform/native/core";
+import { customMessage } from "@/utils/customMessage";
 
 const wrappers: VueWrapper[] = [];
 afterEach(() => {
@@ -177,11 +178,12 @@ describe("useFileDrop listener lifecycle", () => {
 
 function nativeDrop(
   position: { x: number; y: number },
-  paths = ["C:/work/file.txt"]
+  paths = ["C:/work/file.txt"],
+  altKey = false
 ) {
   for (const sub of bus.subscriptions.values())
     if (sub.event === "webview")
-      sub.callback({ payload: { type: "drop", position, paths } });
+      sub.callback({ payload: { type: "drop", position, paths, altKey } });
 }
 function fileDrop(element: Element) {
   const event = new Event("drop", { bubbles: true, cancelable: true });
@@ -314,6 +316,129 @@ describe("Electron path preference", () => {
       expect(files).not.toHaveBeenCalled();
     }
   );
+});
+
+describe("Alt path-only drops", () => {
+  function pathOnlyDrop() {
+    const onDrop = vi.fn(),
+      onFiles = vi.fn(),
+      onPathsOnly = vi.fn();
+    let drop!: ReturnType<typeof useFileDrop>;
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          const element = ref<HTMLElement>();
+          drop = useFileDrop({
+            element,
+            multiple: true,
+            onDrop,
+            onFiles,
+            onPathsOnly,
+          });
+          return () => h("div", { ref: element });
+        },
+      })
+    );
+    wrappers.push(wrapper);
+    vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 100,
+    } as DOMRect);
+    return { wrapper, drop, onDrop, onFiles, onPathsOnly };
+  }
+
+  it("uses the final native Alt state in Tauri and handles the parallel WebView event once", async () => {
+    const { drop, onDrop, onFiles, onPathsOnly } = pathOnlyDrop();
+    await flushPromises();
+    const paths = ["C:/资料/文件.txt", "C:/资料/文件夹"];
+    for (const altKey of [true, false]) {
+      for (const sub of bus.subscriptions.values()) {
+        if (sub.event === "custom-drag-over")
+          sub.callback({
+            payload: { position: { x: 50, y: 50 }, altKey: !altKey },
+          });
+      }
+      nativeDrop({ x: 50, y: 50 }, paths);
+      for (const sub of bus.subscriptions.values()) {
+        if (sub.event === "custom-file-drop")
+          sub.callback({
+            payload: { paths, position: { x: 50, y: 50 }, altKey },
+          });
+      }
+      await flushPromises();
+      expect(drop.isDraggingOver.value).toBe(false);
+      expect(drop.isPathOnlyDrop.value).toBe(false);
+    }
+    expect(onPathsOnly).toHaveBeenCalledExactlyOnceWith(paths);
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(paths);
+    expect(onFiles).not.toHaveBeenCalled();
+  });
+
+  it("inserts Electron native paths once with Alt and resumes file import after release", async () => {
+    bus.electron = true;
+    const { wrapper, onDrop, onFiles, onPathsOnly } = pathOnlyDrop();
+    await flushPromises();
+    nativeDrop({ x: 50, y: 50 }, ["C:/work/file.txt"], true);
+    fileDrop(wrapper.element);
+    await flushPromises();
+    expect(onPathsOnly).toHaveBeenCalledExactlyOnceWith(["C:/work/file.txt"]);
+    expect(onFiles).not.toHaveBeenCalled();
+    nativeDrop({ x: 50, y: 50 });
+    fileDrop(wrapper.element);
+    await flushPromises();
+    expect(onFiles).toHaveBeenCalledOnce();
+    expect(onPathsOnly).toHaveBeenCalledOnce();
+    expect(onDrop).not.toHaveBeenCalled();
+  });
+
+  it.each(["all", "copy"])(
+    "updates Alt feedback for %s sources and inserts URI paths",
+    async (effectAllowed) => {
+      const { wrapper, drop, onPathsOnly, onFiles } = pathOnlyDrop();
+      await flushPromises();
+      await wrapper.trigger("dragenter", { altKey: false });
+      expect(drop.isPathOnlyDrop.value).toBe(false);
+      const dataTransfer = {
+        effectAllowed,
+        dropEffect: "none",
+        getData: (type: string) =>
+          type === "text/uri-list"
+            ? "file:///C:/work/a.txt\nfile:///C:/work/folder"
+            : "",
+      };
+      await wrapper.trigger("dragover", { altKey: true, dataTransfer });
+      expect(drop.isPathOnlyDrop.value).toBe(true);
+      expect(dataTransfer.dropEffect).toBe(
+        effectAllowed === "all" ? "link" : "copy"
+      );
+      await wrapper.trigger("drop", { altKey: true, dataTransfer });
+      await flushPromises();
+      expect(onPathsOnly).toHaveBeenCalledExactlyOnceWith([
+        "C:\\work\\a.txt",
+        "C:\\work\\folder",
+      ]);
+      expect(onFiles).not.toHaveBeenCalled();
+    }
+  );
+
+  it("reports missing absolute paths for Alt byte-only drops without importing the file", async () => {
+    const { wrapper, onFiles, onDrop, onPathsOnly } = pathOnlyDrop();
+    await flushPromises();
+    vi.mocked(customMessage.warning).mockClear();
+    await wrapper.trigger("drop", {
+      altKey: true,
+      dataTransfer: {
+        files: [new File(["hello"], "a.txt")],
+        getData: () => "",
+      },
+    });
+    await vi.waitFor(() => expect(customMessage.warning).toHaveBeenCalled());
+    expect(onFiles).not.toHaveBeenCalled();
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(onPathsOnly).not.toHaveBeenCalled();
+  });
 });
 
 // 保护文件来源与目标的拖放操作协商；copy-only 外部文件须能落入导入区。

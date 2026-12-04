@@ -17,8 +17,9 @@ export type NativeDragDrop =
       type: "enter" | "drop";
       paths: string[];
       position: { x: number; y: number };
+      altKey?: boolean;
     }
-  | { type: "over"; position: { x: number; y: number } }
+  | { type: "over"; position: { x: number; y: number }; altKey?: boolean }
   | { type: "leave" };
 
 /** Runs only in the isolated preload. Paths come from Chromium File objects. */
@@ -58,6 +59,7 @@ export function installFileDragDrop(
           type: "enter",
           paths: paths(event),
           position: position(event),
+          altKey: event.altKey,
         });
     },
     true
@@ -73,9 +75,10 @@ export function installFileDragDrop(
           type: "enter",
           paths: paths(event),
           position: position(event),
+          altKey: event.altKey,
         });
       }
-      notify({ type: "over", position: position(event) });
+      notify({ type: "over", position: position(event), altKey: event.altKey });
     },
     true
   );
@@ -97,8 +100,14 @@ export function installFileDragDrop(
         return;
       }
       depth = 0;
-      notify({ type: "drop", paths: files, position: position(event) }, () =>
-        event.preventDefault()
+      notify(
+        {
+          type: "drop",
+          paths: files,
+          position: position(event),
+          altKey: event.altKey,
+        },
+        () => event.preventDefault()
       );
     },
     true
@@ -133,7 +142,9 @@ export function parseNativeDragDrop(value: unknown): NativeDragDrop {
   )
     throw new Error("文件拖放坐标无效");
   const position = { x: point.x, y: point.y };
-  if (event.type === "over") return { type: "over", position };
+  const modifiers =
+    typeof event.altKey === "boolean" ? { altKey: event.altKey } : {};
+  if (event.type === "over") return { type: "over", position, ...modifiers };
   if (
     !Array.isArray(event.paths) ||
     event.paths.some(
@@ -145,5 +156,6 @@ export function parseNativeDragDrop(value: unknown): NativeDragDrop {
     type: event.type as "enter" | "drop",
     paths: [...new Set(event.paths as string[])],
     position,
+    ...modifiers,
   };
 }

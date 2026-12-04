@@ -438,12 +438,14 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
   };
 
   // 设置文件拖放（使用现有的 useFileDrop）
-  const { isDraggingOver, isProcessing, lastDroppedPaths } = useFileDrop({
-    ...dropOptions,
-    preferFileObjects: dropOptions.preferFileObjects ?? (!!onFiles && !onPaths),
-    onDrop: handleDropPaths,
-    onFiles: handleDropFiles,
-  });
+  const { isDraggingOver, isPathOnlyDrop, isProcessing, lastDroppedPaths } =
+    useFileDrop({
+      ...dropOptions,
+      preferFileObjects:
+        dropOptions.preferFileObjects ?? (!!onFiles && !onPaths),
+      onDrop: handleDropPaths,
+      onFiles: handleDropFiles,
+    });
 
   // 获取目标元素（用于粘贴事件）
   const getTargetElement = (): HTMLElement | null => {
@@ -528,6 +530,7 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
   return {
     // 拖放状态
     isDraggingOver,
+    isPathOnlyDrop,
     isProcessing,
     lastDroppedPaths,
     // 粘贴状态

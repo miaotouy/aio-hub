@@ -42,6 +42,8 @@ export interface FileDropOptions {
   autoProcess?: boolean;
   // 成功回调
   onDrop?: (paths: string[]) => void | Promise<void>;
+  // 按住 Alt 时仅交付路径，跳过文件导入。
+  onPathsOnly?: (paths: string[]) => void | Promise<void>;
   // 成功回调（返回 File 对象，适用于无拦截器时的系统拖放）
   onFiles?: (files: File[]) => void | Promise<void>;
   // Electron 同时可取得路径与 File 时，设为 false 优先交给 onDrop。
@@ -63,6 +65,7 @@ export interface FileDropOptions {
 // 拖放状态接口
 export interface FileDropState {
   isDraggingOver: Ref<boolean>;
+  isPathOnlyDrop: Ref<boolean>;
   isProcessing: Ref<boolean>;
   lastDroppedPaths: Ref<string[]>;
 }
@@ -118,8 +121,15 @@ interface ListenerBatch {
 export function useFileDrop(options: FileDropOptions = {}) {
   // 状态
   const isDraggingOver = ref(false);
+  const isPathOnlyDrop = ref(false);
   const isProcessing = ref(false);
   const lastDroppedPaths = ref<string[]>([]);
+
+  const updateAltKey = (event: { altKey?: boolean }) => {
+    if (typeof event.altKey === "boolean") {
+      isPathOnlyDrop.value = !!options.onPathsOnly && event.altKey;
+    }
+  };
 
   let disposed = false;
   let listenerBatch: ListenerBatch | null = null;
@@ -211,6 +221,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
   const clearDragState = () => {
     const wasDragging = isDraggingOver.value;
     isDraggingOver.value = false;
+    isPathOnlyDrop.value = false;
     clearPendingDrop();
     if (wasDragging) options.onDragLeave?.();
   };
@@ -374,11 +385,15 @@ export function useFileDrop(options: FileDropOptions = {}) {
   };
 
   // 处理文件拖放（入口，可能由 H5 或 Tauri 触发）
-  const handleFileDrop = async (paths: string[]) => {
+  const handleFileDrop = async (
+    paths: string[],
+    pathsOnly = isPathOnlyDrop.value
+  ) => {
     if (isProcessing.value) return;
 
     try {
       isProcessing.value = true;
+      isPathOnlyDrop.value = false;
 
       // 验证路径
       const validPaths = await validatePaths(paths);
@@ -390,7 +405,9 @@ export function useFileDrop(options: FileDropOptions = {}) {
       lastDroppedPaths.value = validPaths;
 
       // 触发回调
-      if (options.onDrop) {
+      if (pathsOnly && options.onPathsOnly) {
+        await options.onPathsOnly(validPaths);
+      } else if (options.onDrop) {
         await options.onDrop(validPaths);
       }
 
@@ -460,6 +477,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
 
     const handleDragEnter = (e: DragEvent) => {
       if (isDisabled()) return;
+      updateAltKey(e);
       e.preventDefault();
       if (!isDraggingOver.value) {
         isDraggingOver.value = true;
@@ -469,12 +487,24 @@ export function useFileDrop(options: FileDropOptions = {}) {
 
     const handleDragOver = (e: DragEvent) => {
       if (isDisabled()) return;
+      updateAltKey(e);
       e.preventDefault();
       // 导入优先使用复制语义，避免 copy-only 来源被浏览器取消 drop。
       if (e.dataTransfer) {
         const allowed = e.dataTransfer.effectAllowed;
+        const canLink = [
+          "all",
+          "uninitialized",
+          "link",
+          "copyLink",
+          "linkMove",
+        ].includes(allowed);
         e.dataTransfer.dropEffect =
-          allowed === "move" || allowed === "linkMove" ? "move" : "copy";
+          isPathOnlyDrop.value && canLink
+            ? "link"
+            : allowed === "move" || allowed === "linkMove"
+              ? "move"
+              : "copy";
       }
     };
 
@@ -483,6 +513,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
       // 只在真正离开元素时触发（而不是进入子元素时）
       if (!element.contains(e.relatedTarget as Node)) {
         isDraggingOver.value = false;
+        isPathOnlyDrop.value = false;
         options.onDragLeave?.();
       }
     };
@@ -496,6 +527,9 @@ export function useFileDrop(options: FileDropOptions = {}) {
         return;
       }
       e.preventDefault();
+      updateAltKey(e);
+      const pathsOnly = isPathOnlyDrop.value;
+      isPathOnlyDrop.value = false;
       isDraggingOver.value = false;
       options.onDragLeave?.();
 
@@ -534,12 +568,12 @@ export function useFileDrop(options: FileDropOptions = {}) {
           "[useFileDrop] H5 原生 drop 直接使用解析到的绝对路径:",
           parsedPaths
         );
-        await handleFileDrop(parsedPaths);
+        await handleFileDrop(parsedPaths, pathsOnly);
         return;
       }
 
       // 禁用 Tauri 拦截后，系统拖放只能通过 H5 拿到 File 对象，不能拿到绝对路径。
-      if (droppedFiles.length > 0 && options.onFiles) {
+      if (droppedFiles.length > 0 && options.onFiles && !pathsOnly) {
         console.log("[useFileDrop] H5 原生 drop 使用 File 对象处理");
         await handleFilesDrop(droppedFiles);
         return;
@@ -561,7 +595,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
             finalPaths.some((path, index) => path !== paths[index]));
 
         if (resolvedToRealPaths) {
-          await handleFileDrop(finalPaths);
+          await handleFileDrop(finalPaths, pathsOnly);
         } else {
           const message =
             "当前拖放只能读取文件名，无法获取文件绝对路径，请使用文件选择器添加";
@@ -584,8 +618,11 @@ export function useFileDrop(options: FileDropOptions = {}) {
 
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") clearDragState();
+      else updateAltKey(event);
     };
     window.addEventListener("keydown", handleEscape);
+    window.addEventListener("keyup", updateAltKey);
+    window.addEventListener("blur", clearDragState);
 
     nativeListenerCleanups.push(() => {
       element.removeEventListener("dragenter", handleDragEnter);
@@ -593,6 +630,8 @@ export function useFileDrop(options: FileDropOptions = {}) {
       element.removeEventListener("dragleave", handleDragLeave);
       element.removeEventListener("drop", handleNativeDrop);
       window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keyup", updateAltKey);
+      window.removeEventListener("blur", clearDragState);
     });
   };
 
@@ -607,6 +646,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
       if (!element) return;
 
       const { position } = event.payload;
+      updateAltKey(event.payload);
       const rect = element.getBoundingClientRect();
 
       if (isPositionInRect(position, rect)) {
@@ -624,6 +664,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
       if (!element) return;
 
       const { position } = event.payload;
+      updateAltKey(event.payload);
       const rect = element.getBoundingClientRect();
       const isInside = isPositionInRect(position, rect);
 
@@ -641,6 +682,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
       if (!batch.active || isDisabled()) return;
 
       isDraggingOver.value = false;
+      isPathOnlyDrop.value = false;
       options.onDragLeave?.();
     });
 
@@ -653,6 +695,9 @@ export function useFileDrop(options: FileDropOptions = {}) {
       if (!element) return;
 
       const { paths, position } = event.payload;
+      updateAltKey(event.payload);
+      const pathsOnly = isPathOnlyDrop.value;
+      isPathOnlyDrop.value = false;
 
       // 清除高亮状态
       isDraggingOver.value = false;
@@ -663,7 +708,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
 
       const rect = element.getBoundingClientRect();
       if (isPositionInRect(position, rect)) {
-        await handleFileDrop(paths);
+        if (!resolvePendingDrop(paths)) await handleFileDrop(paths, pathsOnly);
       }
     });
   };
@@ -680,6 +725,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
       const unlisten = await webview.onDragDropEvent((event: any) => {
         if (!batch.active) return;
         const { type, position, paths } = event.payload || {};
+        updateAltKey(event.payload || {});
         console.log(
           `[useFileDrop] Webview 拖放事件触发: type=${type}, paths=`,
           paths,
@@ -732,8 +778,13 @@ export function useFileDrop(options: FileDropOptions = {}) {
         } else if (type === "leave") {
           console.log("[useFileDrop] Webview dragleave");
           isDraggingOver.value = false;
+          isPathOnlyDrop.value = false;
           options.onDragLeave?.();
         } else if (type === "drop") {
+          // Tauri 的自定义事件携带原生 Alt 状态，由它交付这次路径拖放。
+          if (options.onPathsOnly && !isElectronRuntime()) return;
+          const pathsOnly = isPathOnlyDrop.value;
+          isPathOnlyDrop.value = false;
           isDraggingOver.value = false;
           const rect = element.getBoundingClientRect();
           const isInside = isPositionInRect(coords, rect);
@@ -750,7 +801,8 @@ export function useFileDrop(options: FileDropOptions = {}) {
             isElectronRuntime() &&
             options.onFiles &&
             options.preferFileObjects !== false &&
-            !options.directoryOnly
+            !options.directoryOnly &&
+            !pathsOnly
           )
             return;
           if (paths && paths.length > 0) {
@@ -759,7 +811,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
               // 如果有挂起的 H5 drop，立即 resolve 它（使用绝对路径）
               const handledByPendingDrop = resolvePendingDrop(paths);
               if (!handledByPendingDrop) {
-                handleFileDrop(paths).catch((err) => {
+                handleFileDrop(paths, pathsOnly).catch((err) => {
                   console.debug("[useFileDrop] webview drop 处理异常:", err);
                 });
               }
@@ -845,6 +897,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
   return {
     // 状态
     isDraggingOver,
+    isPathOnlyDrop,
     isProcessing,
     lastDroppedPaths,
     // 方法

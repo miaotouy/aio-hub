@@ -163,4 +163,22 @@ describe("isolated preload file dragging", () => {
     ])
       expect(() => parseNativeDragDrop(value)).toThrow();
   });
+  it("preserves Alt from the isolated preload through event parsing", () => {
+    const h = harness();
+    h.fire("dragover", { altKey: true });
+    h.fire("drop", {
+      altKey: true,
+      dataTransfer: { types: ["Files"], files: [{ name: "disk" }] },
+    });
+    expect(h.events.map((event) => parseNativeDragDrop(event))).toEqual([
+      { type: "enter", paths: [], position: { x: 30, y: 45 }, altKey: true },
+      { type: "over", position: { x: 30, y: 45 }, altKey: true },
+      {
+        type: "drop",
+        paths: ["C:/work/file.txt"],
+        position: { x: 30, y: 45 },
+        altKey: true,
+      },
+    ]);
+  });
 });

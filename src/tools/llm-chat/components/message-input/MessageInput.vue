@@ -317,8 +317,17 @@ const getWillUseTranscription = (asset: Asset): boolean => {
   );
 };
 // 统一的文件交互处理
-const { isDraggingOver } = useChatFileInteraction({
+const { isDraggingOver, isPathOnlyDrop } = useChatFileInteraction({
   element: containerRef,
+  onPathsOnly: (paths) => {
+    const text = paths.join("\n");
+    const editor = textareaRef.value;
+    const selection = editor?.getSelectionRange();
+    if (editor && selection)
+      editor.insertText(text, selection.start, selection.end);
+    else inputManager.addContent(text);
+    void nextTick(() => textareaRef.value?.focus());
+  },
   onPaths: async (paths) => {
     logger.info("文件拖拽触发", { paths, disabled: props.disabled });
     const beforeIds = new Set(inputManager.attachments.value.map((a) => a.id));
@@ -648,6 +657,11 @@ const handleDragStart = (e: MouseEvent) => {
     ]"
     @mousedown="handleDragStart"
   >
+    <div v-if="isDraggingOver" class="file-drop-hint" role="status">
+      {{
+        isPathOnlyDrop ? "松开插入路径" : "松开添加附件 · 按住 Alt 仅插入路径"
+      }}
+    </div>
     <!-- 分离模式下的壁纸层 -->
     <div
       v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
@@ -855,6 +869,20 @@ const handleDragStart = (e: MouseEvent) => {
 .message-input-container.dragging-over {
   background-color: var(--primary-color-alpha, rgba(64, 158, 255, 0.1));
   border-color: var(--primary-color);
+}
+
+.file-drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  background: var(--container-bg);
+  color: var(--primary-color);
+  backdrop-filter: blur(var(--ui-blur));
+  pointer-events: none;
 }
 
 /* 分离模式下组件完全一致，只是添加更强的阴影 */

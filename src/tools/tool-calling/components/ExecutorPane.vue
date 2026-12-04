@@ -475,6 +475,19 @@ const generateVcpCommand = () => {
   gap: 8px;
 }
 
+.config-panel :deep(.el-select),
+.config-panel :deep(.el-input),
+.config-panel :deep(.el-textarea),
+.config-panel :deep(.el-button),
+.config-panel :deep(.el-radio__inner),
+.config-panel :deep(.el-radio-group),
+.config-panel :deep(.el-checkbox__inner),
+.config-panel :deep(.el-checkbox-group),
+.config-panel :deep(.cm-panels),
+.config-panel :deep(.cm-button) {
+  backdrop-filter: none;
+}
+
 .section-label-row {
   display: flex;
   align-items: center;

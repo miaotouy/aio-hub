@@ -200,15 +200,4 @@ onUnmounted(() => {
   height: 3px;
   border-radius: 3px;
 }
-.tool-calling-tester-container :deep(.result-header),
-.tool-calling-tester-container :deep(.task-toolbar),
-.tool-calling-tester-container :deep(.task-detail.has-selection),
-.tool-calling-tester-container :deep(.task-placeholder) {
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-}
-.tool-calling-tester-container :deep(.task-placeholder) {
-  padding: 16px;
-  border-radius: 8px;
-}
 </style>

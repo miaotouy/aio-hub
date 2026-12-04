@@ -427,9 +427,7 @@ onUnmounted(() => {
             <span>{{ labels[selected.status] }}</span>
           </header>
           <p v-if="processElapsed">已运行 {{ processElapsed }}</p>
-          <p
-            v-else-if="selected.progress && (!processTask || active(selected))"
-          >
+          <p v-else-if="selected.progress && active(selected)">
             {{ selected.progress.message }}
           </p>
           <div
@@ -649,6 +647,8 @@ onUnmounted(() => {
 
 <style scoped>
 .task-workspace {
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -688,8 +688,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 14px 16px;
   text-align: left;
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  background: transparent;
   color: inherit;
   border: 0;
   border-bottom: var(--border-width) solid var(--border-color);

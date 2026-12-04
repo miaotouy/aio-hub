@@ -304,7 +304,7 @@ const canExport = computed(() => {
         <div class="options-section">
           <h4>导出选项</h4>
           <p class="export-task-note">
-            受理后可关闭窗口，在工具任务中查看进度与输出路径。
+            选择保存位置后开始导出，完成时显示输出路径。
           </p>
 
           <div class="option-item">

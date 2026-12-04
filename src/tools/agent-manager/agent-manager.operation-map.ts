@@ -116,7 +116,7 @@ export default {
         {
           operation: "transfer.export",
           instruction:
-            "选择智能体、格式与资源选项，提交导出后在工具任务查看进度。",
+            "选择智能体、格式与资源选项，导出时显示进度，完成后显示输出路径。",
         },
       ],
     },

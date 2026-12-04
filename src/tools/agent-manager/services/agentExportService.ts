@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { h, ref } from "vue";
 import { customMessage } from "@/utils/customMessage";
 import { open, save } from "@/platform/native/dialog";
 import { join } from "@/platform/native/path";
@@ -138,11 +139,33 @@ export async function exportAgents(
         .catch(() => null);
       if (!accepted) throw error;
     }
-    customMessage.info("已开始导出，可在工具任务查看进度与结果");
-    const task = await backendToolsClient.waitForTask(accepted.id);
-    if (task.status !== "completed")
-      throw Error(task.error?.message ?? "导出已结束，请在工具任务查看详情");
-    customMessage.success("成功导出 " + agents.length + " 个智能体");
+    const progress = ref("正在导出智能体…");
+    const notice = customMessage.info({
+      message: () => h("span", progress.value),
+      duration: 0,
+      showClose: true,
+    });
+    try {
+      const task = await backendToolsClient.waitForTask(accepted.id, {
+        onProgress: (task) => {
+          const value = task.progress?.value;
+          progress.value =
+            (task.progress?.message ?? "正在导出智能体…") +
+            (value === undefined ? "" : ` ${Math.round(value * 100)}%`);
+        },
+      });
+      if (task.status === "cancelled") {
+        customMessage.info("导出已取消");
+        return;
+      }
+      if (task.status !== "completed")
+        throw Error(task.error?.message ?? "导出中断，请重新导出");
+      customMessage.success(
+        "成功导出 " + agents.length + " 个智能体\n" + destination
+      );
+    } finally {
+      notice.close();
+    }
   } catch (error) {
     errorHandler.error(error as Error, "导出智能体失败", {
       context: { agentCount: agents.length },

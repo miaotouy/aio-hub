@@ -175,7 +175,7 @@ export const transfer = group(
       "transfer.export",
       "导出 / 批量导出",
       "选择「批量导出智能体…」，或从单个卡片菜单导出。",
-      "选择智能体与输出方式后提交导出任务，可在工具任务中查看进度和输出路径。",
+      "选择智能体与输出方式后导出，界面显示进度，完成后显示输出路径。",
       {
         kind: "dialog",
         sources: [`${management}ExportAgentDialog.vue`],

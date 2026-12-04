@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   waitForTask: vi.fn(),
   success: vi.fn(),
   info: vi.fn(),
+  close: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
 }));
@@ -47,6 +48,7 @@ const agent = {
 } as ChatAgent;
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.info.mockReturnValue({ close: mocks.close });
   mocks.save.mockResolvedValue("C:/exports/result.zip");
   mocks.open.mockResolvedValue("C:/exports");
   mocks.submit.mockResolvedValue({ id: "task" });
@@ -76,7 +78,10 @@ it("submits only saved identities and observes accepted backend work after desti
       exportType: "zip",
     },
   });
-  expect(mocks.waitForTask).toHaveBeenCalledWith("task");
+  expect(mocks.waitForTask).toHaveBeenCalledWith(
+    "task",
+    expect.objectContaining({ onProgress: expect.any(Function) })
+  );
   expect(mocks.success).toHaveBeenCalledOnce();
   expect(mocks.error).not.toHaveBeenCalled();
 });
@@ -86,9 +91,28 @@ it("recovers a lost acceptance response using the original operation identity", 
   expect(mocks.findTask).toHaveBeenCalledWith(
     mocks.submit.mock.calls[0][0].operationId
   );
-  expect(mocks.waitForTask).toHaveBeenCalledWith("task");
+  expect(mocks.waitForTask).toHaveBeenCalledWith(
+    "task",
+    expect.objectContaining({ onProgress: expect.any(Function) })
+  );
   expect(mocks.success).toHaveBeenCalledOnce();
   expect(mocks.submit).toHaveBeenCalledOnce();
+});
+it("updates the visible progress and closes it on both success and failure", async () => {
+  mocks.waitForTask.mockImplementationOnce(async (_id, observer) => {
+    observer.onProgress({ progress: { message: "packing", value: 0.5 } });
+    expect(mocks.info.mock.calls[0][0].message().children).toBe("packing 50%");
+    return { status: "completed" };
+  });
+  await exportAgents([agent], { includeAssets: true });
+  expect(mocks.close).toHaveBeenCalledOnce();
+  expect(mocks.success).toHaveBeenCalledWith(
+    expect.stringContaining("C:/exports/result.zip")
+  );
+  mocks.waitForTask.mockRejectedValueOnce(Error("disconnected"));
+  await exportAgents([agent], { includeAssets: true });
+  expect(mocks.close).toHaveBeenCalledTimes(2);
+  expect(mocks.error).toHaveBeenCalledOnce();
 });
 it("keeps cancelled native selection local and reports backend failure without claiming success", async () => {
   mocks.save.mockResolvedValueOnce(null);

@@ -186,7 +186,8 @@ const { currentAgentId } = useLlmChatUiState();
 const agentStore = useAgentStore();
 const llmChatStore = useLlmChatStore();
 const recoveryErrorHandler = createModuleErrorHandler("MessageContent");
-const { openModelReselectDialog } = useModelReselection();
+const { openModelReselectDialog, getTemporaryModelPayload } =
+  useModelReselection();
 const recoveryBusy = ref(false);
 const recovery = computed(() =>
   props.hideDiagnostics || props.screenshotMode
@@ -206,7 +207,7 @@ async function recoverToolReply(action: "reply" | "model" | "continue") {
       sessionId: props.sessionDetail?.id,
       ...(selection
         ? { modelId: selection.model.id, profileId: selection.profile.id }
-        : {}),
+        : getTemporaryModelPayload()),
     };
     if (action === "continue")
       await llmChatStore.continueGeneration(props.message.id, options);

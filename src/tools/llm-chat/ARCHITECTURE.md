@@ -200,6 +200,8 @@ graph TD
 
 工具结果之后的空白或只有思考回复由后台编排器有限重试，复用 `requestSettings.maxRetries` 和等待策略，与网络重试共用按工具批次归属的额度。新的完整 VCP 批次计入工具轮次上限，达到上限后保存回执与手动补答入口。VCP 按协议观察完整回执，展示拆分开关只影响气泡；补答通过来源节点与正文截止位置重建历史，保留托管调用 ID 与回执。`metadata.toolReplyRecovery` 保存行内状态和手动补答来源，`retryToolReply` 命令由后台解析来源并建立回复分支。回复节点的 `metadata.toolReplySource` 保存该分支的回执边界，后续聊天、重新生成与上下文预览共用此边界；原始回复继续保留。部分正文、输出额度耗尽、过滤与状态不明保留现场，VCP 主动交接按原语义结束。设置提供“自动重试／仅提醒”。
 
+行内“重新回复”和“继续回复”沿用输入框当前临时模型，与消息工具栏共用临时模型载荷解析；“更换模型”使用本次弹窗确认的模型，取消选择保留当前状态。
+
 详见[工具后回复恢复方案](./docs/Plan/tool-followup-recovery-investigation.md)与 [`model-parameter-system.md`](./docs/architecture/model-parameter-system.md) 第 4、5 节。
 
 ### 1.12. Recall 思绪召回

@@ -195,6 +195,9 @@ describe("context statistics scheduling", () => {
     await vi.advanceTimersByTimeAsync(600);
     stats.project("assistant", 3);
     await vi.advanceTimersByTimeAsync(600);
+    // Automatic compaction can finish between tool-loop iterations.
+    await stats.refreshContextStats();
+    await vi.advanceTimersByTimeAsync(600);
     expect(probe.calls).toHaveLength(1);
     expect(stats.contextStats.value?.totalTokenCount).toBe(42);
     expect(stats.isLoadingContextStats.value).toBe(false);
@@ -208,6 +211,26 @@ describe("context statistics scheduling", () => {
     finish(1, 84);
     await vi.advanceTimersByTimeAsync(600);
     expect(probe.calls).toHaveLength(2);
+    expect(stats.contextStats.value?.totalTokenCount).toBe(84);
+  });
+
+  it("已排队的刷新遇到生成开始时保留上次计数，结束后再刷新", async () => {
+    const stats = fixture();
+    const initial = stats.refreshContextStats();
+    await vi.advanceTimersByTimeAsync(1);
+    finish(0, 42);
+    await initial;
+    const queued = stats.refreshContextStats();
+    stats.generating.value = true;
+    await vi.advanceTimersByTimeAsync(600);
+    await queued;
+    expect(probe.calls).toHaveLength(1);
+    expect(stats.contextStats.value?.totalTokenCount).toBe(42);
+    expect(stats.isLoadingContextStats.value).toBe(false);
+    stats.generating.value = false;
+    await vi.advanceTimersByTimeAsync(502);
+    finish(1, 84);
+    await vi.advanceTimersByTimeAsync(1);
     expect(stats.contextStats.value?.totalTokenCount).toBe(84);
   });
 

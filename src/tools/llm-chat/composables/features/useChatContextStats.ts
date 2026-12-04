@@ -74,6 +74,7 @@ export function useChatContextStats(
         if (disposed || queuedReason === null) break;
         const reason = queuedReason;
         queuedReason = null;
+        if (isCurrentSessionGenerating.value && contextStats.value) continue;
         const requestGeneration = generation;
         const index = currentSessionIndex.value;
         const detail = currentSessionDetail.value;
@@ -127,6 +128,10 @@ export function useChatContextStats(
   const refreshContextStats = (reason = "manual"): Promise<void> => {
     cancelDebounce();
     if (disposed) return Promise.resolve();
+    // Compression completion and manual refresh share this entry point. Keep
+    // the completed count throughout the running turn, including loop handoffs.
+    if (isCurrentSessionGenerating.value && contextStats.value)
+      return running ?? Promise.resolve();
     generation++;
     queuedReason = reason;
     isLoadingContextStats.value = true;

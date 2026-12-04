@@ -278,11 +278,12 @@ export const useLlmChatStore = defineStore("llmChat", () => {
 
   /**
    * 当前会话是否正在生成
-   * 只检查当前会话的节点，不受其他会话生成状态影响
+   * 后台任务覆盖 Loop 交接与节点同步期间，兼容本地生成节点。
    */
   const isCurrentSessionGenerating = computed(() => {
     return currentSessionId.value
-      ? isSessionGenerating(currentSessionId.value)
+      ? backendGenerations.isSessionActive(currentSessionId.value) ||
+          isSessionGenerating(currentSessionId.value)
       : false;
   });
 

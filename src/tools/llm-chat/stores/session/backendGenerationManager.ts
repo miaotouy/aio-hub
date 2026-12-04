@@ -276,6 +276,11 @@ export function createBackendGenerationManager(state: {
     queued,
     branchOf,
     vcpInputTokens,
+    isSessionActive(sessionId: string) {
+      return [...activeRuns.values()].some(
+        (run) => run.sessionId === sessionId
+      );
+    },
     followFrom(runId: string, leaf: string) {
       follow.set(runId, leaf);
     },

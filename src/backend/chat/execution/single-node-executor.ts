@@ -94,7 +94,7 @@ export interface SingleNodeExecutionPorts {
     options: LlmRequestOptions,
     referenceMediaAssetIds: readonly string[]
   ): Promise<LlmResponse>;
-  publishHostedCalls?(): void;
+  publishStreamMetadata?(): void;
   reportVcpInputTokens?(count: number): void;
   handleStreamUpdate(
     session: ChatSessionDetail,
@@ -607,7 +607,7 @@ export async function executeSingleNode(
       observedParts +=
         chunk.partEvents?.filter((e) => e.type === "part-start").length ?? 0;
       hosted?.push(chunk, activeStreamNode, observedParts);
-      if (hostedCall) ports.publishHostedCalls?.();
+      if (hostedCall) ports.publishStreamMetadata?.();
       return;
     }
     hasResponseChunks = true;
@@ -624,6 +624,7 @@ export async function executeSingleNode(
     if (!update) return;
     const { segment, contentDelta, reasoningDelta, partEvents } = update;
     let node = segmentNodes.get(segment.index);
+    const newSegment = !node;
     if (!node) {
       if (segment.index === 0) {
         node = session.nodes[assistantNode.id] ?? assistantNode;
@@ -703,8 +704,17 @@ export async function executeSingleNode(
       }
       segmentNodes.set(segment.index, node);
       activeStreamNode = node;
-      params.onResponseNode?.(node);
     }
+    const toolCallsChanged =
+      segment.toolCalls &&
+      (segment.toolCalls.length !== node.metadata?.toolCalls?.length ||
+        segment.toolCalls.some((call, index) => {
+          const previous = node.metadata?.toolCalls?.[index];
+          return (
+            call.toolName !== previous?.toolName ||
+            call.status !== previous?.status
+          );
+        }));
     node.metadata = {
       ...node.metadata,
       vcpResponse: {
@@ -731,12 +741,16 @@ export async function executeSingleNode(
           }
         : {}),
     };
+    // The first checkpoint must already identify the upstream segment.
+    if (newSegment) params.onResponseNode?.(node);
     hosted?.push(
       chunk,
       node,
       segment.parts.length + (node.id === assistantNode.id ? basePartCount : 0)
     );
-    if (hostedCall) ports.publishHostedCalls?.();
+    // Receipts can finish long before the next model frame or periodic save.
+    if (newSegment || toolCallsChanged || hostedCall)
+      ports.publishStreamMetadata?.();
     if (contentDelta || reasoningDelta || hostedCall) {
       hasReceivedStreamData = true;
       if (segment.kind === "tool") {

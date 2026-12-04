@@ -3412,6 +3412,56 @@ async function hostedRecoveryProfile(split: boolean) {
 }
 const recoveryReceipt =
   "\n<<<[ROLE_DIVIDE_USER]>>>\n<<<[VCP_TOOL_BATCH_START:2026-11-30T12:00:00.000Z]>>>\nSaved receipt\n<<<[VCP_TOOL_BATCH_END:2026-11-30T12:00:00.000Z]>>>\n<<<[END_ROLE_DIVIDE_USER]>>>\n";
+it.each(["legacy", "batch"])(
+  "publishes VCP identity and completed %s tool outcomes before the next model frame",
+  async (kind) => {
+    await hostedRecoveryProfile(true);
+    await recoverySettings(true, { enableIncrementalSave: false });
+    const closeReceipt = deferred();
+    const nextModel = deferred();
+    const body = `[[VCP调用结果信息汇总:
+- 工具名称: DailyNote
+- 执行状态: ✅ SUCCESS
+- 返回内容: diary saved
+VCP调用结果结束]]`;
+    const receiptText =
+      kind === "batch" ? recoveryReceipt.replace("Saved receipt", body) : body;
+    const responseId =
+      kind === "batch" ? "chatcmpl-vcp-batch-1" : "chatcmpl-vcp-1";
+    const splitAt = receiptText.indexOf("diary saved");
+    frames = async function* () {
+      yield frame("thinking", { content: "Recording diary" }, "stop");
+      yield frame(responseId, { content: receiptText.slice(0, splitAt) });
+      await closeReceipt.promise;
+      yield frame(responseId, { content: receiptText.slice(splitAt) });
+      await nextModel.promise;
+      yield frame("answer", { content: "Recorded" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const run = await generations.submit(await generationCommand());
+    const toolNode = async () =>
+      Object.values(
+        (await runtime.backend!.sessions.get("session"))!.detail.nodes
+      ).find((node) => node.role === "tool");
+    try {
+      await expect
+        .poll(async () => (await toolNode())?.metadata?.vcpResponse)
+        .toMatchObject({ kind: "tool", round: 1, responseId });
+      closeReceipt.resolve();
+      await expect
+        .poll(async () => (await toolNode())?.metadata?.toolCalls)
+        .toMatchObject([{ toolName: "DailyNote", status: "success" }]);
+      const tool = (await toolNode())!;
+      expect(tool.metadata?.vcpResponse?.toolStatus).toBe("success");
+      expect(getMessageText(tool)).toBe(receiptText);
+      expect((await generations.read(run.id)).snapshot.status).toBe("running");
+    } finally {
+      closeReceipt.resolve();
+      nextModel.resolve();
+    }
+    await completed(run.id);
+  }
+);
 it.each([false, true])(
   "retains hosted calls and per-round usage with distributed text tools (split=%s)",
   async (split) => {

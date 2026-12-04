@@ -323,7 +323,7 @@ export class ChatSingleNodeRuntime {
       let contextHandoff = false;
       let compactionBudget:
         { limit: number; tokens: number; threshold: number } | undefined;
-      let hostedCheckpoint: ReturnType<typeof setTimeout> | undefined;
+      let metadataCheckpoint: ReturnType<typeof setTimeout> | undefined;
       const vcpMedia = new Map<string, LocalMediaReference>();
       const task = (async () => {
         try {
@@ -703,14 +703,14 @@ export class ChatSingleNodeRuntime {
                 await handoff?.dispose();
               }
             },
-            // A call can be the only output while the server is busy executing it.
-            // Publish the metadata even when no text delta or periodic save is due.
+            // Segment identity, calls and receipts must reach windows even
+            // while the upstream stream waits without text or periodic saves.
             wasToolHandoff: () => toolHandoff,
             wasContextCompaction: () => contextHandoff,
-            publishHostedCalls: () => {
-              if (hostedCheckpoint) return;
-              hostedCheckpoint = setTimeout(() => {
-                hostedCheckpoint = undefined;
+            publishStreamMetadata: () => {
+              if (metadataCheckpoint) return;
+              metadataCheckpoint = setTimeout(() => {
+                metadataCheckpoint = undefined;
                 if (sealing || signal.aborted) return;
                 completeBuffers();
                 trackWrite(owner.persistSession(owner.session));
@@ -792,7 +792,7 @@ export class ChatSingleNodeRuntime {
           await flush();
           return result;
         } finally {
-          clearTimeout(hostedCheckpoint);
+          clearTimeout(metadataCheckpoint);
           executing = false;
         }
       })();

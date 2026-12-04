@@ -16,7 +16,8 @@
 
 <script setup lang="ts">
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
-import { ref, onMounted, onUnmounted, watch } from "vue";
+import { ref, nextTick, onMounted, onUnmounted, watch } from "vue";
+import { useResizeObserver } from "@vueuse/core";
 import {
   Search,
   Info,
@@ -35,6 +36,7 @@ import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useGenerationInfoViewer } from "../composables/useGenerationInfoViewer";
 import type { AssetType } from "@/types/asset-management";
 import { useScrollPagination } from "@/composables/useScrollPagination";
+import { usePageActivity } from "@/composables/usePageActivity";
 import { readTextFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { listen, type UnlistenFn } from "@/platform/native/events";
@@ -45,7 +47,10 @@ const logger = createModuleLogger("media-generator/gallery");
 const {
   assets,
   isLoading,
+  isAppending,
+  currentPage,
   hasMore,
+  totalItems,
   loadAssetsPaginated,
   getAssetUrl,
   getAssetBasePath,
@@ -58,8 +63,9 @@ const { show: showInfoViewer } = useGenerationInfoViewer();
 
 const searchQuery = ref("");
 const filterType = ref<AssetType | "all">("all");
-const currentPage = ref(1);
 const pageSize = ref(20);
+const galleryGrid = ref<HTMLElement>();
+const pageActive = usePageActivity();
 
 // 资产 URL 缓存
 const assetUrls = ref<Record<string, string>>({});
@@ -130,10 +136,6 @@ const hydrateVisibleAssets = async () => {
 
 // 加载数据
 const loadData = async (append = false) => {
-  if (!append) {
-    currentPage.value = 1;
-  }
-
   // 如果有搜索词，且不是追加模式，我们尝试使用专门的后端搜索
   // 注意：目前的后端搜索不支持分页，所以我们仅在第一页且有搜索词时尝试
   if (searchQuery.value && !append) {
@@ -176,6 +178,7 @@ const loadData = async (append = false) => {
         }
 
         assets.value = matchedAssets;
+        totalItems.value = matchedAssets.length;
         hasMore.value = false; // 搜索模式暂不支持分页
 
         await hydrateVisibleAssets();
@@ -190,7 +193,7 @@ const loadData = async (append = false) => {
 
   await loadAssetsPaginated(
     {
-      page: currentPage.value,
+      page: append ? currentPage.value + 1 : 1,
       pageSize: pageSize.value,
       searchQuery: searchQuery.value,
       filterType: filterType.value === "all" ? undefined : filterType.value,
@@ -237,11 +240,45 @@ watch([searchQuery, filterType], () => {
   loadData();
 });
 
+// 首屏或窗口放大后，先补到内容可滚动，再由滚动事件继续分页。
+let fillingViewport = false;
+const fillViewport = async () => {
+  if (fillingViewport) return;
+  fillingViewport = true;
+  try {
+    await nextTick();
+    while (
+      pageActive.value &&
+      galleryGrid.value &&
+      galleryGrid.value.clientHeight > 0 &&
+      galleryGrid.value.scrollHeight <= galleryGrid.value.clientHeight &&
+      hasMore.value &&
+      !isLoading.value &&
+      !isAppending.value
+    ) {
+      const previousCount = assets.value.length;
+      await loadData(true);
+      await nextTick();
+      if (assets.value.length <= previousCount) break;
+    }
+  } catch (error) {
+    logger.warn("补充画廊结果失败", error);
+  } finally {
+    fillingViewport = false;
+  }
+};
+
+watch(
+  [() => assets.value.length, isLoading, isAppending, pageActive],
+  () => void fillViewport(),
+  { flush: "post" }
+);
+useResizeObserver(galleryGrid, () => void fillViewport());
+
 // 无限滚动
 const handleGalleryScroll = useScrollPagination({
-  canLoadMore: () => hasMore.value && !isLoading.value,
+  canLoadMore: () => hasMore.value && !isLoading.value && !isAppending.value,
   loadMore: async () => {
-    currentPage.value++;
     await loadData(true);
   },
   distance: 10,
@@ -314,7 +351,7 @@ const handleRefresh = () => {
 
         <div class="stats">
           <el-tag type="info" effect="plain">
-            共 {{ assets.length }} 个结果
+            共 {{ totalItems }} 个结果
           </el-tag>
           <el-button
             :icon="RefreshCw"
@@ -330,6 +367,7 @@ const handleRefresh = () => {
     <!-- 瀑布流/网格内容 -->
     <div
       v-if="assets.length > 0"
+      ref="galleryGrid"
       class="gallery-grid"
       @scroll.passive="handleGalleryScroll"
     >
@@ -413,7 +451,7 @@ const handleRefresh = () => {
       </div>
 
       <!-- 加载中状态 -->
-      <div v-if="isLoading" class="loading-indicator">
+      <div v-if="isLoading || isAppending" class="loading-indicator">
         <el-icon class="is-loading"><RefreshCw /></el-icon>
         <span>加载中...</span>
       </div>
@@ -462,6 +500,7 @@ const handleRefresh = () => {
 
 .gallery-grid {
   flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   grid-auto-rows: 200px;

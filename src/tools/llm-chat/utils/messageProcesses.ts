@@ -81,8 +81,10 @@ function stepsTitle(nodes: ChatMessageNode[]) {
     const calls = toolCalls(node);
     if (!calls.length)
       counts.set("工具调用", (counts.get("工具调用") ?? 0) + 1);
-    for (const call of calls)
-      counts.set(call.toolName, (counts.get(call.toolName) ?? 0) + 1);
+    for (const call of calls) {
+      const name = call.toolName.split(/\s+\/\s+/).pop() || call.toolName;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
   }
   if (!counts.size) return "思考过程";
   const labels = [...counts]

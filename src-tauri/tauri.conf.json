@@ -6,8 +6,8 @@
   "build": {
     "beforeDevCommand": "bun run runtime:prepare && bun run vite",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run runtime:prepare --bundle && bun run build --mode tauri-bundle",
-    "frontendDist": "../dist"
+    "beforeBuildCommand": "bun run runtime:prepare --bundle && bun run build --mode tauri-bundle --outDir .tmp/tauri-frontend",
+    "frontendDist": "../.tmp/tauri-frontend"
   },
   "app": {
     "windows": [],

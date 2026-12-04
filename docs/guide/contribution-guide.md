@@ -36,7 +36,7 @@ bun run dev:static:watch
 
 监听模式保持手动刷新，构建失败时继续提供上一版产物。修改 Vite 配置或构建环境变量后重新启动该模式。监听期间由该进程负责构建，额外的手动构建命令会提示等待或停止监听。
 
-两种开发模式共用 `AIO_ID_SUFFIX`、`AIO_PORT`、`AIO_PROXY_PORT`、`AIO_DATA_DIR` 和 `AIO_PRODUCT_NAME`。同时运行多个实例时，为每个实例设置独立端口与数据目录；手动构建终端应使用与目标实例相同的环境变量。静态模式按最终前端端口隔离产物，保存在 `.dev-data/static-frontend/<port>/`，发布构建仍使用 `dist`。
+两种开发模式共用 `AIO_ID_SUFFIX`、`AIO_PORT`、`AIO_PROXY_PORT`、`AIO_DATA_DIR` 和 `AIO_PRODUCT_NAME`。同时运行多个实例时，为每个实例设置独立端口与数据目录；手动构建终端应使用与目标实例相同的环境变量。静态模式按最终前端端口隔离产物，保存在 `.dev-data/static-frontend/<port>/`；普通前端构建使用 `dist/`，Tauri 打包前端使用 `.tmp/tauri-frontend/`。
 
 完整产物发布后才切换服务入口，同时保留当前版和上一版资源，便于旧页面继续请求延迟加载的 chunk。静态资源响应禁用缓存，路由刷新支持 SPA 回退，多页面 HTML 入口分别提供。分离组件 ID 可包含冒号（如 `llm-chat:chat-area`），对应 HTML 导航直接返回当前 SPA 入口；含冒号的资源路径继续拒绝，以保护 Windows 文件访问边界。
 
@@ -49,6 +49,8 @@ bun run dev:static:watch
 ### 本地构建提速
 
 `bun run build:tsc` 使用增量类型检查，缓存保存到已忽略的 `.tmp/typecheck/vue-tsc.tsbuildinfo`。`bun run build` 及桌面构建会复用这份缓存，检查范围保持原样。首次运行会生成缓存，后续根据源码和配置变化更新检查结果。复用已有缓存时若检查报错，脚本会自动删除该缓存并重新检查一次，以重查结果决定构建是否继续；这次重查会增加检查耗时。首次检查和中断直接返回结果。
+
+Tauri 的 `beforeBuildCommand` 以 `tauri-bundle` 模式构建前端，并通过 `--outDir .tmp/tauri-frontend` 与 `frontendDist` 对齐。Rust 从该目录嵌入页面资源；分词器和 OCR 语言包由 `background-runtime` 提供。普通 `bun run build:vite` 写入 `dist/`，两种构建可各自更新产物，避免打包期间混入普通前端构建中的资源副本。
 
 `bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，在 `src-tauri/target/release/portable/` 导出 EXE、后台运行时、内置资源和 `portable.flag`。移动便携版时请一起复制整个目录。需要安装包时使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
 

@@ -160,6 +160,14 @@ export function trajectorySummary(
       (s) => s.sourceType === "session_history" && !right.has(identity(s))
     ).length;
     if (removed) notes.push(`移出 ${removed} 条历史消息`);
+    if (
+      after.sources.some(
+        (s) =>
+          (s.vcpExpanded || left.get(identity(s))?.vcpExpanded) &&
+          left.get(identity(s))?.contentHash !== s.contentHash
+      )
+    )
+      notes.push("VCP 记忆展开变化");
     for (const [kind, label] of [
       ["recall", "记忆"],
       ["worldbook", "世界书"],

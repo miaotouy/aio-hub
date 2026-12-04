@@ -249,6 +249,21 @@
             </div>
           </template>
 
+          <div v-if="upstreamVcp.length" class="diagnosis-section" role="note">
+            <p class="section-label">VCP 服务端展开</p>
+            <p class="muted">
+              以下位置含 VCP
+              占位符，服务端展开结果未回传；当前对比覆盖客户端请求，缓存读取量以上游用量为准。
+            </p>
+            <ul class="cause-list">
+              <li v-for="item in upstreamVcp" :key="item.index">
+                {{
+                  item.index < 0 ? "顶层指令" : `第 ${item.index + 1} 条消息`
+                }}
+                · {{ item.placeholders.join("、") }}
+              </li>
+            </ul>
+          </div>
           <template v-if="diagnosis">
             <div class="diagnosis-head" :class="`tone-${diagnosis.tone}`">
               <el-icon class="diagnosis-icon">
@@ -500,7 +515,7 @@
               `status-${block.status}`,
               { 'is-active': activeBlock?.key === block.key },
             ]"
-            :title="`${block.label} · ${block.partCount} 块 · ${block.charLength.toLocaleString()} 字符`"
+            :title="`${block.label} · ${block.partCount} 块 · ${block.charLength.toLocaleString()} 字符${block.vcpPlaceholders?.length ? ' · VCP 服务端展开：' + block.vcpPlaceholders.join('、') : ''}`"
             :aria-label="`${block.label} · ${roleTag(block.role)} · ${prefixStatusLabel(block.status)}`"
             :aria-pressed="activeBlock?.key === block.key"
             @click="focusBlock(block)"
@@ -524,6 +539,9 @@
             >
             <span class="block-label">{{ block.label }}</span>
             <span class="block-role">{{ roleTag(block.role) }}</span>
+            <span v-if="block.vcpPlaceholders?.length" class="block-role"
+              >VCP</span
+            >
             <span class="block-chars">{{
               compactNumber(block.charLength)
             }}</span>
@@ -743,6 +761,7 @@ import {
   ancestorNodeIds,
   defaultSnapshot,
   defaultSnapshotBaseline,
+  snapshotVcpPlaceholders,
   compareRequestSnapshots,
   compareSnapshotParts,
   usageReadRatio,
@@ -940,6 +959,17 @@ const usageBreakdown = computed<{ segments: UsageSegment[] } | null>(() => {
 
 type DiagnosisTone = "success" | "warning" | "info" | "neutral";
 
+const upstreamVcp = computed(() =>
+  selected.value ? snapshotVcpPlaceholders(selected.value) : []
+);
+const hasUpstreamVcp = computed(
+  () =>
+    upstreamVcp.value.length > 0 ||
+    (baseline.value
+      ? snapshotVcpPlaceholders(baseline.value).length > 0
+      : false)
+);
+
 interface Diagnosis {
   tone: DiagnosisTone;
   title: string;
@@ -977,9 +1007,11 @@ const diagnosis = computed<Diagnosis | null>(() => {
 
   if (cmp.kind === "equal" && !cmp.systemChanged) {
     return {
-      tone: "success",
-      icon: Check,
-      title: "输入完全一致",
+      tone: hasUpstreamVcp.value ? "info" : "success",
+      icon: hasUpstreamVcp.value ? InfoFilled : Check,
+      title: hasUpstreamVcp.value
+        ? "客户端输入一致，含 VCP 服务端占位符"
+        : "输入完全一致",
       desc: "所记录的请求输入与配置一致；实际缓存读取量以上游用量为准。",
     };
   }
@@ -988,10 +1020,10 @@ const diagnosis = computed<Diagnosis | null>(() => {
     const stable = cmp.firstDiffIndex;
     const added = sel.messages.length - stable;
     return {
-      tone: "success",
-      icon: Check,
-      title: `正常追加对话（前 ${stable} 条消息完全稳定）`,
-      desc: `仅在尾部新增了 ${added} 条消息，前面的稳定前缀可完整复用缓存。`,
+      tone: hasUpstreamVcp.value ? "info" : "success",
+      icon: hasUpstreamVcp.value ? InfoFilled : Check,
+      title: `客户端尾部追加对话（前 ${stable} 条消息一致）`,
+      desc: `尾部新增 ${added} 条消息；${hasUpstreamVcp.value ? "VCP 展开后的前缀是否稳定尚未观测。" : "实际缓存读取量以上游用量为准。"}`,
     };
   }
 
@@ -1025,6 +1057,7 @@ const diagnosis = computed<Diagnosis | null>(() => {
 });
 
 interface PrefixBlock {
+  vcpPlaceholders?: string[];
   key: string;
   index: number;
   role: string;
@@ -1047,6 +1080,8 @@ const prefixBlocks = computed<PrefixBlock[]>(() => {
     const parts = system.parts;
     blocks.push({
       key: "system",
+      vcpPlaceholders: upstreamVcp.value.find((item) => item.index === -1)
+        ?.placeholders,
       index: -1,
       role: "system",
       label: "顶层指令",
@@ -1071,6 +1106,8 @@ const prefixBlocks = computed<PrefixBlock[]>(() => {
 
     blocks.push({
       key: `msg-${index}`,
+      vcpPlaceholders: upstreamVcp.value.find((item) => item.index === index)
+        ?.placeholders,
       index,
       role: message.role,
       label: `#${index + 1}`,

@@ -10,6 +10,7 @@ import {
   defaultSnapshot,
   defaultSnapshotBaseline,
   usageReadRatio,
+  snapshotVcpPlaceholders,
 } from "../requestSnapshotComparison";
 import {
   RequestSnapshotRepository,
@@ -78,6 +79,92 @@ function memoryIO() {
   };
 }
 describe("request projections and comparison", () => {
+  it("locates VCP placeholders in the sent protocol even with text previews disabled", async () => {
+    const projected = await projectSnapshot(
+      wire({
+        instructions: "{{AIOgugu}}",
+        input: [
+          { role: "user", content: "hello" },
+          {
+            role: "system",
+            content: [
+              {
+                type: "text",
+                text: "《《项目日记本::RiverMemo::Time》》 {{VarSystemInfo}}",
+              },
+            ],
+          },
+        ],
+      }),
+      false,
+      true
+    );
+    const current = snapshot("vcp", {
+      ...projected,
+      route: { ...snapshot().route, providerType: "vcp" },
+    });
+    expect(snapshotVcpPlaceholders(current)).toEqual([
+      { index: -1, placeholders: ["{{AIOgugu}}"] },
+      {
+        index: 1,
+        placeholders: [
+          "《《项目日记本::RiverMemo::Time》》",
+          "{{VarSystemInfo}}",
+        ],
+      },
+    ]);
+    expect(current.messages[1].parts[0].textPreview).toBeUndefined();
+    expect(
+      snapshotVcpPlaceholders({ ...current, route: snapshot().route })
+    ).toEqual(snapshotVcpPlaceholders(current));
+    const ordinary = await projectSnapshot(
+      wire({ messages: [{ role: "system", content: "{{AIOgugu}}" }] }),
+      true
+    );
+    expect(snapshotVcpPlaceholders(snapshot("ordinary", ordinary))).toEqual([]);
+  });
+  it("recognizes placeholders in older VCP snapshots and attributes changed bridge output", async () => {
+    const oldProjection = await projectSnapshot(
+      wire({ messages: [{ role: "system", content: "{{TarSysPrompt}}" }] }),
+      true
+    );
+    expect(
+      snapshotVcpPlaceholders(
+        snapshot("old", {
+          ...oldProjection,
+          route: { ...snapshot().route, providerType: "vcp" },
+        })
+      )
+    ).toEqual([{ index: 0, placeholders: ["{{TarSysPrompt}}"] }]);
+    const frozen = freezeSnapshotSources(
+      [
+        {
+          role: "system",
+          content: "new recall",
+          sourceType: "depth_injection",
+          sourceId: "preset",
+          _vcpExpanded: true,
+        },
+      ],
+      undefined,
+      false
+    );
+    const sources = await frozen.sources;
+    const current = snapshot("after", { inputHash: "changed", sources });
+    const before = snapshot("before", {
+      sources: sources.map((s) => ({ ...s, contentHash: "old" })),
+    });
+    expect(sources[0]).toMatchObject({
+      sourceType: "depth_injection",
+      vcpExpanded: true,
+    });
+    expect(compareRequestSnapshots(before, current).causes).toContain(
+      "VCP 记忆展开内容变化"
+    );
+    expect(compareRequestSnapshots(current, current).causes).not.toContain(
+      "VCP 记忆展开内容变化"
+    );
+  });
   it("hashes semantic object key order consistently and keeps ordered protocol fields", async () => {
     expect(await snapshotHash({ b: 2, a: 1 })).toBe(
       await snapshotHash({ a: 1, b: 2 })

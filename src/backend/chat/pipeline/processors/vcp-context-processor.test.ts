@@ -184,6 +184,7 @@ describe("VCP request-time memory", () => {
     expect(ctx.logs).toEqual([]);
     expect(ctx.messages[0]).toEqual({
       ...before[0],
+      _vcpExpanded: true,
       content: "retrieved $& " + raw,
     });
     const original = before[1].content as Exclude<
@@ -192,6 +193,7 @@ describe("VCP request-time memory", () => {
     >;
     expect(ctx.messages[1]).toEqual({
       ...before[1],
+      _vcpExpanded: true,
       content: [
         { type: "text", text: "firstsecond + native" },
         ...original.filter((part) => part.type !== "text"),

@@ -103,6 +103,8 @@ export interface ProcessableMessage {
   _summaryTransient?: boolean;
   /** Retrieval fragments retained through role merges for diagnostics. */
   _snapshotIdentity?: { type: string; id?: string | number };
+  /** This request's VCP memory bridge changed the message body. */
+  _vcpExpanded?: boolean;
   _snapshotFragments?: Array<{
     sourceType: string;
     sourceId?: string;

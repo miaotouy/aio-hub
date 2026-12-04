@@ -1,4 +1,5 @@
 import { compareInputShape } from "../../../shared/chat/contextTrajectory";
+import { vcpPlaceholders } from "../../../shared/chat/vcp-placeholders";
 import type { TokenUsage } from "@aiohub/llm-core";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
@@ -7,6 +8,29 @@ import type {
   SnapshotMessageItem,
   SnapshotSource,
 } from "../../../shared/chat/types/requestSnapshot";
+
+export function snapshotVcpPlaceholders(snapshot: ChatRequestAttemptSnapshot) {
+  const legacyVcp = snapshot.route.providerType === "vcp";
+  return [
+    ...(snapshot.topLevelSystem
+      ? [{ index: -1, message: snapshot.topLevelSystem }]
+      : []),
+    ...snapshot.messages.map((message, index) => ({ index, message })),
+  ].flatMap(({ index, message }) => {
+    const placeholders = [
+      ...new Set(
+        message.parts.flatMap(
+          (part) =>
+            part.vcpPlaceholders ??
+            (legacyVcp && part.kind === "text"
+              ? vcpPlaceholders(part.textPreview ?? "")
+              : [])
+        )
+      ),
+    ];
+    return placeholders.length ? [{ index, placeholders }] : [];
+  });
+}
 
 export function defaultSnapshot(
   attempts: ChatRequestAttemptSnapshot[],
@@ -165,6 +189,11 @@ export function compareRequestSnapshots(
   );
   for (const source of after.sources) {
     const old = oldSources.get(sourceIdentity(source));
+    if (
+      (source.vcpExpanded || old?.vcpExpanded) &&
+      old?.contentHash !== source.contentHash
+    )
+      causes.push("VCP 记忆展开内容变化");
     if (source.sourceType === "merged") continue;
     if (old?.executedMacros && source.executedMacros) {
       const macroKey = (macro: { name: string; occurrence: number }) =>

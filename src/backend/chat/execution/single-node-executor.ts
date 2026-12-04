@@ -774,6 +774,7 @@ export async function executeSingleNode(
             currentPathToUserNode[currentPathToUserNode.length - 1]?.id,
           logicalProfileId: agentConfig.profileId,
           logicalModelId: agentConfig.modelId,
+          isVcpTextChannel: pipelineContext.isVcpTextChannel,
           sources: snapshotSources.sources,
           transformations: snapshotTrace?.finish(),
           toolDelivery: params.toolDelivery,

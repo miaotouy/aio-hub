@@ -11,6 +11,7 @@ export interface ExecutedMacroSummary {
   preview?: string;
 }
 export interface SnapshotSource {
+  vcpExpanded?: boolean;
   originalRole?: string;
   sourceKey: string;
   occurrence: number;
@@ -24,6 +25,7 @@ export interface SnapshotSource {
   executedMacros?: ExecutedMacroSummary[];
 }
 export interface SnapshotContentPart {
+  vcpPlaceholders?: string[];
   kind: string;
   contentHash: string;
   charLength?: number;

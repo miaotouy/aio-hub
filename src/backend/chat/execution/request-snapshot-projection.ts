@@ -1,5 +1,6 @@
 import type { WireRequest } from "@aiohub/llm-core";
 import type { ProcessableMessage } from "../../../shared/chat/context";
+import { vcpPlaceholders } from "../../../shared/chat/vcp-placeholders";
 import type { MacroExecution } from "../macro-engine/runtime/processor";
 import type {
   SnapshotContentPart,
@@ -119,7 +120,8 @@ function readableProtocol(value: unknown): unknown {
 async function parts(
   value: unknown,
   keys: string[],
-  enabled: boolean
+  enabled: boolean,
+  vcp = false
 ): Promise<SnapshotContentPart[]> {
   const items = Array.isArray(value) ? value : [value];
   return Promise.all(
@@ -154,10 +156,18 @@ async function parts(
         (/tool|function|reasoning/.test(kind)
           ? stableJson(readableProtocol(item))
           : undefined);
+      const placeholders = vcp && text ? vcpPlaceholders(text) : [];
       return {
         kind: limitUtf8(redactSnapshotText(kind), 100),
         contentHash: await snapshotHash(item),
         sourceKeys: keys,
+        ...(placeholders.length
+          ? {
+              vcpPlaceholders: placeholders
+                .slice(0, 32)
+                .map((value) => limitUtf8(redactSnapshotText(value), 160)),
+            }
+          : {}),
         ...(readable !== undefined
           ? {
               charLength: (text ?? stableJson(item)).length,
@@ -171,7 +181,11 @@ async function parts(
     })
   );
 }
-export async function projectSnapshot(wire: WireRequest, enabled: boolean) {
+export async function projectSnapshot(
+  wire: WireRequest,
+  enabled: boolean,
+  vcp = false
+) {
   const body = wire.body?.kind === "json" ? object(wire.body.value) : {};
   const rawMessages = body.messages ?? body.contents ?? body.input;
   const values = Array.isArray(rawMessages)
@@ -185,7 +199,7 @@ export async function projectSnapshot(wire: WireRequest, enabled: boolean) {
       const item = object(value);
       const keys = wire.sourceMap?.messages[index] ?? [];
       const content = item.content ?? item.parts ?? value;
-      const result = await parts(content, keys, enabled);
+      const result = await parts(content, keys, enabled, vcp);
       // Hashes cover the entire item, including tool IDs, replay state and cache_control.
       if (item.reasoning_content !== undefined)
         result.push(
@@ -302,7 +316,8 @@ export async function projectSnapshot(wire: WireRequest, enabled: boolean) {
             parts: await parts(
               object(top).parts ?? top,
               wire.sourceMap?.system ?? [],
-              enabled
+              enabled,
+              vcp
             ),
             sourceKeys: wire.sourceMap?.system ?? [],
           },
@@ -344,6 +359,7 @@ export function freezeSnapshotSources(
       reasoningArtifacts: message.reasoningArtifacts,
     });
     const source: SnapshotSource = {
+      ...(message._vcpExpanded ? { vcpExpanded: true } : {}),
       sourceKey,
       originalRole: message._historyRole ?? message.role,
       occurrence,

@@ -1,12 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { SessionRepository } from "./repository";
 import { createPortableSnapshotRecorder } from "./execution/request-snapshot-recorder";
 import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { ChatRequestAttemptSnapshot } from "../../shared/chat/types/requestSnapshot";
 let directory: string | undefined, owner: SessionRepository | undefined;
 afterEach(async () => {
   await owner?.close();
@@ -14,6 +15,81 @@ afterEach(async () => {
   if (directory && path.dirname(directory) === os.tmpdir())
     await fs.rm(directory, { recursive: true, force: true });
 });
+it.each([
+  {
+    providerType: "vcp",
+    isVcpTextChannel: false,
+    actualProfileId: "profile",
+    expected: true,
+  },
+  {
+    providerType: "openai",
+    isVcpTextChannel: true,
+    actualProfileId: "profile",
+    expected: true,
+  },
+  {
+    providerType: "openai",
+    isVcpTextChannel: false,
+    actualProfileId: "profile",
+    expected: false,
+  },
+  {
+    providerType: "openai",
+    isVcpTextChannel: true,
+    actualProfileId: "fallback",
+    expected: false,
+  },
+])(
+  "captures VCP placeholder locations for the actual channel: %j",
+  async ({ providerType, isVcpTextChannel, actualProfileId, expected }) => {
+    const save = vi.fn(async (_attempt: ChatRequestAttemptSnapshot) => {});
+    const reportError = vi.fn();
+    const recorder = createPortableSnapshotRecorder(
+      {
+        sessionId: "session",
+        requestId: "request",
+        logicalProfileId: "profile",
+        logicalModelId: "model",
+        isVcpTextChannel,
+        assistantNodeIds: () => [],
+        sources: Promise.resolve([]),
+        saveTextPreview: false,
+        epoch: 0,
+      },
+      { repository: { save, reserve: () => 1 }, reportError }
+    );
+    const capture = recorder.capture({
+      actualProfileId,
+      actualModelId: "model",
+      providerType,
+    });
+    capture.observer.onRequest?.({
+      requestId: "wire",
+      startedAt: 1,
+      request: {
+        method: "POST",
+        url: "https://example.test",
+        headers: {},
+        streaming: false,
+        body: {
+          kind: "json",
+          value: {
+            messages: [{ role: "system", content: "{{TarSysPrompt}}" }],
+          },
+        },
+      },
+    });
+    capture.complete({ content: "answer" });
+    await recorder.flush();
+    expect(reportError).not.toHaveBeenCalled();
+    const part = save.mock.calls[0]?.[0]?.messages[0].parts[0];
+    expect(part?.vcpPlaceholders).toEqual(
+      expected ? ["{{TarSysPrompt}}"] : undefined
+    );
+    expect(part?.textPreview).toBeUndefined();
+  }
+);
 it("persists backend request capture across repository restart and rejects completion after session deletion", async () => {
   directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "aio-response-snapshots-")

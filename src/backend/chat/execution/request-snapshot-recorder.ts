@@ -32,6 +32,7 @@ export interface SnapshotRecorderContext {
   triggerNodeId?: string;
   logicalProfileId: string;
   logicalModelId: string;
+  isVcpTextChannel?: boolean;
   sources: Promise<SnapshotSource[]>;
   transformations?: Promise<SnapshotTransformation[]>;
   toolDelivery?: ChatRequestAttemptSnapshot["toolDelivery"];
@@ -127,7 +128,13 @@ export function createPortableSnapshotRecorder(
               : undefined,
           };
           active = Promise.all([
-            projectSnapshot(frozen, context.saveTextPreview),
+            projectSnapshot(
+              frozen,
+              context.saveTextPreview,
+              route.providerType === "vcp" ||
+                (context.isVcpTextChannel === true &&
+                  route.actualProfileId === context.logicalProfileId)
+            ),
             context.sources,
             context.transformations,
             attemptIndex,

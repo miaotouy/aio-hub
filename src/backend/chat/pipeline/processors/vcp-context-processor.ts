@@ -158,7 +158,7 @@ function restoreMessages(
       message.content
     );
     if (content === source.content) return source;
-    const updated = { ...source, content };
+    const updated = { ...source, content, _vcpExpanded: true };
     invalidateRequestReplay(updated);
     return updated;
   });

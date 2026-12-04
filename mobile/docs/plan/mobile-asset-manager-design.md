@@ -510,7 +510,7 @@ interface ManagedAssetRef {
 - [x] 建立短期 token、可撤销自定义协议、单 Range 读取和大原件响应上限的受控预览候选实现。
 - [x] 在 Android 模拟器 `emulator-5558` 验证 Rust command 通过原生 bridge 直读 Photo Picker `content://` 的正式导入路径并回写报告。
 - [x] 完成 Android 图片、视频和音频受控预览验收，并通过固定场景验证 Range/CORS、HEAD、主动撤销与 token 自然过期。
-- [x] [`mobile-sqlite-migration-plan.md`](./mobile-sqlite-migration-plan.md) 阶段一 Rust 存储骨架、阶段二会话增量持久化和阶段三附件消费闭环已完成；Android AVD 确定性附件发送与 Ollama opt-in lane 已通过，Android 真机和 iOS 验收仍待完成。聊天本地搜索属于 Chat 自身路线，不作为资产管理器施工后续验证。不在 `any[]` 附件上增加过渡持久化。
+- [x] [聊天存储架构](../../src/tools/llm-chat/ARCHITECTURE.md) 阶段一 Rust 存储骨架、阶段二会话增量持久化和阶段三附件消费闭环已完成；Android AVD 确定性附件发送与 Ollama opt-in lane 已通过，Android 真机和 iOS 验收仍待完成。聊天本地搜索属于 Chat 自身路线，不作为资产管理器施工后续验证。不在 `any[]` 附件上增加过渡持久化。
 
 ### Phase 2：资产页
 

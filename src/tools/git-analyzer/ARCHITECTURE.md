@@ -204,7 +204,7 @@ Runner 在 `loadRepository()` 中自动判断是否可以增量加载：
 
 每个窗口独立持有一个历史流和一个补全流，`git_cancel_load` 与 `git_cancel_enrich` 分别取消并等待对应任务结束。同类并发请求提示等待或取消，其他窗口和另一类任务继续运行。导航/刷新/关窗中止所属读任务并抑制旧页面事件，新页面可创建新的任务；显式取消发送 cancelled，异常发送带原因的 error。
 
-仓库根路径、系统 Git 依赖与进程限制继承提交助手的 Electron 后端。提交消息修改、pick/revert、自定义日志格式化和四格式导出也已接通，完整验收见[Electron 补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。
+仓库根路径、系统 Git 依赖与进程限制继承提交助手的 Electron 后端。提交消息修改、pick/revert、自定义日志格式化和四格式导出也已接通，完整验收见[Electron 补齐待办](../../../docs/Plan/device-validation-pending.md#桌面端)。
 
 
 ### Electron 提交操作与导出（2026-11-05）

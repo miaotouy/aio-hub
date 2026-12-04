@@ -1,11 +1,11 @@
 # Knowledge 计划文档索引
 
-## 当前施工入口
+## 当前入口
 
 - [`knowledge-base-product-interaction-design.md`](knowledge-base-product-interaction-design.md)：现行产品契约与领域边界。
-- [`knowledge-base-implementation-checklist.md`](knowledge-base-implementation-checklist.md)：唯一施工清单和验收状态来源。
+- [设备待验证清单](../../../../../docs/Plan/device-validation-pending.md#桌面端)：剩余真实 Tauri 全链路验收。
 
-当前产品契约为 `knowledgeAccess` 访问授权、`{{knowledge_list}}` 只读目录宏、`knowledge.listLibraries/search/read/research` 主动工具和结构化 `KnowledgeReference`。代码与阶段自动化已完成，剩余正式版前检查项是 Agent 主动工具调用、重建恢复和研究成功/取消组成的固定真实 Tauri 跨模块回归。
+当前产品契约为 `knowledgeAccess` 访问授权、`{{knowledge_list}}` 只读目录宏、`knowledge.listLibraries/search/read/research` 主动工具和结构化 `KnowledgeReference`。代码与阶段自动化已完成，实现见[模块架构](../../ARCHITECTURE.md)；设备清单维护固定真实 Tauri 跨模块回归。旧施工清单与逐次验收记录从 Git 历史查阅。
 
 ## 历史文档
 

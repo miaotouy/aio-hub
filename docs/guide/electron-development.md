@@ -1,6 +1,6 @@
 # Electron 桌面开发
 
-> 当前阶段：基础宿主、本地分发、模型传输、共享资产、技能与工作区适配已接入，领域后端持续迁移，模型与上下文已接入共享 Bun 后台，2026-11-07。Tauri 开发与发布入口继续保留。
+> 更新：2026-12-04。基础宿主、本地分发、模型传输、共享资产、技能与工作区适配已接入；渠道、聊天、Agent 与工具主链共用 Bun 后台。剩余宿主和候选包验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 桌面发行包的共享资源
 
@@ -56,7 +56,7 @@ bun run electron:restart -- backend --agent-instance electron-demo
 
 应用尚未就绪就退出时，先对当前依赖中的 Electron 执行 `--version`，再用相同二进制的 `ELECTRON_RUN_AS_NODE=1` 模式比较基础运行情况。前者失败、后者成功时，优先查看 Chromium 原生初始化与宿主会话，避免重复构建应用。比较完成后清除该环境变量，恢复普通 Electron 启动。
 
-Windows 可用 `--enable-logging=file --log-file=<绝对路径>` 收集 Chromium 日志；沙箱初始化早于部分日志设施，日志为空时可用原生调试器定位失败的系统调用。2026-11-07 的退出码 3 已捕获到 `CreateWindowStationW` 返回错误 5，随后由可逆对照确认与工作区继承的 Low 完整性标签有关；直接启动的临时副本也观察到 `0x80000003` 中止。证据及验收接续见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+Windows 可用 `--enable-logging=file --log-file=<绝对路径>` 收集 Chromium 日志；沙箱初始化早于部分日志设施，日志为空时可用原生调试器定位失败的系统调用。2026-11-07 的退出码 3 已捕获到 `CreateWindowStationW` 返回错误 5，随后由可逆对照确认与工作区继承的 Low 完整性标签有关；直接启动的临时副本也观察到 `0x80000003` 中止。详细故障排查过程可从 Git 历史查阅；运行与验收入口见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失败时保留原始错误与信号，按安装环境修复后继续窗口验收。
 
@@ -143,7 +143,7 @@ Windows `query-session-end` 同步保存窗口，系统取消退出后应用继�
 
 预览保留 `sandbox="allow-scripts"`。主进程将预览授权绑定到创建窗口，限制项目 ID、预览数量和 HTML 大小，对项目资源检查词法路径和真实路径；窗口导航、退出或渲染进程结束时撤销授权。主应用 CSP 仅增加预览 frame 来源，项目脚本由预览自己的 CSP 控制。Windows 生产资源实例已验证内联交互、本地 JS/CSS 和 iframe 宿主隔离。
 
-对话区与输入框已通过有会话数据的草稿保存、重附着、刷新及整进程重启验证，进度见[缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+对话区与输入框已通过有会话数据的草稿保存、重附着、刷新及整进程重启验证，进度见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 自定义窗口缩放
 
@@ -169,11 +169,11 @@ Windows `query-session-end` 同步保存窗口，系统取消退出后应用继�
 
 ## 后续能力
 
-模型请求、命令 Channel、流式会话搜索、会话持久化、共享文件与资产、配置归档、智能体私有资源、技能管理/脚本执行、文件监听、图片剪贴板、系统字体、当前窗口文件拖放、旧业务打开入口、目录树生成、插件包管理、已安装 JS/Web 模块与 UI 加载、单次/常驻插件 Sidecar 与 Native 动态库执行已接入。具体范围与实机验证见[缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+模型请求、命令 Channel、流式会话搜索、会话持久化、共享文件与资产、配置归档、智能体私有资源、技能管理/脚本执行、文件监听、图片剪贴板、系统字体、当前窗口文件拖放、旧业务打开入口、目录树生成、插件包管理、已安装 JS/Web 模块与 UI 加载、单次/常驻插件 Sidecar 与 Native 动态库执行已接入。具体范围与实机验证见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 Recall 已接通 SQLite 存储、向量/标签池、检索 pipeline、监控、旧目录迁移，以及单个/批量备份导出、取消、旧版转换和含资产恢复。主库 schema v3 将条目按集合隔离，复制恢复保留原集合；退出等待已接收的备份操作完成。
 
-Knowledge 的 28 个现行命令已在 Electron 分派，Windows 已验证 Markdown/HTML 摄取、标签与文档版本、关键词检索和目录同步；首库创建后可直接使用默认范围检索。PDF/DOCX、本机模型语义/混合检索、智能体授权和 Chat 显式查询/研究引用也已通过生产资源验证，向量与结构化会话可在退出后恢复。智能体大厅开聊交接、Qwen 主动 Knowledge 工具调用、研究取消保留证据和已删除引用的发送前提示已通过 Windows 验证；研究失败/超时状态映射已修复，最终产物超时后的来源保留也已验证。Windows 原生文件多选、目录选择与取消已通过知识资料库和 Recall 备份实机验证；Recall 冲突副本/跳过、逐项失败报告、单包/批量导出及运行中停止后续项目也已验证。替换二次确认和跨平台交互继续接续，详见[缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+Knowledge 的 28 个现行命令已在 Electron 分派，Windows 已验证 Markdown/HTML 摄取、标签与文档版本、关键词检索和目录同步；首库创建后可直接使用默认范围检索。PDF/DOCX、本机模型语义/混合检索、智能体授权和 Chat 显式查询/研究引用也已通过生产资源验证，向量与结构化会话可在退出后恢复。智能体大厅开聊交接、Qwen 主动 Knowledge 工具调用、研究取消保留证据和已删除引用的发送前提示已通过 Windows 验证；研究失败/超时状态映射已修复，最终产物超时后的来源保留也已验证。Windows 原生文件多选、目录选择与取消已通过知识资料库和 Recall 备份实机验证；Recall 冲突副本/跳过、逐项失败报告、单包/批量导出及运行中停止后续项目也已验证。替换二次确认和跨平台交互继续接续，详见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 媒体历史搜索已接通会话名称、内容、提示词和模型，并保留任务资产关联；Windows 画廊搜索与图片加载已验证。JSON 剪贴板监控按窗口持有订阅，空输入自动格式化、已有输入通过通知确认替换；停止单窗口保留其他窗口监听，刷新和关窗释放所属订阅。系统剪贴板监控仅在用户开启后运行。
 
@@ -183,7 +183,7 @@ Git 已接通仓库扫描/状态、文本与媒体差异、暂存/取消暂存/�
 
 目录清理已接通名称/年龄/大小/深度组合分析、回收站清理和两类停止操作。扫描与进度按窗口隔离，清理取消等待当前回收站调用并保留未处理项目及勾选；退出等待在途操作。真实路径、根目录与链接边界在宿主检查，父子选择归并，单项失败可继续处理其余选择。Windows 生产资源已验证完整界面流程、取消保留、junction 目标完整及双窗口隔离；macOS/Linux 回收站交互待对应环境验收。
 
-共享 Bun 后台已接管 Agent 与持久任务，窗口刷新后可重新观察。Windows 的文件拖放与落点定向、Knowledge 和 Recall 原生选择器已完成对应实机批次。全窗口销毁重开、系统退出保存、正式更新渠道与生产数据迁移，以及其余平台验收见[现行缺口与验收](../Plan/electron-feature-gap-execution.md)。早期盘点见[2026-11-04 调查](../Plan/electron-feature-gap-audit-2026-11-04.md)。
+共享 Bun 后台已接管 Agent 与持久任务，窗口刷新后可重新观察。Windows 的文件拖放与落点定向、Knowledge 和 Recall 原生选择器已完成对应实机批次。全窗口销毁重开、系统退出保存、正式更新渠道与生产数据迁移，以及其余平台验收见[现行缺口与验收](../Plan/device-validation-pending.md#桌面端)。早期盘点见[2026-11-04 调查](../Plan/device-validation-pending.md#桌面端)。
 
 ## 宿主边界
 
@@ -197,7 +197,7 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 
 排查当前运行的 Electron dev，直接使用 `bun run control -- instances` 和 `bun run control -- state --pid <进程号>`；dev 始终开启本机调试接管，操作与现场导出见[CLI 接管指南](./production-control.md)。需要独立数据、PNG 截图或批量指令时，使用 `bun run electron:dev -- --agent --agent-instance electron-demo`，再通过 `bun scripts/dev-control/cli.ts` 操作窗口。生产资源可用 `electron:preview -- --agent` 运行。启动器负责隔离数据、分配 loopback CDP 端口、发布实例与退出清理；窗口身份通过受控 IPC 获取。具体命令见[开发界面控制指南](./dev-control.md#electron-开发控制)。需要主进程专项验证时，可继续使用 Playwright Electron。
 
-详见[平台架构](../architecture/platform-bridge-architecture.md)和[迁移总纲](../Plan/electron-migration-master-plan.md)。
+详见[平台架构](../architecture/platform-bridge-architecture.md)和[迁移总纲](../architecture/platform-bridge-architecture.md)。
 
 ## 本轮验证记录
 
@@ -238,7 +238,7 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 
 当前共享后台提供宿主诊断、渠道与凭据、模型任务、聊天生成、会话仓储、工具任务与审批等入口。窗口提交命令并读取进度；刷新或销毁窗口会停止该窗口的观察，已受理的后台任务仍按所属作用域运行。应用退出时由宿主触发收尾。渠道大媒体结果沿任务资源引用分块交接，消费方取回后释放引用。
 
-生产 Chat 和子智能体使用同一后台生成运行时。后台持有分支调度、上下文组装、模型与工具循环、审批、检查点和取消；重新打开窗口时按游标读取。详见[Chat 架构](../../src/tools/llm-chat/ARCHITECTURE.md)、[后台模块说明](../../src/backend/README.md)和[剩余发行验收](../Plan/electron-feature-gap-execution.md#后台与正式分发)。
+生产 Chat 和子智能体使用同一后台生成运行时。后台持有分支调度、上下文组装、模型与工具循环、审批、检查点和取消；重新打开窗口时按游标读取。详见[Chat 架构](../../src/tools/llm-chat/ARCHITECTURE.md)、[后台模块说明](../../src/backend/README.md)和[剩余发行验收](../Plan/device-validation-pending.md#桌面端)。
 
 设置检查、模型列表与决策门面的桌面请求统一交给 Bun 任务客户端。设置页提交自动路由草稿或显式端点意图，后台负责解析实际协议；界面保留费用确认、流式与响应语义检查。对应浏览器执行器按宿主能力惰性加载，Inspector 的实际协议与路由来源从后台 capture 返回。Windows 双桌面已使用隔离数据根与本地 HTTP 上游对照六类探测、普通决策、草稿覆盖、取消及刷新后的 Worker 保持。
 
@@ -256,11 +256,11 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 实际安装、覆盖升级及同版本重装修复通过：真实页面保存物理 / 虚拟渠道后，升级保持配置 revision 和凭据配对，虚拟渠道流式、实际成员归因、脱敏诊断与取消成功。将仅限样例安装目录的 Bun 副本置为无效文件、Worker 换为旧产物后，重装恢复 Bun 1.4.4 / `0.28.0-bun-worker` / RPC 2；Worker 来自安装目录的 `resources/background-runtime/`，父进程为样例主进程。
 
-页面调用通过进程显式开启的 loopback CDP，开发控制桥关闭，默认 sandbox 保持。三次启动均正常退出并回收 Worker / CDP 端口；标准卸载移除主程序、卸载注册及专用协议，独立数据按保留策略保持。详情见[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+页面调用通过进程显式开启的 loopback CDP，开发控制桥关闭，默认 sandbox 保持。三次启动均正常退出并回收 Worker / CDP 端口；标准卸载移除主程序、卸载注册及专用协议，独立数据按保留策略保持。详情见[后台运行时计划](../../src/backend/README.md)。
 
 ### Windows 共享 Bun 网络验证
 
-2026-11-07 在 Windows 10 x64 的真实 Electron 生产资源窗口完成共享 Bun 网络复验。默认 sandbox 下，Bun 1.4.4 / `0.29.0-bun-worker` 已通过直连、系统代理解析、自定义 HTTP(S)/SOCKS5 代理、TLS 策略、文件与 multipart 上传、流式取消、gzip 与重定向。虚拟渠道 SSE 回退、Embedding、模型列表、脱敏诊断，以及真实刷新后的 Worker/在途任务保留和正常退出回收也已通过。检查使用独立数据根和本地公开上游 fixture；带鉴权真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+2026-11-07 在 Windows 10 x64 的真实 Electron 生产资源窗口完成共享 Bun 网络复验。默认 sandbox 下，Bun 1.4.4 / `0.29.0-bun-worker` 已通过直连、系统代理解析、自定义 HTTP(S)/SOCKS5 代理、TLS 策略、文件与 multipart 上传、流式取消、gzip 与重定向。虚拟渠道 SSE 回退、Embedding、模型列表、脱敏诊断，以及真实刷新后的 Worker/在途任务保留和正常退出回收也已通过。检查使用独立数据根和本地公开上游 fixture；带鉴权真实外部上游对照继续按[后台运行时计划](../../src/backend/README.md)推进。
 
 ### Linux 凭证服务依赖
 
@@ -274,7 +274,7 @@ Cookie 身份的共享原生加密叶子通过 `secret-tool` 访问桌面 Secret
 
 同批生成 Debian 包后，从实际解包的 `opt/AIO Hub Electron/resources/` 重复核对后台资源，流式、取消、capture、三种图片格式、精确分词和正常退出均通过。生成包内保留可执行 Bun，原生模块和 tokenizer 位于 `app.asar.unpacked`。
 
-同日已安装沿用正式配置的隔离 Debian 样例。安装脚本加载专属 Ubuntu AppArmor profile 后，root/0755 helper 配合 user namespace sandbox 成功启动生产窗口；系统的非特权 user namespace 限制保持启用，Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`。初始安装、0.0.1 → 0.0.2 升级、配置保持、虚拟渠道流式及脱敏诊断、刷新保持 Worker 和在途任务、取消、正常退出回收均通过。移走包内 Worker 后同版本重装可恢复资源；卸载后安装目录、命令链接和 AppArmor profile 清理，隔离数据保留。目录包直接启动仍需对应系统 sandbox 配置；安装脚本会根据环境选择 helper 权限并安装专属 profile。macOS 与真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+同日已安装沿用正式配置的隔离 Debian 样例。安装脚本加载专属 Ubuntu AppArmor profile 后，root/0755 helper 配合 user namespace sandbox 成功启动生产窗口；系统的非特权 user namespace 限制保持启用，Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`。初始安装、0.0.1 → 0.0.2 升级、配置保持、虚拟渠道流式及脱敏诊断、刷新保持 Worker 和在途任务、取消、正常退出回收均通过。移走包内 Worker 后同版本重装可恢复资源；卸载后安装目录、命令链接和 AppArmor profile 清理，隔离数据保留。目录包直接启动仍需对应系统 sandbox 配置；安装脚本会根据环境选择 helper 权限并安装专属 profile。macOS 与真实外部上游对照继续按[后台运行时计划](../../src/backend/README.md)推进。
 
 共享 Bun 网络切换后的 Linux Tauri `0.29.0-bun-worker` 已通过真实窗口的系统/PAC、自定义代理、TLS、文件上传、取消、虚拟回退与刷新对账；验证同时修正 Linux 数据目录重定向影响系统配置来源，以及 SOCKS5 URI 的代理端 DNS 映射。Linux Electron 随后通过正常安装的独立 Debian `0.0.3` 样例完成新版网络的默认 sandbox 生产窗口复验：15 项网络检查、虚拟 SSE 回退、Embedding、模型列表、脱敏诊断、真实刷新保持与正常退出回收均通过，实际使用安装目录内的 Bun/Worker。开发控制桥保持关闭，页面初始化诊断通过显式 loopback CDP 注入项目采集脚本后核对。验收后正常卸载测试包，原应用保留。开发依赖目录直接预览仍需匹配系统 sandbox 条件，安装版结果对应当前网络实现；macOS 与真实外部上游继续按迁移计划推进。
 
@@ -300,7 +300,7 @@ Cookie 身份的共享原生加密叶子通过 `secret-tool` 访问桌面 Secret
 
 桌面模型请求由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。`common.ts` 中的低层请求同样经 `network.*` 短 RPC 进入 Bun，超过 512 KiB 的编码输入分块上传。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在 Bun 解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
 
-模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理。双桌面对 localhost、IPv4/IPv6 回环地址采用直接访问，其余 IP 和域名遵循当前请求的代理模式；证书校验设置作用于当前请求的代理 TLS 和目标 TLS；放宽请求结束后，严格请求继续执行独立校验。接受前的原生连接重置、拒绝、DNS 及超时错误按共享渠道预算转备，流式输出后沿用原成员。SSE 与普通响应共用拉取式 IPC，支持响应头后的外部取消；临时请求在页面停止消费一分钟后回收，模型任务继续由后台持有。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理。双桌面对 localhost、IPv4/IPv6 回环地址采用直接访问，其余 IP 和域名遵循当前请求的代理模式；证书校验设置作用于当前请求的代理 TLS 和目标 TLS；放宽请求结束后，严格请求继续执行独立校验。接受前的原生连接重置、拒绝、DNS 及超时错误按共享渠道预算转备，流式输出后沿用原成员。SSE 与普通响应共用拉取式 IPC，支持响应头后的外部取消；临时请求在页面停止消费一分钟后回收，模型任务继续由后台持有。详细进度见[功能缺口补齐待办](../Plan/device-validation-pending.md#桌面端)。
 
 `src/llm-apis/execution/modelRequestExecutor.ts` 与 `channelRequestExecutor.ts` 承接原模型中间件和虚拟渠道调度，Renderer 入口注入现有配置、Key 管理、适配器与 Inspector 服务。`adapters/openai/chat-executor.ts` 复用原 DTO 映射和共享 Provider Core，通过端口选择 Transport 和请求头模板解析。
 
@@ -422,7 +422,7 @@ Electron 已接通 `search_llm_data_stream`、`cancel_llm_chat_search` 和平台
 
 get_system_fonts 在所属受信任顶层窗口调用 queryLocalFonts()，返回去重排序的可见字体家族。权限处理器仅授予此来源的 local-fonts，预览来源、子 frame 和外部页面继续隔离。Windows 已验证本地字体枚举与图片/文件监听原生链路；其他系统仍需对应环境验证。
 
-Web Canvas 的磁盘内容同步保持静默，Monaco 仅将实际编辑通知父组件，避免加载文件时触发防抖回写。目录树与独立 WebView 的后续迁移进度见[功能补齐待办](../Plan/electron-feature-gap-execution.md)。
+Web Canvas 的磁盘内容同步保持静默，Monaco 仅将实际编辑通知父组件，避免加载文件时触发防抖回写。目录树与独立 WebView 的后续迁移进度见[功能补齐待办](../Plan/device-validation-pending.md#桌面端)。
 
 ## 文件拖放
 
@@ -432,11 +432,11 @@ Web Canvas 的磁盘内容同步保持静默，Monaco 仅将实际编辑通知�
 
 useFileDrop 在 Electron 按物理落点处理，并合并 native 捕获与 H5 冒泡产生的同次输入。提供 onFiles 时优先使用真实 File；preferFileObjects 为 false 或目录输入时优先交给 onDrop。useFileInteraction 默认优先显式 onPaths；仅配置 onFiles 时使用文件对象。DropZone 复用自身 preferFileObjects 配置。取消订阅和组件卸载移除本地监听，窗口刷新与销毁释放整个 preload 上下文。
 
-Windows 生产资源已用 Chromium CDP 的本地文件拖放验证原生路径、File 字节、150% 缩放、多区域、跨窗口、全局兜底和刷新。独立子 WebView 的创建与其他系统实际拖放继续按[补齐待办](../Plan/electron-feature-gap-execution.md)推进。
+Windows 生产资源已用 Chromium CDP 的本地文件拖放验证原生路径、File 字节、150% 缩放、多区域、跨窗口、全局兜底和刷新。独立子 WebView 的创建与其他系统实际拖放继续按[补齐待办](../Plan/device-validation-pending.md#桌面端)推进。
 
 ## 插件包与 JS/Web 加载
 
-现有插件管理页已接通 ZIP 预检、安装进度与回收站卸载。发布包可将 manifest.json 放在根目录或一个包装目录内；包装目录在安装时移除，插件最终保存到应用数据目录的 `plugins/<id>/`。主进程校验插件 ID、清单、当前平台入口和包内路径，安装完整解压后再发布目录，失败或退出取消时清理暂存数据。Native/Sidecar 包会检查 manifest 当前平台键声明的文件，执行与跨平台验证范围见[补齐待办](../Plan/electron-feature-gap-execution.md)。
+现有插件管理页已接通 ZIP 预检、安装进度与回收站卸载。发布包可将 manifest.json 放在根目录或一个包装目录内；包装目录在安装时移除，插件最终保存到应用数据目录的 `plugins/<id>/`。主进程校验插件 ID、清单、当前平台入口和包内路径，安装完整解压后再发布目录，失败或退出取消时清理暂存数据。Native/Sidecar 包会检查 manifest 当前平台键声明的文件，执行与跨平台验证范围见[补齐待办](../Plan/device-validation-pending.md#桌面端)。
 
 插件 ZIP 最大 512 MiB、展开总量最大 2 GiB、单文件最大 1 GiB、最多 20,000 个条目；manifest.json 最大 1 MiB。预检与安装均按流核对实际大小和 CRC32，并校验大小写重名、文件/目录冲突、链接及路径重定向。当前平台 Sidecar 入口安装时保留执行权限，其余权限按安全默认值写入。
 
@@ -474,7 +474,7 @@ Electron 通过系统 Git 读取本地仓库，入口为 `electron/git.ts`，工
 
 读任务跟随所属窗口页面释放；历史和补全各有独立取消入口。已接受的写操作按仓库排队，关窗后继续收尾，应用退出等待队列完成。历史读取固定提交起点并按页投递；分析选项控制文件路径、行级统计及分支推断的成本。
 
-Windows 生产资源已验证提交助手工作区/媒体差异、刷新恢复与写操作退出等待。分析器验收及剩余操作以[补齐待办](../Plan/electron-feature-gap-execution.md)为准；创建真实提交需获得主人的明确许可。
+Windows 生产资源已验证提交助手工作区/媒体差异、刷新恢复与写操作退出等待。分析器验收及剩余操作以[补齐待办](../Plan/device-validation-pending.md#桌面端)为准；创建真实提交需获得主人的明确许可。
 
 Git 远端 push/pull 与标签推送读取应用代理配置，system 沿用 Git 配置/环境，none/custom 按本次命令设置，网络操作超时为 30 秒。标签推送限定选中 ref，保留 Git 的普通分支同步策略。分支和标签引用在写入前校验，合并冲突从实际 index 判断。终端由用户操作打开并由用户持有，应用退出保留该交互终端。普通退出与应用内显式退出均等待 Git 写队列完成；显式退出同时等待 FFmpeg 取消清理。真实创建/改写提交、有效 stash 往返、外部远端认证与跨平台终端运行的验收状态见执行待办。
 
@@ -486,7 +486,7 @@ Git 远端 push/pull 与标签推送读取应用代理配置，system 沿用 Git
 
 Diff 默认读取上限 512 KiB，Electron 显式上限最多 64 MiB，拒绝链接路径、目录、非法 UTF-8 和读取期间变化的文件。回收站处理复用目录清理服务，查重入口限定普通文件，并返回明确成功路径。前端以成功路径更新分组与勾选。
 
-Windows 生产资源已验证扫描/预览/回收站、双窗口隔离、停止、刷新、关窗和扫描中退出。验收证据与目录工具剩余任务见[执行待办](../Plan/electron-feature-gap-execution.md)。
+Windows 生产资源已验证扫描/预览/回收站、双窗口隔离、停止、刷新、关窗和扫描中退出。验收证据与目录工具剩余任务见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 目录搜索
 
@@ -498,7 +498,7 @@ Windows 生产资源已验证扫描/预览/回收站、双窗口隔离、停止�
 
 搜索匹配偏移按 Unicode scalar 计数。前端展示使用字符切片，Monaco 入口转换为 UTF-16 列；替换参数仍保持原生偏移契约。成功替换通知预览重新读取；未保存草稿保留并提示核对。
 
-Windows 验证覆盖 10,000 文件完整流式结果、双窗口隔离、预算/取消、文件写入与退出排空；补充界面验证覆盖 Unicode 高亮、预览刷新与最后匹配替换后的草稿保留。证据和后续平台验收见[执行待办](../Plan/electron-feature-gap-execution.md)。
+Windows 验证覆盖 10,000 文件完整流式结果、双窗口隔离、预算/取消、文件写入与退出排空；补充界面验证覆盖 Unicode 高亮、预览刷新与最后匹配替换后的草稿保留。证据和后续平台验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 符号链接移动
 
@@ -510,7 +510,7 @@ Windows 验证覆盖 10,000 文件完整流式结果、双窗口隔离、预算/
 
 预检和执行检查路径祖先中的符号链接与 Windows reparse point，批量源完整检查父子重叠；硬链接限制同设备普通文件。工作台从预检起锁定参数，成功项按原生明确路径更新，未完成项可在取消后继续处理。操作历史共享保留最近 100 条，窗口优先获取自己的最新完成记录。
 
-Windows 生产资源已验证硬链接、文件/目录符号链接、镜像结构、真实跨盘复制和备份回收、512 MiB 任务取消隔离以及导航/刷新/关窗/退出；工具页面停用会取消并解绑，重新激活恢复监听。证据和跨平台后续项见[执行待办](../Plan/electron-feature-gap-execution.md)。
+Windows 生产资源已验证硬链接、文件/目录符号链接、镜像结构、真实跨盘复制和备份回收、512 MiB 任务取消隔离以及导航/刷新/关窗/退出；工具页面停用会取消并解绑，重新激活恢复监听。证据和跨平台后续项见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 系统脉搏
 
@@ -518,7 +518,7 @@ Windows 生产资源已验证硬链接、文件/目录符号链接、镜像结�
 
 多个窗口共享一个 collector，每窗口保留一份当前订阅。事件只投递给订阅窗口，附带订阅身份；停止校验窗口与可选身份，旧请求保持当前订阅。原生侧只保留最新快照，主进程每 100 ms 读取；最后订阅释放后取消并等待 worker，之后的新启动按顺序恢复。文档刷新、导航、渲染进程退出、关窗和应用退出均释放所属订阅。
 
-前端通过 `usePageActivity()` 管理缓存页面的启停，手动暂停保留用户选择和最后快照。监听先于启动注册，迟到监听与旧身份事件按当前会话状态处理；错误写入模块日志并在页面提供重新开启入口。Windows 最终生产资源已验证完整仪表盘、共享/隔离、缓存页面、复制、刷新、关窗和退出。证据及跨平台后续项见[执行待办](../Plan/electron-feature-gap-execution.md)。
+前端通过 `usePageActivity()` 管理缓存页面的启停，手动暂停保留用户选择和最后快照。监听先于启动注册，迟到监听与旧身份事件按当前会话状态处理；错误写入模块日志并在页面提供重新开启入口。Windows 最终生产资源已验证完整仪表盘、共享/隔离、缓存页面、复制、刷新、关窗和退出。证据及跨平台后续项见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 网页蒸馏室
 
@@ -528,7 +528,7 @@ Windows 生产资源已验证硬链接、文件/目录符号链接、镜像结�
 
 代理控制在同窗口串行执行，其他窗口独立运行。刷新、渲染进程退出、关窗和应用退出取消并等待所属原生资源。前端停用缓存页面时销毁 iframe 和代理，DOM 快照以 requestId 关联；提取和预览按当前请求代次接收结果。配方绑定身份在创建 iframe 时传入，Cookie/LocalStorage 在目标请求与页面脚本之前还原。
 
-身份加密沿用原格式与系统后端：Windows DPAPI，macOS/Linux 的系统凭证服务与 AES-GCM。Windows 生产资源已验证快速/智能/交互工作台、双窗口与生命周期，以及实际身份保存、Cookie 加密落盘和刷新恢复。实机验收使用本地合成页面和独立开发数据；具体证据与跨平台后续项见[执行待办](../Plan/electron-feature-gap-execution.md)。
+身份加密沿用原格式与系统后端：Windows DPAPI，macOS/Linux 的系统凭证服务与 AES-GCM。Windows 生产资源已验证快速/智能/交互工作台、双窗口与生命周期，以及实际身份保存、Cookie 加密落盘和刷新恢复。实机验收使用本地合成页面和独立开发数据；具体证据与跨平台后续项见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## 屏幕采集与原生 OCR
 
@@ -540,7 +540,7 @@ Windows Electron 接通 `capture_screen_rect`、`check_native_ocr_availability`�
 
 透明组件窗口应用主题时保留透明底色，跳过 DWM 背景材质；包括 `none` 在内的材质调用也会使其内容区变为不透明。此规则同时用于初次加载、刷新和主题重应用。
 
-Windows 生产资源已验证合成中英文图片识别、Smart OCR 导入/结果/历史、物理截图像素与去重、监控框预览/字幕以及缓存导航、停止、刷新和关窗。证据与后续验收见[执行待办](../Plan/electron-feature-gap-execution.md)。
+Windows 生产资源已验证合成中英文图片识别、Smart OCR 导入/结果/历史、物理截图像素与去重、监控框预览/字幕以及缓存导航、停止、刷新和关窗。证据与后续验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
 
 ## Windows 窗口自动化
 

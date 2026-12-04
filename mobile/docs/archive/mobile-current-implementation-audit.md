@@ -151,18 +151,18 @@ LLM 渠道与模型配置
 
 本次盘点不再维护跨模块未完成清单。该清单已混入 2026-07-18 前的实现假设，继续保留会与已完成的 SQLite、资产和搜索链路冲突。后续施工按模块进入对应的唯一计划或架构文档：
 
-- 聊天 SQLite、附件 outbox 和搜索：[`mobile-sqlite-migration-plan.md`](../plan/mobile-sqlite-migration-plan.md)。
+- 聊天 SQLite、附件 outbox 和搜索：[聊天存储架构](../../src/tools/llm-chat/ARCHITECTURE.md)。
 - 资产 Android MVP、真实设备与 iOS 后续验证：[`mobile-asset-manager-design.md`](../plan/mobile-asset-manager-design.md)。
 - Android Studio AVD 自动化、确定性附件发送与失败产物：[`mobile-android-avd-e2e.md`](../architecture/mobile-android-avd-e2e.md)。
 - Agent 管理器剩余管道与私有资产：[`mobile-agent-manager-plan.md`](../plan/mobile-agent-manager-plan.md) 和 [`ARCHITECTURE.md`](../../src/tools/agent-manager/ARCHITECTURE.md)。
 - 设计分层和项目级 UI 收尾：[`mobile-design-language.md`](../../../docs/guide/mobile-design-language.md)。
-- Token 的设备性能和 iOS 验证：[`mobile-token-counting-plan.md`](../plan/mobile-token-counting-plan.md)。
+- Token 的设备性能和 iOS 验证：[设备待验证清单](../../../docs/Plan/device-validation-pending.md)。
 
 ## 4. 文档状态与使用规则
 
 - `mobile/src/tools/llm-chat/ARCHITECTURE.md` 已于本次调查同步到当前代码状态。
-- `mobile-agent-manager-plan.md` 和 `mobile-token-counting-plan.md` 的阶段状态与当前代码基本一致。
-- `mobile-sqlite-migration-plan.md` 已进入施工并完成聊天 SQLite 与附件消费主链；其当前状态以该文件为准。
+- 当时 Agent Manager 与 Token 计划的阶段状态和代码基本一致；现行 Token 消费见[聊天架构](../../src/tools/llm-chat/ARCHITECTURE.md)。
+- 聊天 SQLite 与附件消费主链已落地，现行实现见[聊天存储架构](../../src/tools/llm-chat/ARCHITECTURE.md)，剩余平台验收见[设备清单](../../../docs/Plan/device-validation-pending.md)。
 - `mobile-asset-manager-design.md` 是资产管理器唯一施工范围来源，当前为 Android MVP 收尾；本快照不得覆盖其状态。
 - `mobile-design-language.md` 的 Phase 0 已完成，Phase 1 只完成了包装 API 的局部落地，业务调用尚未收口。
 - `platform-validation-workbench-plan.md` 的验证台、平台文件 spike 和 SQLite spike 已施工，并取得 Android 真机报告；平台结论按 Android/iOS 分别记录，iOS 报告保留为 iOS 发布后续验证。

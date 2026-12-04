@@ -404,6 +404,6 @@ sequenceDiagram
 - 同文件复制/移动覆盖记为跳过，保留文件内容。跨卷移动的复制阶段成功、源文件删除失败时，报告失败并明确源文件仍保留。
 - 显式 include glob 沿用 ignore 的白名单优先级，可包含默认隐藏项；无白名单时 `includeHidden` 控制隐藏文件。忙碌、时限和扫描/结果预算停止会在结果面板展示可操作提示。
 
-验证进度和真实运行证据见[Electron 功能补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。
+验证进度和真实运行证据见[Electron 功能补齐待办](../../../docs/Plan/device-validation-pending.md#桌面端)。
 
 前端匹配偏移沿用 Rust Unicode scalar 索引；结果行和上下文按字符切片，Monaco 定位转换为 UTF-16 列。单项与批量替换成功后通知预览重新读取，保留未保存草稿并提示核对；异步读取用代计数器隔离，迟到的旧文件内容无法覆盖当前选择。

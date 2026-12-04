@@ -8,7 +8,7 @@
 > - [移动端作为桌面 Companion 的连接构想](../design/mobile-desktop-companion-connection-concept.md)
 > - [移动端与桌面端互通方式调查](../design/mobile-desktop-interoperability-research.md)
 > - [虚拟渠道与模型执行边界](./llm-virtual-channel-investigation.md)
-> - [渠道后台运行时迁移清单](./llm-channel-backend-runtime-plan.md)
+> - [后台服务说明](../../src/backend/README.md)
 > - [LLM API 当前架构](../architecture/llm-apis-architecture.md)
 > - [模型执行路由契约](../architecture/llm-execution-routing.md)
 
@@ -27,7 +27,7 @@
 | 当前业务边界 | 实现入口 |
 | --- | --- |
 | Tauri 和 Electron 托管同一个 JSON Lines Worker，宿主提供系统代理解析、资源路径和原生能力。 | [Worker 入口](../../src/background-runtime/worker.ts)、[服务装配](../../src/background-runtime/services.ts) |
-| 后台持有渠道配置、Key 状态、候选解析、模型传输和尝试记录。桌面调用通过任务提交、游标读取及取消入口执行。 | [渠道任务](../../src/background-runtime/channel-tasks.ts)、[实施记录](./llm-channel-backend-runtime-plan.md) |
+| 后台持有渠道配置、Key 状态、候选解析、模型传输和尝试记录。桌面调用通过任务提交、游标读取及取消入口执行。 | [渠道任务](../../src/background-runtime/channel-tasks.ts)、[后台服务说明](../../src/backend/README.md) |
 | 聊天会话、上下文编译、生成、Agent 和工具审批由后台持有。桌面窗口负责编辑、提交命令和观察结果。 | [后台业务入口](../../src/backend/README.md)、[聊天生成协议](../../src/shared/runtime/chat-generation.ts) |
 | 窗口重新连接时读取后台快照，补齐仍可读取的事件。受理回执和任务终态由后台保存。 | [聊天运行时](../../src/backend/chat/generation-runtime.ts)、[工具运行时](../../src/backend/tools/runtime.ts) |
 
@@ -96,7 +96,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 [WebView2 调查第 2.6 节](./webview2-migration-investigation.md#26-后台-js-运行时与渲染窗口生命周期耦合)已记录任务与渲染窗口绑定的问题。应分别处理：
 
 - **隐藏窗口**：WebView 仍存在；当前托盘代码有隐藏窗口的路径，隐藏本身无法保证释放渲染内存。
-- **销毁或刷新 WebView**：后台继续执行已受理任务，重开的客户端按快照和游标恢复观察。全窗口销毁后的实际重开体验见[桌面验收](./electron-feature-gap-execution.md#后台与正式分发)。
+- **销毁或刷新 WebView**：后台继续执行已受理任务，重开的客户端按快照和游标恢复观察。全窗口销毁后的实际重开体验见[桌面验收](device-validation-pending.md#桌面端)。
 - **退出桌面宿主**：桌面内置 Worker 随宿主退出。脱离桌面长期运行属于后续 Dedicated 部署。
 - **后台组件崩溃或重启**：依靠持久化恢复可见状态，受影响的非终态任务默认标记为中断；具备专门恢复策略的任务再恢复执行。上游请求和工具副作用按各自策略确认，原生组件故障按任务依赖判断影响范围。
 
@@ -143,7 +143,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 | 原生扩展        | 原生 addon、共享库与辅助进程按平台、架构及 Bun 兼容性逐项验证，交付时列明附属依赖。                                         |
 | 运行时分发      | 当前使用随包 Bun 与 JS bundle，后续完善 compile 自包含产物；版本随项目配置维护，交付记录覆盖平台产物、许可、签名和更新。    |
 
-Tauri 与 Electron 已统一由 Bun 的共享 Node 网络 transport 直接访问上游。Rust 通过私有 `llm.proxy.resolve` 能力调用系统代理/PAC 解析器，Worker 使用返回的代理 URI 建立连接；Electron 沿用 Chromium 解析。Rust 持续读取 Worker 管道，使宿主能力回复独立于页面轮询。桌面 `common.ts` 已改走 `network.*` 短 RPC：大输入分块上传，响应按需拉取，等待头部或流字节时保持取消可达；页面停止消费一分钟后释放临时请求。旧 Rust LLM 本地转发服务已清理，移动端保留原有传输。Inspector 内部捕获沿用 Renderer 钩子和后台诊断，外部代理独立提供入站监听服务；具体进度见[后台运行时迁移清单](./llm-channel-backend-runtime-plan.md#双桌面统一-bun-网络传输)。
+Tauri 与 Electron 已统一由 Bun 的共享 Node 网络 transport 直接访问上游。Rust 通过私有 `llm.proxy.resolve` 能力调用系统代理/PAC 解析器，Worker 使用返回的代理 URI 建立连接；Electron 沿用 Chromium 解析。Rust 持续读取 Worker 管道，使宿主能力回复独立于页面轮询。桌面 `common.ts` 已改走 `network.*` 短 RPC：大输入分块上传，响应按需拉取，等待头部或流字节时保持取消可达；页面停止消费一分钟后释放临时请求。旧 Rust LLM 本地转发服务已清理，移动端保留原有传输。Inspector 内部捕获沿用 Renderer 钩子和后台诊断，外部代理独立提供入站监听服务；具体进度见[后台服务说明](../../src/backend/README.md)。
 
 ### 2.4 Integrated 与 Dedicated 的能力组合
 
@@ -403,11 +403,11 @@ Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主�
 
 ### Phase 1：渠道后台完整执行
 
-已交付桌面渠道配置、Key 状态、模型路由与模型调用任务。Windows／Linux 及带鉴权真实上游的记录见[渠道后台施工](./llm-channel-backend-runtime-plan.md)。
+已交付桌面渠道配置、Key 状态、模型路由与模型调用任务，Windows／Linux 及带鉴权真实上游已有验收记录。现行实现见[后台服务说明](../../src/backend/README.md)，剩余平台验收统一见[设备清单](./device-validation-pending.md)。
 
 ### Phase 2：双桌面统一 Bun 后台
 
-Tauri 与 Electron 已共用 Bun Worker、上下文服务和上游传输，系统代理解析、资源布局和原生能力由各宿主适配。其余平台、安装和生命周期的验证以[桌面验收](./electron-feature-gap-execution.md)为准。
+Tauri 与 Electron 已共用 Bun Worker、上下文服务和上游传输，系统代理解析、资源布局和原生能力由各宿主适配。其余平台、安装和生命周期的验证以[桌面验收](device-validation-pending.md#桌面端)为准。
 
 ### Phase 3：聊天与 Agent 任务迁移
 

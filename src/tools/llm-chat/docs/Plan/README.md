@@ -1,6 +1,6 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-03。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)。
+> 更新：2026-12-04。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
 
 ## 待实施与待补验证
 
@@ -8,19 +8,18 @@
 | --- | --- |
 | [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |
 | [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |
-| [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 已对照 DSH Web、dsh-Go、OpenCode 源码及 Codex 截图；建议复用 generation 归属，增加过程组内部滚动与完成后的整轮收起，待实施。 |
 | [会话元数据缓存复用](./session-metadata-cache-reuse-investigation.md) | 调研完成，方案待实施；标题持续更新和可选标签仍为建议。 |
-| [上下文管道扩展验收](./pipeline-extension-test-plan.md) | 后台插件处理器与设置贡献已接线；待补真实 Tauri 中的启停、配置保存、上下文改写与重载操作记录。 |
 | [有序消息内容](./ordered-message-content.md) | 桌面首轮已完成，真实渠道样本见[复测记录](../../../../../docs/Plan/llm-agent-ordered-shell-retest.md)；其余供应商及数据兼容待补证据见专项 §10.3。 |
-| [动态消息注入锚点](./dynamic-message-injection-anchors-todo.md) | 桌面与移动共用定位逻辑，桌面窗口走查通过；移动原生界面待走查。 |
 | [上下文变化诊断](./context-change-cache-analysis-investigation.md)与[缓存优化](./context-cache-auto-optimization-investigation.md) | 实发投影、快照比对与动静分离首期已实现；界面剩余细节及优化前后真实缓存收益待对照。现行记录范围见[上下文轨迹](../architecture/context-trajectory.md)。 |
-| [输入区操作面板](../../ARCHITECTURE.md#输入区上方面板插槽) | 六组面板和公共容器已交付；分离输入窗的面板替换、折叠／关闭、列表滚动与窗口扩缩待补界面验收记录。 |
 | [VCP 拆分历史合并](./vcp-split-history-cache-investigation.md) | 新拆分历史发送合并已实施，2026-11-29 已复核固定输入的上游请求前缀；真实缓存收益待新对话样本。 |
 
 ## 已交付与实施记录
 
 | 事项 | 交付范围与记录 |
 | --- | --- |
+| [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 过程内部滚动、整轮自动收起、搜索展开和阅读位置保持已实现，并完成隔离 Electron 真实窗口走查。 |
+| [动态消息注入锚点](../architecture/context-processors/injection-assembler.md) | 桌面与移动共用定位逻辑，桌面窗口走查通过；移动端原生验收已移入设备清单。 |
+| [输入区操作面板](../../ARCHITECTURE.md#输入区上方面板插槽) | 六组面板和公共容器已交付；分离输入窗的剩余交互验收已移入设备清单。 |
 | [VCP 无正文连续工具批次](./vcp-consecutive-tool-batches-investigation.md) | 已修复后续调用漏记、结果卡显示与回复收尾误判；历史原文回放和隔离 Electron 界面验证通过。 |
 | [Agent 主动压缩与交接](./agent-proactive-context-compaction-investigation.md) | 本地及混合原生调用沿 AIO 轮次边界交接；VCP 托管流沿现有批次预约、中止、保存和摘要后续跑，实施记录见 §5。 |
 | [工具后回复落空恢复](./tool-followup-recovery-investigation.md) | 本地与 VCP 从已有工具结果后有限重试，网络失败与空回复共用额度；已补累计工具轮次限制及回复分支的持久历史边界。 |

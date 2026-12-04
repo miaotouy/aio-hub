@@ -11,7 +11,7 @@
 
 Electron 已接入桌面工作台、宿主桥、插件及原生能力。Tauri 和 Electron 现共用 Bun 后台持有渠道、聊天、Agent 和工具任务。后端通信从早期的 Node utility 试验走到由两宿主管理的独立 Bun Worker。隐藏后台 WebView、CEF 等路线保留为选型记录。
 
-现行任务见[Electron 迁移总纲](./electron-migration-master-plan.md)、[Electron 剩余功能与验收](./electron-feature-gap-execution.md)和[Bun 后台计划](./llm-chat-embedded-bun-cs-architecture.md)。以下关于 WebView2 卡顿、旧 Rust 代理和 Agent 依附渲染窗口的描述均以调查时的实现为背景。
+现行任务见[Electron 迁移总纲](../architecture/platform-bridge-architecture.md)、[Electron 剩余功能与验收](device-validation-pending.md#桌面端)和[Bun 后台计划](./llm-chat-embedded-bun-cs-architecture.md)。以下关于 WebView2 卡顿、旧 Rust 代理和 Agent 依附渲染窗口的描述均以调查时的实现为背景。
 
 ---
 
@@ -621,7 +621,7 @@ export async function callBackend(cmd: string, args: any) {
 
 ## 7. 调查阶段的任务记录
 
-本节保留调查时的勾选状态。后续实现已覆盖桌面宿主、类型化后台协议、任务重连和部分原生领域。当前待办以[现行验收](./electron-feature-gap-execution.md)为准。
+本节保留调查时的勾选状态。后续实现已覆盖桌面宿主、类型化后台协议、任务重连和部分原生领域。当前待办以[现行验收](device-validation-pending.md#桌面端)为准。
 
 ### 7.1. 方案 E (Tauri + CEF) 验证任务
 

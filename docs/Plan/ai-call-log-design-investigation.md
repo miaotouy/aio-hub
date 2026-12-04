@@ -94,7 +94,7 @@ flowchart TD
 
 Inspector 记录位于 Pinia 内存，默认 100 条，上限 1000 条（[`inspectorRecordsStore`](../../src/tools/llm-inspector/stores/inspectorRecordsStore.ts)）。后台通过可选诊断桥将捕获事件交给它。日志采集与持久化应由后台服务直接完成，页面刷新或关闭只影响显示。
 
-Inspector 架构文档部分段落仍以旧的 Renderer `fetchWithTimeout` 钩子描述内部调用。本方案以当前生产代码和[后台运行时计划](./llm-channel-backend-runtime-plan.md)为接线依据；实施涉及 Inspector 时同步更新对应文档。
+Inspector 架构文档部分段落仍以旧的 Renderer `fetchWithTimeout` 钩子描述内部调用。本方案以当前生产代码和[后台运行时计划](../../src/backend/README.md)为接线依据；实施涉及 Inspector 时同步更新对应文档。
 
 ### 3.3 实施前已明确的接入细节
 
@@ -356,7 +356,7 @@ Renderer 在 `ChannelTaskSubmit.callContext` 顶层提交已知的描述性来�
 
 - [LLM APIs 架构](../architecture/llm-apis-architecture.md)
 - [模型执行路由契约](../architecture/llm-execution-routing.md)
-- [渠道后台运行时计划](./llm-channel-backend-runtime-plan.md)
+- [后台服务说明](../../src/backend/README.md)
 - [虚拟渠道方案](./llm-virtual-channel-investigation.md)
 - [LLM Inspector 架构](../../src/tools/llm-inspector/ARCHITECTURE.md)
 - [添加新工具指南](../guide/adding-new-tool.md)

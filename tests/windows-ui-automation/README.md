@@ -126,7 +126,7 @@ single and batch export, and stopping future batch items; and save selection
 and cancellation. The existing Dev Control workflow verifies the application
 state and exported archives after each native action. Evidence and remaining
 platform/interaction coverage are tracked in
-[`electron-feature-gap-execution.md`](../../docs/Plan/electron-feature-gap-execution.md).
+[the pending device validation list](../../docs/Plan/device-validation-pending.md#桌面端).
 
 ## Explorer Shell / UIA experiment (November 12, 2026)
 

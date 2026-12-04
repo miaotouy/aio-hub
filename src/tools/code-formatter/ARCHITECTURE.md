@@ -94,7 +94,7 @@ bun run test:run src/tools/code-formatter/__tests__/formatter.test.ts src/platfo
 bun run test:electron electron/code-formatter.test.ts electron/process-runner.test.ts
 ```
 
-真实 IPC 与页面交互通过项目 Dev Control 在隔离桌面实例验证。2026-11-05 Windows Electron 生产资源已验证四种原生语言、选项与幂等性、自动格式化、自定义路径持久化及出错时保留输入。受控可执行文件验证错误诊断、输出溢出、真实十秒超时、刷新/关窗/退出时父子进程回收和双窗口隔离；证据见全局 [Electron 执行待办](../../../docs/Plan/electron-feature-gap-execution.md)。macOS/Linux 的实际系统引擎和生命周期继续验收。
+真实 IPC 与页面交互通过项目 Dev Control 在隔离桌面实例验证。2026-11-05 Windows Electron 生产资源已验证四种原生语言、选项与幂等性、自动格式化、自定义路径持久化及出错时保留输入。受控可执行文件验证错误诊断、输出溢出、真实十秒超时、刷新/关窗/退出时父子进程回收和双窗口隔离；证据见全局 [Electron 执行待办](../../../docs/Plan/device-validation-pending.md#桌面端)。macOS/Linux 的实际系统引擎和生命周期继续验收。
 
 ## 7. 扩展方向
 

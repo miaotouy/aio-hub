@@ -139,7 +139,7 @@ AN / EM 区分在移动端管线中没有独立锚点，因此 2/3/5/6 合并到
 1. 主关键词命中（`constant` 跳过关键词）。
 2. `selective && secondaryKeys.length > 0` 时按 `selectiveLogic` 判定次要关键词：`and_any` 命中数 > 0；`and_all` 命中数 = 全部；`not_any` 命中数 = 0；`not_all` 命中数 < 全部。
 3. `useProbability && 0 < probability < 100` 时按 `probability` 百分比随机激活；随机源可在调用层注入，测试使用确定性种子。`probability <= 0` 恒不激活，`>= 100` 或未启用恒激活。
-4. `depth` 计算继续基于**注入前 session history 锚点**（见 `mobile-pc-parity-construction-review.md` 4.6），不回退为按注入后索引计算。
+4. `depth` 计算继续基于**注入前 session history 锚点**，详见[注入组装契约](../../../src/tools/llm-chat/docs/architecture/context-processors/injection-assembler.md)，多个注入点共用原始历史坐标。
 5. 位置注入：`before_character` 在角色 system 预设前、`before_history` 在历史前、`after_character` 在角色 system 预设后、`after_history` 在首条历史后、`depth` 按深度、`outlet` 不注入消息但计入激活列表。
 
 **世界书设置（`worldbookSettings`）**：新增 `MobileWorldbookSettings`，可挂在 `MobileWorldbook.settings`（书级）或既有 `ChatAgent.worldbookSettings`（Agent 级，`unknown`）。运行时消费 `defaultScanDepth`（扫描深度兜底，优先级 `entry.scanDepth > 书级 > Agent 级 > 8`）与递归开关（`recursive` 未定义视为开启、`disableRecursion` 强制单轮、`maxRecursionSteps` 限轮次并另有 20 轮硬上限）；`recursive` / `disableRecursion` / `maxRecursionSteps` 已参与 2026-10-02 落地的递归扫描执行，全局默认世界书与 Agent 绑定世界书的三源（全局/档案/Agent）合并仍是后续项。

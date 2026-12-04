@@ -155,7 +155,7 @@ Phase 3 提供以下写入入口，全部只覆盖对应 operation 的 binding�
 4. 聚合渠道：用户配置的渠道默认（`profile.options.routingDefaults`）→ 内置模型路由表（`modelRoutes`，OpenCode Go）→ 渠道静态默认；旧渠道直接使用渠道静态默认。
 5. 全部缺失时，聚合渠道抛出 `UnresolvedModelRouteError`（可恢复配置错误，UI 标记"待选择/待探测"）；未知渠道没有默认映射时抛出可恢复的配置错误。
 
-模型元数据规则通过 `protocolPreferences` 描述按操作排列的偏好。共享物化器逐操作写入 `routing.preferences`，沿用 fillMissing / followSource / manual 及手动编辑脱管语义。刷新列表保留本地绑定与偏好，并单独物化协议偏好；运行时读取模型快照。清空某操作偏好会保存空数组，继续使用唯一发现和渠道回退。偏好只选择当前渠道声明支持的协议；VCP 的 `preferModelProtocols: false` 跳过这一步，保留其 Chat 默认和既有显式绑定、发现行为。设计依据与实施记录见[协议偏好方案](../Plan/llm-model-protocol-preferences.md)。
+模型元数据规则通过 `protocolPreferences` 描述按操作排列的偏好。共享物化器逐操作写入 `routing.preferences`，沿用 fillMissing / followSource / manual 及手动编辑脱管语义。刷新列表保留本地绑定与偏好，并单独物化协议偏好；运行时读取模型快照。清空某操作偏好会保存空数组，继续使用唯一发现和渠道回退。偏好只选择当前渠道声明支持的协议；VCP 的 `preferModelProtocols: false` 跳过这一步，保留其 Chat 默认和既有显式绑定、发现行为。真实渠道与移动端界面的剩余验收见[设备待验证清单](../Plan/device-validation-pending.md)。
 
 自动偏好选中其他协议时，共享解析器在临时执行视图中移除 `customEndpoints.chatCompletions`，让适配器使用所选协议的专用路径或默认路径；保存态渠道配置保持原值。偏好选中 Chat Completions 时继续使用渠道的 Chat 路径。显式模型绑定和旧渠道回退沿用现有端点语义。
 

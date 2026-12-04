@@ -2,7 +2,7 @@
 
 > 状态：Active | 最后更新：2026-10-18
 > 关联模块：`src/tools/wallpaper-detector`、`src-tauri/src/commands/system.rs`、`src-tauri/src/commands/file_operations.rs`
-> 参考方案：[`wallpaper-detector-plan.md`](./docs/Plan/wallpaper-detector-plan.md)（已实施，保留验收历史）
+> 平台验收：[设备待验证清单](../../../docs/Plan/device-validation-pending.md#桌面端)
 
 ---
 
@@ -109,8 +109,7 @@ src/tools/wallpaper-detector/
 ├── ARCHITECTURE.md              # 本文档
 ├── wallpaper-detector.registry.ts  # 工具注册（名称/路由/图标 markRaw/分类）
 ├── WallpaperDetector.vue        # 唯一视图：工具栏 + 卡片网格 + 全部交互逻辑
-└── docs/Plan/
-    └── wallpaper-detector-plan.md  # 施工计划与验收历史（已实施）
+
 ```
 
 相关后端实现（跨模块依赖，归共享层所有）：
@@ -126,7 +125,7 @@ src/tools/wallpaper-detector/
 - **已验证**：Windows 多屏探测与定位在真实运行态验收通过；前端类型检查、Rust 检查、Vite 生产构建与仓库测试集通过。
 - **待收口**：macOS、GNOME、KDE 真机验证尚未执行（开发环境为 Windows），上述平台的探测矩阵以代码与单元测试为准。
 
-已知边界（详见[施工计划](./docs/Plan/wallpaper-detector-plan.md)「已知平台边界」一节）：
+已知平台边界：
 
 - GNOME 标准设置只提供当前桌面会话的壁纸 URI，通常不区分物理显示器，返回结果恒为单条。
 - KDE 配置结构可能随 Plasma 版本与第三方壁纸插件变化；未发现有效 `Image=` 条目时报错信息会包含配置文件路径。
@@ -137,7 +136,7 @@ src/tools/wallpaper-detector/
 
 ## 8. 相关文档
 
-- [施工计划与设计方案（含验收历史）](./docs/Plan/wallpaper-detector-plan.md)
+- [设备待验证清单](../../../docs/Plan/device-validation-pending.md#桌面端)
 - [添加新工具指南](../../../docs/guide/adding-new-tool.md)
 - [工具注册指南](../../../docs/guide/tool-registry-guide.md)
 - [日志与错误处理指南](../../../docs/guide/logging-error-handling.md)

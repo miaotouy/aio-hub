@@ -4,7 +4,7 @@
 
 - 归档文档只用于追溯历史调查和设计演变，不得直接作为施工依据。
 - 当前产品契约以 [`../knowledge-base-product-interaction-design.md`](../knowledge-base-product-interaction-design.md) 为准。
-- 当前施工与验收状态以 [`../knowledge-base-implementation-checklist.md`](../knowledge-base-implementation-checklist.md) 为准。
+- 剩余真实运行验收统一见[设备待验证清单](../../../../../../docs/Plan/device-validation-pending.md#桌面端)；旧施工清单可从 Git 历史查阅。
 
 已归档文档：
 

@@ -444,7 +444,7 @@ sessions-index.json         # ConfigManager：currentSessionId + 旧数据导入
 
 ### 7.5. 已实施的资产引用
 
-会话与消息 SQLite 迁移、附件存储/outbox、聊天内资产选择、provider wire、受控图片预览、文本文档提取和实时原件状态降级均已接入。Android Studio AVD 的确定性附件发送与 Ollama opt-in 验收已完成；Android 真机主流程和 iOS 仍是平台后续验证，剩余施工以 [`mobile-sqlite-migration-plan.md`](../../../docs/plan/mobile-sqlite-migration-plan.md) 为准。
+会话与消息 SQLite 迁移、附件存储/outbox、聊天内资产选择、provider wire、受控图片预览、文本文档提取和实时原件状态降级均已接入。Android Studio AVD 的确定性附件发送与 Ollama opt-in 验收已完成；Android 真机主流程和 iOS 仍是平台后续验证，设备验收统一见[设备待验证清单](../../../../docs/Plan/device-validation-pending.md)。
 
 - 聊天消息附件使用 `ManagedAssetRef`：持久化 `assetId`、`usagePolicy` 和名称、类型、MIME、大小、提取文本等轻量快照，不保存资产路径。
 - `chat_attachments` 归 `llm_chat.db` 所有；资产原件和 tombstone 归 `asset_manager.db` 所有，两者不建立跨数据库外键。
@@ -636,4 +636,4 @@ sessions-index.json         # ConfigManager：currentSessionId + 旧数据导入
 
 移动预设编辑器提供 `last_user`、`last_assistant`、`last_message` 及前后位置选择；与桌面共用 `@aiohub/agent-preset-core` 的历史边界计算。动态定位只查找有效 `session_history`，深度与动态注入按同边界权重和预设原序排列，目标缺失时跳过并记录诊断。历史加载保留 `_historyRole`；工具调用与连续结果按完整区段落位。动态锚点仅作为定位目标，预设列表继续使用 `chat_history` 等占位卡。宏处理仍在移动端现有后续阶段运行，附件能力保持现有实现。角色格式化可能调整最终物理位置。
 
-本轮通过移动组装器相关测试及 `bun run --cwd mobile build`；Android/iOS 原生界面尚未走查。
+本轮通过移动组装器相关测试及 `bun run --cwd mobile build`；Android／iOS 原生界面走查统一见[设备待验证清单](../../../../docs/Plan/device-validation-pending.md)。

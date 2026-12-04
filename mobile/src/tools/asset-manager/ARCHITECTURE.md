@@ -114,11 +114,11 @@ AppData/assets/
 - 文本文档详情和批量选择提供“文本化”操作。编排层只接受全部 usage 均属于 `llm-chat/message/attachment` 的资产，先提取文本并调用聊天领域 command 持久化快照，再投递 usage outbox、重新分析删除影响，最后清理原件；逐项失败不删除原件且不阻断后续项。批量动作区在窄屏内横向滚动。
 - 聊天内 `AssetPickerSheet` 复用本模块的导入入口（`services/assetImportEntry.ts` 封装系统文件选择器、媒体选择器和相机，沿用 import job）与 `asset_extract_text`：导入完成后刷新可选列表；确认选择前，对 MIME 或扩展名为纯文本的附件按需提取文本写入聊天 `snapshot.extractedText`，超过 2 MiB 跳过、超过 20 万字符截断并 warning。该路径只读写 `assetId`，不向聊天数据写入路径或系统 URI。
 
-## 12. 后续验证
+## 12. 验证范围
+
+Android 真机和 iOS 的剩余场景统一维护在[设备待验证清单](../../../../docs/Plan/device-validation-pending.md)。以下保留已有证据与平台边界。
 
 - Android 预览 token 自然过期已在 `emulator-5558` 真实 WebView 验证；iOS scheme/HEAD/Range/CORS/撤销仍受编译与设备条件后续验证约束。
 - 新媒体组件的 jsdom 自动化只验证生命周期和 DOM 交互契约。2026-07-26 至 2026-07-27 已在 `emulator-5554`（`Medium_Phone_API_36`）以 APK 端到端回归资产详情图片预览、聊天附件持久化链路，以及 DocumentsUI 导入 WAV/MP4 后的音频和视频受控预览。音频场景验证 `audio/wav`/`audio/x-wav` MIME、`ready` 状态、短期 `aio-asset.localhost` URL、实际播放/暂停与后退/前进、倍速、静音控制；视频场景验证 `video/mp4`、实际 WebView 解码/播放/暂停、受管 URL 回收和强制 Fullscreen API 拒绝时的应用层回退及 Android Back 返回后的内联续播；资产详情通过调用方可选的 `imageTestId` 暴露稳定图片元素标识。图片真实手势、原生全屏、长视频拖动、横竖屏、安全区、快速切换和真机复验仍是平台后续验证。
-- Android 真机需完成一次导入、预览、导出、删除影响和应用重启恢复主流程，并记录结果；不得用 emulator 或普通浏览器替代。
-- `ManagedAssetRef` 需完成一次真实上游模型附件发送验收；模型未配置时保持后续验证未通过，不新增旁支功能。
 - 相机、分享进入 AIO、文件关联、批量/复杂格式文本化和其他消费者替代均属于 Phase 3，本轮不继续扩展。
 - iOS 因缺少编译与真机设备条件继续跳过，不声明平台能力通过。

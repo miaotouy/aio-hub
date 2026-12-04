@@ -92,7 +92,7 @@ export function createExampleTool(): ToolService {
 
 方法通过 `context.signal` 接收取消，通过 `reportProgress()` 上报进度。统一层按方法 `defaultTimeoutMs`、Agent 的默认调用超时、30 秒兜底的顺序选取预算；声明 `maxTimeoutMs` 时再应用该硬上限。Agent 的默认调用超时保留 `ToolCallConfig.timeout` 存储字段，旧值 `0` 按 30 秒缺省处理。等待常规审批和领域审批时暂停方法预算。
 
-领域完整管理执行期限时声明 `timeoutPolicy: "domain"`，同时保持 `defaultTimeoutMs`、`maxTimeoutMs` 为空。进程与会话 Shell 使用本次 `timeoutMs` 参数，省略时 60 秒，允许范围 100 毫秒到 1 小时；排队与审批等待排除，按单次调用重新计时。普通插件默认 5 分钟，Skill 脚本默认 30 分钟，其他 Skill 方法默认 2 分钟。网页、媒体生成、子智能体等任务沿用各领域计时规则。分布式协议的独立总期限继续约束整次请求。设计与迁移记录见[工具执行超时归属调整](../Plan/tool-execution-timeout-ownership.md)。
+领域完整管理执行期限时声明 `timeoutPolicy: "domain"`，同时保持 `defaultTimeoutMs`、`maxTimeoutMs` 为空。进程与会话 Shell 使用本次 `timeoutMs` 参数，省略时 60 秒，允许范围 100 毫秒到 1 小时；排队与审批等待排除，按单次调用重新计时。普通插件默认 5 分钟，Skill 脚本默认 30 分钟，其他 Skill 方法默认 2 分钟。网页、媒体生成、子智能体等任务沿用各领域计时规则。分布式协议的独立总期限继续约束整次请求。执行与取消契约见[工具调用架构](../../src/tools/tool-calling/ARCHITECTURE.md)。
 
 调用超时先请求停止，实际计算仍由后台持有；实际调用退出后再释放服务资源。`completionBound` 方法等待真实执行及补偿收尾后结算。涉及进程、浏览器或可失控脚本的服务需要可终止的受管执行器。
 

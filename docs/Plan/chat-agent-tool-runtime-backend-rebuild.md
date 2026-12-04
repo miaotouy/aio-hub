@@ -1,6 +1,6 @@
 # 桌面共享后台交付范围与后续安排
 
-Windows／Linux 的 Tauri 和 Electron 已共用 Bun 业务后台。聊天、Agent、工具与渠道主链已交付，Windows 带鉴权真实上游已沿[渠道后台专项](./llm-channel-backend-runtime-plan.md)验收。架构入口见[后台服务说明](../../src/backend/README.md)。
+Windows／Linux 的 Tauri 和 Electron 已共用 Bun 业务后台。聊天、Agent、工具与渠道主链已交付，Windows 带鉴权真实上游已有流式、取消、回退和诊断验收记录。架构入口见[后台服务说明](../../src/backend/README.md)。
 
 ## 1. 后台所有权
 
@@ -31,11 +31,11 @@ Windows／Linux 的 Tauri 和 Electron 已共用 Bun 业务后台。聊天、Age
 - [LLM Chat 架构](../../src/tools/llm-chat/ARCHITECTURE.md)和[计划索引](../../src/tools/llm-chat/docs/Plan/README.md)维护聊天生成、上下文和真实恢复验收。
 - [插件异步任务架构](../architecture/plugin-async-task-support.md)与[插件开发指南](../guide/plugins/index.md)维护后台安装、执行、取消和贡献接线。
 - [网页蒸馏室架构](../../src/tools/web-distillery/ARCHITECTURE.md)维护浏览器隔离、身份仓储和已验证平台。
-- [桌面后台走查](./desktop-backend-ui-walkthrough-20261115.md)与[整改跟进](./desktop-runtime-followup-20261118.md)保留用户操作的复验记录。
+- [设备待验证清单](device-validation-pending.md#桌面端)集中维护用户操作的剩余验收，历史走查与整改过程保存在 Git 历史。
 
 ## 4. 本轮交付范围与后续安排
 
 - 当前交付范围覆盖 Windows／Linux 双宿主的后台生成、工具审批、任务取消和重连、持久化、系统凭证、受管网页及普通文件交付。
-- 候选包仍需验收所有窗口销毁后重开、系统注销／关机、跨平台退出恢复和后台任务完成通知，统一维护在[Electron 剩余功能与验收](./electron-feature-gap-execution.md)。从新建渠道、保存模型到绑定 Agent 首次开聊仍按[桌面整改跟进](./desktop-runtime-followup-20261118.md)复验。
+- 候选包仍需验收所有窗口销毁后重开、系统注销／关机、跨平台退出恢复和后台任务完成通知，统一维护在[设备待验证清单](device-validation-pending.md#桌面端)。首次配置到开聊的表单旅程也在该清单维护。
 - macOS 的受管网页、凭证和宿主实际运行留在对应平台专项。外围工具、媒体完整领域和外置插件按所属专项推进。
 - EFS、Offline／HSM、Recall provider、压缩／稀疏布局、ReFS 完整性策略、额外目标卷及特权审计搬运留待单独立项。

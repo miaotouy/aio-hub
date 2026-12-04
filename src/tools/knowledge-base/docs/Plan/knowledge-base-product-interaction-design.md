@@ -6,7 +6,7 @@
 - **适用范围**：`src/tools/knowledge-base/`、`src/tools/retrieval/`、`src/tools/llm-chat/`、`src/tools/agent-manager/`、`src-tauri/src/knowledge/`
 - **关联文档**：
   - [Knowledge 架构说明](../../ARCHITECTURE.md)
-  - [Knowledge 施工步骤计划清单](./knowledge-base-implementation-checklist.md)
+  - [设备待验证清单](../../../../../docs/Plan/device-validation-pending.md#桌面端)
   - [Knowledge 设置与文档导入交互补完计划（已归档）](./Archived/knowledge-base-settings-and-import-interaction-plan.md)
   - [Recall 架构说明](../../../recall/ARCHITECTURE.md)
   - [模型身份与 Embedding 空间设计](../../../../../docs/Plan/model-identity-and-embedding-space-design.md)

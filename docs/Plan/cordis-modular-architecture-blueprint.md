@@ -3,7 +3,7 @@
 > 状态：正式总纲（已与 Electron 迁移规划对齐）
 > 日期：2026-10-02
 > 关联复盘文档：[`cordis-runtime-postmortem-and-lessons.md`](./cordis-runtime-postmortem-and-lessons.md)
-> 关联工程总纲：[`electron-migration-master-plan.md`](./electron-migration-master-plan.md)（阶段四：后台常驻 Agent 与 Cordis 插件底座落地）
+> 关联工程总纲：[平台隔离层架构](../architecture/platform-bridge-architecture.md)（阶段四：后台常驻 Agent 与 Cordis 插件底座落地）
 > 参考基准：`E:\git\deepseek-harness`（DSH）与 `E:\rc20\allinweb\aiohub-dev2`（实验分支验证经验）
 
 ---
@@ -118,7 +118,7 @@
 
 ## 4. 实施阶段与工程总纲挂钩
 
-本架构总纲的落地节奏，全面对齐 [`electron-migration-master-plan.md`](./electron-migration-master-plan.md) 中的实施路线图，杜绝在过渡态 Tauri 环境中重复制造临时脚手架：
+本架构总纲的落地节奏，全面对齐 [平台隔离层架构](../architecture/platform-bridge-architecture.md) 中的实施路线图，杜绝在过渡态 Tauri 环境中重复制造临时脚手架：
 
 ### 阶段 1：前端解耦与平台门面就位（挂钩 Electron 阶段零）
 

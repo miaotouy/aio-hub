@@ -13,7 +13,7 @@
 | 7 | 转写、媒体生成 | 转写短音频；图像、语音、视频、音乐按模型和路由分别检查返回媒体或异步任务终态 |
 | 8 | Windows 桌面与移动端 | 在隔离桌面实例走查可运行的业务入口。移动端模型探测和聊天单列，有设备再做端到端验证 |
 
-定位入口：`packages/llm-core/src/types/routing.ts` 列出九类模型操作；`src/background-runtime/channel-task-protocol.ts` 定义桌面任务；`src/llm-apis/` 负责请求装配。桌面业务见 `src/tools/`、`src/backend/`；移动端入口在 `mobile/src/tools/llm-api/` 和 `llm-chat/`。此前的后台协议验收见 [渠道后台运行时迁移待办](llm-channel-backend-runtime-plan.md)。本轮分别记录真实业务入口、后台任务以及未覆盖项，避免用一个聊天成功推断其他功能。
+定位入口：`packages/llm-core/src/types/routing.ts` 列出九类模型操作；`src/background-runtime/channel-task-protocol.ts` 定义桌面任务；`src/llm-apis/` 负责请求装配。桌面业务见 `src/tools/`、`src/backend/`；移动端入口在 `mobile/src/tools/llm-api/` 和 `llm-chat/`。此前的后台协议验收见 [渠道后台运行时迁移待办](../../src/backend/README.md)。本轮分别记录真实业务入口、后台任务以及未覆盖项，避免用一个聊天成功推断其他功能。
 
 补充复测：有可用 Azure 账户时核对实际渠道连接，并检查上游非标准错误的分类和 Key 熔断行为。
 

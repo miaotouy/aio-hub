@@ -99,4 +99,4 @@ Electron 扫描以选定目录的真实路径为根，隐藏根条目与后代�
 
 重复清理路径归一并先处理父目录；父目录成功后，所选子项计入完成路径，空间累计一次。失败条目继续保留，其他选中项独立处理。Electron 返回的 `cleanedPaths` 和 `cancelled` 是 `CleanupResult` 的可选扩展：界面据此移除已清理目录的显示后代，保留尚未处理的条目及勾选，并通过入口禁用与 Runner 重入保护维持在途任务。Tauri 旧结果使用兼容消费路径。
 
-相关宿主测试 22 项、前端测试 14 项通过。Windows 实机覆盖现有筛选/确认界面、真实回收站、清理取消保留、junction、父子目录计量、双窗口独立扫描及刷新/退出，具体证据见[Electron 补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。
+相关宿主测试 22 项、前端测试 14 项通过。Windows 实机覆盖现有筛选/确认界面、真实回收站、清理取消保留、junction、父子目录计量、双窗口独立扫描及刷新/退出，具体证据见[Electron 补齐待办](../../../docs/Plan/device-validation-pending.md#桌面端)。

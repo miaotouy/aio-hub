@@ -180,7 +180,7 @@ appData/knowledge/
 
 两端的单集合／批量导出、含资产恢复与窗口所属取消由 Bun 的 `src/background-runtime/recall/backup.ts` 编排，直接持有同进程 AssetManager 队列。Native Addon 和 Tauri 共享 `src-tauri/src/recall/backup_sessions.rs` 的快照、包编解码、暂存及数据库提交会话；单包／多库检查与旧版转 Knowledge 继续复用原生核心。Tauri 公开备份通过绑定调用窗口的私有 RPC 进入相同后台，原生层只处理包／数据库叶子及读模型更新；恢复提交在 SQLite 写事务内再次核对源集合快照，保留提交前的新编辑。界面沿用旧格式去向选择、转换二次确认与当前格式冲突策略。应用退出等待已接收的备份收尾；Worker 异常退出后先排空原生工作，再清理该代会话，最后恢复受理。显式失败回滚资产；数据库提交回执丢失时保留资产并提示核对结果。
 
-Windows 生产资源已通过真实系统选择器验证多文件导入、损坏文件失败隔离、冲突导入副本及跳过、单包/批量目录导出。运行中点击“停止后续项目”后，当前集合完成、后续集合显示跳过，源集合保留且暂存目录清理；随后可完整导出原选择。含资产包、联合主键隔离和退出后独立进程恢复已验证。替换现有集合的二次确认 UI 与跨平台交互按 [Electron 执行待办](../../../docs/Plan/electron-feature-gap-execution.md) 接续。
+Windows 生产资源已通过真实系统选择器验证多文件导入、损坏文件失败隔离、冲突导入副本及跳过、单包/批量目录导出。运行中点击“停止后续项目”后，当前集合完成、后续集合显示跳过，源集合保留且暂存目录清理；随后可完整导出原选择。含资产包、联合主键隔离和退出后独立进程恢复已验证。替换现有集合的二次确认 UI 与跨平台交互按 [Electron 执行待办](../../../docs/Plan/device-validation-pending.md#桌面端) 接续。
 
 `appData/recall/recall.db` 与 `recall-vectors.db` 构成 Recall SQLite repository，并各自维护 migration 表；主库 schema v3 在保留集合活动模型的基础上，将条目主键迁移为 `(collection_id, id)`；复制恢复保留条目 ID，条目内容、向量状态与删除均按集合隔离。旧 v2 数据在事务内保留迁移，模型维度、tokens 和最后索引时间从向量库统计恢复。Tauri 在界面显示后的后台预热或首次访问时初始化 repository、检测旧目录并 warmup 内存读模型；旧用户数据迁移仍由用户明确触发；`recall_initialize` 是幂等初始化入口。集合、条目、向量、标签池 command 与备份导入导出均以 repository 为真源。`LegacyFileRecallImporter` 负责旧集合、条目、向量与 tag pool 的幂等导入、运行状态续跑和结构化报告；执行迁移前必须校验 migration ID、source fingerprint 和用户确认，迁移可在中断后从已提交状态继续。迁移失败或验证未通过时必须保留源目录并返回原因，只有验证完成且用户再次确认后才能清理。
 

@@ -23,5 +23,5 @@
 
 ## 文档维护
 
-施工完成后，将稳定的边界、数据流、已验证行为和后置平台验证同步到对应模块的 `ARCHITECTURE.md` 或 `mobile/docs/architecture/`；`mobile/docs/plan/` 保留当前功能施工队列、后置验证和仍有明确待办的计划。平台验证记录不应阻塞其他功能施工。
+施工完成后，将稳定的边界、数据流、已验证行为和后置平台验证同步到对应模块的 `ARCHITECTURE.md` 或 `mobile/docs/architecture/`；`mobile/docs/plan/` 保留当前功能施工队列和仍有明确开发待办的计划；后置设备验收统一维护在[设备待验证清单](../docs/Plan/device-validation-pending.md)。平台验证记录不应阻塞其他功能施工。
 

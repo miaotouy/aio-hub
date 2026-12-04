@@ -89,4 +89,4 @@
 
 兼容选项 `connectTimeout` 覆盖直到最终响应头的阶段；正文超时由消费者管理。上传先编码为字节数组，逐请求代理、危险 TLS 和完整性校验按显式能力边界报错。LLM 专用代理与 Channel 的契约继续独立迁移。
 
-通用 Channel、完整文件监听、Shell/Sidecar、更新器与 Rust 专项命令继续按[迁移总纲](../Plan/electron-migration-master-plan.md)实施。Electron 开发指南维护当前能力范围与验证方式。
+通用 Channel、文件监听、Shell／Sidecar、更新器与专项原生能力已接入平台适配器；具体能力范围见[Electron 开发指南](../guide/electron-development.md)。剩余真实宿主与安装包验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。

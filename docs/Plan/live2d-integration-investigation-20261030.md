@@ -29,7 +29,7 @@
 | 平台门面 | `src/platform/modules/window.ts` 已封装部分基础窗口操作 | 新增桌宠宿主能力建议放入平台适配层 |
 | 应用目录 | `src/utils/appPath.ts` 提供 `getAppConfigDir()` | 模型库、配置和缓存统一从该根目录解析 |
 | 音频 | `src/components/common/AudioPlayer.vue` 使用 Web Audio 解码计算静态波形 | 可参考音频加载，但尚无本次可直接复用的实时口型分析管线 |
-| 宿主演进 | `docs/Plan/electron-migration-master-plan.md` 已规划 Electron 与平台门面 | 角色控制层保持宿主无关，窗口与本地资源解析走适配器 |
+| 宿主演进 | `docs/architecture/platform-bridge-architecture.md` 已规划 Electron 与平台门面 | 角色控制层保持宿主无关，窗口与本地资源解析走适配器 |
 
 本次未检查移动端；移动端接入另按 `mobile/AGENTS.md` 开展。
 

@@ -6,7 +6,7 @@
 - **适用范围**：`src/tools/knowledge-base/`、`src-tauri/src/knowledge/`
 - **关联文档**：
   - [Knowledge 资料库产品方案](../knowledge-base-product-interaction-design.md)
-  - [Knowledge 施工步骤计划清单](../knowledge-base-implementation-checklist.md)
+  - [设备待验证清单](../../../../../../docs/Plan/device-validation-pending.md#桌面端)
   - [Recall 架构说明](../../../../recall/ARCHITECTURE.md)
   - [Knowledge 架构说明](../../../ARCHITECTURE.md)
 

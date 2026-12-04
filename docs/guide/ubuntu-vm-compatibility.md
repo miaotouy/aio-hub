@@ -239,10 +239,10 @@ GDB 在 GNOME／Wayland、VMware SVGA II 下捕获到 `WebKit::AcceleratedBackin
 - 原生图片扩展 release、后台 27 项测试、前端类型检查、Vite、Electron 目录分发及 Debian 包构建通过。实际目录包和 Debian 解包资源中的 Bun/Worker、N-API 图片扩展及 gzip tokenizer 通过流式、取消、三种图片格式、精确分词和退出检查。
 - Electron 的 `--agent` 启动与 Tauri 共用当前用户桌面会话解析。后续已使用管理员权限安装隔离 Debian 样例，专属 AppArmor profile 加载成功，默认 sandbox 下的生产窗口、Main/Worker 生命周期、配置保持、流式、刷新与取消通过。Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`，系统 user namespace 限制保持原值。
 
-完整状态与剩余平台范围见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md#linux-后台与目录包资源验证2026-11-07ubuntu-x64)。
+现行实现见[后台服务说明](../../src/backend/README.md)，剩余平台验收见[设备待验证清单](../Plan/device-validation-pending.md)。
 
 ### 隔离安装与升级接续
 
 同日完成 Electron 0.0.1 → 0.0.2 隔离 Debian 样例，以及基于 Tauri 实际 Release 载荷的独立包名/前缀样例安装升级。两端的包内 Bun 路径、配置 revision 保持、资源缺失后的同版本重装修复、正常退出及卸载通过；Tauri 同时覆盖 Embedding、TypeSafe 决策和模型列表。APT 已安装包声明的 GStreamer bad 插件依赖。测试包卸载后保留隔离数据，原有 `aio-hub 0.6.2-alpha.2` 保持原版本。
 
-Tauri 原应用身份的桌面入口及就地升级继续由发行验收覆盖。完整结果见[Linux 隔离 Debian 安装验证](../Plan/llm-channel-backend-runtime-plan.md#linux-隔离-debian-安装升级与-sandbox-验证2026-11-07ubuntu-x64)。
+后续已完成 Tauri 原应用身份的正式 Debian 安装、桌面入口、就地资源升级与缺失资源修复；验收后恢复原安装。逐次过程从 Git 历史查阅，候选包与其他平台的剩余验收见[设备待验证清单](../Plan/device-validation-pending.md)。

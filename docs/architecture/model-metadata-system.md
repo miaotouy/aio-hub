@@ -61,6 +61,17 @@
 
 ## 2. 数据层
 
+### 外部元数据源
+
+目录来源由共享核心的 [`sources/`](../../packages/model-metadata-core/src/sources/) 适配器注册，当前接入 models.dev 和 LiteLLM。桌面[元数据 Store](../../src/stores/modelMetadataStore.ts)保存 `externalCatalogs` 快照与 `externalSourceStates`，记录启用、自动更新、最近更新时间、规则数和错误；规则通过 `sourceId` 保留来源。
+
+- models.dev 提供上下文长度、输出上限、能力、价格及可用的描述／发布日期；LiteLLM 提供输入／输出限制、能力与价格。价格统一为每百万 token，输出上限物化到模型 `tokenLimits.output`。
+- 外部规则以 `ext-<sourceId>-<slug>` 标识、默认优先级 `-10` 参与编译。编译器合并内置目录、已启用外部目录、上游撤下但本地修改保留的规则与自定义规则，再按现有优先级和匹配精度排序。外部源提供的字段继续遵守模型物化与用户编辑脱管规则。
+- 外部目录沿用 v3 持久化和导入导出。目录更新只替换快照，已有模型通过显式刷新／应用预设更新；自动更新默认为关闭。旧快照需重新拉取后才能补入后来新增的字段。
+- 桌面设置页提供来源筛选、启停、手动更新、许可与状态查看。真实桌面操作验收集中见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)；移动端目录管理仍按[跨端计划](../Plan/model-metadata-system-optimization-plan.md)推进。
+
+服务商推荐 API 的结构化导入、逐 API 能力与网关原生转发描述留作后续候选，结合实际渠道的数据契约单独安排。模型协议偏好与固定绑定的选择顺序见[执行路由](./llm-execution-routing.md)。
+
 ### 2026-12-02 目录校准
 
 本轮补充 GPT-6.2 Astra / Sol、Claude Fable / Mythos 5.2、Haiku 5.5、Qwen4-Max（含 preview 旧别名）及 Kimi K3.1 Pro / Highspeed。Google 目录补充 Gemini 4 Carbon / Neon / Hydrogen、Carbon / Neon Cyber、Gemini 3.8 Flash Cyber、3.8 Live、3.8 Flash TTS / Flash-Lite TTS、Nano Banana 2.1、Omni 1.2 Flash 与已废弃的 Omni 1.1 Flash Preview，共 12 个具体型号。

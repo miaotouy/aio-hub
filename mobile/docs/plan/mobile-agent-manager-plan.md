@@ -356,7 +356,7 @@ sequenceDiagram
 
 实现偏差：移动端当前全量加载智能体详情，以降低首版状态复杂度；列表使用页面内紧凑行而非独立 `AgentCard`。存储格式仍保持 `agent-manager/agents/{id}/agent.json` 与轻量索引分离，后续可在数据规模需要时切换为按需加载，不影响磁盘格式。索引不保存 `currentAgentId`，Agent 选择状态以聊天会话的 `displayAgentId` 为准。
 
-阶段 2 实现说明：Rust 后端已经接入单一 `o200k_base` 词表，前端通过 `mobile/src/utils/tokenCounting.ts` 批量调用 `count_tokens_batch`，编辑器以 500ms 防抖更新启用消息的 Token 估算，并排除禁用消息和禁用消息组。IPC 失败时回退为字符估算。AIO Agent JSON、SillyTavern JSON/PNG 角色数据与 AIO 导出包（YAML/PNG bundle/ZIP）已支持导入，包内头像、`assets/` 与 `worldbooks/` 已落盘回写；`presetAttachments` 运行时仍待后续。详见 [`mobile-token-counting-plan.md`](./mobile-token-counting-plan.md)。
+阶段 2 实现说明：Rust 后端已经接入单一 `o200k_base` 词表，前端通过 `mobile/src/utils/tokenCounting.ts` 批量调用 `count_tokens_batch`，编辑器以 500ms 防抖更新启用消息的 Token 估算，并排除禁用消息和禁用消息组。IPC 失败时回退为字符估算。AIO Agent JSON、SillyTavern JSON/PNG 角色数据与 AIO 导出包（YAML/PNG bundle/ZIP）已支持导入，包内头像、`assets/` 与 `worldbooks/` 已落盘回写；`presetAttachments` 运行时仍待后续。详见 [聊天与 Token 架构](../../src/tools/llm-chat/ARCHITECTURE.md)。
 
 阶段 3 实现说明：当前管道已执行已启用预设消息的默认、深度/高级深度、锚点、模型与渠道匹配，并将 Agent 的模型和常用生成参数传给请求层。移动端限定宏引擎已经在请求管线中展开角色、用户、会话、模型、附件摘要与局部变量；工具、Recall、Knowledge、CSS 和全局变量宏仍不在当前范围。创建绑定 Agent 的新会话时，开局消息会作为根节点下的真实兄弟分支固化，优先选中 `defaultGreetingId`，且兼容旧字符串开局消息；开局消息当前保持导入文本，Agent 私有附件仍待私有资产阶段转换。聊天页顶部可打开 Agent 选择器：切换仅更新会话 `displayAgentId`，历史节点不变；后续助手消息会写入 Agent 身份和模型/渠道快照。
 

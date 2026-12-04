@@ -221,9 +221,8 @@ Chat 框架重构
 
 - [Chat 工作区结构](../../../../../docs/architecture/llm-chat-ui-structure.md)：现行界面契约，说明标签、起始页与容器边界。
 - [Sub-Agent 当前架构](../../ARCHITECTURE.md)：后台所有权、持久会话与当前命令语义。
-- [伴生分栏槽位](./chat-companion-dock-slot.md)：既有实现记录，供框架迁移时对照。
+- [子会话架构](../../ARCHITECTURE.md)：当前标签、画中画与后台投影契约。
 - [任务观察与介入历史方案](./background-agent-observability-and-intervention.md)：历史设计，按当前后台架构核对。
-- [2026-10-19 界面走查](./subagent-ui-review-2026-10-19.md)：既有真实窗口检查记录。
 
 ## 9. 同类产品的子会话交互（2026-11-22）
 

@@ -111,4 +111,4 @@ sequenceDiagram
 - 源、目标和基准路径检查全部现有祖先的符号链接及 Windows reparse point。源目录中的嵌套链接拒绝进入复制；批量源按完整父子组合检查重叠。硬链接与镜像路径规则继续由共享预检验证。
 - 前端通过原生确认的成功路径更新逐项状态，取消后未完成项保留为待处理；异步验证使用代计数器，已移除的文件保持移除。监听注册、操作调用和工具释放共同校验生命周期，迟到进度随任务身份过滤。KeepAlive 停用时取消并解绑，激活时恢复监听，页面缓存中的文件列表继续保留。
 
-实施与真实 Windows 验证进度见[Electron 功能缺口补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。
+实施与真实 Windows 验证进度见[Electron 功能缺口补齐待办](../../../docs/Plan/device-validation-pending.md#桌面端)。

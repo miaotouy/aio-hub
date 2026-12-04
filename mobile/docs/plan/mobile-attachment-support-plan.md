@@ -3,7 +3,7 @@
 > **文档状态**: 现状盘点与施工队列；附件 1a 的 `packages/llm-core` 共享 wire 修复已施工（2026-09-30）；附件 3 的 `assetGroups` 分组与 `{{assets}}` 宏已施工（2026-09-26），私有音视频按能力内联与 Agent 资产管理 UI 已施工（2026-10-03）；附件 1b 的 ready 纯文本发送前文本化已施工（2026-09-29），PDF 转图/音频转写/图片压缩后置；其余条目规划中（已含桌面端对照）
 > **创建日期**: 2026-09-26
 > **涉及模块**: `mobile/src/tools/llm-chat/`、`mobile/src/tools/agent-manager/`、`mobile/src/tools/asset-manager/`、`mobile/src/components/media/`、`packages/llm-core/`
-> **关联文档**: 移动端 [`mobile-media-components-plan.md`](./mobile-media-components-plan.md)、[`mobile-asset-manager-design.md`](./mobile-asset-manager-design.md)、[`mobile-character-card-parity-plan.md`](./mobile-character-card-parity-plan.md)、[`mobile-agent-manager-plan.md`](./mobile-agent-manager-plan.md)、[`mobile-development-checklist.md`](./mobile-development-checklist.md)；桌面端 [`src/tools/llm-chat/docs/architecture/attachment-system.md`](../../../src/tools/llm-chat/docs/architecture/attachment-system.md)
+> **关联文档**: 移动端 [资产与媒体架构](../../src/tools/asset-manager/ARCHITECTURE.md)、[`mobile-asset-manager-design.md`](./mobile-asset-manager-design.md)、[`mobile-character-card-parity-plan.md`](./mobile-character-card-parity-plan.md)、[`mobile-agent-manager-plan.md`](./mobile-agent-manager-plan.md)、[`mobile-development-checklist.md`](./mobile-development-checklist.md)；桌面端 [`src/tools/llm-chat/docs/architecture/attachment-system.md`](../../../src/tools/llm-chat/docs/architecture/attachment-system.md)
 
 ## 1. 定位
 
@@ -171,8 +171,8 @@ PC 消息气泡遍历 `message.attachments` 渲染 `AttachmentCard`（`src/tools
 | 本计划批次 | 归属现有计划 |
 | --- | --- |
 | 附件 1a | 新缺口（`packages/llm-core`），两端共享，需桌面端确认 |
-| 附件 1b | `mobile-media-components-plan` / 附件计划新增预处理层 |
-| 附件 2 | `mobile-media-components-plan` Phase 3/4、checklist 队列 B |
+| 附件 1b | 本附件计划中的预处理层；共享媒体边界见[资产架构](../../src/tools/asset-manager/ARCHITECTURE.md) |
+| 附件 2 | [资产与媒体架构](../../src/tools/asset-manager/ARCHITECTURE.md)、[设备待验证清单](../../../docs/Plan/device-validation-pending.md) |
 | 附件 3 | `mobile-character-card-parity-plan` 批次 4 剩余项、`mobile-agent-manager-plan` 后续增强 |
 | 附件 4 | `mobile-asset-manager-design` 文本替代与导入入口 |
 | 附件 5 | 各计划后置验证队列 |

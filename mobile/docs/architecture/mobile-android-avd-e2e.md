@@ -293,6 +293,6 @@ Ollama lane 使用明确支持所测附件类型的模型，例如视觉模型�
 
 - [`platform-validation-workbench-plan.md`](../../src/tools/ui-tester/docs/Plan/platform-validation-workbench-plan.md)：设备内固定场景与外部 E2E runner 的职责边界。
 - [`mobile-asset-manager-design.md`](../plan/mobile-asset-manager-design.md)：附件确定性闭环、可选模型 lane 与 Android 真机后续验证。
-- [`mobile-sqlite-migration-plan.md`](../plan/mobile-sqlite-migration-plan.md)：将“迁移”明确为发布前存储重构，并接入重启恢复 E2E。
+- [聊天存储架构](../../src/tools/llm-chat/ARCHITECTURE.md)：将“迁移”明确为发布前存储重构，并接入重启恢复 E2E。
 - [`mobile-current-implementation-audit.md`](../archive/mobile-current-implementation-audit.md)：记录自动化补齐状态，不把旧人工 smoke 当作长期回归方案。
 - [`docs/guide/tool-testing-guide.md`](../../../docs/guide/tool-testing-guide.md)：增加 Android AVD E2E 入口、selector 和设备所有权规范。

@@ -3,7 +3,7 @@
 > 状态：总结归档
 > 日期：2026-10-02
 > 参考基准：`E:\git\deepseek-harness`（DSH）与 `feature/cordis-runtime` 实验分支施工全过程
-> 关联地基总纲：[`electron-migration-master-plan.md`](./electron-migration-master-plan.md)
+> 关联地基总纲：[平台隔离层架构](../architecture/platform-bridge-architecture.md)
 > 关联架构总纲：[`cordis-modular-architecture-blueprint.md`](./cordis-modular-architecture-blueprint.md)
 
 ---
@@ -103,7 +103,7 @@
 
 实验分支中遇到的另一个隐蔽障碍是 **Tauri + WebView2 前端无独立常驻后台** 的先天限制。在 WebView 内部强行维护 Cordis Scope，窗口关闭或切换路由时极易丢失状态，多窗口所有权划分也异常别扭。
 
-随着 [`electron-migration-master-plan.md`](./electron-migration-master-plan.md) 的确立，这一物理瓶颈在架构层面彻底消解：
+随着 [平台隔离层架构](../architecture/platform-bridge-architecture.md) 的确立，这一物理瓶颈在架构层面彻底消解：
 
 - **真正的后台驻留**：Cordis 微内核与长程 Agent 运行时将直接运行在 Node.js 主进程/守护进程中；
 - **前端轻量消费**：前端渲染进程仅通过 `@/platform/bridge` 与后台通信，消费事件日志并负责装配视图；

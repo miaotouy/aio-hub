@@ -2,7 +2,7 @@
 
 > 状态：Active | 最后更新：2026-11-05
 > 关联模块：`src/tools/window-automator`、`src-tauri/src/window_automation.rs`、`electron/window-automation.ts`、`src/tools/smart-ocr`（OCR 引擎复用）
-> 参考方案：[`center-coordinate-system-plan.md`](./docs/Plan/center-coordinate-system-plan.md)（中心坐标系与四象限点位，代码已实施；真实 Tauri 运行态验证待人工执行）
+> 中心坐标系已实施，剩余原点标定与实际点击验收见[设备待验证清单](../../../docs/Plan/device-validation-pending.md#桌面端)。
 > 平台边界：输入注入与截图/取色复用 Windows Rust 核心（`#[cfg(windows)]` 守卫），Tauri 通过薄 command 适配器调用，Electron 通过 N-API 和独立 utility process 调用。前端通过 `getHostCapability("windowAutomation")` 判定宿主与系统能力：Windows 两种桌面宿主均开放；Linux/macOS 及浏览器保留方案创建、编辑与导入导出，并展示对应原因。
 
 ---
@@ -148,7 +148,7 @@ colorCheck 细节：单点模式经 `wa_get_pixel` 取色，颜色差异用欧�
 | `percent` | 客户区左上角                     | 0~100 按客户区尺寸换算                           | 不收边                                           |
 | `center`  | 可标定原点（默认客户区几何中心） | 相对原点的像素偏移，**y 向上为正**（执行时翻转） | clamp 收边到客户区内，并记录 warn 日志           |
 
-**中心坐标系契约要点**（详见[中心坐标系实施计划](./docs/Plan/center-coordinate-system-plan.md)）：
+**中心坐标系契约要点**：
 
 - 原点属于整个 `ActionFlow`（`coordinateOrigin`），以 percent 存储使窗口缩放/换分辨率后仍跟随标定位置；`null`/缺省 = 客户区几何中心 (50, 50)，旧方案文件天然向下兼容。
 - 未标定原点时按几何中心执行，整个运行期只提示一次 warn。
@@ -247,8 +247,7 @@ src/tools/window-automator/
 │   ├── ScreenshotPicker.vue            # 截图取点器（含中心坐标系/象限展示）
 │   ├── SubFlowSettingsDialog.vue       # 子流程形参与返回值配置
 │   └── step-configs/*.vue              # 9 种步骤的配置面板（与 StepType 一一对应）
-└── docs/Plan/
-    └── center-coordinate-system-plan.md
+
 ```
 
 共享 Rust 核心 `src-tauri/src/window_automation.rs` 由 `src-tauri/src/commands/window_automator.rs` 提供 8 个 Tauri 适配命令（均在 `commands.rs` 的 `tauri::generate_handler![]` 中以 `#[cfg(windows)]` 注册）：`wa_get_windows`、`wa_get_self_pid`、`wa_is_window_valid`、`wa_get_client_rect`、`wa_send_click`、`wa_send_keypress`、`wa_get_pixel`、`wa_capture_window`。同文件中的 `capture_screen_rect` 属于实时字幕 OCR 工具的屏幕采样命令，不属于本模块命令集。
@@ -266,6 +265,6 @@ src/tools/window-automator/
 
 ## 10. 相关文档
 
-- [中心坐标系与四象限点位实施计划](./docs/Plan/center-coordinate-system-plan.md) —— `center` 模式、极坐标、原点标定的完整设计与实施记录（代码已实施，运行态验证待人工执行）。
+- [设备待验证清单](../../../docs/Plan/device-validation-pending.md#桌面端) —— 原点标定、四象限点击、前后台执行与窗口缩放。
 - [smart-ocr 架构](../smart-ocr/ARCHITECTURE.md) —— OCR 引擎配置与平台就绪契约。
 - [配置管理指南](../../../docs/guide/config-management.md)、[日志与错误处理指南](../../../docs/guide/logging-error-handling.md) —— 模块遵循的全局前端规范。

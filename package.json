@@ -6,7 +6,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "author": "miaotouy",
-  "description": "一个基于 Tauri + Vue 3 开发的桌面端枢纽应用，提供多种实用的开发和日常工具",
+  "description": "基于 Vue 3 + Bun 与多宿主构建的高可自定义 AI 工作站，集成智能体运行时与多种实用工具",
   "repository": {
     "type": "git",
     "url": "https://github.com/miaotouy/aio-hub"

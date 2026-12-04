@@ -12,7 +12,7 @@
     <td align="left">
       <h1>AIO Hub</h1>
       <p><strong>本地优先的 AI 能力枢纽 | 人类工作台与 Agent 运行时</strong></p>
-      <p>一个基于 Tauri + Vue 3 + TypeScript 构建的跨平台工作站。人可以直接操作工具；Agent 只能在明确授权、可观察、可审批和可取消的边界内复用合适的能力。</p>
+      <p>基于 Vue 3 + Bun 后台与 Electron / Tauri 双桌面宿主构建的本地优先 AI 工作站。从上下文管道、智能体工作流、组件分窗到外观与插件工具链，每一层都支持深度自定义。</p>
     </td>
   </tr>
 </table>
@@ -20,7 +20,9 @@
 <div align="center">
 
 [![License](https://img.shields.io/badge/license-Apache%202.0%20%2F%20Proprietary-blue.svg)](#许可证)
+[![Electron](https://img.shields.io/badge/Electron-45.2-47848F.svg)](https://www.electronjs.org/)
 [![Tauri](https://img.shields.io/badge/Tauri-2.11-blue.svg)](https://tauri.app/)
+[![Bun](https://img.shields.io/badge/Bun-1.4-f9f1e1.svg?labelColor=000000)](https://bun.sh/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.1-purple.svg)](https://vite.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-blue.svg)](https://www.typescriptlang.org/)
@@ -281,14 +283,14 @@ _专为 LLM 流式输出打造的高性能渲染方案_
 
 > 正式版更新较慢，建议优先下载 **预览版（Pre-release）**，获取近期功能和修复。下载时请确认平台与处理器架构。
 
-| 平台            | 格式            | 说明                                           |
-| :-------------- | :-------------- | :--------------------------------------------- |
-| **Windows x64** | `.exe`          | NSIS 安装包，安装时可选择数据目录              |
+| 平台            | 格式            | 说明                                                   |
+| :-------------- | :-------------- | :----------------------------------------------------- |
+| **Windows x64** | `.exe`          | NSIS 安装包，安装时可选择数据目录                      |
 | **Windows x64** | `-Portable.zip` | 便携版，完整解压后运行 EXE，数据保存在同级 `data` 目录 |
-| **macOS**       | `.dmg`          | Apple Silicon 选择 `aarch64`，Intel 选择 `x64` |
-| **Linux x64**   | `.deb`          | Debian / Ubuntu 安装包                         |
-| **Linux x64**   | `.AppImage`     | 运行前添加执行权限：`chmod +x 文件名.AppImage` |
-| **Linux x64**   | `.flatpak`      | 沙盒化安装包                                   |
+| **macOS**       | `.dmg`          | Apple Silicon 选择 `aarch64`，Intel 选择 `x64`         |
+| **Linux x64**   | `.deb`          | Debian / Ubuntu 安装包                                 |
+| **Linux x64**   | `.AppImage`     | 运行前添加执行权限：`chmod +x 文件名.AppImage`         |
+| **Linux x64**   | `.flatpak`      | 沙盒化安装包                                           |
 
 macOS 首次运行遇到安全提示时，可参考 [macOS 安装与运行说明](docs/guide/macos-gatekeeper-fix.md)。
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme-loading>
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -9,6 +9,24 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AIO Hub</title>
+    <style>
+      :root {
+        --startup-bg-color: #1a1a1a;
+        --startup-text-color: #e5e5e5;
+        --startup-text-color-light: #a8a8a8;
+      }
+
+      html[data-theme-loading] {
+        color-scheme: dark;
+      }
+
+      html[data-theme-loading],
+      html[data-theme-loading] body,
+      html[data-theme-loading] #app {
+        background-color: var(--startup-bg-color);
+        color: var(--startup-text-color);
+      }
+    </style>
     <script type="importmap">
       {
         "imports": {
@@ -75,10 +93,6 @@
           }
         }
 
-        .logo-dark {
-          display: none;
-        }
-
         .logo-pulse {
           position: absolute;
           top: 0;
@@ -98,12 +112,12 @@
             "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB",
             "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
           font-size: 14px;
-          color: #909399;
+          color: var(--startup-text-color-light);
           margin-top: 48px;
         }
 
         h1 {
-          color: #303133;
+          color: var(--startup-text-color);
           font-family:
             "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB",
             "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
@@ -122,26 +136,6 @@
           50% {
             transform: scale(1.2);
             opacity: 0.3;
-          }
-        }
-
-        /* Dark mode support */
-        @media (prefers-color-scheme: dark) {
-          body,
-          #app {
-            background-color: transparent;
-          }
-          .logo-light {
-            display: none;
-          }
-          .logo-dark {
-            display: block;
-          }
-          .loading-text {
-            color: #666;
-          }
-          h1 {
-            color: #ffffff;
           }
         }
 
@@ -277,13 +271,8 @@
       <div class="loading-container">
         <div class="logo-wrapper">
           <img
-            src="/src/assets/aio-icon-black.svg"
-            class="logo logo-light"
-            alt="AIO Hub Logo"
-          />
-          <img
             src="/src/assets/aio-icon-white.svg"
-            class="logo logo-dark"
+            class="logo"
             alt="AIO Hub Logo"
           />
           <div class="logo-pulse"></div>

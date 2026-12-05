@@ -19,6 +19,7 @@ import { useAppSettingsStore } from "@/stores/appSettingsStore";
 // 这是一个全局共享的状态,类似于单例
 const isDark = useDark();
 const currentTheme = ref<"auto" | "light" | "dark">("auto");
+const isThemeReady = ref(false);
 
 /**
  * 应用主题设置
@@ -32,6 +33,9 @@ function applyTheme(theme: "auto" | "light" | "dark") {
   } else {
     isDark.value = theme === "dark";
   }
+
+  isThemeReady.value = true;
+  document.documentElement.removeAttribute("data-theme-loading");
 
   // 发送主题变化通知，让其他组件（如图标组件）能够响应
   window.dispatchEvent(
@@ -93,6 +97,7 @@ export function useTheme() {
   return {
     isDark,
     currentTheme,
+    isThemeReady,
     applyTheme,
     toggleTheme,
   };

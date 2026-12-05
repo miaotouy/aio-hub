@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useDark } from "@vueuse/core";
+import { useTheme } from "@/composables/useTheme";
 import { useAppInitStore } from "@/stores/appInitStore";
 import iconBlack from "@/assets/aio-icon-black.svg";
 import iconWhite from "@/assets/aio-icon-white.svg";
@@ -30,10 +30,11 @@ import {
 import { customMessage } from "@/utils/customMessage";
 import { openExternalUrl, writeClipboardText } from "@/platform";
 
-const isDark = useDark();
+const { isDark, isThemeReady } = useTheme();
+const showDark = computed(() => !isThemeReady.value || isDark.value);
 const appInitStore = useAppInitStore();
 
-const appIcon = computed(() => (isDark.value ? iconWhite : iconBlack));
+const appIcon = computed(() => (showDark.value ? iconWhite : iconBlack));
 
 const progress = computed(() => appInitStore.progress);
 const statusText = computed(() => appInitStore.statusText);
@@ -64,7 +65,10 @@ const openUrl = async (url: string) => {
 </script>
 
 <template>
-  <div class="loading-screen" :class="{ 'is-dark': isDark }">
+  <div
+    class="loading-screen"
+    :class="{ 'is-dark': showDark, 'is-starting': !isThemeReady }"
+  >
     <div class="loading-content" :class="{ 'has-error': !!error }">
       <template v-if="!error">
         <!-- 正常启动时的 Logo -->
@@ -164,6 +168,11 @@ const openUrl = async (url: string) => {
 
 .loading-screen.is-dark {
   color: #ffffff;
+}
+
+.loading-screen.is-starting {
+  background-color: var(--startup-bg-color);
+  color: var(--startup-text-color);
 }
 
 .loading-content {

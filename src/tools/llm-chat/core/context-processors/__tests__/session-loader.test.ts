@@ -18,6 +18,7 @@ import {
 } from "../../../../../shared/chat/content";
 import { describe, expect, it, vi } from "vitest";
 import { sessionLoader } from "../session-loader";
+import { createSessionLoader } from "@/backend/chat/pipeline/processors/session-loader";
 import { createMessageFormatters } from "@/backend/chat/pipeline/processors/message-format-processors";
 import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import { wrapToolResultBatch } from "@/utils/vcpToolBatch";
@@ -25,6 +26,12 @@ import type { LlmResponseChunk } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatSessionDetail } from "@/shared/chat/session";
 import type { PipelineContext } from "@/shared/chat/pipeline/types";
+
+vi.mock("../../context-utils/token-calculator", () => ({
+  getContextTokenCalculator: () => ({
+    calculateTokens: async (text: string) => ({ count: text.length }),
+  }),
+}));
 
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
@@ -72,6 +79,45 @@ const createContext = (
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
+  it("rechecks target model token cost before adopting a cached conversion", async () => {
+    const original = '<div style="padding:12px">正文</div>';
+    const session = {
+      id: "cost",
+      rootNodeId: "root",
+      activeLeafId: "old",
+      nodes: {
+        root: node("root", null, "system", ""),
+        old: node("old", "root", "assistant", original),
+      },
+    } as unknown as ChatSessionDetail;
+    const loader = createSessionLoader({
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      getContextTokenCalculator: () =>
+        ({
+          calculateTokens: async (text: string, modelId: string) => ({
+            count:
+              modelId === "cheaper"
+                ? text === original
+                  ? 20
+                  : 2
+                : text === original
+                  ? 2
+                  : 20,
+          }),
+        }) as never,
+    });
+    const context = createContext(session);
+    context.settings.contextOptimization = {
+      convertHtmlToMd: true,
+      htmlToMdLastMessages: 0,
+    };
+    context.agentConfig.modelId = "cheaper";
+    await loader.execute(context);
+    expect(context.messages[0].content).toBe("正文");
+    context.agentConfig.modelId = "costlier";
+    await loader.execute(context);
+    expect(context.messages[0].content).toBe(original);
+  });
   it.each(["legacy", "batch"])(
     "preserves %s tool data and original role through HTML compatibility and cached history loading",
     async (format) => {
@@ -215,9 +261,7 @@ describe("sessionLoader", () => {
     expect(repeated.messages[1].content).toBe("<b>recent</b>");
     nodes.old.content = textMessageParts("<p>changed</p>");
     const changed = await build();
-    expect(changed.messages[0].content).toBe(
-      "changed\n[note: this message was converted from HTML to Markdown for context compression]"
-    );
+    expect(changed.messages[0].content).toBe("changed");
   });
 
   it("HTML reuse respects think configuration, conversion eligibility and current metadata", async () => {
@@ -396,8 +440,7 @@ describe("sessionLoader", () => {
       convertHtmlToMd: true,
       htmlToMdLastMessages: 1,
     };
-    const expected =
-      "\n[上下文摘要]\n```\nEarlier **context**\n[note: this message was converted from HTML to Markdown for context compression]\n```\n";
+    const expected = "\n[上下文摘要]\n```\nEarlier **context**\n```\n";
 
     await sessionLoader.execute(context);
     expect(context.messages[0].content).toBe(expected);

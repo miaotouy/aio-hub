@@ -11,13 +11,16 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { getReadableMessageContent } from "./content";
+import { readingMessageContent } from "./reading-content";
+import { transformContent } from "../content-transform";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import { formatVirtualAttachments } from "./virtual-attachments";
 import { getEffectiveMessageCount } from "./session-message-count";
 import { filterExportMessages } from "./export-roles";
 export interface SessionReadingOptions {
+  readingFormat?: "markdown" | "text";
+  convertHtmlToMarkdown?: boolean;
   roles?: ChatMessageNode["role"][];
   includeUserProfile?: boolean;
   includeAgentInfo?: boolean;
@@ -67,7 +70,7 @@ export async function renderSessionMarkdownTree(
   const lines: string[] = [];
   let bytes = 0;
   const encoder = new TextEncoder();
-  const append = (...parts: string[]) => {
+  const appendRaw = (...parts: string[]) => {
     for (const part of parts) {
       bytes += encoder.encode(part).length + (lines.length ? 1 : 0);
       if (ports.maxBytes !== undefined && bytes > ports.maxBytes)
@@ -75,6 +78,20 @@ export async function renderSessionMarkdownTree(
       lines.push(part);
     }
   };
+  const append = (...parts: string[]) =>
+    appendRaw(
+      ...parts.map((part) => {
+        if (options.readingFormat !== "text") return part;
+        const indent = part.match(/^[ \t]*/)?.[0] ?? "";
+        return (
+          indent +
+          transformContent(part.trimStart(), {
+            format: "text",
+            purpose: "reading",
+          })
+        );
+      })
+    );
   append(
     `# 完整对话记录: ${index.name}`,
     "",
@@ -229,15 +246,20 @@ export async function renderSessionMarkdownTree(
     }
 
     // 添加消息内容（需要适当缩进和换行处理）
-    const contentLines = (
-      getReadableMessageContent(node, options.includeReasoning) +
-      formatVirtualAttachments(node.virtualAttachments)
-    ).split("\n");
+    let messageContent =
+      readingMessageContent(node, options) +
+      formatVirtualAttachments(node.virtualAttachments);
+    if (options.readingFormat === "text")
+      messageContent = transformContent(messageContent, {
+        format: "text",
+        purpose: "reading",
+      });
+    const contentLines = messageContent.split("\n");
     contentLines.forEach((line, index) => {
       if (index === 0 && line.trim()) {
-        append(`${metaIndent}${line}`);
+        appendRaw(`${metaIndent}${line}`);
       } else if (line.trim()) {
-        append(`${metaIndent}${line}`);
+        appendRaw(`${metaIndent}${line}`);
       } else {
         append("");
       }

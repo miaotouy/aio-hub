@@ -11,7 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { getReadableMessageContent } from "./content";
+import { readingMessageContent } from "./reading-content";
+import { transformContent } from "../content-transform";
 import {
   filterSessionExportReasoning,
   getBranchExportPath,
@@ -48,12 +49,20 @@ export interface BranchReadingPorts extends SessionReadingPorts {
     signal?: AbortSignal
   ): Promise<{ assetId: string; content: string }[]>;
 }
-function boundedLines(initial: string[], maxBytes?: number) {
+function boundedLines(
+  initial: string[],
+  maxBytes?: number,
+  format?: "markdown" | "text"
+) {
   const lines: string[] = [];
   let bytes = 0;
   const encoder = new TextEncoder();
   const push = (...parts: string[]) => {
-    for (const part of parts) {
+    for (const source of parts) {
+      const part =
+        format === "text"
+          ? transformContent(source, { format: "text", purpose: "reading" })
+          : source;
       bytes += encoder.encode(part).length + (lines.length ? 1 : 0);
       if (maxBytes !== undefined && bytes > maxBytes)
         throw Error("分支导出超过 64 MiB，请缩小范围");
@@ -149,17 +158,20 @@ export function createBranchReader(ports: BranchReadingPorts) {
     if (useContextPipeline) {
       const lines = boundedLines(
         [
-          `# 对话记录 (真实 Payload): ${index.name}`,
+          `# 对话记录 (${options.convertHtmlToMarkdown ? "处理后内容的阅读版" : "真实 Payload"}): ${index.name}`,
           "",
           `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
           `消息统计：共 ${processedMessages.length} 条处理后消息`,
           "",
-          "> **提示**: 此导出包含经过上下文管道（宏解析、世界书注入、Token 裁剪等）处理后的真实请求内容。",
+          options.convertHtmlToMarkdown
+            ? "> 此阅读版来自上下文管道处理结果，已将 HTML 转为可读内容。"
+            : "> **提示**: 此导出包含经过上下文管道（宏解析、世界书注入、Token 裁剪等）处理后的真实请求内容。",
           "",
           "---",
           "",
         ],
-        ports.maxBytes
+        ports.maxBytes,
+        options.readingFormat
       );
 
       processedMessages.forEach((msg) => {
@@ -173,9 +185,29 @@ export function createBranchReader(ports: BranchReadingPorts) {
         lines.push(`## ${roleMap[msg.role] || msg.role}`);
         lines.push("");
         const exported = processedContent(msg, options.includeReasoning);
+        const parts: ChatMessageNode["content"] =
+          typeof exported.content === "string"
+            ? [{ id: "payload", type: "text" as const, text: exported.content }]
+            : (Array.isArray(exported.content) ? exported.content : []).map(
+                (part, i) => ({
+                  id: `payload-${i}`,
+                  type:
+                    part.type === "reasoning"
+                      ? ("reasoning" as const)
+                      : ("text" as const),
+                  text:
+                    part.type === "reasoning"
+                      ? part.text || ""
+                      : formatProcessedContent([part]),
+                })
+              );
         if (exported.reasoningContent)
-          lines.push(`**思考**\n\n${exported.reasoningContent}\n\n**正文**\n`);
-        lines.push(formatProcessedContent(exported.content));
+          parts.unshift({
+            id: "payload-reasoning",
+            type: "reasoning",
+            text: exported.reasoningContent,
+          });
+        lines.push(readingMessageContent({ content: parts }, options));
         lines.push("");
         lines.push("---");
         lines.push("");
@@ -200,7 +232,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
         `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
         `消息统计：共 ${messagePath.length} 条消息`,
       ],
-      ports.maxBytes
+      ports.maxBytes,
+      options.readingFormat
     );
 
     // 在顶部添加参与者信息
@@ -259,7 +292,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### 系统提示${nameStr}`);
             lines.push("");
             lines.push(
-              getReadableMessageContent(node, options.includeReasoning) +
+              readingMessageContent(node, options) +
                 formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
@@ -273,7 +306,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### ${role}${nameStr}`);
             lines.push("");
             lines.push(
-              getReadableMessageContent(node, options.includeReasoning) +
+              readingMessageContent(node, options) +
                 formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
@@ -394,7 +427,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
       // 消息内容
       let messageContent =
-        getReadableMessageContent(node, options.includeReasoning) +
+        readingMessageContent(node, options) +
         formatVirtualAttachments(node.virtualAttachments);
       // 解析附件并替换占位符/追加内容
       if (

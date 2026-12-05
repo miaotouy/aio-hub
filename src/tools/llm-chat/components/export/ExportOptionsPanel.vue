@@ -22,12 +22,32 @@
         <el-radio-button value="markdown"
           >Markdown{{ isSession ? " (树状)" : "" }}</el-radio-button
         >
+        <el-radio-button value="text">纯文本 (TXT)</el-radio-button>
         <el-radio-button value="json">JSON</el-radio-button>
         <el-radio-button v-if="isSession" value="backup"
           >备份 JSON</el-radio-button
         >
         <el-radio-button value="raw">Raw (JSON)</el-radio-button>
       </el-radio-group>
+    </div>
+
+    <div
+      v-if="format === 'markdown' || format === 'text'"
+      class="options-section"
+    >
+      <div class="section-title">消息内容</div>
+      <el-checkbox v-if="format === 'markdown'" v-model="convertHtmlToMarkdown"
+        >HTML 转 Markdown</el-checkbox
+      >
+      <span v-else class="option-hint">提取可读正文，保留段落、代码和链接</span>
+      <p
+        v-if="
+          useContextPipeline && (format === 'text' || convertHtmlToMarkdown)
+        "
+        class="option-hint"
+      >
+        处理后内容的阅读版
+      </p>
     </div>
 
     <div
@@ -228,8 +248,14 @@ withDefaults(defineProps<Props>(), {
   maxRange: 1,
 });
 
-const format = defineModel<"markdown" | "json" | "backup" | "raw">("format", {
-  required: true,
+const format = defineModel<"markdown" | "text" | "json" | "backup" | "raw">(
+  "format",
+  {
+    required: true,
+  }
+);
+const convertHtmlToMarkdown = defineModel<boolean>("convertHtmlToMarkdown", {
+  default: true,
 });
 const includeUserProfile = defineModel<boolean>("includeUserProfile", {
   default: true,

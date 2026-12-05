@@ -88,7 +88,7 @@ interface Props {
   content: string;
   loading?: boolean;
   error?: string;
-  format: "markdown" | "json" | "backup" | "raw";
+  format: "markdown" | "text" | "json" | "backup" | "raw";
   resolveAsset?: (content: string) => string;
 }
 
@@ -110,7 +110,7 @@ const previewLanguage = computed(() => {
   ) {
     return "json";
   }
-  return "markdown";
+  return props.format === "text" ? "text" : "markdown";
 });
 
 const previewStats = computed(() => {
@@ -121,7 +121,9 @@ const previewStats = computed(() => {
       ? "Raw JSON"
       : props.format === "backup"
         ? "备份 JSON"
-        : props.format.toUpperCase();
+        : props.format === "text"
+          ? "TXT"
+          : props.format.toUpperCase();
   return `${lines} 行 · ${chars} 字符 · ${formatLabel} 格式`;
 });
 

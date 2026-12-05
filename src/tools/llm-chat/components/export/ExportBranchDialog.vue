@@ -83,6 +83,7 @@
           v-model:include-attachments="includeAttachments"
           v-model:include-errors="includeErrors"
           v-model:include-reasoning="includeReasoning"
+          v-model:convert-html-to-markdown="convertHtmlToMarkdown"
           v-model:use-context-pipeline="useContextPipeline"
           :preset-count="presetCount"
           v-model:range="exportRange"
@@ -191,7 +192,7 @@ const localVisible = computed({
 });
 
 // 导出格式
-const exportFormat = ref<"markdown" | "json" | "raw">("markdown");
+const exportFormat = ref<"markdown" | "text" | "json" | "raw">("markdown");
 
 const exportRoles = ref([...EXPORT_MESSAGE_ROLES]);
 
@@ -205,6 +206,7 @@ const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
 const includeReasoning = ref(true);
+const convertHtmlToMarkdown = ref(true);
 const useContextPipeline = ref(false);
 
 // 导出范围 [开始, 结束] (1-based)
@@ -339,6 +341,7 @@ watch(
     includeAttachments,
     includeErrors,
     includeReasoning,
+    convertHtmlToMarkdown,
     exportRange,
     useContextPipeline,
     () =>
@@ -412,6 +415,7 @@ watch(
           includeAttachments: includeAttachments.value,
           includeErrors: includeErrors.value,
           includeReasoning: includeReasoning.value,
+          convertHtmlToMarkdown: convertHtmlToMarkdown.value,
           range: [...exportRange.value],
           useContextPipeline: useContextPipeline.value,
         },
@@ -461,8 +465,18 @@ const handleExport = async () => {
   try {
     const prepared = preparedExport.value;
     if (!prepared) throw new Error("请等待预览生成后重试");
-    const fileExtension = exportFormat.value === "markdown" ? "md" : "json";
-    const filterName = exportFormat.value === "markdown" ? "Markdown" : "JSON";
+    const fileExtension =
+      exportFormat.value === "markdown"
+        ? "md"
+        : exportFormat.value === "text"
+          ? "txt"
+          : "json";
+    const filterName =
+      fileExtension === "txt"
+        ? "纯文本"
+        : fileExtension === "md"
+          ? "Markdown"
+          : "JSON";
 
     // 保存文件 (使用本地时间)
     const timestamp = formatDateTime(new Date(), "yyyy-MM-dd");

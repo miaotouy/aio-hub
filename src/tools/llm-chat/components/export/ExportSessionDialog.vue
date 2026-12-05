@@ -68,6 +68,7 @@
           v-model:include-attachments="includeAttachments"
           v-model:include-errors="includeErrors"
           v-model:include-reasoning="includeReasoning"
+          v-model:convert-html-to-markdown="convertHtmlToMarkdown"
           is-session
         />
 
@@ -146,7 +147,9 @@ const localVisible = computed({
 });
 
 // 导出格式
-const exportFormat = ref<"markdown" | "json" | "backup" | "raw">("markdown");
+const exportFormat = ref<"markdown" | "text" | "json" | "backup" | "raw">(
+  "markdown"
+);
 
 const exportRoles = ref([...EXPORT_MESSAGE_ROLES]);
 
@@ -158,6 +161,7 @@ const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
 const includeReasoning = ref(true);
+const convertHtmlToMarkdown = ref(true);
 
 const exporting = ref(false);
 const errorHandler = createModuleErrorHandler("LlmChat/ExportSessionDialog");
@@ -219,6 +223,7 @@ watch(
     includeAttachments,
     includeErrors,
     includeReasoning,
+    convertHtmlToMarkdown,
   ],
   async (_value, _previous, onCleanup) => {
     previewError.value = "";
@@ -264,6 +269,7 @@ watch(
           includeAttachments: includeAttachments.value,
           includeErrors: includeErrors.value,
           includeReasoning: includeReasoning.value,
+          convertHtmlToMarkdown: convertHtmlToMarkdown.value,
         },
         exportedAt: new Date().toISOString(),
         timezone: getAppTimezone(),
@@ -333,8 +339,12 @@ const handleExport = async () => {
     // 生成默认文件名 (使用本地时间)
     const timestamp = formatDateTime(new Date(), "yyyy-MM-dd");
 
-    const isJson = prepared.command.format !== "markdown";
-    const extension = isJson ? "json" : "md";
+    const extension =
+      prepared.command.format === "markdown"
+        ? "md"
+        : prepared.command.format === "text"
+          ? "txt"
+          : "json";
 
     // 对会话名称和时间戳分别清理并合并，确保万无一失
     const safeSessionName = sanitizeFilename(
@@ -347,7 +357,12 @@ const handleExport = async () => {
       defaultPath: defaultFileName,
       filters: [
         {
-          name: isJson ? "JSON 文件" : "Markdown 文件",
+          name:
+            extension === "txt"
+              ? "纯文本"
+              : extension === "md"
+                ? "Markdown 文件"
+                : "JSON 文件",
           extensions: [extension],
         },
       ],

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { summarizeContent } from "../../../../../../shared/content-transform";
 import {
   getMessageText,
   getMessageReasoning,
@@ -563,7 +564,7 @@ export function useFlowTreeGraph(
       return cached;
     }
 
-    const strippedContent = contentUtils.stripThinkingBlocks(content);
+    const strippedContent = summarizeContent(content, 150);
     const hasThinking = contentUtils.hasThinkingContent(
       content,
       reasoningContent
@@ -571,7 +572,7 @@ export function useFlowTreeGraph(
     const entry: DerivedContentCacheEntry = {
       content,
       reasoningContent,
-      contentPreview: contentUtils.truncateText(strippedContent, 150),
+      contentPreview: strippedContent,
       hasThinking,
       thinkingPreview: hasThinking
         ? contentUtils.extractThinkingPreview(content, reasoningContent)

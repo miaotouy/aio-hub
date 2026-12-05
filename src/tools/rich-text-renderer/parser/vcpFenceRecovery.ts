@@ -16,7 +16,7 @@ import {
   findVcpBlockBoundary,
   type FindVcpBlockBoundaryOptions,
   type VcpBlockBoundary,
-} from "@/utils/vcpBlockBoundary";
+} from "../../../utils/vcpBlockBoundary";
 
 const ESCAPE_FENCE_START = "「始ESCAPE」";
 const ESCAPE_FENCE_END = "「末ESCAPE」";

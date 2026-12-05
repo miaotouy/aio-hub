@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import { getMessageText } from "../../../shared/chat/content";
+import { summarizeContent } from "../../../shared/content-transform";
 import { DEFAULT_SETTINGS } from "../../../shared/chat/default-settings";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
@@ -103,9 +104,19 @@ export function isQuestion(message: ChatMessageNode) {
         origin.channel === "user_intervention"))
   );
 }
+const summaryCache = new WeakMap<
+  ChatMessageNode,
+  { source: string; limit: number; text: string }
+>();
 function messageLabel(message: ChatMessageNode, limit: number) {
+  const source = getMessageText(message);
+  let cached = summaryCache.get(message);
+  if (!cached || cached.source !== source || cached.limit !== limit) {
+    cached = { source, limit, text: summarizeContent(source, limit) };
+    summaryCache.set(message, cached);
+  }
   const label =
-    getMessageText(message).replace(/\s+/g, " ").trim() ||
+    cached.text ||
     message.attachments
       ?.map((a) => a.name)
       .filter(Boolean)

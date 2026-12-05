@@ -17,8 +17,8 @@ import {
   findToolResultRegion,
   findVcpRoleEnd,
   hideIncompleteVcpBatchStart,
-} from "@/utils/vcpToolBatch";
-import { restoreVcpEscapedLiterals } from "@/utils/vcpEscapedLiterals";
+} from "../../../utils/vcpToolBatch";
+import { restoreVcpEscapedLiterals } from "../../../utils/vcpEscapedLiterals";
 import { readCodeFenceOpening } from "./utils/code-fence";
 import {
   decodeMarkdownEntities,
@@ -50,7 +50,7 @@ function stickyMatch(
 
 // 预编译正则表达式（带 sticky 标志，提升匹配性能）
 const RE_HTML_TAG =
-  /<(\/?)([a-zA-Z][a-zA-Z0-9_-]*)\s*((?:"[^"]*"|'[^']*'|[^>/"'])*)\s*(\/?)\>/y;
+  /<(\/?)([a-zA-Z][a-zA-Z0-9_-]*)(?=[\s/>])\s*((?:"[^"]*"|'[^']*'|[^<>/"'])*)\s*(\/?)\>/y;
 const RE_MATHJAX_INLINE = /\\\((.*?)\\\)/y;
 const RE_ESCAPE_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const RE_AUTOLINK = /<((?:https?|ftps?|mailto):[^\s>]+)>/y;

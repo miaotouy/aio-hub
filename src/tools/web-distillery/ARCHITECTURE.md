@@ -353,6 +353,9 @@ HTML 输入
 
 ### 本地正文与文档结构
 
+- 格式转换实现在 `shared/content-transform/html.ts`，原 `shared/web-distillery/stages/converter.ts` 保留兼容导出。聊天混合内容与网页 HTML 共享序列化规则，网页正文选择、去噪和资源处理继续由六阶段流水线负责。
+- TXT 及 JSON 的正文文本通过 `transformHtmlElement()` 保留段落、列表、链接和表格行列；合并单元格按所在行列重复展开，单元格内换行以 `/` 表示。纯 HTML 的星号等文本保持字面语义。
+
 - 通用提取使用 `defuddle` 的浏览器入口，关闭异步站点抓取，复用已有获取到的 DOM。无有效正文或提取异常时，依次回退到 Readability 和原始 body。站点配方和聚合页规则保持更高优先级。
 - 从 generator 元数据识别 LibreOffice、OpenOffice 和 Microsoft Office/Word 导出文档，对这些文档关闭 Defuddle 的 HTML 标准化，保留脚注锚点。标题为空时使用 `h1`，Office 文档还会从开头的大字号段落拼接分行标题。脚本元数据保留最高优先级。
 - Markdown 转换保留段落与链接规则。含 `rowspan`、`colspan` 或嵌套表格的表格输出经 DOMPurify 白名单清理的 HTML，保留单元格顺序、合并关系和段落；简单表格继续输出 Markdown。命名脚注锚点以 HTML 锚点保留，预览渲染器需启用内联 HTML。

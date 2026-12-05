@@ -18,6 +18,8 @@
 
 系统采用分层架构设计，数据单向流动，从文本输入到视图渲染。
 
+同步解析实现位于 `core/ContentParser.ts`，支持通过可选端口注入异步分词；后台转换可直接使用同步入口。`core/CustomParser.ts` 负责注入窗口的 `tokenizerService`，沿用现有渲染侧 API。`shared/content-transform` 复用解析结果生成 Markdown、TXT 和可读摘要。
+
 ```mermaid
 graph TD
     Input[输入源] --> Preprocessor[预处理层]

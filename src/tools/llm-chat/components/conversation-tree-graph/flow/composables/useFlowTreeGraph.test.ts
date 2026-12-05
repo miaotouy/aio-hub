@@ -313,6 +313,26 @@ function mountGraph(
 
 // 防护单节点流式更新重新派生并替换整张图的节点、边和展示数据。
 describe("incremental node display updates", () => {
+  it("shows readable body and reasoning previews and keeps presentation stable for style edits", async () => {
+    const session = createSession();
+    const card = (style: string) =>
+      `<div style="${style}"><h2>卡片标题</h2><p>正文 &amp; 内容😀</p><button>继续</button></div>`;
+    session.nodes.reply.content = [
+      { id: "reasoning", type: "reasoning", text: "<p>**检查**布局</p>" },
+      ...textMessageParts(card("display:flex")),
+    ];
+    const { graph, updateNodeData } = mountGraph(session);
+    const data = graph.nodes.value.find((n) => n.id === "reply")!.data;
+    expect(data.contentPreview).toBe("卡片标题 正文 & 内容😀 继续");
+    expect(data.thinkingPreview).toBe("检查布局");
+    updateNodeData.mockClear();
+    session.nodes.reply.content = [
+      session.nodes.reply.content[0],
+      ...textMessageParts(card("display:grid")),
+    ];
+    await flushNodeUpdate();
+    expect(updateNodeData).not.toHaveBeenCalled();
+  });
   it("updates only the changed node and de-duplicates writes in one batch", async () => {
     const session = createSession();
     const { graph, updateNodeData } = mountGraph(session);

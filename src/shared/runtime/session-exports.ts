@@ -3,7 +3,8 @@
 import type { SessionReference } from "./session-transfers";
 import type { SessionReadingOptions } from "../chat/session-reading";
 export const SESSION_EXPORT_TOOL = "session-exports";
-export type SessionExportFormat = "markdown" | "json" | "raw" | "backup";
+export type SessionExportFormat =
+  "markdown" | "text" | "json" | "raw" | "backup";
 export interface SessionPreviewCommand {
   session: SessionReference;
   /** The chosen reading position is presentation state over the saved tree. */

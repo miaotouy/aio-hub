@@ -9,7 +9,7 @@ export interface BranchPreviewCommand {
   nodeId: string;
   presetAgent?: SessionReference;
   contextAgent?: SessionReference;
-  format: "markdown" | "json" | "raw";
+  format: "markdown" | "text" | "json" | "raw";
   options: Omit<BranchReadingOptions, "signal" | "processedMessages"> & {
     includePreset?: boolean;
   };

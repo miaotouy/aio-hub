@@ -55,7 +55,9 @@ function command(value: unknown): SessionPreviewCommand {
       (typeof value.activeLeafId !== "string" ||
         !value.activeLeafId ||
         value.activeLeafId.length > 256)) ||
-    !["markdown", "json", "raw", "backup"].includes(String(value.format)) ||
+    !["markdown", "text", "json", "raw", "backup"].includes(
+      String(value.format)
+    ) ||
     typeof value.exportedAt !== "string" ||
     value.exportedAt.length > 40 ||
     !Number.isFinite(Date.parse(value.exportedAt)) ||
@@ -89,6 +91,7 @@ function command(value: unknown): SessionPreviewCommand {
     "includeAttachments",
     "includeErrors",
     "includeReasoning",
+    "convertHtmlToMarkdown",
   ];
   if (
     Object.keys(options).some((k) => !["roles", ...flags].includes(k)) ||
@@ -199,7 +202,12 @@ export class SessionExports {
       content = await renderSessionMarkdownTree(
         saved.index,
         saved.detail,
-        input.options,
+        {
+          ...input.options,
+          readingFormat: input.format === "text" ? "text" : "markdown",
+          convertHtmlToMarkdown:
+            input.format === "text" || input.options.convertHtmlToMarkdown,
+        },
         {
           signal: context.signal,
           maxBytes: SESSION_BACKUP_MAX_BYTES,

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
+import { summarizeContent } from "../../../../../../shared/content-transform";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 
@@ -54,8 +55,7 @@ export function extractThinkingPreview(
 ): string | null {
   // 优先使用 API 返回的独立推理字段
   if (reasoningContent) {
-    const preview = reasoningContent.substring(0, 60).trim();
-    return preview + (reasoningContent.length > 60 ? "..." : "");
+    return summarizeContent(reasoningContent, 60, true);
   }
 
   // 从内容中提取思考块
@@ -63,8 +63,7 @@ export function extractThinkingPreview(
     const match = text.match(regex);
     if (match && match[1]) {
       const content = match[1].trim();
-      const preview = content.substring(0, 60).trim();
-      return preview + (content.length > 60 ? "..." : "");
+      return summarizeContent(content, 60, true);
     }
   }
 

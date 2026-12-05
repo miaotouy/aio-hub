@@ -94,7 +94,7 @@ function previewCommand(value: unknown): BranchPreviewCommand {
         ].includes(k)
     ) ||
     !isEntityId(value.nodeId) ||
-    !["markdown", "json", "raw"].includes(String(value.format)) ||
+    !["markdown", "text", "json", "raw"].includes(String(value.format)) ||
     typeof value.exportedAt !== "string" ||
     value.exportedAt.length > 40 ||
     !Number.isFinite(Date.parse(value.exportedAt)) ||
@@ -122,6 +122,7 @@ function previewCommand(value: unknown): BranchPreviewCommand {
     "includeAttachments",
     "includeErrors",
     "includeReasoning",
+    "convertHtmlToMarkdown",
     "useContextPipeline",
   ];
   const o = value.options;
@@ -320,6 +321,10 @@ export class BranchExports {
     });
     const options = {
       ...input.options,
+      readingFormat:
+        input.format === "text" ? ("text" as const) : ("markdown" as const),
+      convertHtmlToMarkdown:
+        input.format === "text" || input.options.convertHtmlToMarkdown,
       signal,
       processedMessages: pipeline?.finalMessages ?? [],
     };

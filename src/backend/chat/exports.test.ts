@@ -368,6 +368,48 @@ const branchArgs = (preview: BranchPreviewResult) => ({
   expectedDigest: preview.digest,
   destination: path.join(external, "branch.md"),
 });
+it("converts reading exports, saves the exact TXT preview and preserves raw exchange content", async () => {
+  const doc = document();
+  const source =
+    '<div style="padding:12px"><h2>卡片标题</h2><p>可读正文 &amp; 说明</p></div>\n\n```html\n<span>代码字面量</span>\n```';
+  doc.nodes.assistant.content = textMessageParts(source);
+  await saveDocument(doc);
+  for (const kind of ["session", "branch"] as const) {
+    const command =
+      kind === "session" ? await options() : await branchOptions();
+    const show = (input: typeof command) =>
+      kind === "session"
+        ? preview(input)
+        : branchPreview(input as BranchPreviewCommand);
+    const md = await show({
+      ...command,
+      options: { ...command.options, convertHtmlToMarkdown: true },
+    });
+    expect(md.content).toContain("## 卡片标题");
+    expect(md.content).toContain("```html\n");
+    const txt = await show({ ...command, format: "text" });
+    expect(txt.content).toMatch(/^\s*卡片标题$/m);
+    expect(txt.content).toContain("可读正文 & 说明");
+    expect(txt.content).toContain("<span>代码字面量</span>");
+    const args = {
+      previewId: txt.previewId,
+      expectedDigest: txt.digest,
+      destination: path.join(external, kind + ".txt"),
+    };
+    const accepted =
+      kind === "session" ? await submit(args) : await branchSubmit(args);
+    expect((await client().waitForTask(accepted.id)).status).toBe("completed");
+    expect(await fs.readFile(args.destination, "utf8")).toBe(txt.content);
+    const raw = await show({
+      ...command,
+      format: "raw",
+      options: { convertHtmlToMarkdown: true },
+    });
+    expect(JSON.parse(raw.content).detail.nodes.assistant.content).toEqual(
+      textMessageParts(source)
+    );
+  }
+});
 it("accepts reasoning selection over RPC for session and branch formats and preserves complete backups", async () => {
   const doc = document();
   doc.nodes.assistant.content.unshift({

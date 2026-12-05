@@ -1,6 +1,21 @@
 # 文本解析、提取与转换复用调研
 
-日期：2026-12-01。状态：调研完成，待实施。
+日期：2026-12-01。状态：TypeScript 实施完成（2026-12-05），Rust 性能评估留待后续。
+
+本轮范围：共享内容转换、会话/分支 Markdown 与 TXT 阅读导出、导航悬浮摘要及节点模式卡片正文/思考摘要、上下文 HTML 转换与 Web 蒸馏序列化。节点摘要先提取可读内容再截断，沿用节点图缓存和跳转行为。Rust 迁移仍作为后续性能评估候选。
+
+## 实施记录（2026-12-05）
+
+- `shared/content-transform` 已提供混合内容转 Markdown、结构化 TXT、纯 HTML DOM 序列化和摘要入口。Markdown 使用 Tokenizer 源码范围保留外围语法、代码、公式与严格协议；简单表格输出 GFM，合并或嵌套表格保留安全 HTML，TXT 按行列展开合并值。
+- 同步解析移至 `ContentParser`，`CustomParser` 继续装配窗口 Worker 服务。后台使用同步入口时沿用同一解析实现。
+- 会话与分支导出增加 TXT，Markdown 默认启用“HTML 转 Markdown”，可切回原文。消息内容在会话树缩进或分支排版前转换为目标阅读格式；思考保持有序位置，跨代码围栏时维护围栏边界。处理后的 Payload 阅读输出使用对应名称。预览与保存沿用后台冻结内容流程。
+- 消息导航和节点卡片正文、思考均接入可读摘要，先清理再截断，保留原有内容缓存、附件回退和跳转行为。
+- 上下文加载器改用共享转换，保留最近消息、独立 reasoning、原生回传状态和旧思考标签的资格边界。缓存保存纯转换结果，每次按当前目标模型的 tokenizer 比较，token 减少时采用。
+- 蒸馏 Converter 移入共享目录，原入口兼容导出。Markdown 沿用已有表格和锚点规则，TXT 与 JSON 的正文文本使用结构序列化；网页提取六阶段保持原有职责。
+
+交付边界：输出为字符串，媒体保留名称与原引用。损失说明数组、附件打包及 Rust 迁移作为后续候选。新增依赖为零。下文的“当前实现”、样本缺口与建议保留 2026-12-01 调研时的基线语境，现状以上述实施记录和源码为准。
+
+验证：8 份相关测试文件共 107 项通过，后台导出 RPC 的 15 项测试通过，解析器、分词服务与 VCP 角色解析的 91 项现有测试通过；类型检查与 Vite 生产构建通过。独立 Electron 窗口已走查节点正文/思考、导航悬浮摘要、会话与分支 TXT 预览，以及 Markdown 原文开关；页面诊断无异常。预览与保存一致性由后台 RPC 测试覆盖。记录与临时样例位于 `.tmp/text-conversion-implementation/`。
 
 ## 结论
 
@@ -186,7 +201,7 @@ JSON、Raw、备份 JSON 继续履行结构化交换和备份契约。真实 Pay
 3. Web 蒸馏仅替换 Converter 和文本序列化部分，保留配方、Defuddle/Readability 及六阶段职责，单独比较文章和 Office 文档效果。
 4. 相同语料下再评估 Rust HTML 转换与批处理入口。前端流式渲染迁移另行评估。
 
-本轮只新增调研与效果记录；产品代码和依赖声明保持当前状态。临时 JS/Rust 原型、Cargo 文件、结果 JSON 和外部资料快照保存在已忽略的 `.tmp/text-conversion-investigation/`。调研范围在此收口，未创建提交。
+2026-12-01 调研阶段只新增调研与效果记录。临时 JS/Rust 原型、Cargo 文件、结果 JSON 和外部资料快照保存在已忽略的 `.tmp/text-conversion-investigation/`；2026-12-05 已按实施记录完成产品接入，当前范围在此收口。
 
 后续实施的回归验证重点是：代码字面量与混合 Markdown 保留、表格行列关系、reasoning 顺序、上下文资格判断、导出预览与保存一致性，以及导航摘要先提取正文再截断。优先扩展已有相关用例；界面变更按项目要求进行类型检查、Vite 构建和真实界面走查。
 
@@ -197,4 +212,4 @@ JSON、Raw、备份 JSON 继续履行结构化交换和备份契约。真实 Pay
 - 现有契约参考：[Markdown 语法契约](../../src/tools/rich-text-renderer/docs/markdown-syntax-contract.md)、[上下文会话加载器](../../src/tools/llm-chat/docs/architecture/context-processors/session-loader.md)、[Web 蒸馏架构](../../src/tools/web-distillery/ARCHITECTURE.md)。
 - 库资料：本机 `node_modules/turndown/README.md`、`node_modules/defuddle/package.json`；`htmd 0.7.0` 的官方 README、`options.rs` 与表格处理源码。官方源为 [Turndown](https://github.com/mixmark-io/turndown)、[Defuddle](https://github.com/kepano/defuddle)、[htmd v0.7.0](https://github.com/letmutex/htmd/tree/v0.7.0)。
 - Context7 CLI 查询返回 `fetch failed`；官方 htmd 固定版本 README 经本地代理读取成功，比较以已安装/锁定版本源码和实际输出为准。
-- 全部样本为自编内容，未读取真实聊天记录或凭据。语义判断来自输出审阅和源码核对，未开展真实窗口 UI 或外部阅读器视觉验收；本轮没有产品代码改动，未运行全仓构建。
+- 调研样本为自编内容，语义判断来自输出审阅和源码核对。2026-12-05 的实施验证另使用人工会话，在独立 Electron 窗口走查节点卡片、导航与导出预览；外部 Markdown 阅读器视觉验收留待后续。

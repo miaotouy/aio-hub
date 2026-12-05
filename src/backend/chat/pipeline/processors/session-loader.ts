@@ -20,7 +20,8 @@ import {
   replaceMessageText,
 } from "../../../../shared/chat/content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
-import TurndownService from "turndown";
+import { transformContent } from "../../../../shared/content-transform";
+import type { ContextTokenPorts } from "../../../../shared/chat/pipeline/ports";
 import {
   agentImageUnavailable,
   isAgentImageDelivery,
@@ -51,7 +52,12 @@ import {
 import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
-export function createSessionLoader({ logger }: { logger: ContextLogger }) {
+export function createSessionLoader({
+  logger,
+  getContextTokenCalculator,
+}: { logger: ContextLogger } & Partial<
+  Pick<ContextTokenPorts, "getContextTokenCalculator">
+>) {
   // Cache only pure conversion output; per-message metadata and attachments remain fresh.
   const htmlConversionCache = new Map<
     string,
@@ -76,92 +82,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
     cachedHtmlChars += chars;
   }
 
-  function createContextTurndownService(): TurndownService {
-    const turndownService = new TurndownService({
-      headingStyle: "atx",
-      codeBlockStyle: "fenced",
-      emDelimiter: "*",
-    });
-    // 保持某些可能对模型理解有帮助的标签
-    turndownService.keep(["del", "ins", "sub", "sup"]);
-
-    // 完全禁用 Markdown 转义：这些内容是给 AI 消费的上下文，不需要防止 Markdown 误解析
-    // turndown 默认会把 * _ [ ] 等字符都加反斜杠（如 **text** → \*\*text\*\*），
-    // 这在 AI 场景下纯粹浪费 token，直接返回原字符串即可
-    turndownService.escape = (str: string) => str;
-    return turndownService;
-  }
-
-  /** 默认需要保护的思考块标签名（当 agent 未配置时使用） */
   const DEFAULT_THINK_TAG_NAMES = ["think", "guguthink"];
-
-  /**
-   * 保护思考块不被 HTML→Markdown 转换破坏。
-   *
-   * 将 `<think>...</think>` 等思考块替换为唯一占位符，
-   * 返回替换后的字符串和一个还原函数。
-   * 同时处理未闭合的思考块（流式中断场景）。
-   */
-  function protectThinkBlocks(
-    content: string,
-    thinkTagNames: string[]
-  ): { text: string; restore: (s: string) => string } {
-    if (thinkTagNames.length === 0) {
-      return { text: content, restore: (s) => s };
-    }
-
-    const placeholders: Array<{ placeholder: string; original: string }> = [];
-    let result = content;
-
-    // 构建匹配正则：匹配闭合的 <tag>...</tag> 和未闭合的 <tag>...（到字符串末尾）
-    const tagPattern = thinkTagNames
-      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join("|");
-    // 先匹配闭合标签，再匹配未闭合标签（贪心到末尾）
-    const regex = new RegExp(
-      `<(${tagPattern})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>|<(${tagPattern})(\\s[^>]*)?>([\\s\\S]*)$`,
-      "gi"
-    );
-
-    result = result.replace(regex, (match) => {
-      const id = `__THINK_BLOCK_${placeholders.length}_${Date.now()}__`;
-      placeholders.push({ placeholder: id, original: match });
-      return id;
-    });
-
-    const restore = (s: string): string => {
-      let restored = s;
-      for (const { placeholder, original } of placeholders) {
-        restored = restored.replace(placeholder, original);
-      }
-      return restored;
-    };
-
-    return { text: result, restore };
-  }
-
-  /**
-   * 对 turndown 输出的 Markdown 进行后处理，清理结构问题以节约 token。
-   * - 合并连续空行为单个空行
-   * - 移除 HTML 注释
-   * - 清理行尾多余空白
-   * - 移除残留的空链接/空图片标签
-   */
-  function postProcessMarkdown(md: string): string {
-    return (
-      md
-        // 移除 HTML 注释 <!-- ... -->
-        .replace(/<!--[\s\S]*?-->/g, "")
-        // 移除残留的空链接 []() 和空图片 ![]()
-        .replace(/!?\[]\(\s*\)/g, "")
-        // 清理行尾空白（保留换行本身）
-        .replace(/[ \t]+$/gm, "")
-        // 合并 3 个及以上连续换行为 2 个（即一个空行）
-        .replace(/\n{3,}/g, "\n\n")
-        // 去除首尾多余空白
-        .trim()
-    );
-  }
 
   /**
    * 从会话的树状结构中提取指定终点所在分支的线性历史记录。
@@ -233,7 +154,6 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
       const convertToolRoleToUser =
         context.agentConfig?.toolCallConfig?.convertToolRoleToUser ?? true;
 
-      let turndownService: TurndownService | null = null;
       // 收集需要保护的思考块标签名
       let thinkTagNames: string[] = [];
       if (convertHtmlToMd) {
@@ -360,35 +280,36 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
         ) {
           const cacheKey = thinkTagKey + "\0" + finalContent;
           const cached = htmlConversionCache.get(cacheKey);
-          if (cached) {
-            htmlConversionCache.delete(cacheKey);
-            htmlConversionCache.set(cacheKey, cached);
-            finalContent = cached.content;
-          } else {
-            try {
-              turndownService ??= createContextTurndownService();
-              const converted = transformVcpTextOutsideBatches(
+          try {
+            let converted = cached?.content;
+            if (converted === undefined) {
+              converted = transformVcpTextOutsideBatches(
                 finalContent,
-                (outside) => {
-                  const { text: safeContent, restore } = protectThinkBlocks(
-                    outside,
-                    thinkTagNames
-                  );
-                  return restore(
-                    postProcessMarkdown(turndownService!.turndown(safeContent))
-                  );
-                }
+                (outside) =>
+                  transformContent(outside, {
+                    format: "markdown",
+                    purpose: "context",
+                    thinkTagNames,
+                  }).trim()
               );
-              finalContent =
-                converted +
-                "\n[note: this message was converted from HTML to Markdown for context compression]";
-              rememberConvertedHtml(cacheKey, finalContent);
-            } catch (e) {
-              logger.warn("HTML 转 Markdown 失败", {
-                error: e,
-                nodeId: node.id,
-              });
+              rememberConvertedHtml(cacheKey, converted);
+            } else {
+              htmlConversionCache.delete(cacheKey);
+              htmlConversionCache.set(cacheKey, cached!);
             }
+            if (converted !== finalContent && getContextTokenCalculator) {
+              const calculator = getContextTokenCalculator(context);
+              const modelId = context.agentConfig.modelId || "";
+              const [before, after] = await Promise.all([
+                calculator.calculateTokens(finalContent, modelId),
+                calculator.calculateTokens(converted, modelId),
+              ]);
+              context.signal?.throwIfAborted();
+              if (after.count < before.count) finalContent = converted;
+            }
+          } catch (error) {
+            context.signal?.throwIfAborted();
+            logger.warn("HTML 转 Markdown 失败", { error, nodeId: node.id });
           }
         }
 

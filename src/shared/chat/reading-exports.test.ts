@@ -565,6 +565,39 @@ it("applies the reasoning preference to pipeline text and structured content", a
   }
 });
 
+it("converts pipeline reading content while preserving interleaved reasoning", async () => {
+  const markdown = await branchReader().exportBranchAsMarkdown(
+    index,
+    roleDetail,
+    "message-4",
+    false,
+    [],
+    {
+      convertHtmlToMarkdown: true,
+      useContextPipeline: true,
+      processedMessages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "<div>Before" },
+            { type: "reasoning", text: "<p>Thought</p>" },
+            { type: "text", text: "After</div>" },
+          ],
+        },
+        {
+          role: "assistant",
+          content: "<p>Answer</p>",
+          reasoningContent: "<p>Field thought</p>",
+        },
+      ],
+    }
+  );
+  expect(markdown.indexOf("Before")).toBeLessThan(markdown.indexOf("Thought"));
+  expect(markdown.indexOf("Thought")).toBeLessThan(markdown.indexOf("After"));
+  expect(markdown).toContain("**思考**\n\nField thought");
+  expect(markdown).toContain("Answer");
+});
+
 it("uses visible message numbering after compression for the selector and reading exports", async () => {
   const conversation = structuredClone(roleDetail);
   conversation.nodes["message-3"].metadata = {

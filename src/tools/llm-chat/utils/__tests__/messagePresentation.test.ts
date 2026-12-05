@@ -38,6 +38,22 @@ function conversation() {
   ];
 }
 describe("message presentation", () => {
+  it("uses readable HTML and Markdown summaries, updates edits and falls back to attachments", () => {
+    const message = node("reply", "assistant", null);
+    const label = () =>
+      projectMessagePresentation([message], false).navigationPoints[0].label;
+    message.content = textMessageParts(
+      `<div style="${"padding:12px;".repeat(40)}"><h2>卡片标题</h2><p>正文 &amp; 说明</p><script>hidden()</script></div>`
+    );
+    expect(label()).toBe("卡片标题 正文 & 说明");
+    message.content = textMessageParts("**更新**：`<div>示例</div>`");
+    expect(label()).toBe("更新：<div>示例</div>");
+    message.content = textMessageParts("<style>.x{}</style>");
+    message.attachments = [
+      { name: "参考.pdf" },
+    ] as ChatMessageNode["attachments"];
+    expect(label()).toBe("参考.pdf");
+  });
   it("groups legacy VCP segments using the request actor while preserving explicit identity boundaries", () => {
     const messages = conversation().slice(1, 4);
     for (const message of messages) {

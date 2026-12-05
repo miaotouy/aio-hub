@@ -156,7 +156,7 @@ export class ChatPipelineRuntime {
           },
         };
         const processors = createContextProcessors({
-          sessionLoader: { logger },
+          sessionLoader: tokenPorts,
           regexProcessor: { logger },
           worldbookProcessor: { logger },
           variableProcessor: { logger },

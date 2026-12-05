@@ -1329,7 +1329,7 @@ const charCount = computed(
     ) +
     attachmentCharCount.value
 );
-reportMessageCharacterCount(() => props.message.id, charCount);
+reportMessageCharacterCount(() => props.message, charCount);
 </script>
 
 <template>

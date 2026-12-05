@@ -32,6 +32,11 @@ export interface PipelineAttachment {
   mimeType: string;
   size?: number;
   metadata?: AssetMetadata;
+  /** 本次图片处理结果，尺寸来自实际解码后的输入与输出。 */
+  imageAnalysis?: {
+    original: { width: number; height: number; size: number };
+    sent: Array<{ width: number; height: number; size: number }>;
+  };
   toolAssetMedia?: true;
   agentImageResult?: LocalMediaReference["agentImageResult"];
   source: AttachmentSource;

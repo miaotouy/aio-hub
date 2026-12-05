@@ -53,6 +53,7 @@
 ### 3.1 CSS 原生虚拟渲染 (CSS Native Virtual Rendering)
 
 - **物理槽位与过程**：紧凑模式由 [`messageProcesses.ts`](../../utils/messageProcesses.ts) 在身份分组上派生消息、L2 连续步骤组和 L3 整轮入口；每个物理槽位对应一个直接挂载的 `.message-slot`，背景网格使用相同槽位计数。步骤组内的源消息沿用原组件，整组共用外层测高与阅读范围。展开的 L2 限高 `min(400px, 50vh)`，运行中跟随最新步骤，上翻暂停、回到底部恢复。正常完成默认收起过程，最终回复、完整产物卡片和异常入口留在外层。生成归属、旧会话降级和实机记录见[过程折叠实施记录](../Plan/turn-process-collapse-investigation.md#8-首期实现与验证记录)。
+- **过程区内部挂载**：[`MessageProcessRows.vue`](../../components/message/MessageProcessRows.vue) 为每个内部步骤保留轻量高度占位；共享的 IntersectionObserver 以 `.process-viewport` 为根，挂载视口上下各 200px 内的消息内容与工具栏，离开后回收，ResizeObserver 保留实测高度。经指针、键盘或右键交互的步骤保留到整组卸载，文字选区和焦点也保留对应内容。活动步骤及运行中组尾及时挂载，收起运行中过程时继续维持外部停止入口。消息定位可先找到屏外占位，再滚入内部阅读范围。外层阅读区继续负责整条消息；源码字数统计直接随消息数据更新，附件字数由正文上报。实现与采样见[过程区性能优化记录](../Plan/compact-process-viewport-performance.md)。
 - **消息级跳过渲染**: [MessageList.vue](../../components/message/MessageList.vue) 通过 [`useMessageHeights`](../../composables/ui/useMessageHeights.ts) 为普通、工具调用和压缩消息管理整行排版。整行与正文共用 `useMessageReadingArea` 的阅读范围：阅读区及上下 600px 缓冲内使用 `content-visibility: visible`，屏外使用 `hidden` 并保留占位高度；独立使用且未提供共享阅读区时沿用 `auto`。占位高度依次取匹配当前内容与布局的实测缓存、Pretext 普通段落估值、500px 兜底。富文本渲染器内部保持块级跳过渲染关闭。
 - **消息操作栏**: 普通消息和工具调用的操作栏随同一阅读范围和键盘焦点挂载，末尾消息始终可用。离开范围后，打开的菜单、对话框和进行中的操作保留到交互结束。选中文本只扩大正文阅读范围；高级数据编辑器在打开时创建。
 - **正文首次挂载**: 已完成的普通文本消息首次进入阅读范围或跨行选区时挂载正文，之后保留宿主。生成、编辑、翻译、附件和内嵌媒体继续及时挂载；截图使用完整正文。选区仅唤醒相交的消息行。紧凑布局中，分组字数在正文挂载前即可从静态文本计算。

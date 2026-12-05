@@ -2,10 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Layers, Loader2 } from "lucide-vue-next";
 import type { MessageProcessSlot } from "../../utils/messageProcesses";
+import { provideProcessStepViewport } from "../../composables/ui/useProcessStepViewport";
 
 const props = defineProps<{ process: MessageProcessSlot }>();
 const emit = defineEmits<{ toggle: [element: HTMLElement] }>();
 const viewport = ref<HTMLElement>();
+provideProcessStepViewport(viewport);
 const content = ref<HTMLElement>();
 const following = ref(false);
 const top = ref(false);

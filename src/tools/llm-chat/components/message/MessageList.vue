@@ -57,6 +57,7 @@ import { useContextCompressor } from "../../composables/features/useContextCompr
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import MessageRow from "./MessageRow.vue";
 import MessageProcess from "./MessageProcess.vue";
+import MessageProcessRows from "./MessageProcessRows.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 import { foldMessageNavigation } from "../../utils/messagePresentation";
@@ -464,12 +465,14 @@ const scrollToMessageId = async (id: string) => {
   if (getMessageSlot(id)) {
     navigateToMessage({ id, offset: MESSAGE_NAVIGATION_OFFSET });
     const step = getMessageSlot(id)?.querySelector<HTMLElement>(
-      `.process-step[data-message-id="${CSS.escape(id)}"]`
+      `.process-step-shell[data-message-id="${CSS.escape(id)}"]`
     );
     const viewport = step?.closest<HTMLElement>(".process-viewport");
     if (step && viewport) {
       viewport.scrollTop +=
-        step.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        step.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top -
+        24;
     }
     readingArea.refresh();
   }
@@ -781,7 +784,19 @@ interface ListEmits {
 }
 const emit = defineEmits<ListEmits>();
 
+const actionCache = new WeakMap<
+  ChatMessageNode,
+  ReturnType<typeof createMessageActions>
+>();
 function messageActions(msg: ChatMessageNode) {
+  let actions = actionCache.get(msg);
+  if (!actions) {
+    actions = createMessageActions(msg);
+    actionCache.set(msg, actions);
+  }
+  return actions;
+}
+function createMessageActions(msg: ChatMessageNode) {
   type RequestOptions = Parameters<typeof store.regenerateFromNode>[1];
   return {
     delete: () => guardedStore.deleteMessage(msg.id, scopedSessionId.value),
@@ -886,6 +901,23 @@ function messageActions(msg: ChatMessageNode) {
   };
 }
 
+const embeddedRows = new WeakMap<
+  MessagePresentationRow,
+  MessagePresentationRow[]
+>();
+function embeddedRow(row: MessagePresentationRow, last: boolean) {
+  let variants = embeddedRows.get(row);
+  if (!variants) {
+    variants = [false, true].map((tail) => ({
+      ...row,
+      first: false,
+      last: tail,
+      grouped: true,
+    }));
+    embeddedRows.set(row, variants);
+  }
+  return variants[Number(last)];
+}
 function rowProps(
   message: ChatMessageNode,
   row: MessagePresentationRow,
@@ -914,9 +946,7 @@ function rowProps(
     showAvatar: showAvatar.value,
     hideHeaderAvatar: shouldHideHeaderAvatar.value,
     outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
-    presentation: embedded
-      ? { ...row, first: false, last, grouped: true }
-      : row,
+    presentation: embedded ? embeddedRow(row, last) : row,
     group,
     characterCounts,
     actions: messageActions(message),
@@ -1068,24 +1098,14 @@ defineExpose({
                 :process="slot"
                 @toggle="toggleProcess(slot, $event)"
               >
-                <MessageRow
-                  v-for="member in slot.members"
-                  :key="member.id"
-                  v-bind="
-                    rowProps(
-                      member,
-                      presentation.sourceRows.get(member.id)!,
-                      presentation.groupById.get(slot.groupId)!,
-                      true,
-                      presentation.rows.get(slot.id)!.last &&
-                        member === slot.members[slot.members.length - 1]
-                    )
-                  "
-                  :toolbar-host="
-                    member === slot.members[slot.members.length - 1]
-                      ? toolbarTarget
-                      : undefined
-                  "
+                <MessageProcessRows
+                  :process="slot"
+                  :rows="presentation.sourceRows"
+                  :group="presentation.groupById.get(slot.groupId)!"
+                  :last="presentation.rows.get(slot.id)!.last"
+                  :screenshot-mode="screenshotMode"
+                  :toolbar-target="toolbarTarget"
+                  :row-props="rowProps"
                   @select-segment="selectedSegment = $event"
                 />
               </MessageProcess>

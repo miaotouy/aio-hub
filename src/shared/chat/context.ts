@@ -239,6 +239,7 @@ export interface ContextPreviewData {
       type: string;
       mimeType: string;
       size?: number;
+      imageAnalysis?: PipelineAttachment["imageAnalysis"];
       tokenCount?: number;
       isEstimated: boolean;
       error?: string;
@@ -280,6 +281,7 @@ export interface ContextPreviewData {
       importStatus?: Asset["importStatus"];
       originalPath?: string;
       size: number;
+      imageAnalysis?: PipelineAttachment["imageAnalysis"];
       tokenCount?: number;
       isEstimated: boolean;
       metadata?: AssetMetadata;

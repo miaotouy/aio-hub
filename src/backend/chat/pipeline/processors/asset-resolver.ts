@@ -43,6 +43,14 @@ type RunAttachmentStage = <T>(
   stage: string,
   operation: () => T | Promise<T>
 ) => Promise<T>;
+type ImageDimensions = NonNullable<
+  PipelineAttachment["imageAnalysis"]
+>["original"];
+interface ProcessedImage {
+  content: LlmMessageContent;
+  original: ImageDimensions;
+  sent: ImageDimensions;
+}
 
 class InlineMediaSizeError extends ContextDependencyError {}
 
@@ -94,8 +102,9 @@ export function createAssetResolver({
     context: PipelineContext,
     reserve: ReserveInlineMedia,
     run: RunAttachmentStage
-  ): Promise<LlmMessageContent[]> {
+  ): Promise<ProcessedImage[]> {
     let imageBuffer: ArrayBuffer = buffer;
+    const originalSize = buffer.byteLength;
 
     // 验证图片是否有效（防止损坏的图片或不支持的格式如 wmf/emf 穿透到上游 API 导致 400 报错）
     const dims = await run("图片解码", () => getImageDimensions(imageBuffer));
@@ -172,11 +181,30 @@ export function createAssetResolver({
       }
     }
 
-    reserve(encodedMediaBytes(imageBuffer.byteLength));
+    const sentSize = imageBuffer.byteLength;
+    const sentDimensions =
+      imageBuffer === buffer
+        ? dims
+        : await run("图片尺寸读取", () => getImageDimensions(imageBuffer));
+    reserve(encodedMediaBytes(sentSize));
     const finalBase64 = await run("Base64 编码", () =>
       convertArrayBufferToBase64(imageBuffer)
     );
-    return [{ type: "image", imageBase64: finalBase64 }];
+    return [
+      {
+        content: { type: "image", imageBase64: finalBase64 },
+        original: {
+          width: dims.width,
+          height: dims.height,
+          size: originalSize,
+        },
+        sent: {
+          width: sentDimensions.width,
+          height: sentDimensions.height,
+          size: sentSize,
+        },
+      },
+    ];
   }
 
   /**
@@ -397,13 +425,42 @@ export function createAssetResolver({
             let parts: LlmMessageContent[] = [];
 
             switch (asset.type) {
-              case "image":
-                parts = await run("图片切片", () =>
+              case "image": {
+                const images = await run("图片切片", () =>
                   processImageSlices(asset, buffer, context, (slice) =>
                     processImageAsset(asset, slice, context, reserve, run)
                   )
                 );
+                if (images.length) {
+                  const original =
+                    images.length === 1
+                      ? images[0].original
+                      : {
+                          ...(await run("原图尺寸读取", () =>
+                            getImageDimensions(buffer)
+                          )),
+                          size: buffer.byteLength,
+                        };
+                  // 替换管道副本，避免修改消息或资产库持有的附件对象。
+                  msg._attachments = msg._attachments?.map((item) =>
+                    item === asset
+                      ? {
+                          ...asset,
+                          imageAnalysis: {
+                            original: {
+                              width: original.width,
+                              height: original.height,
+                              size: original.size,
+                            },
+                            sent: images.map((image) => image.sent),
+                          },
+                        }
+                      : item
+                  );
+                }
+                parts = images.map((image) => image.content);
                 break;
+              }
               case "document":
                 parts = await run("文档处理", () =>
                   processDocumentAsset(asset, buffer, context, reserve, run)

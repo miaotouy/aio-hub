@@ -517,11 +517,11 @@ it("sends ordered slices through model safety resizing and Agent compression, pr
       { startY: 3000, endY: 6000 },
     ],
   });
-  vi.mocked(getImageDimensions).mockResolvedValue({
+  vi.mocked(getImageDimensions).mockImplementation(async (buffer) => ({
     width: 1000,
-    height: 3000,
+    height: buffer === original ? 6000 : 3000,
     byteLength: 1,
-  });
+  }));
   vi.mocked(resizeImage)
     .mockClear()
     .mockImplementation(async (buffer) => buffer);
@@ -555,8 +555,81 @@ it("sends ordered slices through model safety resizing and Agent compression, pr
         ],
       ])
     );
-    expect(ctx.messages[0]._attachments).toEqual([attachment]);
+    expect(ctx.messages[0]._attachments).toEqual([
+      {
+        ...attachment,
+        imageAnalysis: {
+          original: { width: 1000, height: 6000, size: 4 },
+          sent: [
+            { width: 1000, height: 3000, size: 2 },
+            { width: 1000, height: 3000, size: 3 },
+          ],
+        },
+      },
+    ]);
+    expect(attachment.imageAnalysis).toBeUndefined();
   } finally {
     spy.mockRestore();
   }
 });
+
+it.each([false, true])(
+  "reports actual image dimensions after resizing, compression failure=%s",
+  async (compressionFails) => {
+    const original = new ArrayBuffer(12);
+    const safe = new ArrayBuffer(8);
+    const compressed = new ArrayBuffer(3);
+    const ctx = context([
+      { role: "user", content: "read", _attachments: [attachment] },
+    ]);
+    ctx.settings.requestSettings.longImageSlicing = {
+      ...ctx.settings.requestSettings.longImageSlicing,
+      enabled: false,
+    };
+    Object.assign(ctx.capabilities!, { maxImageDimension: 2048 });
+    ctx.agentConfig.parameters = {
+      imageCompression: {
+        enabled: true,
+        maxDimension: 1024,
+        format: "jpeg",
+        quality: 0.8,
+      },
+    };
+    vi.mocked(getAttachmentBuffer).mockResolvedValue(original);
+    vi.mocked(getImageDimensions).mockImplementation(async (buffer) => ({
+      ...(buffer === original
+        ? { width: 4000, height: 3000 }
+        : buffer === safe
+          ? { width: 2048, height: 1536 }
+          : { width: 1001, height: 751 }),
+      byteLength: buffer.byteLength,
+    }));
+    vi.mocked(resizeImage).mockImplementation(async (buffer) => {
+      if (buffer === original) return safe;
+      if (compressionFails) throw new Error("encoder failed");
+      return compressed;
+    });
+    vi.mocked(convertArrayBufferToBase64).mockImplementation(async (buffer) => {
+      const bytes = buffer.byteLength;
+      // 浏览器编码 Worker 会转移 ArrayBuffer 所有权。
+      structuredClone(buffer, { transfer: [buffer] });
+      return `encoded-${bytes}`;
+    });
+
+    await assetResolver.execute(ctx);
+
+    expect(ctx.messages[0]._attachments?.[0].imageAnalysis).toEqual({
+      original: { width: 4000, height: 3000, size: 12 },
+      sent: [
+        compressionFails
+          ? { width: 2048, height: 1536, size: 8 }
+          : { width: 1001, height: 751, size: 3 },
+      ],
+    });
+    expect(ctx.messages[0].content).toEqual([
+      { type: "text", text: "read" },
+      { type: "image", imageBase64: `encoded-${compressionFails ? 8 : 3}` },
+    ]);
+    expect(attachment.imageAnalysis).toBeUndefined();
+  }
+);

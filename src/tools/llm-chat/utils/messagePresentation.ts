@@ -64,7 +64,12 @@ function actorKey(message: ChatMessageNode, responseActor?: ChatMessageNode) {
     o?.parentTaskId,
   ]);
 }
-function ownsTool(group: MessagePresentationGroup, tool: ChatMessageNode) {
+function ownsTool(
+  group: MessagePresentationGroup,
+  tool: ChatMessageNode,
+  requests: ReadonlySet<string>,
+  responses: ReadonlyMap<string, ChatMessageNode>
+) {
   const m = tool.metadata;
   if (m?.knowledgeReferenceRequestId) return false;
   const o = m?.origin;
@@ -74,14 +79,9 @@ function ownsTool(group: MessagePresentationGroup, tool: ChatMessageNode) {
     m?.toolCall?.requestId,
     ...(m?.toolCalls ?? []).map((t) => t.requestId),
   ].filter(Boolean);
-  return group.members.some(
-    (member) =>
-      member.role === "assistant" &&
-      ((!!m?.vcpResponse?.requestId &&
-        member.metadata?.vcpResponse?.requestId === m.vcpResponse.requestId) ||
-        (member.metadata?.toolCallsRequested ?? []).some((call) =>
-          ids.includes(call.requestId)
-        ))
+  return (
+    (!!m?.vcpResponse?.requestId && responses.has(m.vcpResponse.requestId)) ||
+    ids.some((id) => requests.has(id!))
   );
 }
 function isQuestion(message: ChatMessageNode) {
@@ -134,6 +134,10 @@ export function projectMessagePresentation(
   previewLength = DEFAULT_SETTINGS.uiPreferences.navigatorPreviewLength
 ) {
   const groups: MessagePresentationGroup[] = [];
+  // Index only the current identity group; long tool loops otherwise scan all
+  // preceding steps again for every tool result and VCP continuation.
+  const requests = new Set<string>();
+  const responses = new Map<string, ChatMessageNode>();
   for (const message of messages) {
     const previous = groups[groups.length - 1];
     const last = previous?.members[previous.members.length - 1];
@@ -141,12 +145,7 @@ export function projectMessagePresentation(
     if (compact && previous && last && !boundary(message) && !boundary(last)) {
       if (message.role === "assistant" && previous.actor.role === "assistant") {
         const responseActor = message.metadata?.vcpResponse?.requestId
-          ? previous.members.find(
-              (member) =>
-                member.role === "assistant" &&
-                member.metadata?.vcpResponse?.requestId ===
-                  message.metadata!.vcpResponse!.requestId
-            )
+          ? responses.get(message.metadata.vcpResponse.requestId)
           : undefined;
         join =
           message.parentId === last.id &&
@@ -158,7 +157,7 @@ export function projectMessagePresentation(
         join =
           joinTools &&
           message.parentId === last.id &&
-          ownsTool(previous, message);
+          ownsTool(previous, message, requests, responses);
       } else if (message.role === "user" && last.role === "user") {
         join =
           isQuestion(message) &&
@@ -170,7 +169,18 @@ export function projectMessagePresentation(
       }
     }
     if (join) previous!.members.push(message);
-    else groups.push({ id: message.id, actor: message, members: [message] });
+    else {
+      groups.push({ id: message.id, actor: message, members: [message] });
+      requests.clear();
+      responses.clear();
+    }
+    if (message.role === "assistant") {
+      for (const call of message.metadata?.toolCallsRequested ?? [])
+        requests.add(call.requestId);
+      const responseId = message.metadata?.vcpResponse?.requestId;
+      if (responseId && !responses.has(responseId))
+        responses.set(responseId, message);
+    }
   }
   const rows = new Map<string, MessagePresentationRow>();
   const groupById = new Map(groups.map((group) => [group.id, group]));

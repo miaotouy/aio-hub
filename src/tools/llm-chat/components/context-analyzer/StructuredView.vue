@@ -740,27 +740,61 @@
           >
             {{ getDisplayContent(msg.content) }}
           </div>
-          <!-- 附件分析（仅会话历史消息有） -->
+          <!-- 附件分析 -->
           <div
             v-if="msg.attachments && msg.attachments.length > 0"
             class="attachments-section"
           >
             <div class="attachments-title">附件分析</div>
             <div class="attachments-grid">
-              <AttachmentCard
+              <div
                 v-for="(att, attIndex) in msg.attachments"
                 :key="attIndex"
-                :asset="castToAsset(att)"
-                :all-assets="castToAssetArray(msg.attachments)"
-                :token-count="att.tokenCount"
-                :token-estimated="att.isEstimated"
-                :token-error="att.error"
-                :removable="false"
-                size="large"
-                :will-use-transcription="
-                  getWillUseTranscription(att, msg.messageDepth)
-                "
-              />
+                class="attachment-analysis"
+              >
+                <AttachmentCard
+                  :asset="castToAsset(att)"
+                  :all-assets="castToAssetArray(msg.attachments)"
+                  :token-count="att.tokenCount"
+                  :token-estimated="att.isEstimated"
+                  :token-error="att.error"
+                  :removable="false"
+                  size="large"
+                  :will-use-transcription="
+                    getWillUseTranscription(att, msg.messageDepth)
+                  "
+                />
+                <div v-if="att.type === 'image'" class="attachment-dimensions">
+                  <div>
+                    <span class="dimension-label">原始</span>
+                    {{
+                      formatImageDimensions(
+                        att.imageAnalysis?.original ?? att.metadata
+                      )
+                    }}
+                    <span v-if="att.imageAnalysis" class="dimension-size">
+                      {{ formatBytes(att.imageAnalysis.original.size) }}
+                    </span>
+                  </div>
+                  <template v-if="att.imageAnalysis">
+                    <div
+                      v-for="(image, imageIndex) in att.imageAnalysis.sent"
+                      :key="imageIndex"
+                    >
+                      <span class="dimension-label">{{
+                        att.imageAnalysis.sent.length > 1
+                          ? `携带 ${imageIndex + 1}`
+                          : "携带"
+                      }}</span>
+                      {{ formatImageDimensions(image) }}
+                      <span class="dimension-size">{{
+                        formatBytes(image.size)
+                      }}</span>
+                    </div>
+                  </template>
+                  <div v-else class="dimension-size">携带尺寸未记录</div>
+                </div>
+              </div>
             </div>
           </div>
         </InfoCard>
@@ -804,11 +838,21 @@ import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
 import { assetManagerEngine } from "@/composables/useAssetManager";
+import { formatBytes } from "@/utils/fileUtils";
 import { STWorldbookPosition } from "@/shared/worldbook/types";
 
 const props = defineProps<{
   contextData: ContextPreviewData;
 }>();
+
+function formatImageDimensions(dimensions?: {
+  width?: number;
+  height?: number;
+}) {
+  return dimensions?.width && dimensions?.height
+    ? `${dimensions.width} × ${dimensions.height} px`
+    : "尺寸未知";
+}
 
 const userProfileStore = useUserProfileStore();
 const { getProfileById } = useLlmProfiles();
@@ -2072,6 +2116,35 @@ function getPositionLabel(
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.attachment-analysis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.attachment-dimensions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--el-text-color-primary);
+}
+
+.dimension-label {
+  margin-right: 6px;
+  color: var(--el-text-color-secondary);
+}
+
+.dimension-size {
+  color: var(--el-text-color-secondary);
+  margin-left: 4px;
 }
 
 /* 世界书样式 */

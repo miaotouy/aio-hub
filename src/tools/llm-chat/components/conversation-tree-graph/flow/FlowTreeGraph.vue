@@ -62,19 +62,22 @@
           :data="data"
           :message="session?.nodes[id]"
           :readonly="readonly"
+          :compact="viewSettings.nodeDensity === 'compact'"
           :is-connecting="connectionPreviewState.isConnecting"
           :is-target="connectionPreviewState.targetNodeId === id"
           :is-target-valid="connectionPreviewState.isTargetValid"
-          @copy="handleNodeCopy(id)"
-          @toggle-enabled="handleNodeToggleEnabled(id)"
-          @delete="handleNodeDelete(id)"
-          @view-detail="(event: MouseEvent) => handleNodeViewDetail(id, event)"
-          @regenerate="(options) => handleNodeRegenerate(id, options)"
-          @create-branch="handleNodeCreateBranch(id)"
+          @copy="handleNodeCopy"
+          @toggle-enabled="handleNodeToggleEnabled"
+          @delete="handleNodeDelete"
+          @view-detail="handleNodeViewDetail"
+          @regenerate="handleNodeRegenerate"
+          @create-branch="handleNodeCreateBranch"
           @mouseenter="handleNodeMouseEnter(id)"
           @mouseleave="handleNodeMouseLeave()"
           @toggle-expand="toggleCompressionExpanded(id)"
-          @screenshot="emit('screenshot', id)"
+          @screenshot="(memberId) => emit('screenshot', memberId)"
+          @select-member="(memberId) => selectGroupMember(id, memberId)"
+          @toggle-process="(slotId) => toggleGroupProcess(id, slotId)"
         />
       </template>
 
@@ -500,6 +503,31 @@
         </div>
         <el-divider style="margin: 8px 0" />
         <div class="view-setting-item mode-setting">
+          <span class="setting-label">节点密度</span>
+          <el-select
+            :model-value="viewSettings.nodeDensity"
+            size="small"
+            style="width: 160px"
+            @update:model-value="
+              (value: 'comfortable' | 'compact') =>
+                updateGraphSetting('nodeDensity', value)
+            "
+          >
+            <el-option label="舒适" value="comfortable" />
+            <el-option label="紧凑" value="compact" />
+          </el-select>
+        </div>
+        <div class="view-setting-item">
+          <el-checkbox
+            :model-value="viewSettings.compactGrouping"
+            @update:model-value="
+              (value: boolean | string | number) =>
+                updateGraphSetting('compactGrouping', Boolean(value))
+            "
+            >同链过程成组</el-checkbox
+          >
+        </div>
+        <div class="view-setting-item mode-setting">
           <span class="setting-label">默认布局模式</span>
           <el-select
             :model-value="viewSettings.defaultLayoutMode"
@@ -549,6 +577,7 @@ import {
   onMounted,
   onUnmounted,
   computed,
+  nextTick,
   type CSSProperties,
 } from "vue";
 import { useResizeObserver } from "@vueuse/core";
@@ -733,6 +762,10 @@ const {
   toggleDebugMode,
   resetLayout,
   toggleCompressionExpanded,
+  resolveGroupActionTargetId,
+  selectGroupMember,
+  toggleGroupProcess,
+  prepareNodeLocation,
 } = useFlowTreeGraph(
   () => props.session,
   contextMenu,
@@ -807,8 +840,23 @@ const handleNodeContextMenu = (event: any) => {
   const mouseEvent = event.event as MouseEvent;
   if (props.readonly) {
     mouseEvent.preventDefault();
-    onNodeViewDetail(event.node.id, mouseEvent);
-  } else onNodeContextMenu(mouseEvent, event.node.id);
+    onNodeViewDetail(resolveGroupActionTargetId(event.node.id), mouseEvent);
+  } else {
+    const memberId = resolveGroupActionTargetId(event.node.id);
+    onNodeContextMenu(mouseEvent, memberId);
+    const group = event.node.data.group;
+    if (group?.members.length > 1)
+      contextMenu.value.items.unshift({
+        label:
+          "分段 " +
+          (group.members.findIndex((m: ChatMessageNode) => m.id === memberId) +
+            1) +
+          "/" +
+          group.members.length,
+        disabled: true,
+        action: () => {},
+      });
+  }
 };
 
 // 包装查看详情处理器，从 GraphNode 的事件中获取 MouseEvent
@@ -1010,9 +1058,25 @@ const wrapperStyle = computed<CSSProperties>(() => ({
 /**
  * 定位到当前激活节点
  */
-const locateNode = (nodeId: string) => {
-  if (!findNode(nodeId)) return;
-  fitView({ nodes: [nodeId], padding: 2, maxZoom: 1, duration: 400 });
+const locateNode = async (nodeId: string) => {
+  const groupId = prepareNodeLocation(nodeId);
+  await nextTick();
+  // ResizeObserver and Vue Flow report the expanded card's dimensions before framing it.
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  );
+  if (!findNode(groupId)) return;
+  await fitView({ nodes: [groupId], padding: 2, maxZoom: 1, duration: 400 });
+  const segment = wrapperRef.value?.querySelector<HTMLElement>(
+    '[data-message-id="' + CSS.escape(nodeId) + '"]'
+  );
+  const scroll = segment?.closest<HTMLElement>(".process-steps");
+  if (segment && scroll) {
+    scroll.scrollTop +=
+      segment.getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top -
+      (scroll.clientHeight - segment.offsetHeight) / 2;
+  }
 };
 defineExpose({ locateNode });
 

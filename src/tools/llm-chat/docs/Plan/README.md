@@ -1,6 +1,6 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-04。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
+> 更新：2026-12-05。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
 
 ## 待实施与待补验证
 
@@ -17,6 +17,7 @@
 
 | 事项 | 交付范围与记录 |
 | --- | --- |
+| [树图紧凑密度与同链成组](./tree-graph-compact-grouping-20261205.md) | 紧凑布局、同链过程成组、分段操作与搜索、组端点映射已交付，相关回归与隔离 Electron 窗口走查通过。 |
 | [多步工具过程折叠与滚动](./turn-process-collapse-investigation.md) | 过程内部滚动、整轮自动收起、搜索展开和阅读位置保持已实现，并完成隔离 Electron 真实窗口走查。 |
 | [动态消息注入锚点](../architecture/context-processors/injection-assembler.md) | 桌面与移动共用定位逻辑，桌面窗口走查通过；移动端原生验收已移入设备清单。 |
 | [输入区操作面板](../../ARCHITECTURE.md#输入区上方面板插槽) | 六组面板和公共容器已交付；分离输入窗的剩余交互验收已移入设备清单。 |

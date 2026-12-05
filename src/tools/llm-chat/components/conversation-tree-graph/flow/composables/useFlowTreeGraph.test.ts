@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useFlowTreeGraph } from "./useFlowTreeGraph";
 
-const { palette, layoutFixture } = vi.hoisted(() => ({
+const { palette, layoutFixture, settingsFixture } = vi.hoisted(() => ({
   layoutFixture: { real: false },
+  settingsFixture: { grouping: false, settings: null as any },
   palette: {
     user: { base: "#111", light: "#222", lighter: "#333" },
     assistant: { base: "#111", light: "#222", lighter: "#333" },
@@ -31,7 +32,13 @@ vi.mock("@/composables/usePageActivity", () => ({
   usePageActivity: () => ref(true),
 }));
 vi.mock("../../../../composables/settings/useChatSettings", () => ({
-  useChatSettings: () => ({ settings: { value: {} } }),
+  useChatSettings: () => {
+    const settings = ref({
+      graphView: { compactGrouping: settingsFixture.grouping },
+    });
+    settingsFixture.settings = settings;
+    return { settings };
+  },
 }));
 vi.mock("../../../../stores/llmChatStore", () => ({
   useLlmChatStore: () => ({ switchBranch: vi.fn() }),
@@ -112,6 +119,7 @@ vi.mock("./useGraphD3Simulation", async (importOriginal) => {
 
 const wrappers: Array<{ unmount: () => void }> = [];
 afterEach(() => {
+  settingsFixture.grouping = false;
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount());
 });
 
@@ -558,7 +566,7 @@ describe("incremental node display updates", () => {
 
       const sourceId = expanded ? "compressed-2" : "summary";
       expect(flow!.findEdge(sourceId + "-next")?.target).toBe("next");
-      expect(flow!.findNode("next")!.data._nodeDepth).toBe(3);
+      expect(flow!.findNode("next")!.data._nodeDepth).toBe(expanded ? 3 : 2);
       expect(flow!.findNode("next")!.data.isActiveLeaf).toBe(true);
       expect(flow!.findNode("tail")!.data.isActiveLeaf).toBe(false);
       expect(setNodes).not.toHaveBeenCalled();
@@ -654,7 +662,10 @@ describe("incremental node display updates", () => {
         )
       ).toBeDefined();
       expect(flow!.findNode("root")!.data).toBe(rootDataBefore);
-      expect(flow!.findNode("tail")!.data).toBe(tailDataBefore);
+      expect(flow!.findNode("tail")!.data.contentPreview).toBe(
+        tailDataBefore.contentPreview
+      );
+      expect(flow!.findNode("tail")!.data._nodeDepth).toBe(expanded ? 4 : 3);
       expect(setNodes).not.toHaveBeenCalled();
     }
   );
@@ -680,7 +691,10 @@ describe("incremental node display updates", () => {
 
     graph.toggleCompressionExpanded("summary");
 
-    expect(updateNodeData).toHaveBeenCalledTimes(1);
+    expect(updateNodeData.mock.calls.map((call) => call[0]).sort()).toEqual([
+      "summary",
+      "tail",
+    ]);
     expect(updateNodeData).toHaveBeenCalledWith(
       "summary",
       expect.objectContaining({ isExpanded: true })
@@ -704,8 +718,10 @@ describe("incremental node display updates", () => {
 
     graph.toggleCompressionExpanded("summary");
 
-    expect(updateNodeData).toHaveBeenCalledTimes(2);
-    expect(updateNodeData).toHaveBeenLastCalledWith(
+    expect(
+      graph.nodes.value.find((n) => n.id === "tail")!.data._nodeDepth
+    ).toBe(2);
+    expect(updateNodeData).toHaveBeenCalledWith(
       "summary",
       expect.objectContaining({ isExpanded: false })
     );
@@ -716,5 +732,189 @@ describe("incremental node display updates", () => {
       "root-summary",
       "summary-tail",
     ]);
+  });
+});
+
+describe("grouped source-node updates", () => {
+  function groupedSession() {
+    settingsFixture.grouping = true;
+    const session = createSession();
+    session.nodes.reply.status = "complete";
+    session.nodes.reply.childrenIds = ["tail"];
+    session.nodes.tail = {
+      ...session.nodes.branch,
+      id: "tail",
+      parentId: "reply",
+      childrenIds: [],
+      content: textMessageParts("Continuation"),
+    };
+    session.activeLeafId = "tail";
+    return session;
+  }
+
+  it("keeps streaming and a merged append on the existing card without re-adding hidden members", async () => {
+    const session = groupedSession();
+    const { graph, updateNodeData, addNodes, addEdges } = mountGraph(
+      session,
+      true
+    );
+    await flushNodeUpdate();
+    const before = graph.nodes.value;
+    const rootData = before.find((n) => n.id === "root")!.data;
+    const oldEdges = graph.edges.value;
+    updateNodeData.mockClear();
+    addNodes.mockClear();
+    addEdges.mockClear();
+    session.nodes.tail.content = textMessageParts("Streamed continuation");
+    await flushNodeUpdate();
+    expect(updateNodeData.mock.calls.map((call) => call[0])).toEqual(["reply"]);
+    expect(graph.nodes.value).toBe(before);
+    expect(graph.edges.value).toBe(oldEdges);
+    expect(graph.nodes.value.find((n) => n.id === "root")!.data).toBe(rootData);
+    session.nodes.tail.childrenIds = ["next"];
+    session.nodes.next = {
+      ...session.nodes.tail,
+      id: "next",
+      parentId: "tail",
+      childrenIds: [],
+      content: textMessageParts("Next"),
+    };
+    session.activeLeafId = "next";
+    await flushNodeUpdate();
+    expect(addNodes).not.toHaveBeenCalled();
+    expect(addEdges).not.toHaveBeenCalled();
+    expect(graph.nodes.value).toBe(before);
+    expect(
+      graph.nodes.value
+        .find((n) => n.id === "reply")!
+        .data.group.members.map((m: any) => m.id)
+    ).toEqual(["reply", "tail", "next"]);
+    graph.updateChart();
+    expect(addNodes).not.toHaveBeenCalled();
+  });
+
+  it("restores individual message cards when grouping is switched off", async () => {
+    const session = groupedSession();
+    session.activeLeafId = "reply";
+    const { graph } = mountGraph(session, true);
+    await flushNodeUpdate();
+    expect(
+      graph.nodes.value.find((n) => n.id === "reply")!.data.group.members
+    ).toHaveLength(2);
+    settingsFixture.settings.value.graphView.compactGrouping = false;
+    await flushNodeUpdate();
+    expect(
+      graph.nodes.value.find((n) => n.id === "reply")!.data.group
+    ).toBeUndefined();
+    expect(
+      graph.nodes.value.find((n) => n.id === "tail")!.data.contentPreview
+    ).toBe("Continuation");
+    expect(
+      graph.edges.value.some((e) => e.source === "reply" && e.target === "tail")
+    ).toBe(true);
+  });
+
+  it("refreshes historical failure counts without replacing unrelated grouped cards", async () => {
+    const session = groupedSession();
+    session.nodes.reply.content = [];
+    session.nodes.reply.metadata = {
+      toolCallsRequested: [
+        { requestId: "one", toolName: "ReadFile", status: "complete" },
+        { requestId: "two", toolName: "Search", status: "complete" },
+      ],
+    } as any;
+    session.nodes.tail.role = "tool";
+    session.nodes.tail.metadata = {
+      toolCalls: [
+        { requestId: "one", toolName: "ReadFile", status: "error" },
+        { requestId: "two", toolName: "Search", status: "success" },
+      ],
+    } as any;
+    session.nodes.tail.childrenIds = ["final"];
+    session.nodes.final = {
+      ...session.nodes.reply,
+      id: "final",
+      parentId: "tail",
+      childrenIds: [],
+      content: textMessageParts("Completed after reviewing the tool results"),
+      metadata: {},
+    };
+    session.activeLeafId = "final";
+    const { graph, updateNodeData } = mountGraph(session, true);
+    await flushNodeUpdate();
+    const before = graph.nodes.value;
+    const rootData = before.find((n) => n.id === "root")!.data;
+    const slots = () =>
+      graph.nodes.value.find((n) => n.id === "reply")!.data.group.slots;
+    expect(slots()[0].failedToolCallCount).toBe(1);
+    updateNodeData.mockClear();
+    session.nodes.tail.metadata!.toolCalls![1].status = "error";
+    await flushNodeUpdate();
+    expect(slots()[0].failedToolCallCount).toBe(2);
+    expect(updateNodeData.mock.calls.map((call) => call[0])).toEqual(["reply"]);
+    expect(graph.nodes.value).toBe(before);
+    expect(before.find((n) => n.id === "root")!.data).toBe(rootData);
+    expect(graph.prepareNodeLocation("tail")).toBe("reply");
+    expect(slots()[0].expanded).toBe(true);
+  });
+
+  it("splits an internal fork and reacts to identity changes without changing message parentage", async () => {
+    const session = groupedSession();
+    const { graph } = mountGraph(session, true);
+    session.nodes.fork = {
+      ...session.nodes.tail,
+      id: "fork",
+      parentId: "reply",
+      childrenIds: [],
+    };
+    session.nodes.reply.childrenIds.push("fork");
+    await flushNodeUpdate();
+    expect(
+      graph.nodes.value
+        .find((n) => n.id === "reply")!
+        .data.group.members.map((m: any) => m.id)
+    ).toEqual(["reply"]);
+    expect(
+      graph.edges.value
+        .filter((e) => e.source === "reply")
+        .map((e) => e.target)
+        .sort()
+    ).toEqual(["fork", "tail"]);
+    delete session.nodes.fork;
+    session.nodes.reply.childrenIds = ["tail"];
+    await flushNodeUpdate();
+    session.nodes.tail.metadata = { modelId: "another-model" };
+    await flushNodeUpdate();
+    expect(graph.nodes.value.some((n) => n.id === "tail")).toBe(true);
+    expect(session.nodes.tail.parentId).toBe("reply");
+  });
+
+  it("selects visible and folded search hits, preserving explicit choices across status updates", async () => {
+    const session = groupedSession();
+    session.nodes.reply.content = [];
+    session.nodes.reply.metadata = {
+      toolCallsRequested: [
+        { requestId: "call", toolName: "ReadFile", status: "complete" },
+      ],
+    } as any;
+    session.nodes.tail.role = "tool";
+    session.nodes.tail.metadata = {
+      toolCall: { requestId: "call", toolName: "ReadFile", status: "complete" },
+    } as any;
+    const { graph } = mountGraph(session);
+    expect(graph.prepareNodeLocation("tail")).toBe("reply");
+    let data = graph.nodes.value.find((n) => n.id === "reply")!.data;
+    expect(data.selectedMemberId).toBe("tail");
+    expect(data.group.slots[0].expanded).toBe(true);
+    graph.toggleGroupProcess("reply", data.group.slots[0].id);
+    session.nodes.reply.status = "generating";
+    await flushNodeUpdate();
+    data = graph.nodes.value.find((n) => n.id === "reply")!.data;
+    expect(data.group.slots[0].expanded).toBe(false);
+    expect(graph.resolveGroupActionTargetId("reply")).toBe("tail");
+    session.nodes.reply.content = textMessageParts("Visible commentary");
+    await flushNodeUpdate();
+    graph.prepareNodeLocation("reply");
+    expect(graph.resolveGroupActionTargetId("reply")).toBe("reply");
   });
 });

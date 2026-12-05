@@ -1,5 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-import { ref } from "vue";
+import { effectScope, nextTick, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useGraphD3Simulation } from "./useGraphD3Simulation";
@@ -152,4 +152,72 @@ it("pauses D3 while hidden, defers rebuilds and preserves settled layouts on ret
   active.value = true;
   graph.simulation.value?.stop();
   expect(graph.simulation.value?.alpha()).toBe(1);
+});
+
+// Visible topology controls spacing even when source messages span many hidden levels.
+it("lays out grouped cards at visible depths and reapplies density with unchanged measured sizes", async () => {
+  const scope = effectScope();
+  const density = ref<"comfortable" | "compact">("comfortable");
+  const nodes = ref(
+    ["root", "group", "after"].map((id, i) => ({
+      id,
+      data: { _nodeDepth: i * 8 },
+      position: { x: 0, y: 0 },
+    }))
+  );
+  const session = {
+    rootNodeId: "root",
+    nodes: { root: { id: "root", parentId: null } },
+  } as unknown as ChatSessionDetail;
+  const graph = scope.run(() =>
+    useGraphD3Simulation(
+      () => session,
+      ref("static"),
+      ref(false),
+      nodes,
+      ref([
+        { source: "root", target: "group" },
+        { source: "group", target: "after" },
+      ]),
+      ref(true),
+      () => density.value
+    )
+  )!;
+  cleanups.push(() => {
+    graph.simulation.value?.stop();
+    scope.stop();
+  });
+  graph.updateNodeDimensions(
+    new Map(nodes.value.map((n) => [n.id, { width: 220, height: 90 }]))
+  );
+  graph.initD3Simulation();
+  expect(graph.d3Nodes.value.map((n) => n.depth)).toEqual([0, 1, 2]);
+  const before = nodes.value[2].position.y - nodes.value[0].position.y;
+  density.value = "compact";
+  await nextTick();
+  const after = nodes.value[2].position.y - nodes.value[0].position.y;
+  expect(after).toBeLessThan(before);
+  expect(
+    nodes.value[1].position.y - nodes.value[0].position.y
+  ).toBeGreaterThanOrEqual(90);
+});
+
+it("places independent visible roots at depth zero without exposing a virtual card", () => {
+  const nodes = ref(
+    ["one", "two"].map((id) => ({ id, data: {}, position: { x: 0, y: 0 } }))
+  );
+  const graph = useGraphD3Simulation(
+    () => ({ rootNodeId: "one" }) as ChatSessionDetail,
+    ref("static"),
+    ref(false),
+    nodes,
+    ref([])
+  );
+  graph.initD3Simulation();
+  cleanups.push(() => graph.simulation.value?.stop());
+  expect(graph.d3Nodes.value.map((n) => [n.id, n.depth])).toEqual([
+    ["one", 0],
+    ["two", 0],
+  ]);
+  expect(nodes.value[0].position.y).toBe(nodes.value[1].position.y);
 });

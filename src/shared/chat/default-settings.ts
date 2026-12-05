@@ -156,6 +156,8 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     showHud: true,
     defaultLayoutMode: "tree",
     isControlsExpanded: true,
+    nodeDensity: "comfortable",
+    compactGrouping: false,
   },
   contextOptimization: {
     convertHtmlToMd: false,

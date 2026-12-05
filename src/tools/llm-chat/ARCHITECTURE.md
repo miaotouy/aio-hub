@@ -489,6 +489,7 @@ Token 限制器位于注入组装器之后（priority 600）、消息格式化�
 - **消息列表**: 整行排版与正文恢复共用阅读范围，使用消息级 `content-visibility: visible / hidden` 跳过屏外渲染，由 `useMessageHeights` 使用 Pretext 普通段落预估与有界的整行实测缓存管理占位高度；内容、宽度、字体与布局变化时重新计算。阅读历史时启用浏览器滚动锚定，补偿首次渲染的高度修正；`useMessageScrollAnchor` 独立维护底部跟随意图，输出增高和占位缩短时均对齐底部，用户上翻后保留阅读位置。消息容器重建与 keep-alive 切换时维护观察器和跟随状态。详见 [聊天区域 UI 架构](./docs/architecture/chat-area-ui.md#31-css-原生虚拟渲染-css-native-virtual-rendering)。
 - **过程折叠**：紧凑模式通过 `messageProcesses.ts` 将身份组投影为消息、连续步骤与整轮入口槽位，DOM 与毛玻璃背景网格共用物理行数。`generationSnapshots` 提供运行归属，当前分支上重叠的续写/重新解析记录合并展示；历史无记录时按连续静默节点聚合。正常完成后收起中间过程，最终回复、产物卡片与异常入口留在外层。步骤组限高并独立跟随，外层负责开合锚定和搜索展开。详见[实施记录](./docs/Plan/turn-process-collapse-investigation.md#8-首期实现与验证记录)。
 - **对话树图**: 基于 Vue Flow + D3.js 实现的可视化工具，支持三种布局模式（树状/物理/静态）与子树拖拽嫁接。性能设计要点：
+  - **密度与成组**：视图设置分别控制舒适／紧凑密度和同链过程成组。树图投影复用消息身份与静默步骤规则，已有后续回复的历史工具失败并入过程并显示异常计数，末端失败与消息级诊断单独展示；以分叉、根节点、特殊消息与具体压缩归属作为边界。源消息与画布组各自维护索引；流式更新、组尾追加和活动路径变化定点更新组卡，身份变化及结构调整进入投影对账。选中分段贯穿消息操作与搜索，连线使用源组尾和目标组首；D3 层级与碰撞只消费展示拓扑。见[实施计划](./docs/Plan/tree-graph-compact-grouping-20261205.md)。
   - **O(1) 路径判定**: 通过显式字段投影与预计算的 `activePathSet` 和 `nodeDepthMap`，路径判定和深度计算均为 O(1)。
   - **响应式瘦身**: 缓存节点正则扫描结果，移除 `data._node` 死负载，缩小响应式遍历范围。
   - **按需挂载与图级反缩放**: Menubar 和重对话框（`ExportBranchDialog`、`MessageDataEditor`）采用 `v-if` 条件渲染，仅在悬停或打开时挂载；反缩放计算由 `FlowTreeGraph` 图容器统一维护 CSS 变量 `--graph-menubar-scale`，各节点无需独立更新 inline style。

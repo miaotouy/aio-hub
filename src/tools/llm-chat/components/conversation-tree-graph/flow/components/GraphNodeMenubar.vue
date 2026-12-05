@@ -60,6 +60,7 @@ interface Props {
   modelId?: string;
   profileId?: string;
   messageId: string;
+  scopeLabel?: string;
 }
 
 interface Emits {
@@ -67,7 +68,11 @@ interface Emits {
   (e: "toggle-enabled"): void;
   (e: "delete"): void;
   (e: "view-detail", event: MouseEvent): void;
-  (e: "regenerate", options?: { modelId?: string; profileId?: string }): void;
+  (
+    e: "regenerate",
+    options?: { modelId?: string; profileId?: string },
+    memberId?: string
+  ): void;
   (e: "create-branch"): void;
   (e: "interaction-active-change", active: boolean): void;
   (e: "screenshot"): void;
@@ -213,6 +218,7 @@ const presetCount = computed(() => currentPresetMessages.value.length);
 // 处理选择模型并重新生成
 const handleSelectModelAndRegenerate = async () => {
   if (isGenerating.value) return;
+  const targetId = props.messageId;
   // 弹窗打开期间保持 menubar 挂载，防止悬停超时卸载后 emit 丢失
   isModelSelectOpen.value = true;
   try {
@@ -221,11 +227,15 @@ const handleSelectModelAndRegenerate = async () => {
       modelId: props.modelId,
       profileId: props.profileId,
     });
-    if (result && !isGenerating.value) {
-      emit("regenerate", {
-        modelId: result.model.id,
-        profileId: result.profile.id,
-      });
+    if (result && !store.isNodeGenerating(targetId)) {
+      emit(
+        "regenerate",
+        {
+          modelId: result.model.id,
+          profileId: result.profile.id,
+        },
+        targetId
+      );
     }
   } finally {
     isModelSelectOpen.value = false;
@@ -235,6 +245,7 @@ const handleSelectModelAndRegenerate = async () => {
 
 <template>
   <div class="graph-node-menubar">
+    <span v-if="scopeLabel" class="scope-label">{{ scopeLabel }}</span>
     <!-- 查看详情 -->
     <el-tooltip content="查看详情" placement="bottom" :show-after="300">
       <button class="menu-btn" aria-label="查看详情" @click="handleViewDetail">
@@ -507,5 +518,11 @@ const handleSelectModelAndRegenerate = async () => {
   align-items: center;
   gap: 8px;
   width: 100%;
+}
+.scope-label {
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-color-secondary);
+  padding-inline: 4px;
 }
 </style>

@@ -16,7 +16,11 @@ import { ref, reactive, shallowRef, watch, type Ref } from "vue";
 import * as d3Force from "d3-force";
 import { stratify, tree, type HierarchyNode } from "d3-hierarchy";
 import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
-import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
+import {
+  graphTopology,
+  buildGraphNodeDepthMap,
+  type GraphTopologyNode,
+} from "./graphPresentation";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/composables/useGraphD3Simulation");
@@ -80,25 +84,6 @@ function gravityForce(strength: number) {
 /**
  * 计算每个节点的直接子节点数
  */
-function calculateDirectChildrenCount(
-  nodes: Record<string, ChatMessageNode> | undefined
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  if (!nodes) return counts;
-
-  for (const nodeId in nodes) {
-    counts.set(nodeId, 0);
-  }
-
-  for (const node of Object.values(nodes)) {
-    if (node.parentId && counts.has(node.parentId)) {
-      counts.set(node.parentId, (counts.get(node.parentId) || 0) + 1);
-    }
-  }
-
-  return counts;
-}
-
 /**
  * D3 仿真与布局 Composable
  */
@@ -108,7 +93,8 @@ export function useGraphD3Simulation(
   debugMode: Ref<boolean>,
   nodes: Ref<any[]>,
   edges: Ref<any[]>,
-  isActive: Readonly<Ref<boolean>> = ref(true)
+  isActive: Readonly<Ref<boolean>> = ref(true),
+  density: () => "comfortable" | "compact" = () => "comfortable"
 ) {
   // D3 力模拟实例
   const simulation = shallowRef<d3Force.Simulation<D3Node, D3Link> | null>(
@@ -154,7 +140,11 @@ export function useGraphD3Simulation(
     const session = sessionRef();
     if (!session || nodes.value.length === 0) return;
 
-    const levelGap = 280;
+    const compact = density() === "compact";
+    const levelGap = compact ? 180 : 280;
+    const baseHeight = compact ? 72 : 140;
+    const topology = graphTopology(nodes.value, edges.value);
+    const depths = buildGraphNodeDepthMap(topology);
     const existingD3NodeMap = new Map(
       simulation.value?.nodes().map((node) => [node.id, node]) ?? []
     );
@@ -166,7 +156,6 @@ export function useGraphD3Simulation(
         : existingD3NodeMap.get(n.id);
       const measured = measuredDimensions.get(n.id);
 
-      const baseHeight = 140;
       const attachmentHeight = (n.data.attachments?.length || 0) * 160;
       const estimatedHeight = baseHeight + attachmentHeight;
 
@@ -179,7 +168,7 @@ export function useGraphD3Simulation(
       return {
         ...existingD3Node,
         id: n.id,
-        depth: n.data._nodeDepth || 0, // 假设在 updateChart 中计算并注入了深度
+        depth: depths.get(n.id) ?? 0, // 假设在 updateChart 中计算并注入了深度
         width: finalWidth,
         height: finalHeight,
         isActiveLeaf: n.data.isActiveLeaf,
@@ -194,7 +183,7 @@ export function useGraphD3Simulation(
         fy: existingD3Node?.fy != null ? existingD3Node.fy + dy : null,
         ...(!existingD3Node &&
           !n.position.x &&
-          !n.position.y && { y: (n.data._nodeDepth || 0) * levelGap }),
+          !n.position.y && { y: (depths.get(n.id) ?? 0) * levelGap }),
       };
     });
 
@@ -204,28 +193,43 @@ export function useGraphD3Simulation(
 
     // --- 1. 确定性布局计算 ---
     const nodeWidth = 220;
-    const nodeHorizontalPadding = 120;
+    const nodeHorizontalPadding = compact ? 72 : 120;
 
-    if (!session.nodes) return;
-    const rootHierarchy = stratify<ChatMessageNode>()
-      .id((d: ChatMessageNode) => d.id)
-      .parentId((d: ChatMessageNode) => d.parentId)(
-      Object.values(session.nodes)
-    );
+    const forest = topology.filter((node) => !node.parentId).length > 1;
+    let virtualId = "_graph_virtual_root_";
+    while (topology.some((node) => node.id === virtualId)) virtualId += "_";
+    const hierarchyInput = forest
+      ? [
+          ...topology.map((node) => ({
+            ...node,
+            parentId: node.parentId ?? virtualId,
+          })),
+          { id: virtualId, parentId: null },
+        ]
+      : topology;
+    const rootHierarchy = stratify<GraphTopologyNode>()
+      .id((d) => d.id)
+      .parentId((d) => d.parentId)(hierarchyInput);
 
-    const treeLayout = tree<ChatMessageNode>().nodeSize([
+    const treeLayout = tree<GraphTopologyNode>().nodeSize([
       nodeWidth + nodeHorizontalPadding,
       levelGap,
     ]);
     treeLayout(rootHierarchy);
 
     const calculatedPositions = new Map<string, { x: number; y: number }>();
-    rootHierarchy.each((d: HierarchyNode<ChatMessageNode>) => {
-      calculatedPositions.set(d.id!, { x: d.x ?? 0, y: d.y ?? 0 });
+    rootHierarchy.each((d: HierarchyNode<GraphTopologyNode>) => {
+      if (d.id !== virtualId)
+        calculatedPositions.set(d.id!, {
+          x: d.x ?? 0,
+          y: (d.y ?? 0) - (forest ? levelGap : 0),
+        });
     });
 
     // --- 2. 动态链接配置 ---
-    const childrenCount = calculateDirectChildrenCount(session.nodes);
+    const childrenCount = new Map<string, number>();
+    for (const edge of edges.value)
+      childrenCount.set(edge.source, (childrenCount.get(edge.source) ?? 0) + 1);
     d3Links.value = edges.value.map((e) => {
       const sourceNodeId = e.source;
       const weight = childrenCount.get(sourceNodeId) || 0;
@@ -260,7 +264,9 @@ export function useGraphD3Simulation(
     sim.force(
       "collide",
       d3Force
-        .forceCollide<D3Node>((d) => Math.max(d.width, d.height) / 2 + 40)
+        .forceCollide<D3Node>(
+          (d) => Math.max(d.width, d.height) / 2 + (compact ? 22 : 40)
+        )
         .strength(1)
     );
     sim.force(
@@ -291,17 +297,17 @@ export function useGraphD3Simulation(
         const group = depthGroups.get(depth) || [];
         const maxHeight = group.reduce(
           (max, node) => Math.max(max, node.height),
-          140
+          baseHeight
         );
         layerMaxHeights.set(depth, maxHeight);
       }
 
       // 3. 累加计算每层的 y 中心坐标
-      const verticalGap = 60; // 层级之间的固定间距
+      const verticalGap = compact ? 32 : 60; // 层级之间的固定间距
       const layerCenterY = new Map<number, number>();
       let currentY = 0;
       for (let depth = 0; depth <= maxDepth; depth++) {
-        const layerHeight = layerMaxHeights.get(depth) || 140;
+        const layerHeight = layerMaxHeights.get(depth) || baseHeight;
         // 当前层的中心 y = 累加偏移 + 当前层高度的一半
         layerCenterY.set(depth, currentY + layerHeight / 2);
         // 下一层的起始 y = 当前层底部 + 间距
@@ -499,6 +505,8 @@ export function useGraphD3Simulation(
       }
     }, 300);
   }
+
+  watch(density, () => initD3Simulation());
 
   watch(
     isActive,

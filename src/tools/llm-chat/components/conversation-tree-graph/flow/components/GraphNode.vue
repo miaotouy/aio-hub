@@ -25,6 +25,7 @@
     <div
       :class="[
         'graph-node',
+        { 'is-compact-density': compact },
         { 'active-leaf': data.isActiveLeaf },
         { 'is-disabled': !data.isEnabled },
         { 'is-compression': data.isCompressionNode },
@@ -39,7 +40,16 @@
       <Handle type="target" :position="Position.Top" />
 
       <!-- 节点内容 -->
+      <GraphNodeGroupContent
+        v-if="data.group && data.group.members.length > 1"
+        :data="data"
+        :compact="compact"
+        @select-member="emit('select-member', $event)"
+        @toggle-process="emit('toggle-process', $event)"
+      />
       <GraphNodeContent
+        v-else
+        :compact="compact"
         :data="data"
         :message="message"
         @toggle-expand="emit('toggle-expand')"
@@ -60,12 +70,15 @@
     </button>
     <GraphNodeMenubar
       v-else-if="isMenubarMounted"
-      :message-id="id"
-      :is-enabled="data.isEnabled"
-      :is-active-leaf="data.isActiveLeaf"
-      :role="data.role"
-      :model-id="data.modelId"
-      :profile-id="data.profileId"
+      :message-id="actionId"
+      :scope-label="scopeLabel"
+      :is-enabled="
+        actionMember ? actionMember.isEnabled !== false : actionData.isEnabled
+      "
+      :is-active-leaf="actionData.isActiveLeaf"
+      :role="actionData.role"
+      :model-id="actionData.modelId"
+      :profile-id="actionData.profileId"
       @copy="handleCopy"
       @toggle-enabled="handleToggleEnabled"
       @delete="handleDelete"
@@ -73,7 +86,7 @@
       @regenerate="handleRegenerate"
       @create-branch="handleCreateBranch"
       @interaction-active-change="handleMenubarInteractionActiveChange"
-      @screenshot="emit('screenshot')"
+      @screenshot="emit('screenshot', actionId)"
     />
   </div>
 </template>
@@ -81,49 +94,11 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from "vue";
 import { Handle, Position } from "@vue-flow/core";
-import type { Asset } from "@/types/asset-management";
+import type { GraphNodeData as NodeData } from "../composables/graphNodeTypes";
+import GraphNodeGroupContent from "./GraphNodeGroupContent.vue";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import GraphNodeContent from "./GraphNodeContent.vue";
 import GraphNodeMenubar from "./GraphNodeMenubar.vue";
-
-interface NodeData {
-  name: string;
-  avatar: string;
-  contentPreview: string;
-  isActiveLeaf: boolean;
-  isEnabled: boolean;
-  timestamp: string;
-  role: "user" | "assistant" | "system" | "tool";
-  status: ChatMessageNode["status"];
-  errorMessage?: string;
-  subtitleInfo: {
-    profileName: string;
-    profileIcon: string | undefined;
-    modelName: string;
-    modelIcon: string | undefined;
-  } | null;
-  colors: {
-    background: string;
-    border: string;
-  };
-  tokens?: {
-    total: number;
-    prompt?: number;
-    completion?: number;
-  } | null;
-  attachments?: Asset[];
-  // 思考内容相关
-  hasThinking?: boolean;
-  thinkingPreview?: string | null;
-  // 压缩节点相关
-  isCompressionNode?: boolean;
-  isExpanded?: boolean;
-  originalMessageCount?: number;
-  originalTokenCount?: number;
-  // 模型和配置 ID
-  modelId?: string;
-  profileId?: string;
-}
 
 interface Props {
   id: string;
@@ -131,23 +106,49 @@ interface Props {
   message?: ChatMessageNode;
   isConnecting: boolean;
   readonly?: boolean;
+  compact?: boolean;
   isTarget: boolean;
   isTargetValid: boolean;
 }
 
 interface Emits {
-  (e: "copy"): void;
-  (e: "toggle-enabled"): void;
-  (e: "delete"): void;
-  (e: "view-detail", event: MouseEvent): void;
-  (e: "regenerate", options?: { modelId?: string; profileId?: string }): void;
-  (e: "create-branch"): void;
+  (e: "copy", memberId: string): void;
+  (e: "toggle-enabled", memberId: string): void;
+  (e: "delete", memberId: string): void;
+  (e: "view-detail", memberId: string, event: MouseEvent): void;
+  (
+    e: "regenerate",
+    memberId: string,
+    options?: { modelId?: string; profileId?: string }
+  ): void;
+  (e: "create-branch", memberId: string): void;
   (e: "toggle-expand"): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", memberId: string): void;
+  (e: "select-member", memberId: string): void;
+  (e: "toggle-process", slotId: string): void;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
+const actionId = computed(() => props.data.selectedMemberId ?? props.id);
+const actionMember = computed(
+  () =>
+    props.data.memberData?.find((m) => m.message.id === actionId.value)
+      ?.message ?? props.message
+);
+const actionData = computed(
+  () =>
+    props.data.memberData?.find((m) => m.message.id === actionId.value)?.data ??
+    props.data
+);
+const scopeLabel = computed(() =>
+  props.data.group && props.data.group.members.length > 1
+    ? "分段 " +
+      (props.data.group.members.findIndex((m) => m.id === actionId.value) + 1) +
+      "/" +
+      props.data.group.members.length
+    : undefined
+);
 const isMenubarMounted = ref(false);
 const isMenubarInteractionActive = ref(false);
 let hideMenubarTimer: ReturnType<typeof setTimeout> | null = null;
@@ -217,13 +218,16 @@ const nodeStyle = computed(() => {
 });
 
 // 事件处理
-const handleCopy = () => emit("copy");
-const handleToggleEnabled = () => emit("toggle-enabled");
-const handleDelete = () => emit("delete");
-const handleViewDetail = (event: MouseEvent) => emit("view-detail", event);
-const handleRegenerate = (options?: { modelId?: string; profileId?: string }) =>
-  emit("regenerate", options);
-const handleCreateBranch = () => emit("create-branch");
+const handleCopy = () => emit("copy", actionId.value);
+const handleToggleEnabled = () => emit("toggle-enabled", actionId.value);
+const handleDelete = () => emit("delete", actionId.value);
+const handleViewDetail = (event: MouseEvent) =>
+  emit("view-detail", actionId.value, event);
+const handleRegenerate = (
+  options?: { modelId?: string; profileId?: string },
+  memberId = actionId.value
+) => emit("regenerate", memberId, options);
+const handleCreateBranch = () => emit("create-branch", actionId.value);
 </script>
 
 <style scoped>
@@ -327,5 +331,10 @@ const handleCreateBranch = () => emit("create-branch");
 .graph-node.is-compression-expanded {
   border-style: solid;
   border-color: var(--primary-color-light);
+}
+.graph-node.is-compact-density {
+  min-width: 184px;
+  max-width: 264px;
+  padding: 10px 12px 12px;
 }
 </style>

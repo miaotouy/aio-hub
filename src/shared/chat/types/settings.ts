@@ -286,6 +286,10 @@ export interface ChatSettings {
     defaultLayoutMode: "tree" | "physics" | "static";
     /** 控制栏是否展开 */
     isControlsExpanded: boolean;
+    /** 节点视觉密度 */
+    nodeDensity: "comfortable" | "compact";
+    /** 无分叉同身份消息与工具过程成组 */
+    compactGrouping: boolean;
   };
   /** 上下文优化设置 */
   contextOptimization: {

@@ -28,7 +28,8 @@ export function useGraphSubtreeDrag(
   settings: Ref<any>,
   simulationRef: Ref<any>,
   layoutMode: Ref<string>,
-  nodes: Ref<any[]>
+  nodes: Ref<any[]>,
+  groupId: (memberId: string) => string = (id) => id
 ) {
   const nodeManager = useNodeManager();
 
@@ -80,7 +81,9 @@ export function useGraphSubtreeDrag(
         subtreeDragState.isDragging = true;
         subtreeDragState.rootNodeId = nodeId;
         subtreeDragState.descendantIds = new Set(
-          descendants.map((d: ChatMessageNode) => d.id)
+          descendants
+            .map((d: ChatMessageNode) => groupId(d.id))
+            .filter((id) => id !== nodeId)
         );
         logger.info(
           `准备拖拽子树，包含 ${subtreeDragState.descendantIds.size} 个子孙节点`,

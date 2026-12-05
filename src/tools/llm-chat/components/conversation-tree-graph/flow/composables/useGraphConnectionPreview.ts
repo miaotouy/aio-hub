@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { reactive, type Ref } from "vue";
+import { customMessage } from "@/utils/customMessage";
 import { useMagicKeys } from "@vueuse/core";
 import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useNodeManager } from "../../../../composables/session/useNodeManager";
@@ -30,7 +31,8 @@ export interface ConnectionPreviewState {
   sourceNodeId: string | null; // 连接的源节点 ID
   targetNodeId: string | null; // 当前悬停的目标节点 ID
   isTargetValid: boolean; // 目标节点是否有效
-  isGrafting: boolean; // 是否为嫁接子树模式
+  isGrafting: boolean;
+  startHandleType: "source" | "target"; // 是否为嫁接子树模式
 }
 
 /**
@@ -40,7 +42,12 @@ export function useGraphConnectionPreview(
   sessionRef: () => ChatSessionDetail | null,
   settings: Ref<any>,
   store: any,
-  errorHandler: any
+  errorHandler: any,
+  resolveGroup: (id: string) => {
+    headId: string;
+    tailId: string;
+    count: number;
+  } = (id) => ({ headId: id, tailId: id, count: 1 })
 ) {
   const { shift, alt, ctrl } = useMagicKeys();
   const nodeManager = useNodeManager();
@@ -52,6 +59,7 @@ export function useGraphConnectionPreview(
     targetNodeId: null,
     isTargetValid: false,
     isGrafting: false,
+    startHandleType: "source",
   });
 
   /**
@@ -94,9 +102,11 @@ export function useGraphConnectionPreview(
    */
   function handleConnectionStart({
     nodeId,
+    handleType = "source",
   }: {
     event?: MouseEvent;
     nodeId?: string;
+    handleType?: "source" | "target";
   }): void {
     if (!nodeId) return;
 
@@ -112,6 +122,7 @@ export function useGraphConnectionPreview(
       targetNodeId: null,
       isTargetValid: false,
       isGrafting,
+      startHandleType: handleType,
     });
     logger.debug("连接开始", { sourceNodeId: nodeId, isGrafting });
   }
@@ -126,6 +137,7 @@ export function useGraphConnectionPreview(
       targetNodeId: null,
       isTargetValid: false,
       isGrafting: false,
+      startHandleType: "source",
     });
     logger.debug("连接结束");
   }
@@ -133,6 +145,16 @@ export function useGraphConnectionPreview(
   /**
    * 处理鼠标进入节点事件（连接时）
    */
+  function resolveEndpoints(sourceId: string, targetId: string) {
+    const source = resolveGroup(sourceId),
+      target = resolveGroup(targetId);
+    return {
+      nodeIdToMove: target.headId,
+      newParentId: source.tailId,
+      requiresGraft: target.count > 1 && !connectionPreviewState.isGrafting,
+    };
+  }
+
   function handleNodeMouseEnter(nodeId: string): void {
     if (
       !connectionPreviewState.isConnecting ||
@@ -140,10 +162,14 @@ export function useGraphConnectionPreview(
     )
       return;
 
-    const isValid = checkConnectionValidity(
-      connectionPreviewState.sourceNodeId,
-      nodeId
+    const fromSource = connectionPreviewState.startHandleType === "source";
+    const endpoints = resolveEndpoints(
+      fromSource ? connectionPreviewState.sourceNodeId : nodeId,
+      fromSource ? nodeId : connectionPreviewState.sourceNodeId
     );
+    const isValid =
+      !endpoints.requiresGraft &&
+      checkConnectionValidity(endpoints.nodeIdToMove, endpoints.newParentId);
     connectionPreviewState.targetNodeId = nodeId;
     connectionPreviewState.isTargetValid = isValid;
     logger.debug("连接时鼠标进入节点", { targetNodeId: nodeId, isValid });
@@ -173,8 +199,19 @@ export function useGraphConnectionPreview(
       return;
     }
 
-    const nodeIdToMove = targetId;
-    const newParentId = sourceId;
+    const { nodeIdToMove, newParentId, requiresGraft } = resolveEndpoints(
+      sourceId,
+      targetId
+    );
+    if (requiresGraft) {
+      const modifier = settings.value.graphViewShortcuts.graftSubtree;
+      customMessage.warning(
+        "成组节点请按住 " +
+          modifier +
+          " 嫁接整条分支，单条消息操作可在详情中进行"
+      );
+      return;
+    }
 
     if (!checkConnectionValidity(nodeIdToMove, newParentId)) {
       logger.warn("无效的连接操作被阻止", { nodeIdToMove, newParentId });

@@ -1,0 +1,37 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { Asset } from "@/types/asset-management";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { GraphNodeGroup } from "./graphPresentation";
+
+export interface GraphNodeData {
+  name: string;
+  avatar: string;
+  contentPreview: string;
+  isActiveLeaf: boolean;
+  isEnabled: boolean;
+  timestamp: string;
+  role: ChatMessageNode["role"];
+  status: ChatMessageNode["status"];
+  errorMessage?: string;
+  subtitleInfo: {
+    profileName: string;
+    profileIcon: string | undefined;
+    modelName: string;
+    modelIcon: string | undefined;
+  } | null;
+  colors: { background: string; border: string };
+  tokens?: { total: number; prompt?: number; completion?: number } | null;
+  attachments?: Asset[];
+  hasThinking?: boolean;
+  thinkingPreview?: string | null;
+  isCompressionNode?: boolean;
+  isExpanded?: boolean;
+  originalMessageCount?: number;
+  originalTokenCount?: number;
+  modelId?: string;
+  profileId?: string;
+  group?: GraphNodeGroup;
+  memberData?: { message: ChatMessageNode; data: GraphNodeData }[];
+  selectedMemberId?: string;
+}

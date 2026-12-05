@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
+import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
+import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 
 /**
  * 已知的思考块标签名列表
@@ -92,13 +94,6 @@ export function truncateText(text: string, maxLength: number = 150): string {
 }
 
 /**
- * 判断图标是否像文件名
- */
-export function isLikelyFilename(icon: string): boolean {
-  return icon.includes(".") && !icon.includes("/") && !icon.includes("\\");
-}
-
-/**
  * 获取角色的头像和显示名称
  */
 export function getRoleDisplay(
@@ -126,13 +121,7 @@ export function getRoleDisplay(
       target = userProfileStore.getEffectiveProfile(userProfileId);
     }
 
-    let icon = target?.icon?.trim() || "👤";
-
-    if (icon && icon !== "👤") {
-      if (isLikelyFilename(icon) && target?.id) {
-        icon = `appdata://user-profile-manager/user-profiles/${target.id}/${icon}`;
-      }
-    }
+    const icon = resolveProfileAvatarPath(target) || "👤";
 
     return { icon, name };
   } else if (node.role === "assistant") {
@@ -156,13 +145,7 @@ export function getRoleDisplay(
       target = agentId ? agentStore.getAgentById(agentId) : null;
     }
 
-    let icon = target?.icon?.trim() || "🤖";
-
-    if (icon && icon !== "🤖") {
-      if (isLikelyFilename(icon) && target?.id) {
-        icon = `appdata://agent-manager/agents/${target.id}/${icon}`;
-      }
-    }
+    const icon = resolveAgentAvatarPath(target) || "🤖";
 
     return { icon, name };
   } else if (node.role === "tool") {

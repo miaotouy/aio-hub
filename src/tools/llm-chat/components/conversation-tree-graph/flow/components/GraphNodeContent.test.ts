@@ -57,6 +57,8 @@ it("updates status, diagnostics and shared statistics without replacing graph da
     avatar: "🤖",
     contentPreview: "",
     isActiveLeaf: false,
+    isEnabled: true,
+    colors: { background: "#fff", border: "#ddd" },
     timestamp: "2026-12-05T00:00:00Z",
     role: "assistant" as const,
     status: "queued" as const,

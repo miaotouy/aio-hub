@@ -38,6 +38,14 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 // 导入子 Composables 和工具
+import { computed } from "vue";
+import { silent, stepsTitle } from "../../../../utils/messageProcesses";
+import {
+  graphTopology,
+  buildGraphNodeDepthMap,
+  graphToolFailureCount,
+} from "./graphPresentation";
+import { useGraphGrouping, graphIdentitySignature } from "./useGraphGrouping";
 import * as contentUtils from "./graphContentUtils";
 import { useGraphThemePalette } from "./useGraphThemePalette";
 import { useGraphShortcuts } from "./useGraphShortcuts";
@@ -59,7 +67,8 @@ interface DerivedContentCacheEntry {
   thinkingPreview: string | null;
 }
 
-interface GraphRenderContext {
+export interface GraphRenderContext {
+  compressedOwnerById: Map<string, string>;
   activePathSet: Set<string>;
   activeLeafId: string | null;
   nodeDepthMap: Map<string, number>;
@@ -108,6 +117,7 @@ function isNodeDataEqual(a: any, b: any): boolean {
   if (!a || !b) return false;
 
   return (
+    !!a.group === !!b.group &&
     a.name === b.name &&
     a.avatar === b.avatar &&
     a.contentPreview === b.contentPreview &&
@@ -257,6 +267,7 @@ export function useFlowTreeGraph(
     activeLeafId: null,
     nodeDepthMap: new Map(),
     compressedNodeIds: new Set(),
+    compressedOwnerById: new Map(),
     nodeRepresentativeMap: new Map(),
     logicalParentMap: new Map(),
   };
@@ -267,6 +278,33 @@ export function useFlowTreeGraph(
   const renderedParentById = new Map<string, string | null>();
   const renderedCompressionSignatureById = new Map<string, string>();
   const isPageActive = usePageActivity();
+
+  const groupingEnabled = computed(
+    () => settings.value.graphView?.compactGrouping ?? false
+  );
+  const grouping = useGraphGrouping({
+    session: sessionRef,
+    nodes,
+    edges,
+    createData: createNodeData,
+    equalData: isNodeDataEqual,
+    equalEdge: isEdgeEqual,
+    presentEdge: (path, source, target) =>
+      createEdgePresentation(palette, path, source, target),
+    updateNode: nodeDataUpdater,
+    updateEdge: edgeUpdater,
+    addNodes: nodeAdder,
+    addEdges: edgeAdder,
+  });
+  const resolveGroupActionTargetId = (id: string) => grouping.resolveTarget(id);
+  const resolveGroup = (id: string) => {
+    const group = grouping.group(id);
+    return {
+      headId: group?.headId ?? id,
+      tailId: group?.tailId ?? id,
+      count: group?.members.length ?? 1,
+    };
+  };
 
   // Vue Flow 会把直接新增的元素同步回输入数组，缓存随实际数组更新引用。
   watch(nodes, (nextNodes) => {
@@ -298,11 +336,19 @@ export function useFlowTreeGraph(
     debugMode,
     nodes,
     edges,
-    isPageActive
+    isPageActive,
+    () => settings.value.graphView?.nodeDensity ?? "comfortable"
   );
 
   const { handleNodeDragStart, handleNodeDrag, handleNodeDragStop } =
-    useGraphSubtreeDrag(sessionRef, settings, simulation, layoutMode, nodes);
+    useGraphSubtreeDrag(
+      sessionRef,
+      settings,
+      simulation,
+      layoutMode,
+      nodes,
+      grouping.groupId
+    );
 
   const {
     connectionPreviewState,
@@ -311,7 +357,13 @@ export function useFlowTreeGraph(
     handleNodeMouseEnter,
     handleNodeMouseLeave,
     handleEdgeConnect,
-  } = useGraphConnectionPreview(sessionRef, settings, store, errorHandler);
+  } = useGraphConnectionPreview(
+    sessionRef,
+    settings,
+    store,
+    errorHandler,
+    resolveGroup
+  );
 
   const {
     detailPopupState,
@@ -340,6 +392,10 @@ export function useFlowTreeGraph(
     }
     if (!isPageActive.value) return;
 
+    if (groupingEnabled.value) {
+      updateChart();
+      return;
+    }
     if (!applyCompressionRenderState(session, new Set([nodeId]))) {
       updateChart();
       return;
@@ -387,6 +443,16 @@ export function useFlowTreeGraph(
         affectedTargetIds.add(node.id);
     }
 
+    const edgesChanged = updateCompressionEdges(
+      session,
+      affectedTargetIds,
+      nextContext
+    );
+    nextContext.nodeDepthMap = buildGraphNodeDepthMap(
+      graphTopology(nodes.value, edges.value)
+    );
+    for (const [id, depth] of nextContext.nodeDepthMap)
+      if (renderContext.nodeDepthMap.get(id) !== depth) changedNodeIds.add(id);
     for (const id of changedNodeIds) {
       const node = session.nodes[id];
       const flowNode = flowNodeById.get(id);
@@ -397,11 +463,6 @@ export function useFlowTreeGraph(
       flowNode.data = nextData;
     }
 
-    const edgesChanged = updateCompressionEdges(
-      session,
-      affectedTargetIds,
-      nextContext
-    );
     renderContext = nextContext;
     if (edgesChanged) initD3Simulation();
     return true;
@@ -415,12 +476,12 @@ export function useFlowTreeGraph(
     const topology = Object.values(session.nodes)
       .map(
         (n) =>
-          `${n.id}:${n.parentId || ""}:${getCompressionStructureSignature(n)}`
+          `${n.id}:${n.parentId || ""}:${getCompressionStructureSignature(n)}:${groupingEnabled.value ? graphIdentitySignature(n) : ""}`
       )
       .sort()
       .join("|");
     const expanded = Array.from(expandedCompressionIds.value).sort().join(",");
-    return `${session.id}:${session.rootNodeId}:${topology}|${expanded}`;
+    return `${session.id}:${session.rootNodeId}:${topology}|${expanded}|${groupingEnabled.value}`;
   }
 
   function buildActivePathSet(session: ChatSessionDetail): Set<string> {
@@ -438,74 +499,27 @@ export function useFlowTreeGraph(
     return activePath;
   }
 
-  function buildNodeDepthMap(session: ChatSessionDetail): Map<string, number> {
-    const depthMap = new Map<string, number>();
-    if (!session.nodes) return depthMap;
-
-    const childrenByParent = new Map<string, string[]>();
-    for (const node of Object.values(session.nodes)) {
-      if (!node.parentId) continue;
-      const children = childrenByParent.get(node.parentId) || [];
-      children.push(node.id);
-      childrenByParent.set(node.parentId, children);
-    }
-
-    const roots =
-      session.rootNodeId && session.nodes[session.rootNodeId]
-        ? [session.rootNodeId]
-        : Object.values(session.nodes)
-            .filter((node) => !node.parentId)
-            .map((node) => node.id);
-
-    const stack = roots.map((id) => ({ id, depth: 0 }));
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      if (depthMap.has(current.id)) continue;
-      depthMap.set(current.id, current.depth);
-
-      const children = childrenByParent.get(current.id) || [];
-      for (const childId of children) {
-        stack.push({ id: childId, depth: current.depth + 1 });
-      }
-    }
-
-    for (const node of Object.values(session.nodes)) {
-      if (depthMap.has(node.id)) continue;
-
-      let depth = 0;
-      let currentId: string | null = node.id;
-      const seen = new Set<string>();
-      while (currentId && !seen.has(currentId)) {
-        seen.add(currentId);
-        const parentId: string | null =
-          session.nodes[currentId]?.parentId ?? null;
-        if (!parentId) break;
-        const parentDepth = depthMap.get(parentId);
-        if (parentDepth !== undefined) {
-          depth += parentDepth + 1;
-          break;
-        }
-        depth++;
-        currentId = parentId;
-      }
-      depthMap.set(node.id, depth);
-    }
-
-    return depthMap;
-  }
-
   function buildCompressionRenderState(
     session: ChatSessionDetail
   ): Pick<
     GraphRenderContext,
-    "compressedNodeIds" | "nodeRepresentativeMap" | "logicalParentMap"
+    | "compressedNodeIds"
+    | "compressedOwnerById"
+    | "nodeRepresentativeMap"
+    | "logicalParentMap"
   > {
     const compressedNodeIds = new Set<string>();
+    const compressedOwnerById = new Map<string, string>();
     const nodeRepresentativeMap = new Map<string, string>();
     const logicalParentMap = new Map<string, string>();
 
     if (!session.nodes) {
-      return { compressedNodeIds, nodeRepresentativeMap, logicalParentMap };
+      return {
+        compressedNodeIds,
+        compressedOwnerById,
+        nodeRepresentativeMap,
+        logicalParentMap,
+      };
     }
 
     Object.values(session.nodes).forEach((node) => {
@@ -515,7 +529,10 @@ export function useFlowTreeGraph(
       if (compressedIds.length === 0) return;
 
       const isExpanded = expandedCompressionIds.value.has(node.id);
-      compressedIds.forEach((id) => compressedNodeIds.add(id));
+      compressedIds.forEach((id) => {
+        compressedNodeIds.add(id);
+        compressedOwnerById.set(id, node.id);
+      });
       if (!isExpanded) {
         compressedIds.forEach((id) => nodeRepresentativeMap.set(id, node.id));
       }
@@ -526,7 +543,12 @@ export function useFlowTreeGraph(
       }
     });
 
-    return { compressedNodeIds, nodeRepresentativeMap, logicalParentMap };
+    return {
+      compressedNodeIds,
+      compressedOwnerById,
+      nodeRepresentativeMap,
+      logicalParentMap,
+    };
   }
 
   function getDerivedContent(node: ChatMessageNode): DerivedContentCacheEntry {
@@ -677,6 +699,18 @@ export function useFlowTreeGraph(
 
     return [
       () => getNode()?.content,
+      () => getNode() && getMessageText(getNode()!),
+      () => getNode() && graphIdentitySignature(getNode()!),
+      () =>
+        getNode() &&
+        JSON.stringify([silent(getNode()!), stepsTitle([getNode()!])]),
+      () => getNode() && graphToolFailureCount([getNode()!]),
+      () => JSON.stringify(getNode()?.metadata?.usage),
+      () => getNode()?.metadata?.tokensPerSecond,
+      () => getNode()?.metadata?.requestStartTime,
+      () => getNode()?.metadata?.requestEndTime,
+      () => getNode()?.metadata?.firstTokenTime,
+      () => getNode()?.metadata?.errorDetail,
       () => getNode() && getMessageReasoning(getNode()!),
       () => getNode()?.role,
       () => getNode()?.status,
@@ -717,7 +751,17 @@ export function useFlowTreeGraph(
     for (const nodeId of nodeIds) {
       if (nodeWatchStops.has(nodeId)) continue;
 
+      let identity = graphIdentitySignature(session!.nodes![nodeId]);
       const stop = watch(getNodeContentWatchSources(nodeId), () => {
+        const node = sessionRef()?.nodes?.[nodeId];
+        if (!node) return;
+        const nextIdentity = graphIdentitySignature(node);
+        if (groupingEnabled.value && identity !== nextIdentity) {
+          identity = nextIdentity;
+          updateChart();
+          return;
+        }
+        identity = nextIdentity;
         scheduleNodeDataFlush(nodeId);
       });
       nodeWatchStops.set(nodeId, stop);
@@ -748,6 +792,10 @@ export function useFlowTreeGraph(
 
     const pendingIds = Array.from(dirtyNodeIds);
     dirtyNodeIds.clear();
+    if (groupingEnabled.value) {
+      grouping.refreshMembers(pendingIds, session);
+      return;
+    }
 
     for (const nodeId of pendingIds) {
       const node = session.nodes[nodeId];
@@ -811,7 +859,7 @@ export function useFlowTreeGraph(
     }
 
     const currentNodeIds = new Set(Object.keys(session.nodes));
-    const previousNodeIds = new Set(flowNodeById.keys());
+    const previousNodeIds = new Set(renderedParentById.keys());
     if (currentNodeIds.size <= previousNodeIds.size) return false;
 
     for (const nodeId of previousNodeIds) {
@@ -850,7 +898,10 @@ export function useFlowTreeGraph(
       if (resolvingDepths.has(nodeId)) return 0;
       resolvingDepths.add(nodeId);
 
-      const parentId = session.nodes?.[nodeId]?.parentId;
+      const rawParent = session.nodes?.[nodeId]?.parentId;
+      const parentId = rawParent
+        ? (renderContext.nodeRepresentativeMap.get(rawParent) ?? rawParent)
+        : null;
       const depth = parentId ? resolveDepth(parentId) + 1 : 0;
       nodeDepthMap.set(nodeId, depth);
       resolvingDepths.delete(nodeId);
@@ -1050,6 +1101,16 @@ export function useFlowTreeGraph(
     if (!session?.nodes) return;
 
     const nextActivePathSet = buildActivePathSet(session);
+    if (groupingEnabled.value) {
+      const nextContext = {
+        ...renderContext,
+        activePathSet: nextActivePathSet,
+        activeLeafId: session.activeLeafId,
+      };
+      grouping.updateActive(session, nextContext);
+      renderContext = nextContext;
+      return;
+    }
     if (areSetsEqual(renderContext.activePathSet, nextActivePathSet)) return;
 
     const changedNodeIds = new Set<string>();
@@ -1223,9 +1284,11 @@ export function useFlowTreeGraph(
         activeLeafId: null,
         nodeDepthMap: new Map(),
         compressedNodeIds: new Set(),
+        compressedOwnerById: new Map(),
         nodeRepresentativeMap: new Map(),
         logicalParentMap: new Map(),
       };
+      grouping.clear();
       nodes.value = [];
       edges.value = [];
       lastStructureFingerprint = "";
@@ -1237,6 +1300,42 @@ export function useFlowTreeGraph(
     }
 
     const currentFingerprint = getStructureFingerprint(session);
+    if (groupingEnabled.value) {
+      const nextContext: GraphRenderContext = {
+        activePathSet: buildActivePathSet(session),
+        activeLeafId: session.activeLeafId,
+        nodeDepthMap: new Map(),
+        ...buildCompressionRenderState(session),
+      };
+      const previousNodeCount = grouping.size();
+      const canAppend =
+        !forceResetPosition &&
+        renderedSessionId === session.id &&
+        renderedRootNodeId === session.rootNodeId &&
+        [...renderedCompressionSignatureById].every(
+          ([id, signature]) =>
+            session.nodes?.[id] &&
+            getCompressionStructureSignature(session.nodes[id]) === signature
+        );
+      const appended =
+        canAppend && grouping.append(session, nextContext, renderedParentById);
+      const changed = appended
+        ? grouping.size() !== previousNodeCount
+        : grouping.update(session, nextContext, forceResetPosition);
+      renderContext = nextContext;
+      lastStructureFingerprint = currentFingerprint;
+      rememberRenderedStructure(session);
+      syncNodeContentWatchers(session);
+      if (changed) {
+        const requestVersion = ++layoutRequestVersion;
+        void nextTick(() => {
+          if (requestVersion === layoutRequestVersion)
+            startWaitingForDimensions(nodes.value, forceResetPosition);
+        });
+      }
+      return;
+    }
+    grouping.clear();
     const isStructureChanged =
       forceResetPosition || currentFingerprint !== lastStructureFingerprint;
 
@@ -1257,7 +1356,7 @@ export function useFlowTreeGraph(
     }
 
     const activePathSet = buildActivePathSet(session);
-    const nodeDepthMap = buildNodeDepthMap(session);
+    const nodeDepthMap = new Map<string, number>();
 
     const compressionState = buildCompressionRenderState(session);
 
@@ -1362,6 +1461,15 @@ export function useFlowTreeGraph(
       );
     });
 
+    const visibleDepths = buildGraphNodeDepthMap(
+      graphTopology(flowNodes, flowEdges)
+    );
+    renderContext.nodeDepthMap = visibleDepths;
+    for (const node of flowNodes) {
+      const depth = visibleDepths.get(node.id) ?? 0;
+      if (node.data._nodeDepth !== depth)
+        node.data = { ...node.data, _nodeDepth: depth };
+    }
     const edgesChanged =
       flowEdges.length !== edges.value.length ||
       flowEdges.some((edge, index) => edge !== edges.value[index]);
@@ -1439,6 +1547,8 @@ export function useFlowTreeGraph(
     return parts;
   }
 
+  watch(groupingEnabled, () => updateChart());
+
   watch(getGraphStructureWatchSource, () => {
     updateChart();
   });
@@ -1480,6 +1590,7 @@ export function useFlowTreeGraph(
   function destroy(): void {
     for (const stop of nodeWatchStops.values()) stop();
     nodeWatchStops.clear();
+    grouping.clear();
     dirtyNodeIds.clear();
     dirtyFlushScheduled = false;
     layoutRequestVersion++;
@@ -1511,7 +1622,7 @@ export function useFlowTreeGraph(
    * 处理双击事件 - 切换分支
    */
   function handleNodeDoubleClick(event: any): void {
-    const nodeId = event.node.id;
+    const nodeId = resolveGroupActionTargetId(event.node.id);
     logger.info("双击节点，切换分支", { nodeId });
 
     try {
@@ -1524,6 +1635,10 @@ export function useFlowTreeGraph(
   return {
     nodes,
     edges,
+    resolveGroupActionTargetId,
+    selectGroupMember: grouping.selectMember,
+    toggleGroupProcess: grouping.toggleProcess,
+    prepareNodeLocation: grouping.prepareLocation,
     layoutMode,
     debugMode,
     d3Nodes,

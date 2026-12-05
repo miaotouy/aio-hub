@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   generatingNodeIds: new Set<string>(),
   abortNodeGeneration: vi.fn(),
+  openModelReselectDialog: vi.fn(),
 }));
 vi.mock("../../../../stores/llmChatStore", async () => {
   const { reactive } = await import("vue");
@@ -23,7 +24,7 @@ vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
 vi.mock("@/tools/llm-chat/composables/ui/useModelReselection", () => ({
   useModelReselection: () => ({
     getTemporaryModelPayload: () => undefined,
-    openModelReselectDialog: vi.fn(),
+    openModelReselectDialog: mocks.openModelReselectDialog,
   }),
 }));
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
@@ -60,6 +61,7 @@ describe("Graph node generation actions", () => {
   beforeEach(() => {
     mocks.generatingNodeIds.clear();
     mocks.abortNodeGeneration.mockReset();
+    mocks.openModelReselectDialog.mockReset();
   });
   afterEach(() => wrapper?.unmount());
 
@@ -97,5 +99,26 @@ describe("Graph node generation actions", () => {
     await wrapper.setProps({ messageId: "node-a" });
     await wrapper.get('[aria-label="停止生成"]').trigger("click");
     expect(mocks.abortNodeGeneration).toHaveBeenLastCalledWith("node-a");
+  });
+
+  it("keeps an async model selection bound to the message that opened it", async () => {
+    let resolveChoice!: (choice: any) => void;
+    mocks.openModelReselectDialog.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveChoice = resolve;
+        })
+    );
+    mountMenubar("node-a");
+    await wrapper.get('[aria-label="指定模型重新生成"]').trigger("click");
+    await wrapper.setProps({ messageId: "node-b" });
+    resolveChoice({
+      model: { id: "chosen-model" },
+      profile: { id: "chosen-profile" },
+    });
+    await Promise.resolve();
+    expect(wrapper.emitted("regenerate")).toEqual([
+      [{ modelId: "chosen-model", profileId: "chosen-profile" }, "node-a"],
+    ]);
   });
 });

@@ -15,9 +15,9 @@
 -->
 
 <template>
-  <div class="graph-node-content">
+  <div class="graph-node-content" :class="{ 'is-compact-density': compact }">
     <!-- 节点头部 -->
-    <div class="node-header">
+    <div v-if="!hideHeader" class="node-header">
       <!-- 压缩节点特殊头部 -->
       <div
         v-if="data.isCompressionNode"
@@ -53,7 +53,7 @@
           v-if="settings.uiPreferences.showAvatar && data.avatar"
           :src="data.avatar"
           :alt="data.name"
-          :size="48"
+          :size="compact ? 24 : 48"
           shape="square"
           :radius="6"
         />
@@ -119,70 +119,72 @@
       </template>
     </div>
 
-    <!-- 思考内容标签 -->
-    <div
-      v-if="data.hasThinking"
-      class="thinking-tag"
-      :title="data.thinkingPreview || '包含思考内容'"
-    >
-      <span class="thinking-icon">💭</span>
-      <span class="thinking-label">思考</span>
-      <span v-if="data.thinkingPreview" class="thinking-preview">{{
-        data.thinkingPreview
-      }}</span>
-    </div>
-
-    <!-- 内容预览 -->
-    <div class="node-preview">
-      {{ data.contentPreview }}
-      <!-- 生成中指示器 -->
-      <div v-if="isStreaming" class="streaming-indicator">
-        <span class="dot"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
+    <template v-if="!headerOnly">
+      <!-- 思考内容标签 -->
+      <div
+        v-if="data.hasThinking"
+        class="thinking-tag"
+        :title="data.thinkingPreview || '包含思考内容'"
+      >
+        <span class="thinking-icon">💭</span>
+        <span class="thinking-label">思考</span>
+        <span v-if="data.thinkingPreview" class="thinking-preview">{{
+          data.thinkingPreview
+        }}</span>
       </div>
-    </div>
 
-    <!-- 附件列表 -->
-    <div
-      v-if="data.attachments && data.attachments.length > 0"
-      class="node-attachments"
-    >
-      <AttachmentCard
-        v-for="asset in data.attachments"
-        :key="asset.id"
-        :asset="asset"
-        size="extra-large"
-        :removable="false"
-        :all-assets="data.attachments"
-        :will-use-transcription="getWillUseTranscription(asset)"
-        class="mini-attachment-card"
-      />
-    </div>
-
-    <!-- 错误信息 -->
-    <div v-if="diagnostic" class="error-info">
-      <el-button
-        @click="copyError"
-        class="error-copy-btn"
-        :class="{ copied: errorCopied }"
-        :title="errorCopied ? '已复制' : '复制错误信息'"
-        :icon="errorCopied ? Check : Copy"
-        size="small"
-        text
-      />
-      <div class="error-text">
-        <span>{{ truncateError(diagnostic) }}</span>
-        <details
-          v-if="message?.metadata?.errorDetail"
-          class="error-detail nodrag nowheel"
-        >
-          <summary>错误详情</summary>
-          <pre>{{ message.metadata.errorDetail }}</pre>
-        </details>
+      <!-- 内容预览 -->
+      <div class="node-preview">
+        {{ data.contentPreview }}
+        <!-- 生成中指示器 -->
+        <div v-if="isStreaming" class="streaming-indicator">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
       </div>
-    </div>
-    <MessageStatistics v-if="message" :message="message" />
+
+      <!-- 附件列表 -->
+      <div
+        v-if="data.attachments && data.attachments.length > 0"
+        class="node-attachments"
+      >
+        <AttachmentCard
+          v-for="asset in data.attachments"
+          :key="asset.id"
+          :asset="asset"
+          :size="compact ? 'medium' : 'extra-large'"
+          :removable="false"
+          :all-assets="data.attachments"
+          :will-use-transcription="getWillUseTranscription(asset)"
+          class="mini-attachment-card"
+        />
+      </div>
+
+      <!-- 错误信息 -->
+      <div v-if="diagnostic" class="error-info">
+        <el-button
+          @click="copyError"
+          class="error-copy-btn"
+          :class="{ copied: errorCopied }"
+          :title="errorCopied ? '已复制' : '复制错误信息'"
+          :icon="errorCopied ? Check : Copy"
+          size="small"
+          text
+        />
+        <div class="error-text">
+          <span>{{ truncateError(diagnostic) }}</span>
+          <details
+            v-if="message?.metadata?.errorDetail"
+            class="error-detail nodrag nowheel"
+          >
+            <summary>错误详情</summary>
+            <pre>{{ message.metadata.errorDetail }}</pre>
+          </details>
+        </div>
+      </div>
+      <MessageStatistics v-if="message && showStatistics" :message="message" />
+    </template>
   </div>
 </template>
 
@@ -203,50 +205,22 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { getMessageStatusPresentation } from "@/shared/chat/message-status";
 import MessageStatistics from "../../../message/MessageStatistics.vue";
 
-interface NodeData {
-  name: string;
-  avatar: string;
-  contentPreview: string;
-  isActiveLeaf: boolean;
-  timestamp: string;
-  role: "user" | "assistant" | "system" | "tool";
-  status: ChatMessageNode["status"];
-  errorMessage?: string;
-  subtitleInfo: {
-    profileName: string;
-    profileIcon: string | undefined;
-    modelName: string;
-    modelIcon: string | undefined;
-  } | null;
-  tokens?: {
-    total: number;
-    prompt?: number;
-    completion?: number;
-  } | null;
-  attachments?: Asset[];
-  // 思考内容相关
-  hasThinking?: boolean;
-  thinkingPreview?: string | null;
-  // 压缩节点相关
-  isCompressionNode?: boolean;
-  isExpanded?: boolean;
-  originalMessageCount?: number;
-  originalTokenCount?: number;
-  // 模型和配置 ID
-  modelId?: string;
-  profileId?: string;
-}
+import type { GraphNodeData as NodeData } from "../composables/graphNodeTypes";
 
 interface Props {
   data: NodeData;
   message?: ChatMessageNode;
+  compact?: boolean;
+  hideHeader?: boolean;
+  headerOnly?: boolean;
+  showStatistics?: boolean;
 }
 
 interface Emits {
   (e: "toggle-expand"): void;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { showStatistics: true });
 const emit = defineEmits<Emits>();
 
 const { settings } = useChatSettings();
@@ -595,5 +569,52 @@ const copyError = async () => {
   border-radius: 4px;
   background-color: var(--primary-color-light-opacity);
   color: var(--primary-color);
+}
+.is-compact-density {
+  gap: 5px;
+}
+.is-compact-density .node-header {
+  gap: 7px;
+  align-items: center;
+}
+.is-compact-density .node-info {
+  gap: 2px;
+}
+.is-compact-density .node-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.is-compact-density .node-subtitle {
+  margin-top: 0;
+  font-size: 10px;
+  overflow: hidden;
+}
+.is-compact-density .subtitle-item {
+  min-width: 0;
+}
+.is-compact-density .subtitle-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-compact-density .node-meta {
+  margin-top: 0;
+  gap: 5px;
+}
+.is-compact-density .node-preview {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font-size: 12px;
+}
+.is-compact-density .thinking-tag {
+  padding: 2px 5px;
+}
+.is-compact-density .thinking-preview {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+.is-compact-density :deep(.message-stats) {
+  font-size: 11px;
 }
 </style>

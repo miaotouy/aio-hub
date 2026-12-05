@@ -41,7 +41,7 @@ function toolCalls(node: ChatMessageNode) {
   );
 }
 /** Keep the complete existing card outside folding when it carries a deliverable. */
-function exposed(node: ChatMessageNode, foldToolFailures = false) {
+export function exposed(node: ChatMessageNode, foldToolFailures = false) {
   const m = node.metadata;
   return !!(
     node.isEnabled === false ||
@@ -67,14 +67,14 @@ function exposed(node: ChatMessageNode, foldToolFailures = false) {
       ))
   );
 }
-function silent(node: ChatMessageNode, foldToolFailures = false) {
+export function silent(node: ChatMessageNode, foldToolFailures = false) {
   return (
     !exposed(node, foldToolFailures) &&
     (node.role === "tool" ||
       (node.role === "assistant" && !getMessageText(node).trim()))
   );
 }
-function stepsTitle(nodes: ChatMessageNode[]) {
+export function stepsTitle(nodes: ChatMessageNode[]) {
   const counts = new Map<string, number>();
   for (const node of nodes) {
     if (node.role !== "tool") continue;

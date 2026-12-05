@@ -30,7 +30,7 @@ export interface MessagePresentationRow {
   layoutKey: string;
 }
 
-function boundary(message: ChatMessageNode) {
+export function boundary(message: ChatMessageNode) {
   const m = message.metadata;
   return !!(
     m?.isCompressionNode ||
@@ -40,7 +40,10 @@ function boundary(message: ChatMessageNode) {
     m?.knowledgeReferenceUserMessageId
   );
 }
-function actorKey(message: ChatMessageNode, responseActor?: ChatMessageNode) {
+export function actorKey(
+  message: ChatMessageNode,
+  responseActor?: ChatMessageNode
+) {
   const m = message.metadata;
   // Older VCP segments omitted the original actor's names and origin.
   const inherited =
@@ -64,7 +67,7 @@ function actorKey(message: ChatMessageNode, responseActor?: ChatMessageNode) {
     o?.parentTaskId,
   ]);
 }
-function ownsTool(
+export function ownsTool(
   group: MessagePresentationGroup,
   tool: ChatMessageNode,
   requests: ReadonlySet<string>,
@@ -84,7 +87,7 @@ function ownsTool(
     ids.some((id) => requests.has(id!))
   );
 }
-function isQuestion(message: ChatMessageNode) {
+export function isQuestion(message: ChatMessageNode) {
   if (
     message.role !== "user" ||
     message.metadata?.isPresetDisplay ||

@@ -21,6 +21,10 @@ import { releaseNoteV070Alpha5 } from "./v0.7.0-alpha.5";
 import { releaseNoteV070Alpha6 } from "./v0.7.0-alpha.6";
 import { releaseNoteV070R1 } from "./v0.7.0-r.1";
 import { releaseNoteV070R2 } from "./v0.7.0-r.2";
+import { releaseNoteV071Alpha1 } from "./v0.7.1-alpha.1";
+import { releaseNoteV071R1 } from "./v0.7.1-r.1";
+import { releaseNoteV080Alpha1 } from "./v0.8.0-alpha.1";
+import { releaseNoteV080Alpha2 } from "./v0.8.0-alpha.2";
 
 export function registerBuiltInReleaseNotes(): void {
   for (const manifest of [
@@ -32,6 +36,10 @@ export function registerBuiltInReleaseNotes(): void {
     releaseNoteV070Alpha6,
     releaseNoteV070R1,
     releaseNoteV070R2,
+    releaseNoteV071Alpha1,
+    releaseNoteV071R1,
+    releaseNoteV080Alpha1,
+    releaseNoteV080Alpha2,
   ]) {
     if (!releaseNotesRegistry.get(manifest.version)) {
       releaseNotesRegistry.register(manifest);

@@ -601,7 +601,7 @@
   padding: 0;
 }
 .chat-message-rows
-  .process-step
+  .grouped-segment.process-step
   .menubar-wrapper:not(:has(.branch-control, .menu-btn-abort)) {
   top: -1px;
   right: 0;

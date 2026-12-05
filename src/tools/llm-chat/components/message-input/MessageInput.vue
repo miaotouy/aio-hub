@@ -54,7 +54,6 @@ import ChatCodeMirrorEditor from "./ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "./ChatTextareaEditor.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
 import BranchQueueDock from "./BranchQueueDock.vue";
-import GenerationPreparationStatus from "./GenerationPreparationStatus.vue";
 import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
 
 // Composables
@@ -696,7 +695,6 @@ const handleDragStart = (e: MouseEvent) => {
       <!-- 输入内容区 -->
       <div class="input-content">
         <BranchQueueDock />
-        <GenerationPreparationStatus />
         <InputPanelHost
           v-if="activePanel"
           ref="panelHostRef"

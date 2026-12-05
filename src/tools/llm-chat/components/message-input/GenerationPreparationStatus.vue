@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { LoaderCircle } from "lucide-vue-next";
+import GenerationPreparationPanel from "./GenerationPreparationPanel.vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 const chat = useLlmChatStore();
 const pending = computed(() => {
@@ -37,37 +37,5 @@ const pending = computed(() => {
 });
 </script>
 <template>
-  <div
-    v-for="run in pending"
-    :key="run.id"
-    class="preparation-status"
-    role="status"
-    aria-live="polite"
-  >
-    <LoaderCircle :size="14" class="preparation-spinner" aria-hidden="true" />
-    <span>{{ run.message }}</span>
-  </div>
+  <GenerationPreparationPanel :pending="pending" />
 </template>
-<style scoped>
-.preparation-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  color: var(--text-color-light);
-}
-.preparation-spinner {
-  animation: preparation-spin 1s linear infinite;
-}
-@keyframes preparation-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .preparation-spinner {
-    animation: none;
-  }
-}
-</style>

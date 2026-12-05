@@ -1,4 +1,4 @@
-import { shallowMount, flushPromises } from "@vue/test-utils";
+import { mount, flushPromises } from "@vue/test-utils";
 import { beforeEach, expect, it, vi } from "vitest";
 import { reactive, ref } from "vue";
 import { textMessageParts } from "@/shared/chat/content";
@@ -78,7 +78,7 @@ beforeEach(() => {
   });
 });
 const mountDock = () =>
-  shallowMount(BranchQueueDock, {
+  mount(BranchQueueDock, {
     global: { stubs: { AttachmentCard: true, VirtualTextAttachments: true } },
   });
 const click = async (wrapper: ReturnType<typeof mountDock>, label: string) => {

@@ -36,6 +36,10 @@
           <ElementPlusGallery />
         </el-tab-pane>
 
+        <el-tab-pane label="Chat 浮动面板" name="chat-panels" lazy>
+          <ChatPanelsTester />
+        </el-tab-pane>
+
         <el-tab-pane label="窗口分离与同步" name="window-detach">
           <WindowDetachTester />
         </el-tab-pane>
@@ -95,6 +99,7 @@ import DownloadTester from "./components/DownloadTester.vue";
 import IMEInputTester from "./components/IMEInputTester.vue";
 import ScreenshotTester from "./components/ScreenshotTester.vue";
 import DragDropTester from "./components/DragDropTester.vue";
+import ChatPanelsTester from "./components/ChatPanelsTester.vue";
 
 const activeTab = ref("native");
 </script>

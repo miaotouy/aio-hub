@@ -28,6 +28,7 @@ import MacroInputPanel from "./MacroInputPanel.vue";
 import MiniCanvasControl from "./MiniCanvasControl.vue";
 import MiniSessionList from "./MiniSessionList.vue";
 import MiniToolCallingSettings from "./MiniToolCallingSettings.vue";
+import GenerationPreparationStatus from "./GenerationPreparationStatus.vue";
 import QuickActionsBar from "./toolbar/QuickActionsBar.vue";
 import ToolbarMoreMenu from "./toolbar/ToolbarMoreMenu.vue";
 import InputSettingsPanel from "./toolbar/InputSettingsPanel.vue";
@@ -519,6 +520,7 @@ onBeforeUnmount(closePanels);
           </button>
         </ToolbarMoreMenu>
       </div>
+      <GenerationPreparationStatus />
       <div
         v-if="props.isProcessingAttachments || props.isCompressing"
         class="processing-status"
@@ -722,6 +724,9 @@ onBeforeUnmount(closePanels);
   opacity: 0.85;
 }
 /* 临时状态参与工具栏单行布局，文字随剩余宽度收缩。 */
+.input-bottom-bar :deep(.preparation-status) {
+  max-width: 40%;
+}
 .processing-status {
   display: flex;
   align-items: center;

@@ -376,16 +376,17 @@
 /* 每行保留自己的测高宿主；只有消息组的首尾绘制上下边框并留出内边距。 */
 .chat-message-rows .compact-frame {
   box-sizing: border-box;
-  border-inline: var(--border-width) solid var(--border-color);
+  border: 0 solid var(--border-color);
+  border-inline-width: var(--border-width);
   padding-inline: var(--message-frame-padding);
 }
 .group-start > .message-body > .compact-frame {
-  border-top: var(--border-width) solid var(--border-color);
+  border-top-width: var(--border-width);
   padding-top: var(--message-frame-padding);
 }
 .group-end > .message-body > .compact-frame {
   padding-bottom: var(--message-frame-padding);
-  border-bottom: var(--border-width) solid var(--border-color);
+  border-bottom-width: var(--border-width);
 }
 .grouped-segment .compact-frame {
   flex-grow: 1;

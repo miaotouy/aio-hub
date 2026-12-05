@@ -461,13 +461,17 @@ export function useMessageHeights(options: Options) {
           environmentDirty ||
           isLive(slot) ||
           slot.element.querySelector("[data-render-pending]") ||
+          slot.element.style.getPropertyValue("content-visibility") ===
+            "hidden" ||
           options.screenshotMode() ||
           (!isEager(slot) &&
             (slot.nearby ? !slot.nearby.value : slot.skipped !== false))
         )
           continue;
+        // contain-intrinsic-size reserves the content box. Group spacing is row
+        // padding, so a border-box measurement would add it again when hidden.
         const height =
-          entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          entry.contentBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
         if (!Number.isFinite(height) || height <= 0 || width <= 0) continue;
         // 跳过占位自身的 ResizeObserver 回调，防止将预估值写成实测值。
         if (Math.abs(height - slot.placeholder) < 1 / 64 && !isEager(slot))

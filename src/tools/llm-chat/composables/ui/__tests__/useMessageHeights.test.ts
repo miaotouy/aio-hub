@@ -72,13 +72,19 @@ describe("消息占位与实际高度切换", () => {
         await nextTick();
       }
     };
-    const deliver = (target: Element, width: number, height: number) =>
+    const deliver = (
+      target: Element,
+      width: number,
+      height: number,
+      borderHeight = height
+    ) =>
       resize(
         [
           {
             target,
             contentRect: { width, height },
-            borderBoxSize: [{ blockSize: height }],
+            contentBoxSize: [{ blockSize: height }],
+            borderBoxSize: [{ blockSize: borderHeight }],
           } as unknown as ResizeObserverEntry,
         ],
         {} as ResizeObserver
@@ -182,7 +188,9 @@ describe("消息占位与实际高度切换", () => {
       deliver(container, 600, 500);
       await flush();
       visibility(false);
-      deliver(slot, 600, 499.625);
+      // Group spacing belongs to the row's padding. Intrinsic size reserves only
+      // its content box; caching the border box would add that spacing again.
+      deliver(slot, 600, 499.625, 519.625);
       await flush();
       expect(height()).toBe(499.625);
 
@@ -210,9 +218,15 @@ describe("消息占位与实际高度切换", () => {
       await flush();
       expect(slot.style.getPropertyValue("content-visibility")).toBe("visible");
       screenshotMode.value = false;
+      await flush();
       nearby.value = true;
+      await nextTick();
+      // The reading range can re-enter before the next frame makes the row
+      // visible. Its pending placeholder notification must not become a sample.
+      deliver(slot, 600, 519.625);
       await flush();
       expect(slot.style.getPropertyValue("content-visibility")).toBe("visible");
+      expect(height()).toBe(499.625);
 
       // 重入共享阅读区后直接采用新实测高度，浏览器可能沿用上次 skipped 状态。
       deliver(slot, 600, 680.5);

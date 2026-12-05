@@ -321,6 +321,73 @@ describe("后台附件文本导出", () => {
     activeLeafId: attached.id,
     nodes: { root: { ...root, childrenIds: [attached.id] }, attached },
   };
+  it("keeps names, plain attachments and virtual attachments literal in TXT exports", async () => {
+    const attachmentText = "*literal* <token>KEEP</token>\n\n\nlast";
+    const virtualText = "<style>literal CSS</style>\n**plain stars**";
+    const conversation = structuredClone(saved);
+    conversation.nodes.attached.content = textMessageParts(
+      "<p>Body</p>【file::material】"
+    );
+    conversation.nodes.attached.attachments![0].name = "config<env>.txt";
+    conversation.nodes.attached.virtualAttachments = [
+      { id: "v", kind: "text", title: "<tag>title</tag>", text: virtualText },
+    ];
+    const namedIndex = { ...index, name: "*literal* <tag>session</tag>" };
+    attachmentClient.read.mockReset();
+    attachmentClient.read.mockResolvedValue({
+      characterCount: attachmentText.length,
+      texts: [{ assetId: "material", content: attachmentText }],
+    });
+    const options = {
+      readingFormat: "text" as const,
+      includeAttachments: true,
+    };
+    const branch = await branchReader().exportBranchAsMarkdown(
+      namedIndex,
+      conversation,
+      attached.id,
+      false,
+      [],
+      options
+    );
+    expect(branch).toContain(attachmentText);
+    const tree = await renderSessionMarkdownTree(
+      namedIndex,
+      conversation,
+      options,
+      {
+        now: () => new Date(timestamp),
+        formatDateTime,
+        getProfileById: () => undefined,
+      }
+    );
+    for (const result of [branch, tree]) {
+      expect(result).toContain(namedIndex.name);
+      expect(result).toContain("config<env>.txt");
+      expect(result).toContain("[文本附件: <tag>title</tag>]");
+      expect(result).toContain("<style>literal CSS</style>");
+      expect(result).toContain("**plain stars**");
+      expect(result).toContain("Body");
+      expect(result).not.toContain("<p>Body</p>");
+    }
+    const preset = {
+      ...attached,
+      name: "preset<tag>name</tag>",
+      content: textMessageParts("<p>Preset body</p>"),
+      virtualAttachments: conversation.nodes.attached.virtualAttachments,
+    };
+    const separated = await branchReader().exportBranchAsMarkdown(
+      namedIndex,
+      conversation,
+      attached.id,
+      true,
+      [preset],
+      { ...options, mergePresetIntoMessages: false }
+    );
+    expect(separated).toContain("preset<tag>name</tag>");
+    expect(separated).toContain(virtualText);
+    expect(separated).toContain("Preset body");
+  });
   it("uses identity-only text reads, replaces each placeholder once, and appends unclaimed text", async () => {
     attachmentClient.read.mockReset();
     attachmentClient.read.mockResolvedValue({

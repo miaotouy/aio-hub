@@ -10,6 +10,10 @@ import {
   type TokenSourceRange,
 } from "../../tools/rich-text-renderer/parser/Tokenizer";
 import { transformContent } from "../content-transform";
+import { htmlElementEnd } from "../content-transform/source";
+import { formatFencedText } from "./fenced-text";
+import { formatVirtualAttachments } from "./virtual-attachments";
+import type { VirtualTextAttachment } from "./types/virtual-attachment";
 import type { ChatMessageNode } from "./types/message";
 import type { SessionReadingOptions } from "./session-reading";
 
@@ -18,7 +22,8 @@ export function readingMessageContent(
   message: Pick<ChatMessageNode, "content" | "metadata">,
   options: SessionReadingOptions
 ): string {
-  if (!options.convertHtmlToMarkdown)
+  const format = options.readingFormat === "text" ? "text" : "markdown";
+  if (!options.convertHtmlToMarkdown && format === "markdown")
     return getReadableMessageContent(message, options.includeReasoning);
   const parts =
     typeof message.content === "string"
@@ -26,43 +31,174 @@ export function readingMessageContent(
       : message.content;
   let prefix = "\uE000reading";
   while (parts.some((part) => part.text.includes(prefix))) prefix += "_";
-  const reasoning: Array<{ marker: string; text: string }> = [];
-  const source = parts
-    .map((part) => {
-      if (part.type === "text") return part.text;
-      if (options.includeReasoning === false || !part.text) return "";
-      const marker = `${prefix}${reasoning.length}\uE001`;
-      reasoning.push({ marker, text: part.text });
-      return marker;
-    })
-    .join("");
+  const reasoning: Array<{ marker: string; text: string; offset: number }> = [];
+  let body = "";
+  for (const part of parts) {
+    if (part.type === "text") body += part.text;
+    else if (options.includeReasoning !== false && part.text)
+      reasoning.push({
+        marker: `${prefix}${reasoning.length}\uE001`,
+        text: part.text,
+        offset: body.length,
+      });
+  }
+  if (!reasoning.length)
+    return transformContent(body, {
+      format,
+      purpose: "reading",
+      includeReasoning: options.includeReasoning,
+    });
   const ranges: TokenSourceRange[] = [];
   const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
-    source,
+    body,
     ranges
   );
+  // Links, preformatted HTML and protocol/formula tokens must remain whole.
+  // Ordinary HTML body text can keep its original reasoning position.
+  const atomics: TokenSourceRange[] = [];
+  const links: number[] = [];
+  for (const [i, token] of tokens.entries()) {
+    if (token.type === "html_open") {
+      atomics.push(ranges[i]);
+      if (
+        [
+          "a",
+          "pre",
+          "code",
+          "table",
+          "script",
+          "style",
+          "template",
+          "head",
+        ].includes(token.tagName)
+      )
+        atomics.push({
+          start: ranges[i].start,
+          end: ranges[htmlElementEnd(tokens, i)].end,
+        });
+    } else if (token.type === "link_text_open") links.push(i);
+    else if (token.type === "link_text_close") {
+      const open = links.pop();
+      if (open !== undefined) {
+        let end =
+          tokens[i + 1]?.type === "link_url_open"
+            ? tokens.findIndex(
+                (next, j) => j > i + 1 && next.type === "link_url_close"
+              )
+            : i;
+        if (tokens[i + 1]?.type === "link_text_open") {
+          const referenceEnd = tokens.findIndex(
+            (next, j) => j > i + 1 && next.type === "link_text_close"
+          );
+          if (referenceEnd >= 0) end = referenceEnd;
+        }
+        atomics.push({
+          start:
+            ranges[tokens[open - 1]?.type === "image_marker" ? open - 1 : open]
+              .start,
+          end: ranges[end < 0 ? i : end].end,
+        });
+      }
+    } else if (
+      token.type !== "text" &&
+      token.type !== "newline" &&
+      token.type !== "code_fence"
+    )
+      atomics.push(ranges[i]);
+  }
+  atomics.sort((a, b) => a.start - b.start || b.end - a.end);
+  let previous = 0;
+  for (const entry of reasoning) {
+    let cut = Math.max(previous, entry.offset);
+    for (const range of ranges) {
+      if (!range.code) continue;
+      if (range.start < cut && cut <= range.code.start) cut = range.start;
+      if (range.code.end <= cut && cut < range.end) cut = range.end;
+    }
+    for (const span of atomics)
+      if (span.start < cut && cut < span.end) cut = span.end;
+    entry.offset = previous = Math.max(previous, cut);
+  }
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const placed = new Set<string>();
+  for (const [i, range] of ranges.entries()) {
+    const code = range.code;
+    if (!code) continue;
+    const inside = reasoning.filter(
+      (entry) => code.start < entry.offset && entry.offset < code.end
+    );
+    if (!inside.length) continue;
+    const fenced = (start: number, end: number) => {
+      let text = body.slice(start, end);
+      if (code.indent)
+        text = text.replace(
+          new RegExp(`^ {0,${code.indent}}`, "gm"),
+          (indent, offset: number) =>
+            offset || start === code.start || body[start - 1] === "\n"
+              ? ""
+              : indent
+        );
+      return formatFencedText(text).replace("\n", `${code.language}\n`);
+    };
+    let start = code.start,
+      text = "";
+    for (const entry of inside) {
+      if (entry.offset > start) text += fenced(start, entry.offset) + "\n\n";
+      text += entry.marker + "\n\n";
+      start = entry.offset;
+      placed.add(entry.marker);
+    }
+    if (start < code.end) text += fenced(start, code.end);
+    edits.push({ start: ranges[i].start, end: range.end, text });
+  }
+  for (const entry of reasoning) {
+    if (placed.has(entry.marker)) continue;
+    const atFence = ranges.some(
+      (range) =>
+        range.code &&
+        (entry.offset === range.start || entry.offset === range.end)
+    );
+    edits.push({
+      start: entry.offset,
+      end: entry.offset,
+      text: atFence ? `\n\n${entry.marker}\n\n` : entry.marker,
+    });
+  }
+  // Apply from the right; reverse equal-position inserts to retain reasoning order.
+  let source = body;
+  for (const edit of edits
+    .map((edit, order) => ({ ...edit, order }))
+    .sort((a, b) => b.start - a.start || b.end - a.end || b.order - a.order))
+    source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
   let converted = transformContent(source, {
-    format: "markdown",
+    format,
     purpose: "reading",
     includeReasoning: options.includeReasoning,
   });
   for (const entry of reasoning) {
-    const offset = source.indexOf(entry.marker);
-    const codeIndex = ranges.findIndex(
-      (range) =>
-        range.code && range.code.start <= offset && offset < range.code.end
-    );
-    let text = `\n\n**思考**\n\n${transformContent(entry.text, { format: "markdown", purpose: "reading" }).trim()}\n\n**正文**\n\n`;
-    if (codeIndex >= 0) {
-      const range = ranges[codeIndex],
-        token = tokens[codeIndex];
-      const delimiter =
-        source
-          .slice(range.start, range.code!.start)
-          .match(/`{3,}|~{3,}/)?.[0] ?? "```";
-      text = `\n${delimiter}${text}${delimiter}${token.type === "code_fence" ? token.language : ""}\n`;
-    }
-    converted = converted.replace(entry.marker, () => text);
+    const title = (value: string) =>
+      format === "markdown" ? `**${value}**` : value;
+    const text = `\n\n${title("思考")}\n\n${transformContent(entry.text, { format, purpose: "reading" }).trim()}\n\n${title("正文")}\n\n`;
+    const offset = converted.indexOf(entry.marker);
+    if (offset >= 0)
+      converted =
+        converted.slice(0, offset).replace(/\n+$/, "") +
+        text +
+        converted.slice(offset + entry.marker.length).replace(/^\n+/, "");
   }
   return converted;
+}
+
+/** Virtual attachments are known plain text; keep their contents and names literal. */
+export function readingVirtualAttachments(
+  attachments: readonly VirtualTextAttachment[] | undefined,
+  options: SessionReadingOptions
+): string {
+  if (options.readingFormat !== "text")
+    return formatVirtualAttachments(attachments);
+  return (attachments ?? [])
+    .map(
+      (attachment) => `\n[文本附件: ${attachment.title}]\n${attachment.text}\n`
+    )
+    .join("");
 }

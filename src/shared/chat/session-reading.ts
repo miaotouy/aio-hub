@@ -11,11 +11,12 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { readingMessageContent } from "./reading-content";
-import { transformContent } from "../content-transform";
+import {
+  readingMessageContent,
+  readingVirtualAttachments,
+} from "./reading-content";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
-import { formatVirtualAttachments } from "./virtual-attachments";
 import { getEffectiveMessageCount } from "./session-message-count";
 import { filterExportMessages } from "./export-roles";
 export interface SessionReadingOptions {
@@ -68,6 +69,10 @@ export async function renderSessionMarkdownTree(
   } = options;
 
   const lines: string[] = [];
+  const text = options.readingFormat === "text";
+  const emphasis = (value: string, marker = "*") =>
+    text ? value : `${marker}${value}${marker}`;
+  const separator = text ? "" : "---";
   let bytes = 0;
   const encoder = new TextEncoder();
   const appendRaw = (...parts: string[]) => {
@@ -78,28 +83,15 @@ export async function renderSessionMarkdownTree(
       lines.push(part);
     }
   };
-  const append = (...parts: string[]) =>
-    appendRaw(
-      ...parts.map((part) => {
-        if (options.readingFormat !== "text") return part;
-        const indent = part.match(/^[ \t]*/)?.[0] ?? "";
-        return (
-          indent +
-          transformContent(part.trimStart(), {
-            format: "text",
-            purpose: "reading",
-          })
-        );
-      })
-    );
+  const append = appendRaw;
   append(
-    `# 完整对话记录: ${index.name}`,
+    `${text ? "" : "# "}完整对话记录: ${index.name}`,
     "",
     `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
     `会话创建：${formatDateTime(index.createdAt, "yyyy-MM-dd HH:mm:ss")}`,
     `最后更新：${formatDateTime(index.updatedAt, "yyyy-MM-dd HH:mm:ss")}`,
     "",
-    "---",
+    separator,
     ""
   );
 
@@ -112,9 +104,9 @@ export async function renderSessionMarkdownTree(
     ),
     detail.rootNodeId
   );
-  append(`**总消息数**: ${totalNodes} 条`);
+  append(`${emphasis("总消息数", "**")}: ${totalNodes} 条`);
   append("");
-  append("---");
+  append(separator);
   append("");
 
   // 收集全树中所有被压缩隐藏的节点 ID
@@ -218,7 +210,9 @@ export async function renderSessionMarkdownTree(
 
     // 添加消息标题（使用列表项）
     const roleLabel = roleIcon ? `${roleIcon} ${roleName}` : roleName;
-    append(`${indent}- **${roleLabel}${nameStr}** (${time})${enabledStatus}`);
+    append(
+      `${indent}- ${emphasis(roleLabel + nameStr, "**")} (${time})${enabledStatus}`
+    );
 
     // 添加元数据（缩进）
     const metaIndent = indent + "  ";
@@ -235,25 +229,21 @@ export async function renderSessionMarkdownTree(
               const modelName =
                 node.metadata.modelName || model.name || model.id;
               append(
-                `${metaIndent}*模型: ${modelName} | 渠道: ${profile.name}*`
+                metaIndent +
+                  emphasis(`模型: ${modelName} | 渠道: ${profile.name}`)
               );
             }
           }
         } else if (node.metadata.modelName) {
-          append(`${metaIndent}*模型: ${node.metadata.modelName}*`);
+          append(metaIndent + emphasis(`模型: ${node.metadata.modelName}`));
         }
       }
     }
 
     // 添加消息内容（需要适当缩进和换行处理）
-    let messageContent =
+    const messageContent =
       readingMessageContent(node, options) +
-      formatVirtualAttachments(node.virtualAttachments);
-    if (options.readingFormat === "text")
-      messageContent = transformContent(messageContent, {
-        format: "text",
-        purpose: "reading",
-      });
+      readingVirtualAttachments(node.virtualAttachments, options);
     const contentLines = messageContent.split("\n");
     contentLines.forEach((line, index) => {
       if (index === 0 && line.trim()) {
@@ -268,7 +258,8 @@ export async function renderSessionMarkdownTree(
     // 添加附件信息
     if (includeAttachments && node.attachments && node.attachments.length > 0) {
       append(
-        `${metaIndent}*附件: ${node.attachments.map((a) => a.name).join(", ")}*`
+        metaIndent +
+          emphasis(`附件: ${node.attachments.map((a) => a.name).join(", ")}`)
       );
     }
 
@@ -276,13 +267,16 @@ export async function renderSessionMarkdownTree(
     if (includeTokenUsage && node.metadata?.usage) {
       const usage = node.metadata.usage;
       append(
-        `${metaIndent}*Token: ${usage.totalTokens} (输入: ${usage.promptTokens}, 输出: ${usage.completionTokens})*`
+        metaIndent +
+          emphasis(
+            `Token: ${usage.totalTokens} (输入: ${usage.promptTokens}, 输出: ${usage.completionTokens})`
+          )
       );
     }
 
     // 添加错误信息
     if (includeErrors && node.metadata?.error) {
-      append(`${metaIndent}*错误: ${node.metadata.error}*`);
+      append(metaIndent + emphasis(`错误: ${node.metadata.error}`));
     }
 
     append(""); // 消息之间添加空行
@@ -292,7 +286,9 @@ export async function renderSessionMarkdownTree(
       // 如果有多个子节点，说明有分支
       if (node.childrenIds.length > 1) {
         append(
-          `${indent}  *[此处产生了 ${node.childrenIds.length} 条不同的对话路径]*`
+          indent +
+            "  " +
+            emphasis(`[此处产生了 ${node.childrenIds.length} 条不同的对话路径]`)
         );
         append("");
       }
@@ -303,7 +299,7 @@ export async function renderSessionMarkdownTree(
           stack.push({
             id: "",
             depth: 0,
-            marker: indent + "  **路径 " + (index + 1) + ":**",
+            marker: indent + "  " + emphasis("路径 " + (index + 1) + ":", "**"),
           });
       }
     }

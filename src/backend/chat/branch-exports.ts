@@ -239,7 +239,7 @@ export class BranchExports {
       Promise.all(
         [
           ...new Set(
-            (input.format === "markdown" &&
+            ((input.format === "markdown" || input.format === "text") &&
             !input.options.useContextPipeline &&
             input.options.includeAgentInfo !== false
               ? path
@@ -253,7 +253,7 @@ export class BranchExports {
       Promise.all(
         [
           ...new Set(
-            (input.format === "markdown" &&
+            ((input.format === "markdown" || input.format === "text") &&
             !input.options.useContextPipeline &&
             input.options.includeUserProfile !== false
               ? path

@@ -11,17 +11,16 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { readingMessageContent } from "./reading-content";
-import { transformContent } from "../content-transform";
+import {
+  readingMessageContent,
+  readingVirtualAttachments,
+} from "./reading-content";
 import {
   filterSessionExportReasoning,
   getBranchExportPath,
 } from "./export-content";
 import { portableSessionPart } from "./content";
-import {
-  cloneVirtualAttachments,
-  formatVirtualAttachments,
-} from "./virtual-attachments";
+import { cloneVirtualAttachments } from "./virtual-attachments";
 import { materializePresetMessage } from "./preset-content";
 import { filterExportMessages, filterSessionExportRoles } from "./export-roles";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
@@ -49,20 +48,12 @@ export interface BranchReadingPorts extends SessionReadingPorts {
     signal?: AbortSignal
   ): Promise<{ assetId: string; content: string }[]>;
 }
-function boundedLines(
-  initial: string[],
-  maxBytes?: number,
-  format?: "markdown" | "text"
-) {
+function boundedLines(initial: string[], maxBytes?: number) {
   const lines: string[] = [];
   let bytes = 0;
   const encoder = new TextEncoder();
   const push = (...parts: string[]) => {
-    for (const source of parts) {
-      const part =
-        format === "text"
-          ? transformContent(source, { format: "text", purpose: "reading" })
-          : source;
+    for (const part of parts) {
       bytes += encoder.encode(part).length + (lines.length ? 1 : 0);
       if (maxBytes !== undefined && bytes > maxBytes)
         throw Error("分支导出超过 64 MiB，请缩小范围");
@@ -132,6 +123,12 @@ export function createBranchReader(ports: BranchReadingPorts) {
     presetMessages: ChatMessageNode[] = [],
     options: BranchReadingOptions = {}
   ): Promise<string> => {
+    const text = options.readingFormat === "text";
+    const heading = (value: string, level = 2) =>
+      text ? value : `${"#".repeat(level)} ${value}`;
+    const emphasis = (value: string, marker = "*") =>
+      text ? value : `${marker}${value}${marker}`;
+    const separator = text ? "" : "---";
     presetMessages = filterExportMessages(
       presetMessages.map(materializePresetMessage),
       options.roles
@@ -158,20 +155,22 @@ export function createBranchReader(ports: BranchReadingPorts) {
     if (useContextPipeline) {
       const lines = boundedLines(
         [
-          `# 对话记录 (${options.convertHtmlToMarkdown ? "处理后内容的阅读版" : "真实 Payload"}): ${index.name}`,
+          heading(
+            `对话记录 (${options.convertHtmlToMarkdown ? "处理后内容的阅读版" : "真实 Payload"}): ${index.name}`,
+            1
+          ),
           "",
           `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
           `消息统计：共 ${processedMessages.length} 条处理后消息`,
           "",
           options.convertHtmlToMarkdown
-            ? "> 此阅读版来自上下文管道处理结果，已将 HTML 转为可读内容。"
+            ? `${text ? "" : "> "}此阅读版来自上下文管道处理结果，已将 HTML 转为可读内容。`
             : "> **提示**: 此导出包含经过上下文管道（宏解析、世界书注入、Token 裁剪等）处理后的真实请求内容。",
           "",
-          "---",
+          separator,
           "",
         ],
-        ports.maxBytes,
-        options.readingFormat
+        ports.maxBytes
       );
 
       processedMessages.forEach((msg) => {
@@ -182,7 +181,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
           tool: "🛠️ 工具调用 (Tool)",
         };
 
-        lines.push(`## ${roleMap[msg.role] || msg.role}`);
+        lines.push(heading(roleMap[msg.role] || msg.role));
         lines.push("");
         const exported = processedContent(msg, options.includeReasoning);
         const parts: ChatMessageNode["content"] =
@@ -209,7 +208,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
           });
         lines.push(readingMessageContent({ content: parts }, options));
         lines.push("");
-        lines.push("---");
+        lines.push(separator);
         lines.push("");
       });
 
@@ -227,13 +226,12 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
     const lines = boundedLines(
       [
-        `# 对话记录: ${index.name}`,
+        heading(`对话记录: ${index.name}`, 1),
         "",
         `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
         `消息统计：共 ${messagePath.length} 条消息`,
       ],
-      ports.maxBytes,
-      options.readingFormat
+      ports.maxBytes
     );
 
     // 在顶部添加参与者信息
@@ -271,7 +269,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
     }
 
     lines.push("");
-    lines.push("---");
+    lines.push(separator);
     lines.push("");
 
     // 准备要导出的消息列表
@@ -283,17 +281,17 @@ export function createBranchReader(ports: BranchReadingPorts) {
         allMessages = [...presetMessages, ...messagePath];
       } else {
         // 分离模式：先显示预设消息
-        lines.push("## 📋 智能体预设消息");
+        lines.push(heading("📋 智能体预设消息"));
         lines.push("");
 
         presetMessages.forEach((node) => {
           const nameStr = node.name ? ` - ${node.name}` : "";
           if (node.role === "system") {
-            lines.push(`### 系统提示${nameStr}`);
+            lines.push(heading(`系统提示${nameStr}`, 3));
             lines.push("");
             lines.push(
               readingMessageContent(node, options) +
-                formatVirtualAttachments(node.virtualAttachments)
+                readingVirtualAttachments(node.virtualAttachments, options)
             );
             lines.push("");
           } else {
@@ -303,19 +301,19 @@ export function createBranchReader(ports: BranchReadingPorts) {
                 : node.role === "tool"
                   ? "工具"
                   : "助手";
-            lines.push(`### ${role}${nameStr}`);
+            lines.push(heading(`${role}${nameStr}`, 3));
             lines.push("");
             lines.push(
               readingMessageContent(node, options) +
-                formatVirtualAttachments(node.virtualAttachments)
+                readingVirtualAttachments(node.virtualAttachments, options)
             );
             lines.push("");
           }
         });
 
-        lines.push("---");
+        lines.push(separator);
         lines.push("");
-        lines.push("## 💬 会话消息");
+        lines.push(heading("💬 会话消息"));
         lines.push("");
 
         // 只添加会话消息
@@ -368,7 +366,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : "";
 
         const userLabel = userIcon ? `${userIcon} ${userName}` : userName;
-        lines.push(`## ${userLabel} (${time})${enabledStatus}`);
+        lines.push(heading(`${userLabel} (${time})${enabledStatus}`));
         lines.push("");
       } else if (node.role === "assistant") {
         // 助手消息
@@ -393,7 +391,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : "";
 
         const agentLabel = agentIcon ? `${agentIcon} ${agentName}` : agentName;
-        lines.push(`## ${agentLabel} (${time})${enabledStatus}`);
+        lines.push(heading(`${agentLabel} (${time})${enabledStatus}`));
         lines.push("");
 
         // 添加模型信息
@@ -407,28 +405,28 @@ export function createBranchReader(ports: BranchReadingPorts) {
               );
               if (model) {
                 const modelName = metadata.modelName || model.name || model.id;
-                lines.push(`*模型: ${modelName} (${profile.name})*`);
+                lines.push(emphasis(`模型: ${modelName} (${profile.name})`));
                 lines.push("");
               }
             }
           } else if (metadata.modelName) {
-            lines.push(`*模型: ${metadata.modelName}*`);
+            lines.push(emphasis(`模型: ${metadata.modelName}`));
             lines.push("");
           }
         }
       } else if (node.role === "tool") {
-        lines.push(`## 🛠️ 工具 (${time})${enabledStatus}`);
+        lines.push(heading(`🛠️ 工具 (${time})${enabledStatus}`));
         lines.push("");
       } else {
         // 系统消息
-        lines.push(`## ⚙️ 系统 (${time})${enabledStatus}`);
+        lines.push(heading(`⚙️ 系统 (${time})${enabledStatus}`));
         lines.push("");
       }
 
       // 消息内容
       let messageContent =
         readingMessageContent(node, options) +
-        formatVirtualAttachments(node.virtualAttachments);
+        readingVirtualAttachments(node.virtualAttachments, options);
       // 解析附件并替换占位符/追加内容
       if (
         includeAttachments &&
@@ -488,7 +486,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
         node.attachments &&
         node.attachments.length > 0
       ) {
-        lines.push("**附件**:");
+        lines.push(emphasis("附件", "**") + ":");
         node.attachments.forEach((attachment) => {
           lines.push(`- ${attachment.name} (${attachment.type})`);
         });
@@ -499,19 +497,21 @@ export function createBranchReader(ports: BranchReadingPorts) {
       if (includeTokenUsage && node.metadata?.usage) {
         const usage = node.metadata.usage;
         lines.push(
-          `*Token 使用: ${usage.totalTokens} (输入: ${usage.promptTokens}, 输出: ${usage.completionTokens})*`
+          emphasis(
+            `Token 使用: ${usage.totalTokens} (输入: ${usage.promptTokens}, 输出: ${usage.completionTokens})`
+          )
         );
         lines.push("");
       }
 
       // 添加错误信息
       if (includeErrors && node.metadata?.error) {
-        lines.push(`**错误**: ${node.metadata.error}`);
+        lines.push(`${emphasis("错误", "**")}: ${node.metadata.error}`);
         lines.push("");
       }
 
       // 添加分隔线（在消息之间）
-      lines.push("---");
+      lines.push(separator);
       lines.push("");
     }
 

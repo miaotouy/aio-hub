@@ -79,6 +79,30 @@ const createContext = (
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
+  it("preserves nested configured thinking verbatim when compressing HTML history", async () => {
+    const thought = '<analysis mode="raw">secret <b>raw</b>\nline</analysis>';
+    const original = `<div style="padding:12px">${thought}<p>body</p></div>`;
+    const context = createContext({
+      id: "nested-think",
+      rootNodeId: "root",
+      activeLeafId: "old",
+      nodes: {
+        root: node("root", null, "system", ""),
+        old: node("old", "root", "assistant", original),
+      },
+    } as unknown as ChatSessionDetail);
+    context.agentConfig.llmThinkRules = [
+      { kind: "xml_tag", tagName: "analysis" },
+    ] as never;
+    context.settings.contextOptimization = {
+      convertHtmlToMd: true,
+      htmlToMdLastMessages: 0,
+    };
+    await sessionLoader.execute(context);
+    expect(context.messages[0].content).toContain(thought);
+    expect(context.messages[0].content).toContain("body");
+    expect(context.messages[0].content).not.toBe(original);
+  });
   it("rechecks target model token cost before adopting a cached conversion", async () => {
     const original = '<div style="padding:12px">正文</div>';
     const session = {

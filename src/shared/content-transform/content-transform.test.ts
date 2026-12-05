@@ -7,6 +7,13 @@ import {
   transformHtmlElement,
 } from "./index";
 import { readingMessageContent } from "../chat/reading-content";
+import MarkdownIt from "markdown-it";
+
+const render = (source: string) =>
+  new DOMParser().parseFromString(
+    new MarkdownIt({ html: true }).render(source),
+    "text/html"
+  ).body;
 
 describe("content conversion", () => {
   it("extracts a card's body before shortening its preview and excludes executable text", () => {
@@ -36,6 +43,64 @@ describe("content conversion", () => {
       { format: "markdown" }
     );
     expect(result.trim()).toBe("## 内部标题\n\n- 一\n- 二\n\n下一段");
+  });
+  it("keeps inline HTML inside its original sentence", () => {
+    const result = render(
+      transformContent(
+        '你好<b>世界</b>，请看<a href="https://example.org">这里</a>。',
+        { format: "markdown" }
+      )
+    );
+    expect(result.querySelectorAll("p")).toHaveLength(1);
+    expect(result.textContent?.trim()).toBe("你好世界，请看这里。");
+    expect(result.querySelector("strong")?.textContent).toBe("世界");
+    expect(result.querySelector("a")?.href).toBe("https://example.org/");
+  });
+  it("keeps converted HTML blocks inside Markdown lists and quotes", () => {
+    const list = render(
+      transformContent("- <p>first<br>line</p>\n- second", {
+        format: "markdown",
+      })
+    );
+    expect(
+      Array.from(list.querySelectorAll("li"), (node) =>
+        node.textContent?.trim()
+      )
+    ).toEqual(["first\nline", "second"]);
+    const quote = render(
+      transformContent(
+        "> <div>\n> <p>quoted</p>\n> <p>second</p>\n> </div>\n> tail",
+        { format: "markdown" }
+      )
+    );
+    expect(quote.querySelectorAll("blockquote")).toHaveLength(1);
+    expect(quote.querySelector("blockquote")?.textContent).toContain("quoted");
+    expect(quote.querySelector("blockquote")?.textContent).toContain("second");
+    expect(quote.querySelector("blockquote")?.textContent).toContain("tail");
+    expect(Array.from(quote.children).map((node) => node.tagName)).toEqual([
+      "BLOCKQUOTE",
+    ]);
+  });
+  it("retains quotation, edit and mathematical semantics in HTML", () => {
+    const source =
+      '<blockquote><p>引用</p></blockquote><p>x<sup onclick="bad()">2</sup> + H<sub>2</sub>O <del>old</del> <ins>new</ins></p>';
+    const result = render(
+      transformContent(source, { format: "markdown", purpose: "context" })
+    );
+    expect(result.querySelector("blockquote")?.textContent?.trim()).toBe(
+      "引用"
+    );
+    for (const [tag, text] of [
+      ["sup", "2"],
+      ["sub", "2"],
+      ["del", "old"],
+      ["ins", "new"],
+    ])
+      expect(result.querySelector(tag)?.textContent).toBe(text);
+    expect(result.querySelector("[onclick]")).toBeNull();
+    expect(transformContent(source, { format: "text" })).toBe(
+      "> 引用\n\nx^(2) + H_(2)O [已删除: old] [新增: new]"
+    );
   });
   it("preserves table columns, hard breaks and literal pipes", () => {
     const source =
@@ -109,6 +174,78 @@ describe("content conversion", () => {
     ).toContain(think);
     expect(summarizeContent("正文<think>未完成推理", 100)).toBe("正文");
   });
+  it.each(["think", "analysis"])(
+    "applies %s thinking policy inside HTML containers and tables",
+    (tag) => {
+      const raw = `<${tag.toUpperCase()} mode="raw">secret <b>raw</b>\nline</${tag.toUpperCase()}>`;
+      const source = `<div>${raw}<p>body</p></div>`;
+      expect(
+        transformContent(source, {
+          format: "markdown",
+          purpose: "context",
+          thinkTagNames: [tag],
+        })
+      ).toContain(raw);
+      for (const format of ["markdown", "text"] as const)
+        expect(
+          transformContent(source, {
+            format,
+            thinkTagNames: [tag],
+            includeReasoning: false,
+          }).trim()
+        ).toBe("body");
+      if (tag === "think") {
+        expect(summarizeContent(source, 100)).toBe("body");
+        expect(
+          summarizeContent(`<div><p>body</p><${tag}>unfinished`, 100)
+        ).toBe("body");
+        const table = render(
+          transformContent(
+            `<table><tr><td colspan="2">${raw}body</td></tr></table>`,
+            { format: "markdown", includeReasoning: false }
+          )
+        );
+        expect(table.querySelector("td")?.textContent).toBe("body");
+      }
+    }
+  );
+  it.each([
+    ['<a href="https://exa', 'mple.org">label</a>', "a", "label"],
+    ["[lab", "el](https://example.org)", "a", "label"],
+    ["[lab", "el][source]\n\n[source]: https://example.org", "a", "label"],
+    ["<pre><code>before", "after</code></pre>", "pre", "beforeafter\n"],
+    ["```ht", "ml\n<div>sample</div>\n```", "pre", "<div>sample</div>\n"],
+  ])(
+    "keeps reasoning outside an interrupted syntax construct: %s",
+    (before, after, selector, literal) => {
+      const message = {
+        content: [
+          { id: "a", type: "text" as const, text: before },
+          { id: "r1", type: "reasoning" as const, text: "first thought" },
+          { id: "r2", type: "reasoning" as const, text: "second thought" },
+          { id: "b", type: "text" as const, text: after },
+        ],
+      };
+      const result = render(
+        readingMessageContent(message, { convertHtmlToMarkdown: true })
+      );
+      expect(result.querySelector(selector)?.textContent).toBe(literal);
+      expect(result.textContent).toContain("first thought");
+      expect(result.textContent?.indexOf("first thought")).toBeLessThan(
+        result.textContent!.indexOf("second thought")
+      );
+      if (selector === "a")
+        expect(result.querySelector("a")?.href).toBe("https://example.org/");
+      const omitted = render(
+        readingMessageContent(message, {
+          convertHtmlToMarkdown: true,
+          includeReasoning: false,
+        })
+      );
+      expect(omitted.querySelector(selector)?.textContent).toBe(literal);
+      expect(omitted.textContent).not.toContain("thought");
+    }
+  );
   it("preserves reasoning order when it interrupts HTML or a code fence", () => {
     const message = {
       content: [

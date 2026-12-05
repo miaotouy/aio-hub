@@ -7,6 +7,8 @@ import {
 } from "../../tools/rich-text-renderer/parser/Tokenizer";
 import type { AstNode } from "../rich-text/types";
 import { formatFencedText } from "../chat/fenced-text";
+import { BLOCK_LEVEL_TAGS } from "../../tools/rich-text-renderer/parser/utils/block-utils";
+import { htmlElementEnd } from "./source";
 
 export interface ContentTransformOptions {
   format: "markdown" | "text";
@@ -68,6 +70,9 @@ function inlineCode(value: string): string {
 function serializer(options: ContentTransformOptions) {
   const markdown = options.format === "markdown";
   const summary = options.purpose === "summary";
+  const thinkTags = new Set(
+    (options.thinkTagNames ?? THINK_TAGS).map((tag) => tag.toLowerCase())
+  );
   const nodes = (values: readonly AstNode[]): string =>
     values.map(node).reduce(joinFragments, "");
   const block = (value: string) => (value ? `\n\n${value.trim()}\n\n` : "");
@@ -123,6 +128,7 @@ function serializer(options: ContentTransformOptions) {
     if (n.type !== "generic_html") return escapeHtml(nodes([n]).trim());
     const tag = tagOf(n);
     if (HIDDEN.has(tag)) return "";
+    if (thinkTags.has(tag)) return escapeHtml(node(n));
     const allowed = new Set([
       "table",
       "caption",
@@ -142,6 +148,10 @@ function serializer(options: ContentTransformOptions) {
       "i",
       "sup",
       "sub",
+      "del",
+      "ins",
+      "s",
+      "blockquote",
       "code",
       "pre",
       "a",
@@ -363,6 +373,12 @@ function serializer(options: ContentTransformOptions) {
         const tag = tagOf(n),
           a = n.props.attributes;
         if (HIDDEN.has(tag)) return "";
+        if (thinkTags.has(tag))
+          return options.includeReasoning === false
+            ? ""
+            : block(
+                `${markdown ? "**思考**" : "思考"}\n\n${nodes(n.children)}`
+              );
         if (tag === "table") return table(n);
         if (tag === "img")
           return link(
@@ -408,6 +424,20 @@ function serializer(options: ContentTransformOptions) {
           return markdown ? `**${content}**` : content;
         if (tag === "em" || tag === "i")
           return markdown ? `*${content}*` : content;
+        if (["del", "s", "ins", "sup", "sub"].includes(tag)) {
+          if (markdown) return `<${tag}>${content}</${tag}>`;
+          if (tag === "sup") return `^(${content})`;
+          if (tag === "sub") return `_(${content})`;
+          return `[${tag === "ins" ? "新增" : "已删除"}: ${content}]`;
+        }
+        if (tag === "blockquote")
+          return block(
+            content
+              .trim()
+              .split("\n")
+              .map((line) => "> " + line)
+              .join("\n")
+          );
         if (tag === "ul" || tag === "ol")
           return block(
             n.children
@@ -496,6 +526,39 @@ export function transformContent(
   options: ContentTransformOptions
 ): string {
   if (!source) return "";
+  // Protect configured thinking at every HTML depth before container parsing.
+  const protectedThinking: Array<{ marker: string; raw: string }> = [];
+  if (options.purpose === "context" && options.format === "markdown") {
+    const tags = new Set(
+      (options.thinkTagNames ?? THINK_TAGS).map((tag) => tag.toLowerCase())
+    );
+    const ranges: TokenSourceRange[] = [];
+    const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
+      source,
+      ranges
+    );
+    let prefix = "\uE000context";
+    while (source.includes(prefix)) prefix += "_";
+    let cursor = 0,
+      safe = "";
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.type !== "html_open" || !tags.has(token.tagName)) continue;
+      const start = ranges[i].start;
+      i = htmlElementEnd(tokens, i);
+      const end = ranges[i].end;
+      const marker = `${prefix}${protectedThinking.length}\uE001`;
+      protectedThinking.push({ marker, raw: source.slice(start, end) });
+      safe += source.slice(cursor, start) + marker;
+      cursor = end;
+    }
+    if (protectedThinking.length) source = safe + source.slice(cursor);
+  }
+  const restoreThinking = (value: string) => {
+    for (const { marker, raw } of protectedThinking)
+      value = value.replace(marker, () => raw);
+    return value;
+  };
   const parse = (text: string) =>
     new ContentParser(
       new Set(options.thinkTagNames ?? THINK_TAGS),
@@ -504,11 +567,8 @@ export function transformContent(
       false
     ).parse(text);
   const serialize = serializer(options);
-  if (options.format === "text")
-    return serialize(parse(source))
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-  if (options.input === "markdown") return source;
+  if (options.format === "text") return serialize(parse(source)).trim();
+  if (options.input === "markdown") return restoreThinking(source);
   // Token ranges preserve Markdown, code, formulae and strict protocol literals verbatim.
   const ranges: TokenSourceRange[] = [];
   const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
@@ -522,40 +582,50 @@ export function transformContent(
     if (token.type !== "html_open" && token.type !== "html_comment") continue;
     const start = ranges[i].start;
     let end = ranges[i].end;
-    if (token.type === "html_open" && !token.selfClosing) {
-      let depth = 1,
-        j = i + 1;
-      for (; j < tokens.length; j++) {
-        const next = tokens[j];
-        if (
-          next.type === "html_open" &&
-          next.tagName === token.tagName &&
-          !next.selfClosing
-        )
-          depth++;
-        if (
-          next.type === "html_close" &&
-          next.tagName === token.tagName &&
-          --depth === 0
-        )
-          break;
-      }
-      end = j < tokens.length ? ranges[j].end : source.length;
-      i = j;
+    if (token.type === "html_open") {
+      i = htmlElementEnd(tokens, i);
+      end = ranges[i].end;
     }
-    const fragment = source.slice(start, end);
+    let fragment = source.slice(start, end);
     result += source.slice(cursor, start);
-    if (
-      options.purpose === "context" &&
-      token.type === "html_open" &&
-      (options.thinkTagNames ?? THINK_TAGS).includes(token.tagName)
-    )
-      result += fragment;
-    else if (token.type !== "html_comment")
-      result = joinFragments(result, serialize(parse(fragment)));
+    if (token.type !== "html_comment") {
+      const prefix = source.slice(
+        source.lastIndexOf("\n", start - 1) + 1,
+        start
+      );
+      const inContainer =
+        !!prefix && /^(?:[ \t]|>[ \t]?|(?:[-+*]|\d+[.)])[ \t]+)+$/.test(prefix);
+      const continuation = prefix.replace(
+        /(?:[-+*]|\d+[.)])[ \t]+/g,
+        (marker) => " ".repeat(marker.length)
+      );
+      if (inContainer)
+        fragment = fragment
+          .split("\n")
+          .map((line, index) =>
+            index && line.startsWith(continuation)
+              ? line.slice(continuation.length)
+              : line
+          )
+          .join("\n");
+      const parsed = parse(fragment);
+      const inline = !BLOCK_LEVEL_TAGS.has(token.tagName);
+      const converted = serialize(
+        inline
+          ? parsed.flatMap((node) =>
+              node.type === "paragraph" ? node.children : [node]
+            )
+          : parsed
+      );
+      result = inline
+        ? result + converted
+        : inContainer
+          ? result + converted.trim().replace(/\n/g, "\n" + continuation)
+          : joinFragments(result, converted);
+    }
     cursor = end;
   }
-  return result + source.slice(cursor);
+  return restoreThinking(result + source.slice(cursor));
 }
 
 export function summarizeContent(

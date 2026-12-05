@@ -47,7 +47,11 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
     node.isEnabled === false ||
     node.attachments?.length ||
     node.virtualAttachments?.length ||
-    node.localMedia?.length ||
+    node.localMedia?.some(
+      // File reads are process steps; keep media cards shown by the tool renderer.
+      (media) =>
+        node.role !== "tool" || media.assetPath || media.vcpToolAttachment
+    ) ||
     m?.partialImagePreviews?.length ||
     m?.error ||
     m?.emptyResponseDiagnostic ||

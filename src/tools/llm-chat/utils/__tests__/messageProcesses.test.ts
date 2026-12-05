@@ -314,40 +314,80 @@ describe("message process projection", () => {
     topology(p);
   });
 
-  it("preserves user interjections, actor boundaries and complete deliverable cards in source order", () => {
-    const nodes = loop("working");
-    const card = node("card", "tool", "a");
-    card.metadata!.toolCall = {
-      requestId: "read",
-      toolName: "read",
-      status: "success",
-    };
-    card.localMedia = [
-      { type: "image", assetPath: "result.png", agentImageResult: "inspect" },
-    ] as ChatMessageNode["localMedia"];
-    nodes.splice(2, 0, card);
-    nodes[3].parentId = "card";
+  it("folds local file reads with the tool steps and preserves their media when expanded", () => {
+    const nodes = loop();
+    nodes[2].localMedia = [
+      {
+        id: "read-image",
+        type: "image",
+        name: "photo.png",
+        path: "C:/media/photo.png",
+        mimeType: "image/png",
+        size: 3,
+      },
+    ];
     const runs = [run(nodes)];
     const closed = project(nodes, runs);
-    expect(closed.slots.map((s) => s.message.id)).toEqual([
-      "u",
-      "a",
-      "card",
-      "f",
+    expect(closed.slots.map((slot) => slot.kind)).toEqual([
+      "message",
+      "process",
+      "message",
     ]);
+    expect(closed.slots[1]).toMatchObject({
+      expanded: false,
+      members: nodes.slice(1, 3),
+    });
     const open = project(nodes, runs, new Map([[closed.slots[1].id, true]]));
-    expect(
-      open.slots.filter((s) => s.kind === "message").map((s) => s.message.id)
-    ).toEqual(["u", "a", "card", "t", "f"]);
-    const user = node("interjection", "user", "t", "new input");
-    nodes.splice(4, 0, user);
-    nodes[5].parentId = user.id;
-    const split = project(nodes, [run(nodes)]);
-    expect(
-      split.slots.some((s) => s.kind === "message" && s.message === user)
-    ).toBe(true);
-    expect(split.slots[split.slots.length - 1]?.message.id).toBe("f");
+    expect(open.slots[1].members[1].localMedia).toEqual(nodes[2].localMedia);
+    expect(open.slots[open.slots.length - 1].message).toBe(nodes[3]);
+    // Imported sessions without generation records use the same step grouping.
+    expect(project(nodes).slots[1].members).toEqual(nodes.slice(1, 3));
+    topology(closed);
     topology(open);
-    topology(split);
   });
+
+  it.each(["asset", "vcp"] as const)(
+    "preserves user interjections, actor boundaries and complete %s media cards in source order",
+    (source) => {
+      const nodes = loop("working");
+      const card = node("card", "tool", "a");
+      card.metadata!.toolCall = {
+        requestId: "read",
+        toolName: "read",
+        status: "success",
+      };
+      card.localMedia = [
+        {
+          type: "image",
+          ...(source === "asset"
+            ? { assetPath: "result.png", agentImageResult: "inspect" }
+            : { vcpToolAttachment: true }),
+        },
+      ] as ChatMessageNode["localMedia"];
+      nodes.splice(2, 0, card);
+      nodes[3].parentId = "card";
+      const runs = [run(nodes)];
+      const closed = project(nodes, runs);
+      expect(closed.slots.map((s) => s.message.id)).toEqual([
+        "u",
+        "a",
+        "card",
+        "f",
+      ]);
+      const open = project(nodes, runs, new Map([[closed.slots[1].id, true]]));
+      expect(
+        open.slots.filter((s) => s.kind === "message").map((s) => s.message.id)
+      ).toEqual(["u", "a", "card", "t", "f"]);
+      const user = node("interjection", "user", "t", "new input");
+      nodes.splice(4, 0, user);
+      nodes[5].parentId = user.id;
+      const split = project(nodes, [run(nodes)]);
+      expect(
+        split.slots.some((s) => s.kind === "message" && s.message === user)
+      ).toBe(true);
+      expect(split.slots[split.slots.length - 1]?.message.id).toBe("f");
+      topology(open);
+      topology(split);
+    }
+  );
 });

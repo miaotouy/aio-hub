@@ -45,10 +45,8 @@ export function mediaReferenceList(
 }
 
 export function replayMediaAttachment(media: LocalMediaReference) {
-  return (
-    media.vcpToolAttachment ||
-    (media.assetPath && media.agentImageResult !== "receipt")
-  );
+  // Local file reads use the same attachment pipeline as assets and VCP media.
+  return media.agentImageResult !== "receipt";
 }
 
 export function isAgentImageDelivery(image: {

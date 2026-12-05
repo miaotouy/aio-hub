@@ -13,6 +13,10 @@ import {
 import { convertArrayBufferToBase64 } from "@/utils/base64";
 import { planImageSlices } from "@/tools/smart-ocr/utils/imageSlicing";
 import { getAttachmentBuffer } from "../../context-utils/attachment-binary";
+import { createSessionLoader } from "@/backend/chat/pipeline/processors/session-loader";
+import { executionNodes } from "@/backend/chat/execution-nodes";
+import { singleNodeFixture } from "../../execution/__tests__/execution-fixture";
+import type { ChatSessionDetail } from "@/shared/chat/session";
 
 // 隔离转写设置的 UI 依赖，保留真实请求默认值。
 vi.mock("@/tools/transcription/config", () => ({
@@ -149,6 +153,125 @@ describe("asset resolver media-only request compatibility", () => {
     vi.mocked(getAttachmentBuffer)
       .mockReset()
       .mockResolvedValue(new ArrayBuffer(1));
+  });
+
+  it("sends locally read image bytes after the native tool result on the next model request", async () => {
+    const target = {
+      adapterId: "openai-chat-completions" as const,
+      profileId: "profile",
+      modelId: "model",
+    };
+    const root = executionNodes.createNode({
+      role: "system",
+      parentId: null,
+      content: "",
+      status: "complete",
+    });
+    const call = executionNodes.createNode({
+      role: "assistant",
+      parentId: root.id,
+      content: "",
+      status: "complete",
+    });
+    const tool = executionNodes.createNode({
+      role: "tool",
+      parentId: call.id,
+      content: "Local media read",
+      status: "complete",
+    });
+    tool.localMedia = [
+      {
+        id: "photo",
+        type: "image",
+        name: "photo.png",
+        path: "C:/media/photo.png",
+        mimeType: "image/png",
+        size: 1,
+        approvalGranted: true,
+      },
+    ];
+    const exchange = {
+      target,
+      display: { assistant: "", result: "Local media read" },
+      messages: [
+        { role: "assistant" as const, content: "" },
+        {
+          role: "tool" as const,
+          toolCallId: "read",
+          content: "Local media read",
+        },
+      ],
+    };
+    tool.metadata = { nativeToolExchange: exchange };
+    const answer = executionNodes.createNode({
+      role: "assistant",
+      parentId: tool.id,
+      content: "",
+      status: "waiting",
+    });
+    call.childrenIds = [tool.id];
+    tool.childrenIds = [answer.id];
+    const session: ChatSessionDetail = {
+      id: "local-media",
+      nodes: {
+        [root.id]: root,
+        [call.id]: call,
+        [tool.id]: tool,
+        [answer.id]: answer,
+      },
+      rootNodeId: root.id,
+      activeLeafId: answer.id,
+      updatedAt: "2026-12-06",
+      history: [],
+      historyIndex: -1,
+    };
+    const loader = createSessionLoader({
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      getContextTokenCalculator: () =>
+        ({
+          calculateTokens: async (text: string) => ({ count: text.length }),
+        }) as never,
+    });
+    const sendRequest = vi.fn(async () => ({ content: "I can see the photo" }));
+    const executor = singleNodeFixture({
+      executePipeline: async (input) => {
+        await loader.execute(input);
+        await assetResolver.execute(input);
+      },
+      sendRequest,
+      finalizeNode: async () => {},
+      validateAndFixUsage: async () => {},
+    });
+    const result = await executor.execute({
+      session,
+      assistantNode: answer,
+      currentPathToUserNode: [call, tool],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: context([]).agentConfig,
+      effectiveUserProfile: null,
+      abortController: new AbortController(),
+      nativeTools: { adapterId: target.adapterId, declarations: [] },
+    });
+    expect(getAttachmentBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "photo",
+        source: {
+          kind: "local-file",
+          path: "C:/media/photo.png",
+          approvalGranted: true,
+        },
+      })
+    );
+    expect(sendRequest).toHaveBeenCalledOnce();
+    expect(result.messagesForRequest).toEqual([
+      ...exchange.messages,
+      { role: "user", content: [image], sourceKeys: undefined },
+    ]);
+    expect(sendRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: result.messagesForRequest }),
+      []
+    );
+    expect(tool.localMedia[0].path).toBe("C:/media/photo.png");
   });
 
   it("rejects combined inline media before reading the attachment that would overflow", async () => {

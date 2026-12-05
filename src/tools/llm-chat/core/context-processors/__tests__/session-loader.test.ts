@@ -182,9 +182,17 @@ describe("sessionLoader", () => {
     }
   );
 
-  it.each(["receipt", "image", "audio", "video"] as const)(
-    "replays the active branch's %s asset after its native tool result",
-    async (kind) => {
+  it.each([
+    ["receipt", "asset"],
+    ["image", "asset"],
+    ["audio", "asset"],
+    ["video", "asset"],
+    ["image", "local"],
+    ["audio", "local"],
+    ["video", "local"],
+  ] as const)(
+    "replays the active branch's %s %s media after its native tool result",
+    async (kind, source) => {
       const target = {
         adapterId: "openai-chat-completions" as const,
         profileId: "profile",
@@ -207,7 +215,9 @@ describe("sessionLoader", () => {
             name: id,
             size: 1,
             path: id,
-            assetPath: id,
+            ...(source === "asset"
+              ? { assetPath: id }
+              : { approvalGranted: true }),
             ...(kind === "receipt"
               ? { agentImageResult: "receipt" as const }
               : kind === "image"
@@ -241,13 +251,22 @@ describe("sessionLoader", () => {
         ctx.messages.flatMap(
           (m) => m._mediaReferences?.map((ref) => ref.id) ?? []
         )
-      ).toEqual(["chosen"]);
+      ).toEqual(source === "asset" ? ["chosen"] : []);
       expect(
         ctx.messages[0]._attachments?.map((asset) => asset.id) ?? []
       ).toEqual(kind === "receipt" ? [] : ["chosen"]);
       expect(ctx.messages[0].nativeToolExchange?.messages).toEqual(
         chosen.metadata.nativeToolExchange.messages
       );
+      expect(
+        ctx.messages[0].nativeToolExchange?.appendAttachments ?? false
+      ).toBe(kind !== "receipt");
+      if (source === "local")
+        expect(ctx.messages[0]._attachments?.[0].source).toEqual({
+          kind: "local-file",
+          path: "chosen",
+          approvalGranted: true,
+        });
     }
   );
   it.each([

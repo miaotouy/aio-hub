@@ -481,10 +481,23 @@ export interface VcpRoleNode extends BaseAstNode {
 /**
  * VCP 日记节点
  */
+export interface DailyNoteDisplay {
+  command: "create" | "update";
+  author: string;
+  date: string;
+  title: string;
+  folder: string;
+  content: string;
+  tag: string;
+  target: string;
+  replace?: string;
+}
+
 export interface VcpDailyNoteNode extends BaseAstNode {
   type: "vcp_daily_note";
   props: {
     closed: boolean;
+    note?: DailyNoteDisplay;
   };
   children: AstNode[];
 }

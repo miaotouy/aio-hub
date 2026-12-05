@@ -15,6 +15,7 @@
 import { Token, ParserContext } from "../types";
 import { VcpDailyNoteNode } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../Tokenizer";
+import { readLegacyDailyNote } from "../../utils/vcpDailyNote";
 
 /**
  * 解析 VCP 日记容器
@@ -30,12 +31,13 @@ export function parseVcpDailyNote(
   }
 
   const { content, closed } = token;
+  const note = readLegacyDailyNote(content);
 
   // 对内容进行二次分词
   const tokenizer = new Tokenizer({
     vcpFuzzyModeEnabled: ctx.getOptions().vcpFuzzyModeEnabled,
   });
-  const innerTokens = tokenizer.tokenize(content);
+  const innerTokens = tokenizer.tokenize(note.content);
 
   // 递归解析内部块
   const children = ctx.parseBlocks(innerTokens);
@@ -46,6 +48,7 @@ export function parseVcpDailyNote(
       type: "vcp_daily_note",
       props: {
         closed,
+        note,
       },
       children,
       meta: {

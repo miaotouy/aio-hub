@@ -15,43 +15,286 @@
 -->
 
 <template>
-  <div class="vcp-daily-note-container">
-    <button
-      type="button"
-      class="vcp-daily-note-header inline-summary"
-      :aria-expanded="!isCollapsed"
-      @click="isCollapsed = !isCollapsed"
-    >
-      <ChevronRight class="summary-chevron" :size="16" aria-hidden="true" />
-      <BookOpen :size="14" aria-hidden="true" />
-      <span>日记记录</span>
-      <template v-if="!closed">
-        <Loader2 class="spinning" :size="12" aria-hidden="true" />
-        <span>记录中</span>
-      </template>
-    </button>
-    <div v-show="!isCollapsed" class="vcp-daily-note-content inline-details">
-      <slot />
+  <section
+    class="vcp-daily-note-container"
+    :aria-label="isUpdate ? '更新日记' : '日记'"
+  >
+    <div class="diary-header">
+      <button
+        type="button"
+        class="vcp-daily-note-header inline-summary"
+        :aria-expanded="!isCollapsed"
+        @click="isCollapsed = !isCollapsed"
+      >
+        <ChevronRight class="summary-chevron" :size="16" aria-hidden="true" />
+        <NotebookPen v-if="isUpdate" :size="16" aria-hidden="true" />
+        <BookOpen v-else :size="16" aria-hidden="true" />
+        <span class="diary-title">{{
+          note?.title || (isUpdate ? "更新日记" : "日记")
+        }}</span>
+        <span
+          v-if="!closed"
+          class="diary-status"
+          :class="{ interrupted: !isGenerating }"
+        >
+          <Loader2
+            v-if="isGenerating"
+            class="spinning"
+            :size="12"
+            aria-hidden="true"
+          />
+          {{ isGenerating ? "生成中" : "内容生成中断" }}
+        </span>
+      </button>
+      <time v-if="note?.date" class="diary-date">{{ note.date }}</time>
+      <slot name="actions" />
     </div>
-  </div>
+    <div v-show="!isCollapsed" class="vcp-daily-note-content">
+      <div v-if="note?.author || note?.folder" class="diary-meta">
+        <span v-if="note.author" class="diary-author">{{ note.author }}</span>
+        <span v-if="note.folder" class="diary-folder"
+          ><Folder :size="13" aria-hidden="true" />{{ note.folder }}</span
+        >
+      </div>
+      <div v-if="isUpdate" class="diary-comparison">
+        <section class="diary-before" aria-label="原文">
+          <div class="diary-side-label">原文</div>
+          <AstNodeRenderer
+            :nodes="beforeNodes"
+            :enable-enter-animation="false"
+            :generation-meta="generationMeta"
+          />
+          <span v-if="!note?.target" class="diary-empty">{{
+            closed ? "原文为空" : "等待原文"
+          }}</span>
+        </section>
+        <section class="diary-after" aria-label="替换为">
+          <div class="diary-side-label">替换为</div>
+          <AstNodeRenderer
+            :nodes="afterNodes"
+            :enable-enter-animation="false"
+            :generation-meta="generationMeta"
+          />
+          <span v-if="!note?.replace" class="diary-empty">{{
+            closed
+              ? note?.replace === ""
+                ? "删除这段内容"
+                : "替换内容缺失"
+              : "等待替换内容"
+          }}</span>
+        </section>
+      </div>
+      <div v-else class="diary-body">
+        <slot>
+          <AstNodeRenderer
+            :nodes="bodyNodes"
+            :enable-enter-animation="false"
+            :generation-meta="generationMeta"
+          />
+          <span v-if="!note?.content" class="diary-empty">{{
+            closed ? "正文为空" : "等待正文"
+          }}</span>
+        </slot>
+      </div>
+      <div v-if="note?.tag" class="diary-tags">
+        <Tags :size="13" aria-hidden="true" />{{ note.tag }}
+      </div>
+    </div>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { useRendererNodeState } from "../../composables/useRendererViewState";
-import { BookOpen, Loader2, ChevronRight } from "lucide-vue-next";
+import { computed, inject, useId, watch } from "vue";
+import {
+  BookOpen,
+  NotebookPen,
+  Folder,
+  Tags,
+  Loader2,
+  ChevronRight,
+} from "lucide-vue-next";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type AstNode,
+  type DailyNoteDisplay,
+  type RichTextContext,
+} from "@/shared/rich-text/types";
+import { CustomParser } from "../../core/CustomParser";
+import AstNodeRenderer from "../AstNodeRenderer";
 
 const props = defineProps<{
-  nodeId: string;
+  nodeId?: string;
   closed: boolean;
+  note?: DailyNoteDisplay;
+  isPending?: boolean;
+  collapsedByDefault?: boolean;
+  generationMeta?: Record<string, unknown>;
 }>();
 
+const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
 const viewState = useRendererNodeState(() => props.nodeId, "daily-note");
-const isCollapsed = viewState.ref("isCollapsed", false);
+const isCollapsed = viewState.ref(
+  "isCollapsed",
+  props.collapsedByDefault ?? false
+);
+const previousDefault = viewState.ref(
+  "collapsedDefault",
+  props.collapsedByDefault ?? false
+);
+watch(
+  () => props.collapsedByDefault ?? false,
+  (value) => {
+    if (previousDefault.value === value) return;
+    previousDefault.value = value;
+    isCollapsed.value = value;
+  }
+);
+const isUpdate = computed(() => props.note?.command === "update");
+const isGenerating = computed(
+  () =>
+    !props.closed && (props.isPending || context?.isStreaming?.value !== false)
+);
+const localId = useId();
+function parseBody(content: string, side: string): AstNode[] {
+  const nodes = new CustomParser(new Set(), [], false, false).parse(content);
+  const assignIds = (items: AstNode[], prefix: string) =>
+    items.forEach((node, index) => {
+      node.id = `${prefix}:${index}:${node.type}`;
+      if (node.children) assignIds(node.children, node.id);
+    });
+  assignIds(nodes, `${props.nodeId || localId}:${side}`);
+  return nodes;
+}
+const bodyNodes = computed(() => parseBody(props.note?.content ?? "", "body"));
+const beforeNodes = computed(() =>
+  parseBody(props.note?.target ?? "", "before")
+);
+const afterNodes = computed(() =>
+  parseBody(props.note?.replace ?? "", "after")
+);
 </script>
 
 <style scoped src="./inlineDisclosure.css"></style>
 <style scoped>
+.vcp-daily-note-container {
+  min-width: 0;
+  margin-block: 10px;
+  border: var(--border-width) solid var(--border-color);
+  border-inline-start: 3px solid var(--primary-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  backdrop-filter: blur(var(--ui-blur));
+  container-type: inline-size;
+}
+.diary-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
 .vcp-daily-note-header {
-  width: 100%;
+  flex: 1;
+  flex-wrap: wrap;
+  color: var(--text-color);
+}
+.diary-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vcp-daily-note-header > svg:not(.summary-chevron) {
+  color: var(--primary-color);
+}
+.diary-date,
+.diary-meta,
+.diary-tags,
+.diary-empty {
+  color: var(--text-color-light);
+  font-size: 0.85em;
+}
+.diary-date {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.diary-status,
+.diary-folder,
+.diary-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.diary-status {
+  color: var(--primary-color);
+  font-size: 0.85em;
+}
+.diary-status.interrupted {
+  color: var(--el-color-warning);
+}
+.vcp-daily-note-content {
+  border-block-start: var(--border-width) solid var(--border-color);
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.diary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-block-end: 10px;
+}
+.diary-author {
+  font-weight: 500;
+  color: var(--text-color);
+}
+.diary-body,
+.diary-before,
+.diary-after {
+  min-width: 0;
+  line-height: 1.7;
+}
+.diary-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.diary-before,
+.diary-after {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border-color);
+}
+.diary-after {
+  border-inline-start-color: var(--primary-color);
+}
+.diary-side-label {
+  margin-block-end: 8px;
+  font-size: 0.8em;
+  font-weight: 500;
+  color: var(--text-color-light);
+}
+.diary-after .diary-side-label {
+  color: var(--primary-color);
+}
+.diary-tags {
+  margin-block-start: 12px;
+  white-space: pre-wrap;
+}
+.diary-folder > svg,
+.diary-tags > svg {
+  flex: none;
+}
+.vcp-daily-note-content :deep(.markdown-paragraph:first-child) {
+  margin-block-start: 0;
+}
+.vcp-daily-note-content :deep(.markdown-paragraph:last-child) {
+  margin-block-end: 0;
+}
+@container (max-width: 480px) {
+  .diary-header {
+    flex-wrap: wrap;
+  }
+  .diary-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -15,7 +15,29 @@
 -->
 
 <template>
-  <div class="vcp-tool-node">
+  <VcpDailyNoteNode
+    v-if="dailyNote"
+    :node-id="nodeId"
+    :note="dailyNote"
+    :closed="closed"
+    :is-pending="isPending"
+    :collapsed-by-default="defaultCollapsed"
+    :generation-meta="generationMeta"
+  >
+    <template #actions>
+      <button
+        type="button"
+        class="copy-action"
+        :class="{ 'is-copied': copied }"
+        :aria-label="copied ? '已复制' : '复制日记调用'"
+        @click="copyContent"
+      >
+        <Check v-if="copied" :size="14" />
+        <Copy v-else :size="14" />
+      </button>
+    </template>
+  </VcpDailyNoteNode>
+  <div v-else class="vcp-tool-node">
     <div class="tool-summary-row">
       <button
         type="button"
@@ -160,6 +182,8 @@ import {
   type RichTextContext,
 } from "../../../../shared/rich-text/types";
 import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.proxy";
+import VcpDailyNoteNode from "./VcpDailyNoteNode.vue";
+import { resolveDailyNoteDisplay } from "../../utils/vcpDailyNote";
 
 const props = defineProps<{
   nodeId?: string;
@@ -182,6 +206,9 @@ const props = defineProps<{
 }>();
 
 const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
+const dailyNote = computed(() =>
+  props.fenceError ? null : resolveDailyNoteDisplay(props)
+);
 
 const viewState = useRendererNodeState(() => props.nodeId, "vcp-tool");
 const isCollapsed = viewState.ref("isCollapsed", false);

@@ -42,9 +42,11 @@ import { detailsPreset } from "../presets/details";
 import { screenshotLayoutTestPreset } from "../presets/screenshot-layout-test";
 
 import { stardustShowcasePreset } from "../presets/stardust-showcase";
+import { vcpDailyNotePreset } from "../presets/vcp-daily-note";
 
 export const presets: RenderPreset[] = [
   stardustShowcasePreset,
+  vcpDailyNotePreset,
   basicPreset,
   codePreset,
   longCodePreset,

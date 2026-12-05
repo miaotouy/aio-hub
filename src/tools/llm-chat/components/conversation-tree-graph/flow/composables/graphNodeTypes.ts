@@ -31,6 +31,8 @@ export interface GraphNodeData {
   originalTokenCount?: number;
   modelId?: string;
   profileId?: string;
+  /** 按正文长度估算的基准宽度，短消息紧凑、长内容更宽。 */
+  nodeWidth?: number;
   group?: GraphNodeGroup;
   memberData?: { message: ChatMessageNode; data: GraphNodeData }[];
   selectedMemberId?: string;

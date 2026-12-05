@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ChevronDown, ChevronRight, LoaderCircle } from "lucide-vue-next";
+import {
+  ChevronDown,
+  ChevronRight,
+  LoaderCircle,
+  Wrench,
+} from "lucide-vue-next";
 import GraphNodeContent from "./GraphNodeContent.vue";
 import MessageGroupFooter from "../../../message/MessageGroupFooter.vue";
 import type { GraphNodeData } from "../composables/graphNodeTypes";
@@ -25,12 +30,6 @@ const emptyCounts = new Map<string, number>();
       :compact="compact"
       header-only
     />
-    <span class="group-scope"
-      >分段
-      {{
-        group.members.findIndex((m) => m.id === data.selectedMemberId) + 1
-      }}/{{ group.members.length }}</span
-    >
     <div v-for="slot in group.slots" :key="slot.id" class="group-slot">
       <button
         v-if="slot.kind === 'process'"
@@ -40,14 +39,15 @@ const emptyCounts = new Map<string, number>();
         @click.stop="emit('toggleProcess', slot.id)"
         @dblclick.stop
       >
-        <LoaderCircle v-if="slot.active" :size="13" class="process-running" />
+        <LoaderCircle v-if="slot.active" :size="12" class="process-running" />
+        <Wrench v-else :size="12" class="process-icon" aria-hidden="true" />
         <span class="process-title">{{ slot.title }}</span>
-        <span>{{ slot.members.length }} 步</span>
+        <span class="process-count">{{ slot.members.length }} 步</span>
         <span
           v-if="slot.failedToolCallCount"
           class="process-warning"
           title="包含失败、拒绝或取消的工具调用，展开查看"
-          >{{ slot.failedToolCallCount }} 项异常</span
+          >{{ slot.failedToolCallCount }} 异常</span
         >
         <component
           :is="slot.expanded ? ChevronDown : ChevronRight"
@@ -104,32 +104,39 @@ const emptyCounts = new Map<string, number>();
 .graph-group-content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
-.group-scope {
-  font-size: 11px;
-  color: var(--text-color-secondary);
-}
-.group-slot + .group-slot {
-  border-top: 1px dashed var(--border-color);
-  padding-top: 6px;
+.group-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .process-toggle {
   display: flex;
   align-items: center;
   width: 100%;
   gap: 6px;
-  padding: 5px 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--card-bg);
-  color: var(--text-color-secondary);
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--container-bg);
+  color: var(--text-color-light);
   font: inherit;
   font-size: 11px;
+  line-height: 1.5;
   cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 .process-toggle:hover {
-  border-color: var(--primary-color);
+  border-color: var(--border-color);
+  color: var(--text-color);
+}
+.process-icon {
+  flex-shrink: 0;
+  opacity: 0.75;
 }
 .process-title {
   flex: 1;
@@ -139,6 +146,11 @@ const emptyCounts = new Map<string, number>();
   white-space: nowrap;
   text-align: start;
 }
+.process-count {
+  flex-shrink: 0;
+  color: var(--text-color-light);
+  font-variant-numeric: tabular-nums;
+}
 .process-warning {
   flex-shrink: 0;
   color: var(--el-color-warning);
@@ -147,18 +159,21 @@ const emptyCounts = new Map<string, number>();
   max-height: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin-top: 4px;
+  padding-inline: 2px;
 }
 .group-segment {
-  padding: 5px;
-  border-radius: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
   cursor: pointer;
+  transition: background-color 0.16s ease;
 }
 .group-segment + .group-segment {
-  border-top: 1px dashed var(--border-color);
+  margin-top: 2px;
+}
+.group-segment:hover {
+  background: color-mix(in srgb, var(--text-color) 5%, transparent);
 }
 .group-segment.is-segment-selected {
-  box-shadow: inset 0 0 0 1px var(--primary-color);
   background: color-mix(in srgb, var(--primary-color) 8%, transparent);
 }
 .group-segment:focus-visible {
@@ -168,7 +183,16 @@ const emptyCounts = new Map<string, number>();
 .is-member-disabled {
   opacity: 0.65;
 }
+.graph-group-content :deep(.message-group-footer) {
+  padding-top: 2px;
+  font-size: 11px;
+}
+.graph-group-content :deep(.disclosure) {
+  font-size: 11px;
+}
 .process-running {
+  flex-shrink: 0;
+  color: var(--primary-color);
   animation: graph-process-spin 1s linear infinite;
 }
 @keyframes graph-process-spin {

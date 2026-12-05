@@ -21,6 +21,7 @@ import {
   buildGraphNodeDepthMap,
   type GraphTopologyNode,
 } from "./graphPresentation";
+import { resolveGraphNodeWidth } from "./graphNodeMetrics";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/composables/useGraphD3Simulation");
@@ -143,6 +144,7 @@ export function useGraphD3Simulation(
     const compact = density() === "compact";
     const levelGap = compact ? 180 : 280;
     const baseHeight = compact ? 72 : 140;
+    const defaultWidth = resolveGraphNodeWidth(undefined, compact);
     const topology = graphTopology(nodes.value, edges.value);
     const depths = buildGraphNodeDepthMap(topology);
     const existingD3NodeMap = new Map(
@@ -159,7 +161,7 @@ export function useGraphD3Simulation(
       const attachmentHeight = (n.data.attachments?.length || 0) * 160;
       const estimatedHeight = baseHeight + attachmentHeight;
 
-      const finalWidth = measured?.width || existingD3Node?.width || 220;
+      const finalWidth = measured?.width || existingD3Node?.width || defaultWidth;
       const finalHeight =
         measured?.height || existingD3Node?.height || estimatedHeight;
 
@@ -192,7 +194,11 @@ export function useGraphD3Simulation(
     }
 
     // --- 1. 确定性布局计算 ---
-    const nodeWidth = 220;
+    // 卡片宽度随正文浮动，兄弟列按实际最宽卡片展开，避免相邻分支压叠。
+    const nodeWidth = d3Nodes.value.reduce(
+      (max, node) => Math.max(max, node.width),
+      defaultWidth
+    );
     const nodeHorizontalPadding = compact ? 72 : 120;
 
     const forest = topology.filter((node) => !node.parentId).length > 1;

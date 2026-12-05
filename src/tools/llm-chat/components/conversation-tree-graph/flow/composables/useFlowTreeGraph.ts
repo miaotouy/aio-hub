@@ -54,6 +54,7 @@ import { useGraphSubtreeDrag } from "./useGraphSubtreeDrag";
 import { useGraphConnectionPreview } from "./useGraphConnectionPreview";
 import { useGraphNodeActions } from "./useGraphNodeActions";
 import { useGraphD3Simulation, type LayoutMode } from "./useGraphD3Simulation";
+import { estimateGraphNodeWidth } from "./graphNodeMetrics";
 
 const logger = createModuleLogger("llm-chat/composables/useFlowTreeGraph");
 const errorHandler = createModuleErrorHandler(
@@ -66,6 +67,7 @@ interface DerivedContentCacheEntry {
   contentPreview: string;
   hasThinking: boolean;
   thinkingPreview: string | null;
+  nodeWidth: number;
 }
 
 export interface GraphRenderContext {
@@ -132,6 +134,7 @@ function isNodeDataEqual(a: any, b: any): boolean {
     isColorInfoEqual(a.colors, b.colors) &&
     isTokenInfoEqual(a.tokens, b.tokens) &&
     a.attachments === b.attachments &&
+    a.nodeWidth === b.nodeWidth &&
     a._nodeDepth === b._nodeDepth &&
     a.hasThinking === b.hasThinking &&
     a.thinkingPreview === b.thinkingPreview &&
@@ -564,7 +567,12 @@ export function useFlowTreeGraph(
       return cached;
     }
 
-    const strippedContent = summarizeContent(content, 150);
+    // 卡片宽度由正文体量决定，预览预算同步放大，让宽卡片的行宽实际用得上。
+    const nodeWidth = estimateGraphNodeWidth(content.length);
+    const strippedContent = summarizeContent(
+      content,
+      Math.round(nodeWidth * 0.6)
+    );
     const hasThinking = contentUtils.hasThinkingContent(
       content,
       reasoningContent
@@ -577,6 +585,7 @@ export function useFlowTreeGraph(
       thinkingPreview: hasThinking
         ? contentUtils.extractThinkingPreview(content, reasoningContent)
         : null,
+      nodeWidth,
     };
     derivedContentCache.set(node.id, entry);
     return entry;
@@ -584,43 +593,27 @@ export function useFlowTreeGraph(
 
   /**
    * 根据节点状态计算颜色
+   * 卡片表面保持中性，角色色由顶部强调条承担，边框只表达分支与可用状态。
    */
   function getNodeColor(
-    session: ChatSessionDetail,
     node: ChatMessageNode,
     activePathSet: Set<string>,
     isCompressed: boolean = false
   ): { background: string; border: string } {
+    const neutral = (palette as any).neutral;
     const isOnActivePath = activePathSet.has(node.id);
-    const isActiveLeaf =
-      !!session.activeLeafId && node.id === session.activeLeafId;
     const isEnabled = node.isEnabled !== false && !isCompressed;
-
-    const roleKey = node.role as "user" | "assistant" | "system" | "tool";
-    const roleColors = (palette as any)[roleKey] || palette.inactive;
 
     if (!isEnabled) {
       return {
-        background: palette.disabled.base,
-        border: palette.disabled.light,
+        background: neutral.surfaceMuted,
+        border: neutral.borderLight,
       };
     }
 
-    let background: string, border: string;
-
-    if (isOnActivePath) {
-      background = roleColors.base;
-      border = roleColors.light;
-    } else {
-      background = roleColors.lighter || roleColors.light;
-      border = roleColors.light;
-    }
-
-    if (isActiveLeaf) {
-      border = palette.danger.base;
-    }
-
-    return { background, border };
+    return isOnActivePath
+      ? { background: neutral.surface, border: neutral.border }
+      : { background: neutral.surfaceMuted, border: neutral.borderLight };
   }
 
   function createNodeData(
@@ -631,12 +624,7 @@ export function useFlowTreeGraph(
     const isCompressed = context.compressedNodeIds.has(node.id);
     const isActiveLeaf = node.id === session.activeLeafId;
     const isEnabled = node.isEnabled !== false && !isCompressed;
-    const colors = getNodeColor(
-      session,
-      node,
-      context.activePathSet,
-      isCompressed
-    );
+    const colors = getNodeColor(node, context.activePathSet, isCompressed);
     const roleDisplay = contentUtils.getRoleDisplay(
       node,
       userProfileStore,
@@ -683,6 +671,7 @@ export function useFlowTreeGraph(
       colors,
       tokens,
       attachments,
+      nodeWidth: derivedContent.nodeWidth,
       _nodeDepth: context.nodeDepthMap.get(node.id) || 0,
       hasThinking: derivedContent.hasThinking,
       thinkingPreview: derivedContent.thinkingPreview,

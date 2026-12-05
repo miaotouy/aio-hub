@@ -83,6 +83,13 @@ function createThemePalette() {
       inactive: getCssVar(`--el-color-info${inactiveSuffix}`),
       inactiveHighlight: getCssVar(`--el-color-info${lightSuffix}`),
     },
+    // 节点卡片使用中性表面，角色色只作为左侧强调条
+    neutral: {
+      surface: cardBg || getCssVar("--card-bg"),
+      surfaceMuted: containerBg || getCssVar("--container-bg"),
+      border: getCssVar("--border-color"),
+      borderLight: getCssVar("--border-color-light"),
+    },
   };
 }
 

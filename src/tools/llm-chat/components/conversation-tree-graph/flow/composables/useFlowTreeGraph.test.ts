@@ -19,6 +19,12 @@ const { palette, layoutFixture, settingsFixture } = vi.hoisted(() => ({
     disabled: { base: "#111", light: "#222" },
     danger: { base: "#f00" },
     edge: { active: "#111", inactive: "#999" },
+    neutral: {
+      surface: "#fff",
+      surfaceMuted: "#fafafa",
+      border: "#ddd",
+      borderLight: "#eee",
+    },
   },
 }));
 

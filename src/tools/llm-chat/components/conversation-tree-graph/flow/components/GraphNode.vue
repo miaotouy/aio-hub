@@ -25,6 +25,7 @@
     <div
       :class="[
         'graph-node',
+        `role-${data.role}`,
         { 'is-compact-density': compact },
         { 'active-leaf': data.isActiveLeaf },
         { 'is-disabled': !data.isEnabled },
@@ -99,6 +100,7 @@ import GraphNodeGroupContent from "./GraphNodeGroupContent.vue";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import GraphNodeContent from "./GraphNodeContent.vue";
 import GraphNodeMenubar from "./GraphNodeMenubar.vue";
+import { resolveGraphNodeWidth } from "../composables/graphNodeMetrics";
 
 interface Props {
   id: string;
@@ -206,15 +208,11 @@ onUnmounted(() => {
 });
 
 const nodeStyle = computed(() => {
-  const style: { backgroundColor: string; borderColor?: string } = {
+  return {
     backgroundColor: props.data.colors.background,
+    borderColor: props.data.colors.border,
+    width: `${resolveGraphNodeWidth(props.data.nodeWidth, !!props.compact)}px`,
   };
-  // 当节点不是当前活动分支时，才应用数据驱动的边框颜色
-  // 活动分支的边框颜色由 CSS class (.active-leaf) 控制
-  if (!props.data.isActiveLeaf) {
-    style.borderColor = props.data.colors.border;
-  }
-  return style;
 });
 
 // 事件处理
@@ -259,34 +257,84 @@ const handleCreateBranch = () => emit("create-branch", actionId.value);
 
 .graph-node {
   position: relative;
-  padding: 16px;
-  padding-bottom: 24px; /* 为下方的 menubar 留出空间 */
+  box-sizing: border-box;
+  padding: 12px 14px;
   border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 10px;
   background-color: var(--card-bg);
+  /* 壁纸主题下卡片表面是半透明的，模糊保证正文可读 */
   backdrop-filter: blur(var(--ui-blur));
-  min-width: 200px;
-  max-width: 300px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+
+/* 角色强调：顶部一小段色条，长度固定，不参与卡片尺寸计算 */
+.graph-node::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 14px;
+  width: 28px;
+  height: 2px;
+  border-end-start-radius: 2px;
+  border-end-end-radius: 2px;
+  background: var(--node-accent, transparent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.graph-node.role-user {
+  --node-accent: var(--el-color-primary);
+}
+
+.graph-node.role-assistant {
+  --node-accent: var(--el-color-success);
+}
+
+.graph-node.role-system {
+  --node-accent: var(--el-color-warning);
+}
+
+.graph-node.role-tool {
+  --node-accent: var(--el-color-info);
 }
 
 .graph-node:hover {
-  border-color: var(--primary-color);
+  border-color: color-mix(
+    in srgb,
+    var(--primary-color) 42%,
+    var(--border-color)
+  );
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
+/* 当前分支末端：内描边，避免 3px 边框挤压内容 */
 .graph-node.active-leaf {
-  border-width: 3px;
-  border-color: var(--el-color-warning);
+  box-shadow: inset 0 0 0 2px var(--el-color-warning);
+}
+
+/* 活动节点由橙色内描边承担状态，让出角色色条保持边框完整 */
+.graph-node.active-leaf::before {
+  display: none;
+}
+
+.graph-node.active-leaf:hover {
+  box-shadow:
+    inset 0 0 0 2px var(--el-color-warning),
+    0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .graph-node.is-disabled {
-  opacity: 0.6;
-  filter: grayscale(0.8);
+  opacity: 0.55;
+  filter: grayscale(1);
+  --node-accent: transparent;
 }
 
 .graph-node.is-disabled :deep(.node-preview) {
-  color: var(--el-text-color-secondary);
+  color: var(--text-color-light);
 }
 
 .graph-node.connection-valid {
@@ -320,7 +368,11 @@ const handleCreateBranch = () => emit("create-branch", actionId.value);
 /* 压缩节点样式 */
 .graph-node.is-compression {
   border-style: dashed;
-  background-color: var(--bg-color-soft);
+  background-color: var(--container-bg);
+}
+
+.graph-node.is-compression::before {
+  display: none;
 }
 
 .graph-node.is-compression:hover {
@@ -332,9 +384,31 @@ const handleCreateBranch = () => emit("create-branch", actionId.value);
   border-style: solid;
   border-color: var(--primary-color-light);
 }
+
 .graph-node.is-compact-density {
-  min-width: 184px;
-  max-width: 264px;
-  padding: 10px 12px 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+
+.graph-node.is-compact-density::before {
+  inset-inline-start: 12px;
+  width: 22px;
+}
+
+/* 连接点保持轻量，仅作为树脊上的锚点 */
+.graph-node :deep(.vue-flow__handle) {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--container-bg);
+  border: 1px solid var(--border-color);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.graph-node:hover :deep(.vue-flow__handle) {
+  border-color: var(--primary-color);
 }
 </style>

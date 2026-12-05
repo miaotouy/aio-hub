@@ -25,15 +25,10 @@
         @click.stop="emit('toggle-expand')"
       >
         <div class="compression-icon">
-          <component
-            :is="data.isExpanded ? 'span' : 'span'"
-            class="icon-wrapper"
-          >
-            📦
-          </component>
+          <Package :size="compact ? 14 : 16" aria-hidden="true" />
         </div>
         <div class="node-info">
-          <div class="node-name-row">
+          <div class="node-title">
             <span class="node-name">上下文压缩</span>
             <span class="compression-badge">{{
               data.isExpanded ? "已展开" : "已折叠"
@@ -53,14 +48,38 @@
           v-if="settings.uiPreferences.showAvatar && data.avatar"
           :src="data.avatar"
           :alt="data.name"
-          :size="compact ? 24 : 48"
+          :size="compact ? 22 : 30"
           shape="square"
-          :radius="6"
+          :radius="compact ? 7 : 8"
         />
         <div class="node-info">
-          <div class="node-name-row">
+          <div class="node-title">
             <span class="node-name">{{ data.name }}</span>
-            <span v-if="data.isActiveLeaf" class="active-indicator">🎯</span>
+            <Target
+              v-if="data.isActiveLeaf"
+              :size="12"
+              class="active-indicator"
+              aria-label="当前分支末端"
+            />
+            <span v-if="showMetaRow" class="node-title-meta">
+              <span
+                v-if="settings.uiPreferences.showTimestamp"
+                class="meta-time"
+              >
+                {{ formatRelativeTime(data.timestamp) }}
+              </span>
+              <span
+                v-if="
+                  settings.uiPreferences.showMessageStatus && statusPresentation
+                "
+                class="node-status"
+                :class="`status-${statusPresentation.status}`"
+                :title="statusPresentation.detail || statusPresentation.label"
+                role="status"
+              >
+                {{ statusPresentation.label }}
+              </span>
+            </span>
           </div>
           <!-- 副标题：模型和渠道信息 -->
           <div
@@ -68,7 +87,7 @@
             class="node-subtitle"
           >
             <!-- 模型信息 -->
-            <div class="subtitle-item">
+            <span class="subtitle-item">
               <DynamicIcon
                 :src="data.subtitleInfo.modelIcon || ''"
                 :alt="data.subtitleInfo.modelName"
@@ -77,11 +96,11 @@
               <span class="subtitle-text">{{
                 data.subtitleInfo.modelName
               }}</span>
-            </div>
+            </span>
             <!-- 分隔符 -->
             <span class="subtitle-separator">·</span>
             <!-- 渠道信息 -->
-            <div class="subtitle-item">
+            <span class="subtitle-item">
               <DynamicIcon
                 :src="data.subtitleInfo.profileIcon || ''"
                 :alt="data.subtitleInfo.profileName"
@@ -90,29 +109,6 @@
               <span class="subtitle-text">{{
                 data.subtitleInfo.profileName
               }}</span>
-            </div>
-          </div>
-          <!-- 时间和执行状态 -->
-          <div
-            v-if="
-              settings.uiPreferences.showTimestamp ||
-              (settings.uiPreferences.showMessageStatus && statusPresentation)
-            "
-            class="node-meta"
-          >
-            <span v-if="settings.uiPreferences.showTimestamp" class="meta-item">
-              {{ formatRelativeTime(data.timestamp) }}
-            </span>
-            <span
-              v-if="
-                settings.uiPreferences.showMessageStatus && statusPresentation
-              "
-              class="meta-item node-status"
-              :class="`status-${statusPresentation.status}`"
-              :title="statusPresentation.detail || statusPresentation.label"
-              role="status"
-            >
-              {{ statusPresentation.label }}
             </span>
           </div>
         </div>
@@ -123,18 +119,21 @@
       <!-- 思考内容标签 -->
       <div
         v-if="data.hasThinking"
-        class="thinking-tag"
+        class="thinking-row"
         :title="data.thinkingPreview || '包含思考内容'"
       >
-        <span class="thinking-icon">💭</span>
+        <Lightbulb :size="12" class="thinking-icon" aria-hidden="true" />
         <span class="thinking-label">思考</span>
         <span v-if="data.thinkingPreview" class="thinking-preview">{{
           data.thinkingPreview
         }}</span>
       </div>
 
-      <!-- 内容预览 -->
-      <div class="node-preview">
+      <!-- 内容预览：行数随卡片宽度增长 -->
+      <div
+        class="node-preview"
+        :style="{ '--node-preview-lines': String(previewLines) }"
+      >
         {{ data.contentPreview }}
         <!-- 生成中指示器 -->
         <div v-if="isStreaming" class="streaming-indicator">
@@ -192,7 +191,7 @@
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, computed } from "vue";
-import { Copy, Check } from "lucide-vue-next";
+import { Copy, Check, Lightbulb, Package, Target } from "lucide-vue-next";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import AttachmentCard from "@/tools/llm-chat/components/AttachmentCard.vue";
@@ -206,6 +205,7 @@ import { getMessageStatusPresentation } from "@/shared/chat/message-status";
 import MessageStatistics from "../../../message/MessageStatistics.vue";
 
 import type { GraphNodeData as NodeData } from "../composables/graphNodeTypes";
+import { resolveGraphPreviewLines } from "../composables/graphNodeMetrics";
 
 interface Props {
   data: NodeData;
@@ -251,6 +251,18 @@ const shouldShowSubtitle = computed(() => {
   );
 });
 
+// 标题行右侧的时间与状态
+const showMetaRow = computed(
+  () =>
+    settings.value.uiPreferences.showTimestamp ||
+    (settings.value.uiPreferences.showMessageStatus && !!statusPresentation.value)
+);
+
+// 预览行数跟随卡片宽度，宽卡片能容纳更多行正文
+const previewLines = computed(() =>
+  resolveGraphPreviewLines(props.data.nodeWidth, !!props.compact)
+);
+
 // 截断错误信息
 const truncateError = (error: string, maxLength: number = 100): string => {
   if (error.length <= maxLength) return error;
@@ -294,107 +306,113 @@ const copyError = async () => {
 .graph-node-content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 /* 节点头部 */
 .node-header {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 9px;
 }
 
 .node-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   flex: 1;
   min-width: 0;
 }
 
-.node-name-row {
+.node-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .node-name {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-color);
-  line-height: 1.2;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .active-indicator {
-  font-size: 12px;
-  line-height: 1;
+  flex-shrink: 0;
+  color: var(--el-color-warning);
+}
+
+.node-title-meta {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-color-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-time,
+.node-status {
+  white-space: nowrap;
+}
+
+.node-status {
+  color: var(--primary-color);
+}
+
+.status-error,
+.status-abnormal {
+  color: var(--el-color-danger);
+}
+
+.status-queued,
+.status-waiting {
+  color: var(--el-color-warning);
 }
 
 .node-subtitle {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  line-height: 1.2;
-  margin-top: 2px;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-color-light);
+  line-height: 1.4;
+  min-width: 0;
 }
 
 .subtitle-item {
   display: flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
 }
 
 .subtitle-icon {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   object-fit: contain;
   flex-shrink: 0;
 }
 
 .subtitle-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .subtitle-separator {
-  color: var(--text-color-tertiary);
-  opacity: 0.5;
-}
-
-.node-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  flex-wrap: wrap;
-}
-
-.meta-item {
+  flex-shrink: 0;
   color: var(--text-color-light);
-  font-size: 11px;
-  line-height: 1.2;
-  white-space: nowrap;
+  opacity: 0.45;
 }
 
-.meta-item:not(:last-child)::after {
-  content: "·";
-  margin-left: 8px;
-  color: var(--text-color-tertiary);
-  opacity: 0.5;
-}
-
-.node-status {
-  color: var(--primary-color);
-}
-.status-error,
-.status-abnormal {
-  color: var(--el-color-danger);
-}
-.status-queued,
-.status-waiting {
-  color: var(--el-color-warning);
-}
 .error-detail {
   margin-top: 4px;
 }
@@ -409,53 +427,45 @@ const copyError = async () => {
   user-select: text;
 }
 
-/* 思考内容标签 */
-.thinking-tag {
+/* 思考内容：单行注释样式，不与正文争层级 */
+.thinking-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  background-color: rgba(
-    var(--el-color-warning-rgb, 230, 162, 60),
-    calc(var(--card-opacity, 1) * 0.12)
-  );
-  border-radius: 4px;
+  gap: 5px;
+  min-width: 0;
   font-size: 11px;
-  color: var(--el-color-warning);
-  line-height: 1.3;
-  overflow: hidden;
-  max-width: 100%;
+  line-height: 1.5;
+  color: var(--text-color-light);
 }
 
-.thinking-icon {
+.thinking-icon,
+.thinking-label {
   flex-shrink: 0;
-  font-size: 12px;
+  color: var(--el-color-warning);
 }
 
 .thinking-label {
-  flex-shrink: 0;
   font-weight: 500;
 }
 
 .thinking-preview {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: 0.8;
-  margin-left: 4px;
 }
 
 /* 内容预览 */
 .node-preview {
-  font-size: 13px;
-  color: var(--text-color-secondary);
+  font-size: 12px;
+  color: var(--text-color-light);
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
-  line-clamp: 6;
-  -webkit-line-clamp: 6;
+  line-clamp: var(--node-preview-lines, 6);
+  -webkit-line-clamp: var(--node-preview-lines, 6);
   -webkit-box-orient: vertical;
-  line-height: 1.5;
+  line-height: 1.6;
   word-break: break-word;
 }
 
@@ -511,11 +521,10 @@ const copyError = async () => {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin-top: 8px;
   padding: 6px 8px;
-  background-color: rgba(var(--el-color-danger-rgb, 245, 108, 108), 0.1);
-  border-radius: 4px;
-  border-left: 3px solid var(--el-color-danger, #f56c6c);
+  background-color: color-mix(in srgb, var(--el-color-danger) 9%, transparent);
+  border-radius: 6px;
+  border-left: 2px solid var(--el-color-danger);
 }
 
 .error-copy-btn {
@@ -541,80 +550,67 @@ const copyError = async () => {
 .compression-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  min-width: 0;
   cursor: pointer;
-  padding: 4px;
-  border-radius: 6px;
-  transition: background-color 0.2s;
-}
-
-.compression-header:hover {
-  background-color: var(--bg-color-soft);
 }
 
 .compression-icon {
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--bg-color-soft);
-  border-radius: 6px;
-  font-size: 20px;
+  background-color: var(--container-bg);
+  border-radius: 8px;
+  color: var(--text-color-light);
 }
 
 .compression-badge {
   font-size: 10px;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 4px;
-  background-color: var(--primary-color-light-opacity);
+  font-weight: 500;
+  background-color: color-mix(in srgb, var(--primary-color) 12%, transparent);
   color: var(--primary-color);
 }
+.graph-node-content :deep(.message-meta-summary) {
+  font-size: 11px;
+  gap: 2px 8px;
+}
+
 .is-compact-density {
-  gap: 5px;
+  gap: 4px;
 }
 .is-compact-density .node-header {
   gap: 7px;
   align-items: center;
 }
 .is-compact-density .node-info {
-  gap: 2px;
+  gap: 0;
 }
 .is-compact-density .node-name {
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.is-compact-density .node-subtitle {
-  margin-top: 0;
+.is-compact-density .node-title-meta {
   font-size: 10px;
-  overflow: hidden;
-}
-.is-compact-density .subtitle-item {
-  min-width: 0;
-}
-.is-compact-density .subtitle-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.is-compact-density .node-meta {
-  margin-top: 0;
   gap: 5px;
 }
+.is-compact-density .node-subtitle {
+  font-size: 10px;
+}
+.is-compact-density .subtitle-icon {
+  width: 10px;
+  height: 10px;
+}
 .is-compact-density .node-preview {
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  font-size: 12px;
+  font-size: 11.5px;
 }
-.is-compact-density .thinking-tag {
-  padding: 2px 5px;
+.is-compact-density .thinking-row {
+  font-size: 10px;
 }
-.is-compact-density .thinking-preview {
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
-}
-.is-compact-density :deep(.message-stats) {
-  font-size: 11px;
+.is-compact-density :deep(.message-meta-summary) {
+  font-size: 10px;
 }
 </style>

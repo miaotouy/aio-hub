@@ -13,6 +13,7 @@ import {
   type GraphNodeGroup,
 } from "./graphPresentation";
 import type { GraphRenderContext } from "./useFlowTreeGraph";
+import { GRAPH_NODE_GROUP_WIDTH_MIN } from "./graphNodeMetrics";
 
 /** Identity changes can split a chain; status/content changes only rebuild its slots. */
 export function graphIdentitySignature(node: ChatMessageNode) {
@@ -98,11 +99,17 @@ export function useGraphGrouping(ports: GroupingPorts) {
     const actor =
       members.find((m) => m.message.id === group.actor.id) ?? members[0];
     const active = members.find((m) => m.data.isActiveLeaf);
+    // 只有真正展开为分组卡片的链条才需要容纳过程条与分段列表的宽度下限。
+    const nodeWidth =
+      group.members.length > 1
+        ? Math.max(actor.data.nodeWidth ?? 0, GRAPH_NODE_GROUP_WIDTH_MIN)
+        : actor.data.nodeWidth;
     return {
       ...actor.data,
       colors: active?.data.colors ?? actor.data.colors,
       isActiveLeaf: !!active,
       isEnabled: members.some((m) => m.data.isEnabled),
+      nodeWidth,
       _nodeDepth: context.nodeDepthMap.get(group.id) ?? 0,
       // Source messages stay reactive in child components; Vue Flow need not traverse their payloads.
       group: markRaw(group),

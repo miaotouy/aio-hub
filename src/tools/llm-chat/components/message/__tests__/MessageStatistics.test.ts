@@ -1,0 +1,120 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { mount } from "@vue/test-utils";
+import ElementPlus from "element-plus";
+import { ref } from "vue";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import MessageStatistics from "../MessageStatistics.vue";
+
+const preferences = vi.hoisted(() => ({
+  showCharCount: true,
+  showTokenCount: true,
+  showPerformanceMetrics: true,
+}));
+vi.mock("../../../composables/settings/useChatSettings", () => ({
+  useChatSettings: () => ({ settings: ref({ uiPreferences: preferences }) }),
+}));
+
+let wrapper: ReturnType<typeof mount> | undefined;
+afterEach(() => {
+  wrapper?.unmount();
+  document.body.innerHTML = "";
+});
+
+function render(metadata: ChatMessageNode["metadata"], role = "assistant") {
+  const message = {
+    id: "stats",
+    role,
+    status: "complete",
+    metadata,
+  } as ChatMessageNode;
+  const view = mount(MessageStatistics, {
+    props: { message, charCount: 2991 },
+    attachTo: document.body,
+    global: { plugins: [ElementPlus] },
+  });
+  wrapper = view;
+  return { view, message };
+}
+
+it("keeps cache reads and writes beside input and exposes exact usage behind compact counts", async () => {
+  const { view } = render({
+    contentTokens: 8118,
+    usage: {
+      promptTokens: 71692,
+      completionTokens: 9000,
+      totalTokens: 80692,
+      promptTokensDetails: {
+        cachedTokens: 16764,
+        cacheWriteTokens: 12000,
+        cacheWrite5mTokens: 10000,
+        cacheWrite1hTokens: 2000,
+      },
+    },
+  });
+  expect(
+    view
+      .findAll('[data-meta-type="token"]')
+      .map((item) => item.attributes("data-stat"))
+  ).toEqual(["input", "cache-read", "cache-write", "output"]);
+  expect(view.get('[data-stat="input"]').text()).toBe("71.7k");
+  expect(view.get('[data-stat="input"]').attributes("aria-label")).toContain(
+    "71,692 tokens；Token 总计：79,810"
+  );
+  expect(view.get('[data-stat="output"]').text()).toBe("8,118");
+  const creation = view.get('[data-stat="cache-write"]');
+  expect(creation.attributes("aria-label")).toContain("12,000 tokens");
+  expect(creation.attributes("aria-label")).toContain(
+    "5 分钟：10,000 tokens；1 小时：2,000 tokens"
+  );
+  expect(creation.attributes("tabindex")).toBe("0");
+  (creation.element as HTMLElement).focus();
+  await vi.waitFor(() => {
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+      "5 分钟：10,000 tokens"
+    );
+  });
+});
+
+it("distinguishes reported zero cache usage from an unreported cache field", async () => {
+  const usage = { promptTokens: 10, completionTokens: 2, totalTokens: 12 };
+  const { view, message } = render({ usage });
+  expect(view.findAll('[data-meta-type="token"]')).toHaveLength(2);
+  await view.setProps({
+    message: {
+      ...message,
+      metadata: {
+        usage: {
+          ...usage,
+          promptTokensDetails: { cachedTokens: 0, cacheWriteTokens: 0 },
+        },
+      },
+    },
+  });
+  expect(view.get('[data-stat="cache-read"]').text()).toBe("0");
+  expect(view.get('[data-stat="cache-write"]').text()).toBe("0");
+});
+
+it("preserves local message counts and the completed-response performance boundary", async () => {
+  const { view, message: userMessage } = render({ contentTokens: 262 }, "user");
+  expect(view.get('[data-stat="content"]').text()).toBe("262");
+  expect(view.findAll('[data-meta-type="performance"]')).toHaveLength(0);
+  const message = {
+    ...userMessage,
+    role: "assistant" as const,
+    status: "generating" as const,
+    metadata: {
+      requestStartTime: 0,
+      firstTokenTime: 14440,
+      requestEndTime: 56900,
+      tokensPerSecond: 191.02,
+    },
+  };
+  await view.setProps({ message });
+  expect(view.findAll('[data-meta-type="performance"]')).toHaveLength(0);
+  await view.setProps({ message: { ...message, status: "complete" } });
+  expect(view.get('[data-stat="speed"]').text()).toBe("191.02 t/s");
+  expect(view.get('[data-stat="latency"]').text()).toBe("14.44s");
+  expect(view.get('[data-stat="duration"]').text()).toBe("56.9s");
+});

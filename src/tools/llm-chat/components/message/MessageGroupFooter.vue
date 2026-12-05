@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
+import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import type { MessagePresentationGroup } from "../../utils/messagePresentation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import MessageStatistics from "./MessageStatistics.vue";
@@ -13,6 +14,14 @@ const props = defineProps<{
 }>();
 const { settings } = useChatSettings();
 const expanded = ref(false);
+const detailsId = useId();
+const currentSegment = computed(() =>
+  latest.value ? latest.value.index + 1 : props.group.members.length
+);
+const disclosureLabel = computed(
+  () =>
+    `${expanded.value ? "收起" : "展开"}统计：第 ${currentSegment.value} 段，共 ${props.group.members.length} 段`
+);
 const characterCount = (member: ChatMessageNode) =>
   getPresentationCharacterCount(props.characterCounts, member);
 const textMembers = computed(() =>
@@ -48,7 +57,6 @@ const detailMembers = computed(() =>
       );
     })
 );
-const hasMetrics = computed(() => detailMembers.value.length > 0);
 const latest = computed(() => {
   const entries = detailMembers.value;
   for (let i = entries.length - 1; i >= 0; i--) {
@@ -59,38 +67,44 @@ const latest = computed(() => {
 </script>
 <template>
   <div class="message-group-footer">
-    <div class="summary">
-      <span>共 {{ group.members.length }} 段</span>
-      <span
-        data-meta-type="char"
-        v-if="!screenshotMode && settings.uiPreferences.showCharCount && chars"
-        >{{ chars.toLocaleString() }} 字</span
+    <div v-if="!screenshotMode" class="summary">
+      <button
+        type="button"
+        class="disclosure"
+        :aria-expanded="expanded"
+        :aria-controls="detailsId"
+        :aria-label="disclosureLabel"
+        :title="disclosureLabel"
+        @click="expanded = !expanded"
       >
-      <template
+        <span aria-hidden="true"
+          >{{ currentSegment }}/{{ group.members.length }}</span
+        >
+        <component
+          :is="expanded ? ChevronDown : ChevronRight"
+          :size="13"
+          aria-hidden="true"
+        />
+      </button>
+      <MessageStatistics
         v-if="
-          !screenshotMode &&
           !expanded &&
           latest &&
           !(tailSelected && latest.index === group.members.length - 1)
         "
-      >
-        <span class="member-label">第 {{ latest.index + 1 }} 段</span>
-        <MessageStatistics
-          :message="latest.member"
-          :char-count="characterCount(latest.member)"
-        />
-      </template>
-      <button
-        v-if="!screenshotMode && hasMetrics"
-        type="button"
-        class="disclosure"
-        :aria-expanded="expanded"
-        @click="expanded = !expanded"
-      >
-        {{ expanded ? "收起统计" : "统计明细" }}
-      </button>
+        :message="latest.member"
+        :char-count="characterCount(latest.member)"
+      />
     </div>
-    <div v-if="hasMetrics && (expanded || screenshotMode)" class="details">
+    <div v-if="expanded || screenshotMode" :id="detailsId" class="details">
+      <div class="summary">
+        <span>共 {{ group.members.length }} 段</span>
+        <span
+          v-if="settings.uiPreferences.showCharCount && chars"
+          data-meta-type="char"
+          >合计 {{ chars.toLocaleString() }} 字</span
+        >
+      </div>
       <div
         v-for="{ member, index } in detailMembers"
         :key="member.id"
@@ -128,19 +142,25 @@ const latest = computed(() => {
   gap: 6px 12px;
 }
 .disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: transparent;
   border: 0;
   color: inherit;
   font: inherit;
   cursor: pointer;
   padding: 2px 0;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
 }
 .disclosure:hover,
 .disclosure:focus-visible {
   color: var(--primary-color);
 }
-.disclosure {
-  opacity: 0.7;
+.disclosure:focus-visible {
+  outline: 1px solid var(--primary-color);
+  outline-offset: 2px;
 }
 .details {
   display: grid;

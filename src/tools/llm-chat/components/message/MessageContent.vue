@@ -76,6 +76,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useModelReselection } from "../../composables/ui/useModelReselection";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { messageActionContextKey } from "@/tools/rich-text-renderer/composables/useMessageAction";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
@@ -311,6 +312,15 @@ provide(
 
 // 提供当前 Agent 给后代组件（用于解析 agent-asset:// URL）
 provide("currentAgent", currentAgent);
+provide(
+  messageActionContextKey,
+  computed(() => ({
+    messageId: props.message.id,
+    sessionId: props.sessionDetail?.id,
+    readonly: isSessionReadOnly.value,
+    createBranch: currentAgent.value?.interactionConfig?.sendButtonCreateBranch,
+  }))
+);
 
 // 附件管理器 - 用于编辑模式（使用默认配置）
 const attachmentManager = useAttachmentManager();

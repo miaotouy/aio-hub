@@ -157,6 +157,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     defaultLayoutMode: "tree",
     isControlsExpanded: true,
     nodeDensity: "comfortable",
+    messageActions: "inline",
     compactGrouping: false,
   },
   contextOptimization: {

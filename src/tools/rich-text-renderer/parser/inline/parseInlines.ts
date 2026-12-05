@@ -176,6 +176,7 @@ export function parseInlines(
           let label = "";
           let content = token.attributes.value || "";
           const style = token.attributes.style; // 获取 style 属性
+          let complete = !!token.selfClosing;
 
           if (token.selfClosing) {
             // 自闭合标签: label 和 content 都来自 value
@@ -205,6 +206,7 @@ export function parseInlines(
               ) {
                 depth--;
                 if (depth === 0) {
+                  complete = true;
                   break;
                 }
               }
@@ -222,7 +224,10 @@ export function parseInlines(
             id: "", // ID 将由上层统一分配
             type: "action_button",
             props: { action, label, content, style }, // 将 style 传递给 props
-            meta: { range: { start: 0, end: 0 }, status: "stable" },
+            meta: {
+              range: { start: 0, end: 0 },
+              status: complete ? "stable" : "pending",
+            },
           };
 
           nodes.push(buttonNode);

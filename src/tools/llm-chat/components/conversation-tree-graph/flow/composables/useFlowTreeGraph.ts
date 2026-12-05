@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { summarizeContent } from "../../../../../../shared/content-transform";
+import {
+  projectMessageActions,
+  type MessageAction,
+} from "../../../../../../shared/content-transform";
 import {
   getMessageText,
   getMessageReasoning,
@@ -20,6 +23,7 @@ import {
 import {
   ref,
   shallowRef,
+  markRaw,
   nextTick,
   watch,
   onUnmounted,
@@ -66,6 +70,7 @@ interface DerivedContentCacheEntry {
   content: string;
   reasoningContent?: string;
   contentPreview: string;
+  actions: MessageAction[];
   hasThinking: boolean;
   thinkingPreview: string | null;
   nodeWidth: number;
@@ -125,6 +130,16 @@ function isNodeDataEqual(a: any, b: any): boolean {
     a.name === b.name &&
     a.avatar === b.avatar &&
     a.contentPreview === b.contentPreview &&
+    (a.actions === b.actions ||
+      (a.actions?.length === b.actions?.length &&
+        a.actions?.every((action: MessageAction, index: number) => {
+          const other = b.actions[index];
+          return (
+            action.action === other.action &&
+            action.label === other.label &&
+            action.content === other.content
+          );
+        }))) &&
     a.isActiveLeaf === b.isActiveLeaf &&
     a.isEnabled === b.isEnabled &&
     a.timestamp === b.timestamp &&
@@ -571,10 +586,10 @@ export function useFlowTreeGraph(
 
     // 卡片宽度由正文体量决定，预览预算同步放大，让宽卡片的行宽实际用得上。
     const nodeWidth = estimateGraphNodeWidth(content.length, node.role);
-    const strippedContent = summarizeContent(
-      content,
-      Math.round(nodeWidth * 0.6)
-    );
+    const projected =
+      cached?.content === content && cached.role === node.role
+        ? { preview: cached.contentPreview, actions: cached.actions }
+        : projectMessageActions(content, Math.round(nodeWidth * 0.6));
     const hasThinking = contentUtils.hasThinkingContent(
       content,
       reasoningContent
@@ -583,7 +598,8 @@ export function useFlowTreeGraph(
       role: node.role,
       content,
       reasoningContent,
-      contentPreview: strippedContent,
+      contentPreview: projected.preview,
+      actions: markRaw(projected.actions),
       hasThinking,
       thinkingPreview: hasThinking
         ? contentUtils.extractThinkingPreview(content, reasoningContent)
@@ -664,6 +680,7 @@ export function useFlowTreeGraph(
       name: roleDisplay.name,
       avatar: roleDisplay.icon,
       contentPreview: derivedContent.contentPreview,
+      actions: derivedContent.actions,
       isActiveLeaf,
       isEnabled,
       timestamp: node.timestamp || "",

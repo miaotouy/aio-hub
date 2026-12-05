@@ -37,6 +37,7 @@
       @node-drag="handleNodeDrag"
       @node-drag-stop="handleNodeDragStop"
       @node-context-menu="handleNodeContextMenu"
+      @pane-click="dismissMessageActions(false)"
     >
       <!-- 背景网格 -->
       <Background
@@ -76,7 +77,7 @@
           @mouseleave="handleNodeMouseLeave()"
           @toggle-expand="toggleCompressionExpanded(id)"
           @screenshot="(memberId) => emit('screenshot', memberId)"
-          @select-member="(memberId) => selectGroupMember(id, memberId)"
+          @select-member="(memberId) => selectActionMember(id, memberId)"
           @toggle-process="(slotId) => toggleGroupProcess(id, slotId)"
         />
       </template>
@@ -91,6 +92,16 @@
     </VueFlow>
 
     <!-- 状态信息面板 (HUD) -->
+    <GraphMessageActionPopup
+      v-if="actionPopup"
+      ref="actionPopupRef"
+      :message="actionPopup.message"
+      :name="actionPopup.name"
+      :actions="actionPopup.data.actions!"
+      :anchor="actionPopup.anchor"
+      :viewport-size="graphViewportSize"
+      @close="dismissMessageActions"
+    />
     <div v-if="viewSettings.showHud" class="graph-hud-panel">
       <div class="hud-item">
         <span class="hud-label">FPS</span>
@@ -528,6 +539,22 @@
           >
         </div>
         <div class="view-setting-item mode-setting">
+          <span class="setting-label">消息内选项</span>
+          <el-select
+            :model-value="viewSettings.messageActions ?? 'inline'"
+            aria-label="消息内选项"
+            size="small"
+            style="width: 160px"
+            @update:model-value="
+              (value: 'inline' | 'floating') =>
+                updateGraphSetting('messageActions', value)
+            "
+          >
+            <el-option label="底部选项" value="inline" />
+            <el-option label="选中浮条" value="floating" />
+          </el-select>
+        </div>
+        <div class="view-setting-item mode-setting">
           <span class="setting-label">默认布局模式</span>
           <el-select
             :model-value="viewSettings.defaultLayoutMode"
@@ -577,6 +604,7 @@ import {
   onMounted,
   onUnmounted,
   computed,
+  provide,
   nextTick,
   type CSSProperties,
 } from "vue";
@@ -620,6 +648,9 @@ import CustomConnectionLine from "./components/CustomConnectionLine.vue";
 import ContextMenu, { type MenuItem } from "../ContextMenu.vue";
 import GraphUsageGuideDialog from "./components/GraphUsageGuideDialog.vue";
 import HistoryPanel from "./components/HistoryPanel.vue";
+import GraphMessageActionPopup from "./components/GraphMessageActionPopup.vue";
+import { graphMessageActionsKey } from "./composables/graphMessageActions";
+import type { GraphNodeData } from "./composables/graphNodeTypes";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/controls/dist/style.css";
@@ -653,6 +684,9 @@ const {
   addNodes,
   addEdges,
   onNodesChange,
+  getSelectedNodes,
+  addSelectedNodes,
+  removeSelectedNodes,
 } = useVueFlow();
 
 const updateGraphNodeData = (nodeId: string, data: any): boolean => {
@@ -681,10 +715,12 @@ const addGraphEdges = (newEdges: any[]): void => {
 };
 
 const isNarrowLayout = ref(false);
+const graphViewportSize = ref({ width: 0, height: 0 });
 
 useResizeObserver(wrapperRef, (entries) => {
   const entry = entries[0];
-  const { width } = entry.contentRect;
+  const { width, height } = entry.contentRect;
+  graphViewportSize.value = { width, height };
   // 当宽度小于此值时切换为垂直布局
   isNarrowLayout.value = width < 600;
 });
@@ -775,6 +811,125 @@ const {
   addGraphNodes,
   addGraphEdges
 );
+
+const actionPopupRef = ref<InstanceType<typeof GraphMessageActionPopup>>();
+const forcedActionId = ref<string>();
+const dismissedActionId = ref<string>();
+let actionReturnTarget: HTMLElement | null = null;
+const floatingMessageActions = computed(
+  () =>
+    viewSettings.value.messageActions === "floating" ||
+    viewport.value.zoom < 0.8
+);
+const selectedActionNode = computed(
+  () => getSelectedNodes.value[getSelectedNodes.value.length - 1]
+);
+const selectedActionId = computed(() => {
+  const node = selectedActionNode.value;
+  return node ? (node.data.selectedMemberId ?? node.id) : undefined;
+});
+watch(
+  [
+    selectedActionId,
+    () => props.session?.id,
+    () => viewSettings.value.messageActions,
+    floatingMessageActions,
+  ],
+  () => {
+    forcedActionId.value = undefined;
+    dismissedActionId.value = undefined;
+  }
+);
+provide(
+  graphMessageActionsKey,
+  computed(() => ({
+    sessionId: props.session?.id,
+    readonly: !!props.readonly,
+    floating: floatingMessageActions.value,
+    open: openMessageActions,
+  }))
+);
+async function openMessageActions(messageId: string, event: Event) {
+  const owner = nodes.value.find(
+    (node) =>
+      node.id === messageId ||
+      node.data.memberData?.some(
+        (m: { message: ChatMessageNode }) => m.message.id === messageId
+      )
+  );
+  if (!owner) return;
+  actionReturnTarget =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  selectActionMember(owner.id, messageId);
+  await nextTick();
+  forcedActionId.value = messageId;
+  dismissedActionId.value = undefined;
+  if (event instanceof MouseEvent && event.detail === 0) {
+    await nextTick();
+    actionPopupRef.value?.$el.querySelector("button")?.focus();
+  }
+}
+function selectActionMember(graphId: string, messageId: string) {
+  selectGroupMember(graphId, messageId);
+  const node = findNode(graphId);
+  if (node && !node.selected) {
+    removeSelectedNodes(getSelectedNodes.value);
+    addSelectedNodes([node]);
+  }
+}
+function dismissMessageActions(restoreFocus = true) {
+  dismissedActionId.value = selectedActionId.value;
+  forcedActionId.value = undefined;
+  if (restoreFocus && actionReturnTarget?.isConnected)
+    actionReturnTarget.focus({ preventScroll: true });
+  actionReturnTarget = null;
+}
+const actionPopup = computed(() => {
+  const node = selectedActionNode.value;
+  const messageId = selectedActionId.value;
+  if (
+    !node ||
+    !messageId ||
+    dismissedActionId.value === messageId ||
+    (!floatingMessageActions.value && forcedActionId.value !== messageId)
+  )
+    return null;
+  const data: GraphNodeData =
+    node.data.memberData?.find(
+      (m: { message: ChatMessageNode }) => m.message.id === messageId
+    )?.data ?? node.data;
+  const message = props.session?.nodes[messageId];
+  if (!message || !data.actions?.length) return null;
+  if (
+    node.data.group?.slots.some(
+      (slot: { kind: string; expanded: boolean; members: ChatMessageNode[] }) =>
+        slot.kind === "process" &&
+        !slot.expanded &&
+        slot.members.some((member) => member.id === messageId)
+    )
+  )
+    return null;
+  const { x, y, zoom } = viewport.value;
+  const anchor = {
+    x: node.computedPosition.x * zoom + x,
+    y: node.computedPosition.y * zoom + y,
+    width: node.dimensions.width * zoom,
+    height: node.dimensions.height * zoom,
+  };
+  if (
+    anchor.x + anchor.width < 0 ||
+    anchor.y + anchor.height < 0 ||
+    anchor.x > graphViewportSize.value.width ||
+    anchor.y > graphViewportSize.value.height
+  )
+    return null;
+  const members = node.data.group?.members as ChatMessageNode[] | undefined;
+  const name =
+    members && members.length > 1
+      ? `${data.name} · 分段 ${members.findIndex((member) => member.id === messageId) + 1}/${members.length}`
+      : data.name;
+  return { message, data, anchor, name };
+});
 
 // 从 store 中获取历史记录相关的功能和状态
 // 使用 storeToRefs 来保持 canUndo 和 canRedo 的响应性

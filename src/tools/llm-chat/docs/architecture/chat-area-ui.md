@@ -100,13 +100,12 @@
   - 从 pending → stable 时由 `finalizePendingNodes` 自动清除 `isThinking` / `isPending`，让节点呈现「已完成」形态。
 - **更新节流**: 由 `useMarkdownAst` 的 `requestAnimationFrame` 调度与补丁批处理实现，默认 `throttleMs = 80`，可与 `StreamController` 的流式平滑化协同降低 CPU 负载。
 - **特色功能**: 代码块沙箱（CodeMirror + IntersectionObserver 延迟初始化）、Mermaid 图表渲染、动态 CSS 样式与作用域隔离（`StyleNode` + `cssUtils`）、CDN 资源本地化、可交互按钮等。
-- **可交互按钮安全策略 (`<button>` 白名单)**: 由 [`ActionButtonNode.vue`](../../../rich-text-renderer/components/nodes/ActionButtonNode.vue) 实现，对 LLM 输出的 `<button>` 标签做严格收敛：
-  - **操作白名单**: 仅允许 `action="send" | "input" | "copy"` 三种，其它取值不会触发任何行为（类型层面已收窄为这三种）。
-  - **内容长度限制**: 单次操作内容硬上限 5000 字符，超出自动截断并弹出 `customMessage.warning` 提示。
-  - **控制字符过滤**: 通过正则 `/[\x00-\x08\x0b\x0c\x0e-\x1f]/g` 移除不可见控制字符，仅保留换行（`\n` / `\r`）与制表符（`\t`）。
+- **可交互按钮 (`<button>` 白名单)**: [`ActionButtonNode.vue`](../../../rich-text-renderer/components/nodes/ActionButtonNode.vue) 与节点选项共用 [`useMessageAction`](../../../rich-text-renderer/composables/useMessageAction.ts)：
+  - **操作白名单**: 解析器只识别 `type="send" | "input" | "copy"`；`value` 为动作内容，缺少时使用标签文字。
+  - **内容处理**: send / input 限制为 5000 字符，超出截断并提示；移除不可见控制字符，保留换行和制表符。copy 保留原始内容。
   - **内联样式安全过滤**: `style` 属性按分号切分后，禁止 `position` / `z-index` / `top` / `left` / `right` / `bottom` 等可能脱离文档流的属性，最后强制追加 `position: relative; z-index: 1;` 兜底，杜绝按钮覆盖主应用 UI 的可能。
-  - **send 操作分支策略**: 当 Agent 配置 `interactionConfig.sendButtonCreateBranch = true` 且当前消息节点存在时，自动以当前消息为父节点创建新分支发送，否则走默认续接流程。
-  - **服务解耦**: 通过 `toolRegistryManager.getRegistry<LlmChatRegistry>("llm-chat")` 间接获取聊天服务，避免按钮组件直接依赖 store 内部实现。
+  - **发送上下文**: 绑定来源会话，合并该会话草稿并携带附件和临时模型。来源 Agent 配置 `interactionConfig.sendButtonCreateBranch = true` 且有消息 ID 时，从该消息创建分支，否则沿用目标会话当前发送路径。
+  - **共享状态**: `MessageContent` 提供响应式消息上下文。只读场景保留复制，同一消息发送期间锁定写入选项；节点与全文共用状态。动作通过聊天服务执行。
 
 ## 4. 对话树图视图 (Tree Graph View)
 
@@ -145,6 +144,8 @@
 ### 4.5 消息展示与操作
 
 画布拓扑和预览继续由 `useFlowTreeGraph` 按节点维护。`GraphNodeContent` 同时接收对应的消息引用，通过共享 `getMessageStatusPresentation` 和 `MessageStatistics` 响应状态、诊断、缓存用量与性能字段变化；这些字段的读取局限于各自卡片。头像与状态遵循聊天显示偏好，错误详情可展开和复制。
+
+消息中的完整交互按钮通过 `projectMessageActions()` 与摘要一次解析后分离。视图设置 `graphView.messageActions` 提供「底部选项」（默认 `inline`）和「选中浮条」（`floating`）；底部为两列、最多四格，超过四项使用前三项与全部入口。低于 0.8 缩放时统一使用固定屏幕尺寸浮层。`GraphMessageActions` 复用正文按钮执行逻辑，合并卡片按成员绑定消息，统一浮层在画布容器内跟随所选节点。实现与验证记录见[消息选项方案](../Plan/tree-graph-message-actions-20261206.md)。
 
 `GraphNodeDetailPopup` 复用 `ChatMessage` 的工具栏与正文，并接通续写、模型重选、上下文分析、工具重解析、翻译、压缩和截图事件。写操作显式携带所读会话 ID，重新生成与续写保留模型选项，只读透视在组件边界阻断写入。详情样式合并全局 Markdown 与角色／用户档案配置。树图通过 `locateNode` 暴露视口定位，`ChatArea` 将搜索结果交给当前视图。
 

@@ -147,6 +147,11 @@
       </div>
 
       <!-- 附件列表 -->
+      <GraphMessageActions
+        v-if="message && data.actions?.length"
+        :message="message"
+        :actions="data.actions"
+      />
       <div
         v-if="data.attachments && data.attachments.length > 0"
         class="node-attachments"
@@ -206,6 +211,7 @@ import { formatRelativeTime } from "@/utils/time";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { getMessageStatusPresentation } from "@/shared/chat/message-status";
 import MessageStatistics from "../../../message/MessageStatistics.vue";
+import GraphMessageActions from "./GraphMessageActions.vue";
 
 import type { GraphNodeData as NodeData } from "../composables/graphNodeTypes";
 import { resolveGraphPreviewLines } from "../composables/graphNodeMetrics";
@@ -263,7 +269,8 @@ const shouldShowSubtitle = computed(() => {
 const showMetaRow = computed(
   () =>
     settings.value.uiPreferences.showTimestamp ||
-    (settings.value.uiPreferences.showMessageStatus && !!statusPresentation.value)
+    (settings.value.uiPreferences.showMessageStatus &&
+      !!statusPresentation.value)
 );
 
 // 预览行数跟随卡片宽度，宽卡片能容纳更多行正文

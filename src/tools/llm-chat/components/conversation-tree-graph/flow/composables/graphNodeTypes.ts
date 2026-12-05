@@ -3,11 +3,13 @@
 import type { Asset } from "@/types/asset-management";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { GraphNodeGroup } from "./graphPresentation";
+import type { MessageAction } from "@/shared/content-transform";
 
 export interface GraphNodeData {
   name: string;
   avatar: string;
   contentPreview: string;
+  actions?: MessageAction[];
   isActiveLeaf: boolean;
   isEnabled: boolean;
   timestamp: string;

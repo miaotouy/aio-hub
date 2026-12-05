@@ -319,6 +319,29 @@ function mountGraph(
 
 // 防护单节点流式更新重新派生并替换整张图的节点、边和展示数据。
 describe("incremental node display updates", () => {
+  it("updates a button's value even when its label and the body preview stay the same", async () => {
+    const session = createSession();
+    session.nodes.reply.content = textMessageParts(
+      '<button type="send" value="first">继续</button>'
+    );
+    const { graph, updateNodeData } = mountGraph(session);
+    await flushNodeUpdate();
+    expect(
+      graph.nodes.value.find((n) => n.id === "reply")?.data.actions[0].content
+    ).toBe("first");
+    updateNodeData.mockClear();
+    session.nodes.reply.content = textMessageParts(
+      '<button type="send" value="second">继续</button>'
+    );
+    await flushNodeUpdate();
+    expect(updateNodeData).toHaveBeenCalledWith(
+      "reply",
+      expect.objectContaining({
+        contentPreview: "",
+        actions: [{ action: "send", label: "继续", content: "second" }],
+      })
+    );
+  });
   it("shows readable body and reasoning previews and keeps presentation stable for style edits", async () => {
     const session = createSession();
     const card = (style: string) =>

@@ -5,7 +5,7 @@ import {
   Tokenizer,
   type TokenSourceRange,
 } from "../../tools/rich-text-renderer/parser/Tokenizer";
-import type { AstNode } from "../rich-text/types";
+import type { AstNode, ActionButtonNode } from "../rich-text/types";
 import { formatFencedText } from "../chat/fenced-text";
 import { BLOCK_LEVEL_TAGS } from "../../tools/rich-text-renderer/parser/utils/block-utils";
 import { htmlElementEnd } from "./source";
@@ -67,7 +67,10 @@ function inlineCode(value: string): string {
 }
 
 /** Serializes the renderer's parsed meaning without mounting components or running actions. */
-function serializer(options: ContentTransformOptions) {
+function serializer(
+  options: ContentTransformOptions,
+  onAction?: (action: ActionButtonNode) => boolean
+) {
   const markdown = options.format === "markdown";
   const summary = options.purpose === "summary";
   const thinkTags = new Set(
@@ -317,7 +320,7 @@ function serializer(options: ContentTransformOptions) {
           )
         );
       case "action_button":
-        return n.props.label;
+        return onAction?.(n) ? "" : n.props.label;
       case "session_variable":
         return "";
       case "llm_think":
@@ -326,7 +329,11 @@ function serializer(options: ContentTransformOptions) {
           : block(`${markdown ? "**思考**" : "思考"}\n\n${nodes(n.children)}`);
       case "blockquote":
       case "alert": {
-        const value = nodes(n.children).trim();
+        const value = (
+          onAction && n.type === "blockquote"
+            ? serializer(options)(n.children)
+            : nodes(n.children)
+        ).trim();
         return block(
           markdown
             ? value
@@ -408,6 +415,8 @@ function serializer(options: ContentTransformOptions) {
           );
         if (tag === "code")
           return markdown ? inlineCode(extractNodeText(n)) : extractNodeText(n);
+        if (tag === "blockquote" && onAction)
+          return block(serializer(options)(n.children));
         const content = nodes(n.children);
         if (tag === "a") {
           const anchor =
@@ -633,13 +642,18 @@ export function summarizeContent(
   limit: number,
   includeReasoning = false
 ): string {
-  const text = transformContent(source, {
-    format: "text",
-    purpose: "summary",
-    includeReasoning,
-  })
-    .replace(/\s+/g, " ")
-    .trim();
+  return truncateSummary(
+    transformContent(source, {
+      format: "text",
+      purpose: "summary",
+      includeReasoning,
+    }),
+    limit
+  );
+}
+
+function truncateSummary(value: string, limit: number): string {
+  const text = value.replace(/\s+/g, " ").trim();
   let end = 0,
     count = 0;
   for (const char of text) {
@@ -647,4 +661,33 @@ export function summarizeContent(
     end += char.length;
   }
   return text;
+}
+
+export type MessageAction = Pick<
+  ActionButtonNode["props"],
+  "action" | "label" | "content"
+>;
+
+/** One parse supplies the graph's text and ordered, completed message actions. */
+export function projectMessageActions(
+  source: string,
+  limit: number
+): {
+  preview: string;
+  actions: MessageAction[];
+} {
+  const actions: MessageAction[] = [];
+  const ast = new ContentParser(new Set(THINK_TAGS), [], false, false).parse(
+    source
+  );
+  const text = serializer(
+    { format: "text", purpose: "summary", includeReasoning: false },
+    (node) => {
+      if (node.meta.status !== "stable") return false;
+      const { action, label, content } = node.props;
+      actions.push({ action, label, content });
+      return true;
+    }
+  )(ast);
+  return { preview: truncateSummary(text, limit), actions };
 }

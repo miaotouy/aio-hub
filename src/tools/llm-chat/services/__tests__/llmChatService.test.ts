@@ -2,13 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { store, currentAgentId, input } = vi.hoisted(() => ({
   input: {
-    temporaryModel: { value: null },
+    temporaryModel: {
+      value: null as import("@/shared/chat/llm").ModelIdentifier | null,
+    },
     virtualAttachments: {
       value:
         [] as import("../../../../shared/chat/types/virtual-attachment").VirtualTextAttachment[],
     },
     attachmentCount: { value: 0 },
     getContent: vi.fn(() => "原有问题"),
+    getDraftSnapshot: vi.fn(() => ({
+      text: "目标草稿",
+      attachments: [{ id: "target-file" }],
+      virtualAttachments: [],
+    })),
     addContent: vi.fn(),
     addVirtualAttachment: vi.fn(),
   },
@@ -70,6 +77,7 @@ describe("LlmChatService 会话选择", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentAgentId.value = "agent-1";
+    input.temporaryModel.value = null;
     store.currentSessionId = null;
     store.sessionIndexMap = new Map([["old", { id: "old" }]]);
     store.beginNewSession.mockImplementation(async () => {
@@ -132,6 +140,21 @@ describe("LlmChatService 会话选择", () => {
     });
   });
 
+  it("explicitly clearing a source draft model keeps another session's temporary model out of the send", async () => {
+    input.temporaryModel.value = {
+      profileId: "other-profile",
+      modelId: "other-model",
+    };
+    await new LlmChatService().sendMessage("选项", {
+      sessionId: "old",
+      temporaryModel: null,
+    });
+    expect(store.sendMessage).toHaveBeenCalledWith("选项", {
+      sessionId: "old",
+      temporaryModel: null,
+    });
+  });
+
   it("显式指定失效会话时阻止消息发送到其他会话", async () => {
     await expect(
       new LlmChatService().sendMessage("后台消息", {
@@ -147,6 +170,16 @@ describe("LlmChatService 会话选择", () => {
 // 保护跨工具输入的分流契约：完整材料、现有正文、即时设置及容量回退。
 // 断言公开结果和草稿操作，输入管理器内部重构仍可复用这些用例。
 describe("LlmChatService 跨工具长文本", () => {
+  it("reads and edits the explicitly bound session draft", () => {
+    const service = new LlmChatService();
+    expect(service.getInputState("target")).toMatchObject({
+      content: "目标草稿",
+      attachments: [{ id: "target-file" }],
+    });
+    service.addContentToInput("选项", { sessionId: "target" });
+    expect(input.getDraftSnapshot).toHaveBeenCalledWith("target");
+    expect(input.addContent).toHaveBeenCalledWith("选项", "append", "target");
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     input.virtualAttachments.value = [];

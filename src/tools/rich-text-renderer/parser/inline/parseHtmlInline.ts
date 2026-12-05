@@ -65,6 +65,7 @@ export function parseInlineHtmlTag(
       let label = "";
       let content = openToken.attributes.value || "";
       const style = openToken.attributes.style;
+      let complete = !!openToken.selfClosing;
       let i = start + 1;
 
       if (openToken.selfClosing) {
@@ -94,6 +95,7 @@ export function parseInlineHtmlTag(
           ) {
             depth--;
             if (depth === 0) {
+              complete = true;
               i++; // 跳过闭合标签
               break;
             }
@@ -115,7 +117,10 @@ export function parseInlineHtmlTag(
         id: "",
         type: "action_button",
         props: { action, label, content, style },
-        meta: { range: { start: 0, end: 0 }, status: "stable" },
+        meta: {
+          range: { start: 0, end: 0 },
+          status: complete ? "stable" : "pending",
+        },
       };
 
       return { node: buttonNode, nextIndex: i };

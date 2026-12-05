@@ -63,6 +63,7 @@ export interface InputOperationResult {
 export interface AddContentOptions {
   /** 添加位置 */
   position?: "append" | "prepend";
+  sessionId?: string;
 }
 
 // ==================== 服务类 ====================
@@ -127,7 +128,7 @@ export class LlmChatService {
   ): InputOperationResult | null {
     return errorHandler.wrapSync(
       () => {
-        const { position = "append" } = options;
+        const { position = "append", sessionId } = options;
 
         logger.info("添加内容到输入框", {
           contentLength: content.length,
@@ -136,6 +137,13 @@ export class LlmChatService {
 
         const settings = useChatInputSettings().value;
         const manager = this.inputManager;
+        const virtualAttachments = sessionId
+          ? (manager.getDraftSnapshot(sessionId).virtualAttachments ?? [])
+          : manager.virtualAttachments.value;
+        const addText = () =>
+          sessionId
+            ? manager.addContent(content, position, sessionId)
+            : manager.addContent(content, position);
         const shouldAttach =
           settings.longTextAsAttachment &&
           content.trim() &&
@@ -145,28 +153,27 @@ export class LlmChatService {
           if (
             new TextEncoder().encode(content).byteLength >
               MAX_TEXT_ATTACHMENT_BYTES ||
-            manager.virtualAttachments.value.length >= MAX_TEXT_ATTACHMENTS
+            virtualAttachments.length >= MAX_TEXT_ATTACHMENTS
           ) {
             customMessage.warning("文本附件已达大小或数量上限，内容已放入正文");
-            manager.addContent(content, position);
+            addText();
           } else {
             manager.addVirtualAttachment(
-              createVirtualTextAttachment(
-                content,
-                manager.virtualAttachments.value
-              ),
-              undefined,
+              createVirtualTextAttachment(content, virtualAttachments),
+              sessionId,
               position
             );
           }
         } else {
-          manager.addContent(content, position);
+          addText();
         }
 
         return {
           success: true,
-          currentContent: this.inputManager.getContent(),
-          currentAttachmentCount: this.inputManager.attachmentCount.value,
+          currentContent: manager.getContent(sessionId),
+          currentAttachmentCount: sessionId
+            ? manager.getDraftSnapshot(sessionId).attachments.length
+            : manager.attachmentCount.value,
         };
       },
       {
@@ -347,16 +354,20 @@ export class LlmChatService {
   /**
    * 获取输入框的完整状态（推荐 Agent 使用）
    */
-  public getInputState(): {
+  public getInputState(sessionId?: string): {
     content: string;
     contentLength: number;
     attachments: readonly Asset[];
     attachmentCount: number;
     hasContent: boolean;
     hasAttachments: boolean;
+    temporaryModel?: ModelIdentifier | null;
   } {
-    const content = this.getInputContent();
-    const attachments = this.getAttachments();
+    const draft = sessionId
+      ? this.inputManager.getDraftSnapshot(sessionId)
+      : undefined;
+    const content = draft ? draft.text : this.getInputContent();
+    const attachments = draft ? draft.attachments : this.getAttachments();
 
     return {
       content,
@@ -365,6 +376,9 @@ export class LlmChatService {
       attachmentCount: attachments.length,
       hasContent: content.trim().length > 0,
       hasAttachments: attachments.length > 0,
+      temporaryModel: draft
+        ? (draft.temporaryModel ?? null)
+        : this.inputManager.temporaryModel.value,
     };
   }
 
@@ -547,7 +561,9 @@ export class LlmChatService {
 
         // 自动携带输入框中选择的临时模型
         const temporaryModel =
-          options?.temporaryModel ?? this.inputManager.temporaryModel.value;
+          options?.temporaryModel !== undefined
+            ? options.temporaryModel
+            : this.inputManager.temporaryModel.value;
         const sendOptions = {
           ...options,
           // 固定发送目标，避免保留的新会话草稿接管历史会话发送。

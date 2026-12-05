@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   summarizeContent,
+  projectMessageActions,
   transformContent,
   transformHtmlElement,
 } from "./index";
@@ -16,6 +17,28 @@ const render = (source: string) =>
   ).body;
 
 describe("content conversion", () => {
+  it("projects completed message actions in order while keeping code, quotes and thinking out of the options", () => {
+    const result = projectMessageActions(
+      [
+        '<div><p>请选择 😀</p><button type="send" value="first">相同</button><button type="input" value="second">相同</button><button type="copy">复制</button></div>',
+        '<think><button type="send">思考</button></think>',
+        '<script><button type="send">脚本</button></script>',
+        '`<button type="send">代码</button>`',
+        '> <button type="send">引用</button>',
+        '<div><button type="send" value="unfinished">未完成',
+      ].join("\n\n"),
+      500
+    );
+    expect(result.actions).toEqual([
+      { action: "send", label: "相同", content: "first" },
+      { action: "input", label: "相同", content: "second" },
+      { action: "copy", label: "复制", content: "复制" },
+    ]);
+    expect(result.preview).toContain("请选择 😀");
+    expect(result.preview).toContain("引用");
+    expect(result.preview).toContain("未完成");
+    expect(result.preview).not.toContain("相同");
+  });
   it("extracts a card's body before shortening its preview and excludes executable text", () => {
     const source = `<div style="${"padding:12px;".repeat(60)}"><style>.x{color:red}</style><h2>咕咕 &amp; 你</h2><p>姐姐，你忙完了？😀😀</p><button>继续</button><script>alert(1)</script></div>`;
     expect(summarizeContent(source, 100)).toBe(

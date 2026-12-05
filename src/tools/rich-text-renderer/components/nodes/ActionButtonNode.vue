@@ -16,8 +16,11 @@
 
 <script setup lang="ts">
 import { computed, inject, type Ref } from "vue";
-import { useClipboard } from "@vueuse/core";
-import customMessage from "@/utils/customMessage";
+import {
+  messageActionContextKey,
+  useMessageAction,
+  type MessageActionContext,
+} from "../../composables/useMessageAction";
 
 const props = defineProps<{
   nodeId: string;
@@ -25,39 +28,35 @@ const props = defineProps<{
   content: string;
   action: "send" | "input" | "copy";
   style?: string;
+  compact?: boolean;
+  context?: MessageActionContext;
 }>();
-
-// 使用 computed 确保响应式
-// 只有在 copy 时才使用原始 content，其他操作使用 safeContent
-const clipboardSource = computed(() => props.content);
-const { copy, copied } = useClipboard({ source: clipboardSource });
 
 // 注入来自父组件（MessageContent）的消息 ID 和设置
 const messageId = inject<string | undefined>("messageId", undefined);
 const agentInteractionConfig = inject<
   Ref<{ sendButtonCreateBranch?: boolean } | undefined> | undefined
 >("agentInteractionConfig", undefined);
-
-// 安全过滤内容：防止控制字符和超长文本
-const safeContent = computed(() => {
-  if (!props.content) return "";
-
-  // 1. 长度限制：防止超长文本导致 UI 卡死或 DOS
-  const MAX_LENGTH = 5000;
-  let content = props.content;
-  if (content.length > MAX_LENGTH) {
-    content = content.slice(0, MAX_LENGTH);
-    customMessage.warning("内容过长，已自动截断");
-  }
-
-  // 2. 过滤控制字符：保留换行(\n, \r)和制表符(\t)，移除其他不可见控制字符
-  // ASCII 0-31 中，9是\t, 10是\n, 13是\r
-  return content.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "");
-});
+const inheritedContext = inject(messageActionContextKey, undefined);
+const {
+  execute: handleClick,
+  copied,
+  disabled,
+  busy,
+  tooltip: tooltipContent,
+} = useMessageAction(
+  () => props,
+  () =>
+    props.context ??
+    inheritedContext?.value ?? {
+      messageId,
+      createBranch: agentInteractionConfig?.value?.sendButtonCreateBranch,
+    }
+);
 
 // 安全过滤样式：防止 position: fixed 等覆盖主应用
 const safeStyle = computed(() => {
-  if (!props.style) return undefined;
+  if (!props.style || props.compact) return undefined;
 
   // 简单的分号分割解析（不使用复杂的 CSS Parser 以保持轻量）
   // 移除 position, z-index, top, left, right, bottom 等可能导致脱离文档流的属性
@@ -81,45 +80,6 @@ const safeStyle = computed(() => {
       .join(";") + "; position: relative; z-index: 1;"
   ); // 强制重置为安全值
 });
-
-const handleClick = async () => {
-  if (props.action === "copy") {
-    await copy();
-    if (copied.value) customMessage.success("已复制到剪贴板");
-    return;
-  }
-  const { llmChatService } =
-    await import("@/tools/llm-chat/services/llmChatService");
-  if (props.action === "input") {
-    llmChatService.addContentToInput(safeContent.value);
-    return;
-  }
-  const createBranch = agentInteractionConfig?.value?.sendButtonCreateBranch;
-  const input = llmChatService.getInputState();
-  const draft = input.content.trim();
-  const content =
-    draft && draft !== safeContent.value
-      ? `${draft}\n${safeContent.value}`
-      : safeContent.value;
-  await llmChatService.sendMessage(content, {
-    ...(createBranch && messageId && { parentId: messageId }),
-    ...(input.hasAttachments && { attachments: [...input.attachments] }),
-  });
-};
-
-const titleMap = {
-  send: "点击直接发送",
-  input: "点击插入到输入框",
-  copy: "点击复制内容",
-};
-
-// tooltip 内容：操作提示 + 实际值前16字预览
-const tooltipContent = computed(() => {
-  const preview = props.content
-    ? props.content.slice(0, 16) + (props.content.length > 16 ? "…" : "")
-    : "";
-  return `${titleMap[props.action]}\n值: ${preview}`;
-});
 </script>
 
 <template>
@@ -129,19 +89,29 @@ const tooltipContent = computed(() => {
     :show-after="300"
     :hide-after="100"
   >
+    <template #content
+      ><div class="action-tooltip">{{ tooltipContent }}</div></template
+    >
     <button
+      type="button"
       :class="[
-        'hover-effect',
+        'nodrag nopan',
         {
-          'action-button': !props.style,
+          'action-button': !props.style || compact,
+          'is-compact': compact,
           [`action-${props.action}`]: !props.style,
         },
       ]"
       :style="safeStyle"
-      @click="handleClick"
+      :disabled="!!disabled"
+      :aria-busy="action === 'send' && busy"
+      @click.stop="handleClick"
+      @dblclick.stop
+      @keydown.enter.stop
+      @keydown.space.stop
     >
       <!-- 如果没有内联样式，使用带图标的默认布局 -->
-      <template v-if="!props.style">
+      <template v-if="!props.style || compact">
         <span class="action-icon" v-if="props.action === 'copy' && copied"
           >✅</span
         >
@@ -156,16 +126,11 @@ const tooltipContent = computed(() => {
 </template>
 
 <style scoped>
-.hover-effect {
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-  will-change: transform;
+.action-tooltip {
+  white-space: pre-line;
+  max-width: 300px;
+  overflow-wrap: anywhere;
 }
-
-.hover-effect:hover {
-  transform: translateY(-2px) !important;
-  z-index: 1;
-}
-
 .action-button {
   display: inline-flex;
   align-items: center;
@@ -179,10 +144,38 @@ const tooltipContent = computed(() => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 16px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
   vertical-align: middle;
 }
 .action-button:hover {
-  border: 1px solid var(--primary-color);
+  border-color: var(--primary-color);
+  background: var(--container-bg);
+}
+.action-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.action-button.is-compact {
+  margin: 0;
+  padding: 5px 10px;
+  min-height: 30px;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 6px;
+  color: var(--text-color);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.is-compact .action-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.action-button:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
 }
 </style>

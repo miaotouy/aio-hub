@@ -288,6 +288,8 @@ export interface ChatSettings {
     isControlsExpanded: boolean;
     /** 节点视觉密度 */
     nodeDensity: "comfortable" | "compact";
+    /** 消息内选项的呈现位置 */
+    messageActions: "inline" | "floating";
     /** 无分叉同身份消息与工具过程成组 */
     compactGrouping: boolean;
   };

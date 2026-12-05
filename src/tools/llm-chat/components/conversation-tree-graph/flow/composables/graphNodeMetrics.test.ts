@@ -9,6 +9,17 @@ import {
 } from "./graphNodeMetrics";
 
 describe("tree graph node metrics", () => {
+  it("gives assistant replies more reading space at each body length", () => {
+    for (const length of [0, 400, 1600]) {
+      expect(estimateGraphNodeWidth(length, "assistant")).toBeGreaterThan(
+        estimateGraphNodeWidth(length, "user")
+      );
+      expect(estimateGraphNodeWidth(length, "user")).toBe(
+        estimateGraphNodeWidth(length)
+      );
+    }
+  });
+
   it("keeps short messages narrow and grows with the body", () => {
     expect(estimateGraphNodeWidth(0)).toBe(GRAPH_NODE_WIDTH_MIN);
     expect(estimateGraphNodeWidth(400)).toBeGreaterThan(GRAPH_NODE_WIDTH_MIN);

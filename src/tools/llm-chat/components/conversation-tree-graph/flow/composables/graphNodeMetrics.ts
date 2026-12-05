@@ -7,9 +7,11 @@
  */
 export const GRAPH_NODE_WIDTH_MIN = 264;
 export const GRAPH_NODE_WIDTH_MAX = 448;
+const GRAPH_NODE_ASSISTANT_WIDTH_MIN = 360;
+const GRAPH_NODE_ASSISTANT_WIDTH_MAX = 560;
 
 /** 分组卡片要容纳过程条与分段列表，基准宽度不低于该值。 */
-export const GRAPH_NODE_GROUP_WIDTH_MIN = 344;
+export const GRAPH_NODE_GROUP_WIDTH_MIN = 448;
 
 /** 正文达到该长度后不再继续加宽。 */
 const GRAPH_NODE_WIDTH_FULL_LENGTH = 1600;
@@ -18,13 +20,22 @@ const GRAPH_NODE_COMPACT_SCALE = 0.86;
 /**
  * 由正文长度估算卡片基准宽度（舒适密度）。
  */
-export function estimateGraphNodeWidth(textLength: number): number {
+export function estimateGraphNodeWidth(
+  textLength: number,
+  role?: string
+): number {
+  const min =
+    role === "assistant"
+      ? GRAPH_NODE_ASSISTANT_WIDTH_MIN
+      : GRAPH_NODE_WIDTH_MIN;
+  const max =
+    role === "assistant"
+      ? GRAPH_NODE_ASSISTANT_WIDTH_MAX
+      : GRAPH_NODE_WIDTH_MAX;
   const ratio =
     Math.min(Math.max(textLength, 0), GRAPH_NODE_WIDTH_FULL_LENGTH) /
     GRAPH_NODE_WIDTH_FULL_LENGTH;
-  return Math.round(
-    GRAPH_NODE_WIDTH_MIN + ratio * (GRAPH_NODE_WIDTH_MAX - GRAPH_NODE_WIDTH_MIN)
-  );
+  return Math.round(min + ratio * (max - min));
 }
 
 /**

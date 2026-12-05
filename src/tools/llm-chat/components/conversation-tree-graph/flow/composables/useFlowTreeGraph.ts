@@ -62,6 +62,7 @@ const errorHandler = createModuleErrorHandler(
 );
 
 interface DerivedContentCacheEntry {
+  role: ChatMessageNode["role"];
   content: string;
   reasoningContent?: string;
   contentPreview: string;
@@ -561,6 +562,7 @@ export function useFlowTreeGraph(
     const cached = derivedContentCache.get(node.id);
     if (
       cached &&
+      cached.role === node.role &&
       cached.content === content &&
       cached.reasoningContent === reasoningContent
     ) {
@@ -568,7 +570,7 @@ export function useFlowTreeGraph(
     }
 
     // 卡片宽度由正文体量决定，预览预算同步放大，让宽卡片的行宽实际用得上。
-    const nodeWidth = estimateGraphNodeWidth(content.length);
+    const nodeWidth = estimateGraphNodeWidth(content.length, node.role);
     const strippedContent = summarizeContent(
       content,
       Math.round(nodeWidth * 0.6)
@@ -578,6 +580,7 @@ export function useFlowTreeGraph(
       reasoningContent
     );
     const entry: DerivedContentCacheEntry = {
+      role: node.role,
       content,
       reasoningContent,
       contentPreview: strippedContent,

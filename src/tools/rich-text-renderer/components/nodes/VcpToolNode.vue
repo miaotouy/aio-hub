@@ -192,8 +192,9 @@ const tokenCount = ref<number>(0);
 const isExecuting = computed(() => {
   // 如果已经闭合（执行完毕），则肯定不在执行中
   if (props.closed) return false;
-  // 如果上下文明确说流已经结束了，说明内容生成中断了，不再执行
-  if (context?.isStreaming && !context.isStreaming.value) return false;
+  // 流结束后，最终解析与 AST 提交仍可能在排队；待解析节点继续显示调度状态。
+  if (context?.isStreaming && !context.isStreaming.value && !props.isPending)
+    return false;
   // 如果还在流式传输中，且未闭合，则认为正在执行
   return true;
 });

@@ -1617,6 +1617,48 @@ it("continues native tool work during summary generation and adopts only the cap
   }
 });
 
+it.each(["Completed answer", ""])(
+  "diagnoses only the final VCP assistant reply after empty tool rounds (answer=%j)",
+  async (answer) => {
+    frames = async function* () {
+      for (let round = 1; round <= 3; round++) {
+        const id = `model-round-${round}`;
+        yield `data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`;
+        if (round < 3) {
+          yield frame(id, {}, "tool_calls");
+          yield frame(`chatcmpl-vcp-${round}`, { content: "tool result" });
+          yield frame(`chatcmpl-VCP-separator-${round}`, { content: "\n" });
+        } else {
+          yield frame(id, { content: answer }, "stop");
+        }
+      }
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, execute } = await scope(true);
+    await execute();
+    await owner.finish("completed");
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const assistants = Object.values(saved.nodes).filter(
+      (node) => node.role === "assistant"
+    );
+    expect(assistants).toHaveLength(3);
+    expect(
+      assistants.slice(0, 2).map((node) => ({
+        toolRequest: node.metadata?.vcpResponse?.toolRequest,
+        diagnostic: node.metadata?.emptyResponseDiagnostic,
+      }))
+    ).toEqual([
+      { toolRequest: true, diagnostic: undefined },
+      { toolRequest: true, diagnostic: undefined },
+    ]);
+    const final = assistants[2];
+    expect(getMessageText(final)).toBe(answer);
+    if (answer) expect(final.metadata?.emptyResponseDiagnostic).toBeUndefined();
+    else
+      expect(final.metadata?.emptyResponseDiagnostic).toEqual(expect.any(String));
+  }
+);
+
 it("registers all upstream VCP tool and assistant segments before their stream offsets and finalization", async () => {
   frames = async function* () {
     yield frame("chatcmpl-initial", { content: "before " });
@@ -2593,6 +2635,10 @@ it.each([
     expect(
       owner.session.nodes.answer.metadata?.emptyResponseDiagnostic
     ).toBeUndefined();
+    for (const node of Object.values(owner.session.nodes)) {
+      if (node.role === "assistant" && node.metadata?.toolCallsRequested?.length)
+        expect(node.metadata.emptyResponseDiagnostic).toBeUndefined();
+    }
     if (decision === "rejected") {
       expect(result).toMatchObject({
         status: "complete",

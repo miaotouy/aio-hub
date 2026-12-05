@@ -784,6 +784,33 @@ it("renders literal batch content while applying presentation rules to surroundi
   expect(state.renderer().text()).toContain("changed");
 });
 
+it.each([true, false])(
+  "waits for the final tool parse before reporting interruption (closed=%s)",
+  async (closed) => {
+    const request =
+      "<<<[TOOL_REQUEST]>>>\ntool_name:「始」Example「末」\ncommand:「始」read「末」\npath:「始」file.txt「末」\n";
+    const state = host(request, { isStreaming: true });
+    await settle();
+    expect(
+      state.renderer().getComponent(VcpToolNode).find(".pending-text").exists()
+    ).toBe(true);
+
+    state.text.value = request + (closed ? "<<<[END_TOOL_REQUEST]>>>" : "");
+    state.streaming.value = false;
+    await nextTick();
+    // The network has ended, while the last AST patches still await their frame.
+    expect(
+      state.renderer().getComponent(VcpToolNode).find(".error-text").exists()
+    ).toBe(false);
+
+    await settle();
+    const tool = state.renderer().getComponent(VcpToolNode);
+    expect(tool.props("closed")).toBe(closed);
+    expect(tool.find(".pending-text").exists()).toBe(false);
+    expect(tool.find(".error-text").exists()).toBe(!closed);
+  }
+);
+
 // The saved snapshot owns the text after a stream ends, including queued graphemes.
 it.each(["completion-first", "snapshot-first", "snapshot-already-provided"])(
   "hands smoothed streaming text back to its final snapshot (%s)",

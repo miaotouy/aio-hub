@@ -512,7 +512,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     nodeId: string,
     response: any,
     agentId: string,
-    consumesNativeToolCalls?: boolean
+    continuesToolLoop?: boolean
   ): Promise<void> => {
     signal.throwIfAborted();
     const streamState = outputs.get(nodeId);
@@ -769,8 +769,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
 
     const emptyResponseDiagnostic =
-      finalNode.metadata.hostedVcpBatches?.length ||
-      (consumesNativeToolCalls && response.toolCalls?.length)
+      continuesToolLoop || finalNode.metadata.hostedVcpBatches?.length
         ? undefined
         : buildEmptyResponseDiagnostic({
             response,

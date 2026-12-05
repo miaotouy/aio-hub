@@ -122,7 +122,7 @@ export interface SingleNodeExecutionPorts {
     nodeId: string,
     response: any,
     agentId: string,
-    consumesNativeToolCalls?: boolean
+    continuesToolLoop?: boolean
   ): Promise<void>;
   checkAndCompress(
     index: ChatSessionIndex,
@@ -1060,9 +1060,10 @@ export async function executeSingleNode(
                 node.id,
                 segmentResponse,
                 executionAgent.id,
-                ...(consumesNativeToolCalls && segment === lastAssistant
-                  ? [true as const]
-                  : [])
+                // Empty tool rounds are expected; only diagnose the final reply.
+                segment !== lastAssistant ||
+                  segment.toolRequest === true ||
+                  consumesNativeToolCalls
               );
             }
             priorMessages.push({
@@ -1085,7 +1086,7 @@ export async function executeSingleNode(
             assistantNode.id,
             response,
             executionAgent.id,
-            ...(consumesNativeToolCalls ? [true as const] : [])
+            consumesNativeToolCalls
           );
         }
 

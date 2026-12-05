@@ -663,6 +663,34 @@ watch(
 
 // 编辑区域引用
 const editorRef = ref<any>(null);
+const editFileAreaRef = ref<InstanceType<typeof MessageEditFileArea> | null>(
+  null
+);
+const editSaveBlockedReason = computed(() => {
+  if (
+    editFileAreaRef.value?.isProcessing ||
+    attachmentManager.isProcessing.value
+  ) {
+    return "附件正在处理，请完成后再保存";
+  }
+  if (
+    attachmentManager.attachments.value.some(
+      (asset) => asset.importStatus === "error"
+    )
+  ) {
+    return "附件上传失败，请移除失败附件后重新添加或保存";
+  }
+  return "";
+});
+
+function canSaveEdit() {
+  if (isSessionReadOnly.value) return false;
+  if (editSaveBlockedReason.value) {
+    customMessage.warning(editSaveBlockedReason.value);
+    return false;
+  }
+  return true;
+}
 
 // 当进入编辑模式时，初始化编辑内容和附件
 const initEditMode = () => {
@@ -695,7 +723,7 @@ const initEditMode = () => {
 
 // 保存编辑
 const saveEdit = () => {
-  if (isSessionReadOnly.value) return;
+  if (!canSaveEdit()) return;
   emit(
     "save-edit",
     draftParts.value.map((part) => ({ ...part })),
@@ -713,7 +741,7 @@ const cancelEdit = () => {
 
 // 保存到新分支
 const saveToBranch = () => {
-  if (isSessionReadOnly.value) return;
+  if (!canSaveEdit()) return;
   emit(
     "save-to-branch",
     draftParts.value.map((part) => ({ ...part })),
@@ -1343,6 +1371,7 @@ reportMessageCharacterCount(() => props.message.id, charCount);
     <!-- 编辑模式 (截图模式强制关闭) -->
     <MessageEditFileArea
       v-if="isEditing && !props.screenshotMode"
+      ref="editFileAreaRef"
       class="edit-mode"
       :handle-paths="handleEditFilePaths"
       :handle-assets="handleEditFileAssets"
@@ -1490,13 +1519,26 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           >
             {{ attachmentManager.count.value }} 个附件
           </span>
-          <span class="drag-tip">拖拽文件到此区域添加附件</span>
+          <span
+            class="drag-tip"
+            :role="editSaveBlockedReason ? 'status' : undefined"
+          >
+            {{ editSaveBlockedReason || "拖拽文件到此区域添加附件" }}
+          </span>
         </div>
         <div class="edit-buttons">
-          <el-button @click="saveEdit" type="primary" size="small"
+          <el-button
+            @click="saveEdit"
+            type="primary"
+            size="small"
+            :disabled="!!editSaveBlockedReason"
             >保存 (Ctrl+Enter)</el-button
           >
-          <el-button @click="saveToBranch" size="small" :icon="GitBranch"
+          <el-button
+            @click="saveToBranch"
+            size="small"
+            :icon="GitBranch"
+            :disabled="!!editSaveBlockedReason"
             >保存到分支</el-button
           >
           <el-button @click="cancelEdit" size="small">取消 (Esc)</el-button>

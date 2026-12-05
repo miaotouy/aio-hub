@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { computed } from "vue";
+import { computed, watch } from "vue";
+import { createModuleLogger } from "@/utils/logger";
+import { customMessage } from "@/utils/customMessage";
+import { createDefaultMediaTypeConfig } from "../utils/mediaParameterDefaults";
 import { isOpenRouterProfile } from "@aiohub/llm-core";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -20,6 +23,8 @@ import { useMediaGenParamRules } from "./useMediaGenParamRules";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import { getMediaContextToggleUi } from "../utils/contextToggleUi";
 import type { MediaTaskType } from "../types";
+
+const logger = createModuleLogger("media-generator/parameters");
 
 export function useMediaGenParameterState() {
   const store = useMediaGenStore();
@@ -145,9 +150,14 @@ export function useMediaGenParameterState() {
       if (selectedModelInfo.value) {
         const { profile, model } = selectedModelInfo.value;
         if (profile && model) {
-          await patchProfileModel(profile.id, model.id, {
-            capabilities: { iterativeRefinement: val },
-          });
+          try {
+            await patchProfileModel(profile.id, model.id, {
+              capabilities: { iterativeRefinement: val },
+            });
+          } catch (error) {
+            logger.error("保存上下文开关到模型配置失败", error);
+            customMessage.error("保存上下文开关失败");
+          }
         }
       }
     },
@@ -512,22 +522,49 @@ export function useMediaGenParameterState() {
 
     syncActiveTypeIncludeContext(true);
 
-    if (paramRules.value) {
-      const cleaned = sanitizeParams(
-        currentTypeConfig.value.params || {},
-        paramRules.value,
+    const rules = paramRules.value;
+    if (rules) {
+      const next = sanitizeParams(
         {
-          fillDefaults: true,
-        }
+          ...createDefaultMediaTypeConfig(mediaType.value).params,
+          ...params.value,
+        },
+        rules,
+        { fillDefaults: true }
       );
-      Object.assign(currentTypeConfig.value.params, cleaned);
+      if (rules.size?.default) next.size = rules.size.default;
+      replaceActiveParams(next);
     }
-
     syncMiniMaxMusicMode();
+  }
+
+  const defaultParams = computed(() => {
+    const defaults = createDefaultMediaTypeConfig(mediaType.value).params;
+    if (paramRules.value?.size?.default) {
+      defaults.size = paramRules.value.size.default;
+    }
+    return paramRules.value
+      ? sanitizeParams(defaults, paramRules.value, { fillDefaults: true })
+      : defaults;
+  });
+
+  function resetActiveModelParams() {
+    replaceActiveParams(structuredClone(defaultParams.value));
+    syncMiniMaxMusicMode();
+  }
+
+  function replaceActiveParams(next: Record<string, any>) {
+    const target = currentTypeConfig.value.params;
+    for (const key of Object.keys(target)) {
+      if (!(key in next)) delete target[key];
+    }
+    Object.assign(target, next);
   }
 
   return {
     currentTypeConfig,
+    defaultParams,
+    resetActiveModelParams,
     selectedModelCombo,
     selectedModelInfo,
     mediaType,
@@ -596,4 +633,46 @@ export function useMediaGenParameterState() {
     modelCapabilities,
     syncMiniMaxMusicMode,
   };
+}
+
+/** Mounted once by the workbench, independent of sidebar visibility. */
+export function useMediaGenParameterSync() {
+  const {
+    mediaType,
+    selectedModelCombo,
+    selectedModelInfo,
+    paramRules,
+    syncActiveTypeIncludeContext,
+    syncMiniMaxMusicMode,
+  } = useMediaGenParameterState();
+  watch(
+    () => [mediaType.value, selectedModelCombo.value] as const,
+    () => {
+      syncActiveTypeIncludeContext(false);
+      syncMiniMaxMusicMode();
+
+      if (!selectedModelCombo.value) return;
+
+      const ruleKeys = paramRules.value ? Object.keys(paramRules.value) : [];
+      const modelInfo = selectedModelInfo.value;
+      const payload = {
+        mediaType: mediaType.value,
+        modelCombo: selectedModelCombo.value,
+        profileId: modelInfo?.profile?.id,
+        profileName: modelInfo?.profile?.name,
+        profileType: modelInfo?.profile?.type,
+        modelId: modelInfo?.modelId,
+        modelFound: !!modelInfo?.model,
+        hasMediaGenParams: ruleKeys.length > 0,
+        mediaGenParamKeys: ruleKeys,
+      };
+
+      if (modelInfo?.model && ruleKeys.length === 0) {
+        logger.warn("当前生成模型没有媒体生成参数规则", payload);
+      } else {
+        logger.info("媒体生成参数面板模型状态", payload);
+      }
+    },
+    { immediate: true }
+  );
 }

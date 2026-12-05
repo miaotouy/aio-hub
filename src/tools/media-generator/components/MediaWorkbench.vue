@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { watch } from "vue";
+import { useMediaGenParameterSync } from "../composables/useMediaGenParameterState";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import ParameterPanel from "./ParameterPanel.vue";
 import GenerationStream from "./GenerationStream.vue";
@@ -45,6 +46,7 @@ import { Check, X, Download } from "lucide-vue-next";
 import { ElMessageBox as elMessageBox } from "element-plus";
 
 const store = useMediaGenStore();
+useMediaGenParameterSync();
 const taskManager = useMediaTaskManager();
 const { buildTask, executeGeneration, abortAll, activeTaskCount } =
   useMediaGenerationManager();

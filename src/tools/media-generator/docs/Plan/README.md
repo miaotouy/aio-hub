@@ -8,6 +8,7 @@
 
 ## 当前收口入口
 
+- [输入区重构：模型气泡与规格配置面板](./input-composer-redesign-plan.md)：已实施，类型检查、生产构建与桌面交互验证通过。底栏拆分为「模型胶囊 → 轻量气泡」与「规格胶囊 → InputPanelHost 面板」，复用 `ModelParameterFields` 紧凑布局并收口上下文开关与侧栏监听。
 - [MiniMax Music 适配计划](./minimax-music-adapter-plan.md)：歌词生成、音乐生成、一步翻唱、参数 UI、音频入库与适配器定向测试已实施；补 provider/模型能力测试和真实 API、入库、中止验收。
 - [MiniMax Music 第二阶段：两步翻唱](./MiniMax二步翻唱支持.md)：预处理 API、工作流状态、歌词编辑、过期校验和 feature 模式已实施；补过期/结构解析 workflow 单测及 URL、附件、重试的真实验收。
 

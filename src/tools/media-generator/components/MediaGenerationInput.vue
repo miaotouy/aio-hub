@@ -24,7 +24,7 @@ import { useMediaGenInputManager } from "../composables/useMediaGenInputManager"
 import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
 import { useFileInteraction } from "@/composables/useFileInteraction";
 import { useAssetManager } from "@/composables/useAssetManager";
-import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useMediaGenParameterState } from "../composables/useMediaGenParameterState";
 import { useInputResize } from "../composables/useInputResize";
 import { useMiniMaxCoverWorkflow } from "../composables/useMiniMaxCoverWorkflow";
 import AttachmentCard from "@/tools/llm-chat/components/AttachmentCard.vue";
@@ -33,11 +33,9 @@ import { parseModelCombo } from "@/utils/modelIdUtils";
 import { customMessage } from "@/utils/customMessage";
 import { open } from "@/platform/native/dialog";
 import { createModuleLogger } from "@/utils/logger";
-import { getMediaContextToggleUi } from "../utils/contextToggleUi";
 import { insertPromptAtSelection } from "../utils/promptInsertion";
-import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import type { Asset } from "@/types/asset-management";
-import { isAudioOutputTaskType, type MediaTaskType } from "../types";
+import { isAudioOutputTaskType } from "../types";
 
 const props = withDefaults(
   defineProps<{
@@ -60,11 +58,12 @@ const inputManager = useMediaGenInputManager();
 const { isGenerating, abort } = useMediaGenerationManager();
 const { ensureTwoStepReady } = useMiniMaxCoverWorkflow();
 const assetManager = useAssetManager();
-const { getProfileById, patchProfileModel } = useLlmProfiles();
-
-const currentTypeConfig = computed(
-  () => store.currentConfig.types[store.currentConfig.activeType]
-);
+const {
+  includeContext,
+  showContextToggle,
+  contextToggleUi,
+  selectedModelInfo,
+} = useMediaGenParameterState();
 
 const containerRef = ref<HTMLElement>();
 const textareaRef = ref<HTMLTextAreaElement>();
@@ -72,6 +71,14 @@ const attachmentsContainerRef = ref<HTMLDivElement>();
 const { height: attachmentsHeight } = useElementSize(attachmentsContainerRef);
 const panel = provideInputPanel(() => store.settings.panelRepeatClickAction);
 const { activePanel, collapsed: panelCollapsed } = panel;
+const displayedPanel = computed(() =>
+  activePanel.value?.id === "media-params"
+    ? {
+        ...activePanel.value,
+        summary: selectedModelInfo.value?.model?.name || "选择模型",
+      }
+    : activePanel.value
+);
 const panelHostRef = ref<InstanceType<typeof InputPanelHost>>();
 const { height: panelHeight } = useElementSize(
   computed(() => panelHostRef.value?.$el)
@@ -100,7 +107,7 @@ const panelProps = computed(() =>
 );
 
 watch(
-  () => [store.currentConfig.activeType, store.currentSessionId, props.mode],
+  () => [store.currentSessionId, props.mode],
   () => panel.close()
 );
 
@@ -116,87 +123,11 @@ const {
   extraHeight,
 });
 
-const resolveSelectedModelInfo = (
-  mediaType: MediaTaskType = store.currentConfig.activeType
-) => {
-  const modelCombo = store.currentConfig.types[mediaType].modelCombo;
-  if (!modelCombo) return null;
-
-  const [profileId, modelId] = parseModelCombo(modelCombo);
-  const profile = getProfileById(profileId);
-  const model = profile?.models.find((item) => item.id === modelId);
-
-  return { profile, model };
-};
-
-const getIncludeContextDefault = (
-  profile: LlmProfile | undefined,
-  model: LlmModelInfo | undefined,
-  mediaType: MediaTaskType
-) => {
-  const supportsConversation =
-    profile?.type === "openai-responses" ||
-    model?.capabilities?.preferChat === true;
-  if (!getMediaContextToggleUi(mediaType, supportsConversation).visible) {
-    return false;
-  }
-
-  const iterativeRefinement = model?.capabilities?.iterativeRefinement;
-  return iterativeRefinement !== undefined
-    ? iterativeRefinement
-    : supportsConversation;
-};
-
-const updateIncludeContext = async (value: boolean) => {
-  currentTypeConfig.value.includeContext = value;
-  store.currentConfig.includeContext = value;
-
-  const info = resolveSelectedModelInfo();
-  if (!info?.profile || !info.model) return;
-
-  try {
-    await patchProfileModel(info.profile.id, info.model.id, {
-      capabilities: { iterativeRefinement: value },
-    });
-  } catch (error) {
-    logger.error("保存上下文开关到模型配置失败", error);
-    customMessage.error("保存上下文开关失败");
-  }
-};
-
-const getIncludeContextForType = (mediaType: MediaTaskType) => {
-  const typeConfig = store.currentConfig.types[mediaType];
-  const info = resolveSelectedModelInfo(mediaType);
-  const supportsConversation =
-    info?.profile?.type === "openai-responses" ||
-    info?.model?.capabilities?.preferChat === true;
-  if (!getMediaContextToggleUi(mediaType, supportsConversation).visible) {
-    return false;
-  }
-
-  if (typeConfig.includeContext !== undefined) {
-    return typeConfig.includeContext;
-  }
-
-  return getIncludeContextDefault(info?.profile, info?.model, mediaType);
-};
-
-// 切换媒体类型时恢复该类型保存的上下文开关；不把类型切换当成模型切换。
 watch(
+  () => store.currentConfig.activeType,
   () => {
-    const mediaType = store.currentConfig.activeType;
-    return [
-      mediaType,
-      store.currentConfig.types[mediaType].modelCombo,
-    ] as const;
-  },
-  ([mediaType]) => {
-    const typeConfig = store.currentConfig.types[mediaType];
-    const includeContext = getIncludeContextForType(mediaType);
-    typeConfig.includeContext = includeContext;
-    store.currentConfig.includeContext = typeConfig.includeContext ?? false;
-  },
-  { immediate: true }
+    if (activePanel.value?.id !== "media-params") panel.close();
+  }
 );
 
 // 使用 store 中的状态，确保刷新保持
@@ -249,42 +180,15 @@ const handleApplyOptimized = (value: string) => {
 // 生成中的状态只影响会话模式的发送/停止按钮；输入区始终允许继续编辑草稿。
 const isDisabled = computed(() => props.disabled);
 
-const selectedProviderType = computed(() => {
-  const mediaType = store.currentConfig.activeType;
-  const modelCombo = store.currentConfig.types[mediaType]?.modelCombo;
-  if (!modelCombo) return "";
-  const [profileId] = parseModelCombo(modelCombo);
-  return getProfileById(profileId)?.type || "";
-});
-
 const isMiniMaxMusic = computed(
   () =>
     store.currentConfig.activeType === "music" &&
-    selectedProviderType.value === "minimax-music"
+    selectedModelInfo.value?.provider === "minimax-music"
 );
-
-const selectedMiniMaxModelId = computed(() => {
-  if (!isMiniMaxMusic.value) return "";
-  return resolveSelectedModelInfo("music")?.model?.id || "";
-});
-
-const isMiniMaxCoverModel = computed(() =>
-  selectedMiniMaxModelId.value.startsWith("music-cover")
-);
-
-const supportsConversationalContext = computed(() => {
-  const info = resolveSelectedModelInfo();
-  return (
-    info?.profile?.type === "openai-responses" ||
-    info?.model?.capabilities?.preferChat === true
-  );
-});
-
-const contextToggleUi = computed(() =>
-  getMediaContextToggleUi(
-    store.currentConfig.activeType,
-    supportsConversationalContext.value
-  )
+const isMiniMaxCoverModel = computed(
+  () =>
+    isMiniMaxMusic.value &&
+    selectedModelInfo.value?.modelId.startsWith("music-cover")
 );
 
 type ReferenceAttachmentKind = "image" | "audio" | "media";
@@ -566,7 +470,7 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
         v-if="activePanel"
         ref="panelHostRef"
         v-model:collapsed="panelCollapsed"
-        :panel="activePanel"
+        :panel="displayedPanel!"
         :content-id="panel.contentId"
         :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
         @close="panel.close(true)"
@@ -629,18 +533,12 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
           :disabled="isDisabled"
           :prompt-text="prompt"
           :is-expanded="isExpanded"
-          :include-context="
-            props.mode === 'session'
-              ? store.currentConfig.includeContext
-              : false
-          "
-          :show-context-toggle="
-            props.mode === 'session' && contextToggleUi.visible
-          "
+          :include-context="props.mode === 'session' ? includeContext : false"
+          :show-context-toggle="props.mode === 'session' && showContextToggle"
           :context-toggle-label="contextToggleUi.toolbarLabel"
           :context-toggle-tooltip="contextToggleUi.tooltip"
           :context-toggle-mode="contextToggleUi.mode"
-          @update:include-context="updateIncludeContext"
+          @update:include-context="includeContext = $event"
           @trigger-attachment="handleTriggerAttachment"
           @toggle-expand="isExpanded = !isExpanded"
         />
@@ -701,6 +599,8 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
 <style scoped>
 .input-container {
   position: relative;
+  container-type: inline-size;
+  container-name: media-composer;
   background-color: var(--container-bg);
   backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);

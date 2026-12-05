@@ -21,6 +21,10 @@ import { useMediaGenParameterState } from "../composables/useMediaGenParameterSt
 import { useMediaGenDiagnostics } from "../composables/useMediaGenDiagnostics";
 import { customMessage } from "@/utils/customMessage";
 
+withDefaults(defineProps<{ layout?: "sidebar" | "compact" }>(), {
+  layout: "sidebar",
+});
+
 const {
   mediaType,
   params,
@@ -105,7 +109,10 @@ const handleExportDiagnostics = async () => {
 </script>
 
 <template>
-  <div class="model-parameter-fields">
+  <div
+    class="model-parameter-fields"
+    :class="{ 'is-compact': layout === 'compact' }"
+  >
     <!-- 图片特定参数 -->
     <template v-if="mediaType === 'image'">
       <!-- xAI 宽高比模式 -->
@@ -141,7 +148,7 @@ const handleExportDiagnostics = async () => {
 
       <!-- 标准尺寸模式 -->
       <template v-else>
-        <div class="section">
+        <div class="section span-full">
           <div class="section-title">
             <span>分辨率</span>
             <el-dropdown
@@ -164,7 +171,16 @@ const handleExportDiagnostics = async () => {
               </template>
             </el-dropdown>
           </div>
-          <div class="size-control-row">
+          <div
+            v-if="params.size === 'auto'"
+            class="size-control-row size-auto-control"
+          >
+            <span>自动尺寸</span>
+            <el-button size="small" @click="params.size = '1024x1024'">
+              自定义尺寸
+            </el-button>
+          </div>
+          <div v-else class="size-control-row">
             <el-input-number
               v-model="sizeWidth"
               :min="64"
@@ -217,7 +233,7 @@ const handleExportDiagnostics = async () => {
         </el-select>
       </div>
 
-      <div v-if="supportsNegativePrompt" class="section">
+      <div v-if="supportsNegativePrompt" class="section span-full">
         <div class="section-title">负向提示词 (Negative Prompt)</div>
         <el-input
           v-model="params.negativePrompt"
@@ -356,7 +372,7 @@ const handleExportDiagnostics = async () => {
       </template>
 
       <template v-else>
-        <div class="section">
+        <div class="section span-full">
           <div class="section-title">
             <span>分辨率</span>
             <el-dropdown
@@ -379,7 +395,16 @@ const handleExportDiagnostics = async () => {
               </template>
             </el-dropdown>
           </div>
-          <div class="size-control-row">
+          <div
+            v-if="params.size === 'auto'"
+            class="size-control-row size-auto-control"
+          >
+            <span>自动尺寸</span>
+            <el-button size="small" @click="params.size = '1024x1024'">
+              自定义尺寸
+            </el-button>
+          </div>
+          <div v-else class="size-control-row">
             <el-input-number
               v-model="sizeWidth"
               :min="64"
@@ -447,7 +472,7 @@ const handleExportDiagnostics = async () => {
         </el-select>
       </div>
 
-      <div v-if="supportsNegativePrompt" class="section">
+      <div v-if="supportsNegativePrompt" class="section span-full">
         <div class="section-title">负向提示词 (Negative Prompt)</div>
         <el-input
           v-model="params.negativePrompt"
@@ -544,7 +569,7 @@ const handleExportDiagnostics = async () => {
         </div>
       </div>
 
-      <div class="section">
+      <div class="section span-full">
         <div class="section-title">朗读指令 (Instructions)</div>
         <el-input
           v-model="speechInstructions"
@@ -586,7 +611,7 @@ const handleExportDiagnostics = async () => {
             params.minimax_music_mode !== 'instrumental' &&
             params.lyrics_source !== 'optimizer'
           "
-          class="section"
+          class="section span-full"
         >
           <div class="section-title">歌词</div>
           <el-input
@@ -607,7 +632,7 @@ const handleExportDiagnostics = async () => {
             params.minimax_music_mode !== 'instrumental' &&
             params.lyrics_source === 'generate'
           "
-          class="section"
+          class="section span-full"
         >
           <div class="section-title">歌词生成指令</div>
           <el-input
@@ -652,7 +677,7 @@ const handleExportDiagnostics = async () => {
           </el-radio-group>
         </div>
 
-        <div class="section">
+        <div class="section span-full">
           <div class="section-title">音频设置</div>
           <div class="mini-field-grid">
             <el-select v-model="minimaxAudioFormat" size="small">
@@ -693,7 +718,7 @@ const handleExportDiagnostics = async () => {
           </el-select>
         </div>
 
-        <div v-if="params.suno_mode === 'custom'" class="section">
+        <div v-if="params.suno_mode === 'custom'" class="section span-full">
           <div class="section-title">风格标签 (Tags)</div>
           <el-input
             v-model="params.tags"
@@ -730,7 +755,7 @@ const handleExportDiagnostics = async () => {
     </template>
 
     <!-- 公共高级参数 -->
-    <el-collapse class="advanced-collapse">
+    <el-collapse class="advanced-collapse span-full">
       <el-collapse-item name="advanced">
         <template #title>
           <div class="advanced-title">
@@ -855,6 +880,12 @@ const handleExportDiagnostics = async () => {
   gap: 8px;
 }
 
+.size-auto-control {
+  justify-content: space-between;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
 .size-input {
   flex: 1;
 }
@@ -930,5 +961,38 @@ const handleExportDiagnostics = async () => {
 
 .diagnostic-export-btn {
   width: 100%;
+}
+
+.model-parameter-fields.is-compact {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+.is-compact > .section {
+  min-width: 0;
+  margin-bottom: 0;
+}
+.is-compact .span-full {
+  grid-column: 1 / -1;
+}
+.is-compact .section-title {
+  margin-bottom: 6px;
+}
+.is-compact .switch-section {
+  min-height: 32px;
+  padding: 4px 0;
+}
+.is-compact .mini-field-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.is-compact .size-input {
+  min-width: 0;
+  width: 100%;
+}
+.is-compact :deep(.el-radio-group) {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 </style>

@@ -17,15 +17,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useSettingsNavigator } from "@/composables/useSettingsNavigator";
-import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useSelectableLlmModels } from "@/composables/useSelectableLlmModels";
 import { useModelMetadata } from "@/composables/useModelMetadata";
-import type {
-  LlmProfile,
-  LlmModelInfo,
-  ModelCapabilities,
-} from "@/types/llm-profiles";
+import type { ModelCapabilities } from "@/types/llm-profiles";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
-import { compareModelId } from "@/utils/modelIdUtils";
 
 interface Props {
   modelValue: string; // combo `profileId:modelId`
@@ -54,86 +49,21 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 
 const { navigateToChannels } = useSettingsNavigator();
-const { enabledProfiles } = useLlmProfiles();
 const { getModelIcon } = useModelMetadata();
-
-type ModelOption = {
-  value: string;
-  label: string;
-  group: string;
-  profile: LlmProfile;
-  model: LlmModelInfo;
-  profileIndex: number;
-};
 
 const goToLlmSettings = () => {
   void navigateToChannels("llm-service");
 };
-
-const matchesCapabilities = (model: LlmModelInfo) => {
-  const capabilities = props.capabilities ?? {};
-  if (model.capabilities?.decision && capabilities.decision !== true) {
-    return false;
-  }
-  const requiredCaps = Object.keys(capabilities) as Array<
-    keyof ModelCapabilities
-  >;
-
-  return requiredCaps.every((key) => {
-    const requiredValue = capabilities[key];
-    // 如果没有为某个能力指定要求的值，则跳过检查
-    if (requiredValue === undefined) {
-      return true;
-    }
-
-    const modelHasCap = !!model.capabilities?.[key];
-
-    if (requiredValue === true) {
-      // 必须具备该能力
-      return modelHasCap;
-    }
-    // 必须不具备该能力 (requiredValue === false)
-    return !modelHasCap;
-  });
-};
-
-const sortModelOptions = (models: ModelOption[]) =>
-  models.sort((a, b) => {
-    if (a.profileIndex !== b.profileIndex) {
-      return a.profileIndex - b.profileIndex;
-    }
-
-    return compareModelId(a.model.id, b.model.id);
-  });
-
-const allModelOptions = computed(() => {
-  const models: ModelOption[] = [];
-  enabledProfiles.value.forEach((profile, profileIndex) => {
-    profile.models.forEach((model) => {
-      const value = `${profile.id}:${model.id}`;
-      models.push({
-        value,
-        label: model.name,
-        group: `${profile.name} (${profile.type})`,
-        profile,
-        model,
-        profileIndex,
-      });
-    });
-  });
-
-  return sortModelOptions(models);
-});
-
-const matchingModels = computed(() =>
-  allModelOptions.value.filter((item) => matchesCapabilities(item.model))
-);
-
-// 筛选并格式化所有可选模型
-const selectableModels = computed(() => {
-  return matchingModels.value.filter(
-    (item) => !props.excludeValues.includes(item.value)
-  );
+const {
+  matchingModels,
+  selectableModels,
+  selectedModelInfo,
+  selectedModelIsSelectable,
+  modelGroups,
+} = useSelectableLlmModels({
+  modelValue: () => props.modelValue,
+  capabilities: () => props.capabilities,
+  excludeValues: () => props.excludeValues,
 });
 
 // 当前选中的模型组合值
@@ -142,27 +72,6 @@ const selectedModelCombo = computed({
   set: (value: string) => {
     emit("update:modelValue", value || "");
   },
-});
-
-// 获取当前选中的模型对象以便显示
-const selectedModelInfo = computed(() => {
-  return allModelOptions.value.find((m) => m.value === props.modelValue);
-});
-
-const selectedModelIsSelectable = computed(() => {
-  return selectableModels.value.some((m) => m.value === props.modelValue);
-});
-
-// 分组
-const modelGroups = computed(() => {
-  // 保持 selectableModels 的顺序提取分组
-  const groups: string[] = [];
-  selectableModels.value.forEach((m) => {
-    if (!groups.includes(m.group)) {
-      groups.push(m.group);
-    }
-  });
-  return groups;
 });
 </script>
 

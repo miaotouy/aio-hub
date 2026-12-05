@@ -115,21 +115,38 @@ async function act(
           >
             启动排队回复
           </button>
-          <button
+          <div
             v-else-if="
               (run.pendingBranch?.localHandoff ||
                 run.pendingBranch?.remoteHandoff) &&
               run === runs.find((r) => r.status === 'queued')
             "
-            :disabled="busy"
-            @click="
-              act(run.id, run.pendingBranch?.interject ? 'wait' : 'interject')
-            "
+            class="queue-timing"
+            role="group"
+            aria-label="发送时机"
           >
-            {{
-              run.pendingBranch?.interject ? "改为轮末发送" : "下个工具后插话"
-            }}
-          </button>
+            <span>发送时机</span>
+            <label>
+              <input
+                type="radio"
+                :name="`queue-timing-${run.id}`"
+                :checked="!run.pendingBranch?.interject"
+                :disabled="busy"
+                @click.prevent="act(run.id, 'wait')"
+              />
+              本轮结束后
+            </label>
+            <label>
+              <input
+                type="radio"
+                :name="`queue-timing-${run.id}`"
+                :checked="!!run.pendingBranch?.interject"
+                :disabled="busy"
+                @click.prevent="act(run.id, 'interject')"
+              />
+              下个工具后插话
+            </label>
+          </div>
         </template>
       </div>
       <div v-if="run.awaitingStart && run.pendingBranch?.stopUnconfirmed">
@@ -214,6 +231,36 @@ async function act(
 .queue-content {
   flex: 1;
   min-width: 0;
+}
+.queue-heading {
+  flex-wrap: wrap;
+}
+.queue-timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+.queue-timing > span {
+  color: var(--text-color-light);
+}
+.queue-timing label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.queue-timing input {
+  margin: 0;
+  accent-color: var(--primary-color);
+}
+.queue-timing label:has(input:checked) {
+  color: var(--primary-color);
+}
+.queue-timing label:has(input:disabled) {
+  opacity: 0.5;
+  cursor: wait;
 }
 .queue-preview {
   display: block;

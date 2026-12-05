@@ -1,6 +1,6 @@
 import { shallowMount, flushPromises } from "@vue/test-utils";
 import { beforeEach, expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import { textMessageParts } from "@/shared/chat/content";
 import BranchQueueDock from "./BranchQueueDock.vue";
 
@@ -59,11 +59,11 @@ beforeEach(() => {
       ],
     },
   };
-  mocks.chat = {
+  mocks.chat = reactive({
     currentSessionDetail: { id: "session", activeLeafId: "leaf" },
     branchQueue: new Map([["run", run]]),
     queueBranchOf: new Map(),
-  };
+  });
   mocks.input = {
     ready: Promise.resolve(),
     activeSessionId: ref("session"),
@@ -120,3 +120,48 @@ it("retains the queued input and composer when processing has already started", 
   expect(mocks.chat.branchQueue.has("run")).toBe(true);
   expect(mocks.handle).toHaveBeenCalledOnce();
 });
+
+it.each(["localHandoff", "remoteHandoff"])(
+  "switches the selected sending time through the backend for %s",
+  async (handoff) => {
+    const run = mocks.chat.branchQueue.get("run");
+    run.pendingBranch[handoff] = "previous-run";
+    mocks.updateQueue.mockImplementation(async ({ action }) => ({
+      ...run,
+      revision: run.revision + 1,
+      pendingBranch: {
+        ...run.pendingBranch,
+        interject: action === "interject",
+      },
+    }));
+    const wrapper = mountDock();
+    const radios = () =>
+      wrapper.findAll<HTMLInputElement>('input[type="radio"]');
+    expect(radios().map((radio) => radio.element.checked)).toEqual([
+      true,
+      false,
+    ]);
+
+    await radios()[1].trigger("click");
+    await flushPromises();
+    expect(mocks.updateQueue).toHaveBeenLastCalledWith({
+      id: "run",
+      action: "interject",
+    });
+    expect(radios().map((radio) => radio.element.checked)).toEqual([
+      false,
+      true,
+    ]);
+
+    await radios()[0].trigger("click");
+    await flushPromises();
+    expect(mocks.updateQueue).toHaveBeenLastCalledWith({
+      id: "run",
+      action: "wait",
+    });
+    expect(radios().map((radio) => radio.element.checked)).toEqual([
+      true,
+      false,
+    ]);
+  }
+);

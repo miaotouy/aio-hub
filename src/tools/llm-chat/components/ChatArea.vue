@@ -27,6 +27,7 @@ import {
 } from "vue";
 import { useElementSize } from "@vueuse/core";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import { getBranchExportPath } from "@/shared/chat/export-content";
 import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { useDetachedManager } from "@/composables/useDetachedManager";
@@ -111,10 +112,17 @@ const chatContentRef = ref<HTMLDivElement>();
 const { width: chatContentWidth } = useElementSize(chatContentRef);
 const chatAreaHeaderRef = ref<InstanceType<typeof ChatAreaHeader>>();
 const messageListRef = ref<InstanceType<typeof MessageList>>();
+const treeGraphRef = ref<InstanceType<typeof FlowTreeGraph>>();
 // 截图分享弹窗状态
 const screenshotDialogVisible = ref(false);
 const screenshotFocusMessageId = ref<string | undefined>(undefined);
+const screenshotMessages = shallowRef<ChatMessageNode[]>([]);
 const handleScreenshot = (messageId: string) => {
+  const session = llmChatStore.currentSessionDetail;
+  screenshotMessages.value =
+    session && !finalMessages.value.some((message) => message.id === messageId)
+      ? getBranchExportPath(session, messageId, true)
+      : finalMessages.value;
   screenshotFocusMessageId.value = messageId;
   screenshotDialogVisible.value = true;
 };
@@ -184,8 +192,21 @@ const finalMessageStyleOptions = computed(() => {
 });
 
 const { detachedComponents } = useDetachedManager();
+const searchMessages = computed(() => {
+  if (viewMode.value !== "force-graph") return finalMessages.value;
+  const session = llmChatStore.currentSessionDetail;
+  return session
+    ? Object.values(session.nodes).filter(
+        (node) => node.id !== session.rootNodeId
+      )
+    : [];
+});
 const handleSearchSelect = (messageId: string) => {
-  messageListRef.value?.scrollToMessageId(messageId);
+  if (viewMode.value === "force-graph") {
+    treeGraphRef.value?.locateNode(messageId);
+  } else {
+    messageListRef.value?.scrollToMessageId(messageId);
+  }
 };
 
 // 滚动阻断：防止任何意外的滚动位移（如内部 scrollIntoView 穿透）导致容器偏移
@@ -525,6 +546,7 @@ defineExpose({
           <template v-else-if="viewMode === 'force-graph'">
             <div class="force-graph-container conversation-tree-graph-box">
               <FlowTreeGraph
+                ref="treeGraphRef"
                 :readonly="!!fullChild"
                 :session="llmChatStore.currentSessionDetail"
                 @screenshot="handleScreenshot"
@@ -592,7 +614,7 @@ defineExpose({
     <!-- 搜索面板 -->
     <ChatSearchPanel
       v-if="showSearchPanel"
-      :messages="finalMessages"
+      :messages="searchMessages"
       @select="handleSearchSelect"
       @close="showSearchPanel = false"
     />
@@ -603,7 +625,7 @@ defineExpose({
     <!-- 消息截图分享弹窗 -->
     <ShareScreenshotDialog
       v-model:visible="screenshotDialogVisible"
-      :messages="finalMessages"
+      :messages="screenshotMessages"
       :session-index="llmChatStore.currentSession"
       :session-detail="llmChatStore.currentSessionDetail"
       :initial-focus-message-id="screenshotFocusMessageId"

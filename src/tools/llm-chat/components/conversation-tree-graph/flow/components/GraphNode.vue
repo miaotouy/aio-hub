@@ -39,7 +39,11 @@
       <Handle type="target" :position="Position.Top" />
 
       <!-- 节点内容 -->
-      <GraphNodeContent :data="data" @toggle-expand="emit('toggle-expand')" />
+      <GraphNodeContent
+        :data="data"
+        :message="message"
+        @toggle-expand="emit('toggle-expand')"
+      />
 
       <!-- 底部：树结构出边的源连接点 -->
       <Handle type="source" :position="Position.Bottom" />
@@ -78,6 +82,7 @@
 import { computed, onUnmounted, ref } from "vue";
 import { Handle, Position } from "@vue-flow/core";
 import type { Asset } from "@/types/asset-management";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import GraphNodeContent from "./GraphNodeContent.vue";
 import GraphNodeMenubar from "./GraphNodeMenubar.vue";
 
@@ -89,7 +94,7 @@ interface NodeData {
   isEnabled: boolean;
   timestamp: string;
   role: "user" | "assistant" | "system" | "tool";
-  status: "generating" | "waiting" | "complete" | "error";
+  status: ChatMessageNode["status"];
   errorMessage?: string;
   subtitleInfo: {
     profileName: string;
@@ -123,6 +128,7 @@ interface NodeData {
 interface Props {
   id: string;
   data: NodeData;
+  message?: ChatMessageNode;
   isConnecting: boolean;
   readonly?: boolean;
   isTarget: boolean;

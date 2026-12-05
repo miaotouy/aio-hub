@@ -32,6 +32,10 @@ import type { Asset } from "@/types/asset-management";
 import ChatMessage from "../../../message/ChatMessage.vue";
 import CompressionMessage from "../../../message/CompressionMessage.vue";
 import { useLlmChatStore } from "../../../../stores/llmChatStore";
+import { useChatInputManager } from "../../../../composables/input/useChatInputManager";
+import { useContextCompressor } from "../../../../composables/features/useContextCompressor";
+import { customMessage } from "@/utils/customMessage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
@@ -50,6 +54,7 @@ interface Props {
 
 interface Emits {
   (e: "close"): void;
+  (e: "screenshot", messageId: string): void;
 }
 
 const props = defineProps<Props>();
@@ -57,6 +62,10 @@ const { zIndex } = useOverlayZIndex(() => props.visible);
 const emit = defineEmits<Emits>();
 
 const store = useLlmChatStore();
+const inputManager = useChatInputManager();
+const { manualCompress } = useContextCompressor();
+const errors = createModuleErrorHandler("GraphNodeDetailPopup");
+type GenerationOptions = Parameters<typeof store.regenerateFromNode>[1];
 const agentStore = useAgentStore();
 const { currentAgentId } = useLlmChatUiState();
 const sourceEditorOpen = ref(false);
@@ -80,8 +89,13 @@ const handleEdit = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[]
 ) => {
-  if (props.message) {
-    store.editMessage(props.message.id, newContent, attachments);
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.editMessage(
+      props.message.id,
+      newContent,
+      attachments,
+      props.sessionDetail.id
+    );
   }
 };
 
@@ -89,35 +103,122 @@ const handleSaveToBranch = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[]
 ) => {
-  if (props.message) {
-    store.createBranchFromEdit(props.message.id, newContent, attachments);
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.createBranchFromEdit(
+      props.message.id,
+      newContent,
+      attachments,
+      props.sessionDetail.id
+    );
   }
 };
 
-const handleRegenerate = () => {
-  if (props.message) {
-    store.regenerateFromNode(props.message.id);
+const handleRegenerate = (options?: GenerationOptions) => {
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.regenerateFromNode(props.message.id, {
+      ...options,
+      sessionId: props.sessionDetail.id,
+    });
     handleClose(); // 重新生成通常会跳转到新分支，关闭弹窗体验更好
   }
 };
 
 const handleToggleEnabled = () => {
-  if (props.message) {
-    store.toggleNodeEnabled(props.message.id);
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.toggleNodeEnabled(props.message.id, props.sessionDetail.id);
   }
 };
 
 const handleDelete = () => {
-  if (props.message) {
-    store.deleteMessage(props.message.id);
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.deleteMessage(props.message.id, props.sessionDetail.id);
     handleClose();
   }
 };
 
 const handleUpdateRole = (role: MessageRole) => {
-  if (props.message) {
-    store.updateNodeData(props.message.id, { role });
+  if (!props.readonly && props.message && props.sessionDetail) {
+    store.updateNodeData(props.message.id, { role }, props.sessionDetail.id);
   }
+};
+
+const handleContinue = (options?: GenerationOptions) => {
+  if (props.readonly || !props.message || !props.sessionDetail) return;
+  store.continueGeneration(props.message.id, {
+    ...options,
+    sessionId: props.sessionDetail.id,
+  });
+};
+const handleCreateBranch = () => {
+  if (props.readonly || !props.message || !props.sessionDetail) return;
+  store.createBranch(props.message.id, props.sessionDetail.id);
+};
+const handleAnalyzeContext = () => {
+  if (props.readonly || !props.message) return;
+  store.contextAnalyzerNodeId = props.message.id;
+  store.contextAnalyzerVisible = true;
+};
+const handleAbort = () => {
+  if (!props.readonly && props.message)
+    store.abortNodeGeneration(props.message.id);
+};
+const handleUpdateTranslation = (
+  translation: NonNullable<ChatMessageNode["metadata"]>["translation"]
+) => {
+  if (props.readonly || !props.message || !props.sessionDetail) return;
+  store.updateMessageTranslation(
+    props.message.id,
+    translation,
+    props.sessionDetail.id
+  );
+};
+const handleReparseTools = async (options?: GenerationOptions) => {
+  if (props.readonly || !props.message || !props.sessionDetail) return;
+  try {
+    await store.reparseNodeToolsInSession(
+      props.message.id,
+      props.sessionDetail.id,
+      {
+        temporaryModel:
+          options?.modelId && options?.profileId
+            ? { modelId: options.modelId, profileId: options.profileId }
+            : null,
+      }
+    );
+    customMessage.success("工具重新解析完成");
+  } catch (error) {
+    errors.handle(error, { userMessage: "工具重新解析失败，请重试" });
+  }
+};
+const handleCompressToHere = async () => {
+  if (
+    props.readonly ||
+    !props.message ||
+    !props.sessionIndex ||
+    !props.sessionDetail
+  )
+    return;
+  const model = inputManager.getDraftSnapshot(
+    props.sessionDetail.id
+  ).temporaryModel;
+  try {
+    const result = await manualCompress(
+      props.sessionIndex,
+      props.sessionDetail,
+      props.message.id,
+      model ?? undefined
+    );
+    if (result.failureReason === "request-failed") {
+      customMessage.error(
+        result.error || "上下文压缩失败，请检查模型设置后重试"
+      );
+    }
+  } catch (error) {
+    errors.handle(error, { userMessage: "上下文压缩失败，请重试" });
+  }
+};
+const handleScreenshot = () => {
+  if (props.message) emit("screenshot", props.message.id);
 };
 
 // --- 拖拽逻辑 ---
@@ -220,18 +321,18 @@ const chatMessageProps = computed(() => {
     currentSiblingIndex: 0, // 索引为0
     llmThinkRules: props.llmThinkRules,
     richTextStyleOptions: props.richTextStyleOptions,
-    // 在节点详情弹窗中，只显示部分功能
     buttonVisibility: {
       copy: true,
       edit: !structuredSource.value,
-      createBranch: false,
-      delete: false,
+      createBranch: true,
+      delete: true,
       regenerate: true,
-      toggleEnabled: false,
-      abort: false,
+      toggleEnabled: true,
+      abort: true,
       analyzeContext: true,
       exportBranch: true,
       moreMenu: true,
+      translate: true,
     },
   };
 });
@@ -254,7 +355,11 @@ const chatMessageProps = computed(() => {
     <div class="graph-node-detail-popup">
       <div ref="headerRef" class="popup-header">
         <span class="title">节点详情</span>
-        <button class="close-btn" @click="handleClose">
+        <button
+          class="close-btn"
+          aria-label="关闭节点详情"
+          @click="handleClose"
+        >
           <X :size="16" />
         </button>
       </div>
@@ -285,7 +390,16 @@ const chatMessageProps = computed(() => {
             @edit="handleEdit"
             @save-to-branch="handleSaveToBranch"
             @regenerate="handleRegenerate"
-            @abort="message && store.abortNodeGeneration(message.id)"
+            @continue="handleContinue"
+            @create-branch="handleCreateBranch"
+            @toggle-enabled="handleToggleEnabled"
+            @delete="handleDelete"
+            @analyze-context="handleAnalyzeContext"
+            @reparse-tools="handleReparseTools"
+            @compress-to-here="handleCompressToHere"
+            @update-translation="handleUpdateTranslation"
+            @screenshot="handleScreenshot"
+            @abort="handleAbort"
           />
         </template>
       </div>

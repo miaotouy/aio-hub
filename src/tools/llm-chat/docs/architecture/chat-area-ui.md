@@ -121,9 +121,9 @@
 
 由 [`useFlowTreeGraph`](../../components/conversation-tree-graph/flow/composables/useFlowTreeGraph.ts) 管理 `layoutMode: "tree" | "physics" | "static"`，配合 HUD 角标（`TREE` / `PHYSICS` / `STATIC`）展示当前模式：
 
-- **`tree`**: 动态树状布局，每次节点变化都重新跑 `d3-hierarchy.tree()` 重新计算所有节点位置。
+- **`tree`**: 动态树状布局，以 `d3-hierarchy.tree()` 提供层级目标，结合碰撞约束布局。内容变化按节点更新，结构或实际尺寸变化再进入相应布局处理。
 - **`physics`**: 实时力导向仿真，节点持续受力，用户拖动后会重新平衡。
-- **`static`**: 静态固定布局，节点位置完全由用户拖拽决定，不会自动重排。
+- **`static`**: 静态树状布局，横向使用树布局目标，纵向按各层实际最大节点高度计算间距。
 - **切换入口**: ① 浮动控制栏左上角的"布局模式"按钮，三态循环（tree → physics → static → tree）；② 视图设置弹窗中的 `defaultLayoutMode` 下拉，控制初始模式。
 
 ### 4.3 子树拖拽嫁接的预览交互
@@ -131,16 +131,24 @@
 由 [`useGraphConnectionPreview`](../../components/conversation-tree-graph/flow/composables/useGraphConnectionPreview.ts) 与 [`useGraphSubtreeDrag`](../../components/conversation-tree-graph/flow/composables/useGraphSubtreeDrag.ts) 协同实现：
 
 - **连线预览**: 用户从源节点拖出连线时，`ConnectionPreviewState` 记录 `isConnecting / sourceNodeId / targetNodeId / isTargetValid / isGrafting`；`CustomConnectionLine` 根据 `isTargetValid` 染色（合法绿色 / 非法红色 / 嫁接虚线），目标节点通过 `is-target` + `is-target-valid` props 显示高亮边框。
-- **五条连接有效性规则**: ① 不能连到自己；② 不能连到子孙节点（避免循环）；③ 不能连到当前父节点（无意义操作）；④ 不能连到 root 节点（无法嫁接到根）；⑤ 修饰键决定操作模式 —— 默认连接 = 嫁接整棵子树（`graftBranch`），按住 `Shift` = 仅移动单节点（`moveNode`）。
+- **连接有效性**: 校验源与目标存在、待移动节点为普通消息、目标既非自身与子孙也非当前父节点，并保护根节点。连线从新父节点指向待移动节点；默认移动单节点（`moveNode`），按住配置的修饰键（默认 `Shift`）嫁接整棵子树（`graftBranch`）。
 
 ### 4.4 节点内"思考块剥离"
 
 由 [`graphContentUtils`](../../components/conversation-tree-graph/flow/composables/graphContentUtils.ts) 提供三个工具函数：
 
 - **`THINK_TAG_NAMES = ["think", "guguthink", "thinking"]`**：识别三种思考块标签。
-- **`stripThinkingBlocks(content)`**: 用正则 `/<(think|guguthink|thinking)[^>]*>[\s\S]*?<\/\1>/gi` 移除所有思考块，让节点卡片显示纯净的回复内容。
-- **`extractThinkingPreview(content, maxLength)`**: 提取第一个思考块的前 N 个字符作为悬停预览。
-- **`hasThinkingContent(content)`**: 检测是否包含思考块，用于决定是否在节点卡片上显示"🧠 思考"角标。
+- **`stripThinkingBlocks(content)`**: 移除匹配的完整思考标签块，生成正文预览。
+- **`extractThinkingPreview(content, reasoningContent)`**: 优先从有序消息的推理内容提取最多 60 字符，兼容文本内思考标签。
+- **`hasThinkingContent(content, reasoningContent)`**: 结合推理内容和文本标签判断思考标记。
+
+### 4.5 消息展示与操作
+
+画布拓扑和预览继续由 `useFlowTreeGraph` 按节点维护。`GraphNodeContent` 同时接收对应的消息引用，通过共享 `getMessageStatusPresentation` 和 `MessageStatistics` 响应状态、诊断、缓存用量与性能字段变化；这些字段的读取局限于各自卡片。头像与状态遵循聊天显示偏好，错误详情可展开和复制。
+
+`GraphNodeDetailPopup` 复用 `ChatMessage` 的工具栏与正文，并接通续写、模型重选、上下文分析、工具重解析、翻译、压缩和截图事件。写操作显式携带所读会话 ID，重新生成与续写保留模型选项，只读透视在组件边界阻断写入。详情样式合并全局 Markdown 与角色／用户档案配置。树图通过 `locateNode` 暴露视口定位，`ChatArea` 将搜索结果交给当前视图。
+
+节点专属菜单和工具过程摘要的后续补齐见[树图维护计划](../Plan/tree-graph-alignment-20261205.md)，结构更新性能见[性能复查](../Plan/tree-graph-performance-investigation-20261101.md)。
 
 ## 5. 输入区域 (Input Area)
 

@@ -237,7 +237,7 @@ const handleSelectModelAndRegenerate = async () => {
   <div class="graph-node-menubar">
     <!-- 查看详情 -->
     <el-tooltip content="查看详情" placement="bottom" :show-after="300">
-      <button class="menu-btn" @click="handleViewDetail">
+      <button class="menu-btn" aria-label="查看详情" @click="handleViewDetail">
         <MessageSquare :size="16" />
       </button>
     </el-tooltip>

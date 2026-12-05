@@ -50,7 +50,7 @@
       <!-- 普通节点头部 -->
       <template v-else>
         <Avatar
-          v-if="data.avatar"
+          v-if="settings.uiPreferences.showAvatar && data.avatar"
           :src="data.avatar"
           :alt="data.name"
           :size="48"
@@ -92,11 +92,11 @@
               }}</span>
             </div>
           </div>
-          <!-- 时间戳和 Token 信息 -->
+          <!-- 时间和执行状态 -->
           <div
             v-if="
               settings.uiPreferences.showTimestamp ||
-              (settings.uiPreferences.showTokenCount && data.tokens)
+              (settings.uiPreferences.showMessageStatus && statusPresentation)
             "
             class="node-meta"
           >
@@ -104,10 +104,15 @@
               {{ formatRelativeTime(data.timestamp) }}
             </span>
             <span
-              v-if="settings.uiPreferences.showTokenCount && data.tokens"
-              class="meta-item"
+              v-if="
+                settings.uiPreferences.showMessageStatus && statusPresentation
+              "
+              class="meta-item node-status"
+              :class="`status-${statusPresentation.status}`"
+              :title="statusPresentation.detail || statusPresentation.label"
+              role="status"
             >
-              {{ formatTokens(data.tokens) }}
+              {{ statusPresentation.label }}
             </span>
           </div>
         </div>
@@ -131,10 +136,7 @@
     <div class="node-preview">
       {{ data.contentPreview }}
       <!-- 生成中指示器 -->
-      <div
-        v-if="data.status === 'generating' || data.status === 'waiting'"
-        class="streaming-indicator"
-      >
+      <div v-if="isStreaming" class="streaming-indicator">
         <span class="dot"></span>
         <span class="dot"></span>
         <span class="dot"></span>
@@ -159,7 +161,7 @@
     </div>
 
     <!-- 错误信息 -->
-    <div v-if="data.errorMessage" class="error-info">
+    <div v-if="diagnostic" class="error-info">
       <el-button
         @click="copyError"
         class="error-copy-btn"
@@ -169,8 +171,18 @@
         size="small"
         text
       />
-      <span class="error-text">{{ truncateError(data.errorMessage) }}</span>
+      <div class="error-text">
+        <span>{{ truncateError(diagnostic) }}</span>
+        <details
+          v-if="message?.metadata?.errorDetail"
+          class="error-detail nodrag nowheel"
+        >
+          <summary>错误详情</summary>
+          <pre>{{ message.metadata.errorDetail }}</pre>
+        </details>
+      </div>
     </div>
+    <MessageStatistics v-if="message" :message="message" />
   </div>
 </template>
 
@@ -187,6 +199,9 @@ import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSe
 import { useTranscriptionManager } from "@/tools/llm-chat/composables/features/useTranscriptionManager";
 import { customMessage } from "@/utils/customMessage";
 import { formatRelativeTime } from "@/utils/time";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import { getMessageStatusPresentation } from "@/shared/chat/message-status";
+import MessageStatistics from "../../../message/MessageStatistics.vue";
 
 interface NodeData {
   name: string;
@@ -195,7 +210,7 @@ interface NodeData {
   isActiveLeaf: boolean;
   timestamp: string;
   role: "user" | "assistant" | "system" | "tool";
-  status: "generating" | "waiting" | "complete" | "error";
+  status: ChatMessageNode["status"];
   errorMessage?: string;
   subtitleInfo: {
     profileName: string;
@@ -224,6 +239,7 @@ interface NodeData {
 
 interface Props {
   data: NodeData;
+  message?: ChatMessageNode;
 }
 
 interface Emits {
@@ -236,6 +252,19 @@ const emit = defineEmits<Emits>();
 const { settings } = useChatSettings();
 const { computeWillUseTranscription } = useTranscriptionManager();
 
+// 直接观察当前消息，状态和用量变化只更新本卡片，沿用图层的局部传播。
+const statusPresentation = computed(() =>
+  props.message ? getMessageStatusPresentation(props.message) : null
+);
+const isStreaming = computed(() =>
+  ["generating", "waiting"].includes(
+    statusPresentation.value?.status ?? props.data.status
+  )
+);
+const diagnostic = computed(
+  () => statusPresentation.value?.detail || props.data.errorMessage || ""
+);
+
 // 错误信息复制状态
 const errorCopied = ref(false);
 
@@ -247,18 +276,6 @@ const shouldShowSubtitle = computed(() => {
     !!props.data.subtitleInfo
   );
 });
-
-// 格式化 Token 信息
-const formatTokens = (tokens: {
-  total: number;
-  prompt?: number;
-  completion?: number;
-}) => {
-  if (tokens.prompt !== undefined && tokens.completion !== undefined) {
-    return `${tokens.total} tokens (${tokens.prompt}+${tokens.completion})`;
-  }
-  return `${tokens.total} tokens`;
-};
 
 // 截断错误信息
 const truncateError = (error: string, maxLength: number = 100): string => {
@@ -278,10 +295,14 @@ const getWillUseTranscription = (asset: Asset): boolean | undefined => {
 
 // 复制错误信息
 const copyError = async () => {
-  if (!props.data.errorMessage) return;
+  if (!diagnostic.value) return;
 
   try {
-    await getBrowserClipboard().writeText(props.data.errorMessage);
+    await getBrowserClipboard().writeText(
+      [diagnostic.value, props.message?.metadata?.errorDetail]
+        .filter(Boolean)
+        .join("\n\n")
+    );
     errorCopied.value = true;
     customMessage.success("错误信息已复制");
 
@@ -387,6 +408,31 @@ const copyError = async () => {
   margin-left: 8px;
   color: var(--text-color-tertiary);
   opacity: 0.5;
+}
+
+.node-status {
+  color: var(--primary-color);
+}
+.status-error,
+.status-abnormal {
+  color: var(--el-color-danger);
+}
+.status-queued,
+.status-waiting {
+  color: var(--el-color-warning);
+}
+.error-detail {
+  margin-top: 4px;
+}
+.error-detail summary {
+  cursor: pointer;
+}
+.error-detail pre {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* 思考内容标签 */

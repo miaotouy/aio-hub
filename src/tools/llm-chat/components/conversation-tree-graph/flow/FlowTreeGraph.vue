@@ -60,6 +60,7 @@
         <GraphNode
           :id="id"
           :data="data"
+          :message="session?.nodes[id]"
           :readonly="readonly"
           :is-connecting="connectionPreviewState.isConnecting"
           :is-target="connectionPreviewState.targetNodeId === id"
@@ -444,6 +445,7 @@
         :rich-text-style-options="agentConfigForDetail.richTextStyleOptions"
         :initial-position="detailPopupState.initialPosition"
         @close="closeDetailPopup"
+        @screenshot="emit('screenshot', $event)"
       />
     </Teleport>
 
@@ -581,6 +583,8 @@ import { useGraphStats } from "./composables/useGraphStats";
 import { useLlmChatStore } from "../../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
+import { useUserProfileStore } from "../../../stores/userProfileStore";
+import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
 import GraphNode from "./components/GraphNode.vue";
 import GraphNodeDetailPopup from "./components/GraphNodeDetailPopup.vue";
 import CustomConnectionLine from "./components/CustomConnectionLine.vue";
@@ -659,6 +663,7 @@ useResizeObserver(wrapperRef, (entries) => {
 // Composable
 const { currentAgentId } = useLlmChatUiState();
 const agentStore = useAgentStore();
+const userProfileStore = useUserProfileStore();
 const llmChatStore = useLlmChatStore();
 const {
   settings: chatSettings,
@@ -825,24 +830,23 @@ const selectedNodeForDetail = computed<ChatMessageNode | null>(() => {
 
 // 计算选中节点对应的 Agent 配置
 const agentConfigForDetail = computed(() => {
-  if (!selectedNodeForDetail.value) {
-    return { llmThinkRules: undefined, richTextStyleOptions: undefined };
-  }
-
-  const agentId = selectedNodeForDetail.value.metadata?.agentId;
-  if (!agentId) {
-    // 如果消息没有关联 Agent，则尝试使用当前激活的 Agent
-    const currentAgent = agentStore.getAgentById(currentAgentId.value ?? "");
-    return {
-      llmThinkRules: currentAgent?.llmThinkRules,
-      richTextStyleOptions: currentAgent?.richTextStyleOptions,
-    };
-  }
-
-  const agent = agentStore.getAgentById(agentId);
+  const message = selectedNodeForDetail.value;
+  const agent = agentStore.getAgentById(
+    message?.metadata?.agentId || currentAgentId.value || ""
+  );
+  const profile = userProfileStore.getEffectiveProfile(
+    message?.metadata?.userProfileId || agent?.userProfileId
+  );
+  const userStyle =
+    message?.role === "user" && profile?.richTextStyleBehavior === "custom"
+      ? profile.richTextStyleOptions
+      : agent?.richTextStyleOptions;
   return {
     llmThinkRules: agent?.llmThinkRules,
-    richTextStyleOptions: agent?.richTextStyleOptions,
+    richTextStyleOptions: mergeStyleOptions(
+      chatSettings.value.uiPreferences.markdownStyle,
+      userStyle
+    ),
   };
 });
 
@@ -1006,6 +1010,12 @@ const wrapperStyle = computed<CSSProperties>(() => ({
 /**
  * 定位到当前激活节点
  */
+const locateNode = (nodeId: string) => {
+  if (!findNode(nodeId)) return;
+  fitView({ nodes: [nodeId], padding: 2, maxZoom: 1, duration: 400 });
+};
+defineExpose({ locateNode });
+
 const locateActiveNode = () => {
   const activeId = props.session?.activeLeafId;
   if (!activeId) {
@@ -1013,16 +1023,7 @@ const locateActiveNode = () => {
     return;
   }
 
-  // 使用 fitView 定位到指定节点
-  // padding: 2 确保节点周围有足够空间
-  // maxZoom: 1 防止缩放过大贴在脸上
-  // duration: 800 平滑过渡动画
-  fitView({
-    nodes: [activeId],
-    padding: 2,
-    maxZoom: 1,
-    duration: 800,
-  });
+  locateNode(activeId);
 };
 
 // 统计刷新随缓存页面暂停，返回后重新采样。

@@ -55,6 +55,9 @@
         <div class="node-info">
           <div class="node-title">
             <span class="node-name">{{ data.name }}</span>
+            <span v-if="greetingLabel" class="greeting-tag">{{
+              greetingLabel
+            }}</span>
             <Target
               v-if="data.isActiveLeaf"
               :size="12"
@@ -226,6 +229,11 @@ const emit = defineEmits<Emits>();
 const { settings } = useChatSettings();
 const { computeWillUseTranscription } = useTranscriptionManager();
 
+const greetingLabel = computed(() => {
+  if (!props.message?.metadata?.isGreeting) return "";
+  return props.message.metadata.greetingLive ? "开局" : "开局快照";
+});
+
 // 直接观察当前消息，状态和用量变化只更新本卡片，沿用图层的局部传播。
 const statusPresentation = computed(() =>
   props.message ? getMessageStatusPresentation(props.message) : null
@@ -344,6 +352,19 @@ const copyError = async () => {
 .active-indicator {
   flex-shrink: 0;
   color: var(--el-color-warning);
+}
+
+.greeting-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--primary-color);
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--primary-color) 50%, transparent);
+  border-radius: 4px;
+  padding: 2px 5px;
+  background-color: color-mix(in srgb, var(--primary-color) 8%, transparent);
+  white-space: nowrap;
 }
 
 .node-title-meta {

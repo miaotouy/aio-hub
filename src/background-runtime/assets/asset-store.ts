@@ -109,6 +109,7 @@ export function metadata(entry: CatalogEntry): AssetMetadata {
     audioWaveform,
     sha256,
     originalSha256,
+    importTiming,
     derived,
   } = entry;
   return Object.fromEntries(
@@ -119,6 +120,7 @@ export function metadata(entry: CatalogEntry): AssetMetadata {
       audioWaveform,
       sha256,
       originalSha256,
+      importTiming,
       derived,
     }).filter(([, value]) => value !== undefined)
   );

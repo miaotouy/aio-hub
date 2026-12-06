@@ -814,7 +814,7 @@ export class BackendServices {
                 (await tools.getToolSettings("process")).settings,
             })
           : []),
-        ...(assets ? [createAssetManagementTool(assets)] : []),
+        ...(assets ? [createAssetManagementTool(assets, root)] : []),
         ...(mediaAgent
           ? [
               createMediaAgentTool({

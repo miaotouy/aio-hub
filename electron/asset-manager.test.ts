@@ -68,6 +68,200 @@ afterEach(async () => {
   await fs.rm(directory, { recursive: true, force: true });
 });
 describe("Electron asset workflows", () => {
+  it("reuses an unchanged source without rewriting the catalog and still announces the import", async () => {
+    const first = await importBytes("notes.txt", { sourceModule: "chat" });
+    const catalog = path.join(await base(), ".catalog/assets.jsonl");
+    const timestamp = new Date("2001-01-01T00:00:00Z");
+    await fs.utimes(catalog, timestamp, timestamp);
+    const before = await fs.stat(catalog);
+    emit.mockClear();
+    const reused = await importBytes("renamed.txt", {
+      origin: { type: "network", source: "new-source", sourceModule: "chat" },
+    });
+    expect(reused).toEqual(first);
+    expect((await fs.stat(catalog)).mtimeMs).toBe(before.mtimeMs);
+    expect(emit).toHaveBeenCalledWith("asset-imported", reused);
+
+    const associated = await importBytes("notes.txt", {
+      sourceModule: "media",
+    });
+    expect(associated.origins.map((item) => item.sourceModule)).toEqual([
+      "chat",
+      "media",
+    ]);
+    service = createManager();
+    expect(await run("get_asset_by_id", { assetId: first.id })).toEqual(
+      associated
+    );
+  });
+  it("hashes the exact byte view, matches JSON byte imports and honors disabled deduplication", async () => {
+    const padded = new Uint8Array(content.length + 2).fill(0xff);
+    padded.set(content, 1);
+    const args = {
+      originalName: "view.bin",
+      bytes: padded.subarray(1, -1),
+    };
+    const first = await run<Asset>("import_asset_from_bytes", args);
+    expect(first.metadata?.sha256).toBe(
+      createHash("sha256").update(content).digest("hex")
+    );
+    expect(await run("get_asset_binary", { relativePath: first.path })).toEqual(
+      Array.from(content)
+    );
+    const reused = await run<Asset>("import_asset_from_bytes", {
+      ...args,
+      bytes: Array.from(content),
+    });
+    expect(reused.id).toBe(first.id);
+    const compact = await run<Asset>("import_asset_from_bytes", {
+      originalName: "view.bin",
+      bytesBase64: content.toString("base64"),
+    });
+    expect(compact.id).toBe(first.id);
+    const separate = await run<Asset>("import_asset_from_bytes", {
+      ...args,
+      options: { enableDeduplication: false },
+    });
+    expect(separate.id).not.toBe(first.id);
+    expect(separate.metadata?.sha256).toBeUndefined();
+    expect(
+      await run("get_asset_binary", { relativePath: separate.path })
+    ).toEqual(Array.from(content));
+    for (const invalid of [
+      { bytesBase64: "invalid!" },
+      { bytesBase64: 123 },
+      { bytesBase64: content.toString("base64"), bytes: [0] },
+    ])
+      await expect(
+        run("import_asset_from_bytes", {
+          originalName: "bad.bin",
+          ...invalid,
+        })
+      ).rejects.toThrow("资产");
+    const empty = await run<Asset>("import_asset_from_bytes", {
+      originalName: "empty.bin",
+      bytesBase64: "",
+    });
+    expect(empty.size).toBe(0);
+    expect(empty.metadata?.sha256).toBe(createHash("sha256").digest("hex"));
+  });
+  it("rotates import diagnostics and keeps imports usable when the log cannot be written", async () => {
+    const file = path.join(root, "logs/asset-import.log");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "x".repeat(2 * 1024 * 1024));
+    const first = await importBytes();
+    expect((await fs.stat(file + ".1")).size).toBe(2 * 1024 * 1024);
+    expect(JSON.parse((await fs.readFile(file, "utf8")).trim())).toMatchObject({
+      assetId: first.id,
+      outcome: "created",
+    });
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const second = await importBytes("second.txt", {}, Buffer.from("second"));
+      expect(
+        await run("get_asset_by_id", { assetId: second.id })
+      ).toMatchObject({ id: second.id });
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining("资产导入耗时日志写入失败"),
+        expect.any(Error)
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+  it("persists the first import sample, measures queued duplicates and records failed media inspection", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    let entered!: () => void, release!: () => void;
+    const inspecting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    host.inspectMedia = async () => {
+      entered();
+      await held;
+      return {
+        metadata: { width: 20, height: 10 },
+        thumbnail: Buffer.from("thumbnail"),
+      };
+    };
+    try {
+      const first = importBytes("sample.txt", { sourceModule: "llm-chat" });
+      await inspecting;
+      const duplicate = importBytes("sample.txt", {
+        sourceModule: "media-generator",
+      });
+      now = 75;
+      release();
+      const [asset, reused] = await Promise.all([first, duplicate]);
+      expect(reused.id).toBe(asset.id);
+      expect(asset.metadata?.importTiming).toMatchObject({
+        inputKind: "bytes",
+        sourceSize: content.length,
+        converted: false,
+        prepareMs: 75,
+        stagesMs: { inspectMedia: 75 },
+      });
+      expect(reused.metadata?.importTiming).toEqual(
+        asset.metadata?.importTiming
+      );
+      service = createManager();
+      const restored = await run<Asset>("get_asset_by_id", {
+        assetId: asset.id,
+      });
+      expect(restored.metadata?.importTiming).toEqual(
+        asset.metadata?.importTiming
+      );
+
+      host.inspectMedia = async () => {
+        now += 30;
+        throw new Error("inspection failed");
+      };
+      await expect(
+        importBytes("failed.txt", {}, Buffer.from("different"))
+      ).rejects.toThrow("inspection failed");
+      const records = (
+        await fs.readFile(path.join(root, "logs/asset-import.log"), "utf8")
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(records).toHaveLength(3);
+      expect(records[0]).toMatchObject({
+        importId: asset.metadata!.importTiming!.importId,
+        assetId: asset.id,
+        outcome: "created",
+        totalMs: 75,
+        stagesMs: {
+          inspectMedia: 75,
+          saveCatalog: 0,
+          syncMonth: 0,
+          cleanup: 0,
+        },
+      });
+      expect(records[1]).toMatchObject({
+        assetId: asset.id,
+        outcome: "deduplicated",
+        sourceModule: "media-generator",
+        stagesMs: { queue: 75, cleanup: 0 },
+      });
+      expect(records[1].importId).not.toBe(records[0].importId);
+      expect(records[2]).toMatchObject({
+        outcome: "failed",
+        failedStage: "inspectMedia",
+        stagesMs: { inspectMedia: 30, cleanup: 0 },
+        error: { name: "Error" },
+      });
+      expect(await all()).toHaveLength(1);
+    } finally {
+      release();
+      clock.mockRestore();
+    }
+  });
   it("serializes concurrent imports, deduplicates within the month and persists shared origins across restarts", async () => {
     const imported = await Promise.all(
       ["llm-chat", "media-generator", "llm-chat"].map((sourceModule) =>
@@ -390,16 +584,56 @@ describe("Electron asset workflows", () => {
 });
 
 it("restores exact backup originals across months without reusing conversion aliases or stale hashes", async () => {
-  const raw=Buffer.from("original Office bytes");
-  const converted=await importBytes("converted.md",{},Buffer.from("converted Markdown"));
-  const original=await importBytes("original.doc",{},raw);
-  const assetRoot=await base();const catalog=path.join(assetRoot,".catalog/assets.jsonl");
-  const entries=(await fs.readFile(catalog,"utf8")).trim().split("\n").map((line)=>JSON.parse(line));
-  const alias=entries.find((entry)=>entry.id===converted.id);alias.originalSha256=createHash("sha256").update(raw).digest("hex");
-  const entry=entries.find((entry)=>entry.id===original.id);const oldPath=entry.path;entry.path=entry.path.replace(/\d{4}-\d{2}/,"2000-01");await fs.mkdir(path.dirname(path.join(assetRoot,entry.path)),{recursive:true});await fs.rename(path.join(assetRoot,oldPath),path.join(assetRoot,entry.path));
-  await fs.writeFile(catalog,entries.map((item)=>JSON.stringify(item)).join("\n")+"\n");
-  service=createManager();const source=path.join(directory,"restore.doc");await fs.writeFile(source,raw);
-  const reused=await service.withBackupAssets((access)=>access.restore({path:source,name:"restored.doc",mimeType:"application/msword"},"backup.aio-recall"));expect(reused.id).toBe(original.id);
-  await fs.writeFile(path.join(assetRoot,entry.path),"externally modified original");
-  const restored=await service.withBackupAssets((access)=>access.restore({path:source,name:"restored.doc",mimeType:"application/msword"},"backup.aio-recall"));expect(restored.id).not.toBe(original.id);expect(restored.id).not.toBe(converted.id);expect(await fs.readFile(path.join(assetRoot,restored.path))).toEqual(raw);
+  const raw = Buffer.from("original Office bytes");
+  const converted = await importBytes(
+    "converted.md",
+    {},
+    Buffer.from("converted Markdown")
+  );
+  const original = await importBytes("original.doc", {}, raw);
+  const assetRoot = await base();
+  const catalog = path.join(assetRoot, ".catalog/assets.jsonl");
+  const entries = (await fs.readFile(catalog, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const alias = entries.find((entry) => entry.id === converted.id);
+  alias.originalSha256 = createHash("sha256").update(raw).digest("hex");
+  const entry = entries.find((entry) => entry.id === original.id);
+  const oldPath = entry.path;
+  entry.path = entry.path.replace(/\d{4}-\d{2}/, "2000-01");
+  await fs.mkdir(path.dirname(path.join(assetRoot, entry.path)), {
+    recursive: true,
+  });
+  await fs.rename(
+    path.join(assetRoot, oldPath),
+    path.join(assetRoot, entry.path)
+  );
+  await fs.writeFile(
+    catalog,
+    entries.map((item) => JSON.stringify(item)).join("\n") + "\n"
+  );
+  service = createManager();
+  const source = path.join(directory, "restore.doc");
+  await fs.writeFile(source, raw);
+  const reused = await service.withBackupAssets((access) =>
+    access.restore(
+      { path: source, name: "restored.doc", mimeType: "application/msword" },
+      "backup.aio-recall"
+    )
+  );
+  expect(reused.id).toBe(original.id);
+  await fs.writeFile(
+    path.join(assetRoot, entry.path),
+    "externally modified original"
+  );
+  const restored = await service.withBackupAssets((access) =>
+    access.restore(
+      { path: source, name: "restored.doc", mimeType: "application/msword" },
+      "backup.aio-recall"
+    )
+  );
+  expect(restored.id).not.toBe(original.id);
+  expect(restored.id).not.toBe(converted.id);
+  expect(await fs.readFile(path.join(assetRoot, restored.path))).toEqual(raw);
 });

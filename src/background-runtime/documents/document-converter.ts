@@ -392,10 +392,12 @@ export class DocumentConverter {
     base: string,
     original: string,
     signal?: AbortSignal,
-    maxOutputBytes = Number.MAX_SAFE_INTEGER
+    maxOutputBytes = Number.MAX_SAFE_INTEGER,
+    detectedMime?: string
   ): Promise<PreparedDocument> {
     signal?.throwIfAborted();
-    const mime = await this.host.detectMime(source);
+    // Import and preview already inspect the same source before preparing it.
+    const mime = detectedMime ?? (await this.host.detectMime(source));
     const format = legacyFormat(source, mime);
     const unchanged = (
       warnings: AssetImportWarning[] = []
@@ -581,7 +583,7 @@ export class DocumentConverter {
     try {
       prepared = modernWps
         ? { path: source, warnings: [], cleanup: async () => {} }
-        : await this.prepare(source, output, input);
+        : await this.prepare(source, output, input, undefined, undefined, mime);
       if (!modernWps && prepared.path === source)
         throw new Error(
           prepared.warnings[0]?.message || "请先配置文档转换程序"

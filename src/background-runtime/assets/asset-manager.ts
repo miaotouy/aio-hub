@@ -36,7 +36,7 @@ import {
 import { createModuleLogger } from "../../backend/logging";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   absoluteFilePath,
   writeAtomic,
@@ -67,6 +67,7 @@ import {
   transcriptionResultPath,
 } from "../host/transcription-result";
 import type { AssetInspection } from "./types";
+import { AssetImportTrace } from "./import-diagnostics";
 import type {
   AssetImportOptions,
   AssetImportWarning,
@@ -190,15 +191,33 @@ export class AssetManager {
   }
   run(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (this.closing) return Promise.reject(new Error("资产目录正在退出"));
+    const trace = [
+      "import_asset_from_path",
+      "import_asset_from_bytes",
+    ].includes(name)
+      ? new AssetImportTrace()
+      : undefined;
+    if (trace)
+      trace.inputKind = name === "import_asset_from_bytes" ? "bytes" : "path";
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
-        await this.store.selectRoot(name === "rebuild_catalog_index");
-        const snapshot = this.store.entries;
+        trace?.add("queue", performance.now() - trace.started);
         try {
-          return await this.command(name, args);
+          if (trace) {
+            await trace.measure("selectRoot", () => this.store.selectRoot());
+          } else {
+            await this.store.selectRoot(name === "rebuild_catalog_index");
+          }
+          const snapshot = this.store.entries;
+          try {
+            return await this.command(name, args, trace);
+          } catch (error) {
+            this.store.entries = snapshot;
+            throw error;
+          }
         } catch (error) {
-          this.store.entries = snapshot;
+          trace?.record(this.host.root, error);
           throw error;
         }
       });
@@ -470,9 +489,37 @@ export class AssetManager {
   private async importAsset(
     args: Record<string, unknown>,
     fromBytes: boolean,
-    backupRaw = false
+    backupRaw = false,
+    trace?: AssetImportTrace
+  ): Promise<unknown> {
+    const timing = trace ?? new AssetImportTrace();
+    timing.inputKind = backupRaw ? "restore" : fromBytes ? "bytes" : "path";
+    timing.beginProcessing();
+    timing.catalogEntries = this.store.entries.size;
+    try {
+      const result = await this.importAssetContent(
+        args,
+        fromBytes,
+        backupRaw,
+        timing
+      );
+      timing.record(this.host.root);
+      return result;
+    } catch (error) {
+      // run() records ordinary imports, including failures before this method.
+      if (!trace) timing.record(this.host.root, error);
+      throw error;
+    }
+  }
+  private async importAssetContent(
+    args: Record<string, unknown>,
+    fromBytes: boolean,
+    backupRaw: boolean,
+    timing: AssetImportTrace
   ): Promise<unknown> {
     const options = this.options(args.options);
+    timing.deduplicationEnabled = options.enableDeduplication !== false;
+    timing.thumbnailRequested = options.generateThumbnail !== false;
     const originalPath = fromBytes ? "" : absoluteFilePath(args.originalPath);
     let name =
       fromBytes || backupRaw
@@ -480,6 +527,7 @@ export class AssetManager {
         : path.basename(originalPath);
     if (!name || name === "." || name === "..")
       throw new Error("资产文件名无效");
+    timing.sourceName = name;
     const newOrigin = origin(
       options.origin ?? {
         type: fromBytes ? "clipboard" : "local",
@@ -487,6 +535,7 @@ export class AssetManager {
         sourceModule: options.sourceModule ?? "unknown",
       }
     );
+    timing.sourceModule = newOrigin.sourceModule;
     const id = randomUUID();
     const temporary = await assetPath(
       this.store.root,
@@ -495,59 +544,100 @@ export class AssetManager {
     let target: string | undefined,
       prepared: PreparedDocument | undefined,
       saved = false;
+    let sourceBytes: Uint8Array | undefined;
+    let retryOriginalDuplicate = false;
     let releaseTemporary: (() => void) | undefined;
     const warnings: AssetImportWarning[] = [];
-    const duplicate = async (
+    const duplicate = (
       hash: string | undefined,
       type: AssetType,
       beforePreparation = false
-    ) => {
-      if (!hash) return;
-      const existing = backupRaw
-        ? await this.findBackupDuplicate(hash)
-        : await this.findHash(hash, type);
-      if (!existing) return;
-      if (
-        beforePreparation &&
-        (await this.documents.shouldPrepareAgain(
-          existing.name,
-          existing.mimeType
-        ))
-      )
-        return;
-      const updated = structuredClone(existing);
-      if (
-        !updated.origins.some(
-          (item) => item.sourceModule === newOrigin.sourceModule
-        )
-      )
-        updated.origins.push(newOrigin);
-      return this.update(updated, "asset-imported");
-    };
+    ) =>
+      timing.measure("deduplicate", async () => {
+        if (!hash) return;
+        const existing = backupRaw
+          ? await this.findBackupDuplicate(hash)
+          : await this.findHash(hash, type);
+        if (!existing) return;
+        if (
+          beforePreparation &&
+          (await this.documents.shouldPrepareAgain(
+            existing.name,
+            existing.mimeType
+          ))
+        ) {
+          retryOriginalDuplicate = true;
+          return;
+        }
+        let asset: Asset;
+        if (
+          !existing.origins.some(
+            (item) => item.sourceModule === newOrigin.sourceModule
+          )
+        ) {
+          const updated = structuredClone(existing);
+          updated.origins.push(newOrigin);
+          asset = await this.update(updated, "asset-imported");
+        } else {
+          asset = await this.store.asset(existing);
+          this.host.emit("asset-imported", asset);
+        }
+        timing.asset = asset;
+        timing.outcome = "deduplicated";
+        return asset;
+      });
     this.progress(originalPath, "preparing");
     try {
-      await fs.mkdir(path.dirname(temporary), { recursive: true });
-      releaseTemporary = await holdConversionWorkspace(path.dirname(temporary));
-      if (fromBytes) await fs.writeFile(temporary, binary(args.bytes));
-      else {
-        if (!(await fs.stat(originalPath)).isFile())
-          throw new Error("导入路径需为普通文件");
-        await fs.copyFile(originalPath, temporary);
-      }
-      let mimeType = backupRaw
-        ? text(args.originalMimeType)
-        : await detectAssetMime(temporary, name);
-      let type = await assetTypeFor(
-        mimeType,
-        temporary,
-        !fromBytes && !backupRaw
+      await timing.measure("sourceCopy", async () => {
+        await fs.mkdir(path.dirname(temporary), { recursive: true });
+        releaseTemporary = await holdConversionWorkspace(
+          path.dirname(temporary)
+        );
+        if (fromBytes) {
+          if (args.bytesBase64 != null) {
+            if (typeof args.bytesBase64 !== "string" || args.bytes != null)
+              throw new TypeError("资产内容需为有效 Base64 或字节数组");
+            try {
+              sourceBytes = Buffer.from(atob(args.bytesBase64), "latin1");
+            } catch {
+              throw new TypeError("资产 Base64 内容无效");
+            }
+          } else {
+            sourceBytes = binary(args.bytes);
+          }
+          timing.sourceSize = sourceBytes.byteLength;
+          await fs.writeFile(temporary, sourceBytes);
+        } else {
+          const info = await fs.stat(originalPath);
+          if (!info.isFile()) throw new Error("导入路径需为普通文件");
+          timing.sourceSize = info.size;
+          await fs.copyFile(originalPath, temporary);
+        }
+      });
+      let { mimeType, type } = await timing.measure(
+        "detectSource",
+        async () => {
+          const mimeType = backupRaw
+            ? text(args.originalMimeType)
+            : await detectAssetMime(temporary, name);
+          const type = await assetTypeFor(
+            mimeType,
+            temporary,
+            !fromBytes && !backupRaw
+          );
+          return { mimeType, type };
+        }
       );
       const originalHash =
         options.enableDeduplication === false
           ? undefined
           : await (async () => {
               this.progress(originalPath, "hashing");
-              return hashFile(temporary);
+              return timing.measure("hashSource", async () =>
+                sourceBytes
+                  ? createHash("sha256").update(sourceBytes).digest("hex")
+                  : hashFile(temporary)
+              );
             })();
       const before = await duplicate(
         originalHash,
@@ -557,28 +647,43 @@ export class AssetManager {
       if (before)
         return fromBytes || backupRaw ? before : { asset: before, warnings };
       if (!fromBytes && !backupRaw) {
-        prepared = await this.documents.prepare(
-          temporary,
-          path.dirname(temporary),
-          originalPath
+        prepared = await timing.measure("prepareDocument", () =>
+          this.documents.prepare(
+            temporary,
+            path.dirname(temporary),
+            originalPath,
+            undefined,
+            undefined,
+            mimeType
+          )
         );
         warnings.push(...prepared.warnings);
       }
       const source = prepared?.path ?? temporary;
       const converted = source !== temporary;
+      timing.converted = converted;
       const convertedName = converted ? path.basename(source) : null;
       let sha256 = originalHash;
-      if (prepared && !converted) {
+      // Only a retained legacy original deferred by shouldPrepareAgain needs another lookup.
+      // No catalog writer can intervene while this import holds the directory queue.
+      if (prepared && !converted && retryOriginalDuplicate) {
         const unchanged = await duplicate(originalHash, type);
         if (unchanged) return { asset: unchanged, warnings };
       }
       if (converted) {
         name = path.basename(source);
-        mimeType = await detectAssetMime(source);
-        type = await assetTypeFor(mimeType, source);
+        ({ mimeType, type } = await timing.measure(
+          "detectConverted",
+          async () => {
+            const mimeType = await detectAssetMime(source);
+            return { mimeType, type: await assetTypeFor(mimeType, source) };
+          }
+        ));
         if (originalHash) {
           this.progress(originalPath, "hashing", convertedName);
-          sha256 = await hashFile(source);
+          sha256 = await timing.measure("hashConverted", () =>
+            hashFile(source)
+          );
           const after = await duplicate(sha256, type);
           if (after) return { asset: after, warnings };
         }
@@ -592,17 +697,22 @@ export class AssetManager {
       const relative = folder + "/" + id + (path.extname(name) || ".bin");
       target = await assetPath(this.store.root, relative);
       this.progress(originalPath, "copying", convertedName);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.rename(source, target);
+      const destination = target;
+      await timing.measure("moveFile", async () => {
+        await fs.mkdir(path.dirname(destination), { recursive: true });
+        await fs.rename(source, destination);
+      });
       if (
         options.generateThumbnail !== false &&
         ["image", "audio"].includes(type)
       )
         this.progress(originalPath, "thumbnailing", convertedName);
-      const inspected = await this.host.inspectMedia(
-        target,
-        type,
-        options.generateThumbnail !== false
+      const inspected = await timing.measure("inspectMedia", () =>
+        this.host.inspectMedia(
+          destination,
+          type,
+          options.generateThumbnail !== false
+        )
       );
       const asset: Asset = {
         id,
@@ -622,40 +732,51 @@ export class AssetManager {
             : {}),
         },
       };
+      timing.asset = asset;
       if (inspected.thumbnail) {
         asset.thumbnailPath = ".thumbnails/" + id + ".jpg";
-        await writeAtomic(
-          await assetPath(this.store.root, asset.thumbnailPath),
-          inspected.thumbnail
+        const thumbnail = await assetPath(this.store.root, asset.thumbnailPath);
+        const thumbnailBytes = inspected.thumbnail;
+        await timing.measure("writeThumbnail", () =>
+          writeAtomic(thumbnail, thumbnailBytes)
         );
       }
-      await this.store.save(
-        new Map(this.store.entries).set(id, entryFromAsset(asset))
+      asset.metadata!.importTiming = timing.snapshot();
+      await timing.measure("saveCatalog", () =>
+        this.store.save(
+          new Map(this.store.entries).set(id, entryFromAsset(asset))
+        )
       );
       saved = true;
-      await this.syncMonth(path.dirname(target));
+      await timing.measure("syncMonth", () =>
+        this.syncMonth(path.dirname(destination))
+      );
       this.host.emit("asset-imported", asset);
+      timing.asset = asset;
+      timing.outcome = "created";
       return fromBytes || backupRaw ? asset : { asset, warnings };
     } finally {
-      try {
+      await timing.measure("cleanup", async () => {
         try {
-          await prepared?.cleanup();
+          try {
+            await prepared?.cleanup();
+          } finally {
+            await fs.rm(path.dirname(temporary), {
+              recursive: true,
+              force: true,
+            });
+          }
         } finally {
-          await fs.rm(path.dirname(temporary), {
-            recursive: true,
-            force: true,
-          });
+          releaseTemporary?.();
         }
-      } finally {
-        releaseTemporary?.();
-      }
-      if (!saved && target) {
-        await fs.rm(target, { force: true });
-        await fs.rm(
-          await assetPath(this.store.root, ".thumbnails/" + id + ".jpg"),
-          { force: true }
-        );
-      }
+        if (!saved && target) {
+          await fs.rm(target, { force: true });
+          await fs.rm(
+            await assetPath(this.store.root, ".thumbnails/" + id + ".jpg"),
+            { force: true }
+          );
+        }
+      });
     }
   }
   private async buildEntry(relative: string): Promise<CatalogEntry> {
@@ -848,7 +969,8 @@ export class AssetManager {
   }
   private async command(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    trace?: AssetImportTrace
   ): Promise<unknown> {
     switch (name) {
       case "_prepare_asset_removal": {
@@ -974,9 +1096,9 @@ export class AssetManager {
       case "get_asset_base_path":
         return this.store.root;
       case "import_asset_from_path":
-        return this.importAsset(args, false);
+        return this.importAsset(args, false, false, trace);
       case "import_asset_from_bytes":
-        return this.importAsset(args, true);
+        return this.importAsset(args, true, false, trace);
       case "list_all_assets":
         return this.listAll();
       case "get_asset_by_id": {

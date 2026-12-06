@@ -84,6 +84,20 @@ it("retains a detached import, replays its result after reconnect/restart and ke
   expect(completed.status).toBe("completed");
   const asset =
     completed.result as unknown as import("../src/types/asset-management").Asset;
+  const importLog = (
+    await fs.readFile(path.join(root, "logs/asset-import.log"), "utf8")
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(importLog.find((entry) => entry.event === "task")).toMatchObject({
+    taskId: receipt.id,
+    assetId: asset.id,
+    firstImportId: asset.metadata?.importTiming?.importId,
+    outcome: "completed",
+    queueMs: expect.any(Number),
+    executeMs: expect.any(Number),
+  });
   expect(
     await connect().query(id, "get_asset_by_id", { assetId: asset.id })
   ).toMatchObject({ id: asset.id });

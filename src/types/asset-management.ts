@@ -57,9 +57,42 @@ export interface DerivedDataInfo {
   warning?: string;
 }
 
-/**
- * 资产元数据
- */
+/** 资产导入耗时分段。 */
+export type AssetImportTimingStage =
+  | "queue"
+  | "selectRoot"
+  | "sourceCopy"
+  | "detectSource"
+  | "hashSource"
+  | "deduplicate"
+  | "prepareDocument"
+  | "detectConverted"
+  | "hashConverted"
+  | "moveFile"
+  | "inspectMedia"
+  | "writeThumbnail"
+  | "saveCatalog"
+  | "syncMonth"
+  | "cleanup";
+
+/** 首次入库的预处理样本；完整流程（含索引提交和清理）见 asset-import.log。 */
+export interface AssetImportTiming {
+  importId: string;
+  startedAt: string;
+  inputKind: "path" | "bytes" | "restore";
+  sourceSize?: number;
+  /** 导入开始时的目录条目数，用于观察索引规模的影响。 */
+  catalogEntries: number;
+  converted: boolean;
+  deduplicationEnabled: boolean;
+  thumbnailRequested: boolean;
+  /** 从导入处理开始到目录提交前，包含缩略图写入，单位毫秒。 */
+  prepareMs: number;
+  /** 已执行阶段的耗时（毫秒）；重复执行的阶段累加。 */
+  stagesMs: Partial<Record<AssetImportTimingStage, number>>;
+}
+
+/** 资产元数据。 */
 export interface AssetMetadata {
   /** 图片宽度（像素） */
   width?: number;
@@ -73,6 +106,8 @@ export interface AssetMetadata {
   sha256?: string;
   /** 转换前原始文件 SHA-256，用于 DOC 等转换类资产在转换前去重 */
   originalSha256?: string;
+  /** 首次入库的处理耗时，重复导入沿用原样。 */
+  importTiming?: AssetImportTiming;
   /** 衍生数据映射表，key 为类型 (e.g., "transcription", "ocr") */
   derived?: Record<string, DerivedDataInfo>;
 }

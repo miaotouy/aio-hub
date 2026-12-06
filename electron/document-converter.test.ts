@@ -251,6 +251,18 @@ describe("Electron document conversion contracts", () => {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     });
     expect(first.asset.path).toMatch(/\.docx$/);
+    expect(first.asset.metadata?.importTiming).toMatchObject({
+      inputKind: "path",
+      sourceSize: Buffer.byteLength("legacy input"),
+      converted: true,
+      stagesMs: {
+        sourceCopy: expect.any(Number),
+        hashSource: expect.any(Number),
+        prepareDocument: expect.any(Number),
+        detectConverted: expect.any(Number),
+        hashConverted: expect.any(Number),
+      },
+    });
     expect(first.asset.metadata?.originalSha256).toBe(
       createHash("sha256").update("legacy input").digest("hex")
     );
@@ -265,6 +277,9 @@ describe("Electron document conversion contracts", () => {
       options: { sourceModule: "agent-manager" },
     })) as AssetImportResult;
     expect(duplicate.asset.id).toBe(first.asset.id);
+    expect(duplicate.asset.metadata?.importTiming).toEqual(
+      first.asset.metadata?.importTiming
+    );
     expect(duplicate.asset.origins.map((item) => item.sourceModule)).toEqual([
       "llm-chat",
       "agent-manager",
@@ -308,6 +323,14 @@ describe("Electron document conversion contracts", () => {
       originalPath,
     })) as AssetImportResult;
     expect(original.asset.name).toMatch(/\.doc$/);
+    await configure({ libreOfficePath: "missing" });
+    const unavailable = (await assets.run("import_asset_from_path", {
+      originalPath,
+    })) as AssetImportResult;
+    expect(unavailable.asset.id).toBe(original.asset.id);
+    expect(unavailable.warnings[0].code).toBe(
+      "legacyDocConverterNotConfigured"
+    );
     await configure();
     const converted = (await assets.run("import_asset_from_path", {
       originalPath,

@@ -10,6 +10,8 @@ import type { AssetManagementPort } from "../../background-runtime/host/asset-ma
 import type { JsonValue } from "../../shared/runtime/tools";
 import { ToolRuntimeError, type ToolService } from "../tools/types";
 import { createModuleLogger } from "../logging";
+import { writeAssetImportDiagnostic } from "../../background-runtime/assets/import-diagnostics";
+import type { Asset, AssetImportResult } from "../../types/asset-management";
 const logger = createModuleLogger("backend/assets");
 const labels: Record<AssetCommand, string> = {
   get_asset_base_path: "读取资产目录",
@@ -34,7 +36,8 @@ const labels: Record<AssetCommand, string> = {
 };
 /** Durable orchestration. The private host port retains the existing single catalog and backup lock. */
 export function createAssetManagementTool(
-  run: AssetManagementPort
+  run: AssetManagementPort,
+  root: string
 ): ToolService {
   let writes = Promise.resolve<unknown>(undefined);
   return {
@@ -61,11 +64,26 @@ export function createAssetManagementTool(
           // Source bytes, thumbnails and derived text stay out of task audit storage.
           summarizeRequest: () => null,
           async invoke(args, context) {
+            const isImport =
+              command === "import_asset_from_path" ||
+              command === "import_asset_from_bytes";
+            const started = performance.now();
+            let admitted = started;
+            let completed = false;
+            let asset: Asset | undefined;
             const operation = async () => {
+              admitted = performance.now();
               context.signal.throwIfAborted();
               // Once admitted, retain the lease until the native catalog operation actually settles.
               try {
-                return ((await run({ command, args })) ?? null) as JsonValue;
+                const result = (await run({ command, args })) ?? null;
+                if (isImport)
+                  asset =
+                    command === "import_asset_from_path"
+                      ? (result as AssetImportResult).asset
+                      : (result as Asset);
+                completed = true;
+                return result as JsonValue;
               } catch (error) {
                 context.signal.throwIfAborted();
                 logger.error("资产操作失败", { command, error });
@@ -78,7 +96,28 @@ export function createAssetManagementTool(
             if (query) return operation();
             const pending = writes.catch(() => {}).then(operation);
             writes = pending;
-            return pending;
+            try {
+              return await pending;
+            } finally {
+              if (isImport)
+                writeAssetImportDiagnostic(root, {
+                  event: "task",
+                  taskId: context.taskId,
+                  command,
+                  assetId: asset?.id,
+                  firstImportId: asset?.metadata?.importTiming?.importId,
+                  outcome: context.signal.aborted
+                    ? "cancelled"
+                    : completed
+                      ? "completed"
+                      : "failed",
+                  queueMs: Math.round((admitted - started) * 100) / 100,
+                  executeMs:
+                    Math.round((performance.now() - admitted) * 100) / 100,
+                  totalMs:
+                    Math.round((performance.now() - started) * 100) / 100,
+                });
+            }
           },
         };
       }

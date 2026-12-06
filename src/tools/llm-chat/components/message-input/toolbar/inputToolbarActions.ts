@@ -107,6 +107,7 @@ export const INPUT_TOOLBAR_ACTIONS: ToolbarActionDefinition[] = [
   {
     id: "agent-parameters",
     label: "Agent 参数",
+    kind: "toggle",
     icon: SlidersHorizontal,
     group: "会话与显示",
     testId: "chat-toolbar-agent-parameters",

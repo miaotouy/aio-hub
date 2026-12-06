@@ -389,7 +389,11 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
         break;
       case "agent-parameters":
         panel.close();
-        workspace.openPanel("parameters");
+        if (current.active) {
+          workspace.setExpanded(false);
+        } else {
+          workspace.openPanel("parameters");
+        }
         break;
       case "streaming":
         emit("toggle-streaming");

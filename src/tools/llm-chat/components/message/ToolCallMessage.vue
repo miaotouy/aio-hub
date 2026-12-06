@@ -16,6 +16,8 @@
 
 <script setup lang="ts">
 import MessageBackdrop from "./MessageBackdrop.vue";
+import { projectMessageMedia } from "@/shared/chat/media-presentation";
+import { countToolNames, formatToolSummary } from "@/shared/chat/tool-summary";
 import { getMessageText } from "../../../../shared/chat/content";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
@@ -513,30 +515,11 @@ const resultIsStreaming = computed(
   () =>
     props.message.status === "waiting" || props.message.status === "generating"
 );
-const resultImages = computed(() =>
-  (props.message.localMedia ?? []).filter(
-    (media) =>
-      media.type === "image" &&
-      media.assetPath &&
-      !media.vcpToolAttachment &&
-      (props.continuous || media.agentImageResult !== "inspect")
-  )
+const resultMedia = computed(() =>
+  projectMessageMedia(props.message, props.continuous)
 );
-const resultAttachments = computed(() =>
-  (props.message.localMedia ?? []).filter((media) => media.vcpToolAttachment)
-);
-function formatToolSummaryNames(names: string[]) {
-  const counts = new Map<string, number>();
-  for (const name of names) {
-    const label = name || "工具调用";
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  const labels = [...counts]
-    .slice(0, 3)
-    .map(([name, count]) => (count > 1 ? `${name} × ${count}` : name));
-  if (counts.size > 3) labels.push(`等 ${counts.size} 类工具`);
-  return labels.join(" · ");
-}
+const resultImages = computed(() => resultMedia.value.images);
+const resultAttachments = computed(() => resultMedia.value.attachments);
 
 const summaryTitle = computed(() => {
   const images = resultImages.value;
@@ -546,7 +529,7 @@ const summaryTitle = computed(() => {
   )
     return `已查看 ${images.length} 张图片`;
   const names = displayToolNames.value;
-  if (names.length > 1) return formatToolSummaryNames(names);
+  if (names.length > 1) return formatToolSummary(countToolNames(names));
   return names[0] || (vcpDisplay.value ? "上游工具" : "工具调用");
 });
 const summaryMedia = computed(() => {

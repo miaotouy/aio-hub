@@ -19,7 +19,7 @@
 
 ## 内容投影
 
-原节点摘要把 `action_button` 序列化为普通标签文字，按钮因此失去交互。现在 `projectMessageActions()` 通过同一次解析生成 `{ preview, actions }`：
+原节点摘要把 `action_button` 序列化为普通标签文字，按钮因此失去交互。现在 `projectMessageContent()` 通过同一次解析生成正文预览、思考信息与 `actions`：
 
 - 完整且已识别的按钮从摘要中分离，按原顺序保存 `action / label / content`；同名选项保留每个实例。
 - 代码、引用示例、思考及隐藏内容里的标签沿用原展示语义。

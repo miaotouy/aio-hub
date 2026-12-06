@@ -132,20 +132,17 @@
 - **连线预览**: 用户从源节点拖出连线时，`ConnectionPreviewState` 记录 `isConnecting / sourceNodeId / targetNodeId / isTargetValid / isGrafting`；`CustomConnectionLine` 根据 `isTargetValid` 染色（合法绿色 / 非法红色 / 嫁接虚线），目标节点通过 `is-target` + `is-target-valid` props 显示高亮边框。
 - **连接有效性**: 校验源与目标存在、待移动节点为普通消息、目标既非自身与子孙也非当前父节点，并保护根节点。连线从新父节点指向待移动节点；默认移动单节点（`moveNode`），按住配置的修饰键（默认 `Shift`）嫁接整棵子树（`graftBranch`）。
 
-### 4.4 节点内"思考块剥离"
+### 4.4 节点内容投影
 
-由 [`graphContentUtils`](../../components/conversation-tree-graph/flow/composables/graphContentUtils.ts) 提供三个工具函数：
+共享 `projectMessageContent(content, limit)` 从同一棵 AST 生成正文预览、完整交互按钮、思考标识及最多 60 字符的思考摘要。思考标签沿用 `think/guguthink/thinking`；代码中的字面标签保持原样，嵌套思考按结构提取。有序消息的独立推理字段优先显示；仅推理字段更新时复用正文投影缓存。
 
-- **`THINK_TAG_NAMES = ["think", "guguthink", "thinking"]`**：识别三种思考块标签。
-- **`stripThinkingBlocks(content)`**: 移除匹配的完整思考标签块，生成正文预览。
-- **`extractThinkingPreview(content, reasoningContent)`**: 优先从有序消息的推理内容提取最多 60 字符，兼容文本内思考标签。
-- **`hasThinkingContent(content, reasoningContent)`**: 结合推理内容和文本标签判断思考标记。
+共享 `projectMessageMedia` 统一消息行、工具卡片与过程折叠的媒体来源判断：本地文件读取随步骤折叠，资产和 VCP 交付卡片保持可见；连续布局继续展示图片查看结果，普通工具卡片沿用既有摘要行为。模型回放资格由发送管道决定。工具名称计数和前三类摘要格式由 `shared/chat/tool-summary.ts` 提供，过程投影负责合并请求与结果计数。
 
 ### 4.5 消息展示与操作
 
 画布拓扑和预览继续由 `useFlowTreeGraph` 按节点维护。`GraphNodeContent` 同时接收对应的消息引用，通过共享 `getMessageStatusPresentation` 和 `MessageStatistics` 响应状态、诊断、缓存用量与性能字段变化；这些字段的读取局限于各自卡片。头像与状态遵循聊天显示偏好，错误详情可展开和复制。
 
-消息中的完整交互按钮通过 `projectMessageActions()` 与摘要一次解析后分离。视图设置 `graphView.messageActions` 提供「底部选项」（默认 `inline`）和「选中浮条」（`floating`）；底部为两列、最多四格，超过四项使用前三项与全部入口。低于 0.8 缩放时统一使用固定屏幕尺寸浮层。`GraphMessageActions` 复用正文按钮执行逻辑，合并卡片按成员绑定消息，统一浮层在画布容器内跟随所选节点。实现与验证记录见[消息选项方案](../Plan/tree-graph-message-actions-20261206.md)。
+消息中的完整交互按钮通过 `projectMessageContent()` 与摘要一次解析后分离。视图设置 `graphView.messageActions` 提供「底部选项」（默认 `inline`）和「选中浮条」（`floating`）；底部为两列、最多四格，超过四项使用前三项与全部入口。低于 0.8 缩放时统一使用固定屏幕尺寸浮层。`GraphMessageActions` 复用正文按钮执行逻辑，合并卡片按成员绑定消息，统一浮层在画布容器内跟随所选节点。实现与验证记录见[消息选项方案](../Plan/tree-graph-message-actions-20261206.md)。
 
 `GraphNodeDetailPopup` 复用 `ChatMessage` 的工具栏与正文，并接通续写、模型重选、上下文分析、工具重解析、翻译、压缩和截图事件。写操作显式携带所读会话 ID，重新生成与续写保留模型选项，只读透视在组件边界阻断写入。详情样式合并全局 Markdown 与角色／用户档案配置。树图通过 `locateNode` 暴露视口定位，`ChatArea` 将搜索结果交给当前视图。
 

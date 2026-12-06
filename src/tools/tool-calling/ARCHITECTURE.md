@@ -161,6 +161,8 @@ interface ToolCallingProtocol {
 
 VCP (Variable & Command Protocol) 是当前唯一实现的协议，采用**文本标记**方式通信，对 LLM 友好。
 
+请求边界由共享 `vcp-request-scan.ts` 复用纯 Tokenizer 的严格模式，执行和聊天过程折叠读取同一结果。Markdown 围栏、行内代码、HTML `pre/code`、转义标记和工具结果正文保留字面含义。执行与展示通过共享 `vcp-fields.ts` 读取标准、ESCAPE、exp 和未闭合字段；执行侧继续校验必需参数，展示侧的模糊围栏恢复保持独立。
+
 #### 4.2.1. 标记语法
 
 VCP 使用以下标记对：

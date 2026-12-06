@@ -4,10 +4,9 @@ import { getMessageText } from "@/shared/chat/content";
 import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
-import {
-  Tokenizer,
-  type TokenSourceRange,
-} from "@/tools/rich-text-renderer/parser/Tokenizer";
+import { scanVcpToolRequests } from "@/shared/tool-calling/vcp-request-scan";
+import { projectMessageMedia } from "@/shared/chat/media-presentation";
+import { formatToolSummary } from "@/shared/chat/tool-summary";
 import type {
   MessagePresentationGroup,
   MessagePresentationRow,
@@ -49,27 +48,14 @@ function processContent(node: ChatMessageNode) {
   if (cached?.text === text) return cached;
   const content = { text, body: text, toolNames: [] as string[] };
   if (text.includes("<<<[TOOL_REQUEST]>>>")) {
-    const ranges: TokenSourceRange[] = [];
-    const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
-      text,
-      ranges
-    );
     let cursor = 0;
     const body: string[] = [];
-    tokens.forEach((token, index) => {
-      if (
-        token.type !== "vcp_tool" ||
-        token.isResult ||
-        !token.closed ||
-        token.fenceError ||
-        !token.tool_name.trim()
-      )
-        return;
-      const range = ranges[index];
-      body.push(text.slice(cursor, range.start));
-      cursor = range.end;
-      content.toolNames.push(token.tool_name.trim());
-    });
+    for (const block of scanVcpToolRequests(text)) {
+      if (!block.closed || !block.toolName) continue;
+      body.push(text.slice(cursor, block.start));
+      cursor = block.end;
+      content.toolNames.push(block.toolName);
+    }
     body.push(text.slice(cursor));
     content.body = body.join("");
   }
@@ -90,11 +76,7 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
     node.isEnabled === false ||
     node.attachments?.length ||
     node.virtualAttachments?.length ||
-    node.localMedia?.some(
-      // File reads are process steps; keep media cards shown by the tool renderer.
-      (media) =>
-        node.role !== "tool" || media.assetPath || media.vcpToolAttachment
-    ) ||
+    projectMessageMedia(node).hasDeliverable ||
     m?.partialImagePreviews?.length ||
     m?.error ||
     m?.emptyResponseDiagnostic ||
@@ -141,11 +123,7 @@ export function stepsTitle(nodes: ChatMessageNode[]) {
   for (const [name, count] of requests)
     counts.set(name, Math.max(count, counts.get(name) ?? 0));
   if (!counts.size) return "思考过程";
-  const labels = [...counts]
-    .slice(0, 3)
-    .map(([name, count]) => (count > 1 ? `${name} × ${count}` : name));
-  if (counts.size > 3) labels.push(`等 ${counts.size} 类工具`);
-  return labels.join(" · ");
+  return formatToolSummary(counts);
 }
 function elapsedTitle(runs: ChatGenerationSnapshot[]) {
   // Continuations can happen hours apart. Sum the union of execution intervals.

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
+import { projectMessageMedia } from "@/shared/chat/media-presentation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import "./messageRowLayout.css";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -54,9 +55,7 @@ const props = defineProps<{
 }>();
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
-    ? (props.message.localMedia ?? []).filter(
-        (image) => image.agentImageResult && image.assetPath
-      )
+    ? projectMessageMedia(props.message).images
     : []
 );
 const emit = defineEmits<{ "select-segment": [id: string] }>();

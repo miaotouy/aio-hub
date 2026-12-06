@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import {
-  projectMessageActions,
+  projectMessageContent,
+  summarizeContent,
   type MessageAction,
 } from "../../../../../../shared/content-transform";
 import {
@@ -71,6 +72,7 @@ interface DerivedContentCacheEntry {
   reasoningContent?: string;
   contentPreview: string;
   actions: MessageAction[];
+  contentProjection: ReturnType<typeof projectMessageContent>;
   hasThinking: boolean;
   thinkingPreview: string | null;
   nodeWidth: number;
@@ -588,22 +590,19 @@ export function useFlowTreeGraph(
     const nodeWidth = estimateGraphNodeWidth(content.length, node.role);
     const projected =
       cached?.content === content && cached.role === node.role
-        ? { preview: cached.contentPreview, actions: cached.actions }
-        : projectMessageActions(content, Math.round(nodeWidth * 0.6));
-    const hasThinking = contentUtils.hasThinkingContent(
-      content,
-      reasoningContent
-    );
+        ? cached.contentProjection
+        : projectMessageContent(content, Math.round(nodeWidth * 0.6));
     const entry: DerivedContentCacheEntry = {
       role: node.role,
       content,
       reasoningContent,
       contentPreview: projected.preview,
       actions: markRaw(projected.actions),
-      hasThinking,
-      thinkingPreview: hasThinking
-        ? contentUtils.extractThinkingPreview(content, reasoningContent)
-        : null,
+      contentProjection: markRaw(projected),
+      hasThinking: !!reasoningContent || projected.hasThinking,
+      thinkingPreview: reasoningContent
+        ? summarizeContent(reasoningContent, 60, true)
+        : projected.thinkingPreview,
       nodeWidth,
     };
     derivedContentCache.set(node.id, entry);

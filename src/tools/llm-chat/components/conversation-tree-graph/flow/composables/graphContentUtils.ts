@@ -13,76 +13,8 @@
 // limitations under the License.
 
 import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
-import { summarizeContent } from "../../../../../../shared/content-transform";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
-
-/**
- * 已知的思考块标签名列表
- */
-export const THINK_TAG_NAMES = ["think", "guguthink", "thinking"];
-
-const THINK_BLOCK_REGEXES = THINK_TAG_NAMES.map(
-  (tag) => new RegExp(`<${tag}>[\\s\\S]*?<\\/${tag}>`, "gi")
-);
-
-const THINK_BLOCK_CAPTURE_REGEXES = THINK_TAG_NAMES.map(
-  (tag) => new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i")
-);
-
-const THINK_OPEN_TAG_REGEXES = THINK_TAG_NAMES.map(
-  (tag) => new RegExp(`<${tag}>`, "i")
-);
-
-/**
- * 从文本中剥离思考块标签及其内容，返回纯正文
- */
-export function stripThinkingBlocks(text: string): string {
-  let result = text;
-  for (const regex of THINK_BLOCK_REGEXES) {
-    result = result.replace(regex, "");
-  }
-  // 清理剥离后可能产生的多余空行
-  return result.replace(/^\s*\n/gm, "").trim();
-}
-
-/**
- * 提取思考块内容的简短摘要
- */
-export function extractThinkingPreview(
-  text: string,
-  reasoningContent?: string
-): string | null {
-  // 优先使用 API 返回的独立推理字段
-  if (reasoningContent) {
-    return summarizeContent(reasoningContent, 60, true);
-  }
-
-  // 从内容中提取思考块
-  for (const regex of THINK_BLOCK_CAPTURE_REGEXES) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      const content = match[1].trim();
-      return summarizeContent(content, 60, true);
-    }
-  }
-
-  return null;
-}
-
-/**
- * 检测文本中是否包含思考块
- */
-export function hasThinkingContent(
-  text: string,
-  reasoningContent?: string
-): boolean {
-  if (reasoningContent) return true;
-  for (const regex of THINK_OPEN_TAG_REGEXES) {
-    if (regex.test(text)) return true;
-  }
-  return false;
-}
 
 /**
  * 截断文本用于显示

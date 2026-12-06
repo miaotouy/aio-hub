@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   summarizeContent,
-  projectMessageActions,
+  projectMessageContent,
   transformContent,
   transformHtmlElement,
 } from "./index";
@@ -17,8 +17,35 @@ const render = (source: string) =>
   ).body;
 
 describe("content conversion", () => {
+  it("projects nested reasoning through the syntax tree and keeps code examples literal", () => {
+    const nested = projectMessageContent(
+      "<think>outer <think>inner</think> tail</think>answer",
+      150
+    );
+    expect(nested).toMatchObject({
+      preview: "answer",
+      hasThinking: true,
+      thinkingPreview: "outer inner tail",
+    });
+    const literal = projectMessageContent(
+      "`<think>example</think>`\n\n~~~html\n<think>code</think>\n~~~",
+      150
+    );
+    expect(literal).toMatchObject({
+      hasThinking: false,
+      thinkingPreview: null,
+    });
+    expect(literal.preview).toContain("<think>example</think>");
+    expect(
+      projectMessageContent("<script><think>hidden</think></script>body", 150)
+    ).toMatchObject({
+      preview: "body",
+      hasThinking: false,
+      thinkingPreview: null,
+    });
+  });
   it("projects completed message actions in order while keeping code, quotes and thinking out of the options", () => {
-    const result = projectMessageActions(
+    const result = projectMessageContent(
       [
         '<div><p>请选择 😀</p><button type="send" value="first">相同</button><button type="input" value="second">相同</button><button type="copy">复制</button></div>',
         '<think><button type="send">思考</button></think>',

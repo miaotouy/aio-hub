@@ -668,18 +668,50 @@ export type MessageAction = Pick<
   "action" | "label" | "content"
 >;
 
-/** One parse supplies the graph's text and ordered, completed message actions. */
-export function projectMessageActions(
+/** One parse supplies body, ordered actions and reasoning from the same syntax tree. */
+export function projectMessageContent(
   source: string,
   limit: number
 ): {
   preview: string;
   actions: MessageAction[];
+  hasThinking: boolean;
+  thinkingPreview: string | null;
 } {
   const actions: MessageAction[] = [];
   const ast = new ContentParser(new Set(THINK_TAGS), [], false, false).parse(
     source
   );
+  const isThinking = (node: AstNode) =>
+    node.type === "llm_think" ||
+    (node.type === "generic_html" &&
+      THINK_TAGS.includes(node.props.tagName.toLowerCase()));
+  const thinking: AstNode[] = [];
+  const collect = (nodes: readonly AstNode[]) => {
+    for (const node of nodes) {
+      if (
+        node.type === "generic_html" &&
+        HIDDEN.has(node.props.tagName.toLowerCase())
+      )
+        continue;
+      if (isThinking(node)) thinking.push(node);
+      else if (node.children) collect(node.children);
+    }
+  };
+  collect(ast);
+  const unwrap = (nodes: readonly AstNode[]): AstNode[] =>
+    nodes.flatMap((node) =>
+      isThinking(node)
+        ? unwrap(node.children ?? [])
+        : node.children
+          ? [{ ...node, children: unwrap(node.children) } as AstNode]
+          : [node]
+    );
+  const thinkingText = serializer({
+    format: "text",
+    purpose: "summary",
+    includeReasoning: true,
+  })(unwrap(thinking));
   const text = serializer(
     { format: "text", purpose: "summary", includeReasoning: false },
     (node) => {
@@ -689,5 +721,12 @@ export function projectMessageActions(
       return true;
     }
   )(ast);
-  return { preview: truncateSummary(text, limit), actions };
+  return {
+    preview: truncateSummary(text, limit),
+    actions,
+    hasThinking: thinking.length > 0,
+    thinkingPreview: thinkingText.trim()
+      ? truncateSummary(thinkingText, 60)
+      : null,
+  };
 }

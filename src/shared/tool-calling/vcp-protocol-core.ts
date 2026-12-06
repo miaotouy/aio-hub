@@ -12,12 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { findVcpBlockBoundary } from "../../utils/vcpBlockBoundary";
-import {
-  maskToolResultRegions,
-  wrapToolResultBatch,
-} from "../../utils/vcpToolBatch";
-import { restoreVcpEscapedLiterals } from "../../utils/vcpEscapedLiterals";
+import { readVcpFields } from "./vcp-fields";
+import { scanVcpToolRequests } from "./vcp-request-scan";
+import { wrapToolResultBatch } from "../../utils/vcpToolBatch";
 import {
   buildArgBlock,
   generateVcpToolDefinitions,
@@ -34,17 +31,6 @@ import type { ToolCallingProtocol } from "./protocol";
 const TOOL_REQUEST_START = "<<<[TOOL_REQUEST]>>>";
 const TOOL_REQUEST_END = "<<<[END_TOOL_REQUEST]>>>";
 
-// 复用 Tokenizer 中 VCP 模式的语义，但在此创建非 sticky 的专用实例。
-// 允许冒号后有可选空格
-// 变体优先级: ESCAPE > exp > 标准
-const RE_VCP_ARG_ESCAPE =
-  /([a-zA-Z0-9_-]+):\s*「始ESCAPE」([\s\S]*?)「末ESCAPE」/g;
-const RE_VCP_ARG_EXP = /([a-zA-Z0-9_-]+):\s*「始exp」([\s\S]*?)「末exp」/g;
-const VCP_STANDARD_ARG_PATTERN =
-  /([a-zA-Z0-9_-]+):\s*「始」([\s\S]*?)「末」(?=\s*(?:,\s*(?:[a-zA-Z0-9_-]+\s*:\s*「始(?:ESCAPE|exp)?」|$)|[a-zA-Z0-9_-]+\s*:\s*「始(?:ESCAPE|exp)?」|$))/;
-const RE_VCP_ARG = new RegExp(VCP_STANDARD_ARG_PATTERN.source, "g");
-const RE_VCP_ARG_SINGLE = new RegExp(VCP_STANDARD_ARG_PATTERN.source);
-const RE_VCP_PENDING = /([a-zA-Z0-9_-]+):\s*「始(?:ESCAPE|exp)?」([\s\S]*)$/;
 const RE_LINE_BREAKS = /\r\n/g;
 
 function normalizeLineBreaks(text: string): string {
@@ -75,81 +61,16 @@ function parseSingleToolRequest(
   content: string,
   requestIndex: number
 ): ParsedToolRequest[] {
-  const allParams: Record<string, string> = {};
+  const { fields, pending, remaining } = readVcpFields(content);
+  const allParams = Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [key, sanitizeValue(value)])
+  );
   const errors: string[] = [];
-
-  // 第一步：优先解析 ESCAPE/exp 变体（内容可含标准 VCP 字符，必须先处理）
-  const matchedRanges: Array<[number, number]> = [];
-  const matchedValueRanges: Array<[number, number]> = [];
-
-  const parseEscapeVariant = (regex: RegExp, escaped = false) => {
-    let match: RegExpExecArray | null;
-    regex.lastIndex = 0;
-    while ((match = regex.exec(content)) !== null) {
-      const key = match[1];
-      const value = sanitizeValue(
-        escaped ? restoreVcpEscapedLiterals(match[2]) : match[2]
-      );
-      matchedRanges.push([match.index, regex.lastIndex]);
-      const valueStart = match.index + match[0].indexOf("」") + 1;
-      matchedValueRanges.push([valueStart, valueStart + match[2].length]);
-      allParams[key] = value;
-    }
-  };
-
-  parseEscapeVariant(RE_VCP_ARG_ESCAPE, true);
-  parseEscapeVariant(RE_VCP_ARG_EXP);
-
-  // 第二步：屏蔽已匹配区域，解析标准参数
-  matchedRanges.sort((a, b) => a[0] - b[0]);
-  matchedValueRanges.sort((a, b) => a[0] - b[0]);
-  const maskRanges = (source: string, ranges: Array<[number, number]>) => {
-    let result = source;
-    for (let ri = ranges.length - 1; ri >= 0; ri--) {
-      const [start, end] = ranges[ri];
-      result =
-        result.slice(0, start) + " ".repeat(end - start) + result.slice(end);
-    }
-    return result;
-  };
-  // 保留 ESCAPE/exp 字段外壳供标准字段识别边界，同时用完整屏蔽文本
-  // 做尾部 pending 检查，避免把已解析的转义字段再次当成未闭合字段。
-  const maskedContent = maskRanges(content, matchedRanges);
-  const scanContent = maskRanges(content, matchedValueRanges);
-
-  RE_VCP_ARG.lastIndex = 0;
-  let lastMatchEnd = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = RE_VCP_ARG.exec(scanContent)) !== null) {
-    const key = match[1];
-    // 从原始 content 中提取真实值
-    const realValueMatch = content.slice(match.index).match(RE_VCP_ARG_SINGLE);
-    const value = realValueMatch
-      ? sanitizeValue(realValueMatch[2])
-      : sanitizeValue(match[2]);
-
-    if (!(key in allParams)) {
-      allParams[key] = value;
-    }
-    lastMatchEnd = RE_VCP_ARG.lastIndex;
-  }
-
-  const remaining = maskedContent.slice(lastMatchEnd).trim();
-  if (remaining) {
-    // 检查是否有未闭合的标签
-    const pendingMatch = remaining.match(RE_VCP_PENDING);
-    if (pendingMatch) {
-      const key = pendingMatch[1];
-      const value = sanitizeValue(pendingMatch[2]);
-      if (!(key in allParams)) {
-        allParams[key] = value;
-        errors.push(`参数 "${key}" 未正确闭合（缺少「末」）`);
-      }
-    } else if (remaining.length > 0 && !remaining.startsWith(",")) {
-      // 如果剩下的部分既不是合法的参数也不是逗号，可能是格式错误
-      errors.push(`发现无法解析的文本内容: "${remaining.slice(0, 20)}..."`);
-    }
+  if (pending && !(pending.key in allParams)) {
+    allParams[pending.key] = sanitizeValue(pending.value.trimEnd());
+    errors.push(`参数 "${pending.key}" 未正确闭合（缺少「末」）`);
+  } else if (remaining && !remaining.startsWith(",") && !pending) {
+    errors.push(`发现无法解析的文本内容: "${remaining.slice(0, 20)}..."`);
   }
 
   const toolId = allParams.tool_name?.trim();
@@ -257,68 +178,22 @@ export class VcpToolCallingProtocol implements ToolCallingProtocol {
       return [];
     }
 
-    const text = maskToolResultRegions(normalizeLineBreaks(finalText));
     const requests: ParsedToolRequest[] = [];
     let requestIndex = 0;
-
-    // 使用复合正则：匹配代码块、行内代码，或者捕获工具请求标记
-    // 仅标准请求具备执行语义；TOOL_REQUEST_ESCAPE 是参数中的转义字面量。
-    const scanner =
-      /(?:^|\n) {0,3}```[\s\S]*?(?:\n {0,3}```|$)|`[^`\n\r]+`|(<<<\[TOOL_REQUEST\]>>>)/g;
-
-    let match: RegExpExecArray | null;
-    while ((match = scanner.exec(text)) !== null) {
-      const foundMarker = match[1];
-
-      if (foundMarker) {
-        const startMarker = TOOL_REQUEST_START;
-        const endMarker = TOOL_REQUEST_END;
-
-        const blockStart = match.index + (match[0].startsWith("\n") ? 1 : 0);
-        const contentStart = blockStart + startMarker.length;
-        const boundary = findVcpBlockBoundary(text, contentStart, {
-          endMarker,
-          recoveryStartMarkers: [TOOL_REQUEST_START],
+    for (const block of scanVcpToolRequests(normalizeLineBreaks(finalText))) {
+      if (!block.closed) {
+        this.logger.warn("发现未闭合的工具请求块，已丢弃", {
+          blockStart: block.start,
         });
-
-        if (boundary.status === "interrupted") {
-          this.logger.warn(`发现被后续请求块中断的 ${startMarker} 块，已丢弃`, {
-            blockStart,
-            recoveryStart: boundary.nextStartIndex,
-            preview: text.slice(
-              blockStart,
-              Math.min(blockStart + 200, text.length)
-            ),
-          });
-          scanner.lastIndex = boundary.nextStartIndex;
-          continue;
-        }
-
-        if (boundary.status === "unclosed") {
-          this.logger.warn(`发现未闭合的 ${startMarker} 块，已丢弃`, {
-            blockStart,
-            preview: text.slice(
-              blockStart,
-              Math.min(blockStart + 200, text.length)
-            ),
-          });
-          break;
-        }
-
-        const blockEnd = boundary.endIndex;
-        const rawBlock = text.slice(blockStart, blockEnd + endMarker.length);
-        const content = text.slice(contentStart, blockEnd);
-        const parsedList = parseSingleToolRequest(
-          rawBlock,
-          content,
-          requestIndex
-        );
-        requests.push(...parsedList);
-
-        // 更新正则指针，跳过已处理的工具块
-        scanner.lastIndex = blockEnd + endMarker.length;
-        requestIndex += 1;
+        continue;
       }
+      requests.push(
+        ...parseSingleToolRequest(
+          block.raw,
+          block.raw.slice(TOOL_REQUEST_START.length, -TOOL_REQUEST_END.length),
+          requestIndex++
+        )
+      );
     }
 
     return requests;

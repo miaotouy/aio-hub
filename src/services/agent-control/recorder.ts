@@ -134,7 +134,38 @@ export class LayoutRecorder {
             event.target instanceof Element ? this.id(event.target) : null,
         });
       });
-    on(window, "error", () => this.add("error", { type: "window-error" }));
+    on(window, "error", (event) => {
+      // Keep fixed categories only: messages, URLs and stacks can contain user data.
+      const category =
+        event instanceof ErrorEvent
+          ? /^ResizeObserver loop (?:limit exceeded|completed with undelivered notifications\.)$/.test(
+              event.message
+            )
+            ? "resize-observer"
+            : "script"
+          : "resource";
+      const tag =
+        event.target instanceof Element
+          ? event.target.tagName.toLowerCase()
+          : "";
+      this.add("error", {
+        type: "window-error",
+        category,
+        ...(category === "resource"
+          ? {
+              resourceType: [
+                "img",
+                "audio",
+                "video",
+                "script",
+                "link",
+              ].includes(tag)
+                ? tag
+                : "other",
+            }
+          : {}),
+      });
+    });
     on(window, "unhandledrejection", () =>
       this.add("error", { type: "unhandledrejection" })
     );

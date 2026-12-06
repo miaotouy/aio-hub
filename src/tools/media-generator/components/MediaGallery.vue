@@ -16,8 +16,7 @@
 
 <script setup lang="ts">
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
-import { ref, nextTick, onMounted, onUnmounted, watch } from "vue";
-import { useResizeObserver } from "@vueuse/core";
+import { ref, onMounted, onUnmounted, watch } from "vue";
 import {
   Search,
   Info,
@@ -36,7 +35,6 @@ import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useGenerationInfoViewer } from "../composables/useGenerationInfoViewer";
 import type { AssetType } from "@/types/asset-management";
 import { useScrollPagination } from "@/composables/useScrollPagination";
-import { usePageActivity } from "@/composables/usePageActivity";
 import { readTextFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { listen, type UnlistenFn } from "@/platform/native/events";
@@ -65,7 +63,6 @@ const searchQuery = ref("");
 const filterType = ref<AssetType | "all">("all");
 const pageSize = ref(20);
 const galleryGrid = ref<HTMLElement>();
-const pageActive = usePageActivity();
 
 // 资产 URL 缓存
 const assetUrls = ref<Record<string, string>>({});
@@ -240,41 +237,6 @@ watch([searchQuery, filterType], () => {
   loadData();
 });
 
-// 首屏或窗口放大后，先补到内容可滚动，再由滚动事件继续分页。
-let fillingViewport = false;
-const fillViewport = async () => {
-  if (fillingViewport) return;
-  fillingViewport = true;
-  try {
-    await nextTick();
-    while (
-      pageActive.value &&
-      galleryGrid.value &&
-      galleryGrid.value.clientHeight > 0 &&
-      galleryGrid.value.scrollHeight <= galleryGrid.value.clientHeight &&
-      hasMore.value &&
-      !isLoading.value &&
-      !isAppending.value
-    ) {
-      const previousCount = assets.value.length;
-      await loadData(true);
-      await nextTick();
-      if (assets.value.length <= previousCount) break;
-    }
-  } catch (error) {
-    logger.warn("补充画廊结果失败", error);
-  } finally {
-    fillingViewport = false;
-  }
-};
-
-watch(
-  [() => assets.value.length, isLoading, isAppending, pageActive],
-  () => void fillViewport(),
-  { flush: "post" }
-);
-useResizeObserver(galleryGrid, () => void fillViewport());
-
 // 无限滚动
 const handleGalleryScroll = useScrollPagination({
   canLoadMore: () => hasMore.value && !isLoading.value && !isAppending.value,
@@ -282,6 +244,11 @@ const handleGalleryScroll = useScrollPagination({
     await loadData(true);
   },
   distance: 10,
+  fillViewport: {
+    element: galleryGrid,
+    itemCount: () => assets.value.length,
+    onError: (error) => logger.warn("补充画廊结果失败", error),
+  },
 });
 
 const handlePreview = (asset: Asset) => {

@@ -32,6 +32,7 @@ import {
 export const useAppSettingsStore = defineStore("appSettings", () => {
   const settings = ref<AppSettings>({ ...defaultAppSettings });
   const isLoaded = ref(false);
+  let loading: Promise<AppSettings> | undefined;
 
   // 防抖保存（300ms），避免频繁写入磁盘
   const _debouncedSave = debounce(async (s: AppSettings) => {
@@ -41,11 +42,19 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
   /**
    * 初始化时调用一次，从磁盘加载设置
    */
-  async function load(): Promise<AppSettings> {
-    const loaded = await appSettingsManager.load();
-    settings.value = loaded;
-    isLoaded.value = true;
-    return loaded;
+  function load(): Promise<AppSettings> {
+    // Theme and root initialization can request the same first-time file together.
+    loading ??= appSettingsManager
+      .load()
+      .then((loaded) => {
+        settings.value = loaded;
+        isLoaded.value = true;
+        return loaded;
+      })
+      .finally(() => {
+        loading = undefined;
+      });
+    return loading;
   }
 
   /**

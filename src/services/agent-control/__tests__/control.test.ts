@@ -126,6 +126,38 @@ describe("production controller observations", () => {
   });
 });
 describe("layout evidence", () => {
+  it("distinguishes layout, resource and script errors while keeping error content private", () => {
+    const recorder = new LayoutRecorder();
+    recorder.start();
+    try {
+      window.dispatchEvent(
+        new ErrorEvent("error", {
+          message:
+            "ResizeObserver loop completed with undelivered notifications.",
+        })
+      );
+      const image = document.createElement("img");
+      image.src = "https://example.test/private-image?token=private-key";
+      document.body.append(image);
+      image.dispatchEvent(new Event("error"));
+      window.dispatchEvent(
+        new ErrorEvent("error", {
+          message: "private-error-text",
+          filename: "https://example.test/private-script",
+        })
+      );
+      const errors = recorder.read().entries.filter((e) => e.kind === "error");
+      expect(errors.map((e) => e.data)).toEqual([
+        { type: "window-error", category: "resize-observer" },
+        { type: "window-error", category: "resource", resourceType: "img" },
+        { type: "window-error", category: "script" },
+      ]);
+      expect(JSON.stringify(errors)).not.toContain("private-");
+    } finally {
+      recorder.stop();
+    }
+  });
+
   it("bounds an active recording and restores the recent geometry after a document reload", () => {
     vi.useFakeTimers();
     document.body.innerHTML =

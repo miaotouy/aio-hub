@@ -18,7 +18,7 @@ import {
   findVcpRoleEnd,
   hideIncompleteVcpBatchStart,
 } from "../../../utils/vcpToolBatch";
-import { restoreVcpEscapedLiterals } from "../../../utils/vcpEscapedLiterals";
+import { readVcpFields } from "../../../shared/tool-calling/vcp-fields";
 import { readCodeFenceOpening } from "./utils/code-fence";
 import {
   decodeMarkdownEntities,
@@ -65,47 +65,10 @@ const RE_ATTR = /([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 const RE_ENTITY =
   /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});/y;
 const RE_SPECIAL_CHARS = /[&<`*_~^!\[\]()#>\n$“"”\\]/g;
-// VCP (Variable & Command Protocol) 协议相关正则: https://github.com/lioensky/VCPToolBox
-// 变体优先级: ESCAPE > exp > 标准，ESCAPE/exp 内容中可包含标准 VCP 协议字符（如 「始」/「末」）
-// 冒号后允许可选空格（VCPToolBox _scanFields 会跳过冒号后空白）
-const RE_VCP_ARG_ESCAPE =
-  /([a-zA-Z0-9_-]+):\s*「始ESCAPE」([\s\S]*?)「末ESCAPE」/g;
-const RE_VCP_ARG_EXP = /([a-zA-Z0-9_-]+):\s*「始exp」([\s\S]*?)「末exp」/g;
-const VCP_STANDARD_ARG_PATTERN =
-  /([a-zA-Z0-9_-]+):\s*「始」([\s\S]*?)「末」(?=\s*(?:,\s*(?:[a-zA-Z0-9_-]+\s*:\s*「始(?:ESCAPE|exp)?」|$)|[a-zA-Z0-9_-]+\s*:\s*「始(?:ESCAPE|exp)?」|$))/;
-const RE_VCP_ARG = new RegExp(VCP_STANDARD_ARG_PATTERN.source, "g");
-const RE_VCP_ARG_SINGLE = new RegExp(VCP_STANDARD_ARG_PATTERN.source);
-const RE_VCP_PENDING = /([a-zA-Z0-9_-]+):\s*「始(?:ESCAPE|exp)?」([\s\S]*)$/y;
-const RE_VCP_PENDING_MARKER = /:\s*「始(?:ESCAPE|exp)?」/g;
 const RE_VCP_ROLE_OPEN = /<<<\[ROLE_DIVIDE_(USER|ASSISTANT|SYSTEM)\]>>>/y;
 const RE_VCP_DAILY_NOTE_OPEN = /<<<DailyNoteStart>>>/y;
 const VCP_TOOL_SUMMARY_START = "[本轮工具调用摘要:]";
 const VCP_TOOL_SUMMARY_END = "[本轮工具调用摘要结束]";
-
-/** Find a delimiter first so long non-matching key runs are scanned only once. */
-function findVcpPendingField(source: string): RegExpExecArray | null {
-  RE_VCP_PENDING_MARKER.lastIndex = 0;
-  let marker: RegExpExecArray | null;
-  while ((marker = RE_VCP_PENDING_MARKER.exec(source)) !== null) {
-    let keyStart = marker.index;
-    while (keyStart > 0) {
-      const char = source.charCodeAt(keyStart - 1);
-      if (
-        (char >= 48 && char <= 57) ||
-        (char >= 65 && char <= 90) ||
-        (char >= 97 && char <= 122) ||
-        char === 95 ||
-        char === 45
-      )
-        keyStart--;
-      else break;
-    }
-    if (keyStart === marker.index) continue;
-    RE_VCP_PENDING.lastIndex = keyStart;
-    return RE_VCP_PENDING.exec(source);
-  }
-  return null;
-}
 
 // Single-dollar math stays within a text run; HTML must reach its own tokenizer branch.
 function matchInlineMath(
@@ -892,128 +855,18 @@ export class Tokenizer {
               currentPos = len;
             }
 
-            const args: Record<string, string> = {};
-            let tool_name = "";
-            let command = "";
-            let maid = "";
-
-            // 第一步：优先解析 ESCAPE/exp 变体（内容可含标准 VCP 字符，必须先处理）
-            // 记录已匹配的字符范围，防止后续标准正则重复处理
-            const matchedRanges: Array<[number, number]> = [];
-            const matchedValueRanges: Array<[number, number]> = [];
-
-            const parseEscapeVariant = (
-              regex: RegExp,
-              opening: string,
-              closing: string
-            ) => {
-              // Missing delimiters make these unanchored field scans fail across the whole body.
-              if (
-                !vcpContentForParsing.includes(opening) ||
-                !vcpContentForParsing.includes(closing)
-              )
-                return;
-              let match;
-              regex.lastIndex = 0;
-              while ((match = regex.exec(vcpContentForParsing)) !== null) {
-                const key = match[1];
-                const value =
-                  opening === "「始ESCAPE」"
-                    ? restoreVcpEscapedLiterals(match[2])
-                    : match[2];
-                matchedRanges.push([match.index, regex.lastIndex]);
-                const valueStart = match.index + match[0].indexOf("」") + 1;
-                matchedValueRanges.push([
-                  valueStart,
-                  valueStart + match[2].length,
-                ]);
-                if (key === "tool_name") tool_name = value;
-                else if (key === "command") command = value;
-                else if (key === "maid") maid = value;
-                else args[key] = value;
-              }
-            };
-
-            parseEscapeVariant(
-              RE_VCP_ARG_ESCAPE,
-              "「始ESCAPE」",
-              "「末ESCAPE」"
-            );
-            parseEscapeVariant(RE_VCP_ARG_EXP, "「始exp」", "「末exp」");
-
-            // 第二步：构建去除已匹配范围的内容，再用标准正则扫描
-            matchedRanges.sort((a, b) => a[0] - b[0]);
-            matchedValueRanges.sort((a, b) => a[0] - b[0]);
-            // 完整屏蔽用于 pending 检查；扫描标准字段时保留 ESCAPE/exp
-            // 的字段外壳，让前一个标准字段仍能看到下一个字段边界。
-            const maskRanges = (
-              source: string,
-              ranges: Array<[number, number]>
-            ) => {
-              let result = source;
-              for (let ri = ranges.length - 1; ri >= 0; ri--) {
-                const [start, end] = ranges[ri];
-                result =
-                  result.slice(0, start) +
-                  " ".repeat(end - start) +
-                  result.slice(end);
-              }
-              return result;
-            };
-            const maskedContent = maskRanges(
-              vcpContentForParsing,
-              matchedRanges
-            );
-            const scanContent = maskRanges(
-              vcpContentForParsing,
-              matchedValueRanges
-            );
-
-            let match;
-            RE_VCP_ARG.lastIndex = 0;
-            let lastMatchEnd = 0;
-            if (
-              scanContent.includes("「始」") &&
-              scanContent.includes("「末」")
-            ) {
-              while ((match = RE_VCP_ARG.exec(scanContent)) !== null) {
-                const key = match[1];
-                const value = match[2];
-                // 使用原始 vcpContent 中对应位置的真实值
-                const realValue = vcpContentForParsing
-                  .slice(match.index)
-                  .match(RE_VCP_ARG_SINGLE);
-                const actualValue = realValue ? realValue[2] : value;
-                if (key === "tool_name") tool_name = tool_name || actualValue;
-                else if (key === "command") command = command || actualValue;
-                else if (key === "maid") maid = maid || actualValue;
-                else if (!args[key]) args[key] = actualValue;
-                lastMatchEnd = RE_VCP_ARG.lastIndex;
-              }
-            }
-
-            const remainingVcp = maskedContent.slice(lastMatchEnd).trim();
-            const pendingMatch = findVcpPendingField(remainingVcp);
-            if (pendingMatch) {
-              const key = pendingMatch[1];
-              // pending 情形取原始内容中对应的值
-              const pendingStart = maskedContent.lastIndexOf(
-                pendingMatch[0].trim()
-              );
-              const rawPendingMatch =
-                pendingStart >= 0
-                  ? findVcpPendingField(
-                      vcpContentForParsing.slice(pendingStart)
-                    )
-                  : null;
-              const value = rawPendingMatch
-                ? rawPendingMatch[2]
-                : pendingMatch[2];
-              if (key === "tool_name") tool_name = tool_name || value;
-              else if (key === "command") command = command || value;
-              else if (key === "maid") maid = maid || value;
-              else if (!args[key]) args[key] = value;
-            }
+            const { fields, pending } = readVcpFields(vcpContentForParsing);
+            if (pending && !(pending.key in fields))
+              fields[pending.key] = pending.value;
+            let tool_name = fields.tool_name ?? "";
+            const command = fields.command ?? "";
+            const maid = fields.maid ?? "";
+            const {
+              tool_name: _tool,
+              command: _command,
+              maid: _maid,
+              ...args
+            } = fields;
 
             // JEV 自然语言工具调用：块内以 JEV 前缀键携带自然语言指令，没有 tool_name 字段，
             // 仅识别 JEV 前缀作为工具名展示，指令内容不做二次解析、原样保留在 args 中

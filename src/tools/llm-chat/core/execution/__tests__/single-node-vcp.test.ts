@@ -150,7 +150,8 @@ describe("VCP message splitting preference", () => {
         session,
         "assistant",
         response,
-        "agent"
+        "agent",
+        false
       );
       if (streaming) {
         expect(

@@ -15,12 +15,7 @@
 -->
 
 <template>
-  <div
-    ref="wrapperRef"
-    class="flow-tree-graph-wrapper"
-    :style="wrapperStyle"
-    tabindex="0"
-  >
+  <div ref="wrapperRef" class="flow-tree-graph-wrapper" tabindex="0">
     <VueFlow
       v-model:nodes="nodes"
       v-model:edges="edges"
@@ -62,21 +57,13 @@
           :id="id"
           :data="data"
           :message="session?.nodes[id]"
-          :readonly="readonly"
           :compact="viewSettings.nodeDensity === 'compact'"
           :is-connecting="connectionPreviewState.isConnecting"
           :is-target="connectionPreviewState.targetNodeId === id"
           :is-target-valid="connectionPreviewState.isTargetValid"
-          @copy="handleNodeCopy"
-          @toggle-enabled="handleNodeToggleEnabled"
-          @delete="handleNodeDelete"
-          @view-detail="handleNodeViewDetail"
-          @regenerate="handleNodeRegenerate"
-          @create-branch="handleNodeCreateBranch"
           @mouseenter="handleNodeMouseEnter(id)"
           @mouseleave="handleNodeMouseLeave()"
           @toggle-expand="toggleCompressionExpanded(id)"
-          @screenshot="(memberId) => emit('screenshot', memberId)"
           @select-member="(memberId) => selectActionMember(id, memberId)"
           @toggle-process="(slotId) => toggleGroupProcess(id, slotId)"
         />
@@ -90,6 +77,19 @@
         />
       </template>
     </VueFlow>
+
+    <GraphNodeToolbar
+      :graph-root="wrapperRef"
+      :session="session"
+      :readonly="readonly"
+      @copy="handleNodeCopy"
+      @toggle-enabled="handleNodeToggleEnabled"
+      @delete="handleNodeDelete"
+      @view-detail="handleNodeViewDetail"
+      @regenerate="handleNodeRegenerate"
+      @create-branch="handleNodeCreateBranch"
+      @screenshot="(memberId) => emit('screenshot', memberId)"
+    />
 
     <!-- 状态信息面板 (HUD) -->
     <GraphMessageActionPopup
@@ -606,7 +606,6 @@ import {
   computed,
   provide,
   nextTick,
-  type CSSProperties,
 } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 import { storeToRefs } from "pinia";
@@ -643,6 +642,7 @@ import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { useUserProfileStore } from "../../../stores/userProfileStore";
 import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
 import GraphNode from "./components/GraphNode.vue";
+import GraphNodeToolbar from "./components/GraphNodeToolbar.vue";
 import GraphNodeDetailPopup from "./components/GraphNodeDetailPopup.vue";
 import CustomConnectionLine from "./components/CustomConnectionLine.vue";
 import ContextMenu, { type MenuItem } from "../ContextMenu.vue";
@@ -1201,15 +1201,6 @@ onMounted(() => {
   }, 300);
 });
 
-const menubarScale = computed(() => {
-  const inverseScale = 1 / viewport.value.zoom;
-  return Math.max(0.5, Math.min(2, inverseScale));
-});
-const wrapperStyle = computed<CSSProperties>(() => ({
-  outline: "none",
-  "--graph-menubar-scale": String(menubarScale.value),
-}));
-
 /**
  * 定位到当前激活节点
  */
@@ -1376,6 +1367,7 @@ const debugLinkPaths = computed(() => {
   background-color: var(--card-bg);
   /* border-radius: 8px; */
   box-sizing: border-box;
+  outline: none;
 }
 
 /* Vue Flow 容器样式调整 */

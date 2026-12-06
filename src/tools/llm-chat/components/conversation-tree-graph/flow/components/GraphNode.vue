@@ -15,13 +15,7 @@
 -->
 
 <template>
-  <div
-    class="node-wrapper"
-    @mouseenter="showMenubar"
-    @mouseleave="scheduleHideMenubar"
-    @focusin="showMenubar"
-    @focusout="handleFocusOut"
-  >
+  <div class="node-wrapper">
     <div
       :class="[
         'graph-node',
@@ -59,47 +53,16 @@
       <!-- 底部：树结构出边的源连接点 -->
       <Handle type="source" :position="Position.Bottom" />
     </div>
-
-    <!-- 悬浮操作栏 -->
-    <button
-      v-if="readonly && isMenubarMounted"
-      type="button"
-      class="readonly-details"
-      @click.stop="handleViewDetail"
-    >
-      查看详情
-    </button>
-    <GraphNodeMenubar
-      v-else-if="isMenubarMounted"
-      :message-id="actionId"
-      :scope-label="scopeLabel"
-      :is-enabled="
-        actionMember ? actionMember.isEnabled !== false : actionData.isEnabled
-      "
-      :is-active-leaf="actionData.isActiveLeaf"
-      :role="actionData.role"
-      :model-id="actionData.modelId"
-      :profile-id="actionData.profileId"
-      @copy="handleCopy"
-      @toggle-enabled="handleToggleEnabled"
-      @delete="handleDelete"
-      @view-detail="(event: MouseEvent) => handleViewDetail(event)"
-      @regenerate="handleRegenerate"
-      @create-branch="handleCreateBranch"
-      @interaction-active-change="handleMenubarInteractionActiveChange"
-      @screenshot="emit('screenshot', actionId)"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed } from "vue";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { Handle, Position } from "@vue-flow/core";
 import type { GraphNodeData as NodeData } from "../composables/graphNodeTypes";
 import GraphNodeGroupContent from "./GraphNodeGroupContent.vue";
-import type { ChatMessageNode } from "@/shared/chat/types/message";
 import GraphNodeContent from "./GraphNodeContent.vue";
-import GraphNodeMenubar from "./GraphNodeMenubar.vue";
 import { resolveGraphNodeWidth } from "../composables/graphNodeMetrics";
 
 interface Props {
@@ -107,152 +70,26 @@ interface Props {
   data: NodeData;
   message?: ChatMessageNode;
   isConnecting: boolean;
-  readonly?: boolean;
   compact?: boolean;
   isTarget: boolean;
   isTargetValid: boolean;
 }
-
-interface Emits {
-  (e: "copy", memberId: string): void;
-  (e: "toggle-enabled", memberId: string): void;
-  (e: "delete", memberId: string): void;
-  (e: "view-detail", memberId: string, event: MouseEvent): void;
-  (
-    e: "regenerate",
-    memberId: string,
-    options?: { modelId?: string; profileId?: string }
-  ): void;
-  (e: "create-branch", memberId: string): void;
+const props = defineProps<Props>();
+const emit = defineEmits<{
   (e: "toggle-expand"): void;
-  (e: "screenshot", memberId: string): void;
   (e: "select-member", memberId: string): void;
   (e: "toggle-process", slotId: string): void;
-}
-
-const props = defineProps<Props>();
-const emit = defineEmits<Emits>();
-const actionId = computed(() => props.data.selectedMemberId ?? props.id);
-const actionMember = computed(
-  () =>
-    props.data.memberData?.find((m) => m.message.id === actionId.value)
-      ?.message ?? props.message
-);
-const actionData = computed(
-  () =>
-    props.data.memberData?.find((m) => m.message.id === actionId.value)?.data ??
-    props.data
-);
-const scopeLabel = computed(() =>
-  props.data.group && props.data.group.members.length > 1
-    ? "分段 " +
-      (props.data.group.members.findIndex((m) => m.id === actionId.value) + 1) +
-      "/" +
-      props.data.group.members.length
-    : undefined
-);
-const isMenubarMounted = ref(false);
-const isMenubarInteractionActive = ref(false);
-let hideMenubarTimer: ReturnType<typeof setTimeout> | null = null;
-
-const clearMenubarHideTimer = () => {
-  if (hideMenubarTimer) {
-    clearTimeout(hideMenubarTimer);
-    hideMenubarTimer = null;
-  }
-};
-
-const showMenubar = () => {
-  clearMenubarHideTimer();
-  isMenubarMounted.value = true;
-};
-
-const scheduleHideMenubar = () => {
-  if (isMenubarInteractionActive.value) return;
-
-  clearMenubarHideTimer();
-  hideMenubarTimer = setTimeout(() => {
-    if (isMenubarInteractionActive.value) return;
-
-    isMenubarMounted.value = false;
-    hideMenubarTimer = null;
-  }, 160);
-};
-
-const handleMenubarInteractionActiveChange = (active: boolean) => {
-  isMenubarInteractionActive.value = active;
-  if (active) {
-    showMenubar();
-  } else {
-    scheduleHideMenubar();
-  }
-};
-
-const handleFocusOut = (event: FocusEvent) => {
-  const currentTarget = event.currentTarget;
-  const relatedTarget = event.relatedTarget;
-
-  if (
-    currentTarget instanceof HTMLElement &&
-    relatedTarget instanceof Node &&
-    currentTarget.contains(relatedTarget)
-  ) {
-    return;
-  }
-
-  scheduleHideMenubar();
-};
-
-onUnmounted(() => {
-  clearMenubarHideTimer();
-});
-
-const nodeStyle = computed(() => {
-  return {
-    backgroundColor: props.data.colors.background,
-    borderColor: props.data.colors.border,
-    width: `${resolveGraphNodeWidth(props.data.nodeWidth, !!props.compact)}px`,
-  };
-});
-
-// 事件处理
-const handleCopy = () => emit("copy", actionId.value);
-const handleToggleEnabled = () => emit("toggle-enabled", actionId.value);
-const handleDelete = () => emit("delete", actionId.value);
-const handleViewDetail = (event: MouseEvent) =>
-  emit("view-detail", actionId.value, event);
-const handleRegenerate = (
-  options?: { modelId?: string; profileId?: string },
-  memberId = actionId.value
-) => emit("regenerate", memberId, options);
-const handleCreateBranch = () => emit("create-branch", actionId.value);
+}>();
+const nodeStyle = computed(() => ({
+  backgroundColor: props.data.colors.background,
+  borderColor: props.data.colors.border,
+  width: `${resolveGraphNodeWidth(props.data.nodeWidth, !!props.compact)}px`,
+}));
 </script>
 
 <style scoped>
-.readonly-details {
-  position: absolute;
-  inset-block-end: 100%;
-  inset-inline-end: 0;
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
 .node-wrapper {
   position: relative;
-}
-
-/* 扩大悬停触发区域 */
-.node-wrapper::after {
-  content: "";
-  position: absolute;
-  left: -8px;
-  right: -8px;
-  top: -8px;
-  bottom: -56px; /* 覆盖到 menubar 区域 */
-  pointer-events: none;
 }
 
 .graph-node {

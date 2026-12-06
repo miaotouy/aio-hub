@@ -127,7 +127,8 @@ watch(
         deleteConfirmOpen ||
         modelSelectOpen
     );
-  }
+  },
+  { flush: "sync" }
 );
 
 const handleCopy = () => emit("copy");
@@ -442,11 +443,6 @@ const handleSelectModelAndRegenerate = async () => {
 
 <style scoped>
 .graph-node-menubar {
-  position: absolute;
-  bottom: -48px;
-  left: 50%;
-  transform: translateX(-50%) scale(var(--graph-menubar-scale, 1));
-  transform-origin: center top;
   display: flex;
   align-items: center;
   gap: 4px;

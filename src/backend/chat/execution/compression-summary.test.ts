@@ -7,6 +7,7 @@ import {
 } from "./compression-summary";
 import { captureSummaryMaterial, markSummaryTail } from "./summary-material";
 import { textMessageParts } from "../../../shared/chat/content";
+import { prepareResultContract } from "../../../llm-apis/text-result";
 
 function fixture() {
   const binding = { profileId: "chat", modelId: "main" };
@@ -97,6 +98,113 @@ it("freezes the source prefix, removes runtime and trailing injections, and appe
     "Stable rules and frozen retrieval evidence"
   );
 });
+
+it.each([
+  { configured: undefined, modelOutput: undefined, expected: 32768 },
+  { configured: 4096, modelOutput: undefined, expected: 4096 },
+  { configured: undefined, modelOutput: 8192, expected: 8192 },
+])(
+  "uses summary output $expected with configured=$configured and modelOutput=$modelOutput",
+  async ({ configured, modelOutput, expected }) => {
+    const { input, count } = fixture();
+    input.config.summaryMaxTokens = configured;
+    input.pipeline.profile.models[0].tokenLimits = {
+      contextLength: 40000,
+      output: modelOutput,
+    };
+    count.mockResolvedValue(40000 - expected);
+    const request = await buildCompressionSummaryRequest(input);
+    expect(request.maxTokens).toBe(expected);
+    expect(request.maxCompletionTokens).toBe(expected);
+
+    count.mockResolvedValue(40000 - expected + 1);
+    const reduced = await buildCompressionSummaryRequest(input);
+    expect(reduced.maxTokens).toBe(expected - 1);
+    expect(reduced.maxCompletionTokens).toBe(expected - 1);
+  }
+);
+
+it.each([
+  {
+    contextLength: 16384,
+    configured: undefined,
+    inputTokens: 100,
+    expected: 16284,
+  },
+  {
+    contextLength: 32768,
+    configured: 32768,
+    inputTokens: 20000,
+    expected: 12768,
+  },
+])(
+  "fits the summary into $contextLength context tokens with $inputTokens input tokens",
+  async ({ contextLength, configured, inputTokens, expected }) => {
+    const { input, count, rebuild } = fixture();
+    input.pipeline.profile.models[0].tokenLimits = { contextLength };
+    input.config.summaryMaxTokens = configured;
+    count.mockResolvedValue(inputTokens);
+    const request = await buildCompressionSummaryRequest(input);
+    expect(request.maxTokens).toBe(expected);
+    expect(request.maxCompletionTokens).toBe(expected);
+    expect(rebuild).not.toHaveBeenCalled();
+  }
+);
+
+it("rejects input that exhausts model capacity or exceeds the agent input limit", async () => {
+  const { input, count } = fixture();
+  input.pipeline.profile.models[0].tokenLimits = { contextLength: 16384 };
+  count.mockResolvedValue(16384);
+  await expect(buildCompressionSummaryRequest(input)).rejects.toThrow(
+    "摘要输入超出模型容量"
+  );
+  input.parameters = {
+    contextManagement: {
+      enabled: true,
+      maxContextTokens: 8192,
+      retainedCharacters: undefined,
+    },
+  };
+  count.mockResolvedValue(9000);
+  await expect(buildCompressionSummaryRequest(input)).rejects.toThrow(
+    "摘要输入超出模型容量"
+  );
+});
+
+it.each([true, false])(
+  "counts result submission instructions before reserving output (host counter: %s)",
+  async (hostCounter) => {
+    const { input, count } = fixture();
+    const model = input.pipeline.profile.models[0];
+    model.tokenLimits = { contextLength: 20000 };
+    const calculate = async (text: string) => ({ count: text.length });
+    if (hostCounter) {
+      count.mockImplementation(async (_binding, ...rest) =>
+        (rest[0] as { text: string }[]).reduce(
+          (total, part) => total + part.text.length,
+          0
+        )
+      );
+    } else {
+      Reflect.deleteProperty(input.pipeline, "countCompressionInput");
+      input.pipeline.tokenPorts.getContextTokenCalculator = () =>
+        ({ calculateTokens: calculate }) as never;
+      input.pipeline.tokens = { calculateMessageTokens: calculate } as never;
+    }
+    const request = await buildCompressionSummaryRequest(input);
+    const sent = prepareResultContract(
+      request,
+      input.pipeline.profile,
+      model
+    ).request;
+    const inputTokens = sent.messages!.reduce(
+      (total, message) => total + (message.content as string).length,
+      0
+    );
+    expect(request.maxTokens).toBe(20000 - inputTokens);
+    expect(request.maxCompletionTokens).toBe(20000 - inputTokens);
+  }
+);
 
 it.each(["binding", "missing-source", "rewritten-merge", "upstream-retrieval"])(
   "rebuilds summary material when %s prevents safe prefix reuse",

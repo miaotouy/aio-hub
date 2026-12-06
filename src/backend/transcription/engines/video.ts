@@ -23,7 +23,7 @@ import {
   getModelParams,
 } from "../../../shared/transcription/config";
 import {
-  cleanLlmOutput,
+  TRANSCRIPTION_TEXT_RESULT,
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
@@ -177,6 +177,8 @@ export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
     const response = await sendRequest({
       profileId,
       modelId,
+      textResult: TRANSCRIPTION_TEXT_RESULT,
+
       messages: [
         {
           role: "user",
@@ -206,7 +208,7 @@ export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
       signal: ctx.signal,
     });
 
-    const cleanedText = cleanLlmOutput(response.content);
+    const cleanedText = response.content;
     const repetition = detectRepetition(cleanedText, config.repetitionConfig);
 
     if (enableRepetitionDetection && repetition.isRepetitive) {

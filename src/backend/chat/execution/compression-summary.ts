@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { limitOutputTokens } from "@aiohub/llm-core";
 import type { ChatPipelineScope } from "../pipeline-runtime";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
@@ -11,12 +12,14 @@ import type {
   ContextCompressionConfig,
 } from "../../../shared/chat/llm";
 import {
+  DEFAULT_CONTEXT_COMPRESSION_CONFIG,
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
   contextCompressionPromptFormat,
   stripDefaultContextCompressionPrompts,
 } from "../../../shared/chat/llm";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/types";
+import { prepareResultContract } from "../../../llm-apis/text-result";
 import { getMessageText } from "../../../shared/chat/content";
 import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
 import { buildEffectiveParameters } from "../../../shared/chat/parameter-config";
@@ -59,6 +62,15 @@ export async function buildCompressionSummaryRequest(
   const { pipeline, signal } = input;
   const config = stripDefaultContextCompressionPrompts(input.config)!;
   const binding = config.summaryModel ?? input.binding;
+  const profile =
+    pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
+    pipeline.profile;
+  const model = profile.models.find((model) => model.id === binding.modelId);
+  const summaryMaxTokens = limitOutputTokens(
+    config.summaryMaxTokens ??
+      DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens!,
+    model?.tokenLimits?.output
+  )!;
   const key = input.previousSummary ? "continueSummaryPrompt" : "summaryPrompt";
   const template = config[key]?.trim()
     ? config[key]!
@@ -184,10 +196,17 @@ export async function buildCompressionSummaryRequest(
       thinkingBudget: undefined,
       reasoningEffort: undefined,
       includeThoughts: false,
+      textResult: {
+        name: "context_summary",
+        field: "summary",
+        preserveMessagePrefix: true,
+        description:
+          "供继续当前任务使用的完整交接正文，保留任务要求的细节与格式",
+      },
       signal,
       temperature: config.summaryTemperature ?? 0.3,
-      maxTokens: config.summaryMaxTokens ?? 4096,
-      maxCompletionTokens: config.summaryMaxTokens ?? 4096,
+      maxTokens: summaryMaxTokens,
+      maxCompletionTokens: summaryMaxTokens,
       timeout: pipeline.settings.requestSettings.timeout,
       inspectorContext: {
         toolName: "llm-chat",
@@ -200,20 +219,33 @@ export async function buildCompressionSummaryRequest(
     request: LlmRequestOptions,
     assembled?: SummaryAssemblyResult
   ) => {
-    const profile =
-      pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
-      pipeline.profile;
-    const model = profile.models.find((model) => model.id === binding.modelId);
-    const limit = Math.min(
-      resolveChatInputBudget(
-        model?.tokenLimits?.contextLength,
-        input.parameters?.contextManagement?.maxContextTokens
-      ),
-      Math.max(
-        1,
-        (model?.tokenLimits?.contextLength ?? Infinity) -
-          (config.summaryMaxTokens ?? 4096)
-      )
+    const limit = resolveChatInputBudget(
+      model?.tokenLimits?.contextLength,
+      input.parameters?.contextManagement?.maxContextTokens
+    );
+    const fitOutput = (inputTokens: number) => {
+      const contextLength = model?.tokenLimits?.contextLength;
+      const remaining =
+        contextLength && contextLength > 0
+          ? contextLength - inputTokens
+          : Infinity;
+      if (inputTokens > limit || remaining < 1) return false;
+      const output = Math.min(summaryMaxTokens, remaining);
+      request.maxTokens = output;
+      request.maxCompletionTokens = output;
+      return true;
+    };
+    const preparedMessages =
+      prepareResultContract(
+        request,
+        profile,
+        model ?? {
+          id: binding.modelId,
+          name: binding.modelId,
+        }
+      ).request.messages ?? [];
+    const submissionMessages = preparedMessages.slice(
+      request.messages?.length ?? 0
     );
     const calculator = pipeline.tokenPorts.getContextTokenCalculator();
     if (pipeline.countCompressionInput) {
@@ -226,8 +258,11 @@ export async function buildCompressionSummaryRequest(
               attachments: message._attachments,
             })),
             { text: instruction },
+            ...submissionMessages.map((message) => ({
+              text: requestText(message),
+            })),
           ]
-        : (request.messages ?? []).map((message) => ({
+        : preparedMessages.map((message) => ({
             text: requestText(message),
           }));
       if (
@@ -239,13 +274,13 @@ export async function buildCompressionSummaryRequest(
         inputs.push({ text: "[[VCPToolUse=Forbidden]]" });
       if (request.tools?.length)
         inputs.push({ text: JSON.stringify(request.tools) });
-      return (
-        (await pipeline.countCompressionInput(
+      return fitOutput(
+        await pipeline.countCompressionInput(
           binding,
           inputs,
           input.parameters ?? pipeline.agent.parameters,
           signal
-        )) <= limit
+        )
       );
     }
     const counts = assembled
@@ -260,9 +295,12 @@ export async function buildCompressionSummaryRequest(
             )
           ),
           calculator.calculateTokens(instruction, binding.modelId),
+          ...submissionMessages.map((message) =>
+            calculator.calculateTokens(requestText(message), binding.modelId)
+          ),
         ])
       : await Promise.all(
-          (request.messages ?? []).map((message) =>
+          preparedMessages.map((message) =>
             calculator.calculateTokens(requestText(message), binding.modelId)
           )
         );
@@ -274,8 +312,8 @@ export async function buildCompressionSummaryRequest(
           )
         ).count
       : 0;
-    return (
-      counts.reduce((sum, count) => sum + count.count, declarations) <= limit
+    return fitOutput(
+      counts.reduce((sum, count) => sum + count.count, declarations)
     );
   };
   let request = makeRequest(material);

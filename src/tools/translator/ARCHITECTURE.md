@@ -209,6 +209,8 @@ graph TD
 
 ## 5. 核心逻辑（Composables）
 
+工作台翻译与聊天翻译均通过共用 `textResult` 契约提取 `translation` 字段。流式输出逐段解码译文，思考内容沿独立回调传递；格式错误或截断会结束为失败，避免把外层说明保存为译文。
+
 ### 5.1. [`useTranslatorStore`](src/tools/translator/composables/useTranslatorStore.ts:27)（门面）
 
 只做 **编排** 和 **跨子模块副作用**：

@@ -75,6 +75,31 @@ export async function performGenerateTags(params: {
       sendRequest({
         profileId,
         modelId,
+        stream: false,
+        thinkingEnabled: false,
+        jsonResult: {
+          name: "recall_tags",
+          description: "条目的核心标签及权重，按任务要求提取标签",
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              tags: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    name: { type: "string" },
+                    weight: { type: "number", minimum: 0, maximum: 1 },
+                  },
+                  required: ["name", "weight"],
+                },
+              },
+            },
+            required: ["tags"],
+          },
+        },
         messages: [{ role: "user", content: prompt }],
         inspectorContext: {
           toolName: "recall",
@@ -89,23 +114,40 @@ export async function performGenerateTags(params: {
     }
   );
 
-  // 尝试解析 JSON 结果
-  let newTags: TagWithWeight[] = [];
+  let result: unknown;
   try {
-    // 提取 JSON 部分（防止模型返回 Markdown 代码块）
-    const jsonStr =
-      response.content.match(/\[[\s\S]*\]/)?.[0] || response.content;
-    newTags = JSON.parse(jsonStr);
-  } catch (e) {
-    console.error("解析标签失败:", response.content);
+    result = JSON.parse(response.content);
+  } catch {
     throw new Error("AI 返回格式不正确，请检查提示词配置");
   }
-
-  if (!Array.isArray(newTags)) {
-    throw new Error("AI 返回的不是有效的标签数组");
+  if (
+    !result ||
+    typeof result !== "object" ||
+    Array.isArray(result) ||
+    Object.keys(result).length !== 1 ||
+    !("tags" in result) ||
+    !Array.isArray(result.tags)
+  ) {
+    throw new Error("AI 返回的标签格式无效，请重试或更换模型");
   }
-
-  return newTags.filter((t) => t.name);
+  return result.tags.map((tag: unknown): TagWithWeight => {
+    if (
+      !tag ||
+      typeof tag !== "object" ||
+      Array.isArray(tag) ||
+      Object.keys(tag).length !== 2 ||
+      !("name" in tag) ||
+      !("weight" in tag) ||
+      typeof tag.name !== "string" ||
+      !tag.name.trim() ||
+      typeof tag.weight !== "number" ||
+      !Number.isFinite(tag.weight) ||
+      tag.weight < 0 ||
+      tag.weight > 1
+    )
+      throw new Error("AI 返回的标签名称或权重无效，请重试或更换模型");
+    return { name: tag.name.trim(), weight: tag.weight };
+  });
 }
 
 /**

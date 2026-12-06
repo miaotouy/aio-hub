@@ -10,6 +10,7 @@ import {
 } from "./context-configuration";
 import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import { sanitizeErrorMessage } from "../../shared/transcription/text";
+import { formatLlmErrorMessage } from "../../llm-apis/error-diagnostics";
 import { isDocxAssetLike } from "../../utils/document-types";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { transcriptionPublication } from "../../background-runtime/host/transcription-result";
@@ -58,9 +59,7 @@ const snapshot = (job: TranscriptionJob): TranscriptionJobSnapshot => {
   return structuredClone(value);
 };
 const errorText = (error: unknown) =>
-  sanitizeErrorMessage(
-    error instanceof Error ? error.message : String(error)
-  ).replace(/\0/g, "");
+  sanitizeErrorMessage(formatLlmErrorMessage(error)).replace(/\0/g, "");
 /** Durable business owner. Leaving a window or cancelling observation never cancels accepted work. */
 export class ChatTranscriptionTasks {
   readonly journal: TranscriptionJournal;
@@ -714,7 +713,7 @@ export class ChatTranscriptionTasks {
           return;
         }
         const text = timeout.aborted
-          ? "转写请求超时，请稍后重试"
+          ? "转写请求超时，请在转写设置中增加请求超时时间，或减少单次处理内容后重试"
           : errorText(error) || "转写失败，请检查服务设置后重试";
         const repetition =
           (job.overrideConfig?.enableRepetitionDetection ??

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { TranslationChannel } from "../types";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 
 /**
  * 替换 prompt 模板中的占位符：`{text}` / `{sourceLang}` / `{targetLang}`。
@@ -51,8 +52,5 @@ export function toErrorMessage(error: unknown): string {
   if (error instanceof DOMException && error.name === "AbortError") {
     return "翻译已停止";
   }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+  return formatLlmErrorMessage(error);
 }

@@ -30,7 +30,7 @@ const THINKING_BETA = "thinking-2025-12-05";
 function usesAdaptiveThinking(request: LlmRequest): boolean {
   return (
     request.reasoningEffort !== undefined ||
-    /(?:^|[./])claude-opus-5-5(?:[-@]|$)/i.test(request.model)
+    /(?:^|[./])claude-opus-5-5(?:[-@:]|$)/i.test(request.model)
   );
 }
 
@@ -151,6 +151,20 @@ export function buildAnthropicMessagesBody(
   if (toolChoice) body.tool_choice = toolChoice;
 
   Object.assign(body, request.extraBody, request.extensions);
+  // Thinking models accept client tools, but reject forced tool selection.
+  // Normalize the final body so extra parameters follow the same compatibility rule.
+  const thinking = asObject(body.thinking);
+  const finalToolChoice = asObject(body.tool_choice);
+  if (
+    (usesAdaptiveThinking(request) ||
+      thinking?.type === "enabled" ||
+      thinking?.type === "adaptive") &&
+    (finalToolChoice?.type === "tool" || finalToolChoice?.type === "any")
+  ) {
+    const automatic: JsonObject = { ...finalToolChoice, type: "auto" };
+    delete automatic.name;
+    body.tool_choice = automatic;
+  }
   if (usesAdaptiveThinking(request) || request.thinkingEnabled) {
     delete body.temperature;
     delete body.top_p;

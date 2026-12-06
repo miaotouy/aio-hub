@@ -22,6 +22,7 @@ import { invoke } from "@/platform/native/core";
 import { v4 as uuidv4 } from "uuid";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { isAbortError } from "@/llm-apis/common";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
@@ -707,6 +708,11 @@ export async function generateCommitMessage(
     const requestId = `gc-${repository.id}-${uuidv4()}`;
 
     const response = await sendRequest({
+      textResult: {
+        name: "commit_message",
+        field: "message",
+        description: "最终 Git 提交信息，包含标题和任务要求的正文与换行",
+      },
       profileId,
       modelId,
       messages,
@@ -727,7 +733,10 @@ export async function generateCommitMessage(
       logger.debug("AI 生成已中止", { repo: repoLabel });
       return null;
     }
-    errorHandler.error(error, `AI 生成提交信息失败: ${repoLabel}`);
+    errorHandler.handle(error, {
+      userMessage: `AI 生成提交信息失败: ${repoLabel}`,
+      formatDisplayMessage: () => formatLlmErrorMessage(error),
+    });
     return null;
   } finally {
     // 仅清理本次注册的控制器，避免并发生成时误删后注册的控制器

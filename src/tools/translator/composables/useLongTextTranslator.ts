@@ -23,6 +23,7 @@ import type {
   TranslatorLanguageCode,
 } from "../types";
 import { recursiveSplitText } from "../core/textSplitter";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import type { TranslateChannelOptions } from "./useTranslatorCore";
 
 const MAX_LONG_TEXT_CHARS = 1_000_000;
@@ -371,7 +372,7 @@ export function useLongTextTranslator() {
         task.status = "aborted";
       } else {
         task.status = "failed";
-        task.error = error instanceof Error ? error.message : String(error);
+        task.error = formatLlmErrorMessage(error);
       }
       options.onTaskUpdate?.(cloneTask(task));
       return task;

@@ -81,6 +81,13 @@ beforeEach(async () => {
       send: async (request, options) => {
         requests.push(request);
         const content = await reply(request, options);
+        const body =
+          request.body?.kind === "json"
+            ? (request.body.value as Record<string, unknown>)
+            : {};
+        const toolChoice = body.tool_choice as
+          { function?: { name: string } } | undefined;
+        const resultTool = toolChoice?.function?.name;
         return {
           status: 200,
           statusText: "OK",
@@ -90,8 +97,29 @@ beforeEach(async () => {
               JSON.stringify({
                 choices: [
                   {
-                    message: { role: "assistant", content },
-                    finish_reason: "stop",
+                    message: {
+                      role: "assistant",
+                      content: resultTool
+                        ? "好的，下面提交描述。"
+                        : JSON.stringify({ description: content }),
+                      ...(resultTool
+                        ? {
+                            tool_calls: [
+                              {
+                                id: "submitted-description",
+                                type: "function",
+                                function: {
+                                  name: resultTool,
+                                  arguments: JSON.stringify({
+                                    description: content,
+                                  }),
+                                },
+                              },
+                            ],
+                          }
+                        : {}),
+                    },
+                    finish_reason: resultTool ? "tool_calls" : "stop",
                   },
                 ],
               })
@@ -128,6 +156,30 @@ beforeEach(async () => {
       fs.writeFile(path.join(dir, id + ".txt"), "季度预算 " + id)
     )
   );
+});
+it("uses a dedicated result tool for capable models and ignores assistant narration", async () => {
+  const config = await runtime.configuration!.load();
+  const profiles = config.profiles;
+  profiles[0].models[0].capabilities = { toolUse: true };
+  await runtime.configuration!.save(profiles, config.revision);
+  const result = await client().execute<AssetDescriptionBatchResult>(
+    AGENT_ASSET_DESCRIPTION_TOOL,
+    "generate",
+    args(["one"])
+  );
+  expect(result.jobs[0]).toMatchObject({
+    status: "succeeded",
+    description: "资产短描述",
+  });
+  expect(requests[0].body).toMatchObject({
+    kind: "json",
+    value: {
+      tool_choice: {
+        type: "function",
+        function: { name: "submit_asset_description" },
+      },
+    },
+  });
 });
 afterEach(async () => {
   await runtime.shutdown();

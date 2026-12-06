@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { omitNativeToolParameters } from "../tool-parameters";
+import { prepareResultContract } from "../text-result";
 import { waitForKeyOperation } from "../configuration/keyOperation";
 import { getEmbeddingInput } from "../embedding-input";
 import { getTranscriptionInput } from "../transcription-input";
@@ -353,6 +354,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       // 或者模型能力中显式指定了偏好 Chat 接口 (如原生多模态生图模型)
       const forceChatMode =
         (options as any)._forceChatMode === true ||
+        !!(options.textResult || options.jsonResult) ||
         model.capabilities?.preferChat === true;
       const operation = getRequestOperation(options, profile);
       const execution = resolveModelExecution({
@@ -748,10 +750,23 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           options.continuation
         );
         markDispatched(effectiveProfile, filteredOptions);
+        const textResult =
+          options.textResult || options.jsonResult
+            ? prepareResultContract(
+                {
+                  ...filteredOptions,
+                  textResult: options.textResult,
+                  jsonResult: options.jsonResult,
+                },
+                effectiveProfile,
+                model
+              )
+            : undefined;
         response = await adapter.chat(
           effectiveProfile,
-          filteredOptions as LlmRequestOptions
+          textResult?.request ?? (filteredOptions as LlmRequestOptions)
         );
+        if (textResult) response = textResult.complete(response);
       }
 
       timing?.end();

@@ -11,6 +11,7 @@ import type {
 } from "./transcription-runtime";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
+import { formatLlmErrorMessage } from "../../llm-apis/error-diagnostics";
 const gate = () => {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -163,6 +164,30 @@ it("uses persisted retry attempts and waits for the final asset failure acknowle
     error: "recognition failed",
   });
 });
+it.each(["LLM_RESULT_TRUNCATED", "ECONNREFUSED"])(
+  "publishes an actionable model failure to the asset and task (%s)",
+  async (code) => {
+    const error = Object.assign(new Error("request failed"), { code });
+    const ports = host();
+    const execute = vi.fn(async () => {
+      throw error;
+    });
+    owner = new ChatTranscriptionTasks(root, { execute }, ports);
+    const receipt = await owner.admit({
+      operationId: "diagnostic",
+      assetId: "asset",
+    });
+    const message = formatLlmErrorMessage(error);
+    expect(await owner.wait(receipt.id)).toMatchObject({
+      status: "error",
+      error: message,
+    });
+    expect(ports.publishTranscriptionResult).toHaveBeenCalledWith(
+      expect.objectContaining({ assetId: "asset", error: message })
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+  }
+);
 it("replays a durable failed-status publication after restart without repeating recognition", async () => {
   const ports = host();
   ports.publishTranscriptionResult.mockRejectedValueOnce(Error("host offline"));
@@ -294,7 +319,8 @@ it("applies the task timeout and the original one-retry repetition policy", asyn
   expect(await owner.wait(timeout.id)).toMatchObject({
     status: "error",
     attempts: 1,
-    error: "转写请求超时，请稍后重试",
+    error:
+      "转写请求超时，请在转写设置中增加请求超时时间，或减少单次处理内容后重试",
   });
   await owner.shutdown();
   await saveConfig({ maxRetries: 5 });

@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { TRANSCRIPTION_TEXT_RESULT } from "../../shared/transcription/text";
 import type { OcrEngineConfig } from "../../shared/ocr/types";
 import type { ImageTranscriptionPorts } from "../transcription/ports";
 export function createVlmOcrRecognizer<Image>(
@@ -64,6 +66,7 @@ export function createVlmOcrRecognizer<Image>(
     const response = await sendRequest({
       profileId: config.profileId,
       modelId: config.modelId,
+      textResult: TRANSCRIPTION_TEXT_RESULT,
       messages: [
         {
           role: "user",
@@ -86,7 +89,7 @@ export function createVlmOcrRecognizer<Image>(
         purpose: "ocr",
       },
       signal,
-      maxTokens: config.maxTokens ?? 2000,
+      maxTokens: config.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       temperature: config.temperature ?? 0,
     });
 

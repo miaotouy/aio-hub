@@ -426,7 +426,7 @@ export const DEFAULT_CONTEXT_COMPRESSION_CONFIG: ContextCompressionConfig = {
   minHistoryCount: 15,
   summaryRole: "system",
   summaryTemperature: 0.3,
-  summaryMaxTokens: 4096,
+  summaryMaxTokens: 32768,
   summaryPrompt: "",
   continueSummaryPrompt: "",
 };

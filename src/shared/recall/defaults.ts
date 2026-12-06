@@ -36,7 +36,7 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
 ## 内容
 {content}`,
     temperature: 0.3,
-    maxTokens: 100,
+    maxTokens: 4096,
     requestSettings: {
       timeout: 60000,
       maxRetries: 2,

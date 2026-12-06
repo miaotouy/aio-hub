@@ -50,7 +50,7 @@ function fixture(
   capabilities: LlmModelInfo["capabilities"] = { vision: true }
 ) {
   const sendRequest = vi.fn(async (_request: LlmRequestOptions) => ({
-    content: "<think>private</think>Transcript",
+    content: "Transcript",
   }));
   const profile = {
     id: "profile",
@@ -127,6 +127,9 @@ function ocr() {
 it("runs image VLM slicing with host image resources, selected parameters and dimension limits", async () => {
   const state = fixture({ vision: true, maxImageDimension: 64 }),
     effects = ocr();
+  const sourceText =
+    '以下是转写原文：\n<think>文档中的标签</think>\n```json\n{"text":"正文"}\n```';
+  state.sendRequest.mockResolvedValue({ content: sourceText });
   const dispose = vi.fn(),
     resized = new Uint8Array([4]).buffer;
   const ports: ImageTranscriptionPorts<{ image: true }> = {
@@ -152,12 +155,13 @@ it("runs image VLM slicing with host image resources, selected parameters and di
     },
   };
   const result = await new ImageTranscriptionEngineCore(ports).execute(ctx);
-  expect(result.text).toBe("Transcript");
+  expect(result.text).toBe(sourceText);
   expect(state.sendRequest).toHaveBeenCalledWith(
     expect.objectContaining({
       profileId: "profile",
       modelId: "override:model",
       temperature: 0.7,
+      textResult: expect.objectContaining({ field: "text", allowEmpty: true }),
       messages: [
         {
           role: "user",
@@ -262,7 +266,7 @@ it("uses the compressed video and preserves its audio in the model input", async
     })
   );
 });
-it("batches PDF vision pages in reading order and retains model output cleanup", async () => {
+it("batches PDF vision pages in reading order", async () => {
   const state = fixture({ vision: true }),
     effects = ocr();
   const pages = Array.from({ length: 6 }, (_, index) => ({
@@ -346,30 +350,40 @@ it("extracts author DOCX text with the real Node parser without treating it as m
   }).execute(context("document", "docx"));
   expect(result.text).toContain("<think>literal</think>");
 });
-it("recovers failed DOCX image batches with per-image descriptions in the original document positions", async () => {
-  const state = fixture();
-  state.sendRequest.mockRejectedValueOnce(Error("Batch failed"));
-  state.sendRequest
-    .mockResolvedValueOnce({ content: "<think>private</think>First" })
-    .mockResolvedValueOnce({ content: "Second" });
-  const images = [1, 2].map((index) => ({
-    index,
-    placeholder: `[图片 ${index}]`,
-    mimeType: "image/png",
-    base64: "AQID",
-    estimatedBytes: 3,
-  }));
-  const result = await new DocxTranscriptionEngineCore({
-    ...state.ports,
-    parseDocx: async () => ({
-      text: "Before\n[图片 1]\nMiddle\n[图片 2]\nAfter",
-      html: "",
-      hasImages: true,
-      images,
-    }),
-  }).execute(context("document", "docx"));
-  expect(result.text).toBe(
-    "Before\n> **[图片 1 转写]**\n> First\nMiddle\n> **[图片 2 转写]**\n> Second\nAfter"
-  );
-  expect(state.sendRequest).toHaveBeenCalledTimes(3);
-});
+it.each([
+  new Error("Batch failed"),
+  "---[图片 1]---\nOnly first",
+  "---[图片 1]---\nFirst\n---[图片 1]---\nDuplicate\n---[图片 2]---\nSecond",
+  "---[图片 2]---\nSecond\n---[图片 1]---\nFirst",
+  "---[图片 1]---\n\n---[图片 2]---\nSecond",
+])(
+  "recovers invalid DOCX image batches with per-image descriptions in the original document positions: %s",
+  async (batch) => {
+    const state = fixture();
+    if (batch instanceof Error) state.sendRequest.mockRejectedValueOnce(batch);
+    else state.sendRequest.mockResolvedValueOnce({ content: batch });
+    state.sendRequest
+      .mockResolvedValueOnce({ content: "First" })
+      .mockResolvedValueOnce({ content: "Second" });
+    const images = [1, 2].map((index) => ({
+      index,
+      placeholder: `[图片 ${index}]`,
+      mimeType: "image/png",
+      base64: "AQID",
+      estimatedBytes: 3,
+    }));
+    const result = await new DocxTranscriptionEngineCore({
+      ...state.ports,
+      parseDocx: async () => ({
+        text: "Before\n[图片 1]\nMiddle\n[图片 2]\nAfter",
+        html: "",
+        hasImages: true,
+        images,
+      }),
+    }).execute(context("document", "docx"));
+    expect(result.text).toBe(
+      "Before\n> **[图片 1 转写]**\n> First\nMiddle\n> **[图片 2 转写]**\n> Second\nAfter"
+    );
+    expect(state.sendRequest).toHaveBeenCalledTimes(3);
+  }
+);

@@ -18,6 +18,7 @@ import { useRichTextRendererStore } from "@/tools/rich-text-renderer/stores/stor
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 
 const logger = createModuleLogger("useTranslation");
 const errorHandler = createModuleErrorHandler("useTranslation");
@@ -105,6 +106,11 @@ export function useTranslation() {
       });
 
       const response = await sendRequest({
+        textResult: {
+          name: "translation",
+          field: "translation",
+          description: "按任务要求完成的译文正文，保留原文格式和需要保留的标签",
+        },
         profileId,
         modelId,
         messages: [{ role: "user", content: prompt }],
@@ -121,7 +127,11 @@ export function useTranslation() {
 
       return response.content;
     } catch (error) {
-      errorHandler.handle(error, { userMessage: "翻译失败，请检查配置或重试" });
+      if (abortSignal?.aborted) throw error;
+      errorHandler.handle(error, {
+        userMessage: "翻译失败",
+        formatDisplayMessage: () => formatLlmErrorMessage(error),
+      });
       throw error;
     }
   };

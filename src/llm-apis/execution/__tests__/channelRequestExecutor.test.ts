@@ -5,7 +5,10 @@ import type {
   MediaGenerationOptions,
   LlmResponse,
 } from "@/llm-apis/common";
-import { sendChannelRequest } from "../channelRequestExecutor";
+import {
+  getRequestOperation,
+  sendChannelRequest,
+} from "../channelRequestExecutor";
 
 function fixture() {
   const members: LlmProfile[] = ["primary", "backup"].map((id) => ({
@@ -65,6 +68,25 @@ function fixture() {
 const unavailable = () =>
   Object.assign(new Error("temporarily unavailable"), { status: 503 });
 describe("shared channel scheduling boundary", () => {
+  it("routes dedicated results through chat even on a model with media generation", () => {
+    const input = fixture();
+    input.members[0].models[0].capabilities = { imageGeneration: true };
+    expect(
+      getRequestOperation(
+        {
+          ...input.options,
+          profileId: "primary",
+          modelId: "primary-model",
+          textResult: {
+            name: "prompt",
+            field: "prompt",
+            description: "优化后的提示词",
+          },
+        },
+        input.members[0]
+      )
+    ).toBe("chat");
+  });
   it("dispatches physical model IDs with member policy and retains the logical identity", async () => {
     const input = fixture();
     const send = vi.fn(

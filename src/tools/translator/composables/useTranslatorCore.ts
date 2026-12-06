@@ -61,6 +61,11 @@ export function useTranslatorCore() {
       {
         profileId: channel.profileId,
         modelId: channel.modelId,
+        textResult: {
+          name: "translation",
+          field: "translation",
+          description: "按任务要求完成的译文正文，保留原文格式",
+        },
         messages: [{ role: "user", content: prompt }],
         inspectorContext: {
           toolName: "translator",

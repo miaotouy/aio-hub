@@ -325,6 +325,10 @@ export interface LlmRequestOptions {
       strict?: boolean;
     };
   };
+  /** Workbench result field; encoded and extracted after physical model selection. */
+  textResult?: import("./text-result").TextResultContract;
+  /** 专用 JSON 结果，非流式；调用方校验领域字段。 */
+  jsonResult?: import("./text-result").JsonResultContract;
   /** Chat orchestration owns this request's declarations and message replay. */
   managedNativeTools?:
     | "openai-chat-completions"

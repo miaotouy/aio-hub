@@ -25,7 +25,7 @@ import {
   getModelParams,
 } from "../../../shared/transcription/config";
 import {
-  cleanLlmOutput,
+  TRANSCRIPTION_TEXT_RESULT,
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
@@ -112,6 +112,8 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
       const response = await sendRequest({
         profileId,
         modelId,
+        textResult: TRANSCRIPTION_TEXT_RESULT,
+
         messages: [{ role: "user", content }],
         inspectorContext: {
           toolName: "transcription",
@@ -125,7 +127,7 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
         timeout: timeout * 1000,
         signal: ctx.signal,
       });
-      transcriptionText = cleanLlmOutput(response.content);
+      transcriptionText = response.content;
     }
     // 2. 如果模型不支持 PDF 但支持视觉，则将 PDF 转为图片
     else if (capabilities.vision) {
@@ -148,6 +150,8 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
         const response = await sendRequest({
           profileId,
           modelId,
+          textResult: TRANSCRIPTION_TEXT_RESULT,
+
           messages: [{ role: "user", content }],
           inspectorContext: {
             toolName: "transcription",
@@ -160,7 +164,7 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
           timeout: timeout * 1000,
           signal: ctx.signal,
         });
-        transcriptionText = cleanLlmOutput(response.content);
+        transcriptionText = response.content;
       } else {
         // 分批逻辑迁移
         const batchResults: string[] = [];
@@ -183,6 +187,8 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
           const response = await sendRequest({
             profileId,
             modelId,
+            textResult: TRANSCRIPTION_TEXT_RESULT,
+
             messages: [{ role: "user", content: batchContent }],
             inspectorContext: {
               toolName: "transcription",
@@ -196,7 +202,7 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
             signal: ctx.signal,
           });
           batchResults.push(
-            `## ${startLabel}-${endLabel}\n\n${cleanLlmOutput(response.content)}`
+            `## ${startLabel}-${endLabel}\n\n${response.content}`
           );
         }
         transcriptionText = batchResults.join("\n---\n\n");

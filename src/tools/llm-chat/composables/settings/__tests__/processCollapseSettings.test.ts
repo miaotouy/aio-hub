@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { createChatSettingsState } from "../chat-settings-state";
 import { normalizeChatSettings } from "../../../../../shared/chat/settings";
 
-it("defaults legacy settings to auto collapse and preserves disabling it through save, reload and unrelated updates", async () => {
+it("defaults missing layout preferences to continuous auto collapse and preserves disabling them through save and reload", async () => {
   let snapshot = {
     settings: normalizeChatSettings({ uiPreferences: { fontSize: 16 } }),
     revision: "initial",
@@ -20,16 +20,29 @@ it("defaults legacy settings to auto collapse and preserves disabling it through
     },
   });
   await chat.loadSettings();
-  expect(chat.settings.value.uiPreferences.autoCollapseTurnProcess).toBe(true);
+  expect(chat.settings.value.uiPreferences).toMatchObject({
+    autoCollapseTurnProcess: true,
+    bubbleLayout: { continuous: true },
+  });
   await chat.updateSettings({
-    uiPreferences: { autoCollapseTurnProcess: false },
+    uiPreferences: {
+      autoCollapseTurnProcess: false,
+      bubbleLayout: {
+        ...chat.settings.value.uiPreferences.bubbleLayout,
+        continuous: false,
+      },
+    },
   });
   await chat.updateSettings({ uiPreferences: { fontSize: 18 } });
   await chat.loadSettings(true);
   expect(chat.settings.value.uiPreferences).toMatchObject({
     autoCollapseTurnProcess: false,
+    bubbleLayout: { continuous: false },
     fontSize: 18,
   });
   await chat.resetSettings();
-  expect(chat.settings.value.uiPreferences.autoCollapseTurnProcess).toBe(true);
+  expect(chat.settings.value.uiPreferences).toMatchObject({
+    autoCollapseTurnProcess: true,
+    bubbleLayout: { continuous: true },
+  });
 });

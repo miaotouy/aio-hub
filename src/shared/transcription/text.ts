@@ -12,6 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { TextResultContract } from "../../llm-apis/text-result";
+
+export const TRANSCRIPTION_TEXT_RESULT: TextResultContract = {
+  name: "transcription_result",
+  field: "text",
+  description: "识别、转写或解析后的完整正文，保留任务要求的格式和换行",
+  allowEmpty: true,
+};
+
 /**
  * 清理错误信息，纯截断策略，保留开头的有用信息（错误类型、文件路径等）
  */

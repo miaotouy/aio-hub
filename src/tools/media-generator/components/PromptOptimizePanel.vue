@@ -19,6 +19,7 @@ import { computed, ref, watch, onUnmounted } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import { MEDIA_GENERATOR_TARGET_LANG_OPTIONS } from "../config";
 import { useLlmRequest } from "@/composables/useLlmRequest";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { parseModelCombo } from "@/utils/modelIdUtils";
@@ -192,14 +193,6 @@ const resetOptimizeDraft = () => {
   optimizeTargetLang.value = resolveDefaultTargetLang();
 };
 
-// 提取可读的失败原因，去掉上游响应体等冗长细节
-const resolveOptimizeErrorText = (error: unknown) => {
-  const raw = error instanceof Error ? error.message : String(error ?? "");
-  const bodyIndex = raw.search(/\s*[:：]\s*[[{]/);
-  const summary = bodyIndex > 0 ? raw.slice(0, bodyIndex) : raw;
-  return summary.trim() || "未知错误";
-};
-
 // 初始化优化配置：模型选择单独同步，避免面板内改动触发草稿重置
 watch(
   () => store.settings.promptOptimization?.modelCombo,
@@ -368,6 +361,11 @@ const handleOptimizePrompt = async () => {
 
     if (controller.signal.aborted) return;
     const response = await sendRequest({
+      textResult: {
+        name: "optimized_prompt",
+        field: "prompt",
+        description: "按任务要求优化或翻译后的完整提示词正文",
+      },
       signal: controller.signal,
       profileId,
       modelId,
@@ -401,8 +399,8 @@ const handleOptimizePrompt = async () => {
   } catch (error) {
     if (controller.signal.aborted) return;
     logger.error("提示词优化失败", error);
-    optimizeError.value = resolveOptimizeErrorText(error);
-    customMessage.error("提示词优化失败，请检查网络或模型配置");
+    optimizeError.value = formatLlmErrorMessage(error);
+    customMessage.error(`提示词优化失败：${optimizeError.value}`);
   } finally {
     requestController = undefined;
     isOptimizing.value = false;

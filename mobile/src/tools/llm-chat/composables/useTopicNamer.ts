@@ -11,6 +11,7 @@ import { parseSelectedModelValue } from "../utils/modelSelection";
 import { useSessionManager } from "./useSessionManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { parseTextResult } from "@shared/llm-apis/text-result";
 
 const logger = createModuleLogger("llm-chat/topic-namer");
 const errorHandler = createModuleErrorHandler("llm-chat/topic-namer");
@@ -122,7 +123,7 @@ export function useTopicNamer() {
         "要求：\n" +
         "1. 标题长度严格控制在 10 个字以内。\n" +
         "2. 不要包含任何标点符号、引号、前缀（如“标题：”）或解释性文字。\n" +
-        "3. 必须直接输出标题文本本身。";
+        '3. 返回 JSON 对象 {"title":"标题正文"}，对象仅包含 title 字符串字段。';
 
       const userPrompt = `请为以下对话生成标题：\n\n${contextText}`;
 
@@ -138,20 +139,24 @@ export function useTopicNamer() {
         stream: false,
       });
 
-      if (!response || !response.content) {
+      if (
+        !response ||
+        !response.content ||
+        response.refusal ||
+        ["length", "max_tokens", "content_filter", "incomplete"].includes(
+          response.finishReason ?? ""
+        )
+      ) {
         logger.warn("生成标题响应为空");
         return null;
       }
 
-      // 清洗生成的标题
-      let title = response.content.trim();
-      // 移除可能包含的引号
-      title = title.replace(/^["'“‘]+|["'”’]+$/g, "");
-      // 移除可能包含的“标题：”前缀
-      title = title.replace(/^(标题|Title)[:：\s]*/i, "");
-      title = title.trim();
-
-      if (!title) {
+      const title = parseTextResult(response.content, {
+        name: "topic_title",
+        field: "title",
+        description: "简短的会话标题",
+      }).trim();
+      if (/[\r\n]/.test(title) || Array.from(title).length > 10) {
         return null;
       }
 

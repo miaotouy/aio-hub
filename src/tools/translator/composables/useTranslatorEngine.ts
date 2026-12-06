@@ -15,6 +15,7 @@
 import { computed, ref, type Ref } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { getModelFamily } from "@/llm-apis/request-builder";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import type { LlmProfile } from "@/types/llm-profiles";
 import type {
   ChannelEstimation,
@@ -460,7 +461,7 @@ export function useTranslatorEngine(deps: EngineDeps) {
       const isAborted =
         controller.signal.aborted ||
         (error instanceof DOMException && error.name === "AbortError");
-      const message = error instanceof Error ? error.message : String(error);
+      const message = formatLlmErrorMessage(error);
 
       const current = findResult(channel.id);
       const partial = current?.content || "";
@@ -579,7 +580,7 @@ export function useTranslatorEngine(deps: EngineDeps) {
       const isAborted =
         controller.signal.aborted ||
         (error instanceof DOMException && error.name === "AbortError");
-      const message = error instanceof Error ? error.message : String(error);
+      const message = formatLlmErrorMessage(error);
       updateResult(channel.id, {
         status: isAborted ? "aborted" : "failed",
         error: isAborted ? undefined : message,

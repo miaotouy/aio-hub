@@ -13,6 +13,7 @@
 // limitations under the License.
 import type { Asset } from "../../../types/asset-management";
 import type { LlmMessageContent } from "../../../llm-apis/common";
+import { formatLlmErrorMessage } from "../../../llm-apis/error-diagnostics";
 import { parseModelCombo } from "../../../utils/modelIdUtils";
 import type {
   ITranscriptionEngine,
@@ -21,7 +22,7 @@ import type {
 } from "../../../shared/transcription/types";
 import { getModelParams } from "../../../shared/transcription/config";
 import {
-  cleanLlmOutput,
+  TRANSCRIPTION_TEXT_RESULT,
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
@@ -70,10 +71,10 @@ function parseBatchResponse(
     const startIdx = response.indexOf(startMarker);
 
     if (startIdx === -1) {
-      // 找不到围栏标记，尝试按顺序分配
-      descriptions.set(image.index, "");
-      continue;
+      throw new Error("批量图片描述缺少图片编号");
     }
+    if (response.indexOf(startMarker, startIdx + startMarker.length) !== -1)
+      throw new Error("批量图片描述包含重复图片编号");
 
     const contentStart = startIdx + startMarker.length;
 
@@ -82,10 +83,12 @@ function parseBatchResponse(
     if (i < images.length - 1) {
       const nextMarker = `---[图片 ${images[i + 1].index}]---`;
       const nextIdx = response.indexOf(nextMarker, contentStart);
-      if (nextIdx !== -1) endIdx = nextIdx;
+      if (nextIdx === -1) throw new Error("批量图片描述编号顺序错误");
+      endIdx = nextIdx;
     }
 
     const content = response.substring(contentStart, endIdx).trim();
+    if (!content) throw new Error("批量图片描述为空");
     descriptions.set(image.index, content);
   }
 
@@ -256,6 +259,8 @@ export class DocxTranscriptionEngineCore implements ITranscriptionEngine {
       const response = await options.sendRequest({
         profileId: options.profileId,
         modelId: options.modelId,
+        textResult: TRANSCRIPTION_TEXT_RESULT,
+
         messages: [{ role: "user", content }],
         stream: false,
         temperature: options.temperature,
@@ -264,10 +269,9 @@ export class DocxTranscriptionEngineCore implements ITranscriptionEngine {
         signal: options.signal,
       });
 
-      // 只对 LLM 输出做清理（移除思考链）
-      return cleanLlmOutput(response.content);
+      return response.content;
     } catch (error) {
-      return `[转写失败: ${error instanceof Error ? error.message : String(error)}]`;
+      return `[转写失败: ${formatLlmErrorMessage(error)}]`;
     }
   }
 
@@ -298,6 +302,8 @@ export class DocxTranscriptionEngineCore implements ITranscriptionEngine {
       const response = await options.sendRequest({
         profileId: options.profileId,
         modelId: options.modelId,
+        textResult: TRANSCRIPTION_TEXT_RESULT,
+
         messages: [{ role: "user", content }],
         stream: false,
         temperature: options.temperature,
@@ -307,9 +313,7 @@ export class DocxTranscriptionEngineCore implements ITranscriptionEngine {
         signal: options.signal,
       });
 
-      // 对 LLM 输出做清理（移除思考链），然后按围栏解析
-      const cleaned = cleanLlmOutput(response.content);
-      return parseBatchResponse(cleaned, images);
+      return parseBatchResponse(response.content, images);
     } catch (error) {
       // 批量失败时，回退到逐张请求
       const descriptions = new Map<number, string>();

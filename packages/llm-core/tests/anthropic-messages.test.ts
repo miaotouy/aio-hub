@@ -66,6 +66,86 @@ describe("Anthropic Messages provider adapter", () => {
     }
   );
 
+  it.each([
+    { model: "claude-opus-5-5", thinkingEnabled: false },
+    { model: "anthropic/claude-opus-5-5:latest" },
+    { model: "claude-sonnet-4-5", thinkingEnabled: true },
+    { model: "claude-sonnet-4-5", reasoningEffort: "high" },
+  ])(
+    "uses automatic client tools for $model with thinking=$thinkingEnabled",
+    (mode) => {
+      const request: LlmRequest = {
+        ...mode,
+        messages: [
+          { role: "user", content: "Call lookup to submit the result." },
+        ],
+        tools: [
+          {
+            type: "function",
+            function: { name: "lookup", parameters: { type: "object" } },
+          },
+        ],
+        parallelToolCalls: false,
+      };
+      for (const toolChoice of [
+        "required" as const,
+        { type: "function" as const, function: { name: "lookup" } },
+      ]) {
+        const body = buildAnthropicMessagesBody({ ...request, toolChoice });
+        expect(body.tool_choice).toEqual({
+          type: "auto",
+          disable_parallel_tool_use: true,
+        });
+        expect(body.tools).toEqual([
+          {
+            type: "custom",
+            name: "lookup",
+            input_schema: { type: "object" },
+          },
+        ]);
+        expect(body.messages).toEqual(request.messages);
+      }
+      expect(
+        buildAnthropicMessagesBody({ ...request, toolChoice: "none" })
+          .tool_choice
+      ).toEqual({ type: "none" });
+      expect(
+        buildAnthropicMessagesBody({
+          ...request,
+          extensions: {
+            tool_choice: {
+              type: "tool",
+              name: "lookup",
+              disable_parallel_tool_use: true,
+            },
+          },
+        }).tool_choice
+      ).toEqual({ type: "auto", disable_parallel_tool_use: true });
+    }
+  );
+
+  it("preserves forced selection for Claude requests with thinking disabled", () => {
+    const request: LlmRequest = {
+      model: "claude-sonnet-4-5",
+      messages: [],
+      thinkingEnabled: false,
+    };
+    expect(
+      buildAnthropicMessagesBody({
+        ...request,
+        toolChoice: { type: "function", function: { name: "lookup" } },
+      }).tool_choice
+    ).toEqual({
+      type: "tool",
+      name: "lookup",
+      disable_parallel_tool_use: false,
+    });
+    expect(
+      buildAnthropicMessagesBody({ ...request, toolChoice: "required" })
+        .tool_choice
+    ).toEqual({ type: "any", disable_parallel_tool_use: false });
+  });
+
   it("supports relative and absolute Messages endpoint overrides", () => {
     expect(
       buildAnthropicMessagesUrl({
@@ -189,8 +269,7 @@ describe("Anthropic Messages provider adapter", () => {
             },
           ],
           tool_choice: {
-            type: "tool",
-            name: "lookup",
+            type: "auto",
             disable_parallel_tool_use: true,
           },
           vendor_flag: true,

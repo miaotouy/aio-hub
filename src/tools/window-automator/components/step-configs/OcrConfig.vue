@@ -22,6 +22,7 @@
  * 执行时通过 toolRegistryManager.getRegistry('smart-ocr').runOcr 复用。
  */
 import { ref, watch } from "vue";
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { OcrStepParams, FlowStep, OcrEngineType } from "../../types";
 
 const props = defineProps<{
@@ -116,7 +117,7 @@ function defaultEngineConfig(
         modelId: "",
         prompt: "请识别图中文字并完整输出。",
         temperature: 0.2,
-        maxTokens: 1024,
+        maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
         concurrency: 1,
         delay: 0,
       };

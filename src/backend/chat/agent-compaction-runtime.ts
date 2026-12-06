@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
 import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { PipelineContext } from "../../shared/chat/pipeline/types";
@@ -449,7 +450,7 @@ export function createAgentCompactionRuntime({
         pipeline.agent.parameters?.maxCompletionTokens ??
           pipeline.agent.parameters?.maxTokens ??
           config?.summaryMaxTokens ??
-          4096
+          DEFAULT_MAX_OUTPUT_TOKENS
       );
       const limit = Math.min(
         usage.limit,

@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { describeLlmError, redactLlmErrorMessage } from "../error-diagnostics";
+import {
+  describeLlmError,
+  formatLlmErrorMessage,
+  redactLlmErrorMessage,
+} from "../error-diagnostics";
 import { LlmApiError, LlmProxyError } from "../errors";
 
 describe("model error presentation", () => {
@@ -108,6 +112,26 @@ describe("model error presentation", () => {
         "Bearer private-credential",
       ])
     ).toBe("账户 [已隐藏]");
+  });
+
+  it("keeps actionable network guidance and redacts credentials in workbench messages", () => {
+    const error = Object.assign(new Error("channel failed"), {
+      cause: Object.assign(new Error("connect failed"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+    expect(formatLlmErrorMessage(error)).toBe(describeLlmError(error).summary);
+    const credential = "sk-example-private-credential";
+    expect(
+      formatLlmErrorMessage(
+        new LlmApiError(
+          "API request failed",
+          403,
+          "Forbidden",
+          JSON.stringify({ error: { message: `Invalid Bearer ${credential}` } })
+        )
+      )
+    ).toBe("Invalid Bearer [已隐藏]（HTTP 403）");
   });
 
   it("keeps timeout phases and treats a bare AbortError as a failure until cancellation is confirmed", () => {

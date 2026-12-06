@@ -55,7 +55,10 @@ beforeEach(async () => {
               JSON.stringify({
                 choices: [
                   {
-                    message: { role: "assistant", content: text },
+                    message: {
+                      role: "assistant",
+                      content: JSON.stringify({ completion: text }),
+                    },
                     finish_reason: "stop",
                   },
                 ],

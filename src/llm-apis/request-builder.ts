@@ -1042,6 +1042,8 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "topLogprobs",
   "maxCompletionTokens",
   "responseFormat",
+  "textResult",
+  "jsonResult",
 
   // 工具调用相关
   "managedNativeTools",

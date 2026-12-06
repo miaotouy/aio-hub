@@ -182,6 +182,13 @@ export class ChatInputCompletionRuntime {
               modelId,
               signal,
               stream: false,
+              thinkingEnabled: false,
+              textResult: {
+                name: "input_completion",
+                field: "completion",
+                description: "在用户原文后直接追加的内容，沿用原文语言和格式",
+                allowEmpty: true,
+              },
               messages: [
                 {
                   role: "system",

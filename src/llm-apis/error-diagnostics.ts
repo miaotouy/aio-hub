@@ -10,6 +10,23 @@ export interface LlmErrorDiagnostic {
 }
 
 type ErrorRecord = Record<string, unknown>;
+export const llmResultErrorMessages = {
+  LLM_RESULT_INVALID:
+    "模型返回的结果格式无法读取，请重试；若持续失败，请更换支持工具调用或结构化输出的模型",
+  LLM_RESULT_EMPTY:
+    "模型未返回正文，请重试或调整任务要求；若启用了思考，请检查输出预算是否足够",
+  LLM_RESULT_TRUNCATED:
+    "模型输出已达到长度上限，结果未完成。请提高该功能的最大输出 Token，或减少单次处理内容后重试",
+  LLM_RESULT_REFUSED: "模型拒绝处理本次内容，请调整任务要求或更换模型后重试",
+  LLM_RESULT_FILTERED:
+    "模型服务的内容审核拦截了本次结果，请检查输入内容和任务要求后重试",
+  LLM_RESULT_INCOMPLETE:
+    "模型响应未完整结束，请重试；若持续发生，请检查渠道服务或更换模型",
+  LLM_RESULT_INCONSISTENT:
+    "模型最终结果与已接收内容不一致，请重新生成；若持续发生，请更换渠道或模型",
+  LLM_RESULT_CONFIGURATION:
+    "此功能的结果格式配置异常，请更新应用后重试；若仍失败，请反馈问题",
+} as const;
 const record = (value: unknown): ErrorRecord | undefined =>
   value !== null && typeof value === "object"
     ? (value as ErrorRecord)
@@ -136,6 +153,10 @@ export function describeLlmError(
   });
 
   if (options.cancelled) return result("CANCELLED", "已取消");
+  const resultCode = codes.find((code) =>
+    Object.prototype.hasOwnProperty.call(llmResultErrorMessages, code)
+  ) as keyof typeof llmResultErrorMessages | undefined;
+  if (resultCode) return result(resultCode, llmResultErrorMessages[resultCode]);
   // An HTTP error body can mention timeout/aborted without being a local cancellation.
   if (status !== undefined) {
     const proxyGenerated = values.some(
@@ -268,7 +289,7 @@ export function redactLlmErrorMessage(
   ].sort((a, b) => b.length - a.length);
   for (const value of values) message = message.split(value).join("[已隐藏]");
   return message
-    .replace(/\b(Bearer|Basic)\s+[^\s,"'<>]+/gi, "$1 [已隐藏]")
+    .replace(/\b(Bearer|Basic)\s+[^\s,"'<>（），。；：)]+/gi, "$1 [已隐藏]")
     .replace(
       /([?&](?:key|api[_-]?key|access[_-]?token|token|signature)=)[^\s&#"'<>]+/gi,
       "$1[已隐藏]"
@@ -277,4 +298,9 @@ export function redactLlmErrorMessage(
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ")
     .trim()
     .slice(0, 2000);
+}
+
+/** Short, actionable text for workbench errors; diagnostics retain the exception. */
+export function formatLlmErrorMessage(error: unknown): string {
+  return redactLlmErrorMessage(describeLlmError(error).summary);
 }

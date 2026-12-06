@@ -20,11 +20,9 @@ import {
   type AssetDescriptionResult,
 } from "../../shared/runtime/agent-asset-descriptions";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
+import { formatLlmErrorMessage } from "../../llm-apis/error-diagnostics";
 import { resolveTranscriptionModelIdentifier } from "../../shared/transcription/model-binding";
-import {
-  cleanLlmOutput,
-  detectModelRefusal,
-} from "../../shared/transcription/text";
+import { detectModelRefusal } from "../../shared/transcription/text";
 import { AssetDescriptionSettingsRepository } from "./asset-description-settings";
 import type { TranscriptionSettingsRepository } from "../transcription/settings";
 import {
@@ -305,6 +303,12 @@ export class AgentAssetDescriptions {
                 temperature: 0.2,
                 maxTokens: 1024,
                 thinkingEnabled: false,
+                textResult: {
+                  name: "asset_description",
+                  field: "description",
+                  description:
+                    "资产描述正文，按用户提示词描述资产，最多 120 字",
+                },
                 timeout: (config.timeout || 120) * 1000,
                 inspectorContext: {
                   toolName: "agent-manager",
@@ -341,9 +345,7 @@ export class AgentAssetDescriptions {
                 ],
               });
               context.signal.throwIfAborted();
-              const description = cleanLlmOutput(response.content)
-                .replace(/\s+/g, " ")
-                .trim();
+              const description = response.content.replace(/\s+/g, " ").trim();
               if (!description)
                 throw Error("模型返回了空描述，请重试或调整提示词");
               if (detectModelRefusal(description).isRefusal)
@@ -357,8 +359,7 @@ export class AgentAssetDescriptions {
             } catch (error) {
               if (context.signal.aborted) return;
               job.status = "failed";
-              job.error =
-                error instanceof Error ? error.message : "描述生成失败，请重试";
+              job.error = formatLlmErrorMessage(error);
             }
             publish();
           }

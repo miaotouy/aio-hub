@@ -15,6 +15,7 @@
 import type { LlmRequestOptions, LlmResponse } from "@/llm-apis/common";
 import type { ModelCapabilities } from "@/types/llm-profiles";
 import type { ChatMessageNode } from "./types/message";
+import { getStructuredOutputMode } from "../../llm-apis/text-result";
 
 /** 按用户发言分组，统计已有完整 AI 回复的对话轮次。 */
 export function countCompletedTopicTurns(
@@ -524,28 +525,7 @@ export function shouldUseTopicStructuredOutput(
 export function getTopicStructuredOutputMode(
   options: ShouldUseStructuredOutputOptions
 ): TopicStructuredOutputMode | null {
-  const profileType = options.profileType?.toLowerCase();
-  const modelProvider = options.modelProvider?.toLowerCase();
-  const modelId = options.modelId.toLowerCase();
-
-  if (profileType === "gemini" || profileType === "vertexai")
-    return "json_schema";
-  if (profileType === "openai-responses") return "json_schema";
-  if (profileType === "azure") return "json_schema";
-
-  if (profileType === "openai") {
-    if (
-      modelProvider === "openai" ||
-      modelId.startsWith("gpt-") ||
-      modelId.startsWith("o")
-    ) {
-      return "json_schema";
-    }
-  }
-
-  if (options.capabilities?.jsonOutput) return "json_object";
-
-  return null;
+  return getStructuredOutputMode(options);
 }
 
 export function isLikelyResponseFormatError(error: unknown): boolean {

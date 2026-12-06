@@ -31,6 +31,7 @@ export function getRequestOperation(
   if (options.transcriptionInput !== undefined) return "transcription";
   if (options.embeddingInput !== undefined) return "embedding";
   if (options.rerankQuery !== undefined) return "rerank";
+  if (options.textResult || options.jsonResult) return "chat";
   const media = (options as MediaGenerationOptions).mediaOperation;
   if (media)
     return media === "image" &&

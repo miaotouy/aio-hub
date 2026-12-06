@@ -87,7 +87,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     useNativeTextarea: false,
     bubbleLayout: {
       mode: "card",
-      continuous: false,
+      continuous: true,
       userAlign: "right",
       assistantAlign: "left",
       systemAlign: "center",
@@ -183,7 +183,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
       minCutHeight: 680,
     },
     imageOnlyMessagePlaceholder: true,
-    timeout: 60000, // 默认 60 秒
+    timeout: 180000, // 默认 180 秒，给长上下文和思考模型留出响应时间
     maxRetries: 2, // 默认重试 2 次
     toolReplyAutoRetry: true,
     retryInterval: 3000, // 默认重试间隔 3 秒

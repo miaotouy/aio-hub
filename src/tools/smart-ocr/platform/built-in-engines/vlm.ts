@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { ImageBlock } from "../../types";
 import type { OcrResult } from "../../../../shared/ocr/types";
 import type { OcrEngineConfig } from "../../../../shared/ocr/types";
@@ -78,7 +79,7 @@ export function useVlmEngine() {
     });
 
     logger.debug("VLM 引擎配置", {
-      maxTokens: config.maxTokens ?? 2000,
+      maxTokens: config.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       temperature: config.temperature ?? 0,
       promptLength: (config.prompt || "").length,
     });

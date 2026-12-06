@@ -26,7 +26,7 @@ import {
   getModelParams,
 } from "../../../shared/transcription/config";
 import {
-  cleanLlmOutput,
+  TRANSCRIPTION_TEXT_RESULT,
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
@@ -369,6 +369,8 @@ export class ImageTranscriptionEngineCore<
         const response = await sendRequest({
           profileId,
           modelId,
+          textResult: TRANSCRIPTION_TEXT_RESULT,
+
           messages: [{ role: "user", content }],
           inspectorContext: {
             toolName: "transcription",
@@ -383,7 +385,7 @@ export class ImageTranscriptionEngineCore<
         });
 
         if (response.content) {
-          batchTexts[i] = cleanLlmOutput(response.content);
+          batchTexts[i] = response.content;
         }
       };
 
@@ -422,6 +424,8 @@ export class ImageTranscriptionEngineCore<
       const response = await sendRequest({
         profileId,
         modelId,
+        textResult: TRANSCRIPTION_TEXT_RESULT,
+
         messages: [{ role: "user", content }],
         inspectorContext: {
           toolName: "transcription",
@@ -434,7 +438,7 @@ export class ImageTranscriptionEngineCore<
         timeout: timeout * 1000,
         signal: ctx.signal,
       });
-      transcriptionText = cleanLlmOutput(response.content);
+      transcriptionText = response.content;
     }
 
     const cleanedText = transcriptionText;

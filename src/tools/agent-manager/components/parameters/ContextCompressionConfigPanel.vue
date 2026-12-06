@@ -514,7 +514,8 @@ const handleSavePrompt = () => {
                     style="width: 100%"
                   />
                   <div class="form-helper">
-                    限制生成摘要的最大长度，防止内容被截断。
+                    摘要请求的输出预算，默认 32,768
+                    tokens，并受模型输出上限约束。长对话需要足够预算才能完整生成交接。
                   </div>
                 </el-form-item>
               </div>

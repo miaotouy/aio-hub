@@ -42,6 +42,7 @@ vi.mock("./useGitCommitterErrorHandler", () => ({
   errorHandler: {
     wrapAsync: (operation: () => Promise<unknown>) => operation(),
     error: reportError,
+    handle: reportError,
   },
 }));
 vi.mock("@/utils/configManager", () => ({

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import PromptOptimizePanel from "./PromptOptimizePanel.vue";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 
 const mocks = vi.hoisted(() => ({
   sendRequest: vi.fn(),
@@ -84,6 +85,21 @@ function button(label: string) {
 // Public request lifecycle: releasing a panel cancels work; editing the draft
 // while it is open changes the next request, and application stays explicit.
 describe("prompt optimization panel lifecycle", () => {
+  it("surfaces the classified failure in the panel and notification and keeps application disabled", async () => {
+    const error = Object.assign(new Error("internal channel wrapper"), {
+      code: "LLM_RESULT_TRUNCATED",
+    });
+    mocks.sendRequest.mockRejectedValue(error);
+    const panel = openPanel();
+    await button("开始优化").trigger("click");
+    await flushPromises();
+    const message = formatLlmErrorMessage(error);
+    expect(panel.text()).toContain(message);
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
+      `提示词优化失败：${message}`
+    );
+    expect(panel.emitted("apply")).toBeUndefined();
+  });
   it("aborts an in-flight request when the panel is released and keeps cancellation quiet", async () => {
     let signal: AbortSignal | undefined;
     mocks.sendRequest.mockImplementation((options) => {

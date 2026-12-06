@@ -1,5 +1,7 @@
 import { ref, type Ref } from "vue";
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { useLlmRequest } from "@/composables/useLlmRequest";
+import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import type { GitCommit } from "../types";
@@ -63,6 +65,12 @@ export function useGitAiInsights(modelCombo: Ref<string>) {
         profileId,
         modelId,
         _forceChatMode: true,
+        textResult: {
+          name: "git_insights",
+          field: "report",
+          description:
+            "根据提交数据完成的报告正文，保留标题、列表和 Markdown 格式",
+        },
         messages: [
           {
             role: "system",
@@ -76,8 +84,8 @@ export function useGitAiInsights(modelCombo: Ref<string>) {
         ],
         stream: false,
         temperature: 0.2,
-        maxTokens: 1800,
-        timeout: 120000,
+        maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        timeout: 180000,
         signal: requestController.signal,
         inspectorContext: {
           toolName: "git-analyzer",
@@ -96,8 +104,7 @@ export function useGitAiInsights(modelCombo: Ref<string>) {
         userMessage: "生成 Git 洞察失败",
         showToUser: false,
       });
-      error.value =
-        caught instanceof Error ? caught.message : "生成 Git 洞察失败";
+      error.value = formatLlmErrorMessage(caught);
       return false;
     } finally {
       if (controller === requestController) {

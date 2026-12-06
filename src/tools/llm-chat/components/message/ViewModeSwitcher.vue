@@ -43,7 +43,7 @@ const currentModeInfo = computed(() => {
     case "linear":
       return { label: "对话视图", icon: List };
     case "force-graph":
-      return { label: "高级树图视图", icon: Network };
+      return { label: "树图视图", icon: Network };
     default:
       return { label: "对话视图", icon: List };
   }
@@ -83,7 +83,7 @@ const handleSelect = (mode: "linear" | "force-graph") => {
           <ElIcon :size="16">
             <Network />
           </ElIcon>
-          <span>高级树图视图</span>
+          <span>树图视图</span>
         </ElDropdownItem>
       </ElDropdownMenu>
     </template>

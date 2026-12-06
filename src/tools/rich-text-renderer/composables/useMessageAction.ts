@@ -52,7 +52,14 @@ export function useMessageAction(
             : ctx.createBranch
               ? "从此处创建分支并发送"
               : "发送到当前分支";
-    return `${title}\n${item.label}\n${item.content.slice(0, 120)}${item.content.length > 120 ? "…" : ""}${item.action === "send" ? "\n发送时一并携带输入框草稿和附件" : ""}`;
+    return {
+      title,
+      preview: `${item.content.slice(0, 120)}${item.content.length > 120 ? "…" : ""}`,
+      note:
+        item.action === "send" && !ctx.readonly
+          ? "发送时一并携带输入框草稿和附件"
+          : undefined,
+    };
   });
   async function execute() {
     if (disabled.value) return;

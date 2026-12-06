@@ -84,14 +84,20 @@ const safeStyle = computed(() => {
 
 <template>
   <el-tooltip
-    :content="tooltipContent"
+    effect="light"
     placement="top"
     :show-after="300"
     :hide-after="100"
   >
-    <template #content
-      ><div class="action-tooltip">{{ tooltipContent }}</div></template
-    >
+    <template #content>
+      <div class="action-tooltip">
+        <div class="action-tooltip-title">{{ tooltipContent.title }}</div>
+        <div class="action-tooltip-preview">{{ tooltipContent.preview }}</div>
+        <div v-if="tooltipContent.note" class="action-tooltip-note">
+          {{ tooltipContent.note }}
+        </div>
+      </div>
+    </template>
     <button
       type="button"
       :class="[
@@ -127,9 +133,33 @@ const safeStyle = computed(() => {
 
 <style scoped>
 .action-tooltip {
-  white-space: pre-line;
-  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(340px, calc(100vw - 48px));
   overflow-wrap: anywhere;
+  white-space: normal;
+}
+.action-tooltip-title {
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.action-tooltip-preview {
+  padding: 8px 10px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.action-tooltip-note {
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.5;
 }
 .action-button {
   display: inline-flex;

@@ -4,6 +4,10 @@ import { getMessageText } from "@/shared/chat/content";
 import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import {
+  Tokenizer,
+  type TokenSourceRange,
+} from "@/tools/rich-text-renderer/parser/Tokenizer";
 import type {
   MessagePresentationGroup,
   MessagePresentationRow,
@@ -33,6 +37,45 @@ const liveNode = (node: ChatMessageNode) =>
   ["generating", "waiting", "queued"].includes(
     resolveMessageDisplayStatus(node) ?? ""
   );
+
+const processContentCache = new WeakMap<
+  ChatMessageNode,
+  { text: string; body: string; toolNames: string[] }
+>();
+/** Share the renderer's request boundaries, including code and escaped values. */
+function processContent(node: ChatMessageNode) {
+  const text = getMessageText(node);
+  const cached = processContentCache.get(node);
+  if (cached?.text === text) return cached;
+  const content = { text, body: text, toolNames: [] as string[] };
+  if (text.includes("<<<[TOOL_REQUEST]>>>")) {
+    const ranges: TokenSourceRange[] = [];
+    const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
+      text,
+      ranges
+    );
+    let cursor = 0;
+    const body: string[] = [];
+    tokens.forEach((token, index) => {
+      if (
+        token.type !== "vcp_tool" ||
+        token.isResult ||
+        !token.closed ||
+        token.fenceError ||
+        !token.tool_name.trim()
+      )
+        return;
+      const range = ranges[index];
+      body.push(text.slice(cursor, range.start));
+      cursor = range.end;
+      content.toolNames.push(token.tool_name.trim());
+    });
+    body.push(text.slice(cursor));
+    content.body = body.join("");
+  }
+  processContentCache.set(node, content);
+  return content;
+}
 
 function toolCalls(node: ChatMessageNode) {
   return (
@@ -75,12 +118,16 @@ export function silent(node: ChatMessageNode, foldToolFailures = false) {
   return (
     !exposed(node, foldToolFailures) &&
     (node.role === "tool" ||
-      (node.role === "assistant" && !getMessageText(node).trim()))
+      (node.role === "assistant" && !processContent(node).body.trim()))
   );
 }
 export function stepsTitle(nodes: ChatMessageNode[]) {
   const counts = new Map<string, number>();
+  const requests = new Map<string, number>();
   for (const node of nodes) {
+    if (node.role === "assistant" && !node.metadata?.toolCallsRequested?.length)
+      for (const name of processContent(node).toolNames)
+        requests.set(name, (requests.get(name) ?? 0) + 1);
     if (node.role !== "tool") continue;
     const calls = toolCalls(node);
     if (!calls.length)
@@ -90,6 +137,9 @@ export function stepsTitle(nodes: ChatMessageNode[]) {
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
+  // Text requests and their result nodes describe the same calls.
+  for (const [name, count] of requests)
+    counts.set(name, Math.max(count, counts.get(name) ?? 0));
   if (!counts.size) return "思考过程";
   const labels = [...counts]
     .slice(0, 3)
@@ -200,7 +250,8 @@ export function projectMessageProcesses(
     const tail = nodes[nodes.length - 1];
     const final =
       tail?.role === "assistant" &&
-      !!getMessageText(tail).trim() &&
+      !!processContent(tail).body.trim() &&
+      !processContent(tail).toolNames.length &&
       !tail.metadata?.toolCallsRequested?.length &&
       !tail.metadata?.hostedVcpBatches?.length
         ? tail
@@ -219,7 +270,9 @@ export function projectMessageProcesses(
       !process.length ||
       !nodes.some(
         (node) =>
-          node.role === "tool" || node.metadata?.toolCallsRequested?.length
+          node.role === "tool" ||
+          node.metadata?.toolCallsRequested?.length ||
+          (node.role === "assistant" && processContent(node).toolNames.length)
       )
     )
       return steps(nodes, groupId, active);
@@ -230,7 +283,8 @@ export function projectMessageProcesses(
     const last = nodes.indexOf(process[process.length - 1]);
     const hasCommentary =
       process.some(
-        (node) => node.role === "assistant" && !!getMessageText(node).trim()
+        (node) =>
+          node.role === "assistant" && !!processContent(node).body.trim()
       ) || nodes.slice(first, last + 1).some(outside);
     const id = `turn:${chain.runs[0].id}:${latest.id}:${nodes[0].id}`;
     const entry: MessageProcessSlot = {

@@ -97,6 +97,38 @@ function topology(p: ReturnType<typeof project>) {
 }
 
 describe("message process projection", () => {
+  it("uses text VCP calls as process steps and keeps a terminal request inside the process", () => {
+    const nodes = loop();
+    const requestText = `<<<[TOOL_REQUEST]>>>
+tool_name:「始」read「末」
+<<<[END_TOOL_REQUEST]>>>`;
+    nodes[1].content = textMessageParts(requestText);
+    delete nodes[1].metadata!.toolCallsRequested;
+    nodes[1].metadata!.vcpResponse = {
+      requestId: "vcp",
+      kind: "assistant",
+    } as any;
+    nodes[2].metadata!.vcpResponse = { requestId: "vcp", kind: "tool" } as any;
+    const p = project(nodes, [run(nodes)]);
+    expect(p.slots.map((s) => s.kind)).toEqual([
+      "message",
+      "process",
+      "message",
+    ]);
+    expect(p.slots[1]).toMatchObject({
+      bounded: true,
+      expanded: false,
+      members: nodes.slice(1, 3),
+    });
+    expect(project(nodes).slots[1].title).toBe("read");
+    const unfinished = nodes.slice(0, 2);
+    unfinished.push(node("next", "assistant", "a", requestText));
+    const pending = project(unfinished, [run(unfinished)]);
+    expect(pending.slots[1].members).toEqual(unfinished.slice(1));
+    topology(p);
+    topology(pending);
+  });
+
   it("keeps a single answer with reasoning in its existing message and leaves noncompact layouts flat", () => {
     const nodes = loop();
     const answer = nodes[3];

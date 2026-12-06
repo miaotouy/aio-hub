@@ -84,7 +84,7 @@ const statistics = computed(() => {
       usage.promptTokens,
       `输入：${exactNumber(usage.promptTokens)} tokens；${totalDescription}`
     );
-    if (details?.cachedTokens !== undefined) {
+    if (details?.cachedTokens !== undefined && details.cachedTokens > 0) {
       addCount(
         "cache-read",
         Database,
@@ -92,7 +92,7 @@ const statistics = computed(() => {
         `缓存读取：${exactNumber(details.cachedTokens)} tokens（计入输入）`
       );
     }
-    if (details?.cacheWriteTokens !== undefined) {
+    if (details?.cacheWriteTokens !== undefined && details.cacheWriteTokens > 0) {
       const creationDetails = [
         details.cacheWrite5mTokens !== undefined
           ? `5 分钟：${exactNumber(details.cacheWrite5mTokens)} tokens`

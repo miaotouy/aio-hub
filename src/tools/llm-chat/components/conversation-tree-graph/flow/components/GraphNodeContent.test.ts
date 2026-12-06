@@ -86,9 +86,7 @@ it("updates status, diagnostics and shared statistics without replacing graph da
   await wrapper.vm.$nextTick();
   expect(wrapper.get('[role="status"]').text()).toBe("异常回复");
   expect(wrapper.get(".error-text").text()).toContain("回复缺少正文");
-  expect(
-    wrapper.get('[data-stat="cache-read"]').attributes("aria-label")
-  ).toContain("0 tokens");
+  expect(wrapper.find('[data-stat="cache-read"]').exists()).toBe(false);
   expect(
     wrapper.get('[data-stat="latency"]').attributes("aria-label")
   ).toContain("100ms");

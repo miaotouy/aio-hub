@@ -77,24 +77,29 @@ it("keeps cache reads and writes beside input and exposes exact usage behind com
   });
 });
 
-it("distinguishes reported zero cache usage from an unreported cache field", async () => {
-  const usage = { promptTokens: 10, completionTokens: 2, totalTokens: 12 };
-  const { view, message } = render({ usage });
-  expect(view.findAll('[data-meta-type="token"]')).toHaveLength(2);
-  await view.setProps({
-    message: {
-      ...message,
-      metadata: {
-        usage: {
-          ...usage,
-          promptTokensDetails: { cachedTokens: 0, cacheWriteTokens: 0 },
-        },
+it.each([
+  { cachedTokens: undefined, cacheWriteTokens: undefined, visible: [] },
+  { cachedTokens: 0, cacheWriteTokens: 0, visible: [] },
+  { cachedTokens: 128, cacheWriteTokens: 0, visible: ["cache-read"] },
+  { cachedTokens: 0, cacheWriteTokens: 64, visible: ["cache-write"] },
+])(
+  "shows only positive cache usage: $cachedTokens read, $cacheWriteTokens written",
+  ({ cachedTokens, cacheWriteTokens, visible }) => {
+    const { view } = render({
+      usage: {
+        promptTokens: 256,
+        completionTokens: 2,
+        totalTokens: 258,
+        promptTokensDetails: { cachedTokens, cacheWriteTokens },
       },
-    },
-  });
-  expect(view.get('[data-stat="cache-read"]').text()).toBe("0");
-  expect(view.get('[data-stat="cache-write"]').text()).toBe("0");
-});
+    });
+    expect(
+      view
+        .findAll('[data-meta-type="token"]')
+        .map((item) => item.attributes("data-stat"))
+    ).toEqual(["input", ...visible, "output"]);
+  }
+);
 
 it("preserves local message counts and the completed-response performance boundary", async () => {
   const { view, message: userMessage } = render({ contentTokens: 262 }, "user");

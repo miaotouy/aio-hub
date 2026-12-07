@@ -20,7 +20,10 @@ import type { TokenInputPreparationPorts } from "./context-utils/token-input-run
 import type { LlmMessage } from "../../llm-apis/types";
 import type { ContextCompressionConfig } from "../../shared/chat/llm";
 
-function fixture(compression: ContextCompressionConfig = {}) {
+function fixture(
+  compression: ContextCompressionConfig = {},
+  contextLength: number | null = 10000
+) {
   const controller = new AbortController();
   const node = (
     id: string,
@@ -95,7 +98,7 @@ function fixture(compression: ContextCompressionConfig = {}) {
           {
             id: "model",
             capabilities: { vision: true },
-            tokenLimits: { contextLength: 10000 },
+            tokenLimits: { contextLength: contextLength ?? undefined },
           },
         ],
       },
@@ -159,8 +162,25 @@ function fixture(compression: ContextCompressionConfig = {}) {
     claimUserHandoff,
     resolveAttachmentsBatch,
     calculateMessageTokens,
+    pipeline: options.pipeline,
   };
 }
+
+it("keeps the input budget when the model's total context length is unknown", async () => {
+  const state = fixture({}, null);
+  delete state.pipeline.agent.parameters!.maxTokens;
+  delete state.pipeline.agent.parameters!.contextCompression!.summaryMaxTokens;
+  state.params.splitVcpResponses = true;
+  await state.runtime.beforeLimit(state.params)(state.context, {
+    tokens: 6000,
+    limit: 32000,
+  });
+  expect(state.sendSummary).not.toHaveBeenCalled();
+  expect(state.context.sharedData.get("compactionBudget")).toMatchObject({
+    limit: 32000,
+    threshold: 27200,
+  });
+});
 
 it.each([
   {

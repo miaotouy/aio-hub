@@ -454,7 +454,10 @@ export function createAgentCompactionRuntime({
       );
       const limit = Math.min(
         usage.limit,
-        Math.max(1, (model?.tokenLimits?.contextLength ?? usage.limit) - output)
+        // Without a known total context window, usage.limit is an input-only budget.
+        model?.tokenLimits?.contextLength
+          ? Math.max(1, model.tokenLimits.contextLength - output)
+          : usage.limit
       );
       const threshold = resolveCompressionTokenThreshold(config, usage.limit);
       const hard = Math.min(
@@ -549,7 +552,10 @@ export function createAgentCompactionRuntime({
           );
         }
       );
-      if (summary) throw new ContextCompacted(summary.id);
+      if (summary) {
+        managed = true;
+        throw new ContextCompacted(summary.id);
+      }
     };
 
   return {

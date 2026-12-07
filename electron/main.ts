@@ -900,7 +900,7 @@ async function createWindow(
     height: positive(options.height, 800),
     minWidth: positive(options.minWidth, 600),
     minHeight: positive(options.minHeight, 400),
-    title: typeof options.title === "string" ? options.title : "AIO Hub",
+    title: typeof options.title === "string" ? options.title : devOrigin ? "AIO Hub (Dev)" : "AIO Hub",
     frame: options.decorations === true,
     show: false,
     backgroundColor: options.transparent === true ? "#00000000" : "#191919",
@@ -922,6 +922,10 @@ async function createWindow(
       ],
     },
   });
+  if (devOrigin && label === "main") {
+    // Keep the dev marker when the renderer loads its default HTML title.
+    win.on("page-title-updated", (event) => event.preventDefault());
+  }
   installDevToolsShortcuts(win.webContents);
   windows.set(label, win);
   windowDecorations.set(win, options.decorations === true);

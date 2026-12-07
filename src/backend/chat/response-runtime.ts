@@ -139,6 +139,11 @@ export class ChatResponseRuntime {
       ) => {
         if (!signal.aborted) handler.handleMessagePart(...args);
       },
+      handleStreamUsage: (
+        ...args: Parameters<typeof handler.handleStreamUsage>
+      ) => {
+        if (!signal.aborted) handler.handleStreamUsage(...args);
+      },
       async finalizeNode(...args: Parameters<typeof handler.finalizeNode>) {
         signal.throwIfAborted();
         return handler.finalizeNode(...args);

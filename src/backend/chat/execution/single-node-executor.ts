@@ -17,7 +17,11 @@ import {
   collectMediaReferenceIds,
   isAgentImageDelivery,
 } from "../image-references";
-import type { MessagePartEvent } from "@aiohub/llm-core";
+import {
+  mergeTokenUsage,
+  type MessagePartEvent,
+  type TokenUsage,
+} from "@aiohub/llm-core";
 import type { SnapshotEpoch } from "../../../shared/chat/types/requestSnapshot";
 import type {
   LlmMessage,
@@ -96,6 +100,12 @@ export interface SingleNodeExecutionPorts {
   ): Promise<LlmResponse>;
   publishStreamMetadata?(): void;
   reportVcpInputTokens?(count: number): void;
+  handleStreamUsage?(
+    session: ChatSessionDetail,
+    nodeId: string,
+    usage: TokenUsage,
+    incomplete?: boolean
+  ): void;
   handleStreamUpdate(
     session: ChatSessionDetail,
     nodeId: string,
@@ -586,6 +596,8 @@ export async function executeSingleNode(
     node: ChatMessageNode
   ) => {
     ports.completeStreamSegment(session, node.id, segment.kind === "assistant");
+    if (segment.usage && !segment.usage.isLocalEstimated)
+      ports.handleStreamUsage?.(session, node.id, segment.usage, false);
     if (segment.kind === "assistant") updateSegmentUsage(segment, node);
   };
 
@@ -741,6 +753,8 @@ export async function executeSingleNode(
           }
         : {}),
     };
+    if (segment.kind === "assistant" && segment.usage)
+      ports.handleStreamUsage?.(session, node.id, segment.usage);
     // The first checkpoint must already identify the upstream segment.
     if (newSegment) params.onResponseNode?.(node);
     hosted?.push(
@@ -814,6 +828,7 @@ export async function executeSingleNode(
       try {
         throwIfCancelled();
         activeAttempt = attempt;
+        let liveUsage: TokenUsage | undefined;
         const request: LlmRequestOptions = {
           profileId: agentConfig.profileId,
           modelId: agentConfig.modelId,
@@ -825,6 +840,10 @@ export async function executeSingleNode(
             purpose: "chat",
           },
           ...effectiveParams,
+          streamOptions: {
+            ...effectiveParams.streamOptions,
+            includeUsage: effectiveParams.streamOptions?.includeUsage ?? true,
+          },
           hostedVcpCalls: !!hosted,
           managedNativeTools: params.nativeTools?.adapterId,
           omitNativeToolParameters:
@@ -837,6 +856,33 @@ export async function executeSingleNode(
           }),
           continuation: isContinuation ? continuationSettings : undefined,
           requestCapture: snapshotRecorder?.capture,
+          transportObserver: {
+            onRequest: () => {
+              if (!canUpdate()) return;
+              if (liveUsage) {
+                const metadata = assistantNode.metadata;
+                if (metadata) {
+                  delete metadata.usage;
+                  delete metadata.providerUsage;
+                  delete metadata.usageIncomplete;
+                  delete metadata.contentTokens;
+                }
+              }
+              liveUsage = undefined;
+            },
+            onUsage: ({ usage }) => {
+              if (
+                !canUpdate() ||
+                segmenter ||
+                usage.isLocalEstimated ||
+                usage.providerUsageStatus === "missing"
+              )
+                return;
+              liveUsage = mergeTokenUsage(liveUsage, usage);
+              if (liveUsage)
+                ports.handleStreamUsage?.(session, assistantNode.id, liveUsage);
+            },
+          },
           ...(splitVcpResponses || hosted || reportVcpInputTokens
             ? {
                 ...((splitVcpResponses || reportVcpInputTokens) && {

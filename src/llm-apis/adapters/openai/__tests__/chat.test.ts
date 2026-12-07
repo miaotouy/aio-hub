@@ -961,6 +961,32 @@ describe("OpenAI Adapter - Chat", () => {
       "API Error"
     );
   });
+  it.each([undefined, true, false])(
+    "requests usage by default and respects includeUsage=%s",
+    async (includeUsage) => {
+      vi.mocked(fetchWithTimeout).mockResolvedValue(
+        new Response("data: [DONE]\n\n", {
+          headers: { "Content-Type": "text/event-stream" },
+        })
+      );
+      await callOpenAiChatApi(mockProfile, {
+        profileId: "test-profile",
+        modelId: "gpt-4",
+        messages: [],
+        stream: true,
+        streamOptions:
+          includeUsage === undefined ? undefined : { includeUsage },
+        onStream: () => {},
+      });
+      const body = JSON.parse(
+        vi.mocked(fetchWithTimeout).mock.calls[0][1]!.body as string
+      );
+      expect(body.stream_options).toEqual({
+        include_usage: includeUsage ?? true,
+      });
+    }
+  );
+
   it("requests streaming usage and forwards intermediate response chunks to the caller", async () => {
     const onResponseChunk = vi.fn();
     const wire = [

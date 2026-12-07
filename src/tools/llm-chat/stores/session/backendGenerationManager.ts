@@ -29,6 +29,7 @@ import type {
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { redactText } from "@/services/agent-control/redact";
+import { deepEqual } from "@/utils/sync-helpers";
 const logger = createModuleLogger("llm-chat/backend-generation");
 const errors = createModuleErrorHandler("llm-chat/backend-generation");
 export function createBackendGenerationManager(state: {
@@ -132,6 +133,26 @@ export function createBackendGenerationManager(state: {
     preparation: (run, message) => {
       if (message && generationIsActive(run)) preparation.set(run.id, message);
       else preparation.delete(run.id);
+    },
+    usage: (run, updates) => {
+      const nodes = sessionNodes(run.sessionId);
+      for (const update of updates ?? []) {
+        const node = nodes?.[update.nodeId];
+        if (!node) continue;
+        if (
+          node.metadata?.usageIncomplete === update.incomplete &&
+          deepEqual(node.metadata.providerUsage, update.providerUsage)
+        )
+          continue;
+        node.metadata = {
+          ...node.metadata,
+          usage: update.providerUsage,
+          providerUsage: update.providerUsage,
+          estimatedUsage: undefined,
+          usageIncomplete: update.incomplete,
+          contentTokens: update.providerUsage.completionTokens,
+        };
+      }
     },
     async project(run, output, signal) {
       signal.throwIfAborted();

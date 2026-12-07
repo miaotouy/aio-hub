@@ -655,7 +655,12 @@ export class ChatSingleNodeRuntime {
                         ...(handoff && {
                           transportObserver: {
                             ...handoff?.observer,
+                            onRequest: (event) => {
+                              request.transportObserver?.onRequest?.(event);
+                              handoff.observer.onRequest?.(event);
+                            },
                             onUsage: (event) => {
+                              request.transportObserver?.onUsage?.(event);
                               if (event.usage.promptTokens > 0) {
                                 observedInput = event.usage.promptTokens;
                                 observedGrowth =
@@ -718,6 +723,7 @@ export class ChatSingleNodeRuntime {
             },
             getVcpMediaResults: () => [...vcpMedia.values()],
             reportVcpInputTokens: owner.reportVcpInputTokens,
+            handleStreamUsage: response.handleStreamUsage,
             handleStreamUpdate: (session, id, chunk, reasoning) => {
               registerNode(id);
               streamed.add(id);

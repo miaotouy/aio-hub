@@ -689,6 +689,18 @@ export class ChatGenerationSessionRuntime {
       read.preparation = lane.preparation;
     if (lane && !lane.ending && lane.vcpInputTokens !== undefined)
       read.vcpInputTokens = lane.vcpInputTokens;
+    if (lane && !lane.ending) {
+      read.usage = read.snapshot.nodeIds.flatMap((nodeId) => {
+        const metadata = lane.session.nodes[nodeId]?.metadata;
+        return metadata?.providerUsage && metadata.usageIncomplete === true
+          ? [{
+              nodeId,
+              providerUsage: structuredClone(metadata.providerUsage),
+              incomplete: true,
+            }]
+          : [];
+      });
+    }
     return read;
   }
   async setSilent(id: string, isSilent: boolean) {

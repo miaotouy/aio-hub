@@ -136,6 +136,12 @@ export interface ChatGenerationRead {
   preparation?: string;
   /** Latest provider-reported input count during a live VCP request. */
   vcpInputTokens?: number;
+  /** Live reports read from the generation owner; checkpoints persist the same metadata. */
+  usage?: Array<{
+    nodeId: string;
+    providerUsage: import("@aiohub/llm-core").TokenUsage;
+    incomplete: boolean;
+  }>;
   events: ChatGenerationEvent[];
   cursor: ChatGenerationCursor;
   reconcile: boolean;

@@ -683,7 +683,7 @@ export function filterParametersByCapabilities(
   filtered.stream = options.stream;
   filtered.onStream = options.onStream;
   filtered.onResponseChunk = options.onResponseChunk;
-  if (options.onResponseChunk) filtered.streamOptions = options.streamOptions;
+  filtered.streamOptions = options.streamOptions;
   filtered.onReasoningStream = options.onReasoningStream;
   filtered.onMessagePart = options.onMessagePart;
   filtered.signal = options.signal;

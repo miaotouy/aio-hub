@@ -71,19 +71,36 @@ const statistics = computed(() => {
   }
 
   if (preferences.showTokenCount && usage) {
+    const usageNote = metadata?.usageIncomplete
+      ? "；已收到的用量，统计尚未完整"
+      : usage.providerUsageStatus === "partial"
+        ? "；接口仅报告了部分用量"
+        : "";
     const output = contentTokens ?? usage.completionTokens;
     const total =
       contentTokens !== undefined
         ? usage.promptTokens + contentTokens
         : usage.totalTokens;
-    const totalDescription = `Token 总计：${exactNumber(total)}`;
+    const totalDescription = `Token 总计：${exactNumber(total)}${usageNote}`;
     const details = usage.promptTokensDetails;
-    addCount(
-      "input",
-      ArrowUpToLine,
-      usage.promptTokens,
-      `输入：${exactNumber(usage.promptTokens)} tokens；${totalDescription}`
-    );
+    const reported = Object.keys(usage.reportedUsageFields ?? {});
+    const hasInput =
+      usage.providerUsageStatus !== "partial" ||
+      reported.some((key) =>
+        /^(prompt_tokens|input_tokens|promptTokenCount)$/.test(key)
+      );
+    const hasOutput =
+      usage.providerUsageStatus !== "partial" ||
+      reported.some((key) =>
+        /^(completion_tokens|output_tokens|candidatesTokenCount)$/.test(key)
+      );
+    if (hasInput)
+      addCount(
+        "input",
+        ArrowUpToLine,
+        usage.promptTokens,
+        `输入：${exactNumber(usage.promptTokens)} tokens；${totalDescription}`
+      );
     if (details?.cachedTokens !== undefined && details.cachedTokens > 0) {
       addCount(
         "cache-read",
@@ -111,12 +128,24 @@ const statistics = computed(() => {
         ].join("；")
       );
     }
-    addCount(
-      "output",
-      ArrowDownToLine,
-      output,
-      `输出：${exactNumber(output)} tokens；${totalDescription}`
-    );
+    if (hasOutput)
+      addCount(
+        "output",
+        ArrowDownToLine,
+        output,
+        `输出：${exactNumber(output)} tokens；${totalDescription}`
+      );
+    if (metadata?.usageIncomplete) {
+      stats.push({
+        id: "usage-status",
+        type: "token",
+        icon: Timer,
+        value: ["waiting", "generating"].includes(props.message.status)
+          ? "统计中"
+          : "部分用量",
+        description: "显示接口已报告的累计用量，完整用量以响应结束时的报告为准",
+      });
+    }
   } else if (preferences.showTokenCount && contentTokens !== undefined) {
     addCount(
       "content",

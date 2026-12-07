@@ -101,6 +101,33 @@ it.each([
   }
 );
 
+it("updates live counts, hides unreported output and clears the incomplete indicator on finalization", async () => {
+  const { view, message } = render({
+    usageIncomplete: true,
+    usage: {
+      promptTokens: 100,
+      completionTokens: 0,
+      totalTokens: 100,
+      providerUsageStatus: "partial",
+      reportedUsageFields: { prompt_tokens: 100 },
+    },
+  });
+  expect(view.get('[data-stat="input"]').text()).toBe("100");
+  expect(view.find('[data-stat="output"]').exists()).toBe(false);
+  expect(view.find('[data-stat="usage-status"]').exists()).toBe(true);
+  await view.setProps({
+    message: {
+      ...message,
+      metadata: {
+        usageIncomplete: false,
+        usage: { promptTokens: 100, completionTokens: 15, totalTokens: 115 },
+      },
+    },
+  });
+  expect(view.get('[data-stat="output"]').text()).toBe("15");
+  expect(view.find('[data-stat="usage-status"]').exists()).toBe(false);
+});
+
 it("preserves local message counts and the completed-response performance boundary", async () => {
   const { view, message: userMessage } = render({ contentTokens: 262 }, "user");
   expect(view.get('[data-stat="content"]').text()).toBe("262");

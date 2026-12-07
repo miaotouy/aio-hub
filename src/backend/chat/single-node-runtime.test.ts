@@ -3532,6 +3532,95 @@ async function recoverySettings(
     })
   );
 }
+it.each(["completed", "cancelled", "error"] as const)(
+  "publishes cumulative streaming usage before completion and retains it on %s",
+  async (ending) => {
+    await recoverySettings(false, { enableIncrementalSave: false });
+    const started = deferred<void>();
+    const advance = deferred<void>();
+    const updated = deferred<void>();
+    const finish = deferred<void>();
+    const usageFrame = (usage: object) =>
+      `data: ${JSON.stringify({ choices: [], usage })}\n\n`;
+    frames = async function* (options) {
+      yield usageFrame({ prompt_tokens: 100 });
+      started.resolve();
+      await advance.promise;
+      yield frame("usage", { content: "partial answer" });
+      yield usageFrame({ completion_tokens: 8 });
+      yield usageFrame({ completion_tokens: 13 });
+      updated.resolve();
+      await Promise.race([
+        finish.promise,
+        new Promise<void>((resolve) =>
+          options.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
+          })
+        ),
+      ]);
+      if (options.signal?.aborted) return;
+      if (ending === "error") throw new Error("connection interrupted");
+      yield usageFrame({ completion_tokens: 15 });
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    try {
+      await started.promise;
+      const first = await generations.read(receipt.id);
+      expect(first.usage).toMatchObject([
+        {
+          nodeId: receipt.assistantNodeId,
+          incomplete: true,
+          providerUsage: {
+            promptTokens: 100,
+            completionTokens: 0,
+            providerUsageStatus: "partial",
+          },
+        },
+      ]);
+      expect(requests[0].body).toMatchObject({
+        value: { stream_options: { include_usage: true } },
+      });
+      advance.resolve();
+      await updated.promise;
+      const latest = await generations.read(receipt.id, first.cursor);
+      expect(latest.usage).toMatchObject([
+        {
+          incomplete: true,
+          providerUsage: {
+            promptTokens: 100,
+            completionTokens: 13,
+            totalTokens: 113,
+            providerUsageStatus: "reported",
+          },
+        },
+      ]);
+      if (ending === "cancelled") await generations.cancel(receipt.id);
+      else finish.resolve();
+      await expect
+        .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+        .toBe(ending);
+      const saved = (await runtime.backend!.sessions.get("session"))!;
+      expect(saved.detail.nodes[receipt.assistantNodeId]).toMatchObject({
+        content: [{ type: "text", text: "partial answer" }],
+        metadata: {
+          usageIncomplete: ending !== "completed",
+          providerUsage: {
+            promptTokens: 100,
+            completionTokens: ending === "completed" ? 15 : 13,
+          },
+          usage: {
+            promptTokens: 100,
+            completionTokens: ending === "completed" ? 15 : 13,
+          },
+        },
+      });
+    } finally {
+      advance.resolve();
+      finish.resolve();
+    }
+  }
+);
 async function hostedRecoveryProfile(split: boolean) {
   await recoverySettings(split);
   const config = await runtime.configuration!.load();

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { MessagePart, MessagePartEvent } from "@aiohub/llm-core";
+import type { MessagePart, MessagePartEvent, TokenUsage } from "@aiohub/llm-core";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
 import type { ChatGenerationPartUpdate } from "../../../shared/runtime/chat-generation";
 import {
@@ -377,6 +377,30 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     });
   };
 
+  const handleStreamUsage = (
+    session: ChatSessionDetail,
+    nodeId: string,
+    usage: TokenUsage,
+    incomplete = true
+  ): void => {
+    const node = session.nodes[nodeId];
+    if (
+      signal.aborted ||
+      !node ||
+      usage.isLocalEstimated ||
+      usage.providerUsageStatus === "missing"
+    )
+      return;
+    node.metadata = {
+      ...node.metadata,
+      usage: structuredClone(usage),
+      providerUsage: structuredClone(usage),
+      estimatedUsage: undefined,
+      usageIncomplete: incomplete,
+      contentTokens: usage.completionTokens,
+    };
+  };
+
   /**
    * 检查并修复 API 返回的 usage 信息
    * 如果 usage 不可靠（全为 0 但有内容），则使用本地计算
@@ -724,6 +748,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     finalNode.metadata = {
       ...finalNode.metadata,
       usage: response.usage,
+      usageIncomplete: false,
       providerUsage: response.providerUsage,
       estimatedUsage: response.estimatedUsage,
       channelExecution: response.channelExecution,
@@ -879,6 +904,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       lastPersistTimeMap.clear();
     },
     handleStreamUpdate,
+    handleStreamUsage,
     handleMessagePart,
     flushStreamBuffers,
     completeStreamSegment,

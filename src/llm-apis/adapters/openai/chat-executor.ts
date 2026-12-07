@@ -200,18 +200,19 @@ function buildCoreRequest(
     deepSeek && Array.isArray(effectiveTools) && effectiveTools.length
       ? { profileId: profile.id, modelId: options.modelId }
       : undefined;
+  const stream = Boolean(
+    options.stream &&
+      (options.onMessagePart ||
+        options.onStream ||
+        options.onReasoningStream ||
+        options.onResponseChunk)
+  );
   return {
     model: options.modelId,
     messages: (options.messages ?? []).map((message) =>
       toCoreMessage(message, reasoningTarget)
     ),
-    stream: Boolean(
-      options.stream &&
-      (options.onMessagePart ||
-        options.onStream ||
-        options.onReasoningStream ||
-        options.onResponseChunk)
-    ),
+    stream,
     maxTokens: options.maxTokens,
     maxCompletionTokens: options.maxCompletionTokens,
     temperature: options.temperature,
@@ -255,8 +256,8 @@ function buildCoreRequest(
       (options.webSearchEnabled
         ? { search_context_size: "medium" }
         : undefined),
-    streamOptions: options.streamOptions
-      ? toJsonValue({ include_usage: options.streamOptions.includeUsage })
+    streamOptions: stream
+      ? { include_usage: options.streamOptions?.includeUsage ?? true }
       : undefined,
     captureResponseChunks: !!options.onResponseChunk,
     hostedVcpCalls: options.hostedVcpCalls,

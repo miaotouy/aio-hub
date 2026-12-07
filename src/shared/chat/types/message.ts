@@ -274,6 +274,8 @@ export interface ChatMessageNode {
    */
   metadata?: {
     providerUsage?: import("@aiohub/llm-core").TokenUsage;
+    /** Latest cumulative report; true until this model response finishes. */
+    usageIncomplete?: boolean;
     estimatedUsage?: import("@aiohub/llm-core").TokenUsage;
     channelExecution?: import("@aiohub/llm-core").ChannelExecution;
     channelAttempts?: import("@aiohub/llm-core").ChannelAttempt[];

@@ -73,6 +73,7 @@ function fixture() {
     ownership: vi.fn(),
     vcpInputTokens: vi.fn(),
     preparation: vi.fn(),
+    usage: vi.fn(),
     project: vi.fn(
       async (_run: ChatGenerationSnapshot, _output: GenerationOutput[]) => {}
     ),
@@ -86,6 +87,35 @@ function fixture() {
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.stop();
   vi.useRealTimers();
+});
+it("projects fresh usage when a stream reports counts without changing its text revision", async () => {
+  const { client, ports, observer } = fixture();
+  const usage = (completionTokens: number) => [
+    {
+      nodeId: "assistant",
+      providerUsage: {
+        promptTokens: 100,
+        completionTokens,
+        totalTokens: 100 + completionTokens,
+      },
+      incomplete: true,
+    },
+  ];
+  client.read
+    .mockResolvedValueOnce(read("running", { usage: usage(2) }))
+    .mockResolvedValueOnce(
+      read("running", {
+        reconcile: false,
+        projection: undefined,
+        usage: usage(5),
+      })
+    )
+    .mockResolvedValueOnce(read("completed"));
+  await observer.watch("run");
+  expect(ports.usage.mock.calls.slice(0, 2).map((call) => call[1])).toEqual([
+    usage(2),
+    usage(5),
+  ]);
 });
 it("reconciles replayed offsets and requests a new projection after a gap before accepting a terminal result", async () => {
   const { client, ports, observer } = fixture();

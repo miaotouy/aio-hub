@@ -115,6 +115,47 @@ it("cancels the old timer, renews changed durations and times out using the late
     vi.useRealTimers();
   }
 });
+it("still expires manual approval when its timer wakes just before the deadline", async () => {
+  let timeout: number | null = null;
+  const f = setup({
+    getManualTimeout: async () => timeout,
+    review: async () => ({
+      action: "escalate",
+      reason: "Review manually",
+      audit: null,
+    }),
+  });
+  const task = await f.submit();
+  await until(
+    () => f.runtime.listApprovals(),
+    (tasks) => tasks.length === 1
+  );
+  vi.useFakeTimers();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    timeout = 1000;
+    await f.runtime.refreshApprovalTimeouts();
+    clock.mockReturnValue(now + 999);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await f.runtime.read(task.id)).snapshot.status).toBe(
+      "waitingApproval"
+    );
+    clock.mockReturnValue(now + 1000);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(async () => {
+      expect((await f.runtime.read(task.id)).snapshot).toMatchObject({
+        status: "failed",
+        error: { code: "APPROVAL_TIMEOUT" },
+        approvalOrigin: "timeout",
+      });
+    });
+    expect(f.invoke).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
 it("freezes saved Agent policy and branch intent before a later edit, and blocks human settlement during AI review", async () => {
   const gate = deferred<ArbiterDecision>();
   let received: ToolApprovalReview | undefined;

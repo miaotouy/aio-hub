@@ -1723,6 +1723,11 @@ export class BackendToolRuntime {
       if (deadline === undefined) return;
       timer = setTimeout(
         () => {
+          // Timers can wake slightly before the wall-clock deadline.
+          if (Date.now() < deadline) {
+            scheduleTimeout();
+            return;
+          }
           void this.resolveApprovalAs(
             { taskId: id, approvalId, decision: "deny" },
             "timeout",

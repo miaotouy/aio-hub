@@ -195,8 +195,10 @@ const isDialogVisible = computed({
   font-size: 16px;
   margin-top: 16px;
   margin-bottom: 8px;
-  border-left: 3px solid var(--el-color-primary);
-  padding-left: 8px;
+
+  font-weight: 600;
+  padding-bottom: 6px;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .usage-guide-content ul {

@@ -115,7 +115,9 @@ async function copyDiagnostic() {
         </div>
       </div>
 
-      <div v-if="stale" class="stale-notice">{{ tr("结果过期提示") }}</div>
+      <div v-if="stale" class="stale-notice aio-callout aio-callout--warning">
+        {{ tr("结果过期提示") }}
+      </div>
 
       <section class="detail-section">
         <h3>{{ tr("状态") }}</h3>
@@ -289,10 +291,6 @@ pre,
 
 .stale-notice {
   margin-top: 14px;
-  padding: 10px 12px;
-  border-left: 3px solid var(--warning-color);
-  color: var(--text-color);
-  background: color-mix(in srgb, var(--warning-color) 12%, transparent);
 }
 
 .detail-section {

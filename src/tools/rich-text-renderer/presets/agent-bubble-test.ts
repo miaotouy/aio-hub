@@ -80,7 +80,7 @@ OCR功能涵盖了多家云服务商和本地识别引擎，支持多语言文�
   </div>
 </div>
 
-<div style=\"background: rgba(66, 66, 66, 0.3); border-radius: 12px; padding: 20px; margin-bottom: 20px; border-left: 3px solid #ffa726;\">
+<div style=\"background: rgba(66, 66, 66, 0.3); border-radius: 12px; padding: 20px; margin-bottom: 20px; border: var(--border-width) solid color-mix(in srgb, var(--warning-color) 28%, var(--border-color));\">
   <h3 style=\"margin: 0 0 16px 0; color: #ffa726; font-size: 16px; font-weight: 600;\">🛠️ 核心功能模块</h3>
   <div style=\"display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;\">
     <div style=\"color: #e3f2fd; font-size: 14px; padding: 8px 12px; background: rgba(255, 167, 38, 0.08); border-radius: 8px;\">
@@ -154,7 +154,7 @@ OCR功能涵盖了多家云服务商和本地识别引擎，支持多语言文�
   </div>
 </div>
 
-<div style=\"margin-top: 20px; padding: 14px; background: rgba(33, 150, 243, 0.08); border-radius: 10px; border-left: 4px solid #42a5f5;\">
+<div style=\"margin-top: 20px; padding: 14px; background: rgba(33, 150, 243, 0.08); border-radius: 10px; border: var(--border-width) solid color-mix(in srgb, var(--primary-color) 28%, var(--border-color));\">
   <div style=\"color: #90caf9; font-size: 13px; font-weight: 500; margin-bottom: 6px;\">📊 文档完备度</div>
   <div style=\"color: #e3f2fd; font-size: 14px; line-height: 1.6;\">
     docs/ 目录包含架构分析、Composables用例、组件实现指南、API特性文档等完整技术文档。说明项目处于 <span style=\"color: #64b5f6; font-weight: 600;\">成熟开发阶段</span>。
@@ -168,7 +168,7 @@ OCR功能涵盖了多家云服务商和本地识别引擎，支持多语言文�
 
 </div>
 
-<div style=\"margin-top: 16px; padding: 16px; background: rgba(255, 152, 0, 0.08); border-radius: 12px; border-left: 3px solid #ff9800;\">
+<div style=\"margin-top: 16px; padding: 16px; background: rgba(255, 152, 0, 0.08); border-radius: 12px; border: var(--border-width) solid color-mix(in srgb, var(--warning-color) 28%, var(--border-color));\">
   <div style=\"color: #ffb74d; font-size: 14px; margin-bottom: 8px; font-weight: 600;\">🔍 观察</div>
   <div style=\"color: #e3f2fd; font-size: 14px; line-height: 1.7;\">
     这是一个定位清晰的 <strong style=\"color: #ffa726;\">开发者工具集合</strong>。从目录树看：

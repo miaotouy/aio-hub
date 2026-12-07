@@ -1233,7 +1233,7 @@ defineExpose({
 
           <div
             v-if="taskId && asyncTaskStore.errors.has(taskId)"
-            class="task-error-message"
+            class="task-error-message aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
             role="status"
           >
             {{ asyncTaskStore.errors.get(taskId) }}
@@ -1263,7 +1263,7 @@ defineExpose({
               </div>
               <div
                 v-if="asyncTaskStatus.progressMessage"
-                class="task-progress-message"
+                class="task-progress-message aio-callout aio-callout--primary aio-callout--nested aio-callout--compact"
               >
                 {{ asyncTaskStatus.progressMessage }}
               </div>
@@ -1281,10 +1281,15 @@ defineExpose({
                 <AlertCircle :size="16" class="error-icon" />
                 <span class="task-status-text">任务执行失败</span>
               </div>
-              <div v-if="asyncTaskStatus.error" class="task-error-message">
+              <div
+                v-if="asyncTaskStatus.error"
+                class="task-error-message aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
+              >
                 {{ asyncTaskStatus.error }}
               </div>
-              <p class="task-error-message">
+              <p
+                class="task-error-message aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
+              >
                 可在工具调用工作台选择当前可用的方法重新发起。
               </p>
             </div>
@@ -2738,11 +2743,6 @@ defineExpose({
 
 .task-progress-message {
   font-size: 12px;
-  color: var(--text-color-secondary);
-  padding: 6px 10px;
-  background-color: var(--card-bg);
-  border-radius: 4px;
-  border-left: 2px solid var(--el-color-primary);
 }
 
 /* 失败状态 */
@@ -2758,15 +2758,7 @@ defineExpose({
 
 .task-error-message {
   font-size: 12px;
-  color: var(--el-color-danger);
-  padding: 8px 10px;
-  background-color: color-mix(
-    in srgb,
-    var(--el-color-danger) 10%,
-    var(--card-bg)
-  );
-  border-radius: 4px;
-  border-left: 3px solid var(--el-color-danger);
+
   font-family: var(--font-family-mono);
 }
 

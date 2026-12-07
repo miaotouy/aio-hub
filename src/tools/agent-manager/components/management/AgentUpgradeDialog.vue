@@ -394,7 +394,9 @@ const previewInfo = computed(() => {
     width="800px"
   >
     <div class="upgrade-container">
-      <div class="agent-target-info">
+      <div
+        class="agent-target-info aio-callout aio-callout--primary aio-callout--nested"
+      >
         <span class="label">正在覆盖：</span>
         <span class="name">{{ agent.displayName || agent.name }}</span>
         <span class="version-tag" v-if="agent.agentVersion"
@@ -545,13 +547,6 @@ const previewInfo = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.agent-target-info {
-  padding: 10px 12px;
-  background: color-mix(in srgb, var(--el-color-primary), transparent 92%);
-  border-radius: 6px;
-  border-left: 4px solid var(--el-color-primary);
 }
 
 .agent-target-info .label {

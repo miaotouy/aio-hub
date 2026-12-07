@@ -457,18 +457,22 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
 .sidebar-menu-component .el-menu-item::before {
   content: "";
   position: absolute;
-  left: 0;
+
   top: 50%;
   transform: translateY(-50%) scaleY(0);
   transform-origin: center;
   height: 60%;
   width: 3px;
   background-color: var(--primary-color);
-  border-radius: 0 2px 2px 0;
+
   transition:
     transform 0.2s ease,
     opacity 0.2s ease;
   opacity: 0;
+
+  inset-inline-start: 4px;
+  border-radius: 99px;
+  pointer-events: none;
 }
 
 .sidebar-menu-component .el-menu-item:hover::before {

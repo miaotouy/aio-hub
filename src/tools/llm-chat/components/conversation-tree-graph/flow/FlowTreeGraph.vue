@@ -1515,7 +1515,7 @@ const debugLinkPaths = computed(() => {
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
   border-radius: 6px;
-  border-left: 1px solid rgba(var(--el-color-primary-rgb), 0.6);
+
   pointer-events: none; /* 允许点击穿透 */
   user-select: none;
   font-family: "Cascadia Code", "Fira Code", monospace;
@@ -1523,6 +1523,8 @@ const debugLinkPaths = computed(() => {
   color: var(--el-text-color-primary);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   transition: opacity 0.3s ease;
+
+  border: var(--border-width) solid var(--border-color);
 }
 
 .hud-item {

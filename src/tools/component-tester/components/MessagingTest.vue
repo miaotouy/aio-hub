@@ -18,7 +18,7 @@
   <div class="messaging-test">
     <div class="section custom-content-section">
       <h2 class="section-title">自定义消息内容</h2>
-      <p class="note">
+      <p class="note aio-callout aio-callout--primary aio-callout--nested">
         填写后，下方各类消息会优先使用这里的内容；留空则使用每个示例的默认内容。
       </p>
       <el-input
@@ -52,7 +52,7 @@
 
     <div class="section">
       <h2 class="section-title">CustomMessage 自定义消息提示</h2>
-      <p class="note">
+      <p class="note aio-callout aio-callout--primary aio-callout--nested">
         使用项目封装的 customMessage，会自动添加 offset 避免被标题栏遮挡
       </p>
       <div class="message-demo">
@@ -111,7 +111,9 @@
 
     <div class="section">
       <h2 class="section-title">Notification System 消息通知系统</h2>
-      <p class="note">使用持久化消息通知系统，支持历史记录和通知中心</p>
+      <p class="note aio-callout aio-callout--primary aio-callout--nested">
+        使用持久化消息通知系统，支持历史记录和通知中心
+      </p>
       <div class="notification-demo">
         <el-button type="primary" @click="testNotification('info')"
           >发送 Info</el-button
@@ -578,10 +580,7 @@ const clearAll = () => {
 
 .note {
   margin-bottom: 12px;
-  padding: 8px 12px;
-  background-color: var(--el-fill-color-light);
-  border-left: 4px solid var(--el-color-primary);
-  color: var(--el-text-color-regular);
+
   font-size: 14px;
 }
 

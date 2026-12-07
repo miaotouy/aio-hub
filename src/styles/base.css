@@ -81,15 +81,20 @@ body.transparent-window #app {
 /* ========================================================================== */
 
 /* --- 代码块和引用 --- */
-pre,
-blockquote {
+pre {
   background-color: var(--card-bg);
   border-radius: 4px;
   border: var(--border-width) solid var(--border-color);
 }
 
 blockquote {
-  border-left: 4px solid var(--primary-color);
+  margin: 12px 0;
+  padding: 8px 14px;
+  border: none;
+  border-left: 3px solid
+    color-mix(in srgb, var(--primary-color) 65%, transparent);
+  border-radius: 0 4px 4px 0;
+  background-color: var(--card-bg);
 }
 
 code {

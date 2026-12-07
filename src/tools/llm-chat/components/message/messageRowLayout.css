@@ -508,7 +508,8 @@
   > .message-body
   > .segment-surface
   > .segment-content::after {
-  box-shadow: inset 2px 0 var(--primary-color);
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--primary-color) 55%, transparent);
 }
 /* 中间段只保留选中入口；版本与停止操作始终可见。 */
 .chat-message-rows .grouped-segment .menubar-wrapper {

@@ -174,7 +174,10 @@ onMounted(async () => {
           </div>
         </section>
 
-        <section v-if="resumeRun" class="resume-section">
+        <section
+          v-if="resumeRun"
+          class="resume-section aio-callout aio-callout--warning"
+        >
           <h2>未完成的跨重启验证</h2>
           <p>{{ resumeRun.caseId }} 正在等待恢复检查。</p>
         </section>
@@ -356,11 +359,6 @@ onMounted(async () => {
 }
 .status[data-status="manualPending"] {
   color: var(--warning-color, #9a6500);
-}
-.resume-section {
-  padding: 12px;
-  background: var(--input-bg);
-  border-left: 3px solid var(--warning-color, #9a6500);
 }
 @media (max-width: 380px) {
   .overview-band {

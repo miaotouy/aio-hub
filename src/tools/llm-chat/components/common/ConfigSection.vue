@@ -94,18 +94,6 @@ const toggle = () => {
   overflow: hidden;
 }
 
-.config-section-header::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--primary-color);
-  opacity: 0;
-  transition: opacity 0.25s;
-}
-
 .config-section-header.clickable {
   cursor: pointer;
   user-select: none;
@@ -118,10 +106,6 @@ const toggle = () => {
     color-mix(in srgb, var(--primary-color) 4%, transparent)
   );
   border-color: var(--primary-color);
-}
-
-.config-section-header.clickable:hover::before {
-  opacity: 1;
 }
 
 .section-title-wrapper {

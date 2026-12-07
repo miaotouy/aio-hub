@@ -264,7 +264,7 @@ impl QuantumMemory {
         **2025-11-24 16:20:05** [WARN] 发现退相干噪声，启动补偿算法。
         > 补偿系数: $\\alpha = 0.95e^{-i\\phi}$
         
-        <div style="margin-top: 10px; padding: 8px; border-left: 3px solid var(--el-color-danger); background: var(--el-color-danger-light-9);">
+        <div style="margin-top: 10px; padding: 8px; border: var(--border-width) solid color-mix(in srgb, var(--el-color-danger) 28%, var(--border-color)); border-radius: 6px; background: color-mix(in srgb, var(--el-color-danger) 9%, transparent);">
           <strong>CRITICAL ERROR:</strong> 
           检测到外部探针尝试读取量子态，自毁程序已就绪。
         </div>

@@ -222,15 +222,19 @@ const draggableProfiles = computed({
 .sidebar-item::before {
   content: "";
   position: absolute;
-  left: 0;
+
   top: 50%;
   transform: translateY(-50%) scaleY(0);
   width: 3px;
   height: 45%;
   background-color: var(--primary-color);
-  border-radius: 1.5px;
+
   transition: transform 0.2s cubic-bezier(0.1, 0.9, 0.2, 1);
   transform-origin: center;
+
+  inset-inline-start: 4px;
+  border-radius: 99px;
+  pointer-events: none;
 }
 
 .drag-handle {

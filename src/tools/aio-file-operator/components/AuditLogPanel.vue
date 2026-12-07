@@ -235,7 +235,7 @@ function formatTime(timestamp: number): string {
 }
 
 .log-item.error {
-  border-left: 3px solid var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 7%, transparent);
 }
 
 .log-meta {

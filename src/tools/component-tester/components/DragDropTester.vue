@@ -128,8 +128,6 @@ const createWindow = async (disableDragDropHandler: boolean) => {
   font-weight: 600;
   margin-bottom: 12px;
   color: var(--el-text-color-primary);
-  border-left: 3px solid var(--primary-color);
-  padding-left: 10px;
 }
 
 .title-icon {

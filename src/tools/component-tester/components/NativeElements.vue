@@ -310,12 +310,15 @@ p {
 blockquote {
   margin: 16px 0;
   padding: 12px 16px;
-  border-left: 4px solid var(--el-color-primary);
+
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
   color: var(--el-text-color-regular);
-  border-radius: 4px;
-  border: var(--border-width) solid var(--border-color);
+
+  border: 0;
+  border-left: 3px solid
+    color-mix(in srgb, var(--primary-color) 45%, var(--border-color));
+  border-radius: 0 4px 4px 0;
 }
 
 pre {

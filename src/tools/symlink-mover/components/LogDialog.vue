@@ -95,7 +95,7 @@ const logic = useSymlinkMoverLogic();
           </div>
           <div
             v-if="log.warnings && log.warnings.length > 0"
-            class="log-item-warnings"
+            class="log-item-warnings aio-callout aio-callout--warning aio-callout--nested"
           >
             <div class="warning-title">清理提醒:</div>
             <div
@@ -106,7 +106,10 @@ const logic = useSymlinkMoverLogic();
               {{ warning }}
             </div>
           </div>
-          <div v-if="log.errors.length > 0" class="log-item-errors">
+          <div
+            v-if="log.errors.length > 0"
+            class="log-item-errors aio-callout aio-callout--danger aio-callout--nested"
+          >
             <div class="error-title">错误详情:</div>
             <div
               v-for="(error, errIdx) in log.errors"
@@ -193,13 +196,6 @@ const logic = useSymlinkMoverLogic();
 
 .log-item-warnings {
   margin-top: 12px;
-  padding: 12px;
-  background-color: rgba(
-    var(--el-color-warning-rgb),
-    calc(var(--card-opacity) * 0.1)
-  );
-  border-radius: 4px;
-  border-left: 3px solid var(--el-color-warning);
 }
 
 .warning-title {
@@ -226,13 +222,6 @@ const logic = useSymlinkMoverLogic();
 
 .log-item-errors {
   margin-top: 12px;
-  padding: 12px;
-  background-color: rgba(
-    var(--el-color-error-rgb),
-    calc(var(--card-opacity) * 0.1)
-  );
-  border-radius: 4px;
-  border-left: 3px solid var(--el-color-error);
 }
 
 .error-title {

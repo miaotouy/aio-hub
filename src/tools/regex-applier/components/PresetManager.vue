@@ -278,21 +278,21 @@
             <!-- Rust 兼容性提示 -->
             <div
               v-if="rustValidation && !rustValidation.isValid"
-              class="rust-error-hint"
+              class="rust-error-hint aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
             >
               <el-icon><WarningFilled /></el-icon>
               <span>Rust 后端不兼容: {{ rustValidation.errorMessage }}</span>
             </div>
             <div
               v-else-if="rustValidation && rustValidation.warning"
-              class="rust-warning-hint"
+              class="rust-warning-hint aio-callout aio-callout--warning aio-callout--nested aio-callout--compact"
             >
               <el-icon><WarningFilled /></el-icon>
               <span>{{ rustValidation.warning }}</span>
             </div>
             <div
               v-else-if="rustValidation && rustValidation.isValid"
-              class="rust-success-hint"
+              class="rust-success-hint aio-callout aio-callout--success aio-callout--nested aio-callout--compact"
             >
               <el-icon><CircleCheck /></el-icon>
               <span>Rust 后端兼容 ✓</span>
@@ -1266,39 +1266,27 @@ function escapeRegex(str: string): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #f56c6c;
+
   font-size: 12px;
   margin-top: 4px;
-  padding: 8px;
-  background-color: color-mix(in srgb, #f56c6c 10%, transparent);
-  border-left: 3px solid #f56c6c;
-  border-radius: 4px;
 }
 
 .rust-warning-hint {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #e6a23c;
+
   font-size: 12px;
   margin-top: 4px;
-  padding: 8px;
-  background-color: color-mix(in srgb, #e6a23c 10%, transparent);
-  border-left: 3px solid #e6a23c;
-  border-radius: 4px;
 }
 
 .rust-success-hint {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #67c23a;
+
   font-size: 12px;
   margin-top: 4px;
-  padding: 8px;
-  background-color: color-mix(in srgb, #67c23a 10%, transparent);
-  border-left: 3px solid #67c23a;
-  border-radius: 4px;
 }
 
 .quick-patterns {

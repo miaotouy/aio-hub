@@ -181,18 +181,22 @@ const afterNodes = computed(() =>
   min-width: 0;
   margin-block: 10px;
   border: var(--border-width) solid var(--border-color);
-  border-inline-start: 3px solid var(--primary-color);
+
   border-radius: 8px;
   background: var(--card-bg);
   color: var(--text-color);
   backdrop-filter: blur(var(--ui-blur));
   container-type: inline-size;
+
+  overflow: hidden;
 }
 .diary-header {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
+
+  background: color-mix(in srgb, var(--primary-color) 7%, transparent);
 }
 .vcp-daily-note-header {
   flex: 1;
@@ -260,11 +264,18 @@ const afterNodes = computed(() =>
 }
 .diary-before,
 .diary-after {
-  padding-inline-start: 10px;
-  border-inline-start: 2px solid var(--border-color);
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-color) 4%, transparent);
 }
 .diary-after {
-  border-inline-start-color: var(--primary-color);
+  border-color: color-mix(
+    in srgb,
+    var(--primary-color) 28%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--primary-color) 8%, transparent);
 }
 .diary-side-label {
   margin-block-end: 8px;

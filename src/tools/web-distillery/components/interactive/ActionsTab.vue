@@ -559,14 +559,28 @@ const runTest = async () => {
 
 /* 状态样式 */
 .status-running {
-  border-left: 3px solid var(--el-color-primary);
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 32%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--el-color-primary) 6%, var(--card-bg));
 }
 .status-success {
-  border-left: 3px solid var(--el-color-success);
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-success) 32%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--el-color-success) 6%, var(--card-bg));
 }
 .status-error {
-  border-left: 3px solid var(--el-color-danger);
-  background-color: rgba(var(--el-color-danger-rgb), 0.02);
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-danger) 32%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--el-color-danger) 6%, var(--card-bg));
 }
 
 :deep(.el-form-item) {

@@ -505,27 +505,28 @@ watch(internalMaxFileSize, (newValue) => {
   background: var(--bg-color-page);
   border: var(--border-width) solid var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
-  border-left: 4px solid var(--border-color);
+
+  --stat-tone: var(--info-color);
 }
 
 .stat-item.total {
-  border-left-color: var(--el-color-primary);
+  --stat-tone: var(--primary-color);
 }
 
 .stat-item.debug {
-  border-left-color: var(--el-color-info);
+  --stat-tone: var(--info-color);
 }
 
 .stat-item.info {
-  border-left-color: var(--el-color-success);
+  --stat-tone: var(--success-color);
 }
 
 .stat-item.warn {
-  border-left-color: var(--el-color-warning);
+  --stat-tone: var(--warning-color);
 }
 
 .stat-item.error {
-  border-left-color: var(--el-color-danger);
+  --stat-tone: var(--error-color);
 }
 
 .stat-value {
@@ -576,5 +577,19 @@ watch(internalMaxFileSize, (newValue) => {
   color: var(--text-color-secondary);
   word-break: break-all;
   margin-top: 8px;
+}
+
+.stat-item .stat-label {
+  color: var(--stat-tone);
+}
+.stat-item .stat-label::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--stat-tone);
+  pointer-events: none;
 }
 </style>

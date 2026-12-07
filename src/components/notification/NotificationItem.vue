@@ -143,8 +143,6 @@ const displaySummary = computed(() => {
 
 <style scoped>
 .notification-item {
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   padding: 12px;
   margin-bottom: 8px;
@@ -156,6 +154,11 @@ const displaySummary = computed(() => {
     opacity 0.2s ease;
   position: relative;
   overflow: hidden;
+
+  --notif-tone: var(--info-color);
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--notif-tone) 24%, var(--border-color));
+  background: color-mix(in srgb, var(--notif-tone) 6%, var(--card-bg));
 }
 
 .notification-item:hover {
@@ -163,49 +166,21 @@ const displaySummary = computed(() => {
   border-color: color-mix(in srgb, var(--el-color-primary) 30%, transparent);
 }
 
-/* 类型边框与背景 */
-.notification-item::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background-color: transparent;
-  transition: background-color 0.2s;
-}
-
-.type-info::before {
-  background-color: var(--el-color-info);
-}
-.type-success::before {
-  background-color: var(--el-color-success);
-}
-.type-warning::before {
-  background-color: var(--el-color-warning);
-}
-.type-error::before {
-  background-color: var(--el-color-danger);
-}
-.type-system::before {
-  background-color: var(--el-color-primary);
-}
-
-/* 类型背景微调 (极淡色) */
+/* 类型语义由图标、细边框和浅底色共同表达。 */
 .type-info {
-  background-color: rgba(var(--el-color-info-rgb, 144, 147, 153), 0.02);
+  --notif-tone: var(--info-color);
 }
 .type-success {
-  background-color: rgba(var(--el-color-success-rgb, 103, 194, 58), 0.02);
+  --notif-tone: var(--success-color);
 }
 .type-warning {
-  background-color: rgba(var(--el-color-warning-rgb, 230, 162, 60), 0.02);
+  --notif-tone: var(--warning-color);
 }
 .type-error {
-  background-color: rgba(var(--el-color-danger-rgb, 245, 108, 108), 0.02);
+  --notif-tone: var(--error-color);
 }
 .type-system {
-  background-color: rgba(var(--el-color-primary-rgb, 64, 158, 255), 0.02);
+  --notif-tone: var(--primary-color);
 }
 
 /* 未读状态指示 */
@@ -348,19 +323,7 @@ const displaySummary = computed(() => {
   background-color: rgba(var(--el-color-primary-rgb, 64, 158, 255), 0.12);
 }
 
-:root.dark .type-info {
-  background-color: rgba(var(--el-color-info-rgb, 144, 147, 153), 0.05);
-}
-:root.dark .type-success {
-  background-color: rgba(var(--el-color-success-rgb, 103, 194, 58), 0.05);
-}
-:root.dark .type-warning {
-  background-color: rgba(var(--el-color-warning-rgb, 230, 162, 60), 0.05);
-}
-:root.dark .type-error {
-  background-color: rgba(var(--el-color-danger-rgb, 245, 108, 108), 0.05);
-}
-:root.dark .type-system {
-  background-color: rgba(var(--el-color-primary-rgb, 64, 158, 255), 0.05);
+.type-icon {
+  color: var(--notif-tone);
 }
 </style>

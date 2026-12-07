@@ -741,14 +741,11 @@ function formatDuration(value?: number): string {
 }
 
 :deep(.model-table .probe-row-selected > .el-table__cell) {
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.1)
+  background-color: color-mix(
+    in srgb,
+    var(--primary-color) 10%,
+    transparent
   ) !important;
-}
-
-:deep(.model-table .probe-row-selected > .el-table__cell:first-child) {
-  box-shadow: inset 3px 0 0 var(--el-color-primary);
 }
 
 .model-cell,

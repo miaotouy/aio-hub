@@ -253,7 +253,10 @@ const formatBytes = (value: number) => {
           "
           data-testid="message-attachment-preview-image"
           @click.stop="
-            openMediaPreview(attachment, getAttachmentStatus(attachment.assetId))
+            openMediaPreview(
+              attachment,
+              getAttachmentStatus(attachment.assetId)
+            )
           "
         >
           <AttachmentThumbnail
@@ -281,7 +284,10 @@ const formatBytes = (value: number) => {
           "
           :data-testid="`message-attachment-preview-${attachment.snapshot.kind}`"
           @click.stop="
-            openMediaPreview(attachment, getAttachmentStatus(attachment.assetId))
+            openMediaPreview(
+              attachment,
+              getAttachmentStatus(attachment.assetId)
+            )
           "
         >
           <span class="attachment-bar-thumb">
@@ -504,9 +510,10 @@ const formatBytes = (value: number) => {
 
 .reasoning-container {
   margin-bottom: 12px;
-  border-left: 3px solid var(--border-color);
-  background: var(--container-bg);
-  border-radius: 0 var(--app-radius-md) var(--app-radius-md) 0;
+  border: var(--border-width) solid var(--border-color);
+  background: var(--card-bg);
+  border-radius: var(--app-radius-md);
+  backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
 }
 

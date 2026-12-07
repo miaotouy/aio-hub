@@ -377,7 +377,9 @@ onMounted(() => {
           </var-button>
         </var-space>
 
-        <div class="mt-4 p-3 bg-secondary rounded text-xs border-l-4">
+        <div
+          class="mt-4 text-xs aio-callout aio-callout--primary aio-callout--nested"
+        >
           <div class="text-hint mb-1">Store 实时状态 (JSON):</div>
           <pre class="text-primary font-mono overflow-auto max-h-32">{{
             JSON.stringify(settingsStore.settings, null, 2)
@@ -440,7 +442,7 @@ onMounted(() => {
 
         <div
           v-if="storeTestResult"
-          class="mt-3 p-3 bg-secondary rounded text-xs break-all border-l-4"
+          class="mt-3 text-xs break-all aio-callout aio-callout--primary aio-callout--nested"
         >
           <div class="font-bold mb-1">状态: {{ storeTestResult }}</div>
           <div v-if="storeReadValue" class="mt-1 opacity-80">
@@ -641,10 +643,6 @@ onMounted(() => {
 
 .bg-secondary {
   background-color: color-mix(in srgb, var(--primary-color), transparent 92%);
-}
-
-.border-l-4 {
-  border-left: 4px solid var(--primary-color);
 }
 
 .rounded {

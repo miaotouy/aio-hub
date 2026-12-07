@@ -73,11 +73,11 @@ const iconSvg = computed(() => {
 .markdown-alert {
   margin: 12px 0;
   padding: 8px 16px;
-  border-left: 4px solid;
-  border-radius: 4px;
+  border: var(--border-width) solid;
+  border-radius: 8px;
   font-size: 14px;
+  backdrop-filter: blur(var(--ui-blur));
 }
-
 .alert-title {
   display: flex;
   align-items: center;
@@ -86,100 +86,138 @@ const iconSvg = computed(() => {
   margin-bottom: 4px;
   line-height: 1.5;
 }
-
 .alert-icon {
   display: inline-flex;
   align-items: center;
 }
-
 .alert-content {
-  /* 确保内容不与标题重叠 */
+  color: var(--alert-content-color);
+}
+.alert-content :deep(.markdown-paragraph-content) {
+  color: inherit;
 }
 
-/* GitHub 风格配色 */
 .alert-note {
-  border-color: #0969da;
-  background-color: #ddf4ff; /* light mode fallback */
-  color: #0969da;
-}
-.alert-note .alert-content {
-  color: var(--text-color, #1f2328);
+  --alert-content-color: var(
+    --md-alert-note-color,
+    var(--md-alert-color, var(--md-paragraph-color, var(--text-color)))
+  );
+  --alert-tone: var(--el-color-primary);
+  color: var(--md-alert-note-color, var(--md-alert-color, var(--alert-tone)));
+  background-color: var(
+    --md-alert-note-bg-color,
+    var(
+      --md-alert-bg-color,
+      color-mix(in srgb, var(--alert-tone) 9%, var(--card-bg))
+    )
+  );
+  border-color: var(
+    --md-alert-note-border-color,
+    var(
+      --md-alert-border-color,
+      color-mix(in srgb, var(--alert-tone) 28%, var(--border-color))
+    )
+  );
 }
 
 .alert-tip {
-  border-color: #1a7f37;
-  background-color: #dafbe1;
-  color: #1a7f37;
-}
-.alert-tip .alert-content {
-  color: var(--text-color, #1f2328);
+  --alert-content-color: var(
+    --md-alert-tip-color,
+    var(--md-alert-color, var(--md-paragraph-color, var(--text-color)))
+  );
+  --alert-tone: var(--el-color-success);
+  color: var(--md-alert-tip-color, var(--md-alert-color, var(--alert-tone)));
+  background-color: var(
+    --md-alert-tip-bg-color,
+    var(
+      --md-alert-bg-color,
+      color-mix(in srgb, var(--alert-tone) 9%, var(--card-bg))
+    )
+  );
+  border-color: var(
+    --md-alert-tip-border-color,
+    var(
+      --md-alert-border-color,
+      color-mix(in srgb, var(--alert-tone) 28%, var(--border-color))
+    )
+  );
 }
 
 .alert-important {
-  border-color: #8250df;
-  background-color: #f6f1fe;
-  color: #8250df;
-}
-.alert-important .alert-content {
-  color: var(--text-color, #1f2328);
-}
-
-.alert-warning {
-  border-color: #9a6700;
-  background-color: #fff8c5;
-  color: #9a6700;
-}
-.alert-warning .alert-content {
-  color: var(--text-color, #1f2328);
-}
-
-.alert-caution {
-  border-color: #d1242f;
-  background-color: #ffebe9;
-  color: #d1242f;
-}
-.alert-caution .alert-content {
-  color: var(--text-color, #1f2328);
-}
-
-/* 适配暗色模式 (如果支持 CSS 变量) */
-@media (prefers-color-scheme: dark) {
-  /* 这里假设有全局 CSS 变量，或者直接使用 hardcoded dark colors */
-  /* 为了更好的兼容性，最好使用 CSS 变量 */
-}
-
-/* 使用 CSS 变量适配主题 */
-.alert-note {
-  border-color: var(--md-alert-note-border-color, #1f6feb);
-  background-color: var(--md-alert-note-bg-color, rgba(56, 139, 253, 0.15));
-  color: var(--md-alert-note-color, #2f81f7);
-}
-.alert-tip {
-  border-color: var(--md-alert-tip-border-color, #238636);
-  background-color: var(--md-alert-tip-bg-color, rgba(46, 160, 67, 0.15));
-  color: var(--md-alert-tip-color, #3fb950);
-}
-.alert-important {
-  border-color: var(--md-alert-important-border-color, #8957e5);
+  --alert-content-color: var(
+    --md-alert-important-color,
+    var(--md-alert-color, var(--md-paragraph-color, var(--text-color)))
+  );
+  --alert-tone: var(--el-color-primary);
+  color: var(
+    --md-alert-important-color,
+    var(--md-alert-color, var(--alert-tone))
+  );
   background-color: var(
     --md-alert-important-bg-color,
-    rgba(137, 87, 229, 0.15)
+    var(
+      --md-alert-bg-color,
+      color-mix(in srgb, var(--alert-tone) 9%, var(--card-bg))
+    )
   );
-  color: var(--md-alert-important-color, #a371f7);
-}
-.alert-warning {
-  border-color: var(--md-alert-warning-border-color, #9e6a03);
-  background-color: var(--md-alert-warning-bg-color, rgba(187, 128, 9, 0.15));
-  color: var(--md-alert-warning-color, #d29922);
-}
-.alert-caution {
-  border-color: var(--md-alert-caution-border-color, #da3633);
-  background-color: var(--md-alert-caution-bg-color, rgba(248, 81, 73, 0.15));
-  color: var(--md-alert-caution-color, #f85149);
+  border-color: var(
+    --md-alert-important-border-color,
+    var(
+      --md-alert-border-color,
+      color-mix(in srgb, var(--alert-tone) 28%, var(--border-color))
+    )
+  );
 }
 
-/* 内容颜色 */
-.alert-content {
-  color: var(--text-color, inherit);
+.alert-warning {
+  --alert-content-color: var(
+    --md-alert-warning-color,
+    var(--md-alert-color, var(--md-paragraph-color, var(--text-color)))
+  );
+  --alert-tone: var(--el-color-warning);
+  color: var(
+    --md-alert-warning-color,
+    var(--md-alert-color, var(--alert-tone))
+  );
+  background-color: var(
+    --md-alert-warning-bg-color,
+    var(
+      --md-alert-bg-color,
+      color-mix(in srgb, var(--alert-tone) 9%, var(--card-bg))
+    )
+  );
+  border-color: var(
+    --md-alert-warning-border-color,
+    var(
+      --md-alert-border-color,
+      color-mix(in srgb, var(--alert-tone) 28%, var(--border-color))
+    )
+  );
+}
+
+.alert-caution {
+  --alert-content-color: var(
+    --md-alert-caution-color,
+    var(--md-alert-color, var(--md-paragraph-color, var(--text-color)))
+  );
+  --alert-tone: var(--el-color-danger);
+  color: var(
+    --md-alert-caution-color,
+    var(--md-alert-color, var(--alert-tone))
+  );
+  background-color: var(
+    --md-alert-caution-bg-color,
+    var(
+      --md-alert-bg-color,
+      color-mix(in srgb, var(--alert-tone) 9%, var(--card-bg))
+    )
+  );
+  border-color: var(
+    --md-alert-caution-border-color,
+    var(
+      --md-alert-border-color,
+      color-mix(in srgb, var(--alert-tone) 28%, var(--border-color))
+    )
+  );
 }
 </style>

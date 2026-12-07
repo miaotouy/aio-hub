@@ -883,8 +883,6 @@ const resetJsDrag = () => {
   font-weight: 600;
   margin-bottom: 8px;
   color: var(--el-text-color-primary);
-  border-left: 3px solid var(--primary-color);
-  padding-left: 8px;
 }
 
 .title-icon {

@@ -135,7 +135,9 @@ const copyToClipboard = async (text: string) => {
             </div>
           </div>
 
-          <div class="config-note">
+          <div
+            class="config-note aio-callout aio-callout--warning aio-callout--nested"
+          >
             <p><strong>变量说明：</strong></p>
             <ul>
               <li>
@@ -211,7 +213,9 @@ const copyToClipboard = async (text: string) => {
 
         <el-divider />
 
-        <div class="info-note">
+        <div
+          class="info-note aio-callout aio-callout--primary aio-callout--nested"
+        >
           <p><strong>使用方式：</strong></p>
           <ol>
             <li>在浏览器中点击符合格式的链接</li>
@@ -317,10 +321,6 @@ const copyToClipboard = async (text: string) => {
 }
 
 .info-note {
-  background: rgba(var(--el-color-primary-rgb), 0.05);
-  border-left: 3px solid var(--el-color-primary);
-  padding: 12px 16px;
-  border-radius: 4px;
   margin-top: 16px;
 }
 
@@ -357,10 +357,6 @@ const copyToClipboard = async (text: string) => {
 
 .config-note {
   margin: 12px 0;
-  padding: 8px 12px;
-  background: rgba(var(--el-color-warning-rgb), 0.05);
-  border-left: 3px solid var(--el-color-warning);
-  border-radius: 4px;
 }
 
 .config-note p {

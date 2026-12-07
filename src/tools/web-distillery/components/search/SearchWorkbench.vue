@@ -293,15 +293,14 @@ async function openSource() {
   border-bottom: var(--border-width) solid var(--border-color);
   cursor: pointer;
   font: inherit;
+
+  position: relative;
 }
 .result-item:hover {
   background: var(--hover-bg);
 }
 .result-item.selected {
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
-}
-.result-item.selected {
-  box-shadow: inset 3px 0 var(--el-color-primary);
 }
 .result-item:focus-visible {
   outline: 2px solid var(--el-color-primary);
@@ -371,5 +370,19 @@ async function openSource() {
   .billing-note {
     margin-left: 0;
   }
+}
+
+.result-item.selected::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 22px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
 }
 </style>

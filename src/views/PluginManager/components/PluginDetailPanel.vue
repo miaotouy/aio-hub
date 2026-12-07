@@ -587,13 +587,14 @@ watch(
 }
 
 .readme-content :deep(blockquote) {
-  border-left: 4px solid var(--border-color);
-  padding-left: 16px;
-  color: var(--text-color-secondary);
+  border: none;
+  border-left: 3px solid
+    color-mix(in srgb, var(--primary-color) 65%, transparent);
+  color: var(--text-color-light);
   margin: 0 0 16px 0;
-  background-color: rgba(127, 127, 127, 0.05);
+  background-color: color-mix(in srgb, var(--text-color) 4%, transparent);
   padding: 8px 16px;
-  border-radius: 4px;
+  border-radius: 0 4px 4px 0;
 }
 
 .readme-content :deep(table) {

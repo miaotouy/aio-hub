@@ -531,14 +531,8 @@ const localValue = {
   display: flex;
   align-items: center;
   gap: 8px;
-}
 
-.section-header::before {
-  content: "";
-  display: inline-block;
-  width: 3px;
-  height: 16px;
-  background-color: var(--el-color-primary);
-  border-radius: 2px;
+  padding-bottom: 8px;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 </style>

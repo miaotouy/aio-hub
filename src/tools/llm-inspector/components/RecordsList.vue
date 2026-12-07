@@ -423,6 +423,8 @@ function getSourceTooltip(record: CombinedRecord): string {
   backdrop-filter: blur(var(--ui-blur));
   cursor: pointer;
   transition: background-color 0.2s;
+
+  position: relative;
 }
 
 .record-item:hover {
@@ -431,7 +433,6 @@ function getSourceTooltip(record: CombinedRecord): string {
 
 .record-item.selected {
   background: color-mix(in srgb, var(--primary-color) 12%, var(--card-bg));
-  box-shadow: inset 3px 0 var(--primary-color);
 }
 
 .record-header {
@@ -596,5 +597,19 @@ function getSourceTooltip(record: CombinedRecord): string {
   );
   color: var(--el-color-warning, #e6a23c);
   cursor: help;
+}
+
+.record-item.selected::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 22px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
 }
 </style>

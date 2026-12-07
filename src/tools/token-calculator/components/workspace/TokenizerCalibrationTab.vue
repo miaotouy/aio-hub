@@ -829,11 +829,6 @@ function getSourceLabel(t: TokenizerSource["type"]): string {
   );
 }
 
-.profile-row.calibrated {
-  border-left: 3px solid var(--el-color-warning);
-  padding-left: 9px;
-}
-
 .profile-row-main {
   display: flex;
   flex-direction: column;

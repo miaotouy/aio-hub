@@ -64,7 +64,7 @@ export const xmlPreset: RenderPreset = {
   </footer>
 </article>
 
-<aside style="border-left: 3px solid #ccc; padding-left: 10px;">
+<aside style="border: var(--border-width) solid var(--border-color); border-radius: 6px; padding: 10px; background: var(--card-bg);">
   <p>这是侧边栏内容或补充说明</p>
 </aside>
 

@@ -64,64 +64,41 @@ const icon = computed(() => {
 
 <style scoped>
 .rich-text-alert {
+  --alert-tone: var(--info-color);
   margin: 12px 0;
   padding: 10px 12px;
-  border-left: 4px solid var(--color-secondary);
-  border-radius: 0 var(--app-radius-md) var(--app-radius-md) 0;
-  background: var(--color-secondary-container);
-  color: var(--color-on-secondary-container);
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--alert-tone) 28%, var(--border-color));
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--alert-tone) 10%, var(--card-bg));
+  color: var(--text-color);
+  backdrop-filter: blur(var(--ui-blur));
 }
-
 .rich-text-alert__header {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
-  color: var(--color-secondary);
+  color: var(--alert-tone);
   line-height: 1.4;
 }
-
 .rich-text-alert__content {
   color: inherit;
 }
 
 .rich-text-alert--tip {
-  border-left-color: var(--color-tertiary);
-  background: var(--color-tertiary-container);
-  color: var(--color-on-tertiary-container);
-}
-
-.rich-text-alert--tip .rich-text-alert__header {
-  color: var(--color-tertiary);
+  --alert-tone: var(--success-color);
 }
 
 .rich-text-alert--important {
-  border-left-color: var(--primary-color);
-  background: var(--color-primary-container);
-  color: var(--color-on-primary-container);
-}
-
-.rich-text-alert--important .rich-text-alert__header {
-  color: var(--primary-color);
+  --alert-tone: var(--primary-color);
 }
 
 .rich-text-alert--warning {
-  border-left-color: var(--color-tertiary);
-  background: var(--color-tertiary-container);
-  color: var(--color-on-tertiary-container);
-}
-
-.rich-text-alert--warning .rich-text-alert__header {
-  color: var(--color-tertiary);
+  --alert-tone: var(--warning-color);
 }
 
 .rich-text-alert--caution {
-  border-left-color: var(--danger-color);
-  background: var(--color-error-container);
-  color: var(--color-on-error-container);
-}
-
-.rich-text-alert--caution .rich-text-alert__header {
-  color: var(--danger-color);
+  --alert-tone: var(--danger-color);
 }
 </style>

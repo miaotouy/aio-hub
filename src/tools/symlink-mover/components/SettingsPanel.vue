@@ -128,7 +128,9 @@ const emit = defineEmits<{
 
       <div v-if="mirrorMode" class="setting-group animate-fade-in">
         <label>基准源目录</label>
-        <div class="field-help">
+        <div
+          class="field-help aio-callout aio-callout--primary aio-callout--nested"
+        >
           基准源目录用于计算相对路径，必须包含上面添加的所有源文件或文件夹。
           例如源路径为 <code>D:/Projects/App/src</code>，基准源目录为
           <code>D:/Projects/App</code>，目标目录为
@@ -162,7 +164,9 @@ const emit = defineEmits<{
 
       <div class="setting-group">
         <label>目标目录</label>
-        <div class="field-help">
+        <div
+          class="field-help aio-callout aio-callout--primary aio-callout--nested"
+        >
           <strong>{{
             operationMode === "move" ? "搬家模式：" : "仅创建链接："
           }}</strong>
@@ -401,7 +405,6 @@ const emit = defineEmits<{
 }
 
 .setting-help,
-.field-help,
 .execution-note {
   font-size: 12px;
   color: var(--text-color-light);
@@ -425,11 +428,8 @@ const emit = defineEmits<{
 }
 
 .field-help {
-  padding: 9px 10px;
-  border-left: 2px solid
-    color-mix(in srgb, var(--el-color-primary) 45%, transparent);
-  background: color-mix(in srgb, var(--el-color-primary) 4%, transparent);
-  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .field-help strong {

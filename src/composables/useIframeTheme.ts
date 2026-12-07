@@ -170,7 +170,7 @@ export function useIframeTheme(contentRef: () => string | undefined) {
       
       /* 引用块样式 */
       blockquote {
-        border-left: 4px solid var(--primary-color);
+        border-left: 3px solid color-mix(in srgb, var(--primary-color) 65%, transparent);
         margin: 1em 0;
         padding-left: 1em;
         color: var(--text-color-light);

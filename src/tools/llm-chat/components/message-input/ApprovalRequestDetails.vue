@@ -139,9 +139,9 @@ pre {
 .details-content {
   margin: 4px 0 2px 6px;
   padding: 10px 12px;
-  border-left: 2px solid var(--border-color);
-  background: var(--el-fill-color-light);
-  border-radius: 0 6px 6px 0;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-color) 4%, transparent);
 }
 
 pre {

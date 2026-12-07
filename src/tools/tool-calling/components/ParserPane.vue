@@ -365,7 +365,10 @@ const copyToClipboard = async (text: string, label: string) => {
               </div>
             </div>
             <div class="req-body">
-              <div v-if="req.validation?.errors?.length" class="req-errors">
+              <div
+                v-if="req.validation?.errors?.length"
+                class="req-errors aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
+              >
                 <div
                   class="error-item"
                   v-for="(err, eIdx) in req.validation.errors"
@@ -781,10 +784,6 @@ const copyToClipboard = async (text: string, label: string) => {
 
 .req-errors {
   margin-bottom: 12px;
-  padding: 8px 10px;
-  background-color: rgba(var(--el-color-danger-rgb), 0.05);
-  border-radius: 6px;
-  border-left: 3px solid var(--el-color-danger);
 }
 
 .error-item {

@@ -200,7 +200,11 @@ const pluginTypeInfo = computed(() => {
       <p v-if="!isBroken && plugin.runtimeMessage" class="diagnostic-message">
         {{ plugin.runtimeMessage }}
       </p>
-      <div v-if="isBroken" class="plugin-diagnostics" @click.stop>
+      <div
+        v-if="isBroken"
+        class="plugin-diagnostics aio-callout aio-callout--danger aio-callout--nested"
+        @click.stop
+      >
         <section
           v-for="diagnostic in errorDiagnostics"
           :key="`${diagnostic.code}-${diagnostic.message}`"
@@ -364,8 +368,6 @@ const pluginTypeInfo = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-left: 3px solid var(--el-color-danger);
-  padding-left: 10px;
 }
 
 .diagnostic-item {

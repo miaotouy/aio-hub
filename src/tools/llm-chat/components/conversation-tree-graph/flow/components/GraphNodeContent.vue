@@ -169,7 +169,10 @@
       </div>
 
       <!-- 错误信息 -->
-      <div v-if="diagnostic" class="error-info">
+      <div
+        v-if="diagnostic"
+        class="error-info aio-callout aio-callout--danger aio-callout--nested aio-callout--compact"
+      >
         <el-button
           @click="copyError"
           class="error-copy-btn"
@@ -549,10 +552,6 @@ const copyError = async () => {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 6px 8px;
-  background-color: color-mix(in srgb, var(--el-color-danger) 9%, transparent);
-  border-radius: 6px;
-  border-left: 2px solid var(--el-color-danger);
 }
 
 .error-copy-btn {

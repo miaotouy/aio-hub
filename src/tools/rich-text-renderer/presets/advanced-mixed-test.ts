@@ -75,7 +75,7 @@ export const advancedMixedTestPreset: RenderPreset = {
           <li>保持内联样式的稳定性，如这个 <span style="color: #ff4757; font-weight: bold; text-shadow: 0 0 5px rgba(255,71,87,0.3);">红色发光文本</span>。</li>
         </ul>
 
-        <blockquote style="margin: 15px 0; border-left: 4px solid var(--primary-color); padding: 10px 15px; background: var(--primary-color-light-9); border-radius: 0 4px 4px 0;">
+        <blockquote style="margin: 15px 0; border: 0; border-left: 3px solid color-mix(in srgb, var(--primary-color) 45%, var(--border-color)); padding: 10px 15px; background: var(--primary-color-light-9); border-radius: 0 4px 4px 0;">
           “架构的优雅在于它能容纳不期而至的复杂性。”
         </blockquote>
       </div>

@@ -318,11 +318,15 @@ function handleJumpTo(index: number): void {
 .history-item.active::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 3px;
-  background-color: var(--el-color-primary);
+  height: 22px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
 }
 
 .history-item.future {

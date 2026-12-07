@@ -717,16 +717,22 @@ onMounted(() => void refresh());
     >
       <div
         v-if="tab !== 'speed' && (listNotice || facetsError)"
-        class="notice danger"
+        class="notice danger aio-callout aio-callout--warning aio-callout--compact"
       >
         {{ listNotice || facetsError }}
         <el-button size="small" @click="refresh()">重试</el-button>
       </div>
-      <div v-if="health?.saveWarning" class="notice danger">
+      <div
+        v-if="health?.saveWarning"
+        class="notice danger aio-callout aio-callout--warning aio-callout--compact"
+      >
         日志保存异常，请检查应用数据目录权限和剩余空间。
         <el-button size="small" @click="refresh()">重试</el-button>
       </div>
-      <div v-if="health?.settings.enabled === false" class="notice">
+      <div
+        v-if="health?.settings.enabled === false"
+        class="notice aio-callout aio-callout--warning aio-callout--compact"
+      >
         日志采集已关闭。
         <el-button size="small" @click="openManager">日志管理</el-button>
       </div>
@@ -737,7 +743,10 @@ onMounted(() => void refresh());
       :range-key="speedRangeKey"
     />
     <div v-else-if="tab === 'dashboard'" class="dashboard-scroll">
-      <div v-if="statsError" class="notice danger">
+      <div
+        v-if="statsError"
+        class="notice danger aio-callout aio-callout--warning aio-callout--compact"
+      >
         {{ statsError }}
         <el-button size="small" @click="loadStats()">重试</el-button>
       </div>
@@ -751,7 +760,10 @@ onMounted(() => void refresh());
       />
     </div>
     <div v-else-if="tab === 'rankings'" class="dashboard-scroll">
-      <div v-if="rankingError" class="notice danger">
+      <div
+        v-if="rankingError"
+        class="notice danger aio-callout aio-callout--warning aio-callout--compact"
+      >
         {{ rankingError }}
         <el-button size="small" @click="loadRankings()">重试</el-button>
       </div>
@@ -1072,16 +1084,12 @@ onMounted(() => void refresh());
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px;
-  --notice-rgb: var(--el-color-warning-rgb);
-  background: rgba(var(--notice-rgb), calc(var(--card-opacity) * 0.12));
-  border-inline-start: 2px solid rgba(var(--notice-rgb), 0.65);
-  border-radius: 5px;
-  color: var(--el-text-color-primary);
+
   font-size: 12px;
 }
 .notice.danger {
-  --notice-rgb: var(--el-color-danger-rgb);
+  color: var(--text-color);
+  --aio-callout-tone: var(--error-color);
 }
 .danger {
   color: var(--el-color-danger);

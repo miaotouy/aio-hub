@@ -419,9 +419,12 @@ const stDisplayData = computed(() => {
 }
 
 .assistant-msg {
-  color: var(--el-color-success);
-  border-left: 3px solid var(--el-color-success-light-5);
-  padding-left: 12px;
+  color: var(--text-color);
+  padding: 10px 12px;
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--el-color-success) 26%, var(--border-color));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--el-color-success) 7%, transparent);
 }
 
 .example-box {

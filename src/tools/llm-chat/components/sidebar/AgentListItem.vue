@@ -177,7 +177,7 @@ const filteredMatches = computed(() => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
   background-color: var(--container-bg);
-  border-left: 2px solid transparent;
+
   backdrop-filter: blur(var(--ui-blur));
   position: relative; /* 确保 hover 状态正确 */
 }
@@ -187,8 +187,12 @@ const filteredMatches = computed(() => {
 }
 
 .agent-item.selected {
-  background-color: rgba(var(--primary-color-rgb), 0.1);
-  border-left-color: var(--primary-color);
+  border-color: color-mix(
+    in srgb,
+    var(--primary-color) 42%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg));
 }
 
 .agent-icon {
@@ -299,5 +303,19 @@ const filteredMatches = computed(() => {
 .context-menu-trigger {
   width: 100%;
   height: 100%;
+}
+
+.agent-item.selected::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
 }
 </style>

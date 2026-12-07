@@ -50,7 +50,9 @@
         </div>
       </div>
 
-      <div class="export-info">
+      <div
+        class="export-info aio-callout aio-callout--info aio-callout--nested"
+      >
         <p>将导出从当前消息溯源至根节点的所有消息节点。</p>
       </div>
     </div>
@@ -184,10 +186,6 @@ const handleClose = () => {
 
 .export-info {
   font-size: 12px;
-  color: var(--text-color-light);
-  padding: 8px;
-  border-left: 3px solid var(--el-color-info);
-  background-color: var(--el-color-info-light-9);
 }
 
 .footer-actions {

@@ -294,8 +294,6 @@ onMounted(() => {
   font-weight: bold;
   margin-bottom: 16px;
   color: var(--el-text-color-primary);
-  border-left: 4px solid var(--primary-color);
-  padding-left: 10px;
 }
 
 .sync-demo {

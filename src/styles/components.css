@@ -42,12 +42,12 @@
 }
 
 .btn-danger {
-  background-color: color-mix(in srgb, var(--danger-color) 10%, transparent);
-  border-color: var(--danger-color);
-  color: var(--danger-color);
+  background-color: color-mix(in srgb, var(--error-color) 10%, transparent);
+  border-color: var(--error-color);
+  color: var(--error-color);
 }
 .btn-danger:hover {
-  background-color: color-mix(in srgb, var(--danger-color) 20%, transparent);
+  background-color: color-mix(in srgb, var(--error-color) 20%, transparent);
 }
 
 .btn-info {
@@ -119,4 +119,41 @@ html.dark .btn-info:hover {
 /* 单色图标在暗色模式下反色 */
 .invert-on-dark {
   filter: invert(1);
+}
+
+/* Shared informational surfaces; layout remains owned by each caller. */
+.aio-callout {
+  --aio-callout-tone: var(--info-color);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--aio-callout-tone) 28%, var(--border-color));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--aio-callout-tone) 9%, var(--card-bg));
+  color: var(--text-color);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.aio-callout--nested {
+  background: color-mix(in srgb, var(--aio-callout-tone) 9%, transparent);
+  border-radius: 6px;
+  backdrop-filter: none;
+}
+.aio-callout--compact {
+  padding: 6px 10px;
+}
+.aio-callout--info {
+  --aio-callout-tone: var(--info-color);
+}
+.aio-callout--primary {
+  --aio-callout-tone: var(--primary-color);
+}
+.aio-callout--success {
+  --aio-callout-tone: var(--success-color);
+}
+.aio-callout--warning {
+  --aio-callout-tone: var(--warning-color);
+}
+.aio-callout--danger {
+  --aio-callout-tone: var(--error-color);
 }

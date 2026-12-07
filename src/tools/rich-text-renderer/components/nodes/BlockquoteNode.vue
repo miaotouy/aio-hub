@@ -30,11 +30,23 @@ defineProps<{
 .markdown-blockquote {
   margin: 12px 0;
   padding: 8px 16px;
-  border-left: 4px solid var(--md-blockquote-border-color, var(--primary-color));
+  border: none;
+  border-left: 3px solid
+    var(
+      --md-blockquote-border-color,
+      color-mix(in srgb, var(--primary-color) 65%, transparent)
+    );
   background-color: var(--md-blockquote-bg-color, var(--hover-bg));
   color: var(--md-blockquote-color, var(--text-color-light));
   font-style: var(--md-blockquote-font-style, inherit);
   box-shadow: var(--md-blockquote-box-shadow, none);
-  border-radius: var(--md-blockquote-border-radius, 4px);
+  border-radius: var(--md-blockquote-border-radius, 0 4px 4px 0);
+}
+/* 引用的文字覆写同时作用于实际段落内容。 */
+.markdown-blockquote :deep(.markdown-paragraph-content) {
+  color: var(
+    --md-blockquote-color,
+    var(--md-paragraph-color, var(--text-color-light))
+  );
 }
 </style>

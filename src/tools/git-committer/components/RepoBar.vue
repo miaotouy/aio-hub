@@ -589,21 +589,21 @@ const selectScanFolders = async () => {
 }
 
 .repo-item.active {
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.1)
-  );
+  background-color: color-mix(in srgb, var(--primary-color) 10%, transparent);
 }
 
 .repo-item.active::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 3px;
-  background-color: var(--el-color-primary);
-  border-radius: 0 4px 4px 0;
+  height: 24px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
 }
 
 /* 头像与徽章 */

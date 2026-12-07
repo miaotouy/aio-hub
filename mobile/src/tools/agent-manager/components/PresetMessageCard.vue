@@ -310,22 +310,24 @@ function moveGroup(event: Event): void {
   gap: 8px;
   align-items: center;
   border: var(--border-width) solid var(--border-color);
-  border-left: 3px solid var(--primary-color);
+
   border-radius: var(--app-radius-md);
   background: var(--card-bg);
   transition:
     opacity 0.16s,
     transform 0.16s;
+
+  --message-role-tone: var(--primary-color);
 }
 .card-actions {
   grid-column: 3;
   grid-row: 1;
 }
 .message-card.role-user {
-  border-left-color: #4c8bf5;
+  --message-role-tone: var(--primary-color);
 }
 .message-card.role-assistant {
-  border-left-color: #26a269;
+  --message-role-tone: var(--success-color);
 }
 .message-card.disabled {
   opacity: 0.5;
@@ -494,5 +496,10 @@ summary::-webkit-details-marker {
 }
 .rotate {
   transform: rotate(180deg);
+}
+
+.role-pill {
+  color: var(--message-role-tone);
+  background: color-mix(in srgb, var(--message-role-tone) 12%, transparent);
 }
 </style>

@@ -297,3 +297,40 @@ body {
 .app-view--safe-top {
   padding-top: var(--app-safe-area-top);
 }
+
+/* Shared informational surfaces; layout remains owned by each caller. */
+.aio-callout {
+  --aio-callout-tone: var(--info-color);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--aio-callout-tone) 28%, var(--border-color));
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--aio-callout-tone) 9%, var(--card-bg));
+  color: var(--text-color);
+  backdrop-filter: blur(var(--ui-blur));
+}
+.aio-callout--nested {
+  background: color-mix(in srgb, var(--aio-callout-tone) 9%, transparent);
+  border-radius: var(--app-radius-sm);
+  backdrop-filter: none;
+}
+.aio-callout--compact {
+  padding: 6px 10px;
+}
+.aio-callout--info {
+  --aio-callout-tone: var(--info-color);
+}
+.aio-callout--primary {
+  --aio-callout-tone: var(--primary-color);
+}
+.aio-callout--success {
+  --aio-callout-tone: var(--success-color);
+}
+.aio-callout--warning {
+  --aio-callout-tone: var(--warning-color);
+}
+.aio-callout--danger {
+  --aio-callout-tone: var(--danger-color);
+}

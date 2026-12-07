@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
 .details-node.variant-ghost {
   background-color: transparent;
   border: none;
-  border-left: 3px solid var(--details-accent);
+
   border-radius: 0;
   padding-left: 4px;
 }
@@ -578,6 +578,9 @@ onBeforeUnmount(() => {
 
 /* ghost variant 内容区也降低 padding */
 .details-node.variant-ghost .details-content {
+  margin-inline-start: 14px;
   padding: 8px 8px 8px 12px;
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--details-accent) 35%, var(--border-color));
 }
 </style>

@@ -162,9 +162,7 @@
               轨迹摘要随会话保留。详细快照最多保留
               {{ SNAPSHOT_LIMITS.attempts }} 次发送， 单次
               {{ SNAPSHOT_LIMITS.attemptBytes / 1024 / 1024 }} MiB， 共
-              {{
-                SNAPSHOT_LIMITS.sessionBytes / 1024 / 1024
-              }}
+              {{ SNAPSHOT_LIMITS.sessionBytes / 1024 / 1024 }}
               MiB。达到上限时清理最早的快照。
             </p>
             <p class="settings-path">请求记录随会话备份保存</p>
@@ -2062,18 +2060,14 @@ async function clearRecords() {
   );
 }
 
-/* 状态：断裂点 —— 强语义，使用固定 2px 左边线 + 警告色 */
+/* 断裂点沿用徽标，整圈边框补充状态反馈。 */
 .prefix-block.status-breakpoint {
-  background-color: rgba(
-    var(--el-color-warning-rgb),
-    calc(var(--card-opacity, 1) * 0.14)
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 55%,
+    var(--border-color)
   );
-  border-color: rgba(
-    var(--el-color-warning-rgb),
-    calc(var(--card-opacity, 1) * 0.55)
-  );
-  border-left-width: 2px;
-  border-left-color: var(--el-color-warning);
   font-weight: 600;
 }
 

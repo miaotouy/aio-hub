@@ -287,9 +287,14 @@ function fetchModels() {
 
 function filterLabel(value: Filter) {
   return tr(
-    ({ all: "全部", checkable: "可检查", failed: "失败", success: "成功" } as const)[
-      value
-    ]
+    (
+      {
+        all: "全部",
+        checkable: "可检查",
+        failed: "失败",
+        success: "成功",
+      } as const
+    )[value]
   );
 }
 
@@ -394,7 +399,10 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <div v-if="probe.isStale.value" class="stale-banner">
+        <div
+          v-if="probe.isStale.value"
+          class="stale-banner aio-callout aio-callout--warning"
+        >
           {{ tr("配置已变化提示") }}
         </div>
 
@@ -686,10 +694,7 @@ onBeforeUnmount(() => {
 
 .stale-banner {
   margin-bottom: 12px;
-  padding: 9px 11px;
-  border-left: 3px solid var(--warning-color);
-  color: var(--text-color);
-  background: color-mix(in srgb, var(--warning-color) 12%, transparent);
+
   font-size: var(--font-size-xs);
   line-height: 1.45;
 }

@@ -569,3 +569,41 @@ WPS 按内容识别：OOXML 包直接复用 DOCX 渲染；Word 二进制兼容�
     <DetachPreviewHint :visible="isPreview" />
   </template>
   ```
+
+
+## 语义提示与选中态
+
+桌面 `.aio-callout` 由 `src/styles/components.css` 全局提供，移动端同名类位于 `mobile/src/assets/styles/theme.css`。基础类负责细边框、浅色背景、正常文字和内边距，组件自行定义排列与间距。
+
+```vue
+<div class="aio-callout aio-callout--warning aio-callout--nested">
+  <WarningFilled aria-hidden="true" />
+  <span>当前配置已变化，请重新探测。</span>
+</div>
+```
+
+语义可选 `info / primary / success / warning / danger`；卡内或弹窗内添加 `aio-callout--nested` 关闭重复模糊，紧凑行添加 `aio-callout--compact`。
+
+导航和普通列表的选中态使用内缩圆头短胶囊，内容起点为胶囊预留稳定空间：
+
+```css
+.item { position: relative; padding: 10px 12px; }
+.item.selected {
+  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+}
+.item.selected::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  max-height: 50%;
+  border-radius: 99px;
+  background: var(--primary-color);
+  pointer-events: none;
+}
+```
+
+紧凑表格可使用整行高亮。角色、告警和类型使用图标或标签。完整映射见[容器语义与装饰样式](../../../docs/design/semantic-decoration-style-mapping.md)。

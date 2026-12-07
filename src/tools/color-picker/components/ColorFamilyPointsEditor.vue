@@ -579,11 +579,9 @@ canvas {
   gap: 5px;
   padding: 5px 0 5px 4px;
   border-bottom: 1px solid var(--border-color);
-  border-left: 2px solid transparent;
 }
 .point-row.selected {
-  border-left-color: var(--el-color-primary);
-  background: var(--el-fill-color-light);
+  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
 }
 .point-swatch {
   width: 21px;

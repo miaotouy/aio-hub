@@ -59,7 +59,11 @@ provide<MobileRichTextContext>(MOBILE_RICH_TEXT_CONTEXT_KEY, {
 const processedContent = computed(() => props.content || "");
 
 // 流式稳定区/待定区 AST 响应式管理
-const { ast: streamingAst, enqueuePatch, dispose: destroyAst } = useMarkdownAst({
+const {
+  ast: streamingAst,
+  enqueuePatch,
+  dispose: destroyAst,
+} = useMarkdownAst({
   throttleEnabled: true,
   throttleMs: 32,
 });
@@ -88,17 +92,21 @@ const displayAst = computed<AstNode[]>(() => {
             title: token.title || "",
           },
           meta: { range: { start: 0, end: 0 }, status: "stable" },
-          children: token.tokens ? token.tokens.map((sub: any, sIdx: number): AstNode => ({
-            id: `sub_${idx}_${sIdx}`,
-            type: "text",
-            props: { content: sub.text || sub.content || "" },
-            meta: { range: { start: 0, end: 0 }, status: "stable" },
-          })) : [{
-            id: `sub_${idx}_def`,
-            type: "text",
-            props: { content: token.text || token.href || "" },
-            meta: { range: { start: 0, end: 0 }, status: "stable" },
-          }],
+          children: token.tokens
+            ? token.tokens.map((sub: any, sIdx: number): AstNode => ({
+                id: `sub_${idx}_${sIdx}`,
+                type: "text",
+                props: { content: sub.text || sub.content || "" },
+                meta: { range: { start: 0, end: 0 }, status: "stable" },
+              }))
+            : [
+                {
+                  id: `sub_${idx}_def`,
+                  type: "text",
+                  props: { content: token.text || token.href || "" },
+                  meta: { range: { start: 0, end: 0 }, status: "stable" },
+                },
+              ],
         };
       }
       return {
@@ -297,7 +305,7 @@ onBeforeUnmount(() => {
 :deep(blockquote) {
   margin: 12px 0;
   padding: 4px 12px;
-  border-left: 4px solid var(--border-color);
+  border-left: 3px solid var(--border-color);
   background-color: var(--card-bg);
   color: var(--text-color);
   border-radius: 0 var(--app-radius-sm) var(--app-radius-sm) 0;

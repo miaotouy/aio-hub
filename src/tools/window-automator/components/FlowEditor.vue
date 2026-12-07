@@ -638,8 +638,6 @@ const isStepActive = (index: number) => {
         }"
         @click="selectStep(element)"
       >
-        <div class="step-strip" aria-hidden="true"></div>
-
         <!-- 多选复选框 -->
         <div v-if="isIdle" class="step-checkbox" @click.stop>
           <el-checkbox
@@ -1051,14 +1049,6 @@ const isStepActive = (index: number) => {
   transition: all 0.15s;
   overflow: hidden;
 }
-.step-strip {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background-color: var(--type-color);
-}
 .step-item:hover {
   border-color: rgba(
     var(--el-color-primary-rgb),
@@ -1090,9 +1080,6 @@ const isStepActive = (index: number) => {
   );
   border-color: var(--el-color-primary);
   animation: step-breath 1.6s ease-in-out infinite;
-}
-.step-item.active .step-strip {
-  animation: strip-breath 1.6s ease-in-out infinite;
 }
 .step-item.disabled {
   opacity: 0.55;
@@ -1127,16 +1114,7 @@ const isStepActive = (index: number) => {
         rgba(var(--el-color-primary-rgb), calc(var(--card-opacity, 1) * 0.5));
   }
 }
-@keyframes strip-breath {
-  0%,
-  100% {
-    opacity: 0.6;
-  }
-  50% {
-    opacity: 1;
-    filter: brightness(1.4);
-  }
-}
+
 .expand-toggle {
   display: flex;
   align-items: center;
@@ -1193,13 +1171,15 @@ const isStepActive = (index: number) => {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  background-color: color-mix(in srgb, var(--type-color) 14%, transparent);
-  color: var(--type-color);
+
   border-radius: 10px;
   font-size: 11px;
   font-weight: 500;
   flex-shrink: 0;
   white-space: nowrap;
+
+  color: var(--type-color);
+  background: color-mix(in srgb, var(--type-color) 9%, transparent);
 }
 .content {
   flex: 1;

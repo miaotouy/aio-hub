@@ -687,9 +687,7 @@ onUnmounted(() => {
               @click="copyHtml"
             >
               <Copy :size="12" style="margin-right: 2px" />
-              <span>{{
-                t("tools.rich-text-renderer.tester.复制HTML")
-              }}</span>
+              <span>{{ t("tools.rich-text-renderer.tester.复制HTML") }}</span>
             </var-button>
           </div>
           <RichTextRenderer
@@ -1138,8 +1136,6 @@ onUnmounted(() => {
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--text-color);
-  border-left: 3px solid var(--primary-color);
-  padding-left: 6px;
 }
 
 .config-item {

@@ -241,7 +241,9 @@
           height="400px"
         />
       </div>
-      <div class="edit-dialog-tip">
+      <div
+        class="edit-dialog-tip aio-callout aio-callout--warning aio-callout--nested"
+      >
         修改内容后，需要重新点击“一键向量化”以更新检索索引。
       </div>
     </div>
@@ -552,7 +554,11 @@ const handleSearch = async () => {
 }
 
 .doc-item.is-embedded {
-  border-left: 4px solid var(--el-color-success);
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-success) 32%,
+    var(--border-color)
+  );
 }
 
 .doc-item-header {
@@ -619,11 +625,6 @@ const handleSearch = async () => {
 
 .edit-dialog-tip {
   font-size: 12px;
-  color: var(--el-color-warning);
-  background-color: var(--el-color-warning-light-9);
-  padding: 8px 12px;
-  border-radius: 6px;
-  border-left: 3px solid var(--el-color-warning);
 }
 
 .status-tag {

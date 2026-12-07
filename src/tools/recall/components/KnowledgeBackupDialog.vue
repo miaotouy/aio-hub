@@ -125,7 +125,9 @@ const skippedCount = computed(
           </div>
         </div>
 
-        <div class="scope-note">
+        <div
+          class="scope-note aio-callout aio-callout--warning aio-callout--nested"
+        >
           备份包含思绪集内容和引用资产，不包含可重建向量与 Agent 配置。
         </div>
       </template>
@@ -278,10 +280,6 @@ const skippedCount = computed(
 }
 
 .scope-note {
-  padding: 10px 12px;
-  border-left: 3px solid var(--el-color-warning);
-  background: var(--input-bg);
-  color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
 }

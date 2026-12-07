@@ -146,11 +146,12 @@ const emit = defineEmits<{
 }
 
 .file-item.has-warning {
-  border-left: 3px solid var(--el-color-warning);
-  background-color: rgba(
-    var(--el-color-warning-rgb),
-    calc(var(--card-opacity) * 0.1)
+  border-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 32%,
+    var(--border-color)
   );
+  background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
 }
 
 .file-warning {

@@ -278,7 +278,14 @@ defineExpose({ search });
         >
           <span class="rank">#{{ index + 1 }}</span>
           <span class="result-main">
-            <strong>{{ result.entry.key }}</strong>
+            <strong
+              >{{ result.entry.key
+              }}<span
+                v-if="sharedResultIds.has(result.entry.id)"
+                class="shared-badge"
+                >共享</span
+              ></strong
+            >
             <small>{{ result.entry.content.slice(0, 110) }}</small>
           </span>
           <span class="score">{{ result.score.toFixed(3) }}</span>
@@ -438,8 +445,7 @@ defineExpose({ search });
 }
 
 .result-row.shared {
-  box-shadow: inset 3px 0 var(--el-color-warning);
-  padding-left: 8px;
+  background: color-mix(in srgb, var(--el-color-warning) 6%, transparent);
 }
 
 .rank,
@@ -467,5 +473,16 @@ defineExpose({ search });
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+
+.shared-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
+  color: var(--el-color-warning);
+  font-size: 11px;
+  font-weight: 500;
 }
 </style>

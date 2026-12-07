@@ -700,10 +700,13 @@ onUnmounted(() => {
   left: 8px;
   width: 3px;
   height: 18px;
-  border-radius: 0 2px 2px 0;
+
   background: var(--primary-color);
   content: "";
   transform: translateY(-50%);
+
+  border-radius: 99px;
+  pointer-events: none;
 }
 
 .sidebar-footer {

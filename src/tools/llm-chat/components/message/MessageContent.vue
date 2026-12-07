@@ -1596,7 +1596,7 @@ reportMessageCharacterCount(() => props.message, charCount);
               part.type === 'reasoning' &&
               (part.text.trim() || isStreamingPartActive(message.id, part.id))
             "
-            :rule-id="part.id"
+            rule-id="reasoning-metadata"
             display-name="深度思考"
             :is-thinking="
               isReasoning && isStreamingPartActive(message.id, part.id)

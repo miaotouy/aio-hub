@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { nextTick, reactive, ref } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
@@ -65,8 +65,10 @@ vi.mock("../../VirtualTextAttachments.vue", () => ({ default: {} }));
 vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
   default: {},
 }));
-vi.mock("@/tools/rich-text-renderer/components/nodes/LlmThinkNode.vue", () => ({
-  default: {},
+vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
+  tokenCalculatorService: {
+    calculateTokens: vi.fn(async () => ({ count: 120 })),
+  },
 }));
 vi.mock("@/tools/rich-text-renderer/components/nodes/VcpToolNode.vue", () => ({
   default: {},
@@ -121,6 +123,52 @@ async function editMessage() {
   await wrapper.get("textarea").setValue("edited draft");
   return wrapper;
 }
+
+it.each([
+  {
+    reasoningStartTime: 1000,
+    reasoningEndTime: 6000,
+    reasoningDurationMs: 2400,
+  },
+  { reasoningStartTime: 1000, reasoningEndTime: 3400 },
+])(
+  "displays recorded reasoning duration when reopening a message: %o",
+  async (timing) => {
+    fileInteraction.state = {
+      isDraggingOver: ref(false),
+      isPasting: ref(false),
+      isProcessing: ref(false),
+    };
+    wrapper = mount(MessageContent, {
+      props: {
+        message: {
+          id: "recorded-reasoning",
+          parentId: null,
+          childrenIds: [],
+          role: "assistant",
+          status: "complete",
+          content: [
+            { id: "provider-reasoning-7", type: "reasoning", text: "Thoughts" },
+            { id: "provider-text-8", type: "text", text: "Answer" },
+          ],
+          metadata: {
+            modelId: "test-model",
+            profileId: "test-profile",
+            tokensPerSecond: 300,
+            requestStartTime: 500,
+            requestEndTime: 10000,
+            ...timing,
+          },
+        },
+        sessionIndex: null,
+        sessionDetail: null,
+      },
+      global: { plugins: [ElementPlus] },
+    });
+    await flushPromises();
+    expect(wrapper.get(".thinking-time").text()).toBe("2.4s");
+  }
+);
 
 function pendingAsset() {
   return reactive<Asset>({

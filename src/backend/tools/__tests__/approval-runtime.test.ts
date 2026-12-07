@@ -67,6 +67,54 @@ afterEach(async () => {
     await fixture.runtime.shutdown();
   }
 });
+it("cancels the old timer, renews changed durations and times out using the latest manual policy", async () => {
+  let timeout: number | null = null;
+  const f = setup({
+    getManualTimeout: async () => timeout,
+    review: async () => ({
+      action: "escalate",
+      reason: "Review manually",
+      audit: null,
+    }),
+  });
+  const task = await f.submit();
+  await until(
+    () => f.runtime.listApprovals(),
+    (tasks) => tasks.length === 1
+  );
+  vi.useFakeTimers();
+  try {
+    timeout = 10000;
+    await f.runtime.refreshApprovalTimeouts();
+    await vi.advanceTimersByTimeAsync(5000);
+    timeout = null;
+    await f.runtime.refreshApprovalTimeouts();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect((await f.runtime.read(task.id)).snapshot.status).toBe(
+      "waitingApproval"
+    );
+    timeout = 10000;
+    await f.runtime.refreshApprovalTimeouts();
+    await vi.advanceTimersByTimeAsync(9000);
+    timeout = 20000;
+    await f.runtime.refreshApprovalTimeouts();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect((await f.runtime.read(task.id)).snapshot.status).toBe(
+      "waitingApproval"
+    );
+    await vi.advanceTimersByTimeAsync(10000);
+    await vi.waitFor(async () => {
+      expect((await f.runtime.read(task.id)).snapshot).toMatchObject({
+        status: "failed",
+        error: { code: "APPROVAL_TIMEOUT" },
+        approvalOrigin: "timeout",
+      });
+    });
+    expect(f.invoke).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("freezes saved Agent policy and branch intent before a later edit, and blocks human settlement during AI review", async () => {
   const gate = deferred<ArbiterDecision>();
   let received: ToolApprovalReview | undefined;

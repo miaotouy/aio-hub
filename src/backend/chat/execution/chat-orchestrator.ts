@@ -73,6 +73,7 @@ export interface ChatOrchestrationPorts {
   publishReplyOutput?(nodeId: string): Promise<void>;
   claimToolHandoff?(): Promise<boolean>;
   readToolConfig?(): Promise<ToolCallConfig | undefined>;
+  isSilent?(): boolean;
   executeSingleNode(
     params: SingleNodeExecuteParams
   ): Promise<SingleNodeExecuteResult>;
@@ -300,12 +301,6 @@ export async function runChatOrchestration(
   try {
     const delivery = toolPlan?.delivery;
     if (delivery?.conflict) throw new Error(delivery.conflict);
-    const consumeTextCallsLocally = delivery
-      ? delivery.transport === "local_text"
-      : params.consumeTextCallsLocally;
-    const nativePlan = toolPlan?.native;
-    if (isReparse && delivery && !consumeTextCallsLocally)
-      throw new Error("当前工具投递方式无法重新解析文本调用，请重新生成回复。");
     let toolConfig = await readToolConfig();
     while (
       iterationCount <
@@ -314,6 +309,15 @@ export async function runChatOrchestration(
       abortController.signal.throwIfAborted();
       iterationCount++;
       const requestToolConfig = toolConfig;
+      // Historical text is explicitly replayed locally; subsequent requests keep
+      // the accepted channel plan, including VCP's ownership of upstream calls.
+      const reparseText = isReparse && iterationCount === 1;
+      const consumeTextCallsLocally =
+        reparseText ||
+        (delivery
+          ? delivery.transport === "local_text"
+          : params.consumeTextCallsLocally);
+      const nativePlan = reparseText ? undefined : toolPlan?.native;
 
       let responseContent: string;
       let nativeResponse: LlmResponse | undefined;
@@ -1042,9 +1046,8 @@ export async function runChatOrchestration(
             }
           }
 
-          // 检查是否需要停止循环
-          // 如果节点元数据中标记了 isSilent (由 UI 层控制)，或者所有请求都被拒绝，则停止循环
-          const isSilent = toolNode?.metadata?.isSilent;
+          // Results have been saved before consulting the generation's stop choice.
+          const isSilent = ports.isSilent?.() ?? toolNode?.metadata?.isSilent;
           const isAllDenied = cycleResult.executionResults.every(
             (r) => r.status === "denied"
           );

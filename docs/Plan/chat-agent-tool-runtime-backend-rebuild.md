@@ -2,6 +2,8 @@
 
 Windows／Linux 的 Tauri 和 Electron 已共用 Bun 业务后台。聊天、Agent、工具与渠道主链已交付，Windows 带鉴权真实上游已有流式、取消、回退和诊断验收记录。架构入口见[后台服务说明](../../src/backend/README.md)。
 
+2026-12-07 的[聊天交互兼容性复查](../../src/tools/llm-chat/docs/Plan/backend-migration-feature-audit-20261207.md)确认了静默执行与在途审批超时设置的接线遗漏，以及续写模型选择、历史文本工具重新解析的兼容性变化，修复范围和复现记录见该文档。
+
 ## 1. 后台所有权
 
 - `src/backend/` 持有会话、Agent、工具目录、审批、持久任务及业务仓储。`src/background-runtime/` 装配 Bun、IPC、渠道与宿主端口，`src/shared/` 提供各端共用的协议和算法。

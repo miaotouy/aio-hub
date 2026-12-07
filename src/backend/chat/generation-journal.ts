@@ -775,6 +775,22 @@ export class ChatGenerationJournal {
       return rows.map((row) => JSON.parse(String(row.body_json)));
     });
   }
+  setSilent(id: string, isSilent: boolean) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const run = this.stored(id);
+        if (terminal(run.status))
+          fail("CHAT_GENERATION_FINISHED", "本次生成已结束，请查看工具结果");
+        if (run.isSilent !== isSilent) {
+          run.isSilent = isSilent;
+          run.revision++;
+          this.write(run, { type: "status" });
+        }
+        return run;
+      });
+    });
+  }
   private pendingOwnsTarget(run: ChatGenerationSnapshot, target: string) {
     return (
       run.pendingBranch?.targetId === target ||

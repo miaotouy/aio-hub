@@ -118,7 +118,12 @@ export class BackendToolRuntime {
   private running = new Map<string, ActiveTask>();
   private approvals = new Map<
     string,
-    { resolve(): void; reject(error: unknown): void }
+    {
+      resolve(): void;
+      reject(error: unknown): void;
+      manualTimeout: number | null;
+      scheduleTimeout(): void;
+    }
   >();
   private events: ToolTaskEvent[] = [];
   private readonly observers = new Map<string, Set<() => void>>();
@@ -1693,7 +1698,7 @@ export class BackendToolRuntime {
       backendOwned &&
       admission.policy.decisionArbitration?.enabled === true &&
       !!this.approvalPolicy;
-    const manualTimeout = backendOwned
+    let manualTimeout = backendOwned
       ? ((await this.approvalPolicy?.getManualTimeout?.(signal)) ?? null)
       : null;
     const processRuleAgentId =
@@ -1712,20 +1717,23 @@ export class BackendToolRuntime {
     });
     // A simultaneous shutdown may reject while the pending request is being saved.
     void decision.catch(() => {});
-    this.approvals.set(approvalId, { resolve, reject });
     const scheduleTimeout = () => {
+      clearTimeout(timer);
       const deadline = this.current(id).approval?.expiresAt;
       if (deadline === undefined) return;
       timer = setTimeout(
         () => {
           void this.resolveApprovalAs(
             { taskId: id, approvalId, decision: "deny" },
-            "timeout"
+            "timeout",
+            deadline
           ).catch(reject);
         },
         Math.max(0, deadline - Date.now())
       );
     };
+    const waiter = { resolve, reject, manualTimeout, scheduleTimeout };
+    this.approvals.set(approvalId, waiter);
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -1780,6 +1788,9 @@ export class BackendToolRuntime {
             (record) => record.snapshot.id === id
           )!.snapshot;
           const approval = target.approval!;
+          manualTimeout =
+            (await this.approvalPolicy?.getManualTimeout?.(signal)) ?? null;
+          waiter.manualTimeout = manualTimeout;
           approval.phase = "manual";
           approval.arbitrationReason = review.reason.slice(0, 2000);
           approval.audit = {
@@ -1808,6 +1819,8 @@ export class BackendToolRuntime {
             );
         });
       }
+      // A settings save may have happened while this request was being created.
+      if (backendOwned) await this.refreshApprovalTimeouts();
       if (this.current(id).approval?.status === "pending") scheduleTimeout();
       await decision;
       signal.throwIfAborted();
@@ -1825,12 +1838,55 @@ export class BackendToolRuntime {
         task.approval.phase !== "arbitrating"
     );
   }
+  /** Reconfigure only live manual requests that follow the saved global policy. */
+  async refreshApprovalTimeouts() {
+    await this.transaction(async () => {
+      if (this.closing || !this.approvals.size) return;
+      const timeout =
+        (await this.approvalPolicy?.getManualTimeout?.(
+          new AbortController().signal
+        )) ?? null;
+      const changed = this.state.tasks.filter(({ snapshot: task }) => {
+        const approval = task.approval;
+        const waiter = approval && this.approvals.get(approval.id);
+        return (
+          task.status === "waitingApproval" &&
+          approval?.status === "pending" &&
+          approval.policyOwner === "backend" &&
+          approval.phase === "manual" &&
+          waiter &&
+          waiter.manualTimeout !== timeout
+        );
+      });
+      if (!changed.length) return;
+      const next = this.copyState();
+      const ids = new Set(changed.map(({ snapshot }) => snapshot.id));
+      next.tasks = next.tasks.map((record) =>
+        ids.has(record.snapshot.id) ? structuredClone(record) : record
+      );
+      const now = Date.now();
+      const targets = next.tasks.filter(({ snapshot }) => ids.has(snapshot.id));
+      for (const { snapshot } of targets) {
+        if (timeout === null) delete snapshot.approval!.expiresAt;
+        else snapshot.approval!.expiresAt = now + timeout;
+        snapshot.updatedAt = now;
+      }
+      await this.commit(next, [...ids]);
+      for (const { snapshot } of targets) {
+        const waiter = this.approvals.get(snapshot.approval!.id)!;
+        waiter.manualTimeout = timeout;
+        waiter.scheduleTimeout();
+        this.publish(snapshot, "waitingApproval");
+      }
+    });
+  }
   resolveApproval(input: ToolApprovalDecision) {
     return this.resolveApprovalAs(input, "manual");
   }
   private async resolveApprovalAs(
     input: ToolApprovalDecision,
-    origin: "manual" | "timeout"
+    origin: "manual" | "timeout",
+    expectedDeadline?: number
   ) {
     await this.initialize();
     validateArguments(input);
@@ -1851,6 +1907,14 @@ export class BackendToolRuntime {
         throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
       const task = this.current(command.taskId);
       const approval = task.approval;
+      // A queued timeout from the previous policy must not settle a renewed request.
+      if (
+        origin === "timeout" &&
+        (approval?.expiresAt !== expectedDeadline ||
+          expectedDeadline === undefined ||
+          expectedDeadline > Date.now())
+      )
+        return structuredClone(task);
       if (!approval || approval.id !== command.approvalId)
         throw new ToolRuntimeError(
           "APPROVAL_NOT_FOUND",

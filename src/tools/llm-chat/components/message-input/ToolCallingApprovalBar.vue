@@ -22,7 +22,7 @@ import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { describeArbitration } from "@/services/decision-arbiter";
+import { describeArbitration } from "@/services/decision-arbiter/presentation";
 
 const toolCallingStore = useToolCallingStore();
 const llmChatStore = useLlmChatStore();
@@ -32,7 +32,7 @@ const errorHandler = createModuleErrorHandler("llm-chat/window-approvals");
 /**
  * 本次消息的静默执行开关 (单次状态)
  */
-const isSilent = ref(false);
+const windowIsSilent = ref(false);
 const props = withDefaults(
   defineProps<{ waiting?: boolean; showWindowRequests?: boolean }>(),
   { waiting: false, showWindowRequests: true }
@@ -41,6 +41,17 @@ const backend = useSessionTaskApprovals(
   () => llmChatStore.currentSessionId,
   () => props.waiting
 );
+const isSilent = computed(() =>
+  backend.hasSilentControl.value ? backend.isSilent.value : windowIsSilent.value
+);
+async function setSilent(value: boolean) {
+  try {
+    if (backend.hasSilentControl.value) await backend.setSilent(value);
+    if (windowRequests.value.length) windowIsSilent.value = value;
+  } catch (error) {
+    errorHandler.error(error, "修改工具执行后的停止方式失败，请重试");
+  }
+}
 const windowRequests = computed(() =>
   props.showWindowRequests
     ? toolCallingStore.pendingRequests.filter(
@@ -54,13 +65,20 @@ const currentSessionPendingRequests = computed(() => [
 ]);
 const presentations = computed(() =>
   Object.fromEntries(
-    currentSessionPendingRequests.value.map((item) => [
-      item.request.requestId,
-      describeArbitration(
+    currentSessionPendingRequests.value.map((item) => {
+      const audit =
         ("approval" in item ? item.approval.audit : undefined) ??
-          toolCallingStore.getAuditRecord?.(item.request.requestId)
-      ),
-    ])
+        toolCallingStore.getAuditRecord?.(item.request.requestId);
+      // 待人工处理时展示此前的模型证据；保留审计中的最终处理来源。
+      return [
+        item.request.requestId,
+        describeArbitration(
+          audit?.origin === "manual" && audit.arbiter
+            ? { ...audit, origin: audit.arbiter.engine ?? "jev" }
+            : audit
+        ),
+      ];
+    })
   )
 );
 
@@ -82,16 +100,16 @@ watch(
     );
 
     if (pendingNode?.metadata?.isSilent !== undefined) {
-      isSilent.value = !!pendingNode.metadata.isSilent;
+      windowIsSilent.value = !!pendingNode.metadata.isSilent;
     } else {
-      isSilent.value = false;
+      windowIsSilent.value = false;
     }
   },
   { immediate: true }
 );
 
 // 监听静默开关，同步到相关的工具节点元数据中
-watch(isSilent, (val) => {
+watch(windowIsSilent, (val) => {
   const sessionId = llmChatStore.currentSessionId;
   const detail = llmChatStore.currentSessionDetail;
   if (!sessionId || !detail || !detail.nodes) return;
@@ -118,7 +136,7 @@ async function settleRequests(
   ids: string[],
   decision: "approved" | "rejected"
 ) {
-  if (!ids.length) return;
+  if (!ids.length || backend.silentBusy.value) return;
   const visible = new Set(ids);
   const localIds = windowRequests.value
     .filter((r) => visible.has(r.id))
@@ -165,7 +183,11 @@ const handleRejectAll = () =>
 
 <template>
   <ToolCallingApprovalPanel
-    v-model:is-silent="isSilent"
+    :is-silent="isSilent"
+    :show-silent-control="
+      backend.hasSilentControl.value || !!windowRequests.length
+    "
+    :silent-busy="backend.silentBusy.value"
     :requests="currentSessionPendingRequests"
     :window-request-count="windowRequests.length"
     :waiting="waiting"
@@ -178,5 +200,6 @@ const handleRejectAll = () =>
     @approve-all="handleApproveAll"
     @reject-all="handleRejectAll"
     @refresh="backend.refresh"
+    @update:is-silent="setSilent"
   />
 </template>

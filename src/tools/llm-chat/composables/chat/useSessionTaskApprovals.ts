@@ -8,6 +8,8 @@ import {
   watch,
 } from "vue";
 import { backendToolsClient } from "@/services/backend-tools-client";
+import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import type { ToolTaskSnapshot, ToolApproval } from "@/shared/runtime/tools";
 import type { ParsedToolRequest } from "@/shared/tool-calling/types";
 
@@ -17,14 +19,32 @@ export function useSessionTaskApprovals(
   waiting: () => boolean
 ) {
   const tasks = shallowRef<Pending[]>([]),
+    generations = shallowRef<ChatGenerationSnapshot[]>([]),
     loadFailed = ref(false),
+    silentBusy = ref(false),
     busy = reactive(new Set<string>());
+  const controlledGenerations = computed(() => {
+    const ids = new Set(tasks.value.map((task) => task.owner?.generationId));
+    return generations.value.filter(
+      (run) =>
+        run.sessionId === session() && ids.has(run.id) && run.localToolLoop
+    );
+  });
+  const hasSilentControl = computed(
+    () => controlledGenerations.value.length > 0
+  );
+  const isSilent = computed(
+    () =>
+      hasSilentControl.value &&
+      controlledGenerations.value.every((run) => run.isSilent)
+  );
   const requests = computed(() =>
     tasks.value
       .filter((t) => t.owner?.sessionId === session())
       .map((t) => ({
         id: t.approval.id,
         taskId: t.id,
+        generationId: t.owner?.generationId,
         approval: t.approval,
         externalId: undefined,
         expiresAt: t.approval.expiresAt ?? null,
@@ -55,7 +75,13 @@ export function useSessionTaskApprovals(
     if (!id || disposed) return;
     try {
       const list = await backendToolsClient.listApprovals();
+      const runs = list.some(
+        (t) => t.owner?.sessionId === id && t.owner.generationId
+      )
+        ? await backendChatGenerationClient.list(id, true)
+        : [];
       if (v !== revision || disposed) return;
+      generations.value = runs;
       tasks.value = list.filter(
         (t): t is Pending =>
           t.owner?.sessionId === id &&
@@ -99,5 +125,43 @@ export function useSessionTaskApprovals(
       pending.forEach((r) => busy.delete(r.id));
     }
   }
-  return { requests, refresh, settle, loadFailed, busy };
+  async function setSilent(value: boolean) {
+    if (silentBusy.value || busy.size) return;
+    const ids = controlledGenerations.value.map((run) => run.id);
+    if (!ids.length) return;
+    silentBusy.value = true;
+    ++revision;
+    clearTimeout(timer);
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => backendChatGenerationClient.setSilent(id, value))
+      );
+      const updated = new Map(
+        results.flatMap((result) =>
+          result.status === "fulfilled"
+            ? [[result.value.id, result.value] as const]
+            : []
+        )
+      );
+      generations.value = generations.value.map(
+        (run) => updated.get(run.id) ?? run
+      );
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
+    } finally {
+      await refresh();
+      silentBusy.value = false;
+    }
+  }
+  return {
+    requests,
+    refresh,
+    settle,
+    loadFailed,
+    busy,
+    hasSilentControl,
+    isSilent,
+    silentBusy,
+    setSilent,
+  };
 }

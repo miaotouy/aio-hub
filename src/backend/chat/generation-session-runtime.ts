@@ -691,6 +691,18 @@ export class ChatGenerationSessionRuntime {
       read.vcpInputTokens = lane.vcpInputTokens;
     return read;
   }
+  async setSilent(id: string, isSilent: boolean) {
+    await this.ready();
+    const run = await this.repository.generations.get(id);
+    return this.serial(run.sessionId, async () => {
+      const lane = this.lanes.get(id);
+      if (!lane || lane.ending)
+        fail("CHAT_GENERATION_FINISHED", "本次生成已结束，请查看工具结果");
+      this.admit(lane);
+      lane.run = await this.repository.generations.setSilent(id, isSilent);
+      return structuredClone(lane.run);
+    });
+  }
   async start(id: string) {
     await this.ready();
     const run = await this.repository.generations.get(id);

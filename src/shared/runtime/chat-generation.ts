@@ -89,6 +89,8 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   /** Stable branch address; retained after admission so subsequent queued inputs follow its tail. */
   branchAnchorId?: string;
   localToolLoop?: boolean;
+  /** Stop after saving the current tool round's results. */
+  isSilent?: boolean;
   pendingBranch?: {
     targetId: string;
     localHandoff: boolean;
@@ -174,6 +176,10 @@ export interface ChatGenerationRpc {
     params: { id: string };
     result: ChatGenerationSnapshot;
   };
+  "chat.setGenerationSilent": {
+    params: { id: string; isSilent: boolean };
+    result: ChatGenerationSnapshot;
+  };
 }
 export const CHAT_GENERATION_METHODS = [
   "chat.submitGeneration",
@@ -182,6 +188,7 @@ export const CHAT_GENERATION_METHODS = [
   "chat.cancelGeneration",
   "chat.startGeneration",
   "chat.updateQueuedInput",
+  "chat.setGenerationSilent",
 ] as const satisfies readonly (keyof ChatGenerationRpc)[];
 export function createChatGenerationClient(transport: {
   call<M extends keyof ChatGenerationRpc>(
@@ -207,5 +214,7 @@ export function createChatGenerationClient(transport: {
     ) => transport.call("chat.updateQueuedInput", params),
     start: (id: string) => transport.call("chat.startGeneration", { id }),
     cancel: (id: string) => transport.call("chat.cancelGeneration", { id }),
+    setSilent: (id: string, isSilent: boolean) =>
+      transport.call("chat.setGenerationSilent", { id, isSilent }),
   };
 }

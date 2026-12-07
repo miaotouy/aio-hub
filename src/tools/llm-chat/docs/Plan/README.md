@@ -6,6 +6,7 @@
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [后台迁移交互兼容性复查](./backend-migration-feature-audit-20261207.md) | 静默执行、在途审批超时更新、普通续写模型选择与历史文本工具重新解析共 4 项兼容性修复已完成，相关回归及 Windows Electron 隔离实例验证通过。 |
 | [输入区思考强度快捷控件](./input-thinking-control-20261206.md) | 快捷控件、模型默认偏好、草稿与请求透传、会话覆写清理及预算联动已实施，相关回归与 Electron 界面走查通过；窄屏 compact 视觉效果待单独走查。 |
 | [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |
 | [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |

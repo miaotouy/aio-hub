@@ -4993,67 +4993,145 @@ it("continues in a new sibling while preserving the original reply and supplying
   expect(continued.map(({ text }) => text).join("")).toBe("answer and more");
   expect(JSON.stringify(requests[1].body)).toContain('"content":"answer"');
 });
-it("reparses the saved reply through the production tool loop without repeating its first model request", async () => {
-  const agent = (await runtime.backend!.agents.get("agent"))!;
-  agent.toolCallConfig = {
-    ...agent.toolCallConfig!,
-    enabled: true,
-    defaultToolEnabled: true,
-    defaultAutoApprove: true,
-  };
-  await runtime.backend!.agents.save({
-    operationId: crypto.randomUUID(),
-    expectedRevision: agent.repositoryRevision!,
-    agent,
-  });
-  let invoked = 0;
-  await runtime.backend!.registry.register({
-    id: "generation-echo",
-    name: "Echo",
-    methods: [
-      {
-        metadata: {
-          name: "echo",
-          displayName: "Echo",
-          agentCallable: true,
-          returnType: "string",
-          parameters: [{ name: "text", type: "string", required: true }],
-        },
-        invoke: (args) => {
-          invoked++;
-          return String(args.text);
-        },
-      },
-    ],
-  });
-  await editSession((saved) => {
-    saved.nodes.user.childrenIds.push("reparse");
-    saved.nodes.reparse = {
-      id: "reparse",
-      parentId: "user",
-      childrenIds: [],
-      role: "assistant",
-      status: "complete",
-      content: textMessageParts(
-        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」saved invocation「末」\n<<<[END_TOOL_REQUEST]>>>"
-      ),
+it.each([false, true])(
+  "uses the current Agent model for continuation after a temporary channel reply (old channel removed: %s)",
+  async (removed) => {
+    let config = await runtime.configuration!.load();
+    await runtime.configuration!.save(
+      [
+        ...config.profiles,
+        { ...config.profiles[0], id: "old-profile", name: "Old channel" },
+      ],
+      config.revision
+    );
+    const first = await generations.submit(
+      await generationCommand({
+        modelOverride: { profileId: "old-profile", modelId: "temporary" },
+      })
+    );
+    await completed(first.id);
+    if (removed) {
+      config = await runtime.configuration!.load();
+      await runtime.configuration!.save(
+        config.profiles.filter((profile) => profile.id !== "old-profile"),
+        config.revision
+      );
+    }
+    const next = await generations.submit(
+      await generationCommand({
+        mode: "continue",
+        targetNodeId: first.assistantNodeId,
+      })
+    );
+    expect((await completed(next.id)).binding).toMatchObject({
+      profileId: "profile",
+      modelId: "model",
+    });
+    expect(Object(requests[1].body).value.model).toBe("model");
+    const explicit = await generations.submit(
+      await generationCommand({
+        mode: "continue",
+        targetNodeId: first.assistantNodeId,
+        modelOverride: { profileId: "profile", modelId: "temporary" },
+      })
+    );
+    expect((await completed(explicit.id)).binding.modelId).toBe("temporary");
+    expect(Object(requests[2].body).value.model).toBe("temporary");
+  }
+);
+it.each(["local_text", "vcp_distributed_text", "local_native"] as const)(
+  "reparses saved text through local tools with %s delivery, then follows the current channel",
+  async (delivery) => {
+    const agent = (await runtime.backend!.agents.get("agent"))!;
+    agent.toolCallConfig = {
+      ...agent.toolCallConfig!,
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: true,
+      formatMode: delivery === "local_native" ? "native" : "text",
     };
-  });
-  const receipt = await generations.submit(
-    await generationCommand({ mode: "reparse", targetNodeId: "reparse" })
-  );
-  await completed(receipt.id);
-  expect(receipt.assistantNodeId).toBe("reparse");
-  expect(invoked).toBe(1);
-  expect(requests).toHaveLength(1);
-  expect(JSON.stringify(requests[0].body)).toContain("saved invocation");
-  expect(await runtime.backend!.tools.list()).toEqual([
-    expect.objectContaining({
-      status: "completed",
-      owner: expect.objectContaining({ generationId: receipt.id }),
-    }),
-  ]);
-});
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    const config = await runtime.configuration!.load();
+    if (delivery === "vcp_distributed_text") {
+      config.profiles[0].type = "vcp";
+      config.profiles[0].toolHandling = {
+        callConsumer: "upstream",
+        upstreamProtocol: "vcp-text",
+        aioDistributedExposure: "complete",
+      };
+      frames = async function* () {
+        yield frame(
+          "upstream-follow-up",
+          {
+            content:
+              "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」upstream-owned follow-up「末」\n<<<[END_TOOL_REQUEST]>>>",
+          },
+          "stop"
+        );
+        yield "data: [DONE]\n\n";
+      };
+    }
+    if (delivery === "local_native")
+      config.profiles[0].models[0].capabilities = { toolUse: true };
+    await runtime.configuration!.save(config.profiles, config.revision);
+    let invoked = 0;
+    await runtime.backend!.registry.register({
+      id: "generation-echo",
+      name: "Echo",
+      methods: [
+        {
+          metadata: {
+            name: "echo",
+            displayName: "Echo",
+            agentCallable: true,
+            returnType: "string",
+            parameters: [{ name: "text", type: "string", required: true }],
+          },
+          invoke: (args) => {
+            invoked++;
+            return String(args.text);
+          },
+        },
+      ],
+    });
+    await editSession((saved) => {
+      saved.nodes.user.childrenIds.push("reparse");
+      saved.nodes.reparse = {
+        id: "reparse",
+        parentId: "user",
+        childrenIds: [],
+        role: "assistant",
+        status: "complete",
+        content: textMessageParts(
+          "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」saved invocation「末」\n<<<[END_TOOL_REQUEST]>>>"
+        ),
+      };
+    });
+    const receipt = await generations.submit(
+      await generationCommand({ mode: "reparse", targetNodeId: "reparse" })
+    );
+    await completed(receipt.id);
+    expect(receipt.assistantNodeId).toBe("reparse");
+    expect(invoked).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0].body)).toContain("saved invocation");
+    const requestBody = Object(requests[0].body).value;
+    if (delivery === "local_native")
+      expect(requestBody.tools.length).toBeGreaterThan(0);
+    if (delivery === "vcp_distributed_text")
+      expect(requestBody.tools).toBeUndefined();
+    expect(await runtime.backend!.tools.list()).toEqual([
+      expect.objectContaining({
+        status: "completed",
+        owner: expect.objectContaining({ generationId: receipt.id }),
+      }),
+    ]);
+  }
+);
 it("runs sibling branches concurrently while dependent descendants wait and then use the completed ancestor context", async () => {
   const hold = heldFrames(),
     drained = deferred<void>();
@@ -5563,6 +5641,84 @@ async function heldToolLoop(
   };
   return { entered, release };
 }
+it.each([true, false])(
+  "saves the tool result and applies the generation's silent choice after approval (stop: %s)",
+  async (stop) => {
+    const held = await heldToolLoop(undefined, false);
+    const receipt = await generations.submit(await generationCommand());
+    held.release.resolve();
+    await expect
+      .poll(async () => (await generations.read(receipt.id)).snapshot.status, {
+        timeout: 10000,
+      })
+      .toBe("waitingApproval");
+    await generations.setSilent(receipt.id, true);
+    if (!stop) await generations.setSilent(receipt.id, false);
+    expect((await generations.list("session", true))[0].isSilent).toBe(stop);
+    const task = (await runtime.backend!.tools.listApprovals())[0];
+    await runtime.backend!.tools.resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision: "approve",
+    });
+    const result = await completed(receipt.id);
+    expect(requests).toHaveLength(stop ? 1 : 2);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    const tool = result.nodeIds
+      .map((id) => nodes[id])
+      .find((node) => node.role === "tool")!;
+    expect(tool.status).toBe("complete");
+    expect(getMessageText(tool)).toContain("Accepted tool evidence");
+    expect(tool.childrenIds).toHaveLength(stop ? 0 : 1);
+    expect((await runtime.backend!.tools.read(task.id)).snapshot.status).toBe(
+      "completed"
+    );
+  }
+);
+it("updates a waiting approval deadline through saved chat settings without resetting it for unrelated edits", async () => {
+  async function saveTimeout(enabled: boolean, seconds: number) {
+    const current = await runtime.chatSettings!.read();
+    current.settings.uiPreferences.toolApprovalTimeoutEnabled = enabled;
+    current.settings.uiPreferences.toolApprovalTimeoutSeconds = seconds;
+    const reply = await runtime.dispatch(
+      {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: crypto.randomUUID(),
+        method: "chat.saveSettings",
+        payload: {
+          operationId: crypto.randomUUID(),
+          expectedRevision: current.revision,
+          settings: current.settings,
+        },
+      },
+      {}
+    );
+    expect(reply.ok).toBe(true);
+  }
+  await saveTimeout(true, 60);
+  const held = await heldToolLoop(undefined, false);
+  const receipt = await generations.submit(await generationCommand());
+  held.release.resolve();
+  await expect
+    .poll(async () => (await generations.read(receipt.id)).snapshot.status, {
+      timeout: 10000,
+    })
+    .toBe("waitingApproval");
+  const approval = async () =>
+    (await runtime.backend!.tools.listApprovals())[0].approval!;
+  const original = (await approval()).expiresAt!;
+  expect(original).toBeGreaterThan(Date.now());
+  await saveTimeout(true, 120);
+  const renewed = (await approval()).expiresAt!;
+  expect(renewed).toBeGreaterThan(original + 59000);
+  await saveTimeout(true, 120);
+  expect((await approval()).expiresAt).toBe(renewed);
+  await saveTimeout(false, 120);
+  expect((await approval()).expiresAt).toBeUndefined();
+  await saveTimeout(true, 30);
+  expect((await approval()).expiresAt).toBeGreaterThan(Date.now());
+  await generations.cancel(receipt.id);
+});
 it("cancels a pending approval on its tool and clears the request on the completed assistant", async () => {
   const held = await heldToolLoop(undefined, false);
   const receipt = await generations.submit(await generationCommand());

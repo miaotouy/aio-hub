@@ -1353,6 +1353,8 @@ export class BackgroundRuntimeServices {
           request.method === "chat.readSettings"
             ? await this.chatSettings.read()
             : await this.chatSettings.save(request.payload);
+        if (request.method === "chat.saveSettings")
+          await this.backend?.tools.refreshApprovalTimeouts();
         return {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,

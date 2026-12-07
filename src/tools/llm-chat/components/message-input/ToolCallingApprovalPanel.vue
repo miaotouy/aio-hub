@@ -36,6 +36,8 @@ const props = withDefaults(
   defineProps<{
     requests: ApprovalPanelRequest[];
     windowRequestCount?: number;
+    showSilentControl?: boolean;
+    silentBusy?: boolean;
     isSilent?: boolean;
     waiting?: boolean;
     loadFailed?: boolean;
@@ -125,7 +127,7 @@ function getPresentation(requestId: string) {
             <el-button
               type="primary"
               plain
-              :disabled="busy.size > 0"
+              :disabled="busy.size > 0 || silentBusy"
               @click="emit('approveAll')"
             >
               <template #icon><Play :size="14" /></template>
@@ -133,7 +135,7 @@ function getPresentation(requestId: string) {
             </el-button>
             <el-button
               plain
-              :disabled="busy.size > 0"
+              :disabled="busy.size > 0 || silentBusy"
               @click="emit('rejectAll')"
             >
               <template #icon><X :size="14" /></template>
@@ -141,10 +143,13 @@ function getPresentation(requestId: string) {
             </el-button>
           </el-button-group>
 
-          <div v-if="windowRequestCount" class="divider"></div>
+          <div
+            v-if="showSilentControl || windowRequestCount"
+            class="divider"
+          ></div>
 
           <el-tooltip
-            v-if="windowRequestCount"
+            v-if="showSilentControl || windowRequestCount"
             :content="
               isSilent
                 ? '静默模式：执行完后停止循环'
@@ -157,6 +162,7 @@ function getPresentation(requestId: string) {
               :type="isSilent ? 'warning' : 'info'"
               :plain="!isSilent"
               class="silent-toggle"
+              :disabled="silentBusy || busy.size > 0"
               @click="emit('update:isSilent', !isSilent)"
             >
               <template #icon>
@@ -232,7 +238,7 @@ function getPresentation(requestId: string) {
                       ? "LLM"
                       : "Jev"
                   }}
-                  建议: 需人工确认
+                  审核 · 需人工确认
                   <template
                     v-if="getPresentation(item.request.requestId)?.riskLabel"
                   >
@@ -277,7 +283,7 @@ function getPresentation(requestId: string) {
                     plain
                     type="warning"
                     aria-label="允许"
-                    :disabled="busy.has(item.id)"
+                    :disabled="busy.has(item.id) || silentBusy"
                     data-testid="approval-allow"
                     @click="emit('approve', item.id)"
                   >
@@ -291,7 +297,7 @@ function getPresentation(requestId: string) {
                     plain
                     type="primary"
                     aria-label="允许"
-                    :disabled="busy.has(item.id)"
+                    :disabled="busy.has(item.id) || silentBusy"
                     data-testid="approval-allow"
                     @click="emit('approve', item.id)"
                   >
@@ -305,7 +311,7 @@ function getPresentation(requestId: string) {
                     size="small"
                     plain
                     aria-label="拒绝"
-                    :disabled="busy.has(item.id)"
+                    :disabled="busy.has(item.id) || silentBusy"
                     data-testid="approval-reject"
                     @click="emit('reject', item.id)"
                   >
@@ -314,6 +320,12 @@ function getPresentation(requestId: string) {
                   </el-button>
                 </el-tooltip>
               </div>
+            </div>
+            <div
+              v-if="getPresentation(item.request.requestId)?.reason"
+              class="arbiter-reason"
+            >
+              {{ getPresentation(item.request.requestId)?.reason }}
             </div>
             <template
               v-if="
@@ -405,7 +417,7 @@ function getPresentation(requestId: string) {
                 "
                 class="arbiter-meter"
               >
-                <span class="meter-label">意图置信</span>
+                <span class="meter-label">意图一致</span>
                 <div class="meter-track">
                   <div
                     class="meter-fill intent"
@@ -419,13 +431,6 @@ function getPresentation(requestId: string) {
                     getPresentation(item.request.requestId)?.intentPercent
                   }}%</span
                 >
-              </div>
-              <div
-                v-if="getPresentation(item.request.requestId)?.reason"
-                class="arbiter-reason"
-              >
-                裁决原因:
-                {{ getPresentation(item.request.requestId)?.reason }}
               </div>
             </div>
             <div

@@ -117,11 +117,7 @@ export class ChatGenerationRuntime {
         pipeline = await this.pipelines.createScope({
           agent: command.agent,
           themeVariables,
-          profileId:
-            command.modelOverride?.profileId ||
-            (["send", "reply"].includes(command.mode)
-              ? undefined
-              : target.metadata?.profileId),
+          profileId: command.modelOverride?.profileId,
           signal: context.signal,
         });
         context.defer(() => pipeline!.dispose());
@@ -129,9 +125,6 @@ export class ChatGenerationRuntime {
         const profile = pipeline.profile;
         const modelId =
           command.modelOverride?.modelId ||
-          (["send", "reply"].includes(command.mode)
-            ? undefined
-            : target.metadata?.modelId) ||
           pipeline.agent.modelId;
         const model = profile.models.find((model) => model.id === modelId);
         if (!model || profile.enabled === false)
@@ -164,14 +157,6 @@ export class ChatGenerationRuntime {
         });
         if (toolPlan.delivery.conflict)
           fail("CHAT_TOOL_DELIVERY_CONFLICT", toolPlan.delivery.conflict);
-        if (
-          command.mode === "reparse" &&
-          toolPlan.delivery.transport !== "local_text"
-        )
-          fail(
-            "CHAT_TOOL_DELIVERY_CONFLICT",
-            "当前工具投递方式无法重新解析文本调用，请重新生成回复。"
-          );
         const queueMode =
           command.mode === "send"
             ? (command.queueMode ??
@@ -295,9 +280,11 @@ export class ChatGenerationRuntime {
           assistantNodeId: assistant.id,
           deferredAssistant: command.mode !== "reparse",
           preparationNodeIds,
-          localToolLoop: ["local_text", "local_native", "vcp_mixed"].includes(
-            toolPlan.delivery.transport
-          ),
+          localToolLoop:
+            command.mode === "reparse" ||
+            ["local_text", "local_native", "vcp_mixed"].includes(
+              toolPlan.delivery.transport
+            ),
           autoStartQueued:
             pipeline.settings.uiPreferences.autoTriggerGenerationAfterQueue,
           ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
@@ -479,6 +466,14 @@ export class ChatGenerationRuntime {
       );
     }
     identity(value.id);
+    if (method === "chat.setGenerationSilent") {
+      if (
+        Object.keys(value).some((key) => !["id", "isSilent"].includes(key)) ||
+        typeof value.isSilent !== "boolean"
+      )
+        fail("INVALID_CHAT_GENERATION", "请选择本轮工具执行后的停止方式");
+      return this.backend.chatSessions.setSilent(value.id, value.isSilent);
+    }
     if (method === "chat.updateQueuedInput") {
       const action = value.action;
       if (

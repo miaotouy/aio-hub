@@ -856,6 +856,7 @@ export class ChatSingleNodeRuntime {
               ),
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
+            isSilent: () => owner.snapshot.isSilent === true,
             ...tools,
             compactContext: (throughNodeId, summary, callerSignal) =>
               compaction.commit(throughNodeId, summary, callerSignal),

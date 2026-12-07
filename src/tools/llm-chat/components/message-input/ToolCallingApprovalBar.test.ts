@@ -6,6 +6,8 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 const fixture = vi.hoisted(() => ({
   listApprovals: vi.fn(),
   resolveApproval: vi.fn(),
+  list: vi.fn(),
+  setSilent: vi.fn(),
   pendingRequests: [] as any[],
   approveByIds: vi.fn(),
   rejectByIds: vi.fn(),
@@ -16,6 +18,9 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: fixture,
+}));
+vi.mock("@/services/backend-chat-generation-client", () => ({
+  backendChatGenerationClient: fixture,
 }));
 vi.mock("../../stores/toolCallingStore", () => ({
   useToolCallingStore: () => fixture,
@@ -32,10 +37,8 @@ vi.mock("@/composables/useWindowSyncBus", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: fixture.error }),
 }));
-vi.mock("@/services/decision-arbiter", () => ({
-  describeArbitration: () => null,
-}));
 import ToolCallingApprovalBar from "./ToolCallingApprovalBar.vue";
+import ToolCallingApprovalPanel from "./ToolCallingApprovalPanel.vue";
 
 let wrapper: VueWrapper | undefined;
 function open() {
@@ -75,6 +78,8 @@ afterEach(() => wrapper?.unmount());
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.listApprovals.mockReset().mockResolvedValue([]);
+  fixture.list.mockReset().mockResolvedValue([]);
+  fixture.setSilent.mockReset();
   fixture.windowType = "main";
   fixture.requestAction.mockResolvedValue(undefined);
   fixture.pendingRequests = [
@@ -84,6 +89,72 @@ beforeEach(() => {
   ];
 });
 describe("window tool approval commands", () => {
+  it("updates the backend generation's stop choice before allowing approval, and restores it after remount", async () => {
+    fixture.pendingRequests = [];
+    let isSilent = false;
+    let release!: () => void;
+    fixture.listApprovals.mockResolvedValue([
+      {
+        id: "task",
+        toolId: "fixture",
+        method: "run",
+        owner: { sessionId: "current", generationId: "generation" },
+        approval: {
+          id: "approval",
+          status: "pending",
+          title: "Run",
+          details: {},
+        },
+      },
+    ]);
+    fixture.list.mockImplementation(async () => [
+      {
+        id: "generation",
+        sessionId: "current",
+        localToolLoop: true,
+        isSilent,
+      },
+    ]);
+    fixture.setSilent.mockImplementation(async (_id, value) => {
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      isSilent = value;
+      return {
+        id: "generation",
+        sessionId: "current",
+        localToolLoop: true,
+        isSilent,
+      };
+    });
+    const view = open();
+    await flushPromises();
+    await view.get(".silent-toggle").trigger("click");
+    expect(fixture.setSilent).toHaveBeenCalledWith("generation", true);
+    expect(
+      view.get('[data-testid="approval-allow"]').attributes("disabled")
+    ).toBeDefined();
+    await view.get('[data-testid="approval-allow"]').trigger("click");
+    expect(fixture.resolveApproval).not.toHaveBeenCalled();
+    release();
+    await flushPromises();
+    expect(view.getComponent(ToolCallingApprovalPanel).props("isSilent")).toBe(
+      true
+    );
+    view.unmount();
+    const restored = open();
+    await flushPromises();
+    expect(
+      restored.getComponent(ToolCallingApprovalPanel).props("isSilent")
+    ).toBe(true);
+    await restored.get('[data-testid="approval-allow"]').trigger("click");
+    await flushPromises();
+    expect(fixture.resolveApproval).toHaveBeenCalledWith({
+      taskId: "task",
+      approvalId: "approval",
+      decision: "approve",
+    });
+  });
   it("counts down only the request with a deadline in a mixed batch", async () => {
     vi.useFakeTimers();
     try {
@@ -247,6 +318,66 @@ it("exposes the resolved program and full script from a backend permission reque
   ]);
   expect(JSON.parse(request.get(".raw-details pre").text())).toEqual(details);
 });
+
+it.each(["jev", "llm", undefined] as const)(
+  "preserves %s evidence during manual review and settles through the backend",
+  async (engine) => {
+    const audit = {
+      origin: "manual",
+      arbiter: {
+        engine,
+        action: "escalate",
+        model: "review-model",
+        durationMs: 1710,
+        risk: 0.06,
+        intent: 0.54,
+        verdict: "approve",
+        confidence: 0.91,
+        reason: "风险和意图未达放行阈值",
+        degraded: false,
+      },
+    };
+    fixture.listApprovals.mockResolvedValue([
+      {
+        id: "review-task",
+        toolId: "process",
+        method: "shell",
+        owner: { sessionId: "current" },
+        approval: {
+          id: "review-approval",
+          title: "运行本机 Shell 脚本",
+          status: "pending",
+          phase: "manual",
+          details: { script: "git diff --check" },
+          audit,
+        },
+      },
+    ]);
+    const view = open();
+    await flushPromises();
+    expect(
+      view.getComponent(ToolCallingApprovalPanel).props("presentations")?.[
+        "review-approval"
+      ]
+    ).toMatchObject({
+      kind: engine ?? "jev",
+      action: "escalate",
+      riskPercent: 6,
+      intentPercent: 54,
+      reason: audit.arbiter.reason,
+    });
+    expect(audit.origin).toBe("manual");
+    await view
+      .get('[data-request-id="review-approval"] [data-testid="approval-allow"]')
+      .trigger("click");
+    await flushPromises();
+    expect(fixture.resolveApproval).toHaveBeenCalledWith({
+      taskId: "review-task",
+      approvalId: "review-approval",
+      decision: "approve",
+    });
+  }
+);
 
 it("retains structured native arguments and complete nested values when reviewing a window request", () => {
   const nativeArgs = {

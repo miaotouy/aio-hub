@@ -586,6 +586,18 @@ export function isOpenAIModel(modelId: string, provider?: string): boolean {
   return getModelFamily(modelId, provider) === "openai";
 }
 
+/** 渠道参数过滤与思考预算联动共用同一份协议支持表。 */
+export function getProfileSupportedParameters(profile: LlmProfile) {
+  const providerInfo = getProviderTypeInfo(profile.type);
+  const channelInfo =
+    profile.type === "openai-compatible" &&
+    profile.channelType &&
+    isAggregateChannelType(profile.channelType)
+      ? getProviderTypeInfo(profile.channelType)
+      : undefined;
+  return channelInfo?.supportedParameters ?? providerInfo?.supportedParameters;
+}
+
 /**
  * 根据 Profile 和 Model 配置智能过滤 LLM 参数
  *
@@ -603,15 +615,7 @@ export function filterParametersByCapabilities(
   profile: LlmProfile,
   model?: LlmModelInfo
 ): Partial<LlmRequestOptions | MediaGenerationOptions> {
-  const providerInfo = getProviderTypeInfo(profile.type);
-  const channelInfo =
-    profile.type === "openai-compatible" &&
-    profile.channelType &&
-    isAggregateChannelType(profile.channelType)
-      ? getProviderTypeInfo(profile.channelType)
-      : undefined;
-  const supported =
-    channelInfo?.supportedParameters ?? providerInfo?.supportedParameters;
+  const supported = getProfileSupportedParameters(profile);
   const capabilities = model?.capabilities;
   const modelFamily = getModelFamily(
     options.modelId,
@@ -775,6 +779,7 @@ export function filterParametersByCapabilities(
     profile.type === "openai-compatible" ||
     profile.type === "openai-responses";
   const isCompatibleReasoningModel =
+    capabilities?.thinkingConfigType === "effort" ||
     isOpenAIModel(options.modelId, model?.provider) ||
     modelFamily === "gemini" ||
     options.modelId.toLowerCase().includes("doubao") ||
@@ -793,6 +798,10 @@ export function filterParametersByCapabilities(
   // 思考参数由选中模型明确声明的 capabilities 决定，避免同名的
   // 第三方/中转模型在未声明能力时被字符串匹配误判为兼容。
   const hasThinkingCapability = capabilities?.thinking === true;
+  filtered.thinkingConfigType =
+    capabilities?.thinking === false
+      ? "none"
+      : (capabilities?.thinkingConfigType ?? options.thinkingConfigType);
   const supportsReasoning =
     (supportsProviderReasoningEffort || supportsThinkingEffortAlias) &&
     hasThinkingCapability;
@@ -1056,7 +1065,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
 
   // 思考/推理相关
   "reasoningEffort",
-  "thinking", // 旧版兼容
+  "thinkingConfigType",
   "thinkingEnabled",
   "thinkingBudget",
   "thinkingLevel",
@@ -1219,6 +1228,7 @@ export function cleanPayload(body: any): any {
     "contextManagement",
     "contextPostProcessing",
     "thinkingEnabled",
+    "thinkingConfigType",
     "thinkingBudget",
     "thinkingLevel",
     "reasoningEffort",

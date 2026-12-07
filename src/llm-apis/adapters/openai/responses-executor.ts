@@ -131,6 +131,7 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   }
 
   const compatibleReasoningModel =
+    options.thinkingConfigType === "effort" ||
     isOpenAIModel(options.modelId) ||
     ["doubao", "seed", "glm", "deepseek"].some((name) =>
       options.modelId.toLowerCase().includes(name)

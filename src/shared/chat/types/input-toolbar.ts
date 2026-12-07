@@ -26,6 +26,7 @@ export type InputToolbarActionId =
   | "unlock-height";
 
 export type InputToolbarStatusId =
+  | "thinking-control"
   | "continuation-model"
   | "temporary-model"
   | "canvas"
@@ -34,10 +35,11 @@ export type InputToolbarStatusId =
 
 /**
  * 布局版本。
+ * v3：旧布局补入思考强度快捷控件。
  * v2：聊天搜索与 Agent 参数从聊天区头部迁入输入框工具栏，
  * 升级时把这两个入口补进旧版已保存的固定动作列表。
  */
-export const INPUT_TOOLBAR_LAYOUT_VERSION = 2;
+export const INPUT_TOOLBAR_LAYOUT_VERSION = 3;
 
 /** Layout preferences for input actions, statuses and quick actions. */
 export interface InputToolbarLayout {

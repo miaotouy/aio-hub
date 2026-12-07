@@ -6,7 +6,7 @@
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
-| [输入区思考强度快捷控件](./input-thinking-control-20261206.md) | 方案已完成两轮审查修订（统一对象入参 `resolveEffectiveThinking`、口径 B 继承并清洗、模型级 `defaultThinking`、Claude 别名 adaptive 透传、`maxCompletionTokens` 联动、`custom.params` 覆盖感知、会话白名单代理清理与完整传输清单），待实施与验证。 |
+| [输入区思考强度快捷控件](./input-thinking-control-20261206.md) | 快捷控件、模型默认偏好、草稿与请求透传、会话覆写清理及预算联动已实施，相关回归与 Electron 界面走查通过；窄屏 compact 视觉效果待单独走查。 |
 | [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |
 | [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |
 | [会话元数据缓存复用](./session-metadata-cache-reuse-investigation.md) | 调研完成，方案待实施；标题持续更新和可选标签仍为建议。 |

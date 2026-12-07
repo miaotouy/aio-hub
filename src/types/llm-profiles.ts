@@ -364,7 +364,14 @@ export interface ModelMetadataBinding {
   appliedAt?: string;
   fingerprint?: string;
 }
+export interface ModelDefaultThinking {
+  reasoningEffort?: string;
+  thinkingEnabled?: boolean;
+  thinkingBudget?: number;
+}
 export interface LlmModelInfo {
+  /** 渠道模型的运行偏好，独立于元数据管理的能力字段。 */
+  defaultThinking?: ModelDefaultThinking;
   virtualBindings?: VirtualModelBindings;
   /**
    * 模型ID，用于 API 请求，例如 'gpt-4o', 'llava'

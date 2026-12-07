@@ -372,6 +372,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       matchType: "model",
       matchValue: "gemini-3.8-flash",
       properties: {
+        capabilities: { reasoningEffortOptions: ["low", "medium", "high"] },
         contextLength: 1048576,
         maxOutputTokens: 65536,
         pricing: geminiFlashIntroPricing,
@@ -499,6 +500,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
         "^(?:gemini-3\\.1-pro-preview|gemini-3\\.1-pro-preview-customtools)$",
       useRegex: true,
       properties: {
+        capabilities: { reasoningEffortOptions: ["low", "medium", "high"] },
         contextLength: 1048576,
         maxOutputTokens: 65536,
         pricing: {
@@ -972,6 +974,19 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       enabled: true,
       description:
         "模型正则 gemini-3(?:\\.\\d+)?-(?:pro|flash)(?!.*(?:image|tts|live)) 元数据规则",
+    },
+    // https://ai.google.dev/gemini-api/docs/thinking（2026-12-07 核对）
+    {
+      id: "model-gemini-3-pro-thinking-levels",
+      matchType: "modelPrefix",
+      matchValue: "^gemini-3-pro(?:-preview)?$",
+      useRegex: true,
+      properties: {
+        capabilities: { reasoningEffortOptions: ["low", "high"] },
+      },
+      priority: 26,
+      enabled: true,
+      description: "Gemini 3 Pro 思考等级",
     },
     // Gemini 2.x 高级能力模型 (Thinking via thinkingBudget, Code Execution, Search)
     {

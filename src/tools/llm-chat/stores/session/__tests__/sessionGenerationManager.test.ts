@@ -629,3 +629,25 @@ it("replaces a pending completion and ignores its late result", async () => {
   expect(draft.addContent).toHaveBeenCalledTimes(1);
   expect(draft.addContent).toHaveBeenCalledWith(" latest", "append", "session");
 });
+
+it("passes request thinking with a temporary send and a one-off model retry", async () => {
+  const f = fixture();
+  const thinkingOverride = { reasoningEffort: "low" };
+  await f.manager.sendMessage("question", {
+    temporaryModel: { profileId: "profile", modelId: "alias" },
+    thinkingOverride,
+  });
+  expect(f.client.submit.mock.calls[0][0]).toMatchObject({
+    modelOverride: { profileId: "profile", modelId: "alias" },
+    thinkingOverride,
+  });
+  await f.manager.regenerateFromNode("user", {
+    profileId: "profile",
+    modelId: "alias",
+    thinkingOverride: { reasoningEffort: "" },
+  });
+  expect(f.client.submit.mock.calls[1][0]).toMatchObject({
+    modelOverride: { profileId: "profile", modelId: "alias" },
+    thinkingOverride: { reasoningEffort: "" },
+  });
+});

@@ -13,6 +13,7 @@ export interface ChatMessageInput {
 }
 /** Public input identity; the backend resolves execution snapshots before accepting it. */
 export interface ChatGenerationCommand {
+  thinkingOverride?: import("../chat/llm").ThinkingOverride;
   operationId: string;
   sessionId: string;
   expectedSessionRevision: number;

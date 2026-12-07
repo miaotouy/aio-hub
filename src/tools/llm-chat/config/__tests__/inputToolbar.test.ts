@@ -54,7 +54,7 @@ describe("input toolbar user layout", () => {
       pinnedActionIds: ["attachment"],
     });
     expect(current.pinnedActionIds).toEqual(["attachment"]);
-    expect(current.version).toBe(2);
+    expect(current.version).toBe(3);
     const already = normalizeInputToolbarLayout({
       version: 1,
       pinnedActionIds: ["search", "agent-parameters"],
@@ -107,6 +107,7 @@ describe("input toolbar user layout", () => {
     expect(layout.statusIds).toEqual([
       "continuation-model",
       "temporary-model",
+      "thinking-control",
       "canvas",
     ]);
     expect(layout.groupQuickActionsBySet).toBe(true);
@@ -121,6 +122,7 @@ describe("input toolbar user layout", () => {
 
   it("honors explicit status choices over legacy settings, including an empty status area", () => {
     const saved = {
+      version: 3,
       pinnedActionIds: [],
       statusIds: [
         "input-tokens",
@@ -142,7 +144,7 @@ describe("input toolbar user layout", () => {
       "future-status",
     ]);
     expect(layout.groupQuickActionsBySet).toBe(false);
-    expect(layout.pinnedActionIds).toEqual(["search", "agent-parameters"]);
+    expect(layout.pinnedActionIds).toEqual([]);
     expect(
       mergeInputToolbarLayout(
         { ...saved, statusIds: [] },
@@ -171,7 +173,7 @@ describe("input toolbar user layout", () => {
     expect(layout.groupQuickActionsBySet).toBe(true);
     expect(
       normalizeInputToolbarLayout({ statusIds: ["context-tokens"] }).statusIds
-    ).toEqual(["context-tokens"]);
+    ).toEqual(["thinking-control", "context-tokens"]);
   });
 
   it("keeps one location per available action, honors custom order and restores temporarily unavailable pins", () => {
@@ -309,4 +311,24 @@ describe("input toolbar operation availability", () => {
     );
     expect(action("expand", { isDetached: true }).visible).toBe(false);
   });
+});
+
+it("adds thinking control once when upgrading v2 and keeps a subsequent hidden choice", () => {
+  const upgraded = normalizeInputToolbarLayout({
+    version: 2,
+    pinnedActionIds: [],
+    statusIds: ["temporary-model", "context-tokens"],
+  });
+  expect(upgraded.statusIds).toEqual([
+    "temporary-model",
+    "thinking-control",
+    "context-tokens",
+  ]);
+  upgraded.statusIds = upgraded.statusIds.filter(
+    (id) => id !== "thinking-control"
+  );
+  expect(normalizeInputToolbarLayout(upgraded).statusIds).toEqual([
+    "temporary-model",
+    "context-tokens",
+  ]);
 });

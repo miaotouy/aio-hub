@@ -178,14 +178,13 @@ export class ChatContextRuntime {
         ...agent,
         profileId,
         modelId,
-        parameters: {
-          ...base,
-          ...override,
-          custom: {
-            enabled: override.custom?.enabled ?? base.custom?.enabled ?? false,
-            params: { ...base.custom?.params, ...override.custom?.params },
-          },
-        },
+        parameters: applyThinkingOverride({
+          agentParameters: base,
+          sessionOverrides: override,
+          thinkingOverride: pending?.thinkingOverride,
+          model,
+          profile,
+        }),
       };
       const toolPlan = resolveChatToolPlan({
         profile,
@@ -345,3 +344,4 @@ export class ChatContextRuntime {
     })());
   }
 }
+import { applyThinkingOverride } from "../../shared/chat/parameter-config";

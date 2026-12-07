@@ -39,7 +39,7 @@ export function useChatContextStats(
 ) {
   const { currentAgentId } = useLlmChatUiState();
   const getLlmContextForPreview = createChatContextPreview();
-  const { temporaryModel } = useChatInputManager();
+  const { temporaryModel, temporaryThinking } = useChatInputManager();
   const agents = useAgentStore();
   const currentAgent = computed(() =>
     currentAgentId.value ? agents.getAgentById(currentAgentId.value) : undefined
@@ -103,7 +103,11 @@ export function useChatContextStats(
             {
               purpose: "statistics",
               pendingInput: temporaryModel.value
-                ? { text: "", temporaryModel: temporaryModel.value }
+                ? {
+                    text: "",
+                    temporaryModel: temporaryModel.value,
+                    thinkingOverride: temporaryThinking.value,
+                  }
                 : undefined,
             }
           );
@@ -162,6 +166,7 @@ export function useChatContextStats(
       () => currentSessionIndex.value?.updatedAt,
       isCurrentSessionGenerating,
       binding,
+      () => JSON.stringify(temporaryThinking.value),
       () => currentSessionDetail.value?.repositoryRevision,
       () => {
         const agent = currentAgent.value;

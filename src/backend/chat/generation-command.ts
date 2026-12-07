@@ -5,6 +5,7 @@ import { normalizeKnowledgeReference } from "../../shared/knowledge/reference";
 import { normalizeVirtualAttachments } from "../../shared/chat/virtual-attachments";
 import { assertArguments } from "../tools/types";
 import { fail, identity } from "./document";
+import { isThinkingOverride } from "../../shared/chat/parameter-config";
 export function generationCommand(value: unknown): ChatGenerationCommand {
   assertArguments(value);
   const input = value as unknown as ChatGenerationCommand;
@@ -23,6 +24,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "branchQueue",
           "agent",
           "modelOverride",
+          "thinkingOverride",
           "delegationDepth",
         ].includes(key)
     ) ||
@@ -42,6 +44,11 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
   )
     fail("INVALID_CHAT_GENERATION", "子智能体派发深度无效");
   identity(input.sessionId);
+  if (
+    input.thinkingOverride !== undefined &&
+    !isThinkingOverride(input.thinkingOverride)
+  )
+    fail("INVALID_CHAT_GENERATION", "思考参数无效，请重新选择");
   if (
     input.retryToolReply !== undefined &&
     (typeof input.retryToolReply !== "boolean" || input.mode !== "reply")

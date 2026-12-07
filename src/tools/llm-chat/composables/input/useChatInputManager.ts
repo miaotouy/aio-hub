@@ -63,7 +63,10 @@ import type {
   StateSyncPayload,
   JsonPatchOperation,
 } from "@/types/window-sync";
-import type { ModelIdentifier } from "../../../../shared/chat/llm";
+import type {
+  ModelIdentifier,
+  ThinkingOverride,
+} from "../../../../shared/chat/llm";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { normalizeKnowledgeReference } from "@/tools/knowledge-base/services/reference";
 import {
@@ -87,6 +90,7 @@ export interface ChatInputDraft {
   attachments: Asset[];
   knowledgeReference?: KnowledgeReference | null;
   temporaryModel?: ModelIdentifier | null;
+  temporaryThinking?: ThinkingOverride | null;
   continuationModel?: ModelIdentifier | null;
   timestamp: number;
 }
@@ -122,6 +126,7 @@ class ChatInputManager {
   private editorRef: any = null;
   // 临时指定的模型
   public temporaryModel: Ref<ModelIdentifier | null> = ref(null);
+  public temporaryThinking: Ref<ThinkingOverride | null> = ref(null);
   // 续写指定的模型
   public continuationModel: Ref<ModelIdentifier | null> = ref(null);
   // 当前会话草稿的显式 Knowledge 引用
@@ -139,6 +144,7 @@ class ChatInputManager {
     text: "",
     attachments: [],
     temporaryModel: null,
+    temporaryThinking: null,
     continuationModel: null,
     knowledgeReference: null,
     draftClipboard: null,
@@ -178,6 +184,7 @@ class ChatInputManager {
     text: "",
     attachments: [],
     temporaryModel: null,
+    temporaryThinking: null,
     continuationModel: null,
     timestamp: Date.now(),
   };
@@ -273,6 +280,7 @@ class ChatInputManager {
         this.virtualAttachments.value
       ),
       temporaryModel: this.temporaryModel.value,
+      temporaryThinking: this.temporaryThinking.value,
       continuationModel: this.continuationModel.value,
       knowledgeReference: this.knowledgeReference.value,
       draftClipboard: this.draftClipboard.value,
@@ -286,6 +294,7 @@ class ChatInputManager {
         this.virtualAttachments.value
       ),
       temporaryModel: this.temporaryModel.value,
+      temporaryThinking: this.temporaryThinking.value,
       continuationModel: this.continuationModel.value,
       knowledgeReference: this.knowledgeReference.value,
       draftClipboard: this.draftClipboard.value,
@@ -419,6 +428,23 @@ class ChatInputManager {
       this.debouncedSaveToStorage();
     });
 
+    watch(
+      this.temporaryThinking,
+      () => {
+        if (this.isApplyingSyncState || this.isSwitchingDraft) return;
+        this.markLocalChange();
+        this.saveCurrentDraftSnapshot();
+        this.syncState.value = {
+          ...this.syncState.value,
+          temporaryThinking: this.temporaryThinking.value,
+          timestamp: Date.now(),
+        };
+        this.debouncedPushState();
+        this.debouncedSaveToStorage();
+      },
+      { deep: true }
+    );
+
     // 监听续写模型变化
     watch(this.continuationModel, (newModel) => {
       if (!this.isApplyingSyncState && !this.isSwitchingDraft) {
@@ -469,6 +495,9 @@ class ChatInputManager {
               newState.virtualAttachments
             ),
             temporaryModel: newState.temporaryModel || null,
+            temporaryThinking: newState.temporaryThinking
+              ? { ...newState.temporaryThinking }
+              : null,
             continuationModel: newState.continuationModel || null,
             knowledgeReference: normalizeKnowledgeReference(
               newState.knowledgeReference
@@ -534,6 +563,10 @@ class ChatInputManager {
             model: newState.temporaryModel,
           });
         }
+
+        this.temporaryThinking.value = newState.temporaryThinking
+          ? { ...newState.temporaryThinking }
+          : null;
 
         // 同步续写模型
         if (
@@ -702,6 +735,7 @@ class ChatInputManager {
       text: "",
       attachments: [],
       temporaryModel: null,
+      temporaryThinking: null,
       continuationModel: null,
       knowledgeReference: null,
       timestamp: Date.now(),
@@ -714,6 +748,9 @@ class ChatInputManager {
       attachments: [...(draft.attachments || [])],
       virtualAttachments: cloneVirtualAttachments(draft.virtualAttachments),
       temporaryModel: draft.temporaryModel || null,
+      temporaryThinking: draft.temporaryThinking
+        ? { ...draft.temporaryThinking }
+        : null,
       continuationModel: draft.continuationModel || null,
       knowledgeReference: normalizeKnowledgeReference(draft.knowledgeReference),
       timestamp: draft.timestamp || Date.now(),
@@ -755,6 +792,7 @@ class ChatInputManager {
         this.virtualAttachments.value
       ),
       temporaryModel: this.temporaryModel.value,
+      temporaryThinking: this.temporaryThinking.value,
       continuationModel: this.continuationModel.value,
       knowledgeReference: normalizeKnowledgeReference(
         this.knowledgeReference.value
@@ -796,6 +834,9 @@ class ChatInputManager {
       );
       this.attachmentManager.syncAttachments([...(draft.attachments || [])]);
       this.temporaryModel.value = draft.temporaryModel || null;
+      this.temporaryThinking.value = draft.temporaryThinking
+        ? { ...draft.temporaryThinking }
+        : null;
       this.continuationModel.value = draft.continuationModel || null;
       this.knowledgeReference.value = normalizeKnowledgeReference(
         draft.knowledgeReference
@@ -808,6 +849,7 @@ class ChatInputManager {
           this.virtualAttachments.value
         ),
         temporaryModel: this.temporaryModel.value,
+        temporaryThinking: this.temporaryThinking.value,
         continuationModel: this.continuationModel.value,
         knowledgeReference: this.knowledgeReference.value,
         draftClipboard: this.draftClipboard.value,
@@ -901,8 +943,10 @@ class ChatInputManager {
             : restored.knowledgeReference
         );
       }
-      if (empty && restored.temporaryModel)
+      if (empty && restored.temporaryModel) {
         draft.temporaryModel = restored.temporaryModel;
+        draft.temporaryThinking = restored.temporaryThinking;
+      }
     });
   }
 
@@ -1017,6 +1061,9 @@ class ChatInputManager {
         incomingState.virtualAttachments
       ),
       temporaryModel: incomingState.temporaryModel || null,
+      temporaryThinking: incomingState.temporaryThinking
+        ? { ...incomingState.temporaryThinking }
+        : null,
       continuationModel: incomingState.continuationModel || null,
       knowledgeReference: normalizeKnowledgeReference(
         incomingState.knowledgeReference
@@ -2147,11 +2194,24 @@ class ChatInputManager {
 
   // ========== 临时模型操作 ==========
   setTemporaryModel(modelIdentifier: ModelIdentifier | null): void {
-    this.temporaryModel.value = modelIdentifier;
+    this.saveCurrentDraftSnapshot();
+    this.updateDraft(this.activeSessionId.value, (draft) => {
+      if (!deepEqual(draft.temporaryModel, modelIdentifier))
+        draft.temporaryThinking = null;
+      draft.temporaryModel = modelIdentifier;
+    });
+  }
+
+  setTemporaryThinking(value: ThinkingOverride | null): void {
+    this.saveCurrentDraftSnapshot();
+    this.updateDraft(this.activeSessionId.value, (draft) => {
+      draft.temporaryThinking =
+        draft.temporaryModel && value ? { ...value } : null;
+    });
   }
 
   clearTemporaryModel(): void {
-    this.temporaryModel.value = null;
+    this.setTemporaryModel(null);
   }
 
   // ========== 续写模型操作 ==========
@@ -2198,6 +2258,7 @@ class ChatInputManager {
         true
       );
       draft.temporaryModel = clipboard.temporaryModel;
+      draft.temporaryThinking = clipboard.temporaryThinking;
       draft.continuationModel = clipboard.continuationModel;
       draft.knowledgeReference = normalizeKnowledgeReference(
         clipboard.knowledgeReference
@@ -2247,6 +2308,8 @@ export function useChatInputManager() {
     clearSubmittedDraft: manager.clearSubmittedDraft.bind(manager),
     /** 临时指定的模型 */
     temporaryModel: manager.temporaryModel,
+    temporaryThinking: manager.temporaryThinking,
+    setTemporaryThinking: manager.setTemporaryThinking.bind(manager),
     /** 续写指定的模型 */
     continuationModel: manager.continuationModel,
     /** 当前草稿中的显式 Knowledge 引用 */

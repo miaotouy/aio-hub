@@ -300,6 +300,15 @@ export function useLlmChatSync() {
             agent: params.agentId
               ? (agentStore.getAgentById(params.agentId) ?? null)
               : undefined,
+            ...(params.kind === "edit-parameters" &&
+            params.sessionId &&
+            params.clearSessionThinking
+              ? {
+                  sessionParameters:
+                    store.getSessionDetailById(params.sessionId)
+                      ?.parameterOverrides ?? {},
+                }
+              : {}),
           };
         });
       case "workspace-ui":

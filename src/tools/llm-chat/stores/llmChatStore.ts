@@ -669,6 +669,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       attachments?: Asset[];
       virtualAttachments?: VirtualTextAttachment[];
       temporaryModel?: ModelIdentifier | null;
+      thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
       knowledgeReference?: KnowledgeReference | null;
       parentId?: string;
       disableMacroParsing?: boolean;

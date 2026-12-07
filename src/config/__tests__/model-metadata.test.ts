@@ -1252,6 +1252,24 @@ describe("Gemini embedding metadata", () => {
     }
   );
 
+  it.each([
+    ["gemini-3-pro-preview", ["low", "high"]],
+    ["gemini-3.1-pro-preview", ["low", "medium", "high"]],
+    ["gemini-3.1-pro-preview-customtools", ["low", "medium", "high"]],
+    ["gemini-3.8-flash", ["low", "medium", "high"]],
+    ["gemini-3-flash-preview", ["minimal", "low", "medium", "high"]],
+    ["gemini-3.5-flash-lite", ["minimal", "low", "medium", "high"]],
+  ])("materializes supported thinking levels for %s", (modelId, options) => {
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, modelId as string)
+        ?.capabilities
+    ).toMatchObject({
+      thinking: true,
+      thinkingConfigType: "effort",
+      reasoningEffortOptions: options,
+    });
+  });
+
   it("preserves Gemini chat input, tool and output capabilities", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "gemini-2.5-flash")
@@ -1327,4 +1345,18 @@ describe("decision model metadata coverage", () => {
       capabilities: { decision: true },
     });
   });
+});
+
+it("keeps channel thinking defaults when rematerializing model metadata", () => {
+  const source = {
+    id: "gpt-6-sol",
+    name: "Alias",
+    defaultThinking: { reasoningEffort: "high" },
+  };
+  const { model } = materializeModelMetadata(
+    source,
+    getMatchedModelProperties(DEFAULT_METADATA_RULES, source.id),
+    { mode: "followSource" }
+  );
+  expect(model.defaultThinking).toEqual({ reasoningEffort: "high" });
 });

@@ -16,14 +16,19 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   OUTPUT_TOKEN_INPUT_MAX,
   isSamplingParameterUnsupported,
+  resolveModelExecution,
 } from "@aiohub/llm-core";
-import type { LlmParameters } from "./llm";
+import type { LlmParameters, ThinkingOverride } from "./llm";
 import type {
   LlmParameterSupport,
   LlmModelInfo,
   ModelCapabilities,
+  LlmProfile,
 } from "@/types/llm-profiles";
-import { getModelFamily } from "../../llm-apis/request-builder";
+import {
+  getModelFamily,
+  getProfileSupportedParameters,
+} from "../../llm-apis/request-builder";
 
 /**
  * 所有支持发送给 LLM 的参数键列表（白名单）
@@ -344,6 +349,7 @@ export function isParameterSupportedByModel(
 
   // 对于思考相关的参数，直接根据模型自身 capabilities 判断
   if (config.supportedKey === "thinking") {
+    if (capabilities?.thinking === false) return false;
     const thinkingType = capabilities?.thinkingConfigType ?? "none";
     switch (key) {
       case "thinkingEnabled":
@@ -435,9 +441,19 @@ export function filterParametersForModel(
   }
 
   // 更新 enabledParameters 列表，只保留支持的参数
+  if (
+    filteredParams.reasoningEffort !== undefined &&
+    (!filteredParams.reasoningEffort ||
+      !capabilities?.reasoningEffortOptions?.includes(
+        filteredParams.reasoningEffort
+      ))
+  )
+    delete filteredParams.reasoningEffort;
   if (filteredParams.enabledParameters) {
     filteredParams.enabledParameters = filteredParams.enabledParameters.filter(
       (paramKey) =>
+        (paramKey !== "reasoningEffort" ||
+          filteredParams.reasoningEffort !== undefined) &&
         !(
           modelId &&
           isSamplingParameterUnsupported(paramKey, {
@@ -505,4 +521,348 @@ export function buildEffectiveParameters(
   }
 
   return effectiveParams;
+}
+
+export const THINKING_PARAMETER_KEYS = [
+  "reasoningEffort",
+  "thinkingEnabled",
+  "thinkingBudget",
+] as const;
+export const THINKING_OUTPUT_BUFFER = 4096;
+export interface ResolveThinkingInput {
+  agentParameters?: LlmParameters | null;
+  sessionOverrides?: Partial<LlmParameters> | null;
+  thinkingOverride?: ThinkingOverride | null;
+  model?: LlmModelInfo | null;
+  profile?: LlmProfile | null;
+}
+export type EffectiveThinkingSource =
+  | "custom"
+  | "override"
+  | "session"
+  | "agent"
+  | "model-default"
+  | "provider-default";
+
+export function mergeThinkingParameters(
+  input: ResolveThinkingInput
+): LlmParameters {
+  const base = input.agentParameters ?? {},
+    session = input.sessionOverrides ?? {};
+  const custom = (value: LlmParameters["custom"]): Record<string, any> => {
+    if (!value) return {};
+    if (
+      typeof value.enabled === "boolean" &&
+      value.params &&
+      typeof value.params === "object"
+    )
+      return value.params;
+    return value;
+  };
+  return {
+    ...base,
+    ...session,
+    custom: {
+      enabled:
+        session.custom?.enabled ??
+        base.custom?.enabled ??
+        !!(session.custom || base.custom),
+      params: { ...custom(base.custom), ...custom(session.custom) },
+    },
+  };
+}
+
+export function thinkingOutputLimit(model?: LlmModelInfo | null): number {
+  return (
+    model?.tokenLimits?.output ||
+    model?.tokenLimits?.contextLength ||
+    OUTPUT_TOKEN_INPUT_MAX
+  );
+}
+
+/** Raise the output field actually sent by the adapters, then fit the budget under its limit. */
+export function buildThinkingBudgetPatch(input: {
+  parameters: LlmParameters;
+  thinkingBudget: number;
+  maxTokensLimit: number;
+  supportedParameters?: LlmParameterSupport;
+}): ThinkingOverride {
+  const { parameters, maxTokensLimit } = input;
+  const enabled = parameters.enabledParameters;
+  const isEnabled = (key: "maxTokens" | "maxCompletionTokens") =>
+    !enabled || enabled.includes(key);
+  const key =
+    (!input.supportedParameters ||
+      input.supportedParameters.maxCompletionTokens === true) &&
+    isEnabled("maxCompletionTokens") &&
+    typeof parameters.maxCompletionTokens === "number"
+      ? "maxCompletionTokens"
+      : "maxTokens";
+  const budget = Math.max(
+    1,
+    Math.min(
+      Math.floor(input.thinkingBudget),
+      Math.max(1, maxTokensLimit - 1024)
+    )
+  );
+  const output = Math.min(
+    maxTokensLimit,
+    Math.max(
+      isEnabled(key)
+        ? (parameters[key] ?? DEFAULT_MAX_OUTPUT_TOKENS)
+        : DEFAULT_MAX_OUTPUT_TOKENS,
+      budget + THINKING_OUTPUT_BUFFER
+    )
+  );
+  return {
+    thinkingBudget: Math.min(budget, Math.max(1, output - 1024)),
+    [key]: output,
+  };
+}
+
+const hasOwn = (value: object, key: PropertyKey) =>
+  Object.prototype.hasOwnProperty.call(value, key);
+const objectValue = (value: unknown): Record<string, any> =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, any>)
+    : {};
+
+/** Raw protocol keys win over the abstract fields, just as they do in the adapters. */
+function customThinking(params: Record<string, any>) {
+  const wire = { ...objectValue(params.extraBody), ...params };
+  const keys = [
+    "reasoningEffort",
+    "reasoning_effort",
+    "thinkingEnabled",
+    "thinkingBudget",
+    "thinking",
+    "reasoning",
+    "output_config",
+    "thinkingLevel",
+    "thinkingConfig",
+    "generationConfig",
+  ].filter(
+    (key) =>
+      hasOwn(wire, key) &&
+      (key !== "reasoning" || hasOwn(objectValue(wire[key]), "effort")) &&
+      (key !== "output_config" || hasOwn(objectValue(wire[key]), "effort")) &&
+      (key !== "generationConfig" ||
+        hasOwn(objectValue(wire[key]), "thinkingConfig"))
+  );
+  const thinking = objectValue(wire.thinking);
+  const config = {
+    ...objectValue(wire.thinkingConfig),
+    ...objectValue(objectValue(wire.generationConfig).thinkingConfig),
+  };
+  const effective: ThinkingOverride = {};
+  const effort =
+    wire.reasoning_effort ??
+    objectValue(wire.reasoning).effort ??
+    objectValue(wire.output_config).effort ??
+    config.thinkingLevel ??
+    config.thinking_level ??
+    wire.thinkingLevel ??
+    wire.reasoningEffort;
+  if (typeof effort === "string") effective.reasoningEffort = effort;
+  if (typeof wire.thinkingEnabled === "boolean")
+    effective.thinkingEnabled = wire.thinkingEnabled;
+  if (thinking.type) effective.thinkingEnabled = thinking.type !== "disabled";
+  const budget =
+    thinking.budget_tokens ??
+    config.thinkingBudget ??
+    config.thinking_budget ??
+    wire.thinkingBudget;
+  if (typeof budget === "number") effective.thinkingBudget = budget;
+  return { keys, effective };
+}
+
+export function resolveEffectiveThinking(input: ResolveThinkingInput): {
+  effective: ThinkingOverride;
+  source: EffectiveThinkingSource;
+  customOverrideKeys: string[];
+} {
+  const merged = mergeThinkingParameters(input);
+  const standard = buildEffectiveParameters({ ...merged, custom: undefined });
+  const type =
+    input.model?.capabilities?.thinking === false
+      ? "none"
+      : (input.model?.capabilities?.thinkingConfigType ?? "none");
+  const clean = (value: ThinkingOverride): ThinkingOverride => {
+    if (type === "effort")
+      return value.reasoningEffort &&
+        input.model?.capabilities?.reasoningEffortOptions?.includes(
+          value.reasoningEffort
+        )
+        ? { reasoningEffort: value.reasoningEffort }
+        : {};
+    if (
+      (type === "budget" || type === "switch") &&
+      typeof value.thinkingEnabled === "boolean"
+    ) {
+      return {
+        thinkingEnabled: value.thinkingEnabled,
+        ...(type === "budget" &&
+          value.thinkingEnabled && {
+            thinkingBudget:
+              typeof value.thinkingBudget === "number" &&
+              Number.isFinite(value.thinkingBudget) &&
+              value.thinkingBudget > 0
+                ? value.thinkingBudget
+                : 4096,
+          }),
+      };
+    }
+    return {};
+  };
+  const override = input.thinkingOverride;
+  const hasOverride =
+    type === "effort"
+      ? override?.reasoningEffort !== undefined
+      : override?.thinkingEnabled !== undefined ||
+        (type === "budget" && override?.thinkingBudget !== undefined);
+  let effective = clean(hasOverride ? { ...standard, ...override } : standard);
+  const field = type === "effort" ? "reasoningEffort" : "thinkingEnabled";
+  let source: EffectiveThinkingSource = hasOverride
+    ? "override"
+    : input.sessionOverrides?.[field] !== undefined ||
+        (type === "budget" &&
+          effective.thinkingEnabled &&
+          standard.thinkingBudget !== undefined &&
+          input.sessionOverrides?.thinkingBudget !== undefined)
+      ? "session"
+      : "agent";
+  if (!Object.keys(effective).length) {
+    effective = clean(input.model?.defaultThinking ?? {});
+    source = Object.keys(effective).length
+      ? "model-default"
+      : "provider-default";
+  }
+  // Model parameters are merged below request fields by modelRequestExecutor.
+  // Native protocol fields still override the generated abstract fields later.
+  const requestCustomParameters = buildEffectiveParameters({
+    custom: merged.custom,
+  });
+  const customParameters = {
+    ...input.model?.customParameters,
+  };
+  for (const key of Object.keys(effective)) delete customParameters[key];
+  Object.assign(customParameters, requestCustomParameters);
+  const custom = customThinking(customParameters);
+  if (custom.keys.length) {
+    effective = { ...effective, ...custom.effective };
+    source = "custom";
+  }
+  if (effective.thinkingEnabled && type === "budget") {
+    const finalParameters = {
+      ...input.model?.customParameters,
+      ...buildEffectiveParameters(merged),
+    };
+    const isVirtual = input.profile?.type === "virtual";
+    const supportedParameters =
+      input.profile && input.model && !isVirtual
+        ? getProfileSupportedParameters(
+            resolveModelExecution({
+              profile: input.profile,
+              model: input.model,
+              operation: "chat",
+            }).effectiveProfile
+          )
+        : undefined;
+    const parameters = {
+      maxTokens:
+        requestCustomParameters.maxTokens ??
+        override?.maxTokens ??
+        finalParameters.maxTokens,
+      maxCompletionTokens:
+        requestCustomParameters.maxCompletionTokens ??
+        override?.maxCompletionTokens ??
+        finalParameters.maxCompletionTokens,
+    };
+    const budgetInput = {
+      parameters,
+      thinkingBudget: effective.thinkingBudget ?? 4096,
+      maxTokensLimit: thinkingOutputLimit(input.model),
+      supportedParameters,
+    };
+    effective = {
+      ...effective,
+      ...buildThinkingBudgetPatch(budgetInput),
+      // Channel management selects the physical protocol later. Protect maxTokens
+      // as well as any inherited maxCompletionTokens before either is filtered.
+      ...(isVirtual &&
+        buildThinkingBudgetPatch({
+          ...budgetInput,
+          supportedParameters: { maxCompletionTokens: false },
+        })),
+    };
+  }
+  return { effective, source, customOverrideKeys: custom.keys };
+}
+
+export function applyThinkingOverride(
+  input: ResolveThinkingInput
+): LlmParameters {
+  const merged = mergeThinkingParameters(input);
+  const { effective } = resolveEffectiveThinking(input);
+  for (const key of THINKING_PARAMETER_KEYS) delete merged[key];
+  const enabled = merged.enabledParameters
+    ? new Set(
+        merged.enabledParameters.filter(
+          (key) =>
+            !THINKING_PARAMETER_KEYS.includes(
+              key as (typeof THINKING_PARAMETER_KEYS)[number]
+            )
+        )
+      )
+    : undefined;
+  Object.assign(merged, effective);
+  // Custom abstract fields are unpacked last; keep their budget/output values
+  // aligned with the same runtime protection without changing saved settings.
+  if (
+    merged.custom?.enabled &&
+    effective.thinkingEnabled &&
+    input.model?.capabilities?.thinkingConfigType === "budget"
+  ) {
+    const params = { ...merged.custom.params };
+    for (const key of [
+      "thinkingBudget",
+      "maxTokens",
+      "maxCompletionTokens",
+    ] as const)
+      if (hasOwn(params, key) && effective[key] !== undefined)
+        params[key] = effective[key];
+    if (
+      params.thinking &&
+      typeof params.thinking === "object" &&
+      hasOwn(params.thinking, "budget_tokens")
+    )
+      params.thinking = {
+        ...params.thinking,
+        budget_tokens: effective.thinkingBudget,
+      };
+    merged.custom = { ...merged.custom, params };
+  }
+  if (enabled) {
+    for (const key of Object.keys(effective))
+      enabled.add(
+        key as NonNullable<LlmParameters["enabledParameters"]>[number]
+      );
+    merged.enabledParameters = [...enabled];
+  }
+  return merged;
+}
+
+export function isThinkingOverride(value: unknown): value is ThinkingOverride {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([key, v]) => {
+    if (key === "reasoningEffort")
+      return typeof v === "string" && v.length <= 128;
+    if (key === "thinkingEnabled") return v === null || typeof v === "boolean";
+    return (
+      ["thinkingBudget", "maxTokens", "maxCompletionTokens"].includes(key) &&
+      typeof v === "number" &&
+      Number.isSafeInteger(v) &&
+      v > 0
+    );
+  });
 }

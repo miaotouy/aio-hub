@@ -34,6 +34,7 @@ import ContextCompressionConfigPanel from "./ContextCompressionConfigPanel.vue";
 import {
   ParameterConfig,
   parameterConfigs,
+  buildThinkingBudgetPatch,
 } from "@/shared/chat/parameter-config";
 import { initLocalParams } from "../../utils/parameterEdits";
 
@@ -171,14 +172,16 @@ watch(
   { deep: true }
 );
 
-const THINKING_OUTPUT_BUFFER = 4096;
-
 // 在同一次编辑中完成预算联动，再向父组件提交，避免双向 watcher 覆盖输入。
 const updateParameter = <K extends keyof LlmParameters>(
   key: K,
   value: LlmParameters[K]
 ) => {
   const nextParams = { ...localParams.value, [key]: value };
+  const changedOutput =
+    key === "maxCompletionTokens"
+      ? nextParams.maxCompletionTokens
+      : nextParams.maxTokens;
   if (
     nextParams.thinkingEnabled &&
     props.capabilities?.thinkingConfigType === "budget"
@@ -186,20 +189,28 @@ const updateParameter = <K extends keyof LlmParameters>(
     if (key === "thinkingBudget" || key === "thinkingEnabled") {
       const budget =
         nextParams.thinkingBudget || (key === "thinkingEnabled" ? 4096 : 0);
-      const requiredMaxTokens = budget + THINKING_OUTPUT_BUFFER;
-      if (budget && (nextParams.maxTokens || 0) < requiredMaxTokens) {
-        nextParams.maxTokens = Math.min(
-          requiredMaxTokens,
-          maxTokensLimit.value
-        );
+      if (budget) {
+        const patch = buildThinkingBudgetPatch({
+          parameters: nextParams,
+          thinkingBudget: budget,
+          maxTokensLimit: maxTokensLimit.value,
+          supportedParameters: supportedParameters.value,
+        });
+        Object.assign(nextParams, patch);
+        nextParams.enabledParameters = [
+          ...new Set([
+            ...(nextParams.enabledParameters ?? []),
+            ...Object.keys(patch),
+          ]),
+        ] as LlmParameters["enabledParameters"];
       }
     } else if (
-      key === "maxTokens" &&
-      nextParams.maxTokens &&
+      (key === "maxTokens" || key === "maxCompletionTokens") &&
+      changedOutput &&
       nextParams.thinkingBudget &&
-      nextParams.maxTokens < nextParams.thinkingBudget + 1024
+      changedOutput < nextParams.thinkingBudget + 1024
     ) {
-      nextParams.thinkingBudget = Math.max(1024, nextParams.maxTokens - 1024);
+      nextParams.thinkingBudget = Math.max(1024, changedOutput - 1024);
     }
   }
   publish(nextParams);

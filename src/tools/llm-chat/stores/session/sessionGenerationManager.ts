@@ -34,6 +34,7 @@ export interface SendMessageOptions {
   attachments?: Asset[];
   virtualAttachments?: VirtualTextAttachment[];
   temporaryModel?: ModelIdentifier | null;
+  thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   knowledgeReference?: KnowledgeReference | null;
   parentId?: string;
   disableMacroParsing?: boolean;
@@ -42,6 +43,7 @@ export interface SendMessageOptions {
   delegationDepth?: number;
 }
 export interface GenerationOptions {
+  thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   modelId?: string;
   profileId?: string;
   agentId?: string;
@@ -241,6 +243,7 @@ export function createSessionGenerationManager(
               agent: selectedAgent,
               input: sendInput,
               modelOverride: options?.temporaryModel ?? undefined,
+              thinkingOverride: options?.thinkingOverride,
               delegationDepth: options?.delegationDepth,
             };
           },
@@ -273,7 +276,10 @@ export function createSessionGenerationManager(
     );
     const retryToolReply =
       mode === "reply" &&
-      !!(node.metadata?.toolReplyRecovery?.source ?? node.metadata?.toolReplySource);
+      !!(
+        node.metadata?.toolReplyRecovery?.source ??
+        node.metadata?.toolReplySource
+      );
     const targetNodeId =
       mode === "reply" && node.role === "assistant" && !retryToolReply
         ? node.parentId
@@ -289,6 +295,7 @@ export function createSessionGenerationManager(
         ...(retryToolReply ? { retryToolReply: true } : {}),
         mode: mode === "continue" && node.role === "user" ? "reply" : mode,
         agent: selectedAgent,
+        thinkingOverride: options?.thinkingOverride,
         ...(options?.profileId && options.modelId
           ? {
               modelOverride: {

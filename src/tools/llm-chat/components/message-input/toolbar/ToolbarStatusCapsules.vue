@@ -26,6 +26,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { formatTokenCount } from "@/utils/formatTokenCount";
+import ToolbarThinkingControl from "./ToolbarThinkingControl.vue";
 
 const props = defineProps<{
   isDetached?: boolean;
@@ -72,6 +73,10 @@ const unbindCanvas = () => {
 
 <template>
   <template v-for="status in statuses" :key="status.id">
+    <ToolbarThinkingControl
+      v-if="status.id === 'thinking-control'"
+      :compact="props.compact"
+    />
     <!-- 续写模型 -->
     <el-tooltip
       v-if="

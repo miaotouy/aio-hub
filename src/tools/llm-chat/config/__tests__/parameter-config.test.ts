@@ -95,6 +95,7 @@ describe("parameter-config", () => {
       };
       const capabilities: ModelCapabilities = {
         thinkingConfigType: "effort",
+        reasoningEffortOptions: ["low", "medium", "high"],
       };
 
       const result = filterParametersForModel(

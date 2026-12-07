@@ -1,5 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-import { AtSign, Book, PencilLine, Sparkles } from "lucide-vue-next";
+import { Brain, AtSign, Book, PencilLine, Sparkles } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
 import type { InputToolbarStatusId } from "../../../../../shared/chat/types/input-toolbar";
@@ -24,6 +24,13 @@ export const INPUT_TOOLBAR_STATUSES: {
     icon: AtSign,
     sample: "临时模型",
     description: "选择临时模型后显示",
+  },
+  {
+    id: "thinking-control",
+    label: "思考强度",
+    icon: Brain,
+    sample: "默认",
+    description: "调节当前模型的思考强度",
   },
   {
     id: "canvas",

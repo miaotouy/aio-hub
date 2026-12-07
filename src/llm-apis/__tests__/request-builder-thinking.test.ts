@@ -59,6 +59,19 @@ function createOptions(
 }
 
 describe("filterParametersByCapabilities thinking parameters", () => {
+  it.each(["openai-compatible", "deepseek", "vcp"] as const)(
+    "preserves the streaming usage opt-out for %s without a chunk callback",
+    (provider) => {
+      const result = filterParametersByCapabilities(
+        createOptions("model", {
+          stream: true,
+          streamOptions: { includeUsage: false },
+        }),
+        createProfile(provider)
+      );
+      expect(result.streamOptions).toEqual({ includeUsage: false });
+    }
+  );
   it.each(["claude", "vertexai"] as const)(
     "preserves Opus 5.5 effort through %s",
     (provider) => {

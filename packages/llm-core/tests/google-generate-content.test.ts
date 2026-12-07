@@ -3,6 +3,7 @@ import {
   GoogleGenerateContentStreamDecoder,
   buildGoogleGenerateContentUrl,
   buildGoogleGenerateContentRequest,
+  buildGoogleGenerateContentBody,
   parseGoogleGenerateContentResponseValue,
   type LlmRequest,
   type ProviderProfile,
@@ -27,6 +28,36 @@ function createRequest(overrides: Partial<LlmRequest> = {}): LlmRequest {
 }
 
 describe("Google GenerateContent provider adapter", () => {
+  it.each(["gemini", "vertexai"] as const)(
+    "distinguishes explicit thinking off from provider defaults through %s",
+    (provider) => {
+      const profile = { ...developerProfile, provider };
+      for (const model of [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-3-flash",
+      ]) {
+        const defaultBody = buildGoogleGenerateContentBody(
+          profile,
+          createRequest({ model })
+        );
+        expect(defaultBody.generationConfig).toEqual({});
+        const offBody = buildGoogleGenerateContentBody(
+          profile,
+          createRequest({
+            model,
+            thinkingEnabled: false,
+            thinkingBudget: 8192,
+            reasoningEffort: "high",
+          })
+        );
+        expect(offBody.generationConfig).toEqual({
+          thinkingConfig: { thinkingBudget: 0 },
+        });
+      }
+    }
+  );
+
   it("reports a blocked prompt from a candidate-free SSE event", () => {
     const decoder = new GoogleGenerateContentStreamDecoder();
     const blocked = { promptFeedback: { blockReason: "SAFETY" } };

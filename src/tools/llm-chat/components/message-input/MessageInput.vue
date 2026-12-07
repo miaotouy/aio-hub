@@ -115,6 +115,7 @@ interface Emits {
       attachments?: Asset[];
       virtualAttachments?: VirtualTextAttachment[];
       temporaryModel?: ModelIdentifier | null;
+      thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
       knowledgeReference?: KnowledgeReference | null;
       disableMacroParsing?: boolean;
     }

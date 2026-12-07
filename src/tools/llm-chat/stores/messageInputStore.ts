@@ -386,6 +386,7 @@ export const useMessageInputStore = defineStore(
         attachments: attachmentsVal,
         virtualAttachments: cloneVirtualAttachments(virtualAttachments.value),
         temporaryModel: temporaryModelVal,
+        thinkingOverride: inputManager.temporaryThinking.value ?? undefined,
         knowledgeReference: validatedKnowledgeReference,
         disableMacroParsing,
         sessionId,
@@ -399,6 +400,7 @@ export const useMessageInputStore = defineStore(
             attachments: payload.attachments,
             virtualAttachments: payload.virtualAttachments,
             temporaryModel: payload.temporaryModel,
+            thinkingOverride: payload.thinkingOverride,
             knowledgeReference: payload.knowledgeReference,
             disableMacroParsing: payload.disableMacroParsing,
             sessionId: payload.sessionId ?? sessionId,
@@ -531,6 +533,7 @@ export const useMessageInputStore = defineStore(
           : undefined,
         virtualAttachments: cloneVirtualAttachments(virtualAttachments.value),
         temporaryModel: temporaryModel.value,
+        thinkingOverride: inputManager.temporaryThinking.value,
         enableMacroParsing: settings.value.enableMacroParsing,
       };
 

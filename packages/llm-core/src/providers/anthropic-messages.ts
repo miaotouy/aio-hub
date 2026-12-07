@@ -28,6 +28,8 @@ const FILES_API_BETA = "files-api-2025-04-14";
 const THINKING_BETA = "thinking-2025-12-05";
 
 function usesAdaptiveThinking(request: LlmRequest): boolean {
+  if (request.thinkingConfigType !== undefined)
+    return request.thinkingConfigType === "effort";
   return (
     request.reasoningEffort !== undefined ||
     /(?:^|[./])claude-opus-5-5(?:[-@:]|$)/i.test(request.model)

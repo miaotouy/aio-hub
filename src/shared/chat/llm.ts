@@ -533,3 +533,11 @@ export function stripDefaultContextCompressionPromptsFromParameters(
     ),
   };
 }
+/** Request/draft thinking; empty effort or a null switch restores model/provider defaults. */
+export interface ThinkingOverride {
+  reasoningEffort?: string;
+  thinkingEnabled?: boolean | null;
+  thinkingBudget?: number;
+  maxTokens?: number;
+  maxCompletionTokens?: number;
+}

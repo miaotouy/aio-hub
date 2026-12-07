@@ -135,6 +135,7 @@ export interface LlmRequest {
   requestId?: string;
   webSearchEnabled?: boolean;
   thinkingEnabled?: boolean;
+  thinkingConfigType?: "none" | "switch" | "budget" | "effort";
   thinkingBudget?: number;
   thinkingLevel?: string;
   includeThoughts?: boolean;

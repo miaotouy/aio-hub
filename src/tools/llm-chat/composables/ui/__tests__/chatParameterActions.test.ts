@@ -13,6 +13,15 @@ const ctx = vi.hoisted(() => ({
   requestAction: vi.fn(),
   saveProfile: vi.fn(),
   loadProfiles: vi.fn(),
+  detail: { parameterOverrides: {} } as any,
+  updateSession: vi.fn(),
+}));
+vi.mock("../../../stores/llmChatStore", () => ({
+  useLlmChatStore: () => ({
+    ensureSessionDetailLoaded: async () => ctx.detail,
+    getSessionDetailById: () => ctx.detail,
+    updateSession: ctx.updateSession,
+  }),
 }));
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({
@@ -45,6 +54,75 @@ beforeEach(() => {
   vi.clearAllMocks();
   ctx.type = "main";
   ctx.agent = { id: "agent-a", repositoryRevision: 1 };
+  ctx.detail = { parameterOverrides: {} };
+});
+
+it("clears current-session thinking and repairs its whitelist when editing Agent thinking", async () => {
+  ctx.agent.parameters = {
+    reasoningEffort: "high",
+    enabledParameters: ["reasoningEffort"],
+  };
+  ctx.detail.parameterOverrides = {
+    reasoningEffort: "high",
+    thinkingBudget: 8192,
+    temperature: 0.4,
+    enabledParameters: ["temperature"],
+  };
+  ctx.saveAgentDraft.mockImplementation(async (_id, updates) => {
+    Object.assign(ctx.agent, updates);
+  });
+  const before = initLocalParams(ctx.agent.parameters);
+  await useChatParameterActions().editParameters(
+    "agent-a",
+    parameterEdit(before, { ...before, reasoningEffort: "low" }),
+    { sessionId: "session", clearSessionThinking: true }
+  );
+  expect(ctx.updateSession).toHaveBeenCalledWith("session", {
+    parameterOverrides: {
+      temperature: 0.4,
+      enabledParameters: ["temperature", "reasoningEffort"],
+    },
+  });
+  ctx.detail.parameterOverrides = {
+    reasoningEffort: "high",
+    enabledParameters: ["temperature", "reasoningEffort"],
+  };
+  const current = initLocalParams(ctx.agent.parameters);
+  await useChatParameterActions().editParameters(
+    "agent-a",
+    parameterEdit(current, {
+      ...current,
+      reasoningEffort: undefined,
+      enabledParameters: [],
+    }),
+    { sessionId: "session", clearSessionThinking: true }
+  );
+  expect(ctx.updateSession).toHaveBeenLastCalledWith("session", {
+    parameterOverrides: { enabledParameters: ["temperature"] },
+  });
+});
+it("sends session cleanup through the main window and accepts the updated overrides in the detached projection", async () => {
+  ctx.type = "detached-component";
+  ctx.detail.parameterOverrides = { reasoningEffort: "high" };
+  ctx.requestAction.mockResolvedValue({
+    result: undefined,
+    sessionParameters: { enabledParameters: ["reasoningEffort"] },
+  });
+  const edit = parameterEdit({}, { reasoningEffort: "low" });
+  await useChatParameterActions().editParameters("agent-a", edit, {
+    sessionId: "session",
+    clearSessionThinking: true,
+  });
+  expect(ctx.requestAction).toHaveBeenCalledWith("llm-chat:parameters", {
+    kind: "edit-parameters",
+    agentId: "agent-a",
+    edit,
+    sessionId: "session",
+    clearSessionThinking: true,
+  });
+  expect(ctx.detail.parameterOverrides).toEqual({
+    enabledParameters: ["reasoningEffort"],
+  });
 });
 it("等待持久保存回执，并按接受顺序合并连续参数修改", async () => {
   let finish!: () => void;

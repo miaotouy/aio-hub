@@ -35,6 +35,7 @@ export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
 export const INPUT_TOOLBAR_STATUS_IDS: InputToolbarStatusId[] = [
   "continuation-model",
   "temporary-model",
+  "thinking-control",
   "canvas",
   "context-tokens",
   "input-tokens",
@@ -136,7 +137,18 @@ export function normalizeInputToolbarLayout(
   return {
     version: INPUT_TOOLBAR_LAYOUT_VERSION,
     pinnedActionIds: upgradePinnedActions(pinnedActionIds, sourceVersion),
-    statusIds: normalizeIds(source.statusIds, fallback.statusIds),
+    statusIds: (() => {
+      const ids = normalizeIds(source.statusIds, fallback.statusIds);
+      if (sourceVersion < 3 && !ids.includes("thinking-control")) {
+        const index = ids.indexOf("temporary-model");
+        ids.splice(
+          index >= 0 ? index + 1 : Math.max(0, ids.indexOf("context-tokens")),
+          0,
+          "thinking-control"
+        );
+      }
+      return ids;
+    })(),
     groupQuickActionsBySet:
       typeof source.groupQuickActionsBySet === "boolean"
         ? source.groupQuickActionsBySet

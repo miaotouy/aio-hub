@@ -25,6 +25,7 @@ import {
 import { customMessage } from "@/utils/customMessage";
 import { InfoFilled, MagicStick } from "@element-plus/icons-vue";
 import type { LlmModelInfo } from "@/types/llm-profiles";
+import { thinkingOutputLimit } from "@/shared/chat/parameter-config";
 import type { LlmOperation } from "@aiohub/llm-core";
 import ModelRoutingEditor from "./ModelRoutingEditor.vue";
 import { PRESET_ICONS } from "@/config/preset-icons";
@@ -191,6 +192,46 @@ watch(
 
 // 保存模型
 const isSaving = ref(false);
+const defaultThinkingSelection = computed({
+  get: () => {
+    const value = modelEditForm.value.defaultThinking;
+    if (!value) return "";
+    if (modelEditForm.value.capabilities?.thinkingConfigType === "effort")
+      return value.reasoningEffort ?? "";
+    return value.thinkingEnabled === undefined
+      ? ""
+      : value.thinkingEnabled
+        ? "on"
+        : "off";
+  },
+  set: (value: string) => {
+    if (!value) {
+      delete modelEditForm.value.defaultThinking;
+      return;
+    }
+    const type = modelEditForm.value.capabilities?.thinkingConfigType;
+    modelEditForm.value.defaultThinking =
+      type === "effort"
+        ? { reasoningEffort: value }
+        : {
+            thinkingEnabled: value === "on",
+            ...(type === "budget" &&
+              value === "on" && {
+                thinkingBudget:
+                  modelEditForm.value.defaultThinking?.thinkingBudget ?? 8192,
+              }),
+          };
+  },
+});
+const defaultThinkingBudget = computed({
+  get: () => modelEditForm.value.defaultThinking?.thinkingBudget ?? 8192,
+  set: (value: number | undefined) => {
+    modelEditForm.value.defaultThinking = {
+      thinkingEnabled: true,
+      thinkingBudget: value ?? 8192,
+    };
+  },
+});
 const handleSave = async () => {
   if (isSaving.value) return;
   if (!modelEditForm.value.id.trim()) {
@@ -773,6 +814,57 @@ const customParametersJsonString = computed({
           </el-form-item>
 
           <!-- 默认后处理规则 -->
+          <el-form-item
+            v-if="
+              modelEditForm.capabilities?.thinking &&
+              modelEditForm.capabilities.thinkingConfigType &&
+              modelEditForm.capabilities.thinkingConfigType !== 'none'
+            "
+            label="默认思考状态"
+          >
+            <div style="width: 100%">
+              <el-select
+                v-model="defaultThinkingSelection"
+                style="width: 100%"
+                aria-label="默认思考状态"
+              >
+                <el-option label="未设置（服务端决定）" value="" />
+                <template
+                  v-if="
+                    modelEditForm.capabilities.thinkingConfigType === 'effort'
+                  "
+                >
+                  <el-option
+                    v-for="effort in modelEditForm.capabilities
+                      .reasoningEffortOptions"
+                    :key="effort"
+                    :label="effort"
+                    :value="effort"
+                  />
+                </template>
+                <template v-else>
+                  <el-option label="默认开启" value="on" />
+                  <el-option label="默认关闭" value="off" />
+                </template>
+              </el-select>
+              <el-input-number
+                v-if="
+                  modelEditForm.capabilities.thinkingConfigType === 'budget' &&
+                  defaultThinkingSelection === 'on'
+                "
+                v-model="defaultThinkingBudget"
+                :min="1024"
+                :max="Math.max(1024, thinkingOutputLimit(modelEditForm) - 1024)"
+                :step="1024"
+                aria-label="默认思考预算"
+                style="margin-top: 8px"
+              />
+              <div class="form-hint">
+                输入区选择“默认”时使用此设置；未设置时由服务端决定。
+              </div>
+            </div>
+          </el-form-item>
+
           <el-divider content-position="left">默认配置</el-divider>
 
           <el-form-item label="默认后处理规则">

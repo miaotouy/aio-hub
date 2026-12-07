@@ -35,6 +35,7 @@ vi.mock("../../storage/useChatInputDraftStorage", () => ({
 
 const attachments = ref<Asset[]>([]);
 const syncStateMock = vi.fn();
+const syncListeners = new Map<string, (payload: any) => void>();
 const addAttachmentsMock = vi.fn();
 
 const storage = new Map<string, string>();
@@ -56,7 +57,10 @@ vi.mock("@/composables/useWindowSyncBus", () => ({
   useWindowSyncBus: () => ({
     windowType: "main",
     syncState: syncStateMock,
-    onMessage: vi.fn(() => vi.fn()),
+    onMessage: vi.fn((name: string, fn: (payload: any) => void) => {
+      syncListeners.set(name, fn);
+      return () => syncListeners.delete(name);
+    }),
   }),
 }));
 
@@ -228,6 +232,7 @@ describe("useChatInputManager session drafts", () => {
     manager.addAsset(asset);
     manager.setTemporaryModel({ profileId: "profile", modelId: "model" });
     manager.setKnowledgeReference(createKnowledgeReference("pending-library"));
+    manager.setTemporaryThinking({ reasoningEffort: "" });
 
     window.dispatchEvent(new Event("beforeunload"));
     await manager.flushDrafts();
@@ -246,6 +251,7 @@ describe("useChatInputManager session drafts", () => {
       profileId: "profile",
       modelId: "model",
     });
+    expect(restored.temporaryThinking.value).toEqual({ reasoningEffort: "" });
     expect(restored.knowledgeReference.value?.libraryIds).toEqual([
       "pending-library",
     ]);
@@ -691,4 +697,65 @@ describe("useChatInputManager session drafts", () => {
     expect(manager.virtualAttachments.value).toEqual([]);
     expect(manager.inputText.value).toBe("");
   });
+});
+
+it("keeps temporary thinking through cut/paste and resets it on model changes", async () => {
+  const manager = useChatInputManager();
+  manager.setActiveSessionId("thinking-a");
+  manager.setContent("draft");
+  manager.setTemporaryModel({ profileId: "profile", modelId: "alias" });
+  manager.setTemporaryThinking({
+    thinkingEnabled: true,
+    thinkingBudget: 8192,
+    maxTokens: 12288,
+  });
+  await nextTick();
+  manager.cutDraft();
+  manager.setActiveSessionId("thinking-b");
+  manager.pasteDraft();
+  expect(manager.temporaryThinking.value).toEqual({
+    thinkingEnabled: true,
+    thinkingBudget: 8192,
+    maxTokens: 12288,
+  });
+  manager.setTemporaryModel({ profileId: "profile", modelId: "alias" });
+  expect(manager.temporaryThinking.value?.thinkingBudget).toBe(8192);
+  manager.setTemporaryModel({ profileId: "profile", modelId: "other" });
+  expect(manager.temporaryThinking.value).toBeNull();
+  manager.setTemporaryThinking({ thinkingEnabled: null });
+  manager.clearTemporaryModel();
+  expect(manager.temporaryThinking.value).toBeNull();
+});
+it("applies a remote thinking-only change to active and inactive drafts", async () => {
+  const manager = useChatInputManager();
+  manager.setActiveSessionId("remote-thinking");
+  manager.setTemporaryModel({ profileId: "profile", modelId: "alias" });
+  await nextTick();
+  const state = {
+    ...manager.getDraftSnapshot("remote-thinking"),
+    sessionId: "remote-thinking",
+    temporaryThinking: { reasoningEffort: "low" },
+    timestamp: Date.now() + 1000,
+  };
+  // Use the registered public state key to exercise the real receiver.
+  const { CHAT_STATE_KEYS } = await import("../../../types/sync");
+  const deliver = (data: any, version: number) =>
+    syncListeners.get("state-sync")!({
+      stateType: CHAT_STATE_KEYS.INPUT_STATE,
+      version,
+      isFull: true,
+      data,
+    });
+  deliver(state, Date.now() + 10000);
+  await nextTick();
+  expect(manager.temporaryThinking.value).toEqual({ reasoningEffort: "low" });
+  manager.setActiveSessionId("elsewhere");
+  deliver(
+    { ...state, temporaryThinking: { reasoningEffort: "" } },
+    Date.now() + 20000
+  );
+  await nextTick();
+  expect(manager.temporaryThinking.value).toBeNull();
+  manager.setActiveSessionId("remote-thinking");
+  expect(manager.temporaryThinking.value).toEqual({ reasoningEffort: "" });
 });

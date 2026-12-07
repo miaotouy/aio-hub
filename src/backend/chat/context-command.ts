@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { normalizeDocument } from "./document";
+import { isThinkingOverride } from "../../shared/chat/parameter-config";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
 import { isEntityId } from "../../shared/runtime/entity-id";
@@ -111,6 +112,7 @@ export function validateContextPreview(
       "attachments",
       "virtualAttachments",
       "temporaryModel",
+      "thinkingOverride",
       "enableMacroParsing",
     ]);
     for (const field of ["text", "originalText"])
@@ -120,6 +122,11 @@ export function validateContextPreview(
           (input[field] as string).length > 4 * 1024 * 1024)
       )
         invalid();
+    if (
+      input.thinkingOverride != null &&
+      !isThinkingOverride(input.thinkingOverride)
+    )
+      invalid();
     if (
       input.enableMacroParsing !== undefined &&
       typeof input.enableMacroParsing !== "boolean"

@@ -18,7 +18,7 @@
 
 - **统一抽象**: 将不同厂商（Claude, Gemini, DeepSeek 等）的推理参数抽象为统一的 `thinkingEnabled` (开关)、`thinkingBudget` (预算)、`reasoningEffort` (等级，主要用于 o 系列模型)，并通过 `includeThoughts`（Gemini）控制是否返回思考摘要。
 - **智能适配**: 根据模型元数据 (`capabilities`) 自动渲染适配的 UI 控件（如滑块或下拉框）。
-- **参数联动**: 实现了 `thinkingBudget` 与 `maxTokens` 的自动联动逻辑，确保总 Token 上限始终能容纳推理预算。
+- **参数联动**: `buildThinkingBudgetPatch()` 按实际启用的输出字段联动 `maxCompletionTokens` 或 `maxTokens`，并按目标模型的输出上限裁剪预算。
 - **思考解析**: 配合 `llmThinkRules`，系统可以精准提取并单独展示模型的推理过程，支持折叠和样式定制。
 
 ### 1.4 结构化输出 (Response Format)
@@ -101,15 +101,15 @@
 - `"none"` 或缺省 → 整组思考参数都不显示；
 - `includeThoughts`（Gemini 思考摘要回传）单独走 `supportedKey: "thinkingConfig"` 检查 Provider 支持，与上述三态正交。
 
-### 3.3 `thinkingBudget` ↔ `maxTokens` 联动
+### 3.3 思考参数的生效计算与输入区快捷编辑
 
-由 [`ModelParametersEditor.vue`](../../../agent-manager/components/parameters/ModelParametersEditor.vue) 中三个独立的 `watch` 实现，常量 `THINKING_OUTPUT_BUFFER = 4096`（推理后留给最终回答的预算）：
+输入区、生成请求与上下文统计共用 [`parameter-config.ts`](../../../../shared/chat/parameter-config.ts) 中的 `resolveEffectiveThinking()`。调用方传入原始 Agent 参数、会话覆写、请求级 `ThinkingOverride`、目标模型和渠道；解析顺序为自定义参数、请求覆写、会话/Agent、渠道模型 `defaultThinking`、服务端默认。继承值受当前白名单与目标模型能力限制；越界等级回落默认，持久化原值继续保留。模型级 `customParameters` 按实际发包语义参与计算：抽象字段低于显式请求值，原生协议字段覆盖适配器生成值，同名字段由 Agent/会话自定义参数覆盖。自定义参数接管时，控件展示实际值并提示到参数面板或渠道模型设置调整。`applyThinkingOverride()` 根据同一结果构造请求副本并同步白名单。
 
-1. `watch(thinkingBudget)`：当 `budget + 4096 > maxTokens` 时，自动把 `maxTokens` 抬高到 `min(budget + 4096, maxTokensLimit)`，保证 Claude 等模型要求的 `max_tokens > budget_tokens`。
-2. `watch(maxTokens)`：当 `maxTokens - budget < 1024`（最小缓冲）时反向调低 `thinkingBudget = max(1024, maxTokens - 1024)`，避免推理预算挤掉所有输出空间。
-3. `watch(thinkingEnabled)`：开关从 false 切到 true 时执行一次初始检查，必要时把 `maxTokens` 抬到 `currentBudget + 4096`。
+常规输入区编辑通过 `useChatParameterActions` 写入 Agent，同时清理当前会话冲突字段并修正启用列表。分离窗口由主窗口代理，并在接受回执中返回 Agent 和会话参数投影。挂载临时模型时，快捷编辑写入会话草稿的 `temporaryThinking`；更换或清除模型会清空该覆写。`reasoningEffort: ""` 与 `thinkingEnabled: null` 表示跳过继承、恢复模型或服务端默认。消息换模型重试沿用继承与目标清洗，并支持请求级 `thinkingOverride`。
 
-三条 watch 都受 `capabilities.thinkingConfigType === "budget"` 守护，对 `switch` / `effort` 类型模型完全短路。
+底栏根据模型能力显示等级轨道、预算面板或开关按钮。开关支持右键恢复默认；自定义参数接管时展示实际值与调整提示。渠道模型编辑器可设置 `defaultThinking`，该偏好独立于能力元数据；Anthropic 适配层透传 `thinkingConfigType`，让自定义模型别名在默认等级下继续发送 adaptive thinking。
+
+预算编辑与后台默认预算共用 `buildThinkingBudgetPatch()`：按目标模型路由解析实际协议，优先使用该协议支持且已启用的 `maxCompletionTokens`，否则使用 `maxTokens`，尝试为思考后回答预留 4096 tokens。接近模型输出上限时先裁剪输出与预算，至少预留 1024 tokens。共享编辑器在同一次编辑中提交预算、输出上限与启用字段；用户主动降低输出上限时，同步降低过大的预算。
 
 ### 3.4 `maxTokensLimit` 动态计算
 

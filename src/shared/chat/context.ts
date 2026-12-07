@@ -176,6 +176,7 @@ export interface LlmContextData {
  * 待发送的输入内容（用于上下文预览）
  */
 export interface PendingInputData {
+  thinkingOverride?: import("./llm").ThinkingOverride | null;
   /** 输入文本 */
   text?: string;
   /** 宏展开前的原始文本 (用于展示 diff) */

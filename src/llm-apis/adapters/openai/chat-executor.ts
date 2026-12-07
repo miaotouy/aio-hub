@@ -67,7 +67,9 @@ function shouldSendOpenAiReasoningEffort(
     (profile.type === "openai" ||
       profile.type === "openai-compatible" ||
       profile.type === "deepseek") &&
-    (getRequestModelFamily(profile, modelId) === "openai" ||
+    (profile.models.find((model) => model.id === modelId)?.capabilities
+      ?.thinkingConfigType === "effort" ||
+      getRequestModelFamily(profile, modelId) === "openai" ||
       id.includes("doubao") ||
       id.includes("seed") ||
       id.includes("glm") ||

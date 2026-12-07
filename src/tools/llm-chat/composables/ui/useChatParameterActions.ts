@@ -12,10 +12,17 @@ import {
   type ParameterEdit,
 } from "@/tools/agent-manager/utils/parameterEdits";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { THINKING_PARAMETER_KEYS } from "@/shared/chat/parameter-config";
 type AgentUpdates = Partial<Omit<ChatAgent, "parameters">>;
 export type ChatParameterAction =
   | { kind: "update-agent"; agentId: string; updates: AgentUpdates }
-  | { kind: "edit-parameters"; agentId: string; edit: ParameterEdit }
+  | {
+      kind: "edit-parameters";
+      agentId: string;
+      edit: ParameterEdit;
+      sessionId?: string;
+      clearSessionThinking?: boolean;
+    }
   | { kind: "save-agent"; agentId: string; data: AgentEditData }
   | {
       kind: "preset";
@@ -71,6 +78,41 @@ export async function executeChatParameterAction(action: ChatParameterAction) {
                 }
               : action.updates
           );
+          if (
+            action.kind === "edit-parameters" &&
+            action.clearSessionThinking &&
+            action.sessionId
+          ) {
+            const { useLlmChatStore } =
+              await import("../../stores/llmChatStore");
+            const sessions = useLlmChatStore();
+            const detail = await sessions.ensureSessionDetailLoaded(
+              action.sessionId
+            );
+            if (detail?.parameterOverrides) {
+              const overrides = { ...detail.parameterOverrides };
+              const keys = new Set<string>([
+                ...THINKING_PARAMETER_KEYS,
+                ...action.edit.fields.map((field) => field.key),
+              ]);
+              for (const key of keys)
+                delete (overrides as Record<string, unknown>)[key];
+              if (overrides.enabledParameters) {
+                const enabled = new Set(
+                  overrides.enabledParameters.filter((key) => !keys.has(key))
+                );
+                const agentParams = agents.getAgentById(
+                  action.agentId
+                )?.parameters;
+                for (const key of agentParams?.enabledParameters ?? [])
+                  if (keys.has(key)) enabled.add(key);
+                overrides.enabledParameters = [...enabled];
+              }
+              await sessions.updateSession(action.sessionId, {
+                parameterOverrides: overrides,
+              });
+            }
+          }
           return;
         }
         case "save-agent":
@@ -102,7 +144,11 @@ export function useChatParameterActions() {
       return (await executeChatParameterAction(action)) as T;
     const receipt = await bus.requestAction<
       ChatParameterAction,
-      { result: T; agent?: ChatAgent | null }
+      {
+        result: T;
+        agent?: ChatAgent | null;
+        sessionParameters?: import("@/shared/chat/llm").LlmParameters;
+      }
     >("llm-chat:parameters", action);
     if ("agentId" in action && receipt.agent !== undefined) {
       const store = useAgentStore();
@@ -119,11 +165,23 @@ export function useChatParameterActions() {
         store.agents.splice(index, 1, receipt.agent);
     }
     if (action.kind === "model") await useLlmProfiles().loadProfiles(true);
+    if (
+      action.kind === "edit-parameters" &&
+      action.sessionId &&
+      receipt.sessionParameters !== undefined
+    ) {
+      const { useLlmChatStore } = await import("../../stores/llmChatStore");
+      const detail = useLlmChatStore().getSessionDetailById(action.sessionId);
+      if (detail) detail.parameterOverrides = receipt.sessionParameters;
+    }
     return receipt.result;
   }
   return {
-    editParameters: (agentId: string, edit: ParameterEdit) =>
-      request({ kind: "edit-parameters", agentId, edit }),
+    editParameters: (
+      agentId: string,
+      edit: ParameterEdit,
+      options?: { sessionId?: string; clearSessionThinking?: boolean }
+    ) => request({ kind: "edit-parameters", agentId, edit, ...options }),
     updateAgent: (agentId: string, updates: AgentUpdates) =>
       request({ kind: "update-agent", agentId, updates }),
     saveAgent: (agentId: string, data: AgentEditData) =>

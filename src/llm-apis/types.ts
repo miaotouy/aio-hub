@@ -381,6 +381,7 @@ export interface LlmRequestOptions {
   include?: string[];
   /** o系列模型的推理工作约束 */
   reasoningEffort?: string;
+  thinkingConfigType?: "none" | "switch" | "budget" | "effort";
   /** 是否启用思考模式 */
   thinkingEnabled?: boolean;
   /** 是否包含思考内容（Gemini 特有） */

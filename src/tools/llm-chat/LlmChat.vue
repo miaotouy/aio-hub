@@ -338,6 +338,7 @@ const handleSendMessage = async (payload: {
   attachments?: any[];
   virtualAttachments?: import("../../shared/chat/types/virtual-attachment").VirtualTextAttachment[];
   temporaryModel?: ModelIdentifier | null;
+  thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   knowledgeReference?:
     import("@/shared/knowledge/types").KnowledgeReference | null;
   disableMacroParsing?: boolean;
@@ -361,6 +362,7 @@ const handleSendMessage = async (payload: {
     attachments: payload.attachments,
     virtualAttachments: payload.virtualAttachments,
     temporaryModel: payload.temporaryModel,
+    thinkingOverride: payload.thinkingOverride,
     knowledgeReference: payload.knowledgeReference,
     disableMacroParsing: payload.disableMacroParsing,
   });

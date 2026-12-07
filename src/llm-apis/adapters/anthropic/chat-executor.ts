@@ -97,6 +97,7 @@ export function toAnthropicCoreRequest(
     thinkingEnabled: options.thinkingEnabled,
     thinkingBudget: options.thinkingBudget,
     reasoningEffort: options.reasoningEffort,
+    thinkingConfigType: options.thinkingConfigType,
     tools: options.tools?.map((tool) => ({
       type: "function" as const,
       function: {

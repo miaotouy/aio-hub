@@ -28,6 +28,7 @@ import {
 import { findCombinedGeneration } from "./generation-queue";
 import type { ChatGenerationSeed } from "./generation-journal";
 import { generationCommand } from "./generation-command";
+import { applyThinkingOverride } from "../../shared/chat/parameter-config";
 import { fail, identity, fingerprint } from "./document";
 import { assertArguments } from "../tools/types";
 import { createModuleLogger } from "../logging";
@@ -144,15 +145,13 @@ export class ChatGenerationRuntime {
           ...pipeline.agent,
           profileId: profile.id,
           modelId,
-          parameters: {
-            ...base,
-            ...override,
-            custom: {
-              enabled:
-                override.custom?.enabled ?? base.custom?.enabled ?? false,
-              params: { ...base.custom?.params, ...override.custom?.params },
-            },
-          },
+          parameters: applyThinkingOverride({
+            agentParameters: base,
+            sessionOverrides: override,
+            thinkingOverride: command.thinkingOverride,
+            model,
+            profile,
+          }),
         };
         toolPlan = resolveChatToolPlan({
           profile,

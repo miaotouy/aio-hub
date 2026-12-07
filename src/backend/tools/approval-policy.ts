@@ -8,6 +8,7 @@ import type { ChannelModelServices } from "../../llm-apis/execution/modelService
 import {
   createDecisionArbiter,
   createDecisionArbiterState,
+  setArbitrationConcurrency,
 } from "../../services/decision-arbiter/core";
 import type { ArbiterDecision } from "../../services/decision-arbiter/types";
 import type {
@@ -41,6 +42,9 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
+  setMaxConcurrency(maxConcurrency: number): void {
+    setArbitrationConcurrency(this.state, maxConcurrency);
+  }
   async getManualTimeout(signal: AbortSignal): Promise<number | null> {
     const saved = await this.configuration.loadSettings(signal);
     const ui = saved.uiPreferences;
@@ -57,6 +61,7 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
     try {
       signal.throwIfAborted();
       const { config: settings } = await this.settings.read(signal);
+      this.setMaxConcurrency(settings.maxConcurrency);
       if (!settings.model) throw new Error("审批模型设置无效，请重新保存");
       const models = this.models();
       if (!models) throw new Error("后台审批模型服务尚未连接");
@@ -88,7 +93,10 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
           error: (message, error, details) =>
             logger.error(message, { error, details }),
         },
-        getChannelSettings: () => settings,
+        getChannelSettings: () => ({
+          ...settings,
+          maxConcurrency: this.state.maxConcurrency,
+        }),
         getArbitrationConfig: () => admission.policy.decisionArbitration!,
         getProfileById: (id) => profiles.find((profile) => profile.id === id),
         callLlm: (options) => modelScope.sendRequest(options, callContext),

@@ -15,16 +15,28 @@
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, watch } from "vue";
+import {
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  type Directive,
+} from "vue";
 import { ElMessageBox } from "element-plus";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { createApprovalSettingsEditor } from "@/services/decision-arbiter/channelConfig";
-import type { DecisionEngine } from "@/services/decision-arbiter/types";
+import type {
+  DecisionEngine,
+  DecisionChannelSettings,
+} from "@/services/decision-arbiter/types";
 import { LLM_APPROVAL_MODEL_CAPABILITIES } from "@/services/decision-arbiter/llmApproval";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
-const emit = defineEmits<{ "engine-change": [engine: DecisionEngine] }>();
+const emit = defineEmits<{
+  "engine-change": [engine: DecisionEngine];
+  "channel-change": [channel: DecisionChannelSettings];
+}>();
 const errorHandler = createModuleErrorHandler(
   "tool-calling/approval-model-settings"
 );
@@ -39,6 +51,20 @@ const {
   hasPendingSave,
   error: saveError,
 } = editor;
+const isEditingDisabled = computed(
+  () => !ready.value || isLoading.value || isDecisionChannelSaving.value
+);
+// ElInputNumber only initializes its inner aria-disabled on mount.
+const syncNumberDisabled = (
+  element: HTMLElement,
+  { value }: { value: boolean }
+) => {
+  element.querySelector("input")?.setAttribute("aria-disabled", String(value));
+};
+const vSyncNumberDisabled: Directive<HTMLElement, boolean> = {
+  mounted: syncNumberDisabled,
+  updated: syncNumberDisabled,
+};
 const decisionEngine = computed<DecisionEngine>({
   get: () => decisionChannelSettings.value.engine ?? "jev",
   set: (engine) => {
@@ -83,6 +109,14 @@ const decisionChannelCombo = computed<string>({
 watch(decisionEngine, (engine) => emit("engine-change", engine), {
   immediate: true,
 });
+watch(
+  decisionChannelSettings,
+  (channel) => emit("channel-change", { ...channel }),
+  {
+    immediate: true,
+    deep: true,
+  }
+);
 
 const handleSaveDecisionChannel = async () => {
   if (await editor.flush()) customMessage.success("审批模型配置已保存");
@@ -120,11 +154,7 @@ onBeforeUnmount(() => editor.stop());
     <p class="form-hint">
       所有启用 AI 自动审批的智能体共用此配置，保存后立即生效。
     </p>
-    <el-form
-      label-position="top"
-      size="small"
-      :disabled="!ready || isLoading || isDecisionChannelSaving"
-    >
+    <el-form label-position="top" size="small" :disabled="isEditingDisabled">
       <el-form-item label="审批模型类型">
         <el-radio-group
           v-model="decisionEngine"
@@ -145,7 +175,7 @@ onBeforeUnmount(() => editor.stop());
               : LLM_APPROVAL_MODEL_CAPABILITIES
           "
           :clearable="true"
-          :disabled="!ready || isLoading || isDecisionChannelSaving"
+          :disabled="isEditingDisabled"
           placeholder="请选择用于工具审批的模型"
           test-id="decision-channel-selector"
           popper-class="approval-model-selector-popper"
@@ -156,10 +186,25 @@ onBeforeUnmount(() => editor.stop());
       <el-form-item label="审核超时（秒）">
         <el-input-number
           v-model="decisionTimeoutSeconds"
+          v-sync-number-disabled="isEditingDisabled"
           :min="1"
           :max="120"
           :step="1"
         />
+      </el-form-item>
+      <el-form-item label="审核并发上限">
+        <el-input-number
+          v-model="decisionChannelSettings.maxConcurrency"
+          v-sync-number-disabled="isEditingDisabled"
+          :min="1"
+          :max="Number.MAX_SAFE_INTEGER"
+          :precision="0"
+          :step="1"
+          aria-label="审核并发上限"
+        />
+        <div class="form-hint">
+          超出上限的请求排队等待。调高后立即增加审核，调低后等待在途审核结束。
+        </div>
       </el-form-item>
       <el-form-item v-if="decisionEngine === 'llm'" label="补充审批规则">
         <el-input
@@ -177,7 +222,7 @@ onBeforeUnmount(() => editor.stop());
           type="primary"
           plain
           data-testid="decision-channel-save"
-          :disabled="!ready || isLoading || hasPendingSave"
+          :disabled="isEditingDisabled || hasPendingSave"
           :loading="isDecisionChannelSaving"
           @click="handleSaveDecisionChannel"
         >

@@ -232,6 +232,7 @@ export class BackendServices {
   readonly assetSettings: AssetManagerSettingsRepository;
   readonly requestSnapshotSettings: RequestSnapshotSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
+  private readonly toolApprovalPolicy: BackendToolApprovalPolicy;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;
@@ -429,15 +430,16 @@ export class BackendServices {
       registry,
       publishPluginsChanged
     ));
+    this.toolApprovalPolicy = new BackendToolApprovalPolicy(
+      root,
+      models ?? (() => undefined),
+      this.approvalSettings
+    );
     const tools = (this.tools = new BackendToolRuntime(
       this.registry,
       new NodeToolRuntimeStorage(root),
       this.agents,
-      new BackendToolApprovalPolicy(
-        root,
-        models ?? (() => undefined),
-        this.approvalSettings
-      ),
+      this.toolApprovalPolicy,
       publishToolSettingsChanged,
       (task) =>
         !!task.owner &&
@@ -1367,7 +1369,10 @@ export class BackendServices {
             );
           return await this.approvalSettings.read();
         }
-        return await this.approvalSettings.save(payload);
+        const receipt = await this.approvalSettings.save(payload);
+        const { config } = await this.approvalSettings.read();
+        this.toolApprovalPolicy.setMaxConcurrency(config.maxConcurrency);
+        return receipt;
       } catch (error) {
         if (
           error instanceof JsonDocumentError ||

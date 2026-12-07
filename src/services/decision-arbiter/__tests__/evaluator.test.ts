@@ -86,14 +86,14 @@ describe("evaluateArbitration 阈值裁决", () => {
 
   it("risk 恰好等于 autoRiskThreshold（边界内）→ 放行", () => {
     const result = evaluateArbitration(
-      buildInput({ responseOverrides: { risk: 0.15, intent: 0.6 } })
+      buildInput({ responseOverrides: { risk: 0.6, intent: 0.6 } })
     );
     expect(result.action).toBe("approve");
   });
 
   it("risk 超出 autoRiskThreshold（模糊区间）→ escalate", () => {
     const result = evaluateArbitration(
-      buildInput({ responseOverrides: { risk: 0.150001, intent: 0.9 } })
+      buildInput({ responseOverrides: { risk: 0.600001, intent: 0.9 } })
     );
     expect(result.action).toBe("escalate");
   });
@@ -114,14 +114,14 @@ describe("evaluateArbitration 阈值裁决", () => {
 
   it("risk 处于模糊区间且 verdict=deny → 拒绝（模型主动否决）", () => {
     const result = evaluateArbitration(
-      buildInput({ responseOverrides: { risk: 0.4, verdict: "deny" } })
+      buildInput({ responseOverrides: { risk: 0.7, verdict: "deny" } })
     );
     expect(result.action).toBe("deny");
   });
 
   it("verdict=escalate → escalate", () => {
     const result = evaluateArbitration(
-      buildInput({ responseOverrides: { risk: 0.3, verdict: "escalate" } })
+      buildInput({ responseOverrides: { risk: 0.7, verdict: "escalate" } })
     );
     expect(result.action).toBe("escalate");
   });
@@ -148,7 +148,7 @@ describe("evaluateArbitration 矛盾即升级", () => {
 
   it("verdict=approve 但 risk 处于模糊区间 → escalate", () => {
     const result = evaluateArbitration(
-      buildInput({ responseOverrides: { risk: 0.5, verdict: "approve" } })
+      buildInput({ responseOverrides: { risk: 0.7, verdict: "approve" } })
     );
     expect(result.action).toBe("escalate");
   });
@@ -262,7 +262,7 @@ describe("evaluateArbitration 外部来源与强制审批", () => {
       buildInput({
         config: aggressive,
         forceApproval: true,
-        responseOverrides: { risk: 0.04, intent: 0.9 },
+        responseOverrides: { risk: 0.54, intent: 0.9 },
       })
     );
     expect(pass.action).toBe("approve");
@@ -271,9 +271,23 @@ describe("evaluateArbitration 外部来源与强制审批", () => {
       buildInput({
         config: aggressive,
         forceApproval: true,
-        responseOverrides: { risk: 0.06, intent: 0.9 },
+        responseOverrides: { risk: 0.56, intent: 0.9 },
       })
     );
     expect(blocked.action).toBe("escalate");
+    expect(blocked.reason).toContain("风险 56% 超过上限 55%");
+  });
+
+  it("建议批准但两项分数未达标时说明各自的有效门槛", () => {
+    const result = evaluateArbitration(
+      buildInput({
+        forceApproval: true,
+        responseOverrides: { risk: 0.56, intent: 0.54, confidence: 0.91 },
+      })
+    );
+    expect(result.action).toBe("escalate");
+    expect(result.answers.verdict).toBe("approve");
+    expect(result.reason).toContain("风险 56% 超过上限 55%");
+    expect(result.reason).toContain("意图一致性 54% 低于要求 60%");
   });
 });

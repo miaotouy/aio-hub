@@ -16,6 +16,7 @@ vi.mock("@/llm-apis/system-one-core", () => ({
 }));
 
 import { createDecisionArbiter } from "../index";
+import { createDecisionArbiterState, setArbitrationConcurrency } from "../core";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
   DEFAULT_DECISION_CHANNEL_SETTINGS,
@@ -108,7 +109,7 @@ describe("createDecisionArbiter", () => {
     expect(callSystemOne).not.toHaveBeenCalled();
   });
 
-  it("静态危险特征命中时跳过仲裁转人工（红线 6）", async () => {
+  it("保守灰区命中静态危险特征时转人工", async () => {
     const arbiter = createDecisionArbiter(buildDeps({ enabled: true }));
     const decision = await arbiter.arbitrate(
       ctx({
@@ -125,6 +126,107 @@ describe("createDecisionArbiter", () => {
     expect(decision.action).toBe("escalate");
     expect(decision.reason).toContain("危险特征");
     expect(callSystemOne).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "bunx",
+      "run",
+      { executable: "C:/Program Files/Bun/bunx.exe", args: ["vitest", "run"] },
+      ["system-scope-path"],
+    ],
+    ["安装依赖", "shell", { script: "bun install" }, []],
+    ["构建测试", "shell", { script: "bun run build; bunx vitest run" }, []],
+    ["Git", "shell", { script: "git status --short; git diff --stat" }, []],
+    [
+      "文件整理",
+      "shell",
+      { script: "Remove-Item -Recurse -Force ./.tmp/build" },
+      ["destructive-command"],
+    ],
+    [
+      "本地服务",
+      "shell",
+      { script: "bun run dev -- --host 0.0.0.0" },
+      ["network-exposure"],
+    ],
+    [
+      "内嵌脚本",
+      "shell",
+      { script: "node -e \"require('fs').writeFileSync('notes.txt', 'ok')\"" },
+      ["dangerous-inline-script"],
+    ],
+    [
+      "已安装程序",
+      "run",
+      { executable: "/usr/bin/python3", args: ["scripts/report.py"] },
+      ["system-scope-path"],
+    ],
+    [
+      "会话 Shell",
+      "shell_session",
+      { script: "Remove-Item -Recurse -Force ./.tmp/build" },
+      ["destructive-command"],
+    ],
+    ["JS/TS", "run_js", { script: "await Bun.write('notes.txt', 'ok')" }, []],
+    [
+      "提权安装",
+      "shell",
+      { script: "sudo apt install ffmpeg" },
+      ["privilege-escalation"],
+    ],
+  ])(
+    "激进模式将%s交给模型审批并保留完整参数",
+    async (_name, methodName, args, features) => {
+      callSystemOne.mockResolvedValue(
+        jevOk({ risk: 0.04, intent: 0.95, verdict: "approve" })
+      );
+      const request = ctx({
+        request: {
+          ...ctx().request,
+          toolId: "process",
+          toolName: "进程",
+          methodName,
+        },
+        effectiveArgs: args,
+        recentUserMessage: "执行这项开发操作，范围限于当前任务",
+      });
+      const decision = await createDecisionArbiter(
+        buildDeps({ enabled: true, mode: "aggressive" })
+      ).arbitrate(request);
+      expect(decision.action).toBe("approve");
+      expect(callSystemOne).toHaveBeenCalledTimes(1);
+      expect(callSystemOne.mock.calls[0][1].state).toMatchObject({
+        args,
+        dangerFeatures: expect.arrayContaining(features),
+        securityPolicy: features.length ? "force-approval" : "gray-zone",
+      });
+    }
+  );
+
+  it("激进模式的静态风险请求仍采用强制审批阈值并接受模型拒绝", async () => {
+    const request = ctx({
+      effectiveArgs: { command: "Remove-Item -Recurse ./.tmp/build" },
+    });
+    const deps = buildDeps({
+      enabled: true,
+      mode: "aggressive",
+      autoRiskThreshold: 0.6,
+      forceApprovalRiskThreshold: 0.1,
+    });
+    callSystemOne.mockResolvedValueOnce(
+      jevOk({ risk: 0.2, intent: 0.99, verdict: "approve" })
+    );
+    expect((await createDecisionArbiter(deps).arbitrate(request)).action).toBe(
+      "escalate"
+    );
+    callSystemOne.mockResolvedValueOnce(
+      jevOk({ risk: 0.95, intent: 0.1, verdict: "deny" })
+    );
+    expect((await createDecisionArbiter(deps).arbitrate(request)).action).toBe(
+      "deny"
+    );
+    expect(callSystemOne).toHaveBeenCalledTimes(2);
   });
 
   it("gray-zone 模式下强制审批直接转人工，不消耗 JEV", async () => {
@@ -230,7 +332,7 @@ describe("createDecisionArbiter", () => {
 
   it("aggressive 模式下强制审批超过 forceApprovalRiskThreshold 不放行", async () => {
     callSystemOne.mockResolvedValue(
-      jevOk({ risk: 0.08, intent: 0.9, verdict: "approve" })
+      jevOk({ risk: 0.6, intent: 0.9, verdict: "approve" })
     );
     const arbiter = createDecisionArbiter(
       buildDeps({ enabled: true, mode: "aggressive" })
@@ -335,6 +437,73 @@ describe("createDecisionArbiter", () => {
 
     const enabled = createDecisionArbiter(buildDeps({ enabled: true }));
     expect(enabled.isArbitrationEnabled(ctx())).toBe(true);
+  });
+
+  it("跨模型作用域的并发审核排队等待，取消排队项后继续审核其余请求", async () => {
+    const state = createDecisionArbiterState();
+    const gates: Array<(response: unknown) => void> = [];
+    callSystemOne.mockImplementation(
+      () => new Promise((resolve) => gates.push(resolve))
+    );
+    const review = (name: string, signal?: AbortSignal) =>
+      createDecisionArbiter({
+        ...buildDeps({ enabled: true, mode: "aggressive" }),
+        state,
+      }).arbitrate(ctx({ effectiveArgs: { command: name } }), signal);
+    const running = [
+      review("bun install"),
+      review("bun run build"),
+      review("git diff"),
+    ];
+    const controller = new AbortController();
+    const cancelled = review("bunx vitest run", controller.signal);
+    const queued = review("bun run check:frontend");
+    expect(callSystemOne).toHaveBeenCalledTimes(3);
+    controller.abort();
+    expect((await cancelled).reason).toContain("取消");
+    const approved = jevOk({ risk: 0.01, intent: 0.99, verdict: "approve" });
+    gates[0](approved);
+    await vi.waitFor(() => expect(callSystemOne).toHaveBeenCalledTimes(4));
+    gates.slice(1).forEach((finish) => finish(approved));
+    expect(
+      (await Promise.all([...running, queued])).map(
+        (decision) => decision.action
+      )
+    ).toEqual(["approve", "approve", "approve", "approve"]);
+    expect(state.activeArbitrations).toBe(0);
+    expect(state.waitingArbitrations).toHaveLength(0);
+  });
+
+  it("自定义并发上限，调高补满队列，调低等待在途审核释放名额", async () => {
+    const state = createDecisionArbiterState();
+    const gates: Array<(response: unknown) => void> = [];
+    callSystemOne.mockImplementation(
+      () => new Promise((resolve) => gates.push(resolve))
+    );
+    const deps = buildDeps(
+      { enabled: true, mode: "aggressive" },
+      { maxConcurrency: 1 }
+    );
+    const arbiter = createDecisionArbiter({ ...deps, state });
+    const reviews = Array.from({ length: 4 }, (_, index) =>
+      arbiter.arbitrate(ctx({ effectiveArgs: { index } }))
+    );
+    expect(callSystemOne).toHaveBeenCalledTimes(1);
+    setArbitrationConcurrency(state, 3);
+    await vi.waitFor(() => expect(callSystemOne).toHaveBeenCalledTimes(3));
+    setArbitrationConcurrency(state, 1);
+    const approved = jevOk({ risk: 0.01, intent: 0.99, verdict: "approve" });
+    gates[0](approved);
+    gates[1](approved);
+    await Promise.all(reviews.slice(0, 2));
+    expect(callSystemOne).toHaveBeenCalledTimes(3);
+    gates[2](approved);
+    await vi.waitFor(() => expect(callSystemOne).toHaveBeenCalledTimes(4));
+    gates[3](approved);
+    expect((await Promise.all(reviews)).map((result) => result.action)).toEqual(
+      ["approve", "approve", "approve", "approve"]
+    );
+    expect(state.activeArbitrations).toBe(0);
   });
 
   it("isArbitrationEnabled 按 agentId 解析配置（无 Agent 时回落默认禁用）", () => {
@@ -455,11 +624,48 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     expect((await result).action).toBe("escalate");
   });
 
-  it("实际参数中的危险操作在调用审核模型前转人工", async () => {
+  it("保守灰区的危险操作在调用审核模型前转人工", async () => {
     const request = { ...llmContext(), effectiveArgs: { command: "rm -rf /" } };
     expect(
       (await createDecisionArbiter(deps()).arbitrate(request)).action
     ).toBe("escalate");
     expect(callLlm).not.toHaveBeenCalled();
+  });
+
+  it("激进模式将静态风险提示交给 LLM，批准仍需用户授权，拒绝由模型决定", async () => {
+    const request = {
+      ...llmContext(),
+      effectiveArgs: { command: "Remove-Item -Recurse ./.tmp/build" },
+    };
+    const aggressive = () => ({
+      ...deps(),
+      getArbitrationConfig: () => ({
+        ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+        enabled: true,
+        mode: "aggressive" as const,
+      }),
+    });
+    const decision =
+      await createDecisionArbiter(aggressive()).arbitrate(request);
+    expect(decision.action).toBe("approve");
+    const data = JSON.parse(callLlm.mock.calls[0][0].messages[1].content);
+    expect(data).toMatchObject({
+      arguments: request.effectiveArgs,
+      forceApproval: true,
+      dangerFeatures: ["destructive-command"],
+    });
+    callLlm.mockResolvedValueOnce({
+      content: JSON.stringify({ ...answer, explicitlyAuthorized: false }),
+    });
+    expect(
+      (await createDecisionArbiter(aggressive()).arbitrate(request)).action
+    ).toBe("escalate");
+    callLlm.mockResolvedValueOnce({
+      content: JSON.stringify({ ...answer, action: "deny", riskLevel: "high" }),
+    });
+    expect(
+      (await createDecisionArbiter(aggressive()).arbitrate(request)).action
+    ).toBe("deny");
+    expect(callLlm).toHaveBeenCalledTimes(3);
   });
 });

@@ -13,15 +13,17 @@
 // limitations under the License.
 
 /**
- * 静态危险特征检测（红线 6）
- *
- * 语义与 mmcode「danger-marker 命令不送决策模型」一致：
- * 命中任一特征的请求直接跳过仲裁转人工，不消耗 JEV。
- * 注意：这里只做「转人工」，不做拒绝（拒绝仍是安全策略死区的职责），
- * 因此允许一定误报，宁可多转人工。
+ * 静态危险特征检测。
+ * 保守灰区将命中请求交给人工；激进模式将特征作为审批模型的风险提示，
+ * 结合实际参数和用户授权判断，并沿用强制审批的放行要求。
  */
 
 import type { ParsedToolRequest } from "@/shared/tool-calling/types";
+import type { ArbitrationContext } from "./types";
+import {
+  bunSnippetMethod,
+  sessionShellMethod,
+} from "../../shared/runtime/process-settings";
 
 export interface DangerFeature {
   id: string;
@@ -152,7 +154,8 @@ export interface DangerFeatureReport {
 
 /**
  * 检测工具请求中的静态危险特征。
- * 检测范围：toolName / methodName / 全部参数值 / 内嵌脚本正文。
+ * 检测范围：toolName / methodName / 操作参数值 / 内嵌脚本正文。
+ * process 脚本方法的 executable 由宿主解析，是解释器位置；模型仍接收完整执行上下文。
  */
 export function detectDangerFeatures(
   request: Pick<ParsedToolRequest, "toolId" | "toolName" | "methodName"> & {
@@ -160,11 +163,19 @@ export function detectDangerFeatures(
   }
 ): DangerFeatureReport {
   const features: string[] = [];
+  const scriptMethod =
+    request.toolId === "process" &&
+    ["shell", sessionShellMethod, bunSnippetMethod].includes(
+      request.methodName
+    );
+  const args = scriptMethod
+    ? { ...request.args, executable: undefined }
+    : request.args;
   const text = [
     request.toolName ?? "",
     request.toolId ?? "",
     request.methodName ?? "",
-    flattenArgsText(request.args as Record<string, unknown>),
+    flattenArgsText(args),
   ].join("\n");
 
   const hitOnce = (patterns: RegExp[], id: string) => {
@@ -188,4 +199,19 @@ export function detectDangerFeatures(
   }
 
   return { features };
+}
+
+/** 生产仲裁与测试场共用风险上下文，保留原始执行参数。 */
+export function withDangerFeatures(
+  ctx: ArbitrationContext
+): ArbitrationContext {
+  const { features } = detectDangerFeatures({
+    ...ctx.request,
+    args: ctx.effectiveArgs ?? ctx.request.args ?? {},
+  });
+  return {
+    ...ctx,
+    dangerFeatures: features,
+    forceApproval: ctx.forceApproval || features.length > 0,
+  };
 }

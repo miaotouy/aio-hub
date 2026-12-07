@@ -36,6 +36,7 @@ import {
   type DecisionEngine,
 } from "@/services/decision-arbiter/types";
 import ApprovalModelSettings from "@/tools/tool-calling/components/ApprovalModelSettings.vue";
+import DecisionPlayground from "@/tools/tool-calling/components/DecisionPlayground.vue";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 import ToolCallingItem from "./ToolCallingItem.vue";
@@ -219,19 +220,22 @@ const approvalEngine = ref<DecisionEngine>(
   getDecisionChannelSettings().engine ?? "jev"
 );
 const usesJevArbitration = computed(() => approvalEngine.value !== "llm");
+const approvalChannel = ref(getDecisionChannelSettings());
+const playgroundConfig = computed(() => ({
+  ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+  ...editForm?.toolCallConfig?.decisionArbitration,
+}));
 
-// AI 自动审批（§3.3）：undefined = 禁用，开关写入显式对象
+// 开关与后台使用同一 enabled 字段；切换时保留已配置的策略。
 const arbitrationEnabled = computed({
-  get: () => !!editForm?.toolCallConfig?.decisionArbitration,
+  get: () => editForm?.toolCallConfig?.decisionArbitration?.enabled === true,
   set: (val: boolean) => {
     ensureConfig();
-    editForm.toolCallConfig.decisionArbitration = val
-      ? JSON.parse(
-          JSON.stringify({
-            ...DEFAULT_DECISION_ARBITRATION_CONFIG,
-          })
-        )
-      : undefined;
+    editForm.toolCallConfig.decisionArbitration = {
+      ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+      ...editForm.toolCallConfig.decisionArbitration,
+      enabled: val,
+    };
   },
 });
 
@@ -242,7 +246,7 @@ type ArbitrationNumericKey =
   | "confidenceThreshold"
   | "forceApprovalRiskThreshold";
 
-// 阈值为 0-1 小数，滑杆使用 0-100 整数；自动放行类阈值上限锁定 30%（§3.3）
+// 阈值为 0-1 小数，滑杆使用 0-100 整数
 const toPercentModel = (key: ArbitrationNumericKey, maxPercent = 100) =>
   computed<number>({
     get: () =>
@@ -257,14 +261,11 @@ const toPercentModel = (key: ArbitrationNumericKey, maxPercent = 100) =>
     },
   });
 
-const autoRiskPercent = toPercentModel("autoRiskThreshold", 30);
+const autoRiskPercent = toPercentModel("autoRiskThreshold");
 const denyRiskPercent = toPercentModel("denyRiskThreshold");
 const intentPercent = toPercentModel("intentThreshold");
 const confidencePercent = toPercentModel("confidenceThreshold");
-const forceApprovalRiskPercent = toPercentModel(
-  "forceApprovalRiskThreshold",
-  30
-);
+const forceApprovalRiskPercent = toPercentModel("forceApprovalRiskThreshold");
 
 const arbitrationMode = computed<"gray-zone" | "aggressive">({
   get: () => editForm.toolCallConfig.decisionArbitration?.mode ?? "gray-zone",
@@ -587,10 +588,7 @@ const pasteAllToolSettings = async () => {
               />
             </el-form-item>
 
-            <el-form-item
-              v-if="canUseTextToolPrompt"
-              label="角色转换"
-            >
+            <el-form-item v-if="canUseTextToolPrompt" label="角色转换">
               <template #label>
                 <el-tooltip
                   content="开启后，工具执行结果将以“用户”身份发送给模型。适用于不支持工具角色的纯文本协议（如 VCP）。"
@@ -607,10 +605,7 @@ const pasteAllToolSettings = async () => {
               />
             </el-form-item>
 
-            <el-form-item
-              v-if="canUseTextToolPrompt"
-              label="保底注入"
-            >
+            <el-form-item v-if="canUseTextToolPrompt" label="保底注入">
               <template #label>
                 <el-tooltip
                   content="使用文本投递时，若预设没有工具宏，自动在对话历史前加入工具提示。"
@@ -805,7 +800,10 @@ const pasteAllToolSettings = async () => {
               <el-switch v-model="arbitrationEnabled" />
             </div>
             <template v-if="arbitrationEnabled">
-              <ApprovalModelSettings @engine-change="approvalEngine = $event" />
+              <ApprovalModelSettings
+                @engine-change="approvalEngine = $event"
+                @channel-change="approvalChannel = $event"
+              />
               <div class="form-hint" style="margin-bottom: 8px">
                 以下审批策略仅用于当前智能体，随智能体设置一起保存。
               </div>
@@ -825,19 +823,21 @@ const pasteAllToolSettings = async () => {
                   type="warning"
                   :closable="false"
                   show-icon
-                  title="激进模式允许模型放行强制审批操作。普通 LLM 还需确认用户已明确授权，请谨慎启用。"
+                  title="激进模式会审核命令、脚本及检测到风险的操作，结合任务授权决定是否放行。JEV 沿用强制审批风险上限，普通 LLM 要求用户已明确授权。"
                   style="margin-bottom: 12px"
                 />
                 <div
                   v-if="usesJevArbitration"
-                  class="tool-config-grid"
+                  class="tool-config-grid arbitration-threshold-grid"
                   style="margin-bottom: 0; padding: 0"
                 >
                   <el-form-item label="自动放行风险上限 (%)">
                     <el-slider
                       v-model="autoRiskPercent"
+                      show-input
+                      :show-input-controls="false"
                       :min="0"
-                      :max="30"
+                      :max="100"
                       :step="1"
                       style="width: 100%"
                     />
@@ -845,6 +845,8 @@ const pasteAllToolSettings = async () => {
                   <el-form-item label="风险自动拒绝下限 (%)">
                     <el-slider
                       v-model="denyRiskPercent"
+                      show-input
+                      :show-input-controls="false"
                       :min="0"
                       :max="100"
                       :step="1"
@@ -854,6 +856,8 @@ const pasteAllToolSettings = async () => {
                   <el-form-item label="意图一致性最低要求 (%)">
                     <el-slider
                       v-model="intentPercent"
+                      show-input
+                      :show-input-controls="false"
                       :min="0"
                       :max="100"
                       :step="1"
@@ -863,6 +867,8 @@ const pasteAllToolSettings = async () => {
                   <el-form-item label="裁决置信度最低要求 (%)">
                     <el-slider
                       v-model="confidencePercent"
+                      show-input
+                      :show-input-controls="false"
                       :min="0"
                       :max="100"
                       :step="1"
@@ -875,8 +881,10 @@ const pasteAllToolSettings = async () => {
                   >
                     <el-slider
                       v-model="forceApprovalRiskPercent"
+                      show-input
+                      :show-input-controls="false"
                       :min="0"
-                      :max="30"
+                      :max="100"
                       :step="1"
                       style="width: 100%"
                     />
@@ -901,6 +909,11 @@ const pasteAllToolSettings = async () => {
                   </div>
                 </el-form-item>
               </el-form>
+              <DecisionPlayground
+                v-if="usesJevArbitration"
+                :config="playgroundConfig"
+                :channel="approvalChannel"
+              />
             </template>
           </div>
         </el-tab-pane>
@@ -1066,6 +1079,17 @@ const pasteAllToolSettings = async () => {
   margin-left: 0 !important;
   display: flex;
   align-items: center;
+}
+
+.arbitration-threshold-grid :deep(.el-form-item) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.arbitration-threshold-grid :deep(.el-slider__input) {
+  width: 64px;
+  flex: 0 0 64px;
 }
 
 .discovered-tools-box {

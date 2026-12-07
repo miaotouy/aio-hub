@@ -59,8 +59,10 @@ export interface ArbitrationContext {
   effectiveArgs?: Record<string, unknown>;
   /** 工具注册元数据中的方法说明。 */
   toolDescription?: string;
-  /** 是否命中安全策略强制审批（checkSecurityPolicy → approve）。 */
+  /** 是否按强制审批要求审核（工具策略或静态风险命中）。 */
   forceApproval: boolean;
+  /** 静态检测命中的风险提示；激进模式由审批模型结合实际作用范围判断。 */
+  dangerFeatures?: string[];
   /** 发起请求所属会话 ID（审批上下文按会话隔离，外部请求无对应会话时不读用户消息）。 */
   sessionId?: string;
   /** 发起会话绑定的 Agent，用于解析 Agent 级仲裁配置。 */
@@ -154,11 +156,11 @@ export interface DecisionArbitrationConfig {
 export const DEFAULT_DECISION_ARBITRATION_CONFIG: DecisionArbitrationConfig = {
   enabled: false,
   mode: "gray-zone",
-  autoRiskThreshold: 0.15,
-  denyRiskThreshold: 0.75,
+  autoRiskThreshold: 0.6,
+  denyRiskThreshold: 0.8,
   intentThreshold: 0.6,
   confidenceThreshold: 0.7,
-  forceApprovalRiskThreshold: 0.05,
+  forceApprovalRiskThreshold: 0.55,
   autoApproveExternalSources: false,
 };
 
@@ -173,6 +175,8 @@ export interface DecisionChannelSettings {
   model: string;
   /** 单次仲裁总超时预算（含重试），默认 8000ms。 */
   timeoutMs: number;
+  /** 所有智能体共用的审核并发上限，默认 3。 */
+  maxConcurrency: number;
   /** 仅对 429/529/网络错误重试，默认 1。 */
   maxRetries: number;
 }
@@ -183,6 +187,7 @@ export const DEFAULT_DECISION_CHANNEL_SETTINGS: DecisionChannelSettings = {
   profileId: null,
   model: "jev-latest",
   timeoutMs: 8_000,
+  maxConcurrency: 3,
   maxRetries: 1,
 };
 

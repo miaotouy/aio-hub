@@ -35,8 +35,11 @@ describe("describeArbitration 展示判定契约", () => {
   });
 
   it("人工确认映射为 manual/approve", () => {
-    const p = describeArbitration({ origin: "manual" });
+    const record = jevInfo({ action: "escalate" });
+    record.origin = "manual";
+    const p = describeArbitration(record);
     expect(p).toMatchObject({ kind: "manual", action: "approve" });
+    expect(p?.riskPercent).toBeNull();
   });
 
   it("JEV approve 映射为 approve，并带百分比与模型信息", () => {

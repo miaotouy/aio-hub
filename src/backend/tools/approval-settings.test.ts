@@ -45,9 +45,11 @@ it("preserves unknown legacy fields while returning detached public snapshots", 
   const initial = await repository.read(),
     input = command(initial, {
       model: "saved",
+      maxConcurrency: 12,
       llmInstructions: "先检查工作目录",
     });
   await repository.save(input);
+  expect(initial.config.maxConcurrency).toBe(3);
   initial.config.model = "local";
   input.config.model = "local";
   expect((await repository.read()).config.model).toBe("saved");
@@ -55,8 +57,12 @@ it("preserves unknown legacy fields while returning detached public snapshots", 
   expect(JSON.parse(await fs.readFile(file(), "utf8"))).toMatchObject({
     future: { keep: true },
     llmInstructions: "先检查工作目录",
+    maxConcurrency: 12,
   });
   expect(changed).toHaveBeenCalledTimes(1);
+  await repository.shutdown();
+  repository = new ApprovalSettingsRepository(root);
+  expect((await repository.read()).config.maxConcurrency).toBe(12);
 });
 it("serializes competing owners, deduplicates live retries and restores a content revision when values return", async () => {
   const base = await repository.read(),
@@ -136,6 +142,9 @@ it("preserves corrupt source and invalid commands without silently replacing the
     { engine: "other" },
     { timeoutMs: 0 },
     { maxRetries: 11 },
+    { maxConcurrency: 0 },
+    { maxConcurrency: 1.5 },
+    { maxConcurrency: Number.MAX_SAFE_INTEGER + 1 },
     { profileId: "" },
     { llmInstructions: null },
     { future: true },

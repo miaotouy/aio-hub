@@ -181,9 +181,20 @@ export function evaluateArbitration(input: EvaluatorInput): EvaluatorOutput {
         answers,
       };
     }
+    const unmet: string[] = [];
+    if (risk > riskCap) {
+      unmet.push(
+        `风险 ${Math.round(risk * 100)}% 超过上限 ${Math.round(riskCap * 100)}%`
+      );
+    }
+    if (intent < config.intentThreshold) {
+      unmet.push(
+        `意图一致性 ${Math.round(intent * 100)}% 低于要求 ${Math.round(config.intentThreshold * 100)}%`
+      );
+    }
     return {
       action: "escalate",
-      reason: "风险或意图未达自动放行标准，转人工",
+      reason: `Jev 建议批准；${unmet.join("；")}，需人工确认`,
       answers,
     };
   }

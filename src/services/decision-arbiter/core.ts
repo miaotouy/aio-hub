@@ -29,7 +29,7 @@ export interface ArbiterDecisionCallOptions extends SystemOneRequest {
 }
 import { evaluateArbitration } from "./evaluator";
 import { buildJevQuestionnaire } from "./jevQuestionnaire";
-import { detectDangerFeatures } from "./dangerFeatures";
+import { withDangerFeatures } from "./dangerFeatures";
 import {
   buildLlmApprovalRequest,
   evaluateLlmApproval,
@@ -38,6 +38,7 @@ import {
 } from "./llmApproval";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
+  DEFAULT_DECISION_CHANNEL_SETTINGS,
   type ArbiterDecision,
   type ArbitrationContext,
   type DecisionArbitrationConfig,
@@ -49,8 +50,6 @@ import {
 const FINGERPRINT_WINDOW_MS = 60_000;
 /** 请求指纹记录上限，超过后清理过期项。 */
 const FINGERPRINT_MAX_ENTRIES = 200;
-/** 并发仲裁上限（§2.4 要点 5）。 */
-const MAX_CONCURRENT_ARBITRATIONS = 3;
 /** 重试退避间隔（红线 9）。 */
 const RETRY_BACKOFF_MS = 250;
 
@@ -135,9 +134,34 @@ function escalate(
 export interface DecisionArbiterState {
   recentEscalations: Map<string, number>;
   activeArbitrations: number;
+  maxConcurrency: number;
+  waitingArbitrations: Array<() => void>;
 }
 export function createDecisionArbiterState(): DecisionArbiterState {
-  return { recentEscalations: new Map(), activeArbitrations: 0 };
+  return {
+    recentEscalations: new Map(),
+    activeArbitrations: 0,
+    maxConcurrency: DEFAULT_DECISION_CHANNEL_SETTINGS.maxConcurrency,
+    waitingArbitrations: [],
+  };
+}
+
+function drainArbitrations(state: DecisionArbiterState): void {
+  while (
+    state.activeArbitrations < state.maxConcurrency &&
+    state.waitingArbitrations.length > 0
+  ) {
+    state.waitingArbitrations.shift()!();
+  }
+}
+
+/** 调高后立即补满队列；调低时等待在途审核释放名额。 */
+export function setArbitrationConcurrency(
+  state: DecisionArbiterState,
+  maxConcurrency: number
+): void {
+  state.maxConcurrency = maxConcurrency;
+  drainArbitrations(state);
 }
 
 export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
@@ -145,6 +169,25 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
   const callSystemOne = deps.callSystemOne;
   const logger = deps.logger;
   const state = deps.state ?? createDecisionArbiterState();
+
+  /** 模型繁忙时按到达顺序等待；取消立即撤出队列。 */
+  function waitForSlot(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const start = () => {
+        signal?.removeEventListener("abort", cancel);
+        state.activeArbitrations++;
+        resolve(true);
+      };
+      const cancel = () => {
+        const index = state.waitingArbitrations.indexOf(start);
+        if (index >= 0) state.waitingArbitrations.splice(index, 1);
+        resolve(false);
+      };
+      state.waitingArbitrations.push(start);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+  }
 
   function resolveConfig(ctx: ArbitrationContext): DecisionArbitrationConfig {
     return (
@@ -254,14 +297,12 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
         return manual("审批引擎配置异常，转人工");
       }
 
-      const danger = detectDangerFeatures({
-        ...ctx.request,
-        args: ctx.effectiveArgs ?? ctx.request.args ?? {},
-      });
-      if (danger.features.length > 0) {
+      const riskContext = withDangerFeatures(ctx);
+      const dangerFeatures = riskContext.dangerFeatures ?? [];
+      if (dangerFeatures.length > 0 && config.mode !== "aggressive") {
         recordEscalation(buildRequestFingerprint(ctx));
         return manual(
-          `命中静态危险特征（${danger.features.join("、")}），直接转人工`
+          `命中静态危险特征（${dangerFeatures.join("、")}），保守灰区模式转人工`
         );
       }
 
@@ -275,9 +316,6 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
       }
       if (ctx.forceApproval && config.mode !== "aggressive") {
         return manual("强制审批区操作直接转人工（保守灰区模式）");
-      }
-      if (state.activeArbitrations >= MAX_CONCURRENT_ARBITRATIONS) {
-        return manual("仲裁并发已达上限，转人工");
       }
       if (!channel.profileId) return manual("决策渠道未配置");
       const profile = deps.getProfileById(channel.profileId);
@@ -300,13 +338,19 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
         return manual("普通 LLM 审批调用尚未装配，转人工");
       }
       const modelContext = {
-        ...ctx,
+        ...riskContext,
         recentUserMessage:
           ctx.recentUserMessage ?? deps.getRecentUserMessage?.(ctx),
       };
 
-      state.activeArbitrations++;
+      setArbitrationConcurrency(state, channel.maxConcurrency);
+      if (state.activeArbitrations >= state.maxConcurrency) {
+        if (!(await waitForSlot(signal))) return manual("仲裁已被取消");
+      } else {
+        state.activeArbitrations++;
+      }
       try {
+        if (signal?.aborted) return manual("仲裁已被取消", channel.model);
         const budgetMs = Math.max(500, channel.timeoutMs);
         let decision: ArbiterDecision;
         if (engine === "llm") {
@@ -342,7 +386,11 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
           const assessment = response
             ? parseLlmApproval(response.content)
             : null;
-          const evaluation = evaluateLlmApproval(assessment, ctx, config);
+          const evaluation = evaluateLlmApproval(
+            assessment,
+            modelContext,
+            config
+          );
           decision = {
             engine,
             action: evaluation.action,
@@ -385,7 +433,7 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
             response,
             config,
             source: ctx.source,
-            forceApproval: ctx.forceApproval,
+            forceApproval: modelContext.forceApproval,
             model: channel.model,
             durationMs: now() - startedAt,
           });
@@ -428,6 +476,7 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
         return decision;
       } finally {
         state.activeArbitrations--;
+        drainArbitrations(state);
       }
     },
   };

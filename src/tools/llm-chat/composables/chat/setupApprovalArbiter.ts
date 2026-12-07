@@ -20,6 +20,11 @@
  * 解析并合并默认值。
  */
 
+import { watch } from "vue";
+import {
+  createDecisionArbiterState,
+  setArbitrationConcurrency,
+} from "@/services/decision-arbiter/core";
 import { recentUserIntent } from "../../../../shared/chat/user-intent";
 import { setApprovalArbiter } from "@/tools/llm-chat/stores/toolCallingStore";
 import {
@@ -85,7 +90,14 @@ export function setupApprovalArbiter(): void {
   if (assembled) return;
   assembled = true;
 
+  const state = createDecisionArbiterState();
+  watch(
+    () => getDecisionChannelSettings().maxConcurrency,
+    (limit) => setArbitrationConcurrency(state, limit),
+    { immediate: true }
+  );
   const arbiter = createDecisionArbiter({
+    state,
     getChannelSettings: () => getDecisionChannelSettings(),
     getArbitrationConfig: (agentId) => resolveArbitrationConfig(agentId),
     getProfileById: (profileId) => useLlmProfiles().getProfileById(profileId),

@@ -49,6 +49,8 @@ export function normalizeApprovalSettings(
     !Number.isSafeInteger(config.timeoutMs) ||
     config.timeoutMs < 500 ||
     config.timeoutMs > 2147483647 ||
+    !Number.isSafeInteger(config.maxConcurrency) ||
+    config.maxConcurrency < 1 ||
     !Number.isSafeInteger(config.maxRetries) ||
     config.maxRetries < 0 ||
     config.maxRetries > 10 ||

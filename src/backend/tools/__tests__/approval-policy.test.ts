@@ -19,6 +19,8 @@ import { deferred, until } from "./fixture";
 import { NodeToolRuntimeStorage } from "../node-storage";
 import type { ToolRuntimeState } from "../storage";
 import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
+import { BackendToolApprovalPolicy } from "../approval-policy";
+import { admitAgentSnapshot } from "../agent-policy";
 let root: string, runtime: BackgroundRuntimeServices;
 let requests: WireRequest[],
   reply: (request: WireRequest, signal: AbortSignal) => Promise<unknown>;
@@ -221,6 +223,47 @@ afterEach(async () => {
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(root, { recursive: true, force: true });
 });
+it("applies saved concurrency changes to queued reviews immediately and preserves in-flight work", async () => {
+  const saveLimit = async (maxConcurrency: number) => {
+    const snapshot = await runtime.backend!.approvalSettings.read();
+    return runtime.backend!.call("approvalSettings.save", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: snapshot.revision,
+      config: { ...snapshot.config, maxConcurrency },
+    });
+  };
+  await saveLimit(1);
+  const gates: Array<ReturnType<typeof deferred<unknown>>> = [];
+  reply = async () => {
+    const gate = deferred<unknown>();
+    gates.push(gate);
+    return gate.promise;
+  };
+  const tasks = [];
+  for (let count = 0; count < 4; count++)
+    tasks.push(await submit("echo", { count }));
+  for (const task of tasks) {
+    await until(
+      () => read(task.id),
+      (value) => value.approval?.phase === "arbitrating"
+    );
+  }
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  await saveLimit(3);
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  await saveLimit(1);
+  gates[0].resolve(jev());
+  gates[1].resolve(jev());
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  expect(requests).toHaveLength(3);
+  gates[2].resolve(jev());
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  gates[3].resolve(jev());
+  const results = await Promise.all(tasks.map((task) => terminal(task.id)));
+  expect(results.every((task) => task.status === "completed")).toBe(true);
+  expect(invoke).toHaveBeenCalledTimes(4);
+});
+
 it.each(["jev", "llm"] as const)(
   "uses the saved %s engine and effective arguments, persists audit before invoking, and replays receipts without another review",
   async (engine) => {
@@ -316,6 +359,66 @@ it("keeps forced domain permission manual in gray-zone mode, with no model reque
     approvalOrigin: "manual",
   });
 });
+it.each([
+  {
+    method: "shell",
+    executable: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    argv: ["-NoProfile", "-Command", "git diff --stat"],
+    script: "git diff --stat",
+  },
+  {
+    method: "run",
+    executable: "C:/Program Files/Bun/bunx.exe",
+    argv: ["vitest", "run"],
+  },
+  {
+    method: "shell_session",
+    executable: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    argv: [],
+    script: "Remove-Item -Recurse -Force ./.tmp/build",
+  },
+  {
+    method: "run_js",
+    executable: "/usr/bin/bun",
+    argv: ["--eval", "await Bun.write('notes.txt', 'ok')"],
+    script: "await Bun.write('notes.txt', 'ok')",
+  },
+])(
+  "sends $method permission reviews to JEV with full execution context in aggressive mode",
+  async ({ method, executable, argv, script }) => {
+    const task = await manual((await submit("permission")).id);
+    const agent = (await runtime.backend!.agents.get("agent"))!;
+    agent.toolCallConfig!.decisionArbitration!.mode = "aggressive";
+    const prompt = {
+      kind: "permission" as const,
+      title: "运行本机 Shell 脚本",
+      details: {
+        executable,
+        args: argv,
+        ...(script ? { shell: "pwsh", script } : {}),
+        cwd: "E:/project",
+      },
+    };
+    const policy = new BackendToolApprovalPolicy(root, () => runtime.models);
+    const decision = await policy.review(
+      {
+        task: { ...task, toolId: "process", method },
+        prompt,
+        admission: {
+          ...admitAgentSnapshot(agent),
+          recentUserMessage: "Review the working changes",
+        },
+      },
+      AbortSignal.timeout(8000)
+    );
+    expect(decision).toMatchObject({ action: "approve", engine: "jev" });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].body).toMatchObject({
+      kind: "json",
+      value: { state: { args: prompt.details } },
+    });
+  }
+);
 it("escalates malformed model output, exposes a durable manual request and preserves model evidence after human settlement and restart", async () => {
   reply = async () => ({ model: "approval", answers: {}, usage: {} });
   const receipt = await submit(),

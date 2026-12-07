@@ -81,6 +81,7 @@ describe("ApprovalModelSettings", () => {
       model: "review-model",
       timeoutMs: 45_000,
       maxRetries: 2,
+      maxConcurrency: 7,
       llmInstructions: "Ask before overwriting files.",
     };
     config.load.mockResolvedValue({ config: saved, revision: "a".repeat(64) });
@@ -91,6 +92,12 @@ describe("ApprovalModelSettings", () => {
       "review-channel:review-model"
     );
     expect(wrapper.findComponent(ElInputNumber).props("modelValue")).toBe(45);
+    const concurrency = wrapper.findAllComponents(ElInputNumber)[1];
+    expect(concurrency.props("modelValue")).toBe(7);
+    expect(concurrency.get("input").attributes("disabled")).toBeUndefined();
+    expect(concurrency.get("input").attributes("aria-disabled")).toBe("false");
+    await concurrency.get("input").setValue("12");
+    await concurrency.get("input").trigger("change");
     expect(wrapper.find("textarea").element.value).toBe(saved.llmInstructions);
     await wrapper.find("textarea").setValue("Updated review instructions.");
     await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
@@ -98,7 +105,11 @@ describe("ApprovalModelSettings", () => {
     expect(config.save).toHaveBeenCalledExactlyOnceWith({
       operationId: expect.any(String),
       expectedRevision: "a".repeat(64),
-      config: { ...saved, llmInstructions: "Updated review instructions." },
+      config: {
+        ...saved,
+        maxConcurrency: 12,
+        llmInstructions: "Updated review instructions.",
+      },
     });
     wrapper.unmount();
   });
@@ -109,6 +120,7 @@ describe("ApprovalModelSettings", () => {
         ...DEFAULT_DECISION_CHANNEL_SETTINGS,
         profileId: "jev-channel",
         model: "jev-model",
+        maxConcurrency: 6,
       },
       revision: "a".repeat(64),
     });
@@ -144,6 +156,7 @@ describe("ApprovalModelSettings", () => {
         profileId: "text-channel",
         model: "review-model:latest",
         timeoutMs: 47_000,
+        maxConcurrency: 6,
         llmInstructions: "Only read files inside the workspace.",
       },
     });
@@ -256,5 +269,8 @@ it("keeps saving disabled after a failed initial read and recovers through expli
     .trigger("click");
   await flushPromises();
   expect(wrapper.findComponent(modelSelector).props("disabled")).toBe(false);
+  expect(
+    wrapper.get('input[aria-label="审核并发上限"]').attributes("aria-disabled")
+  ).toBe("false");
   wrapper.unmount();
 });

@@ -333,6 +333,22 @@ const toolCalls = computed(() => {
   return [];
 });
 
+const totalToolDuration = computed(() => {
+  let total = 0;
+  if (!toolCalls.value.length) return null;
+  for (const call of toolCalls.value) {
+    if (
+      typeof call.durationMs !== "number" ||
+      !Number.isFinite(call.durationMs)
+    )
+      return null;
+    total += call.durationMs;
+  }
+  return total >= 1000
+    ? `${(total / 1000).toFixed(1)}s`
+    : `${Math.round(total)}ms`;
+});
+
 // A full upstream summary includes hidden calls and owns the batch outcome.
 const displayCalls = computed(() =>
   vcpDisplay.value?.calls.length ? vcpDisplay.value.calls : toolCalls.value
@@ -955,6 +971,12 @@ defineExpose({
           :class="summaryStatus.tone"
           >{{ summaryStatus.label }}</span
         >
+        <span
+          v-if="totalToolDuration !== null"
+          class="summary-duration"
+          title="工具执行总耗时（各工具耗时合计）"
+          >{{ totalToolDuration }}</span
+        >
         <ChevronRight :size="13" class="summary-chevron" aria-hidden="true" />
       </button>
       <div
@@ -1035,11 +1057,12 @@ defineExpose({
             {{ toolCalls[0].requestId.slice(0, 8) }}
           </span>
           <span
-            v-if="toolCalls.length === 1 && toolCalls[0].durationMs"
+            v-if="!continuous && totalToolDuration !== null"
             class="duration"
+            title="工具执行总耗时（各工具耗时合计）"
           >
             <Clock :size="10" />
-            {{ toolCalls[0].durationMs }}ms
+            {{ totalToolDuration }}
           </span>
           <!-- 放行源徽标（§3.2 审计回溯） -->
           <span
@@ -1828,6 +1851,7 @@ defineExpose({
   outline-offset: 2px;
 }
 .tool-summary > svg,
+.summary-duration,
 .summary-status {
   flex: none;
 }
@@ -1842,8 +1866,14 @@ defineExpose({
   text-overflow: ellipsis;
 }
 .summary-media,
+.summary-duration,
 .summary-status {
   font-size: 0.92em;
+}
+.summary-duration {
+  color: var(--text-color-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .summary-status.error {
   color: var(--el-color-danger);

@@ -183,28 +183,27 @@ const handleNewSession = () => {
   if (inputStore.handleNewSession()) emit("complete");
 };
 
-// 自动定位到当前会话
-const scrollToCurrentSession = () => {
-  const index = displaySessions.value.findIndex(
-    (s) => s.id === chatStore.currentSessionId
-  );
-  if (index === -1) return;
-
-  virtualizer.value.scrollToIndex(index, { align: "center" });
-};
-
-let disposed = false;
+// 每个当前会话只自动定位一次，搜索结果和索引刷新后保留用户的滚动位置。
+let positionedSessionId: string | null = null;
 watch(
-  displaySessions,
-  async (sessions) => {
-    if (!sessions.length) return;
+  [() => chatStore.currentSessionId, displaySessions, searchQuery],
+  async ([sessionId, sessions, query], _, onCleanup) => {
+    if (!sessionId || sessionId === positionedSessionId || query.trim()) return;
+    const index = sessions.findIndex((session) => session.id === sessionId);
+    if (index === -1) return;
+
+    let canceled = false;
+    onCleanup(() => {
+      canceled = true;
+    });
     await nextTick();
-    if (!disposed) scrollToCurrentSession();
+    if (canceled) return;
+    virtualizer.value.scrollToIndex(index, { align: "center" });
+    positionedSessionId = sessionId;
   },
   { immediate: true, flush: "post" }
 );
 onBeforeUnmount(() => {
-  disposed = true;
   if (isSearching.value) clearSearch();
 });
 </script>

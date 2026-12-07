@@ -32,6 +32,7 @@ import {
   type ChatGenerationRpc,
 } from "../../shared/runtime/chat-generation";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { llmResultErrorMessages } from "../../llm-apis/error-diagnostics";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
   LlmTransport,
@@ -68,6 +69,8 @@ import {
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
   LEGACY_MEDIA_AGENT_TOOL_ID,
 } from "../../shared/runtime/media-generation";
+// These integration transitions include real storage and tokenizer work.
+vi.setConfig({ expect: { poll: { timeout: 5000 } } });
 let knowledgeInvoke: ContextKnowledgePort;
 let vcpHandoffHeader = false;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
@@ -88,14 +91,16 @@ const frame = (
 const isSummaryRequest = (request: WireRequest) => {
   if (request.body?.kind !== "json") return false;
   const messages = Object(request.body.value).messages;
-  const instruction = Array.isArray(messages)
-    ? messages[messages.length - 1]?.content
-    : "";
+  // The result contract appends its submission instruction after the summary prompt.
   return (
-    typeof instruction === "string" &&
-    (instruction === DEFAULT_CONTEXT_COMPRESSION_PROMPT ||
-      instruction === CONTINUE_CONTEXT_COMPRESSION_PROMPT ||
-      /^(?:SUMMARY |Summarize )/.test(instruction))
+    Array.isArray(messages) &&
+    messages.slice(-2).some(
+      ({ content }) =>
+        typeof content === "string" &&
+        (content === DEFAULT_CONTEXT_COMPRESSION_PROMPT ||
+          content === CONTINUE_CONTEXT_COMPRESSION_PROMPT ||
+          /^(?:SUMMARY |Summarize )/.test(content))
+    )
   );
 };
 const send: LlmTransport["send"] = async (request, options) => {
@@ -113,9 +118,10 @@ const send: LlmTransport["send"] = async (request, options) => {
   const payload = streaming
     ? isSummaryRequest(request)
       ? (async function* () {
-          const text = maintenanceReply
+          const summary = maintenanceReply
             ? await maintenanceReply()
             : nonStreamReply;
+          const text = JSON.stringify({ summary });
           const middle = Math.floor(text.length / 2);
           yield frame("summary", { content: text.slice(0, middle) });
           await summaryChunkGate?.();
@@ -148,14 +154,17 @@ const send: LlmTransport["send"] = async (request, options) => {
           yield await wireChatReply();
           return;
         }
+        const text = maintenanceReply ? await maintenanceReply() : nonStreamReply;
         yield JSON.stringify({
           choices: [
             {
               message: {
                 role: "assistant",
-                content: maintenanceReply
-                  ? await maintenanceReply()
-                  : nonStreamReply,
+                content:
+                  request.body?.kind === "json" &&
+                  Object(request.body.value).model === "ocr-reader"
+                    ? JSON.stringify({ text })
+                    : text,
               },
               finish_reason: "stop",
             },
@@ -5897,6 +5906,8 @@ it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   }
 });
 it("holds composer inputs outside the tree and admits the surviving batch once after a local tool result", async () => {
+  // Keep this queue scenario paused at a stable session revision between tool boundaries.
+  await recoverySettings(false, { enableIncrementalSave: false });
   const held = await heldToolLoop();
   try {
     const parent = await generations.submit(await generationCommand());
@@ -6573,6 +6584,7 @@ it("combines pending explicit search and research inputs while preserving each e
   try {
     const parent = await generations.submit(await generationCommand());
     await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     const first = await generations.submit(
       await generationCommand({
         mode: "send",
@@ -6755,6 +6767,7 @@ it("holds a saved manual queue through ancestor completion and explicitly starts
   try {
     const parent = await generations.submit(await generationCommand());
     await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     const first = await generations.submit(
       await generationCommand({
         mode: "send",
@@ -6990,7 +7003,7 @@ it.each(["summary", "prepare"] as const)(
     const first = await compressionStatus("failed");
     expect(first).toMatchObject({
       visible: true,
-      error: expect.stringContaining("空内容"),
+      error: expect.stringContaining(llmResultErrorMessages.LLM_RESULT_EMPTY),
       result: { success: false, error: first.error },
     });
     if (stage === "prepare") {

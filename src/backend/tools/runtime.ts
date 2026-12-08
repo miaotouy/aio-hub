@@ -1015,7 +1015,9 @@ export class BackendToolRuntime {
                 ...(command.toolId === "process" && !boundary
                   ? {
                       processPermissions: structuredClone(
-                        admission.policy.processPermissions
+                        policy?.approveAll === true
+                          ? { mode: "full" as const, rules: [] }
+                          : admission.policy.processPermissions
                       ),
                     }
                   : {}),
@@ -1693,6 +1695,23 @@ export class BackendToolRuntime {
       (record) => record.snapshot.id === id
     )?.admission;
     const backendOwned = !!task.owner && !!admission;
+    if (admission?.policy.approveAll === true) {
+      const now = Date.now();
+      await this.update(id, {
+        approvalOrigin: "rule",
+        approval: {
+          ...structuredClone(prompt),
+          id: randomUUID(),
+          status: "approved",
+          policyOwner: "backend",
+          requestedAt: now,
+          resolvedAt: now,
+          audit: { origin: "rule" },
+        },
+      });
+      signal.throwIfAborted();
+      return;
+    }
     const arbitrating =
       !manualOnly &&
       backendOwned &&

@@ -382,7 +382,11 @@ it("registers character management in backend discovery and applies the saved ca
     args: {
       name: "执行助手",
       config: {
-        toolCallConfig: { enabled: true, toolToggles: { process: true } },
+        toolCallConfig: {
+          enabled: true,
+          approveAll: true,
+          toolToggles: { process: true },
+        },
       },
     },
   });
@@ -393,6 +397,7 @@ it("registers character management in backend discovery and applies the saved ca
   expect(waiting.snapshot.approval).toMatchObject({
     kind: "permission",
     title: "配置角色工具权限",
+    details: { 工具配置: { approveAll: true } },
   });
   await client.resolveApproval({
     taskId: permissioned.id,

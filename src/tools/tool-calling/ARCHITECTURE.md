@@ -69,6 +69,7 @@ VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解
 | 字段                 | 类型                      | 说明                                                                    |
 | -------------------- | ------------------------- | ----------------------------------------------------------------------- |
 | `enabled`            | `boolean`                 | 总开关                                                                  |
+| `approveAll`         | `boolean`                 | 全部通过：直接批准工具与领域权限请求，跳过审批模型、人工确认及进程拒绝规则 |
 | `mode`               | `"auto" \| "manual"`      | 自动批准总开关（auto=开启，manual=关闭）                                |
 | `toolToggles`        | `Record<string, boolean>` | 按工具 ID 的独立启用开关                                                |
 | `autoApproveTools`   | `Record<string, boolean>` | 按工具 ID 的独立自动批准开关                                            |

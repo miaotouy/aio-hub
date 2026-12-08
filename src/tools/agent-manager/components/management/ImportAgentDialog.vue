@@ -101,6 +101,12 @@ const resolvedAgents = ref<
   })[]
 >([]);
 
+const approveAllAgents = computed(() =>
+  resolvedAgents.value.filter(
+    (agent) => agent.toolCallConfig?.approveAll === true
+  )
+);
+
 // 当预检结果变化时，初始化 resolvedAgents
 const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
   resolvedAgents.value = result.agents.map((agent: any) => {
@@ -167,6 +173,7 @@ const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
 const hasProblem = (index: number, agentId?: string) => {
   if (!props.preflightResult) return false;
   return (
+    props.preflightResult.agents[index]?.toolCallConfig?.approveAll === true ||
     !!props.preflightResult.unmatchedModels.find(
       (m: any) => m.agentIndex === index
     ) ||
@@ -318,6 +325,31 @@ const handleCancel = () => {
           </template>
         </ElAlert>
 
+        <ElAlert
+          v-if="approveAllAgents.length"
+          title="导入配置已开启工具审批「全部通过」"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="summary-alert"
+        >
+          <p>
+            涉及智能体：{{
+              approveAllAgents
+                .map((agent) => agent.displayName || agent.name)
+                .join("、")
+            }}。
+          </p>
+          <p>
+            导入后，这些智能体的工具调用、文件访问、命令和脚本将直接执行，跳过
+            AI
+            审核、人工确认，以及本机已保存的进程逐次确认和拒绝规则，按当前系统账户权限运行。
+          </p>
+          <p>
+            确认导入将保留此设置。可在智能体的「工具调用 → 审批设置」中关闭。
+          </p>
+        </ElAlert>
+
         <!-- Agent 列表 -->
         <div class="agents-list-section">
           <div class="list-header">
@@ -388,6 +420,13 @@ const handleCancel = () => {
                   </span>
                 </template>
                 <span v-else>AIO</span>
+              </ElDescriptionsItem>
+              <ElDescriptionsItem
+                v-if="agent.toolCallConfig?.approveAll === true"
+                label="工具审批"
+                :span="3"
+              >
+                <ElTag type="warning" size="small">全部通过</ElTag>
               </ElDescriptionsItem>
               <ElDescriptionsItem
                 v-if="getAssetPaths(agent).length"
@@ -570,7 +609,7 @@ const handleCancel = () => {
         :disabled="!preflightResult || loading"
         :loading="loading"
       >
-        确认导入
+        {{ approveAllAgents.length ? "确认导入并保留全部通过" : "确认导入" }}
       </ElButton>
     </template>
   </BaseDialog>

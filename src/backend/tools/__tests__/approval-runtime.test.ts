@@ -28,6 +28,28 @@ function setup(policy: ToolApprovalPolicy) {
         },
         invoke,
       },
+      {
+        metadata: {
+          name: "permission",
+          description: "Request domain permission",
+          approval: "always",
+          agentCallable: true,
+          returnType: "string",
+          parameters: [],
+        },
+        async invoke(_args, context) {
+          await context.requestApproval(
+            {
+              kind: "permission",
+              title: "Access file",
+              details: { path: "note.txt" },
+            },
+            context.signal,
+            true
+          );
+          return invoke();
+        },
+      },
     ],
   });
   fixtures.push(fixture);
@@ -43,12 +65,12 @@ function setup(policy: ToolApprovalPolicy) {
       },
     },
   });
-  const submit = () =>
+  const submit = (method = "run") =>
     fixture.runtime.submitOwnedAgent(
       {
         operationId: crypto.randomUUID(),
         toolId: "fixture",
-        method: "run",
+        method,
         args: {},
         agent: { id: saved.id },
       },
@@ -67,6 +89,60 @@ afterEach(async () => {
     await fixture.runtime.shutdown();
   }
 });
+it.each(["run", "permission"])(
+  "executes %s with all approvals allowed, then restores the saved manual policy when switched off",
+  async (method) => {
+    const review = vi.fn<ToolApprovalPolicy["review"]>();
+    const getManualTimeout = vi.fn(async () => 1000);
+    const f = setup({ review, getManualTimeout });
+    const config = {
+      ...f.saved.toolCallConfig!,
+      mode: "manual" as const,
+      approveAll: true,
+    };
+    f.saveAgent({ ...f.saved, toolCallConfig: config });
+    const receipt = await f.submit(method);
+    const completed = await f.client.waitForTask(receipt.id, {
+      signal: AbortSignal.timeout(3000),
+    });
+    expect(completed).toMatchObject({
+      status: "completed",
+      result: "executed",
+    });
+    if (method === "permission")
+      expect(completed.approval).toMatchObject({
+        status: "approved",
+        audit: { origin: "rule" },
+      });
+    expect(review).not.toHaveBeenCalled();
+    expect(getManualTimeout).not.toHaveBeenCalled();
+    expect(f.invoke).toHaveBeenCalledOnce();
+
+    f.saveAgent({
+      ...f.saved,
+      toolCallConfig: {
+        ...config,
+        approveAll: false,
+        decisionArbitration: { ...config.decisionArbitration!, enabled: false },
+      },
+    });
+    const pending = await f.submit(method);
+    await until(
+      () => f.runtime.listApprovals(),
+      (tasks) => tasks.some((task) => task.id === pending.id)
+    );
+    expect(f.invoke).toHaveBeenCalledOnce();
+    await f.runtime.resolveApproval({
+      taskId: pending.id,
+      approvalId: (await f.runtime.read(pending.id)).snapshot.approval!.id,
+      decision: "approve",
+    });
+    expect(await f.client.waitForTask(pending.id)).toMatchObject({
+      status: "completed",
+    });
+    expect(f.invoke).toHaveBeenCalledTimes(2);
+  }
+);
 it("cancels the old timer, renews changed durations and times out using the latest manual policy", async () => {
   let timeout: number | null = null;
   const f = setup({

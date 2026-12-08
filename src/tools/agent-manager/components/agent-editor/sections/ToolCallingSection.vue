@@ -61,12 +61,14 @@ const toolDeliveryOptions = [
   {
     value: "text",
     label: "VCP 文本",
-    description: "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
+    description:
+      "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
   },
   {
     value: "native",
     label: "模型原生",
-    description: "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
+    description:
+      "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
   },
 ] as const satisfies readonly {
   value: ChatToolFormatMode;
@@ -81,9 +83,11 @@ const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
 );
 const selectedToolDeliveryDescription = computed(
   () =>
-    (toolDeliveryOptions.find(
-      (option) => option.value === selectedToolDeliveryMode.value
-    ) ?? toolDeliveryOptions[0]).description
+    (
+      toolDeliveryOptions.find(
+        (option) => option.value === selectedToolDeliveryMode.value
+      ) ?? toolDeliveryOptions[0]
+    ).description
 );
 function dismissToolDeliveryHelp(event: KeyboardEvent) {
   if (!toolDeliveryHelpVisible.value) return;
@@ -97,10 +101,7 @@ const canUseTextToolPrompt = computed(
 
 // 宏检查
 const isToolsMacroMissing = computed(() => {
-  if (
-    !editForm.toolCallConfig?.enabled ||
-    !canUseTextToolPrompt.value
-  )
+  if (!editForm.toolCallConfig?.enabled || !canUseTextToolPrompt.value)
     return false;
   return !someEnabledPresetText(
     editForm.presetMessages ?? [],
@@ -221,6 +222,13 @@ const approvalEngine = ref<DecisionEngine>(
 );
 const usesJevArbitration = computed(() => approvalEngine.value !== "llm");
 const approvalChannel = ref(getDecisionChannelSettings());
+const approveAll = computed<boolean>({
+  get: () => editForm?.toolCallConfig?.approveAll === true,
+  set: (value) => {
+    ensureConfig();
+    editForm.toolCallConfig.approveAll = value;
+  },
+});
 const playgroundConfig = computed(() => ({
   ...DEFAULT_DECISION_ARBITRATION_CONFIG,
   ...editForm?.toolCallConfig?.decisionArbitration,
@@ -246,12 +254,27 @@ type ArbitrationNumericKey =
   | "confidenceThreshold"
   | "forceApprovalRiskThreshold";
 
+function resetArbitrationThresholds() {
+  ensureConfig();
+  editForm.toolCallConfig.decisionArbitration = {
+    ...playgroundConfig.value,
+    autoRiskThreshold: DEFAULT_DECISION_ARBITRATION_CONFIG.autoRiskThreshold,
+    denyRiskThreshold: DEFAULT_DECISION_ARBITRATION_CONFIG.denyRiskThreshold,
+    intentThreshold: DEFAULT_DECISION_ARBITRATION_CONFIG.intentThreshold,
+    confidenceThreshold:
+      DEFAULT_DECISION_ARBITRATION_CONFIG.confidenceThreshold,
+    forceApprovalRiskThreshold:
+      DEFAULT_DECISION_ARBITRATION_CONFIG.forceApprovalRiskThreshold,
+  };
+}
+
 // 阈值为 0-1 小数，滑杆使用 0-100 整数
 const toPercentModel = (key: ArbitrationNumericKey, maxPercent = 100) =>
   computed<number>({
     get: () =>
       Math.round(
-        (editForm.toolCallConfig.decisionArbitration?.[key] ?? 0) * 100
+        (editForm.toolCallConfig.decisionArbitration?.[key] ??
+          DEFAULT_DECISION_ARBITRATION_CONFIG[key]) * 100
       ),
     set: (val: number) => {
       ensureConfig();
@@ -518,6 +541,7 @@ const pasteAllToolSettings = async () => {
               </template>
               <el-switch
                 aria-label="自动批准工具调用"
+                :disabled="approveAll"
                 v-model="editForm.toolCallConfig.mode"
                 active-value="auto"
                 inactive-value="manual"
@@ -780,14 +804,31 @@ const pasteAllToolSettings = async () => {
             </div>
           </div>
         </el-tab-pane>
-        <el-tab-pane label="AI 自动审批" name="approval" lazy>
-          <!-- AI 自动审批：全局模型配置与智能体策略 -->
+        <el-tab-pane label="审批设置" name="approval" lazy>
           <div class="arbitration-card">
+            <div class="arbitration-card-header">
+              <div class="arbitration-card-title">全部通过</div>
+              <el-switch v-model="approveAll" aria-label="全部通过工具审批" />
+            </div>
+            <p class="form-hint">
+              当前智能体的工具调用、文件访问、命令和脚本直接执行，跳过 AI
+              审核与人工确认。随智能体设置保存。
+            </p>
+            <el-alert
+              v-if="approveAll"
+              type="warning"
+              :closable="false"
+              show-icon
+              title="已启用全部通过，工具将按当前系统账户权限执行；进程逐次确认及拒绝规则也会跳过。"
+            />
+          </div>
+          <!-- AI 自动审批：全局模型配置与智能体策略 -->
+          <div v-show="!approveAll" class="arbitration-card">
             <div class="arbitration-card-header">
               <div class="arbitration-card-title">
                 <span>AI 自动审批</span>
                 <el-tooltip
-                  content="审批前先由配置的模型审核：低风险自动放行、高风险自动拒绝、不确定时升级人工审批。默认关闭。"
+                  content="审批前先由配置的模型审核。JEV 按阈值批准、拒绝或转人工；普通 LLM 的拒绝建议与不确定结果交由人工确认。默认关闭。"
                   placement="top"
                 >
                   <el-icon
@@ -826,10 +867,15 @@ const pasteAllToolSettings = async () => {
                   title="激进模式会审核命令、脚本及检测到风险的操作，结合任务授权决定是否放行。JEV 沿用强制审批风险上限，普通 LLM 要求用户已明确授权。"
                   style="margin-bottom: 12px"
                 />
+                <div v-if="usesJevArbitration" class="threshold-header">
+                  <span>JEV 风险阈值</span>
+                  <el-button size="small" @click="resetArbitrationThresholds">
+                    恢复默认阈值
+                  </el-button>
+                </div>
                 <div
                   v-if="usesJevArbitration"
                   class="tool-config-grid arbitration-threshold-grid"
-                  style="margin-bottom: 0; padding: 0"
                 >
                   <el-form-item label="自动放行风险上限 (%)">
                     <el-slider
@@ -841,6 +887,9 @@ const pasteAllToolSettings = async () => {
                       :step="1"
                       style="width: 100%"
                     />
+                    <p class="threshold-hint">
+                      风险评分在此值以内，且模型建议批准、意图与置信度达标时自动放行。调低会增加人工确认。
+                    </p>
                   </el-form-item>
                   <el-form-item label="风险自动拒绝下限 (%)">
                     <el-slider
@@ -852,6 +901,9 @@ const pasteAllToolSettings = async () => {
                       :step="1"
                       style="width: 100%"
                     />
+                    <p class="threshold-hint">
+                      风险达到此值且置信度达标时自动拒绝；模型同时建议批准时转人工。调低会拦截更多操作。
+                    </p>
                   </el-form-item>
                   <el-form-item label="意图一致性最低要求 (%)">
                     <el-slider
@@ -863,6 +915,9 @@ const pasteAllToolSettings = async () => {
                       :step="1"
                       style="width: 100%"
                     />
+                    <p class="threshold-hint">
+                      操作与用户要求的符合程度，达到此值才可自动放行。调高会增加人工确认。
+                    </p>
                   </el-form-item>
                   <el-form-item label="裁决置信度最低要求 (%)">
                     <el-slider
@@ -874,6 +929,9 @@ const pasteAllToolSettings = async () => {
                       :step="1"
                       style="width: 100%"
                     />
+                    <p class="threshold-hint">
+                      模型对裁决的把握程度，低于此值统一转人工；自动批准与拒绝都受此值约束。
+                    </p>
                   </el-form-item>
                   <el-form-item
                     v-if="arbitrationMode === 'aggressive'"
@@ -888,6 +946,9 @@ const pasteAllToolSettings = async () => {
                       :step="1"
                       style="width: 100%"
                     />
+                    <p class="threshold-hint">
+                      命令、脚本等强制审批操作使用此上限与普通放行上限中较低的值。超出后转人工。
+                    </p>
                   </el-form-item>
                 </div>
                 <div
@@ -896,7 +957,7 @@ const pasteAllToolSettings = async () => {
                   style="margin-bottom: 12px"
                 >
                   普通 LLM
-                  按操作风险和用户授权审核：低风险且符合用户意图的请求可自动批准，信息不足时转人工。
+                  按操作风险和用户授权审核：低风险且符合用户意图的请求可自动批准；模型建议拒绝或信息不足时，展示原因并转人工确认。
                 </div>
                 <el-form-item label="外部来源安全防线">
                   <div class="arbitration-external-row">
@@ -1087,9 +1148,31 @@ const pasteAllToolSettings = async () => {
   gap: 8px;
 }
 
+.arbitration-threshold-grid :deep(.el-form-item__content) {
+  display: block;
+  min-width: 0;
+}
+
 .arbitration-threshold-grid :deep(.el-slider__input) {
   width: 64px;
   flex: 0 0 64px;
+}
+
+.threshold-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.threshold-hint {
+  flex-basis: 100%;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
 }
 
 .discovered-tools-box {

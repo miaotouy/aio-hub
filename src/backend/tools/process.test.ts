@@ -90,6 +90,61 @@ const command = (executable: string, args: string[], cwd = root) => ({
   args: { executable, args, cwd },
 });
 
+it.each(["confirm", "rules"] as const)(
+  "executes a saved Agent command in approve-all mode over %s permissions and restores those permissions when disabled",
+  async (mode) => {
+    const config = {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      approveAll: true,
+      toolToggles: { process: true },
+      decisionArbitration: {
+        ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+        enabled: true,
+      },
+    };
+    const agent = fixture.saveAgent({ toolCallConfig: config });
+    const executable = await fs.realpath(process.execPath);
+    const permissions: ProcessPermissions = {
+      mode,
+      rules: [
+        { method: "run", action: "deny", executable, args: [], cwd: root },
+      ],
+    };
+    await savePolicy(agent.id, permissions);
+    const submit = () =>
+      fixture.runtime.submitAgent({
+        ...command(executable, []),
+        agent: { id: agent.id },
+      });
+    expect(
+      await fixture.client.waitForTask((await submit()).id, {
+        signal: AbortSignal.timeout(3000),
+      })
+    ).toMatchObject({ status: "completed" });
+    expect(run).toHaveBeenCalledOnce();
+    expect(review).not.toHaveBeenCalled();
+    expect(
+      (await fixture.runtime.getProcessPermissions(agent.id)).permissions
+    ).toEqual(permissions);
+
+    fixture.saveAgent({
+      ...agent,
+      toolCallConfig: { ...config, approveAll: false },
+    });
+    const restored = await submit();
+    if (mode === "confirm") {
+      await waiting(restored);
+      await fixture.runtime.cancel(restored.id);
+    } else {
+      expect(await fixture.client.waitForTask(restored.id)).toMatchObject({
+        error: { code: "PROCESS_RULE_DENIED" },
+      });
+    }
+    expect(run).toHaveBeenCalledOnce();
+  }
+);
+
 it.each(["run", "shell"])(
   "uses explicit and default per-call timeouts for %s above the Agent fallback",
   async (method) => {

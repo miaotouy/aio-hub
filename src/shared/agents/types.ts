@@ -162,6 +162,8 @@ export interface ToolCallConfig {
    * manual: 全手动模式，所有工具调用均需批准
    */
   mode: "auto" | "manual";
+  /** 全部通过：直接批准当前智能体的工具及领域权限请求。 */
+  approveAll?: boolean;
   /** 工具启用状态 */
   toolToggles: Record<string, boolean>;
   /** 方法启用状态 (key: toolId_methodName) */

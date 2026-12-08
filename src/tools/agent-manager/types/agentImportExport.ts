@@ -59,6 +59,7 @@ export interface ExportableAgent {
   greetings?: GreetingMessage[];
   displayPresetCount?: number;
   parameters: LlmParameters;
+  toolCallConfig?: ChatAgent["toolCallConfig"];
   llmThinkRules?: LlmThinkRule[];
   richTextStyleOptions?: RichTextRendererStyleOptions;
   virtualTimeConfig?: {

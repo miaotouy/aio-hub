@@ -34,6 +34,7 @@ export interface ToolAgentPolicy {
   decisionArbitration?: DecisionArbitrationConfig;
   enabled: boolean;
   mode: "auto" | "manual";
+  approveAll?: boolean;
   toolToggles: Record<string, boolean>;
   methodToggles?: Record<string, boolean>;
   autoApproveTools: Record<string, boolean>;
@@ -132,6 +133,7 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
         }),
     enabled: config.enabled,
     mode: config.mode,
+    approveAll: config.approveAll ?? false,
     toolToggles: config.toolToggles,
     methodToggles: config.methodToggles ?? {},
     autoApproveTools: config.autoApproveTools,
@@ -190,6 +192,7 @@ export function validateAgentPolicy(value: ToolAgentPolicy): void {
   assertArguments(value);
   if (
     typeof value.enabled !== "boolean" ||
+    (value.approveAll !== undefined && typeof value.approveAll !== "boolean") ||
     !["auto", "manual"].includes(value.mode) ||
     typeof value.defaultToolEnabled !== "boolean" ||
     typeof value.defaultAutoApprove !== "boolean" ||
@@ -287,11 +290,12 @@ export function isRuleApproved(
   method: string
 ): boolean {
   return (
-    policy.mode === "auto" &&
-    ((policy.autoApproveMethods?.[`${toolId}_${method}`] ?? false) ||
-      (policy.autoApproveTools[toolId] ??
-        (toolId !== MEDIA_AGENT_TOOL_ID &&
-          !requiresExplicitMediaMethod(toolId, method) &&
-          policy.defaultAutoApprove)))
+    policy.approveAll === true ||
+    (policy.mode === "auto" &&
+      ((policy.autoApproveMethods?.[`${toolId}_${method}`] ?? false) ||
+        (policy.autoApproveTools[toolId] ??
+          (toolId !== MEDIA_AGENT_TOOL_ID &&
+            !requiresExplicitMediaMethod(toolId, method) &&
+            policy.defaultAutoApprove))))
   );
 }

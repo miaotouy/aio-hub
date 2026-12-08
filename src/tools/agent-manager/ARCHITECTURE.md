@@ -109,7 +109,7 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 ### 4.2 导入与升级（后台 AgentImports）
 
 1. **预检** `preflightImportAgents` / `preflightParsedAgentImportBundle`：解析输入并产出 `AgentImportPreflightResult`——显示名冲突自动编号、模型匹配（不在当前 Profile 的模型列入 `unmatchedModels`）、世界书查重、来源元信息与模型推荐。
-2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次写入专用暂存目录后按路径提交用户专用持久任务 `agent-imports.import`。
+2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次写入专用暂存目录后按路径提交用户专用持久任务 `agent-imports.import`。导入配置带有 `toolCallConfig.approveAll: true` 时，预检列出受影响的智能体及跳过审批、进程逐次确认和拒绝规则的影响，列表标为需确认；提交按钮显示「确认导入并保留全部通过」，确认后沿用包内设置。
 
 后台先校验整批配置、目标版本和世界书，执行共享配置迁移、分类映射与预设整理。每个智能体依次恢复显式资源引用、原子解析世界书重名及同内容复用，最后等待 `AgentRepository.save` 回执。普通更新保留目标标识、创建时间与名称；升级合并保留当前名称、头像与模型绑定，替换采用导入配置及默认值并延续目标标识和使用时间，缺失或空白的模型字段沿用当前值；继承调用方模型的子智能体保留其空绑定语义。导入预校验与最终保存遵循同一模型策略。目标保存版本或外部 `agent.json` 已变化时保留当前实体。
 

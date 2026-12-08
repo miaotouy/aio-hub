@@ -367,9 +367,21 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
         input: initialToolInput(block.input),
       });
       const input = asObject(block.input);
-      return readString(block.name) || (input && Object.keys(input).length)
-        ? [{ type: "tool-output" }]
-        : [];
+      const events: LlmStreamEvent[] =
+        readString(block.name) || (input && Object.keys(input).length)
+          ? [{ type: "tool-output" }]
+          : [];
+      if (block.type === "tool_use")
+        events.push({
+          type: "tool-call-delta",
+          delta: {
+            index,
+            id: readString(block.id),
+            name: readString(block.name),
+            arguments: initialToolInput(block.input),
+          },
+        });
+      return events;
     }
     const events: LlmStreamEvent[] = [];
     if (block.type === "text" || block.type === "thinking") {
@@ -399,7 +411,17 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
       const fragment = readString(delta.partial_json);
       if (!tool || !fragment) return [];
       tool.input += fragment;
-      return [{ type: "tool-output" }];
+      return [
+        { type: "tool-output" },
+        ...(this.blocks.get(index)?.type === "tool_use"
+          ? [
+              {
+                type: "tool-call-delta" as const,
+                delta: { index, arguments: fragment },
+              },
+            ]
+          : []),
+      ];
     }
     if (
       type !== "text_delta" &&

@@ -407,6 +407,16 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
           events.push({ type: "tool-output" });
         const index = this.outputIndex(event, item);
         if (index !== undefined) {
+          if (item?.type === "function_call" && type.endsWith(".added"))
+            events.push({
+              type: "tool-call-delta",
+              delta: {
+                index,
+                id: readString(item.call_id),
+                name: readString(item.name),
+                arguments: readString(item.arguments),
+              },
+            });
           for (const definition of responsesItemParts(item, index)) {
             this.applyNativePart(definition, type.endsWith(".done"), events);
           }
@@ -416,6 +426,12 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
         readString(event.delta)
       ) {
         events.push({ type: "tool-output" });
+        const index = this.outputIndex(event);
+        if (index !== undefined)
+          events.push({
+            type: "tool-call-delta",
+            delta: { index, arguments: readString(event.delta) },
+          });
       } else if (type === "response.refusal.delta") {
         this.refusal = `${this.refusal ?? ""}${readString(event.delta) ?? ""}`;
       } else if (

@@ -34,7 +34,6 @@ import type { LlmRequestOptions, LlmResponse } from "../../types";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import {
   applyCustomParameters,
-  buildBase64DataUrl,
   cleanPayload,
   isOpenAIModel,
   parseMessageContents,
@@ -150,6 +149,7 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
       (options.onMessagePart ||
         options.onStream ||
         options.onReasoningStream ||
+        options.onResponseChunk ||
         options.onPartialImage)
     ),
     maxTokens: options.maxTokens,
@@ -220,7 +220,11 @@ function toCoreContents(
     return [
       ...parsed.imageParts.map((part) => ({
         type: "image" as const,
-        source: buildBase64DataUrl(toBase64(part.base64), part.mimeType),
+        source: {
+          type: "base64",
+          media_type: part.mimeType ?? "image/png",
+          data: toBase64(part.base64),
+        },
       })),
       ...parsed.documentParts.map((part) => ({
         type: "document" as const,

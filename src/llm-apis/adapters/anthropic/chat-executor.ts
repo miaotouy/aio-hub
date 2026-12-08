@@ -45,7 +45,11 @@ export const executeClaudeChat = async (
   const request = toAnthropicCoreRequest(options);
   const response = await executeProviderRequest({
     adapter: anthropicMessagesAdapter,
-    profile: nativeChatProfile(profile, "anthropicMessages", resolveCustomHeaders),
+    profile: nativeChatProfile(
+      profile,
+      "anthropicMessages",
+      resolveCustomHeaders
+    ),
     request,
     transport,
     transportOptions: {
@@ -84,7 +88,10 @@ export function toAnthropicCoreRequest(
     messages: (options.messages ?? []).map(toCoreMessage),
     stream: Boolean(
       options.stream &&
-      (options.onMessagePart || options.onStream || options.onReasoningStream)
+      (options.onMessagePart ||
+        options.onStream ||
+        options.onReasoningStream ||
+        options.onResponseChunk)
     ),
     requestId: options.requestId,
     maxTokens: options.maxTokens,

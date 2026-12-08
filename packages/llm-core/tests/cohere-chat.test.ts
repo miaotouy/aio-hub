@@ -326,7 +326,15 @@ describe("Cohere Chat provider adapter", () => {
       { type: "reasoning-delta", delta: "分析" },
       { type: "text-delta", delta: "结果" },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 0, id: "tool_1", name: "lookup", arguments: "" },
+      },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 0, id: "", name: "", arguments: '{"q":"aio"}' },
+      },
       {
         type: "tool-call",
         toolCall: {

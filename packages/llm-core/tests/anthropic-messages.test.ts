@@ -481,9 +481,25 @@ describe("Anthropic Messages provider adapter", () => {
       { type: "reasoning-delta", delta: "分析" },
       { type: "text-delta", delta: "结果" },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 2, id: "tool_1", name: "lookup", arguments: "" },
+      },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 3, id: "tool_2", name: "search", arguments: "" },
+      },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 2, arguments: '{"q":"aio"}' },
+      },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 3, arguments: '{"q":"hub"}' },
+      },
       {
         type: "tool-call",
         toolCall: {

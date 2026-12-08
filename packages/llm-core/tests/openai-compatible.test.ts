@@ -324,7 +324,15 @@ describe("OpenAI-compatible provider adapter", () => {
       { type: "reasoning-delta", delta: "先分析" },
       { type: "text-delta", delta: "结果" },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 0, id: "call-1", name: "look", arguments: '{"q":' },
+      },
       { type: "tool-output" },
+      {
+        type: "tool-call-delta",
+        delta: { index: 0, name: "up", arguments: '"aio"}' },
+      },
       {
         type: "usage",
         usage: {

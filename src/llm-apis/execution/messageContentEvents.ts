@@ -9,6 +9,8 @@ export function dispatchMessageContentEvent(
   options: LlmRequestOptions,
   event: LlmStreamEvent
 ): void {
+  if (event.type === "tool-call-delta")
+    options.onResponseChunk?.({ toolCallDeltas: [event.delta] });
   if (options.onMessagePart) {
     if (
       event.type === "part-start" ||

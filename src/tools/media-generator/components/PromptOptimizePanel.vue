@@ -370,6 +370,10 @@ const handleOptimizePrompt = async () => {
       profileId,
       modelId,
       messages,
+      stream: true,
+      onStream: (chunk) => {
+        if (!controller.signal.aborted) optimizedResult.value += chunk;
+      },
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       inspectorContext: {
@@ -398,6 +402,7 @@ const handleOptimizePrompt = async () => {
     }
   } catch (error) {
     if (controller.signal.aborted) return;
+    optimizedResult.value = "";
     logger.error("提示词优化失败", error);
     optimizeError.value = formatLlmErrorMessage(error);
     customMessage.error(`提示词优化失败：${optimizeError.value}`);
@@ -429,6 +434,7 @@ const regenerateOptimize = () => {
 
 const cancelOptimize = () => {
   logger.debug("取消提示词优化");
+  requestController?.abort();
   emit("cancel");
   resetOptimizeDraft();
 };
@@ -558,7 +564,7 @@ defineExpose({
           </el-tooltip>
         </div>
         <div class="form-actions">
-          <template v-if="!optimizedResult">
+          <template v-if="!optimizedResult || isOptimizing">
             <el-button size="small" @click="cancelOptimize">取消</el-button>
             <el-button
               size="small"

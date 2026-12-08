@@ -199,12 +199,13 @@ it("streams only the selected string across arbitrary escape and Unicode boundar
     const frames = vi.fn();
     const prepared = fixture(
       { stream: true, onStream: seen, onResponseChunk: frames },
-      true
+      false
     );
     for (const chunk of [raw.slice(0, split), raw.slice(split)]) {
       prepared.request.onStream?.(chunk);
       prepared.request.onResponseChunk?.({ content: chunk });
     }
+    expect(seen.mock.calls.flat().join("")).toBe(expected);
     expect(prepared.complete({ content: raw }).content).toBe(expected);
     expect(seen.mock.calls.flat().join("")).toBe(expected);
     expect(
@@ -231,6 +232,62 @@ it("flushes a complete response when the provider omitted string callbacks and r
     expect.objectContaining({ code: "LLM_RESULT_INCONSISTENT" })
   );
 });
+
+it.each(["text", "frames"])(
+  "decodes tool arguments with only the %s callback and keeps escapes across byte boundaries",
+  (callback) => {
+    const seen = vi.fn();
+    const prepared = fixture(
+      {
+        stream: true,
+        ...(callback === "text"
+          ? { onStream: seen }
+          : { onResponseChunk: seen }),
+      },
+      true
+    );
+    const raw = '{"description":"首段\\n\\uD83D\\uDE00\\\"结尾\\\""}';
+    prepared.request.onResponseChunk?.({
+      toolCallDeltas: [{ index: 2, name: "submit_asset_description" }],
+    });
+    for (const char of raw)
+      prepared.request.onResponseChunk?.({
+        toolCallDeltas: [{ index: 2, arguments: char }],
+      });
+    const content = () =>
+      seen.mock.calls
+        .map(([value]) => (callback === "text" ? value : (value.content ?? "")))
+        .join("");
+    expect(content()).toBe(JSON.parse(raw).description);
+    prepared.complete({
+      content: "说明",
+      toolCalls: [
+        {
+          id: "r",
+          type: "function",
+          function: { name: "submit_asset_description", arguments: raw },
+        },
+      ],
+    });
+    expect(content()).toBe(JSON.parse(raw).description);
+  }
+);
+
+it.each(["gemini", "vertexai"] as const)(
+  "keeps streaming text JSON for %s function arguments aggregated as objects",
+  (type) => {
+    const seen = vi.fn();
+    const original = fixture({ stream: true, onStream: seen }, true).original;
+    const prepared = prepareResultContract(
+      original,
+      { type },
+      { id: "model", name: "model", capabilities: { toolUse: true } }
+    );
+    prepared.request.onStream?.('{"description":"首段');
+    expect(seen).toHaveBeenCalledExactlyOnceWith("首段");
+    expect(prepared.request.responseFormat?.type).toBe("json_schema");
+  }
+);
 
 it("keeps application submission rules in the system message and hides provider JSON parts", () => {
   const system = {

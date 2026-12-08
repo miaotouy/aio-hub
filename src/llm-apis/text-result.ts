@@ -174,7 +174,9 @@ export function prepareResultContract(
     : options.jsonResult!.schema;
   const toolName = `submit_${name}`;
   const useTool =
-    !options.stream &&
+    // Google function arguments are aggregated as objects; text JSON keeps
+    // incremental output on Gemini and Vertex until string deltas are available.
+    (!options.stream || !["gemini", "vertexai"].includes(profile.type)) &&
     model.capabilities?.toolUse === true &&
     !options.tools?.length &&
     !options.thinkingEnabled &&
@@ -214,6 +216,9 @@ export function prepareResultContract(
   } else messages.unshift({ role: "system", content: submissionInstruction });
   const stream = createTextStream(field);
   const frames = createTextStream(field);
+  let toolIndex: number | undefined;
+  let streamedToolName = "";
+  let pendingArguments = "";
   const request: LlmRequestOptions = {
     ...options,
     textResult: undefined,
@@ -229,19 +234,39 @@ export function prepareResultContract(
           }
         }
       : undefined,
-    onResponseChunk: options.onResponseChunk
-      ? (chunk) => {
-          options.onResponseChunk!({
-            ...chunk,
-            content:
-              !useTool && textContract && chunk.content
-                ? frames.push(chunk.content)
-                : undefined,
-            toolCallDeltas: undefined,
-            partEvents: undefined,
-          });
-        }
-      : undefined,
+    onResponseChunk:
+      options.onResponseChunk || (useTool && options.onStream)
+        ? (chunk) => {
+            let content = "";
+            if (useTool && textContract) {
+              for (const delta of chunk.toolCallDeltas ?? []) {
+                if (toolIndex !== undefined && toolIndex !== delta.index)
+                  throw invalidResult();
+                toolIndex = delta.index;
+                streamedToolName += delta.name ?? "";
+                if (!toolName.startsWith(streamedToolName))
+                  throw invalidResult();
+                pendingArguments += delta.arguments ?? "";
+                if (streamedToolName !== toolName) continue;
+                if (options.onStream) {
+                  const text = stream.push(pendingArguments);
+                  if (text) options.onStream(text);
+                }
+                if (options.onResponseChunk)
+                  content += frames.push(pendingArguments);
+                pendingArguments = "";
+              }
+            } else if (textContract && chunk.content) {
+              content = frames.push(chunk.content);
+            }
+            options.onResponseChunk?.({
+              ...chunk,
+              content: content || undefined,
+              toolCallDeltas: undefined,
+              partEvents: undefined,
+            });
+          }
+        : undefined,
   };
   if (useTool) {
     request.tools = [

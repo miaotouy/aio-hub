@@ -4,6 +4,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import PromptOptimizePanel from "./PromptOptimizePanel.vue";
 import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
+import type { LlmRequestOptions, LlmResponse } from "@/llm-apis/types";
 
 const mocks = vi.hoisted(() => ({
   sendRequest: vi.fn(),
@@ -85,11 +86,39 @@ function button(label: string) {
 // Public request lifecycle: releasing a panel cancels work; editing the draft
 // while it is open changes the next request, and application stays explicit.
 describe("prompt optimization panel lifecycle", () => {
+  it("shows incremental results while generation is pending and enables application after completion", async () => {
+    let options!: LlmRequestOptions;
+    let finish!: (response: LlmResponse) => void;
+    mocks.sendRequest.mockImplementation((request) => {
+      options = request;
+      return new Promise<LlmResponse>((resolve) => {
+        finish = resolve;
+      });
+    });
+    const panel = openPanel();
+    await button("开始优化").trigger("click");
+    expect(options.stream).toBe(true);
+    options.onStream?.("优化后的");
+    await flushPromises();
+    expect(panel.get(".result-content").text()).toBe("优化后的");
+    expect(button("确认并应用")).toBeUndefined();
+    options.onStream?.("画面");
+    await flushPromises();
+    expect(panel.get(".result-content").text()).toBe("优化后的画面");
+    finish({ content: "优化后的画面" });
+    await flushPromises();
+    await button("确认并应用").trigger("click");
+    expect(panel.emitted("apply")).toEqual([["优化后的画面"]]);
+  });
+
   it("surfaces the classified failure in the panel and notification and keeps application disabled", async () => {
     const error = Object.assign(new Error("internal channel wrapper"), {
       code: "LLM_RESULT_TRUNCATED",
     });
-    mocks.sendRequest.mockRejectedValue(error);
+    mocks.sendRequest.mockImplementation((options) => {
+      options.onStream?.("尚未完成的预览");
+      return Promise.reject(error);
+    });
     const panel = openPanel();
     await button("开始优化").trigger("click");
     await flushPromises();
@@ -99,6 +128,7 @@ describe("prompt optimization panel lifecycle", () => {
       `提示词优化失败：${message}`
     );
     expect(panel.emitted("apply")).toBeUndefined();
+    expect(panel.find(".result-content").exists()).toBe(false);
   });
   it("aborts an in-flight request when the panel is released and keeps cancellation quiet", async () => {
     let signal: AbortSignal | undefined;

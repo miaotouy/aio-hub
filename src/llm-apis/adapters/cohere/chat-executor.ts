@@ -88,7 +88,10 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     messages: (options.messages ?? []).map(toCoreMessage),
     stream: Boolean(
       options.stream &&
-      (options.onMessagePart || options.onStream || options.onReasoningStream)
+      (options.onMessagePart ||
+        options.onStream ||
+        options.onReasoningStream ||
+        options.onResponseChunk)
     ),
     requestId: options.requestId,
     maxTokens: options.maxTokens,

@@ -486,6 +486,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       current.name += name;
       current.arguments += args;
       this.toolCalls.set(index, current);
+      events.push({
+        type: "tool-call-delta",
+        delta: { index, id, name, arguments: args },
+      });
     }
   }
 

@@ -51,6 +51,34 @@ describe("OpenAI Adapter - Responses", () => {
     vi.clearAllMocks();
   });
 
+  it.each([64, 1024 * 1024])(
+    "preserves the image MIME type for a %i-character reference image",
+    async (length) => {
+      const imageBase64 = "iVBORw0KGgo".padEnd(length, "A");
+      (fetchWithTimeout as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: "resp_image", status: "completed", output: [] }),
+      });
+
+      await callOpenAiResponsesApi(mockProfile, {
+        profileId: mockProfile.id,
+        modelId: "gpt-5",
+        messages: [
+          { role: "user", content: [{ type: "image", imageBase64 }] },
+        ],
+      });
+
+      const [, fetchOptions] = (fetchWithTimeout as any).mock.calls[0];
+      const body = JSON.parse(fetchOptions.body);
+      const part = body.input[0].content[0];
+      const prefix = "data:image/png;base64,";
+      expect(part.type).toBe("input_image");
+      expect(typeof part.image_url).toBe("string");
+      expect(part.image_url.slice(0, prefix.length)).toBe(prefix);
+      expect(part.image_url.slice(prefix.length) === imageBase64).toBe(true);
+    }
+  );
+
   it("stores response.output items as replay artifacts", async () => {
     const output = [
       {

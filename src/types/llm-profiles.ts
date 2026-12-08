@@ -662,7 +662,7 @@ export const DEFAULT_LLM_PROFILE: Partial<LlmProfile> = {
   models: [],
   networkStrategy: "auto",
   relaxIdCerts: true,
-  http1Only: true,
+  http1Only: false,
   customHeaders: {},
   modelGroupsExpandState: {},
   customEndpoints: {},

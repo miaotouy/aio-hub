@@ -426,7 +426,7 @@ const buildImportedProfile = (
     models: buildImportedModels(draft),
     networkStrategy: "auto",
     relaxIdCerts: false,
-    http1Only: true,
+    http1Only: false,
     ...(draft.customHeaders
       ? { customHeaders: { ...draft.customHeaders } }
       : {}),
@@ -739,7 +739,7 @@ const networkSettingSummary = computed(() => {
           </template>
           <el-form
             :model="editForm"
-            :label-width="formLabelPosition === 'top' ? 'auto' : '100px'"
+            :label-width="formLabelPosition === 'top' ? 'auto' : '120px'"
             :label-position="formLabelPosition"
           >
             <el-form-item label="渠道名称">
@@ -906,6 +906,7 @@ const networkSettingSummary = computed(() => {
               <!-- 动态渠道特有配置。聚合渠道的默认协议为低频回退项，初始折叠以优先展示模型配置。 -->
               <SettingListRenderer
                 v-if="currentConfigFields.length > 0"
+                class="channel-provider-settings"
                 :items="currentConfigFields"
                 :settings="editForm.options || {}"
                 @update:settings="(val) => (editForm.options = val)"
@@ -963,7 +964,7 @@ const networkSettingSummary = computed(() => {
                     </div>
                     <div class="form-hint">
                       放宽证书校验允许自签名证书；强制 HTTP/1.1
-                      可提高与某些自建服务的兼容性。
+                      用于兼容特定服务，默认由客户端与服务器协商 HTTP 版本。
                     </div>
                   </el-form-item>
 
@@ -1352,9 +1353,22 @@ const networkSettingSummary = computed(() => {
 
 /* 表单提示 */
 .form-hint {
+  flex-basis: 100%;
   font-size: 12px;
   color: var(--text-color-secondary);
   margin-top: 4px;
+}
+
+.channel-provider-settings :deep(.setting-item-renderer-form-item) {
+  padding-left: 0;
+}
+
+.channel-provider-settings :deep(.el-form-item__label) {
+  white-space: nowrap;
+}
+
+.channel-provider-settings :deep(.form-hint) {
+  padding-left: 0;
 }
 
 /* API 端点预览容器 */
@@ -1412,7 +1426,7 @@ const networkSettingSummary = computed(() => {
 }
 
 .network-collapse :deep(.el-collapse-item__content) {
-  padding: 12px 12px 4px;
+  padding: 12px 0 4px;
 }
 
 .network-collapse-title {

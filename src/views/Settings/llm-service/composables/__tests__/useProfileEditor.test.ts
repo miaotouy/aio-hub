@@ -83,6 +83,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("profile autosave behavior", () => {
+  it("creates channels with HTTP version negotiation and preserves an existing explicit HTTP/1.1 setting", async () => {
+    const value = editor();
+    value.createNewProfile();
+    expect(value.editForm.value.http1Only).toBe(false);
+    mocks.profiles.value[0].http1Only = true;
+    value.selectProfile("fixture");
+    expect(value.editForm.value.http1Only).toBe(true);
+  });
   it("loads an existing channel without writing or starting an autosave loop", async () => {
     const value = editor();
     value.selectProfile("fixture");

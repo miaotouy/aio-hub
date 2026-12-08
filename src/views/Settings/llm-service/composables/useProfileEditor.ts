@@ -67,7 +67,7 @@ export function useProfileEditor() {
       enabled: true,
       models: [],
       relaxIdCerts: false,
-      http1Only: true,
+      http1Only: false,
       options: {},
     },
   });
@@ -208,7 +208,7 @@ export function useProfileEditor() {
         models: [],
         networkStrategy: "auto",
         relaxIdCerts: false,
-        http1Only: true,
+        http1Only: false,
         options: {},
         customHeaders: getAioDefaultHeaders(),
       },

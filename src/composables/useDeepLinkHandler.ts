@@ -157,7 +157,7 @@ export function useDeepLinkHandler() {
         models: preset?.defaultModels ? [...preset.defaultModels] : [],
         networkStrategy: "auto",
         relaxIdCerts: false,
-        http1Only: true,
+        http1Only: false,
         options: {},
       };
 

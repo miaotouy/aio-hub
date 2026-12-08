@@ -632,7 +632,7 @@ async function addAsLlmProfile() {
     icon: "/model-icons/vcpchat.png",
     networkStrategy: "auto",
     relaxIdCerts: false,
-    http1Only: true,
+    http1Only: false,
     options: {},
   });
   customMessage.success("已添加 VCP 渠道");

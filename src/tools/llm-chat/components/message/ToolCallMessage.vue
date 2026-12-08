@@ -544,7 +544,9 @@ const summaryTitle = computed(() => {
     images.every((image) => image.agentImageResult === "inspect")
   )
     return `已查看 ${images.length} 张图片`;
-  const names = displayToolNames.value;
+  const names = displayToolNames.value.map(
+    (name) => name.split(/\s+\/\s+/).pop() || name
+  );
   if (names.length > 1) return formatToolSummary(countToolNames(names));
   return names[0] || (vcpDisplay.value ? "上游工具" : "工具调用");
 });

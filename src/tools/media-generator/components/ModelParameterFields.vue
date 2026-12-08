@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { Sparkles, Info, ArrowLeftRight, FileDown } from "lucide-vue-next";
 import { useMediaGenParameterState } from "../composables/useMediaGenParameterState";
 import { useMediaGenDiagnostics } from "../composables/useMediaGenDiagnostics";
@@ -82,6 +82,21 @@ const {
   speechSpeed,
   speechInstructions,
 } = useMediaGenParameterState();
+const sizePreview = computed(() => {
+  const width = sizeWidth.value;
+  const height = sizeHeight.value;
+  const scale = Math.min(28 / width, 20 / height);
+  let divisor = width;
+  let remainder = height;
+  while (remainder) {
+    [divisor, remainder] = [remainder, divisor % remainder];
+  }
+  return {
+    width: width * scale,
+    height: height * scale,
+    ratio: `${width / divisor}:${height / divisor}`,
+  };
+});
 const { exportDiagnostics } = useMediaGenDiagnostics();
 const isExportingDiagnostics = ref(false);
 
@@ -148,9 +163,27 @@ const handleExportDiagnostics = async () => {
 
       <!-- 标准尺寸模式 -->
       <template v-else>
-        <div class="section span-full">
+        <div class="section">
           <div class="section-title">
             <span>分辨率</span>
+            <span
+              v-if="params.size !== 'auto'"
+              class="size-ratio-preview"
+              role="img"
+              :aria-label="`宽高比 ${sizePreview.ratio}`"
+              :title="`宽高比 ${sizePreview.ratio}`"
+            >
+              <svg viewBox="0 0 32 24" aria-hidden="true">
+                <rect
+                  :x="(32 - sizePreview.width) / 2"
+                  :y="(24 - sizePreview.height) / 2"
+                  :width="sizePreview.width"
+                  :height="sizePreview.height"
+                  rx="1"
+                />
+              </svg>
+              <span aria-hidden="true">{{ sizePreview.ratio }}</span>
+            </span>
             <el-dropdown
               trigger="click"
               @command="(val: string) => (params.size = val)"
@@ -181,27 +214,42 @@ const handleExportDiagnostics = async () => {
             </el-button>
           </div>
           <div v-else class="size-control-row">
-            <el-input-number
-              v-model="sizeWidth"
-              :min="64"
-              :max="4096"
-              :step="64"
+            <div class="size-dimension">
+              <span aria-hidden="true">宽</span>
+              <el-input-number
+                v-model="sizeWidth"
+                :min="64"
+                :max="4096"
+                :step="64"
+                size="small"
+                controls-position="right"
+                aria-label="宽度（像素）"
+                class="size-input"
+              />
+            </div>
+            <el-button
               size="small"
-              controls-position="right"
-              class="size-input"
-            />
-            <el-button size="small" circle class="swap-btn" @click="swapSize">
+              circle
+              class="swap-btn"
+              aria-label="交换宽高"
+              title="交换宽高"
+              @click="swapSize"
+            >
               <el-icon><ArrowLeftRight /></el-icon>
             </el-button>
-            <el-input-number
-              v-model="sizeHeight"
-              :min="64"
-              :max="4096"
-              :step="64"
-              size="small"
-              controls-position="right"
-              class="size-input"
-            />
+            <div class="size-dimension">
+              <span aria-hidden="true">高</span>
+              <el-input-number
+                v-model="sizeHeight"
+                :min="64"
+                :max="4096"
+                :step="64"
+                size="small"
+                controls-position="right"
+                aria-label="高度（像素）"
+                class="size-input"
+              />
+            </div>
           </div>
           <div v-if="sizeValidationError" class="validation-error">
             {{ sizeValidationError }}
@@ -372,9 +420,27 @@ const handleExportDiagnostics = async () => {
       </template>
 
       <template v-else>
-        <div class="section span-full">
+        <div class="section">
           <div class="section-title">
             <span>分辨率</span>
+            <span
+              v-if="params.size !== 'auto'"
+              class="size-ratio-preview"
+              role="img"
+              :aria-label="`宽高比 ${sizePreview.ratio}`"
+              :title="`宽高比 ${sizePreview.ratio}`"
+            >
+              <svg viewBox="0 0 32 24" aria-hidden="true">
+                <rect
+                  :x="(32 - sizePreview.width) / 2"
+                  :y="(24 - sizePreview.height) / 2"
+                  :width="sizePreview.width"
+                  :height="sizePreview.height"
+                  rx="1"
+                />
+              </svg>
+              <span aria-hidden="true">{{ sizePreview.ratio }}</span>
+            </span>
             <el-dropdown
               trigger="click"
               @command="(val: string) => (params.size = val)"
@@ -405,27 +471,42 @@ const handleExportDiagnostics = async () => {
             </el-button>
           </div>
           <div v-else class="size-control-row">
-            <el-input-number
-              v-model="sizeWidth"
-              :min="64"
-              :max="4096"
-              :step="64"
+            <div class="size-dimension">
+              <span aria-hidden="true">宽</span>
+              <el-input-number
+                v-model="sizeWidth"
+                :min="64"
+                :max="4096"
+                :step="64"
+                size="small"
+                controls-position="right"
+                aria-label="宽度（像素）"
+                class="size-input"
+              />
+            </div>
+            <el-button
               size="small"
-              controls-position="right"
-              class="size-input"
-            />
-            <el-button size="small" circle class="swap-btn" @click="swapSize">
+              circle
+              class="swap-btn"
+              aria-label="交换宽高"
+              title="交换宽高"
+              @click="swapSize"
+            >
               <el-icon><ArrowLeftRight /></el-icon>
             </el-button>
-            <el-input-number
-              v-model="sizeHeight"
-              :min="64"
-              :max="4096"
-              :step="64"
-              size="small"
-              controls-position="right"
-              class="size-input"
-            />
+            <div class="size-dimension">
+              <span aria-hidden="true">高</span>
+              <el-input-number
+                v-model="sizeHeight"
+                :min="64"
+                :max="4096"
+                :step="64"
+                size="small"
+                controls-position="right"
+                aria-label="高度（像素）"
+                class="size-input"
+              />
+            </div>
           </div>
           <div v-if="sizeValidationError" class="validation-error">
             {{ sizeValidationError }}
@@ -880,14 +961,49 @@ const handleExportDiagnostics = async () => {
   gap: 8px;
 }
 
+.size-ratio-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.size-ratio-preview svg {
+  flex: none;
+  width: 32px;
+  height: 24px;
+  color: var(--el-color-primary);
+}
+
+.size-ratio-preview rect {
+  fill: var(--el-color-primary-light-9);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
 .size-auto-control {
   justify-content: space-between;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
 
+.size-dimension {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
 .size-input {
   flex: 1;
+  min-width: 0;
+  width: 100%;
 }
 
 .size-input :deep(.el-input__inner) {
@@ -895,6 +1011,7 @@ const handleExportDiagnostics = async () => {
 }
 
 .swap-btn {
+  flex: none;
   color: var(--el-text-color-secondary);
   border-color: var(--border-color);
   background: transparent;
@@ -985,10 +1102,6 @@ const handleExportDiagnostics = async () => {
 }
 .is-compact .mini-field-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.is-compact .size-input {
-  min-width: 0;
-  width: 100%;
 }
 .is-compact :deep(.el-radio-group) {
   display: flex;

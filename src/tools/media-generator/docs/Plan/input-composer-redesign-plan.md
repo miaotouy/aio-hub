@@ -113,15 +113,15 @@
 
 不拆两份模板，通过给根容器加 `.is-compact` class 与少量语义类名（如 `.span-full`）实现布局切换：
 
-- `layout="sidebar"`（默认）：完全维持现有单列样式，左侧栏零视觉回归。
+- `layout="sidebar"`（默认）：维持单列布局，宽高输入前分别显示「宽」「高」。
 - `layout="compact"`：
   - 外层启用 CSS Grid：`grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr))`，`gap: 10px 14px`。
   - 长输入控件与组合块标记 `.span-full`（`grid-column: 1 / -1`）：
-    - 分辨率自由宽高输入行（`size-control-row`）
     - `negativePrompt`、`speechInstructions`、MiniMax 歌词与歌词指令 `textarea`、Suno `tags`
     - MiniMax 音频设置 `mini-field-grid`（在 compact 下改为 `grid-template-columns: repeat(3, 1fr)`）
     - 公共「高级参数」`el-collapse` 区块
   - 开关类项（`switch-section`）紧凑化高度，与相邻短控件自然对齐。
+  - 分辨率宽高输入与普通参数共用网格列，输入前分别显示「宽」「高」，中间保留交换宽高按钮；标题旁显示随尺寸实时变化的比例矩形与约分后的宽高比，自动尺寸时隐藏预览；窄面板随网格自动改为单列。
 
 ---
 

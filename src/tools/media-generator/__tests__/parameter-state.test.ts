@@ -184,6 +184,17 @@ describe("媒体参数共享状态", () => {
         expect(dimensions[1].props("modelValue")).toBe(1024);
         await dimensions[0].get("input").setValue("1536");
         expect(state.params.value.size).toBe("1536x1024");
+        const previewAspectRatio = () => {
+          const rectangle = wrapper.get(".size-ratio-preview rect");
+          return (
+            Number(rectangle.attributes("width")) /
+            Number(rectangle.attributes("height"))
+          );
+        };
+        expect(previewAspectRatio()).toBeCloseTo(1536 / 1024);
+        await wrapper.get(".swap-btn").trigger("click");
+        expect(state.params.value.size).toBe("1024x1536");
+        expect(previewAspectRatio()).toBeCloseTo(1024 / 1536);
         state.resetActiveModelParams();
         await nextTick();
         expect(state.params.value.size).toBe("auto");

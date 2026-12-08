@@ -18,6 +18,8 @@ export interface VcpConfig {
   wsUrl: string;
   vcpKey: string;
   vcpPath: string;
+  adminPanelUrl: string;
+  adminPanelAutoLogin: boolean;
   useLocalToolMedia: boolean;
   maxHistory: number;
   mode: VcpConnectionMode;
@@ -41,6 +43,8 @@ export function defaultVcpConfig(): VcpConfig {
     wsUrl: "",
     vcpKey: "",
     vcpPath: "",
+    adminPanelUrl: "",
+    adminPanelAutoLogin: false,
     useLocalToolMedia: false,
     maxHistory: 500,
     mode: "both",

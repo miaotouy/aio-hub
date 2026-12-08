@@ -542,6 +542,7 @@ it("routes VCP settings, controls and relative index requests through the shared
   const methods = [
     "vcpSettings.read",
     "vcpSettings.save",
+    "vcpAdminPanel.open",
     "vcpRuntime.read",
     "vcpRuntime.disconnect",
     "vcpEmoticons.read",

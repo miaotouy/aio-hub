@@ -14,6 +14,7 @@
 
 import { ContextFilePolicyReader } from "./context-file-policy";
 import { ManagedBrowser } from "./managed-browser";
+import { VcpAdminWindow } from "./vcp-admin-window";
 import { createBackgroundHostServices } from "./background-host-services";
 import {
   app,
@@ -187,6 +188,7 @@ let dataDirectoryLock: DataDirectoryLock | undefined;
 const rendererRoot = path.join(hostRoot, "renderer");
 const builtinRoot = devOrigin ? path.join(process.cwd(), "public") : path.join(runtimeRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
+const vcpAdminWindow = new VcpAdminWindow();
 const transparentWindows = new WeakSet<BrowserWindow>();
 const windowDecorations = new WeakMap<BrowserWindow, boolean>();
 const externalPlayer = new ExternalPlayer({
@@ -1115,6 +1117,7 @@ const hostShutdown = new HostShutdown({
       () => llmInspector.shutdown(),
       () => appUpdates.shutdown(),
       () => managedWebviews.shutdown(),
+      () => vcpAdminWindow.shutdown(),
       () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
@@ -1252,6 +1255,8 @@ async function command(
   documentLabel = [...windows].find(([, candidate]) => candidate === win)?.[0] ?? "main"
 ): Promise<unknown> {
   switch (name) {
+    case "open_vcp_admin_panel_window":
+      return vcpAdminWindow.open(String(args.url));
     case "find_player_windows":
     case "get_player_window_rect":
     case "is_window_valid":

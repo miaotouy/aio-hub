@@ -752,6 +752,7 @@ export class BackgroundRuntime {
         ...VCP_EMOTICON_METHODS,
         "vcpSettings.read",
         "vcpSettings.save",
+        "vcpAdminPanel.open",
         ...TRANSCRIPTION_METHODS,
         "assetDescriptionSettings.read",
         "assetDescriptionSettings.save",

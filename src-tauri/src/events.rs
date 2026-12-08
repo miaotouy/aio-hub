@@ -110,7 +110,9 @@ pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
 }
 
 pub fn handle_global_window_event(window: &tauri::Window, event: &WindowEvent) {
-    if commands::background_runtime::browser::is_page(window.label()) {
+    if commands::background_runtime::browser::is_page(window.label())
+        || commands::vcp_admin_panel::is_page(window.label())
+    {
         return;
     }
     // 先处理文件拖放事件

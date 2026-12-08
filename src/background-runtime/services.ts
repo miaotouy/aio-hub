@@ -1464,6 +1464,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("fileOperator.") ||
         request.method.startsWith("vcpTools.") ||
         request.method.startsWith("vcpSettings.") ||
+        request.method === "vcpAdminPanel.open" ||
         request.method.startsWith("assetDescriptionSettings.") ||
         request.method.startsWith("assetSettings.") ||
         request.method.startsWith("snapshotSettings.") ||

@@ -251,7 +251,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(SidecarPluginManager::default())
         .manage(frontend_monitor::FrontendMonitorState::default())
         .on_page_load(|webview, payload| {
-            if commands::background_runtime::browser::is_page(webview.label()) {
+            if commands::background_runtime::browser::is_page(webview.label())
+                || commands::vcp_admin_panel::is_page(webview.label())
+            {
                 return;
             }
             #[cfg(target_os = "linux")]

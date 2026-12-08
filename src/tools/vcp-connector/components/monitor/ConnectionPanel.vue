@@ -54,6 +54,44 @@
         </div>
 
         <div class="form-item">
+          <label class="form-label">管理面板地址</label>
+          <el-input
+            :model-value="store.config.adminPanelUrl"
+            @update:model-value="store.updateConfig({ adminPanelUrl: $event })"
+            placeholder="自动识别，也可填写面板网址"
+            size="small"
+            clearable
+          />
+          <div class="admin-panel-actions">
+            <el-button
+              size="small"
+              :loading="openingAdminPanel"
+              :disabled="
+                !store.config.vcpPath &&
+                !store.config.adminPanelUrl &&
+                !store.config.wsUrl
+              "
+              @click="openAdminPanel"
+              >打开管理面板</el-button
+            >
+            <el-checkbox
+              :model-value="store.config.adminPanelAutoLogin"
+              :disabled="
+                !store.config.vcpPath && !store.config.adminPanelAutoLogin
+              "
+              @change="
+                store.updateConfig({ adminPanelAutoLogin: $event === true })
+              "
+              title="打开时使用所选本地 VCP 目录中的管理员配置登录"
+              >自动登录</el-checkbox
+            >
+          </div>
+          <p v-if="store.config.adminPanelAutoLogin" class="form-hint">
+            使用本地 VCP 目录中的管理员配置登录
+          </p>
+        </div>
+
+        <div class="form-item">
           <el-checkbox
             :model-value="store.config.useLocalToolMedia"
             @change="store.updateConfig({ useLocalToolMedia: $event === true })"
@@ -230,6 +268,32 @@ import { useVcpWebSocket } from "../../composables/useVcpWebSocket";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { invoke } from "@/platform/native/core";
 import { open } from "@/platform/native/dialog";
+import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-bridge";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+
+const adminPanelErrors = createModuleErrorHandler("vcp-connector/admin-panel");
+const openingAdminPanel = ref(false);
+async function openAdminPanel() {
+  if (openingAdminPanel.value) return;
+  openingAdminPanel.value = true;
+  try {
+    if (!(await store.flushSettings())) return;
+    const result = await backgroundJsRuntimeBridge.call<{ url: string }>(
+      "vcpAdminPanel.open",
+      {}
+    );
+    await invoke("open_vcp_admin_panel_window", { url: result.url });
+  } catch (error) {
+    adminPanelErrors.handle(error, { showToUser: false });
+    customMessage.error(
+      error instanceof Error
+        ? error.message
+        : "打开 VCP 管理面板失败，请检查面板地址和服务状态"
+    );
+  } finally {
+    openingAdminPanel.value = false;
+  }
+}
 
 import { getVcpEmoticonProjection } from "../../services/vcpEmoticonService";
 const emoticons = getVcpEmoticonProjection();
@@ -611,6 +675,20 @@ function goToEditProfile() {
 .form-label {
   display: block;
   margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.admin-panel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.form-hint {
+  margin: 4px 0 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }

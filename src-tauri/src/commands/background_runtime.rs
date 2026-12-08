@@ -774,6 +774,7 @@ pub async fn background_runtime_call(
             | "vcpRuntime.resolveToolMedia"
             | "vcpSettings.read"
             | "vcpSettings.save"
+            | "vcpAdminPanel.open"
             | "transcription.result.read"
             | "transcription.result.save"
             | "transcription.result.delete"

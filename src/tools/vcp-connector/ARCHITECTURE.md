@@ -145,7 +145,15 @@ Bun 的 `VcpSettingsRepository` 持有 `vcp-connector/config.json` 与 `distribu
 
 ---
 
-### 2.7. 启动连接
+### 2.7. 管理面板入口
+
+连接配置面板提供「打开管理面板」及默认关闭的「自动登录」。`adminPanelUrl` 可覆盖自动识别的地址；本地目录从 `PORT` 解析面板端口，存在 `adminServer.js` 时使用 `PORT + 1`，远程配置缺省沿用 WebSocket 对应 HTTP 地址的 `/AdminPanel/`。
+
+窗口先保存草稿，再通过专用即时 RPC `vcpAdminPanel.open` 请求打开地址，由宿主命令 `open_vcp_admin_panel_window` 在 AIO Hub 自有窗口中加载 VCP 原页面。重复打开复用同一窗口。Electron 使用独立持久会话，无应用 preload；Tauri 使用独立 WebView2 数据目录及现有 Wry 无特权构造策略，并跳过应用监控、窗口分离处理与命令分发。页面导航限 HTTP(S)。
+
+后台在点击时读取本地 `config.env`，管理员凭证留在内存；自动登录限定该目录对应的 HTTP loopback 端口。后台向 `/admin_api/verify-login` 发出一次验证请求并禁止自动跟随重定向，成功后通过 127.0.0.1 上的随机、一次性入口向内置页面转交 VCP 的 `admin_auth` Cookie，再跳转面板。入口 60 秒过期，使用、重新打开或后台退出时回收。自动登录沿用 VCP 的一天 Cookie 有效期；错误由连接面板提示用户修正。Tauri 与 Electron 的后台 RPC 白名单同步开放此入口。
+
+### 2.8. 启动连接
 
 自动连接由共享后台启动任务管理，保存到 `backend/startup/tasks.json` 的 `vcp-connector` 任务。全局启动设置与 VCP 页面通过 `useStartupStore` 读取同一后台投影，保存使用任务修订与操作身份；冲突或未确认回执保留到重试或显式重新加载。首次迁移旧 `app-settings/settings.json` 中的 `startupTasks`，备份原字节并保留源文件。旧 `config.json` 的 `autoConnect` 兼容字段继续保留，执行策略统一从后台任务读取。
 

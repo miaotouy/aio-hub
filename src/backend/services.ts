@@ -21,6 +21,7 @@ import { AssetDescriptionSettingsRepository } from "./agents/asset-description-s
 import { AssetManagerSettingsRepository } from "./assets/settings";
 import { ApprovalSettingsRepository } from "./tools/approval-settings";
 import { JsonDocumentError } from "./storage/json-document";
+import { VcpAdminPanel } from "./vcp/admin-panel";
 import { TranscriptionSettingsRepository } from "./transcription/settings";
 import { RepositoryImportStaging } from "./repository-archive/input-staging";
 import {
@@ -250,6 +251,7 @@ export class BackendServices {
   readonly vcpEmoticons: VcpEmoticonIndex;
   readonly vcpRuntime: VcpRuntime;
   readonly vcpSettings: VcpSettingsRepository;
+  readonly vcpAdminPanel = new VcpAdminPanel();
   readonly vcpTools: BackendVcpTools;
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
@@ -1465,6 +1467,14 @@ export class BackendServices {
         );
       }
     }
+    if (method === "vcpAdminPanel.open") {
+      assertArguments(payload);
+      if (Object.keys(payload).length)
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "打开管理面板无需参数");
+      return this.vcpAdminPanel.open(
+        (await this.vcpSettings.read("connection")).config
+      );
+    }
     if (method === "vcpSettings.read") {
       assertArguments(payload);
       if (
@@ -1885,6 +1895,7 @@ export class BackendServices {
       () => this.pluginRuntime.shutdown(),
       () => this.startup.shutdown(),
       () => this.vcpRuntime.shutdown(),
+      () => this.vcpAdminPanel.shutdown(),
       () => this.vcpEmoticons.shutdown(),
       () => this.chatSessions.shutdown(reason),
       () => this.tools.shutdown(),

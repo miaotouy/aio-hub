@@ -11,6 +11,7 @@ import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-tr
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
 import { AgentPrivateAssets } from "./agents/private-assets";
+import { createAgentManagementTool } from "./agents/agent-tool";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
 import { AgentPresetAssets } from "./agents/preset-assets";
@@ -796,6 +797,26 @@ export class BackendServices {
         ).tool(),
         assetDescriptions.tool(),
         privateAssets.tool(),
+        createAgentManagementTool({
+          agents,
+          assets: privateAssets,
+          registry,
+          files: createFileReader(root, async () =>
+            loadPolicy ? loadPolicy() : (await this.fileSettings.read()).config
+          ),
+          profiles: async (signal) => {
+            signal.throwIfAborted();
+            if (!mediaAgent) return readExportProfiles();
+            return (await mediaAgent.profiles(signal))
+              .filter((profile) => profile.enabled)
+              .map(({ id, name, models }) => ({
+                id,
+                name,
+                models: models.map(({ id, name }) => ({ id, name })),
+              }));
+          },
+          readImage: mediaAgent?.readReferenceImage,
+        }),
         new AgentImports(agents, privateAssets, importWorldbooks).tool(),
         new AgentCopies(root, agents, privateAssets).tool(),
         new AgentPresetAssets(

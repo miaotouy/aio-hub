@@ -202,9 +202,11 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 ## 7. 大厅操作与模型可调用方法
 
-大厅的导入、导出、复制、私有资源变更等任务在 Bun 中注册，方法标记为 `agentCallable: false`。大厅可以提交这些任务；对话模型收到的工具清单会过滤它们。以[复制任务声明](../../backend/agents/copies.ts)和[后台工具发现](../../backend/tools/discovery.ts)为例。
+后台 [agent-manager 工具](../../backend/agents/agent-tool.ts) 向模型开放 `list_agents`、`get_agent`、`list_models`、`list_tools`、`create_agent`、`update_agent` 和 `add_asset`。工具沿用已保存调用角色的绑定与审批策略。创建默认沿用调用角色的模型，显式选择按可用渠道目录校验；系统提示词与开场白提供字符串便捷入口，其余配置通过 `config` 递归合并对象、整体替换数组。更新携带当前保存版本，继续使用权威仓储的原子提交与窗口失效通知。
 
-旧 [llm-chat 注册器](../llm-chat/llm-chat.registry.ts) 仍引用 [agentManagementService](./services/agentManagementService.ts)，里面能找到 `list_agents`、`set_agent_field`、预设查找替换和文本导入等实现。这组窗口方法尚未注册为桌面后台的角色管理工具。要查模型怎样寻找可受派的角色、派活或续聊，应看已注册的 [sub-agent 工具](../../backend/sub-agents/tool.ts)。
+修改 `toolCallConfig` 沿用旧管理服务的独立本地确认，创建时显式配置工具权限同样适用。`add_asset` 接受本地原始文件路径或当前聊天可访问的图片资产 ID，复制为角色私有文件后追加素材配置，可同时设为头像。文件读取复用现有路径权限；聊天图片沿用当前轮附件范围。素材通过 `AgentPrivateAssets.restoreBytes` 发布，后续保存冲突时返回保留文件与素材引用，供重新读取后合并。工具返回 `agent-asset://` 引用，便于直接写入开场白和预设消息。完整入口与示例见[角色自举基础实现](./docs/Plan/agent-self-authoring-foundation.md)。
+
+大厅的批量导入、导出、复制及底层私有资源任务仍标记为 `agentCallable: false`，页面按各自任务契约调用。旧 [llm-chat 注册器](../llm-chat/llm-chat.registry.ts) 和 [agentManagementService](./services/agentManagementService.ts) 保留历史窗口实现；当前模型调用以 Bun 工具为准。寻找可受派角色、派活或续聊使用 [sub-agent 工具](../../backend/sub-agents/tool.ts)。
 
 ## 8. 相关文档
 

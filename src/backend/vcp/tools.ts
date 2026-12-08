@@ -6,6 +6,7 @@ import {
   isChatMediaMethod,
 } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
+import { AGENT_MANAGEMENT_TOOL_ID } from "../agents/agent-tool";
 import type {
   ToolAgentReference,
   ToolTaskOwner,
@@ -34,6 +35,7 @@ export interface VerifiedVcpCallback extends VcpCallbackCaller {
 }
 export const requiresVcpAgentContext = (toolId: string, method: string) =>
   toolId === SKILL_AGENT_TOOL_ID ||
+  toolId === AGENT_MANAGEMENT_TOOL_ID ||
   toolId === MEDIA_AGENT_TOOL_ID ||
   isChatMediaMethod(toolId, method);
 export class BackendVcpTools {

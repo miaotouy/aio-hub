@@ -29,9 +29,7 @@
         <ChevronRight class="summary-chevron" :size="16" aria-hidden="true" />
         <NotebookPen v-if="isUpdate" :size="16" aria-hidden="true" />
         <BookOpen v-else :size="16" aria-hidden="true" />
-        <span class="diary-title">{{
-          note?.title || (isUpdate ? "更新日记" : "日记")
-        }}</span>
+        <span class="diary-title">{{ displayTitle }}</span>
         <span
           v-if="!closed"
           class="diary-status"
@@ -151,6 +149,11 @@ watch(
   }
 );
 const isUpdate = computed(() => props.note?.command === "update");
+const displayTitle = computed(() => {
+  if (!isUpdate.value) return props.note?.title || "日记";
+  const name = props.note?.title || props.note?.folder || props.note?.author;
+  return name ? `更新日记 · ${name}` : "更新日记";
+});
 const isGenerating = computed(
   () =>
     !props.closed && (props.isPending || context?.isStreaming?.value !== false)

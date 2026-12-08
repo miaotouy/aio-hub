@@ -44,7 +44,12 @@ Tag:「始」观察, 日常「末」
         command: "update",
         raw: "{}",
         closed: false,
-        args: { valet: "Kerr", target: "旧 **内容**", replace: "新内容" },
+        args: {
+          valet: "Kerr",
+          folder: "日常记录",
+          target: "旧 **内容**",
+          replace: "新内容",
+        },
       },
       global: { provide: { [RICH_TEXT_CONTEXT_KEY]: { isStreaming } } },
     });
@@ -53,14 +58,23 @@ Tag:「始」观察, 日常「末」
     expect(wrapper.find(".diary-after").text()).toContain("新内容");
     const button = wrapper.find("button[aria-expanded]");
     await button.trigger("click");
+    expect(button.text()).toContain("更新日记 · 日常记录");
     await wrapper.setProps({
       closed: true,
-      args: { target: "旧内容", replace: "" },
+      args: {
+        valet: "Kerr",
+        folder: "日常记录",
+        fileName: "冬日观察",
+        target: "旧内容",
+        replace: "",
+      },
     });
     expect(button.attributes("aria-expanded")).toBe("false");
+    expect(button.text()).toContain("更新日记 · 冬日观察");
     await button.trigger("click");
     expect(wrapper.find(".diary-after").text()).toContain("删除这段内容");
-    await wrapper.setProps({ args: { target: "旧内容" } });
+    await wrapper.setProps({ args: { valet: "Kerr", target: "旧内容" } });
+    expect(button.text()).toContain("更新日记 · Kerr");
     expect(wrapper.find(".diary-after").text()).toContain("替换内容缺失");
     await wrapper.setProps({ collapsedByDefault: true });
     expect(button.attributes("aria-expanded")).toBe("false");

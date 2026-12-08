@@ -127,7 +127,7 @@ graph TD
 
 `VcpToolNode` 将 `DailyNote` 的 create/update 请求投影给 `VcpDailyNoteNode`，文本协议与聊天中托管函数调用共用这个入口。字段投影位于 `utils/vcpDailyNote.ts`；无 command 的旧请求按 Content 或 target/replace 推断。其他命令和工具结果继续使用工具展示。
 
-日记卡片展示标题、日期、署名、文件夹、Markdown 正文与标签；更新卡片显示原文和替换内容，空替换表示删除。正文复用 CustomParser 和 AstNodeRenderer，并继承所在消息的 Markdown 样式与资源上下文。旧 `<<<DailyNoteStart>>>` 围栏由 `parseVcpDailyNote` 提取头部字段并保留正文。卡片使用现有主题主色、文字、背景、边框和模糊变量，窄容器下更新内容纵向排列；折叠状态沿用渲染器视图状态。
+日记卡片展示标题、日期、署名、文件夹、Markdown 正文与标签；更新卡片标题显示“更新日记 · 名称”，名称依次取文件名、文件夹、署名，收起时仍可辨认更新对象。展开后显示原文和替换内容，空替换表示删除。正文复用 CustomParser 和 AstNodeRenderer，并继承所在消息的 Markdown 样式与资源上下文。旧 `<<<DailyNoteStart>>>` 围栏由 `parseVcpDailyNote` 提取头部字段并保留正文。卡片使用现有主题主色、文字、背景、边框和模糊变量，窄容器下更新内容纵向排列；折叠状态沿用渲染器视图状态。
 
 富文本测试页的「VCP 日记」预设可走查创建、更新和旧格式在当前主题中的效果。
 

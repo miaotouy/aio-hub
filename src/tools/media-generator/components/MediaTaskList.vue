@@ -32,7 +32,8 @@ import { join } from "@/platform/native/path";
 import { Search, Trash2 as TrashIcon, Grid, List } from "lucide-vue-next";
 import type { MediaTask, MediaTaskStatus, MediaTaskType } from "../types";
 import type { Asset } from "@/types/asset-management";
-import { isAudioOutputTaskType, normalizeMediaTaskType } from "../types";
+import { isAudioOutputTaskType } from "../types";
+import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
@@ -40,6 +41,7 @@ import { useVirtualList } from "@vueuse/core";
 import MediaTaskCard from "./MediaTaskCard.vue";
 
 const store = useMediaGenStore();
+const restoreInput = useMediaGenRestoreInput();
 const taskManager = useMediaTaskManager();
 const { abortTask } = useMediaGenerationManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();
@@ -228,29 +230,7 @@ const clearFinishedTasks = () => {
 };
 
 const handleRetryTask = (task: MediaTask) => {
-  const mediaType = normalizeMediaTaskType(task.type, "image");
-  store.inputPrompt = task.input.prompt;
-  store.currentConfig.activeType = mediaType;
-
-  const typeConfig = store.currentConfig.types[mediaType];
-  if (typeConfig) {
-    typeConfig.modelCombo = `${task.input.profileId}:${task.input.modelId}`;
-    if (task.input.params) {
-      Object.assign(typeConfig.params, task.input.params);
-    }
-  }
-
-  // 恢复参考图附件
-  store.clearAttachments();
-  const inputAttachments = task.input.params?.inputAttachments as
-    any[] | undefined;
-  if (inputAttachments && inputAttachments.length > 0) {
-    for (const att of inputAttachments) {
-      if (att && (att.id || att.path)) {
-        store.addAsset(att);
-      }
-    }
-  }
+  restoreInput(task.input, task.type);
 
   logger.info("已恢复任务参数，准备重试", { taskId: task.id });
 };

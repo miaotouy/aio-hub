@@ -60,7 +60,7 @@ onMounted(() => {
             <span>画廊</span>
           </div>
         </template>
-        <MediaGallery />
+        <MediaGallery @edit-input="activeTab = 'workbench'" />
       </el-tab-pane>
 
       <!-- 任务列表总览 -->

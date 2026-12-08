@@ -15,12 +15,26 @@
 -->
 
 <script setup lang="ts">
+import { writeClipboardText } from "@/platform";
+import { writeImage } from "@/platform/native/clipboard";
+import { save } from "@/platform/native/dialog";
+import { copyFile } from "@/platform/native/fs";
+import { customMessage } from "@/utils/customMessage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { ElMessageBox } from "element-plus";
+import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
+import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
+import { useMediaGenStore } from "../stores/mediaGenStore";
+import type { MediaTask } from "../types";
+import MediaResultMoreMenu from "./MediaResultMoreMenu.vue";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
-import { ref, onMounted, onUnmounted, watch } from "vue";
+import { computed, ref, onMounted, onUnmounted, watch } from "vue";
 import {
   Search,
   Info,
-  Download,
+  Copy,
+  ImagePlus,
+  RotateCcw,
   Trash2,
   Video as VideoIcon,
   Music as AudioIcon,
@@ -41,6 +55,11 @@ import { listen, type UnlistenFn } from "@/platform/native/events";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("media-generator/gallery");
+const errorHandler = createModuleErrorHandler("media-generator/gallery");
+const store = useMediaGenStore();
+const restoreInput = useMediaGenRestoreInput();
+const { addImage } = useMediaGenReferenceInput();
+const emit = defineEmits<{ "edit-input": [] }>();
 
 const {
   assets,
@@ -108,8 +127,37 @@ const loadGenerationInfo = async (asset: Asset) => {
   }
 };
 
+const assetTasks = computed(() => {
+  const result = new Map<string, MediaTask>();
+  for (const task of store.tasks) {
+    const results = task.resultAssets?.length
+      ? task.resultAssets
+      : task.resultAsset
+        ? [task.resultAsset]
+        : [];
+    for (const asset of results) result.set(asset.id, task);
+  }
+  return result;
+});
+
 const getGenerationInfo = (asset: Asset) => {
-  return generationInfoCache.value[asset.id] || getInlineGenerationInfo(asset);
+  const task = assetTasks.value.get(asset.id);
+  const info =
+    generationInfoCache.value[asset.id] || getInlineGenerationInfo(asset);
+  return task
+    ? {
+        ...info,
+        ...task.input,
+        genType: task.type,
+      }
+    : info;
+};
+
+const getReferences = (asset: Asset): Asset[] => {
+  const attachments = getGenerationInfo(asset)?.params?.inputAttachments;
+  return Array.isArray(attachments)
+    ? attachments.filter((item): item is Asset => !!item?.id && !!item?.path)
+    : [];
 };
 
 const getAssetPrompt = (asset: Asset) => {
@@ -256,7 +304,13 @@ const handlePreview = (asset: Asset) => {
   if (!url) return;
 
   if (asset.type === "image") {
-    showImageViewer(url);
+    const images = assets.value.filter(
+      (item) => item.type === "image" && assetUrls.value[item.id]
+    );
+    showImageViewer(
+      images.map((item) => assetUrls.value[item.id]),
+      images.findIndex((item) => item.id === asset.id)
+    );
   } else if (asset.type === "video") {
     previewVideo(asset);
   } else if (asset.type === "audio") {
@@ -268,25 +322,130 @@ const handleViewInfo = (asset: Asset) => {
   // 从资产元数据中提取生成信息
   const genInfo = getGenerationInfo(asset);
   showInfoViewer(asset, {
-    prompt: genInfo?.prompt || asset.name,
-    negativePrompt: genInfo?.negativePrompt,
-    modelId: genInfo?.modelId,
-    params: genInfo?.params,
-    genType: (genInfo?.genType as any) || asset.type,
+    ...genInfo,
+    prompt: genInfo?.prompt || genInfo?.revisedPrompt || asset.name,
+    genType: genInfo?.genType || asset.type,
   });
 };
 
-const handleDownload = (asset: Asset) => {
-  const url = assetUrls.value[asset.id];
-  if (!url) return;
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = asset.name;
-  link.click();
+const getAssetPath = async (asset: Asset) =>
+  join(await getAssetBasePath(), asset.path);
+
+const handleDownload = async (asset: Asset) => {
+  try {
+    const target = await save({
+      title: "下载媒体文件",
+      defaultPath: asset.name,
+      filters: [
+        { name: "媒体文件", extensions: [asset.path.split(".").pop() || "*"] },
+      ],
+    });
+    if (!target) return;
+    await copyFile(await getAssetPath(asset), target);
+    customMessage.success("文件已下载成功");
+  } catch (error) {
+    errorHandler.error(error, "下载失败，请重试");
+  }
+};
+
+const handleCopyPrompt = async (asset: Asset) => {
+  const info = getGenerationInfo(asset);
+  const prompt = info?.prompt || info?.revisedPrompt;
+  if (!prompt) return;
+  try {
+    await writeClipboardText(prompt);
+    customMessage.success("提示词已复制到剪贴板");
+  } catch (error) {
+    errorHandler.error(error, "复制提示词失败");
+  }
+};
+
+const handleCopyResult = async (asset: Asset) => {
+  try {
+    if (asset.type === "image") {
+      await writeImage(await getAssetPath(asset));
+      customMessage.success("图片已复制到剪贴板");
+    } else {
+      const url = assetUrls.value[asset.id] || (await getAssetUrl(asset));
+      if (!url) return;
+      await writeClipboardText(url);
+      customMessage.success("媒体链接已复制到剪贴板");
+    }
+  } catch (error) {
+    errorHandler.error(error, "复制失败，请重试或下载文件");
+  }
+};
+
+const handleOpenDirectory = async (asset: Asset) => {
+  try {
+    await invoke("open_file_directory", {
+      filePath: await getAssetPath(asset),
+    });
+  } catch (error) {
+    errorHandler.error(error, "打开文件所在位置失败");
+  }
+};
+
+const handleAddReference = (asset: Asset) => {
+  const result = addImage(asset);
+  if (result === "full") {
+    customMessage.warning(
+      `参考图最多添加 ${store.maxAttachmentCount} 张，请先移除后再添加`
+    );
+    return;
+  }
+  customMessage[result === "added" ? "success" : "info"](
+    result === "added" ? "已添加到参考图输入" : "这张图片已在参考图输入中"
+  );
+  emit("edit-input");
+};
+
+const handleRegenerate = (asset: Asset) => {
+  const info = getGenerationInfo(asset);
+  if (!info) return;
+  const type =
+    info.genType === "audio" || !info.genType
+      ? asset.type === "audio"
+        ? info.params?.suno_mode !== undefined ||
+          String(info.modelId).toLowerCase().includes("suno")
+          ? "music"
+          : "speech"
+        : asset.type
+      : info.genType;
+  restoreInput(
+    {
+      prompt: info.prompt || info.revisedPrompt || "",
+      modelId: info.modelId || info.params?.modelId || "",
+      profileId: info.profileId || info.params?.profileId || "",
+      negativePrompt: info.negativePrompt,
+      params: {
+        ...info.params,
+        ...(info.seed !== undefined ? { seed: info.seed } : {}),
+      },
+    },
+    type
+  );
+  emit("edit-input");
+  customMessage.success("已恢复生成参数，可编辑后生成");
 };
 
 const handleRemove = async (asset: Asset) => {
+  try {
+    await ElMessageBox.confirm(
+      "移除后，文件会在没有其他引用时一并删除。",
+      "从画廊移除？",
+      {
+        confirmButtonText: "移除",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+  } catch {
+    return;
+  }
   await removeSourceFromAsset(asset.id, "media-generator");
+  await loadData();
 };
 
 const handleRefresh = () => {
@@ -324,6 +483,7 @@ const handleRefresh = () => {
             :icon="RefreshCw"
             circle
             size="small"
+            aria-label="刷新画廊"
             @click="handleRefresh"
             :loading="isLoading"
           />
@@ -338,19 +498,30 @@ const handleRefresh = () => {
       class="gallery-grid"
       @scroll.passive="handleGalleryScroll"
     >
-      <div
-        v-for="asset in assets"
-        :key="asset.id"
-        class="gallery-item"
-        @click="handlePreview(asset)"
-      >
+      <div v-for="asset in assets" :key="asset.id" class="gallery-item">
         <!-- 预览图 -->
         <div class="item-preview">
+          <button
+            type="button"
+            class="preview-trigger"
+            :aria-label="`预览${asset.type === 'audio' ? '音频' : asset.type === 'video' ? '视频' : '图片'}：${getAssetPrompt(asset)}`"
+            @click.stop="handlePreview(asset)"
+          />
           <template v-if="asset.type === 'image'">
-            <img :src="assetUrls[asset.id]" loading="lazy" />
+            <img
+              :src="assetUrls[asset.id]"
+              :alt="getAssetPrompt(asset)"
+              loading="lazy"
+            />
           </template>
           <template v-else-if="asset.type === 'video'">
-            <img :src="videoPosterUrls[asset.id]" loading="lazy" />
+            <img
+              v-if="videoPosterUrls[asset.id]"
+              :src="videoPosterUrls[asset.id]"
+              :alt="getAssetPrompt(asset)"
+              loading="lazy"
+            />
+            <VideoIcon v-else :size="38" class="video-placeholder" />
             <div class="media-badge">
               <VideoIcon :size="14" />
             </div>
@@ -373,46 +544,99 @@ const handleRefresh = () => {
           <!-- 悬浮层 -->
           <div class="item-overlay">
             <div class="overlay-top">
-              <p class="prompt-hint">
+              <p class="prompt-hint" :title="getAssetPrompt(asset)">
                 {{ getAssetPrompt(asset) }}
               </p>
-            </div>
-            <div class="overlay-bottom">
-              <div class="action-buttons">
-                <WallpaperAssetMenu
-                  v-if="asset.type === 'image'"
-                  :asset="asset"
+              <el-tooltip content="复制提示词" placement="top">
+                <el-button
+                  :icon="Copy"
+                  circle
+                  size="small"
+                  aria-label="复制提示词"
+                  :disabled="
+                    !getGenerationInfo(asset)?.prompt &&
+                    !getGenerationInfo(asset)?.revisedPrompt
+                  "
+                  @click.stop="handleCopyPrompt(asset)"
                 />
-                <el-tooltip content="查看参数" placement="top">
-                  <el-button
-                    circle
-                    size="small"
-                    @click.stop="handleViewInfo(asset)"
-                  >
-                    <el-icon><Info /></el-icon>
-                  </el-button>
-                </el-tooltip>
-                <el-tooltip content="下载" placement="top">
-                  <el-button
-                    circle
-                    size="small"
-                    @click.stop="handleDownload(asset)"
-                  >
-                    <el-icon><Download /></el-icon>
-                  </el-button>
-                </el-tooltip>
-                <el-tooltip content="删除" placement="top">
-                  <el-button
-                    circle
-                    size="small"
-                    type="danger"
-                    @click.stop="handleRemove(asset)"
-                  >
-                    <el-icon><Trash2 /></el-icon>
-                  </el-button>
-                </el-tooltip>
-              </div>
+              </el-tooltip>
             </div>
+          </div>
+        </div>
+        <div class="item-actions" @click.stop>
+          <div class="primary-actions">
+            <el-tooltip
+              v-if="asset.type === 'image'"
+              content="添加到参考图"
+              placement="top"
+            >
+              <el-button
+                :icon="ImagePlus"
+                circle
+                size="small"
+                aria-label="添加到参考图"
+                @click="handleAddReference(asset)"
+              />
+            </el-tooltip>
+            <el-tooltip
+              content="重新生成（填充提示词与参考素材到工作台）"
+              placement="top"
+            >
+              <el-button
+                :icon="RotateCcw"
+                circle
+                size="small"
+                aria-label="重新生成"
+                :disabled="!getGenerationInfo(asset)"
+                @click="handleRegenerate(asset)"
+              />
+            </el-tooltip>
+            <el-tooltip
+              :content="asset.type === 'image' ? '复制图片' : '复制媒体链接'"
+              placement="top"
+            >
+              <el-button
+                :icon="Copy"
+                circle
+                size="small"
+                aria-label="复制结果"
+                @click="handleCopyResult(asset)"
+              />
+            </el-tooltip>
+          </div>
+          <div class="secondary-actions">
+            <WallpaperAssetMenu v-if="asset.type === 'image'" :asset="asset" />
+            <el-tooltip content="查看参数" placement="top">
+              <el-button
+                :icon="Info"
+                circle
+                size="small"
+                aria-label="查看参数"
+                @click="handleViewInfo(asset)"
+              />
+            </el-tooltip>
+            <MediaResultMoreMenu
+              :assets="[asset]"
+              :prompt="
+                getGenerationInfo(asset)?.prompt ||
+                getGenerationInfo(asset)?.revisedPrompt ||
+                ''
+              "
+              :references="getReferences(asset)"
+              @download="handleDownload(asset)"
+              @open-directory="handleOpenDirectory(asset)"
+            />
+            <el-tooltip content="从画廊移除" placement="top">
+              <el-button
+                :icon="Trash2"
+                circle
+                size="small"
+                type="danger"
+                plain
+                aria-label="从画廊移除"
+                @click="handleRemove(asset)"
+              />
+            </el-tooltip>
           </div>
         </div>
       </div>
@@ -440,6 +664,8 @@ const handleRefresh = () => {
 <style scoped>
 .media-gallery {
   height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   padding: 16px;
@@ -456,21 +682,31 @@ const handleRefresh = () => {
 }
 
 .search-box {
-  width: 300px;
+  flex: 1 1 240px;
+  max-width: 360px;
+  min-width: 160px;
 }
 
 .filter-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .gallery-grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  grid-auto-rows: 200px;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  grid-auto-rows: 250px;
+  align-content: start;
   gap: 16px;
   overflow-y: auto;
   padding-right: 8px;
@@ -482,19 +718,24 @@ const handleRefresh = () => {
   overflow: hidden;
   background-color: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
-  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   /* 优化视口外渲染性能 */
   content-visibility: auto;
-  contain-intrinsic-size: auto 200px;
+  contain-intrinsic-size: auto 250px;
 }
 
-.gallery-item:hover {
+.gallery-item:hover,
+.gallery-item:focus-within {
   border-color: var(--el-color-primary);
 }
 
 .item-preview {
   width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+  cursor: pointer;
   position: relative;
   display: flex;
   justify-content: center;
@@ -562,26 +803,27 @@ const handleRefresh = () => {
   position: absolute;
   top: 8px;
   right: 8px;
-  background-color: rgba(0, 0, 0, 0.5);
-  color: white;
+  background-color: var(--el-overlay-color-light);
+  color: var(--el-color-white);
   padding: 4px;
   border-radius: 4px;
   display: flex;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .item-overlay {
   position: absolute;
+  z-index: 2;
   top: 0;
   left: 0;
   width: 100%;
   height: 100%;
+  box-sizing: border-box;
+  pointer-events: none;
   background: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.6) 0%,
-    transparent 40%,
-    transparent 60%,
-    rgba(0, 0, 0, 0.6) 100%
+    var(--el-overlay-color) 0%,
+    transparent 60%
   );
   opacity: 0;
   transition: opacity 0.3s;
@@ -591,12 +833,13 @@ const handleRefresh = () => {
   padding: 12px;
 }
 
-.gallery-item:hover .item-overlay {
+.gallery-item:hover .item-overlay,
+.gallery-item:focus-within .item-overlay {
   opacity: 1;
 }
 
 .prompt-hint {
-  color: white;
+  color: var(--el-color-white);
   font-size: 12px;
   margin: 0;
   display: -webkit-box;
@@ -604,17 +847,60 @@ const handleRefresh = () => {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  flex: 1;
+  min-width: 0;
 }
 
-.overlay-bottom {
-  display: flex;
-  justify-content: flex-end;
+.preview-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-.action-buttons {
+.preview-trigger:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -3px;
+}
+
+.overlay-top {
+  position: relative;
+  z-index: 2;
   display: flex;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.overlay-top .el-button {
+  pointer-events: auto;
+}
+
+.item-actions,
+.primary-actions,
+.secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.item-actions {
+  flex: 0 0 44px;
+  justify-content: space-between;
+  padding: 0 8px;
+  background-color: var(--card-bg);
+  border-top: var(--border-width) solid var(--border-color);
+}
+
+.item-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.video-placeholder {
+  color: var(--el-text-color-secondary);
 }
 
 .empty-state {

@@ -30,6 +30,24 @@ export const useVcpRuntimeStore = defineStore("vcp-runtime", () => {
       snapshot.value.revision > value.revision
     )
       return;
+    const previous = snapshot.value;
+    if (previous?.generation === value.generation) {
+      // 历史只追加、裁剪或清空；同一代内用历史序列定位保留的消息。
+      // 心跳等状态快照也会反序列化整份历史，复用对象以保留卡片和测量缓存。
+      if (
+        previous.sequence === value.sequence &&
+        previous.messages.length === value.messages.length
+      ) {
+        value.messages = previous.messages;
+      } else {
+        const previousStart = previous.sequence - previous.messages.length;
+        const nextStart = value.sequence - value.messages.length;
+        value.messages = value.messages.map((message, index) => {
+          const previousIndex = nextStart + index - previousStart;
+          return previous.messages[previousIndex] ?? message;
+        });
+      }
+    }
     snapshot.value = value;
     applied = id;
     readError.value = "";

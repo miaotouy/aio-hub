@@ -222,6 +222,70 @@ describe("VCP window projection", () => {
     expect(handlers.has("vcp-runtime://changed")).toBe(false);
     expect(command).not.toHaveBeenCalled();
   });
+  it("keeps displayed message identity across heartbeat snapshots", async () => {
+    readRuntime.mockResolvedValue(snapshot(2));
+    const store = useVcpStore();
+    await store.initPromise;
+    const original = store.messages;
+    readRuntime.mockResolvedValue({
+      ...snapshot(2),
+      revision: 3,
+      connection: {
+        status: "connected",
+        reconnectAttempts: 0,
+        lastPingTime: 100,
+      },
+    });
+    await useVcpRuntimeStore().refresh();
+    expect(store.connection.lastPingTime).toBe(100);
+    expect(store.messages).toBe(original);
+    expect(store.filteredMessages[0]).toBe(original[0]);
+  });
+  it("retains existing message identities when capped history appends and trims", async () => {
+    readRuntime.mockResolvedValue(snapshot(3));
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    const original = runtime.snapshot!.messages;
+    const appended = snapshot(5);
+    appended.messages = appended.messages.slice(-3);
+    readRuntime.mockResolvedValue(appended);
+    await runtime.refresh();
+    expect(runtime.snapshot!.messages).toHaveLength(3);
+    expect(runtime.snapshot!.messages[0]).toBe(original[2]);
+    expect(runtime.snapshot!.messages).toEqual(snapshot(5).messages.slice(-3));
+
+    const retained = runtime.snapshot!.messages[2];
+    readRuntime.mockResolvedValue({
+      ...snapshot(5),
+      revision: 6,
+      messages: [snapshot(5).messages[4]],
+    });
+    await runtime.refresh();
+    expect(runtime.snapshot!.messages).toEqual([retained]);
+    expect(runtime.snapshot!.messages[0]).toBe(retained);
+  });
+  it("treats messages after clear or history restore as new entries", async () => {
+    readRuntime.mockResolvedValue(snapshot(2));
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    const original = runtime.snapshot!.messages;
+    // 清空消耗一个序列号；即使新消息内容相同，也属于新的历史项。
+    readRuntime.mockResolvedValue({
+      ...snapshot(4),
+      messages: [snapshot(1).messages[0]],
+    });
+    await runtime.refresh();
+    expect(runtime.snapshot!.messages[0]).toEqual(original[0]);
+    expect(runtime.snapshot!.messages[0]).not.toBe(original[0]);
+    const afterClear = runtime.snapshot!.messages[0];
+    readRuntime.mockResolvedValue({
+      ...snapshot(4),
+      generation: "restored",
+      messages: [snapshot(1).messages[0]],
+    });
+    await runtime.refresh();
+    expect(runtime.snapshot!.messages[0]).not.toBe(afterClear);
+  });
   it("keeps the same clear operation after an uncertain reply until explicit reload", async () => {
     readRuntime.mockResolvedValue(snapshot(2));
     const runtime = useVcpRuntimeStore();

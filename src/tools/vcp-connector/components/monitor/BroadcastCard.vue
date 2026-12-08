@@ -176,21 +176,6 @@ const formattedTime = computed(() => {
   border-color: var(--el-color-primary);
 }
 
-.broadcast-card {
-  animation: jelly-in 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55);
-}
-
-@keyframes jelly-in {
-  0% {
-    opacity: 0;
-    transform: translateY(20px) scale(0.9);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 .card-header {
   display: flex;
   align-items: center;

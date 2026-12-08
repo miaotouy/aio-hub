@@ -216,6 +216,13 @@ export interface LlmTaskConfig {
   contextMessageCount?: number;
 }
 
+export interface TopicNamingConfig extends LlmTaskConfig {
+  /** 思考模型额外预留的输出预算 */
+  thinkingTokenReserve: number;
+  /** 命名请求优先关闭思考 */
+  disableThinking: boolean;
+}
+
 /**
  * 提示词优化配置
  */
@@ -269,7 +276,7 @@ export interface MediaMetadataWriteSettings {
  */
 export interface MediaGeneratorSettings {
   /** 话题生成配置 */
-  topicNaming: LlmTaskConfig;
+  topicNaming: TopicNamingConfig;
   /** 是否启用自动命名 */
   enableAutoNaming: boolean;
   /** 是否自动清理已完成的任务 */

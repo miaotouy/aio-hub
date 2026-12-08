@@ -28,6 +28,7 @@ import {
   DEFAULT_MEDIA_GENERATOR_SETTINGS,
   normalizeMediaAssetDownloadTimeout,
   normalizePromptOptimizationConfig,
+  normalizeTopicNamingConfig,
 } from "../../config";
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaStorage } from "../useMediaStorage";
@@ -85,6 +86,7 @@ export function useMediaGenPersistence(options: {
       settings.value = {
         ...DEFAULT_MEDIA_GENERATOR_SETTINGS,
         ...loadedSettings,
+        topicNaming: normalizeTopicNamingConfig(loadedSettings?.topicNaming),
         agentConfig: {
           ...DEFAULT_MEDIA_GENERATOR_SETTINGS.agentConfig,
           ...(loadedSettings as Partial<MediaGeneratorSettings> | null)

@@ -20,6 +20,7 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
   mediaGeneratorSettingsConfig,
   DEFAULT_MEDIA_GENERATOR_SETTINGS,
+  normalizeTopicNamingConfig,
 } from "../config";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import type { MediaGeneratorSettings } from "../types";
@@ -30,6 +31,9 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 
 const store = useMediaGenStore();
+store.settings.topicNaming = normalizeTopicNamingConfig(
+  store.settings.topicNaming
+);
 const logger = createModuleLogger("media-generator/settings");
 const scrollContainerRef = ref<HTMLElement | null>(null);
 const searchQuery = ref("");

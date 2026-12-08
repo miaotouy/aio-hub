@@ -14,6 +14,7 @@
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
+import { DEFAULT_TOPIC_THINKING_TOKEN_RESERVE } from "@/shared/chat/topic-naming-utils";
 import {
   Zap,
   Bell,
@@ -207,6 +208,8 @@ export const DEFAULT_MEDIA_GENERATOR_SETTINGS: MediaGeneratorSettings = {
 {context}`,
     temperature: 0.4,
     maxTokens: 4096,
+    thinkingTokenReserve: DEFAULT_TOPIC_THINKING_TOKEN_RESERVE,
+    disableThinking: true,
     autoTriggerThreshold: 1,
     contextMessageCount: 5,
   },
@@ -267,6 +270,21 @@ export const DEFAULT_MEDIA_GENERATOR_SETTINGS: MediaGeneratorSettings = {
     modelParamNotes: {},
   },
 };
+
+export function normalizeTopicNamingConfig(
+  config?: Partial<MediaGeneratorSettings["topicNaming"]> | null
+): MediaGeneratorSettings["topicNaming"] {
+  const defaults = DEFAULT_MEDIA_GENERATOR_SETTINGS.topicNaming;
+  return {
+    ...defaults,
+    ...config,
+    // 早期默认仅给标题正文 40 tokens，思考模型会在提交标题前耗完。
+    maxTokens:
+      config?.maxTokens === 40
+        ? defaults.maxTokens
+        : (config?.maxTokens ?? defaults.maxTokens),
+  };
+}
 
 /**
  * 媒体生成器设置配置渲染规范
@@ -359,8 +377,29 @@ export const mediaGeneratorSettingsConfig: SettingsSection<MediaGeneratorSetting
             step: 1,
           }),
           modelPath: "topicNaming.maxTokens",
-          hint: "生成标题的最大 token 数",
+          hint: "命名请求的输出预算，默认 4096 tokens；标题长度由命名提示词控制。",
           keywords: "topic naming max tokens 话题 命名 token",
+          visible: (settings) => settings.enableAutoNaming,
+        },
+        {
+          id: "topicThinkingTokenReserve",
+          label: "思考额外预留",
+          component: "SliderWithInput",
+          props: { min: 0, max: 16384, step: 256 },
+          modelPath: "topicNaming.thinkingTokenReserve",
+          hint: "默认预留 4096 tokens；关闭思考时首次按输出上限请求，重试时增加预留空间。",
+          keywords:
+            "topic naming thinking reasoning reserve 话题 命名 思考 预留",
+          visible: (settings) => settings.enableAutoNaming,
+        },
+        {
+          id: "topicDisableThinking",
+          label: "命名时关闭思考",
+          layout: "inline",
+          component: "ElSwitch",
+          modelPath: "topicNaming.disableThinking",
+          hint: "在模型和渠道支持时关闭思考，减少生成短标题所需的推理。",
+          keywords: "topic naming disable thinking 话题 命名 关闭 思考",
           visible: (settings) => settings.enableAutoNaming,
         },
         {

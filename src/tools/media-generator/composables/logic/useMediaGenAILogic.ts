@@ -14,6 +14,8 @@
 
 import { getMessageText } from "../../../../shared/chat/content";
 import { ref } from "vue";
+import { limitOutputTokens } from "@aiohub/llm-core";
+import { normalizeTopicNamingConfig } from "../../config";
 import type {
   MediaMessage,
   MediaGeneratorSettings,
@@ -27,10 +29,12 @@ import { parseModelCombo } from "@/utils/modelIdUtils";
 import { useNodeManager } from "../useNodeManager";
 import {
   TOPIC_NAMING_SYSTEM_PROMPT,
+  TOPIC_NAMING_TOOL_SYSTEM_PROMPT,
   buildTopicNamingRequestOptions,
   extractTopicTitle,
   getTopicStructuredOutputMode,
   isLikelyResponseFormatError,
+  isLikelyTopicToolError,
   sanitizeTopicContextContent,
 } from "@/shared/chat/topic-naming-utils";
 
@@ -59,7 +63,7 @@ export function useMediaGenAILogic(options: {
   ) => {
     if (isNaming.value || generatingSessionIds.value.has(sessionId)) return;
 
-    const namingConfig = settings.value.topicNaming;
+    const namingConfig = normalizeTopicNamingConfig(settings.value.topicNaming);
     if (!namingConfig.modelCombo) {
       logger.warn("未配置话题命名模型，跳过自动命名");
       return;
@@ -94,6 +98,7 @@ export function useMediaGenAILogic(options: {
       const canTryStructuredOutput =
         !!structuredOutputMode &&
         !unsupportedStructuredOutputModelKeys.has(structuredOutputModelKey);
+      const canTryToolOutput = modelCapabilities?.toolUse === true;
       const isThinkingModel = !!(
         modelCapabilities?.thinking ||
         (modelCapabilities?.thinkingConfigType &&
@@ -147,18 +152,27 @@ export function useMediaGenAILogic(options: {
       const prompt = namingConfig.prompt.replace("{context}", context);
       const attempts: Array<{
         useStructuredOutput: boolean;
+        useToolOutput: boolean;
         isRetry: boolean;
       }> = [];
       const attemptedKeys = new Set<string>();
-      const addAttempt = (useStructuredOutput: boolean, isRetry: boolean) => {
-        const key = `${useStructuredOutput}:${isRetry}`;
+      const addAttempt = (
+        useStructuredOutput: boolean,
+        isRetry: boolean,
+        useToolOutput = false
+      ) => {
+        const key = `${useToolOutput}:${useStructuredOutput}:${isRetry}`;
         if (attemptedKeys.has(key)) return;
         attemptedKeys.add(key);
-        attempts.push({ useStructuredOutput, isRetry });
+        attempts.push({ useStructuredOutput, useToolOutput, isRetry });
       };
 
-      addAttempt(canTryStructuredOutput, false);
-      if (isThinkingModel) {
+      if (canTryToolOutput) {
+        addAttempt(false, false, true);
+        if (isThinkingModel) addAttempt(false, true, true);
+      }
+      addAttempt(canTryStructuredOutput, canTryToolOutput && isThinkingModel);
+      if (isThinkingModel && !canTryToolOutput) {
         addAttempt(canTryStructuredOutput, true);
       }
       if (canTryStructuredOutput) {
@@ -167,8 +181,10 @@ export function useMediaGenAILogic(options: {
 
       let newName: string | null = null;
       let structuredOutputUnavailable = false;
+      let toolOutputUnavailable = false;
 
       for (const attempt of attempts) {
+        if (attempt.useToolOutput && toolOutputUnavailable) continue;
         const useStructuredOutput =
           attempt.useStructuredOutput && !structuredOutputUnavailable;
 
@@ -178,19 +194,31 @@ export function useMediaGenAILogic(options: {
             modelId,
             temperature: namingConfig.temperature,
             maxTokens: namingConfig.maxTokens,
+            thinkingTokenReserve: namingConfig.thinkingTokenReserve,
+            disableThinking: namingConfig.disableThinking,
             capabilities: modelCapabilities,
             useStructuredOutput,
+            useToolOutput: attempt.useToolOutput,
             structuredOutputMode: useStructuredOutput
               ? structuredOutputMode || undefined
               : undefined,
             isRetry: attempt.isRetry,
           });
+          requestOptions.maxTokens = limitOutputTokens(
+            requestOptions.maxTokens,
+            model?.tokenLimits?.output
+          );
 
           const response = await sendRequest({
             ...requestOptions,
-            suppressErrorLog: useStructuredOutput,
+            suppressErrorLog: useStructuredOutput || attempt.useToolOutput,
             messages: [
-              { role: "system", content: TOPIC_NAMING_SYSTEM_PROMPT },
+              {
+                role: "system",
+                content: attempt.useToolOutput
+                  ? TOPIC_NAMING_TOOL_SYSTEM_PROMPT
+                  : TOPIC_NAMING_SYSTEM_PROMPT,
+              },
               { role: "user", content: prompt },
             ],
             inspectorContext: {
@@ -206,12 +234,22 @@ export function useMediaGenAILogic(options: {
           logger.warn("媒体会话命名响应未通过解析，准备尝试兜底策略", {
             sessionId,
             useStructuredOutput,
+            useToolOutput: attempt.useToolOutput,
             isRetry: attempt.isRetry,
             hasReasoningContent: !!response.reasoningContent,
             contentLength: response.content.length,
             finishReason: response.finishReason,
           });
         } catch (error) {
+          if (attempt.useToolOutput && isLikelyTopicToolError(error)) {
+            toolOutputUnavailable = true;
+            logger.warn("媒体命名渠道不支持标题工具，降级为正文输出", {
+              sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            continue;
+          }
+
           if (useStructuredOutput && isLikelyResponseFormatError(error)) {
             structuredOutputUnavailable = true;
             unsupportedStructuredOutputModelKeys.add(structuredOutputModelKey);

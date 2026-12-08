@@ -2918,6 +2918,7 @@ it("uses saved tool changes during an active model/tool/model loop", async () =>
 });
 it.each([
   { input: "prompt", delivery: "image" },
+  { input: "prompt", delivery: "export" },
   { input: "edits", delivery: "receipt" },
   { input: "responses", delivery: "image" },
   { input: "chat", delivery: "image" },
@@ -3129,6 +3130,10 @@ it.each([
       ? `,\nreference_asset_ids:「始」${JSON.stringify(refs.map(({ asset }) => asset.id).reverse())}「末」`
       : "";
     const question = "Does the picture show a black pixel?";
+    const exportPath = path.join(root, "workspace", "images", "hero.png");
+    const exportArgument = delivery === "export"
+      ? `,\nexport_path:「始」${exportPath}「末」`
+      : "";
     const inspect = (id: string) => `<<<[TOOL_REQUEST]>>>\ntool_name:「始」aio-file-operator「末」,\ncommand:「始」inspect_media「末」,\nasset_id:「始」${id}「末」,\nquestion:「始」${question}「末」\n<<<[END_TOOL_REQUEST]>>>`;
     const modelRequests: WireRequest[] = [];
     let round = 0;
@@ -3139,7 +3144,7 @@ it.each([
       if (round === 1) {
         content = inspectBlocked
           ? inspect(refs[1].asset.id)
-          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}\n<<<[END_TOOL_REQUEST]>>>`;
+          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}${exportArgument}\n<<<[END_TOOL_REQUEST]>>>`;
       } else if (
         round === 2 &&
         (inspectsGeneratedImage || delivery === "status")
@@ -3284,7 +3289,8 @@ it.each([
           chatSessionId: "session",
           agent,
         })
-      ).toEqual({ tasks: [status?.result] });
+      ).toMatchObject({ tasks: [{ task_id: task.id, status: "completed", assetIds: [assetId] }] });
+      expect(status?.result).toMatchObject({ assets: [{ id: assetId, localPath: expect.any(String) }] });
       expect(JSON.stringify(modelRequests[2].body)).not.toContain("assetPath");
       for (const context of [{chatSessionId: "another-session", agent}, {chatSessionId: "session", agent: {id: "another-agent"}}]) {
         expect(await queryMediaTask(backend.tools, undefined, context)).toEqual({tasks: []});
@@ -3310,6 +3316,12 @@ it.each([
       requests[requests.length - 1]?.body
     );
     expect(nextModelRequest).toContain(assetId);
+    if (delivery === "export") {
+      expect(task.result).toMatchObject({ export: { success: true, files: [{ assetId, path: exportPath }] } });
+      expect(await fs.readFile(exportPath)).toEqual(await fs.readFile(path.join(root, "assets", asset.path)));
+      expect(nextModelRequest).toContain("exportPath");
+      expect(nextModelRequest).toContain(JSON.stringify(exportPath).slice(1, -1));
+    }
     const jobs = await runtime.chatTranscriptionTasks!.list();
     if (inspectsGeneratedImage) {
       expect(inspectionTask?.status).toBe("completed");

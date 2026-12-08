@@ -482,6 +482,7 @@ export class ChatSingleNodeRuntime {
                   .find((profile) => profile.id === profileId)
                   ?.models.find((model) => model.id === modelId);
                 const remaining = new Set(result!.localMedia);
+                const { localMedia: _localMedia, ...receipt } = result!;
                 const notes: string[] = [];
                 for (const image of images) {
                   if (image.agentImageResult === "receipt") continue;
@@ -549,6 +550,7 @@ export class ChatSingleNodeRuntime {
                             type: "text",
                             text:
                               JSON.stringify({
+                                ...receipt,
                                 success: true,
                                 ...(result?.task_id && {
                                   task_id: result.task_id,

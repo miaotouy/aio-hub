@@ -155,7 +155,12 @@ import {
   createMediaAgentTool,
   type MediaAgentPorts,
 } from "./media-generation/tool";
-import { inspectAssetMedia, type AssetMediaPorts } from "./file-operator/inspect-media";
+import {
+  inspectAssetMedia,
+  getAssetMediaPath,
+  type AssetMediaPorts,
+} from "./file-operator/inspect-media";
+import { MediaFileExports } from "./media-generation/file-export";
 import { queryMediaTask } from "./media-generation/task-status";
 import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
@@ -179,7 +184,7 @@ export interface BackendServicesOptions {
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
   importVcpToolAsset?: VcpRuntimePorts["importToolAsset"];
-  mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask">;
+  mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask" | "exports">;
   assetMedia?: AssetMediaPorts;
   publishVcpSettingsChanged?: () => void;
   publishVcpRuntimeChanged?: () => void;
@@ -665,10 +670,14 @@ export class BackendServices {
         summarizeRequest: (_method, args) => summarizeFile(args),
       });
       if (assetMedia)
-        fileTool.methods.push({
-          ...inspectAssetMedia(assetMedia),
-          summarizeRequest: summarizeFile,
-        });
+        fileTool.methods.push(
+          ...[inspectAssetMedia(assetMedia), getAssetMediaPath(assetMedia)].map(
+            (method) => ({
+              ...method,
+              summarizeRequest: summarizeFile,
+            })
+          )
+        );
       fileTool.methods.push({
         ...fileTransfers.method,
         invoke: (args, context) =>
@@ -821,6 +830,12 @@ export class BackendServices {
           ? [
               createMediaAgentTool({
                 ...mediaAgent,
+                exports: new MediaFileExports(
+                  loadPolicy ??
+                    (async () => (await this.fileSettings.read()).config),
+                  replacementJournals,
+                  mediaAgent.resolveAssetPath
+                ),
                 queryTask: (id, context) => queryMediaTask(tools, id, context),
                 settings: async () =>
                   (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID)).settings,

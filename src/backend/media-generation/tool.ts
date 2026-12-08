@@ -22,6 +22,7 @@ import type {
   ToolParameter,
 } from "../../shared/runtime/tools";
 import type { ChannelTaskChatOptions } from "../../background-runtime/channel-task-protocol";
+import type { MediaFileExports } from "./file-export";
 import { useMediaGenParamRules } from "../../tools/media-generator/composables/useMediaGenParamRules";
 import {
   ToolRuntimeError,
@@ -31,6 +32,7 @@ import {
 } from "../tools/types";
 
 export interface MediaAgentPorts {
+  exports?: Pick<MediaFileExports, "prepare">;
   settings(): Promise<Readonly<ToolArguments>>;
   profiles(signal: AbortSignal): Promise<LlmProfile[]>;
   generate(
@@ -53,6 +55,7 @@ type ReferenceImage = NonNullable<
   MediaGenerationOptions["inputAttachments"]
 >[number];
 const referenceIdsField = "reference_asset_ids";
+const maskIdField = "mask_asset_id";
 
 async function prepareReferenceImages(
   value: JsonValue | undefined,
@@ -243,6 +246,9 @@ function buildMethods(
             selected?.model.name ||
             "未绑定",
           提示词: String(args.prompt ?? "").slice(0, 500),
+          ...(typeof args.export_path === "string"
+            ? { 导出路径: args.export_path.slice(0, 4096) }
+            : {}),
         };
       },
       async invoke(args, context) {
@@ -274,7 +280,40 @@ function buildMethods(
           );
           if (attachments)
             (options as MediaGenerationOptions).inputAttachments = attachments;
+          if (args[maskIdField] !== undefined) {
+            const maskId = args[maskIdField];
+            if (
+              typeof maskId !== "string" ||
+              !maskId.trim() ||
+              !attachments?.length
+            )
+              throw new ToolRuntimeError(
+                "INVALID_ARGUMENTS",
+                "局部编辑需要 reference_asset_ids 原图和 mask_asset_id 遮罩图片"
+              );
+            const mask = (await prepareReferenceImages(
+              [maskId],
+              context,
+              ports.readReferenceImage
+            ))![0];
+            if (!mask.b64)
+              throw new ToolRuntimeError(
+                "REFERENCE_IMAGE_UNAVAILABLE",
+                "遮罩图片无法读取，请重新发送遮罩附件"
+              );
+            (options as MediaGenerationOptions).mask = mask.b64;
+          }
         }
+        if (args.export_path !== undefined && !ports.exports)
+          throw new ToolRuntimeError(
+            "MEDIA_EXPORT_UNAVAILABLE",
+            "当前运行环境尚未提供媒体导出"
+          );
+        const exportPlan = await ports.exports?.prepare(
+          args,
+          Number((options as MediaGenerationOptions).n ?? 1),
+          context
+        );
         const { assets, assetIds } = await ports.generate(
           options,
           kind,
@@ -304,21 +343,30 @@ function buildMethods(
               : {}),
           });
         }
+        const exported = await exportPlan?.save(assets);
+        const paths = new Map(
+          localMedia.map((media) => [media.id, media.path])
+        );
+        const exportPaths = new Map(
+          exported?.files.map((file) => [file.assetId, file.path])
+        );
         return {
           success: true,
           type: kind,
           task_id: context.taskId,
-          ...(kind === "image" && !returnImages
-            ? { count: assetIds.length }
-            : {
-                assets: assets.map((asset) => ({
-                  id: asset.id,
-                  name: asset.name,
-                  type: asset.type,
-                  mimeType: asset.mimeType,
-                  path: `appdata://${asset.path}`,
-                })),
-              }),
+          count: assetIds.length,
+          assets: assets.map((asset) => ({
+            id: asset.id,
+            name: asset.name,
+            type: asset.type,
+            mimeType: asset.mimeType,
+            path: `appdata://${asset.path}`,
+            ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
+            ...(exportPaths.has(asset.id)
+              ? { exportPath: exportPaths.get(asset.id)! }
+              : {}),
+          })),
+          ...(exported ? { export: exported } : {}),
           assetIds,
           localMedia,
         } as unknown as JsonValue;
@@ -399,7 +447,7 @@ function buildMethods(
         name: "get_task_status",
         displayName: "查询生成任务",
         description:
-          "按任务 ID 查询本角色在当前会话中发起的生成任务，返回状态、进度和成品资产 ID。省略 ID 可列出最近 20 个生成任务。",
+          "按任务 ID 查询本角色在当前会话中发起的生成任务，返回状态、进度、成品资产 ID、文件路径和导出结果。省略 ID 可列出最近 20 个生成任务。",
         agentCallable: true,
         parameters: [
           {
@@ -452,6 +500,9 @@ function buildOptions(
     if (
       name === "prompt" ||
       name === referenceIdsField ||
+      name === maskIdField ||
+      name === "export_path" ||
+      name === "allow_overwrite" ||
       args[name] === undefined
     )
       continue;
@@ -514,15 +565,38 @@ function generationParameters(
       required: true,
       description: kind === "speech" ? "待朗读的文字" : "生成提示词",
     },
-  ];
-  if (kind === "image")
-    result.push({
-      name: referenceIdsField,
-      type: "array",
+    {
+      name: "export_path",
+      type: "string",
       required: false,
       description:
-        "从本轮聊天上下文取得的图片 asset_id 字符串数组；按数组顺序使用原图。省略则仅按文字生成。",
-    });
+        "生成后复制原文件到本机绝对路径。单份成品可指定带正确扩展名的文件名；多份成品使用目录（已有目录或以 /、\\ 结尾）。调用模型前检查文件权限，沿用文件工具的大小与覆盖策略。省略时仅入库；导出失败保留资产，可查询路径后补存。",
+    },
+    {
+      name: "allow_overwrite",
+      type: "boolean",
+      required: false,
+      description:
+        "导出是否允许覆盖已有文件，默认 false；文件工具保存的“总是覆盖”或“从不覆盖”策略优先。",
+    },
+  ];
+  if (kind === "image")
+    result.push(
+      {
+        name: referenceIdsField,
+        type: "array",
+        required: false,
+        description:
+          "从本轮聊天上下文取得的图片 asset_id 字符串数组；按数组顺序使用原图。省略则仅按文字生成。",
+      },
+      {
+        name: maskIdField,
+        type: "string",
+        required: false,
+        description:
+          "局部编辑的遮罩图片 asset_id，来自当前聊天；同时提供 reference_asset_ids 原图。透明区域表示待编辑部分，具体支持由模型和渠道决定。",
+      }
+    );
   const add = (
     name: string,
     type: string,
@@ -620,6 +694,7 @@ function generationParameters(
   if (kind === "image") {
     option("quality", "质量", rules?.quality);
     option("style", "风格", rules?.style);
+    option("background", "背景透明度", rules?.background);
     option("input_fidelity", "输入保真度", rules?.inputFidelity);
     option("output_format", "输出格式", rules?.outputFormat);
     option("moderation", "内容审核强度", rules?.moderation);

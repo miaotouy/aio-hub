@@ -9,7 +9,7 @@ import type { JsonValue, ToolTaskSnapshot } from "../../shared/runtime/tools";
 import type { BackendToolRuntime } from "../tools/runtime";
 import { ToolRuntimeError } from "../tools/types";
 
-function summary(task: ToolTaskSnapshot) {
+function summary(task: ToolTaskSnapshot, includeFiles = false) {
   const result = task.result;
   return {
     task_id: task.id,
@@ -27,7 +27,13 @@ function summary(task: ToolTaskSnapshot) {
     ...(result &&
       typeof result === "object" &&
       !Array.isArray(result) &&
-      Array.isArray(result.assetIds) && { assetIds: result.assetIds }),
+      Array.isArray(result.assetIds) && {
+        assetIds: result.assetIds,
+        ...(includeFiles && Array.isArray(result.assets)
+          ? { assets: result.assets }
+          : {}),
+        ...(includeFiles && result.export ? { export: result.export } : {}),
+      }),
     ...(task.resultClearedAt && { resultCleared: true }),
   };
 }
@@ -50,7 +56,7 @@ export async function queryMediaTask(
         methods: MEDIA_AGENT_KINDS.map((kind) => `generate_${kind}`),
       }
     );
-    return { tasks: tasks.map(summary) };
+    return { tasks: tasks.map((task) => summary(task)) };
   }
   const { snapshot } = await tools.read(id);
   if (
@@ -59,5 +65,5 @@ export async function queryMediaTask(
     snapshot.agent?.id !== agent
   )
     throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
-  return summary(snapshot);
+  return summary(snapshot, true);
 }

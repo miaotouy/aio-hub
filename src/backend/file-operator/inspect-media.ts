@@ -1,9 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { Asset } from "../../types/asset-management";
+import fs from "node:fs/promises";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { JsonValue } from "../../shared/runtime/tools";
-import { INSPECT_ASSET_MEDIA } from "../../shared/runtime/media-generation";
+import {
+  INSPECT_ASSET_MEDIA,
+  GET_ASSET_MEDIA_PATH,
+} from "../../shared/runtime/media-generation";
 import {
   ToolRuntimeError,
   type ToolMethod,
@@ -99,6 +103,70 @@ export function inspectAssetMedia(ports: AssetMediaPorts): ToolMethod {
         ...(question ? { question } : {}),
         localMedia,
       } as unknown as JsonValue;
+    },
+  };
+}
+
+export function getAssetMediaPath(ports: AssetMediaPorts): ToolMethod {
+  return {
+    kind: "query",
+    metadata: {
+      name: GET_ASSET_MEDIA_PATH,
+      displayName: "查询媒体文件路径",
+      description:
+        "按当前聊天的 asset_id 查询图片、音频或视频的本机绝对路径，用于脚本处理或 copy_file 复制到项目目录。路径属于 AIO 所在机器；读取、复制和执行继续遵循对应工具权限。请先复制成副本再编辑。",
+      agentCallable: true,
+      parameters: [
+        {
+          name: "asset_id",
+          type: "string",
+          required: true,
+          description: "当前聊天附件或生成回执中的媒体资产 ID",
+        },
+      ],
+      returnType: "object",
+    },
+    async invoke(args, context) {
+      const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
+      if (!id)
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "请提供媒体资产 ID");
+      assertChatMedia([id], context);
+      const asset = await ports.getAsset(id, context.signal);
+      if (
+        !asset ||
+        !["image", "audio", "video"].includes(asset.type) ||
+        !asset.mimeType.startsWith(asset.type + "/")
+      )
+        throw new ToolRuntimeError(
+          "MEDIA_ASSET_UNAVAILABLE",
+          "媒体资产已移除，请重新发送附件"
+        );
+      const localPath = await ports.resolveAssetPath(
+        asset.path,
+        context.signal
+      );
+      const info = await fs
+        .stat(localPath)
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+      if (!info?.isFile())
+        throw new ToolRuntimeError(
+          "MEDIA_ASSET_UNAVAILABLE",
+          "媒体原文件已移除，请重新发送附件"
+        );
+      context.signal.throwIfAborted();
+      return {
+        success: true,
+        id,
+        name: asset.name,
+        type: asset.type,
+        mimeType: asset.mimeType,
+        size: info.size,
+        path: `appdata://${asset.path}`,
+        localPath,
+      };
     },
   };
 }

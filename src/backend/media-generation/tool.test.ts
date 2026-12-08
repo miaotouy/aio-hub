@@ -18,6 +18,13 @@ async function fixture(image: ToolArguments[string]) {
         name: id,
         capabilities: { imageGeneration: true },
         mediaGenParams: {
+          background: {
+            supported: true,
+            options: [
+              { value: "opaque", label: "不透明" },
+              { value: "transparent", label: "透明" },
+            ],
+          },
           quality: {
             supported: true,
             default: id === "first" ? "low" : "high",
@@ -39,7 +46,13 @@ async function fixture(image: ToolArguments[string]) {
     profiles: async () => profiles,
     generate,
     queryTask: vi.fn(),
-    readReferenceImage: vi.fn(),
+    readReferenceImage: vi.fn<MediaAgentPorts["readReferenceImage"]>(
+      async (id) => ({
+        type: "image",
+        id,
+        b64: `data:image/png;base64,${id}`,
+      })
+    ),
     resolveAssetPath: vi.fn(),
   } satisfies MediaAgentPorts);
   const context = {
@@ -50,10 +63,53 @@ async function fixture(image: ToolArguments[string]) {
   const methods = await tool.getMethods!(context.signal);
   const invoke = async (name: string, args: ToolArguments = {}) =>
     methods.find((m) => m.metadata.name === name)!.invoke(args, context);
-  return { invoke, generate, methods };
+  return { invoke, generate, methods, context };
 }
 
 describe("Agent media model selection", () => {
+  it("passes transparent output and a current-chat edit mask to the media request", async () => {
+    const { invoke, generate, context } = await fixture("first:image:model");
+    Object.assign(context, {
+      chatSessionId: "chat",
+      referenceMediaAssetIds: ["original", "mask"],
+    });
+    expect(
+      await invoke("get_model_parameters", { kind: "image" })
+    ).toMatchObject({
+      parameters: expect.arrayContaining([
+        expect.objectContaining({
+          name: "background",
+          choices: ["opaque", "transparent"],
+        }),
+      ]),
+    });
+    await invoke("generate_image", {
+      prompt: "edit wings",
+      background: "transparent",
+      reference_asset_ids: ["original"],
+      mask_asset_id: "mask",
+    });
+    expect(generate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        background: "transparent",
+        inputAttachments: [expect.objectContaining({ id: "original" })],
+        mask: "data:image/png;base64,mask",
+      }),
+      "image",
+      expect.anything()
+    );
+    await expect(
+      invoke("generate_image", { prompt: "edit", mask_asset_id: "mask" })
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+    await expect(
+      invoke("generate_image", {
+        prompt: "edit",
+        reference_asset_ids: ["original"],
+        mask_asset_id: "unshared",
+      })
+    ).rejects.toMatchObject({ code: "REFERENCE_NOT_IN_CONTEXT" });
+    expect(generate).toHaveBeenCalledOnce();
+  });
   it("lists all usable bindings and uses the selected model's parameters and defaults", async () => {
     const { invoke, generate, methods } = await fixture([
       "first:image:model",

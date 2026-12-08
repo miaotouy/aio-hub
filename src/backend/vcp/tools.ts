@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { MEDIA_AGENT_TOOL_ID, isAssetInspection } from "../../shared/runtime/media-generation";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  isChatMediaMethod,
+} from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type {
   ToolAgentReference,
@@ -32,7 +35,7 @@ export interface VerifiedVcpCallback extends VcpCallbackCaller {
 export const requiresVcpAgentContext = (toolId: string, method: string) =>
   toolId === SKILL_AGENT_TOOL_ID ||
   toolId === MEDIA_AGENT_TOOL_ID ||
-  isAssetInspection(toolId, method);
+  isChatMediaMethod(toolId, method);
 export class BackendVcpTools {
   constructor(
     private root: string,

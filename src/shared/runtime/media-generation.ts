@@ -4,8 +4,15 @@ import type { Asset } from "../../types/asset-management";
 
 export const MEDIA_AGENT_IMAGE_RETURN_SETTING = "autoReturnImages";
 export const INSPECT_ASSET_MEDIA = "inspect_media";
+export const GET_ASSET_MEDIA_PATH = "get_media_path";
 export function isAssetInspection(toolId: string, method: string) {
   return toolId === "aio-file-operator" && method === INSPECT_ASSET_MEDIA;
+}
+export function isChatMediaMethod(toolId: string, method: string) {
+  return (
+    isAssetInspection(toolId, method) ||
+    (toolId === "aio-file-operator" && method === GET_ASSET_MEDIA_PATH)
+  );
 }
 export function isMediaGeneration(toolId: string, method: string) {
   return (
@@ -37,7 +44,7 @@ export type MediaOperation =
   (typeof MEDIA_AGENT_MODELS)[MediaAgentKind]["operation"];
 
 export function requiresExplicitMediaMethod(toolId: string, method: string) {
-  return isAssetInspection(toolId, method) || isMediaGeneration(toolId, method);
+  return isChatMediaMethod(toolId, method) || isMediaGeneration(toolId, method);
 }
 
 export interface MediaAssetOutput {

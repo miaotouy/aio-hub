@@ -17,8 +17,10 @@ function jevResponse(overrides: {
       usage: { inputTokens: 1, outputTokens: 0 },
     };
   }
-  const answers: Record<string, SystemOneResponse["answers"][string] | undefined> =
-    {};
+  const answers: Record<
+    string,
+    SystemOneResponse["answers"][string] | undefined
+  > = {};
   const risk = overrides.risk ?? 0.1;
   answers.risk =
     risk === "invalid"
@@ -29,6 +31,18 @@ function jevResponse(overrides: {
     intent === "invalid"
       ? ({ type: "noul", noul: Number.NaN } as never)
       : { type: "noul", noul: intent };
+  for (const [key, choice] of Object.entries({
+    evidence: "sufficient",
+    taskRelation: "direct",
+    scope: "within_scope",
+  })) {
+    answers[key] = {
+      type: "choice",
+      choice,
+      confidence: 0.95,
+      probabilities: {},
+    };
+  }
   const verdict = overrides.verdict ?? "approve";
   const confidence = overrides.confidence ?? 0.95;
   answers.verdict =
@@ -48,8 +62,9 @@ function jevResponse(overrides: {
             confidence,
           };
   const fullAnswers = Object.fromEntries(
-    Object.entries(answers).filter((pair): pair is [string, NonNullable<typeof pair[1]>] =>
-      pair[1] !== undefined
+    Object.entries(answers).filter(
+      (pair): pair is [string, NonNullable<(typeof pair)[1]>] =>
+        pair[1] !== undefined
     )
   );
   return {
@@ -155,7 +170,8 @@ describe("evaluateArbitration 矛盾即升级", () => {
 });
 
 describe("evaluateArbitration confidence 双向门槛", () => {
-  it("approve 但 confidence 低于门槛 → escalate", () => {    const result = evaluateArbitration(
+  it("approve 但 confidence 低于门槛 → escalate", () => {
+    const result = evaluateArbitration(
       buildInput({
         responseOverrides: { risk: 0.05, confidence: 0.69 },
       })
@@ -175,6 +191,73 @@ describe("evaluateArbitration confidence 双向门槛", () => {
 });
 
 describe("evaluateArbitration fail-closed", () => {
+  it.each([
+    ["evidence", "missing_goal", "判断依据不足"],
+    ["evidence", "missing_scope", "判断依据不足"],
+    ["evidence", "missing_effects", "判断依据不足"],
+    ["taskRelation", "unrelated", "偏离当前任务"],
+    ["scope", "exceeds_scope", "超出用户授权"],
+  ])(
+    "reports %s=%s independently of the intent score",
+    (key, choice, reason) => {
+      const input = buildInput({
+        responseOverrides: { intent: 0.99, risk: 0.01 },
+      });
+      input.response!.answers[key] = {
+        type: "choice",
+        choice,
+        confidence: 0.95,
+        probabilities: {},
+      };
+      const result = evaluateArbitration(input);
+      expect(result.action).toBe("escalate");
+      expect(result.reason).toContain(reason);
+      expect(result.answers.assessment).toHaveProperty(key, choice);
+    }
+  );
+
+  it("keeps an uncertain evidence finding out of automatic denial", () => {
+    const input = buildInput({
+      responseOverrides: { risk: 0.95, verdict: "deny" },
+    });
+    input.response!.answers.evidence = {
+      type: "choice",
+      choice: "missing_effects",
+      confidence: 0.95,
+      probabilities: {},
+    };
+    expect(evaluateArbitration(input)).toMatchObject({
+      action: "escalate",
+      reason: expect.stringContaining("实际影响"),
+    });
+  });
+
+  it.each([
+    undefined,
+    {
+      type: "choice",
+      choice: "sufficient",
+      confidence: 1.1,
+      probabilities: {},
+    },
+  ])("escalates missing or invalid assessment answers", (answer) => {
+    const input = buildInput();
+    if (answer) input.response!.answers.evidence = answer as never;
+    else delete input.response!.answers.evidence;
+    expect(evaluateArbitration(input).action).toBe("escalate");
+  });
+  it("retains category confidence for diagnosis while applying the verdict confidence threshold", () => {
+    const input = buildInput();
+    input.response!.answers.evidence = {
+      type: "choice",
+      choice: "sufficient",
+      confidence: 0.4,
+      probabilities: {},
+    };
+    const result = evaluateArbitration(input);
+    expect(result.action).toBe("approve");
+    expect(result.answers.assessmentConfidence?.evidence).toBe(0.4);
+  });
   it("response 为 null → escalate", () => {
     const result = evaluateArbitration(buildInput({ response: null }));
     expect(result.action).toBe("escalate");

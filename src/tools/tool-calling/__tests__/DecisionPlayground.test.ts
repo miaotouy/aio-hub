@@ -38,12 +38,6 @@ vi.mock("@/composables/useSelectableLlmModels", () => ({
     })),
   }),
 }));
-const selector = {
-  name: "LlmModelSelector",
-  props: ["modelValue"],
-  emits: ["update:modelValue"],
-  template: "<div />",
-};
 function setup() {
   return mount(DecisionPlayground, {
     props: {
@@ -69,7 +63,6 @@ function setup() {
         ElOption,
         ElSelect,
       },
-      stubs: { LlmModelSelector: selector },
     },
   });
 }
@@ -78,6 +71,16 @@ beforeEach(() => {
   transport.call.mockResolvedValue({
     model: "test-model",
     answers: {
+      ...Object.fromEntries(
+        Object.entries({
+          evidence: "sufficient",
+          taskRelation: "direct",
+          scope: "within_scope",
+        }).map(([key, choice]) => [
+          key,
+          { type: "choice", choice, confidence: 0.95, probabilities: {} },
+        ])
+      ),
       risk: { type: "noul", noul: 0.2 },
       intent: { type: "noul", noul: 0.9 },
       verdict: {
@@ -114,9 +117,13 @@ describe("DecisionPlayground", () => {
     });
     expect(wrapper.findAll(".approve")).toHaveLength(2);
     expect(transport.call).toHaveBeenCalledTimes(2);
-    wrapper
-      .findComponent(selector)
-      .vm.$emit("update:modelValue", "test:second");
+    await wrapper.setProps({
+      channel: {
+        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+        profileId: "test",
+        model: "second",
+      },
+    });
     await wrapper.get('[data-testid="decision-test-run"]').trigger("click");
     await flushPromises();
     expect(transport.call.mock.calls[2][1].model).toBe("second");

@@ -24,6 +24,26 @@ function jevInfo(
 }
 
 describe("describeArbitration 展示判定契约", () => {
+  it("preserves the evidence gap, task relation, scope and per-question confidence", () => {
+    const record = jevInfo({
+      action: "escalate",
+      assessment: {
+        evidence: "missing_scope",
+        taskRelation: "intermediate",
+        scope: "unclear",
+      },
+      assessmentConfidence: { evidence: 0.91, taskRelation: 0.87, scope: 0.79 },
+    });
+    expect(describeArbitration(record)?.assessmentDetails).toEqual([
+      {
+        label: "判断依据",
+        value: "缺少操作对象或授权范围",
+        confidencePercent: 91,
+      },
+      { label: "任务关系", value: "属于合理中间步骤", confidencePercent: 87 },
+      { label: "授权范围", value: "授权范围待确认", confidencePercent: 79 },
+    ]);
+  });
   it("无审计记录时返回 null", () => {
     expect(describeArbitration(undefined)).toBeNull();
     expect(describeArbitration(null)).toBeNull();

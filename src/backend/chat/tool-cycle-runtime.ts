@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
+import { buildApprovalConversation } from "../../shared/chat/approval-context";
 import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
@@ -109,7 +110,10 @@ export class ChatToolCycleRuntime {
           controller.abort(error);
         });
     };
-    const createExecutor = (referenceMediaAssetIds?: readonly string[]) =>
+    const createExecutor = (
+      referenceMediaAssetIds?: readonly string[],
+      approvalNodeId = owner.receipt.assistantNodeId
+    ) =>
       createToolRequestExecutor({
         submitUser: async () => {
           throw new Error("聊天工具调用需要已接受的智能体身份");
@@ -126,12 +130,12 @@ export class ChatToolCycleRuntime {
                 generationId: owner.receipt.id,
               },
               recentUserIntent(
-                executionNodes.getNodePath(
-                  owner.session,
-                  owner.receipt.assistantNodeId
-                )
+                executionNodes.getNodePath(owner.session, approvalNodeId)
               ) || undefined,
-              referenceMediaAssetIds
+              referenceMediaAssetIds,
+              buildApprovalConversation(
+                executionNodes.getNodePath(owner.session, approvalNodeId)
+              )
             )
             .then(async (receipt) => {
               taskIds.add(receipt.id);
@@ -186,7 +190,10 @@ export class ChatToolCycleRuntime {
       }
       return requests;
     };
-    const createCycle = (referenceMediaAssetIds?: readonly string[]) =>
+    const createCycle = (
+      referenceMediaAssetIds?: readonly string[],
+      approvalNodeId?: string
+    ) =>
       createToolCallCycle({
         parseRequests,
         refresh: async (requests) => {
@@ -206,7 +213,7 @@ export class ChatToolCycleRuntime {
           validateToolRequest(request, (id) =>
             catalog.find((tool) => tool.id === id)
           ),
-        executeRequests: createExecutor(referenceMediaAssetIds),
+        executeRequests: createExecutor(referenceMediaAssetIds, approvalNodeId),
       });
     const flush = async () => {
       await statusWrites;
@@ -234,24 +241,28 @@ export class ChatToolCycleRuntime {
         delegationDepth,
         modelBinding,
         externalSignal,
-        referenceMediaAssetIds
+        referenceMediaAssetIds,
+        approvalNodeId
       ) => {
         signal.throwIfAborted();
         externalSignal?.throwIfAborted();
         const abortCycle = () => controller.abort(externalSignal?.reason);
         externalSignal?.addEventListener("abort", abortCycle, { once: true });
-        const operation = createCycle(referenceMediaAssetIds)(text, {
-          protocol,
-          config,
-          agent: { id: binding.agentId },
-          signal: externalSignal
-            ? AbortSignal.any([signal, externalSignal])
-            : signal,
-          delegationDepth,
-          modelBinding,
-          onBeforeExecute,
-          onStatusChange,
-        })
+        const operation = createCycle(referenceMediaAssetIds, approvalNodeId)(
+          text,
+          {
+            protocol,
+            config,
+            agent: { id: binding.agentId },
+            signal: externalSignal
+              ? AbortSignal.any([signal, externalSignal])
+              : signal,
+            delegationDepth,
+            modelBinding,
+            onBeforeExecute,
+            onStatusChange,
+          }
+        )
           .then(async (result) => {
             await flush();
             return result;

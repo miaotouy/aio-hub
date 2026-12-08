@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 import {
   MEDIA_AGENT_TOOL_ID,
   isChatMediaMethod,
@@ -21,6 +22,7 @@ export interface VcpCallbackCaller {
   owner: ToolTaskOwner;
   referenceMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
+  conversation?: ApprovalConversationContext;
 }
 export type VcpImageResultProjection = (
   value: unknown,
@@ -155,6 +157,7 @@ export class BackendVcpTools {
               owner: callback!.owner,
               referenceMediaAssetIds: callback!.referenceMediaAssetIds,
               recentUserMessage: callback!.recentUserMessage,
+              conversation: callback!.conversation,
             }
           : {}),
         source: {

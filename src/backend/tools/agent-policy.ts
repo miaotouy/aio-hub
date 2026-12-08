@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { needsExplicitProcessBinding } from "../../shared/runtime/process-settings";
+import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
   type DecisionArbitrationConfig,
@@ -20,7 +21,10 @@ import {
   isProcessPermissions,
   type ProcessPermissions,
 } from "../../shared/runtime/process-permissions";
-import { MEDIA_AGENT_TOOL_ID, requiresExplicitMediaMethod } from "../../shared/runtime/media-generation";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  requiresExplicitMediaMethod,
+} from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import {
   migrateSkillAgentConfig,
@@ -48,6 +52,7 @@ export interface ToolAgentPolicy {
 export interface AgentToolAdmission {
   /** Backend generation branch context, frozen with admission. */
   recentUserMessage?: string;
+  conversation?: ApprovalConversationContext;
   agent: NonNullable<ToolCallContext["agent"]>;
   policy: ToolAgentPolicy;
 }

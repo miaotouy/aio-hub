@@ -149,6 +149,7 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
           sessionId: task.owner?.sessionId,
           agentId: admission.agent.id,
           recentUserMessage: admission.recentUserMessage,
+          conversation: admission.conversation,
           requestedAt: task.approval!.requestedAt,
         },
         signal

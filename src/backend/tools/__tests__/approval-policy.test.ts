@@ -30,6 +30,16 @@ let invoke: ReturnType<
 const jev = (action = "approve") => ({
   model: "approval",
   answers: {
+    ...Object.fromEntries(
+      Object.entries({
+        evidence: "sufficient",
+        taskRelation: "direct",
+        scope: "within_scope",
+      }).map(([key, choice]) => [
+        key,
+        { type: "choice", choice, confidence: 0.99, probabilities: {} },
+      ])
+    ),
     risk: { type: "noul", noul: action === "deny" ? 0.95 : 0.01 },
     intent: { type: "noul", noul: 0.99 },
     verdict: {
@@ -41,23 +51,45 @@ const jev = (action = "approve") => ({
   },
   usage: { input_tokens: 1, output_tokens: 1 },
 });
-const llm = (action = "approve") => ({
-  choices: [
-    {
-      message: {
-        role: "assistant",
-        content: JSON.stringify({
-          action,
-          riskLevel: action === "deny" ? "high" : "low",
-          matchesUserIntent: true,
-          explicitlyAuthorized: true,
-          reason: "Fixture assessment",
-        }),
-      },
-      finish_reason: "stop",
+const llm = (action = "approve", toolUse = false) => {
+  const assessment = JSON.stringify({
+    action,
+    riskLevel: action === "deny" ? "high" : "low",
+    matchesUserIntent: true,
+    explicitlyAuthorized: true,
+    reason: "Fixture assessment",
+    assessment: {
+      evidence: "sufficient",
+      taskRelation: "direct",
+      scope: "within_scope",
     },
-  ],
-});
+  });
+  return {
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          content: toolUse ? null : assessment,
+          ...(toolUse
+            ? {
+                tool_calls: [
+                  {
+                    id: "assessment",
+                    type: "function",
+                    function: {
+                      name: "submit_tool_approval",
+                      arguments: assessment,
+                    },
+                  },
+                ],
+              }
+            : {}),
+        },
+        finish_reason: toolUse ? "tool_calls" : "stop",
+      },
+    ],
+  };
+};
 async function write(relative: string, value: unknown) {
   const filename = path.join(root, relative);
   await fs.mkdir(path.dirname(filename), { recursive: true });
@@ -151,6 +183,24 @@ const terminal = (id: string) =>
   createBackendToolsClient({
     call: (method, payload) => runtime.backend!.call(method, payload) as never,
   }).waitForTask(id, { signal: AbortSignal.timeout(8000) });
+async function selectLlmEngine(toolUse = false) {
+  const settings = await runtime.backend!.approvalSettings.read();
+  await runtime.backend!.call("approvalSettings.save", {
+    operationId: crypto.randomUUID(),
+    expectedRevision: settings.revision,
+    config: {
+      ...settings.config,
+      engine: "llm",
+      profileId: "profile",
+      model: "approval",
+      maxRetries: 0,
+    },
+  });
+  const saved = await runtime.configuration!.load();
+  const profiles = structuredClone(saved.profiles);
+  profiles[0].models[0].capabilities = { toolUse };
+  await runtime.configuration!.save(profiles, saved.revision);
+}
 const manual = (id: string) =>
   until(
     () => read(id),
@@ -268,23 +318,7 @@ it.each(["jev", "llm"] as const)(
   "uses the saved %s engine and effective arguments, persists audit before invoking, and replays receipts without another review",
   async (engine) => {
     if (engine === "llm") {
-      // Configure model/channel without replacing the already-saved Agent.
-      const settings = await runtime.backend!.approvalSettings.read();
-      await runtime.backend!.call("approvalSettings.save", {
-        operationId: crypto.randomUUID(),
-        expectedRevision: settings.revision,
-        config: {
-          ...settings.config,
-          engine,
-          profileId: "profile",
-          model: "approval",
-          maxRetries: 0,
-        },
-      });
-      const saved = await runtime.configuration!.load();
-      const profiles = structuredClone(saved.profiles);
-      profiles[0].models[0].capabilities = {};
-      await runtime.configuration!.save(profiles, saved.revision);
+      await selectLlmEngine();
       reply = async () => llm();
     }
     invoke.mockImplementation(async (args) => {
@@ -331,12 +365,85 @@ it.each(["jev", "llm"] as const)(
     expect(requests).toHaveLength(1);
   }
 );
+it.each(["jev", "llm"] as const)(
+  "passes branch-scoped multi-turn evidence through the saved %s policy",
+  async (engine) => {
+    if (engine === "llm") {
+      await selectLlmEngine();
+      reply = async () => llm();
+    }
+    const conversation = {
+      userMessages: [
+        {
+          messageId: "goal",
+          text: "Read the requested note, then verify it locally",
+        },
+        { messageId: "continue", text: "Continue" },
+      ],
+      recentActivity: [
+        {
+          messageId: "result",
+          source: "tool" as const,
+          text: "The requested note was found",
+        },
+      ],
+      omittedUserMessages: 0,
+    };
+    const receipt = await tools().submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId: "approval-fixture",
+        method: "echo",
+        args: { count: "8" },
+        agent: { id: "agent" },
+      },
+      {
+        kind: "chatGeneration",
+        sessionId: "session",
+        generationId: "generation",
+      },
+      "Continue",
+      undefined,
+      conversation
+    );
+    conversation.userMessages[0].text = "Changed after submission";
+    expect(await terminal(receipt.id)).toMatchObject({
+      status: "completed",
+      approvalOrigin: engine,
+    });
+    const body = requests[0].body as {
+      kind: string;
+      value: { state?: unknown; messages?: Array<{ content: string }> };
+    };
+    const state =
+      engine === "jev"
+        ? body.value.state
+        : JSON.parse(body.value.messages![1].content);
+    expect(state).toMatchObject({
+      args: { count: 8 },
+      conversation: {
+        userMessages: [
+          {
+            messageId: "goal",
+            text: "Read the requested note, then verify it locally",
+          },
+          { messageId: "continue", text: "Continue" },
+        ],
+        recentActivity: conversation.recentActivity,
+      },
+    });
+  }
+);
+
 it("persists model denial and prevents the invocation", async () => {
   reply = async () => jev("deny");
   const task = await terminal((await submit()).id);
   expect(task).toMatchObject({
     status: "failed",
-    error: { code: "APPROVAL_DENIED" },
+    error: {
+      code: "APPROVAL_DENIED",
+      message: expect.stringContaining(task.approval!.arbitrationReason!),
+    },
     approval: {
       status: "denied",
       audit: { origin: "jev", arbiter: { action: "deny" } },
@@ -344,6 +451,159 @@ it("persists model denial and prevents the invocation", async () => {
   });
   expect(invoke).not.toHaveBeenCalled();
 });
+it.each(["jev", "llm"] as const)(
+  "persists insufficient evidence from %s for manual review without executing",
+  async (engine) => {
+    if (engine === "llm") await selectLlmEngine();
+    reply = async () => {
+      if (engine === "jev") {
+        const response = jev();
+        response.answers = {
+          ...response.answers,
+          evidence: {
+            type: "choice",
+            choice: "missing_scope",
+            confidence: 0.99,
+            probabilities: {},
+          },
+        } as typeof response.answers;
+        return response;
+      }
+      const response = llm();
+      const content = JSON.parse(response.choices[0].message.content!);
+      content.assessment.evidence = "missing_scope";
+      content.reason = "Missing the target path authorized by the user";
+      response.choices[0].message.content = JSON.stringify(content);
+      return response;
+    };
+    const task = await manual((await submit()).id);
+    expect(task.approval).toMatchObject({
+      status: "pending",
+      arbitrationReason: expect.stringContaining("判断依据不足"),
+      audit: { arbiter: { assessment: { evidence: "missing_scope" } } },
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    await tools().resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision: "approve",
+    });
+    expect(await terminal(task.id)).toMatchObject({
+      status: "completed",
+      approval: {
+        audit: {
+          origin: "manual",
+          arbiter: { assessment: { evidence: "missing_scope" } },
+        },
+      },
+    });
+  }
+);
+it("collects a tool-only LLM approval through the production request path before executing", async () => {
+  await selectLlmEngine(true);
+  reply = async () => llm("approve", true);
+  const task = await terminal((await submit()).id);
+  expect(task).toMatchObject({
+    status: "completed",
+    approval: {
+      audit: {
+        origin: "llm",
+        arbiter: { llm: { action: "approve", reason: "Fixture assessment" } },
+      },
+    },
+  });
+  expect(requests).toHaveLength(1);
+  expect(requests[0].body).toMatchObject({
+    kind: "json",
+    value: {
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "submit_tool_approval",
+            parameters: {
+              additionalProperties: false,
+              required: [
+                "action",
+                "riskLevel",
+                "matchesUserIntent",
+                "explicitlyAuthorized",
+                "reason",
+                "assessment",
+              ],
+            },
+          },
+        },
+      ],
+      tool_choice: {
+        type: "function",
+        function: { name: "submit_tool_approval" },
+      },
+      parallel_tool_calls: false,
+    },
+  });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    { count: 3 },
+    expect.anything()
+  );
+});
+it.each([{ matchesUserIntent: "true" }, { riskLevel: "high" }])(
+  "escalates invalid or contradictory tool approvals without executing: %j",
+  async (changes) => {
+    await selectLlmEngine(true);
+    reply = async () => {
+      const response = llm("approve", true);
+      const call = response.choices[0].message.tool_calls![0];
+      call.function.arguments = JSON.stringify({
+        ...JSON.parse(call.function.arguments),
+        ...changes,
+      });
+      return response;
+    };
+    const task = await manual((await submit()).id);
+    expect(task.approval?.audit?.arbiter?.action).toBe("escalate");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+  }
+);
+it.each(["approve", "deny"] as const)(
+  "keeps LLM denial pending for a human %s decision with its reason and evidence",
+  async (decision) => {
+    await selectLlmEngine(true);
+    reply = async () => llm("deny", true);
+    const task = await manual((await submit()).id);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(task.approval).toMatchObject({
+      status: "pending",
+      arbitrationReason: expect.stringContaining("Fixture assessment"),
+      audit: {
+        origin: "manual",
+        arbiter: {
+          engine: "llm",
+          action: "escalate",
+          llm: { action: "deny", reason: "Fixture assessment" },
+        },
+      },
+    });
+    expect((await tools().listApprovals()).map((item) => item.id)).toContain(
+      task.id
+    );
+    await tools().resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision,
+    });
+    expect(await terminal(task.id)).toMatchObject({
+      status: decision === "approve" ? "completed" : "failed",
+      approval: {
+        status: decision === "approve" ? "approved" : "denied",
+        audit: { origin: "manual", arbiter: { llm: { action: "deny" } } },
+      },
+    });
+    expect(invoke).toHaveBeenCalledTimes(decision === "approve" ? 1 : 0);
+    expect(requests).toHaveLength(1);
+  }
+);
 it("keeps forced domain permission manual in gray-zone mode, with no model request", async () => {
   const receipt = await submit("permission"),
     task = await manual(receipt.id);

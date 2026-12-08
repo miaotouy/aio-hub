@@ -29,6 +29,7 @@ import type {
   DecisionArbitrationConfig,
 } from "./types";
 import { isExternalSource } from "./types";
+import { approvalAssessmentIssue, parseApprovalAssessment } from "./assessment";
 
 export interface EvaluatorInput {
   response: SystemOneResponse | null;
@@ -61,7 +62,31 @@ function toSnapshot(response: SystemOneResponse | null): ArbiterAnswerSnapshot {
   const risk = answers.risk;
   const intent = answers.intent;
   const verdict = answers.verdict;
+  const dimensions = ["evidence", "taskRelation", "scope"] as const;
+  const assessment = parseApprovalAssessment(
+    Object.fromEntries(
+      dimensions.map((key) => {
+        const answer = answers[key];
+        return [key, answer?.type === "choice" ? answer.choice : undefined];
+      })
+    )
+  );
+  const assessmentConfidence = Object.fromEntries(
+    dimensions.map((key) => {
+      const answer = answers[key];
+      return [
+        key,
+        answer?.type === "choice" && isUnitInterval(answer.confidence)
+          ? answer.confidence
+          : NaN,
+      ];
+    })
+  ) as NonNullable<ArbiterAnswerSnapshot["assessmentConfidence"]>;
   return {
+    ...(assessment ? { assessment } : {}),
+    ...(Object.values(assessmentConfidence).every(Number.isFinite)
+      ? { assessmentConfidence }
+      : {}),
     risk:
       risk && risk.type === "noul" && isUnitInterval(risk.noul)
         ? risk.noul
@@ -115,6 +140,10 @@ export function evaluateArbitration(input: EvaluatorInput): EvaluatorOutput {
 
   const { risk, intent, verdict, confidence } = answers;
 
+  if (!answers.assessment || !answers.assessmentConfidence)
+    return failClosed("判断依据分类缺失或格式异常，转人工");
+  const issue = approvalAssessmentIssue(answers.assessment);
+  if (issue) return failClosed(issue);
   // --- 外部来源隔离（红线 5）---
   const externalAutoAllowed =
     config.autoApproveExternalSources || !isExternalSource(input.source);

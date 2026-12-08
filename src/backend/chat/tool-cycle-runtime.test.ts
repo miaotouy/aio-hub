@@ -158,6 +158,64 @@ afterEach(async () => {
 });
 
 // Protect the production cycle and durable parent/cancellation contract, across real owners.
+it("passes original user authorization and current-cycle evidence from the executing branch", async () => {
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [method("echo", async (args) => args)],
+  });
+  const { owner, scope } = await accept();
+  const submit = vi.spyOn(backend.tools, "submitOwnedAgent");
+  owner.session.nodes.user.content = textMessageParts("修复本地项目启动错误");
+  owner.session.nodes[owner.receipt.assistantNodeId].childrenIds.push(
+    "evidence"
+  );
+  owner.session.nodes.evidence = {
+    id: "evidence",
+    parentId: owner.receipt.assistantNodeId,
+    childrenIds: ["current"],
+    role: "tool",
+    status: "complete",
+    content: textMessageParts("启动错误：缺少依赖 vite"),
+  };
+  owner.session.nodes.current = {
+    id: "current",
+    parentId: "evidence",
+    childrenIds: [],
+    role: "assistant",
+    status: "generating",
+    content: textMessageParts("先补齐依赖，再验证启动"),
+  };
+  await scope.processCycle(
+    request(),
+    agent.toolCallConfig!,
+    undefined,
+    () => {},
+    { id: agent.id },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "current"
+  );
+  expect(submit.mock.calls[0][4]).toMatchObject({
+    userMessages: [{ messageId: "user", text: "修复本地项目启动错误" }],
+    recentActivity: [
+      {
+        messageId: "evidence",
+        source: "tool",
+        text: "启动错误：缺少依赖 vite",
+      },
+      {
+        messageId: "current",
+        source: "assistant",
+        text: "先补齐依赖，再验证启动",
+      },
+    ],
+  });
+  await owner.finish("completed");
+});
+
 it("runs production VCP parsing, typed task admission and result formatting under the generation identity", async () => {
   const unrelatedMethods = vi.fn(async () => {
     throw new Error("Unrelated provider unavailable");

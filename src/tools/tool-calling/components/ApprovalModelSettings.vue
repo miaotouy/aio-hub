@@ -281,6 +281,7 @@ onBeforeUnmount(() => editor.stop());
 }
 
 .form-hint {
+  flex-basis: 100%;
   margin: 4px 0 12px;
   font-size: 12px;
   line-height: 1.5;

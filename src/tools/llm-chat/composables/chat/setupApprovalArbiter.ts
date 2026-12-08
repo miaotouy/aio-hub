@@ -26,6 +26,7 @@ import {
   setArbitrationConcurrency,
 } from "@/services/decision-arbiter/core";
 import { recentUserIntent } from "../../../../shared/chat/user-intent";
+import { buildApprovalConversation } from "../../../../shared/chat/approval-context";
 import { setApprovalArbiter } from "@/tools/llm-chat/stores/toolCallingStore";
 import {
   createDecisionArbiter,
@@ -102,6 +103,16 @@ export function setupApprovalArbiter(): void {
     getArbitrationConfig: (agentId) => resolveArbitrationConfig(agentId),
     getProfileById: (profileId) => useLlmProfiles().getProfileById(profileId),
     callLlm: (options) => useLlmRequest().sendRequest(options),
+    getConversation: (ctx) => {
+      if (!ctx.sessionId) return undefined;
+      try {
+        return buildApprovalConversation(
+          useLlmChatStore().getActivePathBySessionId(ctx.sessionId)
+        );
+      } catch {
+        return undefined;
+      }
+    },
     getRecentUserMessage: (ctx) =>
       getRecentUserMessage(
         ctx.sessionId,

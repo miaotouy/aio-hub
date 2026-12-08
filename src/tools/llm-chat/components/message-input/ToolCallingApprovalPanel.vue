@@ -391,6 +391,26 @@ function getPresentation(requestId: string) {
               class="arbiter-detail-panel"
             >
               <div
+                v-for="detail in getPresentation(item.request.requestId)
+                  ?.assessmentDetails"
+                :key="detail.label"
+                class="arbiter-assessment-row"
+              >
+                <span>{{ detail.label }}</span>
+                <span
+                  >{{ detail.value
+                  }}<template v-if="detail.confidencePercent != null">
+                    · 置信度 {{ detail.confidencePercent }}%</template
+                  ></span
+                >
+              </div>
+              <p
+                v-if="getPresentation(item.request.requestId)?.reason"
+                class="arbiter-reason"
+              >
+                {{ getPresentation(item.request.requestId)?.reason }}
+              </p>
+              <div
                 v-if="
                   getPresentation(item.request.requestId)?.riskPercent != null
                 "
@@ -760,6 +780,15 @@ function getPresentation(requestId: string) {
   font-size: 11px;
   color: var(--text-color-secondary);
   line-height: 1.5;
+}
+
+.arbiter-assessment-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-color-secondary);
 }
 
 .item-actions {

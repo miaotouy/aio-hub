@@ -51,6 +51,16 @@ function jevOk(answers: {
   return {
     model: "jev-latest",
     answers: {
+      ...Object.fromEntries(
+        Object.entries({
+          evidence: "sufficient",
+          taskRelation: "direct",
+          scope: "within_scope",
+        }).map(([key, choice]) => [
+          key,
+          { type: "choice", choice, confidence: 0.95, probabilities: {} },
+        ])
+      ),
       risk: { type: "noul", noul: answers.risk },
       intent: { type: "noul", noul: answers.intent },
       verdict: {
@@ -530,6 +540,11 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     matchesUserIntent: true,
     explicitlyAuthorized: true,
     reason: "操作在用户授权范围内",
+    assessment: {
+      evidence: "sufficient",
+      taskRelation: "direct",
+      scope: "within_scope",
+    },
   };
   const llmContext = () =>
     ctx({
@@ -569,13 +584,20 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     expect(callSystemOne).not.toHaveBeenCalled();
   });
 
-  it("保留模型拒绝与升级人工的动作", async () => {
+  it("模型拒绝建议转人工并保留原因和原始判断", async () => {
     callLlm.mockResolvedValueOnce({
       content: JSON.stringify({ ...answer, action: "deny", riskLevel: "high" }),
     });
     expect(
-      (await createDecisionArbiter(deps()).arbitrate(llmContext())).action
-    ).toBe("deny");
+      await createDecisionArbiter(deps()).arbitrate(llmContext())
+    ).toMatchObject({
+      action: "escalate",
+      reason: expect.stringContaining(answer.reason),
+      audit: {
+        action: "escalate",
+        llm: { action: "deny", riskLevel: "high", reason: answer.reason },
+      },
+    });
     callLlm.mockResolvedValueOnce({
       content: JSON.stringify({
         ...answer,
@@ -632,7 +654,7 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     expect(callLlm).not.toHaveBeenCalled();
   });
 
-  it("激进模式将静态风险提示交给 LLM，批准仍需用户授权，拒绝由模型决定", async () => {
+  it("激进模式将静态风险提示交给 LLM，批准仍需用户授权，拒绝建议转人工", async () => {
     const request = {
       ...llmContext(),
       effectiveArgs: { command: "Remove-Item -Recurse ./.tmp/build" },
@@ -650,7 +672,7 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     expect(decision.action).toBe("approve");
     const data = JSON.parse(callLlm.mock.calls[0][0].messages[1].content);
     expect(data).toMatchObject({
-      arguments: request.effectiveArgs,
+      args: request.effectiveArgs,
       forceApproval: true,
       dangerFeatures: ["destructive-command"],
     });
@@ -665,7 +687,7 @@ describe("createDecisionArbiter 普通 LLM 引擎", () => {
     });
     expect(
       (await createDecisionArbiter(aggressive()).arbitrate(request)).action
-    ).toBe("deny");
+    ).toBe("escalate");
     expect(callLlm).toHaveBeenCalledTimes(3);
   });
 });

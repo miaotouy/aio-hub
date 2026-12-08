@@ -23,6 +23,7 @@
  */
 
 import type { ArbiterAction, ArbiterAuditInfo } from "./types";
+import { APPROVAL_ASSESSMENT_LABELS } from "./assessment";
 
 export interface ArbitrationPresentation {
   /** 审计来源：JEV 仲裁或人工确认。 */
@@ -46,6 +47,11 @@ export interface ArbitrationPresentation {
   model: string | null;
   /** 端到端仲裁耗时 ms（仅 JEV 来源有值）。 */
   durationMs: number | null;
+  assessmentDetails?: Array<{
+    label: string;
+    value: string;
+    confidencePercent?: number;
+  }>;
 }
 
 function toPercent(value: number | null | undefined): number | null {
@@ -98,6 +104,29 @@ export function describeArbitration(
         arbiter.durationMs === null || arbiter.durationMs === undefined
           ? null
           : arbiter.durationMs,
+      ...(arbiter.assessment
+        ? {
+            assessmentDetails: (
+              [
+                ["evidence", "判断依据"],
+                ["taskRelation", "任务关系"],
+                ["scope", "授权范围"],
+              ] as const
+            ).map(([key, label]) => ({
+              label,
+              value:
+                (APPROVAL_ASSESSMENT_LABELS[key] as Record<string, string>)[
+                  arbiter.assessment![key]
+                ] ?? "待确认",
+              ...(arbiter.assessmentConfidence
+                ? {
+                    confidencePercent:
+                      toPercent(arbiter.assessmentConfidence[key]) ?? undefined,
+                  }
+                : {}),
+            })),
+          }
+        : {}),
     };
   }
 

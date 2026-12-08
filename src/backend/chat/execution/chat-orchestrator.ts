@@ -95,7 +95,8 @@ export interface ChatOrchestrationPorts {
     delegationDepth: number | undefined,
     modelBinding: ToolContext["modelBinding"],
     signal?: AbortSignal,
-    referenceMediaAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[],
+    approvalNodeId?: string
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
     results: ToolCallCycleResult["executionResults"],
@@ -884,7 +885,8 @@ export async function runChatOrchestration(
           delegationDepth,
           { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
           abortController.signal,
-          referenceMediaAssetIds
+          referenceMediaAssetIds,
+          currentAssistantNode.id
         ).finally(() => statusCheckpoints.flush());
         const controlResults = controlRequests.map((request) =>
           compactionCallResult(request, preParsedRequests.length === 1)

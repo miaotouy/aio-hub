@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getMessageText } from "../../shared/chat/content";
 import { recentUserIntent } from "../../shared/chat/user-intent";
+import { buildApprovalConversation } from "../../shared/chat/approval-context";
 import { llmHttpFetch } from "../../background-runtime/host/network/node-fetch";
 import { observeVcpHandoff } from "./vcp-stream-handoff";
 import os from "node:os";
@@ -94,6 +95,7 @@ export class ChatSingleNodeRuntime {
     let failure: unknown, disposed: Promise<void> | undefined;
     let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
     const requestContext = new AsyncLocalStorage<{
+      nodeId: string;
       referenceMediaAssetIds: readonly string[];
       projectImageResult: VcpImageResultProjection;
     }>();
@@ -186,9 +188,17 @@ export class ChatSingleNodeRuntime {
                 recentUserMessage: recentUserIntent(
                   executionNodes.getNodePath(
                     owner.session,
-                    owner.receipt.assistantNodeId
+                    requestContext.getStore()?.nodeId ??
+                      owner.receipt.assistantNodeId
                   )
                 )?.slice(0, 8192),
+                conversation: buildApprovalConversation(
+                  executionNodes.getNodePath(
+                    owner.session,
+                    requestContext.getStore()?.nodeId ??
+                      owner.receipt.assistantNodeId
+                  )
+                ),
               },
               requestSignal,
               requestContext.getStore()?.projectImageResult
@@ -649,7 +659,11 @@ export class ChatSingleNodeRuntime {
                   : undefined;
               try {
                 return await requestContext.run(
-                  { referenceMediaAssetIds, projectImageResult },
+                  {
+                    nodeId: params.assistantNode.id,
+                    referenceMediaAssetIds,
+                    projectImageResult,
+                  },
                   () =>
                     model.sendRequest(
                       {

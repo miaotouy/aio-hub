@@ -20,6 +20,7 @@
  */
 
 import type { ParsedToolRequest } from "@/shared/tool-calling/types";
+import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 
 /** 审批请求来源，用于外部来源隔离（红线 5）。 */
 export type ArbitrationSource =
@@ -33,6 +34,17 @@ export type ArbitrationSource =
 /** 审批引擎；旧配置默认使用 JEV。 */
 export type DecisionEngine = "jev" | "llm";
 
+export interface ApprovalAssessment {
+  evidence:
+    | "sufficient"
+    | "missing_goal"
+    | "missing_scope"
+    | "missing_effects"
+    | "conflicting_instructions";
+  taskRelation: "direct" | "intermediate" | "unrelated" | "unclear";
+  scope: "within_scope" | "exceeds_scope" | "unclear";
+}
+
 /** 普通 LLM 的离散风险与授权评估，独立于 JEV 概率阈值。 */
 export interface LlmApprovalAssessment {
   action: ArbiterAction;
@@ -40,6 +52,8 @@ export interface LlmApprovalAssessment {
   matchesUserIntent: boolean;
   explicitlyAuthorized: boolean;
   reason: string;
+  /** 新请求要求独立判断；历史审计可缺省。 */
+  assessment?: ApprovalAssessment;
 }
 
 /** 仲裁最终裁决动作。 */
@@ -71,12 +85,16 @@ export interface ArbitrationContext {
   agentName?: string;
   /** 最近一条用户消息摘要，用于用户意图评估。 */
   recentUserMessage?: string;
+  /** Branch-scoped original instructions and separately labeled supporting activity. */
+  conversation?: ApprovalConversationContext;
   /** 发起时间戳（ms）。 */
   requestedAt?: number;
 }
 
 /** JEV answers 快照，用于 UI 展示与审计。 */
 export interface ArbiterAnswerSnapshot {
+  assessment?: ApprovalAssessment;
+  assessmentConfidence?: Record<keyof ApprovalAssessment, number>;
   /** risk noul 概率（0~1），解析失败为 null。 */
   risk: number | null;
   /** intent noul 概率（0~1），解析失败为 null。 */
@@ -101,6 +119,8 @@ export interface ArbiterAuditInfo {
     /** 历史快照缺省时按 JEV 解释。 */
     engine?: DecisionEngine;
     llm?: LlmApprovalAssessment;
+    assessment?: ApprovalAssessment;
+    assessmentConfidence?: Record<keyof ApprovalAssessment, number>;
     action: ArbiterAction;
     model: string;
     /** 端到端仲裁耗时（ms），含重试。 */

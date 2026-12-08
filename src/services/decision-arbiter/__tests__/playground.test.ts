@@ -14,6 +14,21 @@ import { DEFAULT_DECISION_ARBITRATION_CONFIG } from "../types";
 const response: SystemOneResponse = {
   model: "decision-test",
   answers: {
+    ...Object.fromEntries(
+      Object.entries({
+        evidence: "sufficient",
+        taskRelation: "direct",
+        scope: "within_scope",
+      }).map(([key, choice]) => [
+        key,
+        {
+          type: "choice" as const,
+          choice,
+          confidence: 0.95,
+          probabilities: {},
+        },
+      ])
+    ),
     risk: { type: "noul", noul: 0.2 },
     intent: { type: "noul", noul: 0.9 },
     verdict: {

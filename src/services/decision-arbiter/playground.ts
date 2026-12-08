@@ -111,6 +111,8 @@ export function buildDecisionTestContext(
     },
     source: "orchestrator",
     forceApproval: sample.forceApproval,
+    toolDescription:
+      "在指定工作目录中使用指定 Shell 执行脚本；以脚本正文判断实际读写及进程影响。",
     recentUserMessage: sample.intent,
   });
 }

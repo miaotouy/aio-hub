@@ -77,6 +77,9 @@ export interface DecisionArbiterDeps {
   now?: () => number;
   /** 最近用户消息摘要读取（按请求所属会话隔离，帮助 intent 评估，可选）。 */
   getRecentUserMessage?: (ctx: ArbitrationContext) => string | undefined;
+  getConversation?: (
+    ctx: ArbitrationContext
+  ) => ArbitrationContext["conversation"];
 }
 
 export interface Arbiter {
@@ -339,6 +342,7 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
       }
       const modelContext = {
         ...riskContext,
+        conversation: ctx.conversation ?? deps.getConversation?.(ctx),
         recentUserMessage:
           ctx.recentUserMessage ?? deps.getRecentUserMessage?.(ctx),
       };
@@ -405,6 +409,9 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
               intent: null,
               verdict: assessment?.action ?? null,
               confidence: null,
+              ...(assessment?.assessment
+                ? { assessment: assessment.assessment }
+                : {}),
               reason: evaluation.reason,
               degraded: assessment === null,
             },
@@ -414,7 +421,16 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
             },
           };
         } else {
-          const questionnaire = buildJevQuestionnaire(modelContext);
+          let questionnaire: ReturnType<typeof buildJevQuestionnaire>;
+          try {
+            questionnaire = buildJevQuestionnaire(modelContext, approvalModel);
+          } catch (error) {
+            recordEscalation(fingerprint);
+            return manual(
+              error instanceof Error ? error.message : "审批材料不可用，转人工",
+              channel.model
+            );
+          }
           const { response, retried } = await callWithRetry(
             (callSignal, timeoutMs) =>
               callSystemOne(profile, {
@@ -450,6 +466,8 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
               intent: evaluation.answers.intent,
               verdict: evaluation.answers.verdict,
               confidence: evaluation.answers.confidence,
+              assessment: evaluation.answers.assessment,
+              assessmentConfidence: evaluation.answers.assessmentConfidence,
               reason: evaluation.reason,
               degraded: response === null,
             },

@@ -71,6 +71,8 @@ import {
   ToolRuntimeError,
   ToolRecoveryError,
 } from "./types";
+import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
+
 class ToolStateSaveError extends ToolRuntimeError {
   constructor(readonly cause: unknown) {
     super(
@@ -93,6 +95,7 @@ export interface DistributedTaskBoundary {
   owner?: ToolTaskOwner;
   referenceMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
+  conversation?: ApprovalConversationContext;
   identity: JsonValue;
   source: NonNullable<ToolTaskSnapshot["source"]>;
   timeoutMs: number;
@@ -569,7 +572,8 @@ export class BackendToolRuntime {
       boundary.owner,
       boundary.recentUserMessage?.slice(0, 8192),
       boundary,
-      boundary.referenceMediaAssetIds
+      boundary.referenceMediaAssetIds,
+      boundary.conversation
     );
   }
   /** Trusted domain requests may target private approval methods while retaining external provenance. */
@@ -591,7 +595,8 @@ export class BackendToolRuntime {
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
     recentUserMessage?: string,
-    referenceMediaAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[],
+    conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
     this.validateOwner(owner);
@@ -601,7 +606,8 @@ export class BackendToolRuntime {
       structuredClone(owner),
       recentUserMessage?.slice(0, 8192),
       undefined,
-      referenceMediaAssetIds
+      referenceMediaAssetIds,
+      conversation
     );
   }
   private validateAgentCommand(command: ToolAgentTaskCommand) {
@@ -637,7 +643,8 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[],
+    conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     const operationId = command.operationId;
@@ -647,7 +654,8 @@ export class BackendToolRuntime {
       owner,
       recentUserMessage,
       boundary,
-      referenceMediaAssetIds
+      referenceMediaAssetIds,
+      conversation
     );
     const pending = this.submissions.get(operationId) ?? new Set();
     this.submissions.set(operationId, pending);
@@ -682,7 +690,8 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[]
+    referenceMediaAssetIds?: readonly string[],
+    conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     if (
       typeof command.operationId !== "string" ||
@@ -694,6 +703,9 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("INVALID_COMMAND", "工具调用参数无效");
     validateArguments(command.args);
     const input = structuredClone(command);
+    const approvalConversation = conversation
+      ? structuredClone(conversation)
+      : undefined;
     const referenceScope =
       owner && referenceMediaAssetIds ? [...referenceMediaAssetIds] : undefined;
     // Capture the caller's input before initialization or storage can yield.
@@ -773,6 +785,8 @@ export class BackendToolRuntime {
       }
       if (admission && recentUserMessage !== undefined)
         admission.recentUserMessage = recentUserMessage;
+      if (admission && approvalConversation)
+        admission.conversation = approvalConversation;
       const policy = admission?.policy;
       const descriptor = this.registry
         .list()
@@ -1839,7 +1853,10 @@ export class BackendToolRuntime {
           if (review.action === "approve") resolve();
           else if (review.action === "deny")
             reject(
-              new ToolRuntimeError("APPROVAL_DENIED", "审批模型已拒绝操作")
+              new ToolRuntimeError(
+                "APPROVAL_DENIED",
+                `审批模型已拒绝操作：${approval.arbitrationReason}`
+              )
             );
         });
       }

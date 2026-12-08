@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { getOutputTokenInputMax } from "@aiohub/llm-core";
 import { useI18n } from "@/i18n";
 import type { LlmParameters } from "../types/agent";
 
@@ -13,7 +14,10 @@ interface NumberField {
   step: number;
 }
 
-const props = defineProps<{ modelValue?: LlmParameters }>();
+const props = defineProps<{
+  modelValue?: LlmParameters;
+  modelOutputLimit?: number;
+}>();
 const emit = defineEmits<{ "update:modelValue": [value: LlmParameters] }>();
 const { useScopedT } = useI18n();
 const t = useScopedT("tools.agent-manager.Parameters");
@@ -23,13 +27,18 @@ const contextManagement = computed(
   () => parameters.value.contextManagement ?? {}
 );
 
-const numberFields: NumberField[] = [
+const numberFields = computed<NumberField[]>(() => [
   { key: "temperature", min: 0, max: 2, step: 0.01 },
-  { key: "maxTokens", min: 1, max: 1_000_000, step: 1 },
+  {
+    key: "maxTokens",
+    min: 1,
+    max: getOutputTokenInputMax(props.modelOutputLimit),
+    step: 1,
+  },
   { key: "topP", min: 0, max: 1, step: 0.01 },
   { key: "frequencyPenalty", min: -2, max: 2, step: 0.01 },
   { key: "presencePenalty", min: -2, max: 2, step: 0.01 },
-];
+]);
 
 function updateParameters(updates: Partial<LlmParameters>): void {
   emit("update:modelValue", { ...parameters.value, ...updates });

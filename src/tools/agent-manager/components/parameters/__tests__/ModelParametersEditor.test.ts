@@ -358,7 +358,7 @@ describe("shared agent parameter editing", () => {
   });
 });
 
-it("uses model output limits above 64K for both budget controls", async () => {
+it("caps both budget controls at 128K and follows smaller model output limits", async () => {
   const wrapper = mount(ModelParametersEditor, {
     props: {
       modelValue: { maxTokens: 262144, maxCompletionTokens: 262144 },
@@ -373,15 +373,15 @@ it("uses model output limits above 64K for both budget controls", async () => {
   const output = wrapper
     .findAllComponents(ParameterItem)
     .find((item) => item.props("config").key === "maxTokens")!;
-  expect(output.props("modelValue")).toBe(262144);
+  expect(output.props("modelValue")).toBe(131072);
   const completion = wrapper
     .findAllComponents(ParameterItem)
     .find((item) => item.props("config").key === "maxCompletionTokens")!;
-  expect(completion.props("modelValue")).toBe(262144);
-  expect(completion.props("overrides")?.max).toBe(524288);
+  expect(completion.props("modelValue")).toBe(131072);
+  expect(completion.props("overrides")?.max).toBe(131072);
   expect(output.props("config").suggestions).toContainEqual({
-    label: "512K",
-    value: 524288,
+    label: "128K",
+    value: 131072,
   });
   await wrapper.setProps({ tokenLimits: { output: 65536 } });
   await flushPromises();

@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
+import { getOutputTokenInputMax } from "@aiohub/llm-core";
 
 import { ref, computed, watch, nextTick } from "vue";
 import type { LlmParameters } from "@/shared/chat/llm";
@@ -390,14 +390,9 @@ const shouldShowParameter = (key: keyof LlmParameters) =>
 // --- 动态覆盖逻辑 ---
 
 // 计算 maxTokens 滑块的最大值
-const maxTokensLimit = computed(() => {
-  // 优先级：模型显式定义的输出限制 > 上下文长度限制 > 默认硬上限
-  return (
-    props.tokenLimits?.output ||
-    modelContextLimit.value ||
-    OUTPUT_TOKEN_INPUT_MAX
-  );
-});
+const maxTokensLimit = computed(() =>
+  getOutputTokenInputMax(props.tokenLimits?.output)
+);
 
 // 覆盖配置对象
 const overrides = computed(() => ({
@@ -406,12 +401,16 @@ const overrides = computed(() => ({
   thinkingBudget: { max: Math.max(1024, maxTokensLimit.value - 1024) },
 }));
 
-watch(maxTokensLimit, (limit) => {
-  for (const key of ["maxTokens", "maxCompletionTokens"] as const) {
-    const value = localParams.value[key];
-    if (value !== undefined && value > limit) updateParameter(key, limit);
-  }
-});
+watch(
+  [maxTokensLimit, () => props.modelValue],
+  ([limit]) => {
+    for (const key of ["maxTokens", "maxCompletionTokens"] as const) {
+      const value = localParams.value[key];
+      if (value !== undefined && value > limit) updateParameter(key, limit);
+    }
+  },
+  { immediate: true, deep: true }
+);
 
 // --- Gemini 安全设置逻辑 ---
 
@@ -630,6 +629,7 @@ const hasActivePostProcessingRules = computed(() => {
       <ContextCompressionConfigPanel
         :model-value="localParams.contextCompression || {}"
         :input-budget="inputBudget"
+        :model-output-limit="props.tokenLimits?.output"
         :compaction-status="compactionStatus"
         @open-tool-settings="emit('open-tool-settings')"
         @update:model-value="updateParameter('contextCompression', $event)"

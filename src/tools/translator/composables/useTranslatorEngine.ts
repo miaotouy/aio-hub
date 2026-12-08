@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { computed, ref, type Ref } from "vue";
+import { limitOutputTokens } from "@aiohub/llm-core";
 import { createModuleLogger } from "@/utils/logger";
 import { getModelFamily } from "@/llm-apis/request-builder";
 import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
@@ -162,11 +163,7 @@ export function useTranslatorEngine(deps: EngineDeps) {
       ? Math.max(baseLimit, estimateTranslationOutputTokens(text))
       : baseLimit;
     const modelLimit = getModelOutputLimit(channel);
-    return clampNumber(
-      modelLimit ? Math.min(expandedLimit, modelLimit) : expandedLimit,
-      256,
-      131072
-    );
+    return limitOutputTokens(Math.max(256, expandedLimit), modelLimit)!;
   }
 
   /** 目标模型是否属于 Gemini 家族（Gemini 用 thinkingBudget: 0 关闭思考） */

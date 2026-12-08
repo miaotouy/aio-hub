@@ -15,10 +15,8 @@
 -->
 
 <script setup lang="ts">
-import {
-  DEFAULT_MAX_OUTPUT_TOKENS,
-  OUTPUT_TOKEN_INPUT_MAX,
-} from "@aiohub/llm-core";
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -249,6 +247,12 @@ const engineTemperature = computed({
 });
 
 // VLM 最大 Token
+const engineOutputLimit = computed(() => {
+  const config = engineConfig.value;
+  return getModelOutputTokenInputMax(
+    config.type === "vlm" ? `${config.profileId}:${config.modelId}` : undefined
+  );
+});
 const engineMaxTokens = computed({
   get: () =>
     engineConfig.value?.type === "vlm"
@@ -701,8 +705,8 @@ const configureEngine = () => {
               <el-input-number
                 v-model="engineMaxTokens"
                 :min="100"
-                :max="OUTPUT_TOKEN_INPUT_MAX"
-                :step="64"
+                :max="engineOutputLimit"
+                :step="1"
                 style="width: 100%"
               />
               <el-text size="small" type="info">

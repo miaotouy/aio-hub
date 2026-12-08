@@ -113,9 +113,9 @@
 
 ### 3.4 `maxTokensLimit` 动态计算
 
-取 `tokenLimits?.output → contextLengthLimit → OUTPUT_TOKEN_INPUT_MAX` 三级回退。共享编辑范围常量为 1,000,000，用于模型输出限制未知时的控件范围；模型声明更大输出限制时沿用模型值。`maxTokens` 与 `maxCompletionTokens` 共用动态上限，输出限制变化时同步裁剪草稿中的超限值；上下文管理预算单独跟随上下文窗口。
+输出预算上限取 `OUTPUT_TOKEN_INPUT_MAX`（128K，即 131,072）与模型 `tokenLimits.output` 的较小值；模型未声明输出限制时使用 128K。`maxTokens` 与 `maxCompletionTokens` 共用动态上限，输出限制变化时同步裁剪草稿中的超限值；上下文管理预算单独跟随上下文窗口。提示词优化、命名、翻译、OCR、附件转写与摘要预算的控件遵循同一规则，具体模型配置变化时重新计算。
 
-通用聊天、智能体、翻译、OCR 和转写的新建默认输出预算统一为 `DEFAULT_MAX_OUTPUT_TOKENS`（65,536）。已有用户预算继续保留，标题等短任务沿用各自预算。发送前按物理目标模型的 `tokenLimits.output` 裁剪两种输出预算，虚拟渠道的每个成员独立执行此约束。
+通用聊天、智能体、翻译、OCR 和转写的新建默认输出预算统一为 `DEFAULT_MAX_OUTPUT_TOKENS`（65,536），标题等短任务沿用各自预算。发送前按 128K 与物理目标模型的 `tokenLimits.output` 裁剪两种输出预算，虚拟渠道的每个成员独立执行此约束。
 
 ### 3.5 采样参数与推理模式
 

@@ -21,6 +21,18 @@ function emittedParameters(
 }
 
 describe("AgentParametersEditor", () => {
+  it("caps entered output budgets at 128K and follows a smaller model limit", async () => {
+    const wrapper = mount(AgentParametersEditor, {
+      props: { modelValue: {}, modelOutputLimit: 524288 },
+    });
+    const input = wrapper.get('[data-testid="agent-parameter-maxTokens"]');
+    await input.setValue("262144");
+    expect(emittedParameters(wrapper)?.maxTokens).toBe(131072);
+    await wrapper.setProps({ modelOutputLimit: 8192 });
+    await input.setValue("65536");
+    expect(emittedParameters(wrapper)?.maxTokens).toBe(8192);
+  });
+
   it("updates and clears supported request parameters without discarding others", async () => {
     const wrapper = mount(AgentParametersEditor, {
       props: {

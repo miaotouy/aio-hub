@@ -605,7 +605,13 @@ function handleAssetRemoved(asset: AgentAsset): void {
             />
           </button>
           <div v-show="parametersOpen" class="collapse-body">
-            <AgentParametersEditor v-model="draft.parameters" />
+            <AgentParametersEditor
+              v-model="draft.parameters"
+              :model-output-limit="
+                availableModels.find((model) => model.id === draft?.modelId)
+                  ?.tokenLimits?.output
+              "
+            />
           </div>
         </section>
       </section>

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { STREAM_EFFECT_OPTIONS } from "@/shared/rich-text/stream-effects";
-import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
+import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import { defineAsyncComponent } from "vue";
 import {
   Settings2,
@@ -1170,7 +1170,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "maxTokens",
         label: "请求输出上限",
         component: "SliderWithInput",
-        props: { min: 16, max: 16384, step: 16 },
+        props: (settings) => ({
+          min: 1,
+          max: getModelOutputTokenInputMax(
+            settings.topicNaming.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "topicNaming.maxTokens",
         hint: "命名请求的输出预算，默认 4096 tokens。标题在提取后统一裁剪到 50 个字符；思考额外预留由下方设置控制。",
         keywords: "topic naming max tokens 话题 命名 token",
@@ -1321,7 +1327,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "transMaxTokens",
         label: "输出上限",
         component: "SliderWithInput",
-        props: { min: 0, max: 65536, step: 1024 },
+        props: (settings) => ({
+          min: 0,
+          max: getModelOutputTokenInputMax(
+            settings.translation.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "translation.maxTokens",
         hint: "翻译结果的最大 token 数",
         keywords: "translation max tokens 翻译 上限",
@@ -1783,7 +1795,14 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "transImageMaxTokens",
         label: "图片输出上限",
         component: "SliderWithInput",
-        props: { min: 0, max: OUTPUT_TOKEN_INPUT_MAX, step: 1024 },
+        props: (settings) => ({
+          min: 0,
+          max: getModelOutputTokenInputMax(
+            settings.transcription.image.modelIdentifier ||
+              settings.transcription.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "transcription.image.maxTokens",
         hint: "图片转写结果的最大 token 数",
         keywords: "transcription image max tokens 图片 转写 上限",
@@ -1877,7 +1896,14 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "transAudioMaxTokens",
         label: "音频输出上限",
         component: "SliderWithInput",
-        props: { min: 0, max: OUTPUT_TOKEN_INPUT_MAX, step: 1024 },
+        props: (settings) => ({
+          min: 0,
+          max: getModelOutputTokenInputMax(
+            settings.transcription.audio.modelIdentifier ||
+              settings.transcription.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "transcription.audio.maxTokens",
         hint: "音频转写结果的最大 token 数",
         keywords: "transcription audio max tokens 音频 转写 上限",
@@ -1975,7 +2001,14 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "transVideoMaxTokens",
         label: "视频输出上限",
         component: "SliderWithInput",
-        props: { min: 0, max: OUTPUT_TOKEN_INPUT_MAX, step: 1024 },
+        props: (settings) => ({
+          min: 0,
+          max: getModelOutputTokenInputMax(
+            settings.transcription.video.modelIdentifier ||
+              settings.transcription.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "transcription.video.maxTokens",
         hint: "视频转写结果的最大 token 数",
         keywords: "transcription video max tokens 视频 转写 上限",
@@ -2313,7 +2346,14 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         id: "transDocumentMaxTokens",
         label: "文档输出上限",
         component: "SliderWithInput",
-        props: { min: 0, max: OUTPUT_TOKEN_INPUT_MAX, step: 1024 },
+        props: (settings) => ({
+          min: 0,
+          max: getModelOutputTokenInputMax(
+            settings.transcription.document.modelIdentifier ||
+              settings.transcription.modelIdentifier
+          ),
+          step: 1,
+        }),
         modelPath: "transcription.document.maxTokens",
         hint: "文档转写结果的最大 token 数",
         keywords: "transcription document max tokens 文档 转写 上限",

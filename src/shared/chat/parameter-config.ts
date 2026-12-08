@@ -15,6 +15,7 @@
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   OUTPUT_TOKEN_INPUT_MAX,
+  getOutputTokenInputMax,
   isSamplingParameterUnsupported,
   resolveModelExecution,
 } from "@aiohub/llm-core";
@@ -150,10 +151,7 @@ export const parameterConfigs: ParameterConfig[] = [
       { label: "16K", value: 16384 },
       { label: "32K", value: 32768 },
       { label: "64K", value: 65536 },
-      { label: "128K", value: 131072 },
-      { label: "256K", value: 262144 },
-      { label: "512K", value: 524288 },
-      { label: "1M", value: OUTPUT_TOKEN_INPUT_MAX },
+      { label: "128K", value: OUTPUT_TOKEN_INPUT_MAX },
     ],
   },
   {
@@ -573,11 +571,7 @@ export function mergeThinkingParameters(
 }
 
 export function thinkingOutputLimit(model?: LlmModelInfo | null): number {
-  return (
-    model?.tokenLimits?.output ||
-    model?.tokenLimits?.contextLength ||
-    OUTPUT_TOKEN_INPUT_MAX
-  );
+  return getOutputTokenInputMax(model?.tokenLimits?.output);
 }
 
 /** Raise the output field actually sent by the adapters, then fit the budget under its limit. */

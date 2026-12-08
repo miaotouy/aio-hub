@@ -27,7 +27,7 @@
 
 ## 输出预算与采样兼容
 
-共享核心通过 `output-tokens.ts` 提供通用输出默认预算（65,536）、编辑范围常量（1,000,000）与模型输出裁剪函数。桌面和移动端在选定物理模型后，使用模型的 `tokenLimits.output` 裁剪 `maxTokens`、`maxCompletionTokens`；未知输出限制的请求保留显式预算。新默认值仅影响新建与缺省配置。
+共享核心通过 `output-tokens.ts` 提供通用输出默认预算（65,536）、输出预算上限（128K，即 131,072）与裁剪函数。桌面和移动端在选定物理模型后，取 128K 与模型 `tokenLimits.output` 的较小值，裁剪 `maxTokens`、`maxCompletionTokens`；未知输出限制时使用 128K。新默认值仅影响新建与缺省配置。
 
 两端请求入口读取 `supportedFeatures.parameters`，过滤模型未声明支持的采样字段。`sampling-compatibility.ts` 补充已知模型及推理模式约束，协议层在合并额外参数后清理冲突字段。OpenAI 新模型的 Chat Completions 输出预算映射到 `max_completion_tokens`；Responses 使用 `max_output_tokens`。
 

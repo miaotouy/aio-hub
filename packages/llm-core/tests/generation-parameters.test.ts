@@ -6,6 +6,7 @@ import {
   buildCohereChatBody,
   buildGoogleGenerateContentRequest,
   DEFAULT_MAX_OUTPUT_TOKENS,
+  getOutputTokenInputMax,
   limitOutputTokens,
   isSamplingParameterUnsupported,
   type LlmRequest,
@@ -188,8 +189,13 @@ it("omits reasoning-only history when the target cannot encode it, while Gemini 
 });
 
 describe("model output budgets", () => {
-  it("preserves large and omitted budgets while enforcing known model limits", () => {
-    expect(limitOutputTokens(262144, undefined)).toBe(262144);
+  it("bounds budgets by 128K and model metadata while preserving omitted budgets", () => {
+    expect(getOutputTokenInputMax()).toBe(131072);
+    expect(getOutputTokenInputMax(524288)).toBe(131072);
+    expect(getOutputTokenInputMax(8192)).toBe(8192);
+    expect(getOutputTokenInputMax(0)).toBe(131072);
+    expect(limitOutputTokens(262144, undefined)).toBe(131072);
+    expect(limitOutputTokens(262144, 524288)).toBe(131072);
     expect(limitOutputTokens(65536, 8192)).toBe(8192);
     expect(limitOutputTokens(262144, 128000)).toBe(128000);
     expect(limitOutputTokens(2048, 65536)).toBe(2048);

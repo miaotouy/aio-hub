@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
+import { getOutputTokenInputMax } from "@aiohub/llm-core";
+import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import { computed, ref, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { Maximize2 } from "lucide-vue-next";
@@ -37,6 +38,7 @@ interface Props {
   modelValue: ContextCompressionConfig;
   disabled?: boolean;
   inputBudget?: number;
+  modelOutputLimit?: number;
   compactionStatus?: string;
 }
 
@@ -134,6 +136,11 @@ const summaryModelValue = computed({
   },
 });
 const summaryModelMode = ref(config.value.summaryModel ? "fixed" : "follow");
+const summaryOutputLimit = computed(() =>
+  config.value.summaryModel
+    ? getModelOutputTokenInputMax(summaryModelValue.value)
+    : getOutputTokenInputMax(props.modelOutputLimit)
+);
 watch(
   () => props.modelValue.summaryModel,
   (value, previous) => {
@@ -509,8 +516,8 @@ const handleSavePrompt = () => {
                     :min="100"
                     :precision="0"
                     controls-position="right"
-                    :max="OUTPUT_TOKEN_INPUT_MAX"
-                    :step="100"
+                    :max="summaryOutputLimit"
+                    :step="1"
                     style="width: 100%"
                   />
                   <div class="form-helper">

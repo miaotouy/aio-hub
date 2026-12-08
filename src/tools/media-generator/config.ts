@@ -12,10 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  DEFAULT_MAX_OUTPUT_TOKENS,
-  OUTPUT_TOKEN_INPUT_MAX,
-} from "@aiohub/llm-core";
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import {
   Zap,
   Bell,
@@ -145,7 +143,7 @@ function createDefaultPromptOptimization(): PromptOptimizationConfig {
     defaultTargetLang: "English",
     targetLangList: [...DEFAULT_TARGET_LANG_LIST],
     temperature: 0.8,
-    maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+    maxTokens: 16_384,
   };
 }
 
@@ -355,7 +353,11 @@ export const mediaGeneratorSettingsConfig: SettingsSection<MediaGeneratorSetting
           id: "topicMaxTokens",
           label: "输出上限",
           component: "SliderWithInput",
-          props: { min: 16, max: 16384, step: 16 },
+          props: (settings) => ({
+            min: 1,
+            max: getModelOutputTokenInputMax(settings.topicNaming.modelCombo),
+            step: 1,
+          }),
           modelPath: "topicNaming.maxTokens",
           hint: "生成标题的最大 token 数",
           keywords: "topic naming max tokens 话题 命名 token",
@@ -487,7 +489,13 @@ export const mediaGeneratorSettingsConfig: SettingsSection<MediaGeneratorSetting
           id: "optMaxTokens",
           label: "输出上限",
           component: "SliderWithInput",
-          props: { min: 16, max: OUTPUT_TOKEN_INPUT_MAX, step: 256 },
+          props: (settings) => ({
+            min: 1,
+            max: getModelOutputTokenInputMax(
+              settings.promptOptimization.modelCombo
+            ),
+            step: 1,
+          }),
           modelPath: "promptOptimization.maxTokens",
           hint: "优化后提示词的最大 token 数",
           keywords: "prompt optimization max tokens 提示词 优化 上限",

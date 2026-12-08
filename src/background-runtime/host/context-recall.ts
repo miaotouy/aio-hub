@@ -9,6 +9,8 @@ const fields = {
   recall_retrieval_cache_get: ["input"],
   recall_retrieval_cache_set: ["input", "entry", "maxItems"],
   recall_get_entries: ["ids"],
+  recall_load_entry: ["recallId", "entryId"],
+  recall_upsert_entry: ["recallId", "entry"],
   recall_load_base_meta: ["recallId", "modelId"],
   recall_get_embedding_cache: ["modelId", "text"],
   recall_set_embedding_cache: ["modelId", "text", "vector", "maxItems"],

@@ -30,6 +30,8 @@ pub(super) async fn run(app: AppHandle, params: Value) -> Result<Value, String> 
         "recall_retrieval_cache_get" => &["input"],
         "recall_retrieval_cache_set" => &["input", "entry", "maxItems"],
         "recall_get_entries" => &["ids"],
+        "recall_load_entry" => &["recallId", "entryId"],
+        "recall_upsert_entry" => &["recallId", "entry"],
         "recall_load_base_meta" => &["recallId", "modelId"],
         "recall_get_embedding_cache" => &["modelId", "text"],
         "recall_set_embedding_cache" => &["modelId", "text", "vector", "maxItems"],
@@ -88,6 +90,20 @@ pub(super) async fn run(app: AppHandle, params: Value) -> Result<Value, String> 
         "recall_get_entries" => {
             encoded(recall::recall_get_entries(state, field(args, "ids")?).await)
         }
+        "recall_load_entry" => encoded(
+            recall::recall_load_entry(state, field(args, "recallId")?, field(args, "entryId")?)
+                .await,
+        ),
+        "recall_upsert_entry" => encoded(
+            recall::recall_upsert_entry(
+                app.clone(),
+                state,
+                field(args, "recallId")?,
+                field(args, "entry")?,
+                None,
+            )
+            .await,
+        ),
         "recall_load_base_meta" => encoded(
             recall::recall_load_base_meta(state, field(args, "recallId")?, field(args, "modelId")?)
                 .await,

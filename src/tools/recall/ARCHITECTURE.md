@@ -27,7 +27,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 
 ### 2.1 前端 `src/tools/recall/`
 
-- `recall.presentation.ts` 注册 `/recall` 工作台。`recall.registry.ts` 保留旧版 `recall-basic`、`recall-admin` 定义；当前聊天后台已接入绑定思绪集的上下文召回，尚未接入 Agent 主动搜索、写入及整库管理工具。升级保留这些工具的配置。
+- `recall.presentation.ts` 注册 `/recall` 工作台。当前 Agent 日常记忆能力由 `src/backend/tools/recall.ts` 注册为 `recall-basic`，支持列出绑定集合、主动搜索、读取、创建及更新条目。`recall.registry.ts` 仅供查阅旧契约；`recall-admin` 的整库管理仍待接入，升级保留其配置。
 - `Recall.vue`、`views/`、`components/`：工作区、统计、监控、实验室与设置界面。
 - `stores/recallCollectionStore.ts`：Pinia 运行态，管理工作区、当前集合、条目缓存、向量状态和监控缓冲区。
 - `services/api.ts`：供 llm-chat 等外部模块使用的 Recall 门面；外部消费方不应直接导入内部 store 或 orchestrator。
@@ -213,7 +213,19 @@ Windows 生产资源已通过真实系统选择器验证多文件导入、损坏
 
 Embedding 通过 `ChannelModelServices` 创建独立作用域，沿用后台渠道、密钥与网络所有者。查询向量缓存以完整渠道／模型身份和资产代次隔离，检索缓存继续携带配置哈希和算法版本。取消与退出释放本次模型作用域，必要库或模型依赖失败会结束组装。
 
-`context.recall.run` 是 Bun 到宿主的私有能力端口。两种宿主均限制命令集合与参数，开放编译／运行内置管线、条目与元数据读取、向量／标签索引准备和查询缓存。Tauri 转发到共享 `RecallState`，Electron 转发到现有 Recall N-API 所有者；编辑器写入沿用该实例的索引和缓存失效逻辑。集合／条目编辑及导入导出仍由原领域所有者处理。
+`context.recall.run` 是 Bun 到宿主的私有能力端口。两种宿主均限制命令集合与参数，开放编译／运行内置管线、条目与元数据读取、单条写入、向量／标签索引准备和查询缓存。Tauri 转发到共享 `RecallState`，Electron 转发到现有 Recall N-API 所有者；条目写入沿用该实例的摘要、哈希、索引和缓存失效逻辑。
+
+### 8.1 Agent 主动记忆工具
+
+`recall-basic` 沿用原工具开关及三个原方法名 `searchEntries`、`upsertEntry`、`updateEntryContent`，增加 `listRecallCollections` 与 `readEntry`。角色在「思绪」页启用并绑定集合后，在「工具」页开启「思绪」即可使用；逐方法开关和审批由后台工具运行时处理。
+
+调用受理时，从已保存角色的 `recallConfig` 固定已启用绑定，后续读取和写入均在此范围执行。集合名称从当前元数据精确解析，同名时要求稳定 ID；空绑定与显式空搜索范围返回错误。省略搜索范围时只搜有效绑定，省略单条操作的集合时要求唯一绑定。集合内的条目 ID 或完整标题需唯一匹配，片段替换也要求唯一匹配。
+
+搜索默认 `algorithmic`，显式 `comprehensive` 沿用全局活动 Embedding 模型、模型作用域和查询向量缓存。结果保留来源 ID 与原始分数，正文片段默认总预算 12000 字符；`readEntry` 支持 `offset` / `maxChars` 继续读取。主动搜索直接运行当前管线，避免写入后复用旧工具结果。
+
+创建按完整标题执行 upsert，更新保留未传入的标签、优先级、启用状态与附件。`updateEntryContent` 提供完整正文或唯一片段替换及 `dryRun` 预览；取消和退出等待原生写入结算。新条目和变更正文可立即参与关键词检索，向量仍由工作台同步；旧 `autoVectorize`、模糊定位与搜索后直接写入参数需调整为现行方法参数。
+
+2026-12-08 已通过后台范围、审批、片段更新及预览回归；Electron 宿主服务、打包 Bun Worker 和 SQLite addon 的集成测试已验证工具发现、创建后检索、修改后重启读取与检索。综合检索已验证保存态 Embedding 渠道及成功／失败后的模型作用域释放。类型检查、Electron 类型检查、Vite 构建与 Tauri Cargo check 均通过；Tauri 私有转发使用相同原生命令。
 
 ## 9. 验证要求
 

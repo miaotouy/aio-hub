@@ -178,6 +178,12 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
       id: agent.id,
       revision,
       knowledgeAccess: normalizeAgentKnowledgeAccess(agent.knowledgeAccess),
+      recallBindings:
+        agent.recallConfig?.enabled === true
+          ? agent.recallConfig.bindings
+              .filter((binding) => binding.enabled === true)
+              .map(({ recallId, recallName }) => ({ recallId, recallName }))
+          : [],
       ...(config.skillAccess
         ? {
             skills: config.skillAccess,

@@ -7,7 +7,10 @@ import type { ContextRecallPort } from "../../background-runtime/host/context-re
 import type { RecallRetrievalRequest } from "../../shared/recall/types/retrieval";
 import type { WorkspaceConfig } from "../../shared/recall/types/recall-collection";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/recall/defaults";
-import { createRecallPipeline } from "../recall/pipeline-runtime";
+import {
+  createRecallPipeline,
+  type RetrievalPipelineSearchParams,
+} from "../recall/pipeline-runtime";
 import { createRecallApi } from "../recall/api-runtime";
 import { createPlaceholderRetrieval } from "../recall/placeholder-runtime";
 import { resolveEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
@@ -151,7 +154,7 @@ export function createBackendRecallScope(options: {
       getSnapshot: () => snapshot,
       errorHandler: { wrapAsync: (operation) => required(operation) },
     });
-    return createPlaceholderRetrieval({
+    const retrieval = createPlaceholderRetrieval({
       logger,
       getEntries: api.getEntries,
       loadBaseMeta: (id, modelId) =>
@@ -175,8 +178,15 @@ export function createBackendRecallScope(options: {
           return api.searchWithCache(params);
         }),
     });
+    return { ...retrieval, search: pipeline.executeRetrievalPipeline };
   }
   return {
+    async search(params: RetrievalPipelineSearchParams) {
+      return owner.observe(async () => {
+        preparation ??= prepare();
+        return (await preparation).search(params);
+      });
+    },
     async resolvePlaceholderRetrieval(request: RecallRetrievalRequest) {
       return required(async () => {
         preparation ??= prepare();

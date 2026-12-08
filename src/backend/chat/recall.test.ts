@@ -186,7 +186,8 @@ it("uses saved full model identity and generation for embeddings while sharing n
       input: expect.any(String),
       signal: expect.any(AbortSignal),
       timeout: 60000,
-    })
+    }),
+    { toolId: "recall", purpose: "embedding" }
   );
   const run = first.run.mock.calls.find(
     ([command]) => command === "recall_run_retrieval_pipeline"

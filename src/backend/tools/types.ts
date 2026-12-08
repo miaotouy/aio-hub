@@ -31,6 +31,10 @@ export interface ToolCallContext {
     readonly knowledgeAccess: NonNullable<
       import("../../shared/agents/types").ChatAgent["knowledgeAccess"]
     >;
+    readonly recallBindings?: ReadonlyArray<{
+      recallId: string;
+      recallName: string;
+    }>;
   };
   readonly signal: AbortSignal;
   readonly taskId: string;

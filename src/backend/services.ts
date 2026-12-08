@@ -166,6 +166,8 @@ import { MediaFileExports } from "./media-generation/file-export";
 import { queryMediaTask } from "./media-generation/task-status";
 import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
+import { createRecallTool, type BackendRecallPorts } from "./tools/recall";
+import { ChatContextConfiguration } from "./chat/context-configuration";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export interface BackendServicesOptions {
@@ -178,6 +180,7 @@ export interface BackendServicesOptions {
   publishUserProfilesChanged?: () => void;
   listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"];
   knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">;
+  recall?: Pick<BackendRecallPorts, "invoke" | "models">;
   models?: () => ChannelModelServices | undefined;
   subAgents?: () => SubAgentRuntime;
   recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"];
@@ -285,6 +288,7 @@ export class BackendServices {
       publishUserProfilesChanged,
       listKnowledgeLibraries,
       knowledge,
+      recall,
       models,
       subAgents,
       recycleFile,
@@ -869,6 +873,14 @@ export class BackendServices {
         createCanvasFileTool(canvasFiles, canvasProjects, canvasRuntime),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
+        ...(recall
+          ? [
+              createRecallTool({
+                ...recall,
+                configuration: new ChatContextConfiguration(root),
+              }),
+            ]
+          : []),
         ...(knowledge && listKnowledgeLibraries
           ? [
               createKnowledgeTool({

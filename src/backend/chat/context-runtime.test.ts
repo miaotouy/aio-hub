@@ -2107,3 +2107,104 @@ it("expands nested visual theme macros for statistics and input measurement thro
     result: { count: expect.any(Number) },
   });
 });
+
+it("counts native tool declarations in full and lightweight previews and preserves edited instructions", async () => {
+  const owner = runtime.backend!;
+  await owner.registry.register({
+    id: "tool-preview-fixture",
+    name: "Tool preview fixture",
+    description: "Original module instructions",
+    methods: [
+      {
+        metadata: {
+          name: "read",
+          agentCallable: true,
+          returnType: "string",
+          description: "Original read instructions",
+          parameters: [{ name: "path", type: "string", required: true }],
+        },
+        invoke: () => "fixture",
+      },
+    ],
+  });
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    config.profiles.map((profile) => ({
+      ...profile,
+      models: profile.models.map((model) => ({
+        ...model,
+        capabilities: { toolUse: true },
+      })),
+    })),
+    config.revision
+  );
+  const saved = (await owner.agents.get("agent"))!;
+  const saveAgent = async (toolCallConfig: typeof saved.toolCallConfig) => {
+    const current = (await owner.agents.get("agent"))!;
+    await owner.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: current.repositoryRevision!,
+      agent: { ...current, toolCallConfig },
+    });
+  };
+  const nativeConfig = {
+    ...saved.toolCallConfig!,
+    enabled: true,
+    formatMode: "native" as const,
+    defaultToolEnabled: false,
+    toolToggles: { "tool-preview-fixture": true },
+    overrides: {
+      "tool-preview-fixture": {
+        enabled: true,
+        description: "Edited module instructions",
+      },
+      "tool-preview-fixture:read": {
+        enabled: true,
+        description: "Edited read instructions",
+        example: 'read({"path":"example.txt"})',
+      },
+    },
+  };
+  await saveAgent(nativeConfig);
+  const full = await preview();
+  const light = await preview({ purpose: "statistics" });
+  expect(light.statistics).toEqual(full.statistics);
+  expect(full.nativeToolDeclarations).toHaveLength(1);
+  const description = full.nativeToolDeclarations![0].function.description!;
+  expect(description).toContain("Edited module instructions");
+  expect(description).toContain("Edited read instructions");
+  expect(description).toContain('read({"path":"example.txt"})');
+  const nativeTokens = full.statistics.nativeToolTokenCount!;
+  expect(nativeTokens).toBeGreaterThan(0);
+  expect(full.statistics.nativeToolCharCount).toBe(
+    JSON.stringify(full.nativeToolDeclarations).length
+  );
+  await saveAgent({
+    ...nativeConfig,
+    methodToggles: { "tool-preview-fixture_read": false },
+  });
+  const empty = await preview();
+  expect(empty.nativeToolDeclarations).toEqual([]);
+  expect(full.finalMessages).toEqual(empty.finalMessages);
+  expect(full.statistics.totalTokenCount).toBe(
+    empty.statistics.totalTokenCount! + nativeTokens
+  );
+  expect(full.statistics.totalCharCount).toBe(
+    empty.statistics.totalCharCount + full.statistics.nativeToolCharCount!
+  );
+  await saveAgent({
+    ...nativeConfig,
+    formatMode: "text",
+    autoInjectIfMacroMissing: true,
+  });
+  const text = await preview();
+  expect(text.statistics.nativeToolTokenCount).toBeUndefined();
+  expect(
+    text.finalMessages.some((message) =>
+      JSON.stringify(message.content).includes("Edited read instructions")
+    )
+  ).toBe(true);
+  expect(text.statistics.totalTokenCount).toBeGreaterThan(
+    empty.statistics.totalTokenCount!
+  );
+});

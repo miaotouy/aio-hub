@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import {
+  createNativeToolDeclaration,
+  nativeFunctionName,
+} from "../../../shared/tool-calling/native-declarations";
 import type {
   LlmMessage,
   LlmRequestOptions,
@@ -27,34 +31,14 @@ export interface NativeToolPlan {
 
 export { resolveNativeToolAdapter } from "../../../shared/chat/native-tool-adapter";
 
-function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
-  const { type, description } = parameter;
-  // The tool catalogue also uses quoted literal unions for named choices.
-  const literals = type
-    .split("|")
-    .map((part) => /^'([^']+)'$/.exec(part.trim())?.[1]);
-  if (literals.length > 1 && literals.every((value) => value !== undefined))
-    return { type: "string", enum: literals, description };
-  return {
-    ...(["string", "number", "integer", "boolean", "object", "array"].includes(
-      type
-    )
-      ? { type }
-      : {}),
-    ...(type === "array" ? { items: {} } : {}),
-    ...(description ? { description } : {}),
-  };
-}
-
 function functionName(toolId: string, method: string): string {
   if (toolId === COMPACTION_TOOL_ID && method === COMPACTION_METHOD)
     return COMPACTION_METHOD;
-  const readable = `${toolId}__${method}`.replace(/[^a-zA-Z0-9_-]/g, "_");
   const hash = createHash("sha256")
     .update(JSON.stringify([toolId, method]))
     .digest("hex")
     .slice(0, 12);
-  return `${readable.slice(0, 51)}_${hash}`;
+  return nativeFunctionName(toolId, method, hash);
 }
 
 export function createNativeToolPlan(
@@ -71,31 +55,9 @@ export function createNativeToolPlan(
       const name = functionName(tool.toolId, method.name);
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
       targets.set(name, { toolId: tool.toolId, label, method });
-      const required = method.parameters
-        .filter((param) => param.required && param.defaultValue === undefined)
-        .map((param) => param.name);
-      declarations.push({
-        type: "function",
-        function: {
-          name,
-          // Responses can normalize absent strict to true, changing optional arguments.
-          ...(adapterId === "openai-responses" ? { strict: false } : {}),
-          description: [label, method.description || tool.toolDescription]
-            .filter(Boolean)
-            .join("\n"),
-          parameters: {
-            type: "object",
-            properties: Object.fromEntries(
-              method.parameters.map((param) => [
-                param.name,
-                parameterSchema(param),
-              ])
-            ),
-            ...(required.length ? { required } : {}),
-            additionalProperties: false,
-          },
-        },
-      });
+      declarations.push(
+        createNativeToolDeclaration(tool, method, name, adapterId)
+      );
     }
   }
   return {

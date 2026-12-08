@@ -1,0 +1,110 @@
+// Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+import { mount, flushPromises } from "@vue/test-utils";
+import { reactive, ref } from "vue";
+import ElementPlus from "element-plus";
+import { expect, it, vi } from "vitest";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import { createNativeToolPlan } from "@/backend/chat/execution/native-tools";
+vi.mock("@/stores/tools", () => ({ useToolsStore: () => ({ tools: [] }) }));
+vi.mock("@/presentation/tools", () => ({
+  toolPresentationRegistry: { get: () => undefined },
+}));
+vi.mock("@/services/tool-catalog", () => ({
+  toolCatalog: { get: () => undefined },
+}));
+vi.mock("@/composables/useLlmProfiles", () => ({
+  useLlmProfiles: () => ({ profiles: ref([]) }),
+}));
+vi.mock("@/utils/customMessage", () => ({
+  customMessage: { success: vi.fn(), info: vi.fn() },
+}));
+vi.mock(
+  "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue",
+  () => ({ default: { template: "<div />" } })
+);
+vi.mock(
+  "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue",
+  () => ({ default: { template: "<div />" } })
+);
+import ToolCallingItem from "./ToolCallingItem.vue";
+import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+
+it("previews only enabled methods with the production declaration format and exposes instruction editing in the normal view", async () => {
+  const tool = {
+    toolId: "preview",
+    toolName: "Preview tool",
+    toolDescription: "Module instructions",
+    methods: ["read", "write"].map((name) => ({
+      name,
+      displayName: name,
+      description: `${name} instructions`,
+      agentCallable: true,
+      returnType: "string",
+      parameters: [{ name: "path", type: "string", required: true }],
+    })),
+  };
+  const form = reactive({
+    toolCallConfig: {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      defaultToolEnabled: false,
+      toolToggles: { preview: true },
+      methodToggles: { preview_write: false },
+    },
+  });
+  const wrapper = mount(ToolCallingItem, {
+    props: { tool, deliveryMode: "native", expanded: true, advanced: false },
+    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+  });
+  try {
+    await vi.waitFor(() =>
+      expect(
+        wrapper.findComponent(NativeToolDeclarations).props("declarations")
+      ).toHaveLength(1)
+    );
+    expect(
+      wrapper.findComponent(NativeToolDeclarations).props("declarations")
+    ).toEqual(
+      createNativeToolPlan("openai-chat-completions", [
+        { ...tool, methods: [tool.methods[0]] },
+      ]).declarations
+    );
+    await wrapper.get('[aria-label="编辑read说明"]').trigger("click");
+    const fields = wrapper.findAll(".method-override-form textarea");
+    await fields[0].setValue("Updated read instructions");
+    await fields[1].setValue('read({"path":"demo.txt"})');
+    await wrapper
+      .get(".method-override-form .form-actions .el-button--primary")
+      .trigger("click");
+    await flushPromises();
+    expect(form.toolCallConfig.overrides?.["preview:read"]).toMatchObject({
+      enabled: true,
+      description: "Updated read instructions",
+      example: 'read({"path":"demo.txt"})',
+    });
+    await vi.waitFor(() =>
+      expect(
+        wrapper.findComponent(NativeToolDeclarations).props("declarations")[0]
+          .function.description
+      ).toContain("Updated read instructions")
+    );
+    expect(
+      wrapper.findComponent(NativeToolDeclarations).props("declarations")[0]
+        .function.description
+    ).toContain('read({"path":"demo.txt"})');
+    form.toolCallConfig.methodToggles.preview_write = true;
+    await vi.waitFor(() =>
+      expect(
+        wrapper.findComponent(NativeToolDeclarations).props("declarations")
+      ).toHaveLength(2)
+    );
+    form.toolCallConfig.toolToggles.preview = false;
+    await vi.waitFor(() =>
+      expect(
+        wrapper.findComponent(NativeToolDeclarations).props("declarations")
+      ).toHaveLength(0)
+    );
+  } finally {
+    wrapper.unmount();
+  }
+});

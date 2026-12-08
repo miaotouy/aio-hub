@@ -329,6 +329,10 @@ export interface ContextPreviewData {
     postProcessingCharCount?: number;
     messageCount: number;
     totalTokenCount?: number;
+    /** 原生工具声明的本地估算，已计入总数；文本协议说明随消息计数。 */
+    nativeToolTokenCount?: number;
+    nativeToolCharCount?: number;
+    nativeToolTokenIsEstimated?: boolean;
     presetMessagesTokenCount?: number;
     chatHistoryTokenCount?: number;
     postProcessingTokenCount?: number;

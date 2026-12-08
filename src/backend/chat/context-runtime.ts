@@ -284,6 +284,14 @@ export class ChatContextRuntime {
           )
         )
       );
+      const declarations = toolPlan.native?.declarations ?? [];
+      // Match the send budget: tokenize normalized declarations separately from messages.
+      const declarationText = declarations.length
+        ? JSON.stringify(declarations)
+        : "";
+      const declarationTokens = declarationText
+        ? await scope.tokens.calculateMessageTokens(declarationText, modelId)
+        : undefined;
       signal.throwIfAborted();
       return {
         ...preview,
@@ -316,8 +324,19 @@ export class ChatContextRuntime {
           ...preview.statistics,
           isEstimated:
             preview.statistics.isEstimated ||
-            context.sharedData.get("hasDeferredMedia") === true,
-          totalTokenCount: totals.reduce((sum, value) => sum + value.count, 0),
+            context.sharedData.get("hasDeferredMedia") === true ||
+            declarations.length > 0,
+          totalTokenCount:
+            totals.reduce((sum, value) => sum + value.count, 0) +
+            (declarationTokens?.count ?? 0),
+          totalCharCount:
+            preview.statistics.totalCharCount + declarationText.length,
+          nativeToolTokenCount: declarationTokens?.count,
+          nativeToolCharCount: declarationText.length || undefined,
+          nativeToolTokenIsEstimated: declarations.length > 0 || undefined,
+          tokenizerName:
+            preview.statistics.tokenizerName ??
+            declarationTokens?.tokenizerName,
           postProcessingTokenCount:
             context.sharedData.get("postProcessingTokenDelta") || 0,
           postProcessingCharCount:

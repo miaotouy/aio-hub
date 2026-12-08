@@ -55,6 +55,7 @@ export function useContextChart(
         root.getPropertyValue("--el-color-warning").trim() || "#e6a23c",
       dangerColor:
         root.getPropertyValue("--el-color-danger").trim() || "#f56c6c",
+      infoColor: root.getPropertyValue("--el-color-info").trim() || "#909399",
       bgColor: root.getPropertyValue("--el-bg-color").trim() || "#ffffff",
       containerBg:
         root.getPropertyValue("--el-fill-color-light").trim() || "#f5f7fa",
@@ -126,6 +127,15 @@ export function useContextChart(
       },
       { name: "世界书", data: worldbookData, color: colors.warningColor },
       { name: "会话历史", data: chatHistoryData, color: colors.successColor },
+      {
+        name: "原生工具声明（估算）",
+        data: [
+          isTokenMode
+            ? (stats.nativeToolTokenCount ?? 0)
+            : (stats.nativeToolCharCount ?? 0),
+        ],
+        color: colors.infoColor,
+      },
       {
         name: "后处理消耗",
         data: postProcessingData,

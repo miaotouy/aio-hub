@@ -34,9 +34,7 @@
               size="small"
               type="info"
             >
-              {{
-                contextData.statistics.isEstimated ? "字符估算" : "Token 计算"
-              }}
+              {{ contextData.statistics.isEstimated ? "含估算" : "Token 计算" }}
               -
               {{ contextData.statistics.tokenizerName }}
             </el-tag>
@@ -210,6 +208,38 @@
           </div>
 
           <div
+            v-if="contextData.statistics.nativeToolTokenCount !== undefined"
+            class="stats-row"
+          >
+            <span class="stats-label"
+              ><span
+                class="color-indicator"
+                :style="{ backgroundColor: themeColors.info }"
+              ></span
+              >原生工具声明（估算）</span
+            >
+            <span class="stats-value"
+              >{{
+                contextData.statistics.nativeToolTokenCount.toLocaleString()
+              }}
+              tokens
+              <span class="stats-percent"
+                >({{
+                  getTokenPercentage(
+                    contextData.statistics.nativeToolTokenCount
+                  )
+                }}%)</span
+              >
+              <span class="char-info"
+                >{{
+                  contextData.statistics.nativeToolCharCount?.toLocaleString()
+                }}
+                字符</span
+              >
+            </span>
+          </div>
+
+          <div
             class="stats-row"
             v-if="
               contextData.statistics.postProcessingTokenCount ||
@@ -299,6 +329,7 @@ const isChartInitialized = ref(false);
 const themeColors = computed(() => {
   const root = getComputedStyle(document.documentElement);
   return {
+    info: root.getPropertyValue("--el-color-info").trim() || "#909399",
     primary: root.getPropertyValue("--el-color-primary").trim() || "#409eff",
     warning: root.getPropertyValue("--el-color-warning").trim() || "#e6a23c",
     success: root.getPropertyValue("--el-color-success").trim() || "#67c23a",

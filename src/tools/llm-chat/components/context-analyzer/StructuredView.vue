@@ -93,6 +93,20 @@
       :message-id="editingSourceId"
       @update:visible="editingSourceId = null"
     />
+    <InfoCard
+      v-if="contextData.nativeToolDeclarations?.length"
+      class="native-tools-card"
+    >
+      <NativeToolDeclarations
+        :declarations="contextData.nativeToolDeclarations"
+        :token-count="contextData.statistics.nativeToolTokenCount"
+        title="本轮原生工具投递"
+      />
+      <p class="tool-token-note">
+        工具声明已计入总
+        Token。按声明内容本地估算，服务端协议开销以实际用量为准。
+      </p>
+    </InfoCard>
     <!-- 统计信息 -->
     <InfoCard class="stats-card">
       <template #header>
@@ -103,7 +117,7 @@
             size="small"
             type="info"
           >
-            {{ contextData.statistics.isEstimated ? "字符估算" : "Token 计算" }}
+            {{ contextData.statistics.isEstimated ? "含估算" : "Token 计算" }}
             -
             {{ contextData.statistics.tokenizerName }}
           </el-tag>
@@ -182,6 +196,15 @@
           <div class="stat-label">附件估算 Token</div>
           <div class="stat-value">
             {{ contextData.statistics.attachmentTokenCount.toLocaleString() }}
+          </div>
+        </div>
+        <div
+          v-if="contextData.statistics.nativeToolTokenCount !== undefined"
+          class="stat-item"
+        >
+          <div class="stat-label">原生工具估算 Token</div>
+          <div class="stat-value">
+            {{ contextData.statistics.nativeToolTokenCount.toLocaleString() }}
           </div>
         </div>
         <div class="stat-item">
@@ -501,7 +524,13 @@
             size="small"
             type="success"
           >
-            {{ contextData.statistics.totalTokenCount.toLocaleString() }} tokens
+            {{
+              (
+                contextData.statistics.totalTokenCount -
+                (contextData.statistics.nativeToolTokenCount ?? 0)
+              ).toLocaleString()
+            }}
+            tokens
           </el-tag>
         </div>
       </div>
@@ -823,6 +852,7 @@ import {
   Search,
 } from "@element-plus/icons-vue";
 import InfoCard from "@/components/common/InfoCard.vue";
+import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import AttachmentCard from "../AttachmentCard.vue";
 import {
@@ -1584,6 +1614,11 @@ function getPositionLabel(
 </script>
 
 <style scoped>
+.tool-token-note {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  margin: 12px 0 0;
+}
 .composition-source-row {
   display: flex;
   align-items: center;

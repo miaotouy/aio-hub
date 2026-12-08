@@ -25,6 +25,15 @@ import {
   usesSkillPageApproval,
 } from "@/shared/skills/agent-access";
 import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
+import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+import {
+  createNativeToolDeclaration,
+  nativeFunctionName,
+  type NativeToolDeclaration,
+} from "@/shared/tool-calling/native-declarations";
+import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
 import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
@@ -111,7 +120,7 @@ const startEditingOverride = (id: string, original: any) => {
     original.description || original.toolDescription || "";
 
   overrideForm.value = {
-    enabled: existing.enabled ?? false,
+    enabled: existing.enabled ?? true,
     displayName: existing.displayName || originalDisplayName,
     description: existing.description || originalDescription,
     example: existing.example || original.example || "",
@@ -276,7 +285,7 @@ const getToolIcon = () => {
 
 // 提示词预览
 const vcpProtocol = new VcpToolCallingProtocol();
-const toolPromptPreview = computed(() => {
+const previewDefinition = computed<ToolDefinitionInput>(() => {
   const toolOverride = getOverride(props.tool.toolId);
   const toolName = toolOverride?.enabled
     ? toolOverride.displayName || props.tool.toolName
@@ -285,30 +294,93 @@ const toolPromptPreview = computed(() => {
     ? toolOverride.description || props.tool.toolDescription
     : props.tool.toolDescription;
 
-  const methodsWithOverrides = props.tool.methods.map((method: any) => {
-    const methodKey = `${props.tool.toolId}:${method.name}`;
-    const methodOverride = getOverride(methodKey);
+  const methodsWithOverrides = props.tool.methods
+    .filter(
+      (method: any) =>
+        editForm.toolCallConfig?.enabled &&
+        isToolEnabled.value &&
+        isMethodEnabled(method.name)
+    )
+    .map((method: any) => {
+      const methodKey = `${props.tool.toolId}:${method.name}`;
+      const methodOverride = getOverride(methodKey);
 
-    if (methodOverride?.enabled) {
-      return {
-        ...method,
-        displayName: methodOverride.displayName || method.displayName,
-        description: methodOverride.description || method.description,
-        example: methodOverride.example || method.example,
-      };
-    }
-    return method;
-  });
+      if (methodOverride?.enabled) {
+        return {
+          ...method,
+          displayName: methodOverride.displayName || method.displayName,
+          description: methodOverride.description || method.description,
+          example: methodOverride.example || method.example,
+        };
+      }
+      return method;
+    });
 
-  return vcpProtocol.generateToolDefinitions([
-    {
-      toolId: props.tool.toolId,
-      toolName,
-      toolDescription,
-      methods: methodsWithOverrides,
-    },
-  ]);
+  return {
+    toolId: props.tool.toolId,
+    toolName,
+    toolDescription,
+    methods: methodsWithOverrides,
+  };
 });
+const toolPromptPreview = computed(() =>
+  vcpProtocol.generateToolDefinitions([previewDefinition.value])
+);
+const { profiles } = useLlmProfiles();
+const previewAdapter = computed(() => {
+  const profile = profiles.value.find(
+    (entry) => entry.id === editForm.profileId
+  );
+  return profile
+    ? resolveNativeToolAdapter(profile, editForm.modelId)
+    : undefined;
+});
+const nativeDeclarations = ref<NativeToolDeclaration[]>([]);
+const nativePreviewError = ref("");
+watch(
+  () =>
+    [
+      props.expanded,
+      props.deliveryMode,
+      previewDefinition.value,
+      previewAdapter.value,
+    ] as const,
+  async ([expanded, mode, definition, adapter], _, onCleanup) => {
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    nativeDeclarations.value = [];
+    nativePreviewError.value = "";
+    if (!expanded || mode === "text") return;
+    try {
+      const declarations = await Promise.all(
+        definition.methods.map(async (method) => {
+          const bytes = await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(
+              JSON.stringify([definition.toolId, method.name])
+            )
+          );
+          const digest = Array.from(new Uint8Array(bytes), (byte) =>
+            byte.toString(16).padStart(2, "0")
+          ).join("");
+          return createNativeToolDeclaration(
+            definition,
+            method,
+            nativeFunctionName(definition.toolId, method.name, digest),
+            adapter
+          );
+        })
+      );
+      if (!stale) nativeDeclarations.value = declarations;
+    } catch {
+      if (!stale)
+        nativePreviewError.value = "工具声明预览失败，请折叠后重新展开。";
+    }
+  },
+  { immediate: true, deep: true }
+);
 
 // 剪贴板操作
 const copyToolSettings = async () => {
@@ -389,7 +461,6 @@ const pasteToolSettings = async () => {
         </template>
 
         <el-tooltip
-          v-if="advanced"
           :content="
             getOverride(tool.toolId).enabled
               ? '编辑工具覆盖'
@@ -399,6 +470,11 @@ const pasteToolSettings = async () => {
           :show-after="500"
         >
           <div
+            role="button"
+            tabindex="0"
+            aria-label="编辑工具说明"
+            @keydown.enter.prevent="startEditingOverride(tool.toolId, tool)"
+            @keydown.space.prevent="startEditingOverride(tool.toolId, tool)"
             class="icon-toggle icon-toggle--edit"
             :class="{
               active: editingOverrideId === tool.toolId,
@@ -460,7 +536,7 @@ const pasteToolSettings = async () => {
         <!-- 工具级覆盖编辑表单 -->
         <el-collapse-transition>
           <div
-            v-if="advanced && editingOverrideId === tool.toolId"
+            v-if="editingOverrideId === tool.toolId"
             class="tool-override-form"
           >
             <div class="form-header">
@@ -516,7 +592,7 @@ const pasteToolSettings = async () => {
         </el-collapse-transition>
 
         <el-divider
-          v-if="advanced && editingOverrideId === tool.toolId"
+          v-if="editingOverrideId === tool.toolId"
           style="margin: 12px 0"
         />
 
@@ -542,7 +618,6 @@ const pasteToolSettings = async () => {
                     </span>
                     <el-tag
                       v-if="
-                        advanced &&
                         getOverride(`${tool.toolId}:${method.name}`).enabled
                       "
                       size="small"
@@ -575,7 +650,6 @@ const pasteToolSettings = async () => {
                 </div>
                 <div class="method-actions" @click.stop>
                   <el-tooltip
-                    v-if="advanced"
                     :content="
                       getOverride(`${tool.toolId}:${method.name}`).enabled
                         ? '编辑覆盖内容'
@@ -585,6 +659,21 @@ const pasteToolSettings = async () => {
                     :show-after="500"
                   >
                     <div
+                      role="button"
+                      tabindex="0"
+                      :aria-label="`编辑${methodLabel(method)}说明`"
+                      @keydown.enter.prevent="
+                        startEditingOverride(
+                          `${tool.toolId}:${method.name}`,
+                          method
+                        )
+                      "
+                      @keydown.space.prevent="
+                        startEditingOverride(
+                          `${tool.toolId}:${method.name}`,
+                          method
+                        )
+                      "
                       class="icon-toggle icon-toggle--edit icon-toggle--small"
                       :class="{
                         active:
@@ -657,10 +746,7 @@ const pasteToolSettings = async () => {
               <!-- 方法级覆盖编辑表单 -->
               <el-collapse-transition>
                 <div
-                  v-if="
-                    advanced &&
-                    editingOverrideId === `${tool.toolId}:${method.name}`
-                  "
+                  v-if="editingOverrideId === `${tool.toolId}:${method.name}`"
                   class="method-override-form"
                 >
                   <div class="form-header">
@@ -713,9 +799,8 @@ const pasteToolSettings = async () => {
                     >
                     <el-button
                       v-if="
-                        advanced &&
                         getOverride(`${tool.toolId}:${method.name}`).enabled !==
-                          undefined
+                        undefined
                       "
                       type="danger"
                       plain
@@ -736,22 +821,47 @@ const pasteToolSettings = async () => {
 
         <el-divider style="margin: 12px 0" />
 
-        <div v-if="deliveryMode === 'text'" class="prompt-preview-section">
+        <div class="prompt-preview-section">
           <div class="preview-header">
-            <span class="preview-label">提示词注入预览</span>
-            <el-tag size="small" type="info" effect="plain"
-              >VCP 纯文本协议</el-tag
+            <span class="preview-label"
+              >工具投递预览 ·
+              {{ previewDefinition.methods.length }} 个方法</span
             >
           </div>
-          <pre class="preview-content">{{ toolPromptPreview }}</pre>
+          <p class="delivery-preview-note">
+            预览使用当前编辑配置；保存后用于后续发送。
+          </p>
+          <template v-if="deliveryMode === 'text'">
+            <pre v-if="toolPromptPreview" class="preview-content">{{
+              toolPromptPreview
+            }}</pre>
+            <p v-else class="delivery-preview-note">
+              当前配置没有启用的工具方法
+            </p>
+          </template>
+          <el-tabs v-else>
+            <el-tab-pane label="原生函数">
+              <el-alert
+                v-if="nativePreviewError"
+                :title="nativePreviewError"
+                type="error"
+                :closable="false"
+              />
+              <NativeToolDeclarations
+                v-else
+                :declarations="nativeDeclarations"
+              />
+            </el-tab-pane>
+            <el-tab-pane v-if="deliveryMode === 'auto'" label="VCP 文本">
+              <pre v-if="toolPromptPreview" class="preview-content">{{
+                toolPromptPreview
+              }}</pre>
+              <p v-else class="delivery-preview-note">
+                当前配置没有启用的工具方法
+              </p>
+            </el-tab-pane>
+          </el-tabs>
         </div>
-        <p v-else class="delivery-preview-note">
-          {{
-            deliveryMode === "native"
-              ? "已启用的方法以原生函数发送。"
-              : "发送时根据模型和渠道选择工具投递方式。"
-          }}可在聊天的「上下文分析」中查看本轮投递。
-        </p>
         <div v-if="tool.toolId === 'process'" class="process-actions">
           <ProcessEnvironmentButton />
           <ProcessPermissionsButton
@@ -777,7 +887,9 @@ const pasteToolSettings = async () => {
             :model-value="toolSettings"
             inherited
             :inherited-settings="inheritedSettings"
-            :inherited-options-disabled="!!optionSettingsToolId && !inheritedSettings"
+            :inherited-options-disabled="
+              !!optionSettingsToolId && !inheritedSettings
+            "
             @update:model-value="updateToolSettings"
           />
           <SettingListRenderer

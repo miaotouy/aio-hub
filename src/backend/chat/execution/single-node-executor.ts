@@ -616,6 +616,11 @@ export async function executeSingleNode(
     );
     if (hostedCall) hasReceivedStreamData = true;
     if (!segmenter) {
+      // Native tool arguments are model output even when the reply has no text.
+      if (chunk.toolCallDeltas?.length) {
+        hasReceivedStreamData = true;
+        (activeStreamNode.metadata ??= {}).firstTokenTime ??= Date.now();
+      }
       observedParts +=
         chunk.partEvents?.filter((e) => e.type === "part-start").length ?? 0;
       hosted?.push(chunk, activeStreamNode, observedParts);
@@ -857,6 +862,11 @@ export async function executeSingleNode(
           continuation: isContinuation ? continuationSettings : undefined,
           requestCapture: snapshotRecorder?.capture,
           transportObserver: {
+            onOutput: () => {
+              if (!canUpdate() || segmenter) return;
+              hasReceivedStreamData = true;
+              (activeStreamNode.metadata ??= {}).firstTokenTime ??= Date.now();
+            },
             onRequest: () => {
               if (!canUpdate()) return;
               if (liveUsage) {
@@ -883,7 +893,10 @@ export async function executeSingleNode(
                 ports.handleStreamUsage?.(session, assistantNode.id, liveUsage);
             },
           },
-          ...(splitVcpResponses || hosted || reportVcpInputTokens
+          ...(splitVcpResponses ||
+          hosted ||
+          reportVcpInputTokens ||
+          params.nativeTools
             ? {
                 ...((splitVcpResponses || reportVcpInputTokens) && {
                   streamOptions: {

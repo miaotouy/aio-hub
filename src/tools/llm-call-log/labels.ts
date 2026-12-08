@@ -116,14 +116,14 @@ export const ratio = (part: number, total: number) =>
   total ? `${((part / total) * 100).toFixed(1)}%` : "—";
 export function cacheUsage(usage?: CallUsage): string {
   const parts: string[] = [];
-  if (usage?.cacheRead != null) {
+  if (usage?.cacheRead != null && usage.cacheRead > 0) {
     const percentage =
       usage.input != null && usage.input > 0 && usage.cacheRead <= usage.input
         ? ` (${ratio(usage.cacheRead, usage.input)})`
         : "";
     parts.push(`缓存读取 ${number(usage.cacheRead)}${percentage}`);
   }
-  if (usage?.cacheWrite != null)
+  if (usage?.cacheWrite != null && usage.cacheWrite > 0)
     parts.push(`缓存写入 ${number(usage.cacheWrite)}`);
   return parts.join(" · ");
 }

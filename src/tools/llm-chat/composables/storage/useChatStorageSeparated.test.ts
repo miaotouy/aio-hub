@@ -518,6 +518,67 @@ describe("backend generation projections", () => {
     const projection = await import("./runtimeSessionView");
     return { owner, current, saved, projection };
   }
+  it("accepts the final reply after repeated live usage reports without treating them as local edits", async () => {
+    const { owner, current: loaded, saved, projection } = await live();
+    const current = reactive(loaded);
+    for (const count of [2, 5]) {
+      const usage = {
+        promptTokens: 100,
+        completionTokens: count,
+        totalTokens: 100 + count,
+      };
+      projection.projectRuntimeMetadata(current.detail, "a", {
+        ...current.detail.nodes.a.metadata,
+        usage,
+        providerUsage: usage,
+        estimatedUsage: undefined,
+        usageIncomplete: true,
+        contentTokens: count,
+      });
+      expect(current.detail.nodes.a.metadata?.usage?.completionTokens).toBe(
+        count
+      );
+      await owner.persistSession(current.index, current.detail);
+      expect(state.client.save).not.toHaveBeenCalled();
+    }
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.a.content = textMessageParts("Final reply");
+    accepted.detail.nodes.a.status = "complete";
+    accepted.detail.nodes.a.metadata = {
+      usageIncomplete: false,
+      contentTokens: 10,
+    };
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, accepted)
+    ).toBe(true);
+    expect(getMessageText(current.detail.nodes.a)).toBe("Final reply");
+    expect(current.detail.nodes.a.status).toBe("complete");
+    expect(current.detail.nodes.a.metadata?.usageIncomplete).toBe(false);
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
+  it("preserves explicit metadata edits made after live usage was shown", async () => {
+    const { owner, current, saved, projection } = await live();
+    projection.projectRuntimeMetadata(current.detail, "a", {
+      contentTokens: 2,
+    });
+    current.detail.nodes.a.metadata = {
+      ...current.detail.nodes.a.metadata,
+      modelId: "edited",
+    };
+    expect(
+      projection.projectRuntimeMetadata(current.detail, "a", {
+        contentTokens: 5,
+      })
+    ).toBe(false);
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, accepted)
+    ).toBe(false);
+    expect(current.detail.nodes.a.metadata?.modelId).toBe("edited");
+  });
   it("keeps message text and the session tree readable by synchronous subscribers while accepting a checkpoint", async () => {
     const { owner, current: loaded, saved } = await live();
     const current = reactive(loaded);

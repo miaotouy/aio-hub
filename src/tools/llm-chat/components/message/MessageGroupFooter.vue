@@ -37,7 +37,6 @@ function hasRequestStats(member: ChatMessageNode) {
     ((props.screenshotMode ||
       settings.value.uiPreferences.showPerformanceMetrics) &&
       member.role === "assistant" &&
-      member.status === "complete" &&
       (m?.tokensPerSecond !== undefined ||
         (m?.requestStartTime !== undefined &&
           (m?.firstTokenTime !== undefined ||

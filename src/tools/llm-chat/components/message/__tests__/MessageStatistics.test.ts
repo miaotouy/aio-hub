@@ -128,7 +128,7 @@ it("updates live counts, hides unreported output and clears the incomplete indic
   expect(view.find('[data-stat="usage-status"]').exists()).toBe(false);
 });
 
-it("preserves local message counts and the completed-response performance boundary", async () => {
+it("shows available request metrics during generation and preserves local message counts", async () => {
   const { view, message: userMessage } = render({ contentTokens: 262 }, "user");
   expect(view.get('[data-stat="content"]').text()).toBe("262");
   expect(view.findAll('[data-meta-type="performance"]')).toHaveLength(0);
@@ -144,9 +144,16 @@ it("preserves local message counts and the completed-response performance bounda
     },
   };
   await view.setProps({ message });
-  expect(view.findAll('[data-meta-type="performance"]')).toHaveLength(0);
-  await view.setProps({ message: { ...message, status: "complete" } });
   expect(view.get('[data-stat="speed"]').text()).toBe("191.02 t/s");
   expect(view.get('[data-stat="latency"]').text()).toBe("14.44s");
   expect(view.get('[data-stat="duration"]').text()).toBe("56.9s");
+  await view.setProps({
+    message: {
+      ...message,
+      metadata: { requestStartTime: 0, firstTokenTime: 14440 },
+    },
+  });
+  expect(view.get('[data-stat="latency"]').text()).toBe("14.44s");
+  expect(view.find('[data-stat="speed"]').exists()).toBe(false);
+  expect(view.find('[data-stat="duration"]').exists()).toBe(false);
 });

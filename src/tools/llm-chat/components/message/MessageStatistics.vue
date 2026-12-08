@@ -157,7 +157,6 @@ const statistics = computed(() => {
 
   if (
     props.message.role !== "assistant" ||
-    props.message.status !== "complete" ||
     !metadata ||
     !(props.screenshotMode || preferences.showPerformanceMetrics)
   )

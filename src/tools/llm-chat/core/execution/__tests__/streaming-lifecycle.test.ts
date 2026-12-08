@@ -146,6 +146,74 @@ describe("interrupted streaming replies", () => {
 });
 // Stream consumers must observe reasoning transitions before the throttled body
 // is persisted, including nodes created by VCP response splitting.
+it.each(["tool-delta", "output-observer"])(
+  "records first output and throughput for a native tool-only round via %s",
+  async (source) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-08T00:00:00Z"));
+    const node = nodes().createNode({
+      role: "assistant",
+      content: "",
+      parentId: null,
+      status: "waiting",
+    });
+    const session: ChatSessionDetail = {
+      id: "tool-performance",
+      nodes: { [node.id]: node },
+      rootNodeId: node.id,
+      activeLeafId: node.id,
+      updatedAt: new Date().toISOString(),
+      history: [],
+      historyIndex: -1,
+    };
+    const start = Date.now();
+    mocks.sendRequest.mockImplementationOnce(
+      async (options: LlmRequestOptions) => {
+        vi.setSystemTime(start + 1000);
+        if (source === "output-observer")
+          options.transportObserver?.onOutput?.();
+        else
+          options.onResponseChunk?.({
+            toolCallDeltas: [
+              { index: 0, id: "call", name: "read", arguments: "{}" },
+            ],
+          });
+        vi.setSystemTime(start + 3000);
+        return {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [
+            {
+              id: "call",
+              type: "function",
+              function: { name: "read", arguments: "{}" },
+            },
+          ],
+          usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 },
+        };
+      }
+    );
+    try {
+      await single().execute({
+        session,
+        assistantNode: node,
+        currentPathToUserNode: [],
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: { id: "agent" } as ChatAgent,
+        effectiveUserProfile: null,
+        abortController: new AbortController(),
+        nativeTools: { adapterId: "openai-chat-completions", declarations: [] },
+      });
+      expect(node.metadata).toMatchObject({
+        firstTokenTime: start + 1000,
+        tokensPerSecond: 10,
+      });
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  }
+);
 describe("live reasoning activity", () => {
   it("records reasoning transitions once and freezes timing across body chunks", () => {
     const node = nodes().createNode({

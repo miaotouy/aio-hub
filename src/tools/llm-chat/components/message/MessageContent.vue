@@ -1298,7 +1298,6 @@ const showMeta = computed(() => {
     return !!(errorMessage.value || emptyResponseDiagnostic.value);
   const performance =
     props.message.role === "assistant" &&
-    props.message.status === "complete" &&
     (props.screenshotMode ||
       settings.value.uiPreferences.showPerformanceMetrics) &&
     (messageMetadata.value?.tokensPerSecond !== undefined ||

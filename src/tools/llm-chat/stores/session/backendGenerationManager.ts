@@ -14,7 +14,10 @@ import {
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { sessionViews } from "../../composables/storage/sessionViews";
 import { BranchNavigator } from "../../utils/BranchNavigator";
-import { projectRuntimeStream } from "../../composables/storage/runtimeSessionView";
+import {
+  projectRuntimeMetadata,
+  projectRuntimeStream,
+} from "../../composables/storage/runtimeSessionView";
 import {
   appendStreamingMessageChunk,
   completeAndDisposeStreamingMessageSource,
@@ -135,23 +138,24 @@ export function createBackendGenerationManager(state: {
       else preparation.delete(run.id);
     },
     usage: (run, updates) => {
-      const nodes = sessionNodes(run.sessionId);
+      const detail = state.sessionDetailMap.value.get(run.sessionId);
+      if (!detail) return;
       for (const update of updates ?? []) {
-        const node = nodes?.[update.nodeId];
+        const node = detail.nodes[update.nodeId];
         if (!node) continue;
         if (
           node.metadata?.usageIncomplete === update.incomplete &&
           deepEqual(node.metadata.providerUsage, update.providerUsage)
         )
           continue;
-        node.metadata = {
+        projectRuntimeMetadata(detail, node.id, {
           ...node.metadata,
           usage: update.providerUsage,
           providerUsage: update.providerUsage,
           estimatedUsage: undefined,
           usageIncomplete: update.incomplete,
           contentTokens: update.providerUsage.completionTokens,
-        };
+        });
       }
     },
     async project(run, output, signal) {

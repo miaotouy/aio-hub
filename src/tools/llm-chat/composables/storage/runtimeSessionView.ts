@@ -9,11 +9,22 @@ import type {
 } from "@/shared/chat/session";
 import type { SessionDocument } from "@/shared/runtime/sessions";
 import { normalizeSessionContent } from "@/shared/chat/content";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 interface Overlay {
   content: MessagePart[];
   shown: MessagePart[];
 }
 const overlays = new WeakMap<ChatSessionDetail, Map<string, Overlay>>();
+const metadataOverlays = new WeakMap<
+  ChatSessionDetail,
+  Map<
+    string,
+    {
+      original: ChatMessageNode["metadata"];
+      shown: ChatMessageNode["metadata"];
+    }
+  >
+>();
 /** Streaming output is a read projection. Only explicit edits belong in content commands. */
 export function runtimeDraft(
   index: ChatSessionIndex,
@@ -35,7 +46,34 @@ export function runtimeDraft(
     if (JSON.stringify(node.content) === JSON.stringify(overlay.shown))
       node.content = overlay.content.map((part) => ({ ...part }));
   }
+  for (const [id, overlay] of metadataOverlays.get(toRaw(detail)) ?? []) {
+    const node = value.nodes[id];
+    if (!node || !isEqual(toRaw(detail.nodes[id]?.metadata), overlay.shown))
+      continue;
+    if (overlay.original === undefined) delete node.metadata;
+    else node.metadata = JSON.parse(JSON.stringify(overlay.original));
+  }
   return normalizeSessionContent(value);
+}
+/** Live usage is a read projection, just like streaming text. */
+export function projectRuntimeMetadata(
+  detail: ChatSessionDetail,
+  id: string,
+  metadata: ChatMessageNode["metadata"]
+): boolean {
+  const node = detail.nodes[id];
+  if (!node) return false;
+  const entries = metadataOverlays.get(toRaw(detail)) ?? new Map();
+  const previous = entries.get(id);
+  if (previous && !isEqual(toRaw(node.metadata), previous.shown)) return false;
+  if (isEqual(toRaw(node.metadata), metadata)) return false;
+  entries.set(id, {
+    original: previous ? previous.original : toRaw(node.metadata),
+    shown: metadata && { ...metadata },
+  });
+  metadataOverlays.set(toRaw(detail), entries);
+  node.metadata = metadata;
+  return true;
 }
 export function projectRuntimeStream(
   detail: ChatSessionDetail,
@@ -114,4 +152,5 @@ export function applyRuntimeDetail(
   for (const [key, value] of Object.entries(nextDetail))
     if (!isEqual(toRaw(raw[key]), toRaw(value))) fields[key] = value;
   overlays.delete(toRaw(detail));
+  metadataOverlays.delete(toRaw(detail));
 }

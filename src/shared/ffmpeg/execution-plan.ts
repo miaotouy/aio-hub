@@ -20,6 +20,7 @@ import {
   type ImageSequenceInput,
 } from "./image-sequence";
 import { formatTrimTime, hasTrimRange } from "./trim";
+import { resolveScaleFilter } from "./resolution";
 
 export interface FFmpegExecutionPlan {
   executable: string;
@@ -265,7 +266,7 @@ export function buildOutputArgs(
 
       args.push("-pix_fmt", params.pixelFormat || "yuv420p");
       if (params.scale && params.scale.trim()) {
-        args.push("-vf", params.scale);
+        args.push("-vf", resolveScaleFilter(params.scale));
       }
       if (params.fps != null) {
         args.push("-r", params.fps.toString());

@@ -21,7 +21,11 @@ import {
   formatPowerShellCommand,
   formatShellCommand,
 } from "../../../shared/ffmpeg/execution-plan";
-import { parseCommandLine, serializeCommandLine } from "../../../shared/ffmpeg/args";
+import {
+  parseCommandLine,
+  serializeCommandLine,
+} from "../../../shared/ffmpeg/args";
+import { resolveScaleFilter } from "../../../shared/ffmpeg/resolution";
 
 function baseParams(overrides: Partial<FFmpegParams> = {}): FFmpegParams {
   return {
@@ -73,7 +77,7 @@ describe("buildExecutionPlan", () => {
       "-pix_fmt",
       "yuv420p",
       "-vf",
-      "scale=1920:-2",
+      resolveScaleFilter("scale=1920:-2"),
       "-r",
       "30",
       "-c:a",

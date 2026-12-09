@@ -344,6 +344,13 @@
                       </el-button>
                     </div>
                   </div>
+                  <FFmpegOutputEstimate
+                    :plan="currentPlan"
+                    :metadata="metadata"
+                    :dimensions="outputDimensions"
+                    :custom="params.mode === 'custom'"
+                    :disabled="!!activeTask || isSubmitting"
+                  />
                   <!-- 关联任务状态与进度 -->
                   <div v-if="currentFileTask" class="file-task-status">
                     <div class="file-task-row">
@@ -497,6 +504,8 @@ import VideoPlayer from "@/components/common/VideoPlayer.vue";
 import AudioPlayer from "@/components/common/AudioPlayer.vue";
 import FileIcon from "@/components/common/FileIcon.vue";
 import FFmpegParamsForm from "./FFmpegParamsForm.vue";
+import FFmpegOutputEstimate from "./FFmpegOutputEstimate.vue";
+import { getOutputDimensions } from "../../../shared/ffmpeg/resolution";
 import FFmpegPresetManager from "./FFmpegPresetManager.vue";
 
 import FFmpegConsole from "./FFmpegConsole.vue";
@@ -682,6 +691,19 @@ const currentPlan = computed<FFmpegExecutionPlan>(() =>
 );
 
 const generatedCommand = computed(() => formatCommand(currentPlan.value));
+const outputDimensions = computed(() => {
+  if (params.mode === "custom" || currentPlan.value.outputArgs.includes("-vn"))
+    return undefined;
+  const args = currentPlan.value.outputArgs;
+  const copying = ["-c", "-c:v"].some(
+    (flag) => args[args.indexOf(flag) + 1] === "copy"
+  );
+  return getOutputDimensions(
+    metadata.value?.width,
+    metadata.value?.height,
+    copying ? undefined : params.scale
+  );
+});
 
 const namingContext = computed(() => ({
   inputFileName: fileName.value,

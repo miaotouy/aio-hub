@@ -132,8 +132,8 @@
                 label="保持原始分辨率"
                 :value="KEEP_ORIGINAL_RESOLUTION"
               />
-              <el-option label="4K (3840p)" value="scale=3840:-2" />
-              <el-option label="2K (2560p)" value="scale=2560:-2" />
+              <el-option label="4K (UHD)" value="scale=3840:-2" />
+              <el-option label="2K (QHD)" value="scale=2560:-2" />
               <el-option label="1080p (FHD)" value="scale=1920:-2" />
               <el-option label="720p (HD)" value="scale=1280:-2" />
               <el-option label="480p (SD)" value="scale=854:-2" />
@@ -221,8 +221,8 @@
                 label="保持原始分辨率"
                 :value="KEEP_ORIGINAL_RESOLUTION"
               />
-              <el-option label="4K (3840p)" value="scale=3840:-2" />
-              <el-option label="2K (2560p)" value="scale=2560:-2" />
+              <el-option label="4K (UHD)" value="scale=3840:-2" />
+              <el-option label="2K (QHD)" value="scale=2560:-2" />
               <el-option label="1080p (FHD)" value="scale=1920:-2" />
               <el-option label="720p (HD)" value="scale=1280:-2" />
               <el-option label="480p (SD)" value="scale=854:-2" />

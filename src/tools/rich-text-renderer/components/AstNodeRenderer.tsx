@@ -15,6 +15,7 @@ import {
   withMemo,
   type PropType,
   type VNode,
+  type Component,
 } from "vue";
 import {
   RICH_TEXT_CONTEXT_KEY,
@@ -67,44 +68,49 @@ import KatexRenderer from "./KatexRenderer.vue";
  * 组件映射表
  * 将 AST 节点类型映射到对应的 Vue 组件
  */
-const componentMap: Record<string, any> = {
-  // 内联节点
-  text: TextNode,
-  strong: StrongNode,
-  em: EmNode,
-  strikethrough: StrikethroughNode,
-  quote: QuoteNode,
-  inline_code: InlineCodeNode,
-  katex_inline: KatexRenderer,
-  link: LinkNode,
-  image: ImageNode,
-  video: VideoNode,
-  audio: AudioNode,
-  hard_break: HardBreakNode,
-  html_inline: HtmlInlineNode,
-  generic_html: GenericHtmlNode,
-  action_button: ActionButtonNode,
-  session_variable: SvarNode,
-  // 块级节点
-  paragraph: ParagraphNode,
-  heading: HeadingNode,
-  code_block: CodeBlockNode,
-  mermaid: MermaidNode,
-  llm_think: LlmThinkNode,
-  list: ListNode,
-  list_item: ListItemNode,
-  blockquote: BlockquoteNode,
-  alert: AlertNode,
-  hr: HrNode,
-  html_block: HtmlBlockNode,
-  table: TableNode,
-  table_row: TableRowNode,
-  table_cell: TableCellNode,
-  katex_block: KatexRenderer,
-  vcp_tool: VcpToolNode,
-  vcp_role: VcpRoleNode,
-  vcp_daily_note: VcpDailyNoteNode,
-};
+let componentMap: Record<string, Component> | undefined;
+function getComponentMap(): Record<string, Component> {
+  // Recursive nodes import this renderer too. Read their bindings at first mount,
+  // after module initialization, rather than caching an unfinished cyclic import.
+  return (componentMap ??= {
+    // 内联节点
+    text: TextNode,
+    strong: StrongNode,
+    em: EmNode,
+    strikethrough: StrikethroughNode,
+    quote: QuoteNode,
+    inline_code: InlineCodeNode,
+    katex_inline: KatexRenderer,
+    link: LinkNode,
+    image: ImageNode,
+    video: VideoNode,
+    audio: AudioNode,
+    hard_break: HardBreakNode,
+    html_inline: HtmlInlineNode,
+    generic_html: GenericHtmlNode,
+    action_button: ActionButtonNode,
+    session_variable: SvarNode,
+    // 块级节点
+    paragraph: ParagraphNode,
+    heading: HeadingNode,
+    code_block: CodeBlockNode,
+    mermaid: MermaidNode,
+    llm_think: LlmThinkNode,
+    list: ListNode,
+    list_item: ListItemNode,
+    blockquote: BlockquoteNode,
+    alert: AlertNode,
+    hr: HrNode,
+    html_block: HtmlBlockNode,
+    table: TableNode,
+    table_row: TableRowNode,
+    table_cell: TableCellNode,
+    katex_block: KatexRenderer,
+    vcp_tool: VcpToolNode,
+    vcp_role: VcpRoleNode,
+    vcp_daily_note: VcpDailyNoteNode,
+  });
+}
 
 /**
  * 不应用 fade-in 动画的节点类型
@@ -184,6 +190,7 @@ const AstNodeRenderer = defineComponent({
     },
   },
   setup(props) {
+    const nodeComponents = getComponentMap();
     const viewport = inject(rendererBlockMountingKey, undefined);
     const context = inject<RichTextContext | undefined>(
       RICH_TEXT_CONTEXT_KEY,
@@ -209,7 +216,7 @@ const AstNodeRenderer = defineComponent({
         blocks.revision.value;
       }
       const renderNode = (node: AstNode, restored = false): VNode => {
-        let NodeComponent = componentMap[node.type] || FallbackNode;
+        let NodeComponent = nodeComponents[node.type] || FallbackNode;
 
         // 特殊处理：如果是一个 generic_html 且标签名为 style，则使用专门的 StyleNode
         // 这样可以避免 CSS 内容被渲染成普通的 span 文本溢出到页面上

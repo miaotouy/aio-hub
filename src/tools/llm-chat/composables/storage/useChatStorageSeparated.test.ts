@@ -103,6 +103,23 @@ beforeEach(() => {
   }));
 });
 describe("session command adapter", () => {
+  it("releases saved projections while retaining unsaved drafts and failed writes", async () => {
+    const owner = await storage();
+    const saved = (await owner.loadSession("session"))!;
+    const release = vi.fn();
+    await owner.releaseIfSaved(saved.index, saved.detail, release);
+    expect(release).toHaveBeenCalledOnce();
+    saved.detail.nodes.a.content = textMessageParts("unsaved edit");
+    release.mockClear();
+    await owner.releaseIfSaved(saved.index, saved.detail, release);
+    expect(release).not.toHaveBeenCalled();
+    state.client.save.mockRejectedValueOnce(Error("transport lost"));
+    await expect(
+      owner.persistSession(saved.index, saved.detail)
+    ).rejects.toThrow("transport lost");
+    await owner.releaseIfSaved(saved.index, saved.detail, release);
+    expect(release).not.toHaveBeenCalled();
+  });
   it("keeps reading positions independent per window without writing shared content", async () => {
     const main = await storage();
     const first = (await main.loadSession("session"))!;

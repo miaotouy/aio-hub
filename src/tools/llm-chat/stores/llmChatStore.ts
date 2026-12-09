@@ -292,7 +292,10 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   });
   const currentBranchGenerationNodeId = computed(() => {
     const detail = currentSessionDetail.value;
-    return detail && sessionRuntime.getPathGenerationNodeId(detail.id, detail.activeLeafId);
+    return (
+      detail &&
+      sessionRuntime.getPathGenerationNodeId(detail.id, detail.activeLeafId)
+    );
   });
 
   const vcpInputTokens = computed(() => {
@@ -476,6 +479,9 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       fillMissingTokenMetadata,
       getActivePath: sessionAccess.getActivePath,
       restoreBackendGenerations: (id) => backendGenerations.attach(id),
+      hasSessionWork: (id) =>
+        sessionGeneration.hasSessionWork(id) ||
+        backendCompressions.isRunning(id),
       cancelSessionApprovals: (sessionId, reason) => {
         toolCallingStore.cancelBySession(sessionId, reason);
       },

@@ -67,6 +67,14 @@ export class GenerationSubmissionQueue {
       for (const entry of await this.load()) await this.attempt(entry);
     });
   }
+  hasSessionWork(sessionId: string): boolean {
+    return (
+      [...this.inFlight.keys()].some((key) =>
+        key.startsWith(sessionId + ":")
+      ) ||
+      !!this.entries?.some((entry) => entry.command.sessionId === sessionId)
+    );
+  }
   submit(
     sessionId: string,
     intent: string,

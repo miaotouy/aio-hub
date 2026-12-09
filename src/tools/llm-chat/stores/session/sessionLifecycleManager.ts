@@ -41,6 +41,7 @@ import { clearRetrievalCache } from "@/tools/recall/services/api";
 import { createModuleLogger } from "@/utils/logger";
 import type { createSessionHistoryManager } from "./sessionHistoryManager";
 import type { createSessionRuntimeManager } from "./sessionRuntimeManager";
+import { estimateDetailBytes } from "./sessionDetailCache";
 
 const logger = createModuleLogger("llm-chat/session-lifecycle");
 
@@ -65,6 +66,7 @@ export interface LifecycleManagers {
   getActivePath: (sessionId?: string | null) => ChatMessageNode[];
   restoreBackendGenerations?: (sessionId: string) => Promise<Set<string>>;
   cancelSessionApprovals?: (sessionId: string, reason: string) => void;
+  hasSessionWork?: (sessionId: string) => boolean;
 }
 
 export interface InterruptedGenerationRepairResult {
@@ -132,6 +134,40 @@ export function createSessionLifecycleManager(
 
   let recoveryAbortController: AbortController | null = null;
   let latestSwitchRequest = 0;
+  const detailAccess = new WeakMap<ChatSessionDetail, number>();
+  let accessSequence = 0;
+  async function pruneSessionDetails(): Promise<void> {
+    const storage = await getStorage();
+    const entries = [...state.sessionDetailMap.value].map(([id, detail]) => ({
+      id,
+      detail,
+      bytes: estimateDetailBytes(detail),
+      accessed: detailAccess.get(detail) ?? 0,
+    }));
+    let bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    const protectedSession = (id: string) =>
+      id === state.currentSessionId.value ||
+      id === newSessionDraft.value?.index.id ||
+      isSessionVolatile(id) ||
+      managers.runtime.isSessionGenerating(id) ||
+      managers.hasSessionWork?.(id);
+    for (const entry of entries.sort((a, b) => a.accessed - b.accessed)) {
+      if (state.sessionDetailMap.value.size <= 8 && bytes <= 64 * 1024 * 1024)
+        break;
+      const index = state.sessionIndexMap.value.get(entry.id);
+      if (!index || protectedSession(entry.id)) continue;
+      await storage.releaseIfSaved(index, entry.detail, () => {
+        if (
+          protectedSession(entry.id) ||
+          state.sessionDetailMap.value.get(entry.id) !== entry.detail
+        )
+          return;
+        managers.history.cleanupSession(entry.id);
+        state.sessionDetailMap.value.delete(entry.id);
+        bytes -= entry.bytes;
+      });
+    }
+  }
 
   function cancelIndexRecovery(): void {
     recoveryAbortController?.abort();
@@ -260,7 +296,10 @@ export function createSessionLifecycleManager(
     sessionId: string
   ): Promise<ChatSessionDetail | null> {
     const existing = state.sessionDetailMap.value.get(sessionId);
-    if (existing) return existing;
+    if (existing) {
+      detailAccess.set(existing, ++accessSequence);
+      return existing;
+    }
 
     const storage = await getStorage();
     const fullSession = await storage.loadSession(sessionId);
@@ -271,6 +310,10 @@ export function createSessionLifecycleManager(
       const index = refreshLoadedIndex(fullSession.index);
       state.sessionIndexMap.value.set(sessionId, index);
       state.sessionDetailMap.value.set(sessionId, detail);
+      detailAccess.set(
+        state.sessionDetailMap.value.get(sessionId)!,
+        ++accessSequence
+      );
       await persistInterruptedGenerationRepair(index, detail);
       logger.info("会话详情按需加载完成", { sessionId });
     }
@@ -1071,6 +1114,7 @@ export function createSessionLifecycleManager(
         await sessionManager.updateCurrentSessionId(
           sessionId === newSessionDraft.value?.index.id ? null : sessionId
         );
+        await pruneSessionDetails();
         logger.info("切换会话", { sessionId, sessionName: index.name });
       }
     );

@@ -559,6 +559,28 @@ export function useChatStorageSeparated() {
       await queues.get(id);
       await flushPending(id);
     },
+    releaseIfSaved: async (
+      index: ChatSessionIndex,
+      detail: ChatSessionDetail,
+      release: () => void
+    ) => {
+      // A failed or uncertain write keeps its editor available for export/retry.
+      if (queues.has(index.id) || pending.has(index.id)) return;
+      const revision = contentBaseline(index, detail);
+      if (revision === null) return;
+      const draft = runtimeDraft(index, detail);
+      const serialized = key(draft);
+      const hash = await contentKey(draft);
+      if (
+        queues.has(index.id) ||
+        pending.has(index.id) ||
+        baselines.get(`${index.id}:${revision}`) !== hash ||
+        serialized !== key(runtimeDraft(index, detail))
+      )
+        return;
+      sessionViews.remember(detail);
+      release();
+    },
     flushAll: async () => {
       await Promise.all([...queues.values()]);
     },

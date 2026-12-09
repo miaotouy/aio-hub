@@ -325,6 +325,8 @@ export function createSessionGenerationManager(
     regenerateFromNode,
     reparseNodeTools,
     recoverSubmissions: () => outbox.recover(),
+    hasSessionWork: (id: string) =>
+      completions.has(id) || outbox.hasSessionWork(id),
     async regenerateLastMessage() {
       const { detail } = managers.access.resolveSessionContext();
       if (detail.nodes[detail.activeLeafId]?.role === "assistant")

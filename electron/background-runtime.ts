@@ -16,6 +16,7 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { TRANSCRIPTION_METHODS } from "../src/shared/transcription/runtime";
+import { TOOL_HISTORY_METHOD } from "../src/shared/runtime/tool-history";
 import { PLUGIN_MANAGEMENT_METHODS } from "../src/shared/runtime/plugins";
 import { STARTUP_METHODS } from "../src/shared/runtime/startup";
 import { VCP_EMOTICON_METHODS } from "../src/shared/vcp/emoticons";
@@ -783,6 +784,7 @@ export class BackgroundRuntime {
         ...CHAT_SETTINGS_METHODS,
         ...RECALL_WORKSPACE_METHODS,
         ...WORLDBOOK_METHODS,
+        TOOL_HISTORY_METHOD,
         ...CHAT_TOKEN_METHODS,
         ...CHAT_ATTACHMENT_TEXT_METHODS,
         ...CHAT_COMPRESSION_METHODS,

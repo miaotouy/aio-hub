@@ -64,6 +64,8 @@ Electron 每窗口/文档串行处理截图与 OCR，全应用最多同时执行
 
 ## 2. 架构设计
 
+历史记录通过 `toolHistory.call` 交给共享后台 `ToolHistoryRepository`，沿用 `smart-ocr/history-index.json` 与 `history/{id}.json`。同一索引队列串行维护多个窗口的写入和删除，已有索引读取失败时停止修改。详情与索引各自原子替换，删除先发布索引，再清理详情；同一图片还有其他 OCR 历史时保留资产来源，最后一条记录删除后再释放。清理失败记录到后台日志，已接受的索引变更继续有效。
+
 Smart OCR 采用"页面工具 + 平台能力层"的混合架构。核心 OCR 能力集中在 [`platform/`](src/tools/smart-ocr/platform/) 目录下，作为对内对外可复用的 OCR 域能力层；UI 和状态管理保留在页面层。重构历史见 [`docs/Plan/`](docs/Plan/)。
 
 ```

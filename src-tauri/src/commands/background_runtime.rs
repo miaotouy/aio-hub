@@ -850,6 +850,7 @@ pub async fn background_runtime_call(
             | "worldbooks.list"
             | "worldbooks.read"
             | "worldbooks.write"
+            | "toolHistory.call"
             | "chat.readSettings"
             | "chat.saveSettings"
             | "chat.readPipelineSettings"

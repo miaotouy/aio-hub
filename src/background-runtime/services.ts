@@ -4,6 +4,11 @@ import os from "node:os";
 import { version } from "../../package.json";
 import { assetPath } from "./host/asset-path";
 import { JsonDocumentError } from "../backend/storage/json-document";
+import { ToolHistoryRepository } from "../backend/history/repository";
+import {
+  TOOL_HISTORY_METHOD,
+  type HistoryModule,
+} from "../shared/runtime/tool-history";
 import { TranscriptionRuntime } from "../backend/transcription/runtime";
 import {
   TRANSCRIPTION_METHODS,
@@ -160,6 +165,7 @@ export class BackgroundRuntimeServices {
   readonly callLogs?: CallLogService;
   readonly tasks?: ChannelTaskRuntime;
   private probeDrafts = new ChannelProbeDrafts();
+  private histories?: Record<HistoryModule, ToolHistoryRepository>;
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
   private stopping?: Promise<void>;
   constructor(
@@ -195,6 +201,25 @@ export class BackgroundRuntimeServices {
     if (root) {
       if (context?.ownedAssets) {
         this.assets = new AssetRuntime(root, context.ownedAssets);
+        const history = (module: HistoryModule) =>
+          new ToolHistoryRepository(
+            root,
+            module,
+            (assetId, sourceModule) =>
+              this.assets!.run("remove_asset_source", {
+                assetId,
+                sourceModule,
+              }),
+            (assetId, sourceModule) =>
+              this.assets!.run("add_asset_source", {
+                assetId,
+                origin: { type: "local", source: "", sourceModule },
+              })
+          );
+        this.histories = {
+          "smart-ocr": history("smart-ocr"),
+          "color-picker": history("color-picker"),
+        };
         context = { ...context, ...this.assets.contextCapabilities() };
         if (context.recallBackup) {
           const { port, appVersion, emit } = context.recallBackup;
@@ -465,6 +490,12 @@ export class BackgroundRuntimeServices {
         );
       }
       if (this.assets) {
+        // History writes acquire their own queue before accessing assets.
+        for (const history of Object.values(this.histories!))
+          this.backend.repositoryArchives.registerFileScope(
+            (action, mode) => history.archiveScope(action, mode === "restore"),
+            (paths) => history.validateArchive(paths)
+          );
         const manager = this.assets.manager;
         this.backend.repositoryArchives.registerFileScope(
           (action) => manager.archiveScope(action),
@@ -702,6 +733,35 @@ export class BackgroundRuntimeServices {
   ): Promise<BackgroundJsRuntimeResponse> {
     if (request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
       return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (request.method === TOOL_HISTORY_METHOD) {
+      const module = (request.payload as { module?: unknown } | null)?.module;
+      const history =
+        module === "smart-ocr" || module === "color-picker"
+          ? this.histories?.[module]
+          : undefined;
+      if (!history)
+        return this.failure(
+          request,
+          "HISTORY_UNAVAILABLE",
+          "历史记录后台尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await history.call(request.payload),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ToolRuntimeError ? error.code : "HISTORY_FAILED",
+          error instanceof ToolRuntimeError
+            ? error.message
+            : "历史记录无法读取或保存，请检查文件和目录权限后重试"
+        );
+      }
+    }
     if (
       (INTERNAL_INSPECTOR_METHODS as readonly string[]).includes(request.method)
     ) {
@@ -1765,6 +1825,9 @@ export class BackgroundRuntimeServices {
       this.phpFormatter?.stop();
       // Release held archive file scopes before draining operations queued behind their asset owner.
       await this.backend?.repositoryArchives.shutdown();
+      await Promise.all(
+        Object.values(this.histories ?? {}).map((history) => history.shutdown())
+      );
       await this.recallBackups?.shutdown();
       this.probeDrafts.clear();
       await this.http?.shutdown();

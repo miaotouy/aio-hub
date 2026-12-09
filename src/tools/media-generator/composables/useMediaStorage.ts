@@ -121,6 +121,20 @@ const generationConfigManager = createConfigManager<MediaGenerationConfig>({
  * 媒体生成器存储 Composable
  */
 export function useMediaStorage() {
+  // Keep compact fingerprints rather than another copy of every loaded session.
+  const savedHashes = new Map<string, string>();
+  async function rememberContent(
+    path: string,
+    content: string
+  ): Promise<string> {
+    const { calculateHash } = await import("@/utils/hash");
+    const hash = await calculateHash(content);
+    savedHashes.delete(path);
+    savedHashes.set(path, hash);
+    if (savedHashes.size > 128)
+      savedHashes.delete(savedHashes.keys().next().value!);
+    return hash;
+  }
   /**
    * 获取会话文件路径
    */
@@ -177,6 +191,7 @@ export function useMediaStorage() {
 
       const content = await readTextFile(sessionPath);
       const session: GenerationSession = JSON.parse(content);
+      await rememberContent(sessionPath, content);
       visitSessionMessageNodes(session, normalizeMessageNodeContent);
       session.messages?.forEach(normalizeMessageNodeContent);
       return session;
@@ -227,25 +242,19 @@ export function useMediaStorage() {
       const sessionPath = await getSessionPath(session.id);
 
       const newContent = JSON.stringify(session, null, 2);
-
-      // 如果不是强制写入，先检查内容是否真的改变了
-      if (!forceWrite) {
-        const fileExists = await exists(sessionPath);
-        if (fileExists) {
-          try {
-            const oldContent = await readTextFile(sessionPath);
-            if (oldContent === newContent) {
-              return;
-            }
-          } catch (readError) {
-            logger.warn("读取现有会话文件失败，继续写入", {
-              sessionId: session.id,
-            });
-          }
-        }
-      }
-
+      const { calculateHash } = await import("@/utils/hash");
+      const hash = await calculateHash(newContent);
+      if (
+        !forceWrite &&
+        savedHashes.get(sessionPath) === hash &&
+        (await exists(sessionPath))
+      )
+        return;
       await writeTextFile(sessionPath, newContent);
+      savedHashes.delete(sessionPath);
+      savedHashes.set(sessionPath, hash);
+      if (savedHashes.size > 128)
+        savedHashes.delete(savedHashes.keys().next().value!);
 
       logger.debug("生成会话保存成功", {
         sessionId: session.id,
@@ -455,6 +464,7 @@ export function useMediaStorage() {
       if (await exists(sessionPath)) {
         await remove(sessionPath);
       }
+      savedHashes.delete(sessionPath);
 
       const index = await loadIndex();
       index.sessions = index.sessions.filter((item) => item.id !== sessionId);

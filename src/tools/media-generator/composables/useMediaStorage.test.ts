@@ -4,6 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   scanFails: false,
+  reads: 0,
+  writes: 0,
+  writeFails: false,
 }));
 vi.mock("@/platform/core/env", () => ({ hasNativeRuntimeMarker: () => true }));
 vi.mock("@/utils/appPath", () => ({ getAppConfigDir: async () => "C:/audit" }));
@@ -21,10 +24,13 @@ vi.mock("@/platform/native/fs", () => ({
     disk.files.has(path) || !path.endsWith(".json"),
   mkdir: async () => {},
   readTextFile: async (path: string) => {
+    disk.reads++;
     if (!disk.files.has(path)) throw Error("missing");
     return disk.files.get(path)!;
   },
   writeTextFile: async (path: string, content: string) => {
+    if (disk.writeFails) throw Error("write failed");
+    disk.writes++;
     disk.files.set(path, content);
   },
   readDir: async () => {
@@ -59,6 +65,27 @@ import type { GenerationSession } from "../types";
 beforeEach(() => {
   disk.files.clear();
   disk.scanFails = false;
+  disk.reads = disk.writes = 0;
+  disk.writeFails = false;
+});
+it("skips unchanged saves without reading the file and retries failed writes", async () => {
+  const storage = useMediaStorage();
+  const session = {
+    id: "s1",
+    nodes: {},
+    inputPrompt: "first",
+  } as unknown as GenerationSession;
+  await storage.saveSession(session);
+  await storage.saveSession(session);
+  expect(disk.writes).toBe(1);
+  expect(disk.reads).toBe(0);
+  session.inputPrompt = "second";
+  disk.writeFails = true;
+  await expect(storage.saveSession(session)).rejects.toThrow("write failed");
+  disk.writeFails = false;
+  await storage.saveSession(session);
+  expect(disk.writes).toBe(2);
+  expect(disk.reads).toBe(0);
 });
 it("preserves input attachments through lazy load and subsequent persistence", async () => {
   const session = {

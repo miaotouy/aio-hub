@@ -57,6 +57,9 @@
             <template #content>
               <div class="tile-tooltip">
                 <strong>{{ tile.name }}</strong>
+                <span v-if="tile.estimated">{{
+                  tile.category === "tools" ? "分摊估算" : "含附件估算"
+                }}</span>
                 <span v-if="tile.name !== tile.groupName">{{
                   tile.groupName
                 }}</span>
@@ -141,59 +144,12 @@
         <span>详细统计</span><span class="detail-hint">精确数值</span
         ><ChevronDown :size="14" />
       </summary>
-      <div class="stats-table-wrap">
-        <table class="stats-table">
-          <thead>
-            <tr>
-              <th scope="col">来源</th>
-              <th scope="col">Token</th>
-              <th scope="col">字符</th>
-              <th scope="col">
-                {{ effectiveMode === "token" ? "Token" : "字符" }}占比
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="group in groups"
-              :key="group.id"
-              :class="`category-${group.category}`"
-            >
-              <th scope="row">
-                <span class="stats-label"
-                  ><span class="color-indicator" aria-hidden="true"></span
-                  >{{ group.name
-                  }}<span
-                    v-if="group.estimated && group.tokens !== undefined"
-                    class="estimate-label"
-                    >估算</span
-                  ></span
-                >
-              </th>
-              <td>{{ group.tokens?.toLocaleString() ?? "未统计" }}</td>
-              <td>{{ group.chars?.toLocaleString() ?? "未统计" }}</td>
-              <td>
-                {{ group.value >= 0 ? `${percentage(group.value)}%` : "减少" }}
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row">总计</th>
-              <td>
-                {{
-                  contextData.statistics.totalTokenCount?.toLocaleString() ??
-                  "未统计"
-                }}
-              </td>
-              <td>
-                {{ contextData.statistics.totalCharCount.toLocaleString() }}
-              </td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+      <ContextStatsTable
+        :groups="groups"
+        :mode="effectiveMode"
+        :chart-total="chartTotal"
+        :statistics="contextData.statistics"
+      />
     </details>
   </div>
 </template>
@@ -201,6 +157,7 @@
 <script setup lang="ts">
 import { computed, ref, toRef } from "vue";
 import { ChevronDown } from "lucide-vue-next";
+import ContextStatsTable from "./ContextStatsTable.vue";
 import {
   useContextChart,
   type ChartMode,
@@ -513,46 +470,6 @@ const compactNumber = (value: number) => numberFormatter.format(value);
 }
 .stats-detail[open] summary svg {
   transform: rotate(180deg);
-}
-.stats-table-wrap {
-  padding: 0 18px 12px;
-  overflow-x: auto;
-}
-.stats-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.stats-table th,
-.stats-table td {
-  padding: 11px 10px;
-  text-align: right;
-  font-weight: 400;
-}
-.stats-table th:first-child {
-  text-align: left;
-  padding-left: 0;
-}
-.stats-table th:last-child,
-.stats-table td:last-child {
-  padding-right: 0;
-}
-.stats-table thead {
-  color: var(--el-text-color-secondary);
-}
-.stats-table tbody,
-.stats-table tfoot {
-  border-top: 1px solid var(--el-border-color-light);
-}
-.stats-table tfoot th,
-.stats-table tfoot td {
-  font-weight: 600;
-}
-.estimate-label {
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
 }
 @media (max-width: 700px) {
   .analysis-chart-view {

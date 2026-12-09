@@ -8,6 +8,14 @@ export type NativeToolDeclaration = NonNullable<
   LlmRequestOptions["tools"]
 >[number];
 
+/** Display identity kept outside the provider-facing declaration JSON. */
+export interface NativeToolMethodSource {
+  name: string;
+  toolId: string;
+  toolName: string;
+  methodName: string;
+}
+
 export function nativeFunctionName(
   toolId: string,
   method: string,

@@ -16,6 +16,7 @@ import {
 } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
+import { apportionToolTokens } from "./context-utils/tool-preview-counts";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { resolveChatToolPlan } from "./execution/tool-plan";
 import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
@@ -292,12 +293,47 @@ export class ChatContextRuntime {
       const declarationTokens = declarationText
         ? await scope.tokens.calculateMessageTokens(declarationText, modelId)
         : undefined;
+      // Detailed tokenization belongs to the analyzer; input-budget previews keep
+      // their single aggregate calculation. Totals use the same send-budget input.
+      const methodSources = new Map(
+        toolPlan.native?.methodSources?.map((item) => [item.name, item])
+      );
+      const toolDetails =
+        !statistics && declarations.length
+          ? await Promise.all(
+              declarations.map(async (declaration, index) => {
+                const text = JSON.stringify(declaration);
+                const tokens = await scope!.tokens.calculateMessageTokens(
+                  text,
+                  modelId
+                );
+                return {
+                  ...methodSources.get(declaration.function.name),
+                  name: declaration.function.name,
+                  // Own the following comma, or both brackets for the last entry.
+                  charCount:
+                    text.length + (index === declarations.length - 1 ? 2 : 1),
+                  tokenCount: tokens.count,
+                };
+              })
+            )
+          : undefined;
+      if (toolDetails && declarationTokens) {
+        const allocated = apportionToolTokens(
+          toolDetails.map((item) => item.tokenCount),
+          declarationTokens.count
+        );
+        toolDetails.forEach((item, index) => {
+          item.tokenCount = allocated[index];
+        });
+      }
       signal.throwIfAborted();
       return {
         ...preview,
         processorIds: scope.processorIds,
         ...(!statistics && {
           toolDelivery: toolPlan.delivery,
+          nativeToolDetails: toolDetails,
           ...((toolPlan.native || toolPlan.delivery.hostedVcpCalls) && {
             nativeToolDeclarations: toolPlan.native?.declarations,
             nativeRequestMessages: context.messages.flatMap(

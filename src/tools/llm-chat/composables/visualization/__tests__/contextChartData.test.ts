@@ -47,6 +47,61 @@ function fixture(): ContextPreviewData {
 }
 
 describe("context chart data", () => {
+  it("subdivides tools and individual history messages while preserving both units and content", () => {
+    const data = fixture();
+    data.nativeToolDeclarations = ["read", "write"].map((name) => ({
+      type: "function" as const,
+      function: {
+        name,
+        description: `${name}文件`,
+        parameters: { type: "object", properties: {} },
+      },
+    }));
+    data.nativeToolDetails = [
+      { name: "read", tokenCount: 6, charCount: 18 },
+      { name: "write", tokenCount: 4, charCount: 12 },
+    ];
+    data.chatHistory = [
+      {
+        role: "user",
+        content: "问题正文",
+        tokenCount: 20,
+        charCount: 30,
+        nodeId: "u",
+        index: 0,
+        source: "session_history",
+      },
+      {
+        role: "assistant",
+        content: "回复正文",
+        tokenCount: 30,
+        charCount: 50,
+        nodeId: "a",
+        index: 1,
+        source: "session_history",
+      },
+    ];
+    for (const mode of ["token", "char"] as const) {
+      const groups = buildContextChartGroups(data, mode);
+      for (const category of ["tools", "history"] as const) {
+        const group = groups.find((group) => group.category === category)!;
+        expect(group.children).toHaveLength(2);
+        expect(group.children!.reduce((sum, item) => sum + item.value, 0)).toBe(
+          group.value
+        );
+      }
+      const history = groups.find((group) => group.category === "history")!;
+      expect(
+        history.details?.map((item) => [item.tokens, item.chars, item.content])
+      ).toEqual([
+        [20, 30, "问题正文"],
+        [30, 50, "回复正文"],
+      ]);
+      expect(
+        groups.find((group) => group.category === "tools")!.details![0]
+      ).toMatchObject({ estimated: true, tokens: 6, chars: 18 });
+    }
+  });
   it.each([
     [1045, 220],
     [559, 220],
@@ -141,6 +196,8 @@ describe("context chart data", () => {
     );
     expect(group?.value).toBe(40);
     expect(group?.children).toBeUndefined();
+    expect(group?.details).toHaveLength(2);
+    expect(group?.details?.[1].tokens).toBeUndefined();
     expect(
       buildContextChartGroups(data, "char").find(
         (item) => item.category === "preset"

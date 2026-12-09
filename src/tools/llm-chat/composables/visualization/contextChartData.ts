@@ -11,8 +11,18 @@ export interface ContextChartItem {
   name: string;
   category: ContextChartCategory;
   value: number;
+  tokens?: number;
+  chars?: number;
+  estimated?: boolean;
+  content?: string;
+  attachments?: Array<{
+    name: string;
+    tokenCount?: number;
+    isEstimated: boolean;
+  }>;
   children?: ContextChartItem[];
   members?: ContextChartItem[];
+  details?: ContextChartItem[];
 }
 export interface ContextChartGroup extends ContextChartItem {
   tokens?: number;
@@ -32,7 +42,13 @@ export function buildContextChartGroups(
     tokens?: number;
     chars?: number;
     estimated?: boolean;
-    items?: Array<{ name: string; tokenCount?: number; charCount: number }>;
+    items?: Array<{
+      name: string;
+      tokenCount?: number;
+      charCount: number;
+      content?: string;
+      attachments?: ContextChartItem["attachments"];
+    }>;
   }> = [
     {
       category: "preset",
@@ -60,12 +76,30 @@ export function buildContextChartGroups(
       tokens: stats.nativeToolTokenCount,
       chars: stats.nativeToolCharCount,
       estimated: stats.nativeToolTokenIsEstimated,
+      items: data.nativeToolDetails?.map((item) => {
+        const declaration = data.nativeToolDeclarations?.find(
+          (entry) => entry.function.name === item.name
+        );
+        return {
+          ...item,
+          name: declaration?.function.description?.split("\n")[0] || item.name,
+          content: declaration
+            ? `${item.name}\n\n${declaration.function.description || ""}\n\n参数定义\n${JSON.stringify(declaration.function.parameters ?? {}, null, 2)}`
+            : item.name,
+        };
+      }),
     },
     {
       category: "history",
       name: "会话历史",
       tokens: stats.chatHistoryTokenCount,
       chars: stats.chatHistoryCharCount,
+      items: data.chatHistory.map((message, index) => ({
+        ...message,
+        name: `第 ${index + 1} 条 · ${message.role === "user" ? "用户" : "助手"}${
+          message.isCompressionNode ? " · 压缩摘要" : ""
+        }`,
+      })),
     },
     {
       category: "processing",
@@ -77,21 +111,32 @@ export function buildContextChartGroups(
   return definitions
     .map(({ items, ...group }) => {
       const value = (mode === "token" ? group.tokens : group.chars) ?? 0;
-      const children = items
-        ?.map((item, index) => ({
-          id: `${group.category}-${index}`,
-          name: item.name,
-          category: group.category,
-          value: (mode === "token" ? item.tokenCount : item.charCount) ?? 0,
-        }))
-        .filter((item) => item.value > 0);
+      const details = items?.map((item, index) => ({
+        id: `${group.category}-${index}`,
+        name: item.name,
+        category: group.category,
+        value: (mode === "token" ? item.tokenCount : item.charCount) ?? 0,
+        tokens: item.tokenCount,
+        chars: item.charCount,
+        estimated:
+          group.estimated ||
+          item.attachments?.some((attachment) => attachment.isEstimated),
+        content: item.content,
+        attachments: item.attachments,
+      }));
+      const children = details?.filter((item) => item.value > 0);
+      const complete = items?.every((item) =>
+        mode === "token" ? item.tokenCount !== undefined : true
+      );
       return {
         ...group,
         id: group.category,
         value,
+        details: details?.length ? details : undefined,
         children:
+          complete &&
           children &&
-          children.length > 1 &&
+          children.length > 0 &&
           children.reduce((sum, item) => sum + item.value, 0) === value
             ? children
             : undefined,

@@ -100,12 +100,17 @@
       <NativeToolDeclarations
         :declarations="contextData.nativeToolDeclarations"
         :token-count="contextData.statistics.nativeToolTokenCount"
+        :details="contextData.nativeToolDetails"
+        :default-expanded="false"
         title="本轮原生工具投递"
-      />
-      <p class="tool-token-note">
-        工具声明已计入总
-        Token。按声明内容本地估算，服务端协议开销以实际用量为准。
-      </p>
+      >
+        <template #footer>
+          <p class="tool-token-note">
+            工具声明已计入总 Token。逐项 Token
+            按本地分词结果分摊整体估算，字符数包含声明封装；服务端用量以实际返回为准。
+          </p>
+        </template>
+      </NativeToolDeclarations>
     </InfoCard>
     <!-- 统计信息 -->
     <InfoCard class="stats-card">

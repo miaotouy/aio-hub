@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import {
   createNativeToolDeclaration,
   nativeFunctionName,
+  type NativeToolMethodSource,
 } from "../../../shared/tool-calling/native-declarations";
 import type {
   LlmMessage,
@@ -26,6 +27,7 @@ type NativeDefinitions = NonNullable<LlmRequestOptions["tools"]>;
 export interface NativeToolPlan {
   adapterId: NonNullable<LlmRequestOptions["managedNativeTools"]>;
   declarations: NativeDefinitions;
+  methodSources?: NativeToolMethodSource[];
   parseCalls(calls: readonly NativeCall[]): ParsedToolRequest[];
 }
 
@@ -50,11 +52,18 @@ export function createNativeToolPlan(
     { toolId: string; label: string; method: MethodMetadata }
   >();
   const declarations: NativeDefinitions = [];
+  const methodSources: NativeToolMethodSource[] = [];
   for (const tool of definitions) {
     for (const method of tool.methods) {
       const name = functionName(tool.toolId, method.name);
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
       targets.set(name, { toolId: tool.toolId, label, method });
+      methodSources.push({
+        name,
+        toolId: tool.toolId,
+        toolName: tool.toolName,
+        methodName: method.displayName || method.name,
+      });
       declarations.push(
         createNativeToolDeclaration(tool, method, name, adapterId)
       );
@@ -63,6 +72,7 @@ export function createNativeToolPlan(
   return {
     adapterId,
     declarations,
+    methodSources,
     parseCalls(calls) {
       const ids = new Set<string>();
       return calls.map((call) => {

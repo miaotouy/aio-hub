@@ -211,6 +211,15 @@ export interface ContextPreviewData {
   toolDelivery?: import("./tool-delivery").ChatToolDelivery;
   presetConditionSkips?: import("./tool-delivery").PresetConditionSkip[];
   nativeToolDeclarations?: import("../../llm-apis/types").LlmRequestOptions["tools"];
+  /** Per-method local estimates, apportioned to the authoritative declaration total. */
+  nativeToolDetails?: Array<{
+    name: string;
+    toolId?: string;
+    toolName?: string;
+    methodName?: string;
+    charCount: number;
+    tokenCount: number;
+  }>;
   /** Normalized native request messages, including call/result history groups. */
   nativeRequestMessages?: import("../../llm-apis/types").LlmMessage[];
   /** 预设消息部分（包含 system/user/assistant 等所有预设） */

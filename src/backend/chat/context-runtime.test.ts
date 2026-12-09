@@ -2125,6 +2125,19 @@ it("counts native tool declarations in full and lightweight previews and preserv
         },
         invoke: () => "fixture",
       },
+      {
+        metadata: {
+          name: "write",
+          agentCallable: true,
+          returnType: "string",
+          description: "Write a file with the provided content",
+          parameters: [
+            { name: "path", type: "string", required: true },
+            { name: "content", type: "string", required: true },
+          ],
+        },
+        invoke: () => "written",
+      },
     ],
   });
   const config = await runtime.configuration!.load();
@@ -2169,7 +2182,36 @@ it("counts native tool declarations in full and lightweight previews and preserv
   const full = await preview();
   const light = await preview({ purpose: "statistics" });
   expect(light.statistics).toEqual(full.statistics);
-  expect(full.nativeToolDeclarations).toHaveLength(1);
+  expect(full.nativeToolDeclarations).toHaveLength(2);
+  expect(light.nativeToolDetails).toBeUndefined();
+  expect(full.nativeToolDetails).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        toolId: "tool-preview-fixture",
+        toolName: "Tool preview fixture",
+        methodName: "read",
+      }),
+      expect.objectContaining({
+        toolId: "tool-preview-fixture",
+        toolName: "Tool preview fixture",
+        methodName: "write",
+      }),
+    ])
+  );
+  expect(full.nativeToolDetails?.map((item) => item.name)).toEqual(
+    full.nativeToolDeclarations!.map((item) => item.function.name)
+  );
+  expect(
+    full.nativeToolDetails!.every(
+      (item) => Number.isInteger(item.tokenCount) && item.tokenCount > 0
+    )
+  ).toBe(true);
+  expect(
+    full.nativeToolDetails!.reduce((sum, item) => sum + item.tokenCount, 0)
+  ).toBe(full.statistics.nativeToolTokenCount);
+  expect(
+    full.nativeToolDetails!.reduce((sum, item) => sum + item.charCount, 0)
+  ).toBe(full.statistics.nativeToolCharCount);
   const description = full.nativeToolDeclarations![0].function.description!;
   expect(description).toContain("Edited module instructions");
   expect(description).toContain("Edited read instructions");
@@ -2181,7 +2223,10 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
   await saveAgent({
     ...nativeConfig,
-    methodToggles: { "tool-preview-fixture_read": false },
+    methodToggles: {
+      "tool-preview-fixture_read": false,
+      "tool-preview-fixture_write": false,
+    },
   });
   const empty = await preview();
   expect(empty.nativeToolDeclarations).toEqual([]);

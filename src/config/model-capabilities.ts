@@ -45,15 +45,22 @@ import {
   ListChecks,
 } from "lucide-vue-next";
 import { EmbeddingIcon } from "@aiohub/tool-icons";
+import type { ModelCapabilities } from "@/types/llm-profiles";
+
+type BooleanCapabilityKey = {
+  [Key in keyof ModelCapabilities]-?: NonNullable<
+    ModelCapabilities[Key]
+  > extends boolean
+    ? Key
+    : never;
+}[keyof ModelCapabilities];
 
 /**
  * 能力配置项
  */
 export interface CapabilityConfig {
   /** 能力键名（对应 LlmModelInfo.capabilities 中的字段） */
-  key: keyof NonNullable<
-    import("../types/llm-profiles").LlmModelInfo["capabilities"]
-  >;
+  key: BooleanCapabilityKey;
   /** 显示标签 */
   label: string;
   /** 能力描述 */

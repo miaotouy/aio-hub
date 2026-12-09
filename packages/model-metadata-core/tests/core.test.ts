@@ -280,6 +280,83 @@ describe("built-in catalog auto-update", () => {
 });
 
 describe("shared model metadata materialization", () => {
+  it("fills blank metadata and legacy empty effort options while preserving explicit capability choices", () => {
+    const source = {
+      id: "reasoning-model",
+      group: "",
+      icon: "  ",
+      description: "",
+      tokenizerProfileId: "",
+      capabilities: {
+        thinking: true,
+        thinkingConfigType: "effort",
+        reasoningEffortOptions: [] as string[],
+        vision: false,
+        maxImageDimension: 0,
+      },
+      mediaGenParams: {},
+    };
+    const properties = {
+      group: "Gemini",
+      icon: "gemini.svg",
+      description: "Reasoning model",
+      tokenizer: "gemini",
+      capabilities: {
+        thinkingConfigType: "effort",
+        reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
+        vision: true,
+        maxImageDimension: 8192,
+      },
+      mediaGenParams: { seed: { supported: true } },
+    };
+    const { model, changes, binding } = materializeModelMetadata(
+      source,
+      properties
+    );
+    expect(model).toMatchObject({
+      group: properties.group,
+      icon: properties.icon,
+      description: properties.description,
+      tokenizerProfileId: properties.tokenizer,
+      capabilities: {
+        ...source.capabilities,
+        reasoningEffortOptions: properties.capabilities.reasoningEffortOptions,
+      },
+      mediaGenParams: properties.mediaGenParams,
+    });
+    expect(binding.managedPaths).toContain(
+      "capabilities.reasoningEffortOptions"
+    );
+    expect(changes).toContainEqual({
+      path: "capabilities.reasoningEffortOptions",
+      previous: [],
+      next: properties.capabilities.reasoningEffortOptions,
+    });
+    expect(model.capabilities.reasoningEffortOptions).not.toBe(
+      properties.capabilities.reasoningEffortOptions
+    );
+    expect(source.capabilities.reasoningEffortOptions).toEqual([]);
+    expect(materializeModelMetadata(model, properties).changes).toEqual([]);
+
+    const customized = {
+      ...source,
+      capabilities: {
+        ...source.capabilities,
+        reasoningEffortOptions: ["custom"],
+      },
+      mediaGenParams: { seed: { supported: false } },
+    };
+    expect(
+      materializeModelMetadata(customized, properties).model
+    ).toMatchObject({
+      capabilities: customized.capabilities,
+      mediaGenParams: customized.mediaGenParams,
+    });
+    expect(
+      materializeModelMetadata(source, properties, { mode: "manual" }).model
+    ).toEqual(source);
+  });
+
   it("materializes ordered protocol preferences, refreshes managed operations and respects cleared user choices", () => {
     const properties = {
       protocolPreferences: {

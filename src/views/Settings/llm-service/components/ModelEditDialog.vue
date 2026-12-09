@@ -57,21 +57,12 @@ const emit = defineEmits<{
   (e: "save", model: LlmModelInfo): void;
 }>();
 
-// 根据 MODEL_CAPABILITIES 动态生成一个所有功能都为 false 的对象
-const createDefaultCapabilities = () => {
-  const capabilities: Record<string, boolean> = {};
-  for (const cap of MODEL_CAPABILITIES) {
-    capabilities[cap.key] = false;
-  }
-  return capabilities as Required<LlmModelInfo>["capabilities"];
-};
-
 // 内部表单状态
 const modelEditForm = ref<LlmModelInfo>({
   id: "",
   name: "",
   group: "",
-  capabilities: createDefaultCapabilities(),
+  capabilities: {},
   tokenLimits: {},
   pricing: {},
 });
@@ -152,11 +143,7 @@ watch(
 
       modelEditForm.value = {
         ...newModel,
-        capabilities: {
-          ...createDefaultCapabilities(),
-          reasoningEffortOptions: [],
-          ...newModel.capabilities,
-        },
+        capabilities: { ...newModel.capabilities },
         tokenLimits: newModel.tokenLimits || {},
         pricing: newModel.pricing || {},
         customParameters: newModel.customParameters || {},
@@ -174,10 +161,7 @@ watch(
         id: "",
         name: "",
         group: "",
-        capabilities: {
-          ...createDefaultCapabilities(),
-          reasoningEffortOptions: [],
-        },
+        capabilities: {},
         tokenLimits: {},
         pricing: {},
         customParameters: {},
@@ -419,10 +403,7 @@ const applyOutputPreset = (value: number) => {
 
 const ensureModelCapabilities = () => {
   if (!modelEditForm.value.capabilities) {
-    modelEditForm.value.capabilities = {
-      ...createDefaultCapabilities(),
-      reasoningEffortOptions: [],
-    };
+    modelEditForm.value.capabilities = {};
   }
   return modelEditForm.value.capabilities;
 };
@@ -640,7 +621,12 @@ const customParametersJsonString = computed({
               class="capability-item"
             >
               <el-switch
-                v-model="modelEditForm.capabilities![capability.key]"
+                :model-value="
+                  modelEditForm.capabilities?.[capability.key] ?? false
+                "
+                @update:model-value="
+                  ensureModelCapabilities()[capability.key] = Boolean($event)
+                "
                 size="small"
               />
               <el-icon

@@ -9,9 +9,25 @@ import type { LlmModelInfo } from "@/types/llm-profiles";
 vi.mock("@/composables/useThemeAppearance", () => ({
   useThemeAppearance: () => ({ appearanceSettings: ref({}) }),
 }));
-vi.mock("@/composables/useModelMetadata", () => ({
-  useModelMetadata: () => ({ materializeModel: vi.fn() }),
-}));
+vi.mock("@/composables/useModelMetadata", async () => {
+  const { materializeModelMetadata } =
+    await import("@aiohub/model-metadata-core");
+  const { DEFAULT_METADATA_RULES, getMatchedModelProperties } =
+    await import("@/config/model-metadata");
+  return {
+    useModelMetadata: () => ({
+      materializeModel: (model: LlmModelInfo) =>
+        materializeModelMetadata(
+          model,
+          getMatchedModelProperties(
+            DEFAULT_METADATA_RULES,
+            model.id,
+            model.provider
+          )
+        ),
+    }),
+  };
+});
 vi.mock("@/config/preset-icons", () => ({
   PRESET_ICONS: [{ name: "OpenAI", path: "/icons/openai.svg" }],
 }));
@@ -47,6 +63,7 @@ function mountDialog(
         BaseDialog: false,
         ElInput: false,
         ElButton: false,
+        ElSwitch: false,
         ElCollapse: false,
         ElCollapseItem: false,
         IconPresetSelector: false,
@@ -131,6 +148,33 @@ describe("ModelEditDialog icon presets", () => {
 
 // Protect progressive disclosure and the save contract for hidden, pre-existing settings.
 describe("ModelEditDialog advanced settings", () => {
+  it.each([
+    { label: "missing", reasoningEffortOptions: undefined },
+    { label: "empty", reasoningEffortOptions: [] as string[] },
+  ])(
+    "applies and saves Gemini effort options from metadata when the initial list is $label",
+    async ({ reasoningEffortOptions }) => {
+      const wrapper = mountDialog({
+        id: "gemini-4-hydrogen",
+        name: "Gemini 4 hydrogen",
+        group: "",
+        capabilities: { toolUse: false, reasoningEffortOptions },
+      });
+      await buttonWithText(wrapper, "应用预设").trigger("click");
+      await buttonWithText(wrapper, "确定").trigger("click");
+      expect(wrapper.emitted("save")?.[0]?.[0]).toMatchObject({
+        group: "Gemini 4",
+        capabilities: {
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
+          toolUse: false,
+          vision: true,
+        },
+      });
+    }
+  );
+
   const model: LlmModelInfo = {
     id: "gemini-embedding-2",
     name: "Gemini Embedding 2",

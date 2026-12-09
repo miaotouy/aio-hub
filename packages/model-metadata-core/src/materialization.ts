@@ -73,7 +73,11 @@ export interface MaterializeModelMetadataResult<
 }
 
 function hasValue(value: unknown): boolean {
-  return value !== undefined;
+  return (
+    value !== undefined &&
+    value !== null &&
+    (typeof value !== "string" || value.trim().length > 0)
+  );
 }
 
 function canManage(
@@ -226,12 +230,22 @@ export function materializeModelMetadata<
   }
 
   for (const [key, value] of Object.entries(properties.capabilities ?? {})) {
+    if (!hasValue(value)) continue;
     const path = `capabilities.${key}`;
     const previous = (
       model.capabilities as Record<string, unknown> | undefined
     )?.[key];
-    if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
-      if (previous !== value) changes.push({ path, previous, next: value });
+    const emptyEffortOptions =
+      key === "reasoningEffortOptions" &&
+      Array.isArray(previous) &&
+      previous.length === 0;
+    if (
+      !hasValue(previous) ||
+      emptyEffortOptions ||
+      canManage(sourceModel, path, mode)
+    ) {
+      if (!valuesEqual(previous, value))
+        changes.push({ path, previous, next: value });
       model.capabilities = {
         ...(model.capabilities as Record<string, unknown> | undefined),
         [key]: deepClone(value),
@@ -242,11 +256,15 @@ export function materializeModelMetadata<
 
   // Media parameters are a model-owned snapshot after first apply. They are
   // intentionally not refreshed from the global metadata catalog at runtime.
-  if (properties.mediaGenParams && !model.mediaGenParams) {
+  if (
+    properties.mediaGenParams &&
+    (!model.mediaGenParams || Object.keys(model.mediaGenParams).length === 0)
+  ) {
+    const previous = model.mediaGenParams;
     model.mediaGenParams = deepClone(properties.mediaGenParams);
     changes.push({
       path: "mediaGenParams",
-      previous: undefined,
+      previous,
       next: model.mediaGenParams,
     });
   }

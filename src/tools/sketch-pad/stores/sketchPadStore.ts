@@ -40,14 +40,24 @@ export const useSketchPadStore = defineStore("sketchPad", () => {
 
   /** 同步索引与实际目录状态 */
   async function syncIndex(): Promise<void> {
-    const index = await storage.syncIndex();
-    projects.value = index.projects;
+    await errorHandler.wrapAsync(
+      async () => {
+        const index = await storage.syncIndex();
+        projects.value = index.projects;
+      },
+      { userMessage: "同步画板项目失败，请检查索引文件后重试" }
+    );
   }
 
   /** 加载索引 */
   async function loadIndex(): Promise<void> {
-    const index = await storage.loadIndex();
-    projects.value = index.projects;
+    await errorHandler.wrapAsync(
+      async () => {
+        const index = await storage.loadIndex();
+        projects.value = index.projects;
+      },
+      { userMessage: "加载画板项目失败，请检查索引文件后重试" }
+    );
   }
 
   /** 删除项目 */
@@ -80,7 +90,8 @@ export const useSketchPadStore = defineStore("sketchPad", () => {
         // 注意：完整保存需要 canvases 和 stage，这里只更新 manifest
         // 实际的 manifest 写入由调用方在编辑器上下文中完成
         // 这里仅更新索引
-        await loadIndex();
+        const index = await storage.loadIndex();
+        projects.value = index.projects;
         return true;
       },
       { userMessage: "重命名项目失败" }

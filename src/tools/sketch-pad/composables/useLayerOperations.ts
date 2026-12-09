@@ -167,6 +167,7 @@ export function useLayerOperations(session: EditorSession) {
         lowerCtx.globalCompositeOperation = upperLayer.blendMode;
         lowerCtx.drawImage(upperCanvas, 0, 0);
         lowerCtx.restore();
+        actions.markRasterDirty(lowerLayer.id);
 
         // 删除上层
         actions.deleteLayer(upperLayer.id);
@@ -196,6 +197,7 @@ export function useLayerOperations(session: EditorSession) {
           lowerCtx.globalCompositeOperation = upperLayer.blendMode;
           lowerCtx.drawImage(img, 0, 0);
           lowerCtx.restore();
+          actions.markRasterDirty(lowerLayer.id);
 
           // 删除上层
           actions.deleteLayer(upperLayer.id);

@@ -83,15 +83,13 @@ export function useSketchStorage() {
       return { projects: [] };
     }
 
-    try {
-      const content = await readTextFile(indexPath);
-      const index = JSON.parse(content) as SketchIndex;
-      projects.value = index.projects;
-      return index;
-    } catch (error) {
-      logger.error("加载索引失败", error as Error);
-      return { projects: [] };
+    const content = await readTextFile(indexPath);
+    const index = JSON.parse(content) as SketchIndex;
+    if (!index || !Array.isArray(index.projects)) {
+      throw new Error("画板项目索引格式无效，请检查原文件后重试");
     }
+    projects.value = index.projects;
+    return index;
   }
 
   /**
@@ -211,6 +209,7 @@ export function useSketchStorage() {
   ) {
     return await errorHandler.wrapAsync(
       async () => {
+        const index = await loadIndex();
         const basePath = await ensureSketchDir(project.id);
         const sameProject = savedProjectId === project.id;
         const nextObjects = new Map<string, string>();
@@ -319,7 +318,6 @@ export function useSketchStorage() {
         }
 
         // 4. 更新索引
-        const index = await loadIndex();
         const existingIndex = index.projects.findIndex(
           (p) => p.id === project.id
         );
@@ -395,6 +393,7 @@ export function useSketchStorage() {
   async function deleteProject(id: string) {
     return await errorHandler.wrapAsync(
       async () => {
+        const index = await loadIndex();
         // 使用 Rust 后端的安全删除指令，容忍目录已不存在的情况
         const sketchDir = await getSketchBasePath(id);
         if (await exists(sketchDir)) {
@@ -414,7 +413,6 @@ export function useSketchStorage() {
         }
 
         // 更新索引
-        const index = await loadIndex();
         index.projects = index.projects.filter((p) => p.id !== id);
         if (index.lastOpenedId === id) {
           index.lastOpenedId = index.projects[0]?.id || undefined;

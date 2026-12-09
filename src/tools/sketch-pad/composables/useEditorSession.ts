@@ -177,6 +177,7 @@ export interface EditorSessionActions {
 
   // 编辑器
   markDirty(): void;
+  markRasterDirty(layerId: string): void;
   applySettingsDefaults(settings: {
     defaultBrushSize: number;
     defaultBrushColor: string;
@@ -360,6 +361,10 @@ export function createEditorSession(): EditorSession {
       return;
     const id =
       entry.type === "layer-rasterize" ? entry.afterLayer.id : entry.layerId;
+    bumpRasterRevision(id);
+  }
+
+  function bumpRasterRevision(id: string) {
     runtime.rasterRevisions.set(id, (runtime.rasterRevisions.get(id) ?? 0) + 1);
   }
 
@@ -520,6 +525,11 @@ export function createEditorSession(): EditorSession {
     markDirty() {
       state.editRevision.value += 1;
       state.isDirty.value = true;
+    },
+
+    markRasterDirty(layerId) {
+      bumpRasterRevision(layerId);
+      actions.markDirty();
     },
 
     applySettingsDefaults(s) {

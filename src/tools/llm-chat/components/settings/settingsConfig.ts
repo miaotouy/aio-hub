@@ -582,7 +582,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         layout: "inline",
         component: "ElSwitch",
         modelPath: "uiPreferences.autoCollapseTurnProcess",
-        hint: "回复完成后自动收起整轮过程；关闭后保持展开，仍可手动收起。",
+        hint: "回复完成后收起过程，保留内容充实的正文与最终回复；关闭后过程保持展开，仍可手动收起。",
         keywords: "auto collapse turn process 自动 折叠 整轮 过程 展开",
         visible: (s) => s.uiPreferences.bubbleLayout.continuous,
       },

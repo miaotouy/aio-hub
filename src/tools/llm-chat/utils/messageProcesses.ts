@@ -7,6 +7,7 @@ import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { scanVcpToolRequests } from "@/shared/tool-calling/vcp-request-scan";
 import { projectMessageMedia } from "@/shared/chat/media-presentation";
 import { formatToolSummary } from "@/shared/chat/tool-summary";
+import { transformContent } from "@/shared/content-transform";
 import type {
   MessagePresentationGroup,
   MessagePresentationRow,
@@ -37,16 +38,19 @@ const liveNode = (node: ChatMessageNode) =>
     resolveMessageDisplayStatus(node) ?? ""
   );
 
-const processContentCache = new WeakMap<
-  ChatMessageNode,
-  { text: string; body: string; toolNames: string[] }
->();
+interface ProcessContent {
+  text: string;
+  body: string;
+  toolNames: string[];
+  substantive?: boolean;
+}
+const processContentCache = new WeakMap<ChatMessageNode, ProcessContent>();
 /** Share the renderer's request boundaries, including code and escaped values. */
 function processContent(node: ChatMessageNode) {
   const text = getMessageText(node);
   const cached = processContentCache.get(node);
   if (cached?.text === text) return cached;
-  const content = { text, body: text, toolNames: [] as string[] };
+  const content: ProcessContent = { text, body: text, toolNames: [] };
   if (text.includes("<<<[TOOL_REQUEST]>>>")) {
     let cursor = 0;
     const body: string[] = [];
@@ -69,6 +73,27 @@ function toolCalls(node: ChatMessageNode) {
     (node.metadata?.toolCall ? [node.metadata.toolCall] : [])
   );
 }
+/** Estimate reading content using the renderer's visible text, including HTML. */
+function hasSubstantiveBody(node: ChatMessageNode) {
+  if (node.role !== "assistant") return false;
+  const content = processContent(node);
+  if (content.substantive !== undefined) return content.substantive;
+  const length = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "").length;
+  // Short commentary needs no parse. Requests have already been removed above.
+  if (length(content.body) < 160) return (content.substantive = false);
+  const text = transformContent(content.body, {
+    format: "text",
+    purpose: "summary",
+    includeReasoning: false,
+  });
+  const size = length(text);
+  // Preserve long prose, or a shorter explanation with multiple substantial
+  // paragraphs/list items/code lines. Markup, URLs and hidden styles add no weight.
+  return (content.substantive =
+    size >= 360 ||
+    (size >= 160 &&
+      text.split(/\n+/).filter((block) => length(block) >= 32).length >= 2));
+}
 /** Keep the complete existing card outside folding when it carries a deliverable. */
 export function exposed(node: ChatMessageNode, foldToolFailures = false) {
   const m = node.metadata;
@@ -76,6 +101,7 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
     node.isEnabled === false ||
     node.attachments?.length ||
     node.virtualAttachments?.length ||
+    hasSubstantiveBody(node) ||
     projectMessageMedia(node).hasDeliverable ||
     m?.partialImagePreviews?.length ||
     m?.error ||

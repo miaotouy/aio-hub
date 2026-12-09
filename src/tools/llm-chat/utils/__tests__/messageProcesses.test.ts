@@ -96,6 +96,11 @@ function topology(p: ReturnType<typeof project>) {
   );
 }
 
+const explanation = [
+  "三个进程同时操作同一个构建目录时，Cargo 会等待目录锁释放。开发服务正在编译，后台验证又启动一次构建，编辑器的工作区检查也会参与竞争。即使机器还有空闲内存，这些任务也只能排队访问被占用的目录，所以控制台会持续显示等待提示。",
+  "可以先把后台验证安排到开发编译结束之后，再检查编辑器是否启用了保存时检查。确实需要并行构建时，给任务分别配置独立的输出目录，代价是增加磁盘占用和重复编译。日常只查看差异与源码时，轻量编辑器也能满足需要，具体选择取决于是否依赖调试器。",
+];
+
 describe("message process projection", () => {
   it("uses text VCP calls as process steps and keeps a terminal request inside the process", () => {
     const nodes = loop();
@@ -184,6 +189,126 @@ tool_name:「始」read「末」
     expect(open.rows.get("t")?.index).toBe(3);
     topology(closed);
     topology(open);
+  });
+
+  it.each([
+    ["Markdown", explanation.join("\n\n")],
+    [
+      "HTML",
+      `<section>${explanation.map((p) => `<p>${p}</p>`).join("")}</section>`,
+    ],
+    [
+      "VCP body with request",
+      `${explanation.join("\n\n")}\n<<<[TOOL_REQUEST]>>>\ntool_name:「始」DailyNote「末」\n<<<[END_TOOL_REQUEST]>>>`,
+    ],
+    [
+      "long unstructured prose",
+      "Cargo serializes access to a shared build directory while a compiler owns its lock. Running a development server, background validation and editor checks together can therefore leave the later jobs waiting even when the machine still has available memory. Schedule validation after the current compilation has finished, or assign separate output directories when parallel builds are necessary. Separate directories consume additional disk space and may compile the same dependencies more than once, so choose this option according to the actual development workload.",
+    ],
+  ])(
+    "keeps a substantial %s reply visible before a follow-up tool call",
+    (_, body) => {
+      const nodes = loop(body);
+      const runs = [run(nodes)];
+      const closed = project(nodes, runs);
+      const entry = closed.slots.find((slot) => slot.kind !== "message")!;
+      expect(
+        closed.slots
+          .filter((slot) => slot.kind === "message")
+          .map((slot) => slot.message)
+      ).toEqual([nodes[0], nodes[1], nodes[3]]);
+      expect(entry.members).toEqual([nodes[2]]);
+      expect(entry.expanded).toBe(false);
+      expect(closed.rows.get("a")?.index).not.toBe(closed.rows.get("t")?.index);
+      const open = project(nodes, runs, new Map([[entry.id, true]]));
+      expect(
+        open.slots
+          .filter((slot) => slot.kind === "message")
+          .map((slot) => slot.message)
+      ).toEqual([nodes[0], nodes[1], nodes[3]]);
+      topology(closed);
+      topology(open);
+    }
+  );
+
+  it("keeps a rich reply between tool batches visible even when the whole turn is manually closed", () => {
+    const nodes = loop("先检查文件");
+    const body = node("body", "assistant", "t", explanation.join("\n\n"));
+    const request = node(
+      "request",
+      "assistant",
+      "body",
+      `<<<[TOOL_REQUEST]>>>
+tool_name:「始」DailyNote「末」
+content:「始」${explanation.join("\n\n")}「末」
+<<<[END_TOOL_REQUEST]>>>`
+    );
+    nodes.splice(3, 0, body, request);
+    nodes[5].parentId = "request";
+    const runs = [run(nodes)];
+    const initial = project(nodes, runs);
+    const entry = initial.slots.find((slot) => slot.kind === "turn")!;
+    const closed = project(nodes, runs, new Map([[entry.id, false]]));
+    expect(
+      closed.slots
+        .filter((slot) => slot.kind === "message")
+        .map((slot) => slot.message.id)
+    ).toEqual(["u", "body", "f"]);
+    expect(entry.members.map((member) => member.id)).toEqual([
+      "a",
+      "t",
+      "request",
+    ]);
+    const open = project(nodes, runs, new Map([[entry.id, true]]));
+    expect(
+      open.slots
+        .filter((slot) => slot.kind === "message")
+        .map((slot) => slot.message.id)
+    ).toEqual(["u", "a", "t", "body", "request", "f"]);
+    topology(closed);
+    topology(open);
+  });
+
+  it.each([
+    [
+      "HTML styling",
+      `<style>${".card { color: red; padding: 10px; }".repeat(30)}</style><p>我再查一下。</p>`,
+    ],
+    ["link target", `[我再查一下](https://example.com/${"path/".repeat(200)})`],
+    [
+      "inline reasoning",
+      `<think>${explanation.join("\n\n")}</think>我再查一下。`,
+    ],
+    [
+      "VCP arguments",
+      `我再查一下。<<<[TOOL_REQUEST]>>>\ntool_name:「始」read「末」\ncontent:「始」${explanation.join("\n\n")}「末」\n<<<[END_TOOL_REQUEST]>>>`,
+    ],
+  ])("still folds short commentary with long %s", (_, body) => {
+    const nodes = loop(body);
+    const p = project(nodes, [run(nodes)]);
+    expect(p.slots[1]).toMatchObject({
+      kind: "turn",
+      expanded: false,
+      members: nodes.slice(1, 3),
+    });
+    topology(p);
+  });
+
+  it("rechecks edited or streamed bodies and preserves reasoning separately from the visible reply", () => {
+    const nodes = loop("检查中");
+    const runs = [run(nodes)];
+    expect(project(nodes, runs).slots[1].kind).toBe("turn");
+    nodes[1].content = legacyMessageParts(
+      explanation.join("\n\n"),
+      "reasoning"
+    );
+    for (const status of ["running", "completed"] as const) {
+      const p = project(nodes, [{ ...runs[0], status }]);
+      expect(p.slots[1]).toMatchObject({ kind: "message", message: nodes[1] });
+      topology(p);
+    }
+    nodes[1].content = textMessageParts("检查完毕");
+    expect(project(nodes, runs).slots[1].kind).toBe("turn");
   });
 
   it("merges a silent turn into one disclosure and retains the final answer's reasoning", () => {

@@ -63,8 +63,9 @@ export function normalizeTranscriptionSettings(
           value.length > 4096 ||
           value.some((v) => typeof v !== "string" || v.length > 32768)
         )
-          invalid();
-        entries.push([key, structuredClone(value)]);
+          return invalid();
+        // Elements are validated strings; copying also accepts reactive editor arrays.
+        entries.push([key, [...value]]);
       } else
         entries.push([
           key,

@@ -31,6 +31,11 @@ import { RendererVersion } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../../parser/Tokenizer";
 import type { ChatRegexRule } from "@/shared/chat/chat-regex";
 import type { TokenizerOptions } from "../../parser/types";
+import { openExternalUrl } from "@/platform/modules/opener";
+
+vi.mock("@/platform/modules/opener", () => ({
+  openExternalUrl: vi.fn(async () => {}),
+}));
 
 // Use the production tokenizer in process; jsdom has no Worker transport.
 vi.mock("../../parser/tokenizerService", () => ({
@@ -57,12 +62,43 @@ afterEach(() => {
   wrapper?.unmount();
   document.getSelection()?.removeAllRanges();
   vi.unstubAllGlobals();
+  vi.mocked(openExternalUrl).mockClear();
 });
 async function settle() {
   await flushPromises();
   await new Promise((resolve) => setTimeout(resolve, 80));
   await nextTick();
 }
+
+it.each([
+  [RendererVersion.V1_MARKDOWN_IT, "[source](https://example.org/paper)"],
+  [RendererVersion.V2_CUSTOM_PARSER, "[source](https://example.org/paper)"],
+  [
+    RendererVersion.PURE_MARKDOWN_IT,
+    '<a href="https://example.org/paper"><b>source</b></a>',
+  ],
+  [
+    RendererVersion.V2_CUSTOM_PARSER,
+    '<a href="https://example.org/paper"><b>source</b></a>',
+  ],
+] as const)(
+  "opens message links externally (%s, %s)",
+  async (version, content) => {
+    host(content, { version });
+    await settle();
+    const link = wrapper.get("a");
+    const target = link.find("b").exists()
+      ? link.get("b").element
+      : link.element;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(
+      "https://example.org/paper"
+    );
+  }
+);
+
 function host(
   content: string,
   options: {

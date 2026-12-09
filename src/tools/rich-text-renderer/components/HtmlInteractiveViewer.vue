@@ -201,6 +201,7 @@ import { getBrowserClipboard } from "@/platform/browser";
 
 import { useHtmlStreamStardust } from "../composables/useHtmlStreamStardust";
 import { observeIframeContentHeight } from "../utils/iframeAutoHeight";
+import { installExternalLinks } from "../utils/externalLinks";
 import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
 import {
   RotateCw,
@@ -283,6 +284,7 @@ const isBorderVisible = computed(() => props.bordered && !props.seamless);
 const loading = ref(true);
 const contentHeight = ref(40);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
+let removeExternalLinks: (() => void) | undefined;
 watch(iframeRef, (frame, _, onCleanup) => {
   if (frame) onCleanup(installPreviewDownloads(frame));
 });
@@ -620,6 +622,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearScheduledContentUpdate();
+  removeExternalLinks?.();
   window.removeEventListener("message", handleIframeMessage);
   // 主动卸载 iframe 文档，释放其中脚本、观察器、图片解码缓存和 WebGL/Canvas 等资源
   if (iframeRef.value) {
@@ -635,6 +638,14 @@ watch(srcDoc, () => htmlStreamEffects.beforeNavigate(), { flush: "sync" });
 const onLoad = () => {
   loading.value = false;
   htmlStreamEffects.onLoad();
+  removeExternalLinks?.();
+  removeExternalLinks = undefined;
+  try {
+    const doc = iframeRef.value?.contentDocument;
+    if (doc) removeExternalLinks = installExternalLinks(doc);
+  } catch {
+    // A preview that navigated to another origin has no accessible document.
+  }
 };
 
 const refresh = () => {

@@ -21,6 +21,8 @@
     :class="{ 'rich-text-recyclable': suspendOnDeactivate }"
     :style="[cssVariables, suspendedStyle]"
     :data-render-pending="layoutState.pending.value ? '' : undefined"
+    @click="handleExternalLinkClick"
+    @auxclick="handleExternalLinkClick"
   >
     <template v-if="displayActive">
       <!-- AST 渲染模式（V1/V2 等） -->
@@ -54,6 +56,7 @@ import { useThrottleFn } from "@vueuse/core";
 import { useStreamStardust } from "./composables/useStreamStardust";
 import type { StreamEffect } from "../../shared/rich-text/stream-effects";
 import { createAstImageIndex } from "./utils/astImageIndex";
+import { handleExternalLinkClick } from "./utils/externalLinks";
 import { provideRendererBlockMounting } from "./composables/useRendererBlockMounting";
 import { provideRendererLayoutState } from "./composables/useRendererLayoutState";
 import { useRendererDisplay } from "./composables/useRendererDisplay";

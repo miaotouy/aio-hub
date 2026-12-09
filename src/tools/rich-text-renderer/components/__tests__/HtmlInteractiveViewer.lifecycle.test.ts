@@ -5,6 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { computed } from "vue";
 import HtmlInteractiveViewer from "../HtmlInteractiveViewer.vue";
+import { openExternalUrl } from "@/platform/modules/opener";
+
+vi.mock("@/platform/modules/opener", () => ({
+  openExternalUrl: vi.fn(async () => {}),
+}));
 
 // Keep srcdoc generation and scheduling real; isolate application theme/storage.
 vi.mock("@/composables/useIframeTheme", () => ({
@@ -33,6 +38,39 @@ afterEach(() => {
   wrapper?.unmount();
   wrapper = undefined;
   vi.useRealTimers();
+  vi.mocked(openExternalUrl).mockClear();
+});
+
+it("opens preview links externally after each load and releases listeners on unmount", async () => {
+  const viewer = start();
+  const frame = viewer.get("iframe");
+  // jsdom does not load srcdoc; provide a separate document as the browser does.
+  const doc = document.implementation.createHTMLDocument("preview");
+  doc.body.innerHTML =
+    '<a href="https://example.org/paper" target="_top"><b>source</b></a>';
+  Object.defineProperty(frame.element, "contentDocument", {
+    configurable: true,
+    value: doc,
+  });
+  await frame.trigger("load");
+  await frame.trigger("load");
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  doc.querySelector("b")!.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(
+    "https://example.org/paper"
+  );
+
+  viewer.unmount();
+  wrapper = undefined;
+  doc.querySelector("a")!.removeAttribute("target");
+  const afterUnmount = new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+  });
+  doc.querySelector("b")!.dispatchEvent(afterUnmount);
+  expect(afterUnmount.defaultPrevented).toBe(false);
+  expect(openExternalUrl).toHaveBeenCalledTimes(1);
 });
 
 it("shows the latest burst value during a pause within one refresh interval", async () => {

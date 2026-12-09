@@ -107,6 +107,7 @@ graph TD
       - **节点组件**: 位于 `components/nodes/`，负责各自节点的渲染。详见第 4 节。
       - **交互查看器**:
         - `HtmlInteractiveViewer`: 完整的 HTML 沙箱查看器，支持工具栏、CSP 安全策略、主题注入、自适应高度、CDN 本地化、iframe 消息代理和日志捕获。
+        - 外部链接由渲染器根节点和 HTML 预览文档统一接管，覆盖 Markdown、原生 HTML 与 SVG 链接；桌面端通过平台接口调用系统默认浏览器，Web 端打开新标签页。页内锚点、下载链接和已接管的交互沿用原有处理。
         - `MermaidInteractiveViewer`: Mermaid 交互查看器，支持缩放/平移/拖拽、SVG/PNG 下载、图片复制到剪贴板、源码/图表/分屏三种视图模式、键盘快捷键和 Mermaid 代码自动修复。
       - `MarkdownStyleEditor`: 一个完整的图形化界面，允许用户实时编辑、预览和重置 Markdown 元素的 CSS 样式。
 

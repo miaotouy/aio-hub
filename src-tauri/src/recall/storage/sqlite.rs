@@ -19,6 +19,7 @@ use crate::recall::core::{RecallCollection, RecallCollectionMeta, RecallEntry, V
 use crate::recall::tag_pool::ModelTagPool;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::de::DeserializeOwned;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -181,10 +182,10 @@ impl SqliteRecallRepository {
 
     fn collection_meta(
         &self,
-        connection: &Connection,
         row: CollectionRow,
+        entries: &[RecallEntry],
     ) -> Result<RecallCollectionMeta, String> {
-        let entries = self.load_entries_from(connection, row.id)?;
+        let mut vector_states = self.load_entry_vector_states(row.id)?;
         let vector_models = self.load_collection_models(row.id)?;
         let active_model =
             if !row.active_model_id.is_empty() && vector_models.contains(&row.active_model_id) {
@@ -220,8 +221,9 @@ impl SqliteRecallRepository {
         };
 
         for entry in entries {
-            let (models, tokens) =
-                self.load_entry_vector_state(row.id, entry.id, &entry.content_hash)?;
+            let (models, tokens) = vector_states
+                .remove(&(entry.id.to_string(), entry.content_hash.clone()))
+                .unwrap_or_default();
             let status = if models.is_empty() {
                 "none".to_string()
             } else {
@@ -237,13 +239,18 @@ impl SqliteRecallRepository {
         &self,
         connection: &Connection,
         collection_id: Uuid,
+        metadata_only: bool,
     ) -> Result<Vec<RecallEntry>, String> {
         let mut statement = connection
-            .prepare(
+            .prepare(if metadata_only {
+                "SELECT id, key, '' AS content, summary, tags_json, '[]' AS assets_json, priority, enabled,
+                        content_hash, created_at, updated_at
+                 FROM recall_entries WHERE collection_id = ?1 ORDER BY updated_at DESC, id"
+            } else {
                 "SELECT id, key, content, summary, tags_json, assets_json, priority, enabled,
                         content_hash, created_at, updated_at
-                 FROM recall_entries WHERE collection_id = ?1 ORDER BY updated_at DESC, id",
-            )
+                 FROM recall_entries WHERE collection_id = ?1 ORDER BY updated_at DESC, id"
+            })
             .map_err(|error| format!("准备 Recall 条目查询失败: {error}"))?;
         let rows = statement
             .query_map([collection_id.to_string()], EntryRow::from_row)
@@ -300,42 +307,36 @@ impl SqliteRecallRepository {
             .map_err(|error| format!("读取 Recall 活动模型统计失败: {error}"))
     }
 
-    fn load_entry_vector_state(
+    fn load_entry_vector_states(
         &self,
         collection_id: Uuid,
-        entry_id: Uuid,
-        content_hash: &Option<String>,
-    ) -> Result<(Vec<String>, u32), String> {
+    ) -> Result<HashMap<(String, Option<String>), (Vec<String>, u32)>, String> {
         let connection = self.open_vectors()?;
         let mut statement = connection
             .prepare(
-                "SELECT model_id, tokens, content_hash
-                 FROM recall_entry_vectors WHERE collection_id = ?1 AND entry_id = ?2 ORDER BY model_id",
+                "SELECT model_id, tokens, content_hash, entry_id
+                 FROM recall_entry_vectors WHERE collection_id = ?1 ORDER BY model_id",
             )
             .map_err(|error| format!("准备条目向量状态查询失败: {error}"))?;
-        let mut models = Vec::new();
-        let mut tokens = 0_u32;
+        let mut states: HashMap<(String, Option<String>), (Vec<String>, u32)> = HashMap::new();
         let rows = statement
-            .query_map(
-                params![collection_id.to_string(), entry_id.to_string()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                },
-            )
+            .query_map([collection_id.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
             .map_err(|error| format!("查询条目向量状态失败: {error}"))?;
         for row in rows {
-            let (model, row_tokens, row_hash) =
+            let (model, row_tokens, row_hash, entry_id) =
                 row.map_err(|error| format!("读取条目向量状态失败: {error}"))?;
-            if row_hash.as_ref() == content_hash.as_ref() {
-                models.push(model);
-                tokens = tokens.saturating_add(row_tokens.max(0) as u32);
-            }
+            let (models, tokens) = states.entry((entry_id, row_hash)).or_default();
+            models.push(model);
+            *tokens = tokens.saturating_add(row_tokens.max(0) as u32);
         }
-        Ok((models, tokens))
+        Ok(states)
     }
 
     fn upsert_entries_transaction(
@@ -454,9 +455,10 @@ impl SqliteRecallRepository {
             .map_err(|error| format!("开启 Recall 恢复事务失败: {error}"))?;
         if let Some((source_id, expected)) = check {
             let current = if let Some(row) = Self::load_collection_row(&transaction, source_id)? {
+                let entries = self.load_entries_from(&transaction, source_id, false)?;
                 Some(RecallCollection {
-                    meta: self.collection_meta(&transaction, row)?,
-                    entries: self.load_entries_from(&transaction, source_id)?,
+                    meta: self.collection_meta(row, &entries)?,
+                    entries,
                 })
             } else {
                 None
@@ -517,7 +519,8 @@ impl RecallRepository for SqliteRecallRepository {
             .map_err(|error| format!("查询 Recall 集合列表失败: {error}"))?;
         rows.map(|row| {
             let row = row.map_err(|error| format!("读取 Recall 集合失败: {error}"))?;
-            self.collection_meta(&connection, row)
+            let entries = self.load_entries_from(&connection, row.id, true)?;
+            self.collection_meta(row, &entries)
         })
         .collect()
     }
@@ -527,8 +530,8 @@ impl RecallRepository for SqliteRecallRepository {
         let Some(row) = Self::load_collection_row(&connection, collection_id)? else {
             return Ok(None);
         };
-        let meta = self.collection_meta(&connection, row)?;
-        let entries = self.load_entries_from(&connection, collection_id)?;
+        let entries = self.load_entries_from(&connection, collection_id, false)?;
+        let meta = self.collection_meta(row, &entries)?;
         Ok(Some(RecallCollection { meta, entries }))
     }
 
@@ -602,7 +605,7 @@ impl RecallRepository for SqliteRecallRepository {
 
     fn load_entries(&self, collection_id: Uuid) -> Result<Vec<RecallEntry>, String> {
         let connection = self.open_main()?;
-        self.load_entries_from(&connection, collection_id)
+        self.load_entries_from(&connection, collection_id, false)
     }
 
     fn load_entry(
@@ -1394,6 +1397,60 @@ mod tests {
         let loaded_pool = repository.load_tag_pool("model-a").unwrap();
         assert_eq!(loaded_pool.registry.get("tag"), Some(&0));
         assert_eq!(loaded_pool.get_vector(0), Some(&[0.5, 0.25][..]));
+    }
+
+    #[test]
+    fn collection_metadata_matches_full_load_with_mixed_vector_hashes() {
+        let directory = tempdir().unwrap();
+        let repository = SqliteRecallRepository::new(directory.path());
+        repository.initialize().unwrap();
+        let mut stored = collection(Uuid::new_v4());
+        let seed = stored.entries[0].clone();
+        stored.entries = (0..100)
+            .map(|i| {
+                let mut entry = seed.clone();
+                entry.id = Uuid::new_v4();
+                entry.content = "large body".repeat(1024);
+                entry.content_hash = if i % 2 == 0 {
+                    Some(format!("hash-{i}"))
+                } else {
+                    None
+                };
+                entry
+            })
+            .collect();
+        repository.save_collection(&stored).unwrap();
+        for entry in &stored.entries {
+            for (model, hash, tokens) in [
+                ("b", entry.content_hash.as_deref(), 7),
+                ("a", entry.content_hash.as_deref(), 3),
+                ("stale", Some("stale-hash"), 99),
+            ] {
+                repository
+                    .upsert_entry_vector(
+                        stored.meta.id,
+                        entry.id,
+                        model,
+                        &[1.0],
+                        Some(tokens),
+                        hash,
+                        20,
+                    )
+                    .unwrap();
+            }
+        }
+        let listed = repository.list_collections().unwrap().remove(0);
+        let full = repository.load_collection(stored.meta.id).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap(),
+            serde_json::to_value(&full.meta).unwrap()
+        );
+        assert_eq!(full.entries.len(), 100);
+        for entry in listed.entries {
+            assert_eq!(entry.vectorized_models, vec!["a", "b"]);
+            assert_eq!(entry.total_tokens, 10);
+            assert_eq!(entry.vector_status, "ready");
+        }
     }
 
     #[test]

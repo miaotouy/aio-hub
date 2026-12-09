@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { SessionRepository } from "./repository";
+import { openSessionDatabase } from "./database";
 import type {
   SessionDocument,
   SessionWriteCommand,
@@ -64,6 +65,95 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 describe("backend session repository", () => {
+  it("keeps metadata authoritative through unchanged saves, restart and archive without rewriting the tree", async () => {
+    let owner = repository();
+    const source = sessionFixture();
+    source.nodes.root.content = textMessageParts("large body ".repeat(4096));
+    const first = await save(owner, source);
+    await owner.getSearchDocument(first.id);
+    const db = await openSessionDatabase(
+      path.join(root, "llm-chat/session-repository.sqlite")
+    );
+    try {
+      const before = db
+        .prepare("SELECT document_json FROM sessions WHERE id=?")
+        .get(first.id)!.document_json;
+      const read = (await owner.get(first.id))!;
+      const index = {
+        ...read.index,
+        name: "Renamed",
+        isFavorite: true,
+        favoriteFolderId: "folder",
+        updatedAt: "2026-12-09",
+      };
+      const changed = await owner.updateIndex({
+        id: first.id,
+        index,
+        expectedRevision: first.revision,
+        operationId: "metadata",
+      });
+      expect(
+        db
+          .prepare("SELECT document_json FROM sessions WHERE id=?")
+          .get(first.id)!.document_json
+      ).toBe(before);
+      const loaded = (await owner.get(first.id))!;
+      expect(loaded.index).toMatchObject({
+        ...index,
+        repositoryRevision: changed.revision,
+      });
+      expect(loaded.detail.updatedAt).toBe(index.updatedAt);
+      expect(
+        await save(
+          owner,
+          { ...loaded.index, ...loaded.detail },
+          changed.revision
+        )
+      ).toEqual(changed);
+      expect((await owner.getSearchDocument(first.id))!.name).toBe(index.name);
+      const exported = JSON.parse(
+        await fs.readFile(await owner.materialize(first.id), "utf8")
+      );
+      expect(exported).toMatchObject({
+        name: index.name,
+        isFavorite: true,
+        favoriteFolderId: "folder",
+        updatedAt: index.updatedAt,
+      });
+      const archive = await owner.exportRepository();
+      const relative = path.relative(root, archive).split(path.sep).join("/");
+      await owner.importRepository({
+        operationId: "metadata-restore",
+        relative,
+        merge: false,
+      });
+      await owner.close();
+      owner = repository();
+      const restored = (await owner.get(first.id))!;
+      expect(restored.index).toMatchObject({
+        name: index.name,
+        isFavorite: true,
+        favoriteFolderId: "folder",
+      });
+      expect(restored.detail.nodes.root.content).toEqual(
+        source.nodes.root.content
+      );
+      const {
+        isFavorite: _favorite,
+        favoriteFolderId: _folder,
+        ...cleared
+      } = restored.index;
+      await owner.updateIndex({
+        id: first.id,
+        index: cleared,
+        expectedRevision: restored.index.repositoryRevision!,
+        operationId: "metadata-clear",
+      });
+      expect((await owner.get(first.id))!.index.isFavorite).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
   it("atomically owns session content and index, rejecting stale windows and replaying accepted operations after deletion/restart", async () => {
     const a = repository(),
       b = repository();

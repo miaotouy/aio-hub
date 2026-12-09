@@ -5,7 +5,7 @@ import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { SessionDatabase } from "../chat/database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
-import { fail, fingerprint, identity } from "../chat/document";
+import { documentFromRow, fail, fingerprint, identity } from "../chat/document";
 import { decodeStoredTaskSnapshot } from "./legacy";
 import {
   subAgentTerminal,
@@ -230,11 +230,11 @@ export function restoreSubAgentsNow(
   );
   const session = (id: string): SessionDocument | undefined => {
     const row = db
-      .prepare("SELECT document_json FROM sessions WHERE id=?")
+      .prepare(
+        "SELECT s.document_json,COALESCE(h.index_json,s.index_json) AS index_json FROM sessions s LEFT JOIN session_headers h ON h.id=s.id WHERE s.id=?"
+      )
       .get(id);
-    return row?.document_json
-      ? (JSON.parse(String(row.document_json)) as SessionDocument)
-      : undefined;
+    return row?.document_json ? documentFromRow(row) : undefined;
   };
   const write = (record: SubAgentRecord) => {
     db.prepare(

@@ -76,13 +76,13 @@ export function compareInputShape(
   } as const;
 }
 
-type Anchor = Pick<
+export type TrajectoryAnchor = Pick<
   ChatRequestAttemptSnapshot,
   "attemptId" | "requestId" | "attemptIndex" | "assistantNodeIds" | "startedAt"
 >;
-export function trajectoryBaseline<T extends Anchor>(
+export function trajectoryBaseline<T extends TrajectoryAnchor>(
   records: T[],
-  current: Anchor & { triggerNodeId?: string },
+  current: TrajectoryAnchor & { triggerNodeId?: string },
   nodes: ChatSessionDetail["nodes"]
 ): T | undefined {
   const eligible = records.filter(
@@ -213,10 +213,13 @@ export function makeTrajectoryEntry(
   attempt: ChatRequestAttemptSnapshot,
   entries: ContextTrajectoryEntry[],
   recent: ChatRequestAttemptSnapshot[],
-  nodes: ChatSessionDetail["nodes"]
+  nodes: ChatSessionDetail["nodes"],
+  anchors: TrajectoryAnchor[] = recent
 ): ContextTrajectoryEntry {
   const prior = entries.find((e) => e.attemptId === attempt.attemptId);
-  const known = new Map<string, Anchor>(recent.map((r) => [r.attemptId, r]));
+  const known = new Map<string, TrajectoryAnchor>(
+    anchors.map((r) => [r.attemptId, r])
+  );
   for (const r of entries) known.set(r.attemptId, r);
   const baselineId = prior
     ? prior.baselineId

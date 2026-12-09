@@ -1,6 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { makeTrajectoryEntry } from "../../shared/chat/contextTrajectory";
+import {
+  makeTrajectoryEntry,
+  trajectoryBaseline,
+  type TrajectoryAnchor,
+} from "../../shared/chat/contextTrajectory";
+import {
+  migrateSnapshotRows,
+  replaceSnapshotRows,
+  writeSnapshotAttempt,
+} from "./request-snapshot-rows";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { SessionDatabase } from "./database";
 import type {
@@ -28,7 +37,10 @@ export interface RequestSnapshotJournalPorts {
     action: () => T
   ): T;
   exists(id: string): boolean;
-  read(id: string): Promise<SessionRequestSnapshotFile | null>;
+  read(
+    id: string,
+    headerOnly?: boolean
+  ): Promise<SessionRequestSnapshotFile | null>;
 }
 const stringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -108,7 +120,7 @@ export class RequestSnapshotJournal {
     identity(id);
     return this.serial(id, async () => {
       await this.ports.ready();
-      await this.ports.read(id); // Import an existing legacy file before the first capture.
+      await this.ports.read(id, true); // Import an existing legacy file before the first capture.
       return this.ports.atomic(() => {
         this.exists(id);
         return this.state(id);
@@ -148,12 +160,13 @@ export class RequestSnapshotJournal {
             state.requests.set(String(row.request), Number(row.idx));
           this.indices.set(id, state);
         }
-        const file = this.readNow(id);
-        const persisted = Math.max(
-          0,
-          ...(file?.attempts ?? [])
-            .filter((a) => a.requestId === requestId)
-            .map((a) => a.attemptIndex)
+        migrateSnapshotRows(this.db, id);
+        const persisted = Number(
+          this.db
+            .prepare(
+              "SELECT COALESCE(MAX(attempt_index),0) AS idx FROM request_snapshot_attempts WHERE session_id=? AND request_id=?"
+            )
+            .get(id, requestId)!.idx
         );
         const next =
           Math.max(persisted, state.requests.get(requestId) ?? 0) + 1;
@@ -161,12 +174,6 @@ export class RequestSnapshotJournal {
         return next;
       });
     });
-  }
-  private readNow(id: string): SessionRequestSnapshotFile | null {
-    const row = this.db
-      .prepare("SELECT body_json FROM request_snapshots WHERE id=?")
-      .get(id);
-    return row?.body_json ? JSON.parse(String(row.body_json)) : null;
   }
   save(
     attempt: ChatRequestAttemptSnapshot,
@@ -227,8 +234,15 @@ export class RequestSnapshotJournal {
       return this.ports.atomic(() => {
         this.exists(frozen.sessionId);
         if (this.state(frozen.sessionId) !== epoch) return;
-        const previous = this.readNow(frozen.sessionId)?.attempts ?? [];
-        const existing = previous.find((a) => a.attemptId === frozen.attemptId);
+        migrateSnapshotRows(this.db, frozen.sessionId);
+        const old = this.db
+          .prepare(
+            "SELECT body_json FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
+          )
+          .get(frozen.sessionId, frozen.attemptId);
+        const existing = old
+          ? (JSON.parse(String(old.body_json)) as ChatRequestAttemptSnapshot)
+          : undefined;
         if (existing) {
           if (
             existing.requestId !== frozen.requestId ||
@@ -240,17 +254,6 @@ export class RequestSnapshotJournal {
             );
           if (fingerprint(existing) === fingerprint(frozen)) return;
         }
-        const attempts = previous.filter(
-          (a) => a.attemptId !== frozen.attemptId
-        );
-        attempts.push(frozen);
-        attempts.sort(
-          (a, b) =>
-            a.startedAt - b.startedAt ||
-            a.attemptIndex - b.attemptIndex ||
-            a.attemptId.localeCompare(b.attemptId)
-        );
-        while (attempts.length > SNAPSHOT_LIMITS.attempts) attempts.shift();
         const row = this.db
           .prepare("SELECT document_json FROM sessions WHERE id=?")
           .get(frozen.sessionId)!;
@@ -258,11 +261,33 @@ export class RequestSnapshotJournal {
           String(row.document_json)
         ) as SessionDocument;
         const entries = document.contextTrajectory ?? [];
+        const anchors = this.db
+          .prepare(
+            "SELECT anchor_json FROM request_snapshot_attempts WHERE session_id=?"
+          )
+          .all(frozen.sessionId)
+          .map((r) => JSON.parse(String(r.anchor_json)) as TrajectoryAnchor);
+        const known = new Map(anchors.map((r) => [r.attemptId, r]));
+        for (const entry of entries) known.set(entry.attemptId, entry);
+        const prior = entries.find((r) => r.attemptId === frozen.attemptId);
+        const baselineId = prior
+          ? prior.baselineId
+          : trajectoryBaseline([...known.values()], attempt, document.nodes)
+              ?.attemptId;
+        const baseline =
+          !prior && baselineId
+            ? this.db
+                .prepare(
+                  "SELECT body_json FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
+                )
+                .get(frozen.sessionId, baselineId)
+            : undefined;
         const entry = makeTrajectoryEntry(
           attempt,
           entries,
-          previous,
-          document.nodes
+          baseline ? [JSON.parse(String(baseline.body_json))] : [],
+          document.nodes,
+          anchors
         );
         const position = entries.findIndex(
           (r) => r.attemptId === entry.attemptId
@@ -274,32 +299,58 @@ export class RequestSnapshotJournal {
             "UPDATE sessions SET document_json=json_set(document_json, '$.contextTrajectory', json(?)) WHERE id=?"
           )
           .run(JSON.stringify(entries), frozen.sessionId);
-        this.writeNow(frozen.sessionId, attempts);
+        this.writeAttemptNow(frozen);
       });
     });
   }
-  private writeNow(id: string, attempts: ChatRequestAttemptSnapshot[]) {
+  private writeAttemptNow(attempt: ChatRequestAttemptSnapshot) {
+    const id = attempt.sessionId;
     const row = this.db
       .prepare("SELECT revision FROM request_snapshots WHERE id=?")
       .get(id);
     const revision = Number(row?.revision ?? 0) + 1;
+    writeSnapshotAttempt(this.db, attempt);
     const file: SessionRequestSnapshotFile = {
       schemaVersion: 1,
       sessionId: id,
       updatedAt: Date.now(),
-      attempts,
+      attempts: [],
       _persistence: { revision },
     };
+    const header = JSON.stringify(file);
+    const rows = this.db
+      .prepare(
+        "SELECT attempt_id,started_at,attempt_index,bytes FROM request_snapshot_attempts WHERE session_id=?"
+      )
+      .all(id)
+      .sort(
+        (a, b) =>
+          Number(a.started_at) - Number(b.started_at) ||
+          Number(a.attempt_index) - Number(b.attempt_index) ||
+          String(a.attempt_id).localeCompare(String(b.attempt_id))
+      );
+    let bytes =
+      Buffer.byteLength(header) +
+      rows.reduce((sum, r) => sum + Number(r.bytes), 0) +
+      Math.max(0, rows.length - 1);
     while (
-      attempts.length &&
-      snapshotBytes(file) > SNAPSHOT_LIMITS.sessionBytes
-    )
-      attempts.shift();
+      rows.length &&
+      (rows.length > SNAPSHOT_LIMITS.attempts ||
+        bytes > SNAPSHOT_LIMITS.sessionBytes)
+    ) {
+      const oldest = rows.shift()!;
+      this.db
+        .prepare(
+          "DELETE FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
+        )
+        .run(id, oldest.attempt_id);
+      bytes -= Number(oldest.bytes) + (rows.length ? 1 : 0);
+    }
     this.db
       .prepare(
         "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
       )
-      .run(id, revision, JSON.stringify(file));
+      .run(id, revision, header);
   }
   clear(id: string, operationId: string = crypto.randomUUID()): Promise<void> {
     identity(id);
@@ -313,7 +364,22 @@ export class RequestSnapshotJournal {
             "UPDATE sessions SET document_json=json_remove(document_json, '$.contextTrajectory') WHERE id=?"
           )
           .run(id);
-        this.writeNow(id, []);
+        const row = this.db
+          .prepare("SELECT revision FROM request_snapshots WHERE id=?")
+          .get(id);
+        const revision = Number(row?.revision ?? 0) + 1;
+        replaceSnapshotRows(
+          this.db,
+          id,
+          {
+            schemaVersion: 1,
+            sessionId: id,
+            updatedAt: Date.now(),
+            attempts: [],
+            _persistence: { revision },
+          },
+          revision
+        );
         return { id, epoch };
       });
     });

@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS chat_generations(id TEXT PRIMARY KEY,session_id TEXT 
 CREATE INDEX IF NOT EXISTS chat_generations_session ON chat_generations(session_id);
 CREATE TABLE IF NOT EXISTS chat_generation_streams(run_id TEXT NOT NULL,node_id TEXT NOT NULL,parts_json TEXT NOT NULL,active_json TEXT NOT NULL DEFAULT '[]',bytes INTEGER NOT NULL,PRIMARY KEY(run_id,node_id));
 CREATE TABLE IF NOT EXISTS chat_generation_events(run_id TEXT NOT NULL,sequence INTEGER NOT NULL,body_json TEXT NOT NULL,PRIMARY KEY(run_id,sequence));
+CREATE TABLE IF NOT EXISTS chat_generation_stream_chunks(run_id TEXT NOT NULL,node_id TEXT NOT NULL,part_id TEXT NOT NULL,end_offset INTEGER NOT NULL,delta_json TEXT NOT NULL,PRIMARY KEY(run_id,node_id,part_id,end_offset)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS chat_generation_stream_offsets(run_id TEXT NOT NULL,node_id TEXT NOT NULL,part_id TEXT NOT NULL,text_length INTEGER NOT NULL,tail_code INTEGER,PRIMARY KEY(run_id,node_id,part_id));
 `;
 const terminal = (status: ChatGenerationStatus) =>
   ["completed", "cancelled", "error", "interrupted"].includes(status);
@@ -182,9 +184,60 @@ export class ChatGenerationJournal {
       .all(id)
       .map((row) => ({
         nodeId: String(row.node_id),
-        parts: normalizeMessageParts(JSON.parse(String(row.parts_json))),
+        parts: this.materializeParts(
+          id,
+          String(row.node_id),
+          String(row.parts_json)
+        ),
         activePartIds: JSON.parse(String(row.active_json)) as string[],
       }));
+  }
+  private materializeParts(
+    runId: string,
+    nodeId: string,
+    json: string,
+    schema: "main" | "restored" = "main"
+  ): MessagePart[] {
+    const parts = normalizeMessageParts(JSON.parse(json));
+    const texts = new Map(parts.map((part) => [part.id, [part.text]]));
+    const lengths = new Map(parts.map((part) => [part.id, part.text.length]));
+    for (const row of this.db
+      .prepare(
+        `SELECT part_id,end_offset,delta_json FROM ${schema}.chat_generation_stream_chunks WHERE run_id=? AND node_id=? ORDER BY part_id,end_offset`
+      )
+      .all(runId, nodeId)) {
+      const chunks = texts.get(String(row.part_id));
+      if (!chunks) fail("INVALID_SESSION_ARCHIVE", "生成输出块缺失");
+      const delta: unknown = JSON.parse(String(row.delta_json));
+      const length = lengths.get(String(row.part_id))!;
+      if (
+        typeof delta !== "string" ||
+        length + delta.length !== Number(row.end_offset)
+      )
+        fail("INVALID_SESSION_ARCHIVE", "生成输出块位置无效");
+      chunks.push(delta);
+      lengths.set(String(row.part_id), length + delta.length);
+    }
+    for (const part of parts) part.text = texts.get(part.id)!.join("");
+    return parts;
+  }
+  private resetOffsets(runId: string, nodeId: string, parts: MessagePart[]) {
+    this.db
+      .prepare(
+        "DELETE FROM chat_generation_stream_offsets WHERE run_id=? AND node_id=?"
+      )
+      .run(runId, nodeId);
+    const insert = this.db.prepare(
+      "INSERT INTO chat_generation_stream_offsets(run_id,node_id,part_id,text_length,tail_code) VALUES(?,?,?,?,?)"
+    );
+    for (const part of parts)
+      insert.run(
+        runId,
+        nodeId,
+        part.id,
+        part.text.length,
+        part.text.length ? part.text.charCodeAt(part.text.length - 1) : null
+      );
   }
   private checkpointHashes(
     record: ChatGenerationSnapshot,
@@ -225,6 +278,12 @@ export class ChatGenerationJournal {
         "INSERT INTO chat_generation_streams(run_id,node_id,parts_json,bytes) VALUES(?,?,?,?) ON CONFLICT(run_id,node_id) DO UPDATE SET parts_json=excluded.parts_json,bytes=excluded.bytes"
       )
       .run(record.id, nodeId, JSON.stringify(parts), bytes);
+    this.db
+      .prepare(
+        "DELETE FROM chat_generation_stream_chunks WHERE run_id=? AND node_id=?"
+      )
+      .run(record.id, nodeId);
+    this.resetOffsets(record.id, nodeId, parts);
   }
 
   /** Run inside the repository's version-3 transaction after sessions are normalized. */
@@ -1135,6 +1194,86 @@ export class ChatGenerationJournal {
           fail("INVALID_CHAT_GENERATION", "生成节点尚未接受，请先保存检查点");
         if (record.status !== "running")
           fail("INVALID_CHAT_GENERATION", "当前生成状态无法接收流式输出");
+        if (update.type === "part-delta") {
+          let position = this.db
+            .prepare(
+              "SELECT text_length,tail_code FROM chat_generation_stream_offsets WHERE run_id=? AND node_id=? AND part_id=?"
+            )
+            .get(record.id, command.nodeId, update.partId);
+          if (!position) {
+            // Existing databases acquire the small offset rows lazily on their first append.
+            const base = this.db
+              .prepare(
+                "SELECT parts_json FROM chat_generation_streams WHERE run_id=? AND node_id=?"
+              )
+              .get(record.id, command.nodeId);
+            if (base)
+              this.resetOffsets(
+                record.id,
+                command.nodeId,
+                this.materializeParts(
+                  record.id,
+                  command.nodeId,
+                  String(base.parts_json)
+                )
+              );
+            position = this.db
+              .prepare(
+                "SELECT text_length,tail_code FROM chat_generation_stream_offsets WHERE run_id=? AND node_id=? AND part_id=?"
+              )
+              .get(record.id, command.nodeId, update.partId);
+          }
+          if (!position || Number(position.text_length) !== update.offset)
+            fail(
+              "CHAT_GENERATION_OFFSET_CONFLICT",
+              "生成增量位置已变化，请重新读取结果"
+            );
+          const tail = Number(position.tail_code),
+            first = update.delta.charCodeAt(0);
+          const joinedSurrogate =
+            tail >= 0xd800 &&
+            tail <= 0xdbff &&
+            first >= 0xdc00 &&
+            first <= 0xdfff;
+          const bytes =
+            Buffer.byteLength(update.delta) - (joinedSurrogate ? 2 : 0);
+          record.streamBytes += bytes;
+          if (record.streamBytes > 64 * 1024 * 1024)
+            fail(
+              "CHAT_GENERATION_OUTPUT_LIMIT",
+              "本次生成内容过大，请减少输出长度后重试"
+            );
+          this.db
+            .prepare(
+              "INSERT INTO chat_generation_stream_chunks(run_id,node_id,part_id,end_offset,delta_json) VALUES(?,?,?,?,?)"
+            )
+            .run(
+              record.id,
+              command.nodeId,
+              update.partId,
+              update.offset + update.delta.length,
+              JSON.stringify(update.delta)
+            );
+          this.db
+            .prepare(
+              "UPDATE chat_generation_stream_offsets SET text_length=?,tail_code=? WHERE run_id=? AND node_id=? AND part_id=?"
+            )
+            .run(
+              update.offset + update.delta.length,
+              update.delta.charCodeAt(update.delta.length - 1),
+              record.id,
+              command.nodeId,
+              update.partId
+            );
+          this.db
+            .prepare(
+              "UPDATE chat_generation_streams SET bytes=bytes+? WHERE run_id=? AND node_id=?"
+            )
+            .run(bytes, record.id, command.nodeId);
+          record.revision++;
+          this.write(record, { ...update, nodeId: command.nodeId });
+          return clone(record);
+        }
         const stream = this.db
           .prepare(
             "SELECT parts_json,active_json FROM chat_generation_streams WHERE run_id=? AND node_id=?"
@@ -1145,8 +1284,10 @@ export class ChatGenerationJournal {
             "CHAT_GENERATION_OFFSET_CONFLICT",
             "生成增量位置已变化，请重新读取结果"
           );
-        const parts = normalizeMessageParts(
-          JSON.parse(String(stream.parts_json))
+        const parts = this.materializeParts(
+          record.id,
+          command.nodeId,
+          String(stream.parts_json)
         );
         const active = new Set<string>(JSON.parse(String(stream.active_json)));
         if (update.type === "part-start") {
@@ -1162,25 +1303,20 @@ export class ChatGenerationJournal {
           active.add(update.part.id);
         } else {
           const part = parts.find((item) => item.id === update.partId);
-          if (
-            !part ||
-            (update.type === "part-delta" && part.text.length !== update.offset)
-          )
+          if (!part)
             fail(
               "CHAT_GENERATION_OFFSET_CONFLICT",
               "生成增量位置已变化，请重新读取结果"
             );
-          if (update.type === "part-delta") part.text += update.delta;
-          else active.delete(update.partId);
+          active.delete(update.partId);
         }
         if (update.type !== "part-end")
           this.setStream(record, command.nodeId, parts);
-        if (update.type !== "part-delta")
-          this.db
-            .prepare(
-              "UPDATE chat_generation_streams SET active_json=? WHERE run_id=? AND node_id=?"
-            )
-            .run(JSON.stringify([...active]), record.id, command.nodeId);
+        this.db
+          .prepare(
+            "UPDATE chat_generation_streams SET active_json=? WHERE run_id=? AND node_id=?"
+          )
+          .run(JSON.stringify([...active]), record.id, command.nodeId);
         record.revision++;
         this.write(record, { ...update, nodeId: command.nodeId });
         return clone(record);
@@ -1243,6 +1379,10 @@ export class ChatGenerationJournal {
     reason: string,
     materialize: boolean
   ) {
+    // A terminal run retains one compact projection instead of token-sized rows.
+    const streams = this.projection(record.id);
+    for (const stream of streams)
+      this.setStream(record, stream.nodeId, stream.parts);
     if (materialize && !record.pendingBranch) {
       try {
         const current = record.checkpointOutputHashes
@@ -1260,7 +1400,7 @@ export class ChatGenerationJournal {
             "SESSION_REVISION_CONFLICT",
             "生成消息已被编辑，保留已接受的会话内容"
           );
-        for (const stream of this.projection(record.id)) {
+        for (const stream of streams) {
           const node = current.document.nodes[stream.nodeId];
           if (!node) continue;
           node.content = stream.parts;
@@ -1436,6 +1576,11 @@ export class ChatGenerationJournal {
         .prepare("PRAGMA restored.table_info(chat_generation_streams)")
         .all()
         .some((column) => column.name === "parts_json");
+    const hasChunks = !!this.db
+      .prepare(
+        "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='chat_generation_stream_chunks'"
+      )
+      .get();
     for (const row of this.db
       .prepare(
         "SELECT id,session_id,status,body_json FROM restored.chat_generations"
@@ -1472,6 +1617,12 @@ export class ChatGenerationJournal {
       const expectedBytes = record.streamBytes;
       record.streamBytes = 0;
       this.db
+        .prepare("DELETE FROM chat_generation_stream_chunks WHERE run_id=?")
+        .run(record.id);
+      this.db
+        .prepare("DELETE FROM chat_generation_stream_offsets WHERE run_id=?")
+        .run(record.id);
+      this.db
         .prepare("DELETE FROM chat_generation_streams WHERE run_id=?")
         .run(record.id);
       this.db
@@ -1497,7 +1648,14 @@ export class ChatGenerationJournal {
         let parts: MessagePart[];
         try {
           parts = orderedStreams
-            ? normalizeMessageParts(JSON.parse(String(stream.parts_json)))
+            ? hasChunks
+              ? this.materializeParts(
+                  record.id,
+                  String(stream.node_id),
+                  String(stream.parts_json),
+                  "restored"
+                )
+              : normalizeMessageParts(JSON.parse(String(stream.parts_json)))
             : normalizeMessageParts(stream.content, stream.reasoning);
         } catch {
           fail("INVALID_SESSION_ARCHIVE", "生成输出备份无效");

@@ -304,6 +304,28 @@ it("journals exact UTF-16 offsets and merges accepted text into lagging checkpoi
   });
 });
 
+it("retains surrogate pairs split across deltas through archive and terminal recovery", async () => {
+  const owner = repository();
+  const { journal, run: initial } = await start(owner);
+  let run = await startPart(journal, initial, "\ud83d");
+  run = await append(journal, run, "\ude00好", 1);
+  expect(run.streamBytes).toBe(7);
+  expect((await journal.read(run.id)).projection?.[0].parts[0].text).toBe(
+    "😀好"
+  );
+  const relative = await archive(owner);
+  await owner.importRepository({
+    operationId: "split-surrogate",
+    relative,
+    merge: false,
+  });
+  const restored = await journal.get(run.id);
+  expect(restored.streamBytes).toBe(7);
+  expect((await journal.read(run.id)).projection?.[0].parts[0].text).toBe(
+    "😀好"
+  );
+});
+
 it("reconciles retained-event gaps from a full durable projection and pages current cursors without duplicates", async () => {
   const owner = repository();
   const { journal, run: initial } = await start(owner);

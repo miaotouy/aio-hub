@@ -28,6 +28,12 @@ import {
   COMPRESSION_SCHEMA,
 } from "./compression-journal";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
+import {
+  SNAPSHOT_ROWS_SCHEMA,
+  migrateSnapshotRows,
+  readSnapshotRows,
+  replaceSnapshotRows,
+} from "./request-snapshot-rows";
 import { SNAPSHOT_LIMITS } from "../../shared/chat/request-snapshot-limits";
 import { SessionSearchIndex, SESSION_SEARCH_SCHEMA } from "./search-index";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
@@ -49,6 +55,11 @@ import {
   normalizeDocument,
   normalizePortableDocument,
   sessionIndex,
+  documentFromRow,
+  sessionMetadata,
+  sessionBodyHash,
+  sessionFingerprint,
+  SESSION_METADATA_FIELDS,
 } from "./document";
 import type {
   SessionCatalog,
@@ -126,7 +137,7 @@ export class SessionRepository {
             "SELECT 1 FROM sessions WHERE id=? AND document_json IS NOT NULL"
           )
           .get(id),
-      read: (id) => this.readSnapshots(id),
+      read: (id, headerOnly) => this.readSnapshots(id, headerOnly),
     });
     const ports: import("./generation-journal").GenerationJournalPorts = {
       ready: () => this.ensureInitialized(),
@@ -139,14 +150,14 @@ export class SessionRepository {
         if (!row?.document_json)
           fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
         return {
-          document: JSON.parse(String(row.document_json)),
+          document: documentFromRow(row),
           revision: Number(row.revision),
         };
       },
       expected: (id, revision) => {
         const row = this.expected(id, revision)!;
         return {
-          document: JSON.parse(String(row.document_json)),
+          document: documentFromRow(row),
           revision: Number(row.revision),
         };
       },
@@ -203,12 +214,12 @@ export class SessionRepository {
     const version = Number(
       this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0
     );
-    if (version > 3)
+    if (version > 4)
       fail(
         "UNSUPPORTED_SESSION_SCHEMA",
         "会话数据来自较新版本，请更新应用后打开"
       );
-    if (version === 1 || version === 2) {
+    if (version >= 1 && version < 4) {
       const backup = this.safe(
         `llm-chat/schema-backups/v${version}-${crypto.randomUUID()}.sqlite`
       );
@@ -218,10 +229,15 @@ export class SessionRepository {
     this.atomic(() => {
       this.database.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_headers(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,index_json TEXT NOT NULL,content_hash TEXT NOT NULL,deleted INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS session_headers_updated_at ON session_headers(json_extract(index_json,'$.updatedAt') DESC) WHERE deleted=0;
+      INSERT OR IGNORE INTO session_headers(id,revision,index_json,content_hash,deleted) SELECT id,revision,index_json,content_hash,document_json IS NULL FROM sessions;
+      CREATE TABLE IF NOT EXISTS session_body_hashes(id TEXT PRIMARY KEY,body_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS metadata(id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS issues(source TEXT PRIMARY KEY, id TEXT NOT NULL, message TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
+      ${SNAPSHOT_ROWS_SCHEMA}
       CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
       ${SESSION_SEARCH_SCHEMA}
       ${GENERATION_SCHEMA}
@@ -241,7 +257,7 @@ export class SessionRepository {
           );
         this.generations.migrateOrderedStreamsNow();
       }
-      this.database.exec("PRAGMA user_version=3;");
+      this.database.exec("PRAGMA user_version=4;");
     });
     if (!this.meta("migrationComplete")) {
       const legacy = await this.readLegacy();
@@ -561,8 +577,28 @@ export class SessionRepository {
       .prepare("DELETE FROM issues WHERE source=?")
       .run(source.relative);
   }
-  private row(id: string) {
-    return this.database.prepare("SELECT * FROM sessions WHERE id=?").get(id);
+  private row(id: string, metadataOnly = false) {
+    const columns = metadataOnly
+      ? "CASE WHEN s.document_json IS NULL THEN NULL ELSE 1 END AS document_json"
+      : "s.document_json";
+    return this.database
+      .prepare(
+        `SELECT s.id,COALESCE(h.revision,s.revision) AS revision,COALESCE(h.index_json,s.index_json) AS index_json,COALESCE(h.content_hash,s.content_hash) AS content_hash,${columns},b.body_hash FROM sessions s LEFT JOIN session_headers h ON h.id=s.id LEFT JOIN session_body_hashes b ON b.id=s.id WHERE s.id=?`
+      )
+      .get(id);
+  }
+  private putHeader(
+    id: string,
+    revision: number,
+    index: unknown,
+    hash: string,
+    deleted = false
+  ) {
+    this.database
+      .prepare(
+        "INSERT INTO session_headers(id,revision,index_json,content_hash,deleted) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,index_json=excluded.index_json,content_hash=excluded.content_hash,deleted=excluded.deleted"
+      )
+      .run(id, revision, JSON.stringify(index), hash, deleted ? 1 : 0);
   }
   private put(
     document: SessionDocument,
@@ -571,8 +607,14 @@ export class SessionRepository {
   ): SessionWriteReceipt {
     const { contextTrajectory, ...editable } = document;
     this.searchIndex.invalidate(document.id);
-    const hash = fingerprint(editable),
+    const bodyHash = sessionBodyHash(editable as SessionDocument);
+    const hash = sessionFingerprint(editable as SessionDocument, bodyHash),
       index = sessionIndex(document, revision);
+    this.database
+      .prepare(
+        "INSERT INTO session_body_hashes(id,body_hash) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body_hash=excluded.body_hash"
+      )
+      .run(document.id, bodyHash);
     this.database
       .prepare(
         "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,index_json=excluded.index_json,document_json=CASE WHEN ? AND json_type(sessions.document_json, '$.contextTrajectory')='array' THEN json_set(excluded.document_json, '$.contextTrajectory', json_extract(sessions.document_json, '$.contextTrajectory')) ELSE excluded.document_json END,content_hash=excluded.content_hash"
@@ -585,6 +627,7 @@ export class SessionRepository {
         hash,
         replaceTrajectory ? 0 : 1
       );
+    this.putHeader(document.id, revision, index, hash);
     return { id: document.id, revision, deleted: false, contentHash: hash };
   }
   private accepted<T>(
@@ -627,12 +670,13 @@ export class SessionRepository {
     id: string,
     revision: number | null,
     create = false,
-    restoreDeleted = false
+    restoreDeleted = false,
+    metadataOnly = false
   ) {
     identity(id);
     if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
       fail("INVALID_SESSION_REVISION", "会话保存版本无效");
-    const row = this.row(id);
+    const row = this.row(id, metadataOnly);
     if (create && revision === null && !row) return null;
     if (restoreDeleted && revision === null && row?.document_json === null)
       return row;
@@ -653,7 +697,7 @@ export class SessionRepository {
       return {
         sessions: this.database
           .prepare(
-            "SELECT index_json FROM sessions WHERE document_json IS NOT NULL ORDER BY json_extract(index_json,'$.updatedAt') DESC"
+            "SELECT index_json FROM session_headers WHERE deleted=0 ORDER BY json_extract(index_json,'$.updatedAt') DESC"
           )
           .all()
           .map((row) => {
@@ -683,10 +727,19 @@ export class SessionRepository {
       return this.searchIndex.read(id);
     });
   }
+  getSearchCandidates(
+    query: string,
+    mode: import("../../shared/runtime/chat-search").ChatSearchMatchMode
+  ) {
+    return this.track(async () => {
+      await this.ensureInitialized();
+      return this.searchIndex.candidates(query, mode);
+    });
+  }
   private snapshot(
     row: Record<string, string | number | null>
   ): SessionSnapshot {
-    const value = JSON.parse(String(row.document_json)) as SessionDocument;
+    const value = documentFromRow(row);
     const {
       name: _name,
       isFavorite: _favorite,
@@ -727,7 +780,7 @@ export class SessionRepository {
     identity(command.node.id);
     const row = this.row(command.sessionId);
     if (!row?.document_json) fail("SESSION_NOT_FOUND", "会话已删除");
-    const session = JSON.parse(String(row.document_json)) as SessionDocument;
+    const session = documentFromRow(row);
     if (session.nodes[command.node.id])
       fail("SESSION_NODE_CONFLICT", "消息标识已被使用");
     const parent =
@@ -764,7 +817,7 @@ export class SessionRepository {
     await this.ensureInitialized();
     const receipt = this.accepted(input, "tree", () => {
       const row = this.expected(input.id, input.expectedRevision)!;
-      const document = JSON.parse(String(row.document_json)) as SessionDocument;
+      const document = documentFromRow(row);
       let targetNodeId: string | undefined;
       try {
         targetNodeId = applyTreeMutation(document, input.mutation);
@@ -776,7 +829,11 @@ export class SessionRepository {
         );
       }
       let normalized = normalizeDocument(document);
-      if (fingerprint(normalized) === row.content_hash)
+      if (
+        (row.body_hash
+          ? sessionFingerprint(normalized)
+          : fingerprint(normalized)) === row.content_hash
+      )
         return {
           id: input.id,
           revision: Number(row.revision),
@@ -820,7 +877,7 @@ export class SessionRepository {
           .get(input.id)
       )
         fail("SESSION_GENERATING", "会话正在生成，请完成后再统计 Token");
-      const document = JSON.parse(String(row.document_json)) as SessionDocument;
+      const document = documentFromRow(row);
       for (const [id, count] of Object.entries(input.counts)) {
         const node = document.nodes[id];
         if (
@@ -833,7 +890,11 @@ export class SessionRepository {
         node.metadata = { ...node.metadata, contentTokens: count };
       }
       const normalized = normalizeDocument(document);
-      if (fingerprint(normalized) === row.content_hash)
+      if (
+        (row.body_hash
+          ? sessionFingerprint(normalized)
+          : fingerprint(normalized)) === row.content_hash
+      )
         return {
           id: input.id,
           revision: Number(row.revision),
@@ -975,7 +1036,9 @@ export class SessionRepository {
           ) === fingerprint(document.contextTrajectory ?? [])) &&
         previous?.document_json !== null &&
         previous?.content_hash ===
-          fingerprint(importing ? normalizeDocument(document) : document)
+          (previous?.body_hash ? sessionFingerprint : fingerprint)(
+            importing ? normalizeDocument(document) : document
+          )
       )
         return {
           id: document.id,
@@ -1001,29 +1064,62 @@ export class SessionRepository {
     const input = structuredClone(command);
     await this.ensureInitialized();
     return this.accepted(input, "index", () => {
-      const previous = this.expected(input.id, input.expectedRevision)!;
+      const previous = this.expected(
+        input.id,
+        input.expectedRevision,
+        false,
+        false,
+        true
+      )!;
       if (input.index.id !== input.id)
         fail("INVALID_SESSION_ID", "会话标识不一致");
-      const document = JSON.parse(String(previous.document_json));
-      for (const key of [
-        "name",
-        "displayAgentId",
-        "isFavorite",
-        "favoriteFolderId",
-      ] as const) {
-        if (input.index[key] === undefined) delete document[key];
-        else document[key] = input.index[key];
-      }
-      document.updatedAt = input.index.updatedAt;
-      const normalized = normalizeDocument(document);
-      if (fingerprint(normalized) === previous.content_hash)
+      if (
+        typeof input.index.name !== "string" ||
+        typeof input.index.updatedAt !== "string" ||
+        (input.index.isFavorite !== undefined &&
+          typeof input.index.isFavorite !== "boolean") ||
+        (input.index.favoriteFolderId != null &&
+          typeof input.index.favoriteFolderId !== "string") ||
+        (input.index.displayAgentId != null &&
+          typeof input.index.displayAgentId !== "string")
+      )
+        fail("INVALID_SESSION", "会话索引格式无效");
+      const index = JSON.parse(String(previous.index_json));
+      if (
+        fingerprint(sessionMetadata(index)) ===
+        fingerprint(sessionMetadata(input.index))
+      )
         return {
           id: input.id,
           revision: Number(previous.revision),
           deleted: false,
           contentHash: String(previous.content_hash),
         };
-      return this.put(normalized, Number(previous.revision) + 1);
+      for (const key of SESSION_METADATA_FIELDS) {
+        if (input.index[key] === undefined) delete index[key];
+        else index[key] = input.index[key];
+      }
+      // Old rows acquire the body fingerprint once; subsequent metadata edits read only small rows.
+      const bodyHash =
+        typeof previous.body_hash === "string"
+          ? previous.body_hash
+          : sessionBodyHash(documentFromRow(this.row(input.id)!));
+      const revision = Number(previous.revision) + 1;
+      index.repositoryRevision = revision;
+      const hash = fingerprint({ bodyHash, metadata: sessionMetadata(index) });
+      if (typeof previous.body_hash !== "string")
+        this.database
+          .prepare(
+            "INSERT INTO session_body_hashes(id,body_hash) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body_hash=excluded.body_hash"
+          )
+          .run(input.id, bodyHash);
+      this.putHeader(input.id, revision, index, hash);
+      this.searchIndex.advanceMetadata(
+        input.id,
+        revision,
+        JSON.parse(String(previous.index_json)).name !== index.name
+      );
+      return { id: input.id, revision, deleted: false, contentHash: hash };
     });
   }
   async delete(command: SessionCommand) {
@@ -1048,6 +1144,13 @@ export class SessionRepository {
           "UPDATE sessions SET revision=?, document_json=NULL WHERE id=?"
         )
         .run(revision, input.id);
+      this.putHeader(
+        input.id,
+        revision,
+        JSON.parse(String(previous.index_json)),
+        String(previous.content_hash),
+        true
+      );
       this.database
         .prepare(
           "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,0,NULL) ON CONFLICT(id) DO UPDATE SET body_json=NULL"
@@ -1199,11 +1302,21 @@ export class SessionRepository {
         : [],
     };
   }
-  readSnapshots(id: string): Promise<SessionRequestSnapshotFile | null> {
+  readSnapshots(
+    id: string,
+    headerOnly = false
+  ): Promise<SessionRequestSnapshotFile | null> {
     identity(id);
     return this.track(async () => {
       await this.ensureInitialized();
-      if (!this.row(id)?.document_json) return null;
+      if (
+        !this.database
+          .prepare(
+            "SELECT 1 FROM sessions WHERE id=? AND document_json IS NOT NULL"
+          )
+          .get(id)
+      )
+        return null;
       let row = this.database
         .prepare("SELECT revision,body_json FROM request_snapshots WHERE id=?")
         .get(id);
@@ -1211,7 +1324,15 @@ export class SessionRepository {
         const raw = await this.optional(
           `llm-chat/request-snapshots/${id}.json`
         );
-        if (raw === null || !this.row(id)?.document_json) return null;
+        if (
+          raw === null ||
+          !this.database
+            .prepare(
+              "SELECT 1 FROM sessions WHERE id=? AND document_json IS NOT NULL"
+            )
+            .get(id)
+        )
+          return null;
         const file = this.snapshotFile(JSON.parse(raw), id);
         const revision = file._persistence?.revision ?? 0;
         if (!Number.isSafeInteger(revision) || revision < 0)
@@ -1227,16 +1348,18 @@ export class SessionRepository {
           )
           .get(id);
       }
-      if (row?.body_json) return JSON.parse(String(row.body_json));
-      return row
-        ? {
-            schemaVersion: 1,
-            sessionId: id,
-            updatedAt: 0,
-            attempts: [],
-            _persistence: { revision: Number(row.revision) },
-          }
-        : null;
+      if (!row) return null;
+      if (row.body_json && JSON.parse(String(row.body_json)).attempts.length)
+        this.atomic(() => migrateSnapshotRows(this.database, id));
+      if (headerOnly) {
+        const header = this.database
+          .prepare(
+            "SELECT revision,body_json FROM request_snapshots WHERE id=?"
+          )
+          .get(id)!;
+        return header.body_json ? JSON.parse(String(header.body_json)) : null;
+      }
+      return readSnapshotRows(this.database, id);
     });
   }
   storageUsage(compact = false) {
@@ -1376,7 +1499,7 @@ export class SessionRepository {
       const db = this.database;
       return restoreTransaction(db, filename, companion, (applyTools) => {
         if (
-          ![1, 2, 3].includes(
+          ![1, 2, 3, 4].includes(
             Number(
               db.prepare("PRAGMA restored.user_version").get()?.user_version
             )
@@ -1388,9 +1511,16 @@ export class SessionRepository {
             .get()?.value_json !== "true"
         )
           fail("INVALID_SESSION_ARCHIVE", "会话备份格式无效或版本过新");
+        const hasHeaders = !!db
+          .prepare(
+            "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='session_headers'"
+          )
+          .get();
         const rows = db
           .prepare(
-            "SELECT id,revision,index_json,document_json,content_hash FROM restored.sessions"
+            hasHeaders
+              ? "SELECT s.id,COALESCE(h.revision,s.revision) AS revision,COALESCE(h.index_json,s.index_json) AS index_json,s.document_json,COALESCE(h.content_hash,s.content_hash) AS content_hash FROM restored.sessions s LEFT JOIN restored.session_headers h ON h.id=s.id"
+              : "SELECT id,revision,index_json,document_json,content_hash FROM restored.sessions"
           )
           .all();
         const sessions = rows.map((row) => {
@@ -1403,9 +1533,7 @@ export class SessionRepository {
               revision: Number(row.revision),
               document: null,
             };
-          const document = normalizePortableDocument(
-            JSON.parse(String(row.document_json))
-          );
+          const document = normalizePortableDocument(documentFromRow(row));
           if (document.id !== row.id)
             fail("INVALID_SESSION_ARCHIVE", "会话备份标识不一致");
           return { id: row.id, revision: Number(row.revision), document };
@@ -1432,12 +1560,27 @@ export class SessionRepository {
               )
               .all()
           : [];
+        const archivedSnapshotRows = !!db
+          .prepare(
+            "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='request_snapshot_attempts'"
+          )
+          .get();
         for (const row of snapshotRows) {
           identity(row.id);
           if (!Number.isSafeInteger(row.revision) || Number(row.revision) < 0)
             fail("INVALID_SESSION_ARCHIVE", "请求记录备份版本无效");
           if (row.body_json)
-            this.snapshotFile(JSON.parse(String(row.body_json)), row.id);
+            row.body_json = JSON.stringify(
+              this.snapshotFile(
+                readSnapshotRows(
+                  db,
+                  String(row.id),
+                  "restored",
+                  archivedSnapshotRows
+                ),
+                String(row.id)
+              )
+            );
         }
         const operations = db
           .prepare(
@@ -1464,7 +1607,7 @@ export class SessionRepository {
             // Retain tombstones and receipts; restore advances each local entity
             // so an editor opened before restoration cannot overwrite it.
             db.exec(
-              "UPDATE sessions SET revision=revision+1,document_json=NULL; UPDATE request_snapshots SET revision=revision+1,body_json=NULL;"
+              "UPDATE sessions SET revision=revision+1,document_json=NULL; UPDATE session_headers SET revision=revision+1,deleted=1; UPDATE request_snapshots SET revision=revision+1,body_json=NULL;"
             );
           }
           const importedIds = new Map<
@@ -1487,6 +1630,13 @@ export class SessionRepository {
               db.prepare(
                 "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,document_json=NULL"
               ).run(value.id, revision, JSON.stringify({ id: value.id }), "");
+              this.putHeader(
+                String(value.id),
+                revision,
+                { id: value.id },
+                "",
+                true
+              );
             }
           }
           for (const row of snapshotRows) {
@@ -1513,9 +1663,12 @@ export class SessionRepository {
               file._persistence = { revision };
               body = JSON.stringify(file);
             }
-            db.prepare(
-              "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
-            ).run(row.id, revision, body);
+            replaceSnapshotRows(
+              db,
+              String(row.id),
+              body ? JSON.parse(body) : null,
+              revision
+            );
           }
           const currentFolders = this.meta("folders")!;
           const merged = input.merge

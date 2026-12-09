@@ -204,8 +204,13 @@ export class ChatSearchRuntime {
         }
         if (more && input.scope !== "agent") {
           const catalog = await this.backend.sessions.list();
+          const candidates = await this.backend.sessions.getSearchCandidates(
+            input.query,
+            input.matchMode
+          );
           for (const index of catalog.sessions) {
             signal.throwIfAborted();
+            if (candidates && !candidates.has(index.id)) continue;
             const saved = await this.backend.sessions.getSearchDocument(
               index.id
             );

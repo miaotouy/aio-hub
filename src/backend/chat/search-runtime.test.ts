@@ -203,6 +203,39 @@ it("highlights decoded JSON, Chinese, emoji and combining characters using UTF-1
     expect(match.context).toContain('"quoted" 中文😀');
   }
 });
+it("narrows warm candidates while preserving short Chinese, OR and Unicode case folds", async () => {
+  await saveSession(session("hit", "needle 中文短词 ſun KELVIN"));
+  const other = session("other", "unrelated sentence");
+  other.nodes.assistant.content = [];
+  await saveSession(other);
+  await search({ query: "warmup" });
+  expect((await search({ query: "needle" })).filesScanned).toBe(1);
+  for (const [query, matchMode] of [
+    ["中文", "exact"],
+    ["中文短", "exact"],
+    ["sun", "exact"],
+    ["kelvin", "exact"],
+    ["missing 中文", "or"],
+    ["needle 中文", "and"],
+  ] as const)
+    expect(
+      (await search({ query, matchMode })).results.map((r) => r.id)
+    ).toEqual(["hit"]);
+  const saved = (await sessions.get("other"))!;
+  await sessions.updateIndex({
+    id: "other",
+    expectedRevision: saved.index.repositoryRevision!,
+    operationId: "rename-search",
+    index: { ...saved.index, name: "new needle title" },
+  });
+  expect(new Set((await search()).results.map((r) => r.id))).toEqual(
+    new Set(["hit", "other"])
+  );
+  expect((await search({ query: "sentence" })).results[0].title).toBe(
+    "new needle title"
+  );
+});
+
 it("reads authoritative records instead of external projections and honors repository tombstones", async () => {
   const a = await saveAgent(agent()),
     s = await saveSession(session());

@@ -30,6 +30,49 @@ export const fingerprint = (value: unknown) =>
   createHash("sha256")
     .update(stableJson(value as JsonValue))
     .digest("hex");
+
+export const SESSION_METADATA_FIELDS = [
+  "name",
+  "updatedAt",
+  "displayAgentId",
+  "isFavorite",
+  "favoriteFolderId",
+] as const;
+export function sessionMetadata(document: Partial<SessionDocument>) {
+  return Object.fromEntries(
+    SESSION_METADATA_FIELDS.filter((key) => document[key] !== undefined).map(
+      (key) => [key, document[key]]
+    )
+  );
+}
+export function sessionBodyHash(document: SessionDocument) {
+  const body = { ...document };
+  delete body.contextTrajectory;
+  for (const key of SESSION_METADATA_FIELDS)
+    delete (body as unknown as Record<string, unknown>)[key];
+  return fingerprint(body);
+}
+export function sessionFingerprint(
+  document: SessionDocument,
+  bodyHash = sessionBodyHash(document)
+) {
+  return fingerprint({ bodyHash, metadata: sessionMetadata(document) });
+}
+/** index_json owns editable metadata; old payload copies stay readable across lazy migration. */
+export function documentFromRow(
+  row: Record<string, string | number | null>
+): SessionDocument {
+  const document = JSON.parse(String(row.document_json)) as SessionDocument;
+  if (row.index_json) {
+    const index = JSON.parse(String(row.index_json));
+    for (const key of SESSION_METADATA_FIELDS) {
+      if (index[key] === undefined)
+        delete (document as unknown as Record<string, unknown>)[key];
+      else (document as unknown as Record<string, unknown>)[key] = index[key];
+    }
+  }
+  return document;
+}
 /** Reading position is a client projection. Accepted content contains the whole tree. */
 export function normalizeDocument(
   input: SessionDocument,

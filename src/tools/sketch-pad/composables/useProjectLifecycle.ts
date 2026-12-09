@@ -213,7 +213,7 @@ export function useProjectLifecycle(session: EditorSession) {
    * 返回画廊（带未保存提示）
    * @param saveCallback 保存回调（由 useEditorExport 提供）
    */
-  async function goBack(saveCallback: () => Promise<void>): Promise<void> {
+  async function goBack(saveCallback: () => Promise<boolean>): Promise<void> {
     if (state.isDirty.value) {
       try {
         await ElMessageBox.confirm(
@@ -227,7 +227,7 @@ export function useProjectLifecycle(session: EditorSession) {
             lockScroll: false,
           }
         );
-        await saveCallback();
+        if (!(await saveCallback()) || state.isDirty.value) return;
       } catch (action) {
         if (action !== "cancel") {
           // 用户点击了关闭或遮罩层，留在编辑页面

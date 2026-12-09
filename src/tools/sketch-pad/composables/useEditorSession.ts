@@ -77,6 +77,7 @@ export interface EditorSessionState {
 
   // 编辑器状态
   isDirty: Ref<boolean>;
+  editRevision: Ref<number>;
   isInitializing: Ref<boolean>;
 
   // 历史
@@ -264,6 +265,7 @@ export function createEditorSession(): EditorSession {
 
   // 编辑器状态
   const isDirty = ref(false);
+  const editRevision = ref(0);
   const isInitializing = ref(false);
 
   // 资产
@@ -291,6 +293,7 @@ export function createEditorSession(): EditorSession {
     textAlign,
     selectionInfo,
     isDirty,
+    editRevision,
     isInitializing,
     canUndo: history.canUndo,
     canRedo: history.canRedo,
@@ -421,7 +424,7 @@ export function createEditorSession(): EditorSession {
     // 历史
     pushHistory(entry) {
       history.pushEntry(entry);
-      state.isDirty.value = true;
+      actions.markDirty();
 
       // 同步对象图层数据模型（让 LayerPanel 实时显示对象列表）
       if (
@@ -442,7 +445,7 @@ export function createEditorSession(): EditorSession {
       const entry = history.undoStack.value.pop()!;
       history.redoStack.value.push(entry);
       runtime.historyApplicator?.(entry, "undo");
-      state.isDirty.value = true;
+      actions.markDirty();
     },
 
     redo() {
@@ -450,7 +453,7 @@ export function createEditorSession(): EditorSession {
       const entry = history.redoStack.value.pop()!;
       history.undoStack.value.push(entry);
       runtime.historyApplicator?.(entry, "redo");
-      state.isDirty.value = true;
+      actions.markDirty();
     },
 
     clearHistory() {
@@ -502,6 +505,7 @@ export function createEditorSession(): EditorSession {
 
     // 编辑器
     markDirty() {
+      state.editRevision.value += 1;
       state.isDirty.value = true;
     },
 

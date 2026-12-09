@@ -43,6 +43,33 @@ export function useEditorExport(session: EditorSession) {
   const store = useSketchPadStore();
   const { sendToChat } = useSendSketchToChat();
   const { importImageFromDialog } = useImageAsset();
+  let saving = false;
+
+  async function persistProject(project: SketchProject): Promise<boolean> {
+    const stage = runtime.capabilities.getStage();
+    if (!stage || saving) return false;
+    saving = true;
+    try {
+      syncObjectLayersBeforeSave();
+      const revision = state.editRevision.value;
+      const currentProject = state.project.value;
+      project.updatedAt = new Date().toISOString();
+      const success = await storage.saveProject(
+        project,
+        state.layers.value,
+        runtime.capabilities.getCanvases(),
+        stage,
+        state.assetRefs.value
+      );
+      if (!success || state.project.value !== currentProject) return false;
+      // 保存期间仍可编辑；新编辑留待下一次保存。
+      if (state.editRevision.value !== revision) return false;
+      state.isDirty.value = false;
+      return true;
+    } finally {
+      saving = false;
+    }
+  }
 
   /**
    * 保存前同步矢量图层数据：从 Konva 运行时节点序列化回 layers 数据模型
@@ -62,30 +89,14 @@ export function useEditorExport(session: EditorSession) {
   /**
    * 保存项目
    */
-  async function handleSave(): Promise<void> {
-    if (!state.project.value) return;
-
-    const stage = runtime.capabilities.getStage();
-    const canvases = runtime.capabilities.getCanvases();
-    if (!stage) return;
-
-    // 保存前同步矢量图层数据
-    syncObjectLayersBeforeSave();
-
-    state.project.value.updatedAt = new Date().toISOString();
-    const success = await storage.saveProject(
-      state.project.value,
-      state.layers.value,
-      canvases,
-      stage,
-      state.assetRefs.value
-    );
-
+  async function handleSave(): Promise<boolean> {
+    if (!state.project.value) return false;
+    const success = await persistProject(state.project.value);
     if (success) {
-      state.isDirty.value = false;
       customMessage.success("保存成功");
       await store.loadIndex();
     }
+    return success;
   }
 
   /**
@@ -95,11 +106,7 @@ export function useEditorExport(session: EditorSession) {
     if (!state.project.value) return;
 
     // 先保存当前项目
-    await handleSave();
-
-    const stage = runtime.capabilities.getStage();
-    const canvases = runtime.capabilities.getCanvases();
-    if (!stage) return;
+    if (!(await handleSave()) || !state.project.value) return;
 
     // 创建副本
     const newProj: SketchProject = {
@@ -111,13 +118,7 @@ export function useEditorExport(session: EditorSession) {
       height: state.project.value.height,
     };
 
-    const success = await storage.saveProject(
-      newProj,
-      state.layers.value,
-      canvases,
-      stage,
-      state.assetRefs.value
-    );
+    const success = await persistProject(newProj);
     if (success) {
       state.project.value = newProj;
       state.isDirty.value = false;
@@ -284,31 +285,15 @@ export function useEditorExport(session: EditorSession) {
     }
 
     await runtime.capabilities.addImageToActiveLayer(imageObj);
-    state.isDirty.value = true;
+    actions.markDirty();
   }
 
   /**
    * 自动保存（静默，不显示提示）
    */
-  async function handleAutoSave(): Promise<void> {
-    if (!state.project.value) return;
-
-    const stage = runtime.capabilities.getStage();
-    const canvases = runtime.capabilities.getCanvases();
-    if (!stage) return;
-
-    // 自动保存前也需要同步矢量数据
-    syncObjectLayersBeforeSave();
-
-    state.project.value.updatedAt = new Date().toISOString();
-    await storage.saveProject(
-      state.project.value,
-      state.layers.value,
-      canvases,
-      stage,
-      state.assetRefs.value
-    );
-    state.isDirty.value = false;
+  async function handleAutoSave(): Promise<boolean> {
+    if (!state.project.value) return false;
+    return persistProject(state.project.value);
   }
 
   return {

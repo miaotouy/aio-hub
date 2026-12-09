@@ -66,10 +66,10 @@ export function useAutoSave(
     () => state.layers.value,
     () => {
       if (state.currentView.value === "editor" && !state.isInitializing.value) {
-        state.isDirty.value = true;
+        session.actions.markDirty();
       }
     },
-    { deep: true }
+    { deep: true, flush: "sync" }
   );
 
   // 智能图层切换提示

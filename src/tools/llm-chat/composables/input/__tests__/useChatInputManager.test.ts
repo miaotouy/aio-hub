@@ -335,6 +335,7 @@ describe("useChatInputManager session drafts", () => {
       successCount: 1,
       failedCount: 0,
       totalCount: 1,
+      failures: [],
     });
     expect(addAttachmentsMock).toHaveBeenCalledExactlyOnceWith([asset.path], {
       notify: false,
@@ -348,12 +349,23 @@ describe("useChatInputManager session drafts", () => {
     const manager = useChatInputManager();
     const text = '<img src="file://G:\\work\\missing.png" />';
     manager.setContent(text);
-    addAttachmentsMock.mockResolvedValue(undefined);
+    addAttachmentsMock.mockResolvedValue([
+      {
+        path: "G:\\work\\missing.png",
+        reason: "文件不存在，请检查路径是否完整",
+      },
+    ]);
 
     expect(await manager.convertPathsToAttachments()).toEqual({
       successCount: 0,
       failedCount: 1,
       totalCount: 1,
+      failures: [
+        {
+          path: "file://G:\\work\\missing.png",
+          reason: "文件不存在，请检查路径是否完整",
+        },
+      ],
     });
     expect(manager.inputText.value).toBe(text);
   });
@@ -390,11 +402,101 @@ describe("useChatInputManager session drafts", () => {
       successCount: 2,
       failedCount: 0,
       totalCount: 2,
+      failures: [],
     });
     expect(manager.inputText.value).toBe(
       "【file::uploading:uploading-first.txt】\n【file::uploading:uploading-second.txt】"
     );
   });
+
+  it.each([
+    ["E:/docs/my notes.md", "  gpt刚写的", "E:\\docs\\my notes.md"],
+    ["C:/docs/REPORT.MARKDOWN", "这是说明", "C:\\docs\\REPORT.MARKDOWN"],
+    ["file:///C:/my%20notes.md", " 这是说明", "C:\\my notes.md"],
+    [
+      "/home/mty/folder.md/my notes.md",
+      "，说明包含 1/2",
+      "/home/mty/folder.md/my notes.md",
+    ],
+  ])(
+    "converts %s while preserving inline prose in the body and materials",
+    async (path, prose, localPath) => {
+      const manager = useChatInputManager();
+      const text = path + prose;
+      addAttachmentsMock.mockImplementation(async ([candidate]: string[]) => {
+        if (candidate === localPath) {
+          attachments.value.push({ ...createAsset("notes"), path: candidate });
+          return [];
+        }
+        return [{ path: candidate, reason: "文件不存在，请检查路径是否完整" }];
+      });
+      manager.setContent(text);
+      manager.addVirtualAttachment({
+        id: "material",
+        kind: "text",
+        title: "材料",
+        text,
+      });
+      const result = await manager.convertPathsToAttachments();
+      expect(result).toEqual({
+        successCount: 1,
+        failedCount: 0,
+        totalCount: 1,
+        failures: [],
+      });
+      expect(manager.inputText.value).toBe("【file::notes】" + prose);
+      expect(manager.virtualAttachments.value[0].text).toBe(
+        "【file::notes】" + prose
+      );
+    }
+  );
+
+  it.each([
+    "C:/docs/old.md notes.txt",
+    "/home/mty/README",
+    "C:/docs/file.custom",
+  ])("preserves the complete existing filename %s", async (path) => {
+    const manager = useChatInputManager();
+    addAttachmentsMock.mockImplementation(async ([candidate]: string[]) => {
+      attachments.value.push({ ...createAsset("full-name"), path: candidate });
+      return [];
+    });
+    manager.setContent(path);
+    expect((await manager.convertPathsToAttachments()).successCount).toBe(1);
+    expect(manager.inputText.value).toBe("【file::full-name】");
+    expect(addAttachmentsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefers the longer existing filename over an existing prefix when prose follows", async () => {
+    const manager = useChatInputManager();
+    manager.setContent("C:/docs/old.md notes.txt 说明");
+    addAttachmentsMock.mockImplementation(async ([path]: string[]) => {
+      if (["C:\\docs\\old.md", "C:\\docs\\old.md notes.txt"].includes(path)) {
+        attachments.value.push({
+          ...createAsset(path.endsWith(".txt") ? "full-name" : "prefix"),
+          path,
+        });
+      }
+      return [];
+    });
+    expect((await manager.convertPathsToAttachments()).successCount).toBe(1);
+    expect(manager.inputText.value).toBe("【file::full-name】 说明");
+    expect(attachments.value.map(({ id }) => id)).toEqual(["full-name"]);
+  });
+
+  it.each(["C:/docs/folder.md/README", "C:/docs/file.mdbackup"])(
+    "keeps the missing path %s intact",
+    async (path) => {
+      const manager = useChatInputManager();
+      manager.setContent(path);
+      addAttachmentsMock.mockResolvedValue([{ path, reason: "文件不存在" }]);
+      expect((await manager.convertPathsToAttachments()).failures).toEqual([
+        { path, reason: "文件不存在" },
+      ]);
+      expect(manager.inputText.value).toBe(path);
+      expect(addAttachmentsMock).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("converts Linux paths and encoded file URIs without changing path separators", async () => {
     const manager = useChatInputManager();
@@ -409,7 +511,12 @@ describe("useChatInputManager session drafts", () => {
       "/home/mty/测试 file.txt\nfile:///tmp/hello%20world.txt"
     );
     const result = await manager.convertPathsToAttachments();
-    expect(result).toEqual({ successCount: 2, failedCount: 0, totalCount: 2 });
+    expect(result).toEqual({
+      successCount: 2,
+      failedCount: 0,
+      totalCount: 2,
+      failures: [],
+    });
     expect(addAttachmentsMock).toHaveBeenNthCalledWith(
       1,
       ["/home/mty/测试 file.txt"],
@@ -435,6 +542,7 @@ describe("useChatInputManager session drafts", () => {
       successCount: 1,
       failedCount: 0,
       totalCount: 1,
+      failures: [],
     });
     expect(addAttachmentsMock).toHaveBeenCalledWith(
       [String.raw`C:\my file.txt`],
@@ -470,6 +578,7 @@ describe("useChatInputManager session drafts", () => {
         successCount: 1,
         failedCount: 0,
         totalCount: 1,
+        failures: [],
       });
       expect(addAttachmentsMock).toHaveBeenCalledExactlyOnceWith(
         ["C:\\chat\\image.png"],
@@ -545,6 +654,7 @@ describe("useChatInputManager session drafts", () => {
       successCount: 1,
       failedCount: 1,
       totalCount: 2,
+      failures: [{ path: missing, reason: "添加附件失败，请检查文件后重试" }],
     });
     expect(addAttachmentsMock).toHaveBeenCalledTimes(2);
     expect(manager.inputText.value).toBe("【file::shared-image】");

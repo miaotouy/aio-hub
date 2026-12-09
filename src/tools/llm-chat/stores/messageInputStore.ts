@@ -21,7 +21,7 @@ import {
   MAX_TEXT_ATTACHMENT_BYTES,
 } from "../../../shared/chat/virtual-attachments";
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
+import { ref, computed, h } from "vue";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatInputTokenPreview } from "../composables/input/useChatInputTokenPreview";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -873,7 +873,41 @@ export const useMessageInputStore = defineStore(
       }
       const summary = `路径转附件完成：成功 ${result.successCount} 个，失败 ${result.failedCount} 个`;
       if (result.failedCount > 0) {
-        customMessage.warning(summary);
+        const preview = (text: string, limit: number) => {
+          const line = text.replace(/\s+/g, " ");
+          return line.length > limit ? line.slice(0, limit - 1) + "…" : line;
+        };
+        const details = result.failures
+          .slice(0, 3)
+          .map(
+            ({ path, reason }) =>
+              `${preview(reason, 80)}\n${preview(path, 160)}`
+          );
+        if (result.failures.length > 3) {
+          details.push(`另有 ${result.failures.length - 3} 条失败路径`);
+        }
+        customMessage.warning({
+          message: h(
+            "div",
+            {
+              style: {
+                whiteSpace: "pre-wrap",
+                maxHeight: "min(240px, 40vh)",
+                overflowY: "auto",
+              },
+            },
+            [
+              summary,
+              ...details,
+              "请检查路径；说明文字另起一行或用引号包住路径，更便于识别。完整详情可复制。",
+            ].join("\n")
+          ),
+          copyText: [
+            summary,
+            ...result.failures.map(({ path, reason }) => `${reason}\n${path}`),
+          ].join("\n"),
+          duration: 10000,
+        });
       } else {
         customMessage.success(summary);
       }

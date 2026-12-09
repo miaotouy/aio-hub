@@ -4,12 +4,15 @@ import { computed, ref } from "vue";
 import type { Asset } from "@/types/asset-management";
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 
+const convertPathsMock = vi.hoisted(() => vi.fn());
+
 vi.mock("../../composables/input/useChatInputManager", () => ({
   useChatInputManager: () => {
     const attachments = ref<Asset[]>([]);
     const virtualAttachments = ref<VirtualTextAttachment[]>([]);
     return {
       scanAndFixPlaceholders: vi.fn(),
+      convertPathsToAttachments: convertPathsMock,
       inputText: ref(""),
       attachments,
       virtualAttachments,
@@ -20,6 +23,7 @@ vi.mock("../../composables/input/useChatInputManager", () => ({
       ),
       attachmentCount: computed(() => attachments.value.length),
       temporaryModel: ref(null),
+      temporaryThinking: ref(null),
       continuationModel: ref(null),
       knowledgeReference: ref(null),
       draftClipboard: ref(null),
@@ -105,6 +109,36 @@ describe("message input", () => {
     localStorage.clear();
     setActivePinia(createPinia());
     vi.clearAllMocks();
+    convertPathsMock.mockReset();
+  });
+
+  it("bounds failure previews while retaining complete paths and reasons for copying", async () => {
+    const failures = Array.from({ length: 5 }, (_, i) => ({
+      path: `C:/docs/${i}.md ` + "后续长文".repeat(10000),
+      reason: "读取失败\n".repeat(1000),
+    }));
+    convertPathsMock.mockResolvedValue({
+      successCount: 0,
+      failedCount: 5,
+      totalCount: 5,
+      failures,
+    });
+    await useMessageInputStore().handleConvertPaths();
+    const options = vi.mocked(customMessage.warning).mock.calls[0][0] as {
+      message: { children: string };
+      copyText: string;
+    };
+    const preview = options.message.children;
+    expect(preview.length).toBeLessThan(900);
+    const lines = preview.split("\n");
+    for (let i = 0; i < 3; i++) {
+      expect(lines[1 + i * 2].length).toBeLessThanOrEqual(80);
+      expect(lines[2 + i * 2].length).toBeLessThanOrEqual(160);
+      expect(lines[2 + i * 2].endsWith("…")).toBe(true);
+    }
+    for (const { path, reason } of failures) {
+      expect(options.copyText).toContain(`${reason}\n${path}`);
+    }
   });
 
   // 压缩期间允许提交消息，等待由聊天请求编排层负责。

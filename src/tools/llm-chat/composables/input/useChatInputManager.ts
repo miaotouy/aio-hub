@@ -39,9 +39,11 @@ import {
 import { ref, watch, nextTick, computed, type Ref } from "vue";
 import { listen } from "@/platform/native/events";
 import { fileUriToPath } from "@/utils/fileDropPaths";
+import { MIME_TYPE_MAP } from "@/utils/fileTypeMetadata";
 import { getOrCreateInstance } from "@/utils/singleton";
 import {
   useAttachmentManager,
+  type AttachmentAddFailure,
   type UseAttachmentManagerReturn,
 } from "../features/useAttachmentManager";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
@@ -80,6 +82,26 @@ const errorHandler = createModuleErrorHandler("ChatInputManager");
 const LEGACY_STORAGE_KEY = "llm-chat-input-draft";
 const STORAGE_KEY = "llm-chat-input-drafts";
 const FALLBACK_DRAFT_SESSION_ID = "__legacy_active__";
+
+/** 完整文件名优先，随后尝试已知后缀与同一行说明文字之间的边界。 */
+function* pathConversionCandidates(rawPath: string): Generator<string> {
+  yield rawPath;
+  const extensionPattern = new RegExp(
+    "\\.(?:" +
+      Object.keys(MIME_TYPE_MAP)
+        .sort((a, b) => b.length - a.length)
+        .join("|") +
+      ")(?![\\w.\\\\/-])",
+    "gi"
+  );
+  // 从长到短尝试，保留文件名内部的后缀和空格，例如 old.md notes.txt。
+  for (const match of Array.from(
+    rawPath.matchAll(extensionPattern)
+  ).reverse()) {
+    const end = match.index + match[0].length;
+    if (end < rawPath.length) yield rawPath.slice(0, end);
+  }
+}
 
 /**
  * 持久化的状态结构
@@ -1742,6 +1764,7 @@ class ChatInputManager {
     successCount: number;
     failedCount: number;
     totalCount: number;
+    failures: AttachmentAddFailure[];
   }> {
     const texts = [
       this.inputText.value,
@@ -1797,10 +1820,11 @@ class ChatInputManager {
       return candidates;
     });
     if (candidates.length === 0)
-      return { successCount: 0, failedCount: 0, totalCount: 0 };
+      return { successCount: 0, failedCount: 0, totalCount: 0, failures: [] };
 
     let successCount = 0;
     let failedCount = 0;
+    const failures: AttachmentAddFailure[] = [];
 
     // 去重处理，避免重复转换同一路径
     const uniquePaths = Array.from(new Set(candidates));
@@ -1808,33 +1832,43 @@ class ChatInputManager {
     for (const rawPath of uniquePaths) {
       try {
         logger.info("[convertPaths] 处理路径", { rawPath });
-        let cleanPath = /^file:/i.test(rawPath)
-          ? fileUriToPath(rawPath)
-          : rawPath;
-        if (!cleanPath) {
-          failedCount++;
-          continue;
+        let targetAsset: Asset | undefined;
+        let matchedPath = rawPath;
+        let failureReason = "添加附件失败，请检查文件后重试";
+        for (const candidate of pathConversionCandidates(rawPath)) {
+          let cleanPath = /^file:/i.test(candidate)
+            ? fileUriToPath(candidate)
+            : candidate;
+          if (!cleanPath) {
+            failureReason = "文件路径格式无效";
+            continue;
+          }
+          if (/^[a-z]:[\\/]/i.test(cleanPath))
+            cleanPath = cleanPath.replace(/\//g, "\\");
+
+          const beforeIds = new Set(
+            this.attachmentManager.attachments.value.map((a) => a.id)
+          );
+          const rejected = await this.attachmentManager.addAttachments(
+            [cleanPath],
+            { notify: false }
+          );
+          const afterAssets = this.attachmentManager.attachments.value;
+          targetAsset =
+            afterAssets.find(
+              (a) =>
+                !beforeIds.has(a.id) &&
+                (a.path === cleanPath ||
+                  a.name === cleanPath.split(/[/\\]/).pop())
+            ) || afterAssets.find((a) => a.path === cleanPath);
+          if (targetAsset) {
+            matchedPath = candidate;
+            break;
+          }
+          if (candidate === rawPath && rejected?.[0]) {
+            failureReason = rejected[0].reason;
+          }
         }
-        if (/^[a-z]:[\\/]/i.test(cleanPath))
-          cleanPath = cleanPath.replace(/\//g, "\\");
-
-        const beforeIds = new Set(
-          this.attachmentManager.attachments.value.map((a) => a.id)
-        );
-        await this.attachmentManager.addAttachments([cleanPath], {
-          notify: false,
-        });
-
-        // 重新获取最新的 attachments 引用
-        const afterAssets = this.attachmentManager.attachments.value;
-        // 优先找新加的，找不到找已存在的
-        const targetAsset =
-          afterAssets.find(
-            (a) =>
-              !beforeIds.has(a.id) &&
-              (a.path === cleanPath ||
-                a.name === cleanPath.split(/[/\\]/).pop())
-          ) || afterAssets.find((a) => a.path === cleanPath);
 
         if (targetAsset) {
           logger.info("[convertPaths] 匹配到资产", {
@@ -1844,16 +1878,26 @@ class ChatInputManager {
 
           const placeholder = this.getPlaceholder(targetAsset);
           const replacePath = (text: string) =>
-            text.split(rawPath).join(placeholder);
+            text
+              .split(rawPath)
+              .join(placeholder + rawPath.slice(matchedPath.length));
           this.inputText.value = replacePath(this.inputText.value);
           this.replaceVirtualAttachmentTexts(replacePath);
           successCount++;
         } else {
           failedCount++;
+          failures.push({
+            path: rawPath,
+            reason: failureReason,
+          });
         }
       } catch (error) {
         logger.error("转换路径失败", error, { path: rawPath });
         failedCount++;
+        failures.push({
+          path: rawPath,
+          reason: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 
@@ -1861,6 +1905,7 @@ class ChatInputManager {
       successCount,
       failedCount,
       totalCount: uniquePaths.length,
+      failures,
     };
   }
 

@@ -39,7 +39,7 @@
 
 ## 5. 附件与输入管理
 
-- **`useAttachmentManager`**: **附件的完整管理者**。负责附件的添加、移除、验证、去重和状态追踪。`addAttachments(paths, { notify })` 支持静默模式：批量路径转换等场景关闭逐条浮动提示，由调用方汇总成功/失败数量后统一反馈。
+- **`useAttachmentManager`**: **附件的完整管理者**。负责附件的添加、移除、验证、去重和状态追踪。`addAttachments(paths, { notify })` 支持静默模式，并返回添加阶段的失败路径与原因：批量路径转换关闭逐条浮动提示，由调用方汇总数量、失败原因与路径后统一反馈。
 - **`useChatInputManager`**: **会话草稿管理器**。处理正文、附件、文本材料和模型选择的按会话保存与跨窗口同步。
 - **`useTranscriptionManager`**: **转写业务协调者**。
   - 它是对 `transcriptionRegistry` 的本地封装，处理 `llm-chat` 特有的转写逻辑。

@@ -49,6 +49,11 @@ export interface AddAttachmentsOptions {
   notify?: boolean;
 }
 
+export interface AttachmentAddFailure {
+  path: string;
+  reason: string;
+}
+
 export interface AttachmentManagerOptions {
   /** 最大附件数量 */
   maxCount?: number;
@@ -77,7 +82,7 @@ export interface UseAttachmentManagerReturn {
   addAttachments: (
     paths: string[],
     options?: AddAttachmentsOptions
-  ) => Promise<void>;
+  ) => Promise<AttachmentAddFailure[]>;
   /** 直接添加已导入的资产 */
   addAsset: (asset: Asset) => boolean;
   /** 批量添加 Asset 对象 */
@@ -158,12 +163,14 @@ export function useAttachmentManager(
    */
   const validateFile = async (
     path: string,
-    notify: boolean
+    notify: boolean,
+    failures: AttachmentAddFailure[]
   ): Promise<boolean> => {
     try {
       // 检查文件是否存在
       const exists = await invoke<boolean>("path_exists", { path });
       if (!exists) {
+        failures.push({ path, reason: "文件不存在，请检查路径是否完整" });
         if (notify) customMessage.warning(`文件不存在: ${path}`);
         return false;
       }
@@ -171,6 +178,7 @@ export function useAttachmentManager(
       // 检查是否为目录
       const isDir = await invoke<boolean>("is_directory", { path });
       if (isDir) {
+        failures.push({ path, reason: "请选择文件，文件夹无法添加为附件" });
         if (notify) customMessage.warning("不支持添加文件夹作为附件");
         return false;
       }
@@ -182,6 +190,10 @@ export function useAttachmentManager(
       if (metadata.size > maxFileSize) {
         const sizeMB = (metadata.size / (1024 * 1024)).toFixed(1);
         const maxSizeMB = (maxFileSize / (1024 * 1024)).toFixed(0);
+        failures.push({
+          path,
+          reason: `文件大小 ${sizeMB}MB 超过限制 ${maxSizeMB}MB`,
+        });
         if (notify)
           customMessage.warning(`文件大小 ${sizeMB}MB 超过限制 ${maxSizeMB}MB`);
         return false;
@@ -191,6 +203,7 @@ export function useAttachmentManager(
       if (allowedTypes.length > 0) {
         const ext = path.substring(path.lastIndexOf(".")).toLowerCase();
         if (!allowedTypes.includes(ext)) {
+          failures.push({ path, reason: `不支持的文件类型：${ext}` });
           if (notify) customMessage.warning(`不支持的文件类型: ${ext}`);
           return false;
         }
@@ -198,6 +211,7 @@ export function useAttachmentManager(
 
       return true;
     } catch (error) {
+      failures.push({ path, reason: "无法访问文件，请检查路径和读取权限" });
       errorHandler.handle(error, {
         userMessage: "验证文件失败",
         context: { path },
@@ -590,15 +604,22 @@ export function useAttachmentManager(
   const addAttachments = async (
     paths: string[],
     { notify = true }: AddAttachmentsOptions = {}
-  ): Promise<void> => {
+  ): Promise<AttachmentAddFailure[]> => {
+    const failures: AttachmentAddFailure[] = [];
     if (isFull.value) {
       if (notify) customMessage.warning(`最多只能添加 ${maxCount} 个附件`);
-      return;
+      return paths.map((path) => ({
+        path,
+        reason: `附件数量已达上限（${maxCount} 个），请先移除部分附件`,
+      }));
     }
 
     // 限制添加数量
     const availableSlots = maxCount - attachments.value.length;
     const pathsToAdd = paths.slice(0, availableSlots);
+    for (const path of paths.slice(availableSlots)) {
+      failures.push({ path, reason: `附件数量已达上限（${maxCount} 个）` });
+    }
 
     if (pathsToAdd.length < paths.length && notify) {
       customMessage.warning(
@@ -609,17 +630,19 @@ export function useAttachmentManager(
     // 第一阶段：快速验证并创建 pending 资产（用于立即预览）
     const pendingAssets: Asset[] = [];
     for (const path of pathsToAdd) {
-      const isValid = await validateFile(path, notify);
+      const isValid = await validateFile(path, notify, failures);
       if (!isValid) continue;
 
       const pendingAsset = await createPendingAsset(path);
       if (pendingAsset) {
         pendingAssets.push(pendingAsset);
+      } else {
+        failures.push({ path, reason: "无法读取文件信息，请检查文件后重试" });
       }
     }
 
     if (pendingAssets.length === 0) {
-      return;
+      return failures;
     }
 
     // 立即添加到附件列表（用户立即看到预览）
@@ -666,6 +689,7 @@ export function useAttachmentManager(
     logger.info("已启动后台附件导入", {
       count: pendingAssets.length,
     });
+    return failures;
   };
 
   /**

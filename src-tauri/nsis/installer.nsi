@@ -535,9 +535,11 @@ FunctionEnd
 {{#each languages}}
 !insertmacro MUI_LANGUAGE "{{this}}"
 {{/each}}
-; Match the localized Windows dialog buttons instead of NSIS's English labels.
-LangString ^FileError ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\n点击「中止」停止安装，$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「忽略」跳过此文件。"
-LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「取消」停止安装。"
+; Explain how to release files held by a running app and match localized dialog buttons.
+LangString ^FileError ${LANG_ENGLISH} "Unable to write file:$\r$\n$\"$0$\"$\r$\n$\r$\nAIO Hub may still be running. Choose Quit from its system tray menu,$\r$\nor end AIO Hub in Task Manager, then click Retry.$\r$\n$\r$\nClick Abort to stop installation,$\r$\nRetry to try writing the file again,$\r$\nor Ignore to skip this file."
+LangString ^FileError_NoIgnore ${LANG_ENGLISH} "Unable to write file:$\r$\n$\"$0$\"$\r$\n$\r$\nAIO Hub may still be running. Choose Quit from its system tray menu,$\r$\nor end AIO Hub in Task Manager, then click Retry.$\r$\n$\r$\nClick Retry to try writing the file again,$\r$\nor Cancel to stop installation."
+LangString ^FileError ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\nAIO Hub 可能仍在运行。请从系统托盘菜单选择「退出」，$\r$\n或在任务管理器中结束 AIO Hub 后，再点击「重试」。$\r$\n$\r$\n点击「中止」停止安装，$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「忽略」跳过此文件。"
+LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$\r$\n$\"$0$\"$\r$\n$\r$\nAIO Hub 可能仍在运行。请从系统托盘菜单选择「退出」，$\r$\n或在任务管理器中结束 AIO Hub 后，再点击「重试」。$\r$\n$\r$\n点击「重试」重新尝试写入文件，$\r$\n点击「取消」停止安装。"
 
 LangString AioHubDataDirectoryTitle ${LANG_ENGLISH} "Data location"
 LangString AioHubUpgradeDetected ${LANG_ENGLISH} "An existing AIO Hub installation was detected. Choose how to install."

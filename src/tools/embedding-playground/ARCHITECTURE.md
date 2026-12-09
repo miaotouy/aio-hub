@@ -110,7 +110,7 @@ Map<RouteAndContractFingerprint, Map<InputContentHash, EmbeddingVector>>
 
 执行流程：
 
-1. 根据 route、dimensions、task type、encoding、adapter contract、input kind 和可选 dataset version 生成独立缓存池。
+1. 根据渠道 ID、渠道类型、服务地址、模型 ID，以及 dimensions、task type、encoding、adapter contract、input kind 和可选 dataset version 生成独立缓存池。同名模型在不同渠道中独立缓存；同一渠道修改类型或服务地址后使用新的缓存池。
 2. 对当前文本去重并计算 SHA-256 内容哈希后检查缓存命中。
 3. 仅对未缓存文本调用 `callEmbeddingApi`。
 4. 请求成功后按输入内容哈希写入缓存，query/document 不共享缓存。

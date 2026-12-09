@@ -36,12 +36,17 @@ export interface EmbeddingCacheScope {
 }
 
 export function buildEmbeddingCacheScopeKey(
-  combo: string,
+  target: EmbeddingModelTarget,
   options: Omit<EmbeddingRequestOptions, "modelId" | "input">,
   scope: EmbeddingCacheScope = {}
 ): string {
   return stableJson({
-    route: combo,
+    route: {
+      profileId: target.profile.id,
+      type: target.profile.type,
+      baseUrl: target.profile.baseUrl,
+      modelId: target.modelId,
+    },
     dimensions: options.dimensions ?? null,
     taskType: options.taskType ?? null,
     encodingFormat: options.encodingFormat ?? "float",
@@ -93,7 +98,7 @@ export function useEmbeddingCache(
       return null;
     }
 
-    const scopeKey = buildEmbeddingCacheScopeKey(target.combo, options, scope);
+    const scopeKey = buildEmbeddingCacheScopeKey(target, options, scope);
     // Hold this request's inputs until its result is assembled, even if another scope evicts cache entries.
     const modelCache = new Map(getModelCache(scopeKey));
     const uniqueTexts = [...new Set(cleanTexts)];

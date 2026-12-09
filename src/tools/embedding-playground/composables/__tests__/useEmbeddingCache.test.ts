@@ -64,31 +64,75 @@ describe("embedding cache contract", () => {
   });
   it("isolates dimensions, task types, encodings and adapter contracts", () => {
     const base = buildEmbeddingCacheScopeKey(
-      "profile:model",
+      target,
       { dimensions: 1024, taskType: "RETRIEVAL_QUERY" },
       { adapterContractVersion: 1, inputKind: "query" }
     );
     expect(
       buildEmbeddingCacheScopeKey(
-        "profile:model",
+        target,
         { dimensions: 1024, taskType: "RETRIEVAL_DOCUMENT" },
         { adapterContractVersion: 1, inputKind: "document" }
       )
     ).not.toBe(base);
     expect(
       buildEmbeddingCacheScopeKey(
-        "profile:model",
+        target,
         { dimensions: 1536, taskType: "RETRIEVAL_QUERY" },
         { adapterContractVersion: 1, inputKind: "query" }
       )
     ).not.toBe(base);
     expect(
       buildEmbeddingCacheScopeKey(
-        "profile:model",
+        target,
         { dimensions: 1024, taskType: "RETRIEVAL_QUERY" },
         { adapterContractVersion: 2, inputKind: "query" }
       )
     ).not.toBe(base);
+  });
+
+  it.each([{ baseUrl: "http://127.0.0.2/v1" }, { type: "ollama" as const }])(
+    "refreshes vectors when the same profile changes to %j",
+    async (change) => {
+      const { embedTexts } = useEmbeddingCache();
+      vi.mocked(callEmbeddingApi)
+        .mockResolvedValueOnce(response([[0, [1, 0]]]))
+        .mockResolvedValueOnce(response([[0, [0, 1]]]));
+      await embedTexts(target, ["alpha"]);
+      const changed = {
+        ...target,
+        profile: { ...target.profile, ...change },
+      };
+      expect(await embedTexts(changed, ["alpha"])).toMatchObject({
+        embeddings: [[0, 1]],
+        cacheHits: 0,
+      });
+    }
+  );
+
+  it("keeps same-name models on separate profiles cached independently even at the same address", async () => {
+    const { embedTexts } = useEmbeddingCache();
+    const other = {
+      ...target,
+      combo: "other:embed",
+      profile: { ...target.profile, id: "other" },
+    };
+    vi.mocked(callEmbeddingApi)
+      .mockResolvedValueOnce(response([[0, [1, 0]]]))
+      .mockResolvedValueOnce(response([[0, [0, 1]]]));
+    await embedTexts(target, ["alpha"]);
+    expect(await embedTexts(other, ["alpha"])).toMatchObject({
+      embeddings: [[0, 1]],
+      cacheHits: 0,
+    });
+    expect(await embedTexts(target, ["alpha"])).toMatchObject({
+      embeddings: [[1, 0]],
+      cacheHits: 1,
+    });
+    expect(await embedTexts(other, ["alpha"])).toMatchObject({
+      embeddings: [[0, 1]],
+      cacheHits: 1,
+    });
   });
 
   it("uses deterministic content hashes instead of raw cache keys", async () => {

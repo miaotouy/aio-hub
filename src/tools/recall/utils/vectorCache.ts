@@ -15,7 +15,6 @@
 import { callEmbeddingApi } from "@/llm-apis/embedding";
 import type { LlmProfile } from "@/types/llm-profiles";
 import { createModuleLogger } from "@/utils/logger";
-import { createConfigManager } from "@/utils/configManager";
 import { invoke } from "@/platform/native/core";
 
 const logger = createModuleLogger("recall/vector-cache");
@@ -65,30 +64,17 @@ export class VectorCacheManager {
    * Key: 哈希后的 `${modelId}:${query}`
    */
   private cache = new Map<string, number[]>();
-
-  private configManager = createConfigManager<Record<string, number[]>>({
-    moduleName: "knowledge",
-    fileName: "vector_cache.json",
-    createDefault: () => ({}),
-  });
-
-  private initialized = false;
-
-  /**
-   * 初始化加载持久化缓存
-   */
-  private async ensureInitialized() {
-    if (this.initialized) return;
-    try {
-      const savedCache = await this.configManager.load();
-      Object.entries(savedCache).forEach(([key, vector]) => {
-        this.cache.set(key, vector);
-      });
-      this.initialized = true;
-      logger.info("已从持久化存储加载向量缓存", { count: this.cache.size });
-    } catch (e) {
-      logger.warn("加载持久化向量缓存失败", e);
-      this.initialized = true; // 失败也标记为已初始化，避免循环
+  private bytes = 0;
+  private remember(key: string, vector: number[], maxItems: number) {
+    const previous = this.cache.get(key);
+    if (previous) this.bytes -= previous.length * 8;
+    this.cache.delete(key);
+    this.cache.set(key, vector);
+    this.bytes += vector.length * 8;
+    while (this.cache.size > maxItems || this.bytes > 32 * 1024 * 1024) {
+      const oldest = this.cache.keys().next().value!;
+      this.bytes -= this.cache.get(oldest)!.length * 8;
+      this.cache.delete(oldest);
     }
   }
 
@@ -100,10 +86,12 @@ export class VectorCacheManager {
     profile: LlmProfile,
     modelId: string
   ): Promise<number[]> {
-    await this.ensureInitialized();
-
-    const rawKey = `${modelId}:${query}`;
-    const cacheKey = await sha256(rawKey);
+    const maxItems = await resolveEmbeddingCacheMaxItems();
+    // The backend accepts an opaque cache namespace, independent of the provider request model.
+    const cacheModelId = await sha256(
+      JSON.stringify([profile.id, profile.type, profile.baseUrl, modelId])
+    );
+    const cacheKey = await sha256(JSON.stringify([cacheModelId, query]));
 
     if (this.cache.has(cacheKey)) {
       logger.debug("命中向量内存缓存", {
@@ -111,7 +99,9 @@ export class VectorCacheManager {
         query: query.substring(0, 20) + "...",
         hash: cacheKey,
       });
-      return this.cache.get(cacheKey)!;
+      const vector = this.cache.get(cacheKey)!;
+      this.remember(cacheKey, vector, maxItems);
+      return vector;
     }
 
     // 2. 尝试二级缓存 (Rust 后端，跨窗口共享)
@@ -119,7 +109,7 @@ export class VectorCacheManager {
       const remoteVector = await invoke<number[] | null>(
         "recall_get_embedding_cache",
         {
-          modelId,
+          modelId: cacheModelId,
           text: query,
         }
       );
@@ -129,7 +119,7 @@ export class VectorCacheManager {
           modelId,
           query: query.substring(0, 20) + "...",
         });
-        this.cache.set(cacheKey, remoteVector);
+        this.remember(cacheKey, remoteVector, maxItems);
         return remoteVector;
       }
     } catch (error) {
@@ -163,13 +153,12 @@ export class VectorCacheManager {
       throw new Error("获取向量为空");
     }
 
-    this.cache.set(cacheKey, vector);
+    this.remember(cacheKey, vector, maxItems);
 
     // 同步到后端缓存
     try {
-      const maxItems = await resolveEmbeddingCacheMaxItems();
       await invoke("recall_set_embedding_cache", {
-        modelId,
+        modelId: cacheModelId,
         text: query,
         vector,
         maxItems,
@@ -186,6 +175,7 @@ export class VectorCacheManager {
    */
   clear() {
     this.cache.clear();
+    this.bytes = 0;
     logger.info("向量缓存已清空");
   }
 

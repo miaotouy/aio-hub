@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isReactive } from "vue";
 import { callEmbeddingApi } from "@/llm-apis/embedding";
 import type { EmbeddingResponse } from "@/llm-apis/embedding-types";
 import type { EmbeddingModelTarget } from "../useEmbeddingModelOptions";
@@ -41,6 +42,26 @@ function response(
 }
 
 describe("embedding cache contract", () => {
+  it("returns a complete oversized batch while retaining only the configured vector budget", async () => {
+    const { embedTexts, embeddingCache } = useEmbeddingCache(16, 2);
+    vi.mocked(callEmbeddingApi).mockResolvedValueOnce(
+      response([
+        [0, [1, 0]],
+        [1, [0, 1]],
+        [2, [1, 1]],
+      ])
+    );
+    const result = await embedTexts(target, ["a", "b", "c"]);
+    expect(result?.embeddings).toEqual([
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ]);
+    expect(
+      [...embeddingCache.value.values()].flatMap((cache) => [...cache.values()])
+    ).toEqual([[1, 1]]);
+    expect(isReactive(result!.embeddings[0])).toBe(false);
+  });
   it("isolates dimensions, task types, encodings and adapter contracts", () => {
     const base = buildEmbeddingCacheScopeKey(
       "profile:model",

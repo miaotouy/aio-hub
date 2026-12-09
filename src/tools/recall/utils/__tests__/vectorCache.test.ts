@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
 import { VectorCacheManager } from "../vectorCache";
+import { calculateHash } from "@/utils/hash";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -40,6 +41,10 @@ const profile: LlmProfile = {
   apiKeys: [],
   models: [],
 };
+const scope = (modelId: string) =>
+  calculateHash(
+    JSON.stringify([profile.id, profile.type, profile.baseUrl, modelId])
+  );
 
 describe("Recall vector cache", () => {
   beforeEach(() => {
@@ -64,7 +69,7 @@ describe("Recall vector cache", () => {
 
     expect(mocks.invoke).toHaveBeenCalledOnce();
     expect(mocks.invoke).toHaveBeenCalledWith("recall_get_embedding_cache", {
-      modelId: "model-a",
+      modelId: await scope("model-a"),
       text: "query",
     });
     expect(mocks.embedding).not.toHaveBeenCalled();
@@ -93,18 +98,35 @@ describe("Recall vector cache", () => {
 
     expect(mocks.embedding).toHaveBeenCalledTimes(2);
     expect(mocks.invoke).toHaveBeenCalledWith("recall_set_embedding_cache", {
-      modelId: "model-a",
+      modelId: await scope("model-a"),
       text: "same",
       vector: [1, 0],
       maxItems: 12,
     });
     expect(mocks.invoke).toHaveBeenCalledWith("recall_set_embedding_cache", {
-      modelId: "model-b",
+      modelId: await scope("model-b"),
       text: "same",
       vector: [0, 1],
       maxItems: 12,
     });
     expect(cache.size).toBe(2);
+  });
+
+  it("bounds frontend entries and isolates profiles in both cache tiers", async () => {
+    const cache = new VectorCacheManager();
+    for (let i = 0; i < 20; i++)
+      await cache.getVector(String(i), profile, "model-a");
+    expect(cache.size).toBe(12);
+    await cache.getVector("19", { ...profile, id: "another-route" }, "model-a");
+    const reads = mocks.invoke.mock.calls.filter(
+      ([name]) => name === "recall_get_embedding_cache"
+    );
+    expect(reads[reads.length - 1][1].modelId).not.toBe(
+      reads[reads.length - 2][1].modelId
+    );
+    expect(cache.size).toBe(12);
+    cache.clear();
+    expect(cache.size).toBe(0);
   });
 
   it("continues with the provider when the Rust cache read fails", async () => {
@@ -134,10 +156,14 @@ describe("Recall vector cache", () => {
     await expect(cache.getVector("query", logical, "model-a")).rejects.toBe(
       failure
     );
-    expect(mocks.embedding).toHaveBeenCalledWith(logical, {
-      modelId: "model-a",
-      input: "query",
-    });
+    expect(mocks.embedding).toHaveBeenCalledWith(
+      logical,
+      {
+        modelId: "model-a",
+        input: "query",
+      },
+      { toolId: "recall", purpose: "embedding" }
+    );
     expect(cache.size).toBe(0);
     expect(mocks.invoke).not.toHaveBeenCalledWith(
       "recall_set_embedding_cache",

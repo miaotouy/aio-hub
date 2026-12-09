@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ref } from "vue";
+import { shallowRef } from "vue";
 import { stableJson } from "@aiohub/llm-core";
 import { callEmbeddingApi } from "@/llm-apis/embedding";
 import type {
@@ -66,8 +66,13 @@ const errorHandler = createModuleErrorHandler(
   "embedding-playground/useEmbeddingCache"
 );
 
-export function useEmbeddingCache() {
-  const embeddingCache = ref<Map<string, Map<string, number[]>>>(new Map());
+export function useEmbeddingCache(
+  maxBytes = 32 * 1024 * 1024,
+  maxItems = 2000
+) {
+  const embeddingCache = shallowRef<Map<string, Map<string, number[]>>>(
+    new Map()
+  );
 
   const getModelCache = (scopeKey: string) => {
     if (!embeddingCache.value.has(scopeKey)) {
@@ -89,7 +94,8 @@ export function useEmbeddingCache() {
     }
 
     const scopeKey = buildEmbeddingCacheScopeKey(target.combo, options, scope);
-    const modelCache = getModelCache(scopeKey);
+    // Hold this request's inputs until its result is assembled, even if another scope evicts cache entries.
+    const modelCache = new Map(getModelCache(scopeKey));
     const uniqueTexts = [...new Set(cleanTexts)];
     const inputHashes = new Map(
       await Promise.all(
@@ -149,6 +155,29 @@ export function useEmbeddingCache() {
         return null;
       }
       embeddings.push(embedding);
+      const hash = inputHashes.get(text)!;
+      modelCache.delete(hash);
+      modelCache.set(hash, embedding);
+    }
+
+    embeddingCache.value.delete(scopeKey);
+    embeddingCache.value.set(scopeKey, modelCache);
+    let bytes = 0,
+      items = 0;
+    for (const cache of embeddingCache.value.values())
+      for (const vector of cache.values()) {
+        bytes += vector.length * 8;
+        items++;
+      }
+    for (const [key, cache] of embeddingCache.value) {
+      for (const [hash, vector] of cache) {
+        if (bytes <= maxBytes && items <= maxItems) break;
+        cache.delete(hash);
+        bytes -= vector.length * 8;
+        items--;
+      }
+      if (!cache.size) embeddingCache.value.delete(key);
+      if (bytes <= maxBytes && items <= maxItems) break;
     }
 
     return {

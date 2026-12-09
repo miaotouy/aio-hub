@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ChatMessageNode, ChatSession } from "../../types";
 import {
   buildPersistChatChanges,
+  createChatPersistState,
+  diffChatPersistState,
   chatSessionToMessageInputs,
   decodeChatSessionSnapshot,
   recoverInterruptedChatMessages,
@@ -63,7 +65,7 @@ describe("chat storage codec", () => {
     ]);
   });
 
-  it("only upserts changed rows and sends minimal branch delete roots", () => {
+  it("only upserts changed rows and sends minimal branch delete roots", async () => {
     const previous = session({
       root: node("root", null, "", ["user"]),
       user: node("user", "root", "hello", ["assistant-1", "assistant-2"]),
@@ -81,6 +83,11 @@ describe("chat storage codec", () => {
     expect(changes.upsertMessages).toEqual([
       expect.objectContaining({ id: "assistant-2", siblingOrder: 0 }),
     ]);
+    const baseline = (await createChatPersistState(previous)).baseline;
+    expect(
+      diffChatPersistState(await createChatPersistState(current), baseline)
+    ).toEqual(changes);
+    expect(baseline.messages.get("assistant-1")!.signature).toHaveLength(64);
   });
 
   it("round-trips unknown metadata and branch fields", () => {

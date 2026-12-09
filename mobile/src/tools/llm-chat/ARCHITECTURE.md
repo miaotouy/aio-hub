@@ -422,7 +422,7 @@ sessions-index.json         # ConfigManager：currentSessionId + 旧数据导入
 
 - **领域访问**: `chatStorageService` 只封装固定 Tauri command，前端不能执行任意 SQL
 - **结构转换**: `chatStorageCodec` 集中处理 flat rows 与 `nodes + childrenIds`，以 `siblingOrder` 恢复分支顺序
-- **增量写入**: `useSessionManager` 对比最近一次实际落盘快照，只提交变化消息和最小删除分支根；会话内并发写入串行化
+- **增量写入**: `useSessionManager` 对比最近一次实际落盘的消息/附件签名，只提交变化消息和最小删除分支根；会话内并发写入串行化。基线最多保留 8 个会话和估算 8 MiB，冷基线在保存前从数据库重建，保留删除语义；保存时同步编码后异步计算签名，避免保留完整会话克隆
 - **导航配置**: `currentSessionId` 继续由 ConfigManager 管理；会话列表元数据以 SQLite 为权威来源
 - **旧数据导入**: 旧索引和逐会话 JSON 只读取一次，成功后写 migration marker，不参与持续读写或双写
 

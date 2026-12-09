@@ -269,6 +269,85 @@ function rowsById(rows: ChatMessageInput[]): Map<string, string> {
   return new Map(rows.map((row) => [row.id, JSON.stringify(row)]));
 }
 
+export interface ChatPersistBaseline {
+  id: string;
+  messages: Map<string, { parentId: string | null; signature: string }>;
+  attachments: Map<string, string>;
+}
+
+/** Encode once before queuing; the persistent baseline retains hashes and relationships only. */
+export async function createChatPersistState(session: ChatSession) {
+  const request: PersistChatChangesRequest = {
+    session: chatSessionToInput(session),
+    upsertMessages: chatSessionToMessageInputs(session),
+    upsertAttachments: chatSessionToAttachmentInputs(session),
+    deleteMessageIds: [],
+    deleteAttachmentIds: [],
+  };
+  const hash = async (value: unknown) => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(value))
+    );
+    return Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join("");
+  };
+  const baseline: ChatPersistBaseline = {
+    id: session.id,
+    messages: new Map(
+      await Promise.all(
+        request.upsertMessages.map(
+          async (row) =>
+            [
+              row.id,
+              { parentId: row.parentId, signature: await hash(row) },
+            ] as const
+        )
+      )
+    ),
+    attachments: new Map(
+      await Promise.all(
+        request.upsertAttachments.map(
+          async (row) => [row.id, await hash(row)] as const
+        )
+      )
+    ),
+  };
+  return { request, baseline };
+}
+
+export function diffChatPersistState(
+  current: Awaited<ReturnType<typeof createChatPersistState>>,
+  previous?: ChatPersistBaseline
+): PersistChatChangesRequest {
+  const { request, baseline } = current;
+  if (!previous) return request;
+  assertTree(previous.id === baseline.id, "cannot diff different sessions");
+  const deleted = new Set(
+    [...previous.messages.keys()].filter((id) => !baseline.messages.has(id))
+  );
+  return {
+    session: request.session,
+    upsertMessages: request.upsertMessages.filter(
+      (row) =>
+        previous.messages.get(row.id)?.signature !==
+        baseline.messages.get(row.id)!.signature
+    ),
+    upsertAttachments: request.upsertAttachments.filter(
+      (row) =>
+        previous.attachments.get(row.id) !== baseline.attachments.get(row.id)
+    ),
+    deleteMessageIds: [...deleted].filter((id) => {
+      const parent = previous.messages.get(id)!.parentId;
+      return parent === null || !deleted.has(parent);
+    }),
+    deleteAttachmentIds: [...previous.attachments.keys()].filter(
+      (id) => !baseline.attachments.has(id)
+    ),
+  };
+}
+
 export function buildPersistChatChanges(
   session: ChatSession,
   previous: ChatSession | null = null

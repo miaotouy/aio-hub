@@ -218,6 +218,27 @@ describe("useSessionManager SQLite migration", () => {
 });
 
 describe("useSessionManager session clearing", () => {
+  it("reloads an evicted baseline before deleting a branch", async () => {
+    const manager = useSessionManager();
+    mocks.loadChatSession.mockImplementation(async (id: string) => {
+      const value = storedSnapshot();
+      value.session.id = id;
+      for (const message of value.messages) message.sessionId = id;
+      return value;
+    });
+    const first = (await manager.loadSession("cold-0"))!;
+    for (let i = 1; i < 10; i++) await manager.loadSession(`cold-${i}`);
+    first.nodes.root.childrenIds = [];
+    first.nodes.root.lastSelectedChildId = undefined;
+    delete first.nodes.assistant;
+    first.activeLeafId = "root";
+    mocks.loadChatSession.mockClear();
+    await manager.persistSession(first, first.id);
+    expect(mocks.loadChatSession).toHaveBeenCalledWith("cold-0");
+    expect(mocks.persistChatChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deleteMessageIds: ["assistant"] })
+    );
+  });
   it("deletes every stored session and clears the current-session index", async () => {
     const first = storedSnapshot().session;
     const second = {

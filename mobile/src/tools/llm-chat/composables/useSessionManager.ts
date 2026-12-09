@@ -15,7 +15,9 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
   buildPersistChatChanges,
-  cloneChatSession,
+  createChatPersistState,
+  diffChatPersistState,
+  type ChatPersistBaseline,
   decodeChatSessionSnapshot,
 } from "../services/chatStorageCodec";
 import {
@@ -72,8 +74,20 @@ const indexManager = createConfigManager<SessionsIndex>({
 
 // Managers are created by more than one composable. Keep the last persisted
 // snapshot and write queue at module scope so those instances share a diff base.
-const persistedSnapshots = new Map<string, ChatSession>();
+const persistedSnapshots = new Map<string, ChatPersistBaseline>();
 const pendingWrites = new Map<string, Promise<void>>();
+function rememberBaseline(baseline: ChatPersistBaseline) {
+  persistedSnapshots.delete(baseline.id);
+  persistedSnapshots.set(baseline.id, baseline);
+  let bytes = 0;
+  for (const item of persistedSnapshots.values())
+    bytes += (item.messages.size + item.attachments.size) * 256;
+  for (const [id, item] of persistedSnapshots) {
+    if (persistedSnapshots.size <= 8 && bytes <= 8 * 1024 * 1024) break;
+    persistedSnapshots.delete(id);
+    bytes -= (item.messages.size + item.attachments.size) * 256;
+  }
+}
 
 async function drainUsageOutbox(): Promise<void> {
   try {
@@ -168,7 +182,6 @@ async function migrateLegacySessions(
       const result = await persistChatChanges(request);
       session.messageCount = result.messageCount;
       await drainUsageOutbox();
-      persistedSnapshots.set(session.id, cloneChatSession(session));
       storedIds.add(session.id);
       logger.info("Imported legacy chat session", { sessionId: session.id });
     } catch (error) {
@@ -210,7 +223,7 @@ export function useSessionManager() {
 
     try {
       const session = decodeChatSessionSnapshot(snapshot);
-      persistedSnapshots.set(session.id, cloneChatSession(session));
+      rememberBaseline((await createChatPersistState(session)).baseline);
       return session;
     } catch (error) {
       errorHandler.handle(error, {
@@ -227,15 +240,21 @@ export function useSessionManager() {
     currentSessionId: string | null
   ): Promise<void> {
     // Capture a stable snapshot before waiting behind another write.
-    const requested = cloneChatSession(session);
+    const requested = createChatPersistState(session);
+    void requested.catch(() => {});
     await enqueueSessionWrite(session.id, async () => {
-      const request = buildPersistChatChanges(
-        requested,
-        persistedSnapshots.get(session.id) ?? null
-      );
+      const current = await requested;
+      let previous = persistedSnapshots.get(session.id);
+      if (!previous) {
+        const stored = await loadChatSession(session.id);
+        if (stored)
+          previous = (
+            await createChatPersistState(decodeChatSessionSnapshot(stored))
+          ).baseline;
+      }
+      const request = diffChatPersistState(current, previous);
       const result = await persistChatChanges(request);
-      requested.messageCount = result.messageCount;
-      persistedSnapshots.set(session.id, cloneChatSession(requested));
+      rememberBaseline(current.baseline);
       session.messageCount = result.messageCount;
     });
 

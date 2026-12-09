@@ -3,6 +3,7 @@
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { AssetRuntime } from "../../background-runtime/assets/runtime";
 import { ChatTranscriptionTasks } from "../chat/transcription-tasks";
@@ -97,6 +98,32 @@ afterEach(async () => {
   )
     throw Error("Unsafe cleanup");
   await fs.rm(root, { recursive: true, force: true });
+});
+it("publishes source changes once and preserves existing source details on repeated additions", async () => {
+  const origin = { type: "local", source: "new", sourceModule: "two" };
+  emit.mockClear();
+  const added = (await assets.run("add_asset_source", {
+    assetId: asset.id,
+    origin,
+  })) as Asset;
+  expect(added.origins).toHaveLength(2);
+  expect(
+    emit.mock.calls.filter(([event]) => event === "asset-updated")
+  ).toHaveLength(1);
+  emit.mockClear();
+  const repeated = await assets.run("add_asset_source", {
+    assetId: asset.id,
+    origin: { ...origin, source: "ignored" },
+  });
+  expect(repeated).toEqual(added);
+  const found = await assets.run("find_asset_by_hash", {
+    hash: createHash("sha256")
+      .update(Buffer.from([1, 2, 3]))
+      .digest("hex"),
+    sourceToAdd: origin,
+  });
+  expect(found).toEqual(added);
+  expect(emit).not.toHaveBeenCalled();
 });
 it("recycles owned derivatives and edit versions while retaining shared physical aliases and unrelated files", async () => {
   const first = await save("shared edit"),

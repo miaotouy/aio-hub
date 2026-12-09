@@ -1154,11 +1154,12 @@ export class AssetManager {
           const next = structuredClone(entry),
             added = origin(args.sourceToAdd);
           if (
-            !next.origins.some(
+            next.origins.some(
               (item) => item.sourceModule === added.sourceModule
             )
           )
-            next.origins.push(added);
+            return this.store.asset(entry);
+          next.origins.push(added);
           return this.update(next);
         }
         return this.store.asset(entry);
@@ -1167,11 +1168,10 @@ export class AssetManager {
         const entry = structuredClone(this.store.get(args.assetId)),
           added = origin(args.origin);
         if (
-          !entry.origins.some(
-            (item) => item.sourceModule === added.sourceModule
-          )
+          entry.origins.some((item) => item.sourceModule === added.sourceModule)
         )
-          entry.origins.push(added);
+          return this.store.asset(entry);
+        entry.origins.push(added);
         return this.update(entry);
       }
       case "remove_asset_source": {

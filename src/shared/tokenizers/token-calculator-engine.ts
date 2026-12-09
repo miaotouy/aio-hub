@@ -25,6 +25,7 @@
  */
 
 import type { VisionTokenCost } from "../../types/llm-profiles";
+import { createTextTokenScope } from "./token-calculation-scope";
 import {
   DEFAULT_TOKENIZER_ID,
   LEGACY_TOKENIZER_ALIASES,
@@ -102,6 +103,26 @@ export class TokenCalculatorEngine {
     Promise<PreTrainedTokenizer | null>
   >();
   private cacheGeneration = 0;
+
+  /** Raw counts survive context builds; confidence and calibration are applied per caller. */
+  private textTokenCache = this.createTextTokenCache();
+
+  private createTextTokenCache() {
+    return createTextTokenScope(
+      async (text, profileId) => {
+        // calculateProfileTokens loads the tokenizer before consulting this cache.
+        const tokenizer = this.tokenizerCache.get(profileId);
+        return {
+          count: tokenizer.encode(text, undefined, {
+            add_special_tokens: true,
+          }).length,
+          isEstimated: false,
+          tokenizerName: profileId,
+        };
+      },
+      () => ({ revision: this.cacheGeneration })
+    );
+  }
 
   /** profileId → profile */
   private profiles = new Map<string, TokenizerProfile>();
@@ -349,9 +370,7 @@ export class TokenCalculatorEngine {
     const tokenizer = await this.loadTokenizerForProfile(profile);
     if (!tokenizer) return null;
     try {
-      const rawCount = tokenizer.encode(text, undefined, {
-        add_special_tokens: true,
-      }).length;
+      const { count: rawCount } = await this.textTokenCache(text, profile.id);
       return {
         count: this.applyCalibration(rawCount, profile.calibration),
         rawCount,
@@ -510,6 +529,7 @@ export class TokenCalculatorEngine {
 
   clearCache(): void {
     this.cacheGeneration++;
+    this.textTokenCache = this.createTextTokenCache();
     this.loadingTokenizers.clear();
     this.tokenizerCache.clear();
   }

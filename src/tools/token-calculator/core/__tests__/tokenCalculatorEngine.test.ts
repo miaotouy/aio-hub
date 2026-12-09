@@ -148,6 +148,80 @@ describe("TokenCalculatorEngine", () => {
     expect(result.appliedCalibration).toEqual(profile.calibration);
   });
 
+  it("reuses successful text counts across builds and models while preserving match confidence", async () => {
+    const engine = new TokenCalculatorEngine();
+    const encode = vi.fn(() => [1, 2]);
+    engine.setRegistry({
+      profiles: getSerializableBuiltinProfiles(),
+      rules: [],
+    });
+    engine.setProfileDataFetcher(async () => ({ tokenizerJSON: "{}" }));
+    fromPreTrainedMock.mockReturnValue({ encode });
+
+    const results = await Promise.all([
+      engine.calculateTokens("history", "gpt-4o"),
+      engine.calculateTokens("history", "unknown-model"),
+    ]);
+    expect(results[0]).toMatchObject({ count: 2, isEstimated: false });
+    expect(results[1]).toMatchObject({ count: 2, isEstimated: true });
+    expect(
+      await engine.calculateTokensByTokenizer("history", "gpt4o")
+    ).toMatchObject({ count: 2, isEstimated: false });
+    expect(encode).toHaveBeenCalledTimes(1);
+
+    const calibrated = getSerializableBuiltinProfiles().map((profile) =>
+      profile.id === "gpt4o"
+        ? { ...profile, calibration: { multiplier: 3, fixedOverhead: 1 } }
+        : profile
+    );
+    encode.mockReturnValue([1, 2, 3]);
+    engine.setRegistry({ profiles: calibrated, rules: [] });
+    expect(await engine.calculateTokens("history", "gpt-4o")).toMatchObject({
+      count: 10,
+      rawCount: 3,
+    });
+    expect(encode).toHaveBeenCalledTimes(2);
+
+    engine.clearCache();
+    await engine.calculateTokens("history", "gpt-4o");
+    expect(encode).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries failed encodings and separates counts from different tokenizer profiles", async () => {
+    const engine = new TokenCalculatorEngine();
+    const encode = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("temporary failure");
+      })
+      .mockReturnValue([1, 2]);
+    engine.setRegistry({
+      profiles: [createProfile(), createProfile({ id: "other" })],
+      rules: [],
+    });
+    engine.setProfileDataFetcher(async () => ({ tokenizerJSON: "{}" }));
+    fromPreTrainedMock.mockReturnValue({ encode });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(
+        await engine.calculateTokens("history", "test-model")
+      ).toMatchObject({ tokenizerName: "estimator" });
+      expect(
+        await engine.calculateTokens("history", "test-model")
+      ).toMatchObject({ count: 2, tokenizerProfileId: "test-profile" });
+      encode.mockReturnValue([1, 2, 3]);
+      expect(
+        await engine.calculateTokens("history", "test-model", "other")
+      ).toMatchObject({ count: 3, tokenizerProfileId: "other" });
+      expect(
+        await engine.calculateTokens("history", "test-model")
+      ).toMatchObject({ count: 2, tokenizerProfileId: "test-profile" });
+      expect(encode).toHaveBeenCalledTimes(3);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("旧内置绑定和未知模型使用 OpenAI 估算，用户资产与显式规则继续优先", async () => {
     const engine = new TokenCalculatorEngine();
     const profiles = applyBuiltinTokenizerOverrides(

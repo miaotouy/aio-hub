@@ -44,6 +44,13 @@ const INDEX_FILENAME = "index.json";
 export function useSketchStorage() {
   const projects = ref<SketchProject[]>([]);
   const currentProjectId = ref<string>("");
+  const rasterSaves = new WeakMap<
+    HTMLCanvasElement,
+    { projectId: string; revision: number; width: number; height: number }
+  >();
+  let savedProjectId = "";
+  let objectSaves = new Map<string, string>();
+  let savedVisual = "";
 
   async function getSketchRootDir() {
     const dataDir = await getAppConfigDir();
@@ -199,17 +206,41 @@ export function useSketchStorage() {
     layers: HybridLayer[],
     canvases: Map<string, HTMLCanvasElement>,
     stage: Konva.Stage,
-    assetRefs: AssetRef[] = []
+    assetRefs: AssetRef[] = [],
+    rasterRevisions?: ReadonlyMap<string, number>
   ) {
     return await errorHandler.wrapAsync(
       async () => {
         const basePath = await ensureSketchDir(project.id);
+        const sameProject = savedProjectId === project.id;
+        const nextObjects = new Map<string, string>();
+        const nextRasters: [
+          HTMLCanvasElement,
+          {
+            projectId: string;
+            revision: number;
+            width: number;
+            height: number;
+          },
+        ][] = [];
+        let pixelsChanged = false;
+        const visual = JSON.stringify(layers);
 
         // 1. 保存图层文件
         for (const layer of layers) {
           if (layer.type === "raster") {
             const canvas = canvases.get(layer.id);
             if (canvas) {
+              const revision = rasterRevisions?.get(layer.id) ?? 0;
+              const saved = rasterSaves.get(canvas);
+              if (
+                rasterRevisions &&
+                saved?.projectId === project.id &&
+                saved.revision === revision &&
+                saved.width === canvas.width &&
+                saved.height === canvas.height
+              )
+                continue;
               // 将 canvas 转换为 Uint8Array
               const blob = await new Promise<Blob | null>((resolve) =>
                 canvas.toBlob(resolve, "image/png")
@@ -223,18 +254,30 @@ export function useSketchStorage() {
                   `${layer.id}.png`
                 );
                 await writeFile(layerPath, uint8);
+                nextRasters.push([
+                  canvas,
+                  {
+                    projectId: project.id,
+                    revision,
+                    width: canvas.width,
+                    height: canvas.height,
+                  },
+                ]);
+                pixelsChanged = true;
+              } else {
+                throw new Error("位图图层编码失败");
               }
             }
           } else if (layer.type === "object") {
+            const content = JSON.stringify(layer.objects, null, 2);
+            nextObjects.set(layer.id, content);
+            if (sameProject && objectSaves.get(layer.id) === content) continue;
             const layerPath = await join(
               basePath,
               "layers",
               `${layer.id}.json`
             );
-            await writeTextFile(
-              layerPath,
-              JSON.stringify(layer.objects, null, 2)
-            );
+            await writeTextFile(layerPath, content);
           }
         }
 
@@ -248,30 +291,32 @@ export function useSketchStorage() {
         const manifestPath = await join(basePath, "sketch.json");
         await writeTextFile(manifestPath, JSON.stringify(manifest, null, 2));
 
-        // 3. 生成并保存缩略图
-        // 临时隐藏 overlay 层
-        const overlay = stage.findOne(".overlay");
-        if (overlay) overlay.hide();
-        const dataUrl = stage.toDataURL({ pixelRatio: 1 });
-        if (overlay) overlay.show();
+        // 3. 画面变化时生成缩略图；项目名称等元信息独立保存。
+        if (!sameProject || pixelsChanged || savedVisual !== visual) {
+          // 临时隐藏 overlay 层
+          const overlay = stage.findOne(".overlay");
+          if (overlay) overlay.hide();
+          const dataUrl = stage.toDataURL({ pixelRatio: 1 });
+          if (overlay) overlay.show();
 
-        // 直接解码 base64 data URL，避免 fetch 触发 CSP 拦截
-        const base64Data = dataUrl.split(",")[1];
-        const binaryStr = atob(base64Data);
-        const uint8 = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) {
-          uint8[i] = binaryStr.charCodeAt(i);
+          // 直接解码 base64 data URL，避免 fetch 触发 CSP 拦截
+          const base64Data = dataUrl.split(",")[1];
+          const binaryStr = atob(base64Data);
+          const uint8 = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i++) {
+            uint8[i] = binaryStr.charCodeAt(i);
+          }
+
+          const root = await getSketchRootDir();
+          const thumbDir = await join(root, "thumbnails");
+          if (!(await exists(thumbDir))) {
+            await mkdir(thumbDir, { recursive: true });
+          }
+          const thumbPath = await join(thumbDir, `${project.id}.png`);
+          await writeFile(thumbPath, uint8);
+
+          project.thumbnailPath = thumbPath;
         }
-
-        const root = await getSketchRootDir();
-        const thumbDir = await join(root, "thumbnails");
-        if (!(await exists(thumbDir))) {
-          await mkdir(thumbDir, { recursive: true });
-        }
-        const thumbPath = await join(thumbDir, `${project.id}.png`);
-        await writeFile(thumbPath, uint8);
-
-        project.thumbnailPath = thumbPath;
 
         // 4. 更新索引
         const index = await loadIndex();
@@ -285,6 +330,11 @@ export function useSketchStorage() {
         }
         index.lastOpenedId = project.id;
         await saveIndex(index);
+        for (const [canvas, saved] of nextRasters)
+          rasterSaves.set(canvas, saved);
+        savedProjectId = project.id;
+        objectSaves = nextObjects;
+        savedVisual = visual;
 
         logger.info("项目保存成功", { id: project.id });
         return true;

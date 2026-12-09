@@ -59,7 +59,8 @@ export function useEditorExport(session: EditorSession) {
         state.layers.value,
         runtime.capabilities.getCanvases(),
         stage,
-        state.assetRefs.value
+        state.assetRefs.value,
+        runtime.rasterRevisions && new Map(runtime.rasterRevisions)
       );
       if (!success || state.project.value !== currentProject) return false;
       // 保存期间仍可编辑；新编辑留待下一次保存。

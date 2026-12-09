@@ -91,6 +91,7 @@ export interface EditorSessionState {
 }
 
 export interface EditorSessionRuntime {
+  rasterRevisions: Map<string, number>;
   stage: ShallowRef<Konva.Stage | null>;
   canvases: Map<string, HTMLCanvasElement>;
 
@@ -339,6 +340,7 @@ export function createEditorSession(): EditorSession {
   };
 
   const runtime: EditorSessionRuntime = {
+    rasterRevisions: new Map(),
     stage: shallowRef(null),
     canvases: new Map(),
     capabilities: { ...noopCapabilities },
@@ -352,6 +354,14 @@ export function createEditorSession(): EditorSession {
   };
 
   // ─── Actions ───
+
+  function markRasterChanged(entry: HistoryEntry) {
+    if (entry.type !== "raster-pixels" && entry.type !== "layer-rasterize")
+      return;
+    const id =
+      entry.type === "layer-rasterize" ? entry.afterLayer.id : entry.layerId;
+    runtime.rasterRevisions.set(id, (runtime.rasterRevisions.get(id) ?? 0) + 1);
+  }
 
   const actions: EditorSessionActions = {
     // 工具
@@ -423,6 +433,7 @@ export function createEditorSession(): EditorSession {
 
     // 历史
     pushHistory(entry) {
+      markRasterChanged(entry);
       history.pushEntry(entry);
       actions.markDirty();
 
@@ -445,6 +456,7 @@ export function createEditorSession(): EditorSession {
       const entry = history.undoStack.value.pop()!;
       history.redoStack.value.push(entry);
       runtime.historyApplicator?.(entry, "undo");
+      markRasterChanged(entry);
       actions.markDirty();
     },
 
@@ -453,6 +465,7 @@ export function createEditorSession(): EditorSession {
       const entry = history.redoStack.value.pop()!;
       history.undoStack.value.push(entry);
       runtime.historyApplicator?.(entry, "redo");
+      markRasterChanged(entry);
       actions.markDirty();
     },
 
@@ -532,6 +545,7 @@ export function createEditorSession(): EditorSession {
     },
 
     clearLayers() {
+      runtime.rasterRevisions.clear();
       layerStack.clearLayers();
     },
   };

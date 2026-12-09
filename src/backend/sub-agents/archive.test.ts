@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { textMessageParts } from "../../shared/chat/content";
-import { beforeEach, afterEach, it, expect } from "vitest";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -128,6 +128,7 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-sub-agent-archive-"));
 });
 afterEach(async () => {
+  vi.useRealTimers();
   for (const owner of owners.splice(0)) await owner.close();
   roots.clear();
   if (path.dirname(root) === os.tmpdir())
@@ -444,6 +445,8 @@ it("accepts older archives without sub-agent tables while invalidating the repla
   expect((await target.get("old-session"))!.index.name).toBe("old-session");
 });
 it("archives bounded terminal history without losing receipts, ownership, deliveries or cursor continuity across restart", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-02T00:00:00.000Z"));
   const owner = await repository("history");
   const template = await admit(owner, "template");
   const db = await openSessionDatabase(

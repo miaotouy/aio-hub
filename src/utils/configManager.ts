@@ -404,7 +404,7 @@ export class ConfigManager<T extends Record<string, any>> {
    */
   async update(updates: Partial<T>): Promise<T> {
     try {
-      const config = await this.load();
+      const config = await this.load({ throwOnError: true });
       const newConfig = { ...config, ...updates };
       await this.save(newConfig);
 

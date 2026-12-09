@@ -73,3 +73,9 @@ it("replaces an existing file with a complete readable command set", async () =>
   ]);
   expect([...disk.files.keys()]).toEqual([filename]);
 });
+it("refuses a partial update when the existing configuration cannot be parsed", async () => {
+  disk.files.set(filename, "{unreadable original");
+  await expect(manager().update({ commands: ["new"] })).rejects.toThrow();
+  expect(disk.files.get(filename)).toBe("{unreadable original");
+  expect([...disk.files.keys()]).toEqual([filename]);
+});

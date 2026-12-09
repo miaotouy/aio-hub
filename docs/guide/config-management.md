@@ -51,6 +51,7 @@ export const configManager = createConfigManager<MyToolConfig>({
 
 - 初始化时调用 `load()`，并处理它返回的完整配置。
 - 明确的低频操作可以调用 `save()` 或 `update()`。
+- `update()` 严格读取已有配置；读取或解析失败时保留原文件并抛出错误，调用方应提示重试或修复文件。
 - 文本实时输入、滑块、拖拽尺寸等高频变化调用 `saveDebounced()`；默认延迟为 500ms。
 - 不要再额外实现一套定时器、默认值补齐和配置路径管理。
 

@@ -114,3 +114,83 @@ export function captureSummaryMaterial(
     .filter((item): item is ProcessableMessage => !!item);
   return reliable ? structuredClone(result) : undefined;
 }
+
+/** Keep the exact head (including frozen runtime injections), stopping at the selected cutoff. */
+export function captureSummaryPrefix(
+  messages: ProcessableMessage[],
+  selectedIds: ReadonlySet<string>
+): ProcessableMessage[] | undefined {
+  const included = new Set<string>();
+  let cutoff: string | undefined;
+  const findCutoff = (message: ProcessableMessage) => {
+    if (message._mergedSources) message._mergedSources.forEach(findCutoff);
+    else if (
+      message.sourceType === "session_history" &&
+      selectedIds.has(String(message.sourceId))
+    )
+      cutoff = String(message.sourceId);
+  };
+  messages.forEach(findCutoff);
+  let ended = false;
+  let reliable = true;
+  const select = (
+    message: ProcessableMessage
+  ): ProcessableMessage | undefined => {
+    if (ended) return;
+    if (message._mergedSources) {
+      const sources = message._mergedSources
+        .map(select)
+        .filter((item): item is ProcessableMessage => !!item);
+      if (!sources.length) return;
+      if (
+        sources.length === message._mergedSources.length &&
+        sources.every((source, i) => source === message._mergedSources![i])
+      )
+        return message;
+      if (
+        JSON.stringify(message.content) !==
+        JSON.stringify(message._mergedContent)
+      ) {
+        reliable = false;
+        return;
+      }
+      return {
+        ...message,
+        content: joinedRequestContent(
+          sources.map((source) => source.content),
+          message._mergeSeparator ?? "\n\n"
+        ),
+        _mergedSources: sources,
+      };
+    }
+    if (message.sourceType === "session_history") {
+      const id = String(message.sourceId);
+      if (!selectedIds.has(id)) {
+        ended = true;
+        return;
+      }
+      included.add(id);
+      if (id === cutoff) ended = true;
+    }
+    return message;
+  };
+  const result = messages
+    .map(select)
+    .filter((item): item is ProcessableMessage => !!item);
+  return reliable && included.size ? structuredClone(result) : undefined;
+}
+
+/** Prepared suffix only, excluding fresh prompt/runtime injections from the rebuild. */
+export function captureSummaryHistory(
+  messages: ProcessableMessage[],
+  selectedIds: ReadonlySet<string>
+) {
+  const historyOnly = (message: ProcessableMessage): ProcessableMessage => ({
+    ...message,
+    _summaryTail: message._mergedSources
+      ? false
+      : message.sourceType !== "session_history",
+    _mergedSources: message._mergedSources?.map(historyOnly),
+  });
+  return captureSummaryMaterial(messages.map(historyOnly), selectedIds);
+}

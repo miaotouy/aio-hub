@@ -223,7 +223,8 @@ it("reuses the prepared prefix for an internal summary and commits before reques
   const request = state.sendSummary.mock.calls[0] as unknown as [
     { messages: unknown[]; stream: boolean; toolChoice: string },
   ];
-  expect(request[0]).toMatchObject({ stream: true, toolChoice: "none" });
+  expect(request[0]).toMatchObject({ stream: true });
+  expect(request[0].toolChoice).toBeUndefined();
   expect(request[0].messages.slice(0, -1)).toEqual(
     state.context.messages.map(({ role, content }) => ({ role, content }))
   );

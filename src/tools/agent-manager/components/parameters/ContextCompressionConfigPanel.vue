@@ -454,6 +454,17 @@ const handleSavePrompt = () => {
         <div class="config-group section-group">
           <div class="group-title">摘要生成</div>
 
+          <el-form-item label="优先复用对话缓存">
+            <el-switch
+              :model-value="config.cacheOptimization !== false"
+              aria-label="优先复用对话缓存"
+              @update:model-value="config.cacheOptimization = !!$event"
+            />
+            <div class="form-helper">
+              同模型压缩时沿用对话前缀、工具和思考设置，在末尾追加整理要求。实际命中取决于渠道缓存；关闭后使用独立摘要参数。
+            </div>
+          </el-form-item>
+
           <el-form-item label="摘要模型">
             <el-radio-group
               v-model="summaryModelMode"
@@ -506,7 +517,7 @@ const handleSavePrompt = () => {
                     :input-size="'small'"
                   />
                   <div class="form-helper">
-                    控制摘要生成的随机性，建议保持较低值以获得稳定的结果。
+                    独立摘要请求使用此温度；同模型缓存优先请求沿用对话温度。
                   </div>
                 </el-form-item>
 

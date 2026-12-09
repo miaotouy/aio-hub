@@ -58,7 +58,7 @@ function fixture() {
     ],
     index: { id: "session" } as never,
     detail: { id: "session", nodes: {} } as never,
-    config: { enabled: true },
+    config: { enabled: true, cacheOptimization: false },
     signal: new AbortController().signal,
     snapshot: {
       messages,
@@ -97,6 +97,101 @@ it("freezes the source prefix, removes runtime and trailing injections, and appe
   expect(messages[0].content).toBe(
     "Stable rules and frozen retrieval evidence"
   );
+});
+
+it("reuses the cached head and existing compaction function without changing tools or thinking", async () => {
+  const { input, rebuild } = fixture();
+  input.config.cacheOptimization = true;
+  const tools = [
+    {
+      type: "function" as const,
+      function: { name: "read_file", parameters: {} },
+    },
+    {
+      type: "function" as const,
+      function: { name: "context_compact", parameters: {} },
+    },
+  ];
+  input.snapshot!.nativeTools!.declarations = tools;
+  input.snapshot!.parameters = {
+    thinkingEnabled: true,
+    thinkingBudget: 4096,
+    temperature: 0.8,
+  };
+  const request = await buildCompressionSummaryRequest(input);
+  const prepared = prepareResultContract(request, input.pipeline.profile, {
+    id: "main",
+    name: "main",
+    capabilities: { toolUse: true },
+  });
+  expect(prepared.request.messages!.slice(0, 3)).toEqual([
+    { role: "system", content: "Stable rules and frozen retrieval evidence" },
+    { role: "system", content: "Live environment" },
+    { role: "user", content: "User task" },
+  ]);
+  expect(prepared.request.tools).toEqual(tools);
+  expect(prepared.request.toolChoice).toBeUndefined();
+  expect(prepared.request.responseFormat).toBeUndefined();
+  expect(prepared.request.thinkingEnabled).toBe(true);
+  expect(prepared.request.thinkingBudget).toBe(4096);
+  expect(prepared.request.temperature).toBe(0.8);
+  expect(
+    prepared.complete({
+      content: "",
+      finishReason: "tool_calls",
+      toolCalls: [
+        {
+          id: "handoff",
+          type: "function",
+          function: {
+            name: "context_compact",
+            arguments: '{"handoff":"Carry on with task"}',
+          },
+        },
+      ],
+    }).content
+  ).toBe("Carry on with task");
+  expect(rebuild).not.toHaveBeenCalled();
+});
+
+it("extends a manual cached request with the newly completed reply from prepared history", async () => {
+  const { input, rebuild } = fixture();
+  input.config.cacheOptimization = true;
+  Reflect.deleteProperty(input, "snapshot");
+  const cached = fixture().input.snapshot!;
+  input.pipeline.getCompressionContext = () => cached;
+  input.selected.push({
+    ...input.selected[0],
+    id: "reply",
+    parentId: "user",
+    role: "assistant",
+    content: textMessageParts("Final reply"),
+  });
+  rebuild.mockResolvedValue({
+    messages: [
+      { role: "system", content: "Rebuilt dynamic head" },
+      {
+        role: "user",
+        content: "User task",
+        sourceType: "session_history",
+        sourceId: "user",
+      },
+      {
+        role: "assistant",
+        content: "Final reply with prepared attachment",
+        sourceType: "session_history",
+        sourceId: "reply",
+      },
+    ],
+  } as never);
+  const request = await buildCompressionSummaryRequest(input);
+  expect(request.messages!.slice(0, -1)).toEqual([
+    { role: "system", content: "Stable rules and frozen retrieval evidence" },
+    { role: "system", content: "Live environment" },
+    { role: "user", content: "User task" },
+    { role: "assistant", content: "Final reply with prepared attachment" },
+  ]);
+  expect(rebuild).toHaveBeenCalledOnce();
 });
 
 it.each([

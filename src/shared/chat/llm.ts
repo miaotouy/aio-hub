@@ -427,6 +427,7 @@ export const DEFAULT_CONTEXT_COMPRESSION_CONFIG: ContextCompressionConfig = {
   summaryRole: "system",
   summaryTemperature: 0.3,
   summaryMaxTokens: 32768,
+  cacheOptimization: true,
   summaryPrompt: "",
   continueSummaryPrompt: "",
 };
@@ -472,6 +473,8 @@ export interface ContextCompressionConfig {
   summaryRole?: "system" | "assistant" | "user";
   /** 生成摘要的模型（可选，默认使用当前模型） */
   summaryModel?: ModelIdentifier;
+  /** 同模型整理时保留请求前缀、工具和思考设置，提高缓存复用机会。 */
+  cacheOptimization?: boolean;
   /** 摘要生成温度 */
   summaryTemperature?: number;
   /** 摘要生成最大 Token 数 */

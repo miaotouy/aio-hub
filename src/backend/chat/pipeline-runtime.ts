@@ -41,6 +41,7 @@ import type {
 } from "./execution/compression-summary";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { CompressionContextCache } from "./execution/compression-context-cache";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
   themeVariables?: Record<string, string>;
@@ -51,6 +52,7 @@ export interface ChatPipelineScopeOptions {
 }
 /** Shared production assembly for previews and accepted chat turns. Flags stay on each caller's context. */
 export class ChatPipelineRuntime {
+  private compressionContexts = new CompressionContextCache();
   private diagnostics: ChatContextDiagnostics;
   private configuration: ChatContextConfiguration;
   private closing = false;
@@ -284,6 +286,13 @@ export class ChatPipelineRuntime {
           agent: macros.agent,
           userProfile: macros.userProfile,
           macros,
+          rememberCompressionContext: this.compressionContexts.remember.bind(
+            this.compressionContexts
+          ),
+          getCompressionContext: (input: SummaryAssemblyInput) =>
+            profile.type === "virtual"
+              ? undefined
+              : this.compressionContexts.read(input, macros!.agent.id),
           vcpWsUrl: typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined,
           loadWorldbooks: (ids: string[]) =>
             track(this.configuration.worldbooks([...ids], signal)),
@@ -528,6 +537,7 @@ export class ChatPipelineRuntime {
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
+    this.compressionContexts.clear();
     for (const lifetime of this.lifetimes)
       lifetime.abort(new DOMException("后台上下文服务已退出", "AbortError"));
     return (this.stopping = (async () => {

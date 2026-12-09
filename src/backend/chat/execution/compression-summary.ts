@@ -26,8 +26,13 @@ import { buildEffectiveParameters } from "../../../shared/chat/parameter-config"
 import { resolveChatInputBudget } from "../../../shared/chat/request-budget";
 import { requestText } from "../../../shared/chat/request-content";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
-import { preparedChatMessages } from "./agent-compaction";
-import { captureSummaryMaterial, markSummaryTail } from "./summary-material";
+import { COMPACTION_METHOD, preparedChatMessages } from "./agent-compaction";
+import {
+  captureSummaryMaterial,
+  captureSummaryPrefix,
+  captureSummaryHistory,
+  markSummaryTail,
+} from "./summary-material";
 import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type { SingleNodeExecuteParams } from "./types";
 import { nativeReplayTokenText } from "./native-tools";
@@ -47,6 +52,7 @@ export interface SummaryAssemblyResult {
   messages: PipelineContext["messages"];
   nativeTools?: SingleNodeExecuteParams["nativeTools"];
   isVcpTextChannel?: boolean;
+  parameters?: Record<string, any>;
 }
 
 /** The one entry for manual, background and capacity summaries. */
@@ -103,17 +109,24 @@ export async function buildCompressionSummaryRequest(
   const sameBinding =
     binding.profileId === input.currentBinding.profileId &&
     binding.modelId === input.currentBinding.modelId;
+  const cacheOptimization =
+    config.cacheOptimization !== false &&
+    !legacy &&
+    sameBinding &&
+    profile.type !== "virtual";
+  const snapshot =
+    input.snapshot ??
+    (cacheOptimization ? pipeline.getCompressionContext?.(input) : undefined);
   if (
     !legacy &&
     sameBinding &&
     pipeline.profile.type !== "virtual" &&
-    input.snapshot
+    snapshot
   ) {
-    markSummaryTail(input.snapshot.messages);
-    const messages = captureSummaryMaterial(
-      input.snapshot.messages,
-      new Set(input.selected.map((node) => node.id))
-    );
+    markSummaryTail(snapshot.messages);
+    let messages = (
+      cacheOptimization ? captureSummaryPrefix : captureSummaryMaterial
+    )(snapshot.messages, new Set(input.selected.map((node) => node.id)));
     const included = new Set<string>();
     const collect = (message: PipelineContext["messages"][number]) => {
       if (message.sourceType === "session_history") {
@@ -126,6 +139,24 @@ export async function buildCompressionSummaryRequest(
       message._mergedSources?.forEach(collect);
     };
     messages?.forEach(collect);
+    if (
+      cacheOptimization &&
+      messages &&
+      included.size &&
+      input.selected.some((node) => !included.has(node.id))
+    ) {
+      const missing = new Set(
+        input.selected
+          .filter((node) => !included.has(node.id))
+          .map((node) => node.id)
+      );
+      const rebuilt = await pipeline.assembleCompression({ ...input, binding });
+      const suffix = captureSummaryHistory(rebuilt.messages, missing);
+      if (suffix) {
+        messages = [...messages, ...suffix];
+        suffix.forEach(collect);
+      }
+    }
     // Directives still awaiting upstream expansion cannot be frozen locally.
     const unresolved = messages?.some(
       (message) =>
@@ -136,10 +167,10 @@ export async function buildCompressionSummaryRequest(
     );
     if (
       messages &&
-      !unresolved &&
+      (!unresolved || (cacheOptimization && snapshot.isVcpTextChannel)) &&
       input.selected.every((node) => included.has(node.id))
     )
-      material = { ...input.snapshot, messages };
+      material = { ...snapshot, messages };
   }
   const rebuild = async () =>
     pipeline.assembleCompression({ ...input, binding });
@@ -147,6 +178,16 @@ export async function buildCompressionSummaryRequest(
   const makeRequest = (
     assembled?: SummaryAssemblyResult
   ): LlmRequestOptions => {
+    const parameters =
+      assembled?.parameters ??
+      buildEffectiveParameters(
+        input.parameters ?? pipeline.agent.parameters ?? {}
+      );
+    const compactionTool =
+      cacheOptimization &&
+      assembled?.nativeTools?.declarations.some(
+        (tool) => tool.function.name === COMPACTION_METHOD
+      );
     const messages = legacy
       ? []
       : preparedChatMessages({
@@ -178,33 +219,37 @@ export async function buildCompressionSummaryRequest(
       } else messages.unshift({ role: "system", content: marker });
     }
     return {
-      ...buildEffectiveParameters(
-        input.parameters ?? pipeline.agent.parameters ?? {}
-      ),
+      ...parameters,
       ...binding,
       messages: [...messages, { role: "user", content: instruction }],
       tools: assembled?.nativeTools?.declarations,
       managedNativeTools: assembled?.nativeTools?.adapterId,
-      disableManagedToolCalls: true,
+      disableManagedToolCalls: !cacheOptimization,
       omitNativeToolParameters: !assembled?.nativeTools,
-      toolChoice: "none",
+      toolChoice: cacheOptimization ? parameters.toolChoice : "none",
       stream: true,
       // Adapters require a consumer to enable streaming; only the complete response is committed.
       onStream: () => {},
       streamOptions: { includeUsage: true },
-      thinkingEnabled: false,
-      thinkingBudget: undefined,
-      reasoningEffort: undefined,
-      includeThoughts: false,
+      ...(!cacheOptimization && {
+        thinkingEnabled: false,
+        thinkingBudget: undefined,
+        reasoningEffort: undefined,
+        includeThoughts: false,
+      }),
       textResult: {
         name: "context_summary",
-        field: "summary",
+        field: compactionTool ? "handoff" : "summary",
+        existingTool: compactionTool ? COMPACTION_METHOD : undefined,
+        preserveResponseFormat: cacheOptimization,
         preserveMessagePrefix: true,
         description:
           "供继续当前任务使用的完整交接正文，保留任务要求的细节与格式",
       },
       signal,
-      temperature: config.summaryTemperature ?? 0.3,
+      temperature: cacheOptimization
+        ? parameters.temperature
+        : (config.summaryTemperature ?? 0.3),
       maxTokens: summaryMaxTokens,
       maxCompletionTokens: summaryMaxTokens,
       timeout: pipeline.settings.requestSettings.timeout,
@@ -233,6 +278,14 @@ export async function buildCompressionSummaryRequest(
       const output = Math.min(summaryMaxTokens, remaining);
       request.maxTokens = output;
       request.maxCompletionTokens = output;
+      if (
+        request.thinkingEnabled &&
+        typeof request.thinkingBudget === "number" &&
+        request.thinkingBudget >= output
+      ) {
+        request.thinkingBudget = Math.max(1, output - 1024);
+        if (output < 2) request.thinkingEnabled = false;
+      }
       return true;
     };
     const preparedMessages =

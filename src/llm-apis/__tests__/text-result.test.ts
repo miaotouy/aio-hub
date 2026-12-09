@@ -10,6 +10,52 @@ const contract: TextResultContract = {
   field: "description",
   description: "资产描述正文",
 };
+
+it("accepts only the existing summary function and rejects business or mixed calls", () => {
+  const original: LlmRequestOptions = {
+    profileId: "profile",
+    modelId: "model",
+    tools: ["read_file", "context_compact"].map((name) => ({
+      type: "function",
+      function: { name, parameters: {} },
+    })),
+    messages: [{ role: "user", content: "Task" }],
+    textResult: {
+      name: "context_summary",
+      field: "handoff",
+      description: "交接",
+      existingTool: "context_compact",
+      preserveMessagePrefix: true,
+    },
+    thinkingEnabled: true,
+  };
+  const prepared = prepareResultContract(
+    original,
+    { type: "claude" },
+    { id: "model", name: "model", capabilities: { toolUse: true } }
+  );
+  expect(prepared.request.tools).toBe(original.tools);
+  expect(prepared.request.toolChoice).toBeUndefined();
+  const business = {
+    id: "b",
+    type: "function" as const,
+    function: { name: "read_file", arguments: '{"path":"x"}' },
+  };
+  const handoff = {
+    id: "h",
+    type: "function" as const,
+    function: { name: "context_compact", arguments: '{"handoff":"Summary"}' },
+  };
+  expect(() =>
+    prepared.complete({ content: "", toolCalls: [business] })
+  ).toThrow();
+  expect(() =>
+    prepared.complete({ content: "", toolCalls: [handoff, business] })
+  ).toThrow();
+  expect(prepared.complete({ content: "", toolCalls: [handoff] }).content).toBe(
+    "Summary"
+  );
+});
 function fixture(options: Partial<LlmRequestOptions> = {}, toolUse = false) {
   const original: LlmRequestOptions = {
     profileId: "profile",

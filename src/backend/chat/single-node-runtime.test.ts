@@ -121,14 +121,49 @@ const send: LlmTransport["send"] = async (request, options) => {
           const summary = maintenanceReply
             ? await maintenanceReply()
             : nonStreamReply;
-          const text = JSON.stringify({ summary });
+          const body =
+            request.body?.kind === "json" ? Object(request.body.value) : {};
+          const native =
+            body.tool_choice !== "none" &&
+            body.tools?.some(
+              (tool: { function: { name: string } }) =>
+                tool.function.name === "context_compact"
+            );
+          const text = JSON.stringify(
+            native ? { handoff: summary } : { summary }
+          );
           const middle = Math.floor(text.length / 2);
-          yield frame("summary", { content: text.slice(0, middle) });
+          yield frame(
+            "summary",
+            native
+              ? {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "summary-handoff",
+                      type: "function",
+                      function: {
+                        name: "context_compact",
+                        arguments: text.slice(0, middle),
+                      },
+                    },
+                  ],
+                }
+              : { content: text.slice(0, middle) }
+          );
           await summaryChunkGate?.();
           yield frame(
             "summary",
-            { content: text.slice(middle) },
-            summaryFinishReason
+            native
+              ? {
+                  tool_calls: [
+                    { index: 0, function: { arguments: text.slice(middle) } },
+                  ],
+                }
+              : { content: text.slice(middle) },
+            native && summaryFinishReason === "stop"
+              ? "tool_calls"
+              : summaryFinishReason
           );
           if (summaryFinishReason === null) return;
           yield `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`;
@@ -1061,7 +1096,7 @@ it("generates an internal handoff with the current native prefix and continues t
         }
       ).value
   );
-  expect(bodies[1].tool_choice).toBe("none");
+  expect(bodies[1].tool_choice).toBe(bodies[0].tool_choice);
   expect(bodies[1].tools).toEqual(bodies[0].tools);
   expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(
     bodies[0].messages
@@ -7006,6 +7041,58 @@ it("preserves the user profile template when rebuilding manual summary material"
     "User background: Persona context"
   );
   expect(JSON.stringify(requests[0].body)).toContain("Saved history");
+});
+it("reuses the sent prefix for manual compression and includes the newly completed reply", async () => {
+  frames = async function* () {
+    yield frame("sent", { content: "Final cached reply" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      parameters: {
+        ...agent.parameters,
+        contextCompression: { enabled: true, autoTrigger: false },
+      },
+    },
+  });
+  const generation = await generations.submit(await generationCommand());
+  await completed(generation.id);
+  const body = (request: WireRequest) =>
+    (
+      request.body as {
+        kind: "json";
+        value: { messages: unknown[]; tools?: unknown };
+      }
+    ).value;
+  const original = body(requests[0]);
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const task = await compressions.submit({
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    agent: { id: "agent" },
+    targetNodeId: saved.detail.activeLeafId,
+  });
+  await expect
+    .poll(
+      async () =>
+        (await compressions.list("session")).find((item) => item.id === task.id)
+          ?.result?.success
+    )
+    .toBe(true);
+  expect(requests).toHaveLength(2);
+  const summary = body(requests[requests.length - 1]);
+  expect(summary.messages.slice(0, original.messages.length)).toEqual(
+    original.messages
+  );
+  expect(JSON.stringify(summary.messages)).toContain(
+    getMessageText(saved.detail.nodes[saved.detail.activeLeafId])
+  );
+  expect(summary.tools).toEqual(original.tools);
 });
 it.each(["summary", "prepare"] as const)(
   "shows public compression failure details from %s and keeps the source",

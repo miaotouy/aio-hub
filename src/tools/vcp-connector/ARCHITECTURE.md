@@ -243,7 +243,7 @@ VCP 托管循环时，AIO 沿用 VCPChat 的客户端流程：结合最近一轮
 
 该流程使用现有 VCP 接口，由 AIO 保存摘要和接续状态。工具批次的观察独立于界面的拆分显示设置，也适用于只使用 VCP 工具的请求。预约窗口为两秒；中止失败时继续旧响应，保留收到的历史。容量来自客户端可见内容和供应商 Usage，服务端展开的内容会影响估算精度。非流式沿发送前和完成后的压缩处理。
 
-AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式中的 AIO 原生 `context_compact` 沿同一路径处理。内部摘要经 VCP 时，在首条 system 消息添加既有 `[[VCPToolUse=Forbidden]]`，同时禁用原生工具调用。详见 [上下文压缩架构](../llm-chat/docs/architecture/context-compression.md#24-agent-回合内交接)。
+AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式中的 AIO 原生 `context_compact` 沿同一路径处理。内部摘要经 VCP 时，在首条 system 消息添加既有 `[[VCPToolUse=Forbidden]]`，关闭服务端工具执行。本机 VCP 在转发上游前移除该标记。缓存优先摘要保持 AIO 原生声明并独立接收交接结果；普通摘要显式禁用原生调用。详见 [上下文压缩架构](../llm-chat/docs/architecture/context-compression.md#24-agent-回合内交接)。
 
 ### 同一轮使用两边的工具
 

@@ -331,6 +331,8 @@ export class ChatSingleNodeRuntime {
       executing = true;
       let toolHandoff = false;
       let contextHandoff = false;
+      let compressionContext:
+        import("../../shared/chat/pipeline/types").PipelineContext | undefined;
       let compactionBudget:
         { limit: number; tokens: number; threshold: number } | undefined;
       let metadataCheckpoint: ReturnType<typeof setTimeout> | undefined;
@@ -393,6 +395,7 @@ export class ChatSingleNodeRuntime {
               owner.reportPreparation("正在准备上下文…");
               try {
                 await pipeline.execute(context);
+                compressionContext = context;
               } finally {
                 owner.reportPreparation();
               }
@@ -467,6 +470,11 @@ export class ChatSingleNodeRuntime {
             },
             sendRequest: async (request, referenceMediaAssetIds) => {
               const model = await waitForOwnerOperation(getModels, signal);
+              if (compressionContext && pipeline.profile.type !== "virtual")
+                pipeline.rememberCompressionContext?.(
+                  compressionContext,
+                  request
+                );
               const projectImageResult: VcpImageResultProjection = async (
                 value,
                 callbackSignal,

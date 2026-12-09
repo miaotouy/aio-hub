@@ -12,6 +12,10 @@ export interface TextResultContract {
   allowEmpty?: boolean;
   /** Summary requests can reuse the frozen chat prefix and append submission rules. */
   preserveMessagePrefix?: boolean;
+  /** Reuse a declared function without changing tools, tool choice or response format. */
+  existingTool?: string;
+  /** Keep the provider's original output format; use an appended JSON instruction. */
+  preserveResponseFormat?: boolean;
 }
 
 /** A structured workbench result; the consumer validates its domain values. */
@@ -172,16 +176,24 @@ export function prepareResultContract(
         required: [field],
       }
     : options.jsonResult!.schema;
-  const toolName = `submit_${name}`;
+  const toolName = textContract?.existingTool ?? `submit_${name}`;
+  const existingTool = textContract?.existingTool;
+  if (
+    existingTool &&
+    !options.tools?.some((tool) => tool.function.name === existingTool)
+  )
+    throw invalidResult("LLM_RESULT_CONFIGURATION");
   const useTool =
+    !!existingTool ||
     // Google function arguments are aggregated as objects; text JSON keeps
     // incremental output on Gemini and Vertex until string deltas are available.
-    (!options.stream || !["gemini", "vertexai"].includes(profile.type)) &&
-    model.capabilities?.toolUse === true &&
-    !options.tools?.length &&
-    !options.thinkingEnabled &&
-    !options.thinkingBudget &&
-    profile.toolHandling?.callConsumer !== "upstream";
+    (!textContract?.preserveResponseFormat &&
+      (!options.stream || !["gemini", "vertexai"].includes(profile.type)) &&
+      model.capabilities?.toolUse === true &&
+      !options.tools?.length &&
+      !options.thinkingEnabled &&
+      !options.thinkingBudget &&
+      profile.toolHandling?.callConsumer !== "upstream");
   const mode = getStructuredOutputMode({
     profileType: profile.type,
     modelProvider: model.provider,
@@ -268,7 +280,8 @@ export function prepareResultContract(
           }
         : undefined,
   };
-  if (useTool) {
+  // Existing functions are consumed by complete() without rewriting the cached declarations.
+  if (useTool && !existingTool) {
     request.tools = [
       {
         type: "function",
@@ -282,7 +295,7 @@ export function prepareResultContract(
     request.toolChoice = { type: "function", function: { name: toolName } };
     request.parallelToolCalls = false;
     request.responseFormat = undefined;
-  } else {
+  } else if (!useTool && !textContract?.preserveResponseFormat) {
     request.responseFormat =
       mode === "json_schema"
         ? { type: "json_schema", json_schema: { name, strict: true, schema } }

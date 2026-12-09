@@ -88,3 +88,48 @@ it("rejects an entirely invalid chain and retains the original file extension by
     "xyz"
   );
 });
+
+it("retains existing files and every colliding result with the configured suffix and TXT extension", async () => {
+  const outputDir = path.join(root, "out");
+  await fs.mkdir(outputDir);
+  await fs.writeFile(path.join(outputDir, "same_done.txt"), "existing");
+  const filePaths = [path.join(root, "same.md"), path.join(root, "same.log")];
+  await fs.writeFile(filePaths[0], "first original");
+  await fs.writeFile(filePaths[1], "second original");
+  const result = await call("process_files_with_regex", {
+    filePaths,
+    outputDir,
+    forceTxt: true,
+    filenameSuffix: "_done",
+    rules: [{ regex: "original", replacement: "processed" }],
+  });
+  expect(result).toMatchObject({ success_count: 2, error_count: 0 });
+  expect(await fs.readFile(path.join(outputDir, "same_done.txt"), "utf8")).toBe(
+    "existing"
+  );
+  expect(
+    await fs.readFile(path.join(outputDir, "same_done_1.txt"), "utf8")
+  ).toBe("first processed");
+  expect(
+    await fs.readFile(path.join(outputDir, "same_done_2.txt"), "utf8")
+  ).toBe("second processed");
+});
+
+it("preserves the source and concurrent results when output uses the source directory", async () => {
+  const input = path.join(root, "source.txt");
+  await fs.writeFile(input, "original");
+  const args = {
+    filePaths: [input],
+    outputDir: root,
+    rules: [{ regex: "original", replacement: "processed" }],
+  };
+  const results = await Promise.all([
+    call("process_files_with_regex", args),
+    call("process_files_with_regex", args),
+  ]);
+  for (const result of results)
+    expect(result).toMatchObject({ success_count: 1, error_count: 0 });
+  expect(await fs.readFile(input, "utf8")).toBe("original");
+  for (const name of ["source_1.txt", "source_2.txt"])
+    expect(await fs.readFile(path.join(root, name), "utf8")).toBe("processed");
+});

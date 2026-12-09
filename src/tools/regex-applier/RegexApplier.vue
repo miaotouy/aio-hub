@@ -314,6 +314,9 @@
               <div class="setting-hint">
                 在原文件名后添加后缀，方便区分处理后的文件
               </div>
+              <div class="setting-hint">
+                遇到同名文件时自动追加 _1、_2 等序号，每份结果分别保留。
+              </div>
             </div>
 
             <div class="setting-group">

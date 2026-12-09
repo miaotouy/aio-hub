@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -238,15 +239,16 @@ pub fn process_files_with_regex(
             force_txt,
             &filename_suffix,
         ) {
-            Ok(matches) => {
+            Ok((matches, output_file)) => {
                 success_count += 1;
                 total_matches += matches;
                 add_log(
                     format!(
-                        "[{}/{}] {}: 成功 (匹配 {} 次)",
+                        "[{}/{}] {} -> {}: 成功 (匹配 {} 次)",
                         idx + 1,
                         all_files.len(),
                         file_name,
+                        output_file.display(),
                         matches
                     ),
                     "info",
@@ -319,7 +321,7 @@ fn process_single_file(
     rules: &[(Regex, String, String, String)], // (regex, replacement, pattern, flags)
     force_txt: bool,
     filename_suffix: &str,
-) -> Result<usize, String> {
+) -> Result<(usize, PathBuf), String> {
     // 读取文件内容
     let content = fs::read_to_string(file_path).map_err(|e| format!("读取文件失败: {}", e))?;
 
@@ -358,16 +360,33 @@ fn process_single_file(
             .unwrap_or_else(|| "txt".to_string())
     };
 
-    let final_name = if filename_suffix.is_empty() {
-        format!("{}.{}", original_name, extension)
-    } else {
-        format!("{}{}.{}", original_name, filename_suffix, extension)
+    let stem = format!("{}{}", original_name, filename_suffix);
+    let mut sequence = 0u64;
+    let output_file = loop {
+        let name = if sequence == 0 {
+            format!("{}.{}", stem, extension)
+        } else {
+            format!("{}_{}.{}", stem, sequence, extension)
+        };
+        let target = output_dir.join(name);
+        // Reserve the name at creation time so concurrent jobs also retain each output.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(processed.as_bytes()) {
+                    drop(file);
+                    let _ = fs::remove_file(&target);
+                    return Err(format!("写入文件失败 {}: {}", target.display(), error));
+                }
+                break target;
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => sequence += 1,
+            Err(error) => return Err(format!("创建输出文件失败 {}: {}", target.display(), error)),
+        }
     };
-
-    let output_file = output_dir.join(final_name);
-
-    // 写入处理后的内容
-    fs::write(&output_file, &processed).map_err(|e| format!("写入文件失败: {}", e))?;
 
     // 如果文本发生变化，输出详细统计
     if text_changed {
@@ -382,7 +401,7 @@ fn process_single_file(
         );
     }
 
-    Ok(total_matches)
+    Ok((total_matches, output_file))
 }
 
 #[derive(Serialize)]

@@ -73,6 +73,7 @@ function createDefaultIndex(): MediaSessionsIndex {
 const indexManager = createConfigManager<MediaSessionsIndex>({
   moduleName: MODULE_NAME,
   fileName: "sessions-index.json",
+  atomicSave: true,
   version: INDEX_VERSION,
   createDefault: createDefaultIndex,
 });
@@ -149,7 +150,7 @@ export function useMediaStorage() {
    * 加载会话索引
    */
   async function loadIndex(): Promise<MediaSessionsIndex> {
-    return await indexManager.load();
+    return await indexManager.load({ throwOnError: true });
   }
 
   /**
@@ -207,6 +208,7 @@ export function useMediaStorage() {
       activeLeafId: fullSession.activeLeafId,
       updatedAt: fullSession.updatedAt,
       inputPrompt: fullSession.inputPrompt,
+      inputAttachments: fullSession.inputAttachments,
       history: fullSession.history,
       historyIndex: fullSession.historyIndex,
     };
@@ -297,7 +299,7 @@ export function useMediaStorage() {
         userMessage: "扫描会话目录失败",
         showToUser: false,
       });
-      return [];
+      throw error;
     }
   }
 
@@ -335,7 +337,16 @@ export function useMediaStorage() {
     try {
       let index = await loadIndex();
       // 同步索引
-      const syncedItems = await syncIndex(index);
+      let syncedItems: MediaSessionIndexItem[];
+      try {
+        syncedItems = await syncIndex(index);
+      } catch {
+        // 扫描失败时继续展示已接受的索引，等待下一次重试。
+        return {
+          sessions: index.sessions,
+          currentSessionId: index.currentSessionId,
+        };
+      }
 
       // 如果索引有变动，保存更新
       if (

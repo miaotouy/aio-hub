@@ -404,7 +404,8 @@ graph TD
 
 - **配置管理器**: 使用 `createConfigManager`（带版本支持的 JSON 配置管理器）管理索引、任务、设置
 - **会话管理**: 独立的 `loadSession`/`saveSession`/`deleteSession`
-- **索引同步**: `syncIndex()` 保证物理文件与索引的一致性
+- **索引同步**: `syncIndex()` 根据成功的目录扫描结果更新索引；扫描失败时展示已有索引并留待重试。索引读取失败会阻止后续索引修改，保存使用原子替换。
+- **详情往返**: `loadSessionDetail()` 返回 `inputPrompt` 与 `inputAttachments`，会话懒加载、切换和再次保存时完整保留输入草稿。
 
 #### 3.2.8. `useSessionManager` (会话管理器)
 

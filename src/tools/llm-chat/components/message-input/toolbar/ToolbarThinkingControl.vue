@@ -344,6 +344,8 @@ button:disabled {
   --el-slider-height: 24px;
   --el-slider-button-size: 28px;
   --el-slider-main-bg-color: var(--el-color-primary);
+  /* 保存时短暂禁用交互，保持轨道颜色稳定。 */
+  --el-slider-disabled-color: var(--el-slider-main-bg-color);
   --el-slider-runway-bg-color: transparent;
   --el-slider-stop-bg-color: color-mix(
     in srgb,

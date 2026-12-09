@@ -99,7 +99,7 @@ export function useHistoryApplicator(session: EditorSession) {
     const ctx = canvas?.getContext("2d");
     if (ctx) {
       const imgData = direction === "undo" ? entry.before : entry.after;
-      ctx.putImageData(imgData, 0, 0);
+      ctx.putImageData(imgData, entry.rect.x, entry.rect.y);
       stage.batchDraw();
     }
   }

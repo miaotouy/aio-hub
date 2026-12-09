@@ -52,7 +52,7 @@ appDataDir/sketch-pad/
 
 | 历史条目类型      | 描述           | 存储内容                              |
 | ----------------- | -------------- | ------------------------------------- |
-| `raster-pixels`   | 位图绘制操作   | 操作前后的完整 ImageData              |
+| `raster-pixels`   | 位图绘制操作   | 脏矩形及其操作前后的局部 ImageData    |
 | `object-add`      | 添加对象       | 对象序列化数据                        |
 | `object-remove`   | 删除对象       | 对象序列化数据                        |
 | `object-modify`   | 修改对象属性   | 变更前后的属性差异                    |
@@ -481,7 +481,7 @@ sequenceDiagram
 - 三阶段生命周期：`startDrawing` → `draw` → `stopDrawing`。
 - 内部维护笔画点数组、绘制前快照和脏矩形。
 - 与 `brush-engine.ts` 协作完成平滑笔画渲染。
-- 结束时自动生成历史条目。
+- 绘制期间保留当前整幅工作快照；结束时裁切到画布内的脏矩形生成历史条目，撤销和重做按矩形坐标回放。
 
 ### 4.14. useObjectLayer
 

@@ -114,34 +114,30 @@ export function useRasterBrush() {
       return;
     isDrawing.value = false;
 
-    // 记录绘制后的 ImageData
-    const afterImageData = drawingCtx.getImageData(
-      0,
-      0,
-      drawingCanvas.width,
-      drawingCanvas.height
-    );
-
     if (beforeImageData) {
       // 限制脏矩形在画布范围内
       const x = Math.max(0, Math.floor(dirtyRect.minX));
       const y = Math.max(0, Math.floor(dirtyRect.minY));
-      const width = Math.min(
-        drawingCanvas.width - x,
-        Math.ceil(dirtyRect.maxX - dirtyRect.minX)
-      );
-      const height = Math.min(
-        drawingCanvas.height - y,
-        Math.ceil(dirtyRect.maxY - dirtyRect.minY)
-      );
+      const width =
+        Math.min(drawingCanvas.width, Math.ceil(dirtyRect.maxX)) - x;
+      const height =
+        Math.min(drawingCanvas.height, Math.ceil(dirtyRect.maxY)) - y;
 
       if (width > 0 && height > 0) {
+        const before = drawingCtx.createImageData(width, height);
+        for (let row = 0; row < height; row++) {
+          const start = ((y + row) * beforeImageData.width + x) * 4;
+          before.data.set(
+            beforeImageData.data.subarray(start, start + width * 4),
+            row * width * 4
+          );
+        }
         pushHistory({
           type: "raster-pixels",
           layerId,
           rect: { x, y, width, height },
-          before: beforeImageData,
-          after: afterImageData,
+          before,
+          after: drawingCtx.getImageData(x, y, width, height),
         });
       }
     }

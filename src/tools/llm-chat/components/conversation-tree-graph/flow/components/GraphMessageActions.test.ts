@@ -42,6 +42,11 @@ it("keeps each segment's message and agent binding when options switch between i
     props: {
       message: {
         id: "first",
+        childrenIds: [],
+        parentId: null,
+        content: [],
+        role: "assistant",
+        status: "queued",
         metadata: { agentId: "branch-agent" },
       } as ChatMessageNode,
       actions: [{ action: "send", label: "相同", content: "first-choice" }],
@@ -66,6 +71,11 @@ it("keeps each segment's message and agent binding when options switch between i
     full: true,
     message: {
       id: "second",
+      childrenIds: [],
+      parentId: null,
+      content: [],
+      role: "assistant",
+      status: "queued",
       metadata: { agentId: "current-agent" },
     } as ChatMessageNode,
     actions: [{ action: "send", label: "相同", content: "second-choice" }],

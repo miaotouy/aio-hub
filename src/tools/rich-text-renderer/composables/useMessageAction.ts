@@ -18,6 +18,15 @@ export interface MessageActionContext {
   sessionId?: string;
   readonly?: boolean;
   createBranch?: boolean;
+  hasChildren?: boolean;
+}
+export function getMessageActionSendTitle(context: MessageActionContext) {
+  if (context.readonly) return "当前会话为只读";
+  if (context.createBranch && context.messageId)
+    return context.hasChildren === false
+      ? "在下方创建新消息并发送"
+      : "从此处创建分支并发送";
+  return "发送到当前分支";
 }
 export const messageActionContextKey: InjectionKey<Ref<MessageActionContext>> =
   Symbol("message-action-context");
@@ -49,9 +58,7 @@ export function useMessageAction(
           ? "当前会话为只读"
           : item.action === "input"
             ? "填入输入框"
-            : ctx.createBranch
-              ? "从此处创建分支并发送"
-              : "发送到当前分支";
+            : getMessageActionSendTitle(ctx);
     return {
       title,
       preview: `${item.content.slice(0, 120)}${item.content.length > 120 ? "…" : ""}`,

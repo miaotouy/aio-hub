@@ -319,6 +319,7 @@ provide(
     sessionId: props.sessionDetail?.id,
     readonly: isSessionReadOnly.value,
     createBranch: currentAgent.value?.interactionConfig?.sendButtonCreateBranch,
+    hasChildren: props.message.childrenIds.length > 0,
   }))
 );
 

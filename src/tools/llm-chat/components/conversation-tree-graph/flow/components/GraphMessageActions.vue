@@ -5,6 +5,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import ActionButtonNode from "@/tools/rich-text-renderer/components/nodes/ActionButtonNode.vue";
+import { getMessageActionSendTitle } from "@/tools/rich-text-renderer/composables/useMessageAction";
 import { graphMessageActionsKey } from "../composables/graphMessageActions";
 
 const props = defineProps<{
@@ -21,6 +22,7 @@ const context = computed(() => {
     messageId: props.message.id,
     sessionId: graph?.value.sessionId,
     readonly: graph?.value.readonly ?? true,
+    hasChildren: props.message.childrenIds.length > 0,
     createBranch: agentId
       ? agentStore.getAgentById(agentId)?.interactionConfig
           ?.sendButtonCreateBranch
@@ -72,13 +74,7 @@ const hasSend = computed(() => props.actions.some((a) => a.action === "send"));
         </button>
       </div>
       <div v-if="hasSend" class="options-hint">
-        {{
-          context.readonly
-            ? "当前会话为只读"
-            : context.createBranch
-              ? "从此处创建分支"
-              : "发送到当前分支"
-        }}
+        {{ getMessageActionSendTitle(context) }}
       </div>
     </template>
   </div>

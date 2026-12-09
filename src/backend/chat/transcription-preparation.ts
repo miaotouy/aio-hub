@@ -13,7 +13,7 @@ import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { Asset } from "../../types/asset-management";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { ChatSettings } from "../../shared/chat/types/settings";
-import type { TranscriptionConfig } from "../../shared/transcription/types";
+import { createChatTranscriptionConfig } from "../../shared/chat/transcription-config";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 export interface ChatTranscriptionPreparationOptions {
   operationId: string;
@@ -78,23 +78,10 @@ export class ChatTranscriptionPreparation {
           input
         );
         // Offline OCR and DOCX text extraction can execute with no selected model.
-        const config = structuredClone(input.settings.transcription);
-        const {
-          enabled: _enabled,
-          strategy: _strategy,
-          forceTranscriptionAfter: _depth,
-          autoInsertPlaceholder: _placeholder,
-          smartPrioritizeTranscription: _prioritize,
-          ...override
-        } = config;
-        const overrideConfig: TranscriptionConfig = {
-          ...override,
-          modelIdentifier: selected,
-          image: { ...override.image, modelIdentifier: selected },
-          audio: { ...override.audio, modelIdentifier: selected },
-          video: { ...override.video, modelIdentifier: selected },
-          document: { ...override.document, modelIdentifier: selected },
-        };
+        const overrideConfig = createChatTranscriptionConfig(
+          input.settings.transcription,
+          { modelId: selected }
+        );
         task = await observe(() =>
           this.tasks.admitOrObserve({
             operationId:

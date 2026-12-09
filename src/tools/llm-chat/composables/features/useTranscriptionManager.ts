@@ -35,6 +35,7 @@ import {
   transcriptionModelIdentifier,
 } from "../../../../shared/chat/transcription-policy";
 import type { Asset } from "@/types/asset-management";
+import { createChatTranscriptionConfig } from "../../../../shared/chat/transcription-config";
 import { shouldAutoCreateTranscriptionTask } from "../../../../shared/chat/transcription-retry-policy";
 
 const logger = createModuleLogger("useTranscriptionManager");
@@ -238,65 +239,10 @@ export function useTranscriptionManager() {
       enableRepetitionDetection?: boolean;
     }
   ) => {
-    const chatConfig = settings.value.transcription;
-
-    // 构造覆盖配置，优先使用传入的 options，否则使用聊天设置
-    const targetModelId = options?.modelId || chatConfig.modelIdentifier;
-
-    const overrideConfig: any = {
-      modelIdentifier: targetModelId,
-      customPrompt: chatConfig.customPrompt,
-      temperature: chatConfig.temperature,
-      maxTokens: chatConfig.maxTokens,
-      timeout: chatConfig.timeout,
-      // 性能与并发控制也使用聊天侧的设置进行覆盖
-      maxConcurrentTasks: chatConfig.maxConcurrentTasks,
-      executionDelay: chatConfig.executionDelay,
-      maxRetries: chatConfig.maxRetries,
-      // 复读处理
-      enableRepetitionDetection:
-        options?.enableRepetitionDetection ??
-        chatConfig.enableRepetitionDetection,
-      additionalPrompt: options?.additionalPrompt,
-      repetitionConfig: {
-        consecutiveThreshold: chatConfig.repetitionConfig?.consecutiveThreshold,
-        globalThreshold: chatConfig.repetitionConfig?.globalThreshold,
-        whitelist: chatConfig.repetitionConfig?.whitelist,
-      },
-      // 其他配置
-      enableImageSlicer: chatConfig.enableImageSlicer,
-      imageSlicerConfig: chatConfig.imageSlicerConfig,
-      ffmpegPath: chatConfig.ffmpegPath,
-      // 关键修复：如果指定了 modelId，则将其应用到所有分类配置中，防止被分类配置中的旧模型 ID 覆盖
-      image: {
-        ...chatConfig.image,
-        modelIdentifier:
-          options?.modelId ||
-          chatConfig.image?.modelIdentifier ||
-          targetModelId,
-      },
-      audio: {
-        ...chatConfig.audio,
-        modelIdentifier:
-          options?.modelId ||
-          chatConfig.audio?.modelIdentifier ||
-          targetModelId,
-      },
-      video: {
-        ...chatConfig.video,
-        modelIdentifier:
-          options?.modelId ||
-          chatConfig.video?.modelIdentifier ||
-          targetModelId,
-      },
-      document: {
-        ...chatConfig.document,
-        modelIdentifier:
-          options?.modelId ||
-          chatConfig.document?.modelIdentifier ||
-          targetModelId,
-      },
-    };
+    const overrideConfig = createChatTranscriptionConfig(
+      settings.value.transcription,
+      options
+    );
 
     return transcriptionRegistry.addTask(asset, overrideConfig);
   };

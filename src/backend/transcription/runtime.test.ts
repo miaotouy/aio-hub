@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { ChatTranscriptionTasks } from "../chat/transcription-tasks";
 import { TranscriptionRuntime } from "./runtime";
+import { createChatTranscriptionConfig } from "../../shared/chat/transcription-config";
+import { DEFAULT_SETTINGS } from "../../shared/chat/default-settings";
 import type {
   ExecuteOptions,
   ChatTranscriptionRuntime,
@@ -180,6 +182,71 @@ it("rejects malformed overrides and reports definitive missing-asset rejection",
     })
   ).rejects.toMatchObject({ code: "TRANSCRIPTION_ASSET_MISSING" });
   expect(await owner.list()).toEqual([]);
+});
+
+it("accepts audio transcription from legacy chat settings and preserves the selected parameters", async () => {
+  const saved = structuredClone(DEFAULT_SETTINGS.transcription);
+  Object.assign(saved.image, {
+    enableSlicer: true,
+    slicerConfig: { minCutHeight: 480 },
+  });
+  Object.assign(saved.video, { compressionPreset: "auto_size" });
+  Object.assign(saved, { autoTranscribe: false, preferTranscribed: true });
+  Object.assign(saved.audio, {
+    modelIdentifier: "audio:chosen",
+    customPrompt: "transcribe with timestamps",
+    temperature: 1,
+    maxTokens: 16384,
+    maxDirectSizeMB: 12,
+  });
+  saved.enableRefusalDetection = false;
+  saved.refusalKeywords = ["custom refusal"];
+  const host = ports();
+  host.getAssetById.mockResolvedValue({
+    ...asset("audio"),
+    type: "audio",
+    path: "audio/sample.m4a",
+    mimeType: "audio/mp4",
+  });
+  const execute = vi.fn(async (input: ExecuteOptions) => result(input));
+  owner = new ChatTranscriptionTasks(root, { execute }, host);
+  const api = new TranscriptionRuntime(owner, host);
+  await expect(
+    api.call("transcription.submit", {
+      operationId: "legacy-chat-audio-rejected",
+      assetId: "audio",
+      overrideConfig: {
+        image: saved.image,
+        audio: saved.audio,
+        video: saved.video,
+        document: saved.document,
+      },
+    })
+  ).rejects.toMatchObject({ code: "TRANSCRIPTION_INVALID_REQUEST" });
+  const overrideConfig = JSON.parse(
+    JSON.stringify(createChatTranscriptionConfig(saved))
+  );
+  const task = await api.call("transcription.submit", {
+    operationId: "legacy-chat-audio",
+    assetId: "audio",
+    overrideConfig,
+  });
+  expect((await owner.wait(task.id)).status).toBe("completed");
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute.mock.calls[0][0].overrideConfig).toMatchObject({
+    audio: {
+      modelIdentifier: "audio:chosen",
+      customPrompt: "transcribe with timestamps",
+      temperature: 1,
+      maxTokens: 16384,
+      maxDirectSizeMB: 12,
+      enableCompression: true,
+      bitrate: "128k",
+    },
+    enableRefusalDetection: false,
+    refusalKeywords: ["custom refusal"],
+  });
+  expect(saved.image).toHaveProperty("slicerConfig.minCutHeight", 480);
 });
 it("imports legacy display records once with exact backup, interrupted active work and lazy cached text", async () => {
   const bytes = Buffer.from(

@@ -11,6 +11,7 @@
 - **共享配置**：Bun 的 `src/backend/transcription/settings.ts` 持有 `transcription/config.json`。直接 RPC `transcriptionSettings.read/save` 使用预期版本和持久操作身份保存；跨窗口广播 `transcription-settings://changed`，窗口通过 `settings-state.ts` 维护版本化草稿、自动保存、重试与显式重载。
 - **兼容与恢复**：旧配置按当前字段补齐默认值，首次保存备份原字节；保留未知扩展字段，重置会清除已移除的可选设置。配置读取、保存和归档恢复共享作用域，恢复完成后通知窗口重新读取。
 - **聊天转写**：后台 `ChatTranscriptionTasks` 持有持久任务和接受时配置快照，`ChatTranscriptionRuntime` 执行识别；发送前准备等待资产结果发布后组装上下文。窗口草稿只影响编辑投影；Agent 资产描述读取后台已保存绑定。
+- **聊天配置转换**：手动转写与发送前准备共用 `src/shared/chat/transcription-config.ts`，从已保存的聊天设置中提取当前转写字段，再应用显式模型和追加提示词。历史字段保留在聊天设置中，提交配置按当前契约生成，避免其他媒体分类的旧字段导致音频任务被拒绝。
 - **独立工作台**：与聊天共用 `ChatTranscriptionTasks` 的持久任务所有者。公开命令 `transcription.submit/list/get/cancel/hide` 经宿主白名单进入 Bun；工作台与 FFmpeg 入口提交后等待接受回执，各窗口通过版本化读取投影同步状态。
 - **命令与迁移**：每个命令窗口用独立提交箱保存不可变请求，落盘成功后才发 IPC。断线或回执丢失沿用原操作身份重试，后台重启后仍可重放。首次导入旧 `transcription/tasks.json` 前备份原字节，旧活动项转为已中断；清理已结束任务只隐藏历史，保留操作回执。
 - **结果编辑**：工作台、任务监控、资产菜单和聊天附件通过 `transcription.result.read/save` 读取版本化草稿并保存。资产后台先准备独立正文，再用一次目录替换提交结果指针及回执；读版本包含路径、元数据、正文字节和编辑代。旧草稿遇到新结果时保留内容并提示重载。

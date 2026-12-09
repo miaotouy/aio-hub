@@ -92,6 +92,130 @@ afterEach(async () => {
 
 // Protects real media bytes, task ownership and budget/send alignment. Native codecs are not mocked here.
 describe("Node production context images", () => {
+  it("reuses real compressed bytes and dimensions across scopes while keeping buffers and file reads current", async () => {
+    let encodes = 0;
+    class Runtime extends Raster {
+      async encode(options: string) {
+        encodes++;
+        return super.encode(options);
+      }
+    }
+    images = new NodeContextImages(app, () => ({
+      RasterImageRuntime: Runtime,
+    }));
+    const file = path.join(root, "cached.png");
+    await fs.writeFile(
+      file,
+      bytes(pngFixture(100, 50, () => [1, 2, 3, 255]).buffer)
+    );
+    const options = {
+      maxWidth: 40,
+      maxHeight: 40,
+      format: "webp" as const,
+      quality: 0.8,
+    };
+    const transform = async () => {
+      const scope = images.createScope(attachments(), { logger });
+      try {
+        const input = await scope.getAttachmentBuffer(asset("cached.png"));
+        const output = await scope.resizeImage(input, options);
+        expect(await scope.getImageDimensions(output)).toMatchObject({
+          width: 40,
+          height: 20,
+        });
+        return output;
+      } finally {
+        await scope.dispose();
+      }
+    };
+    const first = await transform();
+    const expected = bytes(first).toString("hex");
+    new Uint8Array(first).fill(0);
+    const reused = await transform();
+    expect(bytes(reused).toString("hex")).toBe(expected);
+    expect(encodes).toBe(1);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(
+      images.resizeImage(
+        pngFixture(100, 50, () => [1, 2, 3, 255]).buffer,
+        options,
+        cancelled.signal
+      )
+    ).rejects.toMatchObject({ name: "AbortError" });
+    const dimensions = await images.getImageDimensions(reused);
+    dimensions.width = 999;
+    expect((await images.getImageDimensions(reused)).width).toBe(40);
+    await images.resizeImage(pngFixture(100, 50, () => [1, 2, 3, 255]).buffer, {
+      ...options,
+      quality: 0.2,
+    });
+    expect(encodes).toBe(2);
+    await images.resizeImage(pngFixture(100, 50, () => [1, 2, 3, 255]).buffer, {
+      ...options,
+      maxWidth: 20,
+    });
+    expect(encodes).toBe(3);
+    await fs.writeFile(
+      file,
+      bytes(pngFixture(100, 50, () => [200, 40, 5, 255]).buffer)
+    );
+    expect(bytes(await transform()).toString("hex")).not.toBe(expected);
+    expect(encodes).toBe(4);
+    security.blackListRules = [{ path: root, type: "block" }];
+    await expect(transform()).rejects.toThrow("死区");
+  });
+
+  it("evicts compressed results within the byte and entry budgets and retries failed work", async () => {
+    let encodes = 0;
+    let fail = true;
+    class Runtime extends Raster {
+      async encode(options: string) {
+        encodes++;
+        if (fail) {
+          fail = false;
+          throw new Error("temporary codec failure");
+        }
+        return super.encode(options);
+      }
+    }
+    const fixture = pngFixture(40, 40, () => [20, 30, 40, 255]);
+    const options = { maxWidth: 20, maxHeight: 20, format: "webp" as const };
+    images = new NodeContextImages(
+      app,
+      () => ({ RasterImageRuntime: Runtime }),
+      { maxEntries: 3, maxBytes: 4096 }
+    );
+    await expect(images.resizeImage(fixture.buffer, options)).rejects.toThrow(
+      "temporary codec failure"
+    );
+    await images.resizeImage(fixture.buffer, options);
+    await images.resizeImage(fixture.buffer, options);
+    expect(encodes).toBe(2);
+    await images.resizeImage(fixture.buffer, { ...options, maxWidth: 10 });
+    await images.resizeImage(fixture.buffer, options);
+    expect(encodes).toBe(4);
+    await images.shutdown();
+    images = new NodeContextImages(
+      app,
+      () => ({ RasterImageRuntime: Runtime }),
+      { maxEntries: 256, maxBytes: 1000 }
+    );
+    await images.resizeImage(fixture.buffer, options);
+    await images.resizeImage(fixture.buffer, { ...options, maxWidth: 10 });
+    await images.resizeImage(fixture.buffer, options);
+    expect(encodes).toBe(7);
+    await images.shutdown();
+    images = new NodeContextImages(
+      app,
+      () => ({ RasterImageRuntime: Runtime }),
+      { maxEntries: 256, maxBytes: 1 }
+    );
+    await images.resizeImage(fixture.buffer, options);
+    await images.resizeImage(fixture.buffer, options);
+    expect(encodes).toBe(9);
+  });
+
   it("uses the same real-pixel variance and contiguous cuts as the browser planner", async () => {
     const fixture = longImageFixture();
     const reference = planImageSlicesFromVariances(

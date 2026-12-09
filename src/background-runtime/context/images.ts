@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
@@ -42,6 +43,15 @@ interface ImageContext {
     requestSettings?: { longImageSlicing?: LongImageSlicingConfig };
   };
 }
+interface ImageDimensions {
+  width: number;
+  height: number;
+  byteLength: number;
+}
+interface CachedImage {
+  dimensions: ImageDimensions;
+  data?: ArrayBuffer;
+}
 const standalone = (bytes: Uint8Array): ArrayBuffer => {
   const copy = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(copy).set(bytes);
@@ -55,11 +65,56 @@ export class NodeContextImages {
   private queued = 0;
   private tail = Promise.resolve();
   private closing = false;
+  private results = new Map<string, CachedImage>();
+  private resultBytes = 0;
   constructor(
     private appPath: string,
     private loadAddon = (file: string): RasterAddon =>
-      createRequire(import.meta.url)(file)
+      createRequire(import.meta.url)(file),
+    private cacheLimits = { maxEntries: 256, maxBytes: 64 * 1024 * 1024 }
   ) {}
+  private imageKey(buffer: ArrayBuffer, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (this.closing) throw new Error("图片服务已关闭");
+    return createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
+  }
+  private cached(key: string) {
+    const entry = this.results.get(key);
+    if (entry) {
+      this.results.delete(key);
+      this.results.set(key, entry);
+    }
+    return entry;
+  }
+  private remember(key: string, entry: CachedImage) {
+    const size = (entry.data?.byteLength ?? 0) + 64 + key.length * 2;
+    if (
+      this.closing ||
+      this.cacheLimits.maxEntries < 1 ||
+      size > this.cacheLimits.maxBytes
+    )
+      return;
+    const remove = (key: string, value: CachedImage) => {
+      this.results.delete(key);
+      this.resultBytes -= (value.data?.byteLength ?? 0) + 64 + key.length * 2;
+    };
+    const previous = this.results.get(key);
+    if (previous) remove(key, previous);
+    while (
+      this.results.size >= this.cacheLimits.maxEntries ||
+      this.resultBytes + size > this.cacheLimits.maxBytes
+    ) {
+      const oldest = this.results.entries().next().value;
+      if (!oldest) break;
+      remove(...oldest);
+    }
+    // Keep the pool independent from caller-owned mutable buffers and metadata.
+    this.results.set(key, {
+      dimensions: { ...entry.dimensions },
+      ...(entry.data && { data: entry.data.slice(0) }),
+    });
+    this.resultBytes += size;
+  }
   private async bitmap<T>(
     buffer: ArrayBuffer,
     signal: AbortSignal | undefined,
@@ -126,44 +181,93 @@ export class NodeContextImages {
       this.queued--;
     }
   }
-  getImageDimensions(buffer: ArrayBuffer, signal?: AbortSignal) {
-    return this.bitmap(buffer, signal, async (_image, dimensions) => ({
-      ...dimensions,
-      byteLength: buffer.byteLength,
-    }));
+  async getImageDimensions(buffer: ArrayBuffer, signal?: AbortSignal) {
+    const key = "dimensions:" + this.imageKey(buffer, signal);
+    const cached = this.cached(key);
+    if (cached) return { ...cached.dimensions };
+    const dimensions = await this.bitmap(
+      buffer,
+      signal,
+      async (_image, dimensions) => ({
+        ...dimensions,
+        byteLength: buffer.byteLength,
+      })
+    );
+    this.remember(key, { dimensions });
+    return dimensions;
   }
-  resizeImage(
+  async resizeImage(
     buffer: ArrayBuffer,
     options: ResizeOptions,
     signal?: AbortSignal
   ) {
-    return this.bitmap(buffer, signal, async (image, dimensions) => {
-      if (
-        ![options.maxWidth, options.maxHeight].every(
-          (n) => Number.isFinite(n) && n > 0
-        )
+    const identity = this.imageKey(buffer, signal);
+    options = { ...options };
+    if (
+      ![options.maxWidth, options.maxHeight].every(
+        (n) => Number.isFinite(n) && n > 0
       )
-        throw new Error("图片缩放上限无效");
-      const scale = Math.min(
-        1,
-        options.maxWidth / dimensions.width,
-        options.maxHeight / dimensions.height
-      );
-      const width = Math.max(1, Math.floor(dimensions.width * scale)),
-        height = Math.max(1, Math.floor(dimensions.height * scale));
-      if (scale === 1 && (!options.format || options.format === "png"))
-        return buffer;
-      return standalone(
-        await image.encode(
-          JSON.stringify({
-            width,
-            height,
-            format: options.format ?? "png",
-            quality: options.quality,
-          })
-        )
-      );
+    )
+      throw new Error("图片缩放上限无效");
+    const key = JSON.stringify([
+      "resize",
+      identity,
+      options.maxWidth,
+      options.maxHeight,
+      options.format ?? "png",
+      String(options.quality),
+    ]);
+    const original = this.cached("dimensions:" + identity)?.dimensions;
+    if (
+      original &&
+      original.width <= options.maxWidth &&
+      original.height <= options.maxHeight &&
+      (!options.format || options.format === "png")
+    )
+      return buffer;
+    const cached = this.cached(key);
+    if (cached?.data) return cached.data.slice(0);
+    const result = await this.bitmap(
+      buffer,
+      signal,
+      async (image, dimensions) => {
+        const scale = Math.min(
+          1,
+          options.maxWidth / dimensions.width,
+          options.maxHeight / dimensions.height
+        );
+        const width = Math.max(1, Math.floor(dimensions.width * scale)),
+          height = Math.max(1, Math.floor(dimensions.height * scale));
+        if (scale === 1 && (!options.format || options.format === "png"))
+          return { data: buffer, original: dimensions, width, height };
+        const data = standalone(
+          await image.encode(
+            JSON.stringify({
+              width,
+              height,
+              format: options.format ?? "png",
+              quality: options.quality,
+            })
+          )
+        );
+        return { data, original: dimensions, width, height };
+      }
+    );
+    this.remember("dimensions:" + identity, {
+      dimensions: { ...result.original, byteLength: buffer.byteLength },
     });
+    if (result.data !== buffer) {
+      const dimensions = {
+        width: result.width,
+        height: result.height,
+        byteLength: result.data.byteLength,
+      };
+      this.remember(key, { data: result.data, dimensions });
+      this.remember("dimensions:" + this.imageKey(result.data, signal), {
+        dimensions,
+      });
+    }
+    return result.data;
   }
   /** Re-encode a selected preview even when its dimensions stay unchanged. */
   encodeImage(
@@ -440,6 +544,8 @@ export class NodeContextImages {
   }
   async shutdown() {
     this.closing = true;
+    this.results.clear();
+    this.resultBytes = 0;
     for (const image of this.active) image.close();
     await this.tail;
   }

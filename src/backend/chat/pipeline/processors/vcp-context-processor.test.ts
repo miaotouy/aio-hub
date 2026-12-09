@@ -151,6 +151,12 @@ describe("VCP request-time memory", () => {
       {
         role: "user",
         sourceId: "question",
+        _attachmentPreviews: [
+          { id: "image", name: "image.png", contentIndices: [1] },
+          { id: "audio", name: "audio.wav", contentIndices: [3] },
+          { id: "video", name: "video.mp4", contentIndices: [4] },
+          { id: "document", name: "document.pdf", contentIndices: [5] },
+        ],
         content: [
           { type: "text", text: "first" },
           { type: "image", imageBase64: "data:image/png;base64,AQID" },
@@ -218,6 +224,12 @@ describe("VCP request-time memory", () => {
     expect(ctx.messages[1]).toEqual({
       ...before[1],
       _vcpExpanded: true,
+      _attachmentPreviews: [
+        { id: "image", name: "image.png", contentIndices: [1] },
+        { id: "audio", name: "audio.wav", contentIndices: [2] },
+        { id: "video", name: "video.mp4", contentIndices: [3] },
+        { id: "document", name: "document.pdf", contentIndices: [4] },
+      ],
       content: [
         { type: "text", text: "firstsecond + native" },
         ...original.filter((part) => part.type !== "text"),

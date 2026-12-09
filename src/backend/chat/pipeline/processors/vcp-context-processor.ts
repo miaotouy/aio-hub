@@ -159,6 +159,19 @@ function restoreMessages(
     );
     if (content === source.content) return source;
     const updated = { ...source, content, _vcpExpanded: true };
+    const previousContent = source.content;
+    if (source._attachmentPreviews && Array.isArray(previousContent)) {
+      updated._attachmentPreviews = source._attachmentPreviews.map(
+        (preview) => ({
+          ...preview,
+          contentIndices: Array.isArray(content)
+            ? preview.contentIndices
+                .map((index) => content.indexOf(previousContent[index]))
+                .filter((index) => index >= 0)
+            : [],
+        })
+      );
+    }
     invalidateRequestReplay(updated);
     return updated;
   });

@@ -117,6 +117,12 @@ export interface ProcessableMessage {
    * 在 asset-resolver 阶段会被处理并合并入 content
    */
   _attachments?: PipelineAttachment[];
+  /** 本次完整预览中，原附件对应的最终 content 位置；媒体字节只保留在 content 中。 */
+  _attachmentPreviews?: Array<{
+    id: string;
+    name: string;
+    contentIndices: number[];
+  }>;
   /**
    * [元数据] 原始消息内容
    * 用于宏调试和差异对比，仅在宏处理发生时设置
@@ -325,6 +331,7 @@ export interface ContextPreviewData {
     _name?: string;
     /** [中间格式] 暂存的附件列表 */
     _attachments?: PipelineAttachment[];
+    _attachmentPreviews?: ProcessableMessage["_attachmentPreviews"];
     /** 来源标识（预设消息的 index 或会话历史的 nodeId） */
     sourceId?: string | number;
     /** 在来源数组中的索引（用于精确匹配） */

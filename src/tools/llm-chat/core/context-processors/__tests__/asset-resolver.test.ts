@@ -351,7 +351,15 @@ describe("asset resolver media-only request compatibility", () => {
     const complete = context([
       { role: "user", content: "  ", _attachments: attachments },
     ]);
+    complete.sharedData.set("isPreviewMode", true);
     await assetResolver.execute(complete);
+    expect(complete.messages[0]._attachmentPreviews).toEqual(
+      attachments.map((asset, index) => ({
+        id: asset.id,
+        name: asset.name,
+        contentIndices: [index + 1],
+      }))
+    );
     expect(getAttachmentBuffer).toHaveBeenCalledTimes(attachments.length);
     const completeText = (
       complete.messages[0].content as LlmMessageContent[]
@@ -564,10 +572,14 @@ describe("asset resolver media-only request compatibility", () => {
           ],
         },
       ]);
+      ctx.sharedData.set("isPreviewMode", true);
       await assetResolver.execute({
         ...ctx,
         capabilities: { vision: true, document },
       });
+      expect(ctx.messages[0]._attachmentPreviews).toEqual([
+        { id: attachment.id, name: attachment.name, contentIndices: [1] },
+      ]);
       expect(ctx.messages[0].content).toEqual(
         document
           ? [
@@ -612,6 +624,7 @@ it("sends ordered slices through model safety resizing and Agent compression, pr
   const ctx = context([
     { role: "user", content: "read", _attachments: [attachment] },
   ]);
+  ctx.sharedData.set("isPreviewMode", true);
   ctx.settings.requestSettings.longImageSlicing = {
     enabled: true,
     aspectRatioThreshold: 3,
@@ -668,6 +681,9 @@ it("sends ordered slices through model safety resizing and Agent compression, pr
       { type: "text", text: "read" },
       { type: "image", imageBase64: "slice-2" },
       { type: "image", imageBase64: "slice-3" },
+    ]);
+    expect(ctx.messages[0]._attachmentPreviews).toEqual([
+      { id: attachment.id, name: attachment.name, contentIndices: [1, 2] },
     ]);
     expect(vi.mocked(resizeImage).mock.calls).toEqual(
       slices.flatMap((buffer) => [

@@ -776,13 +776,13 @@
           </div>
           <!-- 附件分析 -->
           <div
-            v-if="msg.attachments && msg.attachments.length > 0"
+            v-if="remainingAttachments(msg).length"
             class="attachments-section"
           >
-            <div class="attachments-title">附件分析</div>
+            <div class="attachments-title">附件</div>
             <div class="attachments-grid">
               <div
-                v-for="(att, attIndex) in msg.attachments"
+                v-for="(att, attIndex) in remainingAttachments(msg)"
                 :key="attIndex"
                 class="attachment-analysis"
               >
@@ -793,44 +793,42 @@
                   :token-estimated="att.isEstimated"
                   :token-error="att.error"
                   :removable="false"
-                  size="large"
+                  size="small"
                   :will-use-transcription="
                     getWillUseTranscription(att, msg.messageDepth)
                   "
                 />
-                <div v-if="att.type === 'image'" class="attachment-dimensions">
-                  <div>
-                    <span class="dimension-label">原始</span>
-                    {{
-                      formatImageDimensions(
-                        att.imageAnalysis?.original ?? att.metadata
-                      )
-                    }}
-                    <span v-if="att.imageAnalysis" class="dimension-size">
-                      {{ formatBytes(att.imageAnalysis.original.size) }}
-                    </span>
-                  </div>
-                  <template v-if="att.imageAnalysis">
-                    <div
-                      v-for="(image, imageIndex) in att.imageAnalysis.sent"
-                      :key="imageIndex"
-                    >
-                      <span class="dimension-label">{{
-                        att.imageAnalysis.sent.length > 1
-                          ? `携带 ${imageIndex + 1}`
-                          : "携带"
-                      }}</span>
-                      {{ formatImageDimensions(image) }}
-                      <span class="dimension-size">{{
-                        formatBytes(image.size)
-                      }}</span>
-                    </div>
-                  </template>
-                  <div v-else class="dimension-size">携带尺寸未记录</div>
-                </div>
               </div>
             </div>
           </div>
+          <RequestMediaPreview
+            :content="msg.content"
+            :sources="msg.attachmentPreviews"
+          >
+            <template #original="{ sourceId }">
+              <el-popover
+                v-for="att in sourceAttachments(msg, sourceId)"
+                :key="att.id"
+                trigger="click"
+                width="auto"
+              >
+                <template #reference>
+                  <el-button text size="small">查看原附件</el-button>
+                </template>
+                <AttachmentCard
+                  :asset="castToAsset(att)"
+                  :all-assets="castToAssetArray(msg.attachments)"
+                  :removable="false"
+                  :show-transcription="false"
+                  size="large"
+                />
+                <div v-if="att.imageAnalysis" class="attachment-dimensions">
+                  {{ formatImageDimensions(att.imageAnalysis.original) }}
+                  · {{ formatBytes(att.imageAnalysis.original.size) }}
+                </div>
+              </el-popover>
+            </template>
+          </RequestMediaPreview>
         </InfoCard>
       </div>
     </div>
@@ -860,6 +858,7 @@ import InfoCard from "@/components/common/InfoCard.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import AttachmentCard from "../AttachmentCard.vue";
+import RequestMediaPreview from "./RequestMediaPreview.vue";
 import {
   type ContextPreviewData,
   isVirtualPendingInputNode,
@@ -1082,6 +1081,7 @@ interface UnifiedMessage {
   originalMessageCount?: number;
   // 附件（仅会话历史）
   attachments?: ContextPreviewData["chatHistory"][number]["attachments"];
+  attachmentPreviews?: ContextPreviewData["finalMessages"][number]["_attachmentPreviews"];
   _mergedSources?: any[];
   // 消息深度（用于判断强制转写）
   messageDepth?: number;
@@ -1089,6 +1089,23 @@ interface UnifiedMessage {
   isPendingInput?: boolean;
   // 宏展开前的原始内容（待发送消息使用）
   pendingInputOriginal?: string;
+}
+
+function remainingAttachments(msg: UnifiedMessage) {
+  const processed = new Set(
+    msg.attachmentPreviews?.flatMap((source) =>
+      source.contentIndices.length ? [source.id] : []
+    )
+  );
+  return (msg.attachments ?? []).filter(
+    (attachment) => !processed.has(attachment.id)
+  );
+}
+
+function sourceAttachments(msg: UnifiedMessage, sourceId?: string) {
+  return (msg.attachments ?? []).filter(
+    (attachment) => attachment.id === sourceId
+  );
 }
 
 /**
@@ -1127,6 +1144,7 @@ const unifiedMessages = computed<UnifiedMessage[]>(() => {
       dynamicMacros: getContextDynamicMacros(finalMsg),
       // 真实反映管道处理后的附件状态
       attachments: finalMsg._attachments as any,
+      attachmentPreviews: finalMsg._attachmentPreviews,
     };
 
     // 计算字符数和非文本内容数

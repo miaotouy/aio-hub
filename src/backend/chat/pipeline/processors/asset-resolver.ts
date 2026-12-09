@@ -315,6 +315,13 @@ export function createAssetResolver({
       let encodedMediaTotal = 0;
       let readBytesTotal = 0;
       let mediaPartCount = 0;
+      const previewParts = new Map<
+        PipelineContext["messages"][number],
+        Array<{ asset: PipelineAttachment; parts: LlmMessageContent[] }>
+      >();
+      const capturePreview =
+        context.sharedData.get("isPreviewMode") === true &&
+        context.previewPurpose !== "statistics";
       const deferredMedia = new Map<
         PipelineContext["messages"][number],
         LlmMessageContent["type"][]
@@ -479,6 +486,11 @@ export function createAssetResolver({
             if (!parts.length)
               throw new Error("附件处理未产生可发送的媒体内容");
             newContentParts.push(...parts);
+            if (capturePreview) {
+              const entries = previewParts.get(msg) ?? [];
+              entries.push({ asset, parts });
+              previewParts.set(msg, entries);
+            }
             mediaPartCount += parts.length;
             processedCount++;
           } catch (error) {
@@ -577,6 +589,19 @@ export function createAssetResolver({
             ];
           }
         }
+      }
+
+      // Resolve positions after the media-only placeholder and both attachment groups.
+      for (const [msg, entries] of previewParts) {
+        const content = msg.content;
+        if (!Array.isArray(content)) continue;
+        msg._attachmentPreviews = entries.map(({ asset, parts }) => ({
+          id: asset.id,
+          name: asset.name,
+          contentIndices: parts
+            .map((part) => content.indexOf(part))
+            .filter((index) => index >= 0),
+        }));
       }
 
       if (processedCount > 0 || errorCount > 0) {

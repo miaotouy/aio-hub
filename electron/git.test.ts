@@ -457,8 +457,19 @@ describe("Electron Git workspace contracts", () => {
     expect(await call("git_get_repo_status")).toMatchObject({
       ahead: 1,
       behind: 0,
+      upstream: { name: "origin/codex/fixture", hash: list[0].parents[0] },
     });
-  }, 15000);
+    await git(repo, [
+      "update-ref",
+      "refs/remotes/origin/codex/fixture",
+      sourceHead,
+    ]);
+    expect(await call("git_get_repo_status")).toMatchObject({
+      ahead: 0,
+      behind: 0,
+      upstream: { name: "origin/codex/fixture", hash: sourceHead },
+    });
+  }, 30000);
   it("parses a rename record once and resolves each staged and unstaged status separately", async () => {
     await existingHistory();
     await git(repo, [

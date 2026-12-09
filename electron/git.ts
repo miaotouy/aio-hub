@@ -514,7 +514,31 @@ export class GitCommands {
     const current = await head(repo);
     let ahead = 0,
       behind = 0;
+    let upstream: { name: string; hash: string } | null = null;
     if (current.headCommitHash) {
+      // 同一次读取取得上游名称及其 tip，保留 origin 等远端前缀。
+      const references = (
+        await repo.command([
+          "for-each-ref",
+          "--format=%(refname)%00%(objectname)%00%(upstream)",
+          "refs/heads/",
+          "refs/remotes/",
+        ])
+      ).stdout
+        .toString("utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.trim().split("\0"));
+      const upstreamRef = references.find(
+        ([name]) => name === `refs/heads/${current.branch}`
+      )?.[2];
+      const target = references.find(([name]) => name === upstreamRef);
+      if (target) {
+        upstream = {
+          name: target[0].replace(/^refs\/(heads|remotes)\//, ""),
+          hash: target[1],
+        };
+      }
       const counts = await repo.command(
         ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
         true
@@ -529,7 +553,7 @@ export class GitCommands {
         behind = numbers[1] || 0;
       }
     }
-    return { ...current, staged, unstaged, ahead, behind };
+    return { ...current, upstream, staged, unstaged, ahead, behind };
   }
   private batches(repo: GitRepository, files: string[]): string[][] {
     const result: string[][] = [];

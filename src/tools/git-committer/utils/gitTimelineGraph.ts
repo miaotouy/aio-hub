@@ -13,19 +13,20 @@
 // limitations under the License.
 import type { GitCommitSummary } from "../types";
 
-/**
- * 经典 VSCode / Git Graph 风格分支泳道调色板
- */
+/** 主线跟随主题，分支通过色相偏移分配颜色。 */
 export const GIT_GRAPH_COLORS: readonly string[] = [
-  "#f97316", // 橙色 (主干优先)
-  "#ec4899", // 粉红 / 洋红
-  "#14b8a6", // 青绿
-  "#3b82f6", // 蓝色
-  "#a855f7", // 紫色
-  "#eab308", // 黄色
-  "#06b6d4", // 天蓝
-  "#10b981", // 翠绿
+  "var(--el-color-primary)",
+  "oklch(from var(--el-color-primary) l c calc(h + 165))",
+  "oklch(from var(--el-color-primary) l c calc(h + 250))",
+  "oklch(from var(--el-color-primary) l c calc(h + 45))",
+  "oklch(from var(--el-color-primary) l c calc(h + 210))",
+  "oklch(from var(--el-color-primary) l c calc(h + 300))",
+  "oklch(from var(--el-color-primary) l c calc(h + 130))",
+  "oklch(from var(--el-color-primary) l c calc(h + 335))",
 ];
+
+export const GIT_GRAPH_REMOTE_COLOR =
+  "oklch(from var(--el-color-primary) l c calc(h + 95))";
 
 export interface GraphConnection {
   fromLane: number;
@@ -39,6 +40,8 @@ export interface CommitGraphItem {
   color: string;
   isMerge: boolean;
   hasIncoming: boolean;
+  /** 入线保留子提交的颜色，颜色在引用节点处切换。 */
+  incomingColor: string;
   passThroughLanes: { lane: number; color: string }[];
   outgoingConnections: GraphConnection[];
   /** 当前行实际涉及的泳道数（用于像 VSCode 一样按需紧凑缩进） */
@@ -64,7 +67,8 @@ export function getLaneColor(lane: number): string {
  * @returns 包含每个 commit 的图谱元数据及最大泳道数的映射对象
  */
 export function computeTimelineGraph(
-  commits: GitCommitSummary[]
+  commits: GitCommitSummary[],
+  upstreamHash?: string
 ): TimelineGraphResult {
   const items = new Map<string, CommitGraphItem>();
   if (!commits || commits.length === 0) {
@@ -74,7 +78,23 @@ export function computeTimelineGraph(
   // 活跃泳道数组：第 index 个槽代表第 index 个泳道正在等待的 commit hash
   // 为 null 表示当前槽空闲，可复用
   const activeLanes: (string | null)[] = [];
+  const incomingColors: string[] = [];
   let maxLanesObserved = 1;
+
+  // 只沿父关系标记上游可达历史，避免合并图里按行号误染本地提交。
+  const commitsByHash = new Map(commits.map((commit) => [commit.hash, commit]));
+  const upstreamAncestors = new Set<string>();
+  const pending = upstreamHash ? [upstreamHash] : [];
+  while (pending.length > 0) {
+    const hash = pending.pop()!;
+    if (upstreamAncestors.has(hash)) continue;
+    upstreamAncestors.add(hash);
+    pending.push(...(commitsByHash.get(hash)?.parents ?? []));
+  }
+  const colorFor = (hash: string, lane: number) =>
+    lane === 0 && upstreamAncestors.has(hash)
+      ? GIT_GRAPH_REMOTE_COLOR
+      : getLaneColor(lane);
 
   for (let i = 0; i < commits.length; i++) {
     const commit = commits[i];
@@ -98,6 +118,8 @@ export function computeTimelineGraph(
       }
       hasIncoming = false;
     }
+    const color = colorFor(commit.hash, commitLane);
+    const incomingColor = hasIncoming ? incomingColors[commitLane] : color;
 
     // 检查是否有其他泳道也追踪到了当前 commit（多分支合流到本节点）
     for (let l = 0; l < activeLanes.length; l++) {
@@ -112,7 +134,7 @@ export function computeTimelineGraph(
       if (l !== commitLane && activeLanes[l] !== null) {
         passThroughLanes.push({
           lane: l,
-          color: getLaneColor(l),
+          color: incomingColors[l],
         });
       }
     }
@@ -129,17 +151,18 @@ export function computeTimelineGraph(
       if (existingParent0Lane === -1) {
         // 主父提交继续保持在当前泳道向下
         activeLanes[commitLane] = parent0;
+        incomingColors[commitLane] = color;
         outgoingConnections.push({
           fromLane: commitLane,
           toLane: commitLane,
-          color: getLaneColor(commitLane),
+          color,
         });
       } else {
         // 主父提交已经在另一个泳道被追踪（合流）
         outgoingConnections.push({
           fromLane: commitLane,
           toLane: existingParent0Lane,
-          color: getLaneColor(Math.max(commitLane, existingParent0Lane)),
+          color: commitLane === 0 ? color : getLaneColor(commitLane),
         });
         activeLanes[commitLane] = null;
       }
@@ -154,17 +177,18 @@ export function computeTimelineGraph(
           outgoingConnections.push({
             fromLane: commitLane,
             toLane: existingLane,
-            color: getLaneColor(existingLane),
+            color: incomingColors[existingLane],
           });
         } else {
           // 分配新的泳道（找空槽或追加末尾）
           const slot = activeLanes.indexOf(null);
           const newLane = slot !== -1 ? slot : activeLanes.length;
           activeLanes[newLane] = parentK;
+          incomingColors[newLane] = colorFor(parentK, newLane);
           outgoingConnections.push({
             fromLane: commitLane,
             toLane: newLane,
-            color: getLaneColor(newLane),
+            color: incomingColors[newLane],
           });
         }
       }
@@ -198,9 +222,10 @@ export function computeTimelineGraph(
     items.set(commit.hash, {
       hash: commit.hash,
       lane: commitLane,
-      color: getLaneColor(commitLane),
+      color,
       isMerge,
       hasIncoming,
+      incomingColor,
       passThroughLanes,
       outgoingConnections,
       rowLanes: currentRowLanes,

@@ -15,7 +15,10 @@
 -->
 
 <template>
-  <div class="git-committer-right-sidebar">
+  <div
+    class="git-committer-right-sidebar"
+    :style="{ '--git-graph-remote': GIT_GRAPH_REMOTE_COLOR }"
+  >
     <!-- 上半部分：简易 Commit 历史树 -->
     <div class="section-wrapper history-section">
       <div class="section-header">
@@ -28,6 +31,14 @@
         >
           <Loading />
         </el-icon>
+      </div>
+      <div
+        v-if="upstreamOutsideHistory"
+        class="upstream-notice"
+        :title="upstreamTitle"
+      >
+        <Cloud :size="12" />
+        <span>{{ upstream?.name }} · {{ upstreamOutsideHistory }}</span>
       </div>
       <div
         class="section-content history-content"
@@ -54,6 +65,8 @@
               :class="{
                 expanded: isExpanded(commit.hash),
                 selected: selectedHash === commit.hash,
+                'is-upstream': upstream?.hash === commit.hash,
+                'is-head': currentStatus?.headCommitHash === commit.hash,
               }"
               @contextmenu.prevent="showCommitMenu(commit, $event)"
             >
@@ -61,18 +74,26 @@
               <CommitGraphTrack
                 :graph-item="timelineGraph.items.get(commit.hash)"
                 :max-lanes="timelineGraph.maxLanes"
-                :lane-width="13"
-                :node-y="10"
+                :lane-width="16"
+                :node-y="11"
+                :is-upstream="upstream?.hash === commit.hash"
+                :is-head="currentStatus?.headCommitHash === commit.hash"
               />
               <!-- 提交内容 -->
               <div class="commit-info">
                 <div class="commit-msg-row">
-                  <ChevronRight
-                    :size="12"
+                  <button
+                    type="button"
                     class="commit-chevron"
                     :class="{ open: isExpanded(commit.hash) }"
+                    :aria-expanded="isExpanded(commit.hash)"
+                    :aria-label="
+                      isExpanded(commit.hash) ? '收起提交文件' : '展开提交文件'
+                    "
                     @click="toggleExpand(commit)"
-                  />
+                  >
+                    <ChevronRight :size="12" />
+                  </button>
                   <span
                     class="commit-msg"
                     :title="commit.message"
@@ -80,6 +101,30 @@
                   >
                     {{ commit.message }}
                   </span>
+                  <div
+                    v-if="
+                      currentStatus?.headCommitHash === commit.hash ||
+                      upstream?.hash === commit.hash
+                    "
+                    class="commit-refs"
+                  >
+                    <span
+                      v-if="currentStatus?.headCommitHash === commit.hash"
+                      class="commit-ref commit-local"
+                      :title="`当前本地分支：${currentStatus.branch}`"
+                    >
+                      <GitBranch :size="11" />
+                      <span>{{ currentStatus.branch }}</span>
+                    </span>
+                    <span
+                      v-if="upstream?.hash === commit.hash"
+                      class="commit-ref commit-upstream"
+                      :title="upstreamTitle"
+                    >
+                      <Cloud :size="11" />
+                      <span>{{ upstream.name }}</span>
+                    </span>
+                  </div>
                   <el-tooltip
                     content="打开更改"
                     placement="top"
@@ -206,9 +251,19 @@ import {
   ref,
   watch,
 } from "vue";
-import { History, BarChart3, ChevronRight, FileDiff } from "lucide-vue-next";
+import {
+  History,
+  BarChart3,
+  ChevronRight,
+  Cloud,
+  GitBranch,
+  FileDiff,
+} from "lucide-vue-next";
 import CommitGraphTrack from "./CommitGraphTrack.vue";
-import { computeTimelineGraph } from "../utils/gitTimelineGraph";
+import {
+  computeTimelineGraph,
+  GIT_GRAPH_REMOTE_COLOR,
+} from "../utils/gitTimelineGraph";
 import { shouldPreviewFile } from "../utils/gitTabs";
 import { Loading } from "@element-plus/icons-vue";
 import { ElMessageBox } from "element-plus";
@@ -253,7 +308,25 @@ const tagTargetHash = ref("");
 
 const commits = ref<GitCommitSummary[]>([]);
 const chartCommits = ref<GitCommitSummary[]>([]);
-const timelineGraph = computed(() => computeTimelineGraph(commits.value));
+const timelineGraph = computed(() =>
+  computeTimelineGraph(commits.value, currentStatus.value?.upstream?.hash)
+);
+const upstream = computed(() => currentStatus.value?.upstream);
+const upstreamTitle = computed(
+  () => `${upstream.value?.name} 的位置（以最近一次获取或推送后的记录为准）`
+);
+const upstreamOutsideHistory = computed(() => {
+  if (
+    !upstream.value ||
+    commits.value.length === 0 ||
+    commits.value.some((commit) => commit.hash === upstream.value?.hash)
+  )
+    return "";
+  const behind = currentStatus.value?.behind ?? 0;
+  return behind > 0
+    ? `远端另有 ${behind} 个提交`
+    : "位于更早的提交，向下滚动查看";
+});
 const isLoadingHistory = ref(false);
 const isLoadingMoreHistory = ref(false);
 const hasMoreHistory = ref(true);
@@ -726,42 +799,68 @@ const formatTime = (dateStr: string) => {
 }
 .commit-node {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   position: relative;
+  padding: 0 4px;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+
+.commit-node:hover {
+  background: var(--el-fill-color-light);
+}
+
+.commit-node.selected {
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
 }
 
 .commit-info {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
-  padding-top: 2px;
-  padding-bottom: 10px;
+  padding-bottom: 6px;
 }
 
 .commit-msg-row {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
+  height: 22px;
 }
 
 .commit-chevron {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--el-text-color-secondary);
   cursor: pointer;
+}
+
+.commit-chevron svg {
   transition: transform 0.15s ease;
 }
 
-.commit-chevron.open {
+.commit-chevron.open svg {
   transform: rotate(90deg);
+}
+
+.commit-chevron:focus-visible {
+  outline: 1px solid var(--el-color-primary);
+  border-radius: 3px;
 }
 
 .commit-hash {
   font-family: monospace;
   font-size: 10px;
-  color: var(--el-color-primary);
+  color: var(--el-text-color-secondary);
   flex-shrink: 0;
 }
 
@@ -769,6 +868,7 @@ const formatTime = (dateStr: string) => {
   flex: 1;
   min-width: 0;
   font-size: 12px;
+  line-height: 20px;
   color: var(--el-text-color-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -780,7 +880,7 @@ const formatTime = (dateStr: string) => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 0;
+  width: 20px;
   height: 20px;
   flex-shrink: 0;
   padding: 0;
@@ -790,10 +890,8 @@ const formatTime = (dateStr: string) => {
   color: var(--el-color-primary);
   cursor: pointer;
   opacity: 0;
-  overflow: hidden;
   pointer-events: none;
   transition:
-    width 0.15s ease,
     opacity 0.15s ease,
     background-color 0.15s ease;
 }
@@ -801,7 +899,6 @@ const formatTime = (dateStr: string) => {
 .commit-node:hover .open-changes-btn,
 .commit-node.selected .open-changes-btn,
 .open-changes-btn:focus-visible {
-  width: 20px;
   opacity: 1;
   pointer-events: auto;
 }
@@ -819,9 +916,64 @@ const formatTime = (dateStr: string) => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  min-height: 16px;
   font-size: 10px;
+  line-height: 16px;
   color: var(--el-text-color-secondary);
   cursor: pointer;
+  padding-left: 16px;
+}
+
+.commit-refs {
+  display: flex;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+}
+
+.commit-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  font-size: 10px;
+  line-height: 18px;
+}
+
+.commit-local {
+  color: var(--el-color-primary);
+}
+
+.commit-upstream {
+  color: var(--git-graph-remote);
+}
+
+.commit-ref svg,
+.upstream-notice svg {
+  flex-shrink: 0;
+}
+
+.commit-ref span,
+.upstream-notice span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.upstream-notice {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
 }
 
 .commit-author {

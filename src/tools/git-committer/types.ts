@@ -76,6 +76,8 @@ export interface RepoStatus {
   branch: string;
   /** 当前 HEAD 的完整提交哈希；未创建首个提交时为空。 */
   headCommitHash: string;
+  /** 当前分支的上游位置，来自本地保存的远端跟踪信息。 */
+  upstream?: { name: string; hash: string } | null;
   staged: FileStatus[];
   unstaged: FileStatus[];
   ahead: number;

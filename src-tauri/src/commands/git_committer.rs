@@ -143,10 +143,18 @@ pub struct RepoStatus {
     pub branch: String,
     /// 当前 HEAD 的完整提交哈希；未创建首个提交时为空。
     pub head_commit_hash: String,
+    pub upstream: Option<GitUpstream>,
     pub staged: Vec<FileStatus>,
     pub unstaged: Vec<FileStatus>,
     pub ahead: usize,
     pub behind: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUpstream {
+    pub name: String,
+    pub hash: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -594,11 +602,12 @@ pub async fn git_get_repo_status(path: String) -> Result<RepoStatus, String> {
     }
 
     // ahead / behind：通过本地分支的 upstream 计算
-    let (ahead, behind) = compute_ahead_behind(&repo);
+    let (upstream, ahead, behind) = compute_upstream_status(&repo);
 
     Ok(RepoStatus {
         branch,
         head_commit_hash,
+        upstream,
         staged,
         unstaged,
         ahead,
@@ -606,39 +615,45 @@ pub async fn git_get_repo_status(path: String) -> Result<RepoStatus, String> {
     })
 }
 
-/// 计算本地分支与其 upstream 之间的 ahead/behind。
+/// 返回上游位置及本地分支与其 upstream 之间的 ahead/behind。
 ///
 /// 流程：head reference → shorthand 取分支名 → `find_branch(name, Local)`
 /// → `branch.upstream()` → `target()` 拿 upstream oid → `graph_ahead_behind`。
 /// 任一步骤失败（无 upstream 等）均归零。
-fn compute_ahead_behind(repo: &Repository) -> (usize, usize) {
+fn compute_upstream_status(repo: &Repository) -> (Option<GitUpstream>, usize, usize) {
     let head = match repo.head() {
         Ok(h) => h,
-        Err(_) => return (0, 0),
+        Err(_) => return (None, 0, 0),
     };
     let local_oid = match head.target() {
         Some(oid) => oid,
-        None => return (0, 0),
+        None => return (None, 0, 0),
     };
     // detached HEAD 时 shorthand 是 commit 哈希，find_branch 会失败 → 归零
     let branch_name = match head.shorthand() {
         Some(s) if !s.is_empty() => s,
-        _ => return (0, 0),
+        _ => return (None, 0, 0),
     };
     let local_branch = match repo.find_branch(branch_name, BranchType::Local) {
         Ok(b) => b,
-        Err(_) => return (0, 0),
+        Err(_) => return (None, 0, 0),
     };
     let upstream = match local_branch.upstream() {
         Ok(u) => u,
-        Err(_) => return (0, 0),
+        Err(_) => return (None, 0, 0),
     };
     let upstream_oid = match upstream.get().target() {
         Some(oid) => oid,
-        None => return (0, 0),
+        None => return (None, 0, 0),
     };
-    repo.graph_ahead_behind(local_oid, upstream_oid)
-        .unwrap_or((0, 0))
+    let position = upstream.name().ok().flatten().map(|name| GitUpstream {
+        name: name.to_string(),
+        hash: upstream_oid.to_string(),
+    });
+    let (ahead, behind) = repo
+        .graph_ahead_behind(local_oid, upstream_oid)
+        .unwrap_or((0, 0));
+    (position, ahead, behind)
 }
 
 /// 获取单个文件的 Diff 原始与修改后版本。

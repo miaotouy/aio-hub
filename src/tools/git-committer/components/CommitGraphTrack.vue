@@ -17,6 +17,7 @@
 <template>
   <div
     class="commit-graph-track"
+    aria-hidden="true"
     :style="{ width: trackWidth + 'px', minWidth: trackWidth + 'px' }"
   >
     <svg
@@ -25,7 +26,7 @@
       height="100%"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <g v-if="graphItem">
+      <g v-if="graphItem" stroke-width="1.5" stroke-linecap="round">
         <!-- 穿透本行的其他活动泳道垂直线 -->
         <line
           v-for="pt in graphItem.passThroughLanes"
@@ -35,8 +36,6 @@
           :x2="laneX(pt.lane)"
           y2="100%"
           :stroke="pt.color"
-          stroke-width="2"
-          stroke-linecap="round"
         />
 
         <!-- 上方伸入当前节点的垂直线 -->
@@ -46,9 +45,7 @@
           y1="0"
           :x2="laneX(graphItem.lane)"
           :y2="nodeY"
-          :stroke="graphItem.color"
-          stroke-width="2"
-          stroke-linecap="round"
+          :stroke="graphItem.incomingColor"
         />
 
         <!-- 向下延伸的出线连接 -->
@@ -64,8 +61,6 @@
             :x2="laneX(conn.toLane)"
             y2="100%"
             :stroke="conn.color"
-            stroke-width="2"
-            stroke-linecap="round"
           />
 
           <!-- 弯折到另一个泳道（平滑三次贝塞尔曲线 + 后续垂直线） -->
@@ -74,8 +69,6 @@
               :d="buildCurvePath(conn.fromLane, conn.toLane)"
               fill="none"
               :stroke="conn.color"
-              stroke-width="2"
-              stroke-linecap="round"
             />
             <line
               :x1="laneX(conn.toLane)"
@@ -83,28 +76,28 @@
               :x2="laneX(conn.toLane)"
               y2="100%"
               :stroke="conn.color"
-              stroke-width="2"
-              stroke-linecap="round"
             />
           </template>
         </template>
 
-        <!-- 当前提交节点 -->
-        <!-- 合并提交：内外双重环圈 -->
-        <g v-if="graphItem.isMerge" class="node-group merge">
+        <!-- 分支头和合并节点使用空心环，当前分支头更醒目。 -->
+        <g
+          v-if="isHead || isUpstream || graphItem.isMerge"
+          class="node-group reference"
+        >
           <circle
             :cx="laneX(graphItem.lane)"
             :cy="nodeY"
-            r="5.5"
-            :stroke="graphItem.color"
+            :r="isHead ? 5.5 : 4.5"
+            :stroke="isHead ? 'var(--el-color-primary)' : graphItem.color"
             stroke-width="2"
             class="node-ring-outer"
           />
           <circle
             :cx="laneX(graphItem.lane)"
             :cy="nodeY"
-            r="2.2"
-            :fill="graphItem.color"
+            :r="isHead ? 2 : 1.8"
+            :fill="isHead ? 'var(--el-color-primary)' : graphItem.color"
             class="node-dot-inner"
           />
         </g>
@@ -114,7 +107,7 @@
           <circle
             :cx="laneX(graphItem.lane)"
             :cy="nodeY"
-            r="3.5"
+            r="3"
             :fill="graphItem.color"
             class="node-dot-solid"
           />
@@ -151,13 +144,17 @@ interface Props {
   maxLanes?: number;
   laneWidth?: number;
   nodeY?: number;
+  isUpstream?: boolean;
+  isHead?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   graphItem: undefined,
   maxLanes: 1,
-  laneWidth: 13,
-  nodeY: 10,
+  laneWidth: 16,
+  nodeY: 11,
+  isUpstream: false,
+  isHead: false,
 });
 
 const bendHeight = 16;
@@ -202,24 +199,6 @@ const buildCurvePath = (fromLane: number, toLane: number): string => {
 }
 
 .node-ring-outer {
-  fill: var(--container-bg, #18181b);
-  transition: transform 0.15s ease;
-}
-
-.node-dot-solid,
-.node-dot-inner {
-  transition:
-    transform 0.15s ease,
-    filter 0.15s ease;
-}
-
-:deep(.commit-node:hover) .node-dot-solid,
-:deep(.commit-node.selected) .node-dot-solid {
-  filter: drop-shadow(0 0 3px currentColor);
-}
-
-:deep(.commit-node:hover) .node-ring-outer,
-:deep(.commit-node.selected) .node-ring-outer {
-  filter: drop-shadow(0 0 3px currentColor);
+  fill: var(--container-bg);
 }
 </style>

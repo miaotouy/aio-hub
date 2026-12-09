@@ -13,7 +13,11 @@
 // limitations under the License.
 import { describe, expect, it } from "vitest";
 
-import { computeTimelineGraph, GIT_GRAPH_COLORS } from "./gitTimelineGraph";
+import {
+  computeTimelineGraph,
+  GIT_GRAPH_COLORS,
+  GIT_GRAPH_REMOTE_COLOR,
+} from "./gitTimelineGraph";
 import type { GitCommitSummary } from "../types";
 
 const makeCommit = (
@@ -117,5 +121,53 @@ describe("gitTimelineGraph", () => {
     expect(featNode.outgoingConnections).toHaveLength(1);
     expect(featNode.outgoingConnections[0].fromLane).toBe(1);
     expect(featNode.outgoingConnections[0].toLane).toBe(0);
+  });
+
+  it("switches the mainline color at the upstream node and follows its ancestors", () => {
+    const commits = [
+      makeCommit("local", ["remote"]),
+      makeCommit("remote", ["base"]),
+      makeCommit("base"),
+    ];
+    const { items } = computeTimelineGraph(commits, "remote");
+    expect(items.get("local")?.color).toBe(GIT_GRAPH_COLORS[0]);
+    expect(items.get("remote")?.incomingColor).toBe(GIT_GRAPH_COLORS[0]);
+    expect(items.get("remote")?.color).toBe(GIT_GRAPH_REMOTE_COLOR);
+    expect(items.get("remote")?.outgoingConnections[0].color).toBe(
+      GIT_GRAPH_REMOTE_COLOR
+    );
+    expect(items.get("base")?.incomingColor).toBe(GIT_GRAPH_REMOTE_COLOR);
+    expect(items.get("base")?.color).toBe(GIT_GRAPH_REMOTE_COLOR);
+  });
+
+  it("keeps interleaved local branches distinct from upstream ancestry", () => {
+    const commits = [
+      makeCommit("merge", ["remote", "feature"]),
+      makeCommit("remote", ["base"]),
+      makeCommit("feature", ["base"]),
+      makeCommit("base"),
+    ];
+    const { items } = computeTimelineGraph(commits, "remote");
+    expect(items.get("remote")?.color).toBe(GIT_GRAPH_REMOTE_COLOR);
+    expect(items.get("feature")?.color).toBe(GIT_GRAPH_COLORS[1]);
+    expect(items.get("feature")?.passThroughLanes).toContainEqual({
+      lane: 0,
+      color: GIT_GRAPH_REMOTE_COLOR,
+    });
+    expect(items.get("base")?.color).toBe(GIT_GRAPH_REMOTE_COLOR);
+  });
+
+  it("colors newly loaded ancestors while preserving the existing graph", () => {
+    const page = [makeCommit("local", ["remote"])];
+    const before = computeTimelineGraph(page, "remote");
+    const after = computeTimelineGraph(
+      [...page, makeCommit("remote", ["base"]), makeCommit("base")],
+      "remote"
+    );
+    expect(after.items.get("local")).toEqual(before.items.get("local"));
+    expect(after.items.get("base")?.color).toBe(GIT_GRAPH_REMOTE_COLOR);
+    expect(computeTimelineGraph(page).items.get("local")?.color).toBe(
+      GIT_GRAPH_COLORS[0]
+    );
   });
 });

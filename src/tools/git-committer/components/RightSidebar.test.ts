@@ -73,6 +73,51 @@ describe("RightSidebar", () => {
     repoStatuses.value = {};
   });
 
+  it("moves the upstream marker on status refresh without reloading history", async () => {
+    const history = [makeCommit("local-tip"), makeCommit("remote-tip")];
+    invokeMock.mockResolvedValue(history);
+    setRepoStatus(repoPath, {
+      ...repoStatus,
+      headCommitHash: "local-tip",
+      ahead: 1,
+      upstream: { name: "team/release", hash: "remote-tip" },
+    });
+    const wrapper = mount(RightSidebar, { global: { stubs } });
+    try {
+      await flushPromises();
+      const nodes = wrapper.findAll(".commit-node");
+      expect(nodes[0].find(".commit-local").text()).toBe("main");
+      expect(nodes[1].find(".commit-local").exists()).toBe(false);
+      expect(nodes[1].classes()).toContain("is-upstream");
+      expect(nodes[1].find(".commit-upstream").text()).toBe("team/release");
+      const calls = invokeMock.mock.calls.length;
+
+      setRepoStatus(repoPath, {
+        ...repoStatus,
+        headCommitHash: "local-tip",
+        upstream: { name: "team/release", hash: "local-tip" },
+      });
+      await flushPromises();
+      expect(nodes[0].classes()).toContain("is-upstream");
+      expect(nodes[1].classes()).not.toContain("is-upstream");
+      expect(wrapper.findAll(".commit-upstream")).toHaveLength(1);
+      expect(nodes[0].findAll(".commit-ref")).toHaveLength(2);
+      expect(invokeMock).toHaveBeenCalledTimes(calls);
+
+      setRepoStatus(repoPath, {
+        ...repoStatus,
+        headCommitHash: "local-tip",
+        upstream: null,
+      });
+      await flushPromises();
+      expect(wrapper.findAll(".is-upstream")).toHaveLength(0);
+      expect(wrapper.findAll(".commit-upstream")).toHaveLength(0);
+      expect(nodes[0].find(".commit-local").text()).toBe("main");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("only reloads commit history after the current repository HEAD changes", async () => {
     const wrapper = mount(RightSidebar, { global: { stubs } });
     await nextTick();

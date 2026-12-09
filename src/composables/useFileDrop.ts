@@ -156,6 +156,16 @@ export function useFileDrop(options: FileDropOptions = {}) {
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   const FUSION_WAIT_MS = 50; // 等待 Tauri 路径的毫秒数
 
+  // Electron preload 在捕获阶段交付路径；消费标记保留到同次 DOM 冒泡结束。
+  // onDrop 可能在两次回调之间完成，isProcessing 无法用于判断这是否是同一次拖放。
+  let handledElectronDropTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearHandledElectronDrop = () => {
+    if (handledElectronDropTimer !== null) {
+      clearTimeout(handledElectronDropTimer);
+      handledElectronDropTimer = null;
+    }
+  };
+
   /**
    * 挂起一个新的 drop 等待（延迟融合）
    * 返回一个 Promise，在 Tauri 路径到达或超时时 resolve
@@ -519,7 +529,11 @@ export function useFileDrop(options: FileDropOptions = {}) {
     };
 
     const handleNativeDrop = async (e: DragEvent) => {
-      // The preload path notification and bubbling DOM event are one physical drop.
+      if (handledElectronDropTimer !== null) {
+        clearHandledElectronDrop();
+        e.preventDefault();
+        return;
+      }
       if (isProcessing.value) return;
       if (isDisabled()) {
         e.preventDefault();
@@ -811,6 +825,13 @@ export function useFileDrop(options: FileDropOptions = {}) {
               // 如果有挂起的 H5 drop，立即 resolve 它（使用绝对路径）
               const handledByPendingDrop = resolvePendingDrop(paths);
               if (!handledByPendingDrop) {
+                if (isElectronRuntime()) {
+                  clearHandledElectronDrop();
+                  handledElectronDropTimer = setTimeout(
+                    clearHandledElectronDrop,
+                    0
+                  );
+                }
                 handleFileDrop(paths, pathsOnly).catch((err) => {
                   console.debug("[useFileDrop] webview drop 处理异常:", err);
                 });
@@ -858,6 +879,7 @@ export function useFileDrop(options: FileDropOptions = {}) {
   // 清理当前批次并使所有在途注册失效；显式重新初始化会创建独立的新批次。
   const cleanup = () => {
     cleanupNativeListeners();
+    clearHandledElectronDrop();
     if (listenerBatch) {
       listenerBatch.active = false;
       listenerBatch.cleanups.splice(0).forEach((unlisten) => unlisten());

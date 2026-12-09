@@ -52,6 +52,7 @@ import { customMessage } from "@/utils/customMessage";
 const wrappers: VueWrapper[] = [];
 afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount();
+  vi.useRealTimers();
   bus.electron = false;
   bus.subscriptions.clear();
   bus.deferredEvent = null;
@@ -193,6 +194,61 @@ function fileDrop(element: Element) {
   element.dispatchEvent(event);
 }
 describe("Electron file-drop fusion", () => {
+  it.each(["native-first", "dom-first"])(
+    "delivers each %s drop once even when its path callback finishes before DOM bubbling",
+    async (order) => {
+      bus.electron = true;
+      const onDrop = vi.fn(),
+        onError = vi.fn();
+      let drop!: ReturnType<typeof useFileDrop>;
+      const wrapper = mount(
+        defineComponent({
+          setup() {
+            const element = ref<HTMLElement>();
+            drop = useFileDrop({ element, onDrop, onError });
+            return () => h("div", { ref: element });
+          },
+        })
+      );
+      wrappers.push(wrapper);
+      await flushPromises();
+      vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 100,
+      } as DOMRect);
+      vi.mocked(customMessage.warning).mockClear();
+      vi.useFakeTimers();
+
+      for (let i = 0; i < 2; i++) {
+        if (order === "dom-first") fileDrop(wrapper.element);
+        nativeDrop({ x: 50, y: 50 });
+        // Electron's isolated preload can finish microtasks before the DOM listener runs.
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(drop.isProcessing.value).toBe(false);
+        if (order === "native-first") fileDrop(wrapper.element);
+        await vi.advanceTimersByTimeAsync(100);
+      }
+
+      expect(onDrop.mock.calls).toEqual([
+        [["C:/work/file.txt"]],
+        [["C:/work/file.txt"]],
+      ]);
+      expect(onError).not.toHaveBeenCalled();
+      expect(customMessage.warning).not.toHaveBeenCalled();
+
+      // A later drop with no native path must still report the failed import.
+      fileDrop(wrapper.element);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(customMessage.warning).toHaveBeenCalledOnce();
+      expect(onDrop).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it("routes to the correct zone once while allowing a later drop of the same file", async () => {
     bus.electron = true;
     const left = vi.fn(),

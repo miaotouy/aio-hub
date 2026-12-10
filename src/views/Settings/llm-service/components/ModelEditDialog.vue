@@ -326,10 +326,13 @@ const applyPreset = () => {
     return;
   }
   const before = JSON.stringify(modelEditForm.value);
-  const materialized = materializeModel({
-    ...modelEditForm.value,
-    provider: modelEditForm.value.provider || props.providerType,
-  }).model;
+  const materialized = materializeModel(
+    {
+      ...modelEditForm.value,
+      provider: modelEditForm.value.provider || props.providerType,
+    },
+    { overwrite: true }
+  ).model;
   const identified = getModelIdentity(materialized)
     ? materialized
     : materializeModelIdentity(materialized);
@@ -347,7 +350,7 @@ const applyPreset = () => {
   }
   const changed = JSON.stringify(modelEditForm.value) !== before;
   customMessage[changed ? "success" : "info"](
-    changed ? "已应用模型预设" : "所有字段已有值，未覆盖"
+    changed ? "已应用模型预设" : "模型配置已与预设一致"
   );
 };
 const dialogTitle = computed(() => {
@@ -512,7 +515,8 @@ const customParametersJsonString = computed({
               </template>
             </el-input>
             <div class="form-hint">
-              输入模型 ID 后可点击"应用预设"自动填充名称、分组、图标、描述和能力
+              应用预设会将匹配的分组、图标、描述、能力和 Token
+              限制更新到当前表单，点击确定后保存。
             </div>
           </el-form-item>
 

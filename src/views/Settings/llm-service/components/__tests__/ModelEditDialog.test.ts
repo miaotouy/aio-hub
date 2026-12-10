@@ -16,14 +16,18 @@ vi.mock("@/composables/useModelMetadata", async () => {
     await import("@/config/model-metadata");
   return {
     useModelMetadata: () => ({
-      materializeModel: (model: LlmModelInfo) =>
+      materializeModel: (
+        model: LlmModelInfo,
+        options?: Parameters<typeof materializeModelMetadata>[2]
+      ) =>
         materializeModelMetadata(
           model,
           getMatchedModelProperties(
             DEFAULT_METADATA_RULES,
             model.id,
             model.provider
-          )
+          ),
+          options
         ),
     }),
   };
@@ -151,6 +155,7 @@ describe("ModelEditDialog advanced settings", () => {
   it.each([
     { label: "missing", reasoningEffortOptions: undefined },
     { label: "empty", reasoningEffortOptions: [] as string[] },
+    { label: "outdated", reasoningEffortOptions: ["low", "high"] },
   ])(
     "applies and saves Gemini effort options from metadata when the initial list is $label",
     async ({ reasoningEffortOptions }) => {
@@ -158,7 +163,14 @@ describe("ModelEditDialog advanced settings", () => {
         id: "gemini-4-hydrogen",
         name: "Gemini 4 hydrogen",
         group: "",
-        capabilities: { toolUse: false, reasoningEffortOptions },
+        capabilities: {
+          toolUse: false,
+          thinking: false,
+          thinkingConfigType: "none",
+          reasoningEffortOptions,
+        },
+        defaultThinking: { reasoningEffort: "high" },
+        customParameters: { customFlag: true },
       });
       await buttonWithText(wrapper, "应用预设").trigger("click");
       await buttonWithText(wrapper, "确定").trigger("click");
@@ -168,9 +180,11 @@ describe("ModelEditDialog advanced settings", () => {
           thinking: true,
           thinkingConfigType: "effort",
           reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
-          toolUse: false,
+          toolUse: true,
           vision: true,
         },
+        defaultThinking: { reasoningEffort: "high" },
+        customParameters: { customFlag: true },
       });
     }
   );

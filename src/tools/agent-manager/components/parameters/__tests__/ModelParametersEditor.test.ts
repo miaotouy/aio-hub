@@ -358,6 +358,28 @@ describe("shared agent parameter editing", () => {
   });
 });
 
+it("follows the thinking capability switch while retaining saved effort parameters", async () => {
+  const parameters = { reasoningEffort: "high" };
+  const capabilities = {
+    thinking: false,
+    thinkingConfigType: "effort" as const,
+    reasoningEffortOptions: ["low", "high"],
+  };
+  const wrapper = mount(ModelParametersEditor, {
+    props: { modelValue: parameters, capabilities },
+    global: { stubs },
+  });
+  wrappers.push(wrapper);
+  const effortControl = () =>
+    wrapper
+      .findAllComponents(ParameterItem)
+      .find((item) => item.props("config").key === "reasoningEffort");
+  expect(effortControl()).toBeUndefined();
+  await wrapper.setProps({ capabilities: { ...capabilities, thinking: true } });
+  expect(effortControl()?.props("modelValue")).toBe("high");
+  expect(parameters.reasoningEffort).toBe("high");
+});
+
 it("caps both budget controls at 128K and follows smaller model output limits", async () => {
   const wrapper = mount(ModelParametersEditor, {
     props: {

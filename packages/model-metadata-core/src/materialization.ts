@@ -57,6 +57,8 @@ export interface ModelMetadataFieldChange {
 export interface MaterializeModelMetadataOptions {
   /** Limit an explicit refresh to selected metadata fields. */
   fields?: readonly (keyof MaterializableMetadataProperties)[];
+  /** Apply matched values to an editing draft after an explicit preset action. */
+  overwrite?: boolean;
   mode?: ModelMetadataBindingMode;
   sourceId?: string;
   sourceRevision?: string;
@@ -148,7 +150,7 @@ export function materializeModelMetadata<
     options.mode ?? sourceModel.metadataBinding?.mode ?? "fillMissing";
   const managedPaths = new Set(sourceModel.metadataBinding?.managedPaths ?? []);
 
-  if (mode === "manual") {
+  if (mode === "manual" && !options.overwrite) {
     const binding = sourceModel.metadataBinding ?? { mode: "manual" as const };
     return { model, changes, binding };
   }
@@ -175,7 +177,11 @@ export function materializeModelMetadata<
   ) => {
     if (!hasValue(next)) return;
     const previous = model[path];
-    if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
+    if (
+      options.overwrite ||
+      !hasValue(previous) ||
+      canManage(sourceModel, path, mode)
+    ) {
       if (previous !== next) changes.push({ path, previous, next });
       model[path] = deepClone(next);
       managedPaths.add(path);
@@ -197,7 +203,11 @@ export function materializeModelMetadata<
       continue;
     const path = `routing.preferences.${operation}`;
     const previous = model.routing?.preferences?.[operation];
-    if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
+    if (
+      options.overwrite ||
+      !hasValue(previous) ||
+      canManage(sourceModel, path, mode)
+    ) {
       if (!valuesEqual(previous, next)) changes.push({ path, previous, next });
       model.routing = {
         ...model.routing,
@@ -217,7 +227,11 @@ export function materializeModelMetadata<
     if (next === undefined) continue;
     const path = `tokenLimits.${key}`;
     const previous = model.tokenLimits?.[key];
-    if (!hasValue(previous) || canManage(sourceModel, path, mode)) {
+    if (
+      options.overwrite ||
+      !hasValue(previous) ||
+      canManage(sourceModel, path, mode)
+    ) {
       if (previous !== next) {
         changes.push({ path, previous, next });
       }
@@ -240,6 +254,7 @@ export function materializeModelMetadata<
       Array.isArray(previous) &&
       previous.length === 0;
     if (
+      options.overwrite ||
       !hasValue(previous) ||
       emptyEffortOptions ||
       canManage(sourceModel, path, mode)
@@ -254,19 +269,22 @@ export function materializeModelMetadata<
     }
   }
 
-  // Media parameters are a model-owned snapshot after first apply. They are
-  // intentionally not refreshed from the global metadata catalog at runtime.
+  // Media parameters remain a model-owned snapshot until explicitly reapplied.
   if (
     properties.mediaGenParams &&
-    (!model.mediaGenParams || Object.keys(model.mediaGenParams).length === 0)
+    (options.overwrite ||
+      !model.mediaGenParams ||
+      Object.keys(model.mediaGenParams).length === 0)
   ) {
     const previous = model.mediaGenParams;
     model.mediaGenParams = deepClone(properties.mediaGenParams);
-    changes.push({
-      path: "mediaGenParams",
-      previous,
-      next: model.mediaGenParams,
-    });
+    if (!valuesEqual(previous, model.mediaGenParams)) {
+      changes.push({
+        path: "mediaGenParams",
+        previous,
+        next: model.mediaGenParams,
+      });
+    }
   }
 
   const binding: ModelMetadataBindingLike = {

@@ -94,6 +94,7 @@ export function isEditorParameterVisible(
     );
   }
   if (config.supportedKey === "thinking") {
+    if (capabilities?.thinking === false) return false;
     const thinkingType = capabilities?.thinkingConfigType ?? "none";
     if (key === "thinkingEnabled")
       return thinkingType === "switch" || thinkingType === "budget";

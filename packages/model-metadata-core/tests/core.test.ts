@@ -280,6 +280,55 @@ describe("built-in catalog auto-update", () => {
 });
 
 describe("shared model metadata materialization", () => {
+  it.each(["manual", "fillMissing", "followSource"] as const)(
+    "reapplies a selected preset to a %s model draft while retaining its binding mode",
+    (mode) => {
+      const source = {
+        id: "reasoning-model",
+        capabilities: {
+          thinking: false,
+          thinkingConfigType: "none",
+          reasoningEffortOptions: ["low"],
+          vision: false,
+        },
+        tokenLimits: { output: 8192 },
+        metadataBinding: { mode, managedPaths: [] },
+      };
+      const properties = {
+        capabilities: {
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high"],
+        },
+        maxOutputTokens: 65536,
+      };
+      expect(materializeModelMetadata(source, properties).model).toMatchObject(
+        source
+      );
+      const result = materializeModelMetadata(source, properties, {
+        overwrite: true,
+        fields: ["capabilities"],
+      });
+      expect(result.model).toMatchObject({
+        capabilities: { ...properties.capabilities, vision: false },
+        tokenLimits: source.tokenLimits,
+        metadataBinding: { mode },
+      });
+      expect(result.changes.map((change) => change.path)).toEqual([
+        "capabilities.thinking",
+        "capabilities.thinkingConfigType",
+        "capabilities.reasoningEffortOptions",
+      ]);
+      expect(source.capabilities.thinking).toBe(false);
+      expect(
+        materializeModelMetadata(result.model, properties, {
+          overwrite: true,
+          fields: ["capabilities"],
+        }).changes
+      ).toEqual([]);
+    }
+  );
+
   it("fills blank metadata and legacy empty effort options while preserving explicit capability choices", () => {
     const source = {
       id: "reasoning-model",

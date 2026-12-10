@@ -90,12 +90,14 @@
               v-if="selectedCount > 0"
               ref="rendererRef"
               :messages="messages"
+              :process-choices="processChoices"
               :session-index="sessionIndex"
               :session-detail="sessionDetail"
               :llm-think-rules="llmThinkRules"
               :rich-text-style-options="richTextStyleOptions"
               :user-rich-text-style-options="userRichTextStyleOptions"
               :collapse-strategy="collapseStrategy"
+              @layout-change="emit('layout-change')"
               :width="width"
               :element-toggles="elementToggles"
               :layout-overrides="layoutOverrides"
@@ -299,6 +301,7 @@ interface ScreenshotHistoryItem {
 interface Props {
   /** ScreenshotRenderer props */
   messages: ChatMessageNode[];
+  processChoices?: ReadonlyMap<string, boolean>;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
@@ -339,6 +342,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const emit = defineEmits<{
+  (e: "layout-change"): void;
   (e: "regenerate"): void;
   (e: "copy", canvas: HTMLCanvasElement): void;
   (e: "save", canvas: HTMLCanvasElement): void;

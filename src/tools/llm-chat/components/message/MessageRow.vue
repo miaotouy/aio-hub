@@ -58,7 +58,10 @@ const inlineResultImages = computed(() =>
     ? projectMessageMedia(props.message).images
     : []
 );
-const emit = defineEmits<{ "select-segment": [id: string] }>();
+const emit = defineEmits<{
+  "select-segment": [id: string];
+  "layout-change": [];
+}>();
 const content = shallowRef<{
   openContextMenu(point: { x: number; y: number }): boolean;
 } | null>(null);
@@ -363,6 +366,7 @@ const common = computed(() => ({
             :tail-selected="interactive && segmentSelected"
             :character-counts="characterCounts"
             :screenshot-mode="screenshotMode"
+            @layout-change="emit('layout-change')"
           />
           <div
             v-if="interactive && bubbleLayout.mode === 'card'"

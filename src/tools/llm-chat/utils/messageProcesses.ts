@@ -195,7 +195,7 @@ function runChains(runs: ChatGenerationSnapshot[], path: Set<string>) {
 export function projectMessageProcesses(
   source: Presentation,
   runs: ChatGenerationSnapshot[],
-  choices: ReadonlyMap<string, boolean>,
+  choices: Pick<ReadonlyMap<string, boolean>, "get">,
   enabled: boolean,
   autoCollapseTurnProcess = true
 ) {

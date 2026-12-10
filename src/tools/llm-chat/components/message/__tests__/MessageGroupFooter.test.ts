@@ -69,7 +69,7 @@ it("discloses the non-tool character total and per-segment statistics on demand"
   }
 });
 
-it("avoids duplicating selected-tail statistics and includes all details in screenshot mode", async () => {
+it("avoids duplicating selected-tail statistics and keeps screenshot statistics compact", async () => {
   const view = mount(MessageGroupFooter, {
     props: { ...fixture(), tailSelected: true },
     global: { plugins: [ElementPlus] },
@@ -78,9 +78,43 @@ it("avoids duplicating selected-tail statistics and includes all details in scre
     expect(view.get("button").text()).toBe("3/3");
     expect(view.findAllComponents(MessageStatistics)).toHaveLength(0);
     await view.setProps({ screenshotMode: true });
-    expect(view.find("button").exists()).toBe(false);
+    expect(view.get("button").attributes("aria-expanded")).toBe("false");
+    expect(view.find(".details").exists()).toBe(false);
+    expect(view.findAllComponents(MessageStatistics)).toHaveLength(1);
+    await view.get("button").trigger("click");
     expect(view.findAllComponents(MessageStatistics)).toHaveLength(3);
-    expect(view.get('.summary [data-meta-type="char"]').text()).toContain("10");
+    await view.get("button").trigger("click");
+    expect(view.find(".details").exists()).toBe(false);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("retains the last assistant usage while the next loop has only performance data", async () => {
+  const props = fixture();
+  props.group.members[0].metadata = {
+    usage: { promptTokens: 12000, completionTokens: 100, totalTokens: 12100 },
+  };
+  props.group.members[2].metadata = { tokensPerSecond: 218.26 };
+  const view = mount(MessageGroupFooter, {
+    props,
+    global: { plugins: [ElementPlus] },
+  });
+  try {
+    expect(view.get('[data-stat="input"]').text()).toBe("12k");
+    expect(view.get('[data-stat="output"]').text()).toBe("100");
+    expect(view.get('[data-stat="speed"]').text()).toBe("218.26 t/s");
+    const tool = {
+      ...props.group.members[1],
+      id: "last-tool",
+      metadata: {
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      },
+    };
+    await view.setProps({
+      group: { ...props.group, members: [...props.group.members, tool] },
+    });
+    expect(view.get('[data-stat="input"]').text()).toBe("12k");
   } finally {
     view.unmount();
   }

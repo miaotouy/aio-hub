@@ -28,7 +28,7 @@ src/tools/llm-chat/utils/
 
 ### 1.1. 核心交互时序
 
-1. **打开对话框**：[`ShareScreenshotDialog.vue`](../../components/screenshot/ShareScreenshotDialog.vue) 挂载，初始化消息选区（默认选中最后两条消息），并对消息区当前宽度进行采样（`widthMode = "auto"`），向下取整并夹紧到 `[480, 1280]` px 作为初始渲染宽度。
+1. **打开对话框**：[`ShareScreenshotDialog.vue`](../../components/screenshot/ShareScreenshotDialog.vue) 挂载，初始化消息选区（连续模式选中聚焦消息所在分组及前一组，普通模式选中聚焦消息及前一条），并对消息区当前宽度进行采样（`widthMode = "auto"`），向下取整并夹紧到 `[480, 1280]` px 作为初始渲染宽度。
 2. **实时预览**：[`ScreenshotPreviewPanel.vue`](../../components/screenshot/ScreenshotPreviewPanel.vue) 渲染 [`ScreenshotRenderer.vue`](../../components/screenshot/ScreenshotRenderer.vue)。用户在 [`ScreenshotConfigPanel.vue`](../../components/screenshot/ScreenshotConfigPanel.vue) 中调整任何配置，都会通过 `v-model` 实时作用于 DOM 渲染器，预览界面立即更新。
 3. **生成截图**：用户点击“生成截图”：
    - 业务层调用 [`useScreenshotGenerator.ts`](../../composables/features/useScreenshotGenerator.ts) 的 `generate()`。
@@ -45,7 +45,7 @@ src/tools/llm-chat/utils/
 
 ### 2.1. 截图渲染器 (ScreenshotRenderer.vue)
 
-[`ScreenshotRenderer.vue`](../../components/screenshot/ScreenshotRenderer.vue) 是整个截图系统的视觉基石。为了保证截图效果与聊天界面完全一致，它完整复刻了主消息列表（`MessageList.vue`）的卡片与气泡布局规则：
+[`ScreenshotRenderer.vue`](../../components/screenshot/ScreenshotRenderer.vue) 复用主消息列表（`MessageList.vue`）的展示投影、`MessageRow`、`MessageProcess` 与 `MessageProcessRows`，保持卡片、气泡和工具过程分组一致。保留现状时读取主列表的过程展开快照，配置与强制展开/收起继续使用截图设置；展开的过程和工具结果取消容器高度上限，完整进入长图。底部分段统计默认收起为一行，可在预览中展开和收起，导出沿用当前状态。预览折叠变化会将已有图片标记为过时。
 
 - **状态感知与注入**：
   - 注入 `screenshotMode = true`，使子消息组件（如 `ChatMessage.vue`、`ToolCallMessage.vue`）感知截图状态，自动隐藏操作栏（MenuBar）、分支切换器等交互元素。

@@ -60,7 +60,7 @@ export function useMessagePresentation(
   navigatorPreviewLength?: Ref<number>,
   processes?: {
     runs: () => ChatGenerationSnapshot[];
-    choices: ReadonlyMap<string, boolean>;
+    choices: Pick<ReadonlyMap<string, boolean>, "get">;
     enabled: () => boolean;
     autoCollapseTurnProcess?: () => boolean;
   }

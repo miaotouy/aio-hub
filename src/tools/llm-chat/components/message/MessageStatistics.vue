@@ -17,6 +17,7 @@ import { useChatSettings } from "../../composables/settings/useChatSettings";
 
 const props = defineProps<{
   message: ChatMessageNode;
+  usageMessage?: ChatMessageNode;
   charCount?: number;
   screenshotMode?: boolean;
 }>();
@@ -43,8 +44,10 @@ const formatCount = (value: number) =>
 const statistics = computed(() => {
   const stats: Statistic[] = [];
   const metadata = props.message.metadata;
-  const usage = metadata?.usage;
-  const contentTokens = metadata?.contentTokens;
+  const usageSource = props.usageMessage ?? props.message;
+  const usageMetadata = usageSource.metadata;
+  const usage = usageMetadata?.usage;
+  const contentTokens = usageMetadata?.contentTokens;
   const preferences = settings.value.uiPreferences;
   const addCount = (
     id: string,
@@ -71,7 +74,7 @@ const statistics = computed(() => {
   }
 
   if (preferences.showTokenCount && usage) {
-    const usageNote = metadata?.usageIncomplete
+    const usageNote = usageMetadata?.usageIncomplete
       ? "；已收到的用量，统计尚未完整"
       : usage.providerUsageStatus === "partial"
         ? "；接口仅报告了部分用量"
@@ -109,7 +112,10 @@ const statistics = computed(() => {
         `缓存读取：${exactNumber(details.cachedTokens)} tokens（计入输入）`
       );
     }
-    if (details?.cacheWriteTokens !== undefined && details.cacheWriteTokens > 0) {
+    if (
+      details?.cacheWriteTokens !== undefined &&
+      details.cacheWriteTokens > 0
+    ) {
       const creationDetails = [
         details.cacheWrite5mTokens !== undefined
           ? `5 分钟：${exactNumber(details.cacheWrite5mTokens)} tokens`
@@ -135,12 +141,12 @@ const statistics = computed(() => {
         output,
         `输出：${exactNumber(output)} tokens；${totalDescription}`
       );
-    if (metadata?.usageIncomplete) {
+    if (usageMetadata?.usageIncomplete) {
       stats.push({
         id: "usage-status",
         type: "token",
         icon: Timer,
-        value: ["waiting", "generating"].includes(props.message.status)
+        value: ["waiting", "generating"].includes(usageSource.status)
           ? "统计中"
           : "部分用量",
         description: "显示接口已报告的累计用量，完整用量以响应结束时的报告为准",

@@ -634,6 +634,9 @@ defineExpose({
       :user-rich-text-style-options="stableUserRichTextStyleOptions"
       :default-file-name="screenshotDefaultFileName"
       :get-message-area-width="getMessageAreaWidth"
+      :get-process-choices="
+        () => messageListRef?.getProcessChoices() ?? new Map()
+      "
     />
   </div>
 </template>

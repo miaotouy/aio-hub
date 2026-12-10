@@ -996,6 +996,12 @@ defineExpose({
   navigationIndex,
   isCompactMode,
   getMessageAreaWidth,
+  getProcessChoices: () =>
+    new Map(
+      presentation.value.slots
+        .filter((slot) => slot.kind !== "message")
+        .map((slot) => [slot.id, !!slot.expanded])
+    ),
 });
 </script>
 

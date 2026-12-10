@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, provide, ref } from "vue";
+import { computed, provide, reactive, ref, watch } from "vue";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
   ChatSessionDetail,
@@ -39,6 +39,12 @@ import {
 import ScreenshotBrandStrip from "./ScreenshotBrandStrip.vue";
 
 import MessageRow from "../message/MessageRow.vue";
+import MessageProcess from "../message/MessageProcess.vue";
+import MessageProcessRows from "../message/MessageProcessRows.vue";
+import type {
+  MessagePresentationRow,
+  MessagePresentationGroup,
+} from "../../utils/messagePresentation";
 import MessageGroupBackgrounds from "../message/MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 
@@ -53,6 +59,7 @@ const DEFAULT_OVERRIDES: ScreenshotElementOverrides = {
 };
 interface Props {
   messages: ChatMessageNode[];
+  processChoices?: ReadonlyMap<string, boolean>;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
@@ -89,6 +96,12 @@ const props = withDefaults(defineProps<Props>(), {
 
 const store = useLlmChatStore();
 const { settings } = useChatSettings();
+const emit = defineEmits<{ "layout-change": [] }>();
+const previewProcessChoices = reactive(new Map<string, boolean>());
+watch(
+  () => props.collapseStrategy,
+  () => previewProcessChoices.clear()
+);
 
 const screenshotMode = ref(true);
 provide("screenshotMode", screenshotMode);
@@ -124,8 +137,69 @@ const {
 
 const { presentation, characterCounts } = useMessagePresentation(
   computed(() => props.messages),
-  bubbleLayout
+  bubbleLayout,
+  undefined,
+  {
+    runs: () =>
+      [...store.generationSnapshots.values()].filter(
+        (run) => run.sessionId === props.sessionIndex?.id
+      ),
+    enabled: () => true,
+    choices: {
+      get: (id) =>
+        previewProcessChoices.get(id) ??
+        (props.collapseStrategy === "override-expand"
+          ? true
+          : props.collapseStrategy === "override-collapse"
+            ? false
+            : props.collapseStrategy === "preserve"
+              ? props.processChoices?.get(id)
+              : undefined),
+    },
+    autoCollapseTurnProcess: () =>
+      settings.value.uiPreferences.autoCollapseTurnProcess,
+  }
 );
+
+const sourceIndices = computed(
+  () => new Map(props.messages.map((message, index) => [message.id, index]))
+);
+function rowProps(
+  message: ChatMessageNode,
+  row: MessagePresentationRow,
+  group: MessagePresentationGroup,
+  embedded = false,
+  last = false
+) {
+  const index = sourceIndices.value.get(message.id) ?? 0;
+  const layout = getMessageLayout(index);
+  return {
+    sessionIndex: props.sessionIndex,
+    sessionDetail: props.sessionDetail,
+    message,
+    messageDepth: props.messages.length - 1 - index,
+    screenshotMode: true,
+    readonly: true,
+    llmThinkRules: props.llmThinkRules,
+    richTextStyleOptions:
+      message.role === "user"
+        ? props.userRichTextStyleOptions || props.richTextStyleOptions
+        : props.richTextStyleOptions,
+    bubbleLayout: bubbleLayout.value,
+    layout,
+    siblingInfo: getMessageSiblings(message.id),
+    compressed: compressedNodeIds.value.has(message.id),
+    showAvatar: showAvatar.value,
+    hideHeaderAvatar: screenshotHideHeaderAvatar.value,
+    outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
+    presentation: embedded
+      ? { ...row, first: false, last, grouped: true }
+      : row,
+    group,
+    characterCounts,
+    embedded,
+  };
+}
 
 // 覆盖 showAvatar: 当 elementToggles.showAvatar 为 false 时强制隐藏头像
 const showAvatar = computed(
@@ -354,9 +428,11 @@ const rootRef = ref<HTMLElement | null>(null);
 function getMessageElements(): HTMLElement[] {
   const root = rootRef.value;
   if (!root) return [];
-  return Array.from(root.querySelectorAll<HTMLElement>(
-    ":scope > .screenshot-brand-strip, :scope > .message-stack > .chat-message-rows > .message-slot"
-  ));
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      ":scope > .screenshot-brand-strip, :scope > .message-stack > .chat-message-rows > .message-slot"
+    )
+  );
 }
 
 defineExpose({
@@ -411,33 +487,37 @@ defineExpose({
         ]"
       >
         <MessageRow
-          v-for="(msg, index) in messages"
-          :key="msg.id"
-          :session-index="sessionIndex"
-          :session-detail="sessionDetail"
-          :message="msg"
-          :message-depth="messages.length - 1 - index"
-          :screenshot-mode="true"
-          :readonly="true"
-          :llm-think-rules="llmThinkRules"
-          :rich-text-style-options="
-            msg.role === 'user'
-              ? userRichTextStyleOptions || richTextStyleOptions
-              : richTextStyleOptions
+          v-for="slot in presentation.slots"
+          :key="slot.id"
+          v-bind="
+            rowProps(
+              slot.message,
+              presentation.rows.get(slot.id)!,
+              presentation.groupById.get(slot.groupId)!
+            )
           "
-          :bubble-layout="bubbleLayout"
-          :layout="getMessageLayout(index)"
-          :sibling-info="getMessageSiblings(msg.id)"
-          :compressed="compressedNodeIds.has(msg.id)"
-          :show-avatar="showAvatar"
-          :hide-header-avatar="screenshotHideHeaderAvatar"
-          :outside-header="shouldUseOutsideHeader(msg, getMessageLayout(index))"
-          :presentation="presentation.rows.get(msg.id)!"
-          :group="
-            presentation.groupById.get(presentation.rows.get(msg.id)!.groupId)!
-          "
-          :character-counts="characterCounts"
-        />
+          :data-message-id="slot.id"
+          @layout-change="emit('layout-change')"
+        >
+          <template v-if="slot.kind !== 'message'" #default>
+            <MessageProcess
+              :process="slot"
+              @toggle="
+                previewProcessChoices.set(slot.id, !slot.expanded);
+                emit('layout-change');
+              "
+            >
+              <MessageProcessRows
+                :process="slot"
+                :rows="presentation.sourceRows"
+                :group="presentation.groupById.get(slot.groupId)!"
+                :last="presentation.rows.get(slot.id)!.last"
+                :screenshot-mode="true"
+                :row-props="rowProps"
+              />
+            </MessageProcess>
+          </template>
+        </MessageRow>
       </div>
     </MessageGroupBackgrounds>
 
@@ -558,6 +638,19 @@ defineExpose({
 .messages-container.continuous-flow {
   gap: 0;
   --message-group-gap: var(--screenshot-gap, 20px);
+}
+
+/* 展开的过程完整进入长图，避免沿用主窗口的高度裁剪。 */
+:deep(.process-viewport) {
+  max-height: none;
+  overflow: visible;
+  mask-image: none;
+}
+
+:deep(.tool-result-text),
+:deep(.tool-result-source) {
+  max-height: none;
+  overflow: visible;
 }
 
 /* 隐藏滚动条 */

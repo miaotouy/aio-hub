@@ -12,6 +12,7 @@ const props = defineProps<{
   screenshotMode?: boolean;
   tailSelected?: boolean;
 }>();
+const emit = defineEmits<{ "layout-change": [] }>();
 const { settings } = useChatSettings();
 const expanded = ref(false);
 const detailsId = useId();
@@ -31,6 +32,7 @@ const chars = computed(() =>
   textMembers.value.reduce((sum, m) => sum + (characterCount(m) ?? 0), 0)
 );
 function hasRequestStats(member: ChatMessageNode) {
+  if (member.role !== "assistant") return false;
   const m = member.metadata;
   return (
     (settings.value.uiPreferences.showTokenCount && !!m?.usage) ||
@@ -61,12 +63,17 @@ const latest = computed(() => {
   for (let i = entries.length - 1; i >= 0; i--) {
     if (hasRequestStats(entries[i].member)) return entries[i];
   }
-  return entries[entries.length - 1];
+  return [...entries].reverse().find(({ member }) => member.role !== "tool");
 });
+const latestUsage = computed(() =>
+  [...props.group.members]
+    .reverse()
+    .find((member) => member.role === "assistant" && !!member.metadata?.usage)
+);
 </script>
 <template>
   <div class="message-group-footer">
-    <div v-if="!screenshotMode" class="summary">
+    <div class="summary">
       <button
         type="button"
         class="disclosure"
@@ -74,7 +81,10 @@ const latest = computed(() => {
         :aria-controls="detailsId"
         :aria-label="disclosureLabel"
         :title="disclosureLabel"
-        @click="expanded = !expanded"
+        @click="
+          expanded = !expanded;
+          emit('layout-change');
+        "
       >
         <span aria-hidden="true"
           >{{ currentSegment }}/{{ group.members.length }}</span
@@ -89,13 +99,19 @@ const latest = computed(() => {
         v-if="
           !expanded &&
           latest &&
-          !(tailSelected && latest.index === group.members.length - 1)
+          !(
+            !screenshotMode &&
+            tailSelected &&
+            latest.index === group.members.length - 1
+          )
         "
         :message="latest.member"
+        :usage-message="latest.member.metadata?.usage ? undefined : latestUsage"
         :char-count="characterCount(latest.member)"
+        :screenshot-mode="screenshotMode"
       />
     </div>
-    <div v-if="expanded || screenshotMode" :id="detailsId" class="details">
+    <div v-if="expanded" :id="detailsId" class="details">
       <div class="summary">
         <span>共 {{ group.members.length }} 段</span>
         <span

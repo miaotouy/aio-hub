@@ -41,6 +41,7 @@
         <ScreenshotPreviewPanel
           ref="previewPanelRef"
           :messages="selectedMessages"
+          :process-choices="processChoices"
           :session-index="sessionIndex"
           :session-detail="sessionDetail"
           :llm-think-rules="llmThinkRules"
@@ -62,6 +63,7 @@
           :progress="progress"
           :selected-count="selectedMessages.length"
           @regenerate="regenerateScreenshot"
+          @layout-change="invalidateScreenshot"
           @copy="handleCopy"
           @save="handleSave"
         />
@@ -101,6 +103,8 @@ import type {
 } from "../../../../shared/chat/session";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
+import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { resolveScreenshotInitialRange } from "./screenshotSelection";
 
 const logger = createModuleLogger("ShareScreenshotDialog");
 
@@ -116,10 +120,10 @@ interface Props {
   defaultFileName?: string;
   /** 实时获取消息区当前宽度 (CSS px), 用于 auto 模式快照。空时回退到 RENDER_WIDTH_DEFAULT。 */
   getMessageAreaWidth?: () => number;
+  getProcessChoices?: () => ReadonlyMap<string, boolean>;
 }
 
-const props = withDefaults(defineProps<Props>(), {
-});
+const props = withDefaults(defineProps<Props>(), {});
 
 const emit = defineEmits<{
   (e: "update:visible", v: boolean): void;
@@ -135,20 +139,17 @@ const generator = useScreenshotGenerator();
 // ----- 状态: 选区 -----
 const selectedIds = ref<Set<string>>(new Set());
 const range = ref<[number, number]>([0, -1]);
+const processChoices = ref<ReadonlyMap<string, boolean>>(new Map());
+const { settings } = useChatSettings();
 
 function getInitialRange(): [number, number] {
-  const total = props.messages.length;
-  if (total === 0) return [0, -1];
-  if (props.initialFocusMessageId) {
-    const idx = props.messages.findIndex(
-      (m) => m.id === props.initialFocusMessageId
-    );
-    if (idx >= 0) {
-      const start = Math.max(0, idx - 1);
-      return [start, idx];
-    }
-  }
-  return [Math.max(0, total - 2), total - 1];
+  const layout = settings.value.uiPreferences.bubbleLayout;
+  return resolveScreenshotInitialRange(
+    props.messages,
+    props.initialFocusMessageId,
+    layout.continuous,
+    layout.mode !== "bubble" || layout.toolAttachment !== "center"
+  );
 }
 
 const selectedMessages = computed(() =>
@@ -245,8 +246,9 @@ async function regenerateScreenshot() {
     const rowGap = messageRow?.parentElement
       ? parseFloat(getComputedStyle(messageRow.parentElement).rowGap)
       : NaN;
-    const resolvedGap =
-      Number.isFinite(rowGap) ? rowGap : (renderOptions.value.gap ?? 8);
+    const resolvedGap = Number.isFinite(rowGap)
+      ? rowGap
+      : (renderOptions.value.gap ?? 8);
 
     // 从实际 DOM 读取消息背景容器的 border-radius (精确对齐模式/覆盖/系统设置)
     let messageBorderRadius = 8;
@@ -312,6 +314,13 @@ async function handleSave(canvas: HTMLCanvasElement) {
  * 用户在右侧预览面板已经看到实时 DOM 预览, 调整后视觉立即生效;
  * 想保存图片时, 手动点击"生成截图"即可。
  */
+function invalidateScreenshot() {
+  generationToken++;
+  generating.value = false;
+  lastCanvas.value = null;
+  lastImageUrl.value = "";
+}
+
 watch(
   [
     () => Array.from(selectedIds.value),
@@ -320,10 +329,7 @@ watch(
     collapseStrategy,
     renderOptions,
   ],
-  () => {
-    lastCanvas.value = null;
-    lastImageUrl.value = "";
-  },
+  invalidateScreenshot,
   { deep: true }
 );
 
@@ -333,6 +339,7 @@ watch(
   (v) => {
     if (v) {
       range.value = getInitialRange();
+      processChoices.value = props.getProcessChoices?.() ?? new Map();
       const [s, e] = range.value;
       selectedIds.value = new Set(
         props.messages.slice(s, e + 1).map((m) => m.id)

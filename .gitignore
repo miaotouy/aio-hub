@@ -16,6 +16,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+public/skills/aio-guide/
 *.local
 
 # Git diff temp files

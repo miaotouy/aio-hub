@@ -14,6 +14,7 @@ import { fileURLToPath, URL } from "node:url";
 import { tokenizerAssetsPlugin } from "./scripts/vite/tokenizerAssetPlugin";
 import { tesseractLanguagesPlugin } from "./scripts/vite/tesseractLanguagesPlugin";
 import { buildTimePlugin } from "./scripts/vite/buildTimePlugin";
+import { guideSkillPlugin } from "./scripts/vite/guideSkillPlugin";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -92,6 +93,7 @@ const viteConfig = defineConfig({
   base: "/",
 
   plugins: [
+    guideSkillPlugin(),
     buildTimePlugin(),
     {
       name: "desktop-channel-owner",

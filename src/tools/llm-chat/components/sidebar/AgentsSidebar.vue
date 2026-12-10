@@ -421,7 +421,13 @@ const handleCreateFromPreset = (preset: AgentPreset) => {
 
   // 剔除不需要直接复制的字段（如果有的话，目前预设结构基本都可以直接用）
   // 使用解构和 rest 运算符获取所有其他属性
-  const { presetMessages, parameters, ...otherProps } = preset;
+  const {
+    presetMessages,
+    parameters,
+    priority: _priority,
+    builtinSkillIds: _skills,
+    ...otherProps
+  } = preset;
 
   editDialogInitialData.value = {
     // 1. 展开所有其他属性 (name, description, icon, category, tags, virtualTimeConfig 等)

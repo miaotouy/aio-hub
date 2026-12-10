@@ -23,13 +23,19 @@
 
 ## 字段规范
 
-每个预设文件应包含以下字段，其类型定义于 `src/tools/llm-chat/types.ts` 的 `AgentPreset` 接口。
+预设类型定义于 `src/shared/agents/types.ts` 的 `AgentPreset` 接口。下面列出模板常用字段；当前配置格式与导入包示例见 [配置作者说明](../../../docs/user-guide/tools/llm-chat/agents/config-format.md)。
 
 ```typescript
 interface AgentPreset {
   // 预设配置的版本号 (可选, 默认为 1)
   // 用于未来的配置迁移
   version?: number;
+
+  // 排序优先级，默认 0；数值大者优先，同级保持注册顺序
+  priority?: number;
+
+  // 创建前通过内置技能安装入口准备的技能 ID
+  builtinSkillIds?: string[];
 
   // 预设的唯一ID (通常是文件名，由加载器自动注入)
   id: string;
@@ -118,16 +124,15 @@ interface AgentPreset {
 
 ## TypeScript 预设示例
 
-TypeScript 预设适合需要动态生成内容的场景，例如包含项目类型定义的向导：
+TypeScript 预设适合通过代码复用配置。使用向导见 `agent-config-wizard.ts`：短提示词负责查阅流程，详细操作、类型与默认值通过 `aio-guide` Skill 按需读取。`bun run docs:guide` 生成随包手册，Vite 开发与构建入口会自动执行。
+
+向导保留预设 ID `agent-config-wizard`，`priority` 为 100。首次聊天在空智能体列表且已有可用模型时创建同一份向导；从预设创建也会先准备所需技能。`priority` 与 `builtinSkillIds` 仅用于模板，复制到智能体前剔除。
+
+下面展示 TypeScript 预设的基础结构：
 
 ```typescript
-import type { AgentPreset } from "@/tools/llm-chat/types";
-
-// 动态生成的文档内容
-const TYPE_DOCS = `
-## 类型定义
-...
-`;
+import { AgentCategory, type AgentPreset } from "@/shared/agents/types";
+import { textMessageParts } from "@/shared/chat/content";
 
 const preset: Omit<AgentPreset, "id"> = {
   version: 1,
@@ -139,7 +144,9 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "system",
       parentId: null,
       childrenIds: ["chat-history"],
-      content: `你是配置向导...\n${TYPE_DOCS}`,
+      content: textMessageParts(
+        "你是配置向导，请根据用户目标查阅已绑定的手册资料。"
+      ),
       role: "system",
       status: "complete",
       isEnabled: true,
@@ -148,7 +155,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "chat-history",
       parentId: "system",
       childrenIds: [],
-      content: "聊天历史",
+      content: textMessageParts("聊天历史"),
       role: "system",
       type: "chat_history",
       status: "complete",
@@ -158,7 +165,7 @@ const preset: Omit<AgentPreset, "id"> = {
   parameters: {
     temperature: 0.5,
   },
-  category: "workflow",
+  category: AgentCategory.Assistant,
   tags: ["向导"],
 };
 

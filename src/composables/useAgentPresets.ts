@@ -74,6 +74,7 @@ export function useAgentPresets() {
               ...parsed,
               // 确保元数据中的 icon 覆盖配置中的（如果有冲突，以索引为准）
               icon: metadata.icon || parsed.icon,
+              priority: metadata.priority ?? parsed.priority,
             } as AgentPreset;
           }
         } catch (e) {
@@ -102,7 +103,9 @@ export function useAgentPresets() {
         ...agentConfigWizard,
       } as AgentPreset);
 
-      presets.value = loadedPresets;
+      presets.value = loadedPresets.sort(
+        (a, b) => (b.priority ?? 0) - (a.priority ?? 0)
+      );
       isLoaded.value = true;
 
       if (loadedPresets.length > 0) {

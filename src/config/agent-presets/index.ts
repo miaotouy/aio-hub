@@ -23,6 +23,7 @@ import { AgentCategory } from "@/shared/agents/types";
 
 export interface AgentPresetMetadata {
   id: string;
+  priority?: number;
   name: string;
   description: string;
   icon: string;

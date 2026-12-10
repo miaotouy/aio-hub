@@ -23,13 +23,17 @@ const storageMocks = vi.hoisted(() => ({
   loadAgent: vi.fn(),
   persistAgent: vi.fn(),
 }));
+const startup = vi.hoisted(() => ({ profiles: [] as any[], prepare: vi.fn() }));
+vi.mock("../../services/prepareAgentPreset", () => ({
+  prepareAgentPreset: startup.prepare,
+}));
 
 vi.mock("../../composables/storage/useAgentStorage", () => ({
   useAgentStorage: () => storageMocks,
 }));
 
 vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ enabledProfiles: { value: [] } }),
+  useLlmProfiles: () => ({ enabledProfiles: { value: startup.profiles } }),
 }));
 
 vi.mock("@/utils/logger", () => ({
@@ -60,10 +64,46 @@ describe("agentStore migration loading", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
+    startup.profiles.splice(0);
+    startup.prepare.mockResolvedValue(undefined);
     storageMocks.loadAgentsState.mockResolvedValue({
       agents: [agent],
       indexedCount: 1,
     });
+  });
+
+  it("creates the guide once after first-use model selection with its greeting and skill binding", async () => {
+    startup.profiles.push({ id: "profile-1", models: [{ id: "model-1" }] });
+    const store = useAgentStore();
+    vi.spyOn(store, "persistAgent").mockImplementation(() => {});
+    await Promise.all([
+      store.createDefaultAgents({ profileId: "profile-1", modelId: "model-1" }),
+      store.createDefaultAgents({ profileId: "profile-1", modelId: "model-1" }),
+    ]);
+    expect(store.agents).toHaveLength(1);
+    const guide = store.agents[0];
+    expect(guide).toMatchObject({
+      profileId: "profile-1",
+      modelId: "model-1",
+      defaultGreetingId: "wizard-greeting",
+      toolCallConfig: {
+        enabled: true,
+        skillAccess: { bindings: { "aio-guide": { enabled: true } } },
+      },
+    });
+    expect(
+      guide.greetings?.find(({ id }) => id === guide.defaultGreetingId)
+    ).toBeDefined();
+    expect(guide).not.toHaveProperty("builtinSkillIds");
+    await store.createDefaultAgents();
+    expect(store.agents).toHaveLength(1);
+  });
+
+  it("waits for a usable model before preparing the first-use guide", async () => {
+    const store = useAgentStore();
+    await store.createDefaultAgents();
+    expect(startup.prepare).not.toHaveBeenCalled();
+    expect(store.agents).toHaveLength(0);
   });
 
   it("coalesces concurrent full loads", async () => {

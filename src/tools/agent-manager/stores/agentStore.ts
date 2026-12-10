@@ -32,6 +32,7 @@ import { AgentProjection, type AgentRepositoryUpdate } from "./agentProjection";
 import { copyAgentInBackground } from "../services/agentCopyClient";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
+import { prepareAgentPreset } from "../services/prepareAgentPreset";
 import { useAgentStorage } from "../composables/storage/useAgentStorage";
 import type { ChatAgent } from "../../../shared/agents/types";
 import { reconcilePresetGroupSelection } from "../utils/presetGroupSelection";
@@ -961,6 +962,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
       profileId: string;
       modelId: string;
     }): Promise<void> {
+      if (this.agents.length) return;
       const { enabledProfiles } = useLlmProfiles();
 
       if (enabledProfiles.value.length === 0) {
@@ -987,18 +989,21 @@ export const useAgentStore = defineStore("llmChatAgent", {
 
       // 从模板获取默认智能体配置
       const template = createDefaultAgentTemplate();
+      await prepareAgentPreset(template);
+      // Another window refresh or chat entry may finish while resources are installing.
+      if (this.agents.length) return;
+      const {
+        priority: _priority,
+        builtinSkillIds: _skills,
+        ...config
+      } = template;
 
-      // 创建默认智能体（占位角色）
+      // 首次聊天使用向导，并保留模板的开局和工具配置。
       const defaultAgentId = this.createAgent(
         template.name,
         firstProfile.id,
         targetModelId,
-        {
-          description: template.description,
-          icon: template.icon,
-          presetMessages: template.presetMessages,
-          parameters: template.parameters,
-        }
+        config
       );
 
       this.persistAgents();

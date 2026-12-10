@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, it, expect, vi } from "vitest";
 import JSZip from "jszip";
+import { readFileSync } from "node:fs";
 const mocks = vi.hoisted(() => ({
   agents: [] as any[],
   submit: vi.fn(),
@@ -54,6 +55,32 @@ const resolved = () =>
     finalModelId: "model",
     overwriteExisting: false,
   }) as any;
+it("accepts the guide's documented YAML through the real import preflight", async () => {
+  const document = readFileSync(
+    "docs/user-guide/tools/llm-chat/agents/config-format.md",
+    "utf8"
+  );
+  const yaml = /```yaml\r?\n([\s\S]*?)\r?\n```/.exec(document)![1];
+  const parsed = await preflightImportAgents(
+    new File([yaml], "reading.agent.yaml"),
+    {
+      existingAgentNames: [],
+      availableModelIds: ["model"],
+    }
+  );
+  expect(parsed.agents).toHaveLength(1);
+  expect(parsed.agents[0]).toMatchObject({
+    name: "阅读助手",
+    greetings: [{ id: "reading-welcome", role: "assistant" }],
+    parameters: { maxTokens: 4096 },
+    toolCallConfig: { enabled: false },
+  });
+  expect(
+    parsed.agents[0].presetMessages?.every(({ content }) =>
+      Array.isArray(content)
+    )
+  ).toBe(true);
+});
 it("submits captured raw configuration, package bytes and the explicit overwrite baseline to one backend batch", async () => {
   mocks.agents.push({ id: "target", name: "Imported", repositoryRevision: 7 });
   const files = { "assets/avatar.png": new Uint8Array([1]).buffer };

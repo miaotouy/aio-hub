@@ -63,7 +63,7 @@ manual: {
 
 设置项已有的 `label`、`hint`、`keywords`、静态选项、数值范围和表单默认值会自动进入参考资料。需要解释动态条件或生效时机时，在 `SettingItem.manual` 中补 `condition`、`effect` 和 `documents`。编译器将动态的 `visible`、`options` 与 `props` 标记为运行时信息，保持回调由实际界面上下文执行。表单默认值仅说明界面初始显示，执行默认值由领域服务定义。
 
-当前编译范围覆盖桌面工具入口、设置页面和独立声明的工具配置表单。Vue 内部临时构造的表单可逐步提取其稳定说明到定义模块。生成资料可作为向导 Skill 或知识库的输入，随应用版本重新生成；应用内导航工具、离线帮助部署及 Skill 安装绑定另由对应功能接入。
+当前编译范围覆盖桌面工具入口、设置页面和独立声明的工具配置表单。Vue 内部临时构造的表单可逐步提取其稳定说明到定义模块。生成资料已接入使用向导的随包 Skill，随应用构建重新生成；应用内导航工具和离线帮助部署沿各自功能安排。
 
 ### 模块完整操作 Map
 
@@ -91,7 +91,9 @@ lookup.json          # 操作 ID → 文件及锚点
 
 新模块的声明按功能放在各自 `manual/`，根 `.operation-map.ts` 负责组装与任务流程。共用 helper 位于 `src/shared/manual/builders.ts`。增加 Map 即可接入同一编译过程。
 
-应用目录 `catalog.json` 使用 `schemaVersion: 2`，模块的 `manual.operations` 提供摘要与 `index`、`lookup`、`data` 文件路径。完整节点留在 `operations/<toolId>.json`；原有 Markdown 全集与离线 HTML 预览继续生成。编译器完成来源和引用校验后整体替换专用输出目录，撤下的旧生成文件随之清理。生成目录当前用于审阅与后续打包，随包 Skill 和应用离线帮助的接入另行实施。
+应用目录 `catalog.json` 使用 `schemaVersion: 2`，模块的 `manual.operations` 提供摘要与 `index`、`lookup`、`data` 文件路径。完整节点留在 `operations/<toolId>.json`；原有 Markdown 全集与离线 HTML 预览继续生成。编译器完成来源和引用校验后整体替换专用输出目录，撤下的旧生成文件随之清理。
+
+`bun run docs:guide` 将渐进式 Markdown、`docs/user-guide/` 用户文档和当前配置类型与默认值打包为 `public/skills/aio-guide/`。入口模板位于 `scripts/docs/aio-guide/SKILL.md`，类型选取位于 `scripts/docs/guide-api.ts`；Vite 开发与构建入口自动执行生成。资料版本由应用版本及内容摘要组成，生成目录加入 Git 忽略，日常修改对应源码和用户文档。创建使用向导时通过现有内置技能安装入口准备手册并绑定，后续资料更新复用内置技能更新机制。
 
 ## 字符画排版
 

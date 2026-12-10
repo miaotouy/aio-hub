@@ -69,6 +69,7 @@
     "mtib": "bun run --cwd mobile tauri ios build",
     "docs:dev": "vitepress dev docs",
     "docs:manual": "bun scripts/docs/compile-ui-manual.ts",
+    "docs:guide": "bun scripts/docs/build-guide-skill.ts",
     "docs:build": "bun run docs:manual && vitepress build docs",
     "docs:preview": "vitepress preview docs",
     "docs:format": "bun scripts/docs/format-ascii-diagrams.ts",

@@ -610,6 +610,10 @@ export interface ChatAgent extends AgentBaseConfig {
  * 用户在创建智能体时，可以从预设中选择一个作为起点，然后指定使用的模型。
  */
 export interface AgentPreset extends AgentBaseConfig {
+  /** 模板列表优先级，数值越大越靠前；缺省为 0，同级保持原顺序。 */
+  priority?: number;
+  /** 使用模板前需要安装的随包技能。仅用于模板准备。 */
+  builtinSkillIds?: string[];
   /**
    * 预设的唯一标识符（通常为文件名，如 "translator"）
    */

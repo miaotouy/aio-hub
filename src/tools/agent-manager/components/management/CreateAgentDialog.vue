@@ -21,6 +21,8 @@ import { useAgentPresets } from "@/composables/useAgentPresets";
 import Avatar from "@/components/common/Avatar.vue";
 import type { AgentPreset } from "@/shared/agents/types";
 import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
+import { prepareAgentPreset } from "../../services/prepareAgentPreset";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 // 事件
 interface Emits {
@@ -29,11 +31,13 @@ interface Emits {
   (e: "create-from-blank"): void;
 }
 
-defineProps<{ visible: boolean }>();
+const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<Emits>();
 const { presets, allCategories } = useAgentPresets();
 const selectedCategory = ref<string | "all">("all");
 const searchQuery = ref("");
+const preparing = ref(false);
+const errorHandler = createModuleErrorHandler("agent-manager/presets");
 
 // 根据分类和搜索词过滤预设
 const filteredPresets = computed(() => {
@@ -65,9 +69,19 @@ const filteredPresets = computed(() => {
 });
 
 // 从预设创建
-const handleCreateFromPreset = (preset: AgentPreset) => {
-  emit("create-from-preset", preset);
-  emit("update:visible", false);
+const handleCreateFromPreset = async (preset: AgentPreset) => {
+  if (preparing.value) return;
+  preparing.value = true;
+  try {
+    await prepareAgentPreset(preset);
+    if (!props.visible) return;
+    emit("create-from-preset", preset);
+    emit("update:visible", false);
+  } catch (error) {
+    errorHandler.error(error, "准备预设资料失败");
+  } finally {
+    preparing.value = false;
+  }
 };
 
 // 从空白创建
@@ -91,7 +105,11 @@ const getCategoryLabel = (category: string | "all") => {
     height="75vh"
   >
     <template #content>
-      <div class="preset-options">
+      <div
+        v-loading="preparing"
+        element-loading-text="正在准备使用手册…"
+        class="preset-options"
+      >
         <div class="preset-section">
           <h4>从预设模板创建</h4>
           <p class="preset-section-desc">

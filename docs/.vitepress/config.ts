@@ -181,6 +181,10 @@ export default withMermaid({
                       link: "/user-guide/tools/llm-chat/agents/editor-guide",
                     },
                     {
+                      text: "配置格式",
+                      link: "/user-guide/tools/llm-chat/agents/config-format",
+                    },
+                    {
                       text: "参数配置",
                       link: "/user-guide/tools/llm-chat/agents/parameters",
                     },

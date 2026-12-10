@@ -610,9 +610,9 @@ export async function runChatOrchestration(
                 (response?.finishReason === "content_filter"
                   ? "模型回复被内容过滤，请调整请求后重新回复。"
                   : retry
-                    ? `模型未返回回复，正在重试（${retryBudget.used}/${retryBudget.limit}）`
+                    ? `未收到有效回复，正在重试（${retryBudget.used}/${retryBudget.limit}）`
                     : errorText ||
-                      `模型未返回回复，请重新回复或更换模型。${retryBudget.used ? `已自动重试 ${retryBudget.used} 次。` : ""}`);
+                      `未收到有效回复，请重新回复或更换模型。${retryBudget.used ? `已自动重试 ${retryBudget.used} 次。` : ""}`);
           const recovery = {
             source: replySource,
             state: retry ? ("retrying" as const) : ("failed" as const),

@@ -10,7 +10,10 @@ import type { ContextPreviewData } from "../../../../../shared/chat/context";
 
 const probe = vi.hoisted(() => ({
   agentId: { value: "agent" },
-  input: { temporaryModel: { value: null as unknown } },
+  input: {
+    temporaryModel: { value: null as unknown },
+    temporaryThinking: { value: null },
+  },
   calls: [] as Array<{
     session: string;
     leaf: string;
@@ -84,7 +87,7 @@ beforeEach(() => {
   probe.agentId = ref("agent");
   probe.calls = [];
   probe.preview.mockClear();
-  probe.input = { temporaryModel: ref(null) };
+  probe.input = { temporaryModel: ref(null), temporaryThinking: ref(null) };
   scope = effectScope();
 });
 afterEach(() => {
@@ -94,6 +97,22 @@ afterEach(() => {
 });
 
 describe("context statistics scheduling", () => {
+  it("loads an initial count during generation and accepts it across loop checkpoints", async () => {
+    const stats = fixture();
+    stats.generating.value = true;
+    stats.project("assistant", 1);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(probe.calls).toHaveLength(1);
+    stats.project("tool", 2);
+    await vi.advanceTimersByTimeAsync(2);
+    finish(0, 42);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(stats.contextStats.value?.totalTokenCount).toBe(42);
+    stats.project("next-assistant", 3);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(stats.contextStats.value?.totalTokenCount).toBe(42);
+    expect(probe.calls).toHaveLength(1);
+  });
   it("刷新或重试时保留上次计数，重试成功后更新计数并移除错误", async () => {
     const stats = fixture();
     const first = stats.refreshContextStats();

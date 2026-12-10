@@ -184,19 +184,24 @@ export function useChatContextStats(
       },
     ],
     (newValues, oldValues) => {
-      generation++; // Invalidate in-flight results before scheduling a new refresh.
       const [sessionId, , , generating, target] = newValues;
       const [previousSessionId, , , , previousTarget] = oldValues;
+      const targetChanged =
+        sessionId !== previousSessionId || target !== previousTarget;
+      if (!generating || targetChanged) generation++;
 
-      if (sessionId !== previousSessionId || target !== previousTarget) {
+      if (targetChanged) {
         contextStats.value = null;
         contextStatsError.value = null;
       }
 
       // Background checkpoints advance throughout the turn. Keep the last
       // completed count until the projection and follow-up saves have settled.
-      if (generating) cancelDebounce();
-      else debouncedRefreshContextStats();
+      if (generating) {
+        cancelDebounce();
+        if (!contextStats.value && (!running || targetChanged))
+          void refreshContextStats("generating");
+      } else debouncedRefreshContextStats();
     },
     { immediate: true }
   );

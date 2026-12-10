@@ -34,6 +34,7 @@ import ToolbarMoreMenu from "./toolbar/ToolbarMoreMenu.vue";
 import InputSettingsPanel from "./toolbar/InputSettingsPanel.vue";
 import { useInputPanel } from "@/composables/useInputPanel";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
+import ToolbarThinkingControl from "./toolbar/ToolbarThinkingControl.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
@@ -249,14 +250,15 @@ const compactTokenStatistics = computed(() => {
   const showInput = layout.value.statusIds.includes("input-tokens");
   const vcpInputTokens = props.vcpInputTokens;
   const contextTokens = showContext
-    ? vcpInputTokens ?? props.contextStats?.totalTokenCount
+    ? (vcpInputTokens ?? props.contextStats?.totalTokenCount)
     : undefined;
   const inputTokens = showInput ? inputStore.tokenCount : undefined;
   if (!(contextTokens || inputTokens)) return undefined;
   return {
     contextTokens,
     inputTokens,
-    contextEstimated: vcpInputTokens === undefined && props.contextStats?.isEstimated,
+    contextEstimated:
+      vcpInputTokens === undefined && props.contextStats?.isEstimated,
     contextLabel: vcpInputTokens === undefined ? "上下文" : "VCP 输入",
     inputEstimated: inputStore.tokenEstimated,
   };
@@ -557,8 +559,10 @@ onBeforeUnmount(closePanels);
         >
           <ToolbarStatusCapsules
             :is-detached="props.isDetached"
-            :compact="compactStatistics"
-            :status-ids="layout.statusIds"
+            :compact="false"
+            :status-ids="
+              layout.statusIds.filter((id) => id !== 'thinking-control')
+            "
             :is-canvas-enabled="isCanvasEnabled"
             :canvas-binding-info="canvasBindingInfo"
             :has-canvas-pending-changes="hasCanvasPendingChanges"
@@ -570,6 +574,10 @@ onBeforeUnmount(closePanels);
             @open-canvas="openCanvasPanel"
           />
         </div>
+        <ToolbarThinkingControl
+          v-if="layout.statusIds.includes('thinking-control')"
+          :compact="compactStatistics"
+        />
         <!-- 停止 & 发送 -->
         <button
           v-show="isSending"

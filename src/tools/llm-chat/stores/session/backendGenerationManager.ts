@@ -124,11 +124,13 @@ export function createBackendGenerationManager(state: {
       else activeRuns.delete(run.id);
     },
     vcpInputTokens: (run, count) => {
-      const nodeId = run.nodeIds[run.nodeIds.length - 1];
-      if (count === undefined || !nodeId || !generationIsActive(run)) {
+      const nodeId = run.assistantNodeId;
+      if (!generationIsActive(run)) {
         vcpInputTokens.delete(run.id);
         return;
       }
+      // A loop can prepare its next request before publishing a fresh count.
+      if (count === undefined) return;
       const previous = vcpInputTokens.get(run.id);
       if (!previous || previous.nodeId !== nodeId || previous.count !== count)
         vcpInputTokens.set(run.id, { nodeId, count });

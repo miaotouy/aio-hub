@@ -298,8 +298,15 @@ async function loadSession(id: string, reload = false) {
       await submit(
         id,
         async () => {
-          const receipt = await client.refreshFile(command);
-          lastRead.set(id, receipt.revision);
+          try {
+            const receipt = await client.refreshFile(command);
+            lastRead.set(id, receipt.revision);
+          } catch (error) {
+            // Sessions live in the repository. An editable JSON exists only after
+            // opening it explicitly; its absence still permits reloading saved content.
+            if ((error as { code?: string })?.code !== "SESSION_FILE_MISSING")
+              throw error;
+          }
         },
         "refresh"
       );

@@ -305,7 +305,7 @@ const handleToggleFavorite = () => {
                 :icon="Refresh"
                 :disabled="isGenerating"
               >
-                从文件重新加载
+                重新加载会话
               </el-dropdown-item>
               <el-dropdown-item command="open-directory" :icon="FolderOpened">
                 打开目录

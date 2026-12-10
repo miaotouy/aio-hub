@@ -103,6 +103,48 @@ beforeEach(() => {
   }));
 });
 describe("session command adapter", () => {
+  it("reloads the saved session without an editable file and adopts its current revision", async () => {
+    const owner = await storage();
+    await owner.loadSession("session");
+    const accepted = snapshot();
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 90;
+    accepted.detail.nodes.a.status = "error";
+    accepted.detail.nodes.a.metadata = { error: "连接被对端重置" };
+    state.client.get.mockResolvedValue(structuredClone(accepted));
+    state.client.refreshFile.mockRejectedValueOnce(
+      Object.assign(new Error("会话编辑文件不存在"), {
+        code: "SESSION_FILE_MISSING",
+      })
+    );
+    const loaded = (await owner.loadSession("session", true))!;
+    expect(loaded.detail.nodes.a).toMatchObject({
+      status: "error",
+      metadata: { error: "连接被对端重置" },
+    });
+    expect(loaded.index.repositoryRevision).toBe(90);
+    await owner.persistSession(loaded.index, loaded.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+    loaded.detail.nodes.b.content = textMessageParts("next edit");
+    await owner.persistSession(loaded.index, loaded.detail);
+    expect(state.client.save.mock.calls[0][0].expectedRevision).toBe(90);
+  });
+  it.each(["INVALID_SESSION_FILE", "SESSION_REVISION_CONFLICT"])(
+    "keeps the current draft when importing an external file fails (%s)",
+    async (code) => {
+      const owner = await storage();
+      const current = (await owner.loadSession("session"))!;
+      current.detail.nodes.a.content = textMessageParts("local edit");
+      state.client.get.mockClear();
+      state.client.refreshFile.mockRejectedValueOnce(
+        Object.assign(new Error("external edit rejected"), { code })
+      );
+      await expect(owner.loadSession("session", true)).rejects.toMatchObject({
+        code,
+      });
+      expect(getMessageText(current.detail.nodes.a)).toBe("local edit");
+      expect(state.client.get).not.toHaveBeenCalled();
+    }
+  );
   it("releases saved projections while retaining unsaved drafts and failed writes", async () => {
     const owner = await storage();
     const saved = (await owner.loadSession("session"))!;

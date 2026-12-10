@@ -1031,7 +1031,7 @@ export function createSessionLifecycleManager(
           await clearRetrievalCache();
           // 只更新列表索引，文件正文保持外部修改后的内容。
           await storage.saveSessionIndex(index);
-          logger.info("已从文件重新加载会话", { sessionId });
+          logger.info("已重新加载会话", { sessionId });
         } finally {
           reloadingSessionIds.delete(sessionId);
         }

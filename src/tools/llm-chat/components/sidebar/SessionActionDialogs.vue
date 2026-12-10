@@ -191,8 +191,8 @@ const handleReloadSession = async (session: ChatSessionIndex) => {
   try {
     try {
       await ElMessageBox.confirm(
-        "将以文件中的内容替换当前已加载内容，并重置该会话的撤销记录。继续吗？",
-        "从文件重新加载",
+        "将重新读取已保存内容，并清除当前会话的未保存修改和撤销记录。若有外部编辑文件，将先导入其中的修改。继续吗？",
+        "重新加载会话",
         {
           confirmButtonText: "重新加载",
           cancelButtonText: "取消",
@@ -204,7 +204,7 @@ const handleReloadSession = async (session: ChatSessionIndex) => {
       return;
     }
     await llmChatStore.reloadSession(session.id);
-    customMessage.success("会话已从文件重新加载");
+    customMessage.success("会话已重新加载");
     emit("session-updated");
   } catch (error) {
     errorHandler.handle(error, {

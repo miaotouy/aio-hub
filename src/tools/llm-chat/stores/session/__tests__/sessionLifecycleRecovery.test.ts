@@ -309,9 +309,14 @@ describe("sessionLifecycleManager 重启恢复", () => {
     expect(storage.saveSessionIndex).not.toHaveBeenCalled();
   });
 
-  it.each(["active", "unavailable"])(
-    "resolves backend ownership before repairing a loaded session (%s)",
-    async (mode) => {
+  it.each([
+    ["switch", "active"],
+    ["switch", "unavailable"],
+    ["startup", "active"],
+    ["startup", "unavailable"],
+  ])(
+    "resolves backend ownership before repairing a loaded session (%s, %s)",
+    async (entry, mode) => {
       const loaded = fullSession("backend");
       storage.loadSession.mockResolvedValue(loaded);
       const state = {
@@ -336,11 +341,19 @@ describe("sessionLifecycleManager 重启恢复", () => {
           return new Set(Object.keys(loaded.detail.nodes));
         },
       });
+      sessionManager.loadSessionsIndex.mockResolvedValue({
+        sessions: [loaded.index],
+        currentSessionId: "backend",
+        favoriteFolders: [],
+        recoveryState: { status: "ready" },
+      });
+      const loading =
+        entry === "startup"
+          ? lifecycle.loadSessions()
+          : lifecycle.ensureSessionDetail("backend");
       if (mode === "unavailable")
-        await expect(lifecycle.ensureSessionDetail("backend")).rejects.toThrow(
-          "Worker reconnecting"
-        );
-      else await lifecycle.ensureSessionDetail("backend");
+        await expect(loading).rejects.toThrow("Worker reconnecting");
+      else await loading;
       expect(
         state.sessionDetailMap.value.get("backend")!.nodes[
           "backend-interrupted"

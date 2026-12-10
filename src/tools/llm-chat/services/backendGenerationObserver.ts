@@ -293,7 +293,11 @@ export class BackendGenerationObserver {
         if (appliedRevision !== undefined)
           this.ports.usage?.(read.snapshot, read.usage);
         cursor = read.cursor;
-        if (!generationIsActive(read.snapshot) && !read.hasMore) {
+        if (
+          !generationIsActive(read.snapshot) &&
+          !read.hasMore &&
+          appliedRevision !== undefined
+        ) {
           this.ports.settled(read.snapshot);
           return read.snapshot;
         }

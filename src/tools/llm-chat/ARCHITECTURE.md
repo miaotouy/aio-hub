@@ -607,6 +607,8 @@ graph TD
 
 每个模块的职责与实现细节详见 [`composables-reference.md`](./docs/architecture/composables-reference.md)。
 
+窗口刷新或重启前端时，先将加载的会话放入窗口缓存，再连接后台生成并核对残留节点。任务结束后，观察器等待最终会话状态应用成功再结束观察；窗口暂未就绪或当前编辑暂时阻止同步时继续重试，避免旧消息一直显示生成中。
+
 ---
 
 ### 6.1. 共享 Agent 执行核心

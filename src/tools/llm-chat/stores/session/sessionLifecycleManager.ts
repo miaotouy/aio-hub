@@ -920,9 +920,9 @@ export function createSessionLifecycleManager(
         const detail = normalizeLoadedDetail(loadedId, fullSession);
         if (detail) {
           const index = refreshLoadedIndex(fullSession.index);
-          await persistInterruptedGenerationRepair(index, detail);
           state.sessionIndexMap.value.set(loadedId, index);
           state.sessionDetailMap.value.set(loadedId, detail);
+          await persistInterruptedGenerationRepair(index, detail);
           logger.info("当前活跃会话详情加载完成", { sessionId: loadedId });
         }
       }

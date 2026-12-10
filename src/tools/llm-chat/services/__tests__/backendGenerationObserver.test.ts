@@ -228,6 +228,28 @@ it("reconnects after a transport error using the existing task identity", async 
   expect(ports.error).toHaveBeenCalledOnce();
   expect(client.cancel).not.toHaveBeenCalled();
 });
+it("retries a terminal snapshot until its session projection can be applied", async () => {
+  vi.useFakeTimers();
+  const { client, ports } = fixture();
+  client.read.mockResolvedValue(read("completed"));
+  const project = vi
+    .fn<() => Promise<void | false>>()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(undefined);
+  const observer = new BackendGenerationObserver(
+    client,
+    { ...ports, project },
+    10
+  );
+  owners.push(observer);
+  const task = observer.watch("run");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ports.settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(10);
+  expect((await task).status).toBe("completed");
+  expect(project).toHaveBeenCalledTimes(2);
+  expect(ports.settled).toHaveBeenCalledOnce();
+});
 it("shares observers across rediscovery and keeps cancellation separate from observed settlement", async () => {
   const { client, ports, observer } = fixture(),
     response = deferred<ChatGenerationRead>();

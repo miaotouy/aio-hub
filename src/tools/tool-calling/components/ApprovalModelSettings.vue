@@ -121,6 +121,16 @@ watch(
 const handleSaveDecisionChannel = async () => {
   if (await editor.flush()) customMessage.success("审批模型配置已保存");
 };
+defineExpose({
+  async flushSettings() {
+    if (!dirty.value && !hasPendingSave.value && !isDecisionChannelSaving.value)
+      return true;
+    const saved = await editor.flush();
+    if (!saved)
+      customMessage.error(saveError.value || "审批模型配置保存失败，请重试");
+    return saved;
+  },
+});
 const handleReload = async () => {
   try {
     if (dirty.value || hasPendingSave.value)
@@ -152,7 +162,8 @@ onBeforeUnmount(() => editor.stop());
   >
     <h4 class="approval-model-title">审批模型（全局）</h4>
     <p class="form-hint">
-      所有启用 AI 自动审批的智能体共用此配置，保存后立即生效。
+      所有启用 AI
+      自动审批的智能体共用此配置。可随智能体设置一起保存，保存后立即生效。
     </p>
     <el-form label-position="top" size="small" :disabled="isEditingDisabled">
       <el-form-item label="审批模型类型">

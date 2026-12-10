@@ -169,6 +169,14 @@ const expandedToolId = ref<string | null>(null);
 const advancedTools = ref(false);
 const showHelpDialog = ref(false);
 const activeToolPage = ref<"tools" | "approval">("tools");
+const approvalModelSettings = ref<InstanceType<
+  typeof ApprovalModelSettings
+> | null>(null);
+defineExpose({
+  async flushSettings() {
+    return (await approvalModelSettings.value?.flushSettings()) ?? true;
+  },
+});
 
 const ensureConfig = () => {
   if (!editForm) return;
@@ -842,6 +850,7 @@ const pasteAllToolSettings = async () => {
             </div>
             <template v-if="arbitrationEnabled">
               <ApprovalModelSettings
+                ref="approvalModelSettings"
                 @engine-change="approvalEngine = $event"
                 @channel-change="approvalChannel = $event"
               />

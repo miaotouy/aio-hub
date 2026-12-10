@@ -304,6 +304,7 @@ const agentListVisible = ref(false);
 const isSwitching = ref(false);
 const activeTab = ref("basic");
 const isSaving = ref(false);
+const agentEditor = ref<InstanceType<typeof AgentEditor> | null>(null);
 
 // 切换编辑的智能体
 const switchToAgent = async (targetAgent: ChatAgent) => {
@@ -421,6 +422,8 @@ const handleSave = async (
   const savingFormRequestId = loadFormRequestId;
   isSaving.value = true;
   try {
+    if (!(await agentEditor.value?.flushSettings())) return false;
+    if (savingFormRequestId !== loadFormRequestId) return false;
     await props.saveAgent(
       {
         repositoryRevision: editForm.repositoryRevision ?? undefined,
@@ -523,6 +526,7 @@ const handleSave = async (
       >
     </div>
     <AgentEditor
+      ref="agentEditor"
       :modelValue="editForm"
       @update:modelValue="Object.assign(editForm, $event)"
       v-model:active-tab="activeTab"

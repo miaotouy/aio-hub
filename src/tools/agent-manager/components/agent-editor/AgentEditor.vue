@@ -131,6 +131,7 @@ watch(activeTab, (tab) => visitedTabs.value.add(tab));
 const searchQuery = ref("");
 const highlightedItemId = ref("");
 const parameterSections = ref<InstanceType<typeof ModelConfigSection>[]>([]);
+const toolCallingSections = ref<InstanceType<typeof ToolCallingSection>[]>([]);
 const { currentModel, currentProviderType } = useAgentModelContext(
   () => props.modelValue
 );
@@ -278,6 +279,12 @@ onMounted(applyInitialLocation);
 watch(() => [props.initialTab, props.initialSection], applyInitialLocation);
 
 defineExpose({
+  async flushSettings() {
+    for (const section of toolCallingSections.value) {
+      if (!(await section.flushSettings())) return false;
+    }
+    return true;
+  },
   userProfileDialogVisible,
   worldbookManagerVisible,
   assetsDialogVisible,
@@ -363,7 +370,10 @@ defineExpose({
           <RecallSection v-else-if="tab === 'recall'" />
           <KnowledgeLibrarySection v-else-if="tab === 'knowledge'" />
           <SkillSection v-else-if="tab === 'skills'" />
-          <ToolCallingSection v-else-if="tab === 'tool-calling'" />
+          <ToolCallingSection
+            v-else-if="tab === 'tool-calling'"
+            ref="toolCallingSections"
+          />
           <EnvironmentSection v-else-if="tab === 'environment-enhancement'" />
           <OutputDisplaySection v-else-if="tab === 'output'" />
           <component

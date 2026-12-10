@@ -16,6 +16,7 @@ import {
 } from "@/services/decision-arbiter/types";
 import { LLM_APPROVAL_MODEL_CAPABILITIES } from "@/services/decision-arbiter/llmApproval";
 import ApprovalModelSettings from "../components/ApprovalModelSettings.vue";
+import { customMessage } from "@/utils/customMessage";
 
 const config = vi.hoisted(() => ({
   load: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("@/platform/native/events", () => ({
   }),
 }));
 vi.mock("@/utils/customMessage", () => ({
-  customMessage: { success: vi.fn() },
+  customMessage: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: vi.fn(), handle: vi.fn() }),
@@ -145,7 +146,7 @@ describe("ApprovalModelSettings", () => {
     await wrapper
       .get("textarea")
       .setValue("Only read files inside the workspace.");
-    await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
+    expect(await wrapper.vm.flushSettings()).toBe(true);
     await flushPromises();
     expect(config.save).toHaveBeenCalledExactlyOnceWith({
       operationId: expect.any(String),
@@ -236,7 +237,8 @@ it("retries an uncertain save with the original identity and keeps the selected 
     .vm.$emit("update:modelValue", "review:chosen");
   await flushPromises();
   config.save.mockRejectedValueOnce(Error("reply lost"));
-  await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
+  expect(await wrapper.vm.flushSettings()).toBe(false);
+  expect(customMessage.error).toHaveBeenCalledWith("reply lost");
   await flushPromises();
   const original = structuredClone(config.save.mock.calls[0][0]);
   expect(wrapper.findComponent(modelSelector).props("modelValue")).toBe(

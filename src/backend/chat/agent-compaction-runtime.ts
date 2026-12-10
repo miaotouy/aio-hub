@@ -466,7 +466,6 @@ export function createAgentCompactionRuntime({
           ? limit
           : Math.floor(limit * 0.85)
       );
-      const soft = Math.min(Math.floor(hard * 0.8), Math.floor(limit * 0.65));
       context.sharedData.set("compactionBudget", {
         limit,
         tokens: usage.tokens,
@@ -483,7 +482,7 @@ export function createAgentCompactionRuntime({
         (config.triggerMode === "count" || config.triggerMode === "both") &&
         count > (config.countThreshold ?? 50) &&
         count >= (config.minHistoryCount ?? 15);
-      if (usage.tokens < hard && !params.forceCompaction) {
+      if (usage.tokens < limit && !params.forceCompaction) {
         // Mixed native turns are owned locally. Hosted VCP receipts can omit server evidence,
         // so those paths retain the complete-batch interruption and summary flow.
         const localTurn =
@@ -496,11 +495,11 @@ export function createAgentCompactionRuntime({
             ));
         if (
           localTurn &&
-          (usage.tokens >= soft ||
+          (usage.tokens >= hard ||
             (countTriggered && usage.tokens >= retryAtTokens))
         )
           startCandidate(params, context, usage.tokens);
-        return;
+        if (localTurn || usage.tokens < hard) return;
       }
       if (await claimUserHandoff()) throw new CompactionUserHandoff();
       params.abortController.signal.throwIfAborted();

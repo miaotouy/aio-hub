@@ -216,7 +216,7 @@ it("reuses the prepared prefix for an internal summary and commits before reques
   const state = fixture();
   await expect(
     state.runtime.beforeLimit(state.params)(state.context, {
-      tokens: 8600,
+      tokens: 10000,
       limit: 10000,
     })
   ).rejects.toBeInstanceOf(ContextCompacted);
@@ -309,7 +309,7 @@ it.each(["empty", "truncated", "tools", "cancelled", "save-failed"])(
       state.persist.mockRejectedValueOnce(new Error("disk unavailable"));
     await expect(
       state.runtime.beforeLimit(state.params)(state.context, {
-        tokens: 8600,
+        tokens: 10000,
         limit: 10000,
       })
     ).rejects.toThrow();
@@ -366,7 +366,7 @@ it.each(["virtual", "text-file", "image", "tool-media"] as const)(
     }
     await expect(
       state.runtime.beforeLimit(state.params)(state.context, {
-        tokens: 8600,
+        tokens: 10000,
         limit: 10000,
       })
     ).rejects.toBeInstanceOf(ContextCompacted);
@@ -394,7 +394,7 @@ it("gives new user input priority and bounds capacity recovery", async () => {
   state.claimUserHandoff.mockResolvedValueOnce(true);
   await expect(
     state.runtime.beforeLimit(state.params)(state.context, {
-      tokens: 8600,
+      tokens: 10000,
       limit: 10000,
     })
   ).rejects.toBeInstanceOf(CompactionUserHandoff);
@@ -402,7 +402,7 @@ it("gives new user input priority and bounds capacity recovery", async () => {
     state.runtime.beforeLimit({
       ...state.params,
       automaticCompactionAttempted: true,
-    })(state.context, { tokens: 8600, limit: 10000 })
+    })(state.context, { tokens: 10000, limit: 10000 })
   ).rejects.toThrow("整理后");
   expect(state.sendSummary).not.toHaveBeenCalled();
 });
@@ -417,7 +417,7 @@ it("waits at capacity, adopts the actual checkpoint and allows one recovery for 
       })
   );
   const check = state.runtime.beforeLimit(state.params);
-  await check(state.context, { tokens: 7000, limit: 10000 });
+  await check(state.context, { tokens: 8500, limit: 10000 });
   await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
   const tail: ChatMessageNode = {
     ...structuredClone(state.session.nodes.result),
@@ -431,7 +431,7 @@ it("waits at capacity, adopts the actual checkpoint and allows one recovery for 
   state.session.nodes.answer.parentId = tail.id;
   state.params.currentPathToUserNode.push(tail);
   let settled = false;
-  const waiting = check(state.context, { tokens: 8600, limit: 10000 })
+  const waiting = check(state.context, { tokens: 10000, limit: 10000 })
     .catch((error) => error as ContextCompacted)
     .finally(() => {
       settled = true;
@@ -464,27 +464,27 @@ it("waits at capacity, adopts the actual checkpoint and allows one recovery for 
       sourceId: node.id,
     }));
   await expect(
-    check(state.context, { tokens: 8600, limit: 10000 })
+    check(state.context, { tokens: 10000, limit: 10000 })
   ).rejects.toMatchObject({ recoveryAttempted: true });
   expect(state.sendSummary).toHaveBeenCalledTimes(2);
   state.params.automaticCompactionAttempted = true;
   await expect(
-    check(state.context, { tokens: 8600, limit: 10000 })
+    check(state.context, { tokens: 10000, limit: 10000 })
   ).rejects.toThrow("整理后");
   expect(state.sendSummary).toHaveBeenCalledTimes(2);
 });
 
 it.each([
-  { nativeTools: false, config: {}, tokens: 7000 },
-  { nativeTools: true, config: {}, tokens: 7000 },
-  { nativeTools: false, config: { tokenThreshold: 4000 }, tokens: 3900 },
+  { nativeTools: false, config: {}, tokens: 8500 },
+  { nativeTools: true, config: {}, tokens: 8500 },
+  { nativeTools: false, config: { tokenThreshold: 4000 }, tokens: 4000 },
   {
     nativeTools: false,
     config: {
       tokenThresholdMode: "percentage" as const,
       tokenThresholdPercent: 40,
     },
-    tokens: 3900,
+    tokens: 4000,
   },
 ])(
   "continues ordinary turns while a background summary is pending: %j",
@@ -503,7 +503,7 @@ it.each([
         })
     );
     const check = state.runtime.beforeLimit(state.params);
-    await check(state.context, { tokens: tokens / 2, limit: 10000 });
+    await check(state.context, { tokens: tokens - 1, limit: 10000 });
     expect(state.sendSummary).not.toHaveBeenCalled();
     await check(state.context, { tokens, limit: 10000 });
     await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());
@@ -553,7 +553,7 @@ it.each(["expanded", "edited", "finished", "handoff"] as const)(
       });
     });
     await state.runtime.beforeLimit(state.params)(state.context, {
-      tokens: 7000,
+      tokens: 8500,
       limit: 10000,
     });
     await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledOnce());

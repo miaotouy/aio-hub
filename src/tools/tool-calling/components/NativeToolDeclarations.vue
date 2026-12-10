@@ -199,7 +199,7 @@ watch(query, (value) => {
   padding: 7px;
   border-radius: 7px;
   color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
 }
 .method-count {
   border: 1px solid var(--el-border-color-light);

@@ -1247,7 +1247,7 @@ const pasteAllToolSettings = async () => {
   gap: 12px;
   padding: 10px 12px;
   color: var(--el-text-color-regular);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   border-bottom: var(--border-width) solid var(--border-color);
   font-size: 12px;
 }

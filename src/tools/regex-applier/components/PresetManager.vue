@@ -1360,16 +1360,24 @@ function escapeRegex(str: string): string {
 }
 
 .preview-output :deep(mark.highlight-match) {
-  background-color: #ffd700;
-  color: #000;
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 25%,
+    transparent
+  );
+  color: var(--text-color);
   padding: 2px 4px;
   border-radius: 2px;
   font-weight: 500;
 }
 
 .preview-output :deep(mark.highlight-replacement) {
-  background-color: #90ee90;
-  color: #000;
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 25%,
+    transparent
+  );
+  color: var(--text-color);
   padding: 2px 4px;
   border-radius: 2px;
   font-weight: 500;

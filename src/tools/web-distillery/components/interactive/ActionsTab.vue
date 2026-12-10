@@ -553,7 +553,7 @@ const runTest = async () => {
 
 .ghost-step {
   opacity: 0.5;
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
   border: 1px dashed var(--el-color-primary);
 }
 

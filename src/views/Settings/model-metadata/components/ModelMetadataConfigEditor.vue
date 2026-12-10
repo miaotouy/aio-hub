@@ -586,9 +586,10 @@ function getDisplayIconPath(iconPath: string): string {
 
 .json-error {
   padding: 8px;
-  background: #fff2f0;
-  border-top: 1px solid #ffccc7;
-  color: #ff4d4f;
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--el-color-danger) 30%, transparent);
+  color: var(--el-color-danger);
   font-size: 12px;
 }
 

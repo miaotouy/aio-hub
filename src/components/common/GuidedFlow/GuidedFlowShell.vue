@@ -316,7 +316,7 @@ h2 {
 .flow-error {
   border: 1px solid var(--el-color-danger-light-5);
   border-radius: 8px;
-  background: var(--el-color-danger-light-9);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
   color: var(--el-color-danger);
   padding: 10px 12px;
   font-size: 13px;

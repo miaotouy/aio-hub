@@ -959,18 +959,26 @@ watch(
 
 /* 颜色 */
 .is-added {
-  background-color: var(--el-color-success-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
 }
 .is-added .line-number {
-  background-color: var(--el-color-success-light-8);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 18%,
+    transparent
+  );
   color: var(--el-color-success-dark-2);
 }
 
 .is-removed {
-  background-color: var(--el-color-danger-light-9);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
 }
 .is-removed .line-number {
-  background-color: var(--el-color-danger-light-8);
+  background-color: color-mix(in srgb, var(--el-color-danger) 18%, transparent);
   color: var(--el-color-danger-dark-2);
 }
 
@@ -980,12 +988,16 @@ watch(
 
 /* 词级高亮 */
 .word-added {
-  background-color: var(--el-color-success-light-5);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 30%,
+    transparent
+  );
   border-radius: 2px;
 }
 
 .word-removed {
-  background-color: var(--el-color-danger-light-5);
+  background-color: color-mix(in srgb, var(--el-color-danger) 30%, transparent);
   text-decoration: line-through;
   border-radius: 2px;
 }

@@ -724,7 +724,7 @@ onUnmounted(() => {
 .task-approval {
   margin: 16px 0;
   padding: 12px;
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
 }

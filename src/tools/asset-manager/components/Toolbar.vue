@@ -460,7 +460,11 @@ const handleRebuildIndex = () => {
 }
 :deep(.el-dropdown-menu__item.warning-item:hover),
 :deep(.el-dropdown-menu__item.warning-item:focus) {
-  background-color: var(--el-color-warning-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  );
   color: var(--el-color-warning);
 }
 .el-button {

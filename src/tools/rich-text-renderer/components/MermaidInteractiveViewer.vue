@@ -804,7 +804,11 @@ onBeforeUnmount(() => {
 }
 
 .tool-btn.active {
-  background-color: var(--el-color-success-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
   color: var(--el-color-success);
   border-color: var(--el-color-success-light-7);
 }
@@ -887,10 +891,10 @@ onBeforeUnmount(() => {
 .mermaid-error {
   max-width: 600px;
   padding: 24px;
-  background-color: var(--el-color-error-light-9);
-  border: 1px solid var(--el-color-error-light-7);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 30%, transparent);
   border-radius: 8px;
-  color: var(--el-color-error);
+  color: var(--el-color-danger);
 }
 
 .error-icon {

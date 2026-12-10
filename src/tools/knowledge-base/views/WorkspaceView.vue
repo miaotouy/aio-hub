@@ -1423,7 +1423,7 @@ function formatDate(timestamp: number) {
 .document-row.active,
 .result-row.active {
   color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
 }
 
 .library-copy,
@@ -1580,7 +1580,7 @@ function formatDate(timestamp: number) {
   padding: 6px 14px 6px 18px;
   color: var(--el-color-warning-dark-2);
   font-size: 12px;
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
 }
 
 .import-warning span {
@@ -1633,12 +1633,12 @@ function formatDate(timestamp: number) {
 
 .format-state.is-verified {
   color: var(--el-color-success-dark-2);
-  background: var(--el-color-success-light-9);
+  background: color-mix(in srgb, var(--el-color-success) 12%, transparent);
 }
 
 .format-state.is-experimental {
   color: var(--el-color-warning-dark-2);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
 }
 
 .format-state.is-unsupported {
@@ -1866,7 +1866,7 @@ function formatDate(timestamp: number) {
   padding: 8px 18px;
   color: var(--el-color-danger);
   font-size: 12px;
-  background: var(--el-color-danger-light-9);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
 }
 
 .knowledge-empty-drop {
@@ -1951,7 +1951,7 @@ function formatDate(timestamp: number) {
 .comparison-runs button:hover,
 .comparison-runs button.active {
   color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
 }
 
 .comparison-runs strong,
@@ -1978,7 +1978,7 @@ function formatDate(timestamp: number) {
   border-bottom: 1px solid var(--el-border-color-lighter);
   color: var(--el-text-color-secondary);
   font-size: 12px;
-  background: var(--el-color-info-light-9);
+  background: color-mix(in srgb, var(--el-color-info) 12%, transparent);
 }
 
 .result-row {

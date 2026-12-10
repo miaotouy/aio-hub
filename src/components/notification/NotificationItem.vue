@@ -260,7 +260,7 @@ const displaySummary = computed(() => {
 }
 
 .delete-btn:hover {
-  background-color: var(--el-color-danger-light-9);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
   color: var(--el-color-danger);
 }
 

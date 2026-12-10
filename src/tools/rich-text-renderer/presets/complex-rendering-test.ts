@@ -49,7 +49,7 @@ export const complexRenderingTestPreset: RenderPreset = {
       </div>
     </div>
     <div style="text-align: right;">
-      <div style="background: var(--el-color-success-light-9); color: var(--el-color-success); padding: 4px 12px; border-radius: 100px; font-size: 0.85em; border: 1px solid var(--el-color-success-light-5); display: flex; align-items: center; gap: 6px;">
+      <div style="background: color-mix(in srgb, var(--el-color-success) 12%, transparent); color: var(--el-color-success); padding: 4px 12px; border-radius: 100px; font-size: 0.85em; border: 1px solid var(--el-color-success-light-5); display: flex; align-items: center; gap: 6px;">
         <span style="display: inline-block; width: 8px; height: 8px; background: var(--el-color-success); border-radius: 50%; box-shadow: 0 0 8px var(--el-color-success);"></span>
         SYSTEM ONLINE
       </div>

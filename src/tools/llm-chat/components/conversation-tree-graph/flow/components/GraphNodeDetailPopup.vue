@@ -466,7 +466,7 @@ const chatMessageProps = computed(() => {
 }
 
 .close-btn:hover {
-  background-color: var(--el-color-info-light-7);
+  background-color: color-mix(in srgb, var(--el-color-info) 22%, transparent);
   color: var(--el-text-color-primary);
 }
 

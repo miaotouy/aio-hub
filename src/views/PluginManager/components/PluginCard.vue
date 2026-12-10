@@ -258,8 +258,9 @@ const pluginTypeInfo = computed(() => {
 
 .plugin-card.selected {
   border-color: var(--primary-color);
-  background-color: var(--primary-color-light-9);
-  box-shadow: inset 0 2px 12px rgba(64, 158, 255, 0.15);
+  background-color: color-mix(in srgb, var(--primary-color) 12%, transparent);
+  box-shadow: inset 0 2px 12px
+    color-mix(in srgb, var(--primary-color) 15%, transparent);
 }
 
 .plugin-left {

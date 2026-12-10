@@ -507,7 +507,7 @@ li {
 
 /* 推荐引导框 */
 .recommendation-box {
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   border: 1px solid var(--el-color-warning-light-5);
   border-radius: 8px;
   padding: 16px;
@@ -588,7 +588,7 @@ li {
 }
 
 .concept-tag.warning {
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   color: var(--el-color-warning);
 }
 

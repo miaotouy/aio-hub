@@ -433,7 +433,7 @@ const stDisplayData = computed(() => {
 }
 
 .creator-notes {
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   border-color: var(--el-color-warning-light-8);
 }
 

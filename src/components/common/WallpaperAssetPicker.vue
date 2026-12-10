@@ -313,7 +313,7 @@ async function submit() {
 }
 .picker-item.selected {
   border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
 }
 .picker-item:disabled {
   opacity: 0.5;

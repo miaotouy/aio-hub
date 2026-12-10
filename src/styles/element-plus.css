@@ -370,60 +370,108 @@
   --el-button-text-color: var(--text-color-light);
 }
 
-/* el-message 样式修复 - 确保亮色模式下文字清晰 */
+/* 消息提示在深浅主题下使用透明语义染色 */
 .el-message--success {
-  --el-message-bg-color: #f0f9eb;
+  --el-message-bg-color: color-mix(
+    in srgb,
+    var(--el-color-success) 15%,
+    transparent
+  );
+  --el-message-border-color: color-mix(
+    in srgb,
+    var(--el-color-success) 40%,
+    transparent
+  );
   --el-message-text-color: var(--el-color-success);
   --el-message-close-color: var(--el-color-success);
 }
 
 .el-message--warning {
-  --el-message-bg-color: #fdf6ec;
+  --el-message-bg-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 15%,
+    transparent
+  );
+  --el-message-border-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 40%,
+    transparent
+  );
   --el-message-text-color: var(--el-color-warning);
   --el-message-close-color: var(--el-color-warning);
 }
 
 .el-message--error {
-  --el-message-bg-color: #fef0f0;
+  --el-message-bg-color: color-mix(
+    in srgb,
+    var(--el-color-danger) 15%,
+    transparent
+  );
+  --el-message-border-color: color-mix(
+    in srgb,
+    var(--el-color-danger) 40%,
+    transparent
+  );
   --el-message-text-color: var(--el-color-danger);
   --el-message-close-color: var(--el-color-danger);
 }
 
 .el-message--info {
-  --el-message-bg-color: #f4f4f5;
+  --el-message-bg-color: color-mix(
+    in srgb,
+    var(--el-color-info) 15%,
+    transparent
+  );
+  --el-message-border-color: color-mix(
+    in srgb,
+    var(--el-color-info) 40%,
+    transparent
+  );
   --el-message-text-color: var(--el-color-info);
   --el-message-close-color: var(--el-color-info);
 }
 
-/* 覆盖 el-tag 的样式 - 确保浅色主题下对比度足够 */
+/* 浅色标签保留语义染色并透出所在表面 */
 .el-tag.el-tag--light.el-tag--primary {
-  background-color: var(--el-color-primary-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 12%,
+    transparent
+  );
   color: var(--el-color-primary);
-  border-color: var(--el-color-primary-light-7);
+  border-color: color-mix(in srgb, var(--el-color-primary) 30%, transparent);
 }
 
 .el-tag.el-tag--light.el-tag--success {
-  background-color: var(--el-color-success-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
   color: var(--el-color-success);
-  border-color: var(--el-color-success-light-7);
+  border-color: color-mix(in srgb, var(--el-color-success) 30%, transparent);
 }
 
 .el-tag.el-tag--light.el-tag--warning {
-  background-color: var(--el-color-warning-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  );
   color: var(--el-color-warning);
-  border-color: var(--el-color-warning-light-7);
+  border-color: color-mix(in srgb, var(--el-color-warning) 30%, transparent);
 }
 
 .el-tag.el-tag--light.el-tag--danger {
-  background-color: var(--el-color-danger-light-9);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
   color: var(--el-color-danger);
-  border-color: var(--el-color-danger-light-7);
+  border-color: color-mix(in srgb, var(--el-color-danger) 30%, transparent);
 }
 
 .el-tag.el-tag--light.el-tag--info {
-  background-color: var(--el-color-info-light-9);
+  background-color: color-mix(in srgb, var(--el-color-info) 12%, transparent);
   color: var(--el-color-info);
-  border-color: var(--el-color-info-light-7);
+  border-color: color-mix(in srgb, var(--el-color-info) 30%, transparent);
 }
 
 /* 修复 el-dropdown 悬停时的样式 - 使用半透明背景,亮色模式下文字保持主题色 */
@@ -646,6 +694,47 @@ body.el-popup-parent--hidden {
 /* Element Plus el-tag 通用样式 */
 .el-tag {
   border-color: transparent;
+}
+
+/* 浅色提示栏在深浅主题下使用透明语义染色 */
+.el-alert--primary.is-light {
+  --el-alert-bg-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 15%,
+    transparent
+  );
+}
+
+.el-alert--success.is-light {
+  --el-alert-bg-color: color-mix(
+    in srgb,
+    var(--el-color-success) 15%,
+    transparent
+  );
+}
+
+.el-alert--warning.is-light {
+  --el-alert-bg-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 15%,
+    transparent
+  );
+}
+
+.el-alert--error.is-light {
+  --el-alert-bg-color: color-mix(
+    in srgb,
+    var(--el-color-danger) 15%,
+    transparent
+  );
+}
+
+.el-alert--info.is-light {
+  --el-alert-bg-color: color-mix(
+    in srgb,
+    var(--el-color-info) 15%,
+    transparent
+  );
 }
 
 /* Element Plus el-alert 关闭按钮通用样式 */

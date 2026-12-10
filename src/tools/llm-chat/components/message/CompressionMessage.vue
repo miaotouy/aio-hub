@@ -561,17 +561,29 @@ defineExpose({
 }
 
 .role-badge.system {
-  background-color: var(--warning-color-light-opacity);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  );
   color: var(--warning-color);
 }
 
 .role-badge.user {
-  background-color: var(--primary-color-light-opacity);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 12%,
+    transparent
+  );
   color: var(--primary-color);
 }
 
 .role-badge.assistant {
-  background-color: var(--success-color-light-opacity);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
   color: var(--success-color);
 }
 
@@ -580,7 +592,11 @@ defineExpose({
   font-weight: 600;
   padding: 2px 6px;
   border-radius: 4px;
-  background-color: var(--primary-color-light-opacity);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 12%,
+    transparent
+  );
   color: var(--primary-color);
 }
 
@@ -618,20 +634,24 @@ defineExpose({
 }
 
 .action-btn.success:hover {
-  background-color: var(--success-color-light-opacity);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
 }
 
 .action-btn.danger {
-  color: var(--danger-color);
+  color: var(--el-color-danger);
 }
 
 .action-btn.danger:hover {
-  background-color: var(--danger-color-light-opacity);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
 }
 
 .action-btn.danger-hover:hover {
-  background-color: var(--danger-color-light-opacity);
-  color: var(--danger-color);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  color: var(--el-color-danger);
 }
 
 .text-primary {
@@ -657,7 +677,8 @@ defineExpose({
 
 .edit-input :deep(.el-textarea__inner:focus) {
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 1px var(--primary-color-light-opacity);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--el-color-primary) 30%, transparent);
 }
 
 .stat-item {

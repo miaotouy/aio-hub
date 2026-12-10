@@ -300,7 +300,7 @@ const handleClose = () => {
 }
 
 .step-badge {
-  background: var(--el-color-primary-light-8);
+  background: color-mix(in srgb, var(--el-color-primary) 18%, transparent);
   color: var(--el-color-primary);
   width: 18px;
   height: 18px;

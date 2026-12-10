@@ -546,7 +546,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .highlight {
-  background: var(--el-color-warning-light-7);
+  background: color-mix(in srgb, var(--el-color-warning) 22%, transparent);
   color: var(--el-color-warning);
   font-weight: bold;
   padding: 0 2px;

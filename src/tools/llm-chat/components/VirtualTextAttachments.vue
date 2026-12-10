@@ -512,7 +512,7 @@ defineExpose({ openNew: () => open() });
 }
 .text-remove:hover {
   color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
 }
 .text-attachment-editor {
   display: flex;

@@ -213,7 +213,7 @@ tfoot {
   border-radius: 4px;
 }
 .position .leading {
-  background: var(--el-color-primary-light-9);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
   color: var(--el-color-primary);
   font-weight: 650;
 }

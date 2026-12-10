@@ -1494,17 +1494,17 @@ onUnmounted(() => {
 
 .bar-token-tag.estimated {
   color: var(--el-color-warning);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
 }
 
 .bar-token-tag.error {
   color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
 }
 
 .bar-token-tag.warning {
   color: var(--el-color-warning);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
 }
 
 .spinner-small {

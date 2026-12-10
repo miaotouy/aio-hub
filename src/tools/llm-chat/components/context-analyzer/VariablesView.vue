@@ -152,7 +152,7 @@ const variables = computed(() => {
   gap: 8px;
   margin-top: 16px;
   padding: 12px;
-  background: var(--el-color-info-light-9);
+  background: color-mix(in srgb, var(--el-color-info) 12%, transparent);
   border-radius: 8px;
   color: var(--el-text-color-secondary);
   font-size: 13px;

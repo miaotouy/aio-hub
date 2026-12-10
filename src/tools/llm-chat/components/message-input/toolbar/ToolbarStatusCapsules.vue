@@ -435,7 +435,11 @@ const unbindCanvas = () => {
 }
 
 .continuation-model {
-  background: var(--el-color-warning-light-9) !important;
+  background: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  ) !important;
   color: var(--el-color-warning) !important;
 }
 

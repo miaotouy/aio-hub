@@ -84,7 +84,7 @@ html.dark {
 - **`--primary-color`**: 主色调。
 - **`--primary-color-rgb` / `--el-color-primary-rgb`**: 同步生成的主色 RGB 通道值，供透明背景、边框和阴影使用。
 - **`--el-color-primary`**: Element Plus 主色。
-- **`--el-color-primary-light-[1-9]`**: 自动生成的主色变体；深色模式下这些色阶会变暗，适合弱化背景。卡片和列表项的悬停边框使用 `--el-color-primary`，保证主题色清晰可见。
+- **`--el-color-primary-light-[1-9]`**: 自动生成的主色变体；深色模式下这些色阶会变暗，颜色始终不透明。装饰性背景使用下文的透明染色写法；卡片和列表项的悬停边框使用 `--el-color-primary`。
 
 ## 4. 扩展指南
 
@@ -100,7 +100,7 @@ html.dark {
 
 ```css
 .my-component {
-  background-color: var(--bg-color); /* ✅ 正确 */
+  background-color: var(--card-bg); /* 跟随卡片透明度与颜色叠加 */
   color: var(--text-color); /* ✅ 正确 */
   border: 1px solid #ccc; /* ❌ 错误：在深色模式下会太亮 */
   border: var(--border-width) solid var(--border-color); /* ✅ 正确 */
@@ -179,10 +179,13 @@ html.dark {
 
 为了让自定义组件能够正确响应外观系统的设置，开发时应遵循 `src/styles/theme-appearance.css` 中定义的规范：
 
-- **背景**: 使用 `--card-bg`, `--sidebar-bg` 等语义化背景变量，而不是自己构造 `rgba()`。
+- **容器背景**: 按用途使用 `--card-bg`、`--input-bg`、`--sidebar-bg`、`--container-bg`，让表面跟随外观透明度和颜色叠加。
+- **图标底色、选中和悬停染色**: 使用 `color-mix(in srgb, var(--el-color-primary) 12%, transparent)`；已有主题 RGB 通道的场景也可使用 `rgba(var(--el-color-primary-rgb), 0.12)`。语义状态色沿用同样的透明混合方式。`--el-color-*-light-*` 只调整颜色明暗，直接铺作装饰背景会形成实色块；主题变量的选择需同时考虑颜色和透明度。主操作按钮、颜色样本等需要实色的内容按其用途保留。
 - **模糊**: 常规毛玻璃组件使用 `backdrop-filter: blur(var(--ui-blur));`；聊天消息背景使用专用的 `--chat-message-bg-blur`，以响应消息模糊系数。
 - **边框**: 边框颜色应使用 `var(--border-color)`，其透明度会受 `--border-opacity` 的影响。
 - **主窗口外框**: 标题栏和侧栏共用 `MainLayout.vue` 中的背景层，由该层承载 `--sidebar-bg` 和 UI 模糊。蒙版露出主工作区，并与内容裁切共用 `--workspace-corner-radius` 左上圆角；侧栏宽度和蒙版位置同步过渡。分离窗口的标题栏继续独立绘制背景与模糊。
+
+新增背景样式需在真实窗口检查浅色、深色和低透明度外观；展开区、悬停与选中态一起查看。类型检查和构建负责发现代码及打包问题，透明质感由实际界面走查确认。
 
 通过这种方式，所有UI元素都能与用户的个性化设置保持一致，提供统一且高度可定制的视觉体验。
 

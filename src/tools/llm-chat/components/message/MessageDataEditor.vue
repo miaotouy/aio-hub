@@ -264,9 +264,9 @@ const handleClose = () => {
 
 .error-message {
   padding: 10px;
-  background-color: var(--el-color-error-light-9);
-  color: var(--el-color-error);
-  border: 1px solid var(--el-color-error-light-5);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  color: var(--el-color-danger);
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 30%, transparent);
   border-radius: 4px;
   font-size: 14px;
 }

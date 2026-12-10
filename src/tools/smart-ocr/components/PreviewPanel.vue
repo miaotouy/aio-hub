@@ -792,7 +792,7 @@ onUnmounted(cleanupPasteListener);
 }
 
 .preview-body.body-dragging {
-  background-color: var(--el-color-primary-light-10);
+  background-color: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
 }
 
 .preview-body.body-dragging::after {
@@ -915,7 +915,7 @@ onUnmounted(cleanupPasteListener);
 
 .add-image-btn:hover {
   border-color: var(--el-color-primary);
-  background-color: var(--el-color-primary-light-11);
+  background-color: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
 }
 
 .add-image-btn span {

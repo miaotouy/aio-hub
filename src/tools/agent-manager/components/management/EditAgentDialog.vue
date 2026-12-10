@@ -595,7 +595,7 @@ const handleSave = async (
   gap: 12px;
   padding: 10px 16px;
   color: var(--el-color-warning);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
   border-bottom: 1px solid var(--border-color);
 }
 .dialog-footer {

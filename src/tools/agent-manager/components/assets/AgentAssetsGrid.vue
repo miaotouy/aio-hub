@@ -286,12 +286,20 @@ const formatSize = (bytes?: number) => {
 }
 
 .generic-preview.video {
-  background-color: #f0f9eb;
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
   color: var(--el-color-success);
 }
 
 .generic-preview.audio {
-  background-color: #fdf6ec;
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  );
   color: var(--el-color-warning);
 }
 

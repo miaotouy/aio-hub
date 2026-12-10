@@ -1008,7 +1008,11 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: none;
   border-radius: 6px;
-  background-color: var(--el-color-success-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 12%,
+    transparent
+  );
   color: var(--el-color-success);
   font-size: 12px;
   font-weight: 500;
@@ -1018,17 +1022,29 @@ onBeforeUnmount(() => {
 }
 
 .fix-indicator:hover {
-  background-color: var(--el-color-success-light-8);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-success) 18%,
+    transparent
+  );
   transform: translateY(-1px);
 }
 
 .fix-indicator.showing-original {
-  background-color: var(--el-color-warning-light-9);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 12%,
+    transparent
+  );
   color: var(--el-color-warning);
 }
 
 .fix-indicator.showing-original:hover {
-  background-color: var(--el-color-warning-light-8);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-warning) 18%,
+    transparent
+  );
 }
 
 .header-actions {
@@ -1133,10 +1149,10 @@ onBeforeUnmount(() => {
 .mermaid-error {
   width: 100%;
   padding: 16px;
-  background-color: var(--el-color-error-light-9);
-  border: 1px solid var(--el-color-error-light-7);
+  background-color: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 30%, transparent);
   border-radius: 6px;
-  color: var(--el-color-error);
+  color: var(--el-color-danger);
 }
 
 .error-title {

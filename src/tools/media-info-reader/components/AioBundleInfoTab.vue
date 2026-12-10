@@ -602,15 +602,15 @@ const formatInjection = (strategy: any) => {
 }
 
 .role-badge.system {
-  background: var(--el-color-danger-light-8);
+  background: color-mix(in srgb, var(--el-color-danger) 18%, transparent);
   color: var(--el-color-danger);
 }
 .role-badge.user {
-  background: var(--el-color-info-light-8);
+  background: color-mix(in srgb, var(--el-color-info) 18%, transparent);
   color: var(--el-color-info);
 }
 .role-badge.assistant {
-  background: var(--el-color-success-light-8);
+  background: color-mix(in srgb, var(--el-color-success) 18%, transparent);
   color: var(--el-color-success);
 }
 

@@ -465,7 +465,7 @@
 
 <script setup lang="ts">
 import { usePageOverlay } from "@/composables/usePageOverlay";
-import { getBrowserClipboard } from "@/platform/browser";
+import { copyTextToClipboard } from "../utils";
 
 import CreateTagDialog from "./CreateTagDialog.vue";
 import { ref, onMounted, watch, computed } from "vue";
@@ -551,14 +551,8 @@ const stashIncludeUntracked = ref(true);
 
 const isSubmitting = ref(false);
 
-const copyText = async (text: string, label = "内容") => {
-  try {
-    await getBrowserClipboard().writeText(text);
-    customMessage.success(`已复制 ${label}`);
-  } catch {
-    customMessage.error("复制失败");
-  }
-};
+const copyText = (text: string, label = "内容") =>
+  copyTextToClipboard(text, `已复制 ${label}`);
 
 onMounted(() => {
   if (currentRepoPath.value && currentRepoPath.value !== "__panorama__") {

@@ -76,20 +76,17 @@
 </template>
 
 <script setup lang="ts">
-import { getBrowserClipboard } from "@/platform/browser";
-
 import { computed, ref } from "vue";
 import { invoke } from "@/platform/native/core";
 import { Clock, Copy, ExternalLink } from "lucide-vue-next";
 import { Loading } from "@element-plus/icons-vue";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { customMessage } from "@/utils/customMessage";
 import { currentRepoPath } from "../composables/useGitCommitterState";
 import { errorHandler } from "../composables/useGitCommitterErrorHandler";
 import { loadCommitDetail } from "../composables/useCommitDetails";
 import { getRemoteInfo } from "../composables/useGitRemoteInfo";
-import type { RemoteInfo } from "../utils";
+import { copyTextToClipboard, type RemoteInfo } from "../utils";
 import type { CommitStats, GitCommitSummary } from "../types";
 
 const props = defineProps<{
@@ -166,14 +163,8 @@ const loadDetail = async () => {
   isLoading.value = false;
 };
 
-const copyHash = async () => {
-  try {
-    await getBrowserClipboard().writeText(props.commit.hash);
-    customMessage.success("已复制提交哈希");
-  } catch {
-    customMessage.error("复制失败");
-  }
-};
+const copyHash = () =>
+  copyTextToClipboard(props.commit.hash, "已复制提交哈希");
 
 const openRemote = async () => {
   const info = remoteInfo.value;

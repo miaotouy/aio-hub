@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getBrowserClipboard } from "@/platform/browser";
+import { writeClipboardText } from "@/platform/modules/clipboard";
 import { getExtension } from "@/utils/fileTypeDetector";
 import { customMessage } from "@/utils/customMessage";
 import { hexToRgb } from "@/utils/themeColors";
@@ -602,7 +602,7 @@ export async function copyTextToClipboard(
   successTip = "已复制"
 ): Promise<void> {
   try {
-    await getBrowserClipboard().writeText(text);
+    await writeClipboardText(text);
     customMessage.success(successTip);
   } catch {
     customMessage.error("复制失败");

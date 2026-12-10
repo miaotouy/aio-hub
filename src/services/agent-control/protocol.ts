@@ -22,6 +22,7 @@ export interface ControlCommand {
   snapshotId?: string;
   ref?: string;
   css?: string;
+  scope?: string;
   text?: string;
   value?: string;
   key?: string;
@@ -29,6 +30,8 @@ export interface ControlCommand {
   deltaY?: number;
   deltaX?: number;
   limit?: number;
+  offset?: number;
+  timeoutMs?: number;
   tool?: string;
   method?: string;
   args?: Record<string, unknown>;

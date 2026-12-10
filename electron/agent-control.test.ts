@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { AgentControl } from "./agent-control";
-import { discover, send } from "../scripts/agent-control/cli";
+import { discover, main, send } from "../scripts/agent-control/cli";
 import type {
   ControlDelivery,
   ControlManifest,
@@ -26,6 +26,7 @@ async function fixture(devBuild = false) {
     await fs.rm(target, { recursive: true, force: true });
   });
   let control: AgentControl;
+  const delivered: ControlDelivery[] = [];
   control = new AgentControl(
     root,
     {
@@ -34,6 +35,7 @@ async function fixture(devBuild = false) {
       status: () => {},
       deliver: (window, _event, payload) => {
         const request = payload as ControlDelivery;
+        delivered.push(request);
         queueMicrotask(() =>
           control.reply(window, request.id, {
             ok: true,
@@ -50,7 +52,7 @@ async function fixture(devBuild = false) {
     JSON.parse(
       await fs.readFile(path.join(root, "control.json"), "utf8")
     ) as ControlManifest;
-  return { root, control, manifest };
+  return { root, control, manifest, delivered };
 }
 function raw(
   endpoint: string,
@@ -75,6 +77,47 @@ function raw(
   });
 }
 describe("production local control transport", () => {
+  it("forwards scoped observation pages and mouse commands from the CLI to the selected window", async () => {
+    const { root, control, delivered } = await fixture(true);
+    await control.initialize();
+    control.ready("tool");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (const op of ["observe", "hover", "contextmenu", "wait"]) {
+        const options =
+          op === "observe"
+            ? ["--limit", "20", "--offset", "40"]
+            : [
+                "--css",
+                "button",
+                ...(op === "wait" ? ["--timeout", "800"] : []),
+              ];
+        await main([
+          op,
+          "--data-dir",
+          root,
+          "--window",
+          "tool",
+          "--scope",
+          ".workspace",
+          ...options,
+        ]);
+        expect(delivered.at(-1)?.command).toEqual({
+          op,
+          scope: ".workspace",
+          ...(op === "observe"
+            ? { limit: 20, offset: 40 }
+            : { css: "button", ...(op === "wait" ? { timeoutMs: 800 } : {}) }),
+        });
+        expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+          ok: true,
+          result: { op, window: "tool" },
+        });
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
   it("only reads the selected PID's discovery descriptor", async () => {
     const { control, root, manifest } = await fixture(true);
     await control.initialize();

@@ -4,6 +4,18 @@ import { safeText, sensitiveSelector, redactText } from "./redact";
 const fail = (code: string, message: string): never => {
   throw Object.assign(new Error(message), { code });
 };
+const unique = (css: string, root: ParentNode = document): Element => {
+  let matches: NodeListOf<Element>;
+  try {
+    matches = root.querySelectorAll(css);
+  } catch {
+    return fail("INVALID_SELECTOR", "CSS 选择器无效。");
+  }
+  if (!matches.length) return fail("TARGET_NOT_FOUND", "未找到目标。");
+  if (matches.length !== 1)
+    return fail("TARGET_AMBIGUOUS", "目标需要唯一匹配，请细化 css。");
+  return matches[0];
+};
 const visible = (el: Element) => {
   const rect = el.getBoundingClientRect();
   const style = getComputedStyle(el);
@@ -77,17 +89,33 @@ export class ControlDom {
     { element: Element; name: string; role: string }
   >();
   private observedAt = 0;
+  private hovered?: Element;
   reset() {
     this.refs.clear();
     this.snapshotId = "";
+    this.hovered = undefined;
   }
-  observe(limit = 100) {
+  observe(limit = 100, offset = 0, scope?: string) {
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 500 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
+      return fail("INVALID_OBSERVATION", "观察分页参数无效。");
+    const root = scope ? unique(scope) : document;
+    if (root instanceof Element && root.closest("[data-control-ignore]"))
+      return fail("TARGET_PROTECTED", "该区域已排除界面控制。");
     this.snapshotId = crypto.randomUUID();
     this.observedAt = Date.now();
     this.refs.clear();
     const selector =
       'button,a[href],input:not([type="hidden"]),textarea,select,[role],[data-testid],[tabindex],[contenteditable="true"],.el-switch,.el-checkbox,.el-radio,.el-select';
-    const all = Array.from(document.querySelectorAll(selector)).filter(
+    const candidates = Array.from(root.querySelectorAll(selector));
+    if (root instanceof Element && root.matches(selector))
+      candidates.unshift(root);
+    const all = candidates.filter(
       (el) =>
         visible(el) &&
         !el.closest("[data-control-ignore]") &&
@@ -97,40 +125,45 @@ export class ControlDom {
           el.matches('input,[role="combobox"]')
         )
     );
-    const elements = all
-      .slice(0, Math.max(1, Math.min(500, limit)))
-      .map((el, index) => {
-        const ref = `e${index + 1}`;
-        this.refs.set(ref, { element: el, name: name(el), role: role(el) });
-        const r = el.getBoundingClientRect();
-        return {
-          ref,
-          role: role(el),
-          name: name(el),
-          sensitive: Boolean(el.closest(sensitiveSelector)),
-          disabled: el.matches(':disabled,[aria-disabled="true"],.is-disabled'),
-          checked: checked(el),
-          expanded:
-            el.getAttribute("aria-expanded") ||
-            (el.matches(".el-select")
-              ? el
-                  .querySelector('[role="combobox"]')
-                  ?.getAttribute("aria-expanded")
-              : null),
-          selected: el.getAttribute("aria-selected"),
-          bounds: {
-            x: Math.round(r.x),
-            y: Math.round(r.y),
-            width: Math.round(r.width),
-            height: Math.round(r.height),
-          },
-        };
-      });
+    const elements = all.slice(offset, offset + limit).map((el, index) => {
+      const ref = `e${offset + index + 1}`;
+      this.refs.set(ref, { element: el, name: name(el), role: role(el) });
+      const r = el.getBoundingClientRect();
+      return {
+        ref,
+        role: role(el),
+        name: name(el),
+        tag: el.tagName.toLowerCase(),
+        testId: el.closest(sensitiveSelector)
+          ? null
+          : el.getAttribute("data-testid"),
+        sensitive: Boolean(el.closest(sensitiveSelector)),
+        disabled: el.matches(':disabled,[aria-disabled="true"],.is-disabled'),
+        checked: checked(el),
+        expanded:
+          el.getAttribute("aria-expanded") ||
+          (el.matches(".el-select")
+            ? el
+                .querySelector('[role="combobox"]')
+                ?.getAttribute("aria-expanded")
+            : null),
+        selected: el.getAttribute("aria-selected"),
+        bounds: {
+          x: Math.round(r.x),
+          y: Math.round(r.y),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        },
+      };
+    });
     return {
       snapshotId: this.snapshotId,
       elements,
       total: all.length,
-      truncated: all.length > elements.length,
+      offset,
+      nextOffset:
+        offset + elements.length < all.length ? offset + elements.length : null,
+      truncated: offset > 0 || all.length > elements.length,
       viewport: { width: innerWidth, height: innerHeight },
       dialogs: Array.from(document.querySelectorAll('[role="dialog"]'))
         .filter(visible)
@@ -156,15 +189,8 @@ export class ControlDom {
       if (!el?.isConnected)
         fail("TARGET_CHANGED", "目标已离开当前界面，请重新 observe。");
     } else if (command.css) {
-      let matches: NodeListOf<Element>;
-      try {
-        matches = document.querySelectorAll(command.css);
-      } catch {
-        return fail("INVALID_SELECTOR", "CSS 选择器无效。");
-      }
-      if (matches.length !== 1)
-        fail("TARGET_AMBIGUOUS", "目标需要唯一匹配，请先 observe 或细化 css。");
-      el = matches[0];
+      const root = command.scope ? unique(command.scope) : document;
+      el = unique(command.css, root);
     } else fail("TARGET_REQUIRED", "请提供 ref 与 snapshotId，或唯一 css。");
     if (el!.closest("[data-control-ignore]"))
       fail("TARGET_PROTECTED", "该区域已排除界面控制。");
@@ -176,6 +202,26 @@ export class ControlDom {
     signal?: AbortSignal
   ) {
     if (signal?.aborted) fail("CONTROL_DISABLED", "调试接管已关闭。");
+    if (command.op === "wait") {
+      const timeoutMs = command.timeoutMs ?? 3000;
+      if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 14000)
+        return fail("INVALID_WAIT", "等待时间需要为 1–14000 毫秒的整数。");
+      const deadline = Math.min(expiresAt, Date.now() + timeoutMs);
+      while (Date.now() < deadline) {
+        if (signal?.aborted)
+          return fail("CONTROL_DISABLED", "调试接管已关闭。");
+        try {
+          if (visible(this.resolve(command))) return { visible: true };
+        } catch (error) {
+          if ((error as { code?: string }).code !== "TARGET_NOT_FOUND")
+            throw error;
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(50, deadline - Date.now()))
+        );
+      }
+      return fail("COMMAND_TIMEOUT", "等待目标可见超时。");
+    }
     const el = this.resolve(command);
     if (command.op === "inspect") {
       if (el.closest(sensitiveSelector)) return { sensitive: true };
@@ -234,6 +280,58 @@ export class ControlDom {
     );
     if (!hit || !(el === hit || el.contains(hit)))
       fail("TARGET_OBSCURED", "目标被弹层遮挡，请重新 observe。");
+    if (command.op === "hover") {
+      const previous = this.hovered?.isConnected ? this.hovered : null;
+      if (previous !== el) {
+        const mouseEvent = (
+          target: Element,
+          type: string,
+          relatedTarget: Element | null
+        ) =>
+          target.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: type === "mouseover" || type === "mouseout",
+              clientX: r.x + r.width / 2,
+              clientY: r.y + r.height / 2,
+              relatedTarget,
+            })
+          );
+        if (previous) {
+          mouseEvent(previous, "mouseout", el);
+          for (
+            let node: Element | null = previous;
+            node && !node.contains(el);
+            node = node.parentElement
+          )
+            mouseEvent(node, "mouseleave", el);
+        }
+        mouseEvent(el, "mouseover", previous);
+        const entered: Element[] = [];
+        for (
+          let node: Element | null = el;
+          node && !node.contains(previous);
+          node = node.parentElement
+        )
+          entered.push(node);
+        for (const node of entered.reverse())
+          mouseEvent(node, "mouseenter", previous);
+        this.hovered = el;
+      }
+      return { hovered: true, inputBackend: "dom" };
+    }
+    if (command.op === "contextmenu") {
+      el.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          buttons: 2,
+          clientX: r.x + r.width / 2,
+          clientY: r.y + r.height / 2,
+        })
+      );
+      return { dispatched: true, inputBackend: "dom" };
+    }
     if (command.op === "click") {
       const clickable = el.matches(".el-select")
         ? el.querySelector<HTMLElement>(".el-select__wrapper") || el

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ControlDom } from "../dom";
 import { LayoutRecorder } from "../recorder";
 import { redactOutput } from "../redact";
+import { mount } from "@vue/test-utils";
+import { ElPopover } from "element-plus";
 
 beforeEach(() => {
   document.body.innerHTML = "";
@@ -24,6 +26,58 @@ afterEach(() => {
 });
 
 describe("production controller observations", () => {
+  it("enumerates every control across scoped pages and resolves a later-page ref", () => {
+    document.body.innerHTML =
+      '<button>outside</button><section id="workspace">' +
+      Array.from(
+        { length: 205 },
+        (_, index) =>
+          `<button data-testid="action-${index}">action ${index}</button>`
+      ).join("") +
+      "</section>";
+    const dom = new ControlDom();
+    const pages = [0, 100, 200].map((offset) =>
+      dom.observe(100, offset, "#workspace")
+    );
+    expect(pages.map((page) => page.elements.length)).toEqual([100, 100, 5]);
+    expect(pages.map((page) => page.nextOffset)).toEqual([100, 200, null]);
+    expect(pages.every((page) => page.total === 205)).toBe(true);
+    const controls = pages.flatMap((page) => page.elements);
+    expect(new Set(controls.map((control) => control.testId)).size).toBe(205);
+    expect(controls[204]).toMatchObject({
+      ref: "e205",
+      tag: "button",
+      name: "action 204",
+    });
+    expect(
+      dom.resolve({ op: "click", ref: "e205", snapshotId: pages[2].snapshotId })
+    ).toBe(document.querySelector('[data-testid="action-204"]'));
+    expect(() =>
+      dom.resolve({ op: "click", ref: "e1", snapshotId: pages[0].snapshotId })
+    ).toThrow(/过期/);
+  });
+
+  it("distinguishes missing and ambiguous targets and supports scoped CSS", () => {
+    document.body.innerHTML =
+      '<div id="first"><button>one</button></div><div id="second"><button>two</button></div>';
+    const dom = new ControlDom();
+    expect(() => dom.resolve({ op: "click", css: ".missing" })).toThrowError(
+      expect.objectContaining({ code: "TARGET_NOT_FOUND" })
+    );
+    expect(() => dom.resolve({ op: "click", css: "button" })).toThrowError(
+      expect.objectContaining({ code: "TARGET_AMBIGUOUS" })
+    );
+    expect(
+      dom.resolve({ op: "click", css: "button", scope: "#second" })?.textContent
+    ).toBe("two");
+    expect(() => dom.observe(100, -1)).toThrowError(
+      expect.objectContaining({ code: "INVALID_OBSERVATION" })
+    );
+    expect(() => dom.observe(1.5)).toThrowError(
+      expect.objectContaining({ code: "INVALID_OBSERVATION" })
+    );
+    expect(dom.observe(100, 20).nextOffset).toBeNull();
+  });
   it("protects sensitive subtrees and form values even when observing their parent or external labels", async () => {
     document.body.innerHTML = `<section id="root"><button aria-labelledby="secret-label">safe action</button><span id="secret-label" data-sensitive>private-example-key</span><div data-sensitive title="private-title"><button aria-label="private-label">private-content</button></div><input aria-label="account" value="private-input"><textarea>private-textarea</textarea><div data-control-ignore><button>private-ignored</button></div><button aria-label="public-action">public</button></section>`;
     const dom = new ControlDom();
@@ -123,6 +177,140 @@ describe("production controller observations", () => {
         label: "model",
       },
     });
+  });
+});
+describe("production controller page operations", () => {
+  const originalScroll = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView"
+  );
+  const originalHitTest = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint"
+  );
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+  afterEach(() => {
+    if (originalScroll)
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollIntoView",
+        originalScroll
+      );
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    if (originalHitTest)
+      Object.defineProperty(document, "elementFromPoint", originalHitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  it("opens a real Element Plus hover popover and closes it when moving to another region", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(
+      {
+        components: { ElPopover },
+        template:
+          '<div><el-popover trigger="hover" :show-after="0" :hide-after="0" :persistent="false"><template #reference><button id="trigger"><span id="trigger-child">Details</span></button></template><button id="copy-hash">Copy</button></el-popover><div id="elsewhere">Elsewhere</div></div>',
+      },
+      { attachTo: document.body, global: { stubs: { transition: false } } }
+    );
+    const dom = new ControlDom();
+    let hit: Element = document.querySelector("#trigger-child")!;
+    vi.spyOn(document, "elementFromPoint").mockImplementation(() => hit);
+    try {
+      const pending = dom.operate(
+        { op: "hover", css: "#trigger-child" },
+        Date.now() + 1000
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      await pending;
+      expect(dom.observe().elements).toContainEqual(
+        expect.objectContaining({ name: "Copy" })
+      );
+      hit = document.querySelector("#elsewhere")!;
+      const leaving = dom.operate(
+        { op: "hover", css: "#elsewhere" },
+        Date.now() + 1000
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      await leaving;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(
+        dom.observe().elements.some((element) => element.name === "Copy")
+      ).toBe(false);
+    } finally {
+      wrapper.unmount();
+      dom.reset();
+    }
+  });
+
+  it("waits for a delayed scoped control while preserving focus and scroll", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<input id="focused"><div id="workspace"></div>';
+    const focused = document.querySelector<HTMLInputElement>("#focused")!;
+    focused.focus();
+    const dom = new ControlDom();
+    setTimeout(
+      () =>
+        document
+          .querySelector("#workspace")!
+          .insertAdjacentHTML("beforeend", "<button>Ready</button>"),
+      10
+    );
+    const pending = dom.operate(
+      { op: "wait", css: "button", scope: "#workspace", timeoutMs: 500 },
+      Date.now() + 1000
+    );
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await pending).toEqual({ visible: true });
+    expect(document.activeElement).toBe(focused);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting at the command deadline", async () => {
+    vi.useFakeTimers();
+    const failure = expect(
+      new ControlDom().operate(
+        { op: "wait", css: ".missing", timeoutMs: 500 },
+        Date.now() + 80
+      )
+    ).rejects.toMatchObject({ code: "COMMAND_TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(80);
+    await failure;
+  });
+
+  it("opens the target context menu without activating its primary click action", async () => {
+    document.body.innerHTML = '<button id="target">Item</button>';
+    const target = document.querySelector<HTMLButtonElement>("#target")!;
+    const click = vi.fn();
+    target.addEventListener("click", click);
+    target.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      expect(event.button).toBe(2);
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div role="menu"><button>Copy path</button></div>'
+      );
+    });
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    const dom = new ControlDom();
+    expect(
+      await dom.operate(
+        { op: "contextmenu", css: "#target" },
+        Date.now() + 1000
+      )
+    ).toMatchObject({ dispatched: true, inputBackend: "dom" });
+    expect(dom.observe().elements).toContainEqual(
+      expect.objectContaining({ name: "Copy path" })
+    );
+    expect(click).not.toHaveBeenCalled();
   });
 });
 describe("layout evidence", () => {

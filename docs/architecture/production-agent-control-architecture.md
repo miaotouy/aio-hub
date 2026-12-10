@@ -28,6 +28,12 @@
 
 Element Plus 的开关、单选/复选框通过可见包装元素提供语义和 checked 状态；Teleport 弹层由整份 document 的观察覆盖。命中检测拒绝被遮挡的输入目标。
 
+`observe` 支持唯一 CSS `scope`、`offset` 和 1–500 的 `limit`，返回区域总数与 `nextOffset`，用于逐页建立控件清单。每次观察更换快照；跨页操作需重新获取目标引用。控件元数据包含元素标签与 `data-testid`，敏感区域的后者保持隐藏。CSS 定位可在唯一 `scope` 中解析，并区分目标缺失与多个匹配。
+
+`hover` 与 `contextmenu` 通过 DOM 鼠标事件操作页面，返回明确的 `inputBackend`。悬停维护当前元素，切换时在离开与进入的祖先链派发 `mouseleave` / `mouseenter`，支持嵌套触发器和 Teleport 浮层；右键事件保留右键标志与目标中心坐标。它们沿用输入前的状态与命中检查，CSS 伪类和系统原生输入由开发控制的原生通道验证。
+
+`wait` 在当前命令有效期内轮询唯一目标的可见性，支持延迟挂载的浮层，保留滚动与焦点。默认等待 3 秒，允许 1–14000 毫秒；目标有多个匹配、选择器无效或快照过期时立即返回相应错误。
+
 文本读取逐子树跳过 `data-sensitive`、`data-control-ignore`、表单值和可编辑区域。状态/元数据经过统一输出脱敏；工具同步动作仅回执行确认，异步动作复用原任务系统返回任务身份。业务错误转为稳定错误码与可行动提示，避免原始响应正文进入 CLI。
 
 工具动作直接桥接 `toolRegistryManager`，方法必须显式标记 `agentCallable: true`。同步调用保留工具 `this`、标准参数对象和取消上下文；异步方法复用 `taskManager.submitTask()`。配置查询仍通过对应工具界面观察。

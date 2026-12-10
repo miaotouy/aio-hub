@@ -59,7 +59,12 @@
       <div class="detail-footer">
         <span class="detail-hash">{{ shortHash }}</span>
         <el-tooltip content="复制完整哈希" placement="top" :show-after="300">
-          <button class="detail-copy" type="button" @click.stop="copyHash">
+          <button
+            class="detail-copy"
+            type="button"
+            aria-label="复制完整哈希"
+            @click.stop="copyHash"
+          >
             <el-icon :size="12"><Copy /></el-icon>
           </button>
         </el-tooltip>

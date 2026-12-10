@@ -108,12 +108,16 @@ Tauri debug 与 Electron dev 始终开启接管；安装版在设置 → 高级�
 仓库内：bun run control -- <操作> [参数]
 独立 --agent 实例的 PNG 截图、批量指令与 eval：bun scripts/dev-control/cli.ts --help
 
-aiohubctl <instances|windows|observe|inspect|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
+aiohubctl <instances|windows|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
   --pid <进程号>             多实例时选择目标，默认仅在唯一实例时连接
   --window <窗口标签>        默认 main；windows 查看可用窗口
   --data-dir <应用数据目录>  直接读取该目录的 control.json
   --ref e12 --snapshot <id>  使用 observe 返回的短期引用
   --css <唯一选择器>         按 CSS 定位，用于滚动/布局排查
+  --scope <唯一选择器>       observe 枚举该区域；其他操作在该区域内定位
+  --limit <1–500> --offset <起点>  observe 分页，按 nextOffset 继续读取
+  hover / contextmenu       派发页面悬停 / 右键事件
+  wait --css <选择器>        等待目标可见；--timeout <毫秒> 默认 3000，上限 14000
   --text <内容>              fill；--value <值> 用于原生 select
   --key <按键>               press（页面键盘事件）
   --delta-y <像素> --delta-x <像素>  scroll
@@ -138,6 +142,9 @@ export async function main(argv: string[]) {
     "windows",
     "observe",
     "inspect",
+    "wait",
+    "hover",
+    "contextmenu",
     "click",
     "fill",
     "select",
@@ -160,6 +167,7 @@ export async function main(argv: string[]) {
     "--ref",
     "--snapshot",
     "--css",
+    "--scope",
     "--text",
     "--value",
     "--key",
@@ -167,6 +175,8 @@ export async function main(argv: string[]) {
     "--delta-x",
     "--path",
     "--limit",
+    "--offset",
+    "--timeout",
     "--tool",
     "--method",
     "--args",
@@ -250,6 +260,7 @@ export async function main(argv: string[]) {
       "--ref": "ref",
       "--snapshot": "snapshotId",
       "--css": "css",
+      "--scope": "scope",
       "--text": "text",
       "--value": "value",
       "--key": "key",
@@ -263,6 +274,8 @@ export async function main(argv: string[]) {
       ["--delta-y", "deltaY"],
       ["--delta-x", "deltaX"],
       ["--limit", "limit"],
+      ["--offset", "offset"],
+      ["--timeout", "timeoutMs"],
     ])
       if (flags.has(flag)) {
         const value = Number(flags.get(flag));

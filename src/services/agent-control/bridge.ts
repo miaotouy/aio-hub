@@ -46,7 +46,7 @@ async function execute(
     return {
       route: router.currentRoute.value.path,
       ready: appInit.isReady,
-      ...dom.observe(c.limit),
+      ...dom.observe(c.limit, c.offset, c.scope),
     };
   if (c.op === "navigate") {
     if (!appInit.isReady)
@@ -239,6 +239,9 @@ function cSafeMessage(code: string) {
     STALE_SNAPSHOT: "界面引用已过期，请重新 observe。",
     TARGET_CHANGED: "目标已变化，请重新 observe。",
     TARGET_AMBIGUOUS: "目标需要唯一匹配，请细化 css。",
+    TARGET_NOT_FOUND: "未找到目标，请重新 observe 或核对 css 与 scope。",
+    INVALID_OBSERVATION: "limit 需要为 1–500 的整数，offset 需要为非负整数。",
+    INVALID_WAIT: "timeout 需要为 1–14000 毫秒的整数。",
     TARGET_HIDDEN: "目标当前不可见。",
     TARGET_DISABLED: "目标处于禁用状态。",
     TARGET_OBSCURED: "目标被弹层遮挡，请重新 observe。",

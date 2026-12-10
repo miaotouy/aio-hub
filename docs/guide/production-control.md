@@ -78,6 +78,29 @@ bun run control -- navigate --path /llm-chat
 
 CSS 定位要求唯一匹配。Element Plus 开关、复选框和单选框通过可见包装元素呈现语义；下拉框先点击打开，再 `observe`，使用弹层内选项的引用点击。原生 `select` 可使用 `select --value <值>`。
 
+`hover` 打开悬停详情和提示，`contextmenu` 打开右键菜单。两者派发页面鼠标事件，返回 `inputBackend: "dom"`，沿用目标可见、可用与遮挡检查。悬停到另一处可关闭前一个浮层。`wait` 等待指定目标可见，默认 3000 毫秒，可用 `--timeout` 设置 1–14000 毫秒，保持当前滚动位置。CSS `:hover` 效果与系统原生输入需使用开发控制的原生输入通道验证。
+
+```powershell
+bun run control -- hover --css ".commit-tree > .commit-detail-trigger:nth-child(2)" --pid 12345
+bun run control -- wait --css '.commit-detail-popper[aria-hidden="false"]' --pid 12345
+bun run control -- observe --scope '.commit-detail-popper[aria-hidden="false"]' --pid 12345
+bun run control -- contextmenu --css ".commit-node" --scope ".commit-tree > .commit-detail-trigger:nth-child(2)" --pid 12345
+```
+
+### 逐项检查控件
+
+`observe` 默认返回前 100 个控件。使用 `--scope` 限定唯一工作区，按 `nextOffset` 继续分页；`--limit` 支持 1–500。返回的 `tag`、`testId`、名称、禁用与选中状态可作为控件清单。布局中的屏外控件也会枚举，虚拟列表需要滚动后继续观察。
+
+```powershell
+bun run control -- observe --scope .git-committer-right-sidebar --limit 100 --pid 12345
+bun run control -- observe --scope .git-committer-right-sidebar --limit 100 --offset 100 --pid 12345
+bun run control -- click --css 'button[aria-label="复制完整哈希"]' --scope '.commit-detail-popper[aria-hidden="false"]' --pid 12345
+```
+
+每次 `observe` 生成新快照，操作时使用最近一次返回的引用。按页面和工作区建立清单，逐项记录操作、预期状态与实际结果；打开菜单、详情和对话框后先 `wait` 再单独观察弹层。会修改数据的场景使用隔离开发实例与样例数据，核对完成、取消、禁用和失败反馈。普通按钮与复制操作可直接在当前实例验证。控件枚举提供覆盖清单，检查结果由实际交互和数据核对确定。
+
+CSS 在 `--scope` 范围内要求唯一匹配；找不到目标返回 `TARGET_NOT_FOUND`，多个匹配返回 `TARGET_AMBIGUOUS`。
+
 `press` 发送页面键盘事件，支持 Enter、Escape、方向键、Home、End 和空格。需要系统原生输入的操作可使用项目已有的原生输入通道。
 
 ## 工具动作

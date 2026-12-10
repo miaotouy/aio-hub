@@ -99,7 +99,7 @@ const revision = field(
 const configField = field(
   "config",
   "object",
-  "ChatAgent 配置。对象按字段递归合并，数组整体替换。支持 name、displayName、description、profileId、modelId、parameters、presetMessages、greetings、toolCallConfig、extensionConfig、subAgentConfig、assetGroups 等。技能绑定使用 toolCallConfig.skillAccess。先用 get_agent 查看当前结构。"
+  "ChatAgent 配置。对象按字段递归合并，数组整体替换。支持 name、displayName、description、profileId、modelId、parameters、presetMessages、greetings、toolCallConfig、moduleConfig、extensionConfig、subAgentConfig、assetGroups 等。技能绑定使用 toolCallConfig.skillAccess。先用 get_agent 查看当前结构。"
 );
 const promptFields = [
   field(

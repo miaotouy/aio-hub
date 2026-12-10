@@ -20,6 +20,35 @@ const context = (messages: PipelineContext["messages"]): PipelineContext =>
   }) as unknown as PipelineContext;
 
 describe("VCP request-time memory", () => {
+  it("skips remote recall for lightweight statistics and reports the estimate", async () => {
+    const resolveContext = vi.fn();
+    const ctx = {
+      ...context([
+        { role: "user", content: "[系统通知]" + raw + "[系统通知结束]" },
+      ]),
+      previewPurpose: "statistics" as const,
+    };
+    await createVcpContextProcessor({ resolveContext }).execute(ctx);
+    expect(resolveContext).not.toHaveBeenCalled();
+    expect(ctx.sharedData.get("hasDeferredVcpMemory")).toBe(true);
+    expect(ctx.messages[0].content).toContain(raw);
+  });
+  it("uses the request route even when tool ownership differs", async () => {
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute({
+      ...context([{ role: "system", content: raw }]),
+      isVcpRequestChannel: true,
+      isVcpTextChannel: false,
+    });
+    expect(resolveContext).not.toHaveBeenCalled();
+    await processor.execute({
+      ...context([{ role: "system", content: raw }]),
+      isVcpRequestChannel: false,
+      isVcpTextChannel: true,
+    });
+    expect(resolveContext).toHaveBeenCalledOnce();
+  });
   it.each([false, true])(
     "reports recall while the request is pending and leaves recall on settlement (failure: %s)",
     async (fail) => {

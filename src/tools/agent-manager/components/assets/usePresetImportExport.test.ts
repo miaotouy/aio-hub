@@ -68,15 +68,19 @@ function createImporter(
   const localMessages = ref(messages);
   const presetSources = ref(sources);
   const sync = vi.fn();
+  const moduleConfig = ref<
+    import("@/shared/agents/module-contributions").AgentModuleConfig
+  >({});
   const api = usePresetImportExport({
     localMessages,
     presetGroups: ref<PresetMessageGroup[]>([]),
     presetSources,
+    moduleConfig,
     agentName: ref("Agent"),
     importFileInput: ref<HTMLInputElement | null>(null),
     onSyncToParent: sync,
   });
-  return { ...api, localMessages, presetSources, sync };
+  return { ...api, localMessages, presetSources, moduleConfig, sync };
 }
 async function importFile(
   api: ReturnType<typeof createImporter>,
@@ -159,4 +163,26 @@ it("still converts Tavern macros at the prompt-file parser boundary", async () =
     "{{char}} {{user}}"
   );
   expect(target.sync).toHaveBeenCalledTimes(1);
+});
+
+it("round-trips unavailable sources, deleted source ownership and module configuration", async () => {
+  const message = {
+    ...original()[0],
+    type: "future-module:memory",
+    isEnabled: false,
+    content: textMessageParts("prefix {{future_memory}}"),
+  };
+  const source = createImporter([message], ["future-module:deleted"]);
+  source.moduleConfig.value = {
+    "future-module": { enabled: false, raw: ["keep"] },
+  };
+  await source.handleCopy("json");
+  const target = createImporter();
+  await importFile(target, vi.mocked(writeText).mock.lastCall![0]);
+  expect(target.localMessages.value).toEqual([message]);
+  expect(target.presetSources.value).toEqual([
+    "future-module:deleted",
+    "future-module:memory",
+  ]);
+  expect(target.moduleConfig.value).toEqual(source.moduleConfig.value);
 });

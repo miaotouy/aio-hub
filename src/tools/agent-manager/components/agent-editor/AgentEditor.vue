@@ -27,7 +27,7 @@ import {
 } from "vue";
 import { Search as SearchIcon } from "@element-plus/icons-vue";
 import { useElementSize } from "@vueuse/core";
-import { agentEditTabs } from "./agentEditConfig";
+import { agentEditTabs, type AgentEditTab } from "./agentEditConfig";
 import BasicInfoSection from "./sections/BasicInfoSection.vue";
 import PersonalitySection from "./sections/PersonalitySection.vue";
 import ModelConfigSection from "./sections/ModelConfigSection.vue";
@@ -48,6 +48,30 @@ import OutputDisplaySection from "./sections/OutputDisplaySection.vue";
 import SessionVariableSection from "./sections/SessionVariableSection.vue";
 import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 import AgentAssetsDialog from "../assets/AgentAssetsDialog.vue";
+import { toolPresentationRegistry } from "@/presentation/tools";
+import type { JsonValue } from "@aiohub/llm-core";
+
+const moduleSections = computed(() =>
+  toolPresentationRegistry.getAgentConfigSections().map((section) => ({
+    ...section,
+    view: defineAsyncComponent(section.component),
+  }))
+);
+const editorTabs = computed<AgentEditTab[]>(() =>
+  agentEditTabs.map((tab) => ({
+    ...tab,
+    items: [
+      ...tab.items,
+      ...moduleSections.value
+        .filter((section) => section.tabId === tab.id)
+        .map((section) => ({
+          id: section.id,
+          label: section.title,
+          keywords: section.keywords,
+        })),
+    ],
+  }))
+);
 
 const EditUserProfileDialog = defineAsyncComponent(
   () =>
@@ -157,7 +181,7 @@ provide("virtual-time-enabled", virtualTimeEnabled);
 
 // --- 搜索功能 ---
 const searchIndex = computed(() => {
-  return agentEditTabs.flatMap((tab) =>
+  return editorTabs.value.flatMap((tab) =>
     tab.items
       .filter((item) => {
         if (item.parameterKey)
@@ -294,7 +318,7 @@ defineExpose({
     <div class="editor-main">
       <div class="editor-sidebar">
         <div
-          v-for="tab in agentEditTabs"
+          v-for="tab in editorTabs"
           :key="tab.id"
           class="sidebar-item"
           data-testid="agent-editor-tab"
@@ -342,6 +366,24 @@ defineExpose({
           <ToolCallingSection v-else-if="tab === 'tool-calling'" />
           <EnvironmentSection v-else-if="tab === 'environment-enhancement'" />
           <OutputDisplaySection v-else-if="tab === 'output'" />
+          <component
+            v-for="section in moduleSections.filter(
+              (section) => section.tabId === tab
+            )"
+            :key="section.id"
+            :is="section.view"
+            :data-setting-id="section.id"
+            :model-value="modelValue.moduleConfig?.[section.moduleId]"
+            :agent="modelValue"
+            @update:model-value="
+              (value: JsonValue) => {
+                modelValue.moduleConfig = {
+                  ...modelValue.moduleConfig,
+                  [section.moduleId]: value,
+                };
+              }
+            "
+          />
         </div>
       </el-form>
     </div>

@@ -363,6 +363,8 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
 
+VCP 记忆处理使用独立的 `isVcpRequestChannel` 请求路线判断。工具开关与执行归属继续决定工具投递；记忆由 VCP 服务端展开还是由 AIO 调用上下文桥，依据本轮请求经过的渠道确定。实际模型候选还将该判断传给自有 Responses 适配器，保留交错 system 消息位置。配置与实测记录见 [VCP 请求前记忆检索](../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。
+
 ## 7. 测试界面 (ToolCallingTester)
 
 [`ToolCallingTester.vue`](ToolCallingTester.vue) 提供三个调试面板：

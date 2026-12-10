@@ -33,4 +33,14 @@ export default {
   id: definition.id,
   toolConfig,
   detachableComponents,
+  agentConfigSections: [
+    {
+      id: "vcp-connector:memory",
+      moduleId: "vcp-connector",
+      title: "VCP 记忆",
+      keywords: "VCP 日记 知识库 RAG 记忆 召回 桥接",
+      tabId: "recall",
+      component: () => import("./components/agent/VcpMemorySection.vue"),
+    },
+  ],
 } satisfies ToolPresentation;

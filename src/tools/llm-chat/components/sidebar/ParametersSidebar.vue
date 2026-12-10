@@ -152,6 +152,7 @@ async function savePresetMessages(value: ChatMessageNode[]) {
     presetMessages: value,
     presetGroups: presetAgent.value?.presetGroups,
     presetSources: presetAgent.value?.presetSources,
+    moduleConfig: presetAgent.value?.moduleConfig,
   });
   delete presetDrafts.value[agentId];
 }

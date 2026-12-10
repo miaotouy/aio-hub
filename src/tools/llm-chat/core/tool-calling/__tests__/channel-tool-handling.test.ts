@@ -19,10 +19,63 @@ import { DEFAULT_TOOL_CALL_CONFIG } from "../../../../../shared/agents/types";
 import {
   isChannelToolHandling,
   isSameHost,
+  isVcpRequestChannel,
   resolveChannelToolHandling,
 } from "../../../../../shared/chat/channel-tool-handling";
 
 describe("channel tool handling", () => {
+  it("distinguishes ordinary routes sharing a reverse proxy from VCP requests", () => {
+    const baseUrl = "https://gateway.example/openai";
+    const wsUrl = "wss://gateway.example/vcp";
+    for (const profile of [
+      { type: "new-api" as const, baseUrl },
+      {
+        type: "openai" as const,
+        baseUrl,
+        toolHandling: {
+          callConsumer: "aio" as const,
+          upstreamProtocol: "transparent" as const,
+        },
+      },
+      { type: "openai" as const, baseUrl: "https://api.openai.com/v1" },
+    ]) {
+      expect(
+        isVcpRequestChannel(
+          profile,
+          profile.baseUrl.includes("api.openai.com")
+            ? "wss://api.openai.com/vcp"
+            : wsUrl
+        )
+      ).toBe(false);
+    }
+    expect(isVcpRequestChannel({ baseUrl }, wsUrl)).toBe(true);
+    expect(
+      isVcpRequestChannel(
+        {
+          type: "vcp",
+          baseUrl,
+          toolHandling: {
+            callConsumer: "aio",
+            upstreamProtocol: "none",
+          },
+        },
+        wsUrl
+      )
+    ).toBe(true);
+    expect(
+      isVcpRequestChannel(
+        {
+          type: "openai",
+          baseUrl: "https://other.example",
+          toolHandling: {
+            callConsumer: "aio",
+            upstreamProtocol: "vcp-text",
+          },
+        },
+        wsUrl
+      )
+    ).toBe(true);
+  });
   it.each(["openai", "new-api"] as const)(
     "keeps old %s profiles usable with automatic and native tools",
     (type) => {

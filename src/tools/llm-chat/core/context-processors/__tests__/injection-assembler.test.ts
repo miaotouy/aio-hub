@@ -132,12 +132,15 @@ describe("conditional preset messages and source anchors", () => {
 
   it("sends character description once in list order with its relative injections", async () => {
     const type = PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION;
-    const ctx = context([], [
-      preset("general instruction"),
-      { ...preset("User Profile"), type },
-      preset("relative note", dynamic(type, "before")),
-      preset("next instruction"),
-    ]);
+    const ctx = context(
+      [],
+      [
+        preset("general instruction"),
+        { ...preset("User Profile"), type },
+        preset("relative note", dynamic(type, "before")),
+        preset("next instruction"),
+      ]
+    );
 
     await injectionAssembler.execute(ctx);
     expect(ctx.messages.map((message) => message.content)).toEqual([
@@ -147,6 +150,50 @@ describe("conditional preset messages and source anchors", () => {
       "next instruction",
     ]);
   });
+
+  it.each([
+    { type: "anchor", anchorTarget: "chat_history", anchorPosition: "after" },
+    { type: "anchor", anchorTarget: "last_user", anchorPosition: "after" },
+    { type: "depth", depth: 0 },
+    { type: "advanced_depth", depthConfig: "0, 1" },
+  ] satisfies InjectionStrategy[])(
+    "keeps relative presets around a source placed with $type / $anchorTarget",
+    async (strategy) => {
+      const type = PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION;
+      const ctx = context(
+        [
+          { role: "user", content: "query", sourceType: "session_history" },
+          {
+            role: "assistant",
+            content: "answer",
+            sourceType: "session_history",
+          },
+        ],
+        [
+          { ...preset("description", strategy), type },
+          preset("before", dynamic(type, "before")),
+          preset("after", dynamic(type, "after")),
+        ]
+      );
+      await injectionAssembler.execute(ctx);
+      expect(ctx.messages.map((message) => message.content)).toEqual(
+        strategy.type === "advanced_depth"
+          ? [
+              "query",
+              "before",
+              "description",
+              "after",
+              "answer",
+              "before",
+              "description",
+              "after",
+            ]
+          : strategy.anchorTarget === "last_user"
+            ? ["query", "before", "description", "after", "answer"]
+            : ["query", "answer", "before", "description", "after"]
+      );
+    }
+  );
 
   it("filters whole messages across all placement strategies without changing saved switches", async () => {
     const reminders: ChatMessageNode[] = [
@@ -214,10 +261,7 @@ describe("conditional preset messages and source anchors", () => {
       ]
     ) => {
       const ctx = {
-        ...context(
-          history,
-          [preset("base"), ...(message ? [message] : [])]
-        ),
+        ...context(history, [preset("base"), ...(message ? [message] : [])]),
         toolDelivery: {
           transport: "local_text" as const,
           reason: "",
@@ -273,125 +317,150 @@ describe("conditional preset messages and source anchors", () => {
     }
   });
 
-  it("keeps explicit worldbook wrapping in order and places depth entries after a complete tool exchange", async () => {
-    const makeContext = (anchor?: ChatMessageNode) => {
-      const ctx = context(
-        [
-          { role: "user", content: "query", sourceType: "session_history" },
+  it.each([undefined, { type: "depth", depth: 0 }] satisfies (
+    InjectionStrategy | undefined
+  )[])(
+    "keeps worldbook wrapping and relative presets with placement %j",
+    async (strategy) => {
+      const makeContext = (anchor?: ChatMessageNode) => {
+        const ctx = context(
+          [
+            { role: "user", content: "query", sourceType: "session_history" },
+            {
+              role: "assistant",
+              content: "tool call",
+              sourceType: "session_history",
+              metadata: { toolCallsRequested: [{ requestId: "one" }] } as any,
+            },
+            {
+              role: "tool",
+              content: "tool result",
+              sourceType: "session_history",
+            },
+          ],
+          [
+            preset("base"),
+            { ...preset("history"), type: "chat_history" },
+            ...(anchor
+              ? [
+                  anchor,
+                  preset(
+                    "before book",
+                    dynamic(PRESET_SOURCE_ANCHORS.WORLDBOOK, "before")
+                  ),
+                  preset(
+                    "after book",
+                    dynamic(PRESET_SOURCE_ANCHORS.WORLDBOOK, "after")
+                  ),
+                ]
+              : []),
+          ]
+        );
+        ctx.agentConfig.presetSources = [PRESET_SOURCE_ANCHORS.WORLDBOOK];
+        ctx.sharedData.set("loadedWorldbooks", [
           {
-            role: "assistant",
-            content: "tool call",
-            sourceType: "session_history",
-            metadata: { toolCallsRequested: [{ requestId: "one" }] } as any,
+            metadata: { name: "fixture" },
+            entries: Object.fromEntries(
+              [
+                {
+                  uid: 1,
+                  position: STWorldbookPosition.BeforeChar,
+                  content: "matched",
+                  role: 1,
+                },
+                {
+                  uid: 2,
+                  position: STWorldbookPosition.Depth,
+                  content: "depth entry",
+                  depth: 1,
+                },
+                {
+                  uid: 3,
+                  position: STWorldbookPosition.Outlet,
+                  content: "outlet",
+                },
+              ].map((entry) => [
+                entry.uid,
+                { constant: true, order: entry.uid, ...entry },
+              ])
+            ),
           },
-          {
-            role: "tool",
-            content: "tool result",
-            sourceType: "session_history",
-          },
-        ],
-        [
-          preset("base"),
-          { ...preset("history"), type: "chat_history" },
-          ...(anchor ? [anchor] : []),
-        ]
-      );
-      ctx.agentConfig.presetSources = [PRESET_SOURCE_ANCHORS.WORLDBOOK];
-      ctx.sharedData.set("loadedWorldbooks", [
-        {
-          metadata: { name: "fixture" },
-          entries: Object.fromEntries(
-            [
-              {
-                uid: 1,
-                position: STWorldbookPosition.BeforeChar,
-                content: "matched",
-                role: 1,
-              },
-              {
-                uid: 2,
-                position: STWorldbookPosition.Depth,
-                content: "depth entry",
-                depth: 1,
-              },
-              {
-                uid: 3,
-                position: STWorldbookPosition.Outlet,
-                content: "outlet",
-              },
-            ].map((entry) => [
-              entry.uid,
-              { constant: true, order: entry.uid, ...entry },
-            ])
-          ),
-        },
+        ]);
+        return ctx;
+      };
+      const anchor = {
+        ...preset("book", strategy),
+        type: PRESET_SOURCE_ANCHORS.WORLDBOOK,
+        content: textMessageParts(
+          "Before {{user}}\n{{worldbook_entries}}\nAfter"
+        ),
+      };
+      const active = makeContext(anchor);
+      await worldbookProcessor.execute(active);
+      expect(active.messages.map((message) => message.content)).toEqual([
+        "query",
+        "tool call",
+        "tool result",
       ]);
-      return ctx;
-    };
-    const anchor = {
-      ...preset("book"),
-      type: PRESET_SOURCE_ANCHORS.WORLDBOOK,
-      content: textMessageParts(
-        "Before {{user}}\n{{worldbook_entries}}\nAfter"
-      ),
-    };
-    const active = makeContext(anchor);
-    await worldbookProcessor.execute(active);
-    expect(active.messages.map((message) => message.content)).toEqual([
-      "query",
-      "tool call",
-      "tool result",
-    ]);
-    await injectionAssembler.execute(active);
-    expect(active.messages.map((message) => message.content)).toEqual([
-      "base",
-      "query",
-      "tool call",
-      "tool result",
-      "depth entry",
-      "Before Alice",
-      "matched",
-      "After",
-    ]);
-    expect(
-      active.messages.find((message) => message.content === "matched")?.role
-    ).toBe("user");
+      await injectionAssembler.execute(active);
+      expect(active.messages.map((message) => message.content)).toEqual([
+        "base",
+        "query",
+        "tool call",
+        "tool result",
+        "depth entry",
+        "before book",
+        "Before Alice",
+        "matched",
+        "After",
+        "after book",
+      ]);
+      expect(
+        active.messages.find((message) => message.content === "matched")?.role
+      ).toBe("user");
 
-    const removed = makeContext();
-    await worldbookProcessor.execute(removed);
-    await injectionAssembler.execute(removed);
-    expect(removed.messages.map((message) => message.content)).toEqual([
-      "base",
-      "query",
-      "tool call",
-      "tool result",
-      "depth entry",
-    ]);
+      const removed = makeContext();
+      await worldbookProcessor.execute(removed);
+      await injectionAssembler.execute(removed);
+      expect(removed.messages.map((message) => message.content)).toEqual([
+        "base",
+        "query",
+        "tool call",
+        "tool result",
+        "depth entry",
+      ]);
 
-    const disabled = makeContext(anchor);
-    disabled.agentConfig.presetMessages![1].isEnabled = false;
-    disabled.messages = [
-      { role: "user", content: "previous turn", sourceType: "session_history" },
-      ...disabled.messages.map((message, index) => ({
-        ...message,
-        sourceId: `current-${index}`,
-      })),
-    ];
-    disabled.sharedData.set("requestBudget", {
-      requiredHistoryIds: new Set(["current-0", "current-1", "current-2"]),
-    });
-    await worldbookProcessor.execute(disabled);
-    await injectionAssembler.execute(disabled);
-    expect(disabled.messages.map((message) => message.content)).toEqual([
-      "base",
-      "query",
-      "tool call",
-      "tool result",
-      "Before Alice",
-      "matched",
-      "After",
-    ]);
-  });
+      const disabled = makeContext(anchor);
+      disabled.agentConfig.presetMessages![1].isEnabled = false;
+      disabled.messages = [
+        {
+          role: "user",
+          content: "previous turn",
+          sourceType: "session_history",
+        },
+        ...disabled.messages.map((message, index) => ({
+          ...message,
+          sourceId: `current-${index}`,
+        })),
+      ];
+      disabled.sharedData.set("requestBudget", {
+        requiredHistoryIds: new Set(["current-0", "current-1", "current-2"]),
+      });
+      await worldbookProcessor.execute(disabled);
+      await injectionAssembler.execute(disabled);
+      expect(disabled.messages.map((message) => message.content)).toEqual([
+        "base",
+        "query",
+        "tool call",
+        "tool result",
+        "before book",
+        "Before Alice",
+        "matched",
+        "After",
+        "after book",
+      ]);
+    }
+  );
 });
 
 describe("desktop dynamic message injections", () => {

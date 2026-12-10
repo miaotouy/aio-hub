@@ -6,7 +6,6 @@ import { createSessionLoader } from "./processors/session-loader";
 import { createRegexProcessor } from "./processors/regex-processor";
 import { createInjectionAssembler } from "./processors/injection-assembler";
 import { createRecallProcessors } from "./processors/recall-processor";
-import { createVcpContextProcessor } from "./processors/vcp-context-processor";
 import { createTranscriptionProcessor } from "./processors/transcription-processor";
 import { createWorldbookProcessors } from "./processors/worldbook-processor";
 import { createTokenLimiter } from "./processors/token-limiter";
@@ -20,7 +19,6 @@ export interface ContextProcessorServices {
   regexProcessor: Parameters<typeof createRegexProcessor>[0];
   injectionAssembler: Parameters<typeof createInjectionAssembler>[0];
   recallProcessor: Parameters<typeof createRecallProcessors>[0];
-  vcpContextProcessor: Parameters<typeof createVcpContextProcessor>[0];
   transcriptionProcessor: Parameters<typeof createTranscriptionProcessor>[0];
   worldbookProcessor: Parameters<typeof createWorldbookProcessors>[0];
   tokenLimiter: Parameters<typeof createTokenLimiter>[0];
@@ -38,9 +36,6 @@ export function createContextProcessors(services: ContextProcessorServices) {
     injectionAssembler: createInjectionAssembler(services.injectionAssembler),
     recallProcessor: createRecallProcessors(services.recallProcessor)
       .recallProcessor,
-    vcpContextProcessor: createVcpContextProcessor(
-      services.vcpContextProcessor
-    ),
     transcriptionProcessor: createTranscriptionProcessor(
       services.transcriptionProcessor
     ).transcriptionProcessor,

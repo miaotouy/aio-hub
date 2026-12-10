@@ -51,56 +51,54 @@ export function createModelMatchResolver({
     } = modelMatch;
 
     // 1. 检查模型是否匹配
-    const modelIsMatched =
-      patterns.length === 0 ||
-      patterns.some((pattern) => {
-        try {
-          const regex = new RegExp(pattern, "i");
-          // 匹配模型显示名称
-          if (context.modelName && regex.test(context.modelName)) return true;
-          // 匹配模型 ID
-          const modelIdPart = context.modelId
-            ? getPureModelId(context.modelId)
-            : undefined;
-          if (modelIdPart && regex.test(modelIdPart)) return true;
-          // 匹配模型 ID 的最后一段
-          if (modelIdPart) {
-            const slashIndex = modelIdPart.lastIndexOf("/");
-            if (slashIndex !== -1) {
-              const pureModelNamePart = modelIdPart.substring(slashIndex + 1);
-              if (pureModelNamePart && regex.test(pureModelNamePart))
-                return true;
-            }
+    const modelIsMatched = patterns.some((pattern) => {
+      try {
+        const regex = new RegExp(pattern, "i");
+        // 匹配模型显示名称
+        if (context.modelName && regex.test(context.modelName)) return true;
+        // 匹配模型 ID
+        const modelIdPart = context.modelId
+          ? getPureModelId(context.modelId)
+          : undefined;
+        if (modelIdPart && regex.test(modelIdPart)) return true;
+        // 匹配模型 ID 的最后一段
+        if (modelIdPart) {
+          const slashIndex = modelIdPart.lastIndexOf("/");
+          if (slashIndex !== -1) {
+            const pureModelNamePart = modelIdPart.substring(slashIndex + 1);
+            if (pureModelNamePart && regex.test(pureModelNamePart)) return true;
           }
-          return false;
-        } catch (e) {
-          logger.warn(`模型匹配正则表达式无效: ${pattern}`, e);
-          return false;
         }
-      });
+        return false;
+      } catch (e) {
+        logger.warn(`模型匹配正则表达式无效: ${pattern}`, e);
+        return false;
+      }
+    });
 
     // 2. 检查渠道是否匹配
-    const profileIsMatched =
-      (profilePatterns.length === 0 && !matchProfileName) ||
-      [...profilePatterns, ...(matchProfileName ? patterns : [])].some(
-        (pattern) => {
-          try {
-            const regex = new RegExp(pattern, "i");
-            if (context.profileName && regex.test(context.profileName))
-              return true;
-            return false;
-          } catch (e) {
-            logger.warn(`渠道匹配正则表达式无效: ${pattern}`, e);
-            return false;
-          }
-        }
-      );
+    const profileIsMatched = [
+      ...profilePatterns,
+      ...(matchProfileName ? patterns : []),
+    ].some((pattern) => {
+      try {
+        const regex = new RegExp(pattern, "i");
+        if (context.profileName && regex.test(context.profileName)) return true;
+        return false;
+      } catch (e) {
+        logger.warn(`渠道匹配正则表达式无效: ${pattern}`, e);
+        return false;
+      }
+    });
 
     // 3. 根据模式组合结果
+    const conditions: boolean[] = [];
+    if (patterns.length) conditions.push(modelIsMatched);
+    if (profilePatterns.length || (matchProfileName && patterns.length))
+      conditions.push(profileIsMatched);
     const rawMatch =
-      mode === "all"
-        ? modelIsMatched && profileIsMatched
-        : modelIsMatched || profileIsMatched;
+      conditions.length === 0 ||
+      (mode === "all" ? conditions.every(Boolean) : conditions.some(Boolean));
 
     // 排除模式：反转匹配结果
     return exclude ? !rawMatch : rawMatch;

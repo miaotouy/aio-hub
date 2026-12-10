@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { validateAgentModuleConfig } from "../../shared/agents/module-contributions";
 import { stableJson } from "../../shared/runtime/json";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { isAgentId } from "../../shared/agents/identity";
@@ -76,6 +77,8 @@ function document(value: unknown, id: string): ChatAgent {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("INVALID_AGENT", "智能体配置格式无效");
   const agent = JSON.parse(JSON.stringify(value)) as ChatAgent;
+  const moduleError = validateAgentModuleConfig(agent.moduleConfig);
+  if (moduleError) fail("INVALID_AGENT", moduleError);
   const inherited = agent.subAgentConfig?.modelBindingMode === "inherit_caller";
   for (const key of ["name", "createdAt"] as const)
     if (typeof agent[key] !== "string" || !agent[key].trim())

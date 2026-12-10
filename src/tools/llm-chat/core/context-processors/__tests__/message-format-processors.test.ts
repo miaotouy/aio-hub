@@ -143,6 +143,33 @@ describe("message-format-processors reasoning artifact protection", () => {
   });
 });
 
+it.each(["user", "system"] as const)(
+  "preserves a source notification's %s role, position and boundary",
+  (role) => {
+    const notification: ProcessableMessage = {
+      ...msg(role, "[系统通知]\n记忆内容\n[系统通知结束]"),
+      _preserveMessageBoundary: true,
+    };
+    const messages = [
+      msg("system", "instructions"),
+      msg("user", "question"),
+      notification,
+      msg("system", "tail"),
+      msg("system", "more"),
+    ];
+    const merged = handleMergeSystemToHead(messages, "\n");
+    expect(merged).toEqual([
+      messages[0],
+      messages[1],
+      notification,
+      expect.objectContaining({ role: "system", content: "tail\nmore" }),
+    ]);
+    expect(handleMergeConsecutiveRoles(merged, "\n")).toEqual(merged);
+    expect(handleConvertSystemToUser(merged)[2]).toBe(notification);
+    expect(handleEnsureAlternatingRoles(merged)).toEqual(merged);
+  }
+);
+
 it("counts merged text and separators when reporting formatter token differences", async () => {
   const context = {
     messages: [msg("system", "a"), msg("system", "b"), msg("user", "hello")],

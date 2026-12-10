@@ -577,3 +577,22 @@ it("bounds accumulated retry receipts on the next edit while retaining migration
     original
   );
 });
+
+it("preserves module configs and unavailable source ownership across saves and reloads", async () => {
+  const repository = new AgentRepository(root);
+  const agent = {
+    ...fixture(),
+    moduleConfig: {
+      "vcp-connector": {
+        memory: { enabled: false, directiveText: "《《工作日记本》》" },
+      },
+      future: { raw: [1] },
+    },
+    presetSources: ["future:memory" as const],
+  };
+  await save(repository, agent);
+  const reopened = new AgentRepository(root);
+  const saved = (await reopened.get(agent.id))!;
+  expect(saved.moduleConfig).toEqual(agent.moduleConfig);
+  expect(saved.presetSources).toEqual(agent.presetSources);
+});

@@ -58,6 +58,17 @@ export function createMessageFormatters({
     messages: ProcessableMessage[],
     separator: string
   ): ProcessableMessage[] => {
+    if (messages.some((message) => message._preserveMessageBoundary)) {
+      const result: ProcessableMessage[] = [];
+      let segment: ProcessableMessage[] = [];
+      for (const message of messages) {
+        if (message._preserveMessageBoundary) {
+          result.push(...handleMergeSystemToHead(segment, separator), message);
+          segment = [];
+        } else segment.push(message);
+      }
+      return [...result, ...handleMergeSystemToHead(segment, separator)];
+    }
     const systemMessages: ProcessableMessage[] = [];
     const nonSystemMessages: ProcessableMessage[] = [];
 
@@ -128,7 +139,7 @@ export function createMessageFormatters({
 
     for (let i = 0; i < messages.length; i++) {
       const current = messages[i];
-      if (hasReplayArtifacts(current)) {
+      if (current._preserveMessageBoundary || hasReplayArtifacts(current)) {
         flushGroup();
         result.push(current);
         continue;
@@ -162,7 +173,12 @@ export function createMessageFormatters({
 
       if (i < messages.length - 1) {
         const next = messages[i + 1];
-        if (hasReplayArtifacts(current) || hasReplayArtifacts(next)) {
+        if (
+          current._preserveMessageBoundary ||
+          next._preserveMessageBoundary ||
+          hasReplayArtifacts(current) ||
+          hasReplayArtifacts(next)
+        ) {
           continue;
         }
         if (current.role === "assistant" && next.role === "assistant") {
@@ -179,7 +195,11 @@ export function createMessageFormatters({
     messages: ProcessableMessage[]
   ): ProcessableMessage[] => {
     return messages.map((msg) => {
-      if (msg.role === "system" && !hasReplayArtifacts(msg)) {
+      if (
+        msg.role === "system" &&
+        !msg._preserveMessageBoundary &&
+        !hasReplayArtifacts(msg)
+      ) {
         return { ...msg, role: "user" as const };
       }
       return msg;

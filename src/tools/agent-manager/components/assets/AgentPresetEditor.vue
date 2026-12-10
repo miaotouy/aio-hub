@@ -161,8 +161,11 @@
                   v-for="source in sourceAnchors"
                   :key="source.id"
                   :command="source.id"
-                  :disabled="localMessages.some((message) => message.type === source.id)"
-                >{{ source.name }}</el-dropdown-item>
+                  :disabled="
+                    localMessages.some((message) => message.type === source.id)
+                  "
+                  >{{ source.name }}</el-dropdown-item
+                >
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -453,6 +456,10 @@ import {
   getPresetGroupMessageStats,
   resolvePresetMessageGroupId,
 } from "./presetGroupState";
+import {
+  getAgentPresetSource,
+  type AgentModuleConfig,
+} from "@/shared/agents/module-contributions";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
@@ -493,9 +500,9 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 const userProfileStore = useUserProfileStore();
 const anchorRegistry = useAnchorRegistry();
-const sourceAnchors = anchorRegistry.getSystemAnchors().filter(
-  (anchor) => isPresetSourceAnchor(anchor.id)
-);
+const sourceAnchors = anchorRegistry
+  .getSystemAnchors()
+  .filter((anchor) => isPresetSourceAnchor(anchor.id));
 const showUserProfileDialog = ref(false);
 // 预设消息组 computed（双向绑定到 agent.presetGroups）
 const presetGroups = computed<PresetMessageGroup[]>({
@@ -510,6 +517,15 @@ const presetSources = computed<PresetSourceAnchor[]>({
   set: (value) => {
     if (props.agent) props.agent.presetSources = value;
     else localPresetSources.value = value;
+  },
+});
+
+const localModuleConfig = ref<AgentModuleConfig>({});
+const moduleConfig = computed<AgentModuleConfig>({
+  get: () => props.agent?.moduleConfig ?? localModuleConfig.value,
+  set(value) {
+    if (props.agent) props.agent.moduleConfig = value;
+    else localModuleConfig.value = value;
   },
 });
 
@@ -722,6 +738,7 @@ const {
   localMessages,
   presetGroups,
   presetSources,
+  moduleConfig,
   agentName: computed(() => props.agentName ?? ""),
   onSyncToParent: syncToParent,
   importFileInput,
@@ -776,7 +793,11 @@ function onDragEnd() {
 }
 
 async function handleAddSource(type: string) {
-  if (!isPresetSourceAnchor(type) || localMessages.value.some((m) => m.type === type)) return;
+  if (
+    !isPresetSourceAnchor(type) ||
+    localMessages.value.some((m) => m.type === type)
+  )
+    return;
   const source = sourceAnchors.find((anchor) => anchor.id === type);
   if (!source) return;
   if (!source.defaultTemplate) {
@@ -787,16 +808,24 @@ async function handleAddSource(type: string) {
     id: createPresetMessageId(),
     parentId: null,
     childrenIds: [],
-    role: "system",
+    role: getAgentPresetSource(type)?.defaultRole ?? "system",
+    injectionStrategy: getAgentPresetSource(type)?.defaultInjection,
     type,
     content: textMessageParts(source.defaultTemplate),
     status: "complete",
     isEnabled: true,
     timestamp: new Date().toISOString(),
   };
-  const historyIndex = localMessages.value.findIndex((m) => m.type === "chat_history");
-  localMessages.value.splice(historyIndex < 0 ? localMessages.value.length : historyIndex, 0, message);
-  if (!presetSources.value.includes(type)) presetSources.value = [...presetSources.value, type];
+  const historyIndex = localMessages.value.findIndex(
+    (m) => m.type === "chat_history"
+  );
+  localMessages.value.splice(
+    historyIndex < 0 ? localMessages.value.length : historyIndex,
+    0,
+    message
+  );
+  if (!presetSources.value.includes(type))
+    presetSources.value = [...presetSources.value, type];
   await syncToParent();
 }
 
@@ -813,11 +842,11 @@ function handleAddMessage(sourceAnchor?: PresetSourceAnchor) {
   editingSourceAnchor.value = sourceAnchor;
   isEditMode.value = false;
   editForm.value = {
-    role: "system",
-    content: "",
+    role: getAgentPresetSource(sourceAnchor)?.defaultRole ?? "system",
+    content: getAgentPresetSource(sourceAnchor)?.defaultTemplate ?? "",
     name: "",
     groupId: undefined,
-    injectionStrategy: undefined,
+    injectionStrategy: getAgentPresetSource(sourceAnchor)?.defaultInjection,
     presetAttachments: undefined,
     modelMatch: undefined,
   };
@@ -934,8 +963,11 @@ async function handleCopyMessage(message: ChatMessageNode) {
 }
 
 async function handleDuplicateMessage(message: ChatMessageNode) {
-  if (message.type && (isPresetSourceAnchor(message.type) ||
-      anchorRegistry.getAnchorById(message.type)?.kind === "placeholder")) {
+  if (
+    message.type &&
+    (isPresetSourceAnchor(message.type) ||
+      anchorRegistry.getAnchorById(message.type)?.kind === "placeholder")
+  ) {
     customMessage.warning("锚点消息不可复制");
     return;
   }
@@ -983,8 +1015,12 @@ async function handlePasteMessage(message: ChatMessageNode) {
       return;
     }
     if (isPresetSourceAnchor(message.type)) {
-      const content = typeof data === "object" && data !== null ? data.content : data;
-      const error = presetSourceTemplateError(message.type, typeof content === "string" ? content : "");
+      const content =
+        typeof data === "object" && data !== null ? data.content : data;
+      const error = presetSourceTemplateError(
+        message.type,
+        typeof content === "string" ? content : ""
+      );
       if (error || data?.presetComposition) {
         customMessage.warning(error ?? "来源锚点使用普通正文模板");
         return;
@@ -1006,7 +1042,8 @@ async function handlePasteMessage(message: ChatMessageNode) {
       message.injectionStrategy =
         data.injectionStrategy || message.injectionStrategy;
       message.modelMatch = data.modelMatch || message.modelMatch;
-      if ("toolCondition" in data) message.toolCondition = data.toolCondition ?? undefined;
+      if ("toolCondition" in data)
+        message.toolCondition = data.toolCondition ?? undefined;
       customMessage.success("已粘贴并覆盖消息");
     } else {
       message.content = textMessageParts(convertMacros(data));
@@ -1019,7 +1056,10 @@ async function handlePasteMessage(message: ChatMessageNode) {
 }
 
 async function handleDeleteMessage(message: ChatMessageNode) {
-  if (message.type && anchorRegistry.getAnchorById(message.type)?.kind === "placeholder") {
+  if (
+    message.type &&
+    anchorRegistry.getAnchorById(message.type)?.kind === "placeholder"
+  ) {
     customMessage.warning("锚点消息不可删除");
     return;
   }

@@ -50,6 +50,40 @@ describe("OpenAI Adapter - Responses", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
+  it.each([false, true])(
+    "preserves VCP system message positions (VCP route: %s)",
+    async (vcpRequest) => {
+      (fetchWithTimeout as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: "resp", status: "completed", output: [] }),
+      });
+      await callOpenAiResponsesApi(mockProfile, {
+        profileId: mockProfile.id,
+        modelId: "gpt-5",
+        vcpRequest,
+        messages: [
+          { role: "system", content: "character" },
+          { role: "user", content: "question" },
+          { role: "system", content: "[系统通知]memory[系统通知结束]" },
+        ],
+      });
+      const body = JSON.parse((fetchWithTimeout as any).mock.calls[0][1].body);
+      if (vcpRequest) {
+        expect(body.input.map((message: any) => message.role)).toEqual([
+          "system",
+          "user",
+          "system",
+        ]);
+        expect(body.input[2].content).toBe("[系统通知]memory[系统通知结束]");
+        expect(body.instructions).toBeUndefined();
+      } else {
+        expect(body.instructions).toBe(
+          "character\n\n[系统通知]memory[系统通知结束]"
+        );
+        expect(body.input).toBe("question");
+      }
+    }
+  );
 
   it.each([64, 1024 * 1024])(
     "preserves the image MIME type for a %i-character reference image",
@@ -57,15 +91,17 @@ describe("OpenAI Adapter - Responses", () => {
       const imageBase64 = "iVBORw0KGgo".padEnd(length, "A");
       (fetchWithTimeout as any).mockResolvedValue({
         ok: true,
-        json: async () => ({ id: "resp_image", status: "completed", output: [] }),
+        json: async () => ({
+          id: "resp_image",
+          status: "completed",
+          output: [],
+        }),
       });
 
       await callOpenAiResponsesApi(mockProfile, {
         profileId: mockProfile.id,
         modelId: "gpt-5",
-        messages: [
-          { role: "user", content: [{ type: "image", imageBase64 }] },
-        ],
+        messages: [{ role: "user", content: [{ type: "image", imageBase64 }] }],
       });
 
       const [, fetchOptions] = (fetchWithTimeout as any).mock.calls[0];

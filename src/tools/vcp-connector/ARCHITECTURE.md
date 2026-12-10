@@ -255,7 +255,7 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 ## AIO 请求前记忆检索
 
-- **聊天走 VCP**：VCP 目前首推 `POST /v1/responses`。实测时先关闭 AIO 的“VCP 记忆上下文”，用带日记占位符的预设发起真实模型对话，确认 VCP 能召回指定日记，并且 AIO 自带的工具能调用、回填并继续对话。这组真实模型与日记召回场景还待实测。
+- **聊天走 VCP**：复用渠道类型、显式 VCP 文本协议与兼容地址判断识别请求路线，保留日记指令交给服务端展开。AIO 工具关闭或由 AIO 执行时同样生效。同主机兼容判断沿用渠道解析的优先级，显式普通渠道、New API 和官方直连按普通路线处理。Responses 自有适配分支将交错 system / developer 放在 input 中保持位置，普通渠道继续使用默认 instructions 转换。
 - **聊天走其他模型渠道，预设仍要用 VCP 日记**：保留 AIO 自有的 `AIOContextBridge`。AIO 通过 WebSocket 把整组消息交给 VCP 展开占位符，再把处理后的消息发给所选模型。桥接插件目前只在本地，尚未向 VCP 上游提 PR。
 - **只想查几本日记**：VCP 提供 `POST /v1/memory/search`。服务端通过 `MEMORY_READ_GRANTS` 给凭证指定可读日记本；请求传 `query`、`diaries` 和可选的 `k`，返回 `direct[]`，每条带日记名、文件名、片段和分数。适合以后给 AIO 做独立搜索；现有聊天管道没有调用它。
 
@@ -263,7 +263,7 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 1. VCP 安装并启用 `Plugin/AIOContextBridge`，重启服务以加载 direct 插件。
 2. AIO 的 VCP 连接器保持连接，开启工具桥接并刷新工具清单，确认“AIO 上下文桥接”可用。
-3. 在 Agent 预设中填写占位符，例如 `《《AIO开发日记本::RiverMemo::Time》》`，模型渠道选择由 AIO 执行请求的渠道。
+3. 在智能体编辑器「思绪 → VCP 记忆」启用并填写日记指令，例如 `《《AIO开发日记本::RiverMemo::Time》》`。首次启用自动添加「VCP 记忆」来源，默认在会话历史后插入独立 user 通知；在预设中调整角色、模板、位置和渠道条件。旧消息可预览移入新配置。
 4. “VCP 记忆上下文”默认启用，旧管道首次补入时放在 Base64 资源解析器后。可在上下文管道设置中关闭或调整顺序。
 
 ### 消息与原生处理
@@ -274,7 +274,9 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 返回 `{ messages }`。AIO 接收整组处理结果，保留本地消息来源和推理元数据；原有媒体沿用原对象，RAG 合并的文本及 Base64Memo 追加的图片回到本次请求中。原生 RAG 保持消息角色、顺序与数量，桥接转换据此关联本地元数据。聊天存档和预设原文保持原样。
 
-**当前代码有一处会提前跳过记忆桥。** [记忆处理器](../../backend/chat/pipeline/processors/vcp-context-processor.ts)看到 `isVcpTextChannel` 为真就直接返回。[渠道判断](../../shared/chat/channel-tool-handling.ts)看的是谁执行文本工具；旧配置甚至只比较模型 API 和 VCP WebSocket 是否同主机。两处都没查 VCP 是否处理了本轮日记占位符。这是现有实现，等 Responses 直连实测后再决定是否删掉这个判断。
+[记忆处理器与桥接装配](../../backend/vcp/chat-contribution.ts)由 VCP 模块注册，实际处理器位于 `src/backend/vcp/context-processor.ts`，稳定 ID 沿用 `primary:vcp-context-processor`。Chat 汇总模块贡献并调度。处理器按独立的 `isVcpRequestChannel` 选择本地桥或待上游展开；该判断复用已有渠道识别。服务端插件仍须正确加载和运行。
+
+配置保存于 `moduleConfig["vcp-connector"].memory`，预设来源为 `vcp-connector:memory`，模板槽为 `{{vcp_memory}}`。来源声明支持 system / user，并保留消息边界、角色和位置，避免连续 user 合并破坏 `[系统通知]` 前缀。已接管来源后删除或关闭锚点会停止该来源注入。轻量 Token 统计只组装指令并标为估算；完整预览与发送才按路线展开。模块注册、交换与迁移契约见[设计及实施记录](../../../docs/design/chat-agent-module-contributions-vcp-memory.md)。
 
 桥接覆盖原生 RAG 预处理阶段。VCP 聊天入口中的其他预处理插件和上游请求组装仍由各自入口负责。主动工具 `LightMemo`、`DailyNote` 沿用现有工具绑定。
 
@@ -287,3 +289,5 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 相关测试覆盖长历史与长消息完整传递、工具消息、原生调度配置、媒体回传、重新加载、失败保留和取消。
 
 2026-11-14 本地桥接与回显对照（使用真实 VCP，模型端为回显服务；真实模型对话仍待实测）：Windows Electron 独立开发实例通过现有 WebSocket 桥连接真实 VCP，对同一输入分别调用原生 RAG 调度器和桥接工具，逐项比较完整返回消息。18 条消息（最长 29,606 字符，含工具调用、工具结果和图片）返回一致，长消息完整保留；真实 Last1 / RiverMemo 检索的上下文预览与发送两次对照也一致。模型端使用本机 OpenAI 格式回显服务，收到的 10,277 字符系统正文与预览逐字一致，用户正文保持原样，流式响应正常落库。Base64Memo 新增图片及混合媒体回传另由定向测试覆盖。
+
+2026-12-10 Windows Electron dev 使用新增模块配置、真实 VCP 与 `deepseek-flash` 跑通普通渠道桥接及 VCP 渠道日记召回。两次均关闭 AIO 工具调用，最终请求快照保留 system、user 查询、user 通知三条消息：普通渠道通知包含展开后的 RAG 内容，VCP 渠道通知保留指令交由上游展开；两次模型回答均引用真实召回记录。Responses 消息位置由适配器测试覆盖，本次真实模型验证使用 Chat Completions。混合入口回退中的重复 RAG 展开及其他占位符接入继续作为后续范围。

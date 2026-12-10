@@ -4,6 +4,10 @@
 import { DYNAMIC_MESSAGE_ANCHORS } from "@aiohub/agent-preset-core";
 import { USER_PROFILE_TEMPLATE } from "../agents/migration";
 import { ANCHOR_IDS } from "./context";
+import {
+  agentModuleContributions,
+  getAgentPresetSource,
+} from "../agents/module-contributions";
 export interface ContextAnchorDefinition {
   id: string;
   name: string;
@@ -19,7 +23,8 @@ export const PRESET_SOURCE_ANCHORS = {
   WORLDBOOK: "worldbook",
 } as const;
 export type PresetSourceAnchor =
-  (typeof PRESET_SOURCE_ANCHORS)[keyof typeof PRESET_SOURCE_ANCHORS];
+  | (typeof PRESET_SOURCE_ANCHORS)[keyof typeof PRESET_SOURCE_ANCHORS]
+  | `${string}:${string}`;
 
 export function isPresetSourceAnchor(
   type?: string
@@ -27,7 +32,9 @@ export function isPresetSourceAnchor(
   return (
     type === PRESET_SOURCE_ANCHORS.CHARACTER_DESCRIPTION ||
     type === PRESET_SOURCE_ANCHORS.TOOL ||
-    type === PRESET_SOURCE_ANCHORS.WORLDBOOK
+    type === PRESET_SOURCE_ANCHORS.WORLDBOOK ||
+    (typeof type === "string" &&
+      /^[a-z][a-z0-9-]*:[a-z][a-z0-9._-]*$/.test(type))
   );
 }
 
@@ -54,8 +61,10 @@ export function isChatHistoryDisabled(
 }
 
 export const worldbookEntriesSlot = /(?<!\\)\{\{\s*worldbook_entries\s*\}\}/i;
-export const toolContextSlots = /(?<!\\)\{\{\s*tool_context\s*(?:::[^}]*)?\}\}/g;
-const toolDefinitionSlot = /(?<!\\)\{\{\s*(?:tool_prompt|tools\s*(?:::[^}]*)?)\s*\}\}/;
+export const toolContextSlots =
+  /(?<!\\)\{\{\s*tool_context\s*(?:::[^}]*)?\}\}/g;
+const toolDefinitionSlot =
+  /(?<!\\)\{\{\s*(?:tool_prompt|tools\s*(?:::[^}]*)?)\s*\}\}/;
 const toolUsageSlot = /(?<!\\)\{\{\s*tool_usage\s*\}\}/;
 
 export function hasToolSourceSlot(text: string, includeUsage = false): boolean {
@@ -68,21 +77,26 @@ export function hasToolSourceSlot(text: string, includeUsage = false): boolean {
 
 export function presetSourceTemplateError(
   type: string | undefined,
-  text: string
+  text: string,
+  role?: string
 ): string | undefined {
+  const source = getAgentPresetSource(type);
+  if (source) return source.validateTemplate?.(text, role);
   if (type === PRESET_SOURCE_ANCHORS.WORLDBOOK) {
     const slots = text.match(new RegExp(worldbookEntriesSlot.source, "gi"));
     if (slots?.length !== 1)
       return "请在世界书模板中保留一个 {{worldbook_entries}}";
   }
-  if (
-    type === PRESET_SOURCE_ANCHORS.TOOL &&
-    !hasToolSourceSlot(text)
-  )
+  if (type === PRESET_SOURCE_ANCHORS.TOOL && !hasToolSourceSlot(text))
     return "请在工具说明模板中保留 {{tool_prompt}}、{{tools}} 或 {{tool_context}}";
 }
 
 export const CONTEXT_ANCHORS: ContextAnchorDefinition[] = [
+  ...agentModuleContributions.flatMap((entry) =>
+    entry.sources.map(
+      ({ validateTemplate: _validate, ...descriptor }) => descriptor
+    )
+  ),
   {
     id: "user_profile",
     name: "用户档案",

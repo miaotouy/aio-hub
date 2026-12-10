@@ -361,6 +361,7 @@ export class ChatContextRuntime {
           isEstimated:
             preview.statistics.isEstimated ||
             context.sharedData.get("hasDeferredMedia") === true ||
+            context.sharedData.get("hasDeferredVcpMemory") === true ||
             declarations.length > 0,
           totalTokenCount:
             totals.reduce((sum, value) => sum + value.count, 0) +

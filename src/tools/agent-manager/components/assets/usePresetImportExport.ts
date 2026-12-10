@@ -1,4 +1,8 @@
 import {
+  mergeAgentModuleConfig,
+  type AgentModuleConfig,
+} from "@/shared/agents/module-contributions";
+import {
   requiredPresetFeatures,
   normalizePresetGroupState,
 } from "@aiohub/agent-preset-core";
@@ -45,6 +49,7 @@ export function usePresetImportExport(options: {
   localMessages: Ref<ChatMessageNode[]>;
   presetGroups: Ref<PresetMessageGroup[]>;
   presetSources: Ref<PresetSourceAnchor[]>;
+  moduleConfig?: Ref<AgentModuleConfig>;
   agentName: Ref<string>;
   onSyncToParent: () => void;
   importFileInput: Ref<HTMLInputElement | null>;
@@ -57,6 +62,7 @@ export function usePresetImportExport(options: {
     localMessages,
     presetGroups,
     presetSources,
+    moduleConfig,
     agentName,
     onSyncToParent,
     importFileInput,
@@ -148,6 +154,9 @@ export function usePresetImportExport(options: {
           }
         : {}),
       groups: toRaw(presetGroups.value),
+      ...(moduleConfig && Object.keys(moduleConfig.value).length
+        ? { moduleConfig: toRaw(moduleConfig.value) }
+        : {}),
       ...(presetSources.value.length ||
       messages.some((message) => isPresetSourceAnchor(message.type))
         ? {
@@ -214,6 +223,16 @@ export function usePresetImportExport(options: {
         ),
         importedData.groups || []
       );
+      if (
+        moduleConfig &&
+        importedData.moduleConfig &&
+        typeof importedData.moduleConfig === "object" &&
+        !Array.isArray(importedData.moduleConfig)
+      )
+        moduleConfig.value = mergeAgentModuleConfig(
+          moduleConfig.value,
+          importedData.moduleConfig
+        );
       presetGroups.value = importedData.groups || [];
       replaceMessages(
         processed,

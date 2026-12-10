@@ -95,6 +95,7 @@ const SECTION_FIELDS: Record<string, string[]> = {
   regexConfig: ["regexConfig"],
   recallConfig: ["recallConfig", "recallSettings"],
   knowledgeAccess: ["knowledgeAccess"],
+  moduleConfig: ["moduleConfig"],
   assets: ["assets", "assetGroups"],
   advanced: [
     "interactionConfig",
@@ -909,7 +910,9 @@ export async function delete_preset_message(params: {
 
     // 执行删除
     if (isPresetSourceAnchor(targetMessage.type))
-      agent.presetSources = [...new Set([...(agent.presetSources ?? []), targetMessage.type])];
+      agent.presetSources = [
+        ...new Set([...(agent.presetSources ?? []), targetMessage.type]),
+      ];
     agent.presetMessages.splice(targetIndex, 1);
 
     // 持久化

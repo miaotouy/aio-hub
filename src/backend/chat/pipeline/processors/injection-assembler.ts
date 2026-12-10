@@ -1,3 +1,5 @@
+import { getAgentPresetSource } from "../../../../shared/agents/module-contributions";
+import { presetSourceTemplateError } from "../../../../shared/chat/anchors";
 import { COMPACTION_TOOL } from "../../execution/agent-compaction";
 import { VcpToolCallingProtocol } from "../../../../shared/tool-calling/vcp-protocol-core";
 import {
@@ -108,6 +110,7 @@ export function createInjectionAssembler({
   processMacros,
   freezeDatetimeDisplay,
   resolvePresetAttachments,
+  sources = [],
 }: InjectionAssemblerPorts) {
   const isModelMatchSatisfied = createModelMatchResolver({ logger });
   const toolMacrosForCleanup =
@@ -138,7 +141,7 @@ export function createInjectionAssembler({
     for (const msg of presetMessages) {
       const strategy = msg.injectionStrategy;
 
-      if (!strategy || isPresetSourceAnchor(msg.type)) {
+      if (!strategy) {
         skeleton.push(msg);
         continue;
       }
@@ -223,6 +226,8 @@ export function createInjectionAssembler({
         getMessageText(injection.message),
       sourceType,
       sourceId: injection.message.id,
+      _preserveMessageBoundary: getAgentPresetSource(injection.message.type)
+        ?.preserveMessageBoundary,
       presetContributingParts: injection.message.presetContributingParts,
       sourceIndex: presetMessages.indexOf(injection.message),
       _attachments: resolved.length > 0 ? resolved : undefined,
@@ -378,7 +383,35 @@ export function createInjectionAssembler({
         }
 
         // Compile before tool-macro detection, macro expansion and attachment resolution.
-        return materializePresetMessage(msg);
+        const materialized = materializePresetMessage(msg);
+        if (isPresetSourceAnchor(msg.type) && msg.type.includes(":")) {
+          const source = getAgentPresetSource(msg.type);
+          const generator = sources.find((source) => source.id === msg.type);
+          const error = presetSourceTemplateError(
+            msg.type,
+            getMessageText(materialized),
+            msg.role
+          );
+          if (!source || !generator || error) {
+            context.logs.push({
+              processorId: "primary:injection-assembler",
+              level: "warn",
+              message:
+                error ??
+                `预设「${msg.name || "消息来源"}」暂时不可用，请检查对应模块。`,
+            });
+            return { ...materialized, isEnabled: false };
+          }
+          const generated = generator.generate(agentConfig);
+          if (!generated.trim()) return { ...materialized, isEnabled: false };
+          return {
+            ...materialized,
+            content: textMessageParts(
+              getMessageText(materialized).replace(source.slot, () => generated)
+            ),
+          };
+        }
+        return materialized;
       });
       if (conditionSkips.length) {
         context.sharedData.set("presetConditionSkips", conditionSkips);
@@ -670,6 +703,16 @@ export function createInjectionAssembler({
       );
       const emptyToolInjection = (injection: InjectionMessage) => {
         const { message } = injection;
+        if (
+          message.type === PRESET_SOURCE_ANCHORS.WORLDBOOK &&
+          !worldbookWrappers.has(message.id)
+        )
+          return true;
+        if (
+          message.type === PRESET_SOURCE_ANCHORS.TOOL &&
+          !processedContents.has(message.id)
+        )
+          return true;
         return (
           (suppressTools ||
             message.id === "auto-tool-static" ||
@@ -802,6 +845,8 @@ export function createInjectionAssembler({
           content,
           sourceType: "agent_preset",
           sourceId: msg.id,
+          _preserveMessageBoundary: getAgentPresetSource(msg.type)
+            ?.preserveMessageBoundary,
           presetContributingParts: msg.presetContributingParts,
           sourceIndex: presetMessages.indexOf(msg),
           _attachments: resolved.length > 0 ? resolved : undefined,
@@ -877,15 +922,10 @@ export function createInjectionAssembler({
             )
               continue;
 
-            finalMessages.push(...buildAnchorMessages(anchorId, "before"));
+            if (!sourceAnchor)
+              finalMessages.push(...buildAnchorMessages(anchorId, "before"));
 
-            if (worldbook) {
-              if (worldbook.before.trim())
-                pushSkeletonMessage(msg, worldbook.before.trim());
-              finalMessages.push(...worldbookAtAnchor);
-              if (worldbook.after.trim())
-                pushSkeletonMessage(msg, worldbook.after.trim());
-            } else if (sourceAnchor || isTemplateAnchor(anchorId)) {
+            if (sourceAnchor || isTemplateAnchor(anchorId)) {
               const content =
                 processedContents.get(msg.id) ?? getMessageText(msg);
               const legacyPlaceholder =
@@ -898,7 +938,8 @@ export function createInjectionAssembler({
             // chat_history 的内容由专门的历史插入逻辑处理
 
             // 注入 after 消息
-            finalMessages.push(...buildAnchorMessages(anchorId, "after"));
+            if (!sourceAnchor)
+              finalMessages.push(...buildAnchorMessages(anchorId, "after"));
             continue;
           }
           pushSkeletonMessage(msg);
@@ -920,7 +961,49 @@ export function createInjectionAssembler({
 
       assembleSkeleton(skeletonAfter);
 
-      context.messages = finalMessages;
+      // Expand each source at its placed occurrence, including repeated depths.
+      const sourceMessages = new Map(
+        presetMessages
+          .filter((message) => isPresetSourceAnchor(message.type))
+          .map((message) => [message.id, message])
+      );
+      const expandSource = (
+        message: ProcessableMessage,
+        ancestors: ReadonlySet<string> = new Set()
+      ): ProcessableMessage[] => {
+        const source =
+          message.sourceType !== "session_history" &&
+          typeof message.sourceId === "string"
+            ? sourceMessages.get(message.sourceId)
+            : undefined;
+        if (!source?.type) return [message];
+        if (ancestors.has(source.id)) return [];
+        const path = new Set([...ancestors, source.id]);
+        const wrapper = worldbookWrappers.get(source.id);
+        const body = wrapper
+          ? [
+              ...(wrapper.before.trim()
+                ? [{ ...message, content: wrapper.before.trim() }]
+                : []),
+              ...worldbookAtAnchor,
+              ...(wrapper.after.trim()
+                ? [{ ...message, content: wrapper.after.trim() }]
+                : []),
+            ]
+          : [message];
+        return [
+          ...buildAnchorMessages(source.type, "before").flatMap((relative) =>
+            expandSource(relative, path)
+          ),
+          ...body,
+          ...buildAnchorMessages(source.type, "after").flatMap((relative) =>
+            expandSource(relative, path)
+          ),
+        ];
+      };
+      context.messages = finalMessages.flatMap((message) =>
+        expandSource(message)
+      );
       if (
         context.toolDelivery?.transport === "local_text" &&
         context.agentConfig.parameters?.contextCompression?.enabled

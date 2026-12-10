@@ -86,19 +86,23 @@ export function buildOpenAiResponsesRequest(
 }
 
 export function buildOpenAiResponsesBody(
-  request: LlmRequest
+  request: LlmRequest,
+  options: { systemMessages?: "instructions" | "input" } = {}
 ): OpenAiResponsesBody {
+  const preserveSystem = options.systemMessages === "input";
   const inputItems = prepareToolHistory(
     "openai-responses",
     request.messages
-  ).flatMap(buildResponsesInputItems);
-  const instructions = request.messages
-    .filter(
-      (message) => message.role === "system" || message.role === "developer"
-    )
-    .map(messageToInstruction)
-    .filter(Boolean)
-    .join("\n\n");
+  ).flatMap((message) => buildResponsesInputItems(message, preserveSystem));
+  const instructions = preserveSystem
+    ? ""
+    : request.messages
+        .filter(
+          (message) => message.role === "system" || message.role === "developer"
+        )
+        .map(messageToInstruction)
+        .filter(Boolean)
+        .join("\n\n");
   const input =
     inputItems.length === 1 &&
     isObject(inputItems[0]) &&
@@ -706,8 +710,15 @@ export const openAiResponsesAdapter: ProviderAdapter = {
   createStreamDecoder: () => new OpenAiResponsesStreamDecoder(),
 };
 
-function buildResponsesInputItems(message: LlmMessage): WireJsonValue[] {
-  if (message.role === "system" || message.role === "developer") return [];
+function buildResponsesInputItems(
+  message: LlmMessage,
+  preserveSystem = false
+): WireJsonValue[] {
+  if (
+    !preserveSystem &&
+    (message.role === "system" || message.role === "developer")
+  )
+    return [];
 
   const replayItems =
     message.metadata?.[OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY];

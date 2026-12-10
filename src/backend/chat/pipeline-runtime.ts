@@ -1,11 +1,9 @@
+import { resolveChannelCandidates } from "@aiohub/llm-core";
+import { isVcpRequestChannel } from "../../shared/chat/channel-tool-handling";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type {
-  ToolRuntimeRpc,
-  ToolAgentReference,
-} from "../../shared/runtime/tools";
-import { randomUUID } from "node:crypto";
-import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import type { ToolAgentReference } from "../../shared/runtime/tools";
+import { createChatModuleContributions } from "./module-contributions";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
@@ -157,6 +155,7 @@ export class ChatPipelineRuntime {
             },
           },
         };
+        const modules = createChatModuleContributions(this.backend);
         const processors = createContextProcessors({
           sessionLoader: tokenPorts,
           regexProcessor: { logger },
@@ -165,6 +164,7 @@ export class ChatPipelineRuntime {
           tokenLimiter: tokenPorts,
           messageFormatter: tokenPorts,
           injectionAssembler: {
+            sources: modules.sources,
             ...macros,
             logger,
             freezeDatetimeDisplay,
@@ -174,36 +174,6 @@ export class ChatPipelineRuntime {
           },
           recallProcessor: {
             resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
-          },
-          vcpContextProcessor: {
-            resolveContext: async (request, requestSignal) => {
-              requestSignal?.throwIfAborted();
-              const tools = createBackendToolsClient({
-                call: <M extends keyof ToolRuntimeRpc>(
-                  method: M,
-                  payload: ToolRuntimeRpc[M]["params"]
-                ) =>
-                  this.backend.call(method, payload) as Promise<
-                    ToolRuntimeRpc[M]["result"]
-                  >,
-              });
-              const receipt = await tools.submit({
-                operationId: `vcp-context-${randomUUID()}`,
-                toolId: "vcp:AIOContextBridge",
-                method: "ResolveContext",
-                args: { ...request },
-              });
-              try {
-                const task = await tools.waitForTask(receipt.id, {
-                  signal: requestSignal,
-                });
-                if (task.status !== "completed")
-                  throw new Error(task.error?.message ?? "VCP 记忆检索失败");
-                return task.result;
-              } finally {
-                await tools.cancelAndDrain(receipt.id);
-              }
-            },
           },
           asyncTaskProcessor: {
             logger,
@@ -240,7 +210,7 @@ export class ChatPipelineRuntime {
             convertPdfToImages: scope.convertPdfToImages,
           },
         });
-        processors.push(...extensions);
+        processors.push(...modules.processors, ...extensions);
         const enabled = pipeline.enabledProcessorIds;
         processors.forEach((p) => {
           p.priority = (pipeline.orderedProcessorIds.indexOf(p.id) + 1) * 100;
@@ -457,8 +427,27 @@ export class ChatPipelineRuntime {
                 )
               );
             executing = true;
+            const routedViaVcp =
+              profile.type === "virtual"
+                ? resolveChannelCandidates({
+                    profile,
+                    modelId: context.agentConfig.modelId,
+                    profiles,
+                    operation: "chat",
+                    allowDisabledProfile: true,
+                  }).every((candidate) =>
+                    isVcpRequestChannel(
+                      candidate.profile,
+                      typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined
+                    )
+                  )
+                : isVcpRequestChannel(
+                    profile,
+                    typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined
+                  );
             const working = {
               ...context,
+              isVcpRequestChannel: routedViaVcp,
               signal: context.signal
                 ? AbortSignal.any([signal, context.signal])
                 : signal,

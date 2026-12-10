@@ -56,6 +56,7 @@ export interface ExportableAgent {
   presetMessages?: ChatMessageNode[];
   presetGroups?: PresetMessageGroup[];
   presetSources?: ChatAgent["presetSources"];
+  moduleConfig?: ChatAgent["moduleConfig"];
   greetings?: GreetingMessage[];
   displayPresetCount?: number;
   parameters: LlmParameters;

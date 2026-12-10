@@ -47,6 +47,8 @@ export interface PipelineContext {
   readonly capabilities?: ModelCapabilities;
   /** The current request target consumes VCP text tool calls upstream. */
   readonly isVcpTextChannel?: boolean;
+  /** Model request passes through VCP, independent of tool execution ownership. */
+  readonly isVcpRequestChannel?: boolean;
   readonly toolDelivery?: import("../tool-delivery").ChatToolDelivery;
   /** Replay compatible native exchanges as protected groups within branch history. */
   readonly nativeToolTurn?: {
@@ -90,6 +92,9 @@ export interface ProcessorConfigField {
 }
 
 export interface ContextProcessorDescriptor {
+  /** Module-owned configuration entry shown by generic pipeline settings. */
+  settingsPath?: string;
+  settingsLabel?: string;
   /** 唯一标识符 (例如: 'primary:regex-processor') */
   id: string;
 

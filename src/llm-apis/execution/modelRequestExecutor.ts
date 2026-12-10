@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { omitNativeToolParameters } from "../tool-parameters";
+import { isVcpRequestChannel } from "../../shared/chat/channel-tool-handling";
 import { prepareResultContract } from "../text-result";
 import { waitForKeyOperation } from "../configuration/keyOperation";
 import { getEmbeddingInput } from "../embedding-input";
@@ -417,6 +418,10 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         effectiveProfile,
         model
       ) as any;
+      filteredOptions.vcpRequest = isVcpRequestChannel(
+        keyProfile,
+        ports.getVcpWsUrl()
+      );
 
       // 确保 signal 被透传，filterParametersByCapabilities 可能会漏掉它
       if (options.signal) {

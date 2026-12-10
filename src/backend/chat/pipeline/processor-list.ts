@@ -8,7 +8,6 @@ export interface ContextProcessors {
   regexProcessor: ContextProcessor;
   injectionAssembler: ContextProcessor;
   recallProcessor: ContextProcessor;
-  vcpContextProcessor: ContextProcessor;
   transcriptionProcessor: ContextProcessor;
   worldbookProcessor: ContextProcessor;
   tokenLimiter: ContextProcessor;
@@ -27,7 +26,6 @@ export function getContextProcessorList(
     p.regexProcessor,
     p.injectionAssembler,
     p.recallProcessor,
-    p.vcpContextProcessor,
     p.transcriptionProcessor,
     p.worldbookProcessor,
     p.tokenLimiter,

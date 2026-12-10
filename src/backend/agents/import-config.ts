@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { mergeAgentModuleConfig } from "../../shared/agents/module-contributions";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
 import { importPresetMessage } from "../../shared/chat/preset-content";
@@ -102,6 +103,10 @@ export function mergeAgentUpgrade(
 ): ChatAgent {
   return {
     ...current,
+    moduleConfig: mergeAgentModuleConfig(
+      current.moduleConfig,
+      input.moduleConfig
+    ),
     presetMessages: input.presetMessages ?? current.presetMessages,
     presetSources:
       input.presetSources ??

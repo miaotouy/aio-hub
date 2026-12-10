@@ -215,6 +215,8 @@ export function toMediaProgressUpdate(task: {
  * LLM 请求参数
  */
 export interface LlmRequestOptions {
+  /** Filled from the actual physical route by the request executor. */
+  vcpRequest?: boolean;
   /** MiniMax cover preparation shares the selected music channel task. */
   musicAction?: "cover-preprocess";
   /** 渠道执行已确定用途时保留聊天协议。 */

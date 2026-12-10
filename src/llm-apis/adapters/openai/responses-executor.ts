@@ -21,6 +21,7 @@ import {
   OPENAI_RESPONSES_OUTPUT_METADATA_KEY,
   OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY,
   openAiResponsesAdapter,
+  buildOpenAiResponsesBody,
   type JsonValue,
   type LlmMessage as CoreLlmMessage,
   type LlmMessageContent as CoreLlmMessageContent,
@@ -51,7 +52,23 @@ export const executeOpenAiResponses = async (
 ): Promise<LlmResponse> => {
   const request = buildCoreRequest(options);
   const response = await executeProviderRequest({
-    adapter: openAiResponsesAdapter,
+    adapter: options.vcpRequest
+      ? {
+          ...openAiResponsesAdapter,
+          buildRequest(profile, request) {
+            const wire = openAiResponsesAdapter.buildRequest(profile, request);
+            return {
+              ...wire,
+              body: {
+                kind: "json",
+                value: buildOpenAiResponsesBody(request, {
+                  systemMessages: "input",
+                }),
+              },
+            };
+          },
+        }
+      : openAiResponsesAdapter,
     profile: nativeChatProfile(profile, "responses", resolveCustomHeaders),
     request,
     transport,

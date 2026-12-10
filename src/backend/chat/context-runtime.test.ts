@@ -1,3 +1,4 @@
+import { createVcpMemoryAnchor } from "../../shared/vcp/memory";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
@@ -2252,4 +2253,155 @@ it("counts native tool declarations in full and lightweight previews and preserv
   expect(text.statistics.totalTokenCount).toBeGreaterThan(
     empty.statistics.totalTokenCount!
   );
+});
+
+it("generates module memory after history, estimates statistics and defers VCP routes with tools disabled", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  const memory = createVcpMemoryAnchor();
+  const afterMemory = {
+    ...createVcpMemoryAnchor(),
+    type: "message",
+    role: "system" as const,
+    content: textMessageParts("Use the recalled memories to answer."),
+    injectionStrategy: {
+      type: "anchor" as const,
+      anchorTarget: memory.type,
+      anchorPosition: "after" as const,
+    },
+  };
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      moduleConfig: {
+        "vcp-connector": {
+          memory: {
+            enabled: true,
+            directiveText: "《《工作日记本::RiverMemo::Time》》",
+          },
+        },
+      },
+      presetSources: ["vcp-connector:memory"],
+      presetMessages: [...agent.presetMessages!, memory, afterMemory],
+    },
+  });
+  const statistics = await preview({ purpose: "statistics" });
+  expect(statistics.statistics.isEstimated).toBe(true);
+  expect(
+    statistics.finalMessages?.[statistics.finalMessages.length - 2]
+  ).toMatchObject({
+    role: "user",
+    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+  });
+  expect(
+    statistics.finalMessages[statistics.finalMessages.length - 1]
+  ).toMatchObject({
+    sourceId: afterMemory.id,
+    content: "Use the recalled memories to answer.",
+  });
+  const configuration = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    configuration.profiles.map((profile) => ({
+      ...profile,
+      type: "vcp" as const,
+      toolHandling: {
+        callConsumer: "aio" as const,
+        upstreamProtocol: "none" as const,
+      },
+    })),
+    configuration.revision
+  );
+  const upstream = await preview();
+  expect(
+    upstream.finalMessages?.[upstream.finalMessages.length - 2]
+  ).toMatchObject({
+    role: "user",
+    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+  });
+  expect(upstream.statistics.isEstimated).toBe(true);
+  const saved = (await runtime.backend!.agents.get("agent"))!;
+  const saveMemory = async (anchor: typeof memory, enabled = true) => {
+    const latest = (await runtime.backend!.agents.get("agent"))!;
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: latest.repositoryRevision!,
+      agent: {
+        ...latest,
+        moduleConfig: {
+          "vcp-connector": {
+            memory: {
+              enabled,
+              directiveText: "《《工作日记本::RiverMemo::Time》》",
+            },
+          },
+        },
+        presetMessages: saved.presetMessages!.map((message) =>
+          message.id === memory.id ? anchor : message
+        ),
+      },
+    });
+  };
+  await saveMemory({
+    ...memory,
+    role: "system",
+    injectionStrategy: { type: "depth", depth: 0 },
+  });
+  const depth = await preview({ purpose: "statistics" });
+  expect(depth.finalMessages[depth.finalMessages.length - 2]).toMatchObject({
+    role: "system",
+    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+  });
+  expect(depth.finalMessages[depth.finalMessages.length - 1]?.sourceId).toBe(
+    afterMemory.id
+  );
+  for (const [anchor, enabled] of [
+    [{ ...memory, isEnabled: false }, true],
+    [
+      {
+        ...memory,
+        modelMatch: {
+          enabled: true,
+          mode: "any" as const,
+          patterns: [],
+          profilePatterns: ["unmatched-channel"],
+        },
+      },
+      true,
+    ],
+    [memory, false],
+  ] as [typeof memory, boolean][]) {
+    await saveMemory(anchor, enabled);
+    const skipped = await preview({ purpose: "statistics" });
+    expect(
+      skipped.finalMessages.some(
+        (message) => message.sourceId === afterMemory.id
+      )
+    ).toBe(false);
+    expect(
+      skipped.finalMessages.some((message) =>
+        JSON.stringify(message.content).includes("工作日记本")
+      )
+    ).toBe(false);
+  }
+  await saveMemory(memory);
+  const current = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: current.repositoryRevision!,
+    agent: {
+      ...current,
+      presetMessages: current.presetMessages!.filter(
+        (message) => message.id !== memory.id
+      ),
+    },
+  });
+  const deleted = await preview({ purpose: "statistics" });
+  expect(
+    deleted.finalMessages?.some(
+      (message) =>
+        typeof message.content === "string" &&
+        message.content.includes("工作日记本")
+    )
+  ).toBe(false);
 });

@@ -99,6 +99,18 @@ export function isChannelToolHandling(
 type ToolChannelProfile = Pick<LlmProfile, "baseUrl" | "toolHandling"> &
   Partial<Pick<LlmProfile, "type" | "customEndpoints">>;
 
+/** VCP preprocessing remains active when AIO owns tools or tools are disabled. */
+export function isVcpRequestChannel(
+  profile: ToolChannelProfile | undefined,
+  vcpWsUrl?: string
+): boolean {
+  return (
+    profile?.type === "vcp" ||
+    profile?.toolHandling?.upstreamProtocol === "vcp-text" ||
+    resolveChannelToolHandling(profile, vcpWsUrl).isVcpTextChannel
+  );
+}
+
 // These official endpoints return client function calls for the supported chat adapters.
 const DIRECT_TOOL_PROVIDERS = new Set<ProviderType>([
   "openai",

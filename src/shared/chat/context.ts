@@ -105,6 +105,8 @@ export interface ProcessableMessage {
   _snapshotIdentity?: { type: string; id?: string | number };
   /** This request's VCP memory bridge changed the message body. */
   _vcpExpanded?: boolean;
+  /** Source requires this message's role, position and boundary to survive formatting. */
+  _preserveMessageBoundary?: boolean;
   _snapshotFragments?: Array<{
     sourceType: string;
     sourceId?: string;

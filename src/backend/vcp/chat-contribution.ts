@@ -1,0 +1,61 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
+import {
+  VCP_MEMORY_SOURCE,
+  VCP_MODULE_ID,
+  readVcpMemoryConfig,
+} from "../../shared/vcp/agent-contribution";
+import { createVcpContextProcessor } from "./context-processor";
+import type { BackendServices } from "../services";
+import type { ChatModuleContribution } from "../chat/module-contributions";
+
+export function createVcpChatContribution(
+  backend: Pick<BackendServices, "call">
+): ChatModuleContribution {
+  return {
+    sources: [
+      {
+        id: VCP_MEMORY_SOURCE,
+        generate(agent) {
+          const config = readVcpMemoryConfig(
+            agent.moduleConfig?.[VCP_MODULE_ID]
+          );
+          return config.enabled ? config.directiveText : "";
+        },
+      },
+    ],
+    processors: [
+      createVcpContextProcessor({
+        async resolveContext(request, signal) {
+          signal?.throwIfAborted();
+          const tools = createBackendToolsClient({
+            call: <M extends keyof ToolRuntimeRpc>(
+              method: M,
+              payload: ToolRuntimeRpc[M]["params"]
+            ) =>
+              backend.call(method, payload) as Promise<
+                ToolRuntimeRpc[M]["result"]
+              >,
+          });
+          const receipt = await tools.submit({
+            operationId: `vcp-context-${randomUUID()}`,
+            toolId: "vcp:AIOContextBridge",
+            method: "ResolveContext",
+            args: { ...request },
+          });
+          try {
+            const task = await tools.waitForTask(receipt.id, { signal });
+            if (task.status !== "completed")
+              throw new Error(task.error?.message ?? "VCP 记忆检索失败");
+            return task.result;
+          } finally {
+            await tools.cancelAndDrain(receipt.id);
+          }
+        },
+      }),
+    ],
+  };
+}

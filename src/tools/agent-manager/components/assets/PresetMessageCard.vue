@@ -114,7 +114,8 @@
         v-if="element.toolCondition"
         class="model-match-badge-compact"
         :title="presetToolConditions[element.toolCondition]"
-      >工具条件</span>
+        >工具条件</span
+      >
       <span
         v-if="element.presetAttachments?.length"
         class="attachment-badge-compact"
@@ -243,7 +244,12 @@
           >
             🎯 模型限定
           </el-tag>
-          <el-tag v-if="element.toolCondition" size="small" type="warning" effect="plain">
+          <el-tag
+            v-if="element.toolCondition"
+            size="small"
+            type="warning"
+            effect="plain"
+          >
             {{ presetToolConditions[element.toolCondition] }}
           </el-tag>
           <el-tag
@@ -443,6 +449,7 @@ import {
   useAnchorRegistry,
   type AnchorDefinition,
 } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
+import { isPresetSourceAnchor } from "@/shared/chat/anchors";
 import { presetToolConditions } from "@/shared/chat/tool-delivery";
 
 interface Props {
@@ -477,7 +484,19 @@ function getMessageGroup(groupId?: string) {
 const anchorRegistry = useAnchorRegistry();
 
 function getAnchorDef(type?: string): AnchorDefinition | undefined {
-  return type ? anchorRegistry.getAnchorById(type) : undefined;
+  return type
+    ? (anchorRegistry.getAnchorById(type) ??
+        (isPresetSourceAnchor(type)
+          ? {
+              id: type,
+              name: "消息来源暂不可用",
+              description: "来源模块恢复后可继续使用，当前模板和设置已保留。",
+              kind: "source",
+              isSystem: false,
+              hasTemplate: true,
+            }
+          : undefined))
+    : undefined;
 }
 
 const isPurePlaceholder = computed(() => {

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { agentModuleContributions } from "../../agents/module-contributions";
 import type { ContextProcessorDescriptor } from "./types";
 /** Shared serializable metadata; executable processors are assembled by the backend. */
 export const BUILTIN_CONTEXT_PROCESSORS = {
@@ -37,14 +38,6 @@ export const BUILTIN_CONTEXT_PROCESSORS = {
     name: "思绪处理器",
     description: "执行 Recall 检索并替换【recall】占位符",
     priority: 450,
-  },
-  vcpContextProcessor: {
-    id: "primary:vcp-context-processor",
-    name: "VCP 记忆上下文",
-    description:
-      "预设含日记本、知识库等记忆指令时，通过上下文桥调用 VCP 的 RAG 检索。",
-    priority: 10100,
-    defaultEnabled: true,
   },
   regexProcessor: {
     id: "primary:regex-processor",
@@ -87,7 +80,8 @@ export const BUILTIN_CONTEXT_PROCESSORS = {
   },
 } satisfies Record<string, ContextProcessorDescriptor>;
 export function getBuiltinContextProcessorCatalogue(): ContextProcessorDescriptor[] {
-  return structuredClone(Object.values(BUILTIN_CONTEXT_PROCESSORS)).sort(
-    (a, b) => a.priority - b.priority
-  );
+  return structuredClone([
+    ...Object.values(BUILTIN_CONTEXT_PROCESSORS),
+    ...agentModuleContributions.flatMap((entry) => entry.processors),
+  ]).sort((a, b) => a.priority - b.priority);
 }

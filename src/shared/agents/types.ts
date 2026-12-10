@@ -349,6 +349,8 @@ export interface PresetMessageGroup {
  * 包含模板和实例都会使用的核心字段
  */
 export interface AgentBaseConfig {
+  /** Module-owned JSON configuration, preserved by Agent and preset exchange. */
+  moduleConfig?: import("./module-contributions").AgentModuleConfig;
   /**
    * 预设配置的版本号（格式版本）。
    * 用于未来的迁移和兼容性检查。

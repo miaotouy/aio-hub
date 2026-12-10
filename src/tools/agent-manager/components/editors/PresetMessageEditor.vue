@@ -59,7 +59,13 @@
                   <span>User</span>
                 </span>
               </el-radio>
-              <el-radio value="assistant">
+              <el-radio
+                v-if="
+                  !sourceDefinition ||
+                  sourceDefinition.supportedRoles.includes('assistant')
+                "
+                value="assistant"
+              >
                 <span class="role-option">
                   <el-icon><Bot /></el-icon>
                   <span>Assistant</span>
@@ -136,13 +142,15 @@
           </div>
           <!-- 注入策略配置行 (greeting 模式隐藏) -->
           <InjectionConfig
-            v-if="!isGreetingMode && !sourceAnchor"
+            v-if="!isGreetingMode"
             v-model="injectionStrategyValue"
           />
 
           <!-- 附件区域（非 greeting 模式且 Agent 有资产时显示） -->
           <PresetAttachmentPicker
-            v-if="!isGreetingMode && !sourceAnchor && availableAssets.length > 0"
+            v-if="
+              !isGreetingMode && !sourceAnchor && availableAssets.length > 0
+            "
             ref="attachmentPickerRef"
             v-model="form.presetAttachments"
             :available-assets="availableAssets"
@@ -290,8 +298,15 @@ import type {
   InjectionStrategy,
   PresetAttachmentRef,
 } from "@/shared/chat/types/message";
-import { presetToolConditions, type PresetToolCondition } from "@/shared/chat/tool-delivery";
-import { presetSourceTemplateError, type PresetSourceAnchor } from "@/shared/chat/anchors";
+import {
+  presetToolConditions,
+  type PresetToolCondition,
+} from "@/shared/chat/tool-delivery";
+import {
+  presetSourceTemplateError,
+  type PresetSourceAnchor,
+} from "@/shared/chat/anchors";
+import { getAgentPresetSource } from "@/shared/agents/module-contributions";
 import type {
   PresetMessageGroup,
   AgentAsset,
@@ -384,6 +399,10 @@ const props = withDefaults(defineProps<Props>(), {
   editorMode: "preset",
   presetGroups: () => [],
 });
+
+const sourceDefinition = computed(() =>
+  getAgentPresetSource(props.sourceAnchor)
+);
 
 /** 是否为精简模式（greeting 模式隐藏过滤和注入策略） */
 const isGreetingMode = computed(() => props.editorMode === "greeting");
@@ -771,7 +790,11 @@ async function convertToPlain() {
 async function handleSave(close = true): Promise<boolean> {
   if (saving.value) return false;
   try {
-    const sourceError = presetSourceTemplateError(props.sourceAnchor, form.value.content);
+    const sourceError = presetSourceTemplateError(
+      props.sourceAnchor,
+      form.value.content,
+      form.value.role
+    );
     if (sourceError) {
       customMessage.warning(sourceError);
       return false;

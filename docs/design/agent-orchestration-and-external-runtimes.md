@@ -3,6 +3,8 @@
 > 状态：方向讨论稿，供后续设计和协作拆分使用  
 > 日期：2026-12-09  
 > 范围：桌面 Chat 主 Agent、跨项目记忆、子任务调度、外部 Agent 接入、独立下游监控模块
+>
+> ACP 调研更新：2026-12-10
 
 ## 1. 目标与背景
 
@@ -153,10 +155,109 @@ Orca、T3 Code 作为产品和架构参照。界面以 Orca 为主要参考，�
 | Agent 官方 SDK | 提供会话与事件接口 | 进程所有权、会话句柄、取消与权限回调 |
 | CLI 的结构化协议 | 提供 app-server、JSON 流等接口 | 请求与响应对应、轮次结束、恢复、协议版本 |
 | 本地服务 | Agent 可以作为 HTTP 等服务运行 | 服务启动与复用、事件订阅、任务控制 |
-| ACP | Agent 支持 ACP 或已有合适适配 | 能力协商、会话创建和恢复、权限请求 |
+| ACP（Agent Client Protocol） | Agent 原生支持 ACP，或已有适配器 | 协议版本、能力协商、轮次完成信号、会话恢复、权限请求；详见下文调研 |
 | 终端 | 只有交互终端入口 | 输入就绪、任务状态和完成结果能否可靠识别 |
 
 具体协议以所选程序版本的官方说明和实测为准。对 DSH，本次尚未核对目标版本的外部控制接口，它在这里是候选执行目标。
+
+### ACP 协议调研（2026-12-10）
+
+本次核对 ACP 官方规范、TypeScript SDK 文档、官方 Agent 目录，以及 Codex / Claude 适配器仓库的公开说明。以下区分协议契约、上游实现声明和 AIO 的接入建议；运行表现仍需在选定发行版本后联调确认。
+
+#### 定位与适用范围
+
+这里的 ACP 指 **Agent Client Protocol**。它统一客户端与编码 Agent 之间的交互会话，覆盖任务输入、流式输出、工具活动、权限请求和取消。客户端可以是编辑器、应用或另一个 Agent，因此 AIO 后台可以作为 ACP Client，驱动外部执行者；主 Chat 继续通过 AIO 的任务工具派工。[官方架构](https://agentclientprotocol.com/get-started/architecture)、[协议关系说明](https://agentclientprotocol.com/get-started/related-protocols)。
+
+| 协议 | 解决的问题 | 在本方案中的位置 |
+| --- | --- | --- |
+| Agent Client Protocol | 客户端持续驱动 Agent 会话，并参与执行过程 | 外部执行适配器的候选公共协议 |
+| MCP | 向 Agent 提供工具、资源和提示 | AIO 或其他服务向下游提供能力的接口；与 ACP 配合使用 |
+| A2A | 独立 Agent 之间委托任务、交付结果与产物 | 将来接入独立远端 Agent 时另行评估 |
+| Agent Communication Protocol | BeeAI 曾使用的同名 ACP，现已并入 A2A | 查资料时按全名区分 |
+
+ACP 可以减少多种外部 Agent 在会话与展示接口上的重复适配。AIO 的长期记忆、任务父子关系、执行目标选择、结果投递和主 Agent 接续仍由自身任务层负责。
+
+#### 当前版本与传输
+
+截至本次核对，**v1 为稳定版，v2 于 2026-11-20 进入 Preview**。主版本通过 `initialize.protocolVersion` 协商；同一主版本内的可选能力仍需逐项协商，省略的能力按未支持处理。官网和仓库 `main` 包含的能力可能领先已安装发行版。[初始化规范](https://agentclientprotocol.com/protocol/v1/initialization)、[v2 Preview 公告](https://agentclientprotocol.com/announcements/acp-v2-preview)。
+
+| 事项 | v1 | v2 Preview | AIO 建议 |
+| --- | --- | --- | --- |
+| 轮次结束 | `session/prompt` 持续等待，最终响应带 `stopReason` | `session/prompt` 响应确认输入已接受，前台执行结束通过 `state_update` 的 `idle` 与停止原因报告 | 首版以 v1 实现闭环；将来接 v2 时分别解释事件 |
+| 会话恢复 | `session/load` 回放历史；可选 `session/resume` 重新连接且省略回放 | 使用 `session/resume`，通过 `replayFrom` 请求回放，`replay_complete` 标记回放结束 | 按版本与实际能力选择恢复方式 |
+| 客户端文件与终端 | 可选 `fs/*`、`terminal/*`，由 Client 执行 | 移除这组客户端执行接口，客户端工具通过 MCP 提供；终端内容用于展示 Agent 持有的执行状态 | 首版只声明已实现的客户端能力，避免把 v1 专属接口写入任务层 |
+
+v2 的生命周期、能力字段和权限请求结构均有变化，单纯替换消息类型无法完成迁移。协议版本处理留在适配器内，上层消费统一的任务事件。[v2 迁移说明](https://agentclientprotocol.com/protocol/v2/migration)。
+
+官方当前定义的传输为 **stdio**：Client 启动 Agent 子进程，通过 UTF-8、换行分隔的 JSON-RPC 2.0 消息双向通信；`stdout` 专供协议消息，日志走 `stderr`。Streamable HTTP 远程传输仍在 RFD 中，自定义传输需双方另行约定。因此首版适合本机后台持有进程与连接，跨机器连接后续按已落地的传输方案选择。[传输规范](https://agentclientprotocol.com/protocol/v1/transports)。
+
+#### v1 会话流程与 AIO 任务映射
+
+以下按 v1 描述首版流程。后台收到派工后启动已配置的 Agent 或适配器，先完成初始化，再在需要时认证，随后创建会话并发送任务。执行中同时处理通知和 Agent 发起的请求，直到该轮响应返回。
+
+| ACP 交互 | 协议含义 | AIO 对接位置 |
+| --- | --- | --- |
+| `initialize` | 协商版本、客户端与 Agent 能力，取得认证方式 | 执行目标的可用性与能力查询 |
+| `authenticate`（需要时） | 按 Agent 提供的认证方式登录 | 执行目标配置与人工登录流程；沿用下游自身认证 |
+| `session/new` | 提交绝对路径 `cwd`、`mcpServers` 等，取得 `sessionId` | 创建外部会话；任务记录关联执行目标与外部句柄 |
+| `session/prompt` | 以内容块提交一轮输入 | 将目标、约束、记忆摘录与交付要求组织为派工内容；后续轮次复用同一会话 |
+| `session/update` | 报告消息、工具调用、计划等活动 | 转换为任务输出与活动投影，供监控工作台观察 |
+| `session/request_permission` | Agent 请求批准某次操作 | 使用下游执行策略匹配规则、仲裁或转人工，并返回该请求的选择 |
+| `elicitation/create`（协商后） | 请求表单或 URL 形式的用户输入 | 映射为任务中的待回答事项；普通文本提问仍按消息展示 |
+| `session/prompt` 最终响应 | `stopReason` 表示本轮为何停止 | 结算本轮执行、保留实际停止原因，再按 AIO 规则交回父会话 |
+| `session/cancel` | 请求取消当前轮次 | 先显示正在停止，等待该轮响应确认实际结果 |
+| `session/load` / `session/resume`（可选） | 重新连接已有会话，分别处理历史回放与省略回放 | 按目标能力提供恢复；保存 `sessionId` 只是恢复所需信息之一 |
+| `session/close`（可选） | 取消该会话的活动工作并释放运行资源 | 用户结束会话或后台释放资源时使用，与取消一轮分开处理 |
+
+来源：[会话设置](https://agentclientprotocol.com/protocol/v1/session-setup)、[轮次与取消](https://agentclientprotocol.com/protocol/v1/prompt-turn)、[结构化提问](https://agentclientprotocol.com/protocol/v1/elicitation)。
+
+`end_turn` 表示这一轮自然结束，能否满足任务目标仍由主 Agent 判断；长度限制、拒绝、取消和协议错误分别保留原因。进程退出、会话结束和轮次结束各自有不同含义。v1 取消时，Client 还需将该会话待处理的权限请求答复为 `cancelled`，并继续接收收尾更新，最终以原 `session/prompt` 的响应确认取消。
+
+AIO 当前 `SubAgentRuntime.ask`、任务观察和结果投递依赖自身 `ChatGenerationRuntime`，`generationId` 标识 AIO 生成。外部 ACP 的 `sessionId` 应由外部执行记录持有，同时区分 AIO 任务、外部会话和当前轮次。首版沿用既有轮次间追加指导语义；执行中改变任务方向需要单独确认目标的 steering 扩展。基础 `session/prompt` 流程无法保证下游在当前轮次立即采纳新指令。
+
+#### 权限、工具与工作目录
+
+ACP 的权限请求包含工具调用信息和 Agent 提供的 `options`。Client 返回 `selected` 与实际 `optionId`，或返回 `cancelled`；选项的 `kind` 包括 `allow_once`、`allow_always`、`reject_once`、`reject_always`。持续允许或拒绝的决定由 Agent 保存并确定作用范围，`kind` 只是类别提示。[工具与权限规范](https://agentclientprotocol.com/protocol/v1/tool-calls)。
+
+对 AIO 的具体影响：
+
+- 下游自动审批优先选择请求实际提供的单次选项，持续放行规则由 AIO 下游策略维护。选择 Agent 的持续允许选项前，需明确其保存范围与用户授权，避免后续操作跳过 AIO 回调。
+- 自动判断使用工具类型、完整命令、路径、参数等可审核信息。v1 的 `title`、`kind`、`locations` 和任意 JSON 输入未必提供统一的命令与工作目录字段；信息不足时转人工，目标特有字段由适配器解释。
+- Agent 自行执行的操作依靠其权限模式及回调执行决定。ACP 官方明确：协议本身没有沙箱，权限请求属于 Agent 配合履行的约定。AIO 能接管的操作范围需要结合下游配置实测确认。
+- v1 若声明客户端文件或终端能力，相关操作由 AIO 执行，需走自身平台与后台执行入口，并应用下游策略。首版可以先省略这些可选能力，按目标实际需求补齐。
+- `cwd` 和额外工作目录用于声明工作范围；进程实际权限由宿主与下游运行时决定。传递路径和派工文字无法形成操作系统隔离。
+
+这些边界来自[安全模型](https://agentclientprotocol.com/protocol/v1/security)与[工作目录规范](https://agentclientprotocol.com/protocol/v1/session-setup#workspace-root-security)。首个目标需要核对其原生审批模式，确认普通文件修改、命令执行和拒绝后的行为；本次调研仅确认协议提供的控制入口。
+
+需要给下游提供 AIO 工具时，可将所需能力作为 MCP 服务交给 `session/new.mcpServers`，由下游连接与调用。AIO 现有工具需要对应的 MCP 暴露入口，认证与工具执行归属也需明确。首版可先用派工文本传递上下文，已有工具联通需求出现后再补充桥接；MCP-over-ACP 仍按扩展与目标实现单独核对。
+
+#### 下游自行创建的子代理
+
+当前 v1 已定义可选的 `clientCapabilities.subagents`。协商后，Agent 通过 `subagent_update` 宣告子会话，在各自 `sessionId` 上报告输出、权限请求和父子间消息。它适合在监控模块中展开下游内部执行树。[子代理规范](https://agentclientprotocol.com/protocol/v1/subagents)。
+
+这类子会话由下游 Agent 创建和管理。Client 可以观察、回答请求，并在子会话声明 `capabilities.cancel` 时取消其当前工作；规范限制 Client 向子会话发送 `session/prompt` 等新工作请求。因此 AIO 自己创建的可派工任务与下游内部子会话分别建模。首版先完成根会话的派工与续聊，内部执行树可按监控需求接入。
+
+#### 可复用实现与候选目标
+
+官方提供 TypeScript SDK `@agentclientprotocol/sdk`，包含 Client 和 Agent 两侧实现及示例。AIO 可优先评估在现有后台使用该 SDK 处理协议与传输，把进程所有权、任务投影和审批映射留在自身适配器中；具体 SDK API 与 Bun 兼容性在选定依赖版本后确认。[SDK 文档](https://agentclientprotocol.com/libraries/typescript)、[示例源码](https://github.com/agentclientprotocol/typescript-sdk/tree/main/src/examples)。
+
+| 目标 | 本次确认的 ACP 路线 | 接入判断 |
+| --- | --- | --- |
+| OpenCode | 官方目录列出原生 `opencode acp` | 可作为原生实现候选，重点核对现有配置复用、权限回调和会话恢复 |
+| Gemini CLI | 官方目录列出原生 `gemini --acp` | 可作为另一种原生实现候选，命令与可选能力按实际版本核对 |
+| Codex | `@agentclientprotocol/codex-acp`；适配器启动 Codex App Server，再转换 ACP 请求与事件 | 可复用生态适配；若首个目标确定为 Codex，同时比较直连 App Server 的能力覆盖与维护成本 |
+| Claude Agent SDK | `@agentclientprotocol/claude-agent-acp`；使用官方 Claude Agent SDK 实现 ACP Agent | 可复用 SDK 的会话与工具循环，审批、恢复及扩展按适配器版本核对 |
+| DSH | 本次未取得可确认的 ACP 入口或适配器证据 | 继续作为候选，先查目标版本接口 |
+
+来源：[官方 Agent 目录](https://agentclientprotocol.com/get-started/agents)、[Codex 适配器](https://github.com/agentclientprotocol/codex-acp)、[Claude 适配器](https://github.com/agentclientprotocol/claude-agent-acp)。Codex 的旧 `zed-industries/codex-acp` 仓库已提示迁移至 `agentclientprotocol/codex-acp`，新接入按迁移后的仓库与包名核对。两个适配器属于 ACP 生态项目，其能力声明与底层厂商 SDK / 原生协议分别核实。
+
+本次读取的是公开规范与仓库 `main` 说明，尚未选定 SDK、Agent 和适配器发行版本，也未安装或运行候选程序。部分实现还提供 steering、只读历史查看等私有扩展，首版按实际需要选择；扩展留在目标适配器内。
+
+#### 对本方案的建议
+
+将 ACP 提升为首批优先评估的公共接入路线。先选择一个已具备结构化输出与权限回调的目标，以 v1 + 本地 stdio 完成“创建会话 → 派工 → 输出与审批 → 本轮结果交回 → 同会话追问 → 活动轮次停止”的完整流程。下游原生审批模式与 AIO 策略一并确认。
+
+接入契约先围绕本文已有的启动、观察、续聊、停止和审批展开，额外记录协议版本、协商能力及外部会话句柄。会话恢复、内部子代理展示、客户端文件与终端、私有扩展按所选目标逐项加入。v2 在预览阶段持续观察，后续有实际需要时增加独立协议处理。
 
 ### 首批适配能力
 
@@ -245,6 +346,7 @@ Orca、T3 Code 作为产品和架构参照。界面以 Orca 为主要参考，�
 主 Agent 与下游分别保存权限和自动审批策略、共用审批引擎，以及首批提供独立下游默认策略和监控模块设置入口，已在本稿确定。界面确定采用新模块页面中的精简 Agent 工作台，以 Orca 为主要参考，首版交付任务导航、执行内容、指导输入和必要控制。以下事项结合首个目标细化：
 
 - 首个外部目标及具体版本，确认结构化控制与权限回调能力。DSH 作为候选时，先确认它当前可提供的接口。
+- 采用 ACP 时固定 Agent、适配器与 SDK 版本，记录实际协商能力；建议首版以 v1 和本地 stdio 为接入基线，按上文调研确认恢复、审批覆盖范围与扩展需求。
 - 现有任务记录如何关联外部会话，哪些生成专属字段需要分开处理。
 - 任务完成后沿用结果投递，还是同时触发主 Agent 自动接续；以用户期望的交互决定。
 - 下游默认策略的保存位置、默认权限与仲裁阈值，以及监控模块中设置页的具体呈现。
@@ -257,5 +359,6 @@ Orca、T3 Code 作为产品和架构参照。界面以 Orca 为主要参考，�
 
 - [Orca 项目](https://github.com/stablyai/orca)、[编排文档](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx)。
 - [T3 Code 项目](https://github.com/pingdotgg/t3code)、[Provider 架构](https://github.com/pingdotgg/t3code/blob/main/docs/internals/03_providers.md)、[子代理说明](https://github.com/pingdotgg/t3code/blob/main/docs/user/subagents.md)。
+- [ACP 官方规范](https://agentclientprotocol.com/protocol/v1/overview)、[版本迁移说明](https://agentclientprotocol.com/protocol/v2/migration)、[TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk)。协议具体章节和候选实现的来源见第 5 节调研。
 
 本稿落实的是职责、接入边界和推进顺序。首个适配的具体实现方案在目标接口核对后单独编写。

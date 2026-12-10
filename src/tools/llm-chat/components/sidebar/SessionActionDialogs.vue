@@ -81,11 +81,15 @@ const handleGenerateName = async (session: ChatSessionIndex) => {
     if (name) {
       customMessage.success(`标题已生成：${name}`);
       emit("session-updated");
-    } else customMessage.warning("本次未生成新标题");
+    } else
+      customMessage.warning("模型未返回可用标题，请重试或更换话题命名模型");
   } catch (error) {
     errorHandler.handle(error, {
-      userMessage: error instanceof Error ? error.message : "生成会话标题失败",
+      showToUser: false,
     });
+    customMessage.error(
+      error instanceof Error ? error.message : "生成会话标题失败"
+    );
   }
 };
 // 确认重命名

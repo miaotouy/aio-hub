@@ -1286,7 +1286,8 @@ export function createSessionLifecycleManager(
     const detail = await ensureSessionDetail(sessionId);
     if (!index || !detail) throw new Error("会话已移除，请重新选择");
     const storage = await getStorage();
-    if (isSessionVolatile(sessionId)) return null;
+    if (isSessionVolatile(sessionId))
+      throw new Error("请先发送消息并保存会话，再生成标题");
     await storage.persistSession(index, detail);
     if (!index.repositoryRevision) throw new Error("请先保存会话后再生成标题");
     const { useTopicNamer } =

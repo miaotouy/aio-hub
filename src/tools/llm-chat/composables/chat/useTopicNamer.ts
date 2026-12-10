@@ -11,7 +11,8 @@ export function useTopicNamer() {
   return {
     isGenerating: (id: string) => pending.has(id),
     async generate(command: ChatTopicCommand) {
-      if (pending.has(command.sessionId)) return null;
+      if (pending.has(command.sessionId))
+        throw new Error("会话标题正在生成，请稍候");
       pending.add(command.sessionId);
       try {
         return await backgroundJsRuntimeBridge.call<string | null>(

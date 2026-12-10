@@ -288,7 +288,7 @@ export class ChatMaintenanceRuntime {
         }
       );
       try {
-        return await scope.namer.generateTopicName(
+        const name = await scope.namer.generateTopicName(
           source.detail,
           new Map([[sessionId, source.index]]),
           new Map([[sessionId, source.detail]]),
@@ -302,6 +302,8 @@ export class ChatMaintenanceRuntime {
             });
           }
         );
+        signal.throwIfAborted();
+        return name;
       } finally {
         await scope.closeModels();
       }

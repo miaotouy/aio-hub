@@ -751,3 +751,47 @@ it("manually names the selected branch with automatic naming off and preserves c
   });
   expect((await repository.get(index.id))?.index.name).toBe("User title");
 });
+
+it.each(["empty-branch", "empty-text", "empty-response"])(
+  "reports why manual title generation failed (%s)",
+  async (mode) => {
+    const { runtime, index, pipeline, sendRequest } = await setup(async () =>
+      response("")
+    );
+    await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "llm-chat/chat-settings.json"),
+      JSON.stringify(pipeline.settings)
+    );
+    if (mode === "empty-text") {
+      const snapshot = (await repository.get(index.id))!;
+      snapshot.detail.nodes.u1.content = [];
+      await repository.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: snapshot.index.repositoryRevision!,
+        session: { ...snapshot.index, ...snapshot.detail },
+      });
+    }
+    const current = (await repository.get(index.id))!;
+    await expect(
+      runtime.nameSession(
+        repository,
+        {
+          sessionId: index.id,
+          activeLeafId: mode === "empty-branch" ? "root" : "u1",
+          expectedRevision: current.index.repositoryRevision!,
+        },
+        10000
+      )
+    ).rejects.toThrow(
+      mode === "empty-branch"
+        ? "当前分支没有可用于生成标题的消息"
+        : mode === "empty-text"
+          ? "当前分支没有可用于生成标题的正文"
+          : "模型未返回可用标题"
+    );
+    if (mode === "empty-response") expect(sendRequest).toHaveBeenCalled();
+    else expect(sendRequest).not.toHaveBeenCalled();
+    expect((await repository.get(index.id))!.index.name).toBe(index.name);
+  }
+);

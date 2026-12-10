@@ -79,7 +79,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
   ): Promise<string | null> => {
     // 防止重复生成
     if (generatingSessionIds.has(session.id)) {
-      logger.warn("会话正在生成标题，跳过重复请求", { sessionId: session.id });
+      ports.reportError(new Error("会话标题正在生成，请稍候"), session.id);
       return null;
     }
 
@@ -154,8 +154,9 @@ export function createTopicNamer(ports: TopicNamingPorts) {
       );
 
       if (contextMessages.length === 0) {
-        logger.warn("会话中没有可用的消息", { sessionId: session.id });
-        return null;
+        throw new Error(
+          "当前分支没有可用于生成标题的消息，请先发送消息或切换分支"
+        );
       }
 
       // 构建上下文文本
@@ -172,8 +173,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
         .join("\n\n");
 
       if (!contextText) {
-        logger.warn("会话消息清洗后没有可用内容", { sessionId: session.id });
-        return null;
+        throw new Error("当前分支没有可用于生成标题的正文，请先添加文字消息");
       }
 
       // 构建最终的提示词
@@ -323,20 +323,10 @@ export function createTopicNamer(ports: TopicNamingPorts) {
       }
 
       if (!generatedTitle) {
-        if (lastRequestError) {
-          logger.warn("话题命名请求已降级但仍未得到可用标题", {
-            sessionId: session.id,
-            error:
-              lastRequestError instanceof Error
-                ? lastRequestError.message
-                : String(lastRequestError),
-          });
-        } else {
-          logger.warn("生成标题为空或包含脏内容，放弃更新", {
-            sessionId: session.id,
-          });
-        }
-        return null;
+        throw Object.assign(
+          new Error("模型未返回可用标题，请重试或更换话题命名模型"),
+          { cause: lastRequestError ?? undefined }
+        );
       }
 
       logger.info("会话标题生成成功", {

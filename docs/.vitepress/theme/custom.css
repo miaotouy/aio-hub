@@ -39,14 +39,14 @@ code, kbd, samp, pre {
 /* 侧边栏玻璃质感 */
 @media (min-width: 960px) {
   .VPSidebar {
-    background-color: rgba(var(--vp-c-bg-rgb), 0.8) !important;
+    background-color: color-mix(in srgb, var(--vp-c-bg) 80%, transparent) !important;
     backdrop-filter: blur(10px);
   }
 }
 
 /* 顶部导航栏玻璃质感 */
 .VPNav {
-  background-color: rgba(var(--vp-c-bg-rgb), 0.8) !important;
+  background-color: color-mix(in srgb, var(--vp-c-bg) 80%, transparent) !important;
   backdrop-filter: blur(10px);
 }
 

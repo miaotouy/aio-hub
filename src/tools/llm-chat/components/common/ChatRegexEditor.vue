@@ -1081,7 +1081,7 @@ function truncateRegex(regex: string, maxLength = 30): string {
 /* 拖拽效果 */
 .drag-ghost {
   opacity: 0.5;
-  background: var(--primary-color-alpha);
+  background: var(--primary-color-light);
 }
 
 .sortable-drag {

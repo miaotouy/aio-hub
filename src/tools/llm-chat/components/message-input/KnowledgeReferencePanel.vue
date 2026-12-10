@@ -385,7 +385,7 @@ watch(
 .mode-switch button.active {
   background: var(--card-bg);
   color: var(--text-color-primary);
-  box-shadow: var(--box-shadow-sm);
+  box-shadow: var(--el-box-shadow-lighter);
 }
 
 .mode-switch button:disabled {

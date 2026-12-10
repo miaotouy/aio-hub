@@ -81,7 +81,7 @@ watch(
   min-height: 0;
   justify-content: flex-end;
   overflow: hidden;
-  background: rgb(var(--backdrop-bg-rgb) / 24%);
+  background: rgba(var(--backdrop-bg-rgb), 0.24);
   backdrop-filter: blur(calc(var(--ui-blur) * 0.5));
   -webkit-backdrop-filter: blur(calc(var(--ui-blur) * 0.5));
 }

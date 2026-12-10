@@ -339,7 +339,7 @@ watch([searchQuery, selectedLevel], () => {
 }
 
 /* 键盘可见时，强制取消安全区边距，确保紧贴键盘 */
-:global(.keyboard-visible) .footer-actions {
+.keyboard-visible .footer-actions {
   padding-bottom: 12px;
 }
 

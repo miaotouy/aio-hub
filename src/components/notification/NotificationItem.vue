@@ -244,7 +244,7 @@ const displaySummary = computed(() => {
 .delete-btn {
   background: transparent;
   border: none;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   cursor: pointer;
   padding: 4px;
   border-radius: 4px;
@@ -282,7 +282,7 @@ const displaySummary = computed(() => {
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
 }
 
 .footer-left {

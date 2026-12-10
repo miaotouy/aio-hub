@@ -274,7 +274,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   top: 0;
   right: 0;
   z-index: 20;
-  box-shadow: var(--box-shadow);
+  box-shadow: var(--el-box-shadow-light);
 }
 .pane-toolbar {
   height: 44px;

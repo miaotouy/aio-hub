@@ -349,7 +349,7 @@ const enabledToolsCount = computed(() => {
   transform: rotate(3deg);
   box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
   transition: none !important;
-  background: var(--bg-color-overlay);
+  background: var(--container-bg);
   z-index: 9999;
 }
 

@@ -1148,7 +1148,7 @@ function escapeRegex(str: string): string {
 
 .rule-item:hover {
   background-color: var(--container-bg);
-  border-color: var(--primary-color-light);
+  border-color: var(--primary-color);
   transition:
     background-color 0.2s ease,
     border-color 0.2s ease;

@@ -956,7 +956,7 @@ const maskKey = (key: string) => {
 
 .info-text {
   font-size: 12px;
-  color: var(--text-color-info);
+  color: var(--text-color-light);
 }
 
 .placeholder-text {

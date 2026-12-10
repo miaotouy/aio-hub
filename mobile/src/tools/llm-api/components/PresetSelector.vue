@@ -122,11 +122,11 @@ const handleCreateCustom = () => {
   padding: 0 20px 12px;
 }
 .preset-categories button {
-  border: 1px solid var(--color-outline-variant);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 8px 12px;
   background: var(--color-surface-container-low);
-  color: var(--color-text-secondary);
+  color: var(--text-color-light);
   cursor: pointer;
 }
 .preset-categories button[aria-pressed="true"] {
@@ -234,7 +234,9 @@ const handleCreateCustom = () => {
 
 .popup-footer {
   padding: 20px;
-  padding-bottom: calc(20px + var(--safe-area-bottom));
+  padding-bottom: calc(
+    20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+  );
   border-top: 1px solid var(--border-color);
 }
 </style>

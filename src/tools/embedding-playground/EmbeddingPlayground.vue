@@ -138,7 +138,7 @@ const currentTabComponent = computed(() => {
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
-  background-color: var(--bg-color-soft);
+  background-color: var(--container-bg);
   padding: 3px;
   border-radius: 8px;
 }

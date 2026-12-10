@@ -359,8 +359,7 @@ const pluginTypeInfo = computed(() => {
   overflow: hidden;
 }
 
-.plugin-toggle,
-.plugin-status-tag {
+.plugin-toggle {
   display: flex;
   justify-content: center;
 }

@@ -603,7 +603,7 @@ const handleStopCleanup = () => {
 }
 
 .depth-info {
-  color: var(--text-color-lighter);
+  color: var(--text-color-light);
 }
 
 .cleanup-progress {

@@ -1326,7 +1326,6 @@ defineExpose({
   outline: none;
   cursor: pointer;
   /* 使用标准方式实现垂直滑块 */
-  writing-mode: bt-lr; /* 某些旧版浏览器支持 */
   writing-mode: vertical-lr;
   direction: rtl;
   margin: 10px 0;

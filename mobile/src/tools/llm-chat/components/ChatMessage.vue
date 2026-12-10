@@ -271,17 +271,6 @@ function handleContentClick(event: MouseEvent) {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 
-.message-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.user .message-footer {
-  justify-content: flex-end;
-}
-
 .model-info,
 .timestamp-info {
   font-size: var(--font-size-xs);

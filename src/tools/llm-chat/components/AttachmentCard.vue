@@ -1244,57 +1244,6 @@ onUnmounted(() => {
 .error-placeholder .text {
   font-size: 12px;
 }
-.attachment-info {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 6px 6px 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: linear-gradient(
-    to top,
-    rgba(0, 0, 0.75) 0%,
-    rgba(0, 0, 0, 0.5) 60%,
-    transparent 100%
-  );
-  backdrop-filter: blur(2px);
-}
-
-.attachment-name {
-  font-size: 11px;
-  color: #fff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.attachment-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.85);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.attachment-size {
-  flex-shrink: 0;
-}
-
-.attachment-ext {
-  flex-shrink: 0;
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.2);
-  font-family: "Consolas", "Monaco", monospace;
-  font-size: 9px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.95);
-}
 
 .remove-button {
   position: absolute;
@@ -1478,7 +1427,7 @@ onUnmounted(() => {
 }
 
 .bar-meta-divider {
-  color: var(--border-color-darker);
+  color: var(--border-color);
   font-weight: bold;
 }
 

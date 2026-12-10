@@ -1457,17 +1457,6 @@ const networkSettingSummary = computed(() => {
   width: 100%;
 }
 
-/* 自定义请求头区域 */
-.custom-headers-section {
-  width: 100%;
-}
-
-.header-count {
-  margin-left: 4px;
-  font-size: 12px;
-  color: var(--text-color-secondary);
-}
-
 .multi-key-hint {
   display: flex;
   justify-content: space-between;

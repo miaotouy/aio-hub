@@ -543,7 +543,7 @@ const handleImagePreview = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--black);
+  background-color: rgb(var(--backdrop-bg-rgb));
   position: relative;
 }
 
@@ -704,13 +704,13 @@ const handleImagePreview = () => {
 .btn-danger-hover:hover {
   color: var(--error-color);
   border-color: var(--error-color);
-  background: var(--error-bg-light);
+  background: color-mix(in srgb, var(--error-color) 10%, transparent);
 }
 
 .btn-delete-hover:hover {
   color: var(--error-color);
   border-color: var(--error-color);
-  background: var(--error-bg-light);
+  background: color-mix(in srgb, var(--error-color) 10%, transparent);
 }
 
 .btn-primary {
@@ -817,7 +817,7 @@ const handleImagePreview = () => {
 }
 
 .btn-danger:hover {
-  background: var(--error-hover-color);
-  border-color: var(--error-hover-color);
+  background: color-mix(in srgb, var(--error-color) 80%, var(--text-color));
+  border-color: color-mix(in srgb, var(--error-color) 80%, var(--text-color));
 }
 </style>

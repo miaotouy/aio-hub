@@ -163,7 +163,7 @@ const getResourceTypeTag = (type: string) => {
 }
 
 .prompt-input :deep(.el-textarea__inner) {
-  font-family: var(--font-code);
+  font-family: var(--font-family-mono);
   line-height: 1.6;
   background-color: var(--input-bg);
 }
@@ -173,7 +173,7 @@ const getResourceTypeTag = (type: string) => {
   border: var(--border-width) solid var(--border-color);
   border-radius: 4px;
   padding: 12px;
-  font-family: var(--font-code);
+  font-family: var(--font-family-mono);
   font-size: 0.9em;
   color: var(--text-color-secondary);
   line-height: 1.6;
@@ -223,7 +223,7 @@ const getResourceTypeTag = (type: string) => {
 }
 
 .weight-tag {
-  font-family: var(--font-code);
+  font-family: var(--font-family-mono);
   font-size: 0.8em;
 }
 

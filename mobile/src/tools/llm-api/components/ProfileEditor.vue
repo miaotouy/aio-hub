@@ -795,7 +795,7 @@ const scrollIntoViewOnFocus = (event: FocusEvent) => {
   font-weight: 600;
 }
 .routing-hint {
-  color: var(--color-text-secondary);
+  color: var(--text-color-light);
   font-size: 0.85rem;
   margin: 0 0 16px;
   line-height: 1.5;

@@ -558,19 +558,16 @@ onUnmounted(() => {
   max-width: 600px;
 }
 
-.indent-label,
 .expand-label {
   font-size: 14px;
   color: var(--text-color);
   white-space: nowrap;
 }
 
-.indent-slider,
 .expand-slider {
   width: 100px;
 }
 
-.indent-number,
 .expand-number {
   width: 70px;
 }
@@ -636,27 +633,6 @@ onUnmounted(() => {
   background-color: var(--border-color-light);
   padding: 2px 6px;
   border-radius: 3px;
-}
-
-.output-info {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-}
-
-.error-indicator {
-  color: #f56c6c;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.success-indicator {
-  color: #67c23a;
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .editor-content {
@@ -734,16 +710,6 @@ onUnmounted(() => {
   border-radius: var(--el-border-radius-base);
   margin: 16px;
   font-size: 14px;
-}
-
-.json-output-wrapper {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  box-sizing: border-box;
 }
 
 .empty-placeholder {

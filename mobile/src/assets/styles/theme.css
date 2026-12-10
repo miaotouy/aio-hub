@@ -39,6 +39,11 @@
   --overlay-bg: rgba(247, 247, 247, 1);
   --overlay-bg-rgb: 247, 247, 247;
 
+  /* 常用文字别名，与运行时 AIO 主题同步。 */
+  --text-primary: var(--text-color);
+  --text-color-secondary: var(--text-color-light);
+  --text-color-placeholder: var(--text-color-light);
+
   /* 字体与质感 */
   --app-font-size: 14px;
   --app-font-scale: 1;

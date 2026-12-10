@@ -219,7 +219,7 @@ const nodeStyle = computed(() => ({
 
 .graph-node.is-compression-expanded {
   border-style: solid;
-  border-color: var(--primary-color-light);
+  border-color: var(--primary-color);
 }
 
 .graph-node.is-compact-density {

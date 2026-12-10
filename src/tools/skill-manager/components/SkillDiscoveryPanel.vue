@@ -393,7 +393,7 @@ onMounted(() => {
   padding: 24px;
   border: 1px dashed var(--border-color);
   border-radius: 12px;
-  background-color: rgba(var(--text-color-secondary-rgb), 0.02);
+  background-color: color-mix(in srgb, var(--text-color-light) 2%, transparent);
 }
 
 .placeholder-content {

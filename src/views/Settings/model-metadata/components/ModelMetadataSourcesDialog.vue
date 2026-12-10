@@ -241,7 +241,7 @@ async function handleRemove(sourceId: string, name: string) {
   gap: 0.625rem;
   padding: 1rem;
   border: var(--border-width) solid var(--border-color);
-  border-radius: var(--border-radius-base);
+  border-radius: var(--el-border-radius-base);
   background: var(--container-bg);
 }
 

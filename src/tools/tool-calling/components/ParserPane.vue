@@ -884,7 +884,7 @@ const copyToClipboard = async (text: string, label: string) => {
 }
 
 .param-table .param-empty {
-  color: var(--text-color-disabled);
+  color: var(--text-color-light);
 }
 
 .param-table .param-type {

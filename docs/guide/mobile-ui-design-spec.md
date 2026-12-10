@@ -144,6 +144,8 @@
 3. 业务代码 **禁止** 直写十六进制 / `rgb()` / `rgba()` 颜色（内容性渐变、壁纸预览、图片遮罩除外，见 §11）。
 4. 新增样式 **必须** 从 §2 的 token 中取值。
 
+`theme.css` 集中提供常用文字别名：`--text-primary` → `--text-color`，`--text-color-secondary` / `--text-color-placeholder` → `--text-color-light`。别名随运行时主题更新；新增业务样式仍优先使用 §2 的语义 token。底部安全区沿用 `var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))`。
+
 > 迁移状态（2026-10）：`mobile/src/**/*.vue` 中有 AIO 对应物的 MD3 别名与全部 `--el-color-*` 已完成替换，`--el-color-*` 残留为 0；构建通过。
 
 ### 3.2 MD3 兼容名 → AIO token 映射

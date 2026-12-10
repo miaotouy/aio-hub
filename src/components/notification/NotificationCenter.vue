@@ -468,7 +468,7 @@ const getTypeText = (type: string) => {
 }
 
 .search-icon {
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   flex-shrink: 0;
 }
 
@@ -483,13 +483,13 @@ const getTypeText = (type: string) => {
 }
 
 .search-input::placeholder {
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
 }
 
 .search-clear-btn {
   background: transparent;
   border: none;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   cursor: pointer;
   padding: 2px;
   border-radius: 4px;
@@ -518,7 +518,7 @@ const getTypeText = (type: string) => {
 
 .load-more-status {
   padding: 12px 0 4px;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   font-size: 12px;
   text-align: center;
 }
@@ -529,7 +529,7 @@ const getTypeText = (type: string) => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   gap: 16px;
 }
 
@@ -565,7 +565,7 @@ const getTypeText = (type: string) => {
 }
 
 /* 适配暗色模式下的边框 */
-:root.dark :global(.notification-drawer) {
+:global(html.dark .notification-drawer) {
   border-left: var(--border-width) solid var(--border-color);
 }
 
@@ -578,7 +578,7 @@ const getTypeText = (type: string) => {
 .detail-meta {
   display: flex;
   gap: 16px;
-  color: var(--text-color-placeholder);
+  color: var(--text-color-light);
   font-size: 13px;
 }
 

@@ -735,7 +735,9 @@ const toggleCapabilityFilter = (capKey: string) => {
   border-top: 1px solid var(--border-color);
   display: flex;
   justify-content: center;
-  padding-bottom: calc(16px + var(--safe-area-bottom));
+  padding-bottom: calc(
+    16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+  );
 }
 
 .selected-count {

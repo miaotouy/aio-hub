@@ -646,7 +646,7 @@ defineExpose({ rootEl });
   padding: 20px;
   display: flex;
   gap: 24px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--el-box-shadow-lighter);
   backdrop-filter: blur(var(--ui-blur));
 }
 

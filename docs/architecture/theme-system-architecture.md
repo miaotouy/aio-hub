@@ -57,7 +57,7 @@ AIO Hub 的主题系统基于 **CSS 变量 (CSS Custom Properties)** 和 **VueUs
 
 ### 3.1 基础变量 (Base Variables)
 
-定义在 `src/styles/index.css` 中，作为全局样式的基石：
+定义在 `src/styles/variables.css` 中，由 `src/styles/index.css` 引入：
 
 ```css
 :root {
@@ -77,7 +77,28 @@ html.dark {
 }
 ```
 
-### 3.2 动态变量 (Dynamic Variables)
+### 3.2 常用变量映射
+
+`variables.css` 集中提供下列常用别名，统一引用现有语义变量，随深浅主题、自定义主色和表面透明度更新。组件优先使用语义变量；已有常用别名可直接使用，零散错名在引用处修正。
+
+| 常用名称 | 映射 |
+| --- | --- |
+| `--text-primary`、`--text-color-primary`、`--text-color-regular` | `--text-color` |
+| `--text-secondary`、`--text-color-secondary`、`--text-color-tertiary`、`--text-color-placeholder` | `--text-color-light`；辅助文字保持可读 |
+| `--bg-secondary`、`--bg-color-soft` | `--container-bg` |
+| `--bg-color-page` | `--bg-color` |
+| `--fill-color`、`--fill-color-light` | `--card-bg` |
+| `--primary-rgb` | `--primary-color-rgb`，逗号分隔的 RGB 通道 |
+| `--primary-color-light` | 15% 主色与透明混合，供淡背景使用；交互描边用 `--primary-color` |
+| `--hover-bg` | 6% 主文字色与透明混合，供中性悬停反馈使用 |
+| `--border-color-hover` | 45% 次文字色与透明混合 |
+| `--border-color-lighter` | `--border-color-light` |
+| `--border-radius-base` | `--el-border-radius-base` |
+| `--font-family-mono` | 系统等宽字体栈 |
+
+富文本渲染器的内容别名仍保留组件作用域。全局主题映射为普通界面提供同名变量，组件内部可继续覆盖。
+
+### 3.3 动态变量 (Dynamic Variables)
 
 由 `themeColors.ts` 动态注入：
 

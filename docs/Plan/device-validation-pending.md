@@ -37,6 +37,7 @@ AVD 的日常回归继续使用[现有 runner](../../mobile/docs/architecture/mo
 
 | 场景 | 待执行操作与结果判据 | 实现入口 |
 | --- | --- | --- |
+| 主题文字与底部避让（2026-12-10） | 深浅主题下核对聊天元信息、富文本测试页和验证台文字；打开预设选择／模型获取弹层，核对底部安全区；日志页唤起和收起键盘，核对操作栏 padding。此次修复已补常用文字映射、修正安全区引用与键盘选择器，Android／iOS 实机结果待补。 | [主题样式](../../mobile/src/assets/styles/theme.css)、[移动 UI 规范](../guide/mobile-ui-design-spec.md) |
 | 资产与系统文件 | 通过正式选择器导入，Rust 直读系统 URI 并流式入库；预览、导出、分享、删除影响及重启恢复；实际低存储、授权变化和相机 Activity 的成功／取消／失败。 | [资产管理器](../../mobile/src/tools/asset-manager/ARCHITECTURE.md) |
 | 聊天与 SQLite | 正式附件发送、流式回复、重启恢复；使用可用真实上游复验 `ManagedAssetRef` 附件请求；搜索及非当前分支定位；消息／会话删除后的 usage 投递；中断恢复与重复投递。 | [聊天架构](../../mobile/src/tools/llm-chat/ARCHITECTURE.md) |
 | 聊天基线内存 | 2026-12-09 签名基线优化：连续切换超过 8 个长会话，回到冷会话编辑、删除分支和附件，保存后重开核对；同时验证保存中切换及失败重试。单测与移动构建已通过，真机内存往返数据待补。 | [IO 与内存优化](data-io-storage-memory-investigation.md) |

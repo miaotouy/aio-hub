@@ -692,13 +692,6 @@ watch(
   gap: 4px;
 }
 
-.info-tag-item {
-  font-size: 10px;
-  padding: 0 6px;
-  height: 18px;
-  line-height: 18px;
-}
-
 /* ========== 滚动条样式 ========== */
 .main-content::-webkit-scrollbar {
   width: 6px;

@@ -796,6 +796,7 @@ h4 > span {
 
 <style>
 .input-toolbar-customizer-dialog {
-  background: var(--card-bg-solid);
+  backdrop-filter: blur(var(--ui-blur));
+  background: var(--card-bg);
 }
 </style>

@@ -560,7 +560,7 @@ const unstageAll = async () => {
   --git-status-renamed: #007100;
 }
 
-:global(html.dark) .git-committer-sidebar {
+html.dark .git-committer-sidebar {
   /* 文件状态字母：对齐 VS Code Git 装饰色（暗色主题） */
   --git-status-modified: #e2c08d;
   --git-status-added: #81b88b;

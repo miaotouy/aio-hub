@@ -22,6 +22,7 @@
   --border-color: rgba(var(--border-color-rgb), var(--border-opacity));
   --border-width: 1px;
   --primary-color: #409eff; /* Element Plus primary color */
+  --primary-color-rgb: 64, 158, 255;
   --primary-hover-color: #66b1ff;
   --success-color: #67c23a;
   --warning-color: #e6a23c;
@@ -65,6 +66,36 @@
     var(--scrollbar-thumb-hover-color-rgb),
     var(--scrollbar-thumb-hover-opacity)
   );
+
+  /* 常用主题别名：统一跟随语义色、深浅主题和外观透明度。 */
+  --text-primary: var(--text-color);
+  --text-color-primary: var(--text-color);
+  --text-color-regular: var(--text-color);
+  --text-secondary: var(--text-color-light);
+  --text-color-secondary: var(--text-color-light);
+  --text-color-tertiary: var(--text-color-light);
+  --text-color-placeholder: var(--text-color-light);
+  --bg-secondary: var(--container-bg);
+  --bg-color-soft: var(--container-bg);
+  --bg-color-page: var(--bg-color);
+  --fill-color: var(--card-bg);
+  --fill-color-light: var(--card-bg);
+  --hover-bg: color-mix(in srgb, var(--text-color) 6%, transparent);
+  --primary-rgb: var(--primary-color-rgb);
+  --primary-color-light: color-mix(
+    in srgb,
+    var(--primary-color) 15%,
+    transparent
+  );
+  --border-color-hover: color-mix(
+    in srgb,
+    var(--text-color-light) 45%,
+    transparent
+  );
+  --border-color-lighter: var(--border-color-light);
+  --border-radius-base: var(--el-border-radius-base);
+  --font-family-mono:
+    "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
   /* Element Plus 兼容变量 - 映射到我们的主题变量 */
   --el-bg-color: var(--bg-color);

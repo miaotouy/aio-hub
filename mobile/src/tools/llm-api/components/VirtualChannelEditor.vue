@@ -280,7 +280,7 @@ article {
 }
 p {
   font-size: 13px;
-  color: var(--color-text-secondary);
+  color: var(--text-color-light);
   margin: 0;
 }
 </style>

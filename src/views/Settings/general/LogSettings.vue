@@ -502,7 +502,7 @@ watch(internalMaxFileSize, (newValue) => {
   text-align: center;
   padding: 12px;
   border-radius: 8px;
-  background: var(--bg-color-page);
+  background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
 
@@ -565,7 +565,7 @@ watch(internalMaxFileSize, (newValue) => {
 .log-file-path {
   margin-top: 20px;
   padding: 12px;
-  background: var(--bg-color-page);
+  background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   backdrop-filter: blur(var(--ui-blur));

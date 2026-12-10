@@ -462,7 +462,7 @@ const handleCompare = async () => {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background-color: var(--primary-color-light);
+  background-color: color-mix(in srgb, var(--primary-color) 15%, transparent);
   color: var(--primary-color);
   font-weight: 700;
 }
@@ -492,7 +492,7 @@ const handleCompare = async () => {
     var(--primary-color) var(--score-angle),
     var(--bg-color-soft) 0
   );
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--el-box-shadow-lighter);
 }
 
 .score-ring-inner {

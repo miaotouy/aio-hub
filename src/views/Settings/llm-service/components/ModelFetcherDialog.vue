@@ -606,7 +606,7 @@ const getActiveCapabilities = (model: LlmModelInfo) => {
   transition: background 0.2s;
 }
 .group-header:hover {
-  background: var(--card-bg-hover);
+  background: var(--hover-bg);
 }
 .group-title {
   display: flex;

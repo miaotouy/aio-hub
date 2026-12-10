@@ -838,7 +838,7 @@ const highlightedOutput = computed(() => {
 
 .test-result.has-error {
   border-color: var(--error-color);
-  background: var(--error-color-alpha);
+  background: color-mix(in srgb, var(--error-color) 10%, transparent);
 }
 
 .result-text {

@@ -551,7 +551,7 @@ defineExpose({
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.2s;
-  background-color: var(--bg-color-mute);
+  background-color: var(--container-bg);
   color: var(--text-color-secondary);
 }
 

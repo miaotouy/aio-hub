@@ -786,7 +786,8 @@ onBeforeUnmount(closePanels);
 <style>
 .detached-popover,
 .detached-dropdown-menu {
-  background: var(--card-bg-solid) !important;
+  backdrop-filter: blur(var(--ui-blur));
+  background: var(--card-bg) !important;
   border: 1px solid var(--border-color) !important;
 }
 .detached-dropdown-menu .el-dropdown-menu {

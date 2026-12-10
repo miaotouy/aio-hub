@@ -173,7 +173,7 @@ defineExpose({
 
 .toggle-item:hover {
   color: var(--text-color);
-  background-color: var(--fill-color-dark);
+  background-color: var(--hover-bg);
 }
 
 .toggle-item.active {

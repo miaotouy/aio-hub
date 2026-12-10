@@ -293,7 +293,8 @@ const formatDuration = (ms: number) =>
   align-items: center;
   gap: 8px;
   padding: 12px;
-  background: var(--bg-color-soft);
+  background: var(--card-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-radius: 6px;
   font-size: 12px;
   color: var(--text-color-secondary);

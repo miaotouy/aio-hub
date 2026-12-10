@@ -28,6 +28,7 @@ import { useChatSettings } from "../settings/useChatSettings";
 
 import { backendChatTokenClient } from "@/services/backend-chat-token-client";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useTokenizerRegistryStore } from "@/tools/token-calculator/stores/tokenizerRegistryStore";
 
 const logger = createModuleLogger("ChatInputTokenPreview");
 const errorHandler = createModuleErrorHandler("ChatInputTokenPreview");
@@ -84,56 +85,75 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
   };
 
   /**
-   * 确定当前应使用的模型 ID
+   * 无智能体绑定时，从活动路径或旧会话中的助手消息回退。
    */
-  const resolveModelId = (): string | undefined => {
-    // 1. 优先使用临时选中的模型
-    if (temporaryModel.value) {
-      return temporaryModel.value.modelId;
-    }
-
+  const resolveHistoricalModel = () => {
     const session = chatStore.currentSessionDetail;
-    const index = chatStore.currentSession;
-    if (!session || !index) return undefined;
+    if (!session || !chatStore.currentSession) return undefined;
 
-    // 2. 尝试从活动路径的助手消息中获取模型 ID
     let currentId: string | null = session.activeLeafId || null;
     while (currentId !== null) {
       const node: ChatMessageNode | undefined = session.nodes?.[currentId];
       if (node?.role === "assistant" && node.metadata?.modelId) {
-        return node.metadata.modelId;
+        return node.metadata;
       }
       currentId = node?.parentId ?? null;
     }
 
-    // 3. 如果活动路径上没有，查找整个会话中的任意助手消息
     for (const n of Object.values(session.nodes || {})) {
       const node = n as ChatMessageNode;
       if (node.role === "assistant" && node.metadata?.modelId) {
-        return node.metadata.modelId;
+        return node.metadata;
       }
     }
-
-    // 4. 尝试使用会话的 displayAgentId
-    if (index.displayAgentId) {
-      const agent = agentStore.getAgentById(index.displayAgentId);
-      if (agent?.modelId) {
-        return agent.modelId;
-      }
-    }
-
-    // 5. 最后尝试使用当前选中的智能体
-    if (currentAgentId.value) {
-      const agent = agentStore.getAgentById(currentAgentId.value);
-      if (agent?.modelId) {
-        return agent.modelId;
-      }
-    }
-
-    return undefined;
   };
 
   const { profiles } = useLlmProfiles();
+  const tokenizers = useTokenizerRegistryStore();
+  const modelTarget = computed(() => {
+    const agentId = resolveAgentId();
+    const agent = agentId ? agentStore.getAgentById(agentId) : undefined;
+    const binding =
+      temporaryModel.value ??
+      (agent?.modelId ? agent : resolveHistoricalModel());
+    const modelId = binding?.modelId;
+    const profile = binding?.profileId
+      ? profiles.value.find((item) => item.id === binding.profileId)
+      : profiles.value.find((item) =>
+          item.models.some((m) => m.id === modelId)
+        );
+    return {
+      modelId,
+      profileId: binding?.profileId || profile?.id,
+      model: profile?.models.find((item) => item.id === modelId),
+    };
+  });
+
+  const countingBasis = computed(() => {
+    const { modelId, profileId, model } = modelTarget.value;
+    if (!modelId) return null;
+    const revision = tokenizers.revision;
+    // 宏展开、附件转写和媒体成本可能随模型或渠道变化。
+    if (
+      !tokenizers.isLoaded ||
+      !model ||
+      attachments.value.length ||
+      inputText.value.includes("{{")
+    ) {
+      return JSON.stringify(["model", profileId, modelId, revision]);
+    }
+    const { profile } = tokenizers.previewResolve(
+      modelId,
+      model.tokenizerProfileId
+    );
+    return JSON.stringify([
+      "tokenizer",
+      profile?.id,
+      profile?.confidence === "exact",
+      revision,
+    ]);
+  });
+
   let sequence = 0;
   let activeRequest: string | undefined;
   let disposed = false;
@@ -153,11 +173,12 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
     if (timer) clearTimeout(timer);
     if (disposed) return;
     const current = sequence;
+    const { modelId, profileId } = modelTarget.value;
     if (
       (!inputText.value.trim() &&
         attachments.value.length === 0 &&
         !options.virtualAttachments?.value.length) ||
-      !resolveModelId() ||
+      !modelId ||
       hasUnavailableAttachments.value
     ) {
       tokenCount.value = 0;
@@ -165,12 +186,6 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
       return;
     }
     if (hasTranscribingAttachments.value) return;
-    const modelId = resolveModelId()!;
-    const profileId =
-      temporaryModel.value?.profileId ||
-      profiles.value.find((profile) =>
-        profile.models.some((model) => model.id === modelId)
-      )?.id;
     const agentId = resolveAgentId();
     const requestId = crypto.randomUUID();
     activeRequest = requestId;
@@ -223,36 +238,25 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
       inputText,
       () => attachments.value.map((asset) => [asset.id, asset.importStatus]),
       () => options.virtualAttachments?.value,
-      temporaryModel,
+      countingBasis,
     ],
     () => {
       triggerCalculation();
     },
-    { deep: false }
+    { immediate: true }
   );
 
-  // 监听会话或智能体变更（可能导致模型 ID 变化）
-  watch([() => chatStore.currentSessionId, () => currentAgentId.value], () => {
+  // 会话和智能体也参与宏展开。
+  watch([() => chatStore.currentSessionId, resolveAgentId], () => {
     triggerCalculation();
   });
-
-  // 监听智能体内部模型变化
-  watch(
-    () => {
-      if (!currentAgentId.value) return null;
-      const agent = agentStore.getAgentById(currentAgentId.value);
-      return agent?.modelId;
-    },
-    () => {
-      triggerCalculation();
-    }
-  );
 
   // 监听图片压缩配置变化（位于智能体 parameters 中，属于深层变更）
   watch(
     () => {
-      if (!currentAgentId.value) return null;
-      const agent = agentStore.getAgentById(currentAgentId.value);
+      const agentId = resolveAgentId();
+      if (!agentId) return null;
+      const agent = agentStore.getAgentById(agentId);
       const compression = agent?.parameters?.imageCompression;
       if (!compression) return null;
       return `${compression.enabled}:${compression.maxDimension ?? ""}:${compression.format}:${compression.quality}`;

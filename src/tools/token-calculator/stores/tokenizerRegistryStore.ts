@@ -131,6 +131,7 @@ export const useTokenizerRegistryStore = defineStore(
 
     /** 是否已完成首次加载 */
     const isLoaded = ref(false);
+    const revision = ref(0);
 
     /** 主线程也维护一个 engine 实例，便于同步执行轻量逻辑（媒体 token 估算） */
 
@@ -197,6 +198,7 @@ export const useTokenizerRegistryStore = defineStore(
         }
         return readProfileFiles(profile);
       });
+      revision.value++;
     }
 
     function syncProxyReaders() {
@@ -453,11 +455,18 @@ export const useTokenizerRegistryStore = defineStore(
      * 给定 modelId，预演命中哪个 profile
      * 用于规则测试 UI（Phase 4）
      */
-    function previewResolve(modelId: string): {
+    function previewResolve(
+      modelId: string,
+      tokenizerProfileId?: string
+    ): {
       profile: TokenizerProfile | null;
       matchSource: "rule" | "metadata" | "pattern" | "fallback";
     } {
-      const resolved = tokenCalculatorEngine.resolveProfile(modelId);
+      const resolved = tokenCalculatorEngine.resolveProfile(
+        modelId,
+        undefined,
+        tokenizerProfileId
+      );
       return {
         profile: resolved
           ? { ...resolved.profile, confidence: resolved.confidence }
@@ -489,6 +498,7 @@ export const useTokenizerRegistryStore = defineStore(
       userRules,
       builtinOverrides,
       isLoaded,
+      revision,
       // computed
       allProfiles,
       allRules,

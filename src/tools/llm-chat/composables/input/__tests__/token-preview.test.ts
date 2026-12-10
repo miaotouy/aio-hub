@@ -1,8 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { ref, effectScope, nextTick } from "vue";
+import { ref, reactive, effectScope, nextTick } from "vue";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
+import type { ModelIdentifier } from "@/shared/chat/llm";
+import type { LlmModelInfo } from "@/types/llm-profiles";
+import { getSerializableBuiltinProfiles } from "@/shared/tokenizers/builtin-tokenizer-index";
+import { TokenCalculatorEngine } from "@/shared/tokenizers/token-calculator-engine";
 import { useChatInputTokenPreview } from "../useChatInputTokenPreview";
 const state = vi.hoisted(() => ({
   measure: vi.fn(),
@@ -15,11 +19,19 @@ const state = vi.hoisted(() => ({
     currentSession: { displayAgentId: "agent" },
     currentSessionDetail: {
       activeLeafId: "user",
-      nodes: { user: { role: "user", parentId: null } },
+      nodes: {} as Record<
+        string,
+        { role: string; parentId: string | null; metadata?: ModelIdentifier }
+      >,
     },
   },
-  agent: { modelId: "model", parameters: {} },
-  profiles: { value: [{ id: "profile", models: [{ id: "model" }] }] },
+  agent: { modelId: "model", profileId: "profile", parameters: {} },
+  profiles: {
+    value: [] as {
+      id: string;
+      models: Pick<LlmModelInfo, "id" | "tokenizerProfileId">[];
+    }[],
+  },
   settings: {
     value: { requestSettings: { longImageSlicing: { enabled: false } } },
   },
@@ -40,6 +52,22 @@ vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
 vi.mock("@/composables/useLlmProfiles", () => ({
   useLlmProfiles: () => ({ profiles: state.profiles }),
 }));
+vi.mock("@/tools/token-calculator/stores/tokenizerRegistryStore", () => ({
+  useTokenizerRegistryStore: () => ({
+    isLoaded: true,
+    revision: 1,
+    previewResolve(modelId: string, tokenizerProfileId?: string) {
+      const match = engine.resolveProfile(
+        modelId,
+        undefined,
+        tokenizerProfileId
+      );
+      return {
+        profile: match && { ...match.profile, confidence: match.confidence },
+      };
+    },
+  }),
+}));
 vi.mock("../../features/useTranscriptionManager", () => ({
   useTranscriptionManager: () => ({ tasks: state.tasks }),
 }));
@@ -53,9 +81,24 @@ vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ debug: vi.fn(), warn: vi.fn() }),
 }));
 let scope: ReturnType<typeof effectScope>;
+const engine = new TokenCalculatorEngine();
+engine.setRegistry({
+  profiles: getSerializableBuiltinProfiles(),
+  rules: [{ id: "alias", pattern: "^alias$", profileId: "gpt4" }],
+});
 beforeEach(() => {
   vi.useFakeTimers();
   state.cancel.mockResolvedValue(false);
+  state.agent = reactive({
+    modelId: "model",
+    profileId: "profile",
+    parameters: {},
+  });
+  state.profiles.value = [{ id: "profile", models: [{ id: "model" }] }];
+  state.chat.currentSessionDetail = {
+    activeLeafId: "user",
+    nodes: { user: { role: "user", parentId: null } },
+  };
 });
 afterEach(() => {
   scope?.stop();
@@ -63,19 +106,105 @@ afterEach(() => {
   vi.resetAllMocks();
   state.chat.newSessionDraft = undefined;
 });
-function view() {
-  const inputText = ref("{{char}}"),
+function view(text = "{{char}}") {
+  const inputText = ref(text),
     attachments = ref<Asset[]>([]);
   const options = {
     inputText,
     attachments,
-    temporaryModel: ref(null),
+    temporaryModel: ref<ModelIdentifier | null>(null),
     debounceMs: 10,
   };
   scope = effectScope();
   const owner = scope.run(() => useChatInputTokenPreview(options))!;
-  return { ...owner, inputText, attachments };
+  return {
+    ...owner,
+    inputText,
+    attachments,
+    temporaryModel: options.temporaryModel,
+  };
 }
+
+it("reuses the plain draft count when two models resolve to the same tokenizer and estimate status", async () => {
+  state.profiles.value[0].models.push(
+    { id: "alias", tokenizerProfileId: "gemini" },
+    { id: "other" },
+    { id: "gpt-4o" }
+  );
+  state.measure
+    .mockResolvedValueOnce({ count: 12, isEstimated: true })
+    .mockResolvedValueOnce({ count: 12, isEstimated: false });
+  const owner = view("draft");
+  await vi.advanceTimersByTimeAsync(10);
+
+  for (const modelId of ["alias", "other"]) {
+    owner.temporaryModel.value = { profileId: "profile", modelId };
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10);
+  }
+  expect(state.measure).toHaveBeenCalledTimes(1);
+  expect(owner.tokenCount.value).toBe(12);
+  expect(owner.tokenEstimated.value).toBe(true);
+
+  owner.temporaryModel.value = { profileId: "profile", modelId: "gpt-4o" };
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.measure).toHaveBeenCalledTimes(2);
+  expect(owner.tokenEstimated.value).toBe(false);
+});
+
+it("updates the draft count on an agent channel switch with a different tokenizer for the same model ID", async () => {
+  state.chat.currentSessionDetail = {
+    activeLeafId: "assistant",
+    nodes: {
+      assistant: {
+        role: "assistant",
+        parentId: null,
+        metadata: { profileId: "profile", modelId: "old-model" },
+      },
+    },
+  };
+  state.profiles.value[0].models.push({ id: "old-model" });
+  state.profiles.value.push({
+    id: "other-profile",
+    models: [{ id: "model", tokenizerProfileId: "gemini" }],
+  });
+  state.measure.mockResolvedValue({ count: 7, isEstimated: true });
+  view("draft");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.measure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ profileId: "profile", modelId: "model" })
+  );
+
+  state.agent.profileId = "other-profile";
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.measure).toHaveBeenCalledTimes(2);
+  expect(state.measure).toHaveBeenLastCalledWith(
+    expect.objectContaining({ profileId: "other-profile", modelId: "model" })
+  );
+});
+
+it.each(["macro", "attachment"] as const)(
+  "remeasures a draft with a %s when the model changes within the same tokenizer",
+  async (kind) => {
+    state.profiles.value[0].models.push({ id: "alias" });
+    state.measure.mockResolvedValue({ count: 7, isEstimated: true });
+    const owner = view(kind === "macro" ? "{{model}}" : "draft");
+    if (kind === "attachment")
+      owner.attachments.value.push({ id: "image" } as Asset);
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10);
+
+    owner.temporaryModel.value = { profileId: "profile", modelId: "alias" };
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(state.measure).toHaveBeenCalledTimes(2);
+    expect(state.measure).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: "alias" })
+    );
+  }
+);
 it("submits raw drafts and asset identities for backend measurement, projecting only the returned count", async () => {
   state.measure.mockResolvedValue({ count: 123, isEstimated: true });
   const owner = view();

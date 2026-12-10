@@ -62,8 +62,21 @@ export async function executeAgentTask<T>(
     );
   return task.result as T;
 }
-export const getAgentPrivateAssetPath = (agentId: string, path: string) =>
-  query<string>("path", { agentId, path });
+// Asset grids mount many previews together; leave runtime request slots for other work.
+const assetPathWaiters: (() => void)[] = [];
+let activeAssetPaths = 0;
+export async function getAgentPrivateAssetPath(agentId: string, path: string) {
+  if (activeAssetPaths >= 8)
+    await new Promise<void>((resolve) => assetPathWaiters.push(resolve));
+  else activeAssetPaths++;
+  try {
+    return await query<string>("path", { agentId, path });
+  } finally {
+    const next = assetPathWaiters.shift();
+    if (next) next();
+    else activeAssetPaths--;
+  }
+}
 export const listAgentPrivateAssets = (agentId: string) =>
   query<AgentPrivateAssetInfo[]>("list", { agentId });
 export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>

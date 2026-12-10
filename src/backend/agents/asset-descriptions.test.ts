@@ -190,6 +190,57 @@ afterEach(async () => {
     throw Error("Unsafe cleanup");
   await fs.rm(root, { recursive: true, force: true });
 });
+it("delivers completed item progress through the task client while remaining assets are still generating", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  let started = 0;
+  reply = async () => {
+    if (started++ > 0) await gate;
+    return "资产短描述";
+  };
+  const tools = client();
+  const receipt = await tools.submit({
+    operationId: crypto.randomUUID(),
+    toolId: AGENT_ASSET_DESCRIPTION_TOOL,
+    method: "generate",
+    args: args(),
+  });
+  const progress = vi.fn();
+  const observation = tools.waitForTask(receipt.id, { onProgress: progress });
+  try {
+    await vi.waitFor(() => {
+      expect(progress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "running",
+          progress: expect.objectContaining({
+            value: 1 / 3,
+            data: {
+              jobs: [
+                expect.objectContaining({
+                  index: 0,
+                  status: "succeeded",
+                  description: "资产短描述",
+                }),
+                expect.objectContaining({ status: "running" }),
+                expect.objectContaining({ status: "running" }),
+              ],
+            },
+          }),
+        })
+      );
+    });
+  } finally {
+    release();
+    await observation;
+  }
+  const task = await tools.read(receipt.id);
+  expect(task.snapshot).toMatchObject({
+    status: "completed",
+    progress: { value: 1 },
+  });
+});
 it("owns a stable model/prompt snapshot and two workers, while returning descriptions without saving draft Agents", async () => {
   let release!: () => void;
   const gate = new Promise<void>((done) => {

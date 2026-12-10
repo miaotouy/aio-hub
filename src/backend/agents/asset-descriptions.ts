@@ -261,7 +261,7 @@ export class AgentAssetDescriptions {
           ).length;
           context.reportProgress(
             "已处理 " + completed + " / " + jobs.length + " 个资产",
-            Math.round((completed / jobs.length) * 100),
+            completed / jobs.length,
             { jobs: jobs.map((j) => ({ ...j })) }
           );
         };

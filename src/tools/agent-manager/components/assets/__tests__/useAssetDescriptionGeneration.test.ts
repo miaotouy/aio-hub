@@ -47,6 +47,33 @@ beforeEach(() => {
   mocks.cancel.mockResolvedValue(undefined);
 });
 afterEach(() => scope?.stop());
+it("updates completion counts and fills descriptions before the batch finishes", async () => {
+  const pending = deferred();
+  mocks.generate.mockReturnValue({
+    result: pending.promise,
+    cancel: mocks.cancel,
+  });
+  const { state, apply } = setup();
+  const task = state.run([asset("one"), asset("two")]);
+  expect(state.completed.value).toBe(0);
+  const first: AssetDescriptionResult = {
+    index: 0,
+    status: "succeeded",
+    description: "第一项描述",
+  };
+  mocks.generate.mock.calls[0][4]([first, { index: 1, status: "running" }]);
+  await nextTick();
+  expect(state.running.value).toBe(true);
+  expect(state.completed.value).toBe(1);
+  expect(state.succeeded.value).toBe(1);
+  expect(apply).toHaveBeenCalledWith(asset("one"), "第一项描述");
+  pending.resolve({
+    jobs: [first, { index: 1, status: "succeeded", description: "第二项描述" }],
+  });
+  await task;
+  expect(state.completed.value).toBe(2);
+  expect(apply).toHaveBeenCalledTimes(2);
+});
 it("skips saved descriptions and applies each backend success once despite repeated progress", async () => {
   const good: AssetDescriptionResult = {
       index: 0,

@@ -15,8 +15,9 @@
 -->
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, watch } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
+import { createModuleLogger } from "@/utils/logger";
 import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
 
 const props = defineProps<{
@@ -25,28 +26,67 @@ const props = defineProps<{
 }>();
 
 const src = ref("");
-const loaded = ref(false);
+const failed = ref(false);
+const retry = ref(0);
+const logger = createModuleLogger("AgentAssetThumbnail");
 
-onMounted(() => {
-  void getAgentPrivateAssetPath(props.agentId, props.assetPath).then(
-    (path) => {
-      src.value = convertFileSrc(path);
-      loaded.value = true;
-    },
-    () => {
-      loaded.value = false;
+watch(
+  () => [props.agentId, props.assetPath, retry.value] as const,
+  async ([agentId, assetPath], _previous, onCleanup) => {
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    src.value = "";
+    failed.value = false;
+    try {
+      const path = await getAgentPrivateAssetPath(agentId, assetPath);
+      if (active) src.value = convertFileSrc(path);
+    } catch (error) {
+      if (!active) return;
+      failed.value = true;
+      logger.warn("加载资产预览失败", { agentId, assetPath, error });
     }
-  );
-});
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
   <img
-    v-if="loaded && src"
+    v-if="src && !failed"
     :src="src"
     class="w-full h-full object-cover"
     loading="lazy"
-    @error="loaded = false"
+    @error="failed = true"
   />
+  <div v-else-if="failed" class="preview-error">
+    <slot name="fallback"><span>预览加载失败</span></slot>
+    <button type="button" aria-label="重试加载预览" @click.stop="retry++">
+      重试
+    </button>
+  </div>
   <slot v-else name="fallback" />
 </template>
+
+<style scoped>
+.preview-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--el-text-color-secondary);
+}
+.preview-error button {
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+}
+.preview-error button:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+</style>

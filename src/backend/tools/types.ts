@@ -52,6 +52,7 @@ export interface ToolCallContext {
     signal: AbortSignal,
     manualOnly?: boolean
   ): Promise<void>;
+  /** value is the completed fraction, from 0 to 1. */
   reportProgress(message: string, value?: number, data?: JsonValue): void;
   /** A backend-created request; the invocation signal also covers service shutdown. */
   requestApproval(

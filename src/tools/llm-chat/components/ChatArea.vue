@@ -691,7 +691,7 @@ defineExpose({
   /* 提升层级，确保在壁纸之上 */
   position: relative;
   z-index: 1;
-  background-color: var(--card-bg);
+  /* background-color: var(--card-bg); */
 }
 
 /* 分离模式下，如果启用了壁纸，可以让内容背景稍微透明一点，或者保持 card-bg (本身就是半透明的) */

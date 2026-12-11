@@ -119,6 +119,22 @@ const { width: containerWidth } = useElementSize(containerRef);
 const isMobileMode = computed(() => containerWidth.value < 640);
 const isCompact = computed(() => containerWidth.value < 960);
 const activeSection = ref<AgentEditorSectionId>("character.identity");
+type PromptTab = "presetMessages" | "greetings";
+const promptTabs: { label: string; value: PromptTab }[] = [
+  { label: "预设消息", value: "presetMessages" },
+  { label: "开局消息", value: "greetings" },
+];
+const promptTab = ref<PromptTab>("presetMessages");
+watch(
+  promptTab,
+  () => {
+    const content = containerRef.value?.querySelector<HTMLElement>(
+      '[data-active-section="character.prompts"]'
+    );
+    if (content) content.scrollTop = 0;
+  },
+  { flush: "post" }
+);
 const activeWorkspace = computed(() => activeSection.value.split(".")[0]);
 const currentSection = computed(() =>
   agentEditSections.find((s) => s.id === activeSection.value)!
@@ -173,6 +189,15 @@ async function navigateTo(location: AgentEditorLocation) {
   navigationVersion++;
   clearHighlight();
   activeSection.value = location.sectionId;
+  if (location.sectionId === "character.prompts") {
+    if (location.settingId === "greetings") promptTab.value = "greetings";
+    if (
+      location.settingId === "presetMessages" ||
+      location.settingId === "displayPresetCount"
+    ) {
+      promptTab.value = "presetMessages";
+    }
+  }
   rememberedSections.set(activeWorkspace.value, location.sectionId);
   visitedSections.value.add(location.sectionId);
   pendingLocation = location;
@@ -412,6 +437,13 @@ defineExpose({
             agentEditWorkspaces.find((w) => w.id === activeWorkspace)?.label
           }}</span>
           <h2>{{ currentSection.label }}</h2>
+          <el-segmented
+            v-if="activeSection === 'character.prompts'"
+            v-model="promptTab"
+            class="prompt-tabs"
+            :options="promptTabs"
+            aria-label="提示词与开场"
+          />
         </div>
         <el-form
           class="editor-form"
@@ -438,9 +470,11 @@ defineExpose({
               v-bind="
                 id === 'interaction.visual'
                   ? { modelValue: modelValue.visualGuideline }
-                  : id === 'model.generation' || id === 'model.context'
-                    ? { page: id }
-                    : {}
+                  : id === 'character.prompts'
+                    ? { showGreetings: promptTab === 'greetings' }
+                    : id === 'model.generation' || id === 'model.context'
+                      ? { page: id }
+                      : {}
               "
               @update:model-value="
                 (value: string | undefined) => {
@@ -617,6 +651,9 @@ defineExpose({
   font-size: 18px;
   font-weight: 600;
   margin: 5px 0 0;
+}
+.prompt-tabs {
+  margin-top: 12px;
 }
 .editor-form {
   flex: 1;

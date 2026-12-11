@@ -80,7 +80,7 @@ export const agentEditSections: AgentEditSection[] = [
       },
       {
         id: "displayPresetCount",
-        label: "显示数量",
+        label: "预设显示数量",
         keywords: "preset count 数量",
       },
     ],

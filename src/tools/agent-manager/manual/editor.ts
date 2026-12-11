@@ -104,7 +104,7 @@ export const identity = group(
     action(
       "identity.presets",
       "编辑预设消息",
-      "在「角色 → 提示词与开场」预设消息区域新增或编辑消息，设置顺序、分组及组成内容。",
+      "在「角色 → 提示词与开场」的「预设消息」页新增或编辑预设，设置顺序、分组及组成内容。点击标题下的「开局消息」可编辑开场白。",
       "组织角色提示、预设消息与宏的位置；技能目录用 {{skill_list}}，知识目录用 {{knowledge_list}}。",
       {
         sources: [
@@ -112,7 +112,7 @@ export const identity = group(
           "src/tools/agent-manager/components/assets/AgentPresetEditor.vue",
           "src/tools/agent-manager/components/editors/PresetCompositionEditor.vue",
         ],
-        inputs: [field("预设消息"), field("显示数量")],
+        inputs: [field("预设消息"), field("预设显示数量")],
       }
     ),
   ],

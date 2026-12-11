@@ -881,7 +881,8 @@ const hasActivePostProcessingRules = computed(() => {
       />
 
       <div class="param-hint">
-        其他高级功能（如 Response Format、Tools）需要通过代码配置。
+        在智能体的「能力与执行 →
+        工具与方法」中配置工具调用。结构化输出等请求参数可在下方「自定义参数」中按模型接口要求填写。
       </div>
     </ConfigSection>
 

@@ -15,11 +15,14 @@ pub(crate) mod browser;
 mod asset_media;
 mod assets;
 mod context;
+mod diagnostics;
 mod knowledge;
 mod recall;
 mod recall_backup;
 mod responses;
 mod system_proxy;
+
+use diagnostics::{log_worker_exit, log_worker_stderr};
 
 const RUNTIME_VERSION: &str = "0.29.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 2;
@@ -38,6 +41,7 @@ pub struct BackgroundJsRuntimeStatus {
 
 struct WorkerProcess {
     child: Child,
+    stderr_log: tokio::task::JoinHandle<()>,
     stdin: Arc<Mutex<ChildStdin>>,
     frames: mpsc::UnboundedReceiver<Result<WorkerFrame, String>>,
     generation: u64,
@@ -98,12 +102,18 @@ impl BackgroundJsRuntimeState {
         if let Some(current) = process.take() {
             let WorkerProcess {
                 mut child,
+                stderr_log,
                 stdin,
                 mut frames,
+                generation,
                 recovery,
                 recovery_result,
                 ..
             } = current;
+            log::info!(
+                "[BACKGROUND_JS_RUNTIME] 正在停止 Worker: generation={generation}, pid={:?}",
+                child.id()
+            );
             {
                 let mut writer = stdin.lock().await;
                 let _ = writer.write_all(b"{\"type\":\"shutdown\"}\n").await;
@@ -111,8 +121,10 @@ impl BackgroundJsRuntimeState {
             }
             let drain = async { while frames.recv().await.is_some() {} };
             let (result, _) = tokio::join!(child.wait(), drain);
-            if let Err(error) = result {
-                log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: {error}");
+            let _ = stderr_log.await;
+            match result {
+                Ok(status) => log_worker_exit(generation, status),
+                Err(error) => log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: generation={generation}, error={error}"),
             }
             drop(stdin);
             let cleanup = match recovery_result {
@@ -285,9 +297,14 @@ async fn start_locked(
         match current.child.try_wait() {
             Ok(None) if !current.responses.is_closed().await => return Ok(()),
             Ok(None) => {
+                log::warn!("[BACKGROUND_JS_RUNTIME] Worker 通信已关闭，终止进程后重新启动: generation={}, pid={:?}", current.generation, current.child.id());
                 current.child.kill().await.map_err(|e| e.to_string())?;
+                log_worker_exit(
+                    current.generation,
+                    current.child.wait().await.map_err(|e| e.to_string())?,
+                );
             }
-            Ok(Some(_)) => {}
+            Ok(Some(status)) => log_worker_exit(current.generation, status),
             Err(error) => return Err(format!("检查后台运行时状态失败: {error}")),
         }
         if current.recovery_result.is_none() {
@@ -298,6 +315,8 @@ async fn start_locked(
             );
         }
         current.recovery_result.as_ref().unwrap().clone()?;
+        // Drain the crash output before replacing this worker so its final diagnostic is retained.
+        let _ = (&mut current.stderr_log).await;
         *process = None;
     }
 
@@ -324,7 +343,7 @@ async fn start_locked(
         .current_dir(&directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
@@ -359,6 +378,16 @@ async fn start_locked(
     let mut child = command
         .spawn()
         .map_err(|error| format!("启动后台 JavaScript Worker 失败: {error}"))?;
+    let generation = state.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    log::info!(
+        "[BACKGROUND_JS_RUNTIME] Worker 已启动: generation={generation}, pid={:?}",
+        child.id()
+    );
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "后台 Worker 标准错误不可用".to_string())?;
+    let stderr_log = tokio::spawn(log_worker_stderr(stderr, generation));
     let mut stdin = child
         .stdin
         .take()
@@ -393,7 +422,6 @@ async fn start_locked(
         .flush()
         .await
         .map_err(|_| "发送后台能力初始化失败".to_string())?;
-    let generation = state.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let stdin = Arc::new(Mutex::new(stdin));
     let writer = Arc::downgrade(&stdin);
     let (sender, frames) = mpsc::unbounded_channel();
@@ -415,7 +443,8 @@ async fn start_locked(
             let frame = match lines.next_line().await {
                 Ok(Some(line)) => serde_json::from_str::<WorkerFrame>(&line)
                     .map_err(|_| "后台 Worker 响应协议无效".to_string()),
-                _ => Err("后台 Worker 已退出".to_string()),
+                Ok(None) => Err("后台 Worker 已退出".to_string()),
+                Err(error) => Err(format!("读取后台 Worker 响应失败: {error}")),
             };
             match frame {
                 Ok(WorkerFrame::Ready { runtime_version }) => {
@@ -594,6 +623,7 @@ async fn start_locked(
                 other => {
                     let failed = other.is_err();
                     if let Err(error) = &other {
+                        log::warn!("[BACKGROUND_JS_RUNTIME] Worker 通信结束: generation={generation}, error={error}");
                         reader_responses
                             .close(WorkerError::from(error.clone()))
                             .await;
@@ -628,6 +658,7 @@ async fn start_locked(
     });
     *process = Some(WorkerProcess {
         child,
+        stderr_log,
         stdin,
         frames,
         generation,
@@ -646,6 +677,7 @@ async fn start_locked(
                 .ok_or_else(|| "后台 Worker 启动时退出".to_string())??;
             match frame {
                 WorkerFrame::Ready { runtime_version } if runtime_version == RUNTIME_VERSION => {
+                    log::info!("[BACKGROUND_JS_RUNTIME] Worker 已就绪: generation={generation}, runtimeVersion={runtime_version}");
                     state
                         .0
                         .last_heartbeat_at
@@ -704,6 +736,9 @@ async fn start_locked(
     match tokio::time::timeout(std::time::Duration::from_millis(READY_TIMEOUT_MS), ready).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
+            log::error!(
+                "[BACKGROUND_JS_RUNTIME] Worker 启动失败: generation={generation}, error={error}"
+            );
             if let Some(failed) = process.as_mut() {
                 failed
                     .responses
@@ -714,6 +749,7 @@ async fn start_locked(
             Err(error)
         }
         Err(_) => {
+            log::error!("[BACKGROUND_JS_RUNTIME] Worker 启动超时: generation={generation}");
             if let Some(mut failed) = process.take() {
                 let _ = failed.child.start_kill();
             }

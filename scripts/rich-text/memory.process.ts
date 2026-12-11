@@ -35,10 +35,9 @@ if (job.tokenizerTransport !== "worker")
         { filter: /[\\/]parser[\\/]tokenizerService\.ts$/ },
         (args) => ({
           loader: "ts",
-          contents:
-            "import { Tokenizer } from " +
-            JSON.stringify(join(dirname(args.path), "Tokenizer.ts")) +
-            "; export const tokenizerService = { tokenize: async (text, options) => new Tokenizer(options).tokenize(text), terminate() {}, release() {} };",
+          contents: `import { Tokenizer } from ${JSON.stringify(join(dirname(args.path), "Tokenizer.ts"))};
+const tokenize = async (text, options) => new Tokenizer(options).tokenize(text);
+export const tokenizerService = { tokenize, complete: tokenize, terminate() {}, release() {} };`,
         })
       );
     },

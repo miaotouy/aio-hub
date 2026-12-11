@@ -22,21 +22,38 @@ export async function archiveRenderer(
   revision: string
 ): Promise<string> {
   const source = resolve(root, ".tmp/rich-text-bench/sources", revision);
-  const marker = join(source, ".archive-ready");
+  const marker = join(source, ".archive-ready-with-shared-sources");
   try {
     await access(marker);
   } catch {
     await mkdir(source, { recursive: true });
     const archive = join(source, "renderer.tar");
-    execFileSync(
+    // Older revisions may predate some of the renderer's shared dependencies.
+    const paths = execFileSync(
       "git",
       [
-        "archive",
-        "--format=tar",
-        "--output=" + archive,
+        "ls-tree",
+        "--name-only",
         revision,
+        "--",
         "src/tools/rich-text-renderer",
+        "src/shared/rich-text",
+        "src/shared/tool-calling/vcp-fields.ts",
+        "src/utils/vcpBlockBoundary.ts",
+        "src/utils/vcpEscapedLiterals.ts",
+        "src/utils/vcpToolBatch.ts",
+        "src/utils/vcpToolBatchDisplay.ts",
+        "src/utils/vcpToolSummary.ts",
       ],
+      { cwd: root, encoding: "utf8" }
+    )
+      .trim()
+      .split(/\r?\n/);
+    if (!paths.includes("src/tools/rich-text-renderer"))
+      throw new Error(`Renderer source is missing from ${revision}`);
+    execFileSync(
+      "git",
+      ["archive", "--format=tar", "--output=" + archive, revision, ...paths],
       { cwd: root }
     );
     execFileSync("tar", ["-xf", archive, "-C", source], { cwd: root });

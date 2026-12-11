@@ -24,6 +24,14 @@ pub struct ControlStatus {
     pid: u32,
     host: &'static str,
     dev_build: bool,
+    cli: Option<ControlCli>,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlCli {
+    executable: String,
+    script: String,
+    shell: &'static str,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +59,7 @@ struct Running {
 }
 struct Inner {
     data_dir: PathBuf,
+    runtime_directory: Option<PathBuf>,
     discovery_dir: PathBuf,
     running: Mutex<Option<Running>>,
     ready: Mutex<HashSet<String>>,
@@ -71,6 +80,17 @@ impl Inner {
             pid: std::process::id(),
             host: "tauri",
             dev_build: cfg!(debug_assertions),
+            cli: self.runtime_directory.as_ref().map(|directory| ControlCli {
+                executable: directory
+                    .join(if cfg!(windows) { "bun.exe" } else { "bun" })
+                    .to_string_lossy()
+                    .into_owned(),
+                script: directory
+                    .join("aiohubctl.mjs")
+                    .to_string_lossy()
+                    .into_owned(),
+                shell: if cfg!(windows) { "powershell" } else { "posix" },
+            }),
         }
     }
     fn descriptor(&self) -> PathBuf {
@@ -127,6 +147,7 @@ pub fn setup(app: &tauri::App) {
         .join("control");
     let inner = Arc::new(Inner {
         data_dir,
+        runtime_directory: super::background_runtime::runtime_directory(app.handle()).ok(),
         discovery_dir,
         running: Mutex::new(None),
         ready: Mutex::new(HashSet::new()),

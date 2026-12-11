@@ -5,7 +5,7 @@
 - 前端：`src/services/agent-control/`，桌面挂载后订阅受控请求，向宿主报告就绪；浏览器降级模式沿用页面自身行为。
 - Electron：`electron/agent-control.ts`，由主进程管理本地 Socket、窗口转发、请求限额与退出清理。
 - Tauri：`src-tauri/src/commands/agent_control.rs`，应用 setup 注册状态，插件退出钩子停止监听与移除发现文件；对应命令注册在 `src-tauri/src/commands.rs`。
-- CLI：`scripts/agent-control/cli.ts`，`bun run control` 直接调用，`control:build` 输出可独立复制的单文件模块。
+- CLI：`scripts/agent-control/cli.ts`，运行时准备脚本将其打包为 `background-runtime/aiohubctl.mjs`，由 Tauri 与 Electron 的现有资源打包流程随应用分发，与随附 Bun 一起使用。宿主状态提供运行时和 CLI 绝对路径，复制说明按 Windows PowerShell 或 POSIX shell 生成可在任意工作目录执行的命令。开发者也可使用 `bun run control` 或 `control:build`。
 - 设置：日志与诊断中的“本机调试接管”，持久化于宿主数据根目录的 `control-settings.json`。宿主在创建业务窗口前读取，默认关闭；持久化由宿主负责，以支持窗口加载前启动监听。开发（debug）构建不受该开关限制，启动时始终开启接管；开关只决定正式版启动时是否开启，dev 中的关闭请求会被忽略且不改写正式版偏好。
 
 控制入口与现有 Dev Control 独立。发布资源通过正常平台适配器调用生产命令，开发实例继续使用原有隔离目录和协议。

@@ -265,7 +265,7 @@ fn now_millis() -> u64 {
         .unwrap_or_default()
 }
 
-fn runtime_directory(app: &AppHandle) -> Result<PathBuf, String> {
+pub(super) fn runtime_directory(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AIO_BACKGROUND_RUNTIME_DIR") {
         return Ok(PathBuf::from(path));
     }

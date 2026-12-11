@@ -107,7 +107,17 @@ export async function buildBackgroundWorkers(
   });
   if (!php.success)
     throw new AggregateError(php.logs, "PHP 格式化 Worker 构建失败");
-  const results = [worker, javascript, native, php];
+  const control = await Bun.build({
+    entrypoints: [path.join(root, "scripts/agent-control/cli.ts")],
+    metafile: true,
+    naming: "aiohubctl.mjs",
+    format: "esm",
+    target: "bun",
+    minify: true,
+  });
+  if (!control.success)
+    throw new AggregateError(control.logs, "接管 CLI 构建失败");
+  const results = [worker, javascript, native, php, control];
   // Publish only after all entrypoints compile, leaving the running backend intact on syntax errors.
   let changed = false;
   for (const result of results) {

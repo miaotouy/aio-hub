@@ -50,6 +50,11 @@ export interface ControlStatus {
   pid: number;
   host: "electron" | "tauri";
   devBuild: boolean;
+  cli?: {
+    executable: string;
+    script: string;
+    shell: "powershell" | "posix";
+  };
 }
 export function controlFailure(code: string, message: string): ControlReply {
   return { ok: false, error: { code, message } };

@@ -197,6 +197,7 @@ const externalPlayer = new ExternalPlayer({
 });
 const agentControl = new AgentControl(app.getPath("userData"), {
   devBuild: !app.isPackaged,
+  runtimeDirectory: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime"),
   windows: () => [...windows].filter(([, win]) => !win.isDestroyed()).map(([label]) => label),
   deliver: (label, event, payload) => {
     const win = windows.get(label);

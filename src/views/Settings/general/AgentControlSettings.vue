@@ -75,6 +75,10 @@ async function copyHandoff() {
   try {
     const current = await invoke<ControlStatus>("agent_control_status");
     status.value = current;
+    if (!current.cli) {
+      customMessage.error("当前应用缺少接管 CLI 信息，请更新 AIO Hub 后重试");
+      return;
+    }
     await writeText(formatControlHandoff(current, getCurrentWindow().label));
     customMessage.success("接管说明已复制，可直接粘贴给 AI");
   } catch (error) {

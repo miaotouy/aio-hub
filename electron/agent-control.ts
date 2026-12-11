@@ -22,6 +22,7 @@ interface Pending {
 }
 interface ControlHost {
   devBuild: boolean;
+  runtimeDirectory?: string;
   windows(): string[];
   deliver(window: string, event: string, payload: unknown): boolean;
   status(status: ControlStatus): void;
@@ -62,6 +63,16 @@ export class AgentControl {
         this.host.windows().some((w) => this.readyWindows.has(w)),
       pid: process.pid,
       host: "electron",
+      cli: this.host.runtimeDirectory
+        ? {
+            executable: path.join(
+              this.host.runtimeDirectory,
+              process.platform === "win32" ? "bun.exe" : "bun"
+            ),
+            script: path.join(this.host.runtimeDirectory, "aiohubctl.mjs"),
+            shell: process.platform === "win32" ? "powershell" : "posix",
+          }
+        : undefined,
     };
   }
   ready(window: string) {

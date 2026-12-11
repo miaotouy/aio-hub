@@ -33,12 +33,12 @@
 
       <div class="card-actions">
         <RepoActionsMenu :repo="repo" />
-        <el-tooltip content="拉取" placement="top">
+        <el-tooltip content="拉取" placement="top" :show-after="500">
           <el-button circle size="small" :loading="isPulling" @click="pull">
             <ArrowDown v-if="!isPulling" :size="12" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="推送" placement="top">
+        <el-tooltip content="推送" placement="top" :show-after="500">
           <el-button
             circle
             size="small"
@@ -49,7 +49,7 @@
             <ArrowUp v-if="!isPushing" :size="12" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="刷新" placement="top">
+        <el-tooltip content="刷新" placement="top" :show-after="500">
           <el-button circle size="small" @click="refresh">
             <RefreshCw :size="12" />
           </el-button>

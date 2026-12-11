@@ -94,7 +94,11 @@
     <div class="toolbar-filters">
       <div class="filter-method">
         <span class="filter-method-label">色彩依据</span>
-        <el-tooltip :content="colorSourceDescription" placement="top">
+        <el-tooltip
+          :content="colorSourceDescription"
+          placement="top"
+          :show-after="300"
+        >
           <el-segmented
             class="color-source-switch"
             size="small"

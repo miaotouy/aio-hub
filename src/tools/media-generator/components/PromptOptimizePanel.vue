@@ -553,6 +553,7 @@ defineExpose({
             "
             placement="top"
             :trigger="['hover', 'focus']"
+            :show-after="300"
           >
             <button
               type="button"

@@ -148,7 +148,11 @@
                   <component :is="capability.icon" />
                 </el-icon>
                 <span class="capability-label">{{ capability.label }}</span>
-                <el-tooltip :content="capability.description" placement="top">
+                <el-tooltip
+                  :content="capability.description"
+                  placement="top"
+                  :show-after="300"
+                >
                   <el-icon class="capability-info"><InfoFilled /></el-icon>
                 </el-tooltip>
               </div>

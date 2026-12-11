@@ -157,6 +157,7 @@ defineExpose({ headerRef });
         v-if="currentAgent"
         content="点击切换当前绑定的智能体"
         placement="bottom"
+        :show-after="500"
       >
         <div
           ref="agentInfoRef"
@@ -202,6 +203,7 @@ defineExpose({ headerRef });
           currentModel ? '点击选择模型' : '模型未选择或已失效，点击重新选择'
         "
         placement="bottom"
+        :show-after="300"
       >
         <div
           :class="[
@@ -232,6 +234,7 @@ defineExpose({ headerRef });
         v-if="effectiveUserProfile"
         content="点击编辑用户档案"
         placement="bottom"
+        :show-after="500"
       >
         <div class="user-profile-info" @click="handleEditUserProfile">
           <span v-if="showProfileName" class="profile-name">
@@ -251,14 +254,14 @@ defineExpose({ headerRef });
     <div class="header-actions">
       <ViewModeSwitcher :show-label="showViewModeText" />
 
-      <el-tooltip content="聊天设置" placement="bottom">
+      <el-tooltip content="聊天设置" placement="bottom" :show-after="500">
         <div class="header-action-button" @click="showChatSettings = true">
           <el-icon :size="18">
             <Settings2 />
           </el-icon>
         </div>
       </el-tooltip>
-      <el-tooltip content="功能区" placement="bottom">
+      <el-tooltip content="功能区" placement="bottom" :show-after="500">
         <span
           ><button
             type="button"

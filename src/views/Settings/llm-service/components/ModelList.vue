@@ -302,6 +302,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
           v-if="editable && models.length > 0"
           content="批量检查"
           placement="top"
+          :show-after="500"
         >
           <el-button
             size="small"
@@ -330,6 +331,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
               <el-tooltip
                 content="批量应用预设 · 按住 Shift 点击可覆盖"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   size="small"
@@ -344,6 +346,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
           v-if="editable && models.length > 0"
           content="批量设置协议"
           placement="top"
+          :show-after="500"
         >
           <el-button
             size="small"
@@ -360,7 +363,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
         >
           <template #reference>
             <span style="display: inline-flex">
-              <el-tooltip content="清空所有模型" placement="top">
+              <el-tooltip content="清空所有模型" placement="top" :show-after="500">
                 <el-button
                   size="small"
                   :icon="Delete"
@@ -370,7 +373,12 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
             </span>
           </template>
         </el-popconfirm>
-        <el-tooltip v-if="editable" content="手动添加" placement="top">
+        <el-tooltip
+          v-if="editable"
+          content="手动添加"
+          placement="top"
+          :show-after="500"
+        >
           <el-button
             size="small"
             :icon="Plus"
@@ -378,7 +386,12 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
             @click="emit('add')"
           />
         </el-tooltip>
-        <el-tooltip v-if="editable" content="从 API 获取" placement="top">
+        <el-tooltip
+          v-if="editable"
+          content="从 API 获取"
+          placement="top"
+          :show-after="500"
+        >
           <el-button
             type="primary"
             size="small"
@@ -419,7 +432,11 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
               >
                 <template #reference>
                   <span style="display: inline-flex">
-                    <el-tooltip content="删除分组" placement="top">
+                    <el-tooltip
+                      content="删除分组"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         size="small"
                         :icon="Delete"
@@ -484,6 +501,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
                       v-if="testResults[item.model.id]"
                       :content="getTestResultTitle(testResults[item.model.id])"
                       placement="top"
+                      :show-after="300"
                     >
                       <div class="model-test-result">
                         <el-tag
@@ -522,6 +540,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
                         <el-tooltip
                           :content="capability.description"
                           placement="top"
+                          :show-after="300"
                         >
                           <el-icon
                             class="capability-icon"
@@ -543,6 +562,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
                         :width="220"
                         trigger="hover"
                         popper-class="capabilities-popover"
+                        :show-after="300"
                       >
                         <template #reference>
                           <div class="more-capabilities">
@@ -574,7 +594,11 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
 
                   <!-- 第二行：操作按钮 -->
                   <div v-if="editable" class="model-actions">
-                    <el-tooltip content="测试模型" placement="top">
+                    <el-tooltip
+                      content="测试模型"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         size="small"
                         circle
@@ -585,7 +609,11 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
                         @click="emit('test', item.model)"
                       />
                     </el-tooltip>
-                    <el-tooltip content="编辑模型" placement="top">
+                    <el-tooltip
+                      content="编辑模型"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         size="small"
                         circle
@@ -594,7 +622,11 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
                         @click="emit('edit', item.index)"
                       />
                     </el-tooltip>
-                    <el-tooltip content="删除模型" placement="top">
+                    <el-tooltip
+                      content="删除模型"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         size="small"
                         circle

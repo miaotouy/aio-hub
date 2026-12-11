@@ -51,10 +51,10 @@ const handleDiscard = () => emit("discard");
     <div class="bar-header">
       <span class="title">未提交更改 ({{ fileList.length }})</span>
       <div class="actions" v-if="hasChanges">
-        <el-tooltip content="丢弃所有更改" placement="top">
+        <el-tooltip content="丢弃所有更改" placement="top" :show-after="500">
           <el-button link type="danger" :icon="X" @click="handleDiscard" />
         </el-tooltip>
-        <el-tooltip content="提交所有更改" placement="top">
+        <el-tooltip content="提交所有更改" placement="top" :show-after="500">
           <el-button
             link
             type="success"

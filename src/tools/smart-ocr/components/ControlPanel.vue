@@ -596,6 +596,7 @@ const configureEngine = () => {
               <el-tooltip
                 content="同时处理的图片块数量。增加并发数可以显著提高识别速度"
                 placement="top"
+                :show-after="300"
               >
                 <span
                   >并发数 <el-icon><i-ep-question-filled /></el-icon
@@ -672,6 +673,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="控制输出的随机性和创造性。较低的值（如0.2）输出更确定和聚焦，较高的值（如1.5）输出更多样化和创造性"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >温度参数 <el-icon><i-ep-question-filled /></el-icon
@@ -696,6 +698,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="限制模型单次响应生成的最大 token 数量。1 token 约等于 0.75 个英文单词或 0.5 个中文字符"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >最大 Token 数 <el-icon><i-ep-question-filled /></el-icon
@@ -719,6 +722,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="同时处理的图片块数量。增加并发数可以提高处理速度，但可能会增加 API 限流风险"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >并发数 <el-icon><i-ep-question-filled /></el-icon
@@ -743,6 +747,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="每个请求之间的等待时间，用于避免触发 API 速率限制。如果遇到限流错误，可适当增加延迟"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >请求延迟 (ms) <el-icon><i-ep-question-filled /></el-icon
@@ -789,6 +794,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="当图片的高宽比（高度÷宽度）超过此阈值时，会自动触发智能切图以提高识别效果"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >长宽比阈值 <el-icon><i-ep-question-filled /></el-icon
@@ -814,6 +820,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="用于检测图片中的空白区域。值越小，检测越严格；值越大，检测越宽松"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >空白行阈值 <el-icon><i-ep-question-filled /></el-icon
@@ -839,6 +846,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="空白区域需要达到的最小高度才会被识别为切割点，避免对细小间隙进行切割"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >最小空白高度 <el-icon><i-ep-question-filled /></el-icon
@@ -862,6 +870,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="切割后每个图片块的最小高度。如果切割后的块小于此值，将与相邻块合并，避免产生过小的碎片"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >最小切割高度 <el-icon><i-ep-question-filled /></el-icon
@@ -887,6 +896,7 @@ const configureEngine = () => {
                 <el-tooltip
                   content="微调切割线的位置。负值向上偏移，正值向下偏移，0 表示在空白区域中心切割"
                   placement="top"
+                  :show-after="300"
                 >
                   <span
                     >切割线偏移 <el-icon><i-ep-question-filled /></el-icon

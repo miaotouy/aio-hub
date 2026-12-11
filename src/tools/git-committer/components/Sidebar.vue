@@ -136,7 +136,11 @@
                 {{ currentStatus?.staged.length || 0 }}
               </span>
               <div v-if="currentStatus?.staged.length" class="title-actions">
-                <el-tooltip content="打开暂存更改差异" placement="bottom">
+                <el-tooltip
+                  content="打开暂存更改差异"
+                  placement="bottom"
+                  :show-after="500"
+                >
                   <button
                     type="button"
                     class="header-action-btn"
@@ -145,7 +149,11 @@
                     <FileDiff :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="全部取消暂存" placement="bottom">
+                <el-tooltip
+                  content="全部取消暂存"
+                  placement="bottom"
+                  :show-after="500"
+                >
                   <button
                     type="button"
                     class="header-action-btn"
@@ -184,6 +192,7 @@
                   v-if="file.status !== 'D'"
                   content="查看文件当前内容"
                   placement="top"
+                  :show-after="500"
                 >
                   <button
                     type="button"
@@ -193,7 +202,7 @@
                     <Eye :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="取消暂存" placement="top">
+                <el-tooltip content="取消暂存" placement="top" :show-after="500">
                   <button
                     type="button"
                     class="action-btn"
@@ -225,7 +234,11 @@
                 {{ currentStatus?.unstaged.length || 0 }}
               </span>
               <div v-if="currentStatus?.unstaged.length" class="title-actions">
-                <el-tooltip content="打开所有更改差异" placement="bottom">
+                <el-tooltip
+                  content="打开所有更改差异"
+                  placement="bottom"
+                  :show-after="500"
+                >
                   <button
                     type="button"
                     class="header-action-btn"
@@ -234,7 +247,11 @@
                     <FileDiff :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="全部放弃更改" placement="bottom">
+                <el-tooltip
+                  content="全部放弃更改"
+                  placement="bottom"
+                  :show-after="500"
+                >
                   <button
                     type="button"
                     class="header-action-btn"
@@ -243,7 +260,7 @@
                     <Undo2 :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="全部暂存" placement="bottom">
+                <el-tooltip content="全部暂存" placement="bottom" :show-after="500">
                   <button
                     type="button"
                     class="header-action-btn"
@@ -280,6 +297,7 @@
                   v-if="file.status !== 'D'"
                   content="查看文件当前内容"
                   placement="top"
+                  :show-after="500"
                 >
                   <button
                     type="button"
@@ -292,6 +310,7 @@
                 <el-tooltip
                   :content="file.status === 'A' ? '删除文件' : '放弃更改'"
                   placement="top"
+                  :show-after="500"
                 >
                   <button
                     type="button"
@@ -302,7 +321,7 @@
                     <Undo2 v-else :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="暂存更改" placement="top">
+                <el-tooltip content="暂存更改" placement="top" :show-after="500">
                   <button
                     type="button"
                     class="action-btn"

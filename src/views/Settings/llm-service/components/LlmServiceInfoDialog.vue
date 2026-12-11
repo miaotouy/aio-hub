@@ -76,6 +76,7 @@ const copyToClipboard = async (text: string) => {
           <el-tooltip
             :content="copiedText === FORMAT_LINK ? '已复制' : '复制链接'"
             placement="top"
+            :show-after="500"
           >
             <el-button
               class="copy-button"
@@ -121,6 +122,7 @@ const copyToClipboard = async (text: string) => {
               <el-tooltip
                 :content="copiedText === NEW_API_CONFIG ? '已复制' : '复制配置'"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   class="copy-button"
@@ -174,6 +176,7 @@ const copyToClipboard = async (text: string) => {
             <el-tooltip
               :content="copiedText === BASIC_LINK ? '已复制' : '复制链接'"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 class="copy-button"
@@ -197,6 +200,7 @@ const copyToClipboard = async (text: string) => {
             <el-tooltip
               :content="copiedText === DEEPSEEK_LINK ? '已复制' : '复制链接'"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 class="copy-button"

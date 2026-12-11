@@ -323,7 +323,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
               class="model-selector"
               :capabilities="{ embedding: false, rerank: false }"
             />
-            <el-tooltip content="编辑模型配置" placement="top">
+            <el-tooltip content="编辑模型配置" placement="top" :show-after="500">
               <el-button
                 :icon="Setting"
                 size="small"

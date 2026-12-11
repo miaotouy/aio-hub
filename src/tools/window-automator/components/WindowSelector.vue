@@ -175,7 +175,7 @@ watch(
         </div>
       </el-option>
     </el-select>
-    <el-tooltip content="刷新窗口列表" placement="top">
+    <el-tooltip content="刷新窗口列表" placement="top" :show-after="500">
       <el-button
         :icon="RefreshCw"
         :loading="isLoading"
@@ -183,7 +183,12 @@ watch(
         @click="reload"
       />
     </el-tooltip>
-    <el-tooltip v-if="store.boundWindow" content="解绑当前窗口" placement="top">
+    <el-tooltip
+      v-if="store.boundWindow"
+      content="解绑当前窗口"
+      placement="top"
+      :show-after="500"
+    >
       <el-button :icon="X" @click="unbind" />
     </el-tooltip>
   </div>

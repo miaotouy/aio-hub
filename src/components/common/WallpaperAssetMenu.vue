@@ -28,6 +28,7 @@ async function run(action: "set" | "add") {
     content="壁纸操作"
     placement="top"
     :disabled="menuOpen || busy"
+    :show-after="500"
   >
     <el-dropdown
       trigger="click"

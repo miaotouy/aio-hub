@@ -324,7 +324,7 @@ function handleGridMouseLeave() {
               >
                 {{ flow.name }}
               </h3>
-              <el-tooltip content="重命名" placement="top">
+              <el-tooltip content="重命名" placement="top" :show-after="500">
                 <el-button
                   link
                   size="small"
@@ -385,13 +385,13 @@ function handleGridMouseLeave() {
               启动
             </el-button>
             <el-button :icon="Pencil" @click="openFlow(flow)">编辑</el-button>
-            <el-tooltip content="复制" placement="top">
+            <el-tooltip content="复制" placement="top" :show-after="500">
               <el-button :icon="Copy" link @click="duplicate(flow)" />
             </el-tooltip>
-            <el-tooltip content="导出 JSON" placement="top">
+            <el-tooltip content="导出 JSON" placement="top" :show-after="500">
               <el-button link @click="exportFlow(flow)">JSON</el-button>
             </el-tooltip>
-            <el-tooltip content="删除" placement="top">
+            <el-tooltip content="删除" placement="top" :show-after="500">
               <el-button :icon="Trash2" link @click="remove(flow)" />
             </el-tooltip>
           </div>

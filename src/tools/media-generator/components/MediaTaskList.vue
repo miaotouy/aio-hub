@@ -442,12 +442,12 @@ const handleOpenAsset = async (task: MediaTask) => {
       </div>
       <div class="toolbar-right">
         <el-radio-group v-model="viewMode" size="small" aria-label="任务视图">
-          <el-tooltip content="网格视图" placement="bottom">
+          <el-tooltip content="网格视图" placement="bottom" :show-after="500">
             <el-radio-button value="grid" aria-label="网格视图">
               <el-icon><Grid /></el-icon>
             </el-radio-button>
           </el-tooltip>
-          <el-tooltip content="列表视图" placement="bottom">
+          <el-tooltip content="列表视图" placement="bottom" :show-after="500">
             <el-radio-button value="list" aria-label="列表视图">
               <el-icon><List /></el-icon>
             </el-radio-button>

@@ -230,7 +230,7 @@ const openDownload = (url: string) => {
               "
             >
               <template #append>
-                <el-tooltip content="选择文件" placement="top">
+                <el-tooltip content="选择文件" placement="top" :show-after="500">
                   <el-button @click="selectExecutable(card)">
                     <el-icon><FolderOpened /></el-icon>
                   </el-button>

@@ -106,6 +106,7 @@ const clearOpenedTabs = async () => {
           :content="isCollapsed ? '展开侧边栏' : '收起侧边栏'"
           placement="right"
           :hide-after="0"
+          :show-after="500"
         >
           <el-button
             :icon="isCollapsed ? Expand : Fold"
@@ -122,6 +123,7 @@ const clearOpenedTabs = async () => {
             content="清空打开的标签页"
             placement="top"
             :hide-after="0"
+            :show-after="500"
           >
             <el-button
               circle

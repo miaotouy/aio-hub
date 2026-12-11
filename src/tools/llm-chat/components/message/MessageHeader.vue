@@ -348,6 +348,7 @@ const formatLatency = (ms: number) => {
               messageStatusPresentation.label
             "
             placement="top"
+            :show-after="300"
           >
             <span
               class="message-status"
@@ -428,6 +429,7 @@ const formatLatency = (ms: number) => {
           messageStatusPresentation.detail || messageStatusPresentation.label
         "
         placement="top"
+        :show-after="300"
       >
         <span
           class="message-status"

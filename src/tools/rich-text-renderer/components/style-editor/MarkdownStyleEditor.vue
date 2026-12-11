@@ -93,7 +93,11 @@
           </div>
         </div>
         <div class="nav-actions">
-          <el-tooltip content="一键启用/禁用所有样式" placement="bottom">
+          <el-tooltip
+            content="一键启用/禁用所有样式"
+            placement="bottom"
+            :show-after="500"
+          >
             <el-switch
               v-model="allEnabled"
               active-text="全部启用"
@@ -103,13 +107,13 @@
               @change="handleToggleAll"
             />
           </el-tooltip>
-          <el-tooltip content="复制配置到剪贴板" placement="bottom">
+          <el-tooltip content="复制配置到剪贴板" placement="bottom" :show-after="500">
             <el-button :icon="CopyDocument" @click="handleCopyConfig" circle />
           </el-tooltip>
-          <el-tooltip content="从剪贴板粘贴配置" placement="bottom">
+          <el-tooltip content="从剪贴板粘贴配置" placement="bottom" :show-after="500">
             <el-button :icon="DocumentAdd" @click="handlePasteConfig" circle />
           </el-tooltip>
-          <el-tooltip content="重置为默认样式" placement="bottom">
+          <el-tooltip content="重置为默认样式" placement="bottom" :show-after="500">
             <el-button :icon="Refresh" @click="handleReset" circle />
           </el-tooltip>
         </div>

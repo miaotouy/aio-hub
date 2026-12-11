@@ -147,6 +147,7 @@
                   : '切换到动态树状布局模式'
             "
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button
               :icon="
@@ -164,6 +165,7 @@
           <el-tooltip
             content="重置布局"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button :icon="Refresh" @click="resetLayout" />
           </el-tooltip>
@@ -173,6 +175,7 @@
             v-if="!readonly"
             :content="undoTooltip"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button :icon="ArrowLeft" :disabled="!canUndo" @click="undo" />
           </el-tooltip>
@@ -182,6 +185,7 @@
             v-if="!readonly"
             :content="redoTooltip"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button :icon="ArrowRight" :disabled="!canRedo" @click="redo" />
           </el-tooltip>
@@ -191,6 +195,7 @@
             v-if="!readonly"
             content="查看操作历史"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button
               ref="historyBtnRef"
@@ -205,6 +210,7 @@
           <el-tooltip
             content="视图设置"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button ref="viewSettingsBtnRef" :icon="Operation" />
           </el-tooltip>
@@ -213,6 +219,7 @@
           <el-tooltip
             content="使用说明"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="300"
           >
             <el-button
               :icon="QuestionFilled"
@@ -225,6 +232,7 @@
             <el-tooltip
               :content="debugMode ? '关闭调试叠加层' : '显示调试叠加层'"
               :placement="isNarrowLayout ? 'left' : 'bottom'"
+              :show-after="500"
             >
               <el-button
                 :icon="View"
@@ -237,6 +245,7 @@
             <el-tooltip
               content="复制调试信息到剪贴板"
               :placement="isNarrowLayout ? 'left' : 'bottom'"
+              :show-after="500"
             >
               <el-button
                 :icon="CopyDocument"
@@ -250,6 +259,7 @@
           <el-tooltip
             content="收起工具栏"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button
               class="rotate-icon"
@@ -264,6 +274,7 @@
           <el-tooltip
             content="展开工具栏"
             :placement="isNarrowLayout ? 'left' : 'bottom'"
+            :show-after="500"
           >
             <el-button
               class="rotate-icon"

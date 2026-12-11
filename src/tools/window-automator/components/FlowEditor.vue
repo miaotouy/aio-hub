@@ -557,6 +557,7 @@ const isStepActive = (index: number) => {
           v-if="isEditingSubFlow"
           content="返回主流程"
           placement="bottom"
+          :show-after="500"
         >
           <button
             class="back-btn"
@@ -577,6 +578,7 @@ const isStepActive = (index: number) => {
           v-if="isEditingSubFlow"
           content="函数设置（形参 / 返回值）"
           placement="bottom"
+          :show-after="500"
         >
           <button
             class="back-btn"
@@ -718,6 +720,7 @@ const isStepActive = (index: number) => {
             :key="`out-${target}`"
             :content="`跳转到 #${indexOf(target)}`"
             placement="top"
+            :show-after="500"
           >
             <span
               class="badge badge-out"
@@ -738,6 +741,7 @@ const isStepActive = (index: number) => {
           <el-tooltip
             :content="`被 ${incomingSources(element.id).length} 个步骤引用`"
             placement="top"
+            :show-after="500"
           >
             <span
               class="badge badge-in"
@@ -752,6 +756,7 @@ const isStepActive = (index: number) => {
           <el-tooltip
             :content="element.enabled ? '禁用此步骤' : '启用此步骤'"
             placement="top"
+            :show-after="500"
           >
             <el-button
               size="small"
@@ -760,7 +765,7 @@ const isStepActive = (index: number) => {
               @click="toggleEnabled(element)"
             />
           </el-tooltip>
-          <el-tooltip content="删除" placement="top">
+          <el-tooltip content="删除" placement="top" :show-after="500">
             <el-button
               size="small"
               link

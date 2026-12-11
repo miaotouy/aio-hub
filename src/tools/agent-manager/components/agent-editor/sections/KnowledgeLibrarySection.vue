@@ -121,7 +121,7 @@
                       : "暂时不可用"
                 }}
               </el-tag>
-              <el-tooltip content="撤销授权" placement="left">
+              <el-tooltip content="撤销授权" placement="left" :show-after="500">
                 <div>
                   <el-button
                     :icon="Trash2"

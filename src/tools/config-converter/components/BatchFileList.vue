@@ -110,7 +110,11 @@
               <el-tag size="small" type="success">成功</el-tag>
             </template>
             <template v-else-if="row.status === 'error'">
-              <el-tooltip :content="row.error" placement="top">
+              <el-tooltip
+                :content="row.error"
+                placement="top"
+                :show-after="300"
+              >
                 <el-tag size="small" type="danger" class="clickable-tag">
                   失败 <el-icon><Warning /></el-icon>
                 </el-tag>

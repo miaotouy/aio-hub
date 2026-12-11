@@ -34,6 +34,7 @@
                 content="点击查看大图"
                 placement="bottom"
                 :disabled="!currentWallpaper"
+                :show-after="300"
               >
                 <div
                   v-show="wallpaperMode === 'static'"
@@ -60,6 +61,7 @@
                     content="点击查看大图"
                     placement="bottom"
                     :disabled="!currentWallpaper"
+                    :show-after="300"
                   >
                     <div
                       class="wallpaper-preview"
@@ -137,6 +139,7 @@
                     <el-tooltip
                       :content="isShuffleEnabled ? '顺序播放' : '随机播放'"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         :icon="Sort"
@@ -145,7 +148,11 @@
                         :type="isShuffleEnabled ? 'primary' : ''"
                       />
                     </el-tooltip>
-                    <el-tooltip content="重新洗牌" placement="top">
+                    <el-tooltip
+                      content="重新洗牌"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         :icon="MagicStick"
                         circle
@@ -370,6 +377,7 @@
                   <el-tooltip
                     content="启用后，每次切换壁纸时会自动提取主色调并应用到背景色叠加"
                     placement="top"
+                    :show-after="300"
                   >
                     <el-icon
                       style="
@@ -401,6 +409,7 @@
                       <el-tooltip
                         content="从屏幕取色 (ESC 取消)"
                         placement="top"
+                        :show-after="500"
                       >
                         <el-button
                           :icon="Pipette"
@@ -408,7 +417,11 @@
                           @click="openEyeDropper"
                         />
                       </el-tooltip>
-                      <el-tooltip content="从当前壁纸取色" placement="top">
+                      <el-tooltip
+                        content="从当前壁纸取色"
+                        placement="top"
+                        :show-after="500"
+                      >
                         <el-button
                           :icon="RefreshCw"
                           circle

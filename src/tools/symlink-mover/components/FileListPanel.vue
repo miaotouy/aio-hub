@@ -113,7 +113,7 @@ const clearFiles = () => {
         placeholder="输入文件/文件夹路径"
         @keyup.enter="addSourcePathFromInput"
       />
-      <el-tooltip content="选择文件" placement="top">
+      <el-tooltip content="选择文件" placement="top" :show-after="500">
         <el-button
           :disabled="disabled"
           @click="emit('select-files')"
@@ -121,7 +121,7 @@ const clearFiles = () => {
           circle
         />
       </el-tooltip>
-      <el-tooltip content="选择文件夹" placement="top">
+      <el-tooltip content="选择文件夹" placement="top" :show-after="500">
         <el-button
           :disabled="disabled"
           @click="emit('select-folders')"

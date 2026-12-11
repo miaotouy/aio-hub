@@ -58,7 +58,7 @@ const { variableItems, hasChanges, copyPath } = useVariableSnapshotView(
         </el-tag>
       </div>
       <div class="header-actions">
-        <el-tooltip content="详情查看" placement="top">
+        <el-tooltip content="详情查看" placement="top" :show-after="500">
           <el-button
             link
             :icon="Maximize2"
@@ -81,6 +81,7 @@ const { variableItems, hasChanges, copyPath } = useVariableSnapshotView(
       <el-tooltip
         :content="viewState.showOnlyChanges ? '显示全部' : '仅看变更'"
         placement="top"
+        :show-after="500"
       >
         <el-button
           size="small"

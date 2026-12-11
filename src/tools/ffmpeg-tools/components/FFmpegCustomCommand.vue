@@ -20,7 +20,7 @@
     <div class="template-section">
       <div class="section-header">
         <span class="section-title">命令模板</span>
-        <el-tooltip content="选择模板会覆盖当前命令">
+        <el-tooltip content="选择模板会覆盖当前命令" :show-after="300">
           <el-icon :size="14" class="hint-icon"><CircleAlert /></el-icon>
         </el-tooltip>
       </div>
@@ -42,10 +42,10 @@
       <div class="section-header">
         <span class="section-title">自定义参数</span>
         <div class="editor-actions">
-          <el-tooltip content="清空命令">
+          <el-tooltip content="清空命令" :show-after="500">
             <el-button :icon="Eraser" size="small" link @click="clearCommand" />
           </el-tooltip>
-          <el-tooltip content="格式化（每个参数一行）">
+          <el-tooltip content="格式化（每个参数一行）" :show-after="500">
             <el-button
               :icon="AlignLeft"
               size="small"
@@ -83,7 +83,7 @@
     <div class="blocks-section">
       <div class="section-header">
         <span class="section-title">参数积木</span>
-        <el-tooltip content="按作用域可视化编辑参数，未启用的积木不会进入命令">
+        <el-tooltip content="按作用域可视化编辑参数，未启用的积木不会进入命令" :show-after="300">
           <el-icon :size="14" class="hint-icon"><CircleAlert /></el-icon>
         </el-tooltip>
       </div>

@@ -94,7 +94,11 @@
 
         <!-- 右：翻译/停止 + 设置 -->
         <div class="action-row">
-          <el-tooltip content="Ctrl + Enter" placement="bottom">
+          <el-tooltip
+            content="Ctrl + Enter"
+            placement="bottom"
+            :show-after="500"
+          >
             <div class="translate-action-wrapper">
               <el-button
                 v-if="store.isTranslating"
@@ -117,7 +121,7 @@
               </el-button>
             </div>
           </el-tooltip>
-          <el-tooltip content="翻译设置" placement="bottom">
+          <el-tooltip content="翻译设置" placement="bottom" :show-after="500">
             <el-button
               class="settings-button"
               :icon="Settings"

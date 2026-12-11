@@ -56,6 +56,7 @@
                 placement="top"
                 :show-arrow="false"
                 :width="'auto'"
+                :show-after="300"
               >
                 <template #reference>
                   <span
@@ -95,6 +96,7 @@
               <el-popover
                 v-if="commit.tags && commit.tags.length > 0"
                 placement="top"
+                :show-after="300"
               >
                 <template #reference>
                   <el-tag type="warning" size="small">

@@ -444,7 +444,10 @@ const handleManualSave = async () => {
               <div class="form-label-row">
                 <label class="form-label">
                   模板内容 (Template)
-                  <el-tooltip content="使用 {{input}} 代表输入框内容或选中内容">
+                  <el-tooltip
+                    content="使用 {{input}} 代表输入框内容或选中内容"
+                    :show-after="300"
+                  >
                     <el-icon class="info-icon"><Info /></el-icon>
                   </el-tooltip>
                 </label>
@@ -566,7 +569,7 @@ const handleManualSave = async () => {
                   style="display: flex; align-items: center; gap: 4px"
                 >
                   <span class="label">正则替换 (可选)</span>
-                  <el-tooltip content="对生成的每一行内容进行正则替换">
+                  <el-tooltip content="对生成的每一行内容进行正则替换" :show-after="300">
                     <el-icon class="info-icon"><Info /></el-icon>
                   </el-tooltip>
                 </div>

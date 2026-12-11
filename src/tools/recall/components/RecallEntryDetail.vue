@@ -411,6 +411,7 @@ const handleDetailFileChange = (e: Event) => {
                       ? '向量处理中'
                       : '点击同步向量'
               "
+              :show-after="300"
             >
               <el-button
                 :type="isVectorReady ? 'success' : 'warning'"

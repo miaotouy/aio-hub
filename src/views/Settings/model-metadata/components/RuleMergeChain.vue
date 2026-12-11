@@ -24,7 +24,7 @@
         trigger="hover"
         placement="bottom-start"
         width="360"
-        :open-delay="200"
+        :show-after="200"
       >
         <template #reference>
           <el-tooltip

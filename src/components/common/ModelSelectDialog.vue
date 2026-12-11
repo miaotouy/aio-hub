@@ -389,6 +389,7 @@ watch(
                           <el-tooltip
                             :content="capability.description"
                             placement="top"
+                            :show-after="300"
                           >
                             <el-icon
                               class="capability-icon"

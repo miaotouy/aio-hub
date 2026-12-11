@@ -346,6 +346,7 @@ const maskKey = (key: string) => {
         </el-tag>
         <el-tooltip
           content="当配置了多个密钥时，系统将采用轮询策略并在出错时自动熔断"
+          :show-after="300"
         >
           <el-icon class="info-icon"><Warning /></el-icon>
         </el-tooltip>
@@ -416,6 +417,7 @@ const maskKey = (key: string) => {
           <el-switch v-model="enableAutoDisable" size="small" />
           <el-tooltip
             content="开启后，系统在检测到密钥报错（如 429 频率限制）时将自动暂时禁用该密钥"
+            :show-after="300"
           >
             <el-icon class="info-icon"><Warning /></el-icon>
           </el-tooltip>
@@ -447,6 +449,7 @@ const maskKey = (key: string) => {
           </el-select>
           <el-tooltip
             content="针对 429 频率限制或临时错误，系统将在指定时间后尝试重新启用该密钥"
+            :show-after="300"
           >
             <el-icon class="info-icon"><Warning /></el-icon>
           </el-tooltip>
@@ -496,13 +499,17 @@ const maskKey = (key: string) => {
             >停止测试</el-button
           >
           <div class="btn-group">
-            <el-tooltip content="批量导入密钥" placement="top">
+            <el-tooltip content="批量导入密钥" placement="top" :show-after="500">
               <el-button :icon="Upload" @click="isImporting = true" />
             </el-tooltip>
-            <el-tooltip content="导出所有密钥到剪贴板" placement="top">
+            <el-tooltip content="导出所有密钥到剪贴板" placement="top" :show-after="500">
               <el-button :icon="Download" @click="handleExport" />
             </el-tooltip>
-            <el-tooltip content="重置所有自动禁用的密钥状态" placement="top">
+            <el-tooltip
+              content="重置所有自动禁用的密钥状态"
+              placement="top"
+              :show-after="500"
+            >
               <el-button :icon="RefreshRight" @click="handleResetAllBroken" />
             </el-tooltip>
           </div>
@@ -626,7 +633,7 @@ const maskKey = (key: string) => {
         <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <div class="action-btns">
-              <el-tooltip content="测试此密钥" placement="top">
+              <el-tooltip content="测试此密钥" placement="top" :show-after="500">
                 <el-button
                   size="small"
                   type="primary"
@@ -646,6 +653,7 @@ const maskKey = (key: string) => {
                 v-if="row.isBroken"
                 content="重置熔断状态"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   size="small"
@@ -660,6 +668,7 @@ const maskKey = (key: string) => {
                 <el-tooltip
                   :content="row.isEnabled ? '禁用密钥' : '启用密钥'"
                   placement="top"
+                  :show-after="500"
                 >
                   <el-button
                     size="small"
@@ -673,7 +682,7 @@ const maskKey = (key: string) => {
 
               <el-divider direction="vertical" />
 
-              <el-tooltip content="移除密钥" placement="top">
+              <el-tooltip content="移除密钥" placement="top" :show-after="500">
                 <el-button
                   size="small"
                   type="danger"

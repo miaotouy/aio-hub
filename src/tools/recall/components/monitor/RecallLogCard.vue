@@ -115,7 +115,7 @@ const toggleExpand = () => {
       <div class="header-right">
         <span class="summary" v-if="!isExpanded">{{ message.summary }}</span>
         <div class="actions" @click.stop>
-          <el-tooltip content="查看原始数据" placement="top">
+          <el-tooltip content="查看原始数据" placement="top" :show-after="500">
             <el-button link :icon="Code" @click="showJson = true" />
           </el-tooltip>
         </div>

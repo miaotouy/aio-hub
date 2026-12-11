@@ -209,7 +209,7 @@ const handleRebuildIndex = async () => {
             >
               新建画布
             </el-button>
-            <el-tooltip content="深度扫描磁盘项目" placement="top">
+            <el-tooltip content="深度扫描磁盘项目" placement="top" :show-after="500">
               <el-button :icon="RefreshCw" circle @click="handleDeepScan" />
             </el-tooltip>
           </template>
@@ -298,7 +298,7 @@ const handleRebuildIndex = async () => {
               </template>
             </div>
           </el-popover>
-          <el-tooltip content="画布设置" placement="top">
+          <el-tooltip content="画布设置" placement="top" :show-after="500">
             <el-button
               :icon="Settings"
               circle

@@ -680,6 +680,7 @@ watch(
           v-if="!isMainWindow"
           content="回归主窗口"
           placement="bottom"
+          :show-after="500"
         >
           <button class="control-btn reattach-btn" @click="handleReattach">
             <el-icon><CornerDownLeft /></el-icon>
@@ -817,6 +818,7 @@ watch(
           :width="320"
           trigger="hover"
           popper-class="background-task-capsule-popper"
+          :show-after="300"
         >
           <template #reference>
             <button
@@ -900,7 +902,7 @@ watch(
 
         <!-- 设置按钮（仅主窗口显示） -->
         <template v-if="isMainWindow">
-          <el-tooltip content="设置" placement="bottom">
+          <el-tooltip content="设置" placement="bottom" :show-after="500">
             <button
               class="control-btn settings-btn"
               aria-label="设置"
@@ -913,7 +915,7 @@ watch(
 
         <!-- 窗口控制按钮（macOS 上隐藏，因为系统提供原生控件） -->
         <template v-if="!isMacOS">
-          <el-tooltip content="最小化" placement="bottom">
+          <el-tooltip content="最小化" placement="bottom" :show-after="500">
             <button
               class="control-btn minimize-btn"
               aria-label="最小化"
@@ -926,6 +928,7 @@ watch(
           <el-tooltip
             :content="isMaximized ? '还原' : '最大化'"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="control-btn maximize-btn"
@@ -947,6 +950,7 @@ watch(
               isMainWindow && settings?.minimizeToTray ? '隐藏到托盘' : '关闭'
             "
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="control-btn close-btn"

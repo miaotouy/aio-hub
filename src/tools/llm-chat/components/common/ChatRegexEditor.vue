@@ -108,6 +108,7 @@
                     <el-tooltip
                       content="执行优先级：数值越小越先执行 (默认 100)"
                       placement="top"
+                      :show-after="300"
                     >
                       <el-input-number
                         :model-value="preset.priority ?? 100"

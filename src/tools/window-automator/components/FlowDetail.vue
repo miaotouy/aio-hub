@@ -197,13 +197,13 @@ onBeforeUnmount(() => {
         >
           {{ flow.name }}
         </h2>
-        <el-tooltip content="重命名" placement="top">
+        <el-tooltip content="重命名" placement="top" :show-after="500">
           <el-button :icon="Pencil" link size="small" @click="quickRename" />
         </el-tooltip>
-        <el-tooltip content="保存" placement="top">
+        <el-tooltip content="保存" placement="top" :show-after="500">
           <el-button :icon="Save" link size="small" @click="saveNow" />
         </el-tooltip>
-        <el-tooltip content="删除方案" placement="top">
+        <el-tooltip content="删除方案" placement="top" :show-after="500">
           <el-button :icon="Trash2" link size="small" @click="deleteFlow" />
         </el-tooltip>
       </div>
@@ -212,6 +212,7 @@ onBeforeUnmount(() => {
           <el-tooltip
             :content="showSidebar ? '折叠左侧工具箱' : '展开左侧工具箱'"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="fold-btn"
@@ -225,6 +226,7 @@ onBeforeUnmount(() => {
           <el-tooltip
             :content="showConsole ? '折叠底部控制台' : '展开底部控制台'"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="fold-btn"

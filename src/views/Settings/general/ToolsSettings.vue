@@ -160,7 +160,7 @@ const enabledToolsCount = computed(() => {
         <span class="count-badge"
           >{{ enabledToolsCount }}/{{ totalToolsCount }}</span
         >
-        <el-tooltip content="选择要在主页显示的工具模块" placement="top">
+        <el-tooltip content="选择要在主页显示的工具模块" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>

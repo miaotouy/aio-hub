@@ -27,7 +27,7 @@
       </div>
       <div class="toolbar-right">
         <div class="toolbar-actions">
-          <el-tooltip content="复制当前状态" placement="bottom">
+          <el-tooltip content="复制当前状态" placement="bottom" :show-after="500">
             <el-button
               circle
               aria-label="复制当前状态"
@@ -37,7 +37,11 @@
               <el-icon><Copy /></el-icon>
             </el-button>
           </el-tooltip>
-          <el-tooltip content="导出历史记录 (JSON)" placement="bottom">
+          <el-tooltip
+            content="导出历史记录 (JSON)"
+            placement="bottom"
+            :show-after="500"
+          >
             <el-button
               circle
               aria-label="导出历史记录"

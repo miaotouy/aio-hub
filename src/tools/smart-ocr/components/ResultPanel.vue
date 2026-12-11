@@ -448,6 +448,7 @@ watch(
                       "
                       content="重试"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         size="small"
@@ -459,6 +460,7 @@ watch(
                       v-if="result.status === 'success'"
                       :content="result.ignored ? '取消忽略' : '忽略'"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         size="small"
@@ -474,6 +476,7 @@ watch(
                       "
                       content="编辑"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         size="small"
@@ -489,6 +492,7 @@ watch(
                       "
                       content="复制"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         size="small"
@@ -536,7 +540,11 @@ watch(
                           class="edit-textarea"
                         />
                         <div class="edit-actions">
-                          <el-tooltip content="保存" placement="top">
+                          <el-tooltip
+                            content="保存"
+                            placement="top"
+                            :show-after="500"
+                          >
                             <el-button
                               size="small"
                               type="primary"
@@ -544,7 +552,11 @@ watch(
                               @click="saveEdit"
                             />
                           </el-tooltip>
-                          <el-tooltip content="取消" placement="top">
+                          <el-tooltip
+                            content="取消"
+                            placement="top"
+                            :show-after="500"
+                          >
                             <el-button
                               size="small"
                               :icon="Close"

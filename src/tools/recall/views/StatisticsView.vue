@@ -164,7 +164,7 @@ function getBaseProgress(baseId: string): number {
           <div class="section-title">
             <span>向量模型</span>
             <div class="title-actions">
-              <el-tooltip content="刷新统计" placement="top">
+              <el-tooltip content="刷新统计" placement="top" :show-after="500">
                 <el-button
                   link
                   :icon="RefreshCw"
@@ -172,7 +172,11 @@ function getBaseProgress(baseId: string): number {
                   :loading="refreshing"
                 />
               </el-tooltip>
-              <el-tooltip content="一键清理其它模型向量" placement="top">
+              <el-tooltip
+                content="一键清理其它模型向量"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   link
                   type="warning"

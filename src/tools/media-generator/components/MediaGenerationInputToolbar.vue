@@ -175,7 +175,11 @@ const contextToggleTooltip = computed(
         >
       </button>
       <template v-if="props.showContextToggle !== false">
-        <el-tooltip :content="contextToggleTooltip" placement="top">
+        <el-tooltip
+          :content="contextToggleTooltip"
+          placement="top"
+          :show-after="500"
+        >
           <button
             type="button"
             class="tool-btn context-toggle"

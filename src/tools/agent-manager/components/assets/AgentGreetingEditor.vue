@@ -247,12 +247,12 @@ function truncateText(text: string, maxLength: number): string {
                 </el-tag>
               </div>
               <div class="item-actions" @click.stop>
-                <el-tooltip content="编辑" placement="top">
+                <el-tooltip content="编辑" placement="top" :show-after="500">
                   <button class="icon-btn" @click="editGreeting(index)">
                     <Pencil :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="上移" placement="top">
+                <el-tooltip content="上移" placement="top" :show-after="500">
                   <button
                     class="icon-btn"
                     :disabled="index === 0"
@@ -261,7 +261,7 @@ function truncateText(text: string, maxLength: number): string {
                     <ArrowUp :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="下移" placement="top">
+                <el-tooltip content="下移" placement="top" :show-after="500">
                   <button
                     class="icon-btn"
                     :disabled="index === greetings.length - 1"
@@ -270,7 +270,7 @@ function truncateText(text: string, maxLength: number): string {
                     <ArrowDown :size="14" />
                   </button>
                 </el-tooltip>
-                <el-tooltip content="删除" placement="top">
+                <el-tooltip content="删除" placement="top" :show-after="500">
                   <button
                     class="icon-btn danger"
                     @click="removeGreeting(index)"

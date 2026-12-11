@@ -472,20 +472,23 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
         </div>
         <div class="header-tools-row">
           <div class="tool-group">
-            <el-tooltip content="刷新数据">
+            <el-tooltip content="刷新数据" :show-after="500">
               <el-button :icon="RotateCw" link @click="handleRefresh" />
             </el-tooltip>
-            <el-tooltip :content="isCompact ? '展开视图' : '紧凑视图'">
+            <el-tooltip
+              :content="isCompact ? '展开视图' : '紧凑视图'"
+              :show-after="500"
+            >
               <el-button
                 :icon="isCompact ? Expand : Shrink"
                 link
                 @click="isCompact = !isCompact"
               />
             </el-tooltip>
-            <el-tooltip content="填充空备注 (使用首个关键词)">
+            <el-tooltip content="填充空备注 (使用首个关键词)" :show-after="500">
               <el-button :icon="StickyNote" link @click="handleBackfillMemos" />
             </el-tooltip>
-            <el-tooltip content="应用当前排序为权重">
+            <el-tooltip content="应用当前排序为权重" :show-after="500">
               <el-button :icon="ArrowDown01" link @click="handleApplySorting" />
             </el-tooltip>
           </div>
@@ -670,14 +673,14 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
           />
         </div>
         <div class="header-actions">
-          <el-tooltip content="移动/复制到其他世界书">
+          <el-tooltip content="移动/复制到其他世界书" :show-after="500">
             <el-button
               :icon="ArrowLeftRight"
               circle
               @click="handleMoveCopyEntry"
             />
           </el-tooltip>
-          <el-tooltip content="复制条目">
+          <el-tooltip content="复制条目" :show-after="500">
             <el-button
               :icon="Copy"
               circle
@@ -689,7 +692,7 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
             @confirm="handleDeleteEntry(currentEntry.uid)"
           >
             <template #reference>
-              <el-tooltip content="删除条目">
+              <el-tooltip content="删除条目" :show-after="500">
                 <el-button :icon="Trash2" circle plain />
               </el-tooltip>
             </template>

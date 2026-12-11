@@ -45,14 +45,14 @@
           </el-button-group>
 
           <el-button-group class="move-actions">
-            <el-tooltip content="移动到顶部" placement="top">
+            <el-tooltip content="移动到顶部" placement="top" :show-after="500">
               <el-button
                 :disabled="selectedRows.length === 0"
                 :icon="Top"
                 @click="handleMoveTo('top')"
               />
             </el-tooltip>
-            <el-tooltip content="移动到底部" placement="top">
+            <el-tooltip content="移动到底部" placement="top" :show-after="500">
               <el-button
                 :disabled="selectedRows.length === 0"
                 :icon="Bottom"

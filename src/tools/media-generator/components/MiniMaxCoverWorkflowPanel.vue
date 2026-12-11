@@ -164,7 +164,7 @@ const segmentStyle = (segment: {
           <div class="column-header">
             <span>歌词精修</span>
             <div class="column-actions">
-              <el-tooltip content="重置为提取歌词" placement="top">
+              <el-tooltip content="重置为提取歌词" placement="top" :show-after="500">
                 <el-button
                   link
                   size="small"
@@ -174,7 +174,7 @@ const segmentStyle = (segment: {
                   <el-icon><RotateCcw /></el-icon>
                 </el-button>
               </el-tooltip>
-              <el-tooltip content="清空歌词" placement="top">
+              <el-tooltip content="清空歌词" placement="top" :show-after="500">
                 <el-button link size="small" @click="clearLyrics">
                   <el-icon><Trash2 /></el-icon>
                 </el-button>
@@ -218,6 +218,7 @@ const segmentStyle = (segment: {
                 :key="`${segment.label}-${segment.start}-${index}`"
                 :content="`${formatTime(segment.start)} - ${formatTime(segment.end)} ${segment.label}`"
                 placement="top"
+                :show-after="300"
               >
                 <button
                   type="button"

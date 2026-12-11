@@ -536,6 +536,7 @@ function formatDuration(value?: number): string {
                         expandedIds.includes(row.id) ? '收起详情' : '展开详情'
                       "
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         link
@@ -587,6 +588,7 @@ function formatDuration(value?: number): string {
                     v-if="routeApplications[row.id]"
                     content="应用成功结果为该模型的请求协议"
                     placement="top"
+                    :show-after="500"
                   >
                     <el-button
                       :icon="CircleCheck"
@@ -598,7 +600,7 @@ function formatDuration(value?: number): string {
                       @click.stop="applyResults([row.id])"
                     />
                   </el-tooltip>
-                  <el-tooltip content="检查此模型" placement="top">
+                  <el-tooltip content="检查此模型" placement="top" :show-after="500">
                     <el-button
                       :icon="Play"
                       circle

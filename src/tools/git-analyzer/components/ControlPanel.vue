@@ -129,6 +129,7 @@
               : '设置要加载的提交记录数量。设置为 0 则加载全部记录'
           "
           placement="top"
+          :show-after="300"
         >
           <el-input-number
             v-model="limitCount"
@@ -147,6 +148,7 @@
           v-if="repositorySource === 'local'"
           content="设置流式加载时的批次大小。设置为 0 则使用非流式加载（一次性加载所有记录）"
           placement="top"
+          :show-after="300"
         >
           <el-input-number
             v-model="batchSize"
@@ -296,6 +298,7 @@
             <el-tooltip
               content="定位到一个标签（连续点击循环切换到更旧的标签）"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 size="small"
@@ -308,6 +311,7 @@
             <el-tooltip
               content="定位到相邻两个标签之间（连续点击循环切换到更旧的区间）"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 size="small"

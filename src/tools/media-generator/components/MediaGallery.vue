@@ -547,7 +547,7 @@ const handleRefresh = () => {
               <p class="prompt-hint" :title="getAssetPrompt(asset)">
                 {{ getAssetPrompt(asset) }}
               </p>
-              <el-tooltip content="复制提示词" placement="top">
+              <el-tooltip content="复制提示词" placement="top" :show-after="500">
                 <el-button
                   :icon="Copy"
                   circle
@@ -569,6 +569,7 @@ const handleRefresh = () => {
               v-if="asset.type === 'image'"
               content="添加到参考图"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 :icon="ImagePlus"
@@ -581,6 +582,7 @@ const handleRefresh = () => {
             <el-tooltip
               content="重新生成（填充提示词与参考素材到工作台）"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 :icon="RotateCcw"
@@ -594,6 +596,7 @@ const handleRefresh = () => {
             <el-tooltip
               :content="asset.type === 'image' ? '复制图片' : '复制媒体链接'"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 :icon="Copy"
@@ -606,7 +609,7 @@ const handleRefresh = () => {
           </div>
           <div class="secondary-actions">
             <WallpaperAssetMenu v-if="asset.type === 'image'" :asset="asset" />
-            <el-tooltip content="查看参数" placement="top">
+            <el-tooltip content="查看参数" placement="top" :show-after="500">
               <el-button
                 :icon="Info"
                 circle
@@ -626,7 +629,7 @@ const handleRefresh = () => {
               @download="handleDownload(asset)"
               @open-directory="handleOpenDirectory(asset)"
             />
-            <el-tooltip content="从画廊移除" placement="top">
+            <el-tooltip content="从画廊移除" placement="top" :show-after="500">
               <el-button
                 :icon="Trash2"
                 circle

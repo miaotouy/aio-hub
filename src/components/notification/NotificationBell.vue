@@ -33,6 +33,7 @@ const handleClick = () => {
     <el-tooltip
       :content="unreadCount > 0 ? `${unreadCount} 条未读消息` : '消息中心'"
       placement="bottom"
+      :show-after="300"
     >
       <button class="control-btn bell-btn" @click="handleClick">
         <el-badge

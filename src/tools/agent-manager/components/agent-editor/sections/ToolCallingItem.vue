@@ -636,6 +636,7 @@ const pasteToolSettings = async () => {
                       method.description
                     "
                     placement="top"
+                    :show-after="300"
                   >
                     <span class="method-desc">
                       {{

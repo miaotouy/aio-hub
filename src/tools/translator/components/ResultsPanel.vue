@@ -68,6 +68,7 @@
               "
               content="停止此渠道"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 class="icon-button"
@@ -75,7 +76,12 @@
                 @click="store.abortChannel(result.channelId)"
               />
             </el-tooltip>
-            <el-tooltip v-else content="重试此渠道" placement="top">
+            <el-tooltip
+              v-else
+              content="重试此渠道"
+              placement="top"
+              :show-after="500"
+            >
               <el-button
                 class="icon-button"
                 :icon="RotateCw"
@@ -83,7 +89,7 @@
                 @click="handleRetry(result.channelId)"
               />
             </el-tooltip>
-            <el-tooltip content="复制译文" placement="top">
+            <el-tooltip content="复制译文" placement="top" :show-after="500">
               <el-button
                 class="icon-button"
                 :icon="Copy"
@@ -196,6 +202,7 @@
               v-if="result.modelOutputLimit && result.appliedMaxTokens"
               :content="`本次输出上限：${result.appliedMaxTokens.toLocaleString()} · 模型最大：${result.modelOutputLimit.toLocaleString()}`"
               placement="top"
+              :show-after="300"
             >
               <span class="footer-tag muted limit">
                 max {{ formatMaxTokens(result.appliedMaxTokens) }}

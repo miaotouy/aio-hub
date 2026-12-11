@@ -487,6 +487,7 @@ const getActiveCapabilities = (model: LlmModelInfo) => {
                           :content="cap.description"
                           placement="top"
                           effect="dark"
+                          :show-after="300"
                         >
                           <el-icon
                             :style="{ color: cap.color }"

@@ -64,6 +64,7 @@
             <el-tooltip
               content="实验性功能：仅影响导航计数，不改变可视差异"
               placement="top"
+              :show-after="300"
             >
               <el-icon
                 class="experimental-icon"

@@ -295,7 +295,7 @@ const closeDialog = () => {
           <div class="section-toolbar">
             <span class="section-title">模型列表</span>
             <div class="toolbar-actions">
-              <el-tooltip content="从剪贴板粘贴" placement="top">
+              <el-tooltip content="从剪贴板粘贴" placement="top" :show-after="500">
                 <el-button
                   text
                   circle
@@ -305,7 +305,7 @@ const closeDialog = () => {
                   <ClipboardPaste :size="16" />
                 </el-button>
               </el-tooltip>
-              <el-tooltip content="清空" placement="top">
+              <el-tooltip content="清空" placement="top" :show-after="500">
                 <el-button
                   text
                   circle
@@ -459,6 +459,7 @@ const closeDialog = () => {
                               :content="cap.description"
                               placement="top"
                               effect="dark"
+                              :show-after="300"
                             >
                               <el-icon
                                 :style="{ color: cap.color }"

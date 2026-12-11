@@ -45,6 +45,7 @@
             :content="getVariableTooltip(variable)"
             placement="right"
             effect="light"
+            :show-after="300"
           >
             <div class="variable-item" @click="handleInsertVariable(variable)">
               <span class="variable-name">{{
@@ -77,6 +78,7 @@
             :content="getVariableTooltip(variable)"
             placement="right"
             effect="light"
+            :show-after="300"
           >
             <div class="variable-item" @click="handleInsertVariable(variable)">
               <span class="variable-name">{{

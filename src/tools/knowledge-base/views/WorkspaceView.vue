@@ -11,7 +11,7 @@
           <h1>知识资料库</h1>
           <span>{{ store.libraries.length }} 个资料库</span>
         </div>
-        <el-tooltip content="新建资料库" placement="bottom">
+        <el-tooltip content="新建资料库" placement="bottom" :show-after="500">
           <el-button
             class="icon-button"
             :icon="Plus"
@@ -95,7 +95,7 @@
             :value="library.id"
           />
         </el-select>
-        <el-tooltip content="新建资料库" placement="bottom">
+        <el-tooltip content="新建资料库" placement="bottom" :show-after="500">
           <el-button
             :icon="Plus"
             circle
@@ -157,7 +157,7 @@
             >
               语义索引
             </el-button>
-            <el-tooltip content="更多资料库操作" placement="bottom">
+            <el-tooltip content="更多资料库操作" placement="bottom" :show-after="500">
               <div>
                 <el-dropdown trigger="click" @command="handleLibraryCommand">
                   <el-button
@@ -221,7 +221,7 @@
               </li>
             </ul>
           </el-popover>
-          <el-tooltip content="关闭导入提示" placement="bottom">
+          <el-tooltip content="关闭导入提示" placement="bottom" :show-after="500">
             <el-button
               :icon="X"
               text
@@ -321,7 +321,11 @@
                     </p>
                   </div>
                   <div class="detail-actions">
-                    <el-tooltip content="在资源管理器中显示" placement="left">
+                    <el-tooltip
+                      content="在资源管理器中显示"
+                      placement="left"
+                      :show-after="500"
+                    >
                       <el-button
                         :icon="FolderOpen"
                         text
@@ -332,7 +336,11 @@
                         "
                       />
                     </el-tooltip>
-                    <el-tooltip content="重建资料库索引" placement="left">
+                    <el-tooltip
+                      content="重建资料库索引"
+                      placement="left"
+                      :show-after="500"
+                    >
                       <el-button
                         :icon="RefreshCw"
                         text
@@ -341,7 +349,11 @@
                         @click="rebuildLibrary"
                       />
                     </el-tooltip>
-                    <el-tooltip content="删除文档" placement="left">
+                    <el-tooltip
+                      content="删除文档"
+                      placement="left"
+                      :show-after="500"
+                    >
                       <el-button
                         class="danger-action"
                         :icon="Trash2"

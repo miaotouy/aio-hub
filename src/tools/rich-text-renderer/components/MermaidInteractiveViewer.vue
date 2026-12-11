@@ -26,6 +26,7 @@
             :key="mode.value"
             :content="mode.label"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="mode-btn"
@@ -42,7 +43,11 @@
       <div class="toolbar-right">
         <!-- 缩放控制 -->
         <div class="scale-controls" v-if="viewMode !== 'source'">
-          <el-tooltip content="缩小 (Ctrl -)" placement="bottom">
+          <el-tooltip
+            content="缩小 (Ctrl -)"
+            placement="bottom"
+            :show-after="500"
+          >
             <button
               class="tool-btn"
               :disabled="currentScale <= scaleMin"
@@ -52,7 +57,11 @@
             </button>
           </el-tooltip>
           <span class="scale-value">{{ Math.round(currentScale * 100) }}%</span>
-          <el-tooltip content="放大 (Ctrl +)" placement="bottom">
+          <el-tooltip
+            content="放大 (Ctrl +)"
+            placement="bottom"
+            :show-after="500"
+          >
             <button
               class="tool-btn"
               :disabled="currentScale >= scaleMax"
@@ -61,7 +70,11 @@
               <Plus :size="16" />
             </button>
           </el-tooltip>
-          <el-tooltip content="重置视图 (Ctrl 0)" placement="bottom">
+          <el-tooltip
+            content="重置视图 (Ctrl 0)"
+            placement="bottom"
+            :show-after="500"
+          >
             <button
               class="tool-btn"
               :disabled="currentScale === defaultScale && !hasPan"
@@ -70,7 +83,7 @@
               <RotateCcw :size="16" />
             </button>
           </el-tooltip>
-          <el-tooltip content="适应窗口" placement="bottom">
+          <el-tooltip content="适应窗口" placement="bottom" :show-after="500">
             <button class="tool-btn" @click="fitToView">
               <Maximize2 :size="16" />
             </button>
@@ -79,7 +92,7 @@
 
         <!-- 操作按钮 -->
         <div class="action-buttons">
-          <el-tooltip content="下载 SVG" placement="bottom">
+          <el-tooltip content="下载 SVG" placement="bottom" :show-after="500">
             <button
               class="tool-btn"
               @click="downloadSvg"
@@ -89,7 +102,7 @@
               <span>SVG</span>
             </button>
           </el-tooltip>
-          <el-tooltip content="下载 PNG" placement="bottom">
+          <el-tooltip content="下载 PNG" placement="bottom" :show-after="500">
             <button
               class="tool-btn"
               @click="downloadPng"
@@ -102,6 +115,7 @@
           <el-tooltip
             :content="imageCopied ? '已复制图片' : '复制图片'"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="tool-btn"
@@ -117,6 +131,7 @@
           <el-tooltip
             :content="copied ? '已复制源码' : '复制源码'"
             placement="bottom"
+            :show-after="500"
           >
             <button
               class="tool-btn"

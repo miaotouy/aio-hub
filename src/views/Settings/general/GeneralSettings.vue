@@ -345,6 +345,7 @@ const handleImportConfig = async () => {
       <el-tooltip
         content="备份应用目录内的配置、数据库和资产。导出时临时暂停空闲插件，完成后恢复。备份含渠道密钥等私密数据，请妥善保存。"
         placement="top"
+        :show-after="300"
       >
         <el-icon class="info-icon">
           <InfoFilled />
@@ -391,6 +392,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="是否在系统托盘显示应用图标，可实时生效"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -406,6 +408,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="启用后，点击关闭按钮时会最小化到系统托盘而不是退出程序"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -421,7 +424,7 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>主题设置</span>
-        <el-tooltip content="选择应用的主题模式" placement="top">
+        <el-tooltip content="选择应用的主题模式" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -437,7 +440,7 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>侧边栏模式</span>
-        <el-tooltip content="选择侧边栏的显示方式" placement="top">
+        <el-tooltip content="选择侧边栏的显示方式" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -456,6 +459,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="清除所有窗口的位置和大小记忆，恢复默认状态"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -473,6 +477,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="当工具窗口移动到屏幕外时，自动将其拉回可见区域"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -488,6 +493,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="关闭时使用路径优先拖放；启用后使用 H5 原生 File 对象拖放。切换后需要重启应用"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -504,6 +510,7 @@ const handleImportConfig = async () => {
         <el-tooltip
           content="设置应用使用的时区，默认为系统本地时区"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -524,7 +531,7 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>网络代理</span>
-        <el-tooltip content="设置应用的网络代理模式" placement="top">
+        <el-tooltip content="设置应用的网络代理模式" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -556,6 +563,7 @@ const handleImportConfig = async () => {
           <el-tooltip
             content="设置文件自动下载时的存放目录，留空则使用系统默认下载目录"
             placement="top"
+            :show-after="300"
           >
             <el-icon class="info-icon">
               <InfoFilled />
@@ -592,6 +600,7 @@ const handleImportConfig = async () => {
           <el-tooltip
             content="启用后，每次下载都会弹出另存为对话框"
             placement="top"
+            :show-after="300"
           >
             <el-icon class="info-icon">
               <InfoFilled />
@@ -604,7 +613,7 @@ const handleImportConfig = async () => {
       <div class="setting-item">
         <div class="setting-label">
           <span>显示下载完成通知</span>
-          <el-tooltip content="下载完成后是否弹出系统通知" placement="top">
+          <el-tooltip content="下载完成后是否弹出系统通知" placement="top" :show-after="300">
             <el-icon class="info-icon">
               <InfoFilled />
             </el-icon>
@@ -619,6 +628,7 @@ const handleImportConfig = async () => {
           <el-tooltip
             content="是否在应用标题栏显示下载管理器按钮"
             placement="top"
+            :show-after="300"
           >
             <el-icon class="info-icon">
               <InfoFilled />

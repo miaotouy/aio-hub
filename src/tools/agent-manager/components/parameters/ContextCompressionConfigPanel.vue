@@ -553,7 +553,11 @@ const handleSavePrompt = () => {
                         填充默认
                       </el-button>
                     </div>
-                    <el-tooltip content="全屏编辑" placement="top">
+                    <el-tooltip
+                      content="全屏编辑"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         link
                         type="primary"
@@ -595,7 +599,11 @@ const handleSavePrompt = () => {
                         填充默认
                       </el-button>
                     </div>
-                    <el-tooltip content="全屏编辑" placement="top">
+                    <el-tooltip
+                      content="全屏编辑"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button
                         link
                         type="primary"

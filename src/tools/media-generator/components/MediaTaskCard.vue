@@ -483,6 +483,7 @@ const openFileDirectory = async () => {
                 : '查看完整提示词'
             "
             placement="top"
+            :show-after="300"
           >
             <el-button
               :icon="Maximize2"
@@ -492,7 +493,7 @@ const openFileDirectory = async () => {
               @click="showFullPrompt"
             />
           </el-tooltip>
-          <el-tooltip content="复制提示词" placement="top">
+          <el-tooltip content="复制提示词" placement="top" :show-after="500">
             <el-button
               :icon="Copy"
               link
@@ -505,6 +506,7 @@ const openFileDirectory = async () => {
             v-if="layout === 'list' && hasReferenceImages"
             :content="`查看 ${referenceAssetUrls.length} 张参考图`"
             placement="top"
+            :show-after="500"
           >
             <el-button
               :icon="ImageIcon"
@@ -638,7 +640,7 @@ const openFileDirectory = async () => {
                     </button>
                   </template>
                 </WallpaperAssetMenu>
-                <el-tooltip content="预览" placement="top">
+                <el-tooltip content="预览" placement="top" :show-after="500">
                   <button
                     type="button"
                     class="preview-action-btn"
@@ -652,6 +654,7 @@ const openFileDirectory = async () => {
                   v-if="task.type === 'image' && activeResultAsset"
                   content="添加到参考图"
                   placement="top"
+                  :show-after="500"
                 >
                   <button
                     type="button"
@@ -760,6 +763,7 @@ const openFileDirectory = async () => {
           v-if="task.status === 'processing' || task.status === 'pending'"
           content="取消任务"
           placement="top"
+          :show-after="500"
         >
           <el-button
             :icon="XCircle"
@@ -784,6 +788,7 @@ const openFileDirectory = async () => {
           v-if="!task.backendTaskId || task.inputComplete"
           content="重新生成（填充提示词与参考图到输入框）"
           placement="top"
+          :show-after="500"
         >
           <el-button
             :icon="RefreshCcw"
@@ -797,6 +802,7 @@ const openFileDirectory = async () => {
           v-if="task.status === 'completed'"
           content="复制结果"
           placement="top"
+          :show-after="500"
         >
           <el-button
             :icon="Copy"
@@ -811,7 +817,7 @@ const openFileDirectory = async () => {
           @download="emit('download', task)"
           @open-directory="openFileDirectory"
         />
-        <el-tooltip content="删除" placement="top">
+        <el-tooltip content="删除" placement="top" :show-after="500">
           <el-button
             :icon="TrashIcon"
             circle

@@ -99,6 +99,7 @@ const pluginTypeInfo = computed(() => {
         <el-tooltip
           :content="desiredEnabled ? '停用插件' : '启用插件'"
           placement="right"
+          :show-after="500"
         >
           <el-switch
             :model-value="desiredEnabled"
@@ -151,6 +152,7 @@ const pluginTypeInfo = computed(() => {
             v-if="plugin.devMode"
             content="开发模式插件无法卸载，请手动删除源码目录"
             placement="top"
+            :show-after="300"
           >
             <el-button :icon="Delete" size="small" type="danger" text disabled>
               卸载

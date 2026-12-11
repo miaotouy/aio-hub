@@ -18,7 +18,7 @@
   <InfoCard title="目录结构" class="result-card">
     <template #headerExtra>
       <el-button-group v-if="treeData">
-        <el-tooltip v-if="statsInfo" placement="top">
+        <el-tooltip v-if="statsInfo" placement="top" :show-after="300">
           <template #content>
             <div class="stats-tooltip">
               <div class="stats-row">
@@ -37,13 +37,13 @@
           </template>
           <el-button :icon="DataAnalysis" text circle />
         </el-tooltip>
-        <el-tooltip content="复制到剪贴板" placement="top">
+        <el-tooltip content="复制到剪贴板" placement="top" :show-after="500">
           <el-button :icon="CopyDocument" text circle @click="$emit('copy')" />
         </el-tooltip>
-        <el-tooltip content="导出为文件" placement="top">
+        <el-tooltip content="导出为文件" placement="top" :show-after="500">
           <el-button :icon="Download" text circle @click="$emit('export')" />
         </el-tooltip>
-        <el-tooltip content="发送到聊天" placement="top">
+        <el-tooltip content="发送到聊天" placement="top" :show-after="500">
           <el-button
             :icon="ChatDotRound"
             text
@@ -51,7 +51,7 @@
             @click="$emit('sendToChat')"
           />
         </el-tooltip>
-        <el-tooltip content="清空结果" placement="top">
+        <el-tooltip content="清空结果" placement="top" :show-after="500">
           <el-button :icon="Delete" text circle @click="$emit('reset')" />
         </el-tooltip>
       </el-button-group>

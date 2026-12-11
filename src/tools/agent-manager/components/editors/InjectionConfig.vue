@@ -20,22 +20,26 @@
     <div class="injection-config">
       <el-radio-group v-model="injectionMode" size="small">
         <el-radio-button value="default">
-          <el-tooltip content="按预设列表顺序排列" placement="top">
+          <el-tooltip content="按预设列表顺序排列" placement="top" :show-after="300">
             <span>跟随列表</span>
           </el-tooltip>
         </el-radio-button>
         <el-radio-button value="depth">
-          <el-tooltip content="插入到会话历史的特定深度" placement="top">
+          <el-tooltip content="插入到会话历史的特定深度" placement="top" :show-after="300">
             <span>📍 深度</span>
           </el-tooltip>
         </el-radio-button>
         <el-radio-button value="advanced_depth">
-          <el-tooltip content="高级深度注入 (循环/条件)" placement="top">
+          <el-tooltip
+            content="高级深度注入 (循环/条件)"
+            placement="top"
+            :show-after="300"
+          >
             <span>🔩 高级</span>
           </el-tooltip>
         </el-radio-button>
         <el-radio-button value="anchor">
-          <el-tooltip content="吸附到特定锚点位置" placement="top">
+          <el-tooltip content="吸附到特定锚点位置" placement="top" :show-after="300">
             <span>⚓ 锚点</span>
           </el-tooltip>
         </el-radio-button>
@@ -59,7 +63,7 @@
           size="small"
           style="width: 160px"
         />
-        <el-tooltip placement="top">
+        <el-tooltip placement="top" :show-after="300">
           <template #content>
             <div style="max-width: 280px; line-height: 1.5">
               <p style="margin: 0 0 8px 0"><strong>混合深度语法</strong></p>
@@ -97,6 +101,7 @@
         <el-tooltip
           content="按有效历史定位，包含待发送输入。目标缺失时跳过；工具调用区段采用完整边界。后续角色合并与渠道转换会调整最终位置，请结合上下文预览查看。"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon"><InfoFilled /></el-icon>
         </el-tooltip>
@@ -113,7 +118,7 @@
           controls-position="right"
           style="width: 100px"
         />
-        <el-tooltip content="值越大越靠近新消息（对话末尾）" placement="top">
+        <el-tooltip content="值越大越靠近新消息（对话末尾）" placement="top" :show-after="300">
           <el-icon class="info-icon"><InfoFilled /></el-icon>
         </el-tooltip>
       </div>

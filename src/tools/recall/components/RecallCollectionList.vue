@@ -372,17 +372,17 @@ const formatTokens = (num: number) => {
         </div>
 
         <div class="toolbar-group">
-          <el-tooltip content="导入思绪集备份" placement="top">
+          <el-tooltip content="导入思绪集备份" placement="top" :show-after="500">
             <el-button size="small" circle @click="backup.importBackups">
               <template #icon><Upload :size="14" /></template>
             </el-button>
           </el-tooltip>
-          <el-tooltip content="批量管理" placement="top">
+          <el-tooltip content="批量管理" placement="top" :show-after="500">
             <el-button size="small" circle @click="toggleBatchMode">
               <template #icon><CheckSquare :size="14" /></template>
             </el-button>
           </el-tooltip>
-          <el-tooltip content="创建思绪集" placement="top">
+          <el-tooltip content="创建思绪集" placement="top" :show-after="500">
             <el-button
               type="primary"
               circle
@@ -411,7 +411,7 @@ const formatTokens = (num: number) => {
           <span class="batch-count">已选 {{ selectedIds.size }}</span>
         </div>
         <div class="batch-actions">
-          <el-tooltip content="导出选中思绪集">
+          <el-tooltip content="导出选中思绪集" :show-after="500">
             <el-button
               size="small"
               circle
@@ -422,7 +422,7 @@ const formatTokens = (num: number) => {
               <Download :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="批量向量化标签 (仅同步标签池)">
+          <el-tooltip content="批量向量化标签 (仅同步标签池)" :show-after="500">
             <el-button
               size="small"
               circle
@@ -434,7 +434,7 @@ const formatTokens = (num: number) => {
               <Tags :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="批量同步条目向量 (全文)">
+          <el-tooltip content="批量同步条目向量 (全文)" :show-after="500">
             <el-button
               size="small"
               circle
@@ -446,7 +446,7 @@ const formatTokens = (num: number) => {
               <RefreshCw :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="批量删除">
+          <el-tooltip content="批量删除" :show-after="500">
             <el-button
               size="small"
               circle

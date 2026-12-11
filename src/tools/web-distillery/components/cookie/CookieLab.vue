@@ -703,6 +703,7 @@ function handleJsonFileSelect(event: Event) {
               content="没有可导出的身份卡片"
               :disabled="profiles.length > 0"
               placement="top"
+              :show-after="300"
             >
               <el-button size="small" :disabled="profiles.length === 0">
                 <Download :size="13" style="margin-right: 4px" />

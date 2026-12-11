@@ -249,7 +249,7 @@ const {
                 开聊
               </el-button>
               <div class="footer-right-actions">
-                <el-tooltip content="编辑" placement="top">
+                <el-tooltip content="编辑" placement="top" :show-after="500">
                   <el-button
                     link
                     :icon="Edit"

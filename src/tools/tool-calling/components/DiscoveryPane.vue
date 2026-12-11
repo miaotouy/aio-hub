@@ -161,6 +161,7 @@ const toggleSort = () => {
               sortBy === 'name' ? '当前按名称排序' : '当前按方法数量排序'
             "
             placement="top"
+            :show-after="500"
           >
             <el-button @click="toggleSort">
               <template #icon>
@@ -309,6 +310,7 @@ const toggleSort = () => {
                     v-if="group.factoryId"
                     :content="`工厂: ${group.factoryId}`"
                     placement="top"
+                    :show-after="300"
                   >
                     <Factory :size="12" class="factory-badge" />
                   </el-tooltip>
@@ -365,6 +367,7 @@ const toggleSort = () => {
                       method.executionMode === 'async' ? '异步方法' : '同步方法'
                     "
                     placement="top"
+                    :show-after="300"
                   >
                     <Clock
                       v-if="method.executionMode === 'async'"

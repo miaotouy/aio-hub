@@ -281,6 +281,7 @@ onErrorCaptured((err) => {
               <el-tooltip
                 :content="recipe.disabled ? '启用' : '禁用'"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   size="small"
@@ -294,7 +295,7 @@ onErrorCaptured((err) => {
                   />
                 </el-button>
               </el-tooltip>
-              <el-tooltip content="编辑配方" placement="top">
+              <el-tooltip content="编辑配方" placement="top" :show-after="500">
                 <el-button
                   size="small"
                   :disabled="saving || !!pending"
@@ -308,6 +309,7 @@ onErrorCaptured((err) => {
                 v-if="!recipe.id.startsWith('builtin-')"
                 content="删除配方"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   size="small"

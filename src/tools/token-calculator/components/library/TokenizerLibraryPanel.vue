@@ -58,7 +58,7 @@
         >
           导入
         </el-button>
-        <el-tooltip content="下载功能将在后续阶段开放" placement="top">
+        <el-tooltip content="下载功能将在后续阶段开放" placement="top" :show-after="300">
           <div class="placeholder-actions">
             <el-button :icon="Download" disabled>下载</el-button>
           </div>
@@ -96,6 +96,7 @@
             <el-tooltip
               :content="profile.enabled === false ? '点击启用' : '点击禁用'"
               placement="top"
+              :show-after="500"
             >
               <el-switch
                 :model-value="profile.enabled !== false"
@@ -110,6 +111,7 @@
               "
               content="重置为内置默认（清除启用状态与校准的覆盖）"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 :icon="RefreshLeft"
@@ -124,6 +126,7 @@
               v-if="profile.source.type !== 'bundled'"
               content="卸载分词器"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 :icon="Delete"

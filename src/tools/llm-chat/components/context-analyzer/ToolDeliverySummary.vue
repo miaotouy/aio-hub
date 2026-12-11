@@ -25,6 +25,7 @@
           v-if="delivery.reason"
           :content="delivery.reason"
           placement="top"
+          :show-after="300"
         >
           <button
             class="tool-delivery-info"

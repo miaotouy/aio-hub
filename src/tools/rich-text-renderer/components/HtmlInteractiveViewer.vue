@@ -27,6 +27,7 @@
           v-if="!immediate"
           content="内容生成中..."
           placement="bottom"
+          :show-after="300"
         >
           <div class="streaming-indicator">
             <Loader2 class="animate-spin" :size="14" />
@@ -87,7 +88,7 @@
           </el-popover>
         </div>
 
-        <el-tooltip content="刷新预览" placement="bottom">
+        <el-tooltip content="刷新预览" placement="bottom" :show-after="500">
           <button class="tool-btn" @click="refresh">
             <RotateCw :size="14" />
           </button>
@@ -96,6 +97,7 @@
         <el-tooltip
           :content="!immediate ? '内容生成中...' : '在浏览器中打开'"
           placement="bottom"
+          :show-after="500"
         >
           <button
             class="tool-btn"

@@ -19,7 +19,7 @@
     <!-- 工具条：粘贴 / 读文件 / 清空 · · · 字数 -->
     <div class="editor-toolbar">
       <div class="toolbar-left">
-        <el-tooltip content="从剪贴板粘贴" placement="bottom">
+        <el-tooltip content="从剪贴板粘贴" placement="bottom" :show-after="500">
           <el-button
             class="tool-button"
             :icon="ClipboardPaste"
@@ -27,7 +27,7 @@
             @click="handlePasteFromClipboard"
           />
         </el-tooltip>
-        <el-tooltip content="从文件读取文本内容" placement="bottom">
+        <el-tooltip content="从文件读取文本内容" placement="bottom" :show-after="500">
           <el-button
             class="tool-button"
             :icon="FolderOpen"
@@ -35,7 +35,7 @@
             @click="handleReadFromFile"
           />
         </el-tooltip>
-        <el-tooltip content="清空" placement="bottom">
+        <el-tooltip content="清空" placement="bottom" :show-after="500">
           <el-button
             class="tool-button"
             :icon="Trash2"

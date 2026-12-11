@@ -45,6 +45,7 @@
           <el-tooltip
             content="预设消息将作为所有对话的上下文基础"
             placement="top"
+            :show-after="300"
           >
             <el-icon><QuestionFilled /></el-icon>
           </el-tooltip>

@@ -142,6 +142,7 @@ const resetRuleConfig = (processorId: string, key: string) => {
         effect="dark"
         content="支持使用转义字符，例如：\n (换行), \t (制表符), \r (回车)"
         placement="top"
+        :show-after="300"
       >
         <el-icon class="hint-icon"><Info /></el-icon>
       </el-tooltip>
@@ -198,6 +199,7 @@ const resetRuleConfig = (processorId: string, key: string) => {
                       effect="dark"
                       content="重置为默认值"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button :icon="RotateCcw" text circle size="small" />
                     </el-tooltip>

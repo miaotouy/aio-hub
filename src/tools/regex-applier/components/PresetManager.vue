@@ -48,7 +48,7 @@
         </div>
 
         <div class="preset-actions">
-          <el-tooltip content="创建一个新的正则预设" placement="top">
+          <el-tooltip content="创建一个新的正则预设" placement="top" :show-after="500">
             <el-button :icon="Plus" @click="handleCreatePreset" size="small"
               >新建</el-button
             >
@@ -58,6 +58,7 @@
               !store.activePresetId ? '请先选择一个预设' : '复制当前预设'
             "
             placement="top"
+            :show-after="300"
           >
             <span>
               <el-button
@@ -74,6 +75,7 @@
               !store.activePresetId ? '请先选择一个预设' : '重命名当前预设'
             "
             placement="top"
+            :show-after="300"
           >
             <span>
               <el-button
@@ -93,6 +95,7 @@
                   : '删除当前预设'
             "
             placement="top"
+            :show-after="300"
           >
             <span>
               <el-button
@@ -107,13 +110,21 @@
         </div>
 
         <div class="preset-io-actions">
-          <el-tooltip content="从 JSON 文件导入预设或规则" placement="top">
+          <el-tooltip
+            content="从 JSON 文件导入预设或规则"
+            placement="top"
+            :show-after="500"
+          >
             <el-button @click="importPreset" size="small" style="width: 100%">
               <el-icon><Upload /></el-icon>
               从文件导入
             </el-button>
           </el-tooltip>
-          <el-tooltip content="从剪贴板粘贴 JSON 内容导入" placement="top">
+          <el-tooltip
+            content="从剪贴板粘贴 JSON 内容导入"
+            placement="top"
+            :show-after="500"
+          >
             <el-button
               @click="importFromClipboard"
               size="small"
@@ -130,6 +141,7 @@
                 : '将当前预设导出为 JSON 文件'
             "
             placement="top"
+            :show-after="300"
           >
             <span style="width: 100%">
               <el-button
@@ -154,7 +166,7 @@
               currentRules.length
             }})</span
           >
-          <el-tooltip content="添加一条新的正则规则" placement="top">
+          <el-tooltip content="添加一条新的正则规则" placement="top" :show-after="500">
             <el-button
               :icon="Plus"
               @click="handleAddRule"
@@ -201,12 +213,17 @@
                 }"
                 @click="selectRule(rule.id)"
               >
-                <el-tooltip content="拖动以调整规则顺序" placement="top">
+                <el-tooltip
+                  content="拖动以调整规则顺序"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-icon class="rule-drag-handle"><Rank /></el-icon>
                 </el-tooltip>
                 <el-tooltip
                   :content="rule.enabled ? '点击禁用此规则' : '点击启用此规则'"
                   placement="top"
+                  :show-after="500"
                 >
                   <el-checkbox
                     v-model="rule.enabled"
@@ -223,7 +240,7 @@
                     {{ rule.replacement || "(空替换)" }}
                   </div>
                 </div>
-                <el-tooltip content="删除此规则" placement="top">
+                <el-tooltip content="删除此规则" placement="top" :show-after="500">
                   <el-button
                     :icon="Delete"
                     @click.stop="handleRemoveRule(getOriginalIndex(rule.id))"
@@ -305,6 +322,7 @@
                   :key="pattern.value"
                   :content="pattern.desc"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-tag
                     class="quick-pattern-tag"

@@ -361,6 +361,7 @@ const pasteAllToolSettings = async () => {
             <el-tooltip
               content="开启后，工具执行结果将以“用户”身份发送给模型。适用于不支持工具角色的纯文本协议（如 VCP）。"
               placement="top"
+              :show-after="300"
             >
               <div style="display: flex; align-items: center; gap: 4px">
                 <span>角色转换</span>
@@ -376,6 +377,7 @@ const pasteAllToolSettings = async () => {
             <el-tooltip
               content="使用文本投递时，若预设没有工具宏，自动在对话历史前加入工具提示。"
               placement="top"
+              :show-after="300"
             >
               <div style="display: flex; align-items: center; gap: 4px">
                 <span>保底注入</span>

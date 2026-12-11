@@ -649,6 +649,7 @@ const customParametersJsonString = computed({
                 :content="capability.description"
                 placement="top"
                 effect="dark"
+                :show-after="300"
               >
                 <el-icon class="capability-info">
                   <InfoFilled />
@@ -868,6 +869,7 @@ const customParametersJsonString = computed({
                 <el-tooltip
                   content="此配置仅适用于 LLM Chat 工具，不会影响其他功能。"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon
                     style="margin-left: 4px; color: var(--el-color-info)"

@@ -71,7 +71,7 @@
                 </code>
               </div>
               <div class="rule-card-actions">
-                <el-tooltip content="上移" placement="top">
+                <el-tooltip content="上移" placement="top" :show-after="500">
                   <el-button
                     :icon="Top"
                     size="small"
@@ -81,7 +81,7 @@
                     @click="adjustPriority(rule, 1)"
                   />
                 </el-tooltip>
-                <el-tooltip content="下移" placement="top">
+                <el-tooltip content="下移" placement="top" :show-after="500">
                   <el-button
                     :icon="Bottom"
                     size="small"
@@ -94,6 +94,7 @@
                 <el-tooltip
                   :content="rule.enabled === false ? '点击启用' : '点击禁用'"
                   placement="top"
+                  :show-after="500"
                 >
                   <el-switch
                     :model-value="rule.enabled !== false"
@@ -101,7 +102,7 @@
                     @change="(v: boolean) => toggleEnabled(rule, v)"
                   />
                 </el-tooltip>
-                <el-tooltip content="编辑" placement="top">
+                <el-tooltip content="编辑" placement="top" :show-after="500">
                   <el-button
                     :icon="Edit"
                     size="small"
@@ -110,7 +111,7 @@
                     @click="openEditDialog(rule)"
                   />
                 </el-tooltip>
-                <el-tooltip content="删除" placement="top">
+                <el-tooltip content="删除" placement="top" :show-after="500">
                   <el-button
                     :icon="Delete"
                     size="small"

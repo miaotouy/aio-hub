@@ -142,6 +142,7 @@
                 v-if="row.status === 'processing'"
                 content="停止任务"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   :icon="StopCircle"
@@ -154,7 +155,7 @@
               </el-tooltip>
 
               <template v-if="row.status === 'completed'">
-                <el-tooltip content="媒体详情" placement="top">
+                <el-tooltip content="媒体详情" placement="top" :show-after="500">
                   <el-button
                     :icon="Info"
                     circle
@@ -165,7 +166,7 @@
                   />
                 </el-tooltip>
 
-                <el-tooltip content="定位文件" placement="top">
+                <el-tooltip content="定位文件" placement="top" :show-after="500">
                   <el-button
                     :icon="FolderOpen"
                     circle
@@ -198,7 +199,7 @@
                 </el-dropdown>
               </template>
 
-              <el-tooltip content="删除记录" placement="top">
+              <el-tooltip content="删除记录" placement="top" :show-after="500">
                 <el-button
                   :icon="Trash"
                   circle

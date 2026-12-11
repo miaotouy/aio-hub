@@ -28,7 +28,7 @@
       <aside class="preset-list-panel">
         <div class="list-header">
           <span class="list-title">预设</span>
-          <el-tooltip content="新建预设" placement="top">
+          <el-tooltip content="新建预设" placement="top" :show-after="500">
             <el-button
               class="icon-button primary"
               :icon="Plus"
@@ -58,7 +58,7 @@
               </span>
             </div>
             <div class="preset-row-actions" @click.stop>
-              <el-tooltip content="上移" placement="top">
+              <el-tooltip content="上移" placement="top" :show-after="500">
                 <el-button
                   class="icon-button tiny"
                   :icon="ChevronUp"
@@ -66,7 +66,7 @@
                   @click="store.movePresetUp(preset.id)"
                 />
               </el-tooltip>
-              <el-tooltip content="下移" placement="top">
+              <el-tooltip content="下移" placement="top" :show-after="500">
                 <el-button
                   class="icon-button tiny"
                   :icon="ChevronDown"
@@ -98,7 +98,7 @@
           </div>
 
           <div class="header-actions">
-            <el-tooltip content="复制预设" placement="top">
+            <el-tooltip content="复制预设" placement="top" :show-after="500">
               <el-button :icon="Copy" @click="handleDuplicate">复制</el-button>
             </el-tooltip>
             <el-tooltip
@@ -106,6 +106,7 @@
                 store.presets.length <= 1 ? '至少保留一个预设' : '删除预设'
               "
               placement="top"
+              :show-after="300"
             >
               <el-button
                 type="danger"
@@ -221,6 +222,7 @@
               <el-tooltip
                 content="支持占位符：{text} / {sourceLang} / {targetLang}"
                 placement="top"
+                :show-after="300"
               >
                 <Info class="heading-info-icon" />
               </el-tooltip>

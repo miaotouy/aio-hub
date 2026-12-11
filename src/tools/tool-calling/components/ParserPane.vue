@@ -319,7 +319,7 @@ const copyToClipboard = async (text: string, label: string) => {
               <div class="req-head-actions">
                 <div class="req-status">
                   <template v-if="!req.validation?.isValid">
-                    <el-tooltip placement="top">
+                    <el-tooltip placement="top" :show-after="300">
                       <template #content>
                         <div class="error-tooltip-content">
                           <strong>格式解析错误:</strong>
@@ -347,6 +347,7 @@ const copyToClipboard = async (text: string, label: string) => {
                     <el-tooltip
                       content="该工具或方法未在系统中注册，无法执行"
                       placement="top"
+                      :show-after="300"
                     >
                       <el-tag size="small" effect="light" type="danger"
                         >工具不存在</el-tag

@@ -236,7 +236,7 @@
               @click="addDirectory"
               >添加目录</el-button
             >
-            <el-tooltip content="刷新来源与任务">
+            <el-tooltip content="刷新来源与任务" :show-after="500">
               <el-button
                 :icon="RefreshCw"
                 :loading="diagnosticsLoading"
@@ -272,7 +272,7 @@
                 source.lastError
               }}</small>
             </div>
-            <el-tooltip content="在资源管理器中显示">
+            <el-tooltip content="在资源管理器中显示" :show-after="500">
               <el-button
                 :icon="FolderOpen"
                 text
@@ -281,7 +281,11 @@
                 @click="openSourcePath(source.rootPath)"
               />
             </el-tooltip>
-            <el-tooltip v-if="source.kind === 'directory'" content="重新扫描">
+            <el-tooltip
+              v-if="source.kind === 'directory'"
+              content="重新扫描"
+              :show-after="500"
+            >
               <el-button
                 :icon="ScanSearch"
                 :disabled="queueProcessing"
@@ -291,7 +295,7 @@
                 @click="rescanSource(source.id)"
               />
             </el-tooltip>
-            <el-tooltip content="移除来源">
+            <el-tooltip content="移除来源" :show-after="500">
               <el-button
                 :icon="Trash2"
                 text
@@ -330,6 +334,7 @@
               <el-tooltip
                 v-if="scope.row.status === 'failed'"
                 content="重试任务"
+                :show-after="500"
               >
                 <el-button
                   :icon="RotateCw"
@@ -345,6 +350,7 @@
                   ['pending', 'processing', 'retry'].includes(scope.row.status)
                 "
                 content="取消任务"
+                :show-after="500"
               >
                 <el-button
                   :icon="X"

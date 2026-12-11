@@ -298,7 +298,7 @@ async function handleClearOtherModels() {
             >
               批量向量化
             </el-button>
-            <el-tooltip content="清除非当前模型向量" placement="top">
+            <el-tooltip content="清除非当前模型向量" placement="top" :show-after="500">
               <el-button
                 :icon="Icons.Eraser"
                 circle
@@ -309,7 +309,7 @@ async function handleClearOtherModels() {
                 :loading="clearingOthers"
               />
             </el-tooltip>
-            <el-tooltip content="清空当前模型标签池" placement="top">
+            <el-tooltip content="清空当前模型标签池" placement="top" :show-after="500">
               <el-button
                 :icon="Icons.Trash2"
                 circle
@@ -320,7 +320,7 @@ async function handleClearOtherModels() {
                 :loading="clearing"
               />
             </el-tooltip>
-            <el-tooltip content="刷新统计数据" placement="top">
+            <el-tooltip content="刷新统计数据" placement="top" :show-after="500">
               <el-button
                 :icon="Icons.RefreshCw"
                 circle

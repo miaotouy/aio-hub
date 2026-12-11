@@ -30,6 +30,7 @@
           <el-tooltip
             placement="bottom"
             :disabled="selectedPresetIds.length === 0"
+            :show-after="300"
           >
             <template #content>
               <div v-if="selectedPresetIds.length > 0">
@@ -216,10 +217,10 @@
                 placeholder="输入或拖拽文件/文件夹路径"
                 @keyup.enter="addFilePathFromInput"
               />
-              <el-tooltip content="选择文件" placement="top">
+              <el-tooltip content="选择文件" placement="top" :show-after="500">
                 <el-button @click="selectFiles" :icon="Document" circle />
               </el-tooltip>
-              <el-tooltip content="选择文件夹" placement="top">
+              <el-tooltip content="选择文件夹" placement="top" :show-after="500">
                 <el-button @click="selectFolders" :icon="FolderOpened" circle />
               </el-tooltip>
               <el-button @click="addFilePathFromInput" type="primary"

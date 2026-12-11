@@ -474,7 +474,7 @@ const generationMetaForRenderer = computed(() => {
                 class="media-preview clickable"
                 @click="handleImageClick(item.url)"
               />
-              <el-tooltip content="添加到参考图" placement="top">
+              <el-tooltip content="添加到参考图" placement="top" :show-after="500">
                 <button
                   type="button"
                   class="image-reference-btn"

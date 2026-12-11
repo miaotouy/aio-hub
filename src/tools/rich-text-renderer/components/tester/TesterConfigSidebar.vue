@@ -140,6 +140,7 @@
             <el-tooltip
               content="开启后将强制保持在 PreCodeNode 预览状态，不初始化正式编辑器，方便调试样式"
               placement="right"
+              :show-after="300"
             >
               <label style="color: var(--el-color-warning)"
                 >调试：锁定预览模式</label
@@ -157,6 +158,7 @@
           <el-tooltip
             content="开启后，HTML 代码块将默认以预览模式显示"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="defaultRenderHtml" />
           </el-tooltip>
@@ -170,6 +172,7 @@
           <el-tooltip
             content="开启后，消息中的代码块将默认处于展开状态"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="defaultCodeBlockExpanded" />
           </el-tooltip>
@@ -183,6 +186,7 @@
           <el-tooltip
             content="开启后，消息中的工具调用将默认处于折叠状态"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="defaultToolCallCollapsed" />
           </el-tooltip>
@@ -196,6 +200,7 @@
           <el-tooltip
             content="仅在渲染侧恢复唯一且结构可验证的 ESCAPE 错误闭合，并显示警告；不会执行错误工具调用"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="vcpFuzzyModeEnabled" />
           </el-tooltip>
@@ -209,6 +214,7 @@
           <el-tooltip
             content="开启后，HTML 预览将自动拦截 CDN 资源并重定向到本地库"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="enableCdnLocalizer" />
           </el-tooltip>
@@ -222,6 +228,7 @@
           <el-tooltip
             content="开启后，HTML 渲染将移除外框和头部，直接嵌入消息流中"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="seamlessMode" />
           </el-tooltip>
@@ -237,6 +244,7 @@
           <el-tooltip
             content="允许渲染黑名单中的标签（如 script, iframe 等），开启后可能存在安全风险"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="allowDangerousHtml" />
           </el-tooltip>
@@ -247,7 +255,11 @@
       <div class="control-section">
         <div class="control-header">
           <label class="control-label">节点进入动画</label>
-          <el-tooltip content="开启后，渲染的节点将有淡入效果" placement="left">
+          <el-tooltip
+            content="开启后，渲染的节点将有淡入效果"
+            placement="left"
+            :show-after="300"
+          >
             <el-switch v-model="enableEnterAnimation" />
           </el-tooltip>
         </div>
@@ -278,6 +290,7 @@
             <el-tooltip
               content="开启后将启用多项性能和安全限制（如节点数上限、超时检测等），关闭后将放开限制以支持超长内容渲染"
               placement="left"
+              :show-after="300"
             >
               <el-switch v-model="safetyGuardEnabled" />
             </el-tooltip>
@@ -292,6 +305,7 @@
           <el-tooltip
             content="开启后将模拟流式输出效果，逐字符渲染内容"
             placement="left"
+            :show-after="300"
           >
             <el-switch v-model="streamEnabled" />
           </el-tooltip>
@@ -303,6 +317,7 @@
               <el-tooltip
                 content="开启后，输入框将实时显示流式生成的内容（打字机效果）"
                 placement="right"
+                :show-after="300"
               >
                 <label>同步输入进度</label>
               </el-tooltip>
@@ -316,6 +331,7 @@
               <el-tooltip
                 content="开启后，将通过 StreamController 进行语义分块平滑输出"
                 placement="right"
+                :show-after="300"
               >
                 <label>流式平滑化</label>
               </el-tooltip>
@@ -329,6 +345,7 @@
               <el-tooltip
                 content="开启后，AST 更新将按设定频率节流；关闭后，将随 rAF 即时更新"
                 placement="right"
+                :show-after="300"
               >
                 <label>启用更新节流</label>
               </el-tooltip>
@@ -342,6 +359,7 @@
               <el-tooltip
                 content="开启后将打印每帧 emit、每个 chunk 等高频调试日志（⚠️ 会刷屏，仅排查问题时使用）"
                 placement="right"
+                :show-after="300"
               >
                 <label style="color: var(--el-color-warning)">高级日志</label>
               </el-tooltip>
@@ -354,6 +372,7 @@
             <el-tooltip
               content="选择用于分词的模型，影响 token 分隔的准确性"
               placement="right"
+              :show-after="300"
             >
               <label>分词器</label>
             </el-tooltip>
@@ -376,6 +395,7 @@
               <el-tooltip
                 content="控制流式输出的速度，数值越大输出越快"
                 placement="right"
+                :show-after="300"
               >
                 <label>输出速度</label>
               </el-tooltip>
@@ -398,6 +418,7 @@
               <el-tooltip
                 content="开始渲染前的等待时间，用于模拟真实场景"
                 placement="right"
+                :show-after="300"
               >
                 <label>初始延迟</label>
               </el-tooltip>
@@ -420,6 +441,7 @@
               <el-tooltip
                 content="控制 AST 更新的节流时间，数值越小越实时，但性能开销越大"
                 placement="right"
+                :show-after="300"
               >
                 <label>AST 节流</label>
               </el-tooltip>
@@ -443,6 +465,7 @@
               <el-tooltip
                 content="开启后将随机波动延迟和字符数量，模拟真实流式输出"
                 placement="right"
+                :show-after="300"
               >
                 <label>波动模式</label>
               </el-tooltip>
@@ -453,7 +476,11 @@
           <template v-if="fluctuationEnabled">
             <div class="control-item">
               <div class="item-header">
-                <el-tooltip content="每次输出的延迟时间范围" placement="right">
+                <el-tooltip
+                  content="每次输出的延迟时间范围"
+                  placement="right"
+                  :show-after="300"
+                >
                   <label>延迟波动范围</label>
                 </el-tooltip>
                 <span class="unit">毫秒</span>
@@ -484,6 +511,7 @@
                 <el-tooltip
                   content="每次输出的 token 数量范围"
                   placement="right"
+                  :show-after="300"
                 >
                   <label>Token 数波动范围</label>
                 </el-tooltip>
@@ -519,6 +547,7 @@
           <el-tooltip
             content="模拟生成元数据（如开始时间等），用于测试计时功能"
             placement="right"
+            :show-after="300"
           >
             <label class="control-label">元数据模拟</label>
           </el-tooltip>

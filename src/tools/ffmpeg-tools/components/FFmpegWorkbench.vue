@@ -184,6 +184,7 @@
                     <el-tooltip
                       :content="`复制 ${shellLabel} 命令`"
                       placement="top"
+                      :show-after="500"
                     >
                       <el-button
                         :icon="Copy"

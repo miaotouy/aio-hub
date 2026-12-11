@@ -24,6 +24,7 @@
             v-if="isFromBuiltin"
             content="内置技能随应用更新说明、脚本和资源，保留已保存的环境变量"
             placement="top"
+            :show-after="300"
           >
             <div class="skill-badge" :class="sourceInfo.class">
               {{ sourceInfo.label }}
@@ -58,6 +59,7 @@
               v-if="manifest.source === 'user' && !isFromBuiltin"
               content="重命名技能"
               placement="top"
+              :show-after="500"
             >
               <el-button
                 size="small"
@@ -79,6 +81,7 @@
           v-if="isFromBuiltin"
           content="重置为内置默认版本"
           placement="top"
+          :show-after="500"
         >
           <el-button
             size="small"
@@ -88,7 +91,7 @@
             @click="handleReset"
           />
         </el-tooltip>
-        <el-tooltip content="打开所在目录" placement="top">
+        <el-tooltip content="打开所在目录" placement="top" :show-after="500">
           <el-button
             size="small"
             :icon="FolderOpen"
@@ -108,6 +111,7 @@
           v-if="manifest.source === 'user'"
           content="卸载技能"
           placement="top"
+          :show-after="500"
         >
           <el-button
             size="small"

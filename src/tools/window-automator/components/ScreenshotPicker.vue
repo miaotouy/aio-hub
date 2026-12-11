@@ -284,6 +284,7 @@ onBeforeUnmount(() => {
                 : '点击鼠标选取单个像素'
           "
           placement="top"
+          :show-after="300"
         >
           <div class="mode-hint">
             <Crosshair :size="14" />

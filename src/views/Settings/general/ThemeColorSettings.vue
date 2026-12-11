@@ -315,7 +315,11 @@ const getDisplayColor = (type: ColorType): string => {
       <div class="color-config-header">
         <div class="setting-label">
           <span>{{ config.label }}</span>
-          <el-tooltip :content="config.description" placement="top">
+          <el-tooltip
+            :content="config.description"
+            placement="top"
+            :show-after="300"
+          >
             <el-icon class="info-icon">
               <InfoFilled />
             </el-icon>
@@ -343,6 +347,7 @@ const getDisplayColor = (type: ColorType): string => {
             :key="preset.color"
             :content="preset.name"
             placement="top"
+            :show-after="300"
           >
             <button
               class="color-item"
@@ -446,7 +451,11 @@ const getDisplayColor = (type: ColorType): string => {
           </el-popover>
 
           <!-- 重置按钮 -->
-          <el-tooltip :content="`重置为默认${config.label}`" placement="top">
+          <el-tooltip
+            :content="`重置为默认${config.label}`"
+            placement="top"
+            :show-after="500"
+          >
             <button
               class="color-item reset-btn"
               @click="resetColor(config.type, config.defaultColor)"

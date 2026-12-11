@@ -282,6 +282,7 @@ const runTest = async () => {
                 v-else-if="stepStatuses[index] === 'error'"
                 :content="stepErrors[index]"
                 placement="top"
+                :show-after="300"
               >
                 <el-icon color="var(--el-color-danger)"><XCircle /></el-icon>
               </el-tooltip>

@@ -60,10 +60,10 @@
       </el-select>
 
       <div class="preset-actions">
-        <el-tooltip content="保存当前参数为预设">
+        <el-tooltip content="保存当前参数为预设" :show-after="500">
           <el-button :icon="Save" size="small" @click="handleSaveAsPreset" />
         </el-tooltip>
-        <el-tooltip content="管理预设">
+        <el-tooltip content="管理预设" :show-after="500">
           <el-button
             :icon="Settings"
             size="small"

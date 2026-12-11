@@ -514,6 +514,7 @@ const handleCancel = () => {
                         "
                         content="已存在完全相同的世界书，将自动复用"
                         placement="top"
+                        :show-after="300"
                       >
                         <ElTag type="success" size="small" class="wb-dup-tag"
                           >已有</ElTag
@@ -528,6 +529,7 @@ const handleCancel = () => {
                         "
                         content="存在同名世界书但内容不同，将自动重命名导入"
                         placement="top"
+                        :show-after="300"
                       >
                         <ElTag type="warning" size="small" class="wb-dup-tag"
                           >同名</ElTag
@@ -556,6 +558,7 @@ const handleCancel = () => {
                   <ElTooltip
                     content="已存在完全相同的世界书，将自动复用"
                     placement="top"
+                    :show-after="300"
                   >
                     <ElTag type="success" size="small">已有</ElTag>
                   </ElTooltip>

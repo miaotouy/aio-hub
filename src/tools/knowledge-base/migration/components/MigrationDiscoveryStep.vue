@@ -6,7 +6,11 @@
       </div>
       <div class="source-copy">
         <strong>检测到旧版知识库数据</strong>
-        <el-tooltip :content="snapshot.preview.legacyDataPath" placement="top">
+        <el-tooltip
+          :content="snapshot.preview.legacyDataPath"
+          placement="top"
+          :show-after="300"
+        >
           <span class="source-path">{{ snapshot.preview.legacyDataPath }}</span>
         </el-tooltip>
       </div>

@@ -294,6 +294,7 @@ watch(internalMaxFileSize, (newValue) => {
         <el-tooltip
           content="设置记录的最低日志级别，低于此级别的日志将被忽略"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -314,7 +315,7 @@ watch(internalMaxFileSize, (newValue) => {
     <div class="setting-item">
       <div class="setting-label">
         <span>文件日志</span>
-        <el-tooltip content="将日志保存到本地文件" placement="top">
+        <el-tooltip content="将日志保存到本地文件" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -326,7 +327,7 @@ watch(internalMaxFileSize, (newValue) => {
     <div class="setting-item">
       <div class="setting-label">
         <span>控制台日志</span>
-        <el-tooltip content="在浏览器控制台显示日志" placement="top">
+        <el-tooltip content="在浏览器控制台显示日志" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -342,6 +343,7 @@ watch(internalMaxFileSize, (newValue) => {
         <el-tooltip
           content="内存中保存的日志条数，超过后将删除最早的日志"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -365,6 +367,7 @@ watch(internalMaxFileSize, (newValue) => {
         <el-tooltip
           content="当单个日志文件超过此大小时，将自动分割并创建新文件"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />
@@ -438,7 +441,7 @@ watch(internalMaxFileSize, (newValue) => {
     <div v-if="logFilePath" class="log-file-path">
       <div class="setting-label">
         <span>当前日志文件</span>
-        <el-tooltip content="当前日志文件的保存路径" placement="top">
+        <el-tooltip content="当前日志文件的保存路径" placement="top" :show-after="300">
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>

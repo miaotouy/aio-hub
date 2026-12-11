@@ -385,6 +385,7 @@ onBeforeUnmount(() => {
           <el-tooltip
             :content="`当前版本 ${appInfo.version} 默认通道为 ${updateChannel === 'prerelease' ? '预发布版' : '稳定版'}`"
             placement="top"
+            :show-after="300"
           >
             <el-icon class="channel-config__hint" :size="14">
               <Present />

@@ -179,7 +179,7 @@ function save() {
             size="small"
             class="default-input"
           />
-          <el-tooltip content="删除形参" placement="top">
+          <el-tooltip content="删除形参" placement="top" :show-after="500">
             <button
               class="row-action danger"
               type="button"

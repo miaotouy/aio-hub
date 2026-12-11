@@ -249,6 +249,7 @@ defineExpose({
       :show-arrow="false"
       :offset="10"
       :enterable="false"
+      :show-after="500"
     >
       <div
         class="drag-area"
@@ -277,6 +278,7 @@ defineExpose({
           :show-arrow="false"
           :offset="10"
           :enterable="false"
+          :show-after="500"
         >
           <button @click="toggleCollapse" class="action-btn">
             <Minus v-if="!isCollapsed" :size="16" :stroke-width="2.5" />
@@ -293,6 +295,7 @@ defineExpose({
           :show-arrow="false"
           :offset="10"
           :enterable="false"
+          :show-after="500"
         >
           <button
             @click="toggleMenu"
@@ -314,6 +317,7 @@ defineExpose({
                 :show-arrow="false"
                 :offset="10"
                 :enterable="false"
+                :show-after="500"
               >
                 <button
                   @click="handleMenuReattach"
@@ -328,6 +332,7 @@ defineExpose({
                 :show-arrow="false"
                 :offset="10"
                 :enterable="false"
+                :show-after="500"
               >
                 <button
                   @click="togglePin"
@@ -346,6 +351,7 @@ defineExpose({
                 :show-arrow="false"
                 :offset="10"
                 :enterable="false"
+                :show-after="500"
               >
                 <button
                   @click="handleMenuDetach"

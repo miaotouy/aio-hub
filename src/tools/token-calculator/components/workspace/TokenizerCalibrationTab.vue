@@ -148,6 +148,7 @@
                 <el-tooltip
                   content="乘性倍率。例如新 Claude 本地分词偏低时设 1.20。范围 0.10 ~ 5.00"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon><QuestionFilled /></el-icon>
                 </el-tooltip>
@@ -169,6 +170,7 @@
                 <el-tooltip
                   content="每次调用的固定 token 开销（与文本长度无关）"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon><QuestionFilled /></el-icon>
                 </el-tooltip>
@@ -190,6 +192,7 @@
                 <el-tooltip
                   content="每条 chat 消息的固定 token 开销（LLM Chat 等模块按需读取）"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon><QuestionFilled /></el-icon>
                 </el-tooltip>
@@ -211,6 +214,7 @@
                 <el-tooltip
                   content="每个工具/函数 schema 的固定 token 开销"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon><QuestionFilled /></el-icon>
                 </el-tooltip>
@@ -232,6 +236,7 @@
                 <el-tooltip
                   content="上下文截断时为输出预留的安全比例（0~1），context-pipeline 可选读取"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-icon><QuestionFilled /></el-icon>
                 </el-tooltip>

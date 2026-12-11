@@ -45,6 +45,7 @@
             :key="macro.name"
             :content="macro.description"
             placement="right"
+            :show-after="300"
           >
             <div
               class="macro-item"
@@ -76,6 +77,7 @@
             :key="macro.name"
             :content="macro.description"
             placement="right"
+            :show-after="300"
           >
             <div
               class="macro-item"
@@ -106,6 +108,7 @@
             :key="macro.name"
             :content="macro.description"
             placement="right"
+            :show-after="300"
           >
             <div
               class="macro-item"

@@ -141,6 +141,7 @@
 
               <el-tooltip
                 :content="tool.isSynced ? '已同步至 VCP' : '等待连接同步'"
+                :show-after="300"
               >
                 <el-icon
                   :class="['status-dot', tool.isSynced ? 'synced' : 'pending']"

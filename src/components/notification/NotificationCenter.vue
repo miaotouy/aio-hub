@@ -253,7 +253,7 @@ const getTypeText = (type: string) => {
           />
         </div>
         <div class="header-actions">
-          <el-tooltip content="全部标记为已读" placement="bottom">
+          <el-tooltip content="全部标记为已读" placement="bottom" :show-after="500">
             <button
               class="action-btn"
               :disabled="unreadCount === 0"
@@ -262,7 +262,7 @@ const getTypeText = (type: string) => {
               <CheckCheck :size="18" />
             </button>
           </el-tooltip>
-          <el-tooltip content="关闭" placement="bottom">
+          <el-tooltip content="关闭" placement="bottom" :show-after="500">
             <button class="action-btn close-btn" @click="handleClose">
               <X :size="18" />
             </button>

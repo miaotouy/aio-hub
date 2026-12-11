@@ -225,6 +225,7 @@ function onBound(w: WindowInfo | null) {
           :key="t.type"
           :content="t.hint"
           placement="right"
+          :show-after="300"
         >
           <button
             class="step-type-btn"
@@ -243,7 +244,7 @@ function onBound(w: WindowInfo | null) {
         <Workflow :size="14" />
         <span>函数库</span>
         <div class="title-actions">
-          <el-tooltip content="导入函数" placement="top">
+          <el-tooltip content="导入函数" placement="top" :show-after="500">
             <button
               class="mini-add-btn"
               type="button"
@@ -253,7 +254,7 @@ function onBound(w: WindowInfo | null) {
               <Upload :size="12" />
             </button>
           </el-tooltip>
-          <el-tooltip content="新建函数" placement="top">
+          <el-tooltip content="新建函数" placement="top" :show-after="500">
             <button
               class="mini-add-btn"
               type="button"
@@ -285,7 +286,7 @@ function onBound(w: WindowInfo | null) {
             <span class="lib-name">{{ sub.name }}</span>
             <span class="lib-count">{{ sub.steps.length }}步</span>
           </button>
-          <el-tooltip content="编辑函数" placement="top">
+          <el-tooltip content="编辑函数" placement="top" :show-after="500">
             <button
               class="icon-btn"
               type="button"
@@ -295,7 +296,7 @@ function onBound(w: WindowInfo | null) {
               <Pencil :size="12" />
             </button>
           </el-tooltip>
-          <el-tooltip content="导出函数" placement="top">
+          <el-tooltip content="导出函数" placement="top" :show-after="500">
             <button
               class="icon-btn"
               type="button"
@@ -305,7 +306,7 @@ function onBound(w: WindowInfo | null) {
               <Download :size="12" />
             </button>
           </el-tooltip>
-          <el-tooltip content="删除函数" placement="top">
+          <el-tooltip content="删除函数" placement="top" :show-after="500">
             <button
               class="icon-btn danger"
               type="button"

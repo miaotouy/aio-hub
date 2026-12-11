@@ -241,6 +241,7 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
             placement="right"
             :disabled="!collapsed"
             :hide-after="0"
+            :show-after="500"
           >
             <el-menu-item
               :index="tool.path"

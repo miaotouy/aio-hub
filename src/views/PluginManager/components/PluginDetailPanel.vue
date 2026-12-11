@@ -228,6 +228,7 @@ watch(
             v-if="plugin.devMode"
             content="开发模式插件无法卸载，请手动删除源码目录"
             placement="top"
+            :show-after="300"
           >
             <el-button :icon="Delete" type="danger" disabled>
               卸载插件

@@ -637,7 +637,7 @@ const networkSettingSummary = computed(() => {
           </el-dropdown>
         </template>
         <template #header-actions>
-          <el-tooltip content="导入渠道文件" placement="bottom">
+          <el-tooltip content="导入渠道文件" placement="bottom" :show-after="500">
             <el-button
               link
               class="info-button"
@@ -648,7 +648,7 @@ const networkSettingSummary = computed(() => {
               <FileUp :size="16" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="导出渠道" placement="bottom">
+          <el-tooltip content="导出渠道" placement="bottom" :show-after="500">
             <el-button
               link
               class="info-button"
@@ -660,7 +660,7 @@ const networkSettingSummary = computed(() => {
               <FileDown :size="16" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="查看说明" placement="bottom">
+          <el-tooltip content="查看说明" placement="bottom" :show-after="500">
             <el-button link @click="openDeepLinkInfo" class="info-button">
               <Info :size="16" />
             </el-button>
@@ -797,7 +797,11 @@ const networkSettingSummary = computed(() => {
                   placeholder="https://api.openai.com"
                 >
                   <template #append>
-                    <el-tooltip content="导入渠道配置" placement="top">
+                    <el-tooltip
+                      content="导入渠道配置"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-button @click="showConfigImportForEdit = true">
                         <Terminal :size="14" />
                       </el-button>

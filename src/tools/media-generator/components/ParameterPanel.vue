@@ -87,7 +87,7 @@ const goToModelSettings = () => {
       <div v-if="showContextToggle" class="section context-toggle-section">
         <div class="section-title">
           <span>{{ contextToggleTitle }}</span>
-          <el-tooltip :content="contextToggleTooltip">
+          <el-tooltip :content="contextToggleTooltip" :show-after="500">
             <el-icon class="info-icon"><Info /></el-icon>
           </el-tooltip>
         </div>

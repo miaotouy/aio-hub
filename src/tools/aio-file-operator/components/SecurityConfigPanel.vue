@@ -53,6 +53,7 @@
           <span class="label"> 白名单目录（允许访问） </span>
           <el-tooltip
             content="白名单模式下，AI 仅被允许读写这些目录及其子目录下的文件，防止目录穿越攻击。"
+            :show-after="300"
           >
             <el-icon class="info-icon"><QuestionFilled /></el-icon>
           </el-tooltip>
@@ -131,6 +132,7 @@
           <span class="label">黑名单与安全规则</span>
           <el-tooltip
             content="对特定目录或文件设置更细粒度的安全规则。死区：完全禁止访问；审批区：无论如何都要审批，自动审批不绕过。"
+            :show-after="300"
           >
             <el-icon class="info-icon"><QuestionFilled /></el-icon>
           </el-tooltip>

@@ -116,7 +116,7 @@ const getQualityColor = (quality: number) => {
       <div class="header-left">
         <div class="title">实时预览</div>
         <div class="quality-info" v-if="store.livePreviewContent">
-          <el-tooltip content="提取质量评分" placement="top">
+          <el-tooltip content="提取质量评分" placement="top" :show-after="300">
             <div class="quality-bar-container">
               <div
                 class="quality-bar"

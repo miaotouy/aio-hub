@@ -27,14 +27,14 @@
         <span class="subtitle">管理和创作草图</span>
       </div>
       <div class="action-section">
-        <el-tooltip content="画板设置" placement="bottom">
+        <el-tooltip content="画板设置" placement="bottom" :show-after="500">
           <el-button
             :icon="Settings2"
             circle
             @click="ctx.showSettings.value = true"
           />
         </el-tooltip>
-        <el-tooltip content="刷新索引" placement="bottom">
+        <el-tooltip content="刷新索引" placement="bottom" :show-after="500">
           <el-button :icon="RefreshCw" circle @click="store.syncIndex()" />
         </el-tooltip>
         <el-button type="primary" :icon="Plus" @click="openCreateDialog"

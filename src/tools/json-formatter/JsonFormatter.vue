@@ -45,6 +45,7 @@
                 : '开启剪贴板监听 (自动识别 JSON)'
             "
             placement="bottom"
+            :show-after="500"
           >
             <el-button
               @click="toggleClipboardMonitor"

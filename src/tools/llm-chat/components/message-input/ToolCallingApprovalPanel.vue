@@ -156,6 +156,7 @@ function getPresentation(requestId: string) {
                 : '常规模式：执行完后继续循环'
             "
             placement="top"
+            :show-after="500"
           >
             <el-button
               size="small"
@@ -277,6 +278,7 @@ function getPresentation(requestId: string) {
                   v-if="item.request.validation?.isValid === false"
                   content="该工具调用可能存在错误，是否仍要尝试执行？"
                   placement="top"
+                  :show-after="300"
                 >
                   <el-button
                     size="small"
@@ -291,7 +293,12 @@ function getPresentation(requestId: string) {
                     允许
                   </el-button>
                 </el-tooltip>
-                <el-tooltip v-else content="允许" placement="top">
+                <el-tooltip
+                  v-else
+                  content="允许"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     size="small"
                     plain
@@ -306,7 +313,7 @@ function getPresentation(requestId: string) {
                   </el-button>
                 </el-tooltip>
 
-                <el-tooltip content="拒绝" placement="top">
+                <el-tooltip content="拒绝" placement="top" :show-after="500">
                   <el-button
                     size="small"
                     plain

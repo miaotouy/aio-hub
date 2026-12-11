@@ -200,7 +200,7 @@
       <!-- 底部操作区 -->
       <div class="repo-bar-footer">
         <div class="footer-item">
-          <el-tooltip content="刷新所有仓库状态" placement="right">
+          <el-tooltip content="刷新所有仓库状态" placement="right" :show-after="500">
             <el-button
               circle
               :loading="isRefreshing"
@@ -212,7 +212,7 @@
         </div>
 
         <div class="footer-item">
-          <el-tooltip content="打开设置" placement="right">
+          <el-tooltip content="打开设置" placement="right" :show-after="500">
             <el-button circle @click="$emit('open-settings')">
               <Settings :size="16" />
             </el-button>

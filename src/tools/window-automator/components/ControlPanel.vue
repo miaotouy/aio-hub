@@ -168,7 +168,7 @@ const elapsedText = computed(() => {
             停止
           </el-button>
         </el-button-group>
-        <el-tooltip content="清空日志" placement="top">
+        <el-tooltip content="清空日志" placement="top" :show-after="500">
           <el-button :icon="Trash2" link @click="clearLogs" />
         </el-tooltip>
       </div>

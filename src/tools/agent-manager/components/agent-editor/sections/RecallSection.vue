@@ -520,6 +520,7 @@ onBeforeUnmount(() => {
                   <el-tooltip
                     content="开启后，如果已启用的思绪集没有对应的 {{recall}} 宏或【recall::collection=集合ID】占位符，系统会自动将检索结果注入到指定位置。"
                     placement="top"
+                    :show-after="300"
                   >
                     <div style="display: flex; align-items: center; gap: 4px">
                       <span>保底注入</span>

@@ -361,7 +361,7 @@ watch(
             </div>
 
             <div v-else class="session-actions">
-              <el-tooltip content="批量操作" placement="bottom">
+              <el-tooltip content="批量操作" placement="bottom" :show-after="500">
                 <el-button
                   link
                   class="action-btn"
@@ -371,7 +371,7 @@ watch(
                 </el-button>
               </el-tooltip>
 
-              <el-tooltip content="开启新会话" placement="bottom">
+              <el-tooltip content="开启新会话" placement="bottom" :show-after="500">
                 <el-button
                   link
                   class="action-btn"

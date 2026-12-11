@@ -29,6 +29,7 @@ import { InfoFilled } from "@element-plus/icons-vue";
         <el-tooltip
           content="语言设置入口已预留，后续会接入语言包管理和完整 i18n 能力"
           placement="top"
+          :show-after="300"
         >
           <el-icon class="info-icon">
             <InfoFilled />

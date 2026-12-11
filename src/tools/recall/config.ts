@@ -71,7 +71,7 @@ export const recallSettingsConfig: SettingsSection<WorkspaceConfig>[] = [
           append: () =>
             h(
               ElTooltip,
-              { content: "自动探测模型维度", placement: "top" },
+              { content: "自动探测模型维度", placement: "top", showAfter: 500 },
               {
                 default: () =>
                   h(

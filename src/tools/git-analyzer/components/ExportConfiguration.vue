@@ -68,6 +68,7 @@
       <el-tooltip
         content="导出的 HTML 文件将使用选择的主题配色"
         placement="top"
+        :show-after="300"
       >
         <el-icon style="margin-left: 10px; color: var(--text-color-light)">
           <QuestionFilled />
@@ -77,7 +78,7 @@
 
     <el-form-item label="隐私选项">
       <el-checkbox v-model="config.includeAuthor"> 显示作者名称 </el-checkbox>
-      <el-tooltip content="导出时包含作者的名称" placement="top">
+      <el-tooltip content="导出时包含作者的名称" placement="top" :show-after="300">
         <el-icon style="margin-left: 5px; color: var(--text-color-light)">
           <QuestionFilled />
         </el-icon>
@@ -91,6 +92,7 @@
       <el-tooltip
         content="导出时包含作者的邮箱地址（需要先启用显示作者名称）"
         placement="top"
+        :show-after="300"
       >
         <el-icon style="margin-left: 5px; color: var(--text-color-light)">
           <QuestionFilled />

@@ -19,7 +19,7 @@
     <!-- 工具栏 -->
     <div class="pdf-toolbar">
       <div class="toolbar-group">
-        <el-tooltip content="目录" v-if="hasOutline">
+        <el-tooltip content="目录" v-if="hasOutline" :show-after="500">
           <el-button
             :icon="List"
             :type="showOutline ? 'primary' : 'default'"
@@ -30,7 +30,7 @@
         </el-tooltip>
         <div class="toolbar-divider" v-if="hasOutline"></div>
 
-        <el-tooltip content="上一页">
+        <el-tooltip content="上一页" :show-after="500">
           <el-button
             :icon="ChevronLeft"
             :disabled="currentPage <= 1 || viewMode === 'scroll'"
@@ -53,7 +53,7 @@
           <span class="page-separator">/</span>
           <span class="page-total">{{ pageCount }}</span>
         </span>
-        <el-tooltip content="下一页">
+        <el-tooltip content="下一页" :show-after="500">
           <el-button
             :icon="ChevronRight"
             :disabled="currentPage >= pageCount || viewMode === 'scroll'"
@@ -67,14 +67,14 @@
       <div class="toolbar-divider"></div>
 
       <div class="toolbar-group">
-        <el-tooltip content="缩小">
+        <el-tooltip content="缩小" :show-after="500">
           <el-button :icon="ZoomOut" circle size="small" @click="zoomOut" />
         </el-tooltip>
         <span class="zoom-info">{{ Math.round(scale * 100) }}%</span>
-        <el-tooltip content="放大">
+        <el-tooltip content="放大" :show-after="500">
           <el-button :icon="ZoomIn" circle size="small" @click="zoomIn" />
         </el-tooltip>
-        <el-tooltip content="适应宽度">
+        <el-tooltip content="适应宽度" :show-after="500">
           <el-button
             :icon="MoveHorizontal"
             :type="autoFit && fitAxis === 'width' ? 'primary' : 'default'"
@@ -83,7 +83,7 @@
             @click="fitWidth"
           />
         </el-tooltip>
-        <el-tooltip content="适应高度">
+        <el-tooltip content="适应高度" :show-after="500">
           <el-button
             :icon="MoveVertical"
             :type="autoFit && fitAxis === 'height' ? 'primary' : 'default'"
@@ -99,6 +99,7 @@
       <div class="toolbar-group">
         <el-tooltip
           :content="viewMode === 'single' ? '切换到滚动模式' : '切换到单页模式'"
+          :show-after="500"
         >
           <el-button
             :icon="viewMode === 'single' ? Rows3 : FileText"
@@ -107,7 +108,7 @@
             @click="toggleViewMode"
           />
         </el-tooltip>
-        <el-tooltip content="旋转">
+        <el-tooltip content="旋转" :show-after="500">
           <el-button :icon="RotateCw" circle size="small" @click="rotate" />
         </el-tooltip>
       </div>
@@ -115,7 +116,7 @@
       <div class="toolbar-divider"></div>
 
       <div class="toolbar-group">
-        <el-tooltip content="下载 PDF">
+        <el-tooltip content="下载 PDF" :show-after="500">
           <el-button
             :icon="Download"
             circle
@@ -123,7 +124,7 @@
             @click="downloadPdf"
           />
         </el-tooltip>
-        <el-tooltip content="打印">
+        <el-tooltip content="打印" :show-after="500">
           <el-button :icon="Printer" circle size="small" @click="printPdf" />
         </el-tooltip>
       </div>

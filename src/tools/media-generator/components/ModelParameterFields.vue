@@ -316,7 +316,7 @@ const handleExportDiagnostics = async () => {
       <div v-if="supportsPartialImages" class="section">
         <div class="section-title">
           <span>流式预览图 ({{ params.partialImages ?? 0 }} 张)</span>
-          <el-tooltip content="生成过程中展示的渐进预览图数量，0 表示关闭预览">
+          <el-tooltip content="生成过程中展示的渐进预览图数量，0 表示关闭预览" :show-after="300">
             <el-icon class="info-icon"><Info /></el-icon>
           </el-tooltip>
         </div>
@@ -850,6 +850,7 @@ const handleExportDiagnostics = async () => {
             <span>诊断信息</span>
             <el-tooltip
               content="导出当前会话、模型组合、参数规则与最近日志，用于排查参数面板异常"
+              :show-after="300"
             >
               <el-icon class="info-icon"><Info /></el-icon>
             </el-tooltip>
@@ -868,7 +869,7 @@ const handleExportDiagnostics = async () => {
         <div v-if="supportsSeed" class="section">
           <div class="section-title">
             <span>种子 (Seed)</span>
-            <el-tooltip content="-1 表示随机">
+            <el-tooltip content="-1 表示随机" :show-after="300">
               <el-icon class="info-icon"><Info /></el-icon>
             </el-tooltip>
           </div>

@@ -565,7 +565,7 @@ onUnmounted(cleanupPasteListener);
           :class="{ active: image.id === selectedImageId }"
           @click="emit('imageSelect', image.id)"
         >
-          <el-tooltip content="双击查看大图" placement="top">
+          <el-tooltip content="双击查看大图" placement="top" :show-after="300">
             <img
               :src="image.dataUrl"
               :alt="image.name"
@@ -574,7 +574,7 @@ onUnmounted(cleanupPasteListener);
             />
           </el-tooltip>
           <div class="image-info">
-            <el-tooltip :content="image.name" placement="top">
+            <el-tooltip :content="image.name" placement="top" :show-after="300">
               <span class="image-name">{{ image.name }}</span>
             </el-tooltip>
             <span class="image-size">{{ formatFileSize(image.size) }}</span>
@@ -587,7 +587,7 @@ onUnmounted(cleanupPasteListener);
             {{ imageBlocksMap.get(image.id)!.length }}
           </div>
           <div class="image-actions">
-            <el-tooltip content="切图" placement="top">
+            <el-tooltip content="切图" placement="top" :show-after="500">
               <el-button
                 class="action-btn slice-btn"
                 type="warning"
@@ -597,7 +597,7 @@ onUnmounted(cleanupPasteListener);
                 @click.stop="emit('sliceImage', image.id)"
               />
             </el-tooltip>
-            <el-tooltip content="删除" placement="top">
+            <el-tooltip content="删除" placement="top" :show-after="500">
               <el-button
                 class="action-btn delete-btn"
                 type="danger"
@@ -611,7 +611,7 @@ onUnmounted(cleanupPasteListener);
         </div>
 
         <!-- 添加图片按钮 -->
-        <el-tooltip content="添加图片" placement="top">
+        <el-tooltip content="添加图片" placement="top" :show-after="500">
           <div class="add-image-btn" @click="handleFileSelect">
             <el-icon :size="32" color="var(--el-color-primary)">
               <Plus />
@@ -660,7 +660,7 @@ onUnmounted(cleanupPasteListener);
 
           <!-- 原图+切割线视图 -->
           <div v-if="previewMode === 'original'" class="original-view">
-            <el-tooltip content="点击查看大图" placement="top">
+            <el-tooltip content="点击查看大图" placement="top" :show-after="300">
               <canvas
                 ref="canvasRef"
                 :style="canvasStyle"
@@ -684,7 +684,7 @@ onUnmounted(cleanupPasteListener);
                 </el-text>
               </div>
               <div class="block-image">
-                <el-tooltip content="点击查看大图" placement="top">
+                <el-tooltip content="点击查看大图" placement="top" :show-after="300">
                   <img
                     :src="block.dataUrl"
                     :alt="`块 ${index + 1}`"
@@ -714,6 +714,7 @@ onUnmounted(cleanupPasteListener);
                 : '开始识别当前选中的图片'
           "
           :disabled="!!selectedImage && !isProcessing"
+          :show-after="300"
         >
           <el-button
             type="primary"
@@ -736,6 +737,7 @@ onUnmounted(cleanupPasteListener);
                 : `批量识别全部 ${uploadedImages.length} 张图片`
           "
           :disabled="uploadedImages.length > 0 && !isProcessing"
+          :show-after="300"
         >
           <el-button
             type="success"

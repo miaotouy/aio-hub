@@ -33,7 +33,7 @@
             active-text="排除模式"
             style="--el-switch-on-color: var(--el-color-warning)"
           />
-          <el-tooltip placement="top">
+          <el-tooltip placement="top" :show-after="300">
             <template #content>
               <div style="max-width: 300px">
                 <p>输入匹配规则，支持正则表达式。</p>

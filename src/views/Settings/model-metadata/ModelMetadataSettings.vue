@@ -68,7 +68,11 @@
 
       <div class="toolbar-controls">
         <!-- 测试模式开关 -->
-        <el-tooltip content="测试模式：输入模型ID查看匹配结果" placement="top">
+        <el-tooltip
+          content="测试模式：输入模型ID查看匹配结果"
+          placement="top"
+          :show-after="500"
+        >
           <el-switch
             v-model="testMode"
             active-text="测试"

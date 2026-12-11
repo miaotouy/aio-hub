@@ -41,6 +41,7 @@
                 :key="preset.name"
                 :content="preset.description"
                 placement="top"
+                :show-after="300"
               >
                 <el-tag
                   class="preset-tag"

@@ -61,6 +61,7 @@
           v-if="useContextPipeline"
           content="真实 Payload 模式下由管道自动管理上下文窗口，不支持手动选择范围"
           placement="top"
+          :show-after="300"
         >
           <span class="option-hint"> (已由管道接管) </span>
         </el-tooltip>
@@ -110,6 +111,7 @@
           :key="item.role"
           :content="item.label"
           placement="top"
+          :show-after="500"
         >
           <button
             type="button"
@@ -196,6 +198,7 @@
             <el-tooltip
               content="将导出经过宏解析、世界书注入、Token 裁剪等处理后的真实 Payload 内容"
               placement="top"
+              :show-after="300"
             >
               <span class="option-hint"> (真实 Payload) </span>
             </el-tooltip>

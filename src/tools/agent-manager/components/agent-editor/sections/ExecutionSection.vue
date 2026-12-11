@@ -227,6 +227,7 @@ const autoApproveExternal = computed<boolean>({
           <el-tooltip
             content="设置 API 请求的最小间隔时间（秒）。设置为 0 可禁用。"
             placement="top"
+            :show-after="300"
           >
             <div style="display: flex; align-items: center; gap: 4px">
               <span>频率限制 (s)</span>
@@ -247,6 +248,7 @@ const autoApproveExternal = computed<boolean>({
           <el-tooltip
             content="开启后，在 API 流结束后开始计算速率限制间隔；否则从请求开始时计算。"
             placement="top"
+            :show-after="300"
           >
             <div style="display: flex; align-items: center; gap: 4px">
               <span>结束时限速</span>
@@ -309,6 +311,7 @@ const autoApproveExternal = computed<boolean>({
           <el-tooltip
             content="审批前先由配置的模型审核。JEV 按阈值批准、拒绝或转人工；普通 LLM 的拒绝建议与不确定结果交由人工确认。默认关闭。"
             placement="top"
+            :show-after="300"
           >
             <el-icon :size="14" style="color: var(--el-text-color-secondary)"
               ><InfoFilled

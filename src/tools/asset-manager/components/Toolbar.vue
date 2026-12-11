@@ -21,6 +21,7 @@
       <el-tooltip
         :content="props.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
         placement="bottom"
+        :show-after="500"
       >
         <el-button @click="emit('toggle-sidebar')">
           <el-icon>
@@ -29,7 +30,7 @@
           </el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="刷新列表" placement="bottom">
+      <el-tooltip content="刷新列表" placement="bottom" :show-after="500">
         <el-button @click="emit('refresh')">
           <el-icon><Refresh /></el-icon>
         </el-button>
@@ -81,7 +82,7 @@
           @click="emit('addSelectedToWallpaper')"
           >加入壁纸目录</el-button
         >
-        <el-tooltip content="删除已选中的资产文件" placement="bottom">
+        <el-tooltip content="删除已选中的资产文件" placement="bottom" :show-after="500">
           <el-button type="danger" plain @click="emit('deleteSelected')">
             <el-icon><Delete /></el-icon>
             <span v-if="layoutMode !== 'compact'"
@@ -90,7 +91,7 @@
             <span v-else>({{ props.selectedCount }})</span>
           </el-button>
         </el-tooltip>
-        <el-tooltip content="取消当前选择" placement="bottom">
+        <el-tooltip content="取消当前选择" placement="bottom" :show-after="500">
           <el-button @click="emit('clearSelection')">
             <el-icon><Close /></el-icon>
             <span v-if="layoutMode === 'wide'">取消选择</span>
@@ -118,7 +119,7 @@
       <!-- 分组方式 -->
       <div class="selector-group">
         <span v-if="layoutMode === 'wide'" class="selector-label">分组:</span>
-        <el-tooltip content="选择资产分组方式" placement="bottom">
+        <el-tooltip content="选择资产分组方式" placement="bottom" :show-after="500">
           <el-select
             v-model="internalGroupBy"
             placeholder="分组方式"
@@ -137,7 +138,7 @@
       <!-- 排序方式 -->
       <div class="selector-group">
         <span v-if="layoutMode === 'wide'" class="selector-label">排序:</span>
-        <el-tooltip content="选择资产排序方式" placement="bottom">
+        <el-tooltip content="选择资产排序方式" placement="bottom" :show-after="500">
           <el-select
             v-model="internalSortBy"
             placeholder="排序方式"
@@ -153,12 +154,12 @@
 
       <!-- 视图切换 -->
       <el-radio-group v-model="internalViewMode" @change="handleViewModeChange">
-        <el-tooltip content="网格视图" placement="bottom">
+        <el-tooltip content="网格视图" placement="bottom" :show-after="500">
           <el-radio-button value="grid">
             <el-icon><Grid /></el-icon>
           </el-radio-button>
         </el-tooltip>
-        <el-tooltip content="列表视图" placement="bottom">
+        <el-tooltip content="列表视图" placement="bottom" :show-after="500">
           <el-radio-button value="list">
             <el-icon><List /></el-icon>
           </el-radio-button>
@@ -173,13 +174,13 @@
         style="margin-left: 8px"
         @change="handleGridCardSizeChange"
       >
-        <el-tooltip content="大卡片" placement="bottom">
+        <el-tooltip content="大卡片" placement="bottom" :show-after="500">
           <el-radio-button value="large">大</el-radio-button>
         </el-tooltip>
-        <el-tooltip content="中卡片" placement="bottom">
+        <el-tooltip content="中卡片" placement="bottom" :show-after="500">
           <el-radio-button value="medium">中</el-radio-button>
         </el-tooltip>
-        <el-tooltip content="小卡片" placement="bottom">
+        <el-tooltip content="小卡片" placement="bottom" :show-after="500">
           <el-radio-button value="small">小</el-radio-button>
         </el-tooltip>
       </el-radio-group>

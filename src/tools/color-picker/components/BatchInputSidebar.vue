@@ -17,7 +17,7 @@
             @update:model-value="$emit('update:directoryPath', $event)"
             @keyup.enter="$emit('scan-path')"
           />
-          <el-tooltip content="扫描目录中的图片" placement="top">
+          <el-tooltip content="扫描目录中的图片" placement="top" :show-after="500">
             <el-button
               :icon="Search"
               :disabled="analyzing"

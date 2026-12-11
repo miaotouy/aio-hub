@@ -732,6 +732,7 @@
                     msg.dynamicMacros.map((name) => `{{${name}}}`).join('、')
                   "
                   placement="top"
+                  :show-after="300"
                 >
                   <el-tag size="small" type="warning" effect="plain">
                     动态宏 · {{ msg.dynamicMacros.slice(0, 2).join("、") }}

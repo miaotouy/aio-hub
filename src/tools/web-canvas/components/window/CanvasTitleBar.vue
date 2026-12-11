@@ -30,7 +30,7 @@
 
     <!-- 中间：操作按钮（no-drag，按钮可点击） -->
     <div class="bar-center">
-      <el-tooltip content="刷新预览" placement="bottom">
+      <el-tooltip content="刷新预览" placement="bottom" :show-after="500">
         <button class="icon-btn" @click="$emit('refresh')">
           <RefreshCw :size="14" />
         </button>
@@ -38,6 +38,7 @@
       <el-tooltip
         :content="showStatusBar ? '隐藏状态栏' : '显示状态栏'"
         placement="bottom"
+        :show-after="500"
       >
         <button
           class="icon-btn"
@@ -47,7 +48,7 @@
           <PanelBottom :size="14" />
         </button>
       </el-tooltip>
-      <el-tooltip content="在 VSCode 中打开" placement="bottom">
+      <el-tooltip content="在 VSCode 中打开" placement="bottom" :show-after="500">
         <button class="icon-btn" @click="$emit('open-vscode')">
           <ExternalLink :size="14" />
         </button>
@@ -56,6 +57,7 @@
       <el-tooltip
         :content="pinned ? '取消置顶' : '固定标题栏'"
         placement="bottom"
+        :show-after="500"
       >
         <button
           class="icon-btn"

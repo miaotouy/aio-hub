@@ -133,14 +133,21 @@
                     </el-option>
                   </el-select>
                   <div class="preset-actions" v-if="activePresetId">
-                    <el-tooltip content="更新当前预设" placement="top"
-                      ><el-button
+                    <el-tooltip
+                      content="更新当前预设"
+                      placement="top"
+                      :show-after="500"
+                    ><el-button
                         :icon="SaveIcon"
                         circle
                         size="small"
                         @click="handleUpdatePreset"
                     /></el-tooltip>
-                    <el-tooltip content="另存为/重命名" placement="top">
+                    <el-tooltip
+                      content="另存为/重命名"
+                      placement="top"
+                      :show-after="500"
+                    >
                       <el-dropdown
                         trigger="click"
                         @command="handlePresetMoreCommand"
@@ -159,8 +166,12 @@
                       </el-dropdown>
                     </el-tooltip>
                   </div>
-                  <el-tooltip content="保存为预设" placement="top" v-else
-                    ><el-button
+                  <el-tooltip
+                    content="保存为预设"
+                    placement="top"
+                    v-else
+                    :show-after="500"
+                  ><el-button
                       :icon="PlusIcon"
                       circle
                       size="small"

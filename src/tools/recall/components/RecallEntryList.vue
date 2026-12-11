@@ -450,12 +450,12 @@ const handleSelect = (id: string) => {
           </div>
 
           <div class="toolbar-group">
-            <el-tooltip content="刷新列表" placement="bottom">
+            <el-tooltip content="刷新列表" placement="bottom" :show-after="500">
               <el-button link @click="handleRefresh" class="icon-btn">
                 <RotateCw :size="16" />
               </el-button>
             </el-tooltip>
-            <el-tooltip content="导入文本文件" placement="bottom">
+            <el-tooltip content="导入文本文件" placement="bottom" :show-after="500">
               <el-button link @click="triggerFileInput" class="icon-btn">
                 <FileUp :size="16" />
               </el-button>
@@ -561,6 +561,7 @@ const handleSelect = (id: string) => {
                           : '未向量化'
                   "
                   placement="top"
+                  :show-after="300"
                 >
                   <Zap
                     :size="12"

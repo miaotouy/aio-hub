@@ -318,7 +318,7 @@ const generateVcpCommand = () => {
               >
                 {{ selectedMethod.toolName || selectedMethod.name }}
               </el-tag>
-              <el-tooltip content="重置配置" placement="top">
+              <el-tooltip content="重置配置" placement="top" :show-after="500">
                 <el-button
                   link
                   :icon="RotateCcw"
@@ -402,6 +402,7 @@ const generateVcpCommand = () => {
             <el-tooltip
               content="生成 VCP 格式指令并复制，用于解析器测试"
               placement="top"
+              :show-after="500"
             >
               <el-button :icon="Copy" @click="generateVcpCommand">
                 生成 VCP

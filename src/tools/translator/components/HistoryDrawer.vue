@@ -105,14 +105,18 @@
                   </span>
                 </div>
                 <div class="entry-actions">
-                  <el-tooltip content="加载到输入区" placement="top">
+                  <el-tooltip
+                    content="加载到输入区"
+                    placement="top"
+                    :show-after="500"
+                  >
                     <el-button
                       class="icon-button"
                       :icon="ArrowLeft"
                       @click="handleLoad(entry.id)"
                     />
                   </el-tooltip>
-                  <el-tooltip content="重新翻译" placement="top">
+                  <el-tooltip content="重新翻译" placement="top" :show-after="500">
                     <el-button
                       class="icon-button"
                       :icon="RotateCw"
@@ -120,7 +124,7 @@
                       @click="handleRetranslate(entry.id)"
                     />
                   </el-tooltip>
-                  <el-tooltip content="删除此条" placement="top">
+                  <el-tooltip content="删除此条" placement="top" :show-after="500">
                     <el-button
                       class="icon-button danger"
                       :icon="Trash2"

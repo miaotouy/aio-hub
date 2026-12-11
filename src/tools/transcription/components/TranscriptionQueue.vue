@@ -516,7 +516,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
         <el-table-column label="操作" width="160" fixed="right" align="center">
           <template #default="{ row }">
             <div class="action-cell">
-              <el-tooltip content="预览资产" placement="top">
+              <el-tooltip content="预览资产" placement="top" :show-after="500">
                 <el-button
                   :icon="Eye"
                   circle
@@ -530,6 +530,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 "
                 content="查看错误"
                 placement="top"
+                :show-after="300"
               >
                 <el-button
                   :icon="AlertCircle"
@@ -548,6 +549,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 "
                 content="重试任务"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   :icon="RotateCcw"
@@ -560,6 +562,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 v-if="row.status === 'processing' || row.status === 'pending'"
                 content="取消任务"
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   :icon="XCircle"
@@ -580,6 +583,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
                   row.status === 'error' ? '查看旧转写结果' : '查看结果'
                 "
                 placement="top"
+                :show-after="500"
               >
                 <el-button
                   :icon="FileText"

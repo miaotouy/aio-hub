@@ -8,6 +8,7 @@ import {
 import { captureSummaryMaterial, markSummaryTail } from "./summary-material";
 import { textMessageParts } from "../../../shared/chat/content";
 import { prepareResultContract } from "../../../llm-apis/text-result";
+import type { LlmResponse } from "../../../llm-apis/types";
 
 function fixture() {
   const binding = { profileId: "chat", modelId: "main" };
@@ -153,6 +154,80 @@ it("reuses the cached head and existing compaction function without changing too
   ).toBe("Carry on with task");
   expect(rebuild).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "recovers completed summaries from compatible replies (cached tool: %s)",
+  async (cached) => {
+    const { input } = fixture();
+    input.config.cacheOptimization = cached;
+    if (cached)
+      input.snapshot!.nativeTools!.declarations = [
+        {
+          type: "function",
+          function: { name: "context_compact", parameters: {} },
+        },
+      ];
+    const options = await buildCompressionSummaryRequest(input);
+    const { complete, request } = prepareResultContract(
+      options,
+      input.pipeline.profile,
+      { id: "main", name: "main" }
+    );
+    const summary =
+      "已定位请求超时的两个原因，并记录了发送与响应的时间。下一步对照配置复核重试策略和剩余容量。";
+    const tagged = `<context_compact>\n<handoff>${summary}</handoff>\n</context_compact>`;
+    const replies: Array<Partial<LlmResponse>> = [
+      { content: tagged },
+      { content: summary },
+      { parts: textMessageParts(summary) },
+      { content: JSON.stringify({ handoff: summary, title: "任务交接" }) },
+      { content: `<think>推理草稿</think>\n${tagged}` },
+    ];
+    for (const reply of replies)
+      expect(
+        complete({ content: "", finishReason: "stop", ...reply }).content
+      ).toBe(summary);
+
+    if (!cached) {
+      // A proxy may deliver invalid JSON on the stream and a usable result in another field.
+      const malformed = '{"summary":"invalid \\q"}';
+      expect(() => request.onStream!(malformed)).not.toThrow();
+      expect(
+        complete({
+          content: malformed,
+          parts: textMessageParts(summary),
+          finishReason: "stop",
+        }).content
+      ).toBe(summary);
+    }
+
+    const rejected: Array<Partial<LlmResponse>> = [
+      { content: "已整理。" },
+      { content: `<context_compact><handoff>${summary}` },
+      {
+        reasoningContent: tagged,
+        thought: tagged,
+        parts: [{ id: "thought", type: "reasoning", text: tagged }],
+      },
+      { content: tagged, finishReason: "length" },
+      { content: tagged, refusal: "Refused" },
+      {
+        content: tagged,
+        toolCalls: [
+          {
+            id: "business",
+            type: "function",
+            function: { name: "read_file", arguments: '{"path":"notes"}' },
+          },
+        ],
+      },
+    ];
+    for (const reply of rejected)
+      expect(() =>
+        complete({ content: "", finishReason: "stop", ...reply })
+      ).toThrow();
+  }
+);
 
 it("extends a manual cached request with the newly completed reply from prepared history", async () => {
   const { input, rebuild } = fixture();

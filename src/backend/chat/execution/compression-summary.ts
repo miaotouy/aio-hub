@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { limitOutputTokens } from "@aiohub/llm-core";
+import { limitOutputTokens, projectMessageText } from "@aiohub/llm-core";
 import type { ChatPipelineScope } from "../pipeline-runtime";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
@@ -53,6 +53,66 @@ export interface SummaryAssemblyResult {
   nativeTools?: SingleNodeExecuteParams["nativeTools"];
   isVcpTextChannel?: boolean;
   parameters?: Record<string, any>;
+}
+
+function readSummaryEnvelope(text: string): string | undefined {
+  const body = text
+    .replace(/^```(?:json|xml)?\s*\n?([\s\S]*?)\n?```$/i, "$1")
+    .trim();
+  const handoff = (
+    body.match(
+      /^<context_compact>\s*([\s\S]*?)\s*<\/context_compact>$/i
+    )?.[1] ?? body
+  ).match(/^<handoff>([\s\S]*?)<\/handoff>$/i)?.[1];
+  if (handoff && !/<\/?(?:context_compact|handoff)>/i.test(handoff))
+    return handoff.trim() || undefined;
+  if (!body.startsWith("{")) return undefined;
+  try {
+    const fields = JSON.parse(body) as Record<string, unknown>;
+    return [fields.handoff, fields.summary]
+      .find(
+        (value): value is string => typeof value === "string" && !!value.trim()
+      )
+      ?.trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function recoverSummaryText(response: LlmResponse): string | undefined {
+  const parts = response.parts ?? [];
+  const visible = [response.content, projectMessageText(parts, "text")].map(
+    (text) => text.trim().replace(/^(?:<think>[\s\S]*?<\/think>\s*)+/i, "")
+  );
+  const candidates = [response.toolCalls?.[0]?.function.arguments, ...visible];
+  for (const candidate of candidates) {
+    const summary = candidate && readSummaryEnvelope(candidate.trim());
+    if (summary) return summary;
+  }
+
+  const finishReason = response.finishReason;
+  if (
+    finishReason &&
+    !["stop", "end_turn", "stop_sequence"].includes(finishReason)
+  )
+    return undefined;
+  return visible.find(isSummaryProse);
+}
+
+function isSummaryProse(text: string): boolean {
+  if (
+    /^(?:[<{\[]|```|(?:error|refusal)\s*[:：]|抱歉|很抱歉|无法(?:生成|完成)|请(?:提供|补充|重试))/i.test(
+      text
+    ) ||
+    /<<<\[TOOL_REQUEST\]>>>|<\/?(?:tool_call|context_compact|handoff|think)>/i.test(
+      text
+    )
+  )
+    return false;
+  return (
+    (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 40 &&
+    (/[。！？.!?][”’"')）]?$/u.test(text) || /\S[^\n]*\n\s*\S/u.test(text))
+  );
 }
 
 /** The one entry for manual, background and capacity summaries. */
@@ -228,7 +288,7 @@ export async function buildCompressionSummaryRequest(
       omitNativeToolParameters: !assembled?.nativeTools,
       toolChoice: cacheOptimization ? parameters.toolChoice : "none",
       stream: true,
-      // Adapters require a consumer to enable streaming; only the complete response is committed.
+      // Enable transport streaming and decode the result only after the reply is complete.
       onStream: () => {},
       streamOptions: { includeUsage: true },
       ...(!cacheOptimization && {
@@ -243,6 +303,7 @@ export async function buildCompressionSummaryRequest(
         existingTool: compactionTool ? COMPACTION_METHOD : undefined,
         preserveResponseFormat: cacheOptimization,
         preserveMessagePrefix: true,
+        recoverText: recoverSummaryText,
         description:
           "供继续当前任务使用的完整交接正文，保留任务要求的细节与格式",
       },

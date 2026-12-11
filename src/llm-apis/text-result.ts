@@ -16,6 +16,8 @@ export interface TextResultContract {
   existingTool?: string;
   /** Keep the provider's original output format; use an appended JSON instruction. */
   preserveResponseFormat?: boolean;
+  /** Decode only on completion, with recovery if the expected result format is missing. */
+  recoverText?: (response: LlmResponse) => string | undefined;
 }
 
 /** A structured workbench result; the consumer validates its domain values. */
@@ -228,6 +230,7 @@ export function prepareResultContract(
   } else messages.unshift({ role: "system", content: submissionInstruction });
   const stream = createTextStream(field);
   const frames = createTextStream(field);
+  const decodeIncrementally = !textContract?.recoverText;
   let toolIndex: number | undefined;
   let streamedToolName = "";
   let pendingArguments = "";
@@ -240,17 +243,18 @@ export function prepareResultContract(
     onMessagePart: undefined,
     onStream: options.onStream
       ? (chunk) => {
-          if (!useTool && textContract) {
+          if (decodeIncrementally && !useTool && textContract) {
             const text = stream.push(chunk);
             if (text) options.onStream!(text);
           }
         }
       : undefined,
     onResponseChunk:
-      options.onResponseChunk || (useTool && options.onStream)
+      options.onResponseChunk ||
+      (decodeIncrementally && useTool && options.onStream)
         ? (chunk) => {
             let content = "";
-            if (useTool && textContract) {
+            if (decodeIncrementally && textContract && useTool) {
               for (const delta of chunk.toolCallDeltas ?? []) {
                 if (toolIndex !== undefined && toolIndex !== delta.index)
                   throw invalidResult();
@@ -268,7 +272,7 @@ export function prepareResultContract(
                   content += frames.push(pendingArguments);
                 pendingArguments = "";
               }
-            } else if (textContract && chunk.content) {
+            } else if (decodeIncrementally && textContract && chunk.content) {
               content = frames.push(chunk.content);
             }
             options.onResponseChunk?.({
@@ -314,22 +318,31 @@ export function prepareResultContract(
         throw invalidResult("LLM_RESULT_FILTERED");
       if (response.finishReason === "incomplete")
         throw invalidResult("LLM_RESULT_INCOMPLETE");
-      let raw: string;
-      if (useTool) {
-        const calls = response.toolCalls ?? [];
-        if (!calls.length && !response.content.trim())
-          throw invalidResult("LLM_RESULT_EMPTY");
-        if (calls.length !== 1 || calls[0].function.name !== toolName)
-          throw invalidResult();
-        raw = calls[0].function.arguments;
-      } else {
-        if (response.toolCalls?.length) throw invalidResult();
-        raw = response.content;
-      }
-      if (!raw.trim()) throw invalidResult("LLM_RESULT_EMPTY");
+      const calls = response.toolCalls ?? [];
+      if (
+        calls.length &&
+        (!useTool || calls.length !== 1 || calls[0].function.name !== toolName)
+      )
+        throw invalidResult();
+      const raw = useTool
+        ? (calls[0]?.function.arguments ?? "")
+        : response.content;
+      const missingResultCode =
+        useTool && !calls.length && response.content.trim()
+          ? "LLM_RESULT_INVALID"
+          : "LLM_RESULT_EMPTY";
       let text: string;
-      if (textContract) text = parseTextResult(raw, textContract);
-      else {
+      if (textContract) {
+        try {
+          if (!raw.trim()) throw invalidResult(missingResultCode);
+          text = parseTextResult(raw, textContract);
+        } catch (error) {
+          const recovered = textContract.recoverText?.(response);
+          if (!recovered) throw error;
+          text = recovered;
+        }
+      } else {
+        if (!raw.trim()) throw invalidResult(missingResultCode);
         try {
           const value: unknown = JSON.parse(
             raw.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, "$1")

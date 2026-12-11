@@ -67,7 +67,13 @@
       </div>
 
       <div class="repo-actions">
-        <el-tooltip content="仓库概览仪表盘" placement="bottom">
+        <el-tooltip
+          content="仓库概览仪表盘"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-overview"
             circle
@@ -77,7 +83,13 @@
             <Gauge :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="在系统终端中打开" placement="bottom">
+        <el-tooltip
+          content="在系统终端中打开"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-terminal"
             circle
@@ -87,7 +99,13 @@
             <Terminal :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="拉取远程更改" placement="bottom">
+        <el-tooltip
+          content="拉取远程更改"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-pull"
             circle
@@ -98,7 +116,13 @@
             <ArrowDown v-if="!isPulling" :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="推送本地提交" placement="bottom">
+        <el-tooltip
+          content="推送本地提交"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-push"
             circle
@@ -109,7 +133,13 @@
             <ArrowUp v-if="!isPushing" :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="刷新状态" placement="bottom">
+        <el-tooltip
+          content="刷新状态"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-refresh"
             circle
@@ -120,7 +150,13 @@
             <RefreshCw v-if="!isRefreshing" :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="打开仓库所在目录" placement="bottom">
+        <el-tooltip
+          content="打开仓库所在目录"
+          placement="bottom"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             class="action-btn-reveal"
             circle
@@ -220,6 +256,9 @@
       <el-tooltip
         :content="isRightSidebarExpanded ? '收起历史与统计' : '展开历史与统计'"
         placement="bottom"
+        :show-after="500"
+        :hide-after="0"
+        :enterable="false"
       >
         <el-button
           circle

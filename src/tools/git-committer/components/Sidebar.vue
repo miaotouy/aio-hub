@@ -20,7 +20,13 @@
     <div class="commit-panel">
       <div class="ai-model-row">
         <LlmModelSelector v-model="defaultModel" class="model-selector" />
-        <el-tooltip content="编辑仓库 AI 提示词" placement="top">
+        <el-tooltip
+          content="编辑仓库 AI 提示词"
+          placement="top"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             circle
             size="small"
@@ -30,7 +36,13 @@
             <MessageSquareText :size="14" />
           </el-button>
         </el-tooltip>
-        <el-tooltip content="展开编辑提交信息" placement="top">
+        <el-tooltip
+          content="展开编辑提交信息"
+          placement="top"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
+        >
           <el-button
             circle
             size="small"
@@ -44,6 +56,9 @@
         <el-tooltip
           :content="isGenerating ? '中止生成' : 'AI 生成提交信息'"
           placement="top"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
         >
           <el-button
             type="primary"

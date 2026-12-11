@@ -32,6 +32,9 @@
         <el-tooltip
           :content="isPinned ? '取消固定仓库栏' : '固定仓库栏'"
           placement="right"
+          :show-after="500"
+          :hide-after="0"
+          :enterable="false"
         >
           <el-button
             circle
@@ -46,7 +49,13 @@
           >代码仓库</span
         >
         <div v-if="isPinned || isHovered || isManaging" class="header-actions">
-          <el-tooltip content="添加仓库" placement="bottom">
+          <el-tooltip
+            content="添加仓库"
+            placement="bottom"
+            :show-after="500"
+            :hide-after="0"
+            :enterable="false"
+          >
             <el-button circle size="small" @click.stop="selectScanFolders">
               <Plus :size="14" />
             </el-button>
@@ -54,6 +63,9 @@
           <el-tooltip
             :content="isManaging ? '完成管理' : '管理仓库'"
             placement="bottom"
+            :show-after="500"
+            :hide-after="0"
+            :enterable="false"
           >
             <el-button
               circle

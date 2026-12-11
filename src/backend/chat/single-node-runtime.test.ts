@@ -1031,7 +1031,7 @@ it("retries a reply from its saved system checkpoint when compaction reaches the
   );
 });
 
-it("generates an internal handoff with the current native prefix and continues the same owner", async () => {
+it("builds an automatic handoff from the native prefix and saves it alongside the current reply", async () => {
   const { backend, output, invoke } = await prepareCompactionFixture(
     "native",
     true
@@ -1062,12 +1062,20 @@ it("generates an internal handoff with the current native prefix and continues t
         },
         "tool_calls"
       );
-    } else
+    } else {
+      await vi.waitFor(() =>
+        expect(
+          runtime.chatMaintenance!.getAutomaticCompressions("session")
+        ).toEqual(
+          expect.arrayContaining([expect.objectContaining({ phase: "ready" })])
+        )
+      );
       yield frame(
         "done",
-        { content: "Finished after automatic handoff" },
+        { content: "Finished with the tool result" },
         "stop"
       );
+    }
     yield "data: [DONE]\n\n";
   };
   const { owner, executor, pipeline } = await scope();
@@ -1086,8 +1094,9 @@ it("generates an internal handoff with the current native prefix and continues t
   );
   expect(result.status, String(result.error)).toBe("complete");
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect(requests).toHaveLength(3);
-  const bodies = requests.map(
+  const summaries = requests.filter(isSummaryRequest);
+  expect(summaries).toHaveLength(1);
+  const [initial, summary] = [requests[0], summaries[0]].map(
     (request) =>
       (
         request.body as {
@@ -1096,23 +1105,22 @@ it("generates an internal handoff with the current native prefix and continues t
         }
       ).value
   );
-  expect(bodies[1].tool_choice).toBe(bodies[0].tool_choice);
-  expect(bodies[1].tools).toEqual(bodies[0].tools);
-  expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(
-    bodies[0].messages
+  expect(summary.tool_choice).toBe(initial.tool_choice);
+  expect(summary.tools).toEqual(initial.tools);
+  expect(summary.messages.slice(0, initial.messages.length)).toEqual(
+    initial.messages
   );
-  expect(JSON.stringify(bodies[1].messages)).toContain(output);
-  expect(JSON.stringify(bodies[2].messages)).toContain("Automatic handoff");
-  expect(JSON.stringify(bodies[2].messages)).not.toContain(output);
+  expect(JSON.stringify(summary.messages)).toContain(output);
   const saved = (await backend.sessions.get("session"))!.detail;
-  expect(
-    Object.values(saved.nodes).filter((node) => node.role === "assistant")
-  ).toHaveLength(2);
-  expect(
-    Object.values(saved.nodes).filter(
-      (node) => node.metadata?.isCompressionNode
-    )
-  ).toHaveLength(1);
+  const [checkpoint, ...otherCheckpoints] = Object.values(saved.nodes).filter(
+    (node) => node.metadata?.isCompressionNode
+  );
+  expect(otherCheckpoints).toHaveLength(0);
+  expect(getMessageText(checkpoint)).toContain("Automatic handoff");
+  expect(saved.nodes[result.nodeId].parentId).toBe(checkpoint.id);
+  expect(getMessageText(saved.nodes[result.nodeId])).toBe(
+    "Finished with the tool result"
+  );
   const compression =
     runtime.chatMaintenance!.getAutomaticCompressions("session")[0];
   expect(compression).toMatchObject({
@@ -6322,6 +6330,7 @@ it("cancels a combined pending reply as one task while retaining all accepted us
   try {
     const parent = await generations.submit(await generationCommand());
     await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     const first = await generations.submit(
       await generationCommand({
         mode: "send",

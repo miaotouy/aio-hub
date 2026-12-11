@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SessionRepository } from "../../../src/backend/chat/repository";
+import { getMessageText } from "../../../src/shared/chat/content";
+import type { ChatMessageNode } from "../../../src/shared/chat/types/message";
 import { anonymizeSession, inspectSession, type MemoryCorpus } from "./corpus";
 import { writeMemoryFixture, EMPTY_SESSION_ID } from "./fixture";
 import { appearanceMatrix } from "./matrix";
@@ -36,6 +38,14 @@ const sourceSession = () => ({
     },
   },
 });
+function readableNodes(nodes: Record<string, ChatMessageNode>) {
+  return Object.fromEntries(
+    Object.entries(nodes).map(([id, node]) => [
+      id,
+      { ...node, content: getMessageText(node) },
+    ])
+  );
+}
 // Isolated fixtures must keep selected identities, empty-state contract and real index scale.
 it("seeds a complete isolated library accepted by the backend repository and materializes unique image files rather than broken references", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aio-memory-test-"));
@@ -75,7 +85,7 @@ it("seeds a complete isolated library accepted by the backend repository and mat
     const migrated = await repository.get("sample");
     expect(migrated?.detail.rootNodeId).toBe(copy.rootNodeId);
     expect(migrated?.detail.activeLeafId).toBe(copy.activeLeafId);
-    expect(migrated?.detail.nodes).toEqual(copy.nodes);
+    expect(readableNodes(migrated!.detail.nodes)).toEqual(copy.nodes);
     expect((await repository.list()).sessions).toHaveLength(30);
     const empty = JSON.parse(
       fs.readFileSync(
@@ -84,7 +94,7 @@ it("seeds a complete isolated library accepted by the backend repository and mat
       )
     );
     const emptySnapshot = await repository.get(EMPTY_SESSION_ID);
-    expect(emptySnapshot?.detail.nodes).toEqual(empty.nodes);
+    expect(readableNodes(emptySnapshot!.detail.nodes)).toEqual(empty.nodes);
     expect((await repository.list()).legacySelection).toBe(EMPTY_SESSION_ID);
     const user = Object.values(copy.nodes).find(
       (n: any) => n.role === "user"
@@ -110,7 +120,7 @@ it("seeds a complete isolated library accepted by the backend repository and mat
         (await reopened.get("memory-library-29"))?.detail.nodes[
           "memory-library-29-root"
         ].content
-      ).toBe("");
+      ).toEqual([]);
       expect((await reopened.get("sample"))?.detail.nodes).toEqual(
         migrated?.detail.nodes
       );

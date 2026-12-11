@@ -57,7 +57,7 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
       bubbleLayout: { mode: "card", continuous: true, assistantAlign: "right" },
       inputToolbar: {
         pinnedActionIds: ["search", "agent-parameters"],
-        statusIds: [],
+        statusIds: ["thinking-control"],
       },
     },
   });
@@ -68,10 +68,12 @@ it("preserves saved execution settings, layouts, plugin data and unknown legacy 
     settings: before.settings,
   };
   command.settings.worldbookIds = ["book"];
+  command.settings.uiPreferences.inputToolbar.statusIds = [];
   const receipt = await repository.save(command);
   const reopened = await store().read();
   expect(reopened.revision).toBe(receipt.revision);
   expect(reopened.legacy).toBeUndefined();
+  expect(reopened.settings.uiPreferences.inputToolbar.statusIds).toEqual([]);
   expect(await new ChatContextConfiguration(root).loadSettings()).toEqual(
     (await repository.read()).settings
   );

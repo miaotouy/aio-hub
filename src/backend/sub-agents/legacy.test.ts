@@ -185,6 +185,9 @@ it("recovers a pruned conversation handle from a valid snapshot and reports miss
     conversationId: "old-conversation",
     agentId: "child",
     sessionId: "child-session",
+    parentSessionId: "parent-session",
+    title: "子会话",
+    defaultName: "子智能体：Worker",
     createdAt: at,
     lastUsedAt: at,
   });

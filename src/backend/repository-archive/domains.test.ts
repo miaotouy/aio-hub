@@ -782,11 +782,11 @@ it.each([false, true])(
             name: row.name,
             rows: db
               .prepare(
-                'SELECT * FROM "' +
-                  String(row.name).replace(/"/g, '""') +
-                  '" ORDER BY rowid'
+                'SELECT * FROM "' + String(row.name).replace(/"/g, '""') + '"'
               )
-              .all(),
+              .all()
+              .map((record) => JSON.stringify(record))
+              .sort(),
           }));
       } finally {
         db.close();

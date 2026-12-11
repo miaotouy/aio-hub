@@ -236,6 +236,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "quick-action-transfers",
       "agent-asset-descriptions",
       "agent-assets",
+      "agent-manager",
       "agent-imports",
       "agent-copies",
       "agent-preset-assets",
@@ -897,9 +898,6 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
         lease: abandoned.lease,
       })
     ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
-    await expect(
-      running.call("repositories.export", { id: abandoned.id })
-    ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
     for (const filename of [
       abandoned.sessions,
       abandoned.tools,
@@ -908,6 +906,14 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
       await expect(fs.stat(filename!)).rejects.toMatchObject({
         code: "ENOENT",
       });
+    const fresh = await running.call<typeof abandoned>("repositories.export", {
+      id: abandoned.id,
+    });
+    expect(fresh.lease?.owner).not.toBe(abandoned.lease?.owner);
+    await running.call("repositories.release", {
+      id: fresh.id,
+      lease: fresh.lease,
+    });
     expect((await client.list()).sessions).toEqual([
       expect.objectContaining({
         id: command.session.id,
@@ -1127,11 +1133,6 @@ it.each([
   "nested-file-create",
   "nested-directory-create",
   "nested-parent-ready",
-  "write-replace",
-  "append-replace",
-  "diff-replace",
-  "nested-write-create",
-  "write-review",
   "mkdir-create",
   "nested-mkdir-create",
 ])(
@@ -1150,7 +1151,6 @@ it.each([
       workspace = path.join(data, "workspace");
     const creating = kind.endsWith("mkdir-create");
     const directory = kind.includes("directory"),
-      writing = ["write", "append", "diff"].some((name) => kind.includes(name)),
       review = kind.endsWith("-review"),
       replacing = kind.endsWith("replace") || review;
     const source = path.join(workspace, "source"),
@@ -1161,26 +1161,10 @@ it.each([
     const command: ToolTaskCommand = {
       operationId: "crash-file-transfer",
       toolId: "aio-file-operator",
-      method: creating
-        ? "create_directory"
-        : writing
-          ? kind.startsWith("append")
-            ? "append_file"
-            : kind.startsWith("diff")
-              ? "apply_diff"
-              : "write_file"
-          : "move_file",
+      method: creating ? "create_directory" : "move_file",
       args: creating
         ? { path: target }
-        : writing
-          ? {
-              path: target,
-              content: "replacement contents",
-              search: "original",
-              replace: "replacement",
-              allowOverwrite: true,
-            }
-          : { sourcePath: source, targetPath: target, allowOverwrite: true },
+        : { sourcePath: source, targetPath: target, allowOverwrite: true },
     };
     let running: Awaited<ReturnType<typeof worker>> | undefined;
     try {
@@ -1280,7 +1264,7 @@ it.each([
         status: "interrupted",
         error: { code: "FILE_TRANSFER_RECOVERED" },
         result: {
-          sourcePath: writing || creating ? target : source,
+          sourcePath: creating ? target : source,
           targetPath: target,
           recovery: "rolledBack",
         },

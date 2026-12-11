@@ -66,7 +66,8 @@ describeDeterministic("Knowledge cross-tool smoke", () => {
     );
     await nameInput.setValue("E2E Knowledge Agent");
 
-    await $('[data-tab-id="personality"]').click();
+    await $('[data-workspace-id="model"]').click();
+    await $('[data-section-id="model.generation"]').click();
     const modelSelector = await $('[data-testid="agent-model-selector"]');
     await modelSelector.waitForDisplayed();
     const selectTrigger = await modelSelector.$(".el-select__wrapper");
@@ -80,7 +81,8 @@ describeDeterministic("Knowledge cross-tool smoke", () => {
     await chatModel.click();
     await chatModel.waitForDisplayed({ reverse: true, timeout: 10_000 });
 
-    await $('[data-tab-id="knowledge"]').click();
+    await $('[data-workspace-id="memory"]').click();
+    await $('[data-section-id="memory.knowledge"]').click();
 
     const enabled = await $('[data-testid="agent-knowledge-enabled"]');
     await enabled.click();
@@ -113,7 +115,8 @@ describeDeterministic("Knowledge cross-tool smoke", () => {
 
     await agentCard.$('[data-testid="agent-manager-edit"]').click();
     await $('[data-testid="agent-editor"]').waitForDisplayed();
-    await $('[data-tab-id="knowledge"]').click();
+    await $('[data-workspace-id="memory"]').click();
+    await $('[data-section-id="memory.knowledge"]').click();
 
     for (const selector of [
       '[data-testid="agent-knowledge-enabled"]',

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -81,7 +82,9 @@ const isStreamingEnabled = computed(() => {
 
 const inputStore = useMessageInputStore();
 // 计算当前分支是否正在生成
-const isCurrentBranchGenerating = computed(() => !!chatStore.currentBranchGenerationNodeId);
+const isCurrentBranchGenerating = computed(
+  () => !!chatStore.currentBranchGenerationNodeId
+);
 
 // 切换流式输出模式
 const toggleStreaming = () => {
@@ -128,7 +131,7 @@ interface Emits {
   ): void;
   (e: "select-continuation-model"): void;
   (e: "clear-continuation-model"): void;
-  (e: "open-agent-settings", tab?: string): void;
+  (e: "open-agent-settings", location?: AgentEditorLocation): void;
   (e: "toggle-search"): void;
 }
 
@@ -372,8 +375,8 @@ const toggleExpand = () => {
   isExpanded.value = !isExpanded.value;
 };
 
-const handleOpenAgentSettings = (tab?: string) => {
-  emit("open-agent-settings", tab);
+const handleOpenAgentSettings = (location?: AgentEditorLocation) => {
+  emit("open-agent-settings", location);
 };
 
 // 计算 placeholder 文本
@@ -500,9 +503,16 @@ provideChatContext({
 });
 
 // A detached input owns its own window view; discover already accepted queue items on mount/switch.
-watch(() => props.isDetached && chatStore.currentSessionId, (id) => {
-  if (id) void chatStore.observeInputQueue(id).catch(error => logger.warn("待发送消息暂未同步",error));
-}, { immediate:true });
+watch(
+  () => props.isDetached && chatStore.currentSessionId,
+  (id) => {
+    if (id)
+      void chatStore
+        .observeInputQueue(id)
+        .catch((error) => logger.warn("待发送消息暂未同步", error));
+  },
+  { immediate: true }
+);
 
 // 初始加载
 onMounted(async () => {

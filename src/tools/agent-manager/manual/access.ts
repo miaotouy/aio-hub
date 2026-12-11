@@ -7,7 +7,7 @@ const section = (name: string) =>
 export const skills = group(
   "skill-access",
   "技能绑定与维护权限",
-  "在编辑器左侧选择「技能」。",
+  "在编辑器选择「能力与执行 → 技能」。",
   [
     action(
       "skill-access.refresh",
@@ -23,7 +23,7 @@ export const skills = group(
       "明确选择该智能体可以使用的技能；当前不可用的旧绑定可点击「移除」。",
       {
         condition:
-          "先在技能管理安装并启用技能，再在「工具调用」启用工具调用和 Skill 系统工具。",
+          "先在技能管理安装并启用技能，再在「能力与执行 → 工具与方法」启用工具调用和 Skill 系统工具。",
       }
     ),
     action(
@@ -59,7 +59,7 @@ export const skills = group(
 export const knowledge = group(
   "knowledge-access",
   "知识资料访问权限",
-  "在编辑器左侧选择「知识库」。",
+  "在编辑器选择「知识与记忆 → 资料访问」。",
   [
     action(
       "knowledge-access.enable",
@@ -105,18 +105,18 @@ export const knowledge = group(
 export const tools = group(
   "tool-access",
   "工具调用与审批",
-  "在编辑器左侧选择「工具调用」。",
+  "在「能力与执行」中选择「工具与方法」或「执行与权限」。",
   [
     action(
       "tool-access.enable",
       "启用 AIO 工具调用",
       "打开「工具调用 (Agent)」总开关。",
-      "显示工具配置与 AI 自动审批设置。"
+      "显示工具投递、工具目录与方法配置。"
     ),
     action(
       "tool-access.execution",
       "设置工具投递与执行",
-      "在「工具配置」调整工具投递、自动批准、并行执行、最大迭代、默认调用超时与频率限制。工具自身默认时长和独立计时规则优先；进程与会话 Shell 使用本次调用的超时参数。",
+      "在「工具与方法」调整投递方式；在「执行与权限」调整自动批准、并行执行、最大迭代、默认调用超时与频率限制。工具自身默认时长和独立计时规则优先；进程与会话 Shell 使用本次调用的超时参数。",
       "控制工具目录投递和当前智能体的调用策略。",
       {
         inputs: [
@@ -152,8 +152,8 @@ export const tools = group(
     action(
       "tool-access.approval",
       "配置 AI 自动审批",
-      "切换「AI 自动审批」标签页，开启并调整当前智能体的审批策略。",
-      "设置风险阈值、意图一致性、置信度与外部来源安全防线；全局模型配置由对应入口管理。",
+      "进入「能力与执行 → 执行与权限」，开启 AI 自动审批并调整当前智能体的策略。",
+      "设置风险阈值、意图一致性、置信度与外部来源安全防线；点击「审批模型设置」打开全局弹窗，独立保存共用模型。",
       {
         inputs: [
           field("仲裁策略模式"),
@@ -163,9 +163,15 @@ export const tools = group(
         ],
         condition: "按页面提示配置用于审批的模型。",
         persistence:
-          "当前智能体策略随智能体保存；全局审批模型配置在对应界面保存。",
+          "当前智能体策略随智能体保存；全局审批模型配置在独立弹窗保存，成功后立即生效。",
       }
     ),
   ],
-  { sources: [section("ToolCallingSection")] }
+  {
+    sources: [
+      section("ToolCallingSection"),
+      section("ExecutionSection"),
+      "src/tools/tool-calling/components/ApprovalSettingsDialog.vue",
+    ],
+  }
 );

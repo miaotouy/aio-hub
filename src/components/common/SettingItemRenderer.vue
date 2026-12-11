@@ -198,7 +198,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
 import {
   ElCollapse,
   ElCollapseItem,
@@ -387,6 +387,16 @@ watch(
 if (!props.item.collapsible) {
   isComponentLoaded.value = true;
 }
+defineExpose({
+  async revealSetting() {
+    if (props.item.collapsible) {
+      activeCollapseNames.value = [props.item.collapsible.name];
+      isComponentLoaded.value = true;
+      await nextTick();
+    }
+    return props.item.id;
+  },
+});
 </script>
 
 <style scoped>

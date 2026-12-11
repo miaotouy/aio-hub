@@ -1,36 +1,21 @@
-// Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
 import {
   UserCircle,
-  Bot,
-  Zap,
-  Settings2,
+  SlidersHorizontal,
+  BookOpen,
   Wrench,
   Variable,
-  Sparkles,
-  SlidersHorizontal,
-  FileStack,
-  BookOpen,
+  Settings2,
 } from "lucide-vue-next";
-import { KnowledgeBaseIcon, RecallIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
 import type { LlmParameters } from "@/shared/chat/llm";
+import type { AgentEditorSectionId } from "@/presentation/agent-editor";
 import {
   modelParameterSearchItems,
   contextParameterSearchItems,
 } from "../parameters/parameterEditorConfig";
+import type { SettingItem } from "@/types/settings-renderer";
 
 export interface AgentEditItem {
   id: string;
@@ -38,19 +23,28 @@ export interface AgentEditItem {
   keywords: string;
   parameterKey?: keyof LlmParameters;
 }
-
-export interface AgentEditTab {
+export interface AgentEditSection {
+  id: AgentEditorSectionId;
+  label: string;
+  items: AgentEditItem[];
+}
+export interface AgentEditWorkspace {
   id: string;
   label: string;
   icon: Component;
-  items: AgentEditItem[];
 }
-
-export const agentEditTabs: AgentEditTab[] = [
+export const agentEditWorkspaces: AgentEditWorkspace[] = [
+  { id: "character", label: "角色", icon: UserCircle },
+  { id: "model", label: "模型与上下文", icon: SlidersHorizontal },
+  { id: "memory", label: "知识与记忆", icon: BookOpen },
+  { id: "abilities", label: "能力与执行", icon: Wrench },
+  { id: "scene", label: "场景状态", icon: Variable },
+  { id: "interaction", label: "交互与呈现", icon: Settings2 },
+];
+export const agentEditSections: AgentEditSection[] = [
   {
-    id: "basic",
-    label: "基础设定",
-    icon: Bot,
+    id: "character.identity",
+    label: "身份与档案",
     items: [
       { id: "name", label: "ID/名称", keywords: "name id 名称" },
       {
@@ -63,23 +57,58 @@ export const agentEditTabs: AgentEditTab[] = [
       { id: "category", label: "分类", keywords: "category 分类" },
       { id: "tags", label: "标签", keywords: "tags 标签" },
       { id: "description", label: "描述", keywords: "description 描述" },
-    ],
-  },
-  {
-    id: "personality",
-    label: "角色设定",
-    icon: UserCircle,
-    items: [
       {
         id: "userProfile",
         label: "关联用户档案",
         keywords: "user profile 用户 档案",
       },
+    ],
+  },
+  {
+    id: "character.prompts",
+    label: "提示词与开场",
+    items: [
       {
-        id: "quickActionSetIds",
-        label: "快捷操作",
-        keywords: "quick action 快捷操作",
+        id: "presetMessages",
+        label: "预设消息",
+        keywords: "preset messages 预设消息",
       },
+      {
+        id: "greetings",
+        label: "开局消息",
+        keywords: "greetings 开局 开场 greeting",
+      },
+      {
+        id: "displayPresetCount",
+        label: "显示数量",
+        keywords: "preset count 数量",
+      },
+    ],
+  },
+  {
+    id: "character.assets",
+    label: "角色资产",
+    items: [
+      { id: "assets", label: "资产管理", keywords: "assets 资产 图片 音频" },
+    ],
+  },
+  {
+    id: "model.generation",
+    label: "模型与生成",
+    items: [
+      { id: "model", label: "模型", keywords: "model 模型 渠道" },
+      ...modelParameterSearchItems,
+    ],
+  },
+  {
+    id: "model.context",
+    label: "上下文处理",
+    items: [...contextParameterSearchItems],
+  },
+  {
+    id: "memory.worldbooks",
+    label: "世界书",
+    items: [
       { id: "worldbook", label: "关联世界书", keywords: "worldbook 世界书" },
       {
         id: "wbDisableRecursion",
@@ -91,103 +120,78 @@ export const agentEditTabs: AgentEditTab[] = [
         label: "默认扫描深度",
         keywords: "worldbook depth 深度",
       },
-      {
-        id: "displayPresetCount",
-        label: "显示数量",
-        keywords: "preset count 数量",
-      },
-      {
-        id: "presetMessages",
-        label: "预设消息",
-        keywords: "preset messages 预设消息",
-      },
     ],
   },
   {
-    id: "model",
-    label: "模型参数",
-    icon: SlidersHorizontal,
-    items: [
-      { id: "model", label: "模型", keywords: "model 模型 渠道" },
-      ...modelParameterSearchItems,
-    ],
-  },
-  {
-    id: "context",
-    label: "上下文",
-    icon: FileStack,
-    items: contextParameterSearchItems,
-  },
-  {
-    id: "capabilities",
-    label: "功能扩展",
-    icon: Zap,
-    items: [
-      { id: "assets", label: "资产管理", keywords: "assets 资产 图片 音频" },
-      {
-        id: "virtualTime",
-        label: "虚拟时间线",
-        keywords: "virtual time 虚拟时间",
-      },
-      {
-        id: "subAgent",
-        label: "子智能体调用",
-        keywords: "sub agent sub-agent 协作 后台调用",
-      },
-    ],
-  },
-  {
-    id: "variables",
-    label: "会话变量",
-    icon: Variable,
+    id: "memory.knowledge",
+    label: "资料访问",
     items: [
       {
-        id: "sessionVariables",
-        label: "变量定义",
-        keywords: "session variable 会话 变量",
+        id: "knowledge",
+        label: "Knowledge 资料访问权限",
+        keywords: "knowledge 知识库 资料 搜索 阅读 研究",
       },
     ],
   },
   {
-    id: "recall",
-    label: "思绪",
-    icon: RecallIcon,
+    id: "memory.recall",
+    label: "思绪与记忆",
     items: [
       {
         id: "recall",
         label: "思绪设置",
         keywords: "recall 思绪 召回 记忆",
       },
-    ],
-  },
-  {
-    id: "knowledge",
-    label: "知识库",
-    icon: KnowledgeBaseIcon,
-    items: [
       {
-        id: "knowledgeBase",
-        label: "Knowledge 资料访问权限",
-        keywords: "knowledge access 资料库 权限 搜索 阅读 研究",
+        id: "recallDefaultPreset",
+        label: "默认召回配置",
+        keywords: "recall preset 思绪 召回 预设",
+      },
+      {
+        id: "recallDefaultLimit",
+        label: "召回上限",
+        keywords: "recall limit 思绪 召回 上限",
+      },
+      {
+        id: "recallDefaultMinScore",
+        label: "最低分数阈值",
+        keywords: "recall score 思绪 分数 阈值 截断",
+      },
+      {
+        id: "recallMaxChars",
+        label: "召回字数上限",
+        keywords: "recall char 思绪 字数",
+      },
+      {
+        id: "recallGateScanDepth",
+        label: "门控扫描深度",
+        keywords: "recall gate 思绪 深度",
+      },
+      {
+        id: "recallEnableCache",
+        label: "启用检索缓存",
+        keywords: "recall cache 思绪 缓存",
+      },
+      {
+        id: "recallResultTemplate",
+        label: "结果模板",
+        keywords: "recall template 思绪 模板",
+      },
+      {
+        id: "recallEmptyText",
+        label: "空结果提示",
+        keywords: "recall empty 思绪 提示",
+      },
+      {
+        id: "recallPreview",
+        label: "召回能力预览",
+        keywords: "recall preview 召回 预览 能力",
       },
     ],
   },
   {
-    id: "skills",
-    label: "技能",
-    icon: BookOpen,
-    items: [
-      {
-        id: "skillAccess",
-        label: "技能绑定",
-        keywords: "skill 技能 绑定 脚本",
-      },
-    ],
-  },
-  {
-    id: "tool-calling",
-    label: "工具调用",
-    icon: Wrench,
+    id: "abilities.tools",
+    label: "工具与方法",
     items: [
       {
         id: "toolCalling",
@@ -197,9 +201,64 @@ export const agentEditTabs: AgentEditTab[] = [
     ],
   },
   {
-    id: "environment-enhancement",
-    label: "环境增强",
-    icon: Sparkles,
+    id: "abilities.execution",
+    label: "执行与权限",
+    items: [
+      {
+        id: "execution.mode",
+        label: "自动批准",
+        keywords: "auto approve 自动批准",
+      },
+      {
+        id: "execution.parallel",
+        label: "并行执行",
+        keywords: "parallel 并行",
+      },
+      {
+        id: "execution.iterations",
+        label: "最大迭代",
+        keywords: "iterations 迭代 轮次",
+      },
+      { id: "execution.timeout", label: "执行超时", keywords: "timeout 超时" },
+      { id: "execution.rate", label: "频率限制", keywords: "rate 频率 限速" },
+      {
+        id: "execution.rateEnabled",
+        label: "结束时限速",
+        keywords: "rate 限速",
+      },
+      { id: "approveAll", label: "全部通过", keywords: "approve all 全部通过" },
+      {
+        id: "decisionArbitration",
+        label: "AI 自动审批策略",
+        keywords: "approval 仲裁 审批 JEV 阈值 模式 外部来源",
+      },
+    ],
+  },
+  {
+    id: "abilities.skills",
+    label: "技能",
+    items: [
+      {
+        id: "skillAccess",
+        label: "技能绑定",
+        keywords: "skill 技能 绑定 脚本",
+      },
+    ],
+  },
+  {
+    id: "abilities.delegation",
+    label: "子智能体",
+    items: [
+      {
+        id: "subAgent",
+        label: "子智能体调用",
+        keywords: "sub agent sub-agent 协作 后台调用",
+      },
+    ],
+  },
+  {
+    id: "abilities.perception",
+    label: "环境感知",
     items: [
       {
         id: "environmentEnhancement",
@@ -209,15 +268,47 @@ export const agentEditTabs: AgentEditTab[] = [
     ],
   },
   {
-    id: "output",
-    label: "输出与显示",
-    icon: Settings2,
+    id: "scene.variables",
+    label: "会话变量",
     items: [
+      {
+        id: "sessionVariables",
+        label: "变量定义",
+        keywords: "session variable 会话 变量",
+      },
+    ],
+  },
+  {
+    id: "scene.timeline",
+    label: "虚拟时间",
+    items: [
+      {
+        id: "virtualTime",
+        label: "虚拟时间线",
+        keywords: "virtual time 虚拟时间",
+      },
+    ],
+  },
+  {
+    id: "interaction.actions",
+    label: "输入与操作",
+    items: [
+      {
+        id: "quickActionSetIds",
+        label: "快捷操作",
+        keywords: "quick action 快捷操作",
+      },
       {
         id: "sendButtonCreateBranch",
         label: "分支发送模式",
         keywords: "branch rpg interaction 分支 交互",
       },
+    ],
+  },
+  {
+    id: "interaction.rendering",
+    label: "回复呈现",
+    items: [
       {
         id: "defaultToolCallCollapsed",
         label: "工具调用折叠",
@@ -248,6 +339,12 @@ export const agentEditTabs: AgentEditTab[] = [
         label: "回复样式自定义",
         keywords: "style markdown css 样式 渲染",
       },
+    ],
+  },
+  {
+    id: "interaction.visual",
+    label: "视觉化输出",
+    items: [
       {
         id: "visualGuideline",
         label: "视觉化输出指南",
@@ -256,3 +353,18 @@ export const agentEditTabs: AgentEditTab[] = [
     ],
   },
 ];
+
+/** Renderer fields and search share labels and keywords without loading the section editors. */
+export function withAgentSettingMetadata(
+  sectionId: AgentEditorSectionId,
+  items: (Omit<SettingItem, "label" | "keywords"> &
+    Partial<Pick<SettingItem, "label" | "keywords">>)[]
+): SettingItem[] {
+  const metadata = agentEditSections.find(
+    (section) => section.id === sectionId
+  )!.items;
+  return items.map((item) => {
+    const entry = metadata.find((entry) => entry.id === item.id)!;
+    return { ...entry, ...item };
+  });
+}

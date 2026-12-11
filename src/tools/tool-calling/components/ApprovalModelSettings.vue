@@ -122,6 +122,24 @@ const handleSaveDecisionChannel = async () => {
   if (await editor.flush()) customMessage.success("审批模型配置已保存");
 };
 defineExpose({
+  async canClose() {
+    if (isDecisionChannelSaving.value || hasPendingSave.value) return false;
+    if (!dirty.value) return true;
+    try {
+      await ElMessageBox.confirm(
+        "关闭会放弃尚未保存的审批模型修改。",
+        "放弃修改",
+        {
+          confirmButtonText: "放弃修改",
+          cancelButtonText: "继续编辑",
+          lockScroll: false,
+        }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  },
   async flushSettings() {
     if (!dirty.value && !hasPendingSave.value && !isDecisionChannelSaving.value)
       return true;
@@ -160,10 +178,8 @@ onBeforeUnmount(() => editor.stop());
     class="approval-model-settings"
     data-testid="approval-model-settings"
   >
-    <h4 class="approval-model-title">审批模型（全局）</h4>
     <p class="form-hint">
-      所有启用 AI
-      自动审批的智能体共用此配置。可随智能体设置一起保存，保存后立即生效。
+      所有启用 AI 自动审批的智能体共用此配置，保存后立即生效。
     </p>
     <el-form label-position="top" size="small" :disabled="isEditingDisabled">
       <el-form-item label="审批模型类型">
@@ -269,13 +285,6 @@ onBeforeUnmount(() => editor.stop());
   margin: 12px 0;
   padding-bottom: 4px;
   border-bottom: var(--border-width) solid var(--border-color);
-}
-
-.approval-model-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 
 .approval-save-status {

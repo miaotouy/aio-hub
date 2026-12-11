@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { computed, inject, ref, type Ref } from "vue";
+import { useAgentEditorNavigation } from "../navigation";
+import { computed, inject, ref } from "vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 import { toolCatalog } from "@/services/tool-catalog";
@@ -33,13 +34,13 @@ import {
   CONTEXT_PARAMETER_GROUPS,
 } from "../../parameters/parameterEditorConfig";
 
-const props = defineProps<{ page: "model" | "context" }>();
+const props = defineProps<{ page: "model.generation" | "model.context" }>();
 const editForm = inject<
   Pick<ChatAgent, "profileId" | "modelId" | "parameters" | "toolCallConfig"> & {
     modelCombo: string;
   }
 >("agent-edit-form")!;
-const activeTab = inject<Ref<string>>("active-tab");
+const { navigateTo } = useAgentEditorNavigation();
 const { enabledProfiles } = useLlmProfiles();
 const vcp = useVcpStore();
 const compactionStatus = computed(() => {
@@ -90,7 +91,7 @@ defineExpose({
 <template>
   <div class="model-config-section">
     <el-form-item
-      v-if="props.page === 'model'"
+      v-if="props.page === 'model.generation'"
       label="模型"
       data-setting-id="model"
     >
@@ -111,7 +112,7 @@ defineExpose({
       v-model="editForm.parameters"
       presentation="settings"
       :groups="
-        props.page === 'model'
+        props.page === 'model.generation'
           ? MODEL_PARAMETER_GROUPS
           : CONTEXT_PARAMETER_GROUPS
       "
@@ -122,7 +123,7 @@ defineExpose({
       :supported-features="currentModel?.supportedFeatures"
       :context-length-limit="contextLengthLimit"
       :compaction-status="compactionStatus"
-      @open-tool-settings="activeTab && (activeTab = 'tool-calling')"
+      @open-tool-settings="navigateTo({ sectionId: 'abilities.tools' })"
     />
   </div>
 </template>

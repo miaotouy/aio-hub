@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   warning: vi.fn(),
   error: vi.fn(),
   save: vi.fn(),
-  flushSettings: vi.fn(),
   confirm: vi.fn(),
   reload: vi.fn(),
   updates: {} as Record<string, "updated" | "deleted">,
@@ -55,7 +54,6 @@ vi.mock("../../agent-editor/AgentEditor.vue", () => ({
   default: {
     name: "AgentEditor",
     props: ["modelValue"],
-    methods: { flushSettings: mocks.flushSettings },
     template: `<div>
     <input data-field="name" v-model="modelValue.name" />
     <input data-field="temperature" type="number" v-model.number="modelValue.parameters.temperature" />
@@ -133,7 +131,6 @@ describe("agent configuration draft persistence", () => {
       (key) => delete mocks.generations[key]
     );
     mocks.save.mockResolvedValue(undefined);
-    mocks.flushSettings.mockResolvedValue(true);
   });
 
   it("discards an unsaved nested draft, then saves and reloads parameters and output options", async () => {
@@ -201,38 +198,6 @@ describe("agent configuration draft persistence", () => {
     expect(saved.parameters?.temperature).toBe(0.6);
     expect(initialData.parameters?.temperature).toBe(0.2);
     expect(saved.parameters?.custom).toEqual(initialData.parameters?.custom);
-    wrapper.unmount();
-  });
-
-  it("waits for approval settings before saving and keeps the draft open on failure", async () => {
-    let finish!: (saved: boolean) => void;
-    mocks.flushSettings.mockImplementationOnce(
-      () => new Promise<boolean>((resolve) => (finish = resolve))
-    );
-    const wrapper = openDialog();
-    await flushPromises();
-    await wrapper.get("[data-field=temperature]").setValue("0.85");
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    await flushPromises();
-    expect(mocks.save).not.toHaveBeenCalled();
-    expect(wrapper.emitted("update:visible")).toBeUndefined();
-    finish(false);
-    await flushPromises();
-    expect(mocks.save).not.toHaveBeenCalled();
-    expect(wrapper.emitted("update:visible")).toBeUndefined();
-    expect(
-      (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
-        .value
-    ).toBe("0.85");
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    await flushPromises();
-    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        parameters: expect.objectContaining({ temperature: 0.85 }),
-      }),
-      expect.objectContaining({ agentId: "agent-a" })
-    );
-    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
     wrapper.unmount();
   });
 

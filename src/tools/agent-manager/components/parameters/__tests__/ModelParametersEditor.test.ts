@@ -1,3 +1,4 @@
+import { agentEditorNavigationKey } from "../../agent-editor/navigation";
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive, ref, type ComponentPublicInstance } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,11 +97,17 @@ function form(parameters: LlmParameters) {
 }
 function section(
   draft: ReturnType<typeof form>,
-  page: "model" | "context" = "model"
+  page: "model.generation" | "model.context" = "model.generation"
 ) {
   const wrapper = mount(ModelConfigSection, {
     props: { page },
-    global: { provide: { "agent-edit-form": draft }, stubs },
+    global: {
+      provide: {
+        "agent-edit-form": draft,
+        [agentEditorNavigationKey as symbol]: { navigateTo: vi.fn() },
+      },
+      stubs,
+    },
   });
   wrappers.push(wrapper);
   return wrapper;
@@ -242,7 +249,7 @@ describe("shared agent parameter editing", () => {
     });
     const wrapper = section(draft);
     await wrapper.get("[data-parameter=temperature]").setValue("0.9");
-    await wrapper.setProps({ page: "context" });
+    await wrapper.setProps({ page: "model.context" });
     const compression = wrapper.getComponent(CompressionPanel);
     compression.vm.$emit("update:modelValue", {
       ...compression.props("modelValue"),
@@ -251,7 +258,7 @@ describe("shared agent parameter editing", () => {
       summaryModel: { profileId: "profile", modelId: "effort-model" },
     });
     await flushPromises();
-    await wrapper.setProps({ page: "model" });
+    await wrapper.setProps({ page: "model.generation" });
     expect(draft.parameters).toMatchObject({
       temperature: 0.9,
       enabledParameters: ["temperature", "maxTokens"],
@@ -466,7 +473,7 @@ describe("cache optimization settings", () => {
     sidebar = openSidebar();
     expect(cacheSection(sidebar).props("expanded")).toBe(false);
 
-    const settings = section(form({}), "context");
+    const settings = section(form({}), "model.context");
     expect(cacheSection(settings).props("expanded")).toBe(true);
     await cacheSection(settings).get(".config-section-header").trigger("click");
     await settings
@@ -478,7 +485,7 @@ describe("cache optimization settings", () => {
 
   it("persists independent time windows and the opt-in flag across parameter pages", async () => {
     const draft = form({ temperature: 0.4 });
-    const wrapper = section(draft, "context");
+    const wrapper = section(draft, "model.context");
     const window = wrapper.getComponent<ComponentPublicInstance>(
       '[aria-label="预设时间宏窗口"]'
     );
@@ -492,8 +499,8 @@ describe("cache optimization settings", () => {
     );
     toggle.vm.$emit("update:modelValue", true);
     await flushPromises();
-    await wrapper.setProps({ page: "model" });
-    await wrapper.setProps({ page: "context" });
+    await wrapper.setProps({ page: "model.generation" });
+    await wrapper.setProps({ page: "model.context" });
     expect(draft.parameters.contextCacheOptimization).toEqual({
       enabled: true,
       timeWindowMinutes: 30,

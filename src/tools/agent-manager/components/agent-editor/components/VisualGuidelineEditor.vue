@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { InfoFilled, MagicStick, RefreshLeft } from "@element-plus/icons-vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { DEFAULT_VISUAL_GUIDELINE } from "@/shared/chat/visual-guideline-presets";
@@ -33,7 +33,6 @@ const emit = defineEmits<{
   (e: "update:modelValue", value?: string): void;
 }>();
 
-const activeCollapse = ref<string[]>([]);
 const isInherited = computed(() => !props.modelValue);
 
 const handleStartCustomizing = () => {
@@ -70,140 +69,74 @@ const handleResetToDefault = async () => {
     class="visual-guideline-editor-wrapper"
     data-setting-id="visualGuideline"
   >
-    <el-collapse v-model="activeCollapse" class="visual-guideline-collapse">
-      <el-collapse-item name="visual-guideline">
-        <template #title>
-          <div class="collapse-title-container">
-            <span class="title-text">视觉化输出指南</span>
-            <el-tag
-              v-if="isInherited"
-              size="small"
-              type="info"
-              effect="plain"
-              class="status-tag"
-            >
-              继承系统默认
-            </el-tag>
-            <el-tag
-              v-else
-              size="small"
-              type="warning"
-              effect="plain"
-              class="status-tag"
-            >
-              已自定义
-            </el-tag>
-          </div>
-        </template>
+    <div class="block-header">
+      <div class="block-hint">
+        配置该智能体遵循的 HTML/CSS/JS 渲染规范。在 Prompt 中使用
+        <code v-pre>{{ visual_guideline }}</code>
+        宏即可注入此内容。如果留空，系统将回退使用内置的默认规范。
+      </div>
+    </div>
 
-        <div class="block-header">
-          <div class="block-hint">
-            配置该智能体遵循的 HTML/CSS/JS 渲染规范。在 Prompt 中使用
-            <code v-pre>{{ visual_guideline }}</code>
-            宏即可注入此内容。如果留空，系统将回退使用内置的默认规范。
+    <div class="editor-content">
+      <div v-if="isInherited" class="inherited-status">
+        <div class="status-header">
+          <div class="status-info">
+            <el-icon class="info-icon"><InfoFilled /></el-icon>
+            <span>当前正在使用系统默认规范，将随 AIO Hub 更新而自动升级</span>
           </div>
+          <el-button
+            type="primary"
+            plain
+            size="small"
+            :icon="MagicStick"
+            @click="handleStartCustomizing"
+          >
+            切换使用自定义
+          </el-button>
         </div>
 
-        <div class="editor-content">
-          <div v-if="isInherited" class="inherited-status">
-            <div class="status-header">
-              <div class="status-info">
-                <el-icon class="info-icon"><InfoFilled /></el-icon>
-                <span
-                  >当前正在使用系统默认规范，将随 AIO Hub 更新而自动升级</span
-                >
-              </div>
-              <el-button
-                type="primary"
-                plain
-                size="small"
-                :icon="MagicStick"
-                @click="handleStartCustomizing"
-              >
-                切换使用自定义
-              </el-button>
-            </div>
-
-            <div class="preview-container">
-              <div class="preview-label">当前默认规范预览 (只读)</div>
-              <RichCodeEditor
-                :model-value="DEFAULT_VISUAL_GUIDELINE"
-                language="markdown"
-                read-only
-                height="400px"
-              />
-            </div>
-          </div>
-
-          <div v-else class="custom-status">
-            <div class="status-header">
-              <div class="status-info custom">
-                <el-icon class="info-icon"><MagicStick /></el-icon>
-                <span>正在使用自定义规范，系统更新将不会覆盖此内容</span>
-              </div>
-              <el-button
-                type="danger"
-                plain
-                size="small"
-                :icon="RefreshLeft"
-                @click="handleResetToDefault"
-              >
-                恢复使用系统默认规范
-              </el-button>
-            </div>
-
-            <RichCodeEditor
-              :model-value="modelValue"
-              @update:model-value="emit('update:modelValue', $event)"
-              language="markdown"
-              height="500px"
-            />
-          </div>
+        <div class="preview-container">
+          <div class="preview-label">当前默认规范预览 (只读)</div>
+          <RichCodeEditor
+            :model-value="DEFAULT_VISUAL_GUIDELINE"
+            language="markdown"
+            read-only
+            height="400px"
+          />
         </div>
-      </el-collapse-item>
-    </el-collapse>
+      </div>
+
+      <div v-else class="custom-status">
+        <div class="status-header">
+          <div class="status-info custom">
+            <el-icon class="info-icon"><MagicStick /></el-icon>
+            <span>正在使用自定义规范，系统更新将不会覆盖此内容</span>
+          </div>
+          <el-button
+            type="danger"
+            plain
+            size="small"
+            :icon="RefreshLeft"
+            @click="handleResetToDefault"
+          >
+            恢复使用系统默认规范
+          </el-button>
+        </div>
+
+        <RichCodeEditor
+          :model-value="modelValue"
+          @update:model-value="emit('update:modelValue', $event)"
+          language="markdown"
+          height="500px"
+        />
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .visual-guideline-editor-wrapper {
-  margin-top: 24px;
-  padding-top: 24px;
-  border-top: var(--border-width) solid var(--border-color);
-}
-
-.visual-guideline-collapse {
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-}
-
-.visual-guideline-collapse :deep(.el-collapse-item__header) {
-  padding: 0 16px;
-  height: 48px;
-  background-color: transparent;
-  border-bottom: var(--border-width) solid var(--border-color);
-}
-
-.visual-guideline-collapse :deep(.el-collapse-item__wrap) {
-  background-color: transparent;
-}
-
-.visual-guideline-collapse :deep(.el-collapse-item__content) {
-  padding: 16px;
-}
-
-.collapse-title-container {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.title-text {
-  font-size: 14px;
-  font-weight: 500;
+  width: 100%;
 }
 
 .block-header {

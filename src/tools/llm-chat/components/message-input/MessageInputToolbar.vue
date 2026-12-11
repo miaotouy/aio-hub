@@ -20,6 +20,7 @@ export type { InputToolbarSettings } from "../../stores/messageInputStore";
 </script>
 
 <script setup lang="ts">
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { useResizeObserver } from "@vueuse/core";
 import { ArrowUp, MoreHorizontal, LoaderCircle } from "lucide-vue-next";
@@ -115,7 +116,7 @@ const emit = defineEmits<{
   (e: "toggle-streaming"): void;
   (e: "toggle-expand"): void;
   (e: "unlock-input-height"): void;
-  (e: "open-agent-settings", tab?: string): void;
+  (e: "open-agent-settings", location?: AgentEditorLocation): void;
   (e: "toggle-search"): void;
 }>();
 
@@ -208,13 +209,13 @@ const canvasBindingInfo = computed(() => {
   }
 });
 
-const handleOpenAdvanced = (tab: string | undefined) => {
+const handleOpenAdvanced = (location: AgentEditorLocation | undefined) => {
   panel.close();
   if (props.isDetached) {
-    bus.requestAction("llm-chat:open-agent-settings", { tab });
+    bus.requestAction("llm-chat:open-agent-settings", { location });
     customMessage.info("正在主窗口中打开智能体设置...");
   } else {
-    emit("open-agent-settings", tab);
+    emit("open-agent-settings", location);
   }
 };
 

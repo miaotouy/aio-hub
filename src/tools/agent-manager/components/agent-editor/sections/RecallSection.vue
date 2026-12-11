@@ -15,15 +15,9 @@
 -->
 
 <script setup lang="ts">
-import {
-  inject,
-  computed,
-  ref,
-  onBeforeUnmount,
-  onMounted,
-  watch,
-  type Ref,
-} from "vue";
+import { withAgentSettingMetadata } from "../agentEditConfig";
+import { useAgentEditorNavigation } from "../navigation";
+import { inject, computed, ref, onBeforeUnmount, onMounted, watch } from "vue";
 import { InfoFilled, Search, Plus } from "@element-plus/icons-vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useRecallCollectionStore } from "@/tools/recall/stores/recallCollectionStore";
@@ -54,7 +48,11 @@ const recallNameMacro = "{{recall::<collection-id>}}";
 const recallListMacro = "{{recall_list}}";
 
 const editForm = inject<any>("agent-edit-form");
-const activeTab = inject<Ref<string>>("active-tab");
+const { navigateTo } = useAgentEditorNavigation();
+const advancedRenderer = ref<InstanceType<typeof SettingListRenderer>>();
+defineExpose({
+  revealSetting: (id: string) => advancedRenderer.value?.revealSetting(id),
+});
 
 const recallStore = useRecallCollectionStore();
 const llmProfiles = useLlmProfiles();
@@ -213,11 +211,8 @@ const isRecallMacroMissing = computed(() => {
   );
 });
 
-const switchToPersonality = () => {
-  if (activeTab) {
-    activeTab.value = "personality";
-  }
-};
+const switchToPersonality = () =>
+  navigateTo({ sectionId: "character.prompts", settingId: "presetMessages" });
 
 // 搜索
 const searchQuery = ref("");
@@ -284,125 +279,127 @@ const toggleBinding = (recallId: string, enabled: boolean) => {
 };
 
 // Recall 高级设置（与 Knowledge 检索和权限完全独立）
-const recallAdvancedSettings = computed<SettingItem[]>(() => [
-  {
-    id: "recallDefaultPreset",
-    label: "默认召回配置",
-    component: "ElSelect",
-    modelPath: "recallSettings.defaultPresetId",
-    hint:
-      selectedPresetSummary.value?.description ??
-      "预设摘要加载后显示召回能力。",
-    keywords: "recall preset 思绪 召回 预设",
-    props: { style: { width: "100%" } },
-    options: () =>
-      productPresetSummaries.value.map((summary) => ({
-        label: `${summary.displayName} (${summary.id})`,
-        value: summary.id,
-        description: summary.description,
-      })),
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+const recallAdvancedSettings = computed<SettingItem[]>(() =>
+  withAgentSettingMetadata("memory.recall", [
+    {
+      id: "recallDefaultPreset",
+
+      component: "ElSelect",
+      modelPath: "recallSettings.defaultPresetId",
+      hint:
+        selectedPresetSummary.value?.description ??
+        "预设摘要加载后显示召回能力。",
+
+      props: { style: { width: "100%" } },
+      options: () =>
+        productPresetSummaries.value.map((summary) => ({
+          label: `${summary.displayName} (${summary.id})`,
+          value: summary.id,
+          description: summary.description,
+        })),
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallDefaultLimit",
-    label: "召回上限",
-    component: "SliderWithInput",
-    modelPath: "recallSettings.defaultLimit",
-    hint: "检索结果的数量上限。实际截断以最低分数为主要依据——即使设为 50，只有超过分数阈值的条目才会被召回。",
-    keywords: "recall limit 思绪 召回 上限",
-    props: {
-      min: limitOverride.value.minimum,
-      max: limitOverride.value.maximum,
-      step: 1,
-      controlsPosition: "right",
+    {
+      id: "recallDefaultLimit",
+
+      component: "SliderWithInput",
+      modelPath: "recallSettings.defaultLimit",
+      hint: "检索结果的数量上限。实际截断以最低分数为主要依据——即使设为 50，只有超过分数阈值的条目才会被召回。",
+
+      props: {
+        min: limitOverride.value.minimum,
+        max: limitOverride.value.maximum,
+        step: 1,
+        controlsPosition: "right",
+      },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallDefaultMinScore",
+
+      component: "SliderWithInput",
+      modelPath: "recallSettings.defaultMinScore",
+      hint: "低于此相关度分数的条目直接丢弃。这是实际的截断依据，比召回上限更重要。",
+
+      props: { min: 0, max: 1, step: 0.05, controlsPosition: "right" },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallDefaultMinScore",
-    label: "最低分数阈值",
-    component: "SliderWithInput",
-    modelPath: "recallSettings.defaultMinScore",
-    hint: "低于此相关度分数的条目直接丢弃。这是实际的截断依据，比召回上限更重要。",
-    keywords: "recall score 思绪 分数 阈值 截断",
-    props: { min: 0, max: 1, step: 0.05, controlsPosition: "right" },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallMaxChars",
+
+      component: "SliderWithInput",
+      modelPath: "recallSettings.maxRecallChars",
+      hint: "检索结果的总字数上限，0 表示不限制。超出部分将被丢弃。",
+
+      props: { min: 0, step: 100, controlsPosition: "right" },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallMaxChars",
-    label: "召回字数上限",
-    component: "SliderWithInput",
-    modelPath: "recallSettings.maxRecallChars",
-    hint: "检索结果的总字数上限，0 表示不限制。超出部分将被丢弃。",
-    keywords: "recall char 思绪 字数",
-    props: { min: 0, step: 100, controlsPosition: "right" },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallGateScanDepth",
+
+      component: "SliderWithInput",
+      modelPath: "recallSettings.gateScanDepth",
+      hint: "标签门控 (gate) 模式下，扫描最近多少条消息以匹配关键词",
+
+      props: { min: 1, max: 20, step: 1, controlsPosition: "right" },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallGateScanDepth",
-    label: "门控扫描深度",
-    component: "SliderWithInput",
-    modelPath: "recallSettings.gateScanDepth",
-    hint: "标签门控 (gate) 模式下，扫描最近多少条消息以匹配关键词",
-    keywords: "recall gate 思绪 深度",
-    props: { min: 1, max: 20, step: 1, controlsPosition: "right" },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallEnableCache",
+
+      layout: "inline",
+      component: "ElSwitch",
+      modelPath: "recallSettings.enableCache",
+      hint: "精确文本匹配缓存：同一查询文本直接复用结果，避免重复检索。适用于同轮多占位符和重试场景。",
+
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallEnableCache",
-    label: "启用检索缓存",
-    layout: "inline",
-    component: "ElSwitch",
-    modelPath: "recallSettings.enableCache",
-    hint: "精确文本匹配缓存：同一查询文本直接复用结果，避免重复检索。适用于同轮多占位符和重试场景。",
-    keywords: "recall cache 思绪 缓存",
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallResultTemplate",
+
+      component: "ElInput",
+      modelPath: "recallSettings.resultTemplate",
+      hint: "检索结果注入提示词的模板。支持变量: {recallName}, {content}, {key}, {score}, {tags}, {count}, {items}",
+
+      props: { type: "textarea", rows: 4, placeholder: "检索结果注入模板" },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallResultTemplate",
-    label: "结果模板",
-    component: "ElInput",
-    modelPath: "recallSettings.resultTemplate",
-    hint: "检索结果注入提示词的模板。支持变量: {recallName}, {content}, {key}, {score}, {tags}, {count}, {items}",
-    keywords: "recall template 思绪 模板",
-    props: { type: "textarea", rows: 4, placeholder: "检索结果注入模板" },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
+    {
+      id: "recallEmptyText",
+
+      component: "ElInput",
+      modelPath: "recallSettings.emptyText",
+      hint: "未检索到内容时的占位文本",
+
+      props: { placeholder: "未检索到内容时的提示词" },
+      groupCollapsible: {
+        name: "recall-advanced",
+        title: "思绪高级设置",
+      },
     },
-  },
-  {
-    id: "recallEmptyText",
-    label: "空结果提示",
-    component: "ElInput",
-    modelPath: "recallSettings.emptyText",
-    hint: "未检索到内容时的占位文本",
-    keywords: "recall empty 思绪 提示",
-    props: { placeholder: "未检索到内容时的提示词" },
-    groupCollapsible: {
-      name: "recall-advanced",
-      title: "思绪高级设置",
-    },
-  },
-]);
+  ])
+);
 
 const handleAdvancedSettingsUpdate = (newSettings: any) => {
   Object.assign(editForm, newSettings);
@@ -500,253 +497,294 @@ onBeforeUnmount(() => {
             </template>
             <template #default>
               <span v-if="editForm.recallConfig.autoInjectIfMacroMissing">
-                检索结果将自动注入到对话历史之前。你也可以在"角色设定"中手动添加
+                检索结果将自动注入到对话历史之前。你也可以在"提示词与开场"中手动添加
                 <code>{{ recallMacro }}</code> 宏以精确控制注入位置。
               </span>
               <span v-else>
                 智能体需要此宏来获取 Recall
-                结果。你可以开启"自动注入"，或在"角色设定"中手动添加此宏。
+                结果。你可以开启"自动注入"，或在"提示词与开场"中手动添加此宏。
               </span>
             </template>
           </el-alert>
         </div>
       </transition>
 
-      <template v-if="editForm.recallConfig?.enabled">
-        <!-- 全局配置 -->
-        <div class="kb-config-grid">
-          <el-form-item label="保底注入">
-            <template #label>
-              <el-tooltip
-                content="开启后，如果已启用的思绪集没有对应的 {{recall}} 宏或【recall::collection=集合ID】占位符，系统会自动将检索结果注入到指定位置。"
-                placement="top"
-              >
-                <div style="display: flex; align-items: center; gap: 4px">
-                  <span>保底注入</span>
-                  <el-icon :size="14"><InfoFilled /></el-icon>
-                </div>
-              </el-tooltip>
-            </template>
-            <el-switch
-              v-model="editForm.recallConfig.autoInjectIfMacroMissing"
-            />
-          </el-form-item>
-
-          <el-form-item label="注入位置">
-            <el-select
-              v-model="editForm.recallConfig.autoInjectPosition"
-              size="small"
-            >
-              <el-option label="上下文最前方" value="context_head" />
-              <el-option label="最后用户消息之前" value="before_last_user" />
-            </el-select>
-          </el-form-item>
-        </div>
-
-        <!-- Recall 思绪集列表 -->
-        <div class="kb-list-box">
-          <div class="box-header">
-            <div class="box-title-group">
-              <span class="box-title">已关联思绪集</span>
-              <el-tag size="small" type="info">
-                {{ editForm.recallConfig.bindings.length }} 个
-              </el-tag>
-            </div>
-          </div>
-
-          <!-- 搜索栏 -->
-          <div
-            v-if="editForm.recallConfig.bindings.length > 3"
-            class="box-search-bar"
-          >
-            <el-input
-              v-model="searchQuery"
-              placeholder="搜索思绪集名称..."
-              size="small"
-              clearable
-              :prefix-icon="Search"
-            />
-          </div>
-
-          <!-- 空状态 -->
-          <div
-            v-if="editForm.recallConfig.bindings.length === 0"
-            class="empty-kb"
-          >
-            <el-empty :image-size="40" description="尚未关联任何思绪集">
-              <el-popover
-                v-model:visible="showAddSelector"
-                placement="bottom"
-                :width="320"
-                trigger="click"
-              >
-                <template #reference>
-                  <el-button type="primary" size="small">
-                    <el-icon><Plus /></el-icon>
-                    添加思绪集
-                  </el-button>
-                </template>
-                <div class="add-kb-popover">
-                  <div v-if="availableBases.length === 0" class="add-kb-empty">
-                    所有思绪集已关联
-                  </div>
-                  <div
-                    v-for="base in availableBases"
-                    :key="base.id"
-                    class="add-kb-item"
-                    @click="addRecallCollection(base)"
+      <div class="recall-workbench">
+        <div class="recall-configuration">
+          <h3>召回与注入</h3>
+          <template v-if="editForm.recallConfig?.enabled">
+            <!-- 全局配置 -->
+            <div class="kb-config-grid">
+              <el-form-item label="保底注入">
+                <template #label>
+                  <el-tooltip
+                    content="开启后，如果已启用的思绪集没有对应的 {{recall}} 宏或【recall::collection=集合ID】占位符，系统会自动将检索结果注入到指定位置。"
+                    placement="top"
                   >
-                    <span class="add-kb-name">{{ base.name }}</span>
-                    <span class="add-kb-count">{{ base.entryCount }} 条</span>
-                  </div>
-                </div>
-              </el-popover>
-            </el-empty>
-          </div>
+                    <div style="display: flex; align-items: center; gap: 4px">
+                      <span>保底注入</span>
+                      <el-icon :size="14"><InfoFilled /></el-icon>
+                    </div>
+                  </el-tooltip>
+                </template>
+                <el-switch
+                  v-model="editForm.recallConfig.autoInjectIfMacroMissing"
+                />
+              </el-form-item>
 
-          <!-- Recall 思绪集列表 -->
-          <div v-else class="kb-list">
-            <RecallBindingItem
-              v-for="binding in filteredBindings"
-              :key="binding.recallId"
-              :binding="binding"
-              :expanded="expandedRecallId === binding.recallId"
-              :preset-summaries="productPresetSummaries"
-              :default-preset-id="editForm.recallSettings.defaultPresetId"
-              :data-agent-id="editForm.id || undefined"
-              @toggle-expand="toggleExpand(binding.recallId)"
-              @toggle-enabled="toggleBinding(binding.recallId, $event)"
-              @remove="removeBinding(binding.recallId)"
-            />
-          </div>
-
-          <!-- 添加按钮 -->
-          <div
-            v-if="editForm.recallConfig.bindings.length > 0"
-            class="box-footer"
-          >
-            <el-popover
-              v-model:visible="showAddSelector"
-              placement="bottom"
-              :width="320"
-              trigger="click"
-            >
-              <template #reference>
-                <el-button type="primary" link size="small">
-                  <el-icon><Plus /></el-icon>
-                  添加思绪集
-                </el-button>
-              </template>
-              <div class="add-kb-popover">
-                <div v-if="availableBases.length === 0" class="add-kb-empty">
-                  所有思绪集已关联
-                </div>
-                <div
-                  v-for="base in availableBases"
-                  :key="base.id"
-                  class="add-kb-item"
-                  @click="addRecallCollection(base)"
+              <el-form-item label="注入位置">
+                <el-select
+                  v-model="editForm.recallConfig.autoInjectPosition"
+                  size="small"
                 >
-                  <span class="add-kb-name">{{ base.name }}</span>
-                  <span class="add-kb-count">{{ base.entryCount }} 条</span>
+                  <el-option label="上下文最前方" value="context_head" />
+                  <el-option
+                    label="最后用户消息之前"
+                    value="before_last_user"
+                  />
+                </el-select>
+              </el-form-item>
+            </div>
+
+            <!-- Recall 思绪集列表 -->
+            <div class="kb-list-box">
+              <div class="box-header">
+                <div class="box-title-group">
+                  <span class="box-title">已关联思绪集</span>
+                  <el-tag size="small" type="info">
+                    {{ editForm.recallConfig.bindings.length }} 个
+                  </el-tag>
                 </div>
               </div>
-            </el-popover>
-          </div>
-        </div>
-      </template>
 
-      <!-- Recall 高级设置 -->
-      <div class="kb-advanced-section">
-        <SettingListRenderer
-          :items="recallAdvancedSettings"
-          :settings="editForm"
-          @update:settings="handleAdvancedSettingsUpdate"
-        />
-      </div>
+              <!-- 搜索栏 -->
+              <div
+                v-if="editForm.recallConfig.bindings.length > 3"
+                class="box-search-bar"
+              >
+                <el-input
+                  v-model="searchQuery"
+                  placeholder="搜索思绪集名称..."
+                  size="small"
+                  clearable
+                  :prefix-icon="Search"
+                />
+              </div>
 
-      <div class="pipeline-preflight" aria-live="polite">
-        <div class="pipeline-preflight-header">
-          <span class="pipeline-preflight-title">检索能力预检</span>
-          <el-tag
-            v-if="preflightDisplayStatus === 'compiling'"
-            size="small"
-            type="info"
-          >
-            编译中
-          </el-tag>
-          <el-tag
-            v-else-if="preflightDisplayStatus === 'ready'"
-            size="small"
-            type="success"
-          >
-            可运行
-          </el-tag>
-          <el-tag
-            v-else-if="preflightDisplayStatus === 'blocked'"
-            size="small"
-            type="warning"
-          >
-            能力缺失
-          </el-tag>
-          <el-tag
-            v-else-if="preflightDisplayStatus === 'failed'"
-            size="small"
-            type="danger"
-          >
-            预检失败
-          </el-tag>
-        </div>
+              <!-- 空状态 -->
+              <div
+                v-if="editForm.recallConfig.bindings.length === 0"
+                class="empty-kb"
+              >
+                <el-empty :image-size="40" description="尚未关联任何思绪集">
+                  <el-popover
+                    v-model:visible="showAddSelector"
+                    placement="bottom"
+                    :width="320"
+                    trigger="click"
+                  >
+                    <template #reference>
+                      <el-button type="primary" size="small">
+                        <el-icon><Plus /></el-icon>
+                        添加思绪集
+                      </el-button>
+                    </template>
+                    <div class="add-kb-popover">
+                      <div
+                        v-if="availableBases.length === 0"
+                        class="add-kb-empty"
+                      >
+                        所有思绪集已关联
+                      </div>
+                      <div
+                        v-for="base in availableBases"
+                        :key="base.id"
+                        class="add-kb-item"
+                        @click="addRecallCollection(base)"
+                      >
+                        <span class="add-kb-name">{{ base.name }}</span>
+                        <span class="add-kb-count"
+                          >{{ base.entryCount }} 条</span
+                        >
+                      </div>
+                    </div>
+                  </el-popover>
+                </el-empty>
+              </div>
 
-        <div v-if="presetLoadError" class="pipeline-preflight-error">
-          {{ presetLoadError }}
-        </div>
-        <div v-if="preflightError" class="pipeline-preflight-error">
-          {{ preflightError }}
-        </div>
-        <template v-if="preflightCompilation">
-          <div class="pipeline-preflight-version">
-            {{
-              selectedPresetSummary?.displayName ||
-              preflightCompilation.pipelineId
-            }}
-            · {{ preflightCompilation.algorithmVersion }}
-          </div>
-          <div
-            v-for="issue in preflightCompilation.issues"
-            :key="`${issue.code}:${issue.fieldPath || ''}`"
-            class="pipeline-preflight-error"
-          >
-            {{ issue.message }}
-          </div>
-          <div
-            v-if="capabilityPreflight?.items.length"
-            class="pipeline-capability-list"
-          >
-            <div
-              v-for="item in capabilityPreflight.items"
-              :key="item.kind"
-              class="pipeline-capability-item"
-            >
-              <span>{{ item.label }}</span>
-              <span class="pipeline-capability-message">{{
-                item.message
-              }}</span>
+              <!-- Recall 思绪集列表 -->
+              <div v-else class="kb-list">
+                <RecallBindingItem
+                  v-for="binding in filteredBindings"
+                  :key="binding.recallId"
+                  :binding="binding"
+                  :expanded="expandedRecallId === binding.recallId"
+                  :preset-summaries="productPresetSummaries"
+                  :default-preset-id="editForm.recallSettings.defaultPresetId"
+                  :data-agent-id="editForm.id || undefined"
+                  @toggle-expand="toggleExpand(binding.recallId)"
+                  @toggle-enabled="toggleBinding(binding.recallId, $event)"
+                  @remove="removeBinding(binding.recallId)"
+                />
+              </div>
+
+              <!-- 添加按钮 -->
+              <div
+                v-if="editForm.recallConfig.bindings.length > 0"
+                class="box-footer"
+              >
+                <el-popover
+                  v-model:visible="showAddSelector"
+                  placement="bottom"
+                  :width="320"
+                  trigger="click"
+                >
+                  <template #reference>
+                    <el-button type="primary" link size="small">
+                      <el-icon><Plus /></el-icon>
+                      添加思绪集
+                    </el-button>
+                  </template>
+                  <div class="add-kb-popover">
+                    <div
+                      v-if="availableBases.length === 0"
+                      class="add-kb-empty"
+                    >
+                      所有思绪集已关联
+                    </div>
+                    <div
+                      v-for="base in availableBases"
+                      :key="base.id"
+                      class="add-kb-item"
+                      @click="addRecallCollection(base)"
+                    >
+                      <span class="add-kb-name">{{ base.name }}</span>
+                      <span class="add-kb-count">{{ base.entryCount }} 条</span>
+                    </div>
+                  </div>
+                </el-popover>
+              </div>
             </div>
+          </template>
+
+          <!-- Recall 高级设置 -->
+          <div class="kb-advanced-section">
+            <SettingListRenderer
+              ref="advancedRenderer"
+              :items="recallAdvancedSettings"
+              :settings="editForm"
+              @update:settings="handleAdvancedSettingsUpdate"
+            />
           </div>
-          <div
-            v-else-if="preflightCompilation.valid"
-            class="pipeline-preflight-empty"
-          >
-            无外部模型能力依赖
+        </div>
+        <div
+          class="pipeline-preflight"
+          data-setting-id="recallPreview"
+          aria-live="polite"
+        >
+          <div class="pipeline-preflight-header">
+            <span class="pipeline-preflight-title">召回能力预览</span>
+            <el-tag
+              v-if="preflightDisplayStatus === 'compiling'"
+              size="small"
+              type="info"
+            >
+              编译中
+            </el-tag>
+            <el-tag
+              v-else-if="preflightDisplayStatus === 'ready'"
+              size="small"
+              type="success"
+            >
+              可运行
+            </el-tag>
+            <el-tag
+              v-else-if="preflightDisplayStatus === 'blocked'"
+              size="small"
+              type="warning"
+            >
+              能力缺失
+            </el-tag>
+            <el-tag
+              v-else-if="preflightDisplayStatus === 'failed'"
+              size="small"
+              type="danger"
+            >
+              预检失败
+            </el-tag>
           </div>
-        </template>
+
+          <div v-if="presetLoadError" class="pipeline-preflight-error">
+            {{ presetLoadError }}
+          </div>
+          <div v-if="preflightError" class="pipeline-preflight-error">
+            {{ preflightError }}
+          </div>
+          <template v-if="preflightCompilation">
+            <div class="pipeline-preflight-version">
+              {{
+                selectedPresetSummary?.displayName ||
+                preflightCompilation.pipelineId
+              }}
+            </div>
+            <div
+              v-for="issue in preflightCompilation.issues"
+              :key="`${issue.code}:${issue.fieldPath || ''}`"
+              class="pipeline-preflight-error"
+            >
+              {{ issue.message }}
+            </div>
+            <div
+              v-if="capabilityPreflight?.items.length"
+              class="pipeline-capability-list"
+            >
+              <div
+                v-for="item in capabilityPreflight.items"
+                :key="item.kind"
+                class="pipeline-capability-item"
+              >
+                <span>{{ item.label }}</span>
+                <span class="pipeline-capability-message">{{
+                  item.message
+                }}</span>
+              </div>
+            </div>
+            <div
+              v-else-if="preflightCompilation.valid"
+              class="pipeline-preflight-empty"
+            >
+              无外部模型能力依赖
+            </div>
+          </template>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.recall-workbench {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+.recall-configuration {
+  min-width: 0;
+}
+.recall-configuration h3 {
+  font-size: 14px;
+  margin: 8px 0 16px;
+}
+@container (min-width: 1150px) {
+  .recall-workbench {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .pipeline-preflight {
+    position: sticky;
+    top: 0;
+    margin-top: 8px;
+  }
+}
 .section-group {
   margin-bottom: 24px;
 }

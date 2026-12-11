@@ -52,7 +52,7 @@ const allTags = computed(() => {
 
 <template>
   <div class="agent-section">
-    <el-form-item label="ID/名称">
+    <el-form-item label="ID/名称" data-setting-id="name">
       <el-input
         v-model="editForm.name"
         data-testid="agent-name-input"
@@ -64,7 +64,7 @@ const allTags = computed(() => {
       </div>
     </el-form-item>
 
-    <el-form-item label="显示名称">
+    <el-form-item label="显示名称" data-setting-id="displayName">
       <el-input
         v-model="editForm.displayName"
         placeholder="UI 显示名称（可选）"
@@ -74,12 +74,12 @@ const allTags = computed(() => {
       </div>
     </el-form-item>
 
-    <el-form-item label="配置版本">
+    <el-form-item label="配置版本" data-setting-id="agentVersion">
       <el-input v-model="editForm.agentVersion" placeholder="例如 1.0.0" />
       <div class="setting-hint">智能体配置的版本号，用于识别和升级对比。</div>
     </el-form-item>
 
-    <el-form-item label="图标">
+    <el-form-item label="图标" data-setting-id="icon">
       <AvatarSelector
         v-model="editForm.icon"
         v-model:avatar-history="editForm.avatarHistory"
@@ -90,7 +90,7 @@ const allTags = computed(() => {
       />
     </el-form-item>
 
-    <el-form-item label="分类">
+    <el-form-item label="分类" data-setting-id="category">
       <el-select
         v-model="editForm.category"
         placeholder="选择分类（可选）"
@@ -107,7 +107,7 @@ const allTags = computed(() => {
       <div class="setting-hint">用于在侧边栏对智能体进行分组。</div>
     </el-form-item>
 
-    <el-form-item label="标签">
+    <el-form-item label="标签" data-setting-id="tags">
       <el-select
         v-model="editForm.tags"
         multiple
@@ -130,7 +130,7 @@ const allTags = computed(() => {
       </div>
     </el-form-item>
 
-    <el-form-item label="描述">
+    <el-form-item label="描述" data-setting-id="description">
       <el-input
         v-model="editForm.description"
         type="textarea"
@@ -153,5 +153,3 @@ const allTags = computed(() => {
   font-weight: 500;
 }
 </style>
-
-<style scoped></style>

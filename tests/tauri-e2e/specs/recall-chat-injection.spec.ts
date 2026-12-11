@@ -339,7 +339,8 @@ async function verifyAgentRecallBinding(): Promise<void> {
   await card.$('[data-testid="agent-manager-edit"]').click();
   const editor = await $('[data-testid="agent-editor"]');
   await editor.waitForDisplayed({ timeout: 20_000 });
-  await $('[data-tab-id="recall"]').click();
+  await $('[data-workspace-id="memory"]').click();
+  await $('[data-section-id="memory.recall"]').click();
   const enabled = await $('[data-testid="agent-recall-enabled"]');
   const checkbox = await enabled.$('input[type="checkbox"]');
   assert(

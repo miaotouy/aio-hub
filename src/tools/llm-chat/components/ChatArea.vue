@@ -160,8 +160,7 @@ const {
   currentModel,
   effectiveUserProfile,
   showEditAgentDialog,
-  initialEditTab,
-  initialEditSection,
+  initialEditLocation,
   showEditProfileDialog,
   showQuickActionManager,
   showChatSettings,
@@ -420,7 +419,7 @@ onMounted(async () => {
       return true;
     } else if (action === "open-agent-settings") {
       logger.info("收到打开智能体设置 UI 请求", data);
-      handleEditAgent(data?.tab, data?.section);
+      handleEditAgent(data?.location);
       return true;
     } else if (action === "open-quick-action-manager") {
       logger.info("收到打开快捷操作管理 UI 请求");
@@ -590,8 +589,7 @@ defineExpose({
       :visible="showEditAgentDialog"
       mode="edit"
       :agent="currentAgent"
-      :initial-tab="initialEditTab"
-      :initial-section="initialEditSection"
+      :initial-location="initialEditLocation"
       sync-to-chat
       @update:visible="showEditAgentDialog = $event"
       :save-agent="handleSaveAgent"

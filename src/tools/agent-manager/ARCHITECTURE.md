@@ -13,13 +13,13 @@
 
 大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。
 
-| 要改什么 | 从哪里入手 |
-| --- | --- |
-| 大厅、编辑页、分类、从角色开聊 | [页面注册](./agent-manager.presentation.ts)、[大厅](./AgentManager.vue)与 [Pinia 编辑状态](./stores/agentStore.ts) |
-| 角色字段、默认值与读写契约 | [共享角色定义](../../shared/agents/types.ts)、[仓储 RPC](../../shared/runtime/agents.ts)；两个桌面宿主使用同一份后台实现 |
-| 复制角色、导入或升级角色卡、导出角色包 | 窗口预检文件、收集选项；后台 [复制](../../backend/agents/copies.ts)、[导入](../../backend/agents/imports.ts)、[导出](../../backend/agents/exports.ts) 各自负责执行并返回任务结果 |
-| 上传私有资源、释出预设资产、生成资源描述 | [私有资源](../../backend/agents/private-assets.ts)、[内置资产](../../backend/agents/preset-assets.ts)、[资产描述](../../backend/agents/asset-descriptions.ts)；资产选择和预览保留在窗口 |
-| 聊天时使用角色 | [主聊](../../backend/chat/generation-runtime.ts)使用保存态配置生成回复；[子 Agent](../../backend/sub-agents/runtime.ts)负责派单与投递。模型可调用的方法以[后台服务装配](../../backend/services.ts)为准 |
+| 要改什么                                 | 从哪里入手                                                                                                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 大厅、编辑页、分类、从角色开聊           | [页面注册](./agent-manager.presentation.ts)、[大厅](./AgentManager.vue)与 [Pinia 编辑状态](./stores/agentStore.ts)                                                                                     |
+| 角色字段、默认值与读写契约               | [共享角色定义](../../shared/agents/types.ts)、[仓储 RPC](../../shared/runtime/agents.ts)；两个桌面宿主使用同一份后台实现                                                                               |
+| 复制角色、导入或升级角色卡、导出角色包   | 窗口预检文件、收集选项；后台 [复制](../../backend/agents/copies.ts)、[导入](../../backend/agents/imports.ts)、[导出](../../backend/agents/exports.ts) 各自负责执行并返回任务结果                       |
+| 上传私有资源、释出预设资产、生成资源描述 | [私有资源](../../backend/agents/private-assets.ts)、[内置资产](../../backend/agents/preset-assets.ts)、[资产描述](../../backend/agents/asset-descriptions.ts)；资产选择和预览保留在窗口                |
+| 聊天时使用角色                           | [主聊](../../backend/chat/generation-runtime.ts)使用保存态配置生成回复；[子 Agent](../../backend/sub-agents/runtime.ts)负责派单与投递。模型可调用的方法以[后台服务装配](../../backend/services.ts)为准 |
 
 ## 2. 分层结构
 
@@ -30,7 +30,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 │   └── composables/storage/useAgentStorage.ts   Bun 仓储命令客户端
 └── components/
     ├── management/         生命周期对话框（创建/编辑/升级/迷你列表）
-    ├── agent-editor/       核心编辑器：agentEditConfig.ts 页签表 + sections/
+    ├── agent-editor/       核心编辑器：agentEditConfig.ts 工作区与分区表 + sections/
     ├── parameters/         模型参数与上下文参数编辑器
     ├── assets/             资产管理器与预设消息编辑
     ├── editors/            专项编辑器（预设消息、Recall 占位符、模型匹配）
@@ -184,21 +184,19 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 ## 6. 模型与上下文配置
 
-智能体编辑器（`EditAgentDialog` / `AgentEditor`）的页签表由 [agentEditConfig.ts](./components/agent-editor/agentEditConfig.ts) 集中定义（提交 `36cd567e2`，2026-10-11）：
+智能体编辑器由 `agentEditConfig.ts` 定义 6 个工作区、18 个分区。共享位置类型位于 `src/presentation/agent-editor.ts`，聊天入口、搜索与内部跳转使用 `AgentEditorLocation`。模型与上下文继续复用参数编辑器，定位通过 `revealSetting()` 展开配置项。分区按需挂载，本次编辑期间保留已访问内容；时间线预览按当前分区可见状态启停。
 
-- **「模型参数」页签**（`id: "model"`）：模型选择（`ModelConfigSection`，聊天侧边栏与设置页复用同一控件）+ `modelParameterSearchItems`，分组为基础/高级/Gemini 安全设置/特殊功能/自定义参数；
-- **「上下文」页签**（`id: "context"`）：`contextParameterSearchItems`，覆盖上下文管理（`maxContextTokens`、截断保留字符数）、上下文压缩、上下文后处理、上下文缓存优化、图片压缩五组。
+“模型与生成”（`model.generation`）管理模型绑定、基础与高级参数、安全设置、特殊功能和自定义参数；“上下文处理”（`model.context`）覆盖上下文管理、压缩、后处理、缓存和图片压缩。两者共用 `ModelParametersEditor` 与同一份 `parameters` 草稿，跨分区保留嵌套配置。
 
-两页共用 `ModelParametersEditor` 与同一份深拷贝 `parameters` 草稿，跨页保留启用列表与嵌套配置；搜索按模型能力过滤并展开定位分组。
+- [useAgentModelContext.ts](./composables/useAgentModelContext.ts) 按目标智能体的 `profileId` / `modelId` 解析渠道、模型、提供商类型和上下文上限；OpenAI 兼容渠道中的 Gemini 模型继续识别为 `gemini`。
+- [parameterEditorConfig.ts](./components/parameters/parameterEditorConfig.ts) 维护参数分组、搜索元数据与可见性。思考开关按 `thinkingConfigType` 区分 switch、budget、effort；安全设置按模型能力或 Gemini 家族显示。
+- [模型参数适配规则草案](./docs/Plan/agent-model-parameter-rules-draft.md) 保留后续构想，现行实现沿用单一 `parameters` 对象和请求前能力过滤。
 
-- **解析层**：[useAgentModelContext.ts](./composables/useAgentModelContext.ts) 依据**目标智能体**的 `profileId` / `modelId`（而非当前聊天选择）解析所属 Profile、模型、渠道类型（OpenAI 兼容渠道中的 Gemini 模型识别为 `gemini` 以保留专属参数）与 `tokenLimits.contextLength` 上限。
-- **可见性规则**：[parameterEditorConfig.ts](./components/parameters/parameterEditorConfig.ts) 集中参数分组、搜索元数据与可见性判定（思考开关按 `thinkingConfigType` 区分 switch/budget/effort，安全设置按 `safetySettings` 支持或 Gemini 家族判定）。
-
-> 参数按模型家族适配的「规则列表」方案目前仍是构想记录，未排期实施，见[模型参数适配规则草案](./docs/Plan/agent-model-parameter-rules-draft.md)；现行实现仍是单一 `parameters` 对象 + 请求前能力过滤。
+当前 Agent 的执行权限与审批策略位于“能力与执行 → 执行与权限”，写入 Agent 草稿。全局审批模型由工具调用模块的 `ApprovalSettingsDialog` 独立编辑保存；Agent 编辑器提供快捷入口及已保存模型摘要。模块配置贡献通过 `targetSectionId` 指定分区，VCP 记忆挂在 `memory.recall`，配置继续存于 `moduleConfig["vcp-connector"]`。
 
 ### 流式文字特效
 
-编辑页「输出与显示」中的 `streamEffect` 随 Agent 配置保存，支持六种动效、`none`（关闭）和 `inherit`（跟随聊天全局）。旧 Agent 缺少该字段时默认继承；编辑表单加载时也回落为跟随全局，切换编辑对象时重置。消息渲染使用消息绑定 Agent 的配置，截图模式统一关闭；全局节点进入动画开关与系统减少动态效果偏好继续生效。
+编辑分区「交互与呈现 → 回复呈现」中的 `streamEffect` 随 Agent 配置保存，支持六种动效、`none`（关闭）和 `inherit`（跟随聊天全局）。旧 Agent 缺少该字段时默认继承；编辑表单加载时也回落为跟随全局，切换编辑对象时重置。消息渲染使用消息绑定 Agent 的配置，截图模式统一关闭；全局节点进入动画开关与系统减少动态效果偏好继续生效。
 
 ## 7. 大厅操作与模型可调用方法
 

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import { computed, markRaw, ref } from "vue";
 import { ElSwitch, ElEmpty, ElIcon, ElTooltip, ElInput } from "element-plus";
@@ -200,7 +201,7 @@ const props = defineProps<Props>();
 
 // 触发打开 Agent 编辑器的事件，由父组件处理
 const emit = defineEmits<{
-  (e: "open-advanced", tab?: string): void;
+  (e: "open-advanced", location?: AgentEditorLocation): void;
 }>();
 
 const effectiveIsVcp = computed(() => {
@@ -432,16 +433,14 @@ const effectiveIsVcp = computed(() => {
     <template #footer>
       <div class="settings-footer">
         <!-- 渠道状态与高级操作共享底栏 -->
-        <el-tooltip
-          v-if="effectiveIsVcp"
-          placement="bottom"
-          :show-after="400"
-        >
+        <el-tooltip v-if="effectiveIsVcp" placement="bottom" :show-after="400">
           <template #content>
             <div style="max-width: 260px; line-height: 1.5">
-              {{ config.enabled
-                ? "VCP 执行预设中的工具。勾选的 AIO 方法按智能体的投递设置调用。"
-                : "AIO 工具已关闭，VCP 仍可提供并执行服务端工具。" }}
+              {{
+                config.enabled
+                  ? "VCP 执行预设中的工具。勾选的 AIO 方法按智能体的投递设置调用。"
+                  : "AIO 工具已关闭，VCP 仍可提供并执行服务端工具。"
+              }}
             </div>
           </template>
           <div class="vcp-channel-status">
@@ -453,7 +452,7 @@ const effectiveIsVcp = computed(() => {
         <button
           type="button"
           class="advanced-btn"
-          @click="emit('open-advanced', 'tool-calling')"
+          @click="emit('open-advanced', { sectionId: 'abilities.tools' })"
         >
           <Settings2 :size="12" />
           <span>高级设置</span>

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import ApprovalSettingsDialog from "./components/ApprovalSettingsDialog.vue";
 import { ref, onMounted, onUnmounted, nextTick } from "vue";
 import { useStorage } from "@vueuse/core";
 import { Search, FileText, Zap, ListTodo } from "lucide-vue-next";
@@ -35,6 +36,7 @@ import BackendTaskMonitor from "./components/BackendTaskMonitor.vue";
 const discoveryService = createToolDiscoveryService();
 const vcpProtocol = new VcpToolCallingProtocol();
 
+const approvalDialogVisible = ref(false);
 const catalogError = toolCatalog.error;
 const activeTab = useStorage("tool-calling-tester-active-tab", "discovery");
 const discoveredGroups = ref<any[]>([]);
@@ -86,6 +88,10 @@ onUnmounted(() => {
 
 <template>
   <div class="tool-calling-tester-container">
+    <div class="tool-settings-toolbar">
+      <el-button @click="approvalDialogVisible = true">审批模型设置</el-button>
+    </div>
+    <ApprovalSettingsDialog v-model="approvalDialogVisible" />
     <div v-if="catalogError" class="catalog-error" role="alert">
       <span>工具服务暂时无法连接，请重试。</span>
       <el-button size="small" @click="refreshDiscovery">重试</el-button>
@@ -143,6 +149,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.tool-settings-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--card-bg);
+}
 .tool-calling-tester-container {
   height: 100%;
   display: flex;

@@ -39,7 +39,7 @@ export default {
       moduleId: "vcp-connector",
       title: "VCP 记忆",
       keywords: "VCP 日记 知识库 RAG 记忆 召回 桥接",
-      tabId: "recall",
+      targetSectionId: "memory.recall",
       component: () => import("./components/agent/VcpMemorySection.vue"),
     },
   ],

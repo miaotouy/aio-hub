@@ -17,6 +17,7 @@ import {
 import { LLM_APPROVAL_MODEL_CAPABILITIES } from "@/services/decision-arbiter/llmApproval";
 import ApprovalModelSettings from "../components/ApprovalModelSettings.vue";
 import { customMessage } from "@/utils/customMessage";
+import { getDecisionChannelSettings } from "@/services/decision-arbiter/channelConfig";
 
 const config = vi.hoisted(() => ({
   load: vi.fn(),
@@ -138,6 +139,7 @@ describe("ApprovalModelSettings", () => {
     );
     expect(selector.props("modelValue")).toBe("");
     expect(wrapper.findComponent(ElInputNumber).props("modelValue")).toBe(30);
+    expect(getDecisionChannelSettings().engine).toBe("jev");
     const engineChanges = wrapper.emitted("engine-change") ?? [];
     expect(engineChanges[engineChanges.length - 1]).toEqual(["llm"]);
 
@@ -148,6 +150,10 @@ describe("ApprovalModelSettings", () => {
       .setValue("Only read files inside the workspace.");
     expect(await wrapper.vm.flushSettings()).toBe(true);
     await flushPromises();
+    expect(getDecisionChannelSettings()).toMatchObject({
+      engine: "llm",
+      model: "review-model:latest",
+    });
     expect(config.save).toHaveBeenCalledExactlyOnceWith({
       operationId: expect.any(String),
       expectedRevision: "a".repeat(64),
@@ -275,4 +281,34 @@ it("keeps saving disabled after a failed initial read and recovers through expli
     wrapper.get('input[aria-label="审核并发上限"]').attributes("aria-disabled")
   ).toBe("false");
   wrapper.unmount();
+});
+
+it("confirms discarding a dirty global draft and blocks closure while saving", async () => {
+  const wrapper = mountSettings();
+  await flushPromises();
+  wrapper.findComponent(ElInputNumber).vm.$emit("update:modelValue", 49);
+  await flushPromises();
+  const confirm = vi.spyOn(ElMessageBox, "confirm");
+  confirm.mockRejectedValueOnce("cancel");
+  expect(await wrapper.vm.canClose()).toBe(false);
+  confirm.mockResolvedValueOnce(
+    "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
+  );
+  expect(await wrapper.vm.canClose()).toBe(true);
+  expect(config.save).not.toHaveBeenCalled();
+  let finish!: (value: { revision: string }) => void;
+  config.save.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const saving = wrapper.vm.flushSettings();
+  await flushPromises();
+  expect(await wrapper.vm.canClose()).toBe(false);
+  finish({ revision: "b".repeat(64) });
+  expect(await saving).toBe(true);
+  expect(await wrapper.vm.canClose()).toBe(true);
+  wrapper.unmount();
+  confirm.mockRestore();
 });

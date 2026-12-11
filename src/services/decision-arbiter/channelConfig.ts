@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { shallowRef } from "vue";
+import { shallowRef, readonly, onMounted, watch } from "vue";
 import { listen } from "@/platform/native/events";
 import { createVersionedSettingsState } from "@/services/versioned-settings-state";
 import { approvalSettingsClient } from "@/services/backend-approval-settings-client";
@@ -16,6 +16,15 @@ let listening: Promise<unknown> | undefined;
 let revision = 0;
 export function getDecisionChannelSettings(): DecisionChannelSettings {
   return { ...saved.value };
+}
+/** Agent policy views observe the accepted global configuration. */
+export function useDecisionChannelSettings() {
+  onMounted(() => {
+    void loadDecisionChannelSettings().catch((error) =>
+      errors.handle(error, { showToUser: false })
+    );
+  });
+  return readonly(saved);
 }
 /** Read the accepted backend snapshot; detached drafts never alter the shared view. */
 export async function loadDecisionChannelSettings(): Promise<DecisionChannelSettings> {
@@ -41,6 +50,9 @@ export function createApprovalSettingsEditor() {
     (error) => errors.handle(error, { showToUser: false }),
     "审批模型设置"
   );
+  const stopSharing = watch(state.savedConfig, (config) => {
+    if (config) saved.value = { ...config };
+  });
   let stopped = false;
   let dispose: (() => void) | undefined;
   const listening = listen("tool-settings://changed", () => {
@@ -59,6 +71,7 @@ export function createApprovalSettingsEditor() {
       if (stopped) return;
       stopped = true;
       state.stop();
+      stopSharing();
       dispose?.();
     },
   };

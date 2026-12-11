@@ -1,3 +1,4 @@
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -98,7 +99,7 @@ export interface ChatContextActions {
   /** 转换路径为附件 */
   convertPaths?: () => Promise<void>;
   /** 打开智能体设置 */
-  openAgentSettings?: (tab?: string, section?: string) => void;
+  openAgentSettings?: (location?: AgentEditorLocation) => void;
   /** 分析当前上下文（带输入内容） */
   analyzeContextWithInput?: () => void;
   /** 触发附件选择 */

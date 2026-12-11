@@ -279,10 +279,9 @@ describeDeterministic("JEV decision arbitration", () => {
     await agent.waitForDisplayed({ timeout: 30_000 });
     await agent.$('[data-testid="agent-manager-edit"]').click();
     await $('[data-testid="agent-editor"]').waitForDisplayed();
-    await $(
-      '[data-testid="agent-editor-tab"][data-tab-id="tool-calling"]'
-    ).click();
-    await $('.tool-settings-tabs [id="tab-approval"]').click();
+    await $('[data-workspace-id="abilities"]').click();
+    await $('[data-section-id="abilities.execution"]').click();
+    await $('[data-testid="open-approval-settings"]').click();
     await $('[data-testid="approval-engine-llm"]').waitForClickable();
     await $('[data-testid="approval-engine-llm"]').click();
     await $(
@@ -301,6 +300,9 @@ describeDeterministic("JEV decision arbitration", () => {
       process.env.AIO_E2E_ARTIFACT_DIR + "/llm-approval-settings.png"
     );
 
+    await $(
+      '[role="dialog"][aria-label="审批模型设置"] button[aria-label="关闭"]'
+    ).click();
     await $('[data-testid="agent-editor-cancel"]').click();
     await $('[data-testid="agent-editor"]').waitForDisplayed({ reverse: true });
     await selectAgentAndNewSession();

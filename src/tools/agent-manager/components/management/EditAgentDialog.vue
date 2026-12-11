@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
 import { reactive, watch, ref, computed } from "vue";
@@ -66,14 +67,8 @@ interface Props {
    * @default false
    */
   syncToChat?: boolean;
-  /**
-   * 初始激活的标签页
-   */
-  initialTab?: string;
-  /**
-   * 初始定位的配置项 ID
-   */
-  initialSection?: string;
+  /** 初始分区与可选设置定位。 */
+  initialLocation?: AgentEditorLocation;
 }
 interface Emits {
   (e: "update:visible", value: boolean): void;
@@ -302,9 +297,7 @@ const loadFormData = async () => {
 
 const agentListVisible = ref(false);
 const isSwitching = ref(false);
-const activeTab = ref("basic");
 const isSaving = ref(false);
-const agentEditor = ref<InstanceType<typeof AgentEditor> | null>(null);
 
 // 切换编辑的智能体
 const switchToAgent = async (targetAgent: ChatAgent) => {
@@ -422,7 +415,6 @@ const handleSave = async (
   const savingFormRequestId = loadFormRequestId;
   isSaving.value = true;
   try {
-    if (!(await agentEditor.value?.flushSettings())) return false;
     if (savingFormRequestId !== loadFormRequestId) return false;
     await props.saveAgent(
       {
@@ -526,12 +518,9 @@ const handleSave = async (
       >
     </div>
     <AgentEditor
-      ref="agentEditor"
       :modelValue="editForm"
       @update:modelValue="Object.assign(editForm, $event)"
-      v-model:active-tab="activeTab"
-      :initial-tab="initialTab"
-      :initial-section="initialSection"
+      :initial-location="initialLocation"
       :agent="currentEditingAgent"
       :mode="mode"
       :key="localAgentId || 'create'"

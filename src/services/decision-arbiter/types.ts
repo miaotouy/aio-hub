@@ -184,7 +184,7 @@ export const DEFAULT_DECISION_ARBITRATION_CONFIG: DecisionArbitrationConfig = {
   autoApproveExternalSources: false,
 };
 
-/** 全局审批模型设置（智能体设置 → 工具调用 → AI 自动审批）。 */
+/** 全局审批模型设置，由独立的审批模型设置弹窗编辑。 */
 export interface DecisionChannelSettings {
   engine: DecisionEngine;
   /** 普通 LLM 的补充审批规则。 */

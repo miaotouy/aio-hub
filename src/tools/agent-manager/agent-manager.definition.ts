@@ -27,14 +27,14 @@ export default {
       {
         id: "skills",
         label: "技能绑定",
-        entry: "打开智能体编辑器，在左侧选择「技能」。",
+        entry: "打开智能体编辑器，选择「能力与执行 → 技能」。",
         condition: "需要先在技能管理中安装并启用要绑定的技能。",
         documents: ["user-guide/advanced/agent-tool-calling.md#使用-skill"],
       },
       {
         id: "tool-calling",
         label: "工具调用权限",
-        entry: "打开智能体编辑器，在左侧选择「工具调用」。",
+        entry: "打开智能体编辑器，选择「能力与执行 → 工具与方法」。",
         documents: ["user-guide/advanced/agent-tool-calling.md"],
       },
     ],

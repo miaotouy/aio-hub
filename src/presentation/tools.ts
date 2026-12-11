@@ -5,13 +5,14 @@ import type { AssetSidecarAction } from "../types/asset-management";
 import { shallowRef, type Component } from "vue";
 import type { DetachableComponentRegistration } from "../types/detachable";
 import type { ToolPageMetadata } from "./tool-definition";
+import type { AgentEditorSectionId } from "./agent-editor";
 
 export interface AgentConfigSectionContribution {
   id: string;
   moduleId: string;
   title: string;
   keywords: string;
-  tabId: string;
+  targetSectionId: AgentEditorSectionId;
   order?: number;
   component: () => Promise<any>;
 }

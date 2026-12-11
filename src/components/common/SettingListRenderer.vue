@@ -34,6 +34,7 @@
                 :key="subItem.id"
               >
                 <SettingItemRenderer
+                  ref="itemRenderers"
                   v-if="
                     !subItem.visible ||
                     subItem.visible(settingsContext || settings)
@@ -52,6 +53,7 @@
       </template>
       <!-- 普通项 (没有分组折叠) -->
       <SettingItemRenderer
+        ref="itemRenderers"
         v-else-if="!item.visible || item.visible(settingsContext || settings)"
         :item="item"
         :settings="settingsContext || settings"
@@ -65,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, watch, nextTick } from "vue";
 import { ElCollapse, ElCollapseItem } from "element-plus";
 import type { SettingItem } from "@/types/settings-renderer";
 import SettingItemRenderer from "./SettingItemRenderer.vue";
@@ -86,6 +88,26 @@ const emit = defineEmits<{
 }>();
 
 const localActiveGroups = ref<string[]>(props.activeGroups || []);
+const itemRenderers = ref<InstanceType<typeof SettingItemRenderer>[]>([]);
+defineExpose({
+  async revealSetting(id: string) {
+    const item = props.items.find((item) => item.id === id);
+    if (
+      item?.groupCollapsible &&
+      !localActiveGroups.value.includes(item.groupCollapsible.name)
+    ) {
+      localActiveGroups.value = [
+        ...localActiveGroups.value,
+        item.groupCollapsible.name,
+      ];
+      await nextTick();
+    }
+    await itemRenderers.value
+      .find((renderer) => renderer.$props.item.id === id)
+      ?.revealSetting();
+    return id;
+  },
+});
 
 watch(
   () => props.activeGroups,

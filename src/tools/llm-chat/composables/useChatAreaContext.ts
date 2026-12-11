@@ -1,3 +1,4 @@
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -42,14 +43,13 @@ export interface ChatAreaContext {
   sortedAgents: ComputedRef<ChatAgent[]>;
 
   showEditAgentDialog: Ref<boolean>;
-  initialEditTab: Ref<string | undefined>;
-  initialEditSection: Ref<string | undefined>;
+  initialEditLocation: Ref<AgentEditorLocation | undefined>;
   showEditProfileDialog: Ref<boolean>;
   showQuickActionManager: Ref<boolean>;
   showChatSettings: Ref<boolean>;
   showSearchPanel: Ref<boolean>;
 
-  handleEditAgent: (tab?: string, section?: string) => void;
+  handleEditAgent: (location?: AgentEditorLocation) => void;
   handleSelectModel: () => Promise<void>;
   handleSaveAgent: (
     data: AgentEditData,
@@ -112,21 +112,18 @@ export function provideChatAreaContext(options: {
 
   const showEditProfileDialog = ref(false);
   const showEditAgentDialog = ref(false);
-  const initialEditTab = ref<string | undefined>(undefined);
-  const initialEditSection = ref<string | undefined>(undefined);
+  const initialEditLocation = ref<AgentEditorLocation>();
   const showChatSettings = ref(false);
   const showSearchPanel = ref(false);
   const showQuickActionManager = ref(false);
 
-  const handleEditAgent = (tab?: string, section?: string) => {
+  const handleEditAgent = (location?: AgentEditorLocation) => {
     if (currentAgent.value) {
       logger.info("打开智能体编辑对话框", {
         agentId: currentAgent.value.id,
-        tab,
-        section,
+        location,
       });
-      initialEditTab.value = tab;
-      initialEditSection.value = section;
+      initialEditLocation.value = location;
       showEditAgentDialog.value = true;
     } else {
       logger.warn("无法编辑智能体：未找到当前智能体");
@@ -242,8 +239,7 @@ export function provideChatAreaContext(options: {
     userProfileAvatarSrc,
     sortedAgents,
     showEditAgentDialog,
-    initialEditTab,
-    initialEditSection,
+    initialEditLocation,
     showEditProfileDialog,
     showQuickActionManager,
     showChatSettings,

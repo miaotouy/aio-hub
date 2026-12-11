@@ -13,18 +13,19 @@ components/
 │   └── MiniAgentList.vue             # 智能体列表组件
 │
 ├── agent-editor/          # 核心 Agent 编辑器
-│   ├── agentEditConfig.ts            # 编辑器页签表（含「模型参数」「上下文」页签）
+│   ├── agentEditConfig.ts            # 六个工作区与十八个分区的导航、搜索定义
 │   ├── AgentEditor.vue               # 主编辑器组件
 │   ├── components/
 │   │   └── VisualGuidelineEditor.vue # 视觉化输出指南编辑器
 │   └── sections/                     # 编辑器各个配置区块
 │       ├── BasicInfoSection.vue
-│       ├── CapabilitiesSection.vue
+│       ├── AgentAssetsSection.vue / SubAgentSection.vue / VirtualTimeSection.vue
 │       ├── EnvironmentSection.vue
 │       ├── KnowledgeLibrarySection.vue
 │       ├── ModelConfigSection.vue        # 模型选择（侧边栏与设置页复用）
 │       ├── OutputDisplaySection.vue
-│       ├── PersonalitySection.vue
+│       ├── UserProfileSection.vue / WorldbookSection.vue / PromptSection.vue
+│       ├── InputActionSection.vue / ExecutionSection.vue
 │       ├── RecallSection.vue
 │       ├── RecallBindingItem.vue
 │       ├── SessionVariableSection.vue
@@ -110,7 +111,7 @@ components/
 
 ### parameters/ - 参数配置
 
-管理 LLM 模型参数与上下文配置的界面。「模型参数」「上下文」两个编辑页签共用 `ModelParametersEditor` 与同一份草稿状态（提交 `36cd567e2`，2026-10-11）。
+管理 LLM 模型参数与上下文配置的界面。「模型与生成」「上下文处理」两个分区共用 `ModelParametersEditor` 与同一份草稿状态（提交 `36cd567e2`，2026-10-11）。
 
 **主要组件：**
 
@@ -137,9 +138,10 @@ Agent 的主编辑器及其各个配置区块。
 
 **主要组件：**
 
-- `AgentEditor` - 主编辑器容器
-- `agentEditConfig` - 编辑器页签表，集中定义「基础设定」「角色设定」「模型参数」「上下文」等页签及其搜索关键词
-- `sections/` - 各个配置区块（基本信息、角色设定、模型选择、能力、输出显示等）
+- `AgentEditor` - 导航、搜索与按需挂载的主编辑器容器
+- `navigation` - 分区导航的类型化注入；共享位置类型位于 `src/presentation/agent-editor.ts`
+- `agentEditConfig` - 六个工作区、十八个分区，以及表单与搜索共用的设置元信息
+- `sections/` - 按身份、提示词、知识、执行、场景与呈现拆分的编辑区
 
 ## 🔗 导入路径示例
 

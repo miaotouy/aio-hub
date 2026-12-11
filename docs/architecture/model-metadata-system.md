@@ -27,7 +27,7 @@
 - `packages/model-metadata-core` 是桌面与移动端共享的规则编译、迁移、目录同步和模型物化实现；两端不再维护第二套匹配或合并算法。
 - `metadataBinding.mode` 为 `manual`、`fillMissing` 或 `followSource`。只有 `followSource` 的 `managedPaths` 可在用户确认的模型刷新中更新；模型编辑后变动的字段会脱离受管状态。
 - `fillMissing` 将空白字符串、空的思考等级列表和空媒体参数对象视为待填项；已有等级、能力的显式 `false`、数值 `0` 和主动清空的协议偏好保留原值。模型编辑表单只写入用户实际操作的能力开关，未配置的开关显示为关闭，供应用预设时填充。
-- 桌面模型编辑页的“应用预设”显式传入 `overwrite: true`，将当前匹配规则中的字段更新到编辑草稿，包括思考能力、配置模式和可用等级；绑定模式保持原值，点击确定后保存。此选项仅用于手动应用，自动导入与目录刷新沿用原有绑定策略。
+- 桌面模型编辑页的“应用预设”和渠道模型列表的“批量应用预设”默认只补齐缺失的元数据。按住 Shift 点击可覆盖预设中有匹配值的字段。两种操作均保留模型的绑定模式。单模型在编辑表单中预览，点击确定后保存；批量操作经确认后写入当前渠道。自动导入与目录刷新沿用各自的绑定策略。
 - `mediaGenParams` 在首次物化后成为模型对象快照。媒体生成器运行时只读取模型自身字段，不读取或回退到全局规则。
 - 移动端使用相同的核心和 v3 存储；渠道预设、API 拉取和手动新增模型均通过共享物化入口写入快照。
 
@@ -555,7 +555,7 @@ getModelIconPath(rules, modelId, provider):
 | [`src/tools/llm-chat/core/context-utils/preview-builder.ts`](../../src/tools/llm-chat/core/context-utils/preview-builder.ts)                   | `getActiveModelProperties()`                | 判断模型是否支持视觉，用于 vision token 计算                   |
 | [`src/tools/token-calculator/composables/useTokenCalculatorState.ts`](../../src/tools/token-calculator/composables/useTokenCalculatorState.ts) | `getActiveModelProperties()`                | 匹配 `tokenizer` 字段选择计算策略                              |
 | [`src/tools/token-calculator/token-calculator.registry.ts`](../../src/tools/token-calculator/token-calculator.registry.ts)                     | `getActiveModelProperties()`                | 提供跨模块 Token 计算服务时匹配分词器                          |
-| [`src/views/Settings/llm-service/components/ModelEditDialog.vue`](../../src/views/Settings/llm-service/components/ModelEditDialog.vue)         | `useModelMetadata().getMatchedProperties()` | "应用预设"按钮：根据模型 ID 自动填充 capabilities、icon 等属性 |
+| [`src/views/Settings/llm-service/components/ModelEditDialog.vue`](../../src/views/Settings/llm-service/components/ModelEditDialog.vue)         | `useModelMetadata().materializeModel()`   | 在编辑草稿中补齐预设元数据，按住 Shift 点击可覆盖匹配字段      |
 | [`src/tools/media-generator/`](../../src/tools/media-generator/)                                                                               | 运行时读取具体模型对象的 `mediaGenParams`   | 渲染参数控件并在请求前清理不支持的参数；全局规则只用于诊断对照 |
 
 ---

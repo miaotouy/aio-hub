@@ -57,8 +57,10 @@ export interface ModelMetadataFieldChange {
 export interface MaterializeModelMetadataOptions {
   /** Limit an explicit refresh to selected metadata fields. */
   fields?: readonly (keyof MaterializableMetadataProperties)[];
-  /** Apply matched values to an editing draft after an explicit preset action. */
+  /** Replace matched values during an explicit preset action. */
   overwrite?: boolean;
+  /** Fill blanks during an explicit preset action, regardless of binding mode. */
+  fillOnly?: boolean;
   mode?: ModelMetadataBindingMode;
   sourceId?: string;
   sourceRevision?: string;
@@ -79,17 +81,6 @@ function hasValue(value: unknown): boolean {
     value !== undefined &&
     value !== null &&
     (typeof value !== "string" || value.trim().length > 0)
-  );
-}
-
-function canManage(
-  model: MaterializableModel,
-  path: string,
-  mode: ModelMetadataBindingMode
-): boolean {
-  return (
-    mode === "followSource" &&
-    model.metadataBinding?.managedPaths?.includes(path) === true
   );
 }
 
@@ -149,8 +140,12 @@ export function materializeModelMetadata<
   const mode =
     options.mode ?? sourceModel.metadataBinding?.mode ?? "fillMissing";
   const managedPaths = new Set(sourceModel.metadataBinding?.managedPaths ?? []);
+  const canUpdateManagedPath = (path: string) =>
+    !options.fillOnly &&
+    mode === "followSource" &&
+    sourceModel.metadataBinding?.managedPaths?.includes(path) === true;
 
-  if (mode === "manual" && !options.overwrite) {
+  if (mode === "manual" && !options.overwrite && !options.fillOnly) {
     const binding = sourceModel.metadataBinding ?? { mode: "manual" as const };
     return { model, changes, binding };
   }
@@ -180,7 +175,7 @@ export function materializeModelMetadata<
     if (
       options.overwrite ||
       !hasValue(previous) ||
-      canManage(sourceModel, path, mode)
+      canUpdateManagedPath(path)
     ) {
       if (previous !== next) changes.push({ path, previous, next });
       model[path] = deepClone(next);
@@ -206,7 +201,7 @@ export function materializeModelMetadata<
     if (
       options.overwrite ||
       !hasValue(previous) ||
-      canManage(sourceModel, path, mode)
+      canUpdateManagedPath(path)
     ) {
       if (!valuesEqual(previous, next)) changes.push({ path, previous, next });
       model.routing = {
@@ -230,7 +225,7 @@ export function materializeModelMetadata<
     if (
       options.overwrite ||
       !hasValue(previous) ||
-      canManage(sourceModel, path, mode)
+      canUpdateManagedPath(path)
     ) {
       if (previous !== next) {
         changes.push({ path, previous, next });
@@ -257,7 +252,7 @@ export function materializeModelMetadata<
       options.overwrite ||
       !hasValue(previous) ||
       emptyEffortOptions ||
-      canManage(sourceModel, path, mode)
+      canUpdateManagedPath(path)
     ) {
       if (!valuesEqual(previous, value))
         changes.push({ path, previous, next: value });

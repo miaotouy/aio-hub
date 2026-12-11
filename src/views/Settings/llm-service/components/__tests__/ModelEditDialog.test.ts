@@ -172,7 +172,10 @@ describe("ModelEditDialog advanced settings", () => {
         defaultThinking: { reasoningEffort: "high" },
         customParameters: { customFlag: true },
       });
-      await buttonWithText(wrapper, "应用预设").trigger("click");
+      await buttonWithText(wrapper, "应用预设").trigger("click", {
+        shiftKey: true,
+      });
+      expect(wrapper.emitted("save")).toBeUndefined();
       await buttonWithText(wrapper, "确定").trigger("click");
       expect(wrapper.emitted("save")?.[0]?.[0]).toMatchObject({
         group: "Gemini 4",
@@ -185,6 +188,33 @@ describe("ModelEditDialog advanced settings", () => {
         },
         defaultThinking: { reasoningEffort: "high" },
         customParameters: { customFlag: true },
+      });
+    }
+  );
+
+  it.each(["manual", "followSource"] as const)(
+    "fills missing metadata on a regular click for a %s model and keeps configured fields",
+    async (mode) => {
+      const wrapper = mountDialog({
+        id: "gemini-4-hydrogen",
+        name: "Gemini 4 hydrogen",
+        group: "自定义分组",
+        capabilities: { toolUse: false },
+        tokenLimits: { output: 4096 },
+        metadataBinding: {
+          mode,
+          managedPaths: ["group", "capabilities.toolUse", "tokenLimits.output"],
+        },
+      });
+
+      await buttonWithText(wrapper, "应用预设").trigger("click");
+      await buttonWithText(wrapper, "确定").trigger("click");
+
+      expect(wrapper.emitted("save")?.[0]?.[0]).toMatchObject({
+        group: "自定义分组",
+        capabilities: { toolUse: false, vision: true },
+        tokenLimits: { output: 4096 },
+        metadataBinding: { mode },
       });
     }
   );

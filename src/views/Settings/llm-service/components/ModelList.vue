@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import {
   listRoutesByCanonicalId,
   materializeModelIdentity,
@@ -178,13 +178,25 @@ const formatModelName = (modelId: string): string => {
   return name.length > 0 ? name.charAt(0).toUpperCase() + name.slice(1) : name;
 };
 
+const batchPresetOverwrite = ref(false);
+
+const selectBatchPresetMode = (event?: MouseEvent | KeyboardEvent) => {
+  batchPresetOverwrite.value = event?.shiftKey === true;
+};
+
 const applyAllPresets = () => {
+  const options = batchPresetOverwrite.value
+    ? { overwrite: true }
+    : { fillOnly: true };
   let appliedCount = 0;
   const newModels = props.models.map((model) => {
-    const materialized = materializeModel({
-      ...model,
-      provider: model.provider || props.providerType,
-    }).model;
+    const materialized = materializeModel(
+      {
+        ...model,
+        provider: model.provider || props.providerType,
+      },
+      options
+    ).model;
     const updated = materializeModelIdentity({
       ...materialized,
       name: materialized.name || formatModelName(materialized.id),
@@ -196,7 +208,7 @@ const applyAllPresets = () => {
   customMessage[appliedCount > 0 ? "success" : "info"](
     appliedCount > 0
       ? `已为 ${appliedCount} 个模型应用预设`
-      : "所有模型已有完整配置，未做修改"
+      : "预设未带来配置变更"
   );
 };
 // 获取模型启用的所有能力配置
@@ -301,13 +313,24 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
         </el-tooltip>
         <el-popconfirm
           v-if="editable && models.length > 0"
-          title="将为所有模型填充缺失的分组、图标、能力等预设元数据，不覆盖已有配置，确定继续？"
+          :key="currentProfileId"
+          :title="
+            batchPresetOverwrite
+              ? '将用匹配的预设字段覆盖此渠道各模型的分组、能力等元数据。'
+              : '将为此渠道的模型补齐缺失的预设元数据。'
+          "
+          :confirm-button-type="batchPresetOverwrite ? 'danger' : 'primary'"
+          :confirm-button-text="batchPresetOverwrite ? '覆盖' : '应用'"
           width="260"
+          @before-show="selectBatchPresetMode"
           @confirm="applyAllPresets"
         >
           <template #reference>
             <span style="display: inline-flex">
-              <el-tooltip content="批量应用预设" placement="top">
+              <el-tooltip
+                content="批量应用预设 · 按住 Shift 点击可覆盖"
+                placement="top"
+              >
                 <el-button
                   size="small"
                   :icon="MagicStick"

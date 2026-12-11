@@ -297,8 +297,8 @@ const modelEditor = dialog(
     action(
       "llm.model-edit.preset",
       "应用预设",
-      "点击模型 ID 旁的「应用预设」。",
-      "按模型匹配结果填入预设信息，检查后保存。"
+      "点击模型 ID 旁的「应用预设」，或按住 Shift 点击以覆盖匹配字段。",
+      "普通点击补齐缺失的元数据，核对表单后保存。"
     ),
     action(
       "llm.model-edit.icon",
@@ -1036,10 +1036,10 @@ const operationMap: ManualOperationMap = {
             ),
             action(
               "llm.models.presets",
-              "批量应用缺失预设",
-              "点击模型列表的批量应用预设。",
-              "为缺少预设配置的模型补充匹配信息。",
-              { confirmation: "确认后批量应用。" }
+              "批量应用预设",
+              "点击模型列表的「批量应用预设」，或按住 Shift 点击以覆盖匹配字段。",
+              "普通点击补齐当前渠道模型缺失的元数据。",
+              { confirmation: "核对弹层中的操作后确认。" }
             ),
             dialog(
               "llm.models.protocol",

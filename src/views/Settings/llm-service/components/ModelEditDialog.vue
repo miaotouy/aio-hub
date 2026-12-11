@@ -319,19 +319,23 @@ const formatModelName = (modelId: string): string => {
 };
 
 // 应用预设配置
-const applyPreset = () => {
+const applyPreset = (event: MouseEvent) => {
   const modelId = modelEditForm.value.id.trim();
   if (!modelId) {
     customMessage.warning("请先输入模型 ID");
     return;
   }
   const before = JSON.stringify(modelEditForm.value);
+  const draft = detachModifiedMetadataPaths(
+    metadataManagedBaseline.value ?? undefined,
+    modelEditForm.value
+  );
   const materialized = materializeModel(
     {
-      ...modelEditForm.value,
-      provider: modelEditForm.value.provider || props.providerType,
+      ...draft,
+      provider: draft.provider || props.providerType,
     },
-    { overwrite: true }
+    event.shiftKey ? { overwrite: true } : { fillOnly: true }
   ).model;
   const identified = getModelIdentity(materialized)
     ? materialized
@@ -350,7 +354,7 @@ const applyPreset = () => {
   }
   const changed = JSON.stringify(modelEditForm.value) !== before;
   customMessage[changed ? "success" : "info"](
-    changed ? "已应用模型预设" : "模型配置已与预设一致"
+    changed ? "已应用模型预设" : "预设未带来配置变更"
   );
 };
 const dialogTitle = computed(() => {
@@ -508,15 +512,15 @@ const customParametersJsonString = computed({
                 <el-button
                   :icon="MagicStick"
                   @click="applyPreset"
-                  title="根据模型 ID 自动应用预设配置"
+                  title="按住 Shift 点击可覆盖匹配的元数据"
                 >
                   应用预设
                 </el-button>
               </template>
             </el-input>
             <div class="form-hint">
-              应用预设会将匹配的分组、图标、描述、能力和 Token
-              限制更新到当前表单，点击确定后保存。
+              点击补齐缺失的元数据，按住 Shift
+              点击覆盖匹配字段。点击确定后保存。
             </div>
           </el-form-item>
 

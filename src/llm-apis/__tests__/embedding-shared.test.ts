@@ -1,12 +1,59 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
+import "../../services/browser-embedding-client";
 import { callEmbeddingApi } from "../embedding";
+import type { EmbeddingResponse } from "../embedding-types";
 import { desktopLlmTransport } from "../transports/desktop";
 
-afterEach(() => vi.restoreAllMocks());
+const { getHostCapability, sendEmbedding } = vi.hoisted(() => ({
+  getHostCapability: vi.fn(),
+  sendEmbedding: vi.fn(),
+}));
+vi.mock("../../platform/core/capabilities", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../platform/core/capabilities")
+  >()),
+  getHostCapability,
+}));
+vi.mock("../../services/desktop-channel-client", () => ({
+  createDesktopChannelClient: () => ({ sendEmbedding }),
+}));
 
-describe("desktop shared Embedding facade", () => {
-  it("routes OpenAI embeddings through the desktop Transport", async () => {
+afterEach(() => {
+  getHostCapability.mockReset();
+  sendEmbedding.mockReset();
+  vi.restoreAllMocks();
+});
+
+describe("shared Embedding facade", () => {
+  it("routes desktop requests through the owning background channel", async () => {
+    getHostCapability.mockReturnValue({ available: true });
+    const profile = createProfile("openai", "https://api.openai.com");
+    const options = {
+      modelId: "text-embedding-3-small",
+      input: "hello",
+      dimensions: 256,
+    };
+    const context = { toolId: "recall", purpose: "embedding" };
+    const response = {
+      object: "list",
+      model: options.modelId,
+      data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2] }],
+      usage: { promptTokens: 3, totalTokens: 3 },
+    } satisfies EmbeddingResponse;
+    sendEmbedding.mockResolvedValue(response);
+    await expect(callEmbeddingApi(profile, options, context)).resolves.toEqual(
+      response
+    );
+    expect(sendEmbedding).toHaveBeenCalledExactlyOnceWith(
+      profile.id,
+      options,
+      context
+    );
+  });
+
+  it("routes browser OpenAI embeddings through the shared transport", async () => {
+    getHostCapability.mockReturnValue({ available: false });
     const profile = createProfile("openai", "https://api.openai.com");
     const send = vi.spyOn(desktopLlmTransport, "send").mockResolvedValue({
       status: 200,
@@ -42,6 +89,7 @@ describe("desktop shared Embedding facade", () => {
   });
 
   it("routes Vertex embeddings with configured project and location", async () => {
+    getHostCapability.mockReturnValue({ available: false });
     const profile = createProfile(
       "vertexai",
       "https://us-central1-aiplatform.googleapis.com"

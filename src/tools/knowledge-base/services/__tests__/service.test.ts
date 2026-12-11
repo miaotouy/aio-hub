@@ -402,7 +402,8 @@ describe("searchKnowledge", () => {
         dimensions: 256,
         taskType: "RETRIEVAL_DOCUMENT",
         encodingFormat: "float",
-      })
+      }),
+      { purpose: "embedding", toolId: "knowledge-base" }
     );
     const saveCalls = invokeMock.mock.calls.filter(
       ([command]) => command === "knowledge_save_chunk_vectors"

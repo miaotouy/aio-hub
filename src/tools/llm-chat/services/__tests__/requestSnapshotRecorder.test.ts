@@ -169,13 +169,18 @@ describe("physical request attempt capture", () => {
     });
   });
   it("excludes pre-send failures and settles cancellation once", async () => {
-    const recorder = createRequestSnapshotRecorder(context());
+    const controller = new AbortController();
+    const recorder = createRequestSnapshotRecorder({
+      ...context(),
+      signal: controller.signal,
+    });
     const capture = recorder.capture(route);
     capture.error(new Error("build failed"));
     await recorder.flush();
     expect(storage.save).not.toHaveBeenCalled();
     capture.observer.onRequest?.(event);
-    capture.error(new DOMException("cancelled", "AbortError"));
+    controller.abort();
+    capture.error(controller.signal.reason);
     capture.error(new Error("duplicate"));
     await recorder.flush();
     expect(storage.save).toHaveBeenCalledTimes(1);

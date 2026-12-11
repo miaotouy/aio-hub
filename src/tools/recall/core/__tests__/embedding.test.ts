@@ -81,10 +81,11 @@ describe("Recall embedding core", () => {
       requestSettings: requestSettings(),
     });
 
-    expect(mocks.callEmbeddingApi).toHaveBeenCalledWith(profile, {
-      modelId: "embed-model",
-      input: ["first", "second"],
-    });
+    expect(mocks.callEmbeddingApi).toHaveBeenCalledWith(
+      profile,
+      { modelId: "embed-model", input: ["first", "second"] },
+      { toolId: "recall", purpose: "embedding" }
+    );
     expect(result).toEqual({
       data: [
         { embedding: [1, 0], index: 0 },
@@ -102,10 +103,11 @@ describe("Recall embedding core", () => {
     await expect(
       detectDimension({ profile, modelId: "embed-model" })
     ).resolves.toBe(4);
-    expect(mocks.callEmbeddingApi).toHaveBeenCalledWith(profile, {
-      modelId: "embed-model",
-      input: "dimension_test",
-    });
+    expect(mocks.callEmbeddingApi).toHaveBeenCalledWith(
+      profile,
+      { modelId: "embed-model", input: "dimension_test" },
+      { toolId: "recall", purpose: "embedding" }
+    );
 
     mocks.callEmbeddingApi.mockResolvedValueOnce({ data: [] });
     await expect(

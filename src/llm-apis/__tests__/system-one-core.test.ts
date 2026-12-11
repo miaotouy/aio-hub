@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
+import "../../services/browser-decision-client";
 import { callDecisionApi, callTypeSafeSystemOneApi } from "../system-one-core";
 import { desktopLlmTransport } from "../transports/desktop";
 
 vi.mock("@/platform/core/capabilities", () => ({ getHostCapability: () => ({ available: false }) }));
 afterEach(() => vi.restoreAllMocks());
 
-describe("desktop TypeSafe System One facade", () => {
+describe("browser TypeSafe System One facade", () => {
   it("uses the desktop transport without entering the chat adapter registry", async () => {
     const profile = createProfile();
     const send = vi.spyOn(desktopLlmTransport, "send").mockResolvedValue({

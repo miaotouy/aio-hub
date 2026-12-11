@@ -19,7 +19,7 @@ it("shares the pending state across sidebar views and allows retry after failure
     .mockResolvedValueOnce("标题");
   const first = generate(cmd);
   expect(isGenerating("s")).toBe(true);
-  expect(await generate(cmd)).toBeNull();
+  await expect(generate(cmd)).rejects.toThrow("会话标题正在生成");
   fail(new Error("模型忙"));
   await expect(first).rejects.toThrow("模型忙");
   expect(isGenerating("s")).toBe(false);

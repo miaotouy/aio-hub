@@ -41,6 +41,9 @@ vi.mock("../../composables/input/useChatInputManager", async () => {
 });
 vi.mock("@/tools/knowledge-base/services/application", () => ({
   listKnowledgeForAgent: mocks.listKnowledgeForAgent,
+  authorizeKnowledgeLibraryScope: vi.fn(),
+  readKnowledgeForAgent: vi.fn(),
+  searchKnowledgeForAgent: vi.fn(),
 }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),

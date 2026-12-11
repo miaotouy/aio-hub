@@ -20,6 +20,7 @@ vi.mock("../services/application", () => ({
   resolveKnowledgeApplicationContext: () => applicationContext,
   listKnowledgeForAgent,
   parseKnowledgeToolSearchRequest: (args: unknown) => args,
+  authorizeKnowledgeLibraryScope: vi.fn(),
   searchKnowledgeForAgent,
   parseKnowledgeToolReadRequest: (args: unknown) => args,
   readKnowledgeForAgent,

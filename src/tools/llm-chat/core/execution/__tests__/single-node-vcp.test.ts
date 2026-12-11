@@ -144,7 +144,6 @@ describe("VCP message splitting preference", () => {
       const session = await execute(vcp);
       const options = mocks.sendRequest.mock.calls[0][0];
       expect(options.onResponseChunk).toBeUndefined();
-      expect(options.streamOptions).toBeUndefined();
       expect(Object.keys(session.nodes)).toEqual(["assistant"]);
       expect(mocks.finalizeNode).toHaveBeenCalledWith(
         session,

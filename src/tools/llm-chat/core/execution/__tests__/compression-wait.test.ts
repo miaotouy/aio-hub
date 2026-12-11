@@ -67,7 +67,7 @@ function fixture() {
 }
 it("waits for shared compression and rebuilds the accepted question path from the published summary", async () => {
   const state = fixture();
-  expect(state.wait).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(state.wait).toHaveBeenCalledOnce());
   expect(state.execute).not.toHaveBeenCalled();
   const summary = {
     ...nodes.createNode({
@@ -92,6 +92,7 @@ it("waits for shared compression and rebuilds the accepted question path from th
 });
 it("cancels the waiting turn while retaining its accepted question and leaving shared compression independently resolvable", async () => {
   const state = fixture();
+  await vi.waitFor(() => expect(state.wait).toHaveBeenCalledOnce());
   state.controller.abort();
   expect(await state.pending).toMatchObject({ status: "cancelled" });
   expect(state.execute).not.toHaveBeenCalled();
@@ -103,6 +104,7 @@ it("cancels the waiting turn while retaining its accepted question and leaving s
 });
 it("continues from the original saved path after a cancelled compression finishes without a summary", async () => {
   const state = fixture();
+  await vi.waitFor(() => expect(state.wait).toHaveBeenCalledOnce());
   state.release();
   expect(await state.pending).toMatchObject({ status: "complete" });
   expect(state.execute).toHaveBeenCalledWith(

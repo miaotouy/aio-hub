@@ -1,10 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { action, group } from "../../shared/manual/builders";
-import type {
-  ManualOperation,
-  ManualOperationMap,
-} from "../../shared/manual/types";
+import type { ManualOperationMap } from "../../shared/manual/types";
 
 const components = "src/tools/llm-chat/components";
 const input = `${components}/message-input`;

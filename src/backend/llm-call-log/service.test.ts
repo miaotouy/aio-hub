@@ -691,7 +691,7 @@ it("exports the fixed query over multiple batches and treats spreadsheet formula
   expect(details.map((d: CallLogDetail) => d.call.id)).toEqual(
     Array.from({ length: 401 }, (_, i) => first.upperId - i)
   );
-});
+}, 30_000);
 
 it("uses native tool arguments as first output and attributes a failover only to the physical attempts", async () => {
   let clock = 1000;

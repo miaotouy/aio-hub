@@ -233,8 +233,11 @@ describe("MyTool 输入契约", () => {
 # 运行指定工具的测试
 bun run test src/tools/{your-tool-id}
 
-# 运行桌面前端测试；不包含 mobile、Tauri E2E 和 workspace package
+# 运行桌面前端与根目录脚本测试
 bun run test:run
+
+# 运行桌面后台运行时测试（Node、SQLite 和原生测试依赖）
+bun run test:backend-runtime
 
 # 运行共享 llm-core package 测试
 bun run test:llm-core
@@ -243,7 +246,7 @@ bun run test:llm-core
 bun run test:all
 ```
 
-根 Vitest 配置不收集 `packages/**`。workspace package 应使用各自的测试脚本和运行环境，避免 `test:all` 重复执行，也避免根项目的 jsdom 与 setup mock 意外改变 package 测试语义。真实 Tauri E2E 仍按第 8 节单独运行，不包含在 `test:all` 中。
+`test:all` 分别运行根 Vitest 和桌面后台运行时配置。`src/backend/**` 与后端数据迁移 fixture 由 `test:backend-runtime` 收集。`packages/**` 使用各 workspace 的测试脚本和运行环境。真实 Tauri E2E 按第 8 节单独运行。
 
 ### 7.1. 构建版行为差异检查
 

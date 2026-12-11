@@ -97,7 +97,7 @@
     "test:agent-preset-core": "bun run --cwd packages/agent-preset-core test:run",
     "test:model-metadata-core": "bun run --cwd packages/model-metadata-core test:run",
     "test:tool-icons": "bun run --cwd packages/tool-icons test:run",
-    "test:all": "bun run test:run && bun run test:backend && bun run test:mobile && bun run test:mobile:backend && bun run test:llm-core && bun run test:agent-preset-core && bun run test:tool-icons",
+    "test:all": "bun run test:run && bun run test:backend-runtime && bun run test:backend && bun run test:mobile && bun run test:mobile:backend && bun run test:llm-core && bun run test:agent-preset-core && bun run test:tool-icons",
     "test:coverage": "vitest --coverage",
     "lint": "oxlint .",
     "format": "prettier --write \"src/**/*.{ts,js,vue,json,css,scss}\" \"mobile/src/**/*.{ts,js,vue,json,css,scss}\" \"packages/**/*.{ts,js,vue,json,css,scss}\" \"docs/**/*.md\" && bun run docs:format -- --write",

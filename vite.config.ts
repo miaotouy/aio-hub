@@ -264,9 +264,10 @@ export default mergeConfig(
           "src-tauri/**",
         ],
       },
-      // 排除 Tauri 后端、构建产物以及 AI 代理的临时工作区目录
+      // 后端运行时使用独立的 Node 测试配置，加载 SQLite 和原生测试依赖。
       exclude: [
         ...configDefaults.exclude,
+        "src/backend/**",
         "src-tauri/**",
         "electron/**",
         "dist-electron/**",

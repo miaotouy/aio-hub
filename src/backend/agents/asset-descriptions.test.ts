@@ -195,9 +195,8 @@ it("delivers completed item progress through the task client while remaining ass
   const gate = new Promise<void>((done) => {
     release = done;
   });
-  let started = 0;
-  reply = async () => {
-    if (started++ > 0) await gate;
+  reply = async (request) => {
+    if (!JSON.stringify(request.body).includes("one.txt")) await gate;
     return "资产短描述";
   };
   const tools = client();

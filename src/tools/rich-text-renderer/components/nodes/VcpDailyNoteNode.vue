@@ -262,7 +262,7 @@ const afterNodes = computed(() =>
 }
 .diary-comparison {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr));
   gap: 12px;
 }
 .diary-before,
@@ -306,9 +306,6 @@ const afterNodes = computed(() =>
 @container (max-width: 480px) {
   .diary-header {
     flex-wrap: wrap;
-  }
-  .diary-comparison {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

@@ -32,6 +32,7 @@ import MediaGallery from "../components/MediaGallery.vue";
 
 const store = useMediaGenStore();
 const activeTab = ref("workbench");
+const runningTaskCount = ref(0);
 
 onMounted(() => {
   store.init();
@@ -70,20 +71,15 @@ onMounted(() => {
             <el-icon><Activity /></el-icon>
             <span>任务列表</span>
             <el-badge
-              v-if="
-                Array.isArray(store.tasks) &&
-                store.tasks.filter((t) => t.status === 'processing').length > 0
-              "
-              :value="
-                store.tasks.filter((t) => t.status === 'processing').length
-              "
+              v-if="runningTaskCount > 0"
+              :value="runningTaskCount"
               type="primary"
               is-dot
               class="tab-badge"
             />
           </div>
         </template>
-        <MediaTaskList />
+        <MediaTaskList @running-count="runningTaskCount = $event" />
       </el-tab-pane>
 
       <el-tab-pane name="agent-models" lazy>

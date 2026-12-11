@@ -141,7 +141,9 @@ const showFullPrompt = () => {
       },
       props.task.input.prompt
     ),
-    "完整提示词",
+    props.task.backendTaskId && !props.task.inputComplete
+      ? "提示词摘要"
+      : "完整提示词",
     {
       confirmButtonText: "关闭",
       lockScroll: false,
@@ -389,7 +391,7 @@ const getStatusLabel = (status: string) => {
     case "cancelled":
       return "已取消";
     case "pending":
-      return "排队中";
+      return (props.task.backendTaskId && props.task.statusText) || "排队中";
     default:
       return status;
   }
@@ -453,6 +455,9 @@ const openFileDirectory = async () => {
       <div class="task-type">
         <el-icon><component :is="getTaskIcon(task.type)" /></el-icon>
         <span class="model-name">{{ task.input.modelId }}</span>
+        <el-tag v-if="task.backendTaskId" size="small" type="info"
+          >Agent</el-tag
+        >
       </div>
       <div class="task-time">
         <el-icon><Clock /></el-icon>
@@ -472,7 +477,11 @@ const openFileDirectory = async () => {
         <div class="prompt-actions">
           <el-tooltip
             v-if="layout === 'list'"
-            content="查看完整提示词"
+            :content="
+              task.backendTaskId && !task.inputComplete
+                ? '查看提示词摘要'
+                : '查看完整提示词'
+            "
             placement="top"
           >
             <el-button
@@ -727,7 +736,9 @@ const openFileDirectory = async () => {
           <template v-else>
             <div class="status-container pending">
               <el-icon><Clock /></el-icon>
-              <span>排队等待中...</span>
+              <span>{{
+                (task.backendTaskId && task.statusText) || "排队等待中..."
+              }}</span>
             </div>
           </template>
         </div>
@@ -770,6 +781,7 @@ const openFileDirectory = async () => {
           >重试入库</el-button
         >
         <el-tooltip
+          v-if="!task.backendTaskId || task.inputComplete"
           content="重新生成（填充提示词与参考图到输入框）"
           placement="top"
         >

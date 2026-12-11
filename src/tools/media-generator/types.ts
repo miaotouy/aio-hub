@@ -89,6 +89,10 @@ export interface MediaMessage extends ChatMessageNode {
 export interface MediaTask {
   /** 任务唯一ID (通常与关联的 assistant 消息 ID 一致) */
   id: string;
+  /** Task observed from the backend Agent runtime. */
+  backendTaskId?: string;
+  /** Complete generation metadata is available for restoring the composer. */
+  inputComplete?: boolean;
   /** 关联的会话ID */
   sessionId?: string;
   /** 媒体类型 */

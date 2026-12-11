@@ -21,9 +21,11 @@ import { writeImage } from "@/platform/native/clipboard";
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import { useMediaTaskManager } from "../composables/useMediaTaskManager";
+import { useAgentMediaTasks } from "../composables/useAgentMediaTasks";
 import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
 import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
 import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { customMessage } from "@/utils/customMessage";
 import { save } from "@/platform/native/dialog";
@@ -43,9 +45,12 @@ import MediaTaskCard from "./MediaTaskCard.vue";
 const store = useMediaGenStore();
 const restoreInput = useMediaGenRestoreInput();
 const taskManager = useMediaTaskManager();
+const agentTasks = useAgentMediaTasks();
+const emit = defineEmits<{ "running-count": [count: number] }>();
 const { abortTask } = useMediaGenerationManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();
 const logger = createModuleLogger("media-generator/task-list");
+const errorHandler = createModuleErrorHandler("media-generator/task-list");
 const { getAssetBasePath, getAssetUrl } = useAssetManager();
 const imageViewer = useImageViewer();
 const videoViewer = useVideoViewer();
@@ -60,14 +65,32 @@ const filterType = ref<MediaTaskType | "all">("all");
 const filterStatus = ref<MediaTaskStatus | "all">("all");
 const viewMode = ref<"grid" | "list">("grid");
 
-// 统计信息直接使用管理器的
-const stats = taskManager.stats;
+const allTasks = computed(() => [
+  ...new Map(
+    [...taskManager.tasks.value, ...agentTasks.tasks.value].map((task) => [
+      task.id,
+      task,
+    ])
+  ).values(),
+]);
+const stats = computed(() => ({
+  total: allTasks.value.length,
+  processing: allTasks.value.filter((task) => task.status === "processing")
+    .length,
+  pending: allTasks.value.filter((task) => task.status === "pending").length,
+  completed: allTasks.value.filter((task) => task.status === "completed")
+    .length,
+  error: allTasks.value.filter((task) => task.status === "error").length,
+}));
+watch(
+  () => stats.value.processing,
+  (count) => emit("running-count", count),
+  { immediate: true }
+);
 
 // 过滤后的任务列表，按时间倒序排列
 const filteredTasks = computed(() => {
-  let list = Array.isArray(taskManager.tasks.value)
-    ? [...taskManager.tasks.value]
-    : [];
+  let list = [...allTasks.value];
 
   // 搜索过滤
   if (searchQuery.value) {
@@ -197,14 +220,24 @@ onBeforeUnmount(() => {
   listResizeObserver?.disconnect();
 });
 
-const handleRemoveTask = (taskId: string) => {
-  store.removeTask(taskId);
-  logger.info("任务已移除", { taskId });
+const handleRemoveTask = async (taskId: string) => {
+  try {
+    if (allTasks.value.find((task) => task.id === taskId)?.backendTaskId)
+      await agentTasks.remove([taskId]);
+    else store.removeTask(taskId);
+  } catch (cause) {
+    errorHandler.handle(cause, { userMessage: "任务移除失败，请重试" });
+  }
 };
 
-const handleCancelTask = (taskId: string) => {
-  abortTask(taskId);
-  logger.info("任务已取消", { taskId });
+const handleCancelTask = async (taskId: string) => {
+  try {
+    if (allTasks.value.find((task) => task.id === taskId)?.backendTaskId)
+      await agentTasks.cancel(taskId);
+    else abortTask(taskId);
+  } catch (cause) {
+    errorHandler.handle(cause, { userMessage: "任务取消失败，请重试" });
+  }
 };
 
 const handleAddResultAsReference = (asset: Asset) => {
@@ -220,13 +253,21 @@ const handleAddResultAsReference = (asset: Asset) => {
   }
 };
 
-const clearFinishedTasks = () => {
-  const finishedIds = taskManager.tasks.value
-    .filter((t) => ["completed", "error", "cancelled"].includes(t.status))
-    .map((t) => t.id);
-
-  finishedIds.forEach((id) => store.removeTask(id));
-  logger.info("已清空已结束的任务", { count: finishedIds.length });
+const clearFinishedTasks = async () => {
+  const finished = allTasks.value.filter((task) =>
+    ["completed", "error", "cancelled"].includes(task.status)
+  );
+  try {
+    const agentIds = finished
+      .filter((task) => task.backendTaskId)
+      .map((task) => task.id);
+    if (agentIds.length) await agentTasks.remove(agentIds);
+    finished
+      .filter((task) => !task.backendTaskId)
+      .forEach((task) => store.removeTask(task.id));
+  } catch (cause) {
+    errorHandler.handle(cause, { userMessage: "任务清理失败，请重试" });
+  }
 };
 
 const handleRetryTask = (task: MediaTask) => {
@@ -418,7 +459,19 @@ const handleOpenAsset = async (task: MediaTask) => {
       </div>
     </div>
 
-    <div v-if="taskManager.tasks.value.length === 0" class="empty-state">
+    <el-alert
+      v-if="agentTasks.error.value"
+      type="error"
+      :closable="false"
+      show-icon
+    >
+      <template #title>Agent 生成任务加载失败</template>
+      <el-button link type="primary" @click="agentTasks.refresh()"
+        >重试</el-button
+      >
+    </el-alert>
+
+    <div v-if="allTasks.length === 0" class="empty-state">
       <el-empty description="暂无生成任务，开始你的创作吧" />
     </div>
 

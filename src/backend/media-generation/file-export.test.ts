@@ -139,6 +139,7 @@ it("exports original bytes, returns usable paths with auto image delivery off, a
       {
         id: "asset-0",
         path: "appdata://image-0.png",
+        display: '<img src="appdata://image-0.png" alt="生成图片">',
         localPath: path.join(storage, "image-0.png"),
         exportPath: target,
       },

@@ -39,6 +39,11 @@ import {
   requiresExplicitSkillScript,
   usesSkillPageApproval,
 } from "@/shared/skills/agent-access";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  requiresExplicitMediaMethod,
+} from "@/shared/runtime/media-generation";
+import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { useIsVcpChannel } from "../../composables/useIsVcpChannel";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
@@ -100,7 +105,8 @@ const isToolEnabled = (toolId: string) => {
 
 const isAutoApproveEnabled = (toolId: string) => {
   return (
-    config.value.autoApproveTools?.[toolId] ?? config.value.defaultAutoApprove
+    config.value.autoApproveTools?.[toolId] ??
+    (toolId !== MEDIA_AGENT_TOOL_ID && config.value.defaultAutoApprove)
   );
 };
 
@@ -148,7 +154,9 @@ const isMethodEnabled = (toolId: string, methodName: string) => {
   const key = `${toolId}_${methodName}`;
   return (
     config.value.methodToggles?.[key] ??
-    !requiresExplicitSkillScript(toolId, methodName)
+    (!needsExplicitProcessBinding(toolId, methodName) &&
+      !requiresExplicitSkillScript(toolId, methodName) &&
+      !requiresExplicitMediaMethod(toolId, methodName))
   );
 };
 

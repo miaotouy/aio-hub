@@ -204,7 +204,7 @@ function buildMethods(
     const playbackTag = kind === "video" ? "video" : "audio";
     const playback =
       kind === "image"
-        ? ""
+        ? ' 在回复正文中展示成品时，用 ![图片说明](资产的 path) 或 <img src="资产的 path" alt="图片说明">，将地址替换为回执中的完整 path；可直接使用每项资产的 display。'
         : ` 在 AIO Hub 聊天中展示成品时，用 <${playbackTag} controls src="资产的 path"></${playbackTag}>，将 src 替换为回执中的完整 path。`;
     catalog.set(
       kind,
@@ -361,6 +361,11 @@ function buildMethods(
             type: asset.type,
             mimeType: asset.mimeType,
             path: `appdata://${asset.path}`,
+            ...(asset.type === "image"
+              ? {
+                  display: `<img src="appdata://${asset.path.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
+                }
+              : {}),
             ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
             ...(exportPaths.has(asset.id)
               ? { exportPath: exportPaths.get(asset.id)! }

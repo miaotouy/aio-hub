@@ -215,6 +215,10 @@ export default withMermaid({
                       link: "/user-guide/tools/llm-chat/messages/index",
                     },
                     {
+                      text: "输入框工具栏",
+                      link: "/user-guide/tools/llm-chat/messages/input-toolbar",
+                    },
+                    {
                       text: "列表与操作栏",
                       link: "/user-guide/tools/llm-chat/messages/message-list",
                     },

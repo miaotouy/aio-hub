@@ -13,11 +13,13 @@ metadata:
 ## 查阅入口
 
 - 查功能、页面或设置入口：[功能目录](references/ui/index.md)，[设置目录](references/ui/settings.md)。
+- 使用聊天界面：[LLM 对话操作导航](references/ui/manual/llm-chat/index.md)。查[输入框工具栏](references/ui/manual/llm-chat/topics/input-toolbar.md)、[思考强度与 Token](references/ui/manual/llm-chat/topics/input-status.md)或[上下文分析器](references/ui/manual/llm-chat/topics/context-analyzer.md)。
+- 在聊天里编辑智能体：从[对话顶栏](references/ui/manual/llm-chat/topics/chat-workspace.md#workspace.edit-current-agent)、[左侧智能体列表](references/ui/manual/llm-chat/topics/chat-workspace.md#workspace.edit-sidebar-agent)或右侧的 [Agent 参数](references/ui/manual/llm-chat/topics/agent-parameters.md)进入。设置项见[智能体编辑器](references/ui/manual/agent-manager/index.md#editor)。
 - 接入模型、调整渠道或虚拟渠道：[渠道与模型](references/ui/manual/channel-manager/index.md)。
 - 创建、导入或编辑智能体：[智能体大厅](references/ui/manual/agent-manager/index.md)。
 - 安装、绑定与管理技能：[技能管理](references/ui/manual/skill-manager/index.md)。
 - 导入知识文档与检索：[知识资料库](references/ui/manual/knowledge-base/index.md)。让智能体使用这些资料，还需完成[资料库授权](references/ui/manual/agent-manager/tasks/grant-knowledge.md)。
-- 其他模块的操作教程、聊天、宏与上下文：[用户文档目录](references/docs/index.md)。
+- 查其他模块教程、宏与上下文设置：[用户文档目录](references/docs/index.md)。
 - 编写可导入的智能体配置：[配置作者说明](references/docs/user-guide/tools/llm-chat/agents/config-format.md)，[智能体字段与工具开关](references/api/src/shared/agents/types.md)，[其他类型与默认值](references/api/index.md)。导入操作见[导入智能体配置](references/ui/manual/agent-manager/tasks/import-agents.md)。
 
 ## 按问题读取

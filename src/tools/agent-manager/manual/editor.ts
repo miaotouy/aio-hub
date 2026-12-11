@@ -6,20 +6,58 @@ const section = (name: string) =>
   `src/tools/agent-manager/components/agent-editor/sections/${name}.vue`;
 export const editing = group(
   "editing",
-  "保存、定位与切换",
-  "使用两级导航、顶部搜索框与底部操作栏。",
+  "打开、搜索与保存",
+  "先选定要编辑的智能体，再使用弹窗的左侧菜单、顶部「搜索全部设置」和底部操作栏。",
   [
+    action(
+      "editing.open",
+      "打开智能体编辑器",
+      "在「LLM 对话」还可打开右侧「Agent 参数」，点击智能体头像和简介右侧的「编辑智能体」。也可以在左侧「智能体」页签打开目标卡片的三点菜单，选择「编辑」。",
+      "进入「编辑智能体」或「创建智能体」弹窗。顶栏和「Agent 参数」打开聊天当前选中的智能体，左侧卡片菜单打开该卡片对应的智能体。",
+      {
+        sources: [
+          "src/tools/agent-manager/AgentManager.vue",
+          "src/tools/agent-manager/components/selectors/QuickAgentSwitch.vue",
+          "src/tools/llm-chat/components/ChatAreaHeader.vue",
+          "src/tools/llm-chat/components/sidebar/ParametersSidebar.vue",
+          "src/tools/llm-chat/components/sidebar/AgentsSidebar.vue",
+        ],
+      }
+    ),
+    action(
+      "editing.navigate",
+      "查看编辑器菜单",
+      "点击左侧分组展开子页。窄窗口改用顶部两个下拉框选择分组和子页。",
+      "在不同子页查看和修改当前智能体，切换页面期间保留草稿。",
+      {
+        inputs: [
+          field("角色", "身份与档案、提示词与开场、角色资产"),
+          field("模型与上下文", "模型与生成、上下文处理"),
+          field("知识与记忆", "世界书、资料访问、思绪与记忆"),
+          field(
+            "能力与执行",
+            "工具与方法、执行与权限、技能、子智能体、环境感知"
+          ),
+          field("场景状态", "会话变量、虚拟时间"),
+          field("交互与呈现", "输入与操作、回复呈现、视觉化输出"),
+        ],
+        sources: [
+          "src/tools/agent-manager/components/agent-editor/agentEditConfig.ts",
+          "src/tools/agent-manager/components/agent-editor/AgentEditor.vue",
+        ],
+      }
+    ),
     action(
       "editing.search",
       "搜索配置项",
-      "输入模型、版本、资产、思考块等关键词，从建议中选中配置项。",
+      "在顶部「搜索全部设置」输入模型、版本、资产、思考块等关键词，从建议中选择配置项。",
       "切换到对应页面并滚动高亮目标项。",
       { persistence: "只改变编辑器定位。" }
     ),
     action(
       "editing.save",
       "保存智能体",
-      "点击底部保存按钮。",
+      "编辑已有智能体时点击右下角「保存修改」，新建时点击「立即创建」。",
       "校验并保存当前智能体，成功后关闭编辑器；失败时保留草稿。",
       { condition: "名称非空，已选择渠道与模型，且保存内容未被其他窗口更新。" }
     ),
@@ -33,8 +71,8 @@ export const editing = group(
     action(
       "editing.switch",
       "切换编辑的智能体",
-      "点击底部「切换智能体」按钮，从列表选择目标。",
-      "先保存当前智能体，成功后加载目标智能体；校验或保存失败时停留在当前对象。",
+      "查看底部左侧「正在编辑」后面的名称。点击它旁边的「切换智能体」按钮，从列表选择目标。",
+      "先保存当前智能体，成功后加载目标智能体。校验或保存失败时停留在当前对象。从聊天顶栏或右侧「Agent 参数」进入时，聊天也会切换到所选智能体。",
       { condition: "编辑已有智能体。" }
     ),
     action(
@@ -65,16 +103,18 @@ export const identity = group(
     action(
       "identity.basic",
       "填写名称与分类",
-      "选择「角色 → 身份与档案」，填写名称、显示名称、配置版本、头像、分类、标签与描述。",
+      "选择「角色 → 身份与档案」，填写「ID/名称」「显示名称」「配置版本」「图标」「分类」「标签」「描述」。",
       "设置智能体在大厅和聊天中的基本身份。",
       {
         sources: [section("BasicInfoSection")],
         inputs: [
-          field("ID/名称", "必填。"),
-          field("显示名称"),
-          field("配置版本"),
-          field("图标 / 头像"),
-          field("分类 / 标签 / 描述"),
+          field("ID/名称", "必填。用于 {{char}} 等宏的替换。"),
+          field("显示名称", "界面优先显示此名称。留空时显示「ID/名称」。"),
+          field("配置版本", "识别配置和对比升级版本。"),
+          field("图标", "可用 Emoji、预设图标、本地路径引用、上传或粘贴图片。"),
+          field("分类", "用于侧栏分组。"),
+          field("标签", "用于筛选和搜索。输入后按 Enter 可创建新标签。"),
+          field("描述", "填写智能体简介。"),
         ],
       }
     ),
@@ -112,7 +152,11 @@ export const identity = group(
           "src/tools/agent-manager/components/assets/AgentPresetEditor.vue",
           "src/tools/agent-manager/components/editors/PresetCompositionEditor.vue",
         ],
-        inputs: [field("预设消息"), field("预设显示数量")],
+        inputs: [
+          field("预设消息"),
+          field("开局消息"),
+          field("预设显示数量", "控制聊天列表顶部显示的预设数量。0 表示隐藏。"),
+        ],
       }
     ),
   ],
@@ -235,21 +279,35 @@ export const extensions = group(
       { sources: [section("EnvironmentSection")] }
     ),
     action(
+      "extensions.input",
+      "配置快捷操作与分支发送",
+      "在「交互与呈现 → 输入与操作」关联快捷操作组，或点击「管理快捷操作」编辑操作组。按需设置「分支发送模式」。",
+      "关联的操作组会显示在当前智能体的输入框工具栏。开启分支发送后，点击回复中生成的交互按钮会从该消息创建分支。",
+      { sources: [section("InputActionSection")] }
+    ),
+    action(
       "extensions.output",
       "调整输出与显示",
-      "选择「交互与呈现」下的「输入与操作」「回复呈现」或「视觉化输出」。",
-      "调整分支发送模式、工具调用折叠、流式文字特效、媒体音量、文本替换规则、思考块规则、回复样式与视觉化输出指南。",
+      "选择「交互与呈现 → 回复呈现」。",
+      "调整工具调用折叠、流式文字特效、媒体音量、文本替换规则、思考块规则和回复样式。",
       {
-        sources: [
-          section("InputActionSection"),
-          section("OutputDisplaySection"),
-          "src/tools/agent-manager/components/agent-editor/components/VisualGuidelineEditor.vue",
-        ],
+        sources: [section("OutputDisplaySection")],
         inputs: [
-          field("分支发送模式 / 工具调用折叠"),
+          field("工具调用折叠"),
           field("流式文字特效 / 媒体音量"),
           field("文本替换规则 / 思考块规则"),
-          field("回复样式 / 视觉化输出指南"),
+          field("回复样式"),
+        ],
+      }
+    ),
+    action(
+      "extensions.visual",
+      "设置视觉化输出指南",
+      "选择「交互与呈现 → 视觉化输出」，查看默认指南或编辑自定义指南。",
+      "为智能体设置生成结构化视觉内容时使用的规范。",
+      {
+        sources: [
+          "src/tools/agent-manager/components/agent-editor/components/VisualGuidelineEditor.vue",
         ],
       }
     ),

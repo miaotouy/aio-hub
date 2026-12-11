@@ -222,8 +222,6 @@ export function createUiManual(
     "## 应用设置",
     "",
     "[设置页面与跳转](settings.md)",
-    "",
-    "详细字段与关联手册见 catalog.json。",
     ""
   );
   const settingLines = ["# 应用设置导航", "", preamble];

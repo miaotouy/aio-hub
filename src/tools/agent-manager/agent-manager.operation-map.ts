@@ -24,13 +24,12 @@ export default {
     group(
       "editor",
       "智能体编辑器",
-      "从智能体大厅点击「新建智能体」或卡片「编辑」。",
+      "在「智能体大厅」点击「新建智能体」或卡片「编辑」，也可在「LLM 对话」点击顶栏智能体头像或名称，再点「编辑当前」。",
       [editing, identity, model, skills, knowledge, tools, extensions],
       {
         kind: "workspace",
-        location: { path: "/agent-manager" },
         persistence:
-          "编辑当前智能体草稿，点击底部保存按钮后生效；切换编辑对象会先尝试保存当前对象。",
+          "底部点击「保存修改」保存当前智能体。新建时点击「立即创建」。",
         sources: [
           "src/tools/agent-manager/components/management/EditAgentDialog.vue",
         ],

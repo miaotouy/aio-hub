@@ -157,7 +157,11 @@
             >
               语义索引
             </el-button>
-            <el-tooltip content="更多资料库操作" placement="bottom" :show-after="500">
+            <el-tooltip
+              content="更多资料库操作"
+              placement="bottom"
+              :show-after="500"
+            >
               <div>
                 <el-dropdown trigger="click" @command="handleLibraryCommand">
                   <el-button
@@ -221,7 +225,11 @@
               </li>
             </ul>
           </el-popover>
-          <el-tooltip content="关闭导入提示" placement="bottom" :show-after="500">
+          <el-tooltip
+            content="关闭导入提示"
+            placement="bottom"
+            :show-after="500"
+          >
             <el-button
               :icon="X"
               text

@@ -27,7 +27,11 @@
             @click="handlePasteFromClipboard"
           />
         </el-tooltip>
-        <el-tooltip content="从文件读取文本内容" placement="bottom" :show-after="500">
+        <el-tooltip
+          content="从文件读取文本内容"
+          placement="bottom"
+          :show-after="500"
+        >
           <el-button
             class="tool-button"
             :icon="FolderOpen"

@@ -41,7 +41,11 @@
             </el-tag>
           </div>
           <div class="header-right">
-            <el-tooltip content="查看历史记录" placement="bottom" :show-after="500">
+            <el-tooltip
+              content="查看历史记录"
+              placement="bottom"
+              :show-after="500"
+            >
               <el-button :icon="Clock" @click="isHistoryDialogVisible = true">
                 历史记录
               </el-button>

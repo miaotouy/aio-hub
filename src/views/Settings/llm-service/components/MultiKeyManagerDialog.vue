@@ -499,10 +499,18 @@ const maskKey = (key: string) => {
             >停止测试</el-button
           >
           <div class="btn-group">
-            <el-tooltip content="批量导入密钥" placement="top" :show-after="500">
+            <el-tooltip
+              content="批量导入密钥"
+              placement="top"
+              :show-after="500"
+            >
               <el-button :icon="Upload" @click="isImporting = true" />
             </el-tooltip>
-            <el-tooltip content="导出所有密钥到剪贴板" placement="top" :show-after="500">
+            <el-tooltip
+              content="导出所有密钥到剪贴板"
+              placement="top"
+              :show-after="500"
+            >
               <el-button :icon="Download" @click="handleExport" />
             </el-tooltip>
             <el-tooltip
@@ -633,7 +641,11 @@ const maskKey = (key: string) => {
         <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <div class="action-btns">
-              <el-tooltip content="测试此密钥" placement="top" :show-after="500">
+              <el-tooltip
+                content="测试此密钥"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   size="small"
                   type="primary"

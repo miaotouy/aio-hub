@@ -82,7 +82,11 @@
           @click="emit('addSelectedToWallpaper')"
           >加入壁纸目录</el-button
         >
-        <el-tooltip content="删除已选中的资产文件" placement="bottom" :show-after="500">
+        <el-tooltip
+          content="删除已选中的资产文件"
+          placement="bottom"
+          :show-after="500"
+        >
           <el-button type="danger" plain @click="emit('deleteSelected')">
             <el-icon><Delete /></el-icon>
             <span v-if="layoutMode !== 'compact'"
@@ -119,7 +123,11 @@
       <!-- 分组方式 -->
       <div class="selector-group">
         <span v-if="layoutMode === 'wide'" class="selector-label">分组:</span>
-        <el-tooltip content="选择资产分组方式" placement="bottom" :show-after="500">
+        <el-tooltip
+          content="选择资产分组方式"
+          placement="bottom"
+          :show-after="500"
+        >
           <el-select
             v-model="internalGroupBy"
             placeholder="分组方式"
@@ -138,7 +146,11 @@
       <!-- 排序方式 -->
       <div class="selector-group">
         <span v-if="layoutMode === 'wide'" class="selector-label">排序:</span>
-        <el-tooltip content="选择资产排序方式" placement="bottom" :show-after="500">
+        <el-tooltip
+          content="选择资产排序方式"
+          placement="bottom"
+          :show-after="500"
+        >
           <el-select
             v-model="internalSortBy"
             placeholder="排序方式"

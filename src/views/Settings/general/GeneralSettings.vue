@@ -424,7 +424,11 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>主题设置</span>
-        <el-tooltip content="选择应用的主题模式" placement="top" :show-after="300">
+        <el-tooltip
+          content="选择应用的主题模式"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -440,7 +444,11 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>侧边栏模式</span>
-        <el-tooltip content="选择侧边栏的显示方式" placement="top" :show-after="300">
+        <el-tooltip
+          content="选择侧边栏的显示方式"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -531,7 +539,11 @@ const handleImportConfig = async () => {
     <div class="setting-item">
       <div class="setting-label">
         <span>网络代理</span>
-        <el-tooltip content="设置应用的网络代理模式" placement="top" :show-after="300">
+        <el-tooltip
+          content="设置应用的网络代理模式"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -613,7 +625,11 @@ const handleImportConfig = async () => {
       <div class="setting-item">
         <div class="setting-label">
           <span>显示下载完成通知</span>
-          <el-tooltip content="下载完成后是否弹出系统通知" placement="top" :show-after="300">
+          <el-tooltip
+            content="下载完成后是否弹出系统通知"
+            placement="top"
+            :show-after="300"
+          >
             <el-icon class="info-icon">
               <InfoFilled />
             </el-icon>

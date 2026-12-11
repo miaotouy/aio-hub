@@ -316,7 +316,10 @@ const handleExportDiagnostics = async () => {
       <div v-if="supportsPartialImages" class="section">
         <div class="section-title">
           <span>流式预览图 ({{ params.partialImages ?? 0 }} 张)</span>
-          <el-tooltip content="生成过程中展示的渐进预览图数量，0 表示关闭预览" :show-after="300">
+          <el-tooltip
+            content="生成过程中展示的渐进预览图数量，0 表示关闭预览"
+            :show-after="300"
+          >
             <el-icon class="info-icon"><Info /></el-icon>
           </el-tooltip>
         </div>

@@ -155,7 +155,11 @@
               </el-tooltip>
 
               <template v-if="row.status === 'completed'">
-                <el-tooltip content="媒体详情" placement="top" :show-after="500">
+                <el-tooltip
+                  content="媒体详情"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     :icon="Info"
                     circle
@@ -166,7 +170,11 @@
                   />
                 </el-tooltip>
 
-                <el-tooltip content="定位文件" placement="top" :show-after="500">
+                <el-tooltip
+                  content="定位文件"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     :icon="FolderOpen"
                     circle

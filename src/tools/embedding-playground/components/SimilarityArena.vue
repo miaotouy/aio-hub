@@ -133,7 +133,11 @@
             <el-tag type="success" size="small" effect="plain">
               {{ lastExecutionTime }}ms
             </el-tag>
-            <el-tooltip content="复制排行结果" placement="top" :show-after="500">
+            <el-tooltip
+              content="复制排行结果"
+              placement="top"
+              :show-after="500"
+            >
               <div>
                 <el-button
                   circle

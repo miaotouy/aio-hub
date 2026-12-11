@@ -600,7 +600,11 @@ function formatDuration(value?: number): string {
                       @click.stop="applyResults([row.id])"
                     />
                   </el-tooltip>
-                  <el-tooltip content="检查此模型" placement="top" :show-after="500">
+                  <el-tooltip
+                    content="检查此模型"
+                    placement="top"
+                    :show-after="500"
+                  >
                     <el-button
                       :icon="Play"
                       circle

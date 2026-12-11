@@ -547,7 +547,11 @@ const handleRefresh = () => {
               <p class="prompt-hint" :title="getAssetPrompt(asset)">
                 {{ getAssetPrompt(asset) }}
               </p>
-              <el-tooltip content="复制提示词" placement="top" :show-after="500">
+              <el-tooltip
+                content="复制提示词"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   :icon="Copy"
                   circle

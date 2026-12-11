@@ -116,7 +116,11 @@
                       @click="handleLoad(entry.id)"
                     />
                   </el-tooltip>
-                  <el-tooltip content="重新翻译" placement="top" :show-after="500">
+                  <el-tooltip
+                    content="重新翻译"
+                    placement="top"
+                    :show-after="500"
+                  >
                     <el-button
                       class="icon-button"
                       :icon="RotateCw"
@@ -124,7 +128,11 @@
                       @click="handleRetranslate(entry.id)"
                     />
                   </el-tooltip>
-                  <el-tooltip content="删除此条" placement="top" :show-after="500">
+                  <el-tooltip
+                    content="删除此条"
+                    placement="top"
+                    :show-after="500"
+                  >
                     <el-button
                       class="icon-button danger"
                       :icon="Trash2"

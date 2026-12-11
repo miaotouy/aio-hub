@@ -363,7 +363,11 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
         >
           <template #reference>
             <span style="display: inline-flex">
-              <el-tooltip content="清空所有模型" placement="top" :show-after="500">
+              <el-tooltip
+                content="清空所有模型"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   size="small"
                   :icon="Delete"

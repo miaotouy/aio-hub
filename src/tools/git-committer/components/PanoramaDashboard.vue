@@ -66,7 +66,11 @@
           </el-button>
         </el-button-group>
 
-        <el-tooltip content="刷新所有仓库状态" placement="bottom" :show-after="500">
+        <el-tooltip
+          content="刷新所有仓库状态"
+          placement="bottom"
+          :show-after="500"
+        >
           <el-button
             circle
             size="small"

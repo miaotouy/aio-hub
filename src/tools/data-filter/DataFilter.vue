@@ -137,7 +137,7 @@
                       content="更新当前预设"
                       placement="top"
                       :show-after="500"
-                    ><el-button
+                      ><el-button
                         :icon="SaveIcon"
                         circle
                         size="small"
@@ -171,7 +171,7 @@
                     placement="top"
                     v-else
                     :show-after="500"
-                  ><el-button
+                    ><el-button
                       :icon="PlusIcon"
                       circle
                       size="small"

@@ -253,7 +253,11 @@ const getTypeText = (type: string) => {
           />
         </div>
         <div class="header-actions">
-          <el-tooltip content="全部标记为已读" placement="bottom" :show-after="500">
+          <el-tooltip
+            content="全部标记为已读"
+            placement="bottom"
+            :show-after="500"
+          >
             <button
               class="action-btn"
               :disabled="unreadCount === 0"

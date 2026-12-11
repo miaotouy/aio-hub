@@ -317,7 +317,11 @@ onUnmounted(() => {
                 <h1>设置</h1>
                 <span>{{ currentPage.title }}</span>
               </div>
-              <el-tooltip content="重置所有设置" placement="bottom" :show-after="500">
+              <el-tooltip
+                content="重置所有设置"
+                placement="bottom"
+                :show-after="500"
+              >
                 <button class="mobile-reset" @click="handleReset">
                   <el-icon><RefreshRight /></el-icon>
                 </button>

@@ -202,13 +202,19 @@ const formatDisplayResult = (
       <div class="res-view-switch">
         <el-radio-group v-model="viewMode.current" size="small">
           <el-radio-button value="markdown">
-            <el-tooltip content="Markdown 预览" :show-after="500"><Eye :size="12" /></el-tooltip>
+            <el-tooltip content="Markdown 预览" :show-after="500"
+              ><Eye :size="12"
+            /></el-tooltip>
           </el-radio-button>
           <el-radio-button value="json">
-            <el-tooltip content="JSON 源码" :show-after="500"><FileJson :size="12" /></el-tooltip>
+            <el-tooltip content="JSON 源码" :show-after="500"
+              ><FileJson :size="12"
+            /></el-tooltip>
           </el-radio-button>
           <el-radio-button value="raw">
-            <el-tooltip content="原始文本" :show-after="500"><Code :size="12" /></el-tooltip>
+            <el-tooltip content="原始文本" :show-after="500"
+              ><Code :size="12"
+            /></el-tooltip>
           </el-radio-button>
         </el-radio-group>
       </div>

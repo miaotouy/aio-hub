@@ -637,7 +637,11 @@ const networkSettingSummary = computed(() => {
           </el-dropdown>
         </template>
         <template #header-actions>
-          <el-tooltip content="导入渠道文件" placement="bottom" :show-after="500">
+          <el-tooltip
+            content="导入渠道文件"
+            placement="bottom"
+            :show-after="500"
+          >
             <el-button
               link
               class="info-button"

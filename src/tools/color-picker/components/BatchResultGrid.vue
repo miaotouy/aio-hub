@@ -158,7 +158,11 @@
 
               <!-- 悬浮操作栏 -->
               <div class="card-hover-actions" @click.stop>
-                <el-tooltip content="预览图片" placement="top" :show-after="500">
+                <el-tooltip
+                  content="预览图片"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     size="small"
                     circle
@@ -166,7 +170,11 @@
                     @click="$emit('preview', item)"
                   />
                 </el-tooltip>
-                <el-tooltip content="归档此图片" placement="top" :show-after="500">
+                <el-tooltip
+                  content="归档此图片"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     size="small"
                     circle

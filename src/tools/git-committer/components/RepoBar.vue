@@ -200,7 +200,11 @@
       <!-- 底部操作区 -->
       <div class="repo-bar-footer">
         <div class="footer-item">
-          <el-tooltip content="刷新所有仓库状态" placement="right" :show-after="500">
+          <el-tooltip
+            content="刷新所有仓库状态"
+            placement="right"
+            :show-after="500"
+          >
             <el-button
               circle
               :loading="isRefreshing"

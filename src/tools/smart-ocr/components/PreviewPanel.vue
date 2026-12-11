@@ -660,7 +660,11 @@ onUnmounted(cleanupPasteListener);
 
           <!-- 原图+切割线视图 -->
           <div v-if="previewMode === 'original'" class="original-view">
-            <el-tooltip content="点击查看大图" placement="top" :show-after="300">
+            <el-tooltip
+              content="点击查看大图"
+              placement="top"
+              :show-after="300"
+            >
               <canvas
                 ref="canvasRef"
                 :style="canvasStyle"
@@ -684,7 +688,11 @@ onUnmounted(cleanupPasteListener);
                 </el-text>
               </div>
               <div class="block-image">
-                <el-tooltip content="点击查看大图" placement="top" :show-after="300">
+                <el-tooltip
+                  content="点击查看大图"
+                  placement="top"
+                  :show-after="300"
+                >
                   <img
                     :src="block.dataUrl"
                     :alt="`块 ${index + 1}`"

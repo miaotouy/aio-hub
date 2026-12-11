@@ -78,7 +78,11 @@
 
     <el-form-item label="隐私选项">
       <el-checkbox v-model="config.includeAuthor"> 显示作者名称 </el-checkbox>
-      <el-tooltip content="导出时包含作者的名称" placement="top" :show-after="300">
+      <el-tooltip
+        content="导出时包含作者的名称"
+        placement="top"
+        :show-after="300"
+      >
         <el-icon style="margin-left: 5px; color: var(--text-color-light)">
           <QuestionFilled />
         </el-icon>

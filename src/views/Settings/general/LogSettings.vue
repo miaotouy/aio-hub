@@ -315,7 +315,11 @@ watch(internalMaxFileSize, (newValue) => {
     <div class="setting-item">
       <div class="setting-label">
         <span>文件日志</span>
-        <el-tooltip content="将日志保存到本地文件" placement="top" :show-after="300">
+        <el-tooltip
+          content="将日志保存到本地文件"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -327,7 +331,11 @@ watch(internalMaxFileSize, (newValue) => {
     <div class="setting-item">
       <div class="setting-label">
         <span>控制台日志</span>
-        <el-tooltip content="在浏览器控制台显示日志" placement="top" :show-after="300">
+        <el-tooltip
+          content="在浏览器控制台显示日志"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>
@@ -441,7 +449,11 @@ watch(internalMaxFileSize, (newValue) => {
     <div v-if="logFilePath" class="log-file-path">
       <div class="setting-label">
         <span>当前日志文件</span>
-        <el-tooltip content="当前日志文件的保存路径" placement="top" :show-after="300">
+        <el-tooltip
+          content="当前日志文件的保存路径"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon">
             <InfoFilled />
           </el-icon>

@@ -20,12 +20,20 @@
     <div class="injection-config">
       <el-radio-group v-model="injectionMode" size="small">
         <el-radio-button value="default">
-          <el-tooltip content="按预设列表顺序排列" placement="top" :show-after="300">
+          <el-tooltip
+            content="按预设列表顺序排列"
+            placement="top"
+            :show-after="300"
+          >
             <span>跟随列表</span>
           </el-tooltip>
         </el-radio-button>
         <el-radio-button value="depth">
-          <el-tooltip content="插入到会话历史的特定深度" placement="top" :show-after="300">
+          <el-tooltip
+            content="插入到会话历史的特定深度"
+            placement="top"
+            :show-after="300"
+          >
             <span>📍 深度</span>
           </el-tooltip>
         </el-radio-button>
@@ -39,7 +47,11 @@
           </el-tooltip>
         </el-radio-button>
         <el-radio-button value="anchor">
-          <el-tooltip content="吸附到特定锚点位置" placement="top" :show-after="300">
+          <el-tooltip
+            content="吸附到特定锚点位置"
+            placement="top"
+            :show-after="300"
+          >
             <span>⚓ 锚点</span>
           </el-tooltip>
         </el-radio-button>
@@ -118,7 +130,11 @@
           controls-position="right"
           style="width: 100px"
         />
-        <el-tooltip content="值越大越靠近新消息（对话末尾）" placement="top" :show-after="300">
+        <el-tooltip
+          content="值越大越靠近新消息（对话末尾）"
+          placement="top"
+          :show-after="300"
+        >
           <el-icon class="info-icon"><InfoFilled /></el-icon>
         </el-tooltip>
       </div>

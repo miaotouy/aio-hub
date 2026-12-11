@@ -569,7 +569,10 @@ const handleManualSave = async () => {
                   style="display: flex; align-items: center; gap: 4px"
                 >
                   <span class="label">正则替换 (可选)</span>
-                  <el-tooltip content="对生成的每一行内容进行正则替换" :show-after="300">
+                  <el-tooltip
+                    content="对生成的每一行内容进行正则替换"
+                    :show-after="300"
+                  >
                     <el-icon class="info-icon"><Info /></el-icon>
                   </el-tooltip>
                 </div>

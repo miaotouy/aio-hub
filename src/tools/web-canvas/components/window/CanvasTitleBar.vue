@@ -48,7 +48,11 @@
           <PanelBottom :size="14" />
         </button>
       </el-tooltip>
-      <el-tooltip content="在 VSCode 中打开" placement="bottom" :show-after="500">
+      <el-tooltip
+        content="在 VSCode 中打开"
+        placement="bottom"
+        :show-after="500"
+      >
         <button class="icon-btn" @click="$emit('open-vscode')">
           <ExternalLink :size="14" />
         </button>

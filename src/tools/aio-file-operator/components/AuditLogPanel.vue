@@ -35,7 +35,10 @@
         >
           清空日志
         </el-button>
-        <el-tooltip :content="isCollapsed ? '展开日志' : '折叠日志'" :show-after="500">
+        <el-tooltip
+          :content="isCollapsed ? '展开日志' : '折叠日志'"
+          :show-after="500"
+        >
           <el-button
             type="info"
             link

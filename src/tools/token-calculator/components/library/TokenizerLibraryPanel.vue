@@ -58,7 +58,11 @@
         >
           导入
         </el-button>
-        <el-tooltip content="下载功能将在后续阶段开放" placement="top" :show-after="300">
+        <el-tooltip
+          content="下载功能将在后续阶段开放"
+          placement="top"
+          :show-after="300"
+        >
           <div class="placeholder-actions">
             <el-button :icon="Download" disabled>下载</el-button>
           </div>

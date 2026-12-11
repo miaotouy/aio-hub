@@ -251,7 +251,11 @@ const handleDelete = () => emit("delete");
             </div>
           </el-tooltip>
 
-          <el-tooltip content="在 VSCode 中打开" placement="top" :show-after="500">
+          <el-tooltip
+            content="在 VSCode 中打开"
+            placement="top"
+            :show-after="500"
+          >
             <div class="action-icon" @click="emit('open-vscode')">
               <el-icon><ExternalLink :size="16" /></el-icon>
             </div>

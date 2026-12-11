@@ -27,7 +27,11 @@
       </div>
       <div class="toolbar-right">
         <div class="toolbar-actions">
-          <el-tooltip content="复制当前状态" placement="bottom" :show-after="500">
+          <el-tooltip
+            content="复制当前状态"
+            placement="bottom"
+            :show-after="500"
+          >
             <el-button
               circle
               aria-label="复制当前状态"

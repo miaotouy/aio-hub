@@ -269,7 +269,10 @@ function isPresetSelected(presetId: string | null): boolean {
           </div>
           <div class="section-actions">
             <el-radio-group v-model="editorType" size="small">
-              <el-tooltip content="CodeMirror 引擎 (兼容性好, 启动快)" :show-after="300">
+              <el-tooltip
+                content="CodeMirror 引擎 (兼容性好, 启动快)"
+                :show-after="300"
+              >
                 <el-radio-button value="codemirror">CodeMirror</el-radio-button>
               </el-tooltip>
               <el-tooltip

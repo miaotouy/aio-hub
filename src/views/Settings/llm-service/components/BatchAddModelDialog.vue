@@ -295,7 +295,11 @@ const closeDialog = () => {
           <div class="section-toolbar">
             <span class="section-title">模型列表</span>
             <div class="toolbar-actions">
-              <el-tooltip content="从剪贴板粘贴" placement="top" :show-after="500">
+              <el-tooltip
+                content="从剪贴板粘贴"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   text
                   circle

@@ -372,7 +372,11 @@ const formatTokens = (num: number) => {
         </div>
 
         <div class="toolbar-group">
-          <el-tooltip content="导入思绪集备份" placement="top" :show-after="500">
+          <el-tooltip
+            content="导入思绪集备份"
+            placement="top"
+            :show-after="500"
+          >
             <el-button size="small" circle @click="backup.importBackups">
               <template #icon><Upload :size="14" /></template>
             </el-button>

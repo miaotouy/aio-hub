@@ -204,19 +204,39 @@
                 size="small"
                 class="radius-mode-group"
               >
-                <el-tooltip content="统一设置" placement="top" :show-after="500">
+                <el-tooltip
+                  content="统一设置"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-radio-button value="uniform">统一</el-radio-button>
                 </el-tooltip>
-                <el-tooltip content="左右不同" placement="top" :show-after="500">
+                <el-tooltip
+                  content="左右不同"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-radio-button value="horizontal">左右</el-radio-button>
                 </el-tooltip>
-                <el-tooltip content="上下不同" placement="top" :show-after="500">
+                <el-tooltip
+                  content="上下不同"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-radio-button value="vertical">上下</el-radio-button>
                 </el-tooltip>
-                <el-tooltip content="对角交错" placement="top" :show-after="500">
+                <el-tooltip
+                  content="对角交错"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-radio-button value="cross">交错</el-radio-button>
                 </el-tooltip>
-                <el-tooltip content="分别设置" placement="top" :show-after="500">
+                <el-tooltip
+                  content="分别设置"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-radio-button value="custom">自定义</el-radio-button>
                 </el-tooltip>
               </el-radio-group>

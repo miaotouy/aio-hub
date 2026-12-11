@@ -220,7 +220,11 @@
               <el-tooltip content="选择文件" placement="top" :show-after="500">
                 <el-button @click="selectFiles" :icon="Document" circle />
               </el-tooltip>
-              <el-tooltip content="选择文件夹" placement="top" :show-after="500">
+              <el-tooltip
+                content="选择文件夹"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button @click="selectFolders" :icon="FolderOpened" circle />
               </el-tooltip>
               <el-button @click="addFilePathFromInput" type="primary"

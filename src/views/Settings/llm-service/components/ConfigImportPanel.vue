@@ -232,7 +232,11 @@ const confirmImport = () => {
         <div class="pane-toolbar">
           <span class="pane-title">配置内容</span>
           <div class="toolbar-actions">
-            <el-tooltip content="从剪贴板粘贴" placement="top" :show-after="500">
+            <el-tooltip
+              content="从剪贴板粘贴"
+              placement="top"
+              :show-after="500"
+            >
               <el-button
                 text
                 circle
@@ -242,7 +246,11 @@ const confirmImport = () => {
                 <ClipboardPaste :size="16" />
               </el-button>
             </el-tooltip>
-            <el-tooltip content="选择配置文件" placement="top" :show-after="500">
+            <el-tooltip
+              content="选择配置文件"
+              placement="top"
+              :show-after="500"
+            >
               <el-button
                 text
                 circle

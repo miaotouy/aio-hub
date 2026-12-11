@@ -164,7 +164,11 @@ const segmentStyle = (segment: {
           <div class="column-header">
             <span>歌词精修</span>
             <div class="column-actions">
-              <el-tooltip content="重置为提取歌词" placement="top" :show-after="500">
+              <el-tooltip
+                content="重置为提取歌词"
+                placement="top"
+                :show-after="500"
+              >
                 <el-button
                   link
                   size="small"

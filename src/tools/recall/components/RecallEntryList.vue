@@ -455,7 +455,11 @@ const handleSelect = (id: string) => {
                 <RotateCw :size="16" />
               </el-button>
             </el-tooltip>
-            <el-tooltip content="导入文本文件" placement="bottom" :show-after="500">
+            <el-tooltip
+              content="导入文本文件"
+              placement="bottom"
+              :show-after="500"
+            >
               <el-button link @click="triggerFileInput" class="icon-btn">
                 <FileUp :size="16" />
               </el-button>

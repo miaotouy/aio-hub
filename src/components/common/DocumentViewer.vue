@@ -177,10 +177,16 @@ function toggleViewMode() {
           v-model="currentEditorType"
           size="small"
         >
-          <el-tooltip content="CodeMirror 引擎 (兼容性好, 启动快)" :show-after="300">
+          <el-tooltip
+            content="CodeMirror 引擎 (兼容性好, 启动快)"
+            :show-after="300"
+          >
             <el-radio-button value="codemirror">CodeMirror</el-radio-button>
           </el-tooltip>
-          <el-tooltip content="Monaco 引擎 (功能更强, 来自 VS Code)" :show-after="300">
+          <el-tooltip
+            content="Monaco 引擎 (功能更强, 来自 VS Code)"
+            :show-after="300"
+          >
             <el-radio-button value="monaco">Monaco</el-radio-button>
           </el-tooltip>
         </el-radio-group>

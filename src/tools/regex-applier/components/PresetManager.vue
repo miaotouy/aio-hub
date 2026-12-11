@@ -48,7 +48,11 @@
         </div>
 
         <div class="preset-actions">
-          <el-tooltip content="创建一个新的正则预设" placement="top" :show-after="500">
+          <el-tooltip
+            content="创建一个新的正则预设"
+            placement="top"
+            :show-after="500"
+          >
             <el-button :icon="Plus" @click="handleCreatePreset" size="small"
               >新建</el-button
             >
@@ -166,7 +170,11 @@
               currentRules.length
             }})</span
           >
-          <el-tooltip content="添加一条新的正则规则" placement="top" :show-after="500">
+          <el-tooltip
+            content="添加一条新的正则规则"
+            placement="top"
+            :show-after="500"
+          >
             <el-button
               :icon="Plus"
               @click="handleAddRule"
@@ -240,7 +248,11 @@
                     {{ rule.replacement || "(空替换)" }}
                   </div>
                 </div>
-                <el-tooltip content="删除此规则" placement="top" :show-after="500">
+                <el-tooltip
+                  content="删除此规则"
+                  placement="top"
+                  :show-after="500"
+                >
                   <el-button
                     :icon="Delete"
                     @click.stop="handleRemoveRule(getOriginalIndex(rule.id))"

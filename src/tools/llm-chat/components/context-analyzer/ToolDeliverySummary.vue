@@ -13,8 +13,10 @@
       <div class="tool-delivery-status">
         <span>{{ chatToolDeliveryLabels[delivery.transport] }}</span>
         <span v-if="delivery.adapterId">
-          {{ nativeToolProtocolLabels[delivery.adapterId] }} ·
-          {{ delivery.declarationCount ?? 0 }} 个方法
+          {{ nativeToolProtocolLabels[delivery.adapterId] }}
+          <template v-if="!hideNativeMethodCount">
+            · {{ delivery.declarationCount ?? 0 }} 个方法
+          </template>
         </span>
         <span v-else-if="delivery.textToolCount !== undefined">
           {{ delivery.textToolCount }} 个方法
@@ -67,6 +69,7 @@ import {
 defineProps<{
   delivery?: ChatToolDelivery;
   presetConditionSkips?: PresetConditionSkip[];
+  hideNativeMethodCount?: boolean;
 }>();
 </script>
 

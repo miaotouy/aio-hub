@@ -101,9 +101,22 @@
         :declarations="contextData.nativeToolDeclarations"
         :token-count="contextData.statistics.nativeToolTokenCount"
         :details="contextData.nativeToolDetails"
-        :default-expanded="false"
+        :default-expanded="
+          !!(contextData.toolDelivery?.conflict || contextData.toolDelivery?.warning)
+        "
         title="本轮原生工具投递"
       >
+        <template #intro>
+          <ToolDeliverySummary
+            v-if="
+              contextData.toolDelivery || contextData.presetConditionSkips?.length
+            "
+            class="tool-delivery-overview"
+            :delivery="contextData.toolDelivery"
+            :preset-condition-skips="contextData.presetConditionSkips"
+            hide-native-method-count
+          />
+        </template>
         <template #footer>
           <p class="tool-token-note">
             工具声明已计入总 Token。逐项 Token
@@ -111,6 +124,18 @@
           </p>
         </template>
       </NativeToolDeclarations>
+    </InfoCard>
+    <InfoCard
+      v-else-if="
+        contextData.toolDelivery || contextData.presetConditionSkips?.length
+      "
+      title="本轮工具投递"
+    >
+      <ToolDeliverySummary
+        class="tool-delivery-overview"
+        :delivery="contextData.toolDelivery"
+        :preset-condition-skips="contextData.presetConditionSkips"
+      />
     </InfoCard>
     <!-- 统计信息 -->
     <InfoCard class="stats-card">
@@ -856,6 +881,7 @@ import {
 } from "@element-plus/icons-vue";
 import InfoCard from "@/components/common/InfoCard.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import AttachmentCard from "../AttachmentCard.vue";
 import RequestMediaPreview from "./RequestMediaPreview.vue";
@@ -1637,6 +1663,10 @@ function getPositionLabel(
 </script>
 
 <style scoped>
+.structured-view .tool-delivery-overview {
+  padding: 0;
+  border: 0;
+}
 .tool-token-note {
   color: var(--el-text-color-secondary);
   font-size: 12px;

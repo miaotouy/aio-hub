@@ -40,18 +40,18 @@ export const INPUT_TOOLBAR_STATUSES: {
     description: "启用画布工具时显示",
   },
   {
-    id: "context-tokens",
-    label: "上下文 Token",
-    icon: Book,
-    sample: "12,480",
-    description: "显示历史上下文的 Token 数量",
-  },
-  {
     id: "input-tokens",
     label: "输入 Token",
     icon: PencilLine,
     sample: "128",
     description: "显示当前输入的 Token 数量",
+  },
+  {
+    id: "context-tokens",
+    label: "上下文 Token",
+    icon: Book,
+    sample: "12,480",
+    description: "显示历史上下文的 Token 数量",
   },
 ];
 

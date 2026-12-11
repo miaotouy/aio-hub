@@ -54,12 +54,41 @@ describe("input toolbar user layout", () => {
       pinnedActionIds: ["attachment"],
     });
     expect(current.pinnedActionIds).toEqual(["attachment"]);
-    expect(current.version).toBe(3);
+    expect(current.version).toBe(4);
     const already = normalizeInputToolbarLayout({
       version: 1,
       pinnedActionIds: ["search", "agent-parameters"],
     });
     expect(already.pinnedActionIds).toEqual(["search", "agent-parameters"]);
+  });
+
+  it("puts input tokens before context tokens for new and previously default layouts", () => {
+    const legacyStatusIds = [
+      "continuation-model",
+      "temporary-model",
+      "thinking-control",
+      "canvas",
+      "context-tokens",
+      "input-tokens",
+    ];
+    const defaults = createCompactToolbarLayout();
+    expect(defaults.statusIds.slice(-2)).toEqual([
+      "input-tokens",
+      "context-tokens",
+    ]);
+    expect(
+      normalizeInputToolbarLayout({ version: 3, statusIds: legacyStatusIds })
+        .statusIds
+    ).toEqual(defaults.statusIds);
+    expect(
+      normalizeInputToolbarLayout({ ...defaults, statusIds: legacyStatusIds })
+        .statusIds
+    ).toEqual(legacyStatusIds);
+    const customStatusIds = ["context-tokens", "input-tokens"];
+    expect(
+      normalizeInputToolbarLayout({ version: 3, statusIds: customStatusIds })
+        .statusIds
+    ).toEqual(customStatusIds);
   });
 
   it("preserves system choices when migrating saved shortcut layout preferences", () => {

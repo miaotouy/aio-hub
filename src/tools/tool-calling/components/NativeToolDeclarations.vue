@@ -13,6 +13,7 @@
       >
     </summary>
     <div class="declarations-content">
+      <slot name="intro" />
       <div v-if="declarations.length" class="declarations-toolbar">
         <el-input
           v-if="declarations.length > 4"

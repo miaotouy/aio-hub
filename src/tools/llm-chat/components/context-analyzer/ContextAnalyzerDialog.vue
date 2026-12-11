@@ -27,11 +27,6 @@
       <div class="analyzer-content">
         <el-tabs v-model="activeTab" class="analyzer-tabs">
           <el-tab-pane label="结构化视图" name="structured">
-            <ToolDeliverySummary
-              v-if="contextData && (contextData.toolDelivery || contextData.presetConditionSkips?.length) && !loading && !error"
-              :delivery="contextData.toolDelivery"
-              :preset-condition-skips="contextData.presetConditionSkips"
-            />
             <div v-if="loading" class="loading-container">
               <el-icon class="loading-icon" :size="32"><Loading /></el-icon>
               <p>正在分析上下文…</p>
@@ -90,7 +85,6 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import ChangesAndCacheView from "./ChangesAndCacheView.vue";
 import StructuredView from "./StructuredView.vue";
 import RawRequestView from "./RawRequestView.vue";
-import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import AnalysisChartView from "./AnalysisChartView.vue";
 import MacroDebugView from "./MacroDebugView.vue";
 import VariablesView from "./VariablesView.vue";

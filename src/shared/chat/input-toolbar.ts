@@ -37,8 +37,8 @@ export const INPUT_TOOLBAR_STATUS_IDS: InputToolbarStatusId[] = [
   "temporary-model",
   "thinking-control",
   "canvas",
-  "context-tokens",
   "input-tokens",
+  "context-tokens",
 ];
 
 function defaultStatusLayout() {
@@ -112,6 +112,15 @@ function record(value: unknown): Record<string, unknown> {
 /** v2 新增的固定入口：仅补进 v1 及更早版本保存的布局，用户之后的显式移除不会被撤销。 */
 const V2_PINNED_ACTIONS = ["search", "agent-parameters"];
 
+const V3_DEFAULT_STATUS_IDS = [
+  "continuation-model",
+  "temporary-model",
+  "thinking-control",
+  "canvas",
+  "context-tokens",
+  "input-tokens",
+];
+
 function upgradePinnedActions(ids: string[], sourceVersion: number): string[] {
   if (sourceVersion >= 2) return ids;
   return [...new Set([...ids, ...V2_PINNED_ACTIONS])];
@@ -146,6 +155,13 @@ export function normalizeInputToolbarLayout(
           0,
           "thinking-control"
         );
+      }
+      if (
+        sourceVersion < 4 &&
+        ids.length === V3_DEFAULT_STATUS_IDS.length &&
+        ids.every((id, index) => id === V3_DEFAULT_STATUS_IDS[index])
+      ) {
+        return [...INPUT_TOOLBAR_STATUS_IDS];
       }
       return ids;
     })(),

@@ -57,25 +57,10 @@ function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-/**
- * 翻译执行引擎 composable。
- * 负责发起翻译请求、流式更新、abort 控制、token 估算与结果管理。
- */
-export function useTranslatorEngine(deps: EngineDeps) {
-  const { settings, enabledProfiles } = deps;
-  const { translateChannel } = useTranslatorCore();
-  const { translateLongText } = useLongTextTranslator();
-
-  const results = ref<TranslationResult[]>([]);
-  /** 每个渠道独立的 AbortController */
-  const channelControllers = new Map<string, AbortController>();
-
-  const isTranslating = computed(() =>
-    results.value.some(
-      (item) => item.status === "streaming" || item.status === "pending"
-    )
-  );
-
+export function useTranslationParameters({
+  settings,
+  enabledProfiles,
+}: EngineDeps) {
   // ---- token 估算 ----
 
   /**
@@ -262,6 +247,49 @@ export function useTranslatorEngine(deps: EngineDeps) {
       reasons,
     };
   }
+
+  return {
+    setExactInputTokens,
+    clearExactInputTokens,
+    getModelOutputLimit,
+    getModelContextLimit,
+    estimateTranslationOutputTokens,
+    estimateTranslationInputTokens,
+    getEffectiveMaxTokens,
+    getChannelEstimation,
+    resolveChannelThinkingParams,
+  };
+}
+
+/**
+ * 翻译执行引擎 composable。
+ * 负责发起翻译请求、流式更新、abort 控制、token 估算与结果管理。
+ */
+export function useTranslatorEngine(deps: EngineDeps) {
+  const { settings } = deps;
+  const {
+    setExactInputTokens,
+    clearExactInputTokens,
+    getModelOutputLimit,
+    getModelContextLimit,
+    estimateTranslationOutputTokens,
+    estimateTranslationInputTokens,
+    getEffectiveMaxTokens,
+    getChannelEstimation,
+    resolveChannelThinkingParams,
+  } = useTranslationParameters(deps);
+  const { translateChannel } = useTranslatorCore();
+  const { translateLongText } = useLongTextTranslator();
+
+  const results = ref<TranslationResult[]>([]);
+  /** 每个渠道独立的 AbortController */
+  const channelControllers = new Map<string, AbortController>();
+
+  const isTranslating = computed(() =>
+    results.value.some(
+      (item) => item.status === "streaming" || item.status === "pending"
+    )
+  );
 
   // ---- 结果管理 ----
 

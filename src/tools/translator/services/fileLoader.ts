@@ -14,7 +14,11 @@
 
 import { readFile } from "@/platform/native/fs";
 import { open as openDialog } from "@/platform/native/dialog";
-import { detectMimeTypeFromBuffer, isTextFile } from "@/utils/fileTypeDetector";
+import {
+  detectMimeTypeFromBuffer,
+  isTextFile,
+  isTextMimeType,
+} from "@/utils/fileTypeDetector";
 import { smartDecode } from "@/utils/encoding";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
@@ -113,6 +117,28 @@ function getFileNameFromPath(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+/** File-mode validation reports errors per row, without opening a dialog. */
+export async function decodeTranslatorFile(
+  buffer: Uint8Array,
+  name: string,
+  type?: string,
+  strict = false
+) {
+  const mimeType = type || (await detectMimeTypeFromBuffer(buffer, name));
+  if (
+    !isTextFile(name, mimeType) ||
+    (strict &&
+      !isTextMimeType(mimeType) &&
+      mimeType !== "application/octet-stream")
+  )
+    throw new Error(`「${name}」不是文本文件（${mimeType}）`);
+  const content = smartDecode(buffer);
+  if (strict && content.includes("\0"))
+    throw new Error(`「${name}」含有二进制内容`);
+  if (!content.length) throw new Error(`「${name}」是空文件`);
+  return { mimeType, content };
+}
+
 /**
  * 翻译工作台的文件加载器。
  *
@@ -149,34 +175,16 @@ export function useTranslatorFileLoader() {
     );
     if (buffer === null) return null;
 
-    // 2. 检测 MIME + 是否文本
-    const mimeType = await detectMimeTypeFromBuffer(buffer, fileName);
-    const isText = isTextFile(fileName, mimeType);
-
-    if (!isText) {
-      logger.info("拒绝非文本文件", { fileName, mimeType });
+    let decoded;
+    try {
+      decoded = await decodeTranslatorFile(buffer, fileName);
+    } catch (error) {
       customMessage.warning(
-        `「${fileName}」不是文本文件（${mimeType}），无法作为翻译输入`
+        error instanceof Error ? error.message : `「${fileName}」解码失败`
       );
       return null;
     }
-
-    // 3. 解码为字符串
-    let content: string;
-    try {
-      content = smartDecode(buffer);
-    } catch (error) {
-      errorHandler.error(error, `「${fileName}」无法解码为有效文本`, {
-        fileName,
-        mimeType,
-      });
-      return null;
-    }
-
-    if (content.length === 0) {
-      customMessage.warning(`「${fileName}」是空文件`);
-      return null;
-    }
+    const { mimeType, content } = decoded;
 
     // 4. 大文件二次确认
     const threshold = options.largeFileCharThreshold;
@@ -214,33 +222,16 @@ export function useTranslatorFileLoader() {
   ): Promise<LoadedFile | null> {
     const fileName = file.name || "未命名文件";
     const buffer = new Uint8Array(await file.arrayBuffer());
-    const mimeType =
-      file.type || (await detectMimeTypeFromBuffer(buffer, fileName));
-    const isText = isTextFile(fileName, mimeType);
-
-    if (!isText) {
-      logger.info("拒绝非文本文件", { fileName, mimeType });
+    let decoded;
+    try {
+      decoded = await decodeTranslatorFile(buffer, fileName, file.type);
+    } catch (error) {
       customMessage.warning(
-        `「${fileName}」不是文本文件（${mimeType}），无法作为翻译输入`
+        error instanceof Error ? error.message : `「${fileName}」解码失败`
       );
       return null;
     }
-
-    let content: string;
-    try {
-      content = smartDecode(buffer);
-    } catch (error) {
-      errorHandler.error(error, `「${fileName}」无法解码为有效文本`, {
-        fileName,
-        mimeType,
-      });
-      return null;
-    }
-
-    if (content.length === 0) {
-      customMessage.warning(`「${fileName}」是空文件`);
-      return null;
-    }
+    const { mimeType, content } = decoded;
 
     const threshold = options.largeFileCharThreshold;
     if (

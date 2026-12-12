@@ -16,7 +16,24 @@
 
 <template>
   <div class="translator-page">
-    <div class="translator-shell">
+    <nav v-if="desktop" class="mode-tabs" aria-label="翻译模式">
+      <button :aria-pressed="!files" @click="files = false">
+        <Type :size="15" />文本翻译
+      </button>
+      <button
+        :aria-pressed="files"
+        :disabled="!store.initialized"
+        @click="files = true"
+      >
+        <FilesIcon :size="15" />文件翻译
+      </button>
+    </nav>
+    <BatchTranslationPanel
+      v-if="files"
+      @manage="presetManagerVisible = true"
+      @settings="settingsVisible = true"
+    />
+    <div v-else class="translator-shell">
       <header class="toolbar">
         <!-- 左：预设下拉 -->
         <el-dropdown
@@ -167,11 +184,10 @@
           <span>全部 {{ store.history.length }}</span>
         </button>
       </aside>
-
-      <TranslatorSettingsDialog v-model="settingsVisible" />
-      <PresetManagerDialog v-model="presetManagerVisible" />
-      <HistoryDrawer v-model="historyDrawerVisible" />
     </div>
+    <TranslatorSettingsDialog v-model="settingsVisible" />
+    <PresetManagerDialog v-model="presetManagerVisible" />
+    <HistoryDrawer v-model="historyDrawerVisible" />
   </div>
 </template>
 
@@ -179,6 +195,7 @@
 import { computed, onMounted, ref } from "vue";
 import type { Component } from "vue";
 import {
+  Files as FilesIcon,
   ArrowLeftRight,
   ArrowRight,
   BookOpen,
@@ -203,6 +220,8 @@ import {
   Square,
   Type,
 } from "lucide-vue-next";
+import { isNativeRuntime } from "@/platform/core/env";
+import BatchTranslationPanel from "./components/BatchTranslationPanel.vue";
 import InputPanel from "./components/InputPanel.vue";
 import ResultsPanel from "./components/ResultsPanel.vue";
 import TranslatorSettingsDialog from "./components/TranslatorSettingsDialog.vue";
@@ -214,6 +233,8 @@ import { getLanguageLabel } from "./core/languages";
 import type { TranslatorLanguageCode } from "./types";
 
 const store = useTranslatorStore();
+const desktop = isNativeRuntime();
+const files = ref(false);
 const settingsVisible = ref(false);
 const presetManagerVisible = ref(false);
 const historyDrawerVisible = ref(false);
@@ -273,7 +294,38 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.mode-tabs {
+  display: flex;
+  gap: 18px;
+  padding: 0 14px;
+  background: var(--sidebar-bg);
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.mode-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text-color-secondary);
+  padding: 0 3px;
+  height: 38px;
+  border: none;
+  border-bottom: 2px solid transparent;
+}
+.mode-tabs button:hover,
+.mode-tabs button[aria-pressed="true"] {
+  color: var(--primary-color);
+}
+.mode-tabs button[aria-pressed="true"] {
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
 .translator-page {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
@@ -281,6 +333,7 @@ onMounted(() => {
 }
 
 .translator-shell {
+  flex: 1;
   display: grid;
   grid-template-rows: 52px minmax(0, 1fr) auto;
   width: 100%;

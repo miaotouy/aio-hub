@@ -32,6 +32,7 @@ export interface SystemMacroPorts {
   hostname(): Promise<string | null>;
   locale(): Promise<string | null>;
   getVersion(): Promise<string>;
+  workspacePath?(sessionId?: string): Promise<string>;
   logger: ContextLogger;
 }
 
@@ -53,6 +54,32 @@ export function registerSystemMacros(
     logger,
   } = ports;
   const systemMacros: MacroDefinition[] = [
+    ...(["sessionWorkspace", "globalWorkspace"] as const).map(
+      (name): MacroDefinition => ({
+        name,
+        type: MacroType.VALUE,
+        phase: MacroPhase.SUBSTITUTE,
+        description:
+          name === "sessionWorkspace"
+            ? "当前会话工作区的绝对路径（无会话时为空）"
+            : "全局共享工作区的绝对路径",
+        example: `{{${name}}}`,
+        acceptsArgs: false,
+        priority: 100,
+        supported: true,
+        dynamic: true,
+        contextFree: name === "globalWorkspace",
+        execute: async (context) => {
+          const sessionId = context.detail?.id ?? context.index?.id;
+          if (name === "sessionWorkspace" && !sessionId) return "";
+          return (
+            ports.workspacePath?.(
+              name === "sessionWorkspace" ? sessionId : undefined
+            ) ?? ""
+          );
+        },
+      })
+    ),
     // 操作系统类型
     {
       name: "os",

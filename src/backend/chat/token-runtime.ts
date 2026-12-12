@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
@@ -31,7 +32,7 @@ export class ChatTokenRuntime {
   >();
   private stopping?: Promise<void>;
   constructor(
-    root: string,
+    private root: string,
     private backend: BackendServices,
     private resources: BackgroundContextServices,
     private llm: Pick<LlmConfiguration, "load">,
@@ -162,6 +163,7 @@ export class ChatTokenRuntime {
     const macros =
       agentMacros ??
       createBackendMacroScope({
+        workspacePath: (id) => getToolWorkDirectory(this.root, id),
         themeVariables: command.themeVariables,
         userProfile: await run(() => this.backend.userProfiles.resolve()),
         listKnowledgeLibraries: this.listKnowledgeLibraries,

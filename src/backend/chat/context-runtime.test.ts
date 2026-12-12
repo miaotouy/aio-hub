@@ -2405,3 +2405,46 @@ it("generates module memory after history, estimates statistics and defers VCP r
     )
   ).toBe(false);
 });
+
+it("expands workspace macros and file context to the same paths without creating directories", async () => {
+  const agents = runtime.backend!.agents;
+  const agent = (await agents.get("agent"))!;
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: agent.presetMessages?.map((node) =>
+        node.id === "preset"
+          ? {
+              ...node,
+              content: textMessageParts(
+                "{{sessionWorkspace}}|{{globalWorkspace}}|{{tool_context::aio-file-operator}}"
+              ),
+            }
+          : node
+      ),
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        toolToggles: { "aio-file-operator": true },
+      },
+    },
+  });
+  const sessionDir = (await runtime.backend!.call("sessions.workspace", {
+    id: "session",
+  })) as string;
+  const shared = (await runtime.backend!.call(
+    "sessions.workspace",
+    {}
+  )) as string;
+  expect(sessionDir).not.toBe(shared);
+  for (const options of [{}, { purpose: "statistics" }]) {
+    const prompt = (await preview(options)).finalMessages
+      .map((m) => m.content)
+      .join("\n");
+    expect(prompt).toContain(`${sessionDir}|${shared}|`);
+    expect(prompt.split(sessionDir).length).toBeGreaterThanOrEqual(3);
+  }
+  await expect(fs.stat(sessionDir)).rejects.toMatchObject({ code: "ENOENT" });
+});

@@ -68,6 +68,7 @@ async function fixture(count = 1) {
   const resolveAssetPath = async (relative: string) =>
     containedApplicationPath(storage, relative);
   const exporter = new MediaFileExports(
+    path.join(home, "app"),
     async () => policy,
     journals,
     resolveAssetPath

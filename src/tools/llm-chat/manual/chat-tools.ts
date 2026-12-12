@@ -12,6 +12,13 @@ export const chatTools = group(
   "在当前聊天工作区选择相应入口。",
   [
     action(
+      "chat-tools.workspace",
+      "打开工作区",
+      "点聊天顶栏的文件夹图标，选择「打开当前会话工作区」或「查看全局工作区」。新对话先发送一条消息。",
+      "在系统文件管理器中打开目录。预设消息可用 {{sessionWorkspace}} 和 {{globalWorkspace}} 引用对应路径。删除会话后磁盘文件仍会保留。",
+      { sources: [`${chat}/components/ChatAreaHeader.vue`] }
+    ),
+    action(
       "chat-tools.slash",
       "用斜杠查找输入工具",
       "在草稿行首或空格之后输入 /。可继续输入名称或别名缩小范围，用鼠标或方向键选择命令。",

@@ -31,7 +31,7 @@ import { assertArguments, ToolRuntimeError } from "./types";
 import type { BackendToolRegistry } from "./registry";
 import type { BackendToolRuntime } from "./runtime";
 
-type Selection = { includeToolIds?: string[] };
+type Selection = { includeToolIds?: string[]; sessionId?: string };
 function validateSelection(input: Selection) {
   if (
     input.includeToolIds !== undefined &&
@@ -256,7 +256,8 @@ export class BackendToolDiscovery {
               const value = await this.runtime.getContext(
                 tool.id,
                 policy.toolSettings?.[tool.id] ?? {},
-                activeSignal
+                activeSignal,
+                options.sessionId
               );
               return value.trim()
                 ? `<context_provider id="${tool.id}">\n${value.trim()}\n</context_provider>`
@@ -278,8 +279,13 @@ export class BackendToolDiscovery {
     assertArguments(input);
     if (
       Object.keys(input).some(
-        (key) => !["agent", "kind", "includeToolIds"].includes(key)
+        (key) => !["agent", "kind", "includeToolIds", "sessionId"].includes(key)
       ) ||
+      (input.sessionId !== undefined &&
+        (input.kind !== "context" ||
+          typeof input.sessionId !== "string" ||
+          !input.sessionId ||
+          input.sessionId.length > 1024)) ||
       !["definitions", "context"].includes(input.kind)
     )
       throw new ToolRuntimeError(

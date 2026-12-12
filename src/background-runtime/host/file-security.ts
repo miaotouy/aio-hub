@@ -68,7 +68,23 @@ export async function resolveSecurityPath(value: unknown): Promise<string> {
   }
   return resolved;
 }
+export interface SessionWorkspaceScope {
+  base: string;
+  current?: string;
+}
+/** Apply to resolved paths even when the user allows a broader parent directory. */
+export function checkSessionWorkspace(
+  target: string,
+  scope: SessionWorkspaceScope
+) {
+  if (!withinPath(target, scope.base)) return false;
+  if (!scope.current || !withinPath(target, scope.current))
+    throw new Error("只能访问当前会话的工作区，请将共享文件放到全局工作区");
+  return true;
+}
 export interface AgentFileSecurity {
+  /** Derived by the execution owner, never saved as a user grant. */
+  sessionWorkspaces?: SessionWorkspaceScope;
   allowedDirectories: string[];
   blackListRules: { path: string; type: "block" | "approve" }[];
   sandboxMode: "whitelist" | "blacklist";
@@ -100,7 +116,10 @@ export class FileSecurity {
   }
   async needsApproval(filename: string): Promise<boolean> {
     const resolved = await resolveSecurityPath(filename);
-    if (this.config.sandboxMode === "whitelist") {
+    const ownWorkspace =
+      this.config.sessionWorkspaces &&
+      checkSessionWorkspace(resolved, this.config.sessionWorkspaces);
+    if (!ownWorkspace && this.config.sandboxMode === "whitelist") {
       let allowed = false;
       for (const directory of this.config.allowedDirectories) {
         try {

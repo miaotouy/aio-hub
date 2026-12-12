@@ -6,8 +6,14 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "get_working_directory",
     displayName: "获取任务工作目录",
     description:
-      "获取应用常驻任务工作目录的绝对路径，可用于草稿、转换产物和任务中间文件。文件跨次启动保留，读写遵循当前路径规则与大小限制。",
-    parameters: [],
+      "获取并创建工作目录，返回绝对路径。聊天中默认使用当前会话工作区，其他任务默认使用全局工作区。",
+    parameters: [
+      {
+        name: "scope",
+        type: "string",
+        description: "session：当前会话，global：全局共享。省略时按任务选择。",
+      },
+    ],
     returnType: "Promise<FileOperationResult>",
     agentCallable: true,
   },

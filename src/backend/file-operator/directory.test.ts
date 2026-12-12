@@ -56,11 +56,13 @@ async function call(
   service = tool(),
   filename = target(),
   signal = new AbortController().signal,
-  method = "create_directory"
+  method = "create_directory",
+  chatSessionId?: string
 ) {
   return service.methods
     .find((m) => m.metadata.name === method)!
     .invoke({ path: filename }, {
+      chatSessionId,
       taskId: crypto.randomUUID(),
       signal,
       settings: {},
@@ -218,4 +220,40 @@ it("honors a blocked workspace before any creation", async () => {
   await expect(fs.stat(path.join(data, "workspace"))).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+it("isolates chat files even with an application-wide grant and preserves shared access", async () => {
+  const service = tool(true);
+  const signal = new AbortController().signal;
+  const workspace = async (id: string) => {
+    const response = (await call(
+      service,
+      target(),
+      signal,
+      "get_working_directory",
+      id
+    )) as { data: { path: string } };
+    return response.data.path;
+  };
+  const first = await workspace("chat/A");
+  expect(await workspace("chat/A")).toEqual(first);
+  expect(await workspace("chat/a")).not.toEqual(first);
+  const file = path.join(first, "notes.txt");
+  await fs.writeFile(file, "notes");
+  await call(service, file, signal, "read_file", "chat/A");
+  const broad = createFileOperatorTool(data, {
+    loadPolicy: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [data],
+      blackListRules: [],
+    }),
+  });
+  tools.push(broad);
+  await expect(
+    call(broad, file, signal, "read_file", "chat/a")
+  ).rejects.toThrow(/当前会话/);
+  const shared = path.join(data, "workspace", "shared.txt");
+  await fs.mkdir(path.dirname(shared), { recursive: true });
+  await fs.writeFile(shared, "shared");
+  await call(service, shared, signal, "read_file", "chat/a");
 });

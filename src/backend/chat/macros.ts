@@ -64,6 +64,7 @@ export function createBackendMacroScope(
     userProfile: UserProfile | null;
     signal?: AbortSignal;
     system?: SystemMacroPorts;
+    workspacePath?: SystemMacroPorts["workspacePath"];
     listKnowledgeLibraries?(
       signal?: AbortSignal
     ): Promise<import("../../shared/knowledge/types").KnowledgeLibrary[]>;
@@ -94,10 +95,10 @@ export function createBackendMacroScope(
         return options.listKnowledgeLibraries(signal);
       }),
   });
-  registerSystemMacros(
-    registry,
-    options.system ?? createNodeSystemMacroPorts(logger)
-  );
+  registerSystemMacros(registry, {
+    ...(options.system ?? createNodeSystemMacroPorts(logger)),
+    workspacePath: options.workspacePath ?? options.system?.workspacePath,
+  });
   const requireDiscovery = () => {
     if (!discovery)
       throw new ContextDependencyError("请先选择智能体，再使用工具相关宏");
@@ -118,7 +119,7 @@ export function createBackendMacroScope(
       throw new ContextDependencyError(
         "上下文中的智能体版本已变化，请重新组装请求"
       );
-    return { includeToolIds: input.includeToolIds };
+    return { includeToolIds: input.includeToolIds, sessionId: input.sessionId };
   };
   registerToolMacros(registry, {
     getSkillList: () => discovery?.getSkillList() ?? "",

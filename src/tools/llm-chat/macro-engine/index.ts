@@ -43,6 +43,7 @@ import { registerCoreMacros } from "../../../backend/chat/macro-engine/macros/co
 import { registerDateTimeMacros } from "../../../backend/chat/macro-engine/macros/datetime";
 import { registerVariableMacros } from "../../../backend/chat/macro-engine/macros/variables";
 import { registerFunctionMacros } from "../../../backend/chat/macro-engine/macros/functions";
+import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { registerSystemMacros } from "../../../backend/chat/macro-engine/macros/system";
 import { registerAssetMacros } from "../../../backend/chat/macro-engine/macros/assets";
 import { registerToolMacros } from "../../../backend/chat/macro-engine/macros/tools";
@@ -66,6 +67,7 @@ export function initializeMacroEngine(): void {
   registerFunctionMacros(registry);
   registerSystemMacros(registry, {
     ...system,
+    workspacePath: (id) => backendSessionsClient.workspace(id),
     getVersion,
     logger: createModuleLogger("llm-chat/macros/system"),
   });

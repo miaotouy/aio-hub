@@ -4,7 +4,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { canonicalPath } from "../../background-runtime/host/application-files";
-import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
+import { checkSessionWorkspace } from "../../background-runtime/host/file-security";
+import {
+  getToolWorkDirectory,
+  sessionWorkspaces,
+} from "../../background-runtime/host/tool-work-directory";
 import { ProcessExecutionError } from "../../background-runtime/host/process-runner";
 import {
   ProcessExecutionService,
@@ -94,7 +98,8 @@ export function createProcessTool(
     {
       name: "cwd",
       type: "string",
-      description: "绝对工作目录；默认使用已保存的目录或应用任务工作目录",
+      description:
+        "绝对工作目录；优先使用已保存的默认目录，其次使用会话或全局工作区",
     },
     {
       name: "timeoutMs",
@@ -112,18 +117,22 @@ export function createProcessTool(
   ];
   async function workingDirectory(
     explicit: unknown,
-    settings: Readonly<ToolArguments>
+    settings: Readonly<ToolArguments>,
+    sessionId?: string
   ) {
     const saved =
       typeof settings.defaultCwd === "string" ? settings.defaultCwd.trim() : "";
-    const workspace = explicit === undefined && !saved;
+    const scope = await sessionWorkspaces(root, sessionId);
     const input =
       explicit === undefined
-        ? saved || (await getToolWorkDirectory(root))
+        ? saved || scope.current || (await getToolWorkDirectory(root))
         : text(explicit, "工作目录");
     if (!path.isAbsolute(input))
       throw new ToolRuntimeError("INVALID_DIRECTORY", "请填写绝对工作目录");
     const cwd = await canonicalPath(input);
+    checkSessionWorkspace(cwd, scope);
+    const workspace =
+      (explicit === undefined && !saved) || input === scope.current;
     const directory = await fs
       .stat(cwd)
       .catch((error: NodeJS.ErrnoException) => {
@@ -150,7 +159,7 @@ export function createProcessTool(
     const guardWorkspace = async () => {
       context.signal.throwIfAborted();
       if (
-        (await getToolWorkDirectory(root)) !== cwd ||
+        (await getToolWorkDirectory(root, context.chatSessionId)) !== cwd ||
         (await canonicalPath(executable)) !== executable ||
         identity(await fs.stat(executable)) !== programId
       )
@@ -172,7 +181,8 @@ export function createProcessTool(
     }
     const currentDirectory = await fs.stat(cwd);
     if (
-      (workspace && (await getToolWorkDirectory(root)) !== input) ||
+      (workspace &&
+        (await getToolWorkDirectory(root, context.chatSessionId)) !== input) ||
       (await canonicalPath(workspace ? input : cwd)) !== cwd ||
       !currentDirectory.isDirectory() ||
       (directoryId !== undefined &&
@@ -239,7 +249,8 @@ export function createProcessTool(
       );
     const resolvedDirectory = await workingDirectory(
       args.cwd,
-      context.settings
+      context.settings,
+      context.chatSessionId
     );
     const { cwd } = resolvedDirectory;
     const programId = identity(await fs.stat(executable));
@@ -382,7 +393,11 @@ export function createProcessTool(
               "SHELL_SESSION_UNSUPPORTED",
               "会话 Shell 目前支持 Windows PowerShell 或 pwsh；其他解释器可用一次性 Shell"
             );
-          const target = await workingDirectory(args.cwd, context.settings);
+          const target = await workingDirectory(
+            args.cwd,
+            context.settings,
+            context.chatSessionId
+          );
           fresh = {
             launch: {
               executable: selected.executable,
@@ -396,6 +411,11 @@ export function createProcessTool(
         }
         const launch = current?.launch ?? fresh!.launch;
         const cwd = current?.cwd ?? launch.cwd;
+        if (current)
+          checkSessionWorkspace(
+            await canonicalPath(cwd),
+            await sessionWorkspaces(root, context.chatSessionId)
+          );
         const decision = processDecision(context.processPermissions, {
           method: "shell",
           executable: launch.executable,
@@ -485,7 +505,7 @@ export function createProcessTool(
   return {
     id: "process",
     settingsFields: processSettingsFields,
-    async getExtraPromptContext(settings, signal) {
+    async getExtraPromptContext(settings, signal, sessionId) {
       signal.throwIfAborted();
       const selected = await execution
         .shell(undefined, settings, executionEnvironment(settings))
@@ -498,7 +518,7 @@ export function createProcessTool(
         });
       const cwd =
         typeof settings.defaultCwd === "string" && settings.defaultCwd.trim();
-      return `默认 Shell：${selected.shell}。默认工作目录：${cwd || (await getToolWorkDirectory(root))}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
+      return `默认 Shell：${selected.shell}。默认工作目录：${cwd || (await getToolWorkDirectory(root, sessionId))}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
     },
     async dispose() {
       await sessions.closeAll();

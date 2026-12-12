@@ -38,6 +38,7 @@ export class MediaFileExports {
   private access;
   private lanes = new FileOperationLanes();
   constructor(
+    root: string,
     loadPolicy: () => Promise<ContextFilePolicy>,
     private journals: FileReplacementJournals,
     private resolveAssetPath: (
@@ -45,7 +46,7 @@ export class MediaFileExports {
       signal: AbortSignal
     ) => Promise<string>
   ) {
-    this.access = createFileAccess(loadPolicy);
+    this.access = createFileAccess(root, loadPolicy);
   }
 
   async prepare(
@@ -71,7 +72,8 @@ export class MediaFileExports {
     const access = await this.access.authorize(
       "export_media",
       [destination],
-      context
+      context,
+      "write"
     );
     const existing = await stat(destination);
     const directory =

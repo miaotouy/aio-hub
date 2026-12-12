@@ -22,6 +22,7 @@ import {
 import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 
 export interface ToolMacroSelection {
+  sessionId?: string;
   agent: ToolAgentReference;
   includeToolIds?: string[];
 }
@@ -163,6 +164,7 @@ export function registerToolMacros(
 
         return requiredContext(() =>
           toolDiscovery.getAgentContexts({
+            sessionId: context.detail?.id ?? context.index?.id,
             agent: {
               id: context.agent?.id ?? "",
               expectedRevision: context.agent?.repositoryRevision,

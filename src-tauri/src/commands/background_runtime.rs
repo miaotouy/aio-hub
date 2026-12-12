@@ -925,6 +925,7 @@ pub async fn background_runtime_call(
             | "sessions.saveFolders"
             | "sessions.refreshFile"
             | "sessions.materialize"
+            | "sessions.workspace"
             | "sessions.reconcile"
             | "sessions.diagnostics"
             | "sessions.clearQuarantine"

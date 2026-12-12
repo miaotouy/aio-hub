@@ -4,6 +4,10 @@ import {
 } from "./repository-archive/recovery-directories";
 import { BranchExports, type BranchExportPorts } from "./chat/branch-exports";
 import { SessionExports } from "./chat/exports";
+import {
+  getToolWorkDirectory,
+  openWorkspaceDirectory,
+} from "../background-runtime/host/tool-work-directory";
 import { ChatOutputFiles } from "./chat/output-files";
 import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
@@ -864,6 +868,7 @@ export class BackendServices {
               createMediaAgentTool({
                 ...mediaAgent,
                 exports: new MediaFileExports(
+                  root,
                   loadPolicy ??
                     (async () => (await this.fileSettings.read()).config),
                   replacementJournals,
@@ -1012,6 +1017,7 @@ export class BackendServices {
       const logger = createModuleLogger("backend/chat/macros");
       const scope = createBackendMacroScope({
         discovery,
+        workspacePath: (id) => getToolWorkDirectory(this.root, id),
         themeVariables,
         listKnowledgeLibraries: this.listKnowledgeLibraries,
         userProfile,
@@ -1701,6 +1707,26 @@ export class BackendServices {
           return null;
         case "sessions.get":
           return this.sessions.get(payload.id as string);
+        case "sessions.workspace": {
+          const { id, create } = payload;
+          if (
+            (id !== undefined &&
+              (typeof id !== "string" || !id || id.length > 1024)) ||
+            (create !== undefined && typeof create !== "boolean")
+          )
+            throw new ToolRuntimeError(
+              "INVALID_ARGUMENTS",
+              "请选择有效的工作区"
+            );
+          if (create && id && !(await this.sessions.get(id)))
+            throw new ToolRuntimeError(
+              "SESSION_NOT_FOUND",
+              "会话已删除，请重新选择会话"
+            );
+          return create
+            ? openWorkspaceDirectory(this.root, id)
+            : getToolWorkDirectory(this.root, id);
+        }
         case "sessions.materialize":
           return this.sessions.materialize(payload.id as string);
         case "sessions.save":

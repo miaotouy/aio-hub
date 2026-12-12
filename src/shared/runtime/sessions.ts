@@ -101,6 +101,10 @@ export interface SessionRepositoryRpc {
     params: SessionCommand;
     result: SessionWriteReceipt;
   };
+  "sessions.workspace": {
+    params: { id?: string; create?: boolean };
+    result: string;
+  };
   "sessions.materialize": { params: { id: string }; result: string };
   "sessions.reconcile": { params: null; result: SessionCatalog };
   "sessions.diagnostics": { params: null; result: SessionRepositoryIssue[] };
@@ -127,6 +131,7 @@ export const SESSION_REPOSITORY_METHODS = [
   "sessions.delete",
   "sessions.saveFolders",
   "sessions.refreshFile",
+  "sessions.workspace",
   "sessions.materialize",
   "sessions.reconcile",
   "sessions.diagnostics",
@@ -179,6 +184,11 @@ export function createSessionRepositoryClient(
     ) => transport.call("sessions.saveFolders", command),
     refreshFile: (command: SessionCommand) =>
       transport.call("sessions.refreshFile", command),
+    workspace: (id?: string, create = false) =>
+      transport.call("sessions.workspace", {
+        ...(id === undefined ? {} : { id }),
+        create,
+      }),
     materialize: (id: string) => transport.call("sessions.materialize", { id }),
     reconcile: () => transport.call("sessions.reconcile", null),
     diagnostics: () => transport.call("sessions.diagnostics", null),

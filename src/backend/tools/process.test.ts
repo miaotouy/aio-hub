@@ -801,3 +801,34 @@ it.skipIf(process.platform !== "win32")(
   },
   15000
 );
+
+it("uses the owning chat workspace as the default process directory", async () => {
+  const agent = fixture.saveAgent({
+    toolCallConfig: {
+      ...DEFAULT_TOOL_CALL_CONFIG,
+      enabled: true,
+      approveAll: true,
+      toolToggles: { process: true },
+    },
+  });
+  await savePolicy(agent.id, { mode: "full", rules: [] }, true);
+  for (const sessionId of ["chat-1", "chat-2", "chat-1"]) {
+    const receipt = await fixture.runtime.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        agent: { id: agent.id },
+        toolId: "process",
+        method: "run",
+        args: { executable: await fs.realpath(process.execPath), args: [] },
+      },
+      { kind: "chatGeneration", sessionId, generationId: crypto.randomUUID() }
+    );
+    expect(await fixture.client.waitForTask(receipt.id)).toMatchObject({
+      status: "completed",
+    });
+  }
+  const [a, b, c] = run.mock.calls.map(([, , options]) => options.cwd);
+  expect(a).toEqual(c);
+  expect(a).not.toEqual(b);
+  expect((await fs.stat(a!)).isDirectory()).toBe(true);
+});

@@ -531,7 +531,8 @@ export class BackendToolRuntime {
   async getContext(
     toolId: string,
     settings: ToolArguments,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionId?: string
   ): Promise<string> {
     await this.initialize();
     if (this.closing)
@@ -547,7 +548,8 @@ export class BackendToolRuntime {
         ...this.state.settings.tools[toolId]?.settings,
         ...(toolId === "process" ? {} : structuredClone(settings)),
       },
-      signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+      signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+      sessionId
     );
     const query = { controller, done };
     this.queries.add(query);

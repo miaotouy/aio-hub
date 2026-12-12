@@ -7,7 +7,10 @@ import {
   FileSecurity,
   type AgentFileSecurity,
 } from "../../background-runtime/host/file-security";
-import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
+import {
+  getToolWorkDirectory,
+  sessionWorkspaces,
+} from "../../background-runtime/host/tool-work-directory";
 import {
   ContextFilePolicyReader,
   type ContextFilePolicy,
@@ -129,7 +132,7 @@ export function createFileOperatorTool(
   let replacementJournals =
     ports.replacementJournals ?? new FileReplacementJournals(root);
   let legacyDocuments = new LegacyDocumentText(root);
-  const { authorize, readBytes } = createFileAccess(load);
+  const { authorize, readBytes } = createFileAccess(root, load);
   async function entries(
     directory: string,
     access: FileAccess,
@@ -165,9 +168,25 @@ export function createFileOperatorTool(
     args: ToolArguments,
     context: ToolCallContext
   ): Promise<JsonValue> {
+    if (
+      method === "get_working_directory" &&
+      args.scope !== undefined &&
+      args.scope !== "global" &&
+      args.scope !== "session"
+    )
+      fail("INVALID_ARGUMENTS", "请选择会话或全局工作区");
+    if (
+      method === "get_working_directory" &&
+      args.scope === "session" &&
+      !context.chatSessionId
+    )
+      fail("INVALID_ARGUMENTS", "请先打开聊天会话");
     const filename =
       method === "get_working_directory"
-        ? await getToolWorkDirectory(root)
+        ? await getToolWorkDirectory(
+            root,
+            args.scope === "global" ? undefined : context.chatSessionId
+          )
         : targetPath(
             text(args.path ?? args.directoryPath ?? args.sourcePath, "路径")
           );
@@ -191,7 +210,7 @@ export function createFileOperatorTool(
       targets,
       context.signal,
       async () => {
-        const access = await authorize(method, targets, context),
+        const access = await authorize(method, targets, context, mode),
           real = access.paths.get(filename)!;
         switch (method) {
           case "get_working_directory":
@@ -600,14 +619,15 @@ export function createFileOperatorTool(
         : {}),
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
-    async getExtraPromptContext(_settings, signal) {
-      const workspace = await getToolWorkDirectory(root);
-      const policy = await load();
+    async getExtraPromptContext(_settings, signal, sessionId) {
+      const scope = await sessionWorkspaces(root, sessionId);
+      const workspace = scope.current ?? (await getToolWorkDirectory(root));
+      const policy = { ...(await load()), sessionWorkspaces: scope };
       signal.throwIfAborted();
       const security = new FileSecurity(policy);
       try {
         const approval = await security.needsApproval(workspace);
-        return `任务工作目录：${workspace}。文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : ""}`;
+        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : ""}`;
       } catch {
         return "";
       }

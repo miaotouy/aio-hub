@@ -683,7 +683,8 @@ export class BackendToolRegistry {
   async getExtraPromptContext(
     id: string,
     settings: ToolArguments,
-    signal: AbortSignal
+    signal: AbortSignal,
+    sessionId?: string
   ): Promise<string> {
     const entry = this.entry(id);
     assertArguments(settings);
@@ -691,7 +692,8 @@ export class BackendToolRegistry {
       const result =
         (await entry.service.getExtraPromptContext?.(
           structuredClone({ ...entry.service.defaultSettings, ...settings }),
-          signal
+          signal,
+          sessionId
         )) ?? "";
       if (typeof result !== "string")
         throw new ToolRuntimeError("INVALID_VALUE", "工具上下文需要文本");

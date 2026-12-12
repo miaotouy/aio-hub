@@ -101,7 +101,8 @@ export interface ToolService {
   dispose?(): void | Promise<void>;
   getExtraPromptContext?(
     settings: Readonly<ToolArguments>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    sessionId?: string
   ): string | Promise<string>;
 }
 export interface ToolServiceFactory {

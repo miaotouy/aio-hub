@@ -4,9 +4,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   FileSecurity,
+  withinPath,
   canonicalPath,
   type AgentFileSecurity,
 } from "../../background-runtime/host/file-security";
+import { sessionWorkspaces } from "../../background-runtime/host/tool-work-directory";
 import { absoluteFilePath } from "../../background-runtime/host/application-files";
 import {
   ContextFilePolicyReader,
@@ -55,14 +57,20 @@ export interface FileAccess {
   guard(paths?: string[]): Promise<void>;
 }
 
-export function createFileAccess(load: () => Promise<ContextFilePolicy>) {
+export function createFileAccess(
+  root: string,
+  load: () => Promise<ContextFilePolicy>
+) {
   async function authorize(
     method: string,
     paths: string[],
-    context: ToolCallContext
+    context: ToolCallContext,
+    mode: "read" | "write" = "read"
   ): Promise<FileAccess> {
-    const policy = await load(),
-      stamp = JSON.stringify(policy),
+    const saved = await load();
+    const scope = await sessionWorkspaces(root, context.chatSessionId);
+    const policy = { ...saved, sessionWorkspaces: scope };
+    const stamp = JSON.stringify(saved),
       security = new FileSecurity(policy);
     const resolved = new Map<string, string>();
     let approval = false;
@@ -137,6 +145,15 @@ export function createFileAccess(load: () => Promise<ContextFilePolicy>) {
       context.signal.throwIfAborted();
     };
     await guard();
+    // Recursive publication checks each missing parent. The private container itself
+    // belongs to the app and may never be listed or created by a chat tool.
+    const current = scope.current;
+    if (
+      mode === "write" &&
+      current &&
+      [...resolved.values()].some((p) => withinPath(p, current))
+    )
+      await fs.mkdir(scope.base, { recursive: true });
     return {
       security: access,
       policy: granted,
@@ -197,6 +214,7 @@ export function createFileReader(
   loadPolicy?: () => Promise<ContextFilePolicy>
 ): FileByteReader {
   const { authorize, readBytes } = createFileAccess(
+    root,
     loadPolicy ??
       (() => new ContextFilePolicyReader(root, async () => []).load())
   );

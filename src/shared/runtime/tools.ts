@@ -198,6 +198,7 @@ export interface ToolRuntimeRpc {
     params: {
       agent: ToolAgentReference;
       kind: "definitions" | "context";
+      sessionId?: string;
       includeToolIds?: string[];
     };
     result: { agent: { id: string; revision: number }; text: string };

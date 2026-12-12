@@ -210,15 +210,28 @@ export function useMessageScrollAnchor(options: MessageScrollAnchorOptions) {
 
   const onContentResize = () => {
     const container = options.container.value;
-    // 滚轮的默认滚动可能已生效，而 scroll 事件仍在等待派发。
-    // 此时先让滚动回调更新阅读快照，避免拿旧偏移抵消用户刚完成的上翻。
+    if (!container || !active) return;
     if (
-      container &&
-      resumeTop === null &&
-      Math.abs(container.scrollTop - lastKnownScrollTop.value) < 0.5
+      resumeTop !== null ||
+      (shouldStickToBottom.value && options.autoScroll())
+    ) {
+      followBottom();
+      return;
+    }
+
+    // 惯性滚动可在两次内容更新之间只派发 scroll。普通重排只补偿本次
+    // 行位移，持续锁定留给显式导航、宽度重排和会话恢复。
+    if (
+      !readingAnchor ||
+      Math.abs(container.scrollTop - lastKnownScrollTop.value) >= 0.5
     )
-      preserveReadingPosition();
-    followBottom();
+      return;
+    const offset = options.resolveMessageOffset?.(readingAnchor.id);
+    if (offset === undefined || !Number.isFinite(offset)) return;
+    const delta = offset - readingAnchor.offset;
+    if (Math.abs(delta) < 0.5) return;
+    container.scrollTop += delta;
+    lastKnownScrollTop.value = container.scrollTop;
   };
 
   const suspend = () => {

@@ -339,6 +339,35 @@ it("停用后继续生成，返回时延续底部跟随意图", () => {
   expect(element.scrollTop).toBe(4000);
 });
 
+it("一次滚轮后的惯性滚动跨过多次正文更新，前方行高变化只补偿一次", () => {
+  let rowTop = 650;
+  const { element, anchor, resize } = createScroller(
+    () => rowTop - element.scrollTop
+  );
+  anchor.onWheel(new WheelEvent("wheel", { deltaY: -120 }));
+  element.scrollTop = 1000;
+  anchor.onScroll();
+  anchor.rememberReadingAnchor({ id: "reading", offset: -350 });
+  resize(2050);
+  anchor.onContentResize();
+
+  // 同一轮惯性滚动只派发 scroll，没有新的 wheel 来解除定位。
+  element.scrollTop = 920;
+  anchor.onScroll();
+  anchor.rememberReadingAnchor({ id: "reading", offset: -270 });
+  rowTop += 40;
+  resize(2090);
+  anchor.onContentResize();
+  expect(element.scrollTop).toBe(960);
+
+  element.scrollTop = 900;
+  anchor.onScroll();
+  anchor.rememberReadingAnchor({ id: "reading", offset: -210 });
+  resize(2150);
+  anchor.onContentResize();
+  expect(element.scrollTop).toBe(900);
+});
+
 // Protect the reading message when restored history above it changes height.
 it("首次展开历史正文时补偿阅读消息偏移，保留尚未派发 scroll 的用户位移", () => {
   let messageTop = 650;

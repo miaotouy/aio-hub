@@ -1,7 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import {
+  computed,
+  ref,
+  shallowRef,
+  watch,
+  nextTick,
+  onBeforeUnmount,
+} from "vue";
+import {
+  type DropdownInstance,
   ElButton,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
   ElInput,
   ElMessageBox,
   ElRadioGroup,
@@ -15,6 +26,9 @@ import {
   Pencil,
   CornerDownLeft,
 } from "lucide-vue-next";
+import { VueDraggableNext } from "vue-draggable-next";
+import AttachmentOrderActions from "./AttachmentOrderActions.vue";
+import AttachmentSortHandle from "./AttachmentSortHandle.vue";
 import { save } from "@/platform/native/dialog";
 import { saveChatOutput } from "@/services/backend-chat-output-client";
 import { writeText } from "@/platform/native/clipboard";
@@ -34,6 +48,7 @@ const props = withDefaults(
   defineProps<{
     attachments: VirtualTextAttachment[];
     draft?: boolean;
+    sorting?: boolean;
     inline?: boolean;
     restorePasteId?: string;
     editable?: boolean;
@@ -50,6 +65,8 @@ const props = withDefaults(
 );
 const emit = defineEmits<{
   "restore-paste": [];
+  sort: [];
+  reorder: [items: VirtualTextAttachment[]];
   remove: [attachment: VirtualTextAttachment];
   insert: [attachment: VirtualTextAttachment];
   "editing-change": [editing: boolean];
@@ -83,6 +100,26 @@ const summaries = computed(() =>
     preview: item.text.slice(0, 220).replace(/\s+/g, " ").trim(),
   }))
 );
+
+const menuRef = ref<DropdownInstance>();
+const menuTarget = shallowRef<{
+  id: string;
+  getBoundingClientRect: () => DOMRect;
+}>();
+const menuIndex = computed(() =>
+  props.attachments.findIndex((item) => item.id === menuTarget.value?.id)
+);
+const menuItem = computed(() => props.attachments[menuIndex.value]);
+async function showMenu(event: MouseEvent, id: string) {
+  if (props.sorting) return;
+  const { clientX, clientY } = event;
+  menuTarget.value = {
+    id,
+    getBoundingClientRect: () => new DOMRect(clientX, clientY, 0, 0),
+  };
+  await nextTick();
+  menuRef.value?.handleOpen();
+}
 
 // 等待弹窗和编辑器挂载完成，再将输入焦点交给正文。
 watch([visible, viewMode], async ([isVisible, mode]) => {
@@ -157,9 +194,9 @@ async function commit(branch = false) {
     saving.value = false;
   }
 }
-async function copyText() {
+async function copyText(text: string) {
   try {
-    await writeText(working.value.text);
+    await writeText(text);
     customMessage.success("已复制全文");
   } catch (cause) {
     errorHandler.handle(cause, {
@@ -168,11 +205,9 @@ async function copyText() {
     });
   }
 }
-async function saveFile() {
-  const text = working.value.text;
+async function saveFile({ text, title }: VirtualTextAttachment) {
   try {
-    const name =
-      working.value.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "文本附件";
+    const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "文本附件";
     const path = await save({
       defaultPath: `${name}.txt`,
       filters: [{ name: "文本文件", extensions: ["txt"] }],
@@ -193,18 +228,38 @@ defineExpose({ openNew: () => open() });
   <section
     v-if="attachments.length"
     class="text-attachments"
-    :class="{ 'is-inline': inline, 'is-draft': draft }"
+    :class="{ 'is-inline': inline }"
     aria-label="文本附件"
   >
-    <div class="text-attachment-list">
+    <component
+      :is="sorting ? VueDraggableNext : 'div'"
+      class="text-attachment-list"
+      :class="{ 'is-sorting': sorting }"
+      v-bind="
+        sorting
+          ? {
+              modelValue: attachments,
+              draggable: '.text-attachment-card',
+              handle: '.sort-handle',
+              forceFallback: true,
+              fallbackOnBody: true,
+              animation: 150,
+            }
+          : {}
+      "
+      @update:model-value="emit('reorder', $event)"
+    >
       <div
-        v-for="item in summaries"
+        v-for="(item, index) in summaries"
         :key="item.attachment.id"
         class="text-attachment-card"
+        :class="{ 'is-draft-card': draft }"
+        @contextmenu.prevent.stop="showMenu($event, item.attachment.id)"
       >
         <button
           type="button"
           class="text-attachment-open"
+          :inert="sorting"
           :title="`${item.attachment.title} · ${item.count} 字符\n${item.preview}`"
           @click="open(item.attachment)"
         >
@@ -219,7 +274,7 @@ defineExpose({ openNew: () => open() });
             }}</span>
           </span>
         </button>
-        <div v-if="draft && editable" class="text-card-actions">
+        <div v-if="draft && editable && !sorting" class="text-card-actions">
           <button
             v-if="item.attachment.id === restorePasteId"
             type="button"
@@ -241,8 +296,48 @@ defineExpose({ openNew: () => open() });
             <X :size="14" />
           </button>
         </div>
+        <AttachmentSortHandle v-if="sorting" :index="index" />
       </div>
-    </div>
+    </component>
+    <ElDropdown
+      v-if="menuItem && !sorting"
+      :key="menuItem.id"
+      ref="menuRef"
+      virtual-triggering
+      :virtual-ref="menuTarget"
+      trigger="contextmenu"
+      placement="bottom-start"
+      @visible-change="!$event && (menuTarget = undefined)"
+    >
+      <template #dropdown>
+        <ElDropdownMenu>
+          <ElDropdownItem @click="open(menuItem)">{{
+            editable ? "编辑文本" : "查看文本"
+          }}</ElDropdownItem>
+          <ElDropdownItem @click="copyText(menuItem.text)"
+            >复制全文</ElDropdownItem
+          >
+          <ElDropdownItem @click="saveFile(menuItem)">另存文件</ElDropdownItem>
+          <template v-if="draft && editable && !busy">
+            <ElDropdownItem divided @click="emit('insert', menuItem)"
+              >插入正文</ElDropdownItem
+            >
+            <AttachmentOrderActions
+              :items="attachments"
+              :index="menuIndex"
+              @reorder="emit('reorder', $event)"
+              @sort="emit('sort')"
+            />
+            <ElDropdownItem
+              divided
+              class="remove-item"
+              @click="emit('remove', menuItem)"
+              >移除附件</ElDropdownItem
+            >
+          </template>
+        </ElDropdownMenu>
+      </template>
+    </ElDropdown>
   </section>
   <BaseDialog
     :model-value="visible"
@@ -279,10 +374,10 @@ defineExpose({ openNew: () => open() });
           <span class="text-muted">{{ count.toLocaleString() }} 字符</span>
         </div>
         <div class="text-editor-tools">
-          <ElButton size="small" :icon="Copy" @click="copyText"
+          <ElButton size="small" :icon="Copy" @click="copyText(working.text)"
             >复制全文</ElButton
           >
-          <ElButton size="small" :icon="Download" @click="saveFile"
+          <ElButton size="small" :icon="Download" @click="saveFile(working)"
             >另存文件</ElButton
           >
           <ElButton
@@ -370,37 +465,43 @@ defineExpose({ openNew: () => open() });
   min-width: 0;
 }
 .text-attachments.is-inline,
-.text-attachments.is-inline .text-attachment-list {
+.text-attachments.is-inline .text-attachment-list:not(.is-sorting) {
   display: contents;
 }
-.text-attachments.is-draft .text-attachment-card {
+/* 排序时给拖拽容器独立的布局边界，避免混排换行后落点偏移。 */
+.text-attachment-list.is-sorting {
+  flex-basis: 100%;
+  max-height: none;
+  overflow: visible;
+}
+.text-attachment-card.is-draft-card {
   box-sizing: border-box;
   width: 160px;
   height: 54px;
   flex-shrink: 0;
   background: var(--card-bg);
 }
-.text-attachments.is-draft .text-attachment-open {
+.is-draft-card .text-attachment-open {
   align-self: stretch;
   gap: 8px;
   padding: 6px 8px;
 }
-.text-attachments.is-draft .text-attachment-info {
+.is-draft-card .text-attachment-info {
   flex: 1;
   gap: 2px;
 }
-.text-attachments.is-draft .text-muted {
+.is-draft-card .text-muted {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.text-attachments.is-draft .text-card-actions {
+.is-draft-card .text-card-actions {
   align-self: stretch;
   flex-direction: column;
   justify-content: center;
   padding-right: 4px;
 }
-.text-attachments.is-draft .text-card-actions button {
+.is-draft-card .text-card-actions button {
   margin: 0;
   padding: 2px;
 }
@@ -449,7 +550,11 @@ defineExpose({ openNew: () => open() });
   max-height: 200px;
   overflow-y: auto;
 }
+.remove-item {
+  color: var(--el-color-danger);
+}
 .text-attachment-card {
+  position: relative;
   display: flex;
   align-items: flex-start;
   width: 280px;

@@ -1055,6 +1055,7 @@ onUnmounted(() => {
           复制占位符
         </el-dropdown-item>
 
+        <slot v-if="removable" name="order-actions" />
         <el-dropdown-item
           v-if="removable"
           divided

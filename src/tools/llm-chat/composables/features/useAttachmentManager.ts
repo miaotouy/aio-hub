@@ -792,12 +792,9 @@ export function useAttachmentManager(
   const syncAttachments = (newAssets: Asset[]): void => {
     const currentAssets = attachments.value;
     const mergedAssets: Asset[] = [];
-    let hasChanges = false;
-
-    // 如果数量不同，肯定有变化
-    if (currentAssets.length !== newAssets.length) {
-      hasChanges = true;
-    }
+    let hasChanges =
+      currentAssets.length !== newAssets.length ||
+      currentAssets.some((asset, index) => asset.id !== newAssets[index].id);
 
     for (const newAsset of newAssets) {
       // 查找本地是否存在同 ID 资产
@@ -819,7 +816,6 @@ export function useAttachmentManager(
         if (
           !localAsset ||
           localAsset.importStatus !== newAsset.importStatus ||
-          localAsset.id !== newAsset.id ||
           localAsset.path !== newAsset.path
         ) {
           hasChanges = true;

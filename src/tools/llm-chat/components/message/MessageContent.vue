@@ -116,6 +116,7 @@ import {
 import LlmThinkNode from "@/tools/rich-text-renderer/components/nodes/LlmThinkNode.vue";
 import VcpToolNode from "@/tools/rich-text-renderer/components/nodes/VcpToolNode.vue";
 import AttachmentCard from "../AttachmentCard.vue";
+import EditableAttachmentList from "../EditableAttachmentList.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAttachmentManager } from "../../composables/features/useAttachmentManager";
@@ -325,6 +326,10 @@ provide(
 
 // 附件管理器 - 用于编辑模式（使用默认配置）
 const attachmentManager = useAttachmentManager();
+const sortingFiles = ref(false);
+watch(attachmentManager.count, (count) => {
+  if (count < 2) sortingFiles.value = false;
+});
 
 // 统一解析当前消息实际对应的模型和配置 ID
 const resolvedModelAndProfile = computed(() => {
@@ -977,6 +982,7 @@ watch(
     if (newVal) {
       initEditMode();
     } else {
+      sortingFiles.value = false;
       // 退出编辑模式时清空附件管理器
       attachmentManager.clearAttachments();
     }
@@ -1402,24 +1408,30 @@ reportMessageCharacterCount(() => props.message, charCount);
       <div
         v-if="attachmentManager.hasAttachments.value"
         class="attachments-section edit-attachments"
+        :class="{ 'is-sorting': sortingFiles }"
       >
-        <div class="attachments-list">
-          <AttachmentCard
-            v-for="attachment in attachmentManager.attachments.value"
-            :key="attachment.id"
-            :asset="attachment"
-            :all-assets="attachmentManager.attachments.value"
-            :removable="true"
-            size="medium"
-            :will-use-transcription="getWillUseTranscription(attachment)"
-            :insert-placeholder-handler="handleInsertPlaceholderInEditor"
-            @remove="handleRemoveAttachment"
-            @preview-document="handlePreviewDocument"
-          />
-        </div>
+        <EditableAttachmentList
+          :sorting="sortingFiles"
+          @sort="sortingFiles = true"
+          class="attachments-list"
+          :attachments="attachmentManager.attachments.value"
+          size="medium"
+          :get-will-use-transcription="getWillUseTranscription"
+          :insert-placeholder-handler="handleInsertPlaceholderInEditor"
+          @reorder="attachmentManager.syncAttachments"
+          @remove="handleRemoveAttachment"
+          @preview-document="handlePreviewDocument"
+        />
         <!-- 附件快捷操作栏 -->
         <div class="edit-attachments-actions">
-          <el-dropdown trigger="click" placement="top-end">
+          <el-button
+            v-if="sortingFiles"
+            size="small"
+            type="primary"
+            text
+            @click="sortingFiles = false"
+          >退出排序</el-button>
+          <el-dropdown v-else trigger="click" placement="top-end">
             <div class="edit-attachments-badge" title="批量附件操作">
               <span class="edit-attachment-count"
                 >{{ attachmentManager.count.value }} 个附件</span
@@ -1455,6 +1467,7 @@ reportMessageCharacterCount(() => props.message, charCount);
             </template>
           </el-dropdown>
           <el-button
+            v-if="!sortingFiles"
             type="danger"
             link
             class="edit-clear-btn"
@@ -2168,6 +2181,10 @@ reportMessageCharacterCount(() => props.message, charCount);
   position: relative;
 }
 
+.edit-attachments.is-sorting {
+  padding-right: 88px;
+}
+
 .edit-attachments-actions {
   position: absolute;
   top: 4px;
@@ -2176,10 +2193,10 @@ reportMessageCharacterCount(() => props.message, charCount);
   align-items: center;
   gap: 4px;
   padding: 2px 4px 2px 8px;
-  background: rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(4px);
+  background: var(--container-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border-radius: 12px;
-  z-index: 1;
+  z-index: 2;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 

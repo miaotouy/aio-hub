@@ -735,11 +735,14 @@ const handleDragStart = (e: MouseEvent) => {
         >
           <KnowledgeReferenceChips />
           <MessageInputAttachments
+            v-slot="{ sorting, startSorting }"
             :attachments="attachmentManager.attachments.value"
             :count="attachmentManager.count.value"
             :max-count="attachmentManager.maxAttachmentCount"
             :text-count="inputManager.virtualAttachments.value.length"
             :get-will-use-transcription="getWillUseTranscription"
+            :key="inputManager.activeSessionId.value ?? 'draft'"
+            @reorder="inputManager.reorderAttachments"
             @remove="attachmentManager.removeAttachment"
             @clear="attachmentManager.clearAttachments"
             @transcribe-all="inputStore.handleTranscribeAll"
@@ -751,6 +754,9 @@ const handleDragStart = (e: MouseEvent) => {
           >
             <VirtualTextAttachments
               ref="textAttachmentsRef"
+              :sorting="sorting"
+              @sort="startSorting"
+              @reorder="inputManager.virtualAttachments.value = $event"
               :restore-paste-id="inputStore.restorableTextPasteId"
               @restore-paste="inputStore.restoreTextPaste"
               :attachments="inputManager.virtualAttachments.value"

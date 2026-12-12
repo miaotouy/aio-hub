@@ -2440,6 +2440,7 @@ export function useChatInputManager() {
     removeAttachment: manager.removeAttachment.bind(manager),
     /** 清空附件 */
     clearAttachments: manager.attachmentManager.clearAttachments,
+    reorderAttachments: manager.attachmentManager.syncAttachments,
     /** 获取所有附件 */
     getAttachments: manager.getAttachments.bind(manager),
 

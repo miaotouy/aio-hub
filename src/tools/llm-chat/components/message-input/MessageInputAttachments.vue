@@ -15,9 +15,10 @@
 -->
 
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import { Trash2, Wand2, FileAudio, Square, ChevronDown } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
-import AttachmentCard from "../AttachmentCard.vue";
+import EditableAttachmentList from "../EditableAttachmentList.vue";
 import type { Asset } from "@/types/asset-management";
 
 interface Props {
@@ -28,10 +29,21 @@ interface Props {
   getWillUseTranscription: (asset: Asset) => boolean;
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
+const sorting = ref<"files" | "text" | null>(null);
+watch(
+  () => (sorting.value === "files" ? props.count : props.textCount),
+  (count) => {
+    if (count < 2) sorting.value = null;
+  }
+);
+function startTextSorting() {
+  sorting.value = "text";
+}
 
 const emit = defineEmits<{
   (e: "remove", asset: Asset): void;
+  (e: "reorder", assets: Asset[]): void;
   (e: "clear"): void;
   (e: "transcribe-all"): void;
   (e: "smart-transcribe-all"): void;
@@ -56,22 +68,30 @@ const handleClear = async () => {
 
 <template>
   <div v-show="count + textCount > 0" class="attachments-area">
-    <div class="attachments-list">
-      <AttachmentCard
-        v-for="asset in attachments"
-        :key="asset.id"
-        :asset="asset"
-        :all-assets="attachments"
-        :removable="true"
-        size="small"
-        :will-use-transcription="getWillUseTranscription(asset)"
-        @remove="emit('remove', asset)"
-      />
-      <slot />
-    </div>
+    <EditableAttachmentList
+      class="attachments-list"
+      :attachments="attachments"
+      size="small"
+      :sorting="sorting === 'files'"
+      @sort="sorting = 'files'"
+      :get-will-use-transcription="getWillUseTranscription"
+      @reorder="emit('reorder', $event)"
+      @remove="emit('remove', $event)"
+    >
+      <slot :sorting="sorting === 'text'" :start-sorting="startTextSorting" />
+    </EditableAttachmentList>
     <!-- 附件数量浮动显示 -->
     <div class="attachments-info-container">
+      <el-button
+        v-if="sorting"
+        size="small"
+        type="primary"
+        text
+        @click="sorting = null"
+        >退出排序</el-button
+      >
       <el-dropdown
+        v-else
         trigger="click"
         placement="top-end"
         class="attachments-dropdown"
@@ -173,7 +193,7 @@ const handleClear = async () => {
   background: var(--container-bg);
   backdrop-filter: blur(var(--ui-blur));
   border-radius: 12px;
-  z-index: 1;
+  z-index: 2;
 }
 
 .attachments-info {

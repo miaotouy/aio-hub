@@ -87,6 +87,8 @@ AttachmentCard 通过计算属性 `isBarLayout = computed(() => !isImage)` 决�
 - **窄屏 / 分离窗口窄态**: **没有专门的单列回退媒体查询**，依赖 flex 自然换行 —— 当容器宽度小于一张卡片宽度时自动单列显示。长条布局额外通过 `min-width: 160px; max-width: 320px` 兜住极窄场景，避免文件名等元信息被压扁；图片卡片由于宽度固定，窄容器下天然单列。
 - **气泡模式协同**: 截至当前实现，气泡模式与卡片模式**共用同一套 `.attachments-list` 样式**，没有在 CSS 层做差异化（即气泡内 vs 气泡外的附件网格行为一致），仅气泡外宽度更大时一行能排更多卡片，是布局算法的副作用而非显式策略。
 
+输入框和消息编辑区共用 [`EditableAttachmentList`](../../components/EditableAttachmentList.vue) 排列文件。输入框中的粘贴文本和新建文本附件由 [`VirtualTextAttachments`](../../components/VirtualTextAttachments.vue) 单独排列。右键点击卡片可在同类附件中前移、后移或进入拖拽排序。排序时整张卡片作为拖拽柄，点击附件区右上角的「退出排序」恢复预览。输入框按新顺序同步草稿；编辑已有消息时，保存才会应用新顺序。
+
 ## 5. H5 原生文件拖放支持
 
 核心拖放引擎 `useFileDrop` 支持 H5 原生拖放事件与 Tauri 拖拽拦截器的双信号融合去重，解决拦截器禁用后无法获取文件绝对路径的问题，允许各工具直接通过字节流导入 File 对象。

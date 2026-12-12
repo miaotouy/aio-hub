@@ -255,7 +255,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
     id: AGENT_MANAGEMENT_TOOL_ID,
     name: "智能体大厅",
     description:
-      "查看与导入酒馆角色卡，查询、创建和维护角色，配置模型与工具，将本地文件或当前聊天图片保存为头像和角色素材。",
+      "查看、解包与导入酒馆角色卡，查询、创建和维护角色，配置模型与工具，将本地文件或当前聊天图片保存为头像和角色素材。",
     methods: [
       ...characterCardMethods(ports),
       method(

@@ -20,7 +20,8 @@ import {
   AGENT_MANAGEMENT_TOOL_ID,
 } from "./agent-tool";
 import { FileReplacementJournals } from "../file-operator/transfer-journal";
-import { createFileReader } from "../file-operator/file-access";
+import { createCharacterCardFiles } from "./character-card";
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import { BackendToolRegistry } from "../tools/registry";
 import type { ToolCallContext } from "../tools/types";
 import type { ChatAgent } from "../../shared/agents/types";
@@ -110,7 +111,7 @@ async function fixture() {
     registry,
     readImage,
     profiles: async () => profiles,
-    files: createFileReader(root, async () => ({
+    files: createCharacterCardFiles(root, async () => ({
       sandboxMode: "whitelist",
       allowedDirectories: [home],
       blackListRules: [],
@@ -143,6 +144,8 @@ async function fixture() {
       )
     ) as {
       agent: ChatAgent;
+      directory: string;
+      files: string[];
       agent_id: string;
       revision: number;
       asset_url?: string;
@@ -640,7 +643,7 @@ it("requires consent before downloading, rejects redirects and imports a direct 
   expect(saved?.regexConfig?.presets ?? []).toEqual([]);
   expect((await books.list()).items).toEqual([]);
 });
-it("exposes only card methods to the saved guide and separates download consent from creating the role", async () => {
+async function guideFixture() {
   const fetchResource = vi.fn(async () => new Response(JSON.stringify(tavern)));
   const owner = new BackendServices({
     root,
@@ -662,14 +665,6 @@ it("exposes only card methods to the saved guide and separates download consent 
     expectedRevision: null,
   });
   await owner.call("tools.list", {});
-  const scope = await owner.discovery.createScope({ id: agent.id });
-  const hall = scope
-    .getToolDefinitions()
-    .find((t) => t.toolId === AGENT_MANAGEMENT_TOOL_ID);
-  expect(hall?.methods.map((m) => m.name).sort()).toEqual([
-    "import_character_card",
-    "inspect_character_card",
-  ]);
   const client = createBackendToolsClient({
     async call<M extends keyof ToolRuntimeRpc>(
       method: M,
@@ -678,6 +673,19 @@ it("exposes only card methods to the saved guide and separates download consent 
       return (await owner.call(method, payload)) as ToolRuntimeRpc[M]["result"];
     },
   });
+  return { owner, agent, client, fetchResource };
+}
+it("exposes only card methods to the saved guide and separates download consent from creating the role", async () => {
+  const { owner, agent, client, fetchResource } = await guideFixture();
+  const scope = await owner.discovery.createScope({ id: agent.id });
+  const hall = scope
+    .getToolDefinitions()
+    .find((t) => t.toolId === AGENT_MANAGEMENT_TOOL_ID);
+  expect(hall?.methods.map((m) => m.name).sort()).toEqual([
+    "import_character_card",
+    "inspect_character_card",
+    "unpack_character_card",
+  ]);
   const approvals: ToolArguments[] = [];
   const receipt = await client.submitAgent({
     agent: { id: agent.id },
@@ -699,4 +707,108 @@ it("exposes only card methods to the saved guide and separates download consent 
   ]);
   expect(done.status).toBe("failed");
   expect((await owner.agents.list()).agents).toHaveLength(1);
+});
+
+it("unpacks a confirmed card into a fresh chat directory and returns only the inventory and summary", async () => {
+  const { invoke, agents } = await fixture();
+  const source_path = path.join(home, "original.png");
+  const bytes = cardPng();
+  await fs.writeFile(source_path, bytes);
+  const workspace = await getToolWorkDirectory(root, "chat");
+  const unpack = (extra: Partial<ToolCallContext> = {}) =>
+    invoke(
+      "unpack_character_card",
+      { source_path },
+      { chatSessionId: "chat", ...extra }
+    );
+  await expect(unpack({ chatSessionId: undefined })).rejects.toMatchObject({
+    code: "INVALID_ARGUMENTS",
+  });
+  await expect(
+    unpack({
+      requestApproval: async () => {
+        throw Error("declined");
+      },
+    })
+  ).rejects.toThrow("declined");
+  await expect(fs.stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+  const result = await unpack();
+  expect(path.dirname(result.directory)).toEqual(workspace);
+  expect(JSON.stringify(result)).not.toContain("图书管理员");
+  expect(result.files.sort()).toEqual(
+    (await fs.readdir(result.directory)).sort()
+  );
+  const read = (name: string) =>
+    fs.readFile(path.join(result.directory, name), "utf8");
+  expect(JSON.parse(await read("worldbook.json"))).toEqual(
+    tavern.data.character_book
+  );
+  expect(await read("presets.json")).toContain("图书管理员");
+  expect(await read("greetings.json")).toContain("欢迎");
+  expect(await read("regex.json")).toContain("转换");
+  expect((await unpack()).directory).not.toBe(result.directory);
+  expect(await fs.readFile(source_path)).toEqual(bytes);
+  expect((await agents.list()).agents).toHaveLength(1);
+});
+
+it("lets the guide search and read the tail of a large worldbook through the chat tools", async () => {
+  const { owner, agent, client, fetchResource } = await guideFixture();
+  const book = {
+    entries: [{ content: "资料".repeat(360000) }, { content: "尾页线索" }],
+  };
+  fetchResource.mockImplementationOnce(
+    async () =>
+      new Response(
+        JSON.stringify({
+          ...tavern,
+          data: { ...tavern.data, character_book: book },
+        })
+      )
+  );
+  const submit = async (
+    toolId: string,
+    method: string,
+    args: ToolArguments
+  ) => {
+    const task = await owner.tools.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId,
+        method,
+        args,
+        agent: { id: agent.id },
+      },
+      {
+        kind: "chatGeneration",
+        sessionId: "reading",
+        generationId: crypto.randomUUID(),
+      }
+    );
+    const done = await client.waitForTask(task.id, {
+      onApproval: async () => "approve",
+    });
+    expect(done).toMatchObject({ status: "completed" });
+    return done.result as ToolArguments;
+  };
+  const { directory, files } = await submit(
+    AGENT_MANAGEMENT_TOOL_ID,
+    "unpack_character_card",
+    { url: "https://example.org/card.json" }
+  );
+  const search = await submit("aio-file-operator", "search_content", {
+    directoryPath: directory,
+    query: "尾页线索",
+  });
+  const [hit] = (
+    search.data as { matches: { relativePath: string; lineNumber: number }[] }
+  ).matches;
+  expect(files).toContain(hit.relativePath);
+  const read = await submit("aio-file-operator", "read_file", {
+    path: path.join(directory as string, hit.relativePath),
+    startLine: hit.lineNumber,
+    endLine: hit.lineNumber,
+  });
+  expect(read.data).toMatchObject({
+    content: expect.stringContaining("尾页线索"),
+  });
 });

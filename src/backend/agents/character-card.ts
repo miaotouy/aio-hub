@@ -12,7 +12,14 @@ import type {
   ToolParameter,
 } from "../../shared/runtime/tools";
 import { isJsonAttachment } from "../chat/image-references";
-import type { FileByteReader } from "../file-operator/file-access";
+import {
+  createFileAccess,
+  createFileReader,
+} from "../file-operator/file-access";
+import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
+import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
+import { MAX_SEARCH_FILE_BYTES } from "../../shared/file-operator/security-defaults";
+import { getMessageText } from "../../shared/chat/content";
 import {
   assertChatMedia,
   type AssetMediaPorts,
@@ -26,7 +33,7 @@ import type { AgentImports } from "./imports";
 import type { AgentRepository } from "./repository";
 
 export interface CardPorts {
-  files: FileByteReader;
+  files: ReturnType<typeof createCharacterCardFiles>;
   agents: AgentRepository;
   imports: AgentImports;
   assetMedia?: AssetMediaPorts;
@@ -240,6 +247,125 @@ async function readCard(
     );
   }
 }
+
+// Keep large books searchable. Prefer whole lines; split a single long line at a UTF-8 boundary.
+function searchableParts(name: string, text: string) {
+  if (Buffer.byteLength(text) <= MAX_SEARCH_FILE_BYTES)
+    return [{ name, content: text }];
+  const bytes = Buffer.from(text);
+  const parts: { name: string; content: string }[] = [];
+  for (let start = 0; start < bytes.length;) {
+    let end = Math.min(bytes.length, start + MAX_SEARCH_FILE_BYTES);
+    if (end < bytes.length) {
+      const line = bytes.lastIndexOf(10, end - 1) + 1;
+      if (line > start) end = line;
+      else while ((bytes[end] & 0xc0) === 0x80) end--;
+    }
+    const number = String(parts.length + 1).padStart(3, "0");
+    parts.push({
+      name: `${name}.${number}.txt`,
+      content: bytes.toString("utf8", start, end),
+    });
+    start = end;
+  }
+  return parts;
+}
+// Only fixed section names are used on disk. Card names and entry keys are data.
+function cardSections(card: Awaited<ReturnType<typeof readCard>>) {
+  const { summary, description, presetMessages, greetings, book, rules } = card;
+  const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+  const sections = {
+    "summary.json": json(summary),
+    "description.txt": description,
+    "presets.json": json(
+      presetMessages.map((node) => ({
+        name: node.name,
+        role: node.role,
+        content: getMessageText(node),
+        injectionStrategy: node.injectionStrategy,
+      }))
+    ),
+    "greetings.json": json(
+      greetings.map(({ name, content }) => ({ name, content }))
+    ),
+    ...(book ? { "worldbook.json": json(book) } : {}),
+    ...(rules.length ? { "regex.json": json(rules) } : {}),
+  };
+  return Object.entries(sections).flatMap(([name, text]) =>
+    searchableParts(name, text)
+  );
+}
+
+export function createCharacterCardFiles(
+  root: string,
+  load: () => Promise<ContextFilePolicy>
+) {
+  const { authorize } = createFileAccess(root, load);
+  return {
+    ...createFileReader(root, load),
+    async unpack(
+      card: Awaited<ReturnType<typeof readCard>>,
+      context: ToolCallContext
+    ): Promise<{ directory: string; files: string[] }> {
+      if (!context.chatSessionId) invalid("请在聊天会话中解包角色卡。");
+      const workspace = await getToolWorkDirectory(root, context.chatSessionId);
+      const directory = path.join(
+        workspace,
+        `card-${crypto.randomUUID().slice(0, 12)}`
+      );
+      const sections = cardSections(card);
+      const files = sections.map(({ name }) => name);
+      const paths = files.map((name) => path.join(directory, name));
+      await context.requestApproval(
+        {
+          kind: "permission",
+          title: "解包酒馆角色卡",
+          details: {
+            角色: card.summary.name,
+            来源: card.label,
+            保存到: directory,
+            文件: files,
+          },
+        },
+        context.signal,
+        true
+      );
+      const access = await authorize(
+        "unpack_character_card",
+        [workspace, directory, ...paths],
+        context,
+        "write"
+      );
+      for (const { content } of sections)
+        access.security.ensureSize(Buffer.byteLength(content));
+      await fs.mkdir(workspace, { recursive: true });
+      await access.guard([workspace, directory]);
+      await fs.mkdir(directory);
+      const created: string[] = [];
+      try {
+        for (const [index, { content }] of sections.entries()) {
+          const filename = paths[index];
+          await access.guard([filename]);
+          const file = await fs.open(filename, "wx");
+          created.push(filename);
+          try {
+            await file.writeFile(content, { signal: context.signal });
+          } finally {
+            await file.close();
+          }
+        }
+        return { directory, files };
+      } catch (error) {
+        await Promise.allSettled(
+          created.map((filename) => fs.unlink(filename))
+        );
+        await fs.rmdir(directory).catch(() => {});
+        throw error;
+      }
+    },
+  };
+}
+
 export function characterCardMethods(ports: CardPorts): ToolMethod[] {
   return [
     {
@@ -315,6 +441,29 @@ export function characterCardMethods(ports: CardPorts): ToolMethod[] {
           section,
           content: content.slice(offset, end),
           next_offset: end < content.length ? end : null,
+        };
+      },
+    },
+    {
+      completionBound: true,
+      timeoutPolicy: "domain",
+      summarizeRequest: () => null,
+      metadata: {
+        name: "unpack_character_card",
+        displayName: "解包酒馆角色卡",
+        agentCallable: true,
+        approval: "always",
+        returnType: "object",
+        description:
+          "按需将酒馆角色卡分成文本和 JSON 文件，确认后保存在当前会话工作区。返回摘要、目录和文件名，可用 search_content 搜索目录，再用 read_file 按行读取。",
+        parameters: sources,
+      },
+      async invoke(args, context) {
+        if (!context.chatSessionId) invalid("请在聊天会话中解包角色卡。");
+        const card = await readCard(args, ports, context);
+        return {
+          ...card.summary,
+          ...(await ports.files.unpack(card, context)),
         };
       },
     },

@@ -8,11 +8,11 @@ import { isSearchIgnored, type IgnoreScope } from "./search-ignore";
 import type { FileContentMatch } from "../../shared/file-operator/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { ToolRuntimeError } from "../tools/types";
+import { MAX_SEARCH_FILE_BYTES } from "../../shared/file-operator/security-defaults";
 import { fileVersion, type FileAccess } from "./file-access";
 
 const maxEntries = 20_000;
 const maxBytes = 64 * 1024 ** 2;
-const maxFileBytes = 2 * 1024 ** 2;
 const maxIgnoreBytes = 64 * 1024;
 const timeoutMs = 10_000;
 const snippetLength = 320;
@@ -227,7 +227,7 @@ export async function searchFileContent(
           continue;
         const text = await readText(
           path.join(directory, entry.name),
-          maxFileBytes
+          MAX_SEARCH_FILE_BYTES
         );
         if (!text || stopped()) continue;
         let lineNumber = 0;

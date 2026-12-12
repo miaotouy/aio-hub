@@ -15,6 +15,7 @@ import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-tr
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
 import { AgentPrivateAssets } from "./agents/private-assets";
+import { createCharacterCardFiles } from "./agents/character-card";
 import { createAgentManagementTool } from "./agents/agent-tool";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -817,7 +818,7 @@ export class BackendServices {
           agents,
           assets: privateAssets,
           registry,
-          files: createFileReader(root, async () =>
+          files: createCharacterCardFiles(root, async () =>
             loadPolicy ? loadPolicy() : (await this.fileSettings.read()).config
           ),
           profiles: async (signal) => {

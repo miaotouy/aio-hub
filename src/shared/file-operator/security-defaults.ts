@@ -5,3 +5,5 @@
 export const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 export const DEFAULT_MAX_READ_TEXT_BYTES = 24 * 1024;
 export const MAX_READ_TEXT_BYTES = 120 * 1024;
+/** Maximum UTF-8 file size scanned by search_content. */
+export const MAX_SEARCH_FILE_BYTES = 2 * 1024 ** 2;

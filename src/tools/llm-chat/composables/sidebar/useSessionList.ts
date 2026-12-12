@@ -1,0 +1,251 @@
+// Copyright 2025-2026 miaotouy(Github@miaotouy)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { ref, computed, watch } from "vue";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
+import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import {
+  useLlmSearch,
+  type MatchDetail,
+} from "../../composables/chat/useLlmSearch";
+import type {
+  FavoriteFilter,
+  SortBy,
+  SortOrder,
+  TimeFilter,
+} from "../../components/sidebar/FilterPanel.vue";
+
+import {
+  compareSessionRecency,
+  sessionListTime,
+  sessionNavigationTitle,
+} from "./sessionNavigation";
+
+export function useSessionList(props: { sessions: ChatSessionIndex[] }) {
+  const agentStore = useAgentStore();
+  const searchQuery = ref("");
+  // 后端搜索功能
+  const {
+    isSearching,
+    showLoadingIndicator,
+    sessionResults,
+    matchMode,
+    search,
+    clearSearch,
+    getFieldLabel,
+    getRoleLabel,
+  } = useLlmSearch({ debounceMs: 300, scope: "session" });
+
+  // 搜索结果 ID 到匹配详情的映射
+  const searchMatchesMap = computed(() => {
+    const map = new Map<string, MatchDetail[]>();
+    for (const result of sessionResults.value) {
+      map.set(result.id, result.matches);
+    }
+    return map;
+  });
+
+  const isInSearchMode = computed(() => searchQuery.value.trim().length >= 2);
+
+  watch(searchQuery, (newQuery) => {
+    const trimmed = newQuery.trim();
+    if (trimmed.length >= 2) {
+      search(trimmed);
+    } else {
+      clearSearch();
+    }
+  });
+
+  // 排序和筛选相关状态
+  const sortBy = ref<SortBy>("lastUserMessageAt");
+  const sortOrder = ref<SortOrder>("desc");
+  const filterAgent = ref<string>("all");
+  const filterTime = ref<TimeFilter>("all");
+  const filterFavorite = ref<FavoriteFilter>("all");
+
+  const availableAgents = computed(() => {
+    const agentIds = new Set<string>();
+    props.sessions.forEach((session) => {
+      const id = session.subAgent?.agentId ?? session.displayAgentId;
+      if (id) agentIds.add(id);
+    });
+    return Array.from(agentIds)
+      .map((id) => agentStore.getAgentById(id))
+      .filter((agent): agent is NonNullable<typeof agent> => !!agent);
+  });
+
+  const filterByTime = (sessions: ChatSessionIndex[]) => {
+    if (filterTime.value === "all") return sessions;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const monthAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    return sessions.filter((session) => {
+      const sentAt = new Date(sessionListTime(session));
+      switch (filterTime.value) {
+        case "today":
+          return sentAt >= today;
+        case "week":
+          return sentAt >= weekAgo && sentAt < today;
+        case "month":
+          return sentAt >= monthAgo && sentAt < weekAgo;
+        case "older":
+          return sentAt < monthAgo;
+        default:
+          return true;
+      }
+    });
+  };
+
+  const filterByAgent = (sessions: ChatSessionIndex[]) => {
+    if (filterAgent.value === "all") return sessions;
+    return sessions.filter(
+      (session) =>
+        (session.subAgent?.agentId ?? session.displayAgentId) ===
+        filterAgent.value
+    );
+  };
+
+  const filterByFavorite = (sessions: ChatSessionIndex[]) => {
+    if (filterFavorite.value === "all") return sessions;
+    if (filterFavorite.value === "favorite") {
+      return sessions.filter((session) => session.isFavorite);
+    }
+    return sessions.filter((session) => !session.isFavorite);
+  };
+
+  const applyStateFilters = (sessions: ChatSessionIndex[]) => {
+    sessions = filterByAgent(sessions);
+    sessions = filterByTime(sessions);
+    sessions = filterByFavorite(sessions);
+    return sessions;
+  };
+
+  const sortSessions = (sessions: ChatSessionIndex[]) => {
+    return [...sessions].sort((a, b) => {
+      let comparison = 0;
+      switch (sortBy.value) {
+        case "lastUserMessageAt":
+          comparison = compareSessionRecency(a, b);
+          break;
+        case "createdAt":
+          comparison =
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          break;
+        case "messageCount":
+          comparison = (b.messageCount ?? 0) - (a.messageCount ?? 0);
+          break;
+        case "name":
+          comparison = sessionNavigationTitle(a).localeCompare(
+            sessionNavigationTitle(b),
+            "zh-CN"
+          );
+          break;
+      }
+      return sortOrder.value === "desc" ? comparison : -comparison;
+    });
+  };
+
+  const filteredSessions = computed(() => {
+    let sessions = props.sessions;
+    if (searchQuery.value.trim()) {
+      const query = searchQuery.value.trim().toLowerCase();
+      sessions = sessions.filter((session) =>
+        sessionNavigationTitle(session).toLowerCase().includes(query)
+      );
+    }
+    sessions = applyStateFilters(sessions);
+    sessions = sortSessions(sessions);
+    return sessions;
+  });
+
+  const searchResultSessions = computed(() => {
+    if (!isInSearchMode.value) return [];
+    const sessions: ChatSessionIndex[] = [];
+    const sessionMap = new Map(props.sessions.map((s) => [s.id, s]));
+    const query = searchQuery.value.trim().toLowerCase();
+    const resultIds = new Set(sessionResults.value.map((result) => result.id));
+    for (const session of sessionMap.values()) {
+      if (
+        resultIds.has(session.id) ||
+        (session.subAgent &&
+          sessionNavigationTitle(session) !== session.name &&
+          sessionNavigationTitle(session).toLowerCase().includes(query))
+      )
+        sessions.push(session);
+    }
+    return sortSessions(applyStateFilters(sessions));
+  });
+
+  const displaySessions = computed(() => {
+    if (isInSearchMode.value) {
+      if (searchResultSessions.value.length > 0)
+        return searchResultSessions.value;
+      if (isSearching.value) return filteredSessions.value;
+      return [];
+    }
+    return filteredSessions.value;
+  });
+
+  const isFiltering = computed(
+    () =>
+      !!searchQuery.value.trim() ||
+      filterAgent.value !== "all" ||
+      filterTime.value !== "all" ||
+      filterFavorite.value !== "all"
+  );
+  const sortedSessions = computed(() => sortSessions(props.sessions));
+
+  const hasActiveFilters = computed(() => {
+    return (
+      sortBy.value !== "lastUserMessageAt" ||
+      sortOrder.value !== "desc" ||
+      filterAgent.value !== "all" ||
+      filterTime.value !== "all" ||
+      filterFavorite.value !== "all"
+    );
+  });
+
+  const resetFilters = () => {
+    sortBy.value = "lastUserMessageAt";
+    sortOrder.value = "desc";
+    filterAgent.value = "all";
+    filterTime.value = "all";
+    filterFavorite.value = "all";
+  };
+
+  return {
+    searchQuery,
+    isSearching,
+    showLoadingIndicator,
+    displaySessions,
+    sortedSessions,
+    isFiltering,
+    isInSearchMode,
+    matchMode,
+    sortBy,
+    sortOrder,
+    filterAgent,
+    filterTime,
+    filterFavorite,
+    availableAgents,
+    hasActiveFilters,
+    searchMatchesMap,
+    search,
+    resetFilters,
+    getFieldLabel,
+    getRoleLabel,
+  };
+}

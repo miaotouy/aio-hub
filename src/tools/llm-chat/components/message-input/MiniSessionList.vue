@@ -16,17 +16,21 @@
 
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
+import { computed, ref, watch, nextTick } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
+import type { SearchMatchMode } from "../../composables/chat/useLlmSearch";
 import {
-  useLlmSearch,
-  type SearchMatchMode,
-} from "../../composables/chat/useLlmSearch";
-import { Plus, Search, Loading } from "@element-plus/icons-vue";
-import { compareSessionRecency } from "../../composables/sidebar/sessionNavigation";
+  Plus,
+  Search,
+  Loading,
+  Operation,
+  ArrowLeft,
+} from "@element-plus/icons-vue";
+import { useSessionList } from "../../composables/sidebar/useSessionList";
+import FilterPanel from "../sidebar/FilterPanel.vue";
 import SessionItem from "../sidebar/SessionItem.vue";
 import SessionActionDialogs from "../sidebar/SessionActionDialogs.vue";
 import { useTopicNamer } from "../../composables/chat/useTopicNamer";
@@ -37,24 +41,32 @@ const inputStore = useMessageInputStore();
 const emit = defineEmits<{ complete: [] }>();
 const agentStore = useAgentStore();
 const chatStore = useLlmChatStore();
-const searchQuery = ref("");
+const filtersOpen = ref(false);
 const { settings } = useChatSettings();
 const { isGenerating } = useTopicNamer();
 const sessionActionsRef = ref<InstanceType<typeof SessionActionDialogs> | null>(
   null
 );
 
-// 后端搜索功能
 const {
-  isSearching,
+  searchQuery,
   showLoadingIndicator,
-  sessionResults,
+  displaySessions,
+  isInSearchMode,
   matchMode,
+  sortBy,
+  sortOrder,
+  filterAgent,
+  filterTime,
+  filterFavorite,
+  availableAgents,
+  hasActiveFilters,
+  searchMatchesMap,
   search,
-  clearSearch,
+  resetFilters,
   getFieldLabel,
   getRoleLabel,
-} = useLlmSearch({ debounceMs: 300, scope: "session" });
+} = useSessionList(chatStore);
 
 // 搜索模式配置
 const matchModeOptions: {
@@ -79,77 +91,11 @@ const handleMatchModeChange = (mode: SearchMatchMode) => {
   }
 };
 
-// 是否处于搜索模式（有搜索词且长度>=2）
-const isInSearchMode = computed(() => searchQuery.value.trim().length >= 2);
-
-// 监听搜索词变化
-watch(searchQuery, (newQuery) => {
-  const trimmed = newQuery.trim();
-  if (trimmed.length >= 2) {
-    search(trimmed);
-  } else {
-    clearSearch();
-  }
-});
-
-// 本地过滤和排序逻辑（用于非搜索模式或过渡）
-const localFilteredSessions = computed(() => {
-  let result = chatStore.sessions;
-
-  if (searchQuery.value.trim()) {
-    const query = searchQuery.value.toLowerCase();
-    result = result.filter((session) =>
-      session.name.toLowerCase().includes(query)
-    );
-  }
-
-  return [...result].sort(compareSessionRecency);
-});
-
-// 搜索模式下的会话列表（基于后端搜索结果）
-const searchResultSessions = computed(() => {
-  if (!isInSearchMode.value) return [];
-
-  const sessions: ChatSessionIndex[] = [];
-  const sessionMap = new Map(chatStore.sessions.map((s) => [s.id, s]));
-
-  for (const result of sessionResults.value) {
-    const session = sessionMap.get(result.id);
-    if (session) {
-      sessions.push(session);
-    }
-  }
-  return sessions.sort(compareSessionRecency);
-});
-
-// 最终显示的会话列表
-const displaySessions = computed(() => {
-  if (isInSearchMode.value) {
-    if (searchResultSessions.value.length > 0) {
-      return searchResultSessions.value;
-    }
-    // 正在搜索时，显示前端过滤结果作为过渡
-    if (isSearching.value) {
-      return localFilteredSessions.value;
-    }
-    return [];
-  }
-  return localFilteredSessions.value;
-});
-
-// 搜索结果 ID 到匹配详情的映射
-const searchMatchesMap = computed(() => {
-  const map = new Map<string, any[]>();
-  for (const result of sessionResults.value) {
-    map.set(result.id, result.matches);
-  }
-  return map;
-});
 const listRef = ref<HTMLElement | null>(null);
 const virtualizer = useMeasuredVirtualizer(displaySessions, {
   getItemKey: (session) => session.id,
   getScrollElement: () => listRef.value,
-  estimateSize: () => 52,
+  estimateSize: () => 42,
 });
 const virtualSessions = computed(() =>
   virtualizer.value
@@ -201,53 +147,65 @@ watch(
   },
   { immediate: true, flush: "post" }
 );
-onBeforeUnmount(() => {
-  if (isSearching.value) clearSearch();
-});
 </script>
 
 <template>
   <div class="mini-session-list">
-    <div class="list-container" ref="listRef">
-      <div v-if="chatStore.sessions.length === 0" class="empty-state">
-        <p>暂无会话</p>
-      </div>
-      <div v-else-if="displaySessions.length === 0" class="empty-state">
-        <p>无匹配结果</p>
-      </div>
+    <div class="session-body" :class="{ 'filters-open': filtersOpen }">
+      <div class="list-container" ref="listRef">
+        <div v-if="chatStore.sessions.length === 0" class="empty-state">
+          <p>暂无会话</p>
+        </div>
+        <div v-else-if="displaySessions.length === 0" class="empty-state">
+          <p>无匹配结果</p>
+        </div>
 
-      <div
-        v-else
-        class="virtual-list-content"
-        :style="{ height: `${totalSize}px` }"
-      >
         <div
-          v-for="{ session, index, start } in virtualSessions"
-          :key="session.id"
-          :data-index="index"
-          :ref="(el) => virtualizer.measureElement(el as HTMLElement)"
-          class="virtual-list-row"
-          :style="{ transform: `translateY(${start}px)` }"
+          v-else
+          class="virtual-list-content"
+          :style="{ height: `${totalSize}px` }"
         >
-          <SessionItem
-            :session="session"
-            :active="session.id === chatStore.currentSessionId"
-            :is-generating="isGenerating(session.id)"
-            :running="chatStore.isSessionRunning(session.id)"
-            :matches="
-              isInSearchMode ? searchMatchesMap.get(session.id) : undefined
-            "
-            :get-field-label="getFieldLabel"
-            :get-role-label="getRoleLabel"
-            compact
-            @click="handleSessionClick"
-            @command="sessionActionsRef?.handleMenuCommand"
-            @toggle-favorite="sessionActionsRef?.handleToggleFavorite"
-          />
+          <div
+            v-for="{ session, index, start } in virtualSessions"
+            :key="session.id"
+            :data-index="index"
+            :ref="(el) => virtualizer.measureElement(el as HTMLElement)"
+            class="virtual-list-row"
+            :style="{ transform: `translateY(${start}px)` }"
+          >
+            <SessionItem
+              :session="session"
+              :active="session.id === chatStore.currentSessionId"
+              :is-generating="isGenerating(session.id)"
+              :running="chatStore.isSessionRunning(session.id)"
+              :matches="
+                isInSearchMode ? searchMatchesMap.get(session.id) : undefined
+              "
+              :get-field-label="getFieldLabel"
+              :get-role-label="getRoleLabel"
+              compact
+              @click="handleSessionClick"
+              @command="sessionActionsRef?.handleMenuCommand"
+              @toggle-favorite="sessionActionsRef?.handleToggleFavorite"
+            />
+          </div>
         </div>
       </div>
-    </div>
 
+      <aside v-if="filtersOpen" class="filters" aria-label="排序与筛选">
+        <FilterPanel
+          compact
+          v-model:sortBy="sortBy"
+          v-model:sortOrder="sortOrder"
+          v-model:filterTime="filterTime"
+          v-model:filterAgent="filterAgent"
+          v-model:filterFavorite="filterFavorite"
+          :available-agents="availableAgents"
+          :has-active-filters="hasActiveFilters"
+          @reset="resetFilters"
+        />
+      </aside>
+    </div>
     <SessionActionDialogs
       ref="sessionActionsRef"
       @delete="chatStore.deleteSession"
@@ -314,12 +272,33 @@ onBeforeUnmount(() => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <el-button
+        size="small"
+        class="filter-toggle"
+        :icon="filtersOpen ? ArrowLeft : Operation"
+        :aria-expanded="filtersOpen"
+        :type="filtersOpen || hasActiveFilters ? 'primary' : undefined"
+        plain
+        @click="filtersOpen = !filtersOpen"
+      >
+        <template v-if="filtersOpen"
+          ><span class="wide-label">收起筛选</span
+          ><span class="narrow-label">返回列表</span>（{{
+            displaySessions.length
+          }}）</template
+        >
+        <template v-else
+          ><span class="wide-label">排序与筛选</span
+          ><span class="narrow-label">筛选</span></template
+        >
+      </el-button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .mini-session-list {
+  container: mini-sessions / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -338,7 +317,7 @@ onBeforeUnmount(() => {
 }
 
 .search-input {
-  flex: 1 1 160px;
+  flex: 1 1 0;
   min-width: min(100%, 120px);
 }
 
@@ -354,7 +333,42 @@ onBeforeUnmount(() => {
   color: var(--text-color-light);
 }
 
+.session-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.filters {
+  box-sizing: border-box;
+  width: clamp(332px, 32%, 400px);
+  padding: 4px 12px 8px 16px;
+  border-left: var(--border-width) solid var(--border-color);
+  overflow-y: auto;
+}
+.narrow-label {
+  display: none;
+}
+@container mini-sessions (width < 820px) {
+  .filters-open .list-container {
+    visibility: hidden;
+  }
+  .filters {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    border: none;
+    padding: 4px;
+  }
+  .wide-label {
+    display: none;
+  }
+  .narrow-label {
+    display: inline;
+  }
+}
 .list-container {
+  min-width: 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

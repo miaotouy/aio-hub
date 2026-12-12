@@ -25,6 +25,7 @@ export type TimeFilter = "all" | "today" | "week" | "month" | "older";
 export type FavoriteFilter = "all" | "favorite" | "not_favorite";
 
 interface Props {
+  compact?: boolean;
   sortBy: SortBy;
   sortOrder: SortOrder;
   filterTime: TimeFilter;
@@ -46,7 +47,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="filter-panel">
+  <div class="filter-panel" :class="{ compact }">
     <div class="filter-section">
       <div class="section-header">
         <span class="section-title">排序方式</span>
@@ -84,7 +85,22 @@ const emit = defineEmits<{
       <div class="section-header">
         <span class="section-title">智能体</span>
       </div>
-      <div class="agent-list-scroll">
+      <el-select
+        v-if="compact"
+        size="small"
+        aria-label="智能体"
+        :model-value="filterAgent"
+        @update:model-value="emit('update:filterAgent', $event)"
+      >
+        <el-option value="all" label="全部智能体" />
+        <el-option
+          v-for="agent in availableAgents"
+          :key="agent.id"
+          :value="agent.id"
+          :label="agent.displayName || agent.name"
+        />
+      </el-select>
+      <div v-else class="agent-list-scroll">
         <div
           class="agent-filter-item"
           :class="{ active: filterAgent === 'all' }"
@@ -141,6 +157,15 @@ const emit = defineEmits<{
   gap: 16px;
 }
 
+.filter-panel.compact {
+  gap: 10px;
+}
+.compact .filter-section {
+  gap: 4px;
+}
+.compact .filter-footer {
+  padding-top: 4px;
+}
 .filter-section {
   display: flex;
   flex-direction: column;

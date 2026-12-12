@@ -615,9 +615,9 @@ const handleToggleFavorite = () => {
 }
 
 .session-item.compact {
-  padding: 8px 10px;
+  padding: 4px 6px;
   margin-bottom: 2px;
-  min-height: 50px;
+  min-height: 40px;
 }
 
 .compact .session-title {
@@ -650,5 +650,36 @@ const handleToggleFavorite = () => {
 .compact:focus-within .btn-menu,
 .compact.menu-open .btn-menu {
   opacity: 1;
+}
+
+@container mini-sessions (min-width: 480px) {
+  .session-item.compact {
+    min-height: 40px;
+    padding-block: 5px;
+  }
+
+  .session-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+  }
+
+  .session-title {
+    margin-bottom: 0;
+  }
+
+  .session-info {
+    grid-area: 1 / 2;
+  }
+
+  .session-agent {
+    max-width: 12ch;
+  }
+
+  .match-details,
+  .child-summary {
+    grid-column: 1 / -1;
+  }
 }
 </style>

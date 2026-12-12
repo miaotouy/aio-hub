@@ -364,6 +364,7 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
         title: action.label,
         icon: action.icon,
         component,
+        maxHeight: action.id === "sessions" ? 360 : undefined,
         scroll:
           action.id === "sessions" || action.id === "macro"
             ? "content"

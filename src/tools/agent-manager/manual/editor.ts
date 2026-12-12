@@ -153,7 +153,10 @@ export const identity = group(
           "src/tools/agent-manager/components/editors/PresetCompositionEditor.vue",
         ],
         inputs: [
-          field("预设消息"),
+          field(
+            "预设消息",
+            "跨智能体复制单条消息时，在原消息卡片上点「复制消息配置」，再到目标智能体选择「粘贴 → 粘贴为新消息」。"
+          ),
           field("开局消息"),
           field("预设显示数量", "控制聊天列表顶部显示的预设数量。0 表示隐藏。"),
         ],

@@ -116,15 +116,22 @@
             </template>
           </el-dropdown>
 
-          <el-tooltip
-            content="从剪贴板粘贴并覆盖整个预设"
-            placement="top"
-            :show-after="300"
-          >
-            <el-button size="small" @click="handlePaste">
+          <el-dropdown trigger="click" @command="handlePasteCommand">
+            <el-button size="small" aria-label="粘贴预设消息">
               <el-icon><DocumentCopy /></el-icon>粘贴
+              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
             </el-button>
-          </el-tooltip>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="message">
+                  粘贴为新消息
+                </el-dropdown-item>
+                <el-dropdown-item divided command="preset">
+                  粘贴并覆盖整个预设
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-tooltip
             content="从文件导入预设"
             placement="top"
@@ -425,6 +432,7 @@ import type {
   InjectionStrategy,
   PresetAttachmentRef,
 } from "@/shared/chat/types/message";
+import { presetToolConditions } from "@/shared/chat/tool-delivery";
 import type { MessageRole } from "@/shared/chat/types/common";
 import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
@@ -731,7 +739,8 @@ const {
   stImportData,
   handleExport,
   handleCopy,
-  handlePaste,
+  handlePaste: pasteEntirePreset,
+  notifyImportedMessages,
   handleImport,
   handleFileSelected,
   handleConfirmSTImport,
@@ -904,39 +913,100 @@ async function handleSaveMessage(form: typeof editForm.value) {
       JSON.stringify(localMessages.value.find((item) => item.id === msg.id))
     );
     return;
-  } else {
-    const newMsg: ChatMessageNode = {
-      id: createPresetMessageId(),
-      parentId: null,
-      childrenIds: [],
-      ...normalizedForm,
-      content: normalizedForm.presetComposition
-        ? []
-        : textMessageParts(normalizedForm.content),
-      status: "complete",
-      type: editingSourceAnchor.value ?? "message",
-      isEnabled: true,
-      timestamp: new Date().toISOString(),
-    };
-    editingId.value = newMsg.id;
-    isEditMode.value = true;
-    rememberSource(newMsg);
-    const historyIndex = localMessages.value.findIndex(
-      (m) => m.type === "chat_history"
-    );
-    if (historyIndex !== -1) {
-      localMessages.value.splice(historyIndex, 0, newMsg);
-    } else {
-      localMessages.value.push(newMsg);
-    }
-    reconcilePresetGroupSelection(
-      localMessages.value,
-      presetGroups.value,
-      newMsg.id
-    );
-    editingOriginal.value = JSON.parse(JSON.stringify(newMsg));
   }
+
+  const newMsg = insertMessage(normalizedForm, editingSourceAnchor.value);
+  editingId.value = newMsg.id;
+  isEditMode.value = true;
+  editingOriginal.value = JSON.parse(JSON.stringify(newMsg));
   await syncToParent();
+}
+
+function insertMessage(
+  form: typeof editForm.value,
+  source?: PresetSourceAnchor
+) {
+  const message: ChatMessageNode = {
+    ...form,
+    id: createPresetMessageId(),
+    parentId: null,
+    childrenIds: [],
+    content: form.presetComposition ? [] : textMessageParts(form.content),
+    status: "complete",
+    type: source ?? "message",
+    isEnabled: true,
+    timestamp: new Date().toISOString(),
+  };
+  rememberSource(message);
+  const history = localMessages.value.findIndex(
+    (m) => m.type === "chat_history"
+  );
+  const index = history < 0 ? localMessages.value.length : history;
+  localMessages.value.splice(index, 0, message);
+  reconcilePresetGroupSelection(
+    localMessages.value,
+    presetGroups.value,
+    message.id
+  );
+  currentPage.value = Math.floor(index / pageSize.value) + 1;
+  isCollapsed.value = false;
+  return message;
+}
+
+async function handlePasteCommand(command: "message" | "preset") {
+  if (command === "preset") return pasteEntirePreset();
+  try {
+    const text = await readText();
+    if (!text?.trim()) return customMessage.warning("剪贴板为空");
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return customMessage.warning("请先在消息卡片上复制消息配置");
+    }
+    if (Array.isArray(data) || Array.isArray(data?.messages)) {
+      return customMessage.warning(
+        "剪贴板里是整套预设，请先在消息卡片上复制单条消息"
+      );
+    }
+    if (
+      !["system", "user", "assistant"].includes(data?.role) ||
+      typeof data.content !== "string" ||
+      (!data.presetComposition && !data.content.trim()) ||
+      (data.name != null && typeof data.name !== "string") ||
+      (data.injectionStrategy != null &&
+        typeof data.injectionStrategy !== "object") ||
+      (data.modelMatch != null &&
+        (!Array.isArray(data.modelMatch.patterns) ||
+          (data.modelMatch.profilePatterns != null &&
+            !Array.isArray(data.modelMatch.profilePatterns)))) ||
+      (data.toolCondition != null &&
+        !Object.keys(presetToolConditions).includes(data.toolCondition)) ||
+      (data.presetAttachments != null &&
+        (!Array.isArray(data.presetAttachments) ||
+          data.presetAttachments.some(
+            (ref: PresetAttachmentRef) => typeof ref?.assetId !== "string"
+          )))
+    ) {
+      return customMessage.warning("消息配置无效，请重新复制单条消息");
+    }
+    const message = insertMessage({
+      role: data.role,
+      content: data.content,
+      name: data.name,
+      injectionStrategy: data.injectionStrategy,
+      modelMatch: data.modelMatch,
+      toolCondition: data.toolCondition ?? undefined,
+      presetAttachments: data.presetAttachments,
+      presetComposition: data.presetComposition
+        ? clonePresetComposition(data.presetComposition)
+        : undefined,
+    });
+    await syncToParent();
+    notifyImportedMessages([message], "已粘贴为新消息");
+  } catch (error) {
+    customMessage.error(error instanceof Error ? error.message : "粘贴失败");
+  }
 }
 
 async function handleCopyMessage(message: ChatMessageNode) {
@@ -1035,9 +1105,9 @@ async function handlePasteMessage(message: ChatMessageNode) {
     if (typeof data === "object" && data !== null) {
       message.role = data.role || message.role;
       message.content = message.presetComposition
-        ? ""
+        ? []
         : typeof data.content === "string"
-          ? data.content
+          ? replaceMessageText(message.content, "text", data.content)
           : message.content;
       message.name = data.name || message.name;
       message.injectionStrategy =

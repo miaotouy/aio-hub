@@ -5,7 +5,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import AgentPresetEditor from "./AgentPresetEditor.vue";
 import PresetCompositionCard from "./PresetCompositionCard.vue";
 import PresetMessageCard from "./PresetMessageCard.vue";
-import { readText } from "@/platform/native/clipboard";
+import { readText, writeText } from "@/platform/native/clipboard";
 
 vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
   useUserProfileStore: () => ({ getEffectiveProfile: () => null }),
@@ -26,15 +26,6 @@ vi.mock("./usePresetTokenCalculator", async () => {
       messageTokens: ref(new Map()),
       totalTokens: ref(0),
       isCalculatingTokens: ref(false),
-    }),
-  };
-});
-vi.mock("./usePresetImportExport", async () => {
-  const { ref } = await import("vue");
-  return {
-    usePresetImportExport: () => ({
-      showSTImportDialog: ref(false),
-      stImportData: ref({}),
     }),
   };
 });
@@ -118,7 +109,12 @@ const mountEditor = (
       },
       savePresetMessage,
     },
-    global: { renderStubDefaultSlot: true },
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: {
+        ElDropdown: { name: "ElDropdown", template: "<div><slot /></div>" },
+      },
+    },
   });
   wrappers.push(wrapper);
   return wrapper;
@@ -177,6 +173,73 @@ it("still emits local composition saves when no persistence callback is provided
     (emitted[emitted.length - 1][0] as ChatMessageNode[])[0].presetComposition
       ?.separator
   ).toBe("\n");
+});
+
+async function pasteNewMessage(wrapper: ReturnType<typeof mountEditor>) {
+  const dropdown = wrapper
+    .findAllComponents({ name: "ElDropdown" })
+    .find((item) => item.find('[aria-label="粘贴预设消息"]').exists())!;
+  dropdown.vm.$emit("command", "message");
+  await flushPromises();
+}
+
+it("copies a message across agents before history without replacing the target or inheriting its source group", async () => {
+  const source = messages()[1];
+  source.name = "Reminder";
+  source.content = textMessageParts("  {{CHAR}}\n{{agent}}  ");
+  source.injectionStrategy = {
+    type: "anchor",
+    anchorTarget: "last_user",
+    anchorPosition: "before",
+  };
+  source.modelMatch = { enabled: true, patterns: ["gpt", "deepseek"] };
+  source.toolCondition = "available";
+  source.presetAttachments = [{ assetId: "picture" }];
+  mountEditor([source])
+    .getComponent(PresetMessageCard)
+    .vm.$emit("copy", source);
+  await flushPromises();
+  vi.mocked(readText).mockResolvedValue(vi.mocked(writeText).mock.lastCall![0]);
+  const history = {
+    ...messages()[1],
+    id: "history",
+    type: "chat_history",
+    groupId: undefined,
+  } as ChatMessageNode;
+  const target = mountEditor([...messages(), history]);
+  await pasteNewMessage(target);
+  const result = target.emitted(
+    "update:modelValue"
+  )![0][0] as ChatMessageNode[];
+  expect(result.map((m) => m.id)).toEqual([
+    "a",
+    "b",
+    expect.any(String),
+    "history",
+  ]);
+  const pasted = result[2];
+  expect(pasted.id).not.toBe(source.id);
+  expect(pasted.groupId).toBeUndefined();
+  expect(pasted).toMatchObject({
+    role: source.role,
+    name: source.name,
+    content: source.content,
+    injectionStrategy: source.injectionStrategy,
+    modelMatch: source.modelMatch,
+    toolCondition: source.toolCondition,
+    presetAttachments: source.presetAttachments,
+    isEnabled: true,
+    type: "message",
+  });
+});
+
+it("leaves the target intact when a whole preset is pasted as a single message", async () => {
+  vi.mocked(readText).mockResolvedValue(
+    JSON.stringify({ messages: messages() })
+  );
+  const target = mountEditor();
+  await pasteNewMessage(target);
+  expect(target.emitted("update:modelValue")).toBeUndefined();
 });
 
 it("preserves native composition text in single-message clipboard paste", async () => {

@@ -172,35 +172,22 @@ export function usePresetImportExport(options: {
     };
   }
 
-  /**
-   * 检测导入消息中的悬空预设附件引用
-   * 返回悬空引用的数量
-   */
-  function detectDanglingAttachmentRefs(messages: ChatMessageNode[]): {
-    total: number;
-    dangling: number;
-    details: string[];
-  } {
-    const assets = agentAssets?.value;
-    let total = 0;
-    let dangling = 0;
-    const details: string[] = [];
-
-    for (const msg of messages) {
-      if (!msg.presetAttachments || msg.presetAttachments.length === 0)
-        continue;
-      for (const ref of msg.presetAttachments) {
-        total++;
-        if (!assets || !assets.find((a) => a.id === ref.assetId)) {
-          dangling++;
-          details.push(
-            `消息 "${msg.name || msg.role}" 引用了不存在的资产 "${ref.assetId}"`
-          );
-        }
-      }
+  function notifyImportedMessages(
+    messages: ChatMessageNode[],
+    success = "导入成功"
+  ) {
+    const missing = messages
+      .flatMap((message) => message.presetAttachments ?? [])
+      .filter(
+        (ref) => !agentAssets?.value?.some((asset) => asset.id === ref.assetId)
+      );
+    if (missing.length) {
+      customMessage.warning(
+        `${success}，当前智能体缺少 ${missing.length} 个附件，请在消息中重新选择附件。`
+      );
+    } else {
+      customMessage.success(success);
     }
-
-    return { total, dangling, details };
   }
 
   function applyImportedData(importedData: any) {
@@ -242,15 +229,7 @@ export function usePresetImportExport(options: {
       cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
       onSyncToParent();
 
-      // 检测悬空附件引用
-      const refCheck = detectDanglingAttachmentRefs(processed);
-      if (refCheck.dangling > 0) {
-        customMessage.warning(
-          `导入成功，但有 ${refCheck.dangling} 个附件引用指向不存在的资产（共 ${refCheck.total} 个引用）。这些附件在发送时将被跳过。`
-        );
-      } else {
-        customMessage.success("导入成功");
-      }
+      notifyImportedMessages(processed);
     } else if (Array.isArray(importedData)) {
       // v1 格式（纯数组）
       const processed = importedData.map((message: ChatMessageNode) =>
@@ -261,15 +240,7 @@ export function usePresetImportExport(options: {
       cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
       onSyncToParent();
 
-      // 检测悬空附件引用
-      const refCheck = detectDanglingAttachmentRefs(processed);
-      if (refCheck.dangling > 0) {
-        customMessage.warning(
-          `导入成功，但有 ${refCheck.dangling} 个附件引用指向不存在的资产（共 ${refCheck.total} 个引用）。这些附件在发送时将被跳过。`
-        );
-      } else {
-        customMessage.success("导入成功");
-      }
+      notifyImportedMessages(processed);
     } else {
       customMessage.error("数据格式不正确");
     }
@@ -327,6 +298,15 @@ export function usePresetImportExport(options: {
         }
       }
 
+      if (
+        imported?.role &&
+        typeof imported.content === "string" &&
+        !imported.messages
+      ) {
+        return customMessage.warning(
+          "剪贴板里是单条消息，请选择「粘贴为新消息」"
+        );
+      }
       const hasRealMessages =
         presetSources.value.length ||
         localMessages.value.some((m) => !isStructuralAnchor(m.type));
@@ -408,6 +388,7 @@ export function usePresetImportExport(options: {
     handleExport,
     handleCopy,
     handlePaste,
+    notifyImportedMessages,
     handleImport,
     handleFileSelected,
     handleConfirmSTImport,

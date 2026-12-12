@@ -16,10 +16,17 @@ use super::{path_is_within, resolve_path_for_security_impl, ExternalTransferSecu
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
+#[derive(Clone, Deserialize)]
+struct SessionWorkspaces {
+    base: String,
+    current: Option<String>,
+}
+
 /// 文件操作器传入的配置快照；通用文件命令的其他调用方保持原有契约。
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFileSecurity {
+    session_workspaces: Option<SessionWorkspaces>,
     allowed_directories: Vec<String>,
     black_list_rules: Vec<ExternalTransferSecurityRule>,
     sandbox_mode: String,
@@ -76,7 +83,21 @@ impl AgentFileSecurity {
             return Err("文件安全配置无效：请选择白名单或黑名单模式".into());
         }
         let resolved = resolve_path_for_security_impl(path)?;
-        if self.sandbox_mode == "whitelist" {
+        // The backend passes the task's scope for the native recycler's second tree check.
+        let mut own_workspace = false;
+        if let Some(scope) = &self.session_workspaces {
+            let base = resolve_path_for_security_impl(Path::new(&scope.base))?;
+            if path_is_within(&resolved, &base) {
+                if let Some(current) = &scope.current {
+                    let current = resolve_path_for_security_impl(Path::new(current))?;
+                    own_workspace = path_is_within(&resolved, &current);
+                }
+                if !own_workspace {
+                    return Err("只能访问当前会话的工作区，请将共享文件放到全局工作区".into());
+                }
+            }
+        }
+        if !own_workspace && self.sandbox_mode == "whitelist" {
             let mut allowed = false;
             for directory in &self.allowed_directories {
                 // 与前端一致：旧默认值及无法解析的授权目录跳过，由有效目录决定访问范围。
@@ -235,12 +256,31 @@ mod tests {
 
     fn scope(root: &Path) -> AgentFileSecurity {
         AgentFileSecurity {
+            session_workspaces: None,
             allowed_directories: vec![root.to_string_lossy().into()],
             black_list_rules: vec![],
             sandbox_mode: "whitelist".into(),
             approval_granted: false,
             max_file_size: default_max_file_size(),
         }
+    }
+
+    #[test]
+    fn recycler_accepts_only_the_owning_chat_inside_the_workspace_container() {
+        let temp = tempdir().unwrap();
+        let base = temp.path().join("chat-workspaces");
+        let own = base.join("first");
+        let other = base.join("second");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir(&other).unwrap();
+        let mut security: AgentFileSecurity = serde_json::from_value(serde_json::json!({
+            "allowedDirectories": [], "sandboxMode": "whitelist", "blackListRules": [],
+            "sessionWorkspaces": { "base": base, "current": own }
+        }))
+        .unwrap();
+        assert!(security.inspect_tree(&own, None, false, false).is_ok());
+        security.sandbox_mode = "blacklist".into();
+        assert!(security.inspect_tree(&other, None, false, false).is_err());
     }
 
     // 保护旧配置下原生读写的兼容性，同时保持有效白名单的授权边界。

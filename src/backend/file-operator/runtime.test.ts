@@ -511,7 +511,11 @@ it("rejects an oversized edit without changing the original and hands approved d
   expect(ports.recycle).toHaveBeenCalledWith(
     {
       path: await fs.realpath(file("small.txt")),
-      security: { ...policy, approvalGranted: true },
+      security: {
+        ...policy,
+        approvalGranted: true,
+        sessionWorkspaces: { base: path.join(root, "chat-workspaces") },
+      },
     },
     expect.any(AbortSignal)
   );
@@ -713,7 +717,11 @@ it("recycles a selected directory link itself instead of its canonical destinati
   expect(ports.recycle).toHaveBeenCalledExactlyOnceWith(
     {
       path: file("selected-link"),
-      security: { ...policy, approvalGranted: false },
+      security: {
+        ...policy,
+        approvalGranted: false,
+        sessionWorkspaces: { base: path.join(root, "chat-workspaces") },
+      },
     },
     expect.any(AbortSignal)
   );

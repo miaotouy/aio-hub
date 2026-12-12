@@ -9,4 +9,8 @@ export default {
   description: "查看模型调用、用量趋势与速度统计，支持导出调用记录",
   category: ["AI 工具", "开发工具"],
   version: "1.0.0",
+  manual: {
+    documents: ["user-guide/tools/llm-call-log.md"],
+    keywords: ["调用失败", "渠道回退", "请求日志", "速度统计"],
+  },
 } satisfies ToolDefinition;

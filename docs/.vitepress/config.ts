@@ -434,6 +434,14 @@ export default withMermaid({
                       text: "执行与调试",
                       link: "/user-guide/tools/llm-chat/tool-calling/execution-debug",
                     },
+                    {
+                      text: "文件交互工具",
+                      link: "/user-guide/tools/aio-file-operator",
+                    },
+                    {
+                      text: "AI 调用日志",
+                      link: "/user-guide/tools/llm-call-log",
+                    },
                   ],
                 },
                 {

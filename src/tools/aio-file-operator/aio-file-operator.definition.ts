@@ -62,4 +62,5 @@ export default {
   description: "读写本地文件、管理目录、查看聊天中的媒体资产",
   category: ["系统工具", "AI 工具"],
   version: "1.0.0",
+  manual: { documents: ["user-guide/tools/aio-file-operator.md"] },
 } satisfies ToolDefinition;

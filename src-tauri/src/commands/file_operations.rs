@@ -955,6 +955,37 @@ pub async fn write_file_force(path: String, content: Vec<u8>) -> Result<(), Stri
     Ok(())
 }
 
+/// Publish a complete export alongside its staging file. False means a name collision.
+#[tauri::command]
+pub async fn publish_text_file(path: String, content: String) -> Result<bool, String> {
+    let target = Path::new(&path);
+    let extension = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    if !target.is_absolute()
+        || !matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "txt" | "md" | "markdown" | "srt" | "vtt"
+        )
+    {
+        return Err("请选择有效的文本导出路径".into());
+    }
+    let dir = target.parent().ok_or("缺少输出目录")?;
+    let mut stage = tempfile::Builder::new()
+        .prefix(".aio-translation-")
+        .tempfile_in(dir)
+        .map_err(|e| format!("无法创建暂存文件：{e}"))?;
+    stage
+        .write_all(content.as_bytes())
+        .map_err(|e| format!("写入译文失败：{e}"))?;
+    match stage.into_temp_path().persist_noclobber(target) {
+        Ok(()) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("无法保存译文：{}", e.error)),
+    }
+}
+
 // Tauri 命令：强制写入文本文件（绕过前端路径检查，自动创建父目录）
 // 与 write_file_force 不同，此命令直接接受 String 参数，
 // 避免了前端 Array.from(Uint8Array) → number[] → IPC JSON 序列化膨胀 3-4x 的问题。

@@ -13,9 +13,20 @@
 // limitations under the License.
 
 import * as tauri from "@tauri-apps/plugin-fs";
+import { invoke } from "./core";
 import { watchFiles } from "../electron/file-watches";
 import { getElectronBridge, request } from "../electron/client";
 export * from "@tauri-apps/plugin-fs";
+
+/** Returns false only when another file already occupies the requested name. */
+export function publishTextFile(
+  path: string,
+  content: string
+): Promise<boolean> {
+  return getElectronBridge()
+    ? request<boolean>("fs", { method: "writeNewText", args: [path, content] })
+    : invoke<boolean>("publish_text_file", { path, content });
+}
 
 export const copyFile: typeof tauri.copyFile = getElectronBridge()
   ? (...args) =>

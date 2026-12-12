@@ -26,6 +26,16 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("Electron file persistence contract", () => {
+  it("publishes only one complete translation when two writers race", async () => {
+    const file = path.join(root, "sample.translated.txt");
+    const texts = ["第一份原文", "第二份译文"];
+    const results = await Promise.all(
+      texts.map((text) => fileOperation("writeNewText", [file, text], {}))
+    );
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await fs.readFile(file, "utf8")).toBe(texts[results.indexOf(true)]);
+    expect(await fs.readdir(root)).toEqual([path.basename(file)]);
+  });
   it("round-trips exact binary bytes and UTF-8 configuration across independent reads", async () => {
     const file = path.join(root, "sample.bin");
     const bytes = new Uint8Array([0, 128, 255, 10]);

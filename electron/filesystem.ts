@@ -14,6 +14,7 @@
 
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   absoluteFilePath,
@@ -76,6 +77,38 @@ export async function fileOperation(
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
         throw error;
       }
+    case "writeNewText": {
+      const text = args[1];
+      if (
+        typeof text !== "string" ||
+        !/\.(?:txt|md|markdown|srt|vtt)$/i.test(from)
+      )
+        throw new Error("请选择有效的文本导出路径");
+      const stage = path.join(
+        path.dirname(from),
+        `.aio-translation-${randomUUID()}`
+      );
+      const handle = await fs.open(stage, "wx", 0o600);
+      try {
+        try {
+          await handle.writeFile(text, "utf8");
+        } finally {
+          await handle.close();
+        }
+        // A hard link publishes the complete file without replacing a racing writer.
+        try {
+          await fs.link(stage, from);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+          throw error;
+        }
+      } finally {
+        await fs
+          .unlink(stage)
+          .catch((error) => console.warn("清理译文暂存失败", error));
+      }
+    }
     case "readTextFile":
       return fs.readFile(from, "utf8");
     case "readFile":

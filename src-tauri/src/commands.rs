@@ -143,6 +143,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         delete_directory_in_app_data,
         write_file_force,
         write_text_file_force,
+        publish_text_file,
         append_file_force,
         append_app_log,
         create_dir_force,

@@ -640,11 +640,21 @@ describe("current vendor model metadata", () => {
 describe("current OpenAI model metadata", () => {
   it.each([
     {
+      id: "gpt-6.3-astra",
+      input: 8,
+      output: 40,
+      cached: 0.4,
+      cutoff: "2026-05-18",
+      release: "2026-12-11",
+    },
+    {
       id: "gpt-6.2-astra",
       input: 8,
       output: 40,
       cached: 0.4,
       cutoff: "2026-05-18",
+      release: "2026-11-17",
+      snapshot: "gpt-6.2-astra-2026-11-17",
     },
     {
       id: "gpt-6.2-sol",
@@ -652,9 +662,11 @@ describe("current OpenAI model metadata", () => {
       output: 10,
       cached: 0.1,
       cutoff: "2026-06-01",
+      release: "2026-11-17",
+      snapshot: "gpt-6.2-sol-2026-11-17",
     },
-  ])("applies GPT-6.2 specs to $id and dated snapshots", (model) => {
-    for (const id of [model.id, `${model.id}-2026-11-17`]) {
+  ])("applies GPT-6 specs to $id and supported snapshots", (model) => {
+    for (const id of model.snapshot ? [model.id, model.snapshot] : [model.id]) {
       expect(
         getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
       ).toMatchObject({
@@ -662,7 +674,7 @@ describe("current OpenAI model metadata", () => {
         contextLength: 1050000,
         maxInputTokens: 922000,
         maxOutputTokens: 128000,
-        releaseDate: "2026-11-17",
+        releaseDate: model.release,
         knowledgeCutoff: model.cutoff,
         pricing: {
           input: model.input,
@@ -678,6 +690,24 @@ describe("current OpenAI model metadata", () => {
         },
       });
     }
+  });
+
+  it("uses the Responses route and healthcare pricing for GPT-6.3 Astra Healthcare", () => {
+    expect(
+      getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        "gpt-6.3-astra-healthcare",
+        "openai"
+      )
+    ).toMatchObject({
+      protocolPreferences: { chat: ["openai-responses"] },
+      pricing: {
+        input: 8,
+        output: 40,
+        cacheHitInput: 0.4,
+        note: expect.stringContaining("2026-12-31"),
+      },
+    });
   });
 
   it("keeps GPT-6.2 specific prices scoped to the actual version", () => {

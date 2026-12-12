@@ -15,7 +15,7 @@
 /**
  * OpenAI 系列模型前缀匹配规则
  *
- * 包括 GPT-6.2/GPT-6.1/GPT-6、GPT-4o、GPT-5.6/GPT-5.5/GPT-5、GPT-4.1、GPT-4、GPT-3.5、o1/o3/o4 推理系列、ChatGPT 等。
+ * 包括 GPT-6、GPT-5、GPT-4o、GPT-4.1、GPT-4、GPT-3.5、o1/o3/o4 推理系列、ChatGPT 等。
  */
 import type { LegacyModelMetadataRule } from "@aiohub/model-metadata-core";
 import type { ModelMetadataProperties } from "../../types/model-metadata";
@@ -100,6 +100,20 @@ const gpt6OptionalReasoningCapabilities = {
 };
 
 export const gpt6ModelDefinitions = [
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    matchValue: "^gpt-6\\.3-astra(?:-\\d{4}-\\d{2}-\\d{2})?$",
+    capabilities: gpt61SolCapabilities,
+    pricing: { input: 8, output: 40, cacheHitInput: 0.4 },
+    pricingNote:
+      "每百万 token，标准计费；缓存写入 30 分钟 $10、12 小时 $20。输入超过 272K 时整次请求按长上下文计费：输入 $16、缓存命中 $0.80、输出 $60、缓存写入 30 分钟 $20 或 12 小时 $40。Fast 为同档标准价的 2 倍，Batch 为一半。",
+    releaseDate: "2026-12-11",
+    knowledgeCutoff: "2026-05-18",
+    description:
+      "GPT-6.3 Astra：面向复杂编码、视觉设计与研究，1.05M 上下文、128K 输出；使用 Responses API 调用内置工具",
+  },
   {
     id: "gpt-6.1-terra",
     name: "GPT-6.1 Terra",
@@ -229,7 +243,8 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
     ...gpt6ModelDefinitions.map((model) => ({
       id: `model-prefix-${model.id}`,
       matchType: "modelPrefix" as const,
-      matchValue: `^${model.id.replace(/\./g, "\\.")}(?:-|$)`,
+      matchValue:
+        model.matchValue ?? `^${model.id.replace(/\./g, "\\.")}(?:-|$)`,
       useRegex: true,
       properties: {
         icon: "/model-icons/openai.svg",
@@ -244,7 +259,9 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
           output: model.pricing.output,
           cacheHitInput: model.pricing.cacheHitInput,
           unit: "USD",
-          note: `每百万 token，标准计费；输入超过 272K 时，输入与缓存价格为 2 倍，输出价格为 1.5 倍；缓存写入 USD ${model.pricing.cacheWriteInput}/百万 token`,
+          note:
+            model.pricingNote ??
+            `每百万 token，标准计费；输入超过 272K 时，输入与缓存价格为 2 倍，输出价格为 1.5 倍；缓存写入 USD ${model.pricing.cacheWriteInput}/百万 token`,
         },
         releaseDate: model.releaseDate,
         knowledgeCutoff: model.knowledgeCutoff,
@@ -254,6 +271,28 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       enabled: true,
       description: `模型 ${model.id} 元数据规则`,
     })),
+    // https://developers.openai.com/api/docs/pricing#healthcare-model-configurations
+    {
+      id: "model-gpt-6.3-astra-healthcare",
+      matchType: "model",
+      matchValue: "gpt-6.3-astra-healthcare",
+      properties: {
+        protocolPreferences: { chat: ["openai-responses"] },
+        pricing: {
+          input: 8,
+          output: 40,
+          cacheHitInput: 0.4,
+          unit: "USD",
+          note: "每百万 token，优惠价至少持续至 2026-12-31。短上下文缓存写入 30 分钟 $10、12 小时 $20；长上下文输入 $16、缓存命中 $0.80、输出 $60，缓存写入 30 分钟 $20 或 12 小时 $40。",
+        },
+        releaseDate: "2026-12-11",
+        description:
+          "GPT-6.3 Astra Healthcare：面向符合资格的组织，通过 Responses API 使用；联网搜索使用专用医学来源索引",
+      },
+      priority: 31,
+      enabled: true,
+      description: "GPT-6.3 Astra Healthcare 模型元数据规则",
+    },
     {
       id: "model-regex-gpt-6",
       matchType: "modelPrefix",
@@ -264,7 +303,7 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
         group: "OpenAI",
         capabilities: openaiFlagshipCapabilities,
         description:
-          "GPT-6 旗舰模型家族（包括 GPT-6.2 Astra / Sol、GPT-6.1 Sol 与 GPT-6 Astra / Sol / Luna；支持高级推理、工具调用和多模态工作流）",
+          "GPT-6 系列模型，支持推理、工具调用和多模态工作流，具体能力因型号而异",
       },
       priority: 30,
       enabled: true,

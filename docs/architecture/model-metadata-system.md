@@ -38,7 +38,7 @@
 - **独占规则**：`exclusive: true` 可截断优先级更低的所有匹配，实现"完全覆盖"语义
 - **v3 分层持久化**：内置目录随版本重载，本地仅持久化 override、屏蔽项和自定义规则
 - **全量内置目录自动更新与刷新预览**：内置元数据目录随版本升级自动应用；设置界面提供覆盖分析视图、合并链与最终规则详情透视，以及模型刷新预览弹窗（`ModelMetadataRefreshPreviewDialog`），支持受管属性的精准回写确认。
-- **主流模型生态收录**：内置目录覆盖 GPT-6.2 Astra / Sol、Claude Fable / Mythos 5.2 与 Haiku 5.5、Gemini 4、Qwen4-Max、Kimi K3.1 Pro、DeepSeek V4/V4.1、GLM 等系列；能力、限制与价格按具体型号维护。
+- **主流模型生态收录**：内置目录覆盖 GPT-6.3 Astra、Claude Fable / Mythos 5.2 与 Haiku 5.5、Gemini 4、Qwen4-Max、Kimi K3.1 Pro、DeepSeek V4/V4.1、GLM 等系列；能力、限制与价格按具体型号维护。
 - **迁移与自动更新**：v2 规则可迁移为 v3；内置目录在加载时自动切换为当前应用版本，用户改动不被覆盖
 
 ### 文件清单
@@ -73,6 +73,14 @@
 - 桌面设置页提供来源筛选、启停、手动更新、许可与状态查看。真实桌面操作验收集中见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)；移动端目录管理仍按[跨端计划](../Plan/model-metadata-system-optimization-plan.md)推进。
 
 服务商推荐 API 的结构化导入、逐 API 能力与网关原生转发描述留作后续候选，结合实际渠道的数据契约单独安排。模型协议偏好与固定绑定的选择顺序见[执行路由](./llm-execution-routing.md)。
+
+### 2026-12-12 GPT-6.3 Astra
+
+`gpt-6.3-astra` 加入 OpenAI 和 OpenAI Responses 渠道的默认模型。上下文 1,050,000 token，输入上限 922,000，输出上限 128,000，固定推理等级为 `low`、`medium`、`high`、`xhigh`、`max`。标准价格按每百万 token 记录，输入 $8、缓存命中 $0.40、输出 $40。长上下文、缓存写入、Fast 和 Batch 价格记录在 `pricing.note`。[官方模型页](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+
+`gpt-6.3-astra-healthcare` 通过模型 ID 匹配，使用独立的优惠价格说明，适用于有资格访问该型号的 Responses API 渠道。[更新日志](https://developers.openai.com/api/docs/changelog) · [价格表](https://developers.openai.com/api/docs/pricing)
+
+OpenAI Responses API 提供原生音频输入、`video_read` 视频理解和持续推理。AIO Hub 需要对应的请求适配后才能在聊天中启用这些能力。[GPT-6.3 指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra)
 
 ### 2026-12-02 目录校准
 

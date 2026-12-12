@@ -100,10 +100,20 @@ function openDocument(item: RequestMediaPreview) {
 
 <template>
   <section v-if="media.length" class="request-media-preview">
-    <div v-for="group in groups" :key="group.key" class="media-group">
+    <div
+      v-for="group in groups"
+      :key="group.key"
+      class="media-group"
+      :class="{
+        'single-image':
+          group.items.length === 1 && group.items[0].type === 'image',
+      }"
+    >
       <div class="preview-heading">
         <span class="source-name" :title="group.name">{{ group.name }}</span>
-        <span class="preview-hint">{{ group.items.length }} 项</span>
+        <span v-if="group.items.length > 1" class="preview-hint"
+          >{{ group.items.length }} 项</span
+        >
         <slot name="original" :source-id="group.sourceId" />
       </div>
       <div class="media-grid">
@@ -194,13 +204,15 @@ function openDocument(item: RequestMediaPreview) {
 
 <style scoped>
 .request-media-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 246px), 1fr));
+  gap: 10px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .preview-heading {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
   margin-bottom: 6px;
@@ -216,10 +228,31 @@ function openDocument(item: RequestMediaPreview) {
   flex-wrap: wrap;
   gap: 8px;
 }
-.media-group + .media-group {
-  margin-top: 10px;
+.media-group {
+  min-width: 0;
+}
+.media-group:not(.single-image) {
+  grid-column: 1 / -1;
+}
+.single-image .media-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.single-image .image-preview {
+  flex: 0 0 40%;
+  height: 72px;
+}
+.single-image figcaption {
+  min-width: 0;
+  margin-top: 0;
+}
+.single-image .media-details {
+  flex-direction: column;
 }
 .source-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

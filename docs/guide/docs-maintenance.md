@@ -67,7 +67,7 @@ manual: {
 
 ### 模块完整操作 Map
 
-当前已为渠道与模型、智能体大厅、技能管理、知识资料库维护操作 Map。编译器按同目录的 `<toolId>.operation-map.ts` 自动发现可选 map，独立于应用展示模块读取。操作元数据与 UI 位于同一模块维护；渠道页签和地址、provider 专用字段、后处理规则、知识文档支持格式直接复用现有声明。
+当前已为渠道与模型、智能体大厅、技能管理、知识资料库、LLM 对话、媒体生成中心、文件交互工具和 AI 调用日志维护操作 Map。编译器按同目录的 `<toolId>.operation-map.ts` 自动发现可选 map，独立于应用展示模块读取。操作元数据与 UI 位于同一模块维护；渠道页签和地址、provider 专用字段、后处理规则、知识文档支持格式直接复用现有声明。下一批选题见 [aio-guide 覆盖盘点](../Plan/aio-guide-coverage.md)。
 
 操作树使用稳定的 `id`，按 `workspace`、`group`、`dialog`、`action` 组织。`entry` 记录实际入口，`condition` 记录使用条件，`result` 说明操作结果，`persistence` 说明草稿、自动保存或显式确认的生效方式，`confirmation` 记录点击后是否需要确认。`inputs` 补充字段说明、条件、选项和范围。`sources` 指向对应 Vue 组件与直接业务调用。`workflows` 通过节点 ID 引用操作并补充任务步骤。
 

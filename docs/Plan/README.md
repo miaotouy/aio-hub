@@ -24,6 +24,7 @@
 | [分词器资产](../../src/tools/token-calculator/docs/Plan/分词器资产注册表方案.md) | 实施远端下载、校验、缓存、版本与失败恢复。 |
 | [MiniMax Music](../../src/tools/media-generator/docs/Plan/README.md) | 补模型能力、两步翻唱工作流及真实 API、音频入库和重试验收。 |
 | [本地 OCR 与多模态转写](../../src/tools/transcription/docs/Plan/introduce-ocr-engine.md) | 保留 OCR／VLM 分流、配置解析、取消和错误回退的定向测试待办；真实识别移入设备清单。 |
+| [aio-guide 覆盖盘点](./aio-guide-coverage.md) | 桌面聊天及相关工具的主要流程已补齐；剩余独立工具按使用需求补写。 |
 
 ## 4. 候选与按需复查
 

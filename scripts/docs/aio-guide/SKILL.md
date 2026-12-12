@@ -14,13 +14,19 @@ metadata:
 
 - 查功能、页面或设置入口：[功能目录](references/ui/index.md)，[设置目录](references/ui/settings.md)。
 - 使用聊天界面：[LLM 对话操作导航](references/ui/manual/llm-chat/index.md)。查[输入框工具栏](references/ui/manual/llm-chat/topics/input-toolbar.md)、[思考强度与 Token](references/ui/manual/llm-chat/topics/input-status.md)或[上下文分析器](references/ui/manual/llm-chat/topics/context-analyzer.md)。
+- 查找旧对话或处理分支：[会话管理](references/ui/manual/llm-chat/topics/sessions.md)、[对话树图](references/ui/manual/llm-chat/topics/session-tree.md)、[消息编辑与重试](references/ui/manual/llm-chat/topics/message-actions.md)。
+- 发送附件或留存对话：[附件与转写](references/ui/manual/llm-chat/topics/attachments.md)、[导出与分享](references/ui/manual/llm-chat/topics/sharing.md)。
+- 处理执行中的对话：[工具调用与审批](references/ui/manual/llm-chat/topics/tool-calling.md)、[分支队列](references/ui/manual/llm-chat/topics/branch-queue.md)、[后台任务与子智能体](references/ui/manual/llm-chat/topics/background-tasks.md)。文件或模型请求出错时查[文件交互工具](references/ui/manual/aio-file-operator/index.md)和 [AI 调用日志](references/ui/manual/llm-call-log/index.md)。
 - 在聊天里编辑智能体：从[对话顶栏](references/ui/manual/llm-chat/topics/chat-workspace.md#workspace.edit-current-agent)、[左侧智能体列表](references/ui/manual/llm-chat/topics/chat-workspace.md#workspace.edit-sidebar-agent)或右侧的 [Agent 参数](references/ui/manual/llm-chat/topics/agent-parameters.md)进入。设置项见[智能体编辑器](references/ui/manual/agent-manager/index.md#editor)。
+- 调整聊天行为：[全局聊天设置](references/ui/manual/llm-chat/topics/chat-settings.md)、[上下文预算与压缩](references/ui/manual/llm-chat/topics/context-management.md)、[斜杠命令、档案与画布](references/ui/manual/llm-chat/topics/chat-tools.md)。
+- 给聊天补充资料或操作：[世界书](references/ui/manual/llm-chat/topics/worldbook.md)、[宏与会话变量](references/ui/manual/llm-chat/topics/macro-variables.md)、[快捷操作](references/ui/manual/llm-chat/topics/quick-actions.md)、[知识资料库与思绪](references/ui/manual/llm-chat/topics/chat-knowledge.md)。
 - 接入模型、调整渠道或虚拟渠道：[渠道与模型](references/ui/manual/channel-manager/index.md)。
 - 创建、导入或编辑智能体：[智能体大厅](references/ui/manual/agent-manager/index.md)。
 - 安装、绑定与管理技能：[技能管理](references/ui/manual/skill-manager/index.md)。
 - 导入知识文档与检索：[知识资料库](references/ui/manual/knowledge-base/index.md)。让智能体使用这些资料，还需完成[资料库授权](references/ui/manual/agent-manager/tasks/grant-knowledge.md)。
-- 查其他模块教程、宏与上下文设置：[用户文档目录](references/docs/index.md)。
-- 编写可导入的智能体配置：[配置作者说明](references/docs/user-guide/tools/llm-chat/agents/config-format.md)，[智能体字段与工具开关](references/api/src/shared/agents/types.md)，[其他类型与默认值](references/api/index.md)。导入操作见[导入智能体配置](references/ui/manual/agent-manager/tasks/import-agents.md)。
+- 生成图片、视频、语音和音乐，查看任务或复用成品：[媒体生成中心](references/ui/manual/media-generator/index.md)。
+- 查其他模块或移动端教程：[用户文档目录](references/docs/index.md)、[移动端 LLM 对话](references/docs/user-guide/mobile/llm-chat.md)。
+- 编写可导入的智能体配置：[配置作者说明](references/docs/user-guide/tools/llm-chat/agents/config-format.md)，[智能体字段与工具开关](references/api/src/shared/agents/types.md)，[关联类型与默认值](references/api/index.md)。导入操作见[导入智能体配置](references/ui/manual/agent-manager/tasks/import-agents.md)。
 
 ## 按问题读取
 

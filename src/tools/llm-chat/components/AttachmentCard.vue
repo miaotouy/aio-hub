@@ -1055,7 +1055,12 @@ onUnmounted(() => {
           复制占位符
         </el-dropdown-item>
 
-        <el-dropdown-item divided class="remove-item" @click="handleRemove">
+        <el-dropdown-item
+          v-if="removable"
+          divided
+          class="remove-item"
+          @click="handleRemove"
+        >
           移除附件
         </el-dropdown-item>
       </el-dropdown-menu>

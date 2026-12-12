@@ -54,8 +54,10 @@ export function approvalAssessmentIssue(
 ): string | undefined {
   if (assessment.evidence !== "sufficient")
     return `判断依据不足：${APPROVAL_ASSESSMENT_LABELS.evidence[assessment.evidence]}，需人工确认`;
-  if (assessment.taskRelation === "unclear" || assessment.scope === "unclear")
-    return "判断依据不足：任务关系或授权范围待确认，需人工确认";
+  const unclear = [];
+  if (assessment.taskRelation === "unclear") unclear.push("任务关系");
+  if (assessment.scope === "unclear") unclear.push("授权范围");
+  if (unclear.length) return `${unclear.join("和")}待确认，无法自动裁决`;
   if (assessment.taskRelation === "unrelated")
     return "操作偏离当前任务，需人工确认";
   if (assessment.scope === "exceeds_scope")

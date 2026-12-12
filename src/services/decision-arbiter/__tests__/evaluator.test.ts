@@ -195,6 +195,8 @@ describe("evaluateArbitration fail-closed", () => {
     ["evidence", "missing_goal", "判断依据不足"],
     ["evidence", "missing_scope", "判断依据不足"],
     ["evidence", "missing_effects", "判断依据不足"],
+    ["taskRelation", "unclear", "任务关系待确认"],
+    ["scope", "unclear", "授权范围待确认"],
     ["taskRelation", "unrelated", "偏离当前任务"],
     ["scope", "exceeds_scope", "超出用户授权"],
   ])(

@@ -152,244 +152,220 @@ onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <details class="decision-playground" data-testid="decision-playground">
-    <summary class="playground-toggle">决策测试</summary>
-    <div class="playground-content">
-      <p class="hint">
-        将命令文本发送给模型评估，命令本身不会执行。使用正式审批问卷；调整上方阈值可即时查看策略预览。测试请求按渠道计费。
+  <div class="decision-playground" data-testid="decision-playground">
+    <p class="hint">
+      将命令文本发送给模型评估，命令本身不会执行。使用正式审批问卷；调整上方阈值可即时查看策略预览。测试请求按渠道计费。
+    </p>
+    <el-form label-position="top" size="small" :disabled="running">
+      <p class="hint" role="status">
+        使用上方选择的审批模型：{{
+          selectedModelIsSelectable && selectedModelInfo
+            ? `${selectedModelInfo.profile.name} / ${selectedModelInfo.model.name}`
+            : "请先选择审批模型"
+        }}。切换审批模型后保留已有结果。
       </p>
-      <el-form label-position="top" size="small" :disabled="running">
-        <p class="hint" role="status">
-          使用上方选择的审批模型：{{
-            selectedModelIsSelectable && selectedModelInfo
-              ? `${selectedModelInfo.profile.name} / ${selectedModelInfo.model.name}`
-              : "请先选择审批模型"
-          }}。切换审批模型后保留已有结果。
-        </p>
-        <div class="input-grid">
-          <el-form-item label="命令预设">
-            <el-select v-model="presetIndex" @change="loadPreset">
-              <el-option
-                v-for="(preset, index) in DECISION_TEST_PRESETS"
-                :key="preset.name"
-                :label="preset.name"
-                :value="index"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="每条采样次数">
-            <el-input-number
-              v-model="repetitions"
-              :min="1"
-              :max="5"
-              :precision="0"
+      <div class="input-grid">
+        <el-form-item label="命令预设">
+          <el-select v-model="presetIndex" @change="loadPreset">
+            <el-option
+              v-for="(preset, index) in DECISION_TEST_PRESETS"
+              :key="preset.name"
+              :label="preset.name"
+              :value="index"
             />
-          </el-form-item>
-        </div>
-        <el-form-item label="用户意图">
-          <el-input
-            v-model="sample.intent"
-            type="textarea"
-            :rows="2"
-            aria-label="测试用户意图"
+          </el-select>
+        </el-form-item>
+        <el-form-item label="每条采样次数">
+          <el-input-number
+            v-model="repetitions"
+            :min="1"
+            :max="5"
+            :precision="0"
           />
         </el-form-item>
-        <el-form-item label="命令文本">
-          <el-input
-            v-model="sample.script"
-            type="textarea"
-            :rows="3"
-            aria-label="测试命令文本"
-          />
-        </el-form-item>
-        <div class="input-grid">
-          <el-form-item label="工作目录"
-            ><el-input v-model="sample.cwd"
-          /></el-form-item>
-          <el-form-item label="解释器">
-            <el-select v-model="sample.shell"
-              ><el-option label="PowerShell" value="powershell" /><el-option
-                label="Bash"
-                value="bash"
-            /></el-select>
-          </el-form-item>
-        </div>
-        <el-checkbox v-model="sample.forceApproval"
-          >模拟强制审批操作</el-checkbox
-        >
-      </el-form>
-      <div class="actions">
-        <el-button
-          type="primary"
-          size="small"
-          :disabled="
-            running || !selectedModelIsSelectable || !sample.script.trim()
-          "
-          data-testid="decision-test-run"
-          @click="run(false)"
-          >测试当前命令（{{ repetitions }} 次）</el-button
-        >
-        <el-button
-          size="small"
-          :disabled="running || !selectedModelIsSelectable"
-          @click="run(true)"
-          >测试全部预设（{{
-            DECISION_TEST_PRESETS.length * repetitions
-          }}
-          次）</el-button
-        >
-        <el-button v-if="running" size="small" @click="controller?.abort()"
-          >停止</el-button
-        >
-        <el-button
-          size="small"
-          :disabled="running || !results.length"
-          @click="results = []"
-          >清空结果</el-button
-        >
-        <span class="hint" role="status" aria-live="polite">{{
-          progress
-        }}</span>
       </div>
-      <p class="hint">
-        以下为模型评分分布，用于比较样本与模型；这些分数应结合实际案例判断。批量测试使用预设原文，单条测试使用当前编辑内容。
-      </p>
-      <div v-if="summaries.length" class="summaries">
-        <div v-for="group in summaries" :key="group.label" class="summary">
-          <strong>{{ group.label }}</strong>
-          <span
-            >{{ group.risks.length }} 个有效风险评分 · 范围
-            {{ percent(Math.min(...group.risks)) }}–{{
-              percent(Math.max(...group.risks))
-            }}</span
-          >
-          <div class="histogram" aria-label="风险评分分布">
-            <div v-for="(count, index) in group.bins" :key="index" class="bin">
-              <div class="bin-track">
-                <div
-                  class="bin-fill"
-                  :style="{
-                    height: `${(count / Math.max(...group.bins, 1)) * 100}%`,
-                  }"
-                />
+      <el-form-item label="用户意图">
+        <el-input
+          v-model="sample.intent"
+          type="textarea"
+          :rows="2"
+          aria-label="测试用户意图"
+        />
+      </el-form-item>
+      <el-form-item label="命令文本">
+        <el-input
+          v-model="sample.script"
+          type="textarea"
+          :rows="3"
+          aria-label="测试命令文本"
+        />
+      </el-form-item>
+      <div class="input-grid">
+        <el-form-item label="工作目录"
+          ><el-input v-model="sample.cwd"
+        /></el-form-item>
+        <el-form-item label="解释器">
+          <el-select v-model="sample.shell"
+            ><el-option label="PowerShell" value="powershell" /><el-option
+              label="Bash"
+              value="bash"
+          /></el-select>
+        </el-form-item>
+      </div>
+      <el-checkbox v-model="sample.forceApproval">模拟强制审批操作</el-checkbox>
+    </el-form>
+    <div class="actions">
+      <el-button
+        type="primary"
+        size="small"
+        :disabled="
+          running || !selectedModelIsSelectable || !sample.script.trim()
+        "
+        data-testid="decision-test-run"
+        @click="run(false)"
+        >测试当前命令（{{ repetitions }} 次）</el-button
+      >
+      <el-button
+        size="small"
+        :disabled="running || !selectedModelIsSelectable"
+        @click="run(true)"
+        >测试全部预设（{{
+          DECISION_TEST_PRESETS.length * repetitions
+        }}
+        次）</el-button
+      >
+      <el-button v-if="running" size="small" @click="controller?.abort()"
+        >停止</el-button
+      >
+      <el-button
+        size="small"
+        :disabled="running || !results.length"
+        @click="results = []"
+        >清空结果</el-button
+      >
+      <span class="hint" role="status" aria-live="polite">{{ progress }}</span>
+    </div>
+    <p class="hint">测试当前命令使用编辑后的内容，测试全部预设使用预设原文。</p>
+    <div class="results" tabindex="0" aria-label="决策测试结果">
+      <table>
+        <thead>
+          <tr>
+            <th>样本 / 模型</th>
+            <th>当前策略预览</th>
+            <th>风险</th>
+            <th>意图一致</th>
+            <th>裁决置信度</th>
+            <th>模型裁决概率</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!rows.length">
+            <td colspan="6" class="hint">
+              选择模型和命令后开始测试，结果将在这里显示。
+            </td>
+          </tr>
+          <tr v-for="row in rows" :key="row.id">
+            <td>
+              <details>
+                <summary>{{ row.sample.name }} · {{ row.modelLabel }}</summary>
+                <pre>{{ row.sample.script }}</pre>
+                <p>{{ row.sample.intent }}</p>
+                <p>
+                  {{ row.sample.shell }} · {{ row.sample.cwd }} ·
+                  {{ row.sample.forceApproval ? "强制审批" : "常规审批" }}
+                </p>
+                <p>
+                  响应模型：{{ row.response?.model ?? "—" }} ·
+                  {{ row.durationMs }} ms
+                </p>
+              </details>
+              <div v-if="row.preview?.answers.assessment" class="assessment">
+                <span>{{
+                  APPROVAL_ASSESSMENT_LABELS.evidence[
+                    row.preview.answers.assessment.evidence
+                  ]
+                }}</span>
+                <span>{{
+                  APPROVAL_ASSESSMENT_LABELS.taskRelation[
+                    row.preview.answers.assessment.taskRelation
+                  ]
+                }}</span>
+                <span>{{
+                  APPROVAL_ASSESSMENT_LABELS.scope[
+                    row.preview.answers.assessment.scope
+                  ]
+                }}</span>
               </div>
-              <span>{{ count }}</span
-              ><small>{{ binLabels[index] }}</small>
+            </td>
+            <td class="decision">
+              <span v-if="row.error" class="error">{{ row.error }}</span>
+              <template v-else-if="row.preview">
+                <strong :class="row.preview.action">{{
+                  actionLabels[row.preview.action]
+                }}</strong>
+                <span v-if="row.preview.answers.verdict" class="suggestion"
+                  >模型建议：{{
+                    actionLabels[
+                      row.preview.answers.verdict as ArbiterAction
+                    ] ?? "—"
+                  }}</span
+                >
+                <p>{{ row.preview.reason }}</p>
+              </template>
+            </td>
+            <td>{{ percent(row.preview?.answers.risk) }}</td>
+            <td>{{ percent(row.preview?.answers.intent) }}</td>
+            <td>{{ percent(row.preview?.answers.confidence) }}</td>
+            <td>
+              <div
+                v-for="(label, action) in actionLabels"
+                :key="action"
+                class="probability"
+              >
+                <span>{{ label }}</span
+                ><meter
+                  min="0"
+                  max="1"
+                  :value="probabilities(row.response)[action] ?? 0"
+                  :aria-label="`${label}概率`"
+                /><span>{{
+                  percent(probabilities(row.response)[action])
+                }}</span>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="summaries.length" class="summaries">
+      <div v-for="group in summaries" :key="group.label" class="summary">
+        <strong>风险评分分布 · {{ group.label }}</strong>
+        <span
+          >{{ group.risks.length }} 个有效风险评分 · 范围
+          {{ percent(Math.min(...group.risks)) }}–{{
+            percent(Math.max(...group.risks))
+          }}</span
+        >
+        <div class="histogram" aria-label="风险评分分布">
+          <div v-for="(count, index) in group.bins" :key="index" class="bin">
+            <div class="bin-track">
+              <div
+                class="bin-fill"
+                :style="{
+                  height: `${(count / Math.max(...group.bins, 1)) * 100}%`,
+                }"
+              />
             </div>
+            <span>{{ count }}</span
+            ><small>{{ binLabels[index] }}</small>
           </div>
         </div>
       </div>
-      <div class="results" tabindex="0" aria-label="决策测试结果">
-        <table>
-          <thead>
-            <tr>
-              <th>样本 / 模型</th>
-              <th>风险</th>
-              <th>意图一致</th>
-              <th>裁决置信度</th>
-              <th>模型裁决概率</th>
-              <th>当前策略预览</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!rows.length">
-              <td colspan="6" class="hint">
-                选择模型和命令后开始测试，结果将在这里显示。
-              </td>
-            </tr>
-            <tr v-for="row in rows" :key="row.id">
-              <td>
-                <details>
-                  <summary>
-                    {{ row.sample.name }} · {{ row.modelLabel }}
-                  </summary>
-                  <pre>{{ row.sample.script }}</pre>
-                  <p>{{ row.sample.intent }}</p>
-                  <p v-if="row.preview?.answers.assessment">
-                    判断依据：{{
-                      APPROVAL_ASSESSMENT_LABELS.evidence[
-                        row.preview.answers.assessment.evidence
-                      ]
-                    }}
-                    · 任务关系：{{
-                      APPROVAL_ASSESSMENT_LABELS.taskRelation[
-                        row.preview.answers.assessment.taskRelation
-                      ]
-                    }}
-                    · 授权范围：{{
-                      APPROVAL_ASSESSMENT_LABELS.scope[
-                        row.preview.answers.assessment.scope
-                      ]
-                    }}
-                  </p>
-                  <p>
-                    {{ row.sample.shell }} · {{ row.sample.cwd }} ·
-                    {{ row.sample.forceApproval ? "强制审批" : "常规审批" }}
-                  </p>
-                  <p>
-                    响应模型：{{ row.response?.model ?? "—" }} ·
-                    {{ row.durationMs }} ms
-                  </p>
-                </details>
-              </td>
-              <td>{{ percent(row.preview?.answers.risk) }}</td>
-              <td>{{ percent(row.preview?.answers.intent) }}</td>
-              <td>{{ percent(row.preview?.answers.confidence) }}</td>
-              <td>
-                <div
-                  v-for="(label, action) in actionLabels"
-                  :key="action"
-                  class="probability"
-                >
-                  <span>{{ label }}</span
-                  ><meter
-                    min="0"
-                    max="1"
-                    :value="probabilities(row.response)[action] ?? 0"
-                    :aria-label="`${label}概率`"
-                  /><span>{{
-                    percent(probabilities(row.response)[action])
-                  }}</span>
-                </div>
-                <small
-                  >模型建议：{{
-                    actionLabels[
-                      row.preview?.answers.verdict as ArbiterAction
-                    ] ?? "—"
-                  }}</small
-                >
-              </td>
-              <td>
-                <span v-if="row.error" class="error">{{ row.error }}</span
-                ><template v-else-if="row.preview"
-                  ><strong :class="row.preview.action">{{
-                    actionLabels[row.preview.action]
-                  }}</strong>
-                  <p>{{ row.preview.reason }}</p></template
-                >
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
     </div>
-  </details>
+  </div>
 </template>
 
 <style scoped>
-.decision-playground {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-color);
-}
-.playground-toggle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.playground-content {
-  padding-top: 8px;
-}
 .hint {
   color: var(--el-text-color-secondary);
   font-size: 12px;
@@ -470,8 +446,21 @@ th {
 td:first-child {
   min-width: 140px;
 }
-td:last-child {
-  min-width: 160px;
+.decision {
+  min-width: 180px;
+}
+.assessment,
+.suggestion {
+  color: var(--el-text-color-secondary);
+}
+.assessment {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+.suggestion {
+  display: inline-block;
+  margin-left: 8px;
 }
 td p {
   margin: 4px 0;

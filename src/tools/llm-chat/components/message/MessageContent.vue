@@ -540,36 +540,18 @@ const showStreamingIndicator = computed(() => {
 });
 
 const streamingSource = computed(() => {
-  if (!isGenerating.value) return undefined;
+  if (!isGenerating.value || !singleText.value) return undefined;
   return getOrCreateStreamingMessageSource(
     props.message.id,
     displayedContent.value || getMessageText(props.message)
   );
 });
 
-const originalRendererKey = ref(`${props.message.id}:static`);
-
-watch(
-  () => [props.message.id, isGenerating.value] as const,
-  ([messageId, generating], oldState) => {
-    const oldMessageId = oldState?.[0];
-    const wasGenerating = oldState?.[1];
-
-    if (messageId !== oldMessageId) {
-      originalRendererKey.value = generating
-        ? `${messageId}:stream:${props.message.metadata?.requestStartTime || Date.now()}`
-        : `${messageId}:static`;
-      return;
-    }
-
-    // 只在进入生成态时 remount，让已有静态渲染器切换为 streamSource。
-    // 生成结束时保持同一个实例，避免 HTML 预览整块卸载重建导致闪烁跳跃。
-    if (generating && !wasGenerating) {
-      originalRendererKey.value = `${messageId}:stream:${props.message.metadata?.requestStartTime || Date.now()}`;
-    }
-  },
-  { immediate: true }
-);
+// 渲染器在挂载时订阅。正文被重写时跟随新流，结束时保留已有 HTML 节点。
+const originalRendererKey = ref(0);
+watch([() => props.message.id, streamingSource], ([id, source], [oldId]) => {
+  if (id !== oldId || source) originalRendererKey.value++;
+});
 
 const originalRendererContent = computed(() =>
   isGenerating.value ? "" : displayedContent.value || ""
@@ -1632,7 +1614,7 @@ reportMessageCharacterCount(() => props.message, charCount);
             :key="`${originalRendererKey}:${part.id}`"
             v-bind="rendererSettingsProps"
             :content="singleText ? originalRendererContent : part.text"
-            :stream-source="singleText ? streamingSource : undefined"
+            :stream-source="streamingSource"
             :regex-rules="singleText ? processedRules : undefined"
             :llm-think-rules="frozenLlmThinkRules"
             :style-options="frozenStyleOptions"

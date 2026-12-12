@@ -18,6 +18,7 @@ import {
   completeAndDisposeStreamingMessageSource,
   disposeStreamingMessageSource,
   getOrCreateStreamingMessageSource,
+  syncStreamingMessageContent,
 } from "../useStreamingMessageSources";
 
 describe("useStreamingMessageSources", () => {
@@ -38,6 +39,20 @@ describe("useStreamingMessageSources", () => {
     expect(received).toEqual(["hello world", "!"]);
 
     disposeStreamingMessageSource(nodeId);
+  });
+
+  it("keeps a renderer subscribed when a snapshot arrives before live output", async () => {
+    const id = "snapshot-first";
+    const received: string[] = [];
+    getOrCreateStreamingMessageSource(id, "first").subscribe((chunk) =>
+      received.push(chunk)
+    );
+    await Promise.resolve();
+    syncStreamingMessageContent(id, "first");
+    syncStreamingMessageContent(id, "first part");
+    syncStreamingMessageContent(id, "first part and more");
+    expect(received.join("")).toBe("first part and more");
+    disposeStreamingMessageSource(id);
   });
 
   it("notifies completion subscribers", async () => {

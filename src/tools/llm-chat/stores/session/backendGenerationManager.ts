@@ -19,11 +19,9 @@ import {
   projectRuntimeStream,
 } from "../../composables/storage/runtimeSessionView";
 import {
-  appendStreamingMessageChunk,
   completeAndDisposeStreamingMessageSource,
-  disposeStreamingMessageSource,
-  getOrCreateStreamingMessageSource,
   setStreamingActiveParts,
+  syncStreamingMessageContent,
 } from "../../composables/chat/useStreamingMessageSources";
 import type {
   ChatSessionDetail,
@@ -71,7 +69,6 @@ export function createBackendGenerationManager(state: {
   );
   const storage = useChatStorageSeparated();
   const applied = new WeakMap<ChatSessionDetail, number>();
-  const shown = new Map<string, string>();
   const follow = new Map<string, string>();
   const warned = new Set<string>();
   let lastError = 0;
@@ -247,18 +244,8 @@ export function createBackendGenerationManager(state: {
         if (!node) continue;
         setStreamingActiveParts(item.nodeId, item.activePartIds);
         if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
-        const content = getMessageText(node);
-        if (node.role !== "assistant") continue;
-        const previous = shown.get(item.nodeId);
-        if (previous === undefined || !content.startsWith(previous)) {
-          disposeStreamingMessageSource(item.nodeId);
-          getOrCreateStreamingMessageSource(item.nodeId, content);
-        } else if (content.length > previous.length)
-          appendStreamingMessageChunk(
-            item.nodeId,
-            content.slice(previous.length)
-          );
-        shown.set(item.nodeId, content);
+        if (node.role === "assistant")
+          syncStreamingMessageContent(item.nodeId, getMessageText(node));
       }
     },
     settled: (run) => {
@@ -303,7 +290,6 @@ export function createBackendGenerationManager(state: {
       }
       for (const id of run.nodeIds) {
         completeAndDisposeStreamingMessageSource(id);
-        shown.delete(id);
       }
       follow.delete(run.id);
     },

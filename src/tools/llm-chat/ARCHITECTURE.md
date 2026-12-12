@@ -545,7 +545,7 @@ graph LR
 - **Logic (Composables)**:
   - `composables/` 目录下封装了通用的核心业务逻辑。
   - 遵循**逻辑物理聚合**原则，特定组件的复杂逻辑（如树图）封装在组件目录下的 `composables/` 中。
-  - **[`useStreamingMessageSources`](./composables/chat/useStreamingMessageSources.ts)**：管理窗口流式消息源；后台观察器将快照与流式正文投影到消息渲染。
+  - **[`useStreamingMessageSources`](./composables/chat/useStreamingMessageSources.ts)**：管理窗口流式消息源。后台观察器按流中已有正文补发增量，保留从首段快照开始订阅的渲染器。正文改写时切换流，生成结束后由原渲染器接收完整快照。
 - **View (Vue Components)**:
   - `components/` 目录下负责 UI 渲染。
   - `src/tools/rich-text-renderer/` 负责消息内容的富文本渲染。

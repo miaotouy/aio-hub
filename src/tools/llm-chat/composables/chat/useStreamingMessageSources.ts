@@ -80,6 +80,13 @@ class ReplayableMessageStreamSource implements StreamSource {
     };
   }
 
+  // The renderer may already have replayed a snapshot before the first projection.
+  syncContent(content: string): boolean {
+    if (this.completed || !content.startsWith(this.buffer)) return false;
+    this.append(content.slice(this.buffer.length));
+    return true;
+  }
+
   append(chunk: string): void {
     if (!chunk) return;
     if (this.completed) {
@@ -130,7 +137,7 @@ export function isStreamingPartActive(nodeId: string, partId: string): boolean {
   return activeParts.get(nodeId)?.has(partId) ?? false;
 }
 
-const sources = new Map<string, ReplayableMessageStreamSource>();
+const sources = shallowReactive(new Map<string, ReplayableMessageStreamSource>());
 const disposeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function cancelScheduledDispose(nodeId: string): void {
@@ -153,6 +160,14 @@ export function getOrCreateStreamingMessageSource(
     sources.set(nodeId, source);
   }
   return source;
+}
+
+export function syncStreamingMessageContent(nodeId: string, content: string): void {
+  cancelScheduledDispose(nodeId);
+  const source = sources.get(nodeId);
+  if (source?.syncContent(content)) return;
+  source?.dispose();
+  sources.set(nodeId, new ReplayableMessageStreamSource(content));
 }
 
 export function appendStreamingMessageChunk(

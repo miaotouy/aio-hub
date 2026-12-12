@@ -36,9 +36,27 @@ export function getEffectiveMessageCount(
   nodes: Record<string, ChatMessageNode> | undefined,
   rootNodeId?: string
 ): number {
-  if (!nodes) return 0;
+  return getSessionMessageSummary(nodes, rootNodeId).messageCount;
+}
 
-  return Object.values(nodes).filter(
-    (node) => !isSessionRootNode(node, rootNodeId) && !isLiveGreetingNode(node)
-  ).length;
+/** The list follows user sends across the whole tree, independent of the reading branch. */
+export function getSessionMessageSummary(
+  nodes: Record<string, ChatMessageNode> | undefined,
+  rootNodeId?: string
+) {
+  let messageCount = 0;
+  let lastUserMessageAt: string | null = null;
+  let latest = -Infinity;
+  for (const node of Object.values(nodes ?? {})) {
+    if (isSessionRootNode(node, rootNodeId) || isLiveGreetingNode(node))
+      continue;
+    messageCount++;
+    if (node.role !== "user" || !node.timestamp) continue;
+    const sent = Date.parse(node.timestamp);
+    if (sent > latest) {
+      latest = sent;
+      lastUserMessageAt = node.timestamp;
+    }
+  }
+  return { messageCount, lastUserMessageAt };
 }

@@ -50,6 +50,8 @@ export function createBackendGenerationManager(state: {
   // Nodes made by a running reply are still the same branch as its first output.
   const branchOf = shallowReactive(new Map<string, string>());
   const activeRuns = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  // Keep list indicators for sessions without a loaded tree, without observing their streams.
+  const unloadedActive = shallowReactive(new Set<string>());
   const sessionNodes = (id: string) =>
     state.sessionDetailMap.value.get(id)?.nodes;
   watch(
@@ -99,6 +101,20 @@ export function createBackendGenerationManager(state: {
         (detail.repositoryRevision ?? 0) >= run.sessionRevision
       );
     },
+    activeScan(runs) {
+      const active = new Set(
+        runs
+          .filter(
+            (run) =>
+              !run.awaitingStart &&
+              !state.sessionDetailMap.value.has(run.sessionId)
+          )
+          .map((run) => run.sessionId)
+      );
+      for (const id of unloadedActive)
+        if (!active.has(id)) unloadedActive.delete(id);
+      for (const id of active) unloadedActive.add(id);
+    },
     loaded: (id) => state.sessionDetailMap.value.has(id),
     sessionNodes,
     needsProjection: (run) =>
@@ -109,6 +125,7 @@ export function createBackendGenerationManager(state: {
         )
       ),
     ownership: (run) => {
+      unloadedActive.delete(run.sessionId);
       snapshots.set(run.id, run);
       updateSessionActivity(run);
       for (const id of run.nodeIds)
@@ -304,8 +321,9 @@ export function createBackendGenerationManager(state: {
     branchOf,
     vcpInputTokens,
     isSessionActive(sessionId: string) {
-      return [...activeRuns.values()].some(
-        (run) => run.sessionId === sessionId
+      return (
+        unloadedActive.has(sessionId) ||
+        [...activeRuns.values()].some((run) => run.sessionId === sessionId)
       );
     },
     followFrom(runId: string, leaf: string) {

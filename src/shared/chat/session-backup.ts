@@ -25,7 +25,7 @@ import { restoreVcpToolRoles } from "./vcp-message-role";
 
 import JSZip from "jszip";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
-import { getEffectiveMessageCount } from "./session-message-count";
+import { getSessionMessageSummary } from "./session-message-count";
 import { isEntityId } from "../runtime/entity-id";
 
 export type SessionImportConflictStrategy = "keep" | "overwrite" | "skip";
@@ -142,7 +142,6 @@ function normalizeSessionFile(
         node.virtualAttachments
       );
   }
-  const messageCount = getEffectiveMessageCount(normalizedNodes, rootNodeId);
 
   const index: ChatSessionIndex = {
     id,
@@ -151,7 +150,7 @@ function normalizeSessionFile(
         ? typedFlat.name
         : metadataIndex?.name) || "导入会话",
     displayAgentId: typedFlat.displayAgentId ?? metadataIndex?.displayAgentId,
-    messageCount,
+    ...getSessionMessageSummary(normalizedNodes, rootNodeId),
     createdAt,
     updatedAt,
     isFavorite: typedFlat.isFavorite ?? metadataIndex?.isFavorite,
@@ -257,7 +256,7 @@ export async function exportSessionsAsZip(
     exportedAt: new Date().toISOString(),
     sessions: sessions.map((session) => ({
       ...portableSessionPart(session.index),
-      messageCount: getEffectiveMessageCount(
+      ...getSessionMessageSummary(
         session.detail.nodes,
         session.detail.rootNodeId
       ),

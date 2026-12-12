@@ -55,14 +55,19 @@ vi.mock("../../stores/messageInputStore", () => ({
 }));
 
 let view: VueWrapper | undefined;
-const session = (id: string, updatedAt: string) =>
-  ({ id, name: `搜索 ${id}`, updatedAt }) as ChatSessionIndex;
+const session = (id: string, lastUserMessageAt: string) =>
+  ({
+    id,
+    name: `搜索 ${id}`,
+    lastUserMessageAt,
+    updatedAt: lastUserMessageAt,
+  }) as ChatSessionIndex;
 
 beforeEach(() => {
   scrollToIndex.mockClear();
   chatStore.currentSessionId = "current";
   chatStore.sessions = [
-    session("current", "2026-12-01"),
+    { ...session("current", "2026-12-01"), updatedAt: "2026-12-04" },
     session("other", "2026-12-02"),
   ];
   isSearching.value = false;
@@ -121,7 +126,7 @@ it("waits for the current session to load and locates a newly selected session",
   expect(scrollToIndex).not.toHaveBeenCalled();
 
   chatStore.sessions = [
-    session("current", "2026-12-01"),
+    { ...session("current", "2026-12-01"), updatedAt: "2026-12-04" },
     session("other", "2026-12-02"),
   ];
   await flushPromises();

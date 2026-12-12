@@ -2,6 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatSessionIndex } from "@/shared/chat/session";
 
+export const sessionListTime = (session: ChatSessionIndex) =>
+  session.lastUserMessageAt ?? session.createdAt;
+
+export const compareSessionRecency = (
+  a: ChatSessionIndex,
+  b: ChatSessionIndex
+) =>
+  Date.parse(sessionListTime(b)) - Date.parse(sessionListTime(a)) ||
+  Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+  a.id.localeCompare(b.id);
+
 export const sessionNavigationTitle = (session: ChatSessionIndex) =>
   session.subAgent?.defaultName === session.name
     ? session.subAgent.title || session.name
@@ -156,7 +167,7 @@ export function flattenSessionNavigation(options: {
     };
     const lastActive = (child: ChatSessionIndex) =>
       Math.max(
-        Date.parse(child.updatedAt) || 0,
+        Date.parse(sessionListTime(child)) || 0,
         Date.parse(child.subAgent?.lastUsedAt ?? "") || 0
       );
     eligible.sort(

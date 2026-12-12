@@ -24,6 +24,7 @@ const session: ChatSessionIndex = {
   name: "目标会话",
   createdAt: "2026-10-22T00:00:00Z",
   updatedAt: "2026-10-22T00:00:00Z",
+  lastUserMessageAt: "2026-10-22T00:00:00Z",
   messageCount: 6,
 };
 let wrapper: VueWrapper;
@@ -51,7 +52,7 @@ const render = () => {
 // Protects menu access and target identity without selecting or closing the session list.
 // Uses rendered controls and emitted actions, so internal component refactors stay valid.
 describe("session row actions", () => {
-  it("refreshes relative activity time while idle and when new activity arrives", async () => {
+  it("keeps the send time through streaming updates and advances on the next user message", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(session.updatedAt));
     render();
@@ -60,6 +61,10 @@ describe("session row actions", () => {
     expect(wrapper.get(".session-time").text()).toBe("2 分钟前");
     await wrapper.setProps({
       session: { ...session, updatedAt: new Date().toISOString() },
+    });
+    expect(wrapper.get(".session-time").text()).toBe("2 分钟前");
+    await wrapper.setProps({
+      session: { ...session, lastUserMessageAt: new Date().toISOString() },
     });
     expect(wrapper.get(".session-time").text()).toBe("刚刚");
   });

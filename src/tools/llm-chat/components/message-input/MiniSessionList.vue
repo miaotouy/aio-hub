@@ -26,6 +26,7 @@ import {
   type SearchMatchMode,
 } from "../../composables/chat/useLlmSearch";
 import { Plus, Search, Loading } from "@element-plus/icons-vue";
+import { compareSessionRecency } from "../../composables/sidebar/sessionNavigation";
 import SessionItem from "../sidebar/SessionItem.vue";
 import SessionActionDialogs from "../sidebar/SessionActionDialogs.vue";
 import { useTopicNamer } from "../../composables/chat/useTopicNamer";
@@ -102,10 +103,7 @@ const localFilteredSessions = computed(() => {
     );
   }
 
-  // 默认按更新时间降序排序
-  return [...result].sort((a, b) => {
-    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-  });
+  return [...result].sort(compareSessionRecency);
 });
 
 // 搜索模式下的会话列表（基于后端搜索结果）
@@ -121,7 +119,7 @@ const searchResultSessions = computed(() => {
       sessions.push(session);
     }
   }
-  return sessions;
+  return sessions.sort(compareSessionRecency);
 });
 
 // 最终显示的会话列表
@@ -235,6 +233,7 @@ onBeforeUnmount(() => {
             :session="session"
             :active="session.id === chatStore.currentSessionId"
             :is-generating="isGenerating(session.id)"
+            :running="chatStore.isSessionRunning(session.id)"
             :matches="
               isInSearchMode ? searchMatchesMap.get(session.id) : undefined
             "

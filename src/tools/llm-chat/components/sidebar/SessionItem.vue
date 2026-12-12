@@ -47,6 +47,7 @@ import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUt
 import { formatRelativeTime } from "@/utils/time";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import {
+  sessionListTime,
   sessionNavigationTitle,
   type ChildActivity,
 } from "../../composables/sidebar/sessionNavigation";
@@ -62,6 +63,7 @@ interface Props {
   childCount?: number;
   childActivity?: ChildActivity;
   isGenerating: boolean;
+  running?: boolean;
   matches?: MatchDetail[];
   getFieldLabel: (field: any) => string;
   getRoleLabel: (role: any) => string;
@@ -199,6 +201,14 @@ const handleToggleFavorite = () => {
             {{ title }}
           </span>
         </el-tooltip>
+        <el-tooltip
+          v-if="running"
+          content="运行中"
+          placement="top"
+          :show-after="200"
+        >
+          <span class="session-running" role="img" aria-label="运行中" />
+        </el-tooltip>
       </div>
 
       <div v-if="childCount" class="child-summary">
@@ -248,7 +258,7 @@ const handleToggleFavorite = () => {
         >
         <span v-else class="message-count">{{ messageCount }} 条</span>
         <span class="session-time">{{
-          formatRelativeTime(session.updatedAt, now)
+          formatRelativeTime(sessionListTime(session), now)
         }}</span>
         <el-dropdown
           ref="menuRef"
@@ -414,6 +424,37 @@ const handleToggleFavorite = () => {
   align-items: center;
   gap: 6px;
   overflow: hidden;
+}
+
+.session-running {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--primary-color);
+}
+
+.session-running::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: session-spin 1s linear infinite;
+}
+
+@keyframes session-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-running::before {
+    animation: none;
+  }
 }
 
 .title-text {

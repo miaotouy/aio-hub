@@ -6,6 +6,7 @@ import {
   sessionContent,
   visitSessionMessageNodes,
 } from "../../shared/chat/content";
+import { getSessionMessageSummary } from "../../shared/chat/session-message-count";
 import { isAgentId } from "../../shared/agents/identity";
 import { stableJson } from "../../shared/runtime/json";
 import { createHash } from "node:crypto";
@@ -210,19 +211,12 @@ export function normalizeDocument(
   return session;
 }
 export function sessionIndex(session: SessionDocument, revision: number) {
-  let messageCount = 0;
-  for (const node of Object.values(session.nodes))
-    if (
-      node.id !== session.rootNodeId &&
-      !(node.metadata?.isGreeting && node.metadata.greetingLive === true)
-    )
-      messageCount++;
   return {
     id: session.id,
     name: session.name,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
-    messageCount,
+    ...getSessionMessageSummary(session.nodes, session.rootNodeId),
     ...(session.displayAgentId === undefined
       ? {}
       : { displayAgentId: session.displayAgentId }),

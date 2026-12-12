@@ -116,6 +116,12 @@ it("keeps reactive session activity through loop node synchronization until the 
   try {
     expect(active.value).toBe(false);
     probe.list.mockResolvedValue([run]);
+    await manager.scan();
+    expect(active.value).toBe(true);
+    probe.list.mockResolvedValue([]);
+    await manager.scan();
+    expect(active.value).toBe(false);
+    probe.list.mockResolvedValue([run]);
     await manager.attach("session");
     expect(active.value).toBe(true);
     expect(manager.isSessionActive("other")).toBe(false);

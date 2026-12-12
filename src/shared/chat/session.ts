@@ -55,6 +55,9 @@ export interface ChatSessionIndex {
    */
   messageCount: number;
 
+  /** 全部分支中最近一条用户消息的创建时间；尚未发言时为 null。 */
+  lastUserMessageAt?: string | null;
+
   /**
    * 会话创建和最后更新的时间戳
    */

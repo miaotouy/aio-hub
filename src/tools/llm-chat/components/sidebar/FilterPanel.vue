@@ -18,7 +18,8 @@
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import Avatar from "@/components/common/Avatar.vue";
 
-export type SortBy = "updatedAt" | "createdAt" | "messageCount" | "name";
+export type SortBy =
+  "lastUserMessageAt" | "createdAt" | "messageCount" | "name";
 export type SortOrder = "desc" | "asc";
 export type TimeFilter = "all" | "today" | "week" | "month" | "older";
 export type FavoriteFilter = "all" | "favorite" | "not_favorite";
@@ -55,7 +56,7 @@ const emit = defineEmits<{
         @update:model-value="emit('update:sortBy', $event)"
         size="small"
       >
-        <el-radio-button value="updatedAt">最近更新</el-radio-button>
+        <el-radio-button value="lastUserMessageAt">最近发送</el-radio-button>
         <el-radio-button value="createdAt">创建时间</el-radio-button>
         <el-radio-button value="messageCount">消息数</el-radio-button>
         <el-radio-button value="name">名称</el-radio-button>

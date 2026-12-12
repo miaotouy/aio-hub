@@ -65,6 +65,58 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 describe("backend session repository", () => {
+  it("orders sessions by user sends across branches, including pre-existing headers", async () => {
+    const owner = repository();
+    const first = sessionFixture("first");
+    first.updatedAt = "2026-11-12";
+    first.nodes.root.childrenIds = ["newer", "older"];
+    for (const [id, timestamp] of [
+      ["newer", "2026-11-09"],
+      ["older", "2026-11-08"],
+    ]) {
+      first.nodes[id] = {
+        ...first.nodes.root,
+        id,
+        role: "user",
+        parentId: "root",
+        childrenIds: [],
+        timestamp,
+        updatedAt: first.updatedAt,
+      };
+    }
+    first.nodes.newer.childrenIds = ["reply"];
+    first.nodes.reply = {
+      ...first.nodes.older,
+      id: "reply",
+      role: "assistant",
+      parentId: "newer",
+      timestamp: first.updatedAt,
+    };
+    await save(owner, first);
+    await save(owner, {
+      ...sessionFixture("second"),
+      createdAt: "2026-11-10",
+      updatedAt: "2026-11-10",
+    });
+    const expected = [
+      expect.objectContaining({ id: "second", lastUserMessageAt: null }),
+      expect.objectContaining({ id: "first", lastUserMessageAt: "2026-11-09" }),
+    ];
+    expect((await owner.list()).sessions).toEqual(expected);
+    await owner.close();
+    const db = await openSessionDatabase(
+      path.join(root, "llm-chat/session-repository.sqlite")
+    );
+    try {
+      db.exec(
+        "UPDATE session_headers SET index_json=json_remove(index_json,'$.lastUserMessageAt')"
+      );
+    } finally {
+      db.close();
+    }
+    expect((await repository().list()).sessions).toEqual(expected);
+  });
+
   it("keeps metadata authoritative through unchanged saves, restart and archive without rewriting the tree", async () => {
     let owner = repository();
     const source = sessionFixture();

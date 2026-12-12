@@ -52,6 +52,7 @@ import FilterPanel from "./FilterPanel.vue";
 import SessionActionDialogs from "./SessionActionDialogs.vue";
 import FavoriteManagerDialog from "./FavoriteManagerDialog.vue";
 import BatchManagerDialog from "./BatchManagerDialog.vue";
+import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useSessionsSidebarLogic } from "../../composables/sidebar/useSessionsSidebarLogic";
 
 interface Props {
@@ -72,6 +73,7 @@ interface Emits {
 }
 
 const props = defineProps<Props>();
+const chatStore = useLlmChatStore();
 const emit = defineEmits<Emits>();
 
 const {
@@ -556,6 +558,10 @@ const handleBatchManagerSwitch = (sessionId: string) => {
                   :child-count="row.childCount"
                   :child-activity="row.activity"
                   :is-generating="isGenerating(row.session.id)"
+                  :running="
+                    chatStore.isSessionRunning(row.session.id) ||
+                    !!childActivity.get(row.session.id)?.running
+                  "
                   :matches="
                     row.pathOnly
                       ? undefined

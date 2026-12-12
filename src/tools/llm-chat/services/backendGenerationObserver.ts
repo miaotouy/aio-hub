@@ -40,6 +40,7 @@ interface Client {
 interface Ports {
   subscribeChanges?(wake: (ids: string[]) => void): Promise<() => void>;
   projectionCurrent?(run: ChatGenerationSnapshot): boolean;
+  activeScan?(runs: ChatGenerationSnapshot[]): void;
   loaded(sessionId: string): boolean;
   sessionNodes(sessionId: string): ChatSessionDetail["nodes"] | undefined;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
@@ -156,6 +157,7 @@ export class BackendGenerationObserver {
     return (this.scanPending = (async () => {
       const runs = await this.client.list(undefined, true);
       this.lifetime.signal.throwIfAborted();
+      this.ports.activeScan?.(runs);
       for (const run of runs)
         if (this.ports.loaded(run.sessionId)) {
           this.remember(run);

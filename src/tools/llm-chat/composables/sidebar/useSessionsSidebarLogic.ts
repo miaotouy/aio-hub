@@ -31,7 +31,11 @@ import type {
   TimeFilter,
 } from "../../components/sidebar/FilterPanel.vue";
 
-import { sessionNavigationTitle } from "./sessionNavigation";
+import {
+  compareSessionRecency,
+  sessionListTime,
+  sessionNavigationTitle,
+} from "./sessionNavigation";
 
 interface SidebarEmits {
   (e: "switch", sessionId: string): void;
@@ -94,7 +98,7 @@ export function useSessionsSidebarLogic({
   });
 
   // 排序和筛选相关状态
-  const sortBy = ref<SortBy>("updatedAt");
+  const sortBy = ref<SortBy>("lastUserMessageAt");
   const sortOrder = ref<SortOrder>("desc");
   const filterAgent = ref<string>("all");
   const filterTime = ref<TimeFilter>("all");
@@ -128,16 +132,16 @@ export function useSessionsSidebarLogic({
     const monthAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
 
     return sessions.filter((session) => {
-      const updatedAt = new Date(session.updatedAt);
+      const sentAt = new Date(sessionListTime(session));
       switch (filterTime.value) {
         case "today":
-          return updatedAt >= today;
+          return sentAt >= today;
         case "week":
-          return updatedAt >= weekAgo && updatedAt < today;
+          return sentAt >= weekAgo && sentAt < today;
         case "month":
-          return updatedAt >= monthAgo && updatedAt < weekAgo;
+          return sentAt >= monthAgo && sentAt < weekAgo;
         case "older":
-          return updatedAt < monthAgo;
+          return sentAt < monthAgo;
         default:
           return true;
       }
@@ -172,9 +176,8 @@ export function useSessionsSidebarLogic({
     return [...sessions].sort((a, b) => {
       let comparison = 0;
       switch (sortBy.value) {
-        case "updatedAt":
-          comparison =
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        case "lastUserMessageAt":
+          comparison = compareSessionRecency(a, b);
           break;
         case "createdAt":
           comparison =
@@ -246,7 +249,7 @@ export function useSessionsSidebarLogic({
 
   const hasActiveFilters = computed(() => {
     return (
-      sortBy.value !== "updatedAt" ||
+      sortBy.value !== "lastUserMessageAt" ||
       sortOrder.value !== "desc" ||
       filterAgent.value !== "all" ||
       filterTime.value !== "all" ||
@@ -261,7 +264,7 @@ export function useSessionsSidebarLogic({
   });
 
   const resetFilters = () => {
-    sortBy.value = "updatedAt";
+    sortBy.value = "lastUserMessageAt";
     sortOrder.value = "desc";
     filterAgent.value = "all";
     filterTime.value = "all";

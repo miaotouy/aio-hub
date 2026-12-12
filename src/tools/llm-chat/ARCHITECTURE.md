@@ -70,7 +70,7 @@ graph TD
 
 会话由共享 Bun 的 SQLite 仓储接受并持久化，前端采用**索引／详情投影**（详见 [`data-persistence.md`](./docs/architecture/data-persistence.md)），在类型层面由两个独立结构构成：
 
-- **`ChatSessionIndex`（轻量索引）**: 仅包含会话的元信息，用于侧边栏列表的快速渲染，由仓储独立 `session_headers` 表的 `index_json` 返回；索引更新与大正文分行写入。
+- **`ChatSessionIndex`（轻量索引）**: 仅包含会话的元信息，用于侧边栏列表的快速渲染，由仓储独立 `session_headers` 表的 `index_json` 返回；索引更新与大正文分行写入。会话列表的相对时间、时间筛选和默认排序采用 `lastUserMessageAt`，尚未发言时使用创建时间；排队中的用户消息按发送时间临时参与排序。运行标识取自后台生成任务，标题生成单独显示扫光效果。
 - **`ChatSessionDetail`（完整数据）**: 包含完整的消息树与运行时状态，按需异步加载，由仓储的 `document_json` 按需返回。
 - **`ChatSessionDraft`（虚拟新会话）**: 点击新建后在内存中复用索引与详情结构，开场白、输入草稿和跨窗口状态均可正常工作；首条消息进入发送流程时提升为正式会话并提交内容、派生索引及回执的同一事务。历史版本已经持久化的空会话保持原状，由用户通过现有清理入口管理。
 

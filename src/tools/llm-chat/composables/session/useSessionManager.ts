@@ -29,7 +29,7 @@ import { useChatStorageSeparated as useChatStorage } from "../storage/useChatSto
 import type { FavoriteFolder } from "../storage/useChatStorageSeparated";
 import type { RecoveryState } from "../../../../shared/chat/types/persistence";
 import { insertLiveGreetings } from "../../services/greetingService";
-import { getEffectiveMessageCount } from "../../../../shared/chat/session-message-count";
+import { getSessionMessageSummary } from "../../../../shared/chat/session-message-count";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { getLocalISOString, formatDateTime } from "@/utils/time";
@@ -90,7 +90,7 @@ export function useSessionManager() {
   ): void => {
     const index = sessionIndexMap.get(sessionId);
     if (index) {
-      index.messageCount = getEffectiveMessageCount(nodes);
+      Object.assign(index, getSessionMessageSummary(nodes));
       logger.debug("更新消息计数", {
         sessionId,
         messageCount: index.messageCount,
@@ -373,9 +373,9 @@ export function useSessionManager() {
     currentSessionId: string | null
   ): void => {
     // 首条用户消息保存时同步刷新侧栏索引，生成期间也能显示当前消息数。
-    index.messageCount = getEffectiveMessageCount(
-      detail.nodes,
-      detail.rootNodeId
+    Object.assign(
+      index,
+      getSessionMessageSummary(detail.nodes, detail.rootNodeId)
     );
 
     if (isSessionVolatile(index.id)) {

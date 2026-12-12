@@ -30,6 +30,10 @@ import {
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 import { formatRelativeTime } from "@/utils/time";
+import {
+  compareSessionRecency,
+  sessionListTime,
+} from "../../composables/sidebar/sessionNavigation";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import type { FavoriteFolder } from "../../composables/storage/useChatStorageSeparated";
@@ -54,9 +58,7 @@ const selectedFolderKey = ref<"all" | "uncategorized" | string>("all");
 
 const favoriteFolders = computed(() => store.favoriteFolders);
 const favoriteSessions = computed(() =>
-  [...store.favoriteSessions].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-  )
+  [...store.favoriteSessions].sort(compareSessionRecency)
 );
 
 const folderSessionCount = (folderId: string | null) => {
@@ -345,7 +347,7 @@ const onDragEnd = () => {
               <button class="session-main" @click="openSession(session)">
                 <span class="session-name">{{ session.name }}</span>
                 <span class="session-meta">
-                  {{ formatRelativeTime(session.updatedAt) }} ·
+                  {{ formatRelativeTime(sessionListTime(session)) }} ·
                   {{ session.messageCount ?? 0 }} 条
                 </span>
               </button>

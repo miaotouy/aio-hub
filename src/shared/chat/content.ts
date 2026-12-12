@@ -265,6 +265,7 @@ export function normalizeSessionContent(
   // Capture history has its own writer and never participates in editing baselines.
   delete session.contextTrajectory;
   delete session.subAgent;
+  delete session.lastUserMessageAt;
   delete session.repositoryRevision;
   delete (session as unknown as Record<string, unknown>)._persistence;
   delete (session as unknown as Record<string, unknown>)._repositoryRevision;

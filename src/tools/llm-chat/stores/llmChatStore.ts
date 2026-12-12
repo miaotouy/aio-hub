@@ -235,11 +235,32 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     { immediate: true }
   );
 
-  const sessions = computed(() =>
-    Array.from(sessionIndexMap.value.values()).filter(
+  const sessions = computed(() => {
+    const visible = Array.from(sessionIndexMap.value.values()).filter(
       (session) => !isSessionVolatile(session.id)
-    )
-  );
+    );
+    // Busy branches hold submitted messages outside the tree until handoff.
+    if (!backendGenerations.queued.size) return visible;
+    const pending = new Map<string, string>();
+    for (const run of backendGenerations.queued.values()) {
+      for (const { user } of run.pendingBranch?.entries ?? []) {
+        const previous = pending.get(run.sessionId);
+        if (
+          user.timestamp &&
+          (!previous || Date.parse(user.timestamp) > Date.parse(previous))
+        )
+          pending.set(run.sessionId, user.timestamp);
+      }
+    }
+    return visible.map((session) => {
+      const sent = pending.get(session.id);
+      return sent &&
+        (!session.lastUserMessageAt ||
+          Date.parse(sent) > Date.parse(session.lastUserMessageAt))
+        ? { ...session, lastUserMessageAt: sent }
+        : session;
+    });
+  });
 
   const favoriteSessions = computed(() =>
     sessions.value.filter((session) => session.isFavorite)
@@ -967,6 +988,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       logger.debug("已批量同步会话列表索引", { count: sessions.length });
     },
     isCurrentSessionGenerating,
+    isSessionRunning: backendGenerations.isSessionActive,
     currentSessionWaitingApproval,
     currentActivePath,
     currentBranchGenerationNodeId,

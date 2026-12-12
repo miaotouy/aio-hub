@@ -102,7 +102,7 @@
             <div class="agent-column">关联智能体</div>
             <div class="count-column">消息数</div>
             <div class="folder-column">收藏夹</div>
-            <div class="date-column">更新时间</div>
+            <div class="date-column">最近发送</div>
           </div>
 
           <div v-if="filteredSessions.length === 0" class="empty-state">
@@ -242,7 +242,9 @@
                 </div>
                 <div class="date-column">
                   {{
-                    formatDate(filteredSessions[virtualItem.index].updatedAt)
+                    formatDate(
+                      sessionListTime(filteredSessions[virtualItem.index])
+                    )
                   }}
                 </div>
               </div>
@@ -303,7 +305,11 @@
 </template>
 
 <script setup lang="ts">
-import { sessionNavigationTitle } from "../../composables/sidebar/sessionNavigation";
+import {
+  compareSessionRecency,
+  sessionListTime,
+  sessionNavigationTitle,
+} from "../../composables/sidebar/sessionNavigation";
 import { computed, nextTick, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
@@ -408,18 +414,13 @@ const applyFilters = (sessions: ChatSessionIndex[]) =>
       return id === agentFilter.value;
     });
 
-const sortByUpdatedAt = (sessions: ChatSessionIndex[]) =>
-  [...sessions].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-  );
-
 const locallyFilteredSessions = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
   const sessions = llmChatStore.sessions.filter((session) => {
     if (!query) return true;
     return sessionNavigationTitle(session).toLowerCase().includes(query);
   });
-  return sortByUpdatedAt(applyFilters(sessions));
+  return applyFilters(sessions).sort(compareSessionRecency);
 });
 
 const backendSearchSessions = computed(() => {
@@ -430,7 +431,7 @@ const backendSearchSessions = computed(() => {
   const sessions = sessionResults.value
     .map((result) => sessionMap.get(result.id))
     .filter((session): session is ChatSessionIndex => !!session);
-  return applyFilters(sessions);
+  return applyFilters(sessions).sort(compareSessionRecency);
 });
 
 const filteredSessions = computed(() => {

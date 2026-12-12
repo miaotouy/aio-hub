@@ -18,7 +18,8 @@ const session = (
   name: id,
   messageCount: 0,
   createdAt: "2026-11-01T00:00:00Z",
-  updatedAt: `2026-11-0${day}T00:00:00Z`,
+  updatedAt: "2026-11-09T00:00:00Z",
+  lastUserMessageAt: `2026-11-0${day}T00:00:00Z`,
   ...(parentSessionId !== undefined
     ? {
         subAgent: {

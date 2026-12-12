@@ -230,7 +230,7 @@ export class SessionRepository {
       this.database.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_headers(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,index_json TEXT NOT NULL,content_hash TEXT NOT NULL,deleted INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS session_headers_updated_at ON session_headers(json_extract(index_json,'$.updatedAt') DESC) WHERE deleted=0;
+      DROP INDEX IF EXISTS session_headers_updated_at;
       INSERT OR IGNORE INTO session_headers(id,revision,index_json,content_hash,deleted) SELECT id,revision,index_json,content_hash,document_json IS NULL FROM sessions;
       CREATE TABLE IF NOT EXISTS session_body_hashes(id TEXT PRIMARY KEY,body_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_json TEXT NOT NULL);
@@ -257,7 +257,25 @@ export class SessionRepository {
           );
         this.generations.migrateOrderedStreamsNow();
       }
-      this.database.exec("PRAGMA user_version=4;");
+      // Backfill only pre-existing headers. JSON null marks sessions without user messages.
+      this.database.exec(`
+        UPDATE session_headers SET index_json = json_set(index_json, '$.lastUserMessageAt', (
+          SELECT json_extract(n.value, '$.timestamp')
+          FROM sessions s, json_each(s.document_json, '$.nodes') n
+          WHERE s.id = session_headers.id AND json_extract(n.value, '$.role') = 'user'
+            AND json_extract(n.value, '$.parentId') IS NOT NULL
+            AND NOT (coalesce(json_extract(n.value, '$.metadata.isGreeting'), 0)
+                     AND coalesce(json_extract(n.value, '$.metadata.greetingLive'), 0))
+            AND julianday(json_extract(n.value, '$.timestamp')) IS NOT NULL
+          ORDER BY julianday(json_extract(n.value, '$.timestamp')) DESC LIMIT 1
+        )) WHERE deleted = 0 AND json_type(index_json, '$.lastUserMessageAt') IS NULL;
+      `);
+      this.database.exec(`
+        CREATE INDEX IF NOT EXISTS session_headers_sent_at ON session_headers(
+          coalesce(json_extract(index_json,'$.lastUserMessageAt'),json_extract(index_json,'$.createdAt')) DESC, id
+        ) WHERE deleted=0;
+        PRAGMA user_version=4;
+      `);
     });
     if (!this.meta("migrationComplete")) {
       const legacy = await this.readLegacy();
@@ -697,7 +715,7 @@ export class SessionRepository {
       return {
         sessions: this.database
           .prepare(
-            "SELECT index_json FROM session_headers WHERE deleted=0 ORDER BY json_extract(index_json,'$.updatedAt') DESC"
+            "SELECT index_json FROM session_headers WHERE deleted=0 ORDER BY coalesce(json_extract(index_json,'$.lastUserMessageAt'),json_extract(index_json,'$.createdAt')) DESC, id"
           )
           .all()
           .map((row) => {

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { compareSessionRecency } from "../../composables/sidebar/sessionNavigation";
 import { getMessageText } from "../../../../shared/chat/content";
 import { ref, type Ref } from "vue";
 import type { RecoveryState } from "../../../../shared/chat/types/persistence";
@@ -566,10 +567,7 @@ export function createSessionLifecycleManager(
           state.sessionIndexMap.value.values()
         )
           .filter((session) => !deleteIdSet.has(session.id))
-          .sort(
-            (a, b) =>
-              new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-          );
+          .sort(compareSessionRecency);
 
         let nextCurrentSessionId = state.currentSessionId.value;
         if (nextCurrentSessionId && deleteIdSet.has(nextCurrentSessionId)) {
@@ -642,11 +640,7 @@ export function createSessionLifecycleManager(
           }
 
           return (
-            [...remainingSessions].sort(
-              (a, b) =>
-                new Date(b.updatedAt).getTime() -
-                new Date(a.updatedAt).getTime()
-            )[0]?.id || null
+            [...remainingSessions].sort(compareSessionRecency)[0]?.id || null
           );
         };
 
@@ -738,11 +732,7 @@ export function createSessionLifecycleManager(
           !nextMap.has(state.currentSessionId.value)
         ) {
           state.currentSessionId.value =
-            [...nextMap.values()].sort(
-              (a, b) =>
-                new Date(b.updatedAt).getTime() -
-                new Date(a.updatedAt).getTime()
-            )[0]?.id || null;
+            [...nextMap.values()].sort(compareSessionRecency)[0]?.id || null;
         }
 
         logger.info("会话列表索引已刷新", {

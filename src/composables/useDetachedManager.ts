@@ -235,10 +235,15 @@ const useDetachedWindowManager = () => {
     }
   };
 
-  /**
-   * 聚焦现有窗口
-   */
-  const focusWindow = async (label: string): Promise<boolean> => {
+  function findWindowLabel(id: string) {
+    for (const win of detachedWindows.value.values()) {
+      if (win.id === id) return win.label;
+    }
+  }
+
+  /** 按宿主窗口标签或工具 ID 聚焦已有窗口。 */
+  const focusWindow = async (id: string): Promise<boolean> => {
+    const label = detachedWindows.value.has(id) ? id : findWindowLabel(id) ?? id;
     try {
       logger.info("正在聚焦窗口", { label });
       await invoke("focus_window", { label });
@@ -277,25 +282,7 @@ const useDetachedWindowManager = () => {
    * @param id - 工具或组件的 ID
    */
   const closeWindow = async (id: string): Promise<boolean> => {
-    let labelToClose: string | undefined;
-
-    // 通过 ID 查找窗口的 label
-    for (const window of detachedWindows.value.values()) {
-      if (window.id === id) {
-        labelToClose = window.label;
-        break;
-      }
-    }
-
-    // 如果找不到 label，可能是因为状态不同步，或者传入的直接就是 label
-    // 这种情况下，我们直接尝试使用传入的 id 作为 label
-    if (!labelToClose) {
-      logger.warn(
-        `在管理器中未找到 ID 为 '${id}' 的窗口，将尝试直接使用此 ID 作为 label 关闭。`
-      );
-      labelToClose = id;
-    }
-
+    const labelToClose = findWindowLabel(id) ?? id;
     try {
       logger.info("正在关闭窗口", { label: labelToClose, id });
       // 使用新的统一关闭命令
@@ -314,14 +301,7 @@ const useDetachedWindowManager = () => {
    * @param id - 工具或组件的 ID
    * @returns 如果已分离则返回 true
    */
-  const isDetached = (id: string): boolean => {
-    for (const window of detachedWindows.value.values()) {
-      if (window.id === id) {
-        return true;
-      }
-    }
-    return false;
-  };
+  const isDetached = (id: string): boolean => findWindowLabel(id) !== undefined;
 
   /**
    * 按类型获取所有已分离窗口的 ID。

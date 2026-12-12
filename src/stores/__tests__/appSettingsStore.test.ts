@@ -57,3 +57,31 @@ it("allows retry after a failed startup load", async () => {
     load.mockRestore();
   }
 });
+
+it("imports ordered legacy shortcuts once, retaining the source on save failure and respecting an explicit empty selection", async () => {
+  const key = "app-pinned-quick-access";
+  const store = useAppSettingsStore();
+  const saved = JSON.stringify(["/second", "/first", null, "/second"]);
+  const save = vi
+    .spyOn(appSettingsManager, "save")
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockResolvedValue(undefined);
+  try {
+    localStorage.setItem(key, saved);
+    await expect(store.migrateHomeTiles()).rejects.toThrow("disk full");
+    expect(localStorage.getItem(key)).toBe(saved);
+    await store.migrateHomeTiles();
+    expect(store.settings.homeTiles).toEqual([
+      { path: "/second" },
+      { path: "/first" },
+    ]);
+    expect(localStorage.getItem(key)).toBeNull();
+    await store.saveNow({ homeTiles: [] });
+    localStorage.setItem(key, saved);
+    await store.migrateHomeTiles();
+    expect(store.settings.homeTiles).toEqual([]);
+  } finally {
+    save.mockRestore();
+    localStorage.removeItem(key);
+  }
+});

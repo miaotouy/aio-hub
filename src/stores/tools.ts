@@ -25,19 +25,8 @@ const initialTools: ToolConfig[] = [];
 const logger = createModuleLogger("ToolsStore");
 const OPENED_TOOLS_STORAGE_KEY = "app-opened-tools";
 
-/** 主页快捷栏允许固定的最大工具数 */
-export const QUICK_ACCESS_MAX_ITEMS = 6;
-/** 首次使用时展示的推荐快捷工具 */
-export const DEFAULT_PINNED_QUICK_ACCESS_PATHS = [
-  "/llm-chat",
-  "/media-generator",
-  "/smart-ocr",
-] as const;
-
-export type QuickAccessPinResult =
-  "success" | "already-pinned" | "not-found" | "full";
-
 export const useToolsStore = defineStore("tools", () => {
+  const appSettingsStore = useAppSettingsStore();
   // 使用浅拷贝以保留图标的 markRaw 状态
   // lodash-es 的 cloneDeep 会破坏 markRaw
   const tools = ref<ToolConfig[]>(initialTools.map((t) => ({ ...t })));
@@ -49,16 +38,11 @@ export const useToolsStore = defineStore("tools", () => {
   const openedToolPaths = ref<string[]>([]);
   // 最近使用的工具路径列表
   const recentToolPaths = ref<string[]>([]);
-  // 主页快速入口槽（固定快捷方式）。空数组是有效的用户选择。
-  const pinnedQuickAccessPaths = ref<string[]>([]);
-  // 区分“从未配置”与“用户明确清空”，以保留首次推荐工具。
-  const hasPinnedQuickAccessPreference = ref(false);
 
   /**
    * 初始化工具顺序和已打开的工具（从配置文件和缓存加载）
    */
   function initializeOrder() {
-    const appSettingsStore = useAppSettingsStore();
     toolsOrder.value = appSettingsStore.toolsOrder || [];
 
     // 加载已打开的工具标签。仅恢复当前仍已注册的工具，避免旧版本、
@@ -102,21 +86,6 @@ export const useToolsStore = defineStore("tools", () => {
     } catch (e) {
       logger.error("Failed to load recent tools from cache", e);
     }
-
-    // 加载主页快速入口槽
-    try {
-      const saved = localStorage.getItem("app-pinned-quick-access");
-      if (saved !== null) {
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          pinnedQuickAccessPaths.value =
-            normalizePinnedQuickAccessPaths(parsed);
-          hasPinnedQuickAccessPreference.value = true;
-        }
-      }
-    } catch (e) {
-      logger.error("Failed to load pinned quick access from cache", e);
-    }
   }
 
   /**
@@ -124,7 +93,6 @@ export const useToolsStore = defineStore("tools", () => {
    */
   function updateOrder(newOrder: string[]) {
     toolsOrder.value = newOrder;
-    const appSettingsStore = useAppSettingsStore();
     appSettingsStore.update({ toolsOrder: newOrder });
   }
 
@@ -288,118 +256,44 @@ export const useToolsStore = defineStore("tools", () => {
       .filter((t): t is ToolConfig => !!t)
   );
 
-  /** 当前应生效的快捷栏路径：仅在从未设置过时展示推荐项。 */
-  const effectivePinnedQuickAccessPaths = computed<string[]>(() =>
-    hasPinnedQuickAccessPreference.value
-      ? pinnedQuickAccessPaths.value
-      : [...DEFAULT_PINNED_QUICK_ACCESS_PATHS]
+  const homeTiles = computed(() => appSettingsStore.settings.homeTiles ?? []);
+  const pinnedPaths = computed(
+    () => new Set(homeTiles.value.map((tile) => tile.path))
   );
 
-  /**
-   * 获取主页快速入口槽的工具配置列表。
-   * 已不再注册的工具不会显示；路径仍会被保留，方便工具恢复后自动还原。
-   */
-  const pinnedQuickAccessTools = computed<ToolConfig[]>(() =>
-    effectivePinnedQuickAccessPaths.value
-      .map((path) => tools.value.find((tool) => tool.path === path))
-      .filter((tool): tool is ToolConfig => !!tool)
-  );
-
-  function normalizePinnedQuickAccessPaths(paths: unknown[]): string[] {
-    const uniquePaths = new Set<string>();
-    for (const path of paths) {
-      if (typeof path === "string" && !uniquePaths.has(path)) {
-        uniquePaths.add(path);
-      }
-      if (uniquePaths.size === QUICK_ACCESS_MAX_ITEMS) break;
-    }
-    return [...uniquePaths];
-  }
-
-  function getActivePinnedQuickAccessPaths(): string[] {
-    return [...effectivePinnedQuickAccessPaths.value];
-  }
-
-  function persistPinnedQuickAccessPaths(): void {
-    try {
-      localStorage.setItem(
-        "app-pinned-quick-access",
-        JSON.stringify(pinnedQuickAccessPaths.value)
-      );
-    } catch (e) {
-      logger.error("Failed to save pinned quick access to cache", e);
+  function toggleHomeTile(path: string) {
+    if (pinnedPaths.value.has(path)) {
+      appSettingsStore.update({
+        homeTiles: homeTiles.value.filter((tile) => tile.path !== path),
+      });
+    } else if (tools.value.some((tool) => tool.path === path)) {
+      appSettingsStore.update({ homeTiles: [...homeTiles.value, { path }] });
     }
   }
 
-  /** 更新主页快速入口槽，并将此次修改标记为用户偏好。 */
-  function updatePinnedQuickAccess(paths: string[]): void {
-    pinnedQuickAccessPaths.value = normalizePinnedQuickAccessPaths(paths);
-    hasPinnedQuickAccessPreference.value = true;
-    persistPinnedQuickAccessPaths();
+  function resizeHomeTile(path: string) {
+    appSettingsStore.update({
+      homeTiles: homeTiles.value.map((tile) => {
+        if (tile.path !== path) return tile;
+        return tile.size === "wide"
+          ? { path }
+          : { path, size: "wide" as const };
+      }),
+    });
   }
 
-  /** 将一个工具固定到快捷栏末尾。 */
-  function pinQuickAccess(toolPath: string): QuickAccessPinResult {
-    if (!tools.value.some((tool) => tool.path === toolPath)) {
-      return "not-found";
-    }
-
-    const paths = getActivePinnedQuickAccessPaths();
-    if (paths.includes(toolPath)) return "already-pinned";
-
-    // 未注册的旧工具不应占用当前可用快捷栏容量；用户下一次修改时顺带清理它们。
-    const registeredPaths = paths.filter((path) =>
-      tools.value.some((tool) => tool.path === path)
-    );
-    if (registeredPaths.length >= QUICK_ACCESS_MAX_ITEMS) return "full";
-
-    updatePinnedQuickAccess([...registeredPaths, toolPath]);
-    return "success";
-  }
-
-  /** 从快捷栏中移除工具；移除最后一项后仍会持久化空数组。 */
-  function unpinQuickAccess(toolPath: string): boolean {
-    const paths = getActivePinnedQuickAccessPaths();
-    if (!paths.includes(toolPath)) return false;
-
-    updatePinnedQuickAccess(paths.filter((path) => path !== toolPath));
-    return true;
-  }
-
-  /** 按传入顺序重排已固定工具；未包含的既有路径保持在末尾。 */
-  function reorderPinnedQuickAccess(paths: string[]): void {
-    const currentPaths = getActivePinnedQuickAccessPaths();
-    const requestedPaths = normalizePinnedQuickAccessPaths(paths).filter(
-      (path) => currentPaths.includes(path)
-    );
-    const missingPaths = currentPaths.filter(
-      (path) => !requestedPaths.includes(path)
-    );
-    updatePinnedQuickAccess([...requestedPaths, ...missingPaths]);
-  }
-
-  /** 用新工具替换一个既有快捷工具，并保留被替换工具的原始位置。 */
-  function replacePinnedQuickAccess(
-    replacedPath: string,
-    replacementPath: string
-  ): QuickAccessPinResult {
-    if (!tools.value.some((tool) => tool.path === replacementPath)) {
-      return "not-found";
-    }
-
-    const paths = getActivePinnedQuickAccessPaths();
-    const replaceIndex = paths.indexOf(replacedPath);
-    if (replaceIndex === -1) return "not-found";
-    if (paths.includes(replacementPath)) return "already-pinned";
-
-    paths.splice(replaceIndex, 1, replacementPath);
-    updatePinnedQuickAccess(paths);
-    return "success";
-  }
-
-  /** 恢复首次使用时的推荐快捷工具。 */
-  function restoreDefaultPinnedQuickAccess(): void {
-    updatePinnedQuickAccess([...DEFAULT_PINNED_QUICK_ACCESS_PATHS]);
+  /** 只改传入路径占用的槽位，保留隐藏工具和暂时离线的插件及其尺寸。 */
+  function reorderHomeTiles(paths: string[]) {
+    const byPath = new Map(homeTiles.value.map((tile) => [tile.path, tile]));
+    const moved = new Set(paths);
+    if (moved.size !== paths.length || paths.some((path) => !byPath.has(path)))
+      return;
+    let index = 0;
+    appSettingsStore.update({
+      homeTiles: homeTiles.value.map((tile) =>
+        moved.has(tile.path) ? byPath.get(paths[index++])! : tile
+      ),
+    });
   }
 
   return {
@@ -409,10 +303,8 @@ export const useToolsStore = defineStore("tools", () => {
     openedToolPaths,
     recentToolPaths,
     recentTools,
-    pinnedQuickAccessPaths,
-    hasPinnedQuickAccessPreference,
-    effectivePinnedQuickAccessPaths,
-    pinnedQuickAccessTools,
+    homeTiles,
+    pinnedPaths,
     isReady,
     setReady,
     initializeOrder,
@@ -424,11 +316,8 @@ export const useToolsStore = defineStore("tools", () => {
     clearOpenedTools,
     setOpenedToolPaths,
     addRecentTool,
-    updatePinnedQuickAccess,
-    pinQuickAccess,
-    unpinQuickAccess,
-    reorderPinnedQuickAccess,
-    replacePinnedQuickAccess,
-    restoreDefaultPinnedQuickAccess,
+    toggleHomeTile,
+    resizeHomeTile,
+    reorderHomeTiles,
   };
 });

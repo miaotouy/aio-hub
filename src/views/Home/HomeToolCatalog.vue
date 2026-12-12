@@ -11,7 +11,7 @@
 <template>
   <div class="content-section" :class="[`content-style-${cardStyle}`]">
     <div :class="['portal-layout', `layout-${categoryLayout}`]">
-      <div v-if="categories.length > 1" class="category-sidebar">
+      <div v-show="!query && categories.length > 1" class="category-sidebar">
         <button
           v-for="category in categories"
           :key="category"
@@ -24,50 +24,37 @@
         </button>
       </div>
 
-      <div class="tool-grid-container">
+      <div ref="grid" class="tool-grid-container">
         <div
           v-if="filteredTools.length > 0"
           :class="['tool-grid', `grid-${cardStyle}`]"
         >
-          <el-dropdown
+          <HomeToolMenu
             v-for="tool in filteredTools"
             :key="tool.path"
             class="tool-card-context-menu"
-            trigger="contextmenu"
-            @command="
-              (command: string) => handleToolContextCommand(command, tool.path)
-            "
+            :detached="isDetached(tool.path)"
+            @command="(command: string) => emit('toolCommand', command, tool)"
           >
             <div :class="['tool-card-wrapper', `wrapper-${cardStyle}`]">
               <component
-                :is="
-                  isDetached(getToolIdFromPath(tool.path))
-                    ? 'div'
-                    : 'router-link'
-                "
-                :to="
-                  isDetached(getToolIdFromPath(tool.path))
-                    ? undefined
-                    : tool.path
-                "
+                :is="isDetached(tool.path) ? 'div' : 'router-link'"
+                :to="isDetached(tool.path) ? undefined : tool.path"
                 :class="[
                   'tool-card',
                   `card-${cardStyle}`,
                   {
-                    'tool-card-detached': isDetached(
-                      getToolIdFromPath(tool.path)
-                    ),
+                    'tool-card-detached': isDetached(tool.path),
                   },
                 ]"
                 @click="emit('toolClick', tool.path)"
               >
                 <el-dropdown
-                  v-if="isDetached(getToolIdFromPath(tool.path))"
+                  v-if="isDetached(tool.path)"
                   class="detached-badge-dropdown"
                   trigger="hover"
                   @command="
-                    (command: string) =>
-                      emit('detachedCommand', command, tool.path)
+                    (command: string) => emit('toolCommand', command, tool)
                   "
                 >
                   <div class="detached-badge" @click.stop>
@@ -95,24 +82,24 @@
                 :class="{ 'tool-pin-action-active': isToolPinned(tool.path) }"
                 type="button"
                 :title="getPinActionLabel(tool.path)"
-                :aria-label="getPinActionLabel(tool.path)"
+                :aria-label="`${getPinActionLabel(tool.path)} · ${tool.name}`"
+                :aria-pressed="isToolPinned(tool.path)"
                 @click.stop="emit('togglePin', tool.path)"
               >
-                <el-icon>
-                  <i-ep-star-filled v-if="isToolPinned(tool.path)" />
-                  <i-ep-star v-else />
-                </el-icon>
+                <Pin
+                  v-if="isToolPinned(tool.path)"
+                  :size="16"
+                  fill="currentColor"
+                />
+                <Plus v-else :size="18" />
               </button>
             </div>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="toggle-pin">
-                  {{ getPinActionLabel(tool.path) }}
-                </el-dropdown-item>
-                <el-dropdown-item command="manage">管理快捷栏</el-dropdown-item>
-              </el-dropdown-menu>
+            <template #actions>
+              <el-dropdown-item command="toggle-pin">
+                {{ getPinActionLabel(tool.path) }}
+              </el-dropdown-item>
             </template>
-          </el-dropdown>
+          </HomeToolMenu>
         </div>
 
         <div v-else class="empty-state">
@@ -134,7 +121,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch, nextTick, onActivated } from "vue";
+import { Pin, Plus } from "lucide-vue-next";
+import HomeToolMenu from "./HomeToolMenu.vue";
 import type { ToolConfig } from "@/presentation/tools";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 
@@ -148,19 +137,15 @@ const cardStyle = computed(() => settings.value.homeCardStyle ?? "classic");
 
 const props = defineProps<{
   tools: ToolConfig[];
-  allTools: ToolConfig[];
   searchText: string;
-  getToolIdFromPath: (path: string) => string;
-  getPinActionLabel: (path: string) => string;
-  isDetached: (toolId: string) => boolean;
+  isDetached: (path: string) => boolean;
   isToolPinned: (path: string) => boolean;
 }>();
 
 const emit = defineEmits<{
   toolClick: [path: string];
   togglePin: [path: string];
-  openManager: [];
-  detachedCommand: [command: string, path: string];
+  toolCommand: [command: string, tool: ToolConfig];
   goSettings: [];
 }>();
 
@@ -168,7 +153,7 @@ const selectedCategory = ref("全部");
 
 const categories = computed(() => {
   const categories = new Set<string>(["全部"]);
-  props.allTools.forEach((tool) => {
+  props.tools.forEach((tool) => {
     if (!tool.category) return;
     if (Array.isArray(tool.category)) {
       tool.category.forEach((category) => categories.add(category));
@@ -179,45 +164,54 @@ const categories = computed(() => {
   return [...categories];
 });
 
+const grid = ref<HTMLElement>();
+const query = computed(() => props.searchText.trim().toLowerCase());
+let categoryScroll = 0;
+onActivated(() => {
+  selectedCategory.value = "全部";
+  categoryScroll = 0;
+  if (grid.value) grid.value.scrollTop = 0;
+});
+watch(query, async (value, old) => {
+  if (!old && grid.value) categoryScroll = grid.value.scrollTop;
+  await nextTick();
+  if (grid.value) grid.value.scrollTop = value ? 0 : categoryScroll;
+});
+watch(selectedCategory, () => {
+  if (grid.value) grid.value.scrollTop = 0;
+});
+
+function belongsTo(tool: ToolConfig, category: string) {
+  return (
+    category === "全部" ||
+    (Array.isArray(tool.category)
+      ? tool.category.includes(category)
+      : tool.category === category)
+  );
+}
 const filteredTools = computed(() => {
-  let result = [...props.tools];
-
-  if (selectedCategory.value !== "全部") {
-    result = result.filter((tool) =>
-      Array.isArray(tool.category)
-        ? tool.category.includes(selectedCategory.value)
-        : tool.category === selectedCategory.value
+  const search = query.value;
+  if (!search)
+    return props.tools.filter((tool) =>
+      belongsTo(tool, selectedCategory.value)
     );
-  }
-
-  if (props.searchText.trim()) {
-    const search = props.searchText.toLowerCase();
-    result = result.filter(
+  return props.tools
+    .filter(
       (tool) =>
         tool.name.toLowerCase().includes(search) ||
         tool.description?.toLowerCase().includes(search)
+    )
+    .sort(
+      (a, b) =>
+        Number(props.isToolPinned(b.path)) - Number(props.isToolPinned(a.path))
     );
-  }
-
-  return result;
 });
 
-function getCategoryCount(category: string): number {
-  if (category === "全部") return props.tools.length;
-
-  return props.tools.filter((tool) =>
-    Array.isArray(tool.category)
-      ? tool.category.includes(category)
-      : tool.category === category
-  ).length;
+function getCategoryCount(category: string) {
+  return props.tools.filter((tool) => belongsTo(tool, category)).length;
 }
-
-function handleToolContextCommand(command: string, toolPath: string): void {
-  if (command === "toggle-pin") {
-    emit("togglePin", toolPath);
-  } else if (command === "manage") {
-    emit("openManager");
-  }
+function getPinActionLabel(path: string) {
+  return props.isToolPinned(path) ? "从首页移除" : "固定到首页";
 }
 </script>
 
@@ -454,7 +448,7 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 
 /* 紧凑样式 */
 .tool-card.card-compact {
-  padding: 14px 16px;
+  padding: 14px 36px 14px 12px;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
@@ -479,7 +473,7 @@ function handleToolContextCommand(command: string, toolPath: string): void {
 
 /* 列表样式 */
 .tool-card.card-list {
-  padding: 16px 24px;
+  padding: 16px 60px 16px 24px;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
@@ -644,60 +638,46 @@ function handleToolContextCommand(command: string, toolPath: string): void {
   height: 30px;
   padding: 0;
   border: none;
-  /* 去掉边框 */
   background: transparent;
-  /* 去掉背景 */
   color: var(--text-color-light);
   cursor: pointer;
+  border-radius: 8px;
+  top: 8px;
+  right: 8px;
   transition:
-    opacity 0.2s ease,
-    transform 0.2s ease,
-    color 0.2s ease;
+    color 0.2s,
+    background 0.2s,
+    opacity 0.15s;
 }
-
-/* 非列表模式下的固定按钮 */
-.wrapper-classic .tool-pin-action,
+@media (hover: hover) {
+  .tool-card-wrapper:not(:hover, :focus-within)
+    .tool-pin-action:not(.tool-pin-action-active) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .wrapper-compact .tool-pin-action,
-.wrapper-large .tool-pin-action {
-  top: 10px;
-  right: 10px;
-  /* 移到右侧 */
-  opacity: 0;
-  transform: translateY(2px);
-}
-
-.tool-card-wrapper:hover .tool-pin-action,
-.tool-card-wrapper:focus-within .tool-pin-action {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-/* 列表模式下的固定按钮 */
 .wrapper-list .tool-pin-action {
-  right: 20px;
-  /* 靠右对齐 */
   top: 50%;
   transform: translateY(-50%);
-  opacity: 0.4;
-  /* 列表模式下默认半透明常驻，更易触达 */
 }
-
-.wrapper-list:hover .tool-pin-action,
-.wrapper-list:focus-within .tool-pin-action {
-  opacity: 1;
+.wrapper-compact .tool-pin-action {
+  right: 3px;
 }
-
+.wrapper-list .tool-pin-action {
+  right: 16px;
+}
+.tool-pin-action-active,
 .tool-pin-action:hover,
-.tool-pin-action:focus-visible,
-.tool-pin-action-active {
+.tool-pin-action:focus-visible {
   color: var(--primary-color);
-  outline: none;
-  opacity: 1 !important;
 }
-
-.tool-pin-action .el-icon {
-  margin: 0;
-  color: inherit;
+.tool-pin-action:hover,
+.tool-pin-action:focus-visible {
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+}
+.card-list.tool-card-detached {
+  padding-right: 94px;
 }
 
 /* --- 分离状态样式自适应 --- */

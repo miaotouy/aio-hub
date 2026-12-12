@@ -93,6 +93,11 @@ export const useAppInitStore = defineStore("appInit", () => {
       setProgress(10, "加载应用设置...");
       const appSettingsStore = useAppSettingsStore();
       const settings = await appSettingsStore.load();
+      try {
+        await appSettingsStore.migrateHomeTiles();
+      } catch (error) {
+        logger.error("迁移首页快捷栏失败", error);
+      }
       applyPersistedCssOverrides(settings.cssOverride);
 
       // 1.5 初始化应用上下文（缓存应用名称、版本号等，供请求头模板变量使用）

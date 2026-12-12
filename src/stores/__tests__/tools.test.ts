@@ -4,13 +4,11 @@
 
 import { defineComponent, markRaw } from "vue";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
 import type { ToolConfig } from "@/presentation/tools";
-import {
-  DEFAULT_PINNED_QUICK_ACCESS_PATHS,
-  QUICK_ACCESS_MAX_ITEMS,
-  useToolsStore,
-} from "../tools";
+import { useToolsStore } from "../tools";
+import { useAppSettingsStore } from "../appSettingsStore";
+import { appSettingsManager } from "@/utils/appSettings";
 
 const TestIcon = markRaw(defineComponent({ template: "<span />" }));
 const TestComponent = () => Promise.resolve(TestIcon);
@@ -25,104 +23,41 @@ function createTool(index: number): ToolConfig {
   };
 }
 
-function createDefaultTools(): ToolConfig[] {
-  return DEFAULT_PINNED_QUICK_ACCESS_PATHS.map((path, index) => ({
-    ...createTool(index + 1),
-    path,
-  }));
-}
-
 describe("tools store", () => {
   beforeEach(() => {
     localStorage.clear();
     setActivePinia(createPinia());
+    vi.useFakeTimers();
+    vi.spyOn(appSettingsManager, "save").mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it("shows recommendations only before the user saves a preference, and preserves an explicit empty list", () => {
+  it("persists more than six tiles and keeps missing tools in their slots across reordering and reload", async () => {
     const store = useToolsStore();
-    store.tools.push(...createDefaultTools());
-    store.initializeOrder();
-
-    expect(store.pinnedQuickAccessTools.map((tool) => tool.path)).toEqual(
-      DEFAULT_PINNED_QUICK_ACCESS_PATHS
-    );
-    expect(store.hasPinnedQuickAccessPreference).toBe(false);
-
-    store.updatePinnedQuickAccess([]);
-
-    expect(store.pinnedQuickAccessTools).toEqual([]);
-    expect(store.hasPinnedQuickAccessPreference).toBe(true);
-    expect(localStorage.getItem("app-pinned-quick-access")).toBe("[]");
-  });
-
-  it("pins, deduplicates, enforces the capacity, and replaces in place", () => {
-    const store = useToolsStore();
-    const tools = Array.from({ length: 7 }, (_, index) =>
-      createTool(index + 1)
-    );
+    const tools = Array.from({ length: 8 }, (_, i) => createTool(i + 1));
     store.tools.push(...tools);
-    store.updatePinnedQuickAccess([]);
-
-    for (const tool of tools.slice(0, QUICK_ACCESS_MAX_ITEMS)) {
-      expect(store.pinQuickAccess(tool.path)).toBe("success");
-    }
-    expect(store.pinQuickAccess(tools[0].path)).toBe("already-pinned");
-    expect(store.pinQuickAccess(tools[6].path)).toBe("full");
-
-    expect(store.replacePinnedQuickAccess(tools[2].path, tools[6].path)).toBe(
-      "success"
-    );
-    expect(store.effectivePinnedQuickAccessPaths).toEqual([
-      tools[0].path,
-      tools[1].path,
-      tools[6].path,
-      tools[3].path,
-      tools[4].path,
-      tools[5].path,
+    for (const tool of tools.slice(0, 7)) store.toggleHomeTile(tool.path);
+    store.resizeHomeTile("/tool-1");
+    store.removeTool("/tool-2");
+    store.toggleHomeTile("/tool-8");
+    store.reorderHomeTiles(["/tool-3", "/tool-1"]);
+    await vi.runAllTimersAsync();
+    const saved = vi.mocked(appSettingsManager.save).mock.lastCall![0];
+    setActivePinia(createPinia());
+    vi.spyOn(appSettingsManager, "load").mockResolvedValueOnce(saved);
+    await useAppSettingsStore().load();
+    const restored = useToolsStore();
+    restored.tools.push(...tools);
+    expect(restored.homeTiles).toEqual([
+      { path: "/tool-3" },
+      { path: "/tool-2" },
+      { path: "/tool-1", size: "wide" },
+      ...tools.slice(3).map(({ path }) => ({ path })),
     ]);
-  });
-
-  it("reorders known paths while preserving omitted entries and keeps unavailable tools recoverable", () => {
-    const store = useToolsStore();
-    const tools = Array.from({ length: 3 }, (_, index) =>
-      createTool(index + 1)
-    );
-    store.tools.push(...tools);
-    store.updatePinnedQuickAccess(tools.map((tool) => tool.path));
-
-    store.reorderPinnedQuickAccess([tools[2].path, tools[0].path]);
-    expect(store.effectivePinnedQuickAccessPaths).toEqual([
-      tools[2].path,
-      tools[0].path,
-      tools[1].path,
-    ]);
-
-    store.tools.splice(1, 1);
-    expect(store.pinnedQuickAccessTools.map((tool) => tool.path)).toEqual([
-      tools[2].path,
-      tools[0].path,
-    ]);
-    expect(store.effectivePinnedQuickAccessPaths).toContain(tools[1].path);
-
-    store.tools.push(tools[1]);
-    expect(store.pinnedQuickAccessTools.map((tool) => tool.path)).toEqual([
-      tools[2].path,
-      tools[0].path,
-      tools[1].path,
-    ]);
-  });
-
-  it("restores the recommended shortcuts as an explicit user preference", () => {
-    const store = useToolsStore();
-    store.tools.push(...createDefaultTools(), createTool(4));
-    store.updatePinnedQuickAccess(["/tool-4"]);
-
-    store.restoreDefaultPinnedQuickAccess();
-
-    expect(store.effectivePinnedQuickAccessPaths).toEqual(
-      DEFAULT_PINNED_QUICK_ACCESS_PATHS
-    );
-    expect(store.hasPinnedQuickAccessPreference).toBe(true);
   });
 
   it("restores only registered opened tools and compacts stale cached records", () => {

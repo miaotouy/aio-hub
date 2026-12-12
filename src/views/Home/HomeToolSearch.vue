@@ -10,56 +10,81 @@
 
 <template>
   <div class="search-bar">
+    <Search :size="18" aria-hidden="true" />
     <input
+      ref="input"
+      aria-label="搜索全部工具"
       v-model="searchText"
       type="text"
-      placeholder="搜索工具..."
+      placeholder="搜索全部工具"
       class="search-input"
     />
+    <button
+      v-if="searchText"
+      type="button"
+      aria-label="清空搜索"
+      @click="clear"
+    >
+      <X :size="16" />
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-
-const props = defineProps<{
-  modelValue: string;
-}>();
-
-const emit = defineEmits<{
-  "update:modelValue": [value: string];
-}>();
-
-const searchText = computed({
-  get: () => props.modelValue,
-  set: (value: string) => emit("update:modelValue", value),
-});
+import { ref } from "vue";
+import { Search, X } from "lucide-vue-next";
+const searchText = defineModel<string>({ required: true });
+const input = ref<HTMLInputElement>();
+function clear() {
+  searchText.value = "";
+  input.value?.focus();
+}
 </script>
 
 <style scoped>
 .search-bar {
-  width: 100%;
-  max-width: 1200px;
-  margin-bottom: 10px;
-  padding: 0 10px;
-  box-sizing: border-box;
-}
-
-.search-input {
-  width: 100%;
-  max-width: 600px;
-  padding: 0.6rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 600px);
+  margin: 0 auto;
+  padding: 0 16px;
+  height: 46px;
   background: var(--input-bg);
   color: var(--text-color);
   border: var(--border-width) solid var(--border-color);
   backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px;
+  border-radius: 14px;
   font-size: 0.95rem;
   box-sizing: border-box;
   transition: all 0.2s;
 }
 
-.search-input:focus {
+.search-bar > svg {
+  color: var(--text-color-light);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.search-bar button {
+  display: grid;
+  place-items: center;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 5px;
+  cursor: pointer;
+}
+.search-bar button:hover {
+  color: var(--primary-color);
+}
+.search-bar:focus-within {
   outline: none;
   border-color: var(--primary-color);
   box-shadow: 0 0 0 3px rgba(var(--primary-color-rgb), 0.1);

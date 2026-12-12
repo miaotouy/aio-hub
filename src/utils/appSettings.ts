@@ -65,6 +65,12 @@ export type HomeCategoryLayout = "left" | "right" | "top" | "bottom";
 // 工具卡片呈现风格：经典（大卡片）、紧凑（高密度）、精致（视觉强化）、列表（通栏行）
 export type HomeCardStyle = "classic" | "compact" | "large" | "list";
 
+export type HomeCatalogMode = "entry" | "preview" | "expanded";
+export interface HomeTile {
+  path: string;
+  size?: "wide";
+}
+
 // 窗口特效类型（根据不同操作系统支持）
 export type WindowEffect = "none" | "blur" | "acrylic" | "mica" | "vibrancy";
 
@@ -157,7 +163,8 @@ export interface AppSettings {
   showTrayIcon?: boolean; // 是否显示托盘图标（需要重启）
   minimizeToTray?: boolean; // 关闭时是否最小化到托盘（实时生效）
   autoAdjustWindowPosition?: boolean; // 新增：是否自动调整窗口位置
-  showQuickAccess?: boolean; // 是否显示首页快捷栏区域
+  homeTiles?: HomeTile[]; // 缺失时允许从旧快捷栏迁移，空数组表示已清空
+  homeCatalogMode?: HomeCatalogMode;
   showHomeDoodle?: boolean; // 是否显示首页 Doodle 容器
   enableFancyDoodle?: boolean; // 是否启用花哨样式的 Doodle 标题
   disableTauriDragDropHandler?: boolean; // true 表示使用 H5 原生拖放兼容模式；false 表示路径优先模式
@@ -321,7 +328,7 @@ export const defaultAppSettings: AppSettings = {
   showTrayIcon: true, // 默认显示托盘图标
   minimizeToTray: true, // 默认最小化到托盘
   autoAdjustWindowPosition: true, // 默认开启
-  showQuickAccess: true, // 默认显示首页快捷栏
+  homeCatalogMode: "entry",
   showHomeDoodle: true, // 默认显示首页 Doodle 容器
   enableFancyDoodle: false, // 默认关闭花哨样式的 Doodle 标题
   disableTauriDragDropHandler: false, // 默认使用 Tauri 路径优先拖放

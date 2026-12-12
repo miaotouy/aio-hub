@@ -75,6 +75,24 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
     if (updates) settings.value = { ...settings.value, ...updates };
   }
 
+  /** 仅主窗口在加载设置后迁移。写入失败时保留旧记录供下次启动重试。 */
+  async function migrateHomeTiles(): Promise<void> {
+    if (settings.value.homeTiles !== undefined) return;
+    const key = "app-pinned-quick-access";
+    const saved = localStorage.getItem(key);
+    if (saved === null) return;
+    const paths: unknown = JSON.parse(saved);
+    if (!Array.isArray(paths)) return;
+    const unique = new Set(
+      paths.filter(
+        (path): path is string =>
+          typeof path === "string" && path.startsWith("/") && path.length > 1
+      )
+    );
+    await saveNow({ homeTiles: [...unique].map((path) => ({ path })) });
+    localStorage.removeItem(key);
+  }
+
   /**
    * 重置所有设置为默认值
    */
@@ -153,6 +171,7 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
     load,
     update,
     saveNow,
+    migrateHomeTiles,
     reset,
     appearance,
     environment,

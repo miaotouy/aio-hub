@@ -2,15 +2,17 @@
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 
-import { defineComponent, markRaw } from "vue";
-import { mount } from "@vue/test-utils";
+import { defineComponent, markRaw, nextTick, ref } from "vue";
+import { mount, enableAutoUnmount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolConfig } from "@/presentation/tools";
 import { useToolsStore } from "@/stores/tools";
+import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import HomePage from "../HomePage.vue";
 
-const { messages } = vi.hoisted(() => ({
+const { messages, detachByClick } = vi.hoisted(() => ({
+  detachByClick: vi.fn(),
   messages: {
     error: vi.fn(),
     info: vi.fn(),
@@ -35,6 +37,8 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+vi.mock("@/composables/useDetachable", () => ({ detachByClick }));
+
 vi.mock("@/composables/useDetachedManager", () => ({
   useDetachedManager: () => ({
     closeWindow: vi.fn(),
@@ -58,6 +62,7 @@ function createTool(index: number): ToolConfig {
     icon: TestIcon,
     component: TestComponent,
     description: `工具 ${index} 描述`,
+    category: index <= 3 ? "A" : "B",
     version: "1.0.0",
   };
 }
@@ -77,128 +82,124 @@ const DropdownStub = defineComponent({
   template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
 });
 
-const PopoverStub = defineComponent({
-  name: "ElPopover",
-  props: { visible: Boolean },
-  emits: ["update:visible"],
-  template: `
-    <div>
-      <div class="popover-reference" @click="$emit('update:visible', true)">
-        <slot name="reference" />
-      </div>
-      <slot />
-    </div>
-  `,
-});
-
-function mountHomePage() {
+enableAutoUnmount(afterEach);
+function mountHomePage(paths: string[] = []) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const store = useToolsStore(pinia);
-  store.initializeOrder();
+  const settings = useAppSettingsStore(pinia);
+  settings.settings.homeTiles = paths.map((path) => ({ path }));
   store.tools.push(
     ...Array.from({ length: 7 }, (_, index) => createTool(index + 1))
   );
-
-  const wrapper = mount(HomePage, {
+  const active = ref(true);
+  const host = defineComponent({
+    components: { HomePage },
+    setup: () => ({ active }),
+    template: '<KeepAlive><HomePage v-if="active" /></KeepAlive>',
+  });
+  const wrapper = mount(host, {
     global: {
       plugins: [pinia],
       stubs: {
+        HomeDoodle: true,
+        HomeOptions: true,
         RouterLink: { template: "<a><slot /></a>" },
         VueDraggableNext: DraggableStub,
-        ElButton: { template: "<button><slot /></button>" },
-        ElDialog: {
-          template: `<div class="dialog-stub"><slot /><slot name="footer" /></div>`,
-        },
+        ElButton: true,
         ElDropdown: DropdownStub,
-        ElDropdownItem: { template: "<button><slot /></button>" },
-        ElDropdownMenu: { template: "<div><slot /></div>" },
-        ElIcon: { template: "<i><slot /></i>" },
-        ElOption: true,
-        ElPopover: PopoverStub,
-        ElRadio: { template: "<label><slot /></label>" },
-        ElRadioGroup: { template: "<div><slot /></div>" },
-        ElSelect: { template: "<div><slot /></div>" },
+        ElDropdownItem: true,
+        ElDropdownMenu: true,
       },
     },
   });
-
-  return { store, wrapper };
+  return { store, settings, wrapper, active };
 }
 
-describe("HomePage quick access interactions", () => {
+describe("首页磁贴", () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.clearAllMocks();
+    vi.useFakeTimers();
   });
-
-  it("pins through the card context menu and unpins through the visible quick action", async () => {
-    const { store, wrapper } = mountHomePage();
-    const dropdowns = wrapper.findAllComponents(DropdownStub);
-    const pinButtons = wrapper.findAll(".tool-pin-action");
-
-    dropdowns[0].vm.$emit("command", "toggle-pin");
-    await wrapper.vm.$nextTick();
-    expect(store.effectivePinnedQuickAccessPaths).toContain("/tool-1");
-    expect(messages.success).toHaveBeenCalledWith("已固定到快捷栏");
-
-    await pinButtons[0].trigger("click");
-    expect(store.effectivePinnedQuickAccessPaths).not.toContain("/tool-1");
-    expect(messages.success).toHaveBeenLastCalledWith("已从快捷栏移除");
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
-
-  it("persists a top shortcut reorder after dragging", async () => {
-    localStorage.setItem(
-      "app-pinned-quick-access",
-      JSON.stringify(["/tool-1", "/tool-2"])
-    );
-    const { store, wrapper } = mountHomePage();
-    const topDraggable = wrapper
-      .findAllComponents(DraggableStub)
-      .find((component) => component.props("modelValue").length === 2);
-
-    expect(topDraggable).toBeDefined();
-    expect(wrapper.findAll(".quick-card")).toHaveLength(3);
-    await wrapper.find(".quick-card-manage").trigger("click");
-    await wrapper.vm.$nextTick();
-    expect(wrapper.findAll(".quick-manage-item")).toHaveLength(2);
-    const reorderedTools = [
-      ...(topDraggable!.props("modelValue") as ToolConfig[]),
-    ].reverse();
-    topDraggable!.vm.$emit("update:modelValue", reorderedTools);
-    await wrapper.vm.$nextTick();
-    topDraggable!.vm.$emit("end");
-    await wrapper.vm.$nextTick();
-
-    expect(store.effectivePinnedQuickAccessPaths).toEqual([
-      "/tool-2",
-      "/tool-1",
-    ]);
-  });
-
-  it("opens the replacement flow when the shortcut bar is full", async () => {
-    const { store, wrapper } = mountHomePage();
-    store.updatePinnedQuickAccess([
-      "/tool-1",
-      "/tool-2",
-      "/tool-3",
-      "/tool-4",
-      "/tool-5",
-      "/tool-6",
-    ]);
-    await wrapper.vm.$nextTick();
-
+  it("keeps the directory open for consecutive pins, then shows tiles when returning from another page", async () => {
+    const { store, wrapper, active } = mountHomePage();
+    wrapper
+      .findAllComponents(DropdownStub)[0]
+      .vm.$emit("command", "toggle-pin");
+    await nextTick();
     await wrapper.findAll(".tool-pin-action")[6].trigger("click");
-
-    expect(wrapper.find(".dialog-stub").exists()).toBe(true);
-    expect(wrapper.text()).toContain("将“工具 7”固定到快捷栏");
+    expect(store.homeTiles).toEqual([{ path: "/tool-1" }, { path: "/tool-7" }]);
+    active.value = false;
+    await nextTick();
+    active.value = true;
+    await nextTick();
+    expect(
+      wrapper.findAll(".tile-launch").map((el) => el.attributes("title"))
+    ).toEqual(["工具 1", "工具 7"]);
+    await wrapper.find(".home-toolbar button").trigger("click");
+    await wrapper
+      .get('.home-tile:last-child button[title="从首页移除"]')
+      .trigger("click");
+    await wrapper
+      .get('.home-tile:last-child button[title="从首页移除"]')
+      .trigger("click");
+    expect(wrapper.findAll(".tool-pin-action")).toHaveLength(7);
   });
 
-  it("exposes management controls without consuming a shortcut slot", () => {
-    const { wrapper } = mountHomePage();
+  it("only closes the main tab after the new window opens and keeps the tile pinned", async () => {
+    const { store, wrapper } = mountHomePage(["/tool-1"]);
+    store.openTool("/tool-1");
+    detachByClick.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const tile = wrapper.getComponent(DropdownStub);
+    tile.vm.$emit("command", "detach");
+    await nextTick();
+    expect(store.openedToolPaths).toEqual(["/tool-1"]);
 
-    expect(wrapper.find(".quick-card-manage").exists()).toBe(true);
-    expect(wrapper.text()).toContain("快捷栏管理");
-    expect(wrapper.text()).toContain("恢复推荐");
+    await wrapper.get(".search-input").setValue("工具 1");
+    wrapper.getComponent(DropdownStub).vm.$emit("command", "detach");
+    await nextTick();
+    expect(store.openedToolPaths).toEqual([]);
+    expect(store.recentToolPaths[0]).toBe("/tool-1");
+    expect(store.homeTiles).toEqual([{ path: "/tool-1" }]);
+  });
+
+  it("searches across categories with pinned matches first and restores the previous category on Escape", async () => {
+    const { wrapper } = mountHomePage(["/tool-7"]);
+    await wrapper.find(".catalog-divider button").trigger("click");
+    await wrapper.findAll(".sidebar-item")[1].trigger("click");
+    expect(wrapper.findAll(".tool-card")).toHaveLength(3);
+    await wrapper.find(".search-input").setValue("工具");
+    expect(wrapper.findAll(".tool-card")).toHaveLength(7);
+    expect(wrapper.find(".tool-name").text()).toBe("工具 7");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    expect(wrapper.findAll(".tool-card")).toHaveLength(3);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    expect(wrapper.findAll(".tile-launch")).toHaveLength(1);
+  });
+
+  it("falls back to the directory for unavailable tiles and keeps their position when reordering", async () => {
+    const { wrapper, store, settings } = mountHomePage([
+      "/tool-1",
+      "/missing",
+      "/tool-2",
+    ]);
+    await wrapper.find(".home-toolbar button").trigger("click");
+    const drag = wrapper.findComponent(DraggableStub);
+    drag.vm.$emit("update:modelValue", [...drag.props("modelValue")].reverse());
+    await nextTick();
+    expect(store.homeTiles.map((t) => t.path)).toEqual([
+      "/tool-2",
+      "/missing",
+      "/tool-1",
+    ]);
+    settings.update({ toolsVisible: { "tool-1": false, "tool-2": false } });
+    await nextTick();
+    expect(wrapper.findAll(".tool-card")).toHaveLength(5);
   });
 });

@@ -18,5 +18,5 @@ export default class TranslatorRegistry implements ToolRegistry {
   public readonly id = "translator";
   public readonly runMode = "any";
   public readonly name = "翻译工作台";
-  public readonly description = "基于多个 LLM 渠道并排对比翻译结果";
+  public readonly description = "多渠道文本翻译对比，批量翻译 TXT、Markdown 和字幕文件";
 }

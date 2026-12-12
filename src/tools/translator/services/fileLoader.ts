@@ -121,8 +121,7 @@ function getFileNameFromPath(path: string): string {
 export async function decodeTranslatorFile(
   buffer: Uint8Array,
   name: string,
-  type?: string,
-  strict = false
+  { type, strict = false }: { type?: string; strict?: boolean } = {}
 ) {
   const mimeType = type || (await detectMimeTypeFromBuffer(buffer, name));
   if (
@@ -224,7 +223,9 @@ export function useTranslatorFileLoader() {
     const buffer = new Uint8Array(await file.arrayBuffer());
     let decoded;
     try {
-      decoded = await decodeTranslatorFile(buffer, fileName, file.type);
+      decoded = await decodeTranslatorFile(buffer, fileName, {
+        type: file.type,
+      });
     } catch (error) {
       customMessage.warning(
         error instanceof Error ? error.message : `「${fileName}」解码失败`

@@ -26,7 +26,7 @@ import { recursiveSplitText } from "../core/textSplitter";
 import { formatLlmErrorMessage } from "@/llm-apis/error-diagnostics";
 import type { TranslateChannelOptions } from "./useTranslatorCore";
 
-const MAX_LONG_TEXT_CHARS = 1_000_000;
+export const MAX_LONG_TEXT_CHARS = 1_000_000;
 const MAX_RETRY_ATTEMPTS = 3;
 
 type TranslateChannelFn = (
@@ -185,6 +185,27 @@ function shouldRetry(error: unknown) {
   return /429|rate limit|timeout|temporar|overloaded|503|502/i.test(message);
 }
 
+export async function withTranslationRetry<T>(
+  signal: AbortSignal,
+  request: () => Promise<T>
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        signal.aborted ||
+        isAbortError(error) ||
+        !shouldRetry(error) ||
+        attempt >= MAX_RETRY_ATTEMPTS
+      )
+        throw error;
+      await sleep(800 * 2 ** attempt, signal);
+    }
+  }
+}
+
 export function createLongTextTask(
   channel: TranslationChannel,
   chunks: string[]
@@ -240,23 +261,16 @@ export function useLongTextTranslator() {
       maxTokens: options.getMaxTokens(chunk.sourceText),
     };
 
-    let attempt = 0;
-    let lastError: unknown;
     let lastStartedAt = Date.now();
+    try {
+      await withTranslationRetry(options.signal, async () => {
+        chunk.status = "translating";
+        chunk.error = undefined;
+        chunk.translatedText = "";
+        const startedAt = Date.now();
+        lastStartedAt = startedAt;
+        options.onTaskUpdate?.(cloneTask(task));
 
-    while (attempt < MAX_RETRY_ATTEMPTS) {
-      if (options.signal.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-
-      chunk.status = "translating";
-      chunk.error = undefined;
-      chunk.translatedText = "";
-      const startedAt = Date.now();
-      lastStartedAt = startedAt;
-      options.onTaskUpdate?.(cloneTask(task));
-
-      try {
         const result = await options.translateChannel(
           chunk.sourceText,
           channelForChunk,
@@ -287,24 +301,17 @@ export function useLongTextTranslator() {
         chunk.tokenUsage = result.tokenUsage;
         updateTaskProgress(task);
         options.onTaskUpdate?.(cloneTask(task));
-        return;
-      } catch (error) {
-        lastError = error;
-        if (options.signal.aborted || isAbortError(error)) throw error;
-        if (!shouldRetry(error) || attempt === MAX_RETRY_ATTEMPTS - 1) break;
-        attempt++;
-        await sleep(800 * 2 ** attempt, options.signal);
-      }
+      });
+    } catch (error) {
+      if (options.signal.aborted || isAbortError(error)) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      chunk.status = "failed";
+      chunk.error = message;
+      chunk.duration = Date.now() - lastStartedAt;
+      updateTaskProgress(task);
+      options.onTaskUpdate?.(cloneTask(task));
+      throw new Error(message);
     }
-
-    const message =
-      lastError instanceof Error ? lastError.message : String(lastError);
-    chunk.status = "failed";
-    chunk.error = message;
-    chunk.duration = Date.now() - lastStartedAt;
-    updateTaskProgress(task);
-    options.onTaskUpdate?.(cloneTask(task));
-    throw new Error(message);
   }
 
   async function translateLongText(options: LongTextTranslateOptions) {

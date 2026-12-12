@@ -1,8 +1,8 @@
 # 翻译工作台（Translator）：架构与开发者指南
 
-> 最后更新：2026-09-14
+> 最后更新：2026-12-12
 
-翻译工作台是一个面向 **多渠道 LLM 并排对比翻译** 的工具。本文档是其架构概览，覆盖核心概念、子模块职责、数据流与持久化布局。
+文本模式把同一段原文交给多个渠道并排对比。桌面端的[文件模式](#67-文件翻译)把一批本地文件交给一个渠道，逐份翻译并另存。两种模式共用预设、语言和请求参数计算，各自管理进度与中止。
 
 ## 目录
 
@@ -27,7 +27,7 @@
 - **场景化预设**：通过 **预设（Preset）** 切换不同业务场景（快速查词 / 学术精翻 / 代码注释 / 文学润色 / 商务正式 / 字幕翻译 / 口语化……），每个预设携带自己的渠道集合、默认源/目标语言、prompt 模板。内置模板独立维护，可在预设管理器中一键导入到任意预设。
 - **细粒度控制**：支持流式输出、单渠道中止/重试、自动 max_tokens 估算、历史记录回溯。
 
-注册元信息见 [`translator.registry.ts`](src/tools/translator/translator.registry.ts:12)，类别：`AI 工具 / 文本处理`，路径 `/translator`。
+展示注册见 [translator.presentation.ts](./translator.presentation.ts) 和 [translator.definition.ts](./translator.definition.ts)，类别：`AI 工具 / 文本处理`，路径 `/translator`。
 
 ---
 
@@ -100,6 +100,8 @@ status: idle | pending | streaming | completed | aborted | failed;
 
 ## 3. 顶层架构
 
+下图展示文本模式。文件模式从同一页面进入，队列和输出路径见[文件翻译](#67-文件翻译)。
+
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                       Translator.vue                             │
@@ -137,7 +139,7 @@ status: idle | pending | streaming | completed | aborted | failed;
 ### 设计要点
 
 - **门面 + 子模块**：[`useTranslatorStore`](src/tools/translator/composables/useTranslatorStore.ts:27) 自身只持 UI 输入态（`inputText`/`sourceLang`/`targetLang`/`currentSession`），状态实现拆给四个独立 composable，互相通过 `Ref` 注入依赖。组件侧消费扁平接口，看不出内部分层。
-- **执行核心薄包装**：[`useTranslatorCore`](src/tools/translator/composables/useTranslatorCore.ts:1) 只负责调用 [`useLlmRequest`](src/composables/useLlmRequest.ts:1) 并组装结果；prompt 构建等纯函数已下沉到 [`core/prompt.ts`](src/tools/translator/core/prompt.ts:1)。业务级的 abort 控制 / 占位状态 / token 估算全部下沉到 Engine。
+- **执行核心薄包装**：[`useTranslatorCore`](src/tools/translator/composables/useTranslatorCore.ts:1) 只负责调用 [`useLlmRequest`](src/composables/useLlmRequest.ts:1) 并组装结果；prompt 构建等纯函数已下沉到 [`core/prompt.ts`](src/tools/translator/core/prompt.ts:1)。文本模式由 Engine 管理结果与取消，文件模式由批次 store 管理。
 - **配置持久化统一**：三类数据（settings/presets/history）各一份文件，通过 [`createConfigManager`](src/utils/configManager.ts:1) 管理，模块名固定为 `translator`（[`core/config.ts`](src/tools/translator/core/config.ts:1)）。
 - **目录分层**：根目录只放注册入口、主页面、类型与文档；纯无状态逻辑放 [`core/`](src/tools/translator/core)（languages / builtinPresets / prompt / config），Tauri IO 放 [`services/`](src/tools/translator/services)，响应式状态模块放 [`composables/`](src/tools/translator/composables)。
 
@@ -247,7 +249,7 @@ graph TD
 
 ### 5.4. [`useTranslatorEngine`](src/tools/translator/composables/useTranslatorEngine.ts:37)
 
-翻译工作台的核心，**唯一持有 results 与 AbortController 的地方**。
+文本模式的执行引擎，持有 `results` 和各渠道的 `AbortController`。`useTranslationParameters` 为两种模式提供输出预算和思考参数。
 
 - `results: Ref<TranslationResult[]>`：和当前激活预设的 channels 一一对应。
 - `channelControllers: Map<channelId, AbortController>`：每个渠道独立 controller，互不影响。
@@ -293,7 +295,7 @@ graph TD
 
 ### 6.1. [`Translator.vue`](src/tools/translator/Translator.vue:1)
 
-整体三段式网格 `grid-template-rows: 52px minmax(0,1fr) auto`：
+桌面端顶部切换「文本翻译 / 文件翻译」。文本模式使用三段式网格 `grid-template-rows: 52px minmax(0,1fr) auto`：
 
 - **顶部 Toolbar**：单行三列布局 `auto · minmax(0,1fr) · auto`，集中承载所有全局控制：
   - 左：**预设下拉**（`el-dropdown` 触发器，显示当前预设图标 + 名称 + 渠道数；下拉菜单列出所有预设并附带「管理预设…」分隔项，激活项有 `preset-item-active` 高亮）。
@@ -360,6 +362,15 @@ InputPanel 只负责「输入相关」的功能区，所有全局控件（语言
   - 时间 / 语言方向 / 预设名 / 渠道数标签；
   - 操作：加载到输入区、重新翻译（关弹窗后等动画跑完再 `store.translate()` 避免抖动）、删除；
   - 原文 + 第一条「completed 且有内容」的译文双列展示，4 行省略。
+
+### 6.7. 文件翻译
+
+[文件工作区](./components/BatchTranslationPanel.vue) 由 [useTranslatorBatch](./composables/useTranslatorBatch.ts) 持有窗口内状态。首次进入带入文本模式的预设和语言。开始时固定单渠道、语言、提示词及翻译设置，文件行用独立 ID。切换页面后仍可回来查看队列，关闭窗口或刷新会丢失未保存的译文。文件结果直接另存，文本历史只收录编辑器会话。
+
+- **导入与输出**：[batchFiles.ts](./services/batchFiles.ts) 接收多选或拖放路径，去重并预览同名后缀。每批最多 50 份，每份最多 100 万字符。执行时再读取和解码。默认在各自源目录生成 UTF-8 的 `原名.translated.扩展名`，也可统一指定目录。
+- **调度**：[fileQueue.ts](./core/fileQueue.ts) 同时处理两份文件，文件内顺序请求。停止后中断翻译，等待已经开始的保存返回。继续只处理等待和已停止项，重试失败会按文件重新翻译。保存失败后暂停领取，保留最多两份待保存译文，换目录后可直接重新保存。
+- **翻译**：[fileTranslation.ts](./core/fileTranslation.ts) 将 TXT 交给 `translateLongText`，还原分片间空白。[structuredTranslation.ts](./core/structuredTranslation.ts) 根据 Markdown 语法树或字幕块提取可译范围，以编号分组请求；按原位置回填并校验结构。代码、链接目标、前置元数据、字幕时间行、样式标记与 WebVTT 注释留在本地。缺号、重复编号、结构变化会让该文件失败。
+- **写出**：[publishTextFile](../../platform/native/fs.ts) 在目标目录暂存，Tauri 通过 `persist_noclobber`、Electron 通过硬链接发布。重名重新编号。Electron 目标卷若无法建立硬链接，可换到支持的目录重存。
 
 ---
 

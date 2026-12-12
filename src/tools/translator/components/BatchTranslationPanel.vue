@@ -298,7 +298,7 @@ const store = useTranslatorStore();
 const batch = useTranslatorBatch();
 const errors = createModuleErrorHandler("tools/translator/file-panel");
 const { enabledProfiles } = useLlmProfiles();
-const formats = fileExtensions.map((ext) => ext.toUpperCase()).join("、");
+const formats = "TXT、Markdown、SRT、WebVTT";
 const labels: Record<BatchStatus, string> = {
   waiting: "待翻译",
   reading: "读取中",
@@ -383,6 +383,7 @@ async function clear(row?: BatchRow) {
   flex: 1;
   min-width: 0;
   min-height: 0;
+  overflow: auto;
   color: var(--text-color);
   font-size: 13px;
 }
@@ -521,13 +522,13 @@ small {
 .error,
 .failed,
 .invalid {
-  color: var(--el-color-danger);
+  color: color-mix(in srgb, var(--el-color-danger) 75%, var(--text-color));
 }
 .saved {
-  color: var(--el-color-success);
+  color: color-mix(in srgb, var(--el-color-success) 64%, var(--text-color));
 }
 .pendingSave {
-  color: var(--el-color-warning);
+  color: color-mix(in srgb, var(--el-color-warning) 66%, var(--text-color));
 }
 .translating,
 .saving {

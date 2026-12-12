@@ -8,12 +8,23 @@ import {
   sep,
 } from "@/platform/native/path";
 import { exists, stat, readFile, publishTextFile } from "@/platform/native/fs";
+import { MAX_LONG_TEXT_CHARS } from "../composables/useLongTextTranslator";
 import { decodeTranslatorFile } from "./fileLoader";
 import { messageOf, type BatchRow } from "../core/fileQueue";
 
-export const fileExtensions = ["txt"];
+export const fileExtensions = ["txt", "md", "markdown", "srt", "vtt"];
 export const pathKey = (path: string) =>
   sep() === "\\" ? path.replace(/\//g, "\\").toLowerCase() : path;
+
+// Reject oversized inputs before loading the entire byte buffer in the webview.
+async function sourceSize(path: string) {
+  const info = await stat(path);
+  if (!info.isFile) throw new Error("请选择普通文件");
+  if (!info.size) throw new Error("空文件");
+  if (info.size > MAX_LONG_TEXT_CHARS * 4 + 4)
+    throw new Error("单个文件最多支持 100 万字符，请拆分后重试");
+  return info.size;
+}
 
 export async function probeFile(input: string): Promise<BatchRow> {
   const path = await normalize(input);
@@ -29,10 +40,7 @@ export async function probeFile(input: string): Promise<BatchRow> {
     total: 0,
   };
   try {
-    const info = await stat(path);
-    if (!info.isFile) throw new Error("请选择普通文件");
-    row.size = info.size;
-    if (!row.size) throw new Error("空文件");
+    row.size = await sourceSize(path);
     const dot = name.lastIndexOf(".");
     if (dot < 0 || !fileExtensions.includes(name.slice(dot + 1).toLowerCase()))
       throw new Error("暂不支持该格式");
@@ -86,13 +94,16 @@ export async function saveTranslation(
   return path;
 }
 export async function readTranslationSource(row: BatchRow) {
+  await sourceSize(row.path);
   const bytes = await readFile(row.path);
   row.size = bytes.length;
-  const { content } = await decodeTranslatorFile(
-    bytes,
-    row.name,
-    undefined,
-    true
-  );
+  const { content } = await decodeTranslatorFile(bytes, row.name, {
+    strict: true,
+  });
+  if (
+    content.length > MAX_LONG_TEXT_CHARS &&
+    Array.from(content).length > MAX_LONG_TEXT_CHARS
+  )
+    throw new Error("单个文件最多支持 100 万字符，请拆分后重试");
   return content;
 }

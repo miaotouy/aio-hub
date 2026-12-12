@@ -36,6 +36,7 @@ LLM 对话是 AIO Hub 中最核心、功能最丰富的工具。它是一个支�
 
 - **切换视图**：使用对话顶部的视图菜单，在对话视图和[树图视图](./sessions/tree-graph.md)之间切换。
 - **检查上下文**：使用[上下文分析器](./context-pipeline/analyzer.md)查看模型请求的上下文。
+- **查找输入命令**：在输入框行首或空格之后输入 `/`，可在候选里选择分析上下文、翻译输入、临时换模型等操作。
 - **快捷键**：`Ctrl + Enter` 发送、`Ctrl + Z` 撤销、`Ctrl + Shift + Z` 重做
 
 ## 下一步
@@ -43,4 +44,8 @@ LLM 对话是 AIO Hub 中最核心、功能最丰富的工具。它是一个支�
 - [会话管理](./sessions.md) — 管理你的多个对话会话
 - [消息操作](./messages/index.md) — 编辑、重发、删除消息
 - [智能体](./agents/index.md) — 配置角色预设和高级参数
-- [聊天参数](./settings/index.md) — 温度、Top-P、Token 上限等模型参数调优
+- [附件与资产](./attachments.md) — 添加附件并检查最终发送的是原文件还是转写文本
+- [工具调用与审批](./tool-calling/approval-strategy.md) — 查看待审批操作及处理方式
+- [聊天设置](./settings/index.md) — 调整全局界面、请求和输入行为
+- [Agent 参数](./agents/parameters.md) — 调整当前智能体的模型与生成设置
+- [AI 调用日志](../llm-call-log.md) — 在一次请求失败后核对渠道、模型和错误

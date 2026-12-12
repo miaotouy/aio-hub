@@ -2,6 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 import { action, group } from "../../shared/manual/builders";
 import type { ManualOperationMap } from "../../shared/manual/types";
+import { attachments, attachmentWorkflows } from "./manual/attachments";
+import { chatTools, chatToolWorkflows } from "./manual/chat-tools";
+import {
+  chatWorldbook,
+  chatMacros,
+  chatQuickActions,
+  chatKnowledge,
+  chatContentWorkflows,
+} from "./manual/content";
+import { messages, messageWorkflows } from "./manual/messages";
+import {
+  sessionSidebar,
+  sessionTree,
+  sessionWorkflows,
+} from "./manual/sessions";
+import {
+  chatSettings,
+  contextManagement,
+  chatSettingsWorkflows,
+} from "./manual/settings";
+import { sharing, sharingWorkflows } from "./manual/sharing";
+import {
+  toolCalling,
+  branchQueue,
+  backgroundTasks,
+  taskWorkflows,
+} from "./manual/tasks";
 
 const components = "src/tools/llm-chat/components";
 const input = `${components}/message-input`;
@@ -97,6 +124,18 @@ const workspace = group(
         sources: [
           `${components}/sidebar/SessionsSidebar.vue`,
           `${components}/sidebar/SessionItem.vue`,
+        ],
+      }
+    ),
+    action(
+      "workspace.detach",
+      "把对话移到悬浮窗",
+      "拖动对话区左上角的四向手柄，或在手柄旁的菜单点「悬浮窗化」。在分离窗口选择「回归主窗口」可移回。",
+      "将对话与右侧功能区一起移到独立窗口。手柄隐藏时，可到「聊天设置 → 界面偏好」检查相关选项。",
+      {
+        sources: [
+          `${components}/ChatWorkspace.vue`,
+          "src/components/ComponentHeader.vue",
         ],
       }
     ),
@@ -367,6 +406,13 @@ const controls = group(
       "在「左侧操作」固定和排序图标，在「右侧状态」选择要显示的状态，在「快捷操作」设置是否按组分行。",
       { persistence: "点击「保存」应用布局。" }
     ),
+    action(
+      "status.input-preferences",
+      "切换原生输入框或面板行为",
+      "在输入框下方打开齿轮「输入设置」，查找「使用原生输入框」或「再次点击面板图标」。",
+      "原生输入框采用纯文本，可用于排查中文输入问题。再次点击面板图标的行为可设为折叠或关闭。",
+      { sources: [`${input}/toolbar/InputSettingsPanel.vue`] }
+    ),
   ],
   {
     sources: [
@@ -433,13 +479,34 @@ const analyzer = group(
 
 export default {
   summary:
-    "定位对话顶栏、输入框工具栏、右侧功能区和左侧栏，查找编辑智能体的入口与「Agent 参数」页内操作。",
+    "管理会话、消息、附件与分支，查找聊天设置、上下文和知识入口，处理工具审批、队列与后台任务，或导出和分享对话。",
   operations: [
     group(
       "chat",
       "LLM 对话工作区",
       "从工具导航打开「LLM 对话」。",
-      [workspace, toolbar, controls, parameters, analyzer],
+      [
+        workspace,
+        sessionSidebar,
+        messages,
+        sessionTree,
+        toolbar,
+        controls,
+        attachments,
+        sharing,
+        parameters,
+        chatTools,
+        toolCalling,
+        branchQueue,
+        backgroundTasks,
+        contextManagement,
+        analyzer,
+        chatKnowledge,
+        chatWorldbook,
+        chatMacros,
+        chatQuickActions,
+        chatSettings,
+      ],
       {
         kind: "workspace",
         location: { path: "/llm-chat" },
@@ -447,6 +514,14 @@ export default {
     ),
   ],
   workflows: [
+    ...sessionWorkflows,
+    ...messageWorkflows,
+    ...attachmentWorkflows,
+    ...sharingWorkflows,
+    ...chatToolWorkflows,
+    ...taskWorkflows,
+    ...chatSettingsWorkflows,
+    ...chatContentWorkflows,
     {
       id: "inspect-draft-context",
       label: "发送前检查草稿上下文",

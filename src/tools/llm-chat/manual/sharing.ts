@@ -1,0 +1,138 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { action, group } from "../../../shared/manual/builders";
+import type { ManualWorkflow } from "../../../shared/manual/types";
+
+const components = "src/tools/llm-chat/components";
+const exports = `${components}/export`;
+const screenshots = `${components}/screenshot`;
+const exportOptions = `${exports}/ExportOptionsPanel.vue`;
+
+export const sharing = group(
+  "sharing",
+  "导出对话与创建分享长图",
+  "在当前对话的消息工具栏，或左侧「会话」列表中找到导出入口。",
+  [
+    action(
+      "sharing.export-session",
+      "导出整个会话",
+      "在左侧「会话」右键点击目标条目，或打开其「更多操作」，点「导出会话」。",
+      "从已保存的会话生成预览。Markdown (树状) 或纯文本适合阅读，JSON 和 Raw (JSON) 适合查看结构；要导回 AIO Hub，选择「备份 JSON」，多条会话则从「批量管理会话」导出 ZIP。备份保存会话记录和附件引用，跨设备迁移时另行保留所需的源资产。",
+      {
+        condition: "目标会话已保存。",
+        persistence:
+          "确认预览后点「导出」，选择保存位置。可在「工具任务」查看进度。",
+        sources: [
+          `${components}/sidebar/SessionItem.vue`,
+          `${exports}/ExportSessionDialog.vue`,
+          exportOptions,
+          "src/shared/chat/session-backup.ts",
+        ],
+      }
+    ),
+    action(
+      "sharing.export-branch",
+      "导出单条分支或指定消息范围",
+      "在要保留的最后一条消息上开启「导出分支」。选 Markdown、纯文本、JSON 或 Raw (JSON)，用「导出范围」和「消息角色」缩小内容。",
+      "导出的路径从分支起点延伸至打开导出时选中的消息。预览工具栏可「复制内容」，也可点「导出」选位置保存。",
+      {
+        persistence: "复制只写入剪贴板，导出需在保存窗口选择文件。",
+        sources: [
+          `${exports}/ExportBranchDialog.vue`,
+          `${exports}/ExportPreviewSection.vue`,
+          exportOptions,
+        ],
+      }
+    ),
+    action(
+      "sharing.filter-export",
+      "调整导出内容和可见信息",
+      "在导出选项里按需调整预设消息、用户档案、模型、附件信息、思考内容或错误信息，再核对实际预览。",
+      "分支导出开启「使用上下文管道处理」后，范围由管道管理，可查看宏、世界书等参与组装后的内容。准备分享时检查正文及保留的各类信息。用于恢复的「备份 JSON」保留全部角色和思考内容。",
+      {
+        sources: [
+          exportOptions,
+          `${exports}/ExportPreviewSection.vue`,
+          `${exports}/ExportBranchDialog.vue`,
+        ],
+      }
+    ),
+    action(
+      "sharing.screenshot-range",
+      "从一条消息创建截图选区",
+      "悬停目标消息，选「创建消息截图」，或在「导出分支」窗口底部点击「生成分享长图」。用「消息范围」滑块或「精细列表」选择要展示的消息。",
+      "初始范围为所选消息所在组及前一组。可用「仅用户」「仅助手」快速筛选，也可逐条勾选。",
+      {
+        condition: "当前对话分支有可选消息。",
+        sources: [
+          `${components}/ChatArea.vue`,
+          `${exports}/ExportBranchDialog.vue`,
+          `${screenshots}/MessageRangePanel.vue`,
+          `${screenshots}/screenshotSelection.ts`,
+        ],
+      }
+    ),
+    action(
+      "sharing.screenshot-style",
+      "设置长图版式和可见信息",
+      "在「创建消息截图」调整布局、渲染尺寸、背景和间距。想隐藏头像、时间、模型信息或工具细节时，检查「显示元素」和「折叠策略」。",
+      "预览按当前选项更新。修改消息选择或配置之后，需要点「生成截图」重新出图。",
+      {
+        sources: [
+          `${screenshots}/ScreenshotConfigPanel.vue`,
+          `${screenshots}/ShareScreenshotDialog.vue`,
+        ],
+      }
+    ),
+    action(
+      "sharing.save-screenshot",
+      "复制或保存截图",
+      "核对选区和右侧预览后点击「生成截图」。成功后选择「复制到剪贴板」或「保存图片」。",
+      "保存时选择本机位置，成品是 PNG。选区为空时先选消息；图片还没生成或设置刚改过时，重新生成后再保存。",
+      {
+        persistence: "生成截图只留在弹窗中。要保留成品，复制或保存后再关闭。",
+        sources: [
+          `${screenshots}/ScreenshotPreviewPanel.vue`,
+          `${screenshots}/ShareScreenshotDialog.vue`,
+          "src/tools/llm-chat/composables/features/useScreenshotGenerator.ts",
+        ],
+      }
+    ),
+  ],
+  {
+    sources: [
+      `${exports}/ExportSessionDialog.vue`,
+      `${screenshots}/ShareScreenshotDialog.vue`,
+    ],
+  }
+);
+
+export const sharingWorkflows: ManualWorkflow[] = [
+  {
+    id: "share-chat-excerpt",
+    label: "分享一段对话为文字或长图",
+    goal: "选择要分享的几条消息，检查显示内容，再保存成文字或图片。",
+    steps: [
+      {
+        operation: "sharing.export-branch",
+        instruction: "要分享文字时，从选段末尾的消息打开分支导出，设置范围。",
+      },
+      {
+        operation: "sharing.filter-export",
+        instruction: "核对预览，去掉不必要的附加信息，再复制或导出。",
+      },
+      {
+        operation: "sharing.screenshot-range",
+        instruction: "要分享长图时，打开截图窗口，选择对应消息。",
+      },
+      {
+        operation: "sharing.screenshot-style",
+        instruction: "检查长图中出现的头像、模型名称和工具内容。",
+      },
+      {
+        operation: "sharing.save-screenshot",
+        instruction: "生成截图后复制或保存 PNG。",
+      },
+    ],
+  },
+];

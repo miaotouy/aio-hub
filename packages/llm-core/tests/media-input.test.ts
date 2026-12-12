@@ -208,48 +208,27 @@ describe("media input wire normalization", () => {
     });
   });
 
-  it("normalizes Responses input_audio to the { data, format } shape", () => {
+  it("sends Responses audio as MIME-qualified data URLs or file references", () => {
     const wire = buildOpenAiResponsesRequest(
       responsesProfile,
       singlePartRequest([
+        { type: "text", text: "Compare these recordings" },
         {
           type: "audio",
-          mediaType: "audio/wav",
-          source: {
-            type: "base64",
-            media_type: "audio/wav",
-            data: "d2F2",
-          },
+          source: { type: "base64", media_type: "audio/wav", data: "d2F2" },
         },
+        { type: "audio", source: "data:audio/mpeg;base64,bXAz" },
+        { type: "audio", mediaType: "audio/x-m4a", source: "bTRh" },
+        { type: "audio", source: { file_id: "file-123" } },
       ])
     );
-    const content = responsesInputContent(wire);
 
-    expect(content).toEqual([
-      {
-        type: "input_audio",
-        input_audio: { data: "d2F2", format: "wav" },
-      },
-    ]);
-  });
-
-  it("strips data URL prefixes for Responses audio sources", () => {
-    const wire = buildOpenAiResponsesRequest(
-      responsesProfile,
-      singlePartRequest([
-        {
-          type: "audio",
-          source: "data:audio/mpeg;base64,bXAz",
-        },
-      ])
-    );
-    const content = responsesInputContent(wire);
-
-    expect(content).toEqual([
-      {
-        type: "input_audio",
-        input_audio: { data: "bXAz", format: "mp3" },
-      },
+    expect(responsesInputContent(wire)).toEqual([
+      { type: "input_text", text: "Compare these recordings" },
+      { type: "input_audio", audio_url: "data:audio/wav;base64,d2F2" },
+      { type: "input_audio", audio_url: "data:audio/mpeg;base64,bXAz" },
+      { type: "input_audio", audio_url: "data:audio/mp4;base64,bTRh" },
+      { type: "input_audio", file_id: "file-123" },
     ]);
   });
 

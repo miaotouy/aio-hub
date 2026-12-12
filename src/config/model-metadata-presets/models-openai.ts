@@ -105,14 +105,14 @@ export const gpt6ModelDefinitions = [
     id: "gpt-6.3-astra",
     name: "GPT-6.3 Astra",
     matchValue: "^gpt-6\\.3-astra(?:-\\d{4}-\\d{2}-\\d{2})?$",
-    capabilities: gpt61SolCapabilities,
+    capabilities: { ...gpt61SolCapabilities, audio: true },
     pricing: { input: 8, output: 40, cacheHitInput: 0.4 },
     pricingNote:
       "每百万 token，标准计费；缓存写入 30 分钟 $10、12 小时 $20。输入超过 272K 时整次请求按长上下文计费：输入 $16、缓存命中 $0.80、输出 $60、缓存写入 30 分钟 $20 或 12 小时 $40。Fast 为同档标准价的 2 倍，Batch 为一半。",
     releaseDate: "2026-12-11",
     knowledgeCutoff: "2026-05-18",
     description:
-      "GPT-6.3 Astra：面向复杂编码、视觉设计与研究，1.05M 上下文、128K 输出；使用 Responses API 调用内置工具",
+      "GPT-6.3 Astra：面向复杂编码、视觉设计与研究，1.05M 上下文、128K 输出。Responses API 支持音频理解和内置工具。",
   },
   {
     id: "gpt-6.1-terra",

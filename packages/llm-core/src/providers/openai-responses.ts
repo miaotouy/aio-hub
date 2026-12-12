@@ -791,25 +791,25 @@ function buildResponsesContentPart(
   }
   if (content.type === "audio") {
     const source = asObject(content.source);
+    const fileId = readStringField(source, "file_id");
+    if (fileId) return { type: "input_audio", file_id: fileId };
+
     const data =
-      readString(source?.data) ??
-      (typeof content.source === "string" ? content.source : undefined);
-    const mediaType =
-      content.mediaType ??
-      readMediaType(source) ??
-      (typeof data === "string" && data.startsWith("data:")
-        ? data.slice(5, data.indexOf(";"))
-        : undefined);
-    const raw = data
-      ? data.startsWith("data:")
-        ? base64FromDataUrl(data)
-        : data
-      : undefined;
+      typeof content.source === "string"
+        ? content.source
+        : readString(source?.data);
+    if (!data) return undefined;
+    const isDataUrl = data.startsWith("data:");
+    const raw = isDataUrl ? base64FromDataUrl(data) : data;
     if (!raw) return undefined;
-    return {
-      type: "input_audio",
-      input_audio: { data: raw, format: audioInputFormat(mediaType) },
-    };
+    const mediaType = isDataUrl
+      ? data.slice(5, data.indexOf(";"))
+      : content.mediaType ?? readMediaType(source);
+    const format = audioInputFormat(mediaType);
+    let mime = `audio/${format}`;
+    if (format === "mp3") mime = "audio/mpeg";
+    if (format === "m4a" || format === "x-m4a") mime = "audio/mp4";
+    return { type: "input_audio", audio_url: `data:${mime};base64,${raw}` };
   }
   return { type: "input_video", input_video: content.source };
 }

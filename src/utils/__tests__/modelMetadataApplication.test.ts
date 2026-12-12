@@ -692,6 +692,14 @@ describe("current OpenAI model metadata", () => {
     }
   });
 
+  it("enables audio input for GPT-6.3 Astra and its dated snapshots", () => {
+    for (const id of ["gpt-6.3-astra", "gpt-6.3-astra-2026-12-11"]) {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({ capabilities: { audio: true } });
+    }
+  });
+
   it("uses the Responses route and healthcare pricing for GPT-6.3 Astra Healthcare", () => {
     expect(
       getMatchedModelProperties(

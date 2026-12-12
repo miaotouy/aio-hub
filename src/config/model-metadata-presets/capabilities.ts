@@ -198,6 +198,23 @@ export const capabilityRules: LegacyModelMetadataRule<ModelMetadataProperties>[]
       description: "为包含视频生成关键词的模型自动添加视频生成能力",
     },
 
+    // 语音转写
+    {
+      id: "capability-asr",
+      matchType: "modelPrefix",
+      matchValue: "(?:^|[^a-z0-9])asr(?:$|[^a-z0-9])",
+      useRegex: true,
+      properties: {
+        capabilities: {
+          audio: true,
+          asr: true,
+        },
+      },
+      priority: 5,
+      enabled: true,
+      description: "为模型 ID 中带有独立 ASR 标记的模型添加音频输入和语音转写能力",
+    },
+
     // 音乐生成
     {
       id: "capability-music-generation",

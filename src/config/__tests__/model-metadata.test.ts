@@ -42,6 +42,21 @@ function makeRule(
 }
 
 describe("model-metadata rule chain", () => {
+  it.each([
+    ["ggml-org/Qwen3-ASR-1.7B-GGUF", true],
+    ["speech_asr", true],
+    ["speech-casr", false],
+  ])("infers transcription from the ASR tag in %s", (id, isAsr) => {
+    const properties = getMatchedModelProperties(DEFAULT_METADATA_RULES, id);
+    const { model } = materializeModelMetadata({ id }, properties);
+
+    if (isAsr) {
+      expect(model.capabilities).toMatchObject({ audio: true, asr: true });
+    } else {
+      expect(model.capabilities ?? {}).not.toHaveProperty("asr");
+    }
+  });
+
   it("applies the built-in output limit to the persisted model", () => {
     const properties = getMatchedModelProperties(
       DEFAULT_METADATA_RULES,

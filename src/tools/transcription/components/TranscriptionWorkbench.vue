@@ -35,6 +35,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { isTextFile, getExtension } from "@/utils/fileTypeDetector";
 import { smartDecode } from "@/utils/encoding";
 import { getLanguageDefinition } from "@/utils/codeLanguages";
+import { resolveTranscriptionModelIdentifier } from "@/shared/transcription/model-binding";
 import type { Asset } from "@/types/asset-management";
 import type { TranscriptionResultDraft } from "@/services/transcription-result-editor";
 import { ElMessageBox } from "element-plus";
@@ -374,11 +375,10 @@ const handleAssetSelect = async (asset: Asset) => {
       displayResult("");
       showResult.value = false;
 
-      // 如果开启了自动转写，且没有正在进行的任务，则自动开始
-      // 注意：只有在导入完成后且非纯文本才触发，如果还在导入中，由 watch 处理
+      // 原生文件选择会直接返回已入库资产，导入状态可能为空。
       const existingTask = store.getTaskByAssetId(asset.id);
       if (
-        asset.importStatus === "complete" &&
+        (asset.importStatus === "complete" || asset.importStatus === undefined) &&
         !isText &&
         store.config.autoStartOnImport &&
         !existingTask
@@ -484,7 +484,8 @@ watch(
 
 // 开始转写
 const startTranscription = async () => {
-  if (!currentAsset.value) return;
+  const asset = currentAsset.value;
+  if (!asset) return;
 
   // 检查资产是否正在导入
   if (isImporting.value) {
@@ -498,9 +499,23 @@ const startTranscription = async () => {
   }
 
   // 检查是否支持
-  const supportedTypes = ["image", "audio", "video", "document"];
-  if (!supportedTypes.includes(currentAsset.value.type)) {
-    customMessage.error(`不支持转写 ${currentAsset.value.type} 类型的文件`);
+  const { type } = asset;
+  if (
+    type !== "image" &&
+    type !== "audio" &&
+    type !== "video" &&
+    type !== "document"
+  ) {
+    customMessage.error(`不支持转写 ${type} 类型的文件`);
+    return;
+  }
+
+  if (
+    !quickModelIdentifier.value &&
+    !resolveTranscriptionModelIdentifier(store.config, type)
+  ) {
+    showQuickConfig.value = true;
+    customMessage.warning("请先选择转写模型");
     return;
   }
 
@@ -515,7 +530,7 @@ const startTranscription = async () => {
 
   // 提交不可变命令，后台持有执行生命周期
   try {
-    await store.submitTask(currentAsset.value, overrideConfig);
+    await store.submitTask(asset, overrideConfig);
     showResult.value = true;
   } catch (error) {
     customMessage.error(
@@ -660,6 +675,7 @@ const selectFile = async () => {
             "jpg",
             "jpeg",
             "mp3",
+            "m4a",
             "wav",
             "mp4",
             "mkv",

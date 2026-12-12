@@ -18,6 +18,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { useTranscriptionStore } from "./stores/transcriptionStore";
+import { resolveTranscriptionModelIdentifier } from "@/shared/transcription/model-binding";
 import type { Asset } from "@/types/asset-management";
 import TranscriptionWorkbench from "./components/TranscriptionWorkbench.vue";
 import TranscriptionQueue from "./components/TranscriptionQueue.vue";
@@ -36,10 +37,11 @@ onMounted(async () => {
   // 监听资产导入事件
   unlistenAssetImport = await listen<Asset>("asset-imported", (event) => {
     const asset = event.payload;
-    // 仅处理本模块导入的资产，且开启了自动转写
     if (
       asset.sourceModule === "transcription" &&
-      store.config.autoStartOnImport
+      store.config.autoStartOnImport &&
+      asset.type !== "other" &&
+      resolveTranscriptionModelIdentifier(store.config, asset.type)
     ) {
       void store.submitTask(asset).catch(() => {});
     }

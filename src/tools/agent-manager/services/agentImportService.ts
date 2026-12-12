@@ -14,14 +14,13 @@
 
 import {
   assertAgentExchange,
-  isAgentExportType,
   ORDERED_AGENT_EXPORT,
 } from "@/shared/agents/exchange-format";
 import { isMessageParts } from "@/shared/chat/content";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import JSZip from "jszip";
 import yaml from "js-yaml";
+import { readAgentFile } from "./readAgentFile";
 import type {
   ExportableAgent,
   AgentExportFile,
@@ -31,12 +30,7 @@ import type {
   ParsedAgentImportBundle,
 } from "../types/agentImportExport";
 import { STWorldbook } from "@/shared/worldbook/types";
-import {
-  isCharacterCard,
-  parseCharacterCard,
-  type SillyTavernCharacterCard,
-} from "@/tools/llm-chat/services/sillyTavernParser";
-import { parsePngMetadata } from "@/utils/pngMetadataReader";
+import { parseCharacterCard } from "@/tools/llm-chat/services/sillyTavernParser";
 import { normalizeWorldbook } from "@/tools/st-worldbook-manager/services/worldbookImportService";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { useAgentStore } from "../stores/agentStore";
@@ -270,29 +264,82 @@ export async function preflightImportAgents(
       let agentExportFile: AgentExportFile;
       const fileAssets: Record<string, ArrayBuffer> = {};
       const fileWorldbooks: Record<string, STWorldbook> = {};
+      let embeddedBook: STWorldbook | undefined;
 
-      if (file.name.endsWith(".zip")) {
-        const zip = new JSZip();
-        const zipContent = await zip.loadAsync(file);
+      const input = await readAgentFile(file);
+      if (!input)
+        throw new Error(`无法从 ${file.name} 读取智能体配置或酒馆角色卡`);
+      if (input.source === "other-json") {
+        const jsonData = input.data;
+        if (!isVcpChatConfig(jsonData))
+          throw new Error(`文件 ${file.name} 中没有可导入的智能体配置`);
+        const bundle = await convertVcpChatConfigToImportBundle(jsonData, {
+          originalId: jsonData.name || file.name,
+          originalPath: file.name,
+          warnings: [
+            "裸 config.json 导入无法自动读取同级头像和 regex_rules.json。",
+          ],
+        });
+        mergeParsedBundle(bundle);
+        return;
+      }
+      if (input.source === "silly-tavern") {
+        const jsonData = input.card;
+        const { agent: parsedAgent, presetMessages } =
+          parseCharacterCard(jsonData);
 
-        const agentJsonFile = zipContent.file(/\.agent\.json$/)[0];
-        const agentYamlFile = zipContent.file(/\.agent\.(yaml|yml)$/)[0];
-
-        if (agentJsonFile) {
-          const agentJsonText = await agentJsonFile.async("text");
-          agentExportFile = JSON.parse(agentJsonText);
-        } else if (agentYamlFile) {
-          const agentYamlText = await agentYamlFile.async("text");
-          agentExportFile = yaml.load(agentYamlText) as AgentExportFile;
-        } else {
-          throw new Error(
-            `ZIP 文件 ${file.name} 中未找到 agent.json 或 agent.yaml`
-          );
+        if (!parsedAgent.name) {
+          throw new Error(`角色卡文件 ${file.name} 缺少 'name' 字段。`);
         }
 
-        // 获取配置文件所在的目录（可能在根目录或子文件夹中）
-        const configFile = agentJsonFile || agentYamlFile;
-        const configPath = configFile.name;
+        // PNG 直接使用卡片原图，JSON 解析内嵌头像。
+        let finalIcon = parsedAgent.icon;
+        if (input.avatar) {
+          finalIcon = `assets/avatar-${Date.now()}.png`;
+          fileAssets[finalIcon] = input.avatar;
+        } else if (finalIcon && finalIcon.startsWith("data:image")) {
+          try {
+            const base64Data = finalIcon.split(",")[1];
+            const buffer = Uint8Array.from(atob(base64Data), (c) =>
+              c.charCodeAt(0)
+            ).buffer;
+            const assetPath = `assets/avatar-${Date.now()}.png`;
+            fileAssets[assetPath] = buffer;
+            finalIcon = assetPath; // 更新 icon 路径为临时资产路径
+          } catch (e) {
+            logger.warn("解析 Base64 头像失败，将忽略该头像", { error: e });
+            finalIcon = undefined;
+          }
+        }
+
+        const exportableAgent: ExportableAgent & { avatarHistory: string[] } = {
+          ...parsedAgent,
+          name: parsedAgent.name,
+          icon: finalIcon,
+          avatarHistory: finalIcon ? [finalIcon] : [],
+          modelId: defaultModelId || "",
+          parameters: parsedAgent.parameters || {},
+          presetMessages,
+        };
+
+        agentExportFile = {
+          version: 1,
+          type: "AIO_Agent_Export",
+          agents: [exportableAgent],
+        };
+
+        // 提取嵌入的世界书
+        const characterBook =
+          jsonData.character_book || jsonData.data?.character_book;
+        if (characterBook && characterBook.entries) {
+          embeddedBook = characterBook;
+        }
+      } else {
+        agentExportFile = input.data;
+      }
+
+      if ("archive" in input && input.archive) {
+        const { zip: zipContent, configPath } = input.archive;
         const agentSubDir = configPath.includes("/")
           ? configPath.substring(0, configPath.lastIndexOf("/") + 1)
           : "";
@@ -367,226 +414,6 @@ export async function preflightImportAgents(
             }
           }
         }
-      } else if (file.name.endsWith(".json")) {
-        const jsonText = await file.text();
-        const jsonData = JSON.parse(jsonText);
-
-        if (isCharacterCard(jsonData)) {
-          // 这是酒馆角色卡
-          const { agent: parsedAgent, presetMessages } =
-            parseCharacterCard(jsonData);
-
-          if (!parsedAgent.name) {
-            throw new Error(`角色卡文件 ${file.name} 缺少 'name' 字段。`);
-          }
-
-          // 处理 Base64 头像
-          let finalIcon = parsedAgent.icon;
-          if (finalIcon && finalIcon.startsWith("data:image")) {
-            try {
-              const base64Data = finalIcon.split(",")[1];
-              const buffer = Uint8Array.from(atob(base64Data), (c) =>
-                c.charCodeAt(0)
-              ).buffer;
-              const assetPath = `assets/avatar-${Date.now()}.png`;
-              fileAssets[assetPath] = buffer;
-              finalIcon = assetPath; // 更新 icon 路径为临时资产路径
-            } catch (e) {
-              logger.warn("解析 Base64 头像失败，将忽略该头像", { error: e });
-              finalIcon = undefined;
-            }
-          }
-
-          const exportableAgent: ExportableAgent = {
-            ...parsedAgent,
-            name: parsedAgent.name,
-            icon: finalIcon,
-            modelId: defaultModelId || "",
-            parameters: parsedAgent.parameters || {},
-            presetMessages,
-          };
-
-          // 初始化 avatarHistory（通过 as any 绕过类型检查）
-          (exportableAgent as any).avatarHistory = finalIcon ? [finalIcon] : [];
-
-          agentExportFile = {
-            version: 1,
-            type: "AIO_Agent_Export",
-            agents: [exportableAgent],
-          };
-
-          // 提取嵌入的世界书
-          const characterBook =
-            jsonData.character_book || jsonData.data?.character_book;
-          if (characterBook && characterBook.entries) {
-            (exportableAgent as any)._tempWorldbook = characterBook;
-          }
-        } else if (isVcpChatConfig(jsonData)) {
-          const bundle = await convertVcpChatConfigToImportBundle(jsonData, {
-            originalId: jsonData.name || file.name,
-            originalPath: file.name,
-            warnings: [
-              "裸 config.json 导入无法自动读取同级头像和 regex_rules.json。",
-            ],
-          });
-          mergeParsedBundle(bundle);
-          return;
-        } else {
-          agentExportFile = jsonData;
-        }
-      } else if (file.name.endsWith(".yaml") || file.name.endsWith(".yml")) {
-        const yamlText = await file.text();
-        agentExportFile = yaml.load(yamlText) as AgentExportFile;
-      } else if (file.name.endsWith(".png")) {
-        const buffer = await file.arrayBuffer();
-        const { aioBundle, stCharacter } = await parsePngMetadata(buffer);
-
-        if (
-          aioBundle &&
-          aioBundle.type === "AIO_Agent_Bundle" &&
-          aioBundle.compressed &&
-          aioBundle.data
-        ) {
-          const jsonData = aioBundle;
-          const zipBase64 = jsonData.data;
-          const zipBinaryString = atob(zipBase64);
-          const zipBytes = new Uint8Array(zipBinaryString.length);
-          for (let i = 0; i < zipBinaryString.length; i++) {
-            zipBytes[i] = zipBinaryString.charCodeAt(i);
-          }
-
-          const zip = new JSZip();
-          const zipContent = await zip.loadAsync(zipBytes);
-
-          const agentJsonFile = zipContent.file(/\.agent\.json$/)[0];
-          const agentYamlFile = zipContent.file(/\.agent\.(yaml|yml)$/)[0];
-
-          if (agentJsonFile) {
-            const agentJsonText = await agentJsonFile.async("text");
-            agentExportFile = JSON.parse(agentJsonText);
-          } else if (agentYamlFile) {
-            const agentYamlText = await agentYamlFile.async("text");
-            agentExportFile = yaml.load(agentYamlText) as AgentExportFile;
-          } else {
-            throw new Error(
-              `PNG 包中的 ZIP 数据未包含 agent.json 或 agent.yaml`
-            );
-          }
-
-          // 获取配置文件所在的目录
-          const configFile = agentJsonFile || agentYamlFile;
-          const configPath = configFile.name;
-          const agentSubDir = configPath.includes("/")
-            ? configPath.substring(0, configPath.lastIndexOf("/") + 1)
-            : "";
-
-          // 收集所有资产文件（支持新旧两种结构）
-          const allFiles = Object.keys(zipContent.files);
-          for (const filePath of allFiles) {
-            const zipEntry = zipContent.files[filePath];
-            if (zipEntry.dir) continue;
-
-            if (
-              filePath.endsWith(".agent.json") ||
-              filePath.endsWith(".agent.yaml") ||
-              filePath.endsWith(".agent.yml")
-            )
-              continue;
-            if (filePath.includes("worldbooks/")) continue;
-
-            let isAsset = false;
-            let normalizedPath = filePath;
-
-            if (agentSubDir && filePath.startsWith(agentSubDir)) {
-              const relativePath = filePath.substring(agentSubDir.length);
-              if (
-                relativePath.startsWith("assets/") ||
-                !relativePath.includes("/")
-              ) {
-                isAsset = true;
-                normalizedPath = relativePath.startsWith("assets/")
-                  ? relativePath
-                  : `assets/${relativePath}`;
-              }
-            } else if (filePath.startsWith("assets/")) {
-              isAsset = true;
-              normalizedPath = filePath;
-            } else if (!agentSubDir && !filePath.includes("/")) {
-              // 单 Agent PNG 包内的 ZIP 同样允许头像位于根目录。
-              isAsset = true;
-              normalizedPath = `assets/${filePath}`;
-            }
-
-            if (isAsset) {
-              const binary = await zipEntry.async("arraybuffer");
-              fileAssets[normalizedPath] = binary;
-            }
-          }
-
-          // 处理世界书文件
-          const wbFiles = zipContent.file(/worldbooks\/.*/);
-          for (const wbFile of wbFiles) {
-            if (!wbFile.dir) {
-              const text = await wbFile.async("text");
-              try {
-                if (
-                  wbFile.name.endsWith(".yaml") ||
-                  wbFile.name.endsWith(".yml")
-                ) {
-                  fileWorldbooks[wbFile.name] = yaml.load(text) as STWorldbook;
-                } else {
-                  fileWorldbooks[wbFile.name] = JSON.parse(text);
-                }
-              } catch (e) {
-                logger.warn(`解析世界书文件 ${wbFile.name} 失败`, e as Error);
-              }
-            }
-          }
-        } else if (aioBundle && isAgentExportType(aioBundle.type)) {
-          agentExportFile = aioBundle;
-        } else if (stCharacter && isCharacterCard(stCharacter)) {
-          const jsonData = stCharacter;
-          const { agent: parsedAgent, presetMessages } = parseCharacterCard(
-            jsonData as SillyTavernCharacterCard
-          );
-
-          if (!parsedAgent.name) {
-            throw new Error(`角色卡文件 ${file.name} 缺少 'name' 字段。`);
-          }
-          const assetPath = `assets/avatar-${Date.now()}.png`;
-          fileAssets[assetPath] = buffer;
-
-          const exportableAgent: ExportableAgent = {
-            ...parsedAgent,
-            name: parsedAgent.name,
-            icon: assetPath,
-            modelId: defaultModelId || "",
-            parameters: parsedAgent.parameters || {},
-            presetMessages,
-          };
-
-          // 初始化 avatarHistory（通过 as any 绕过类型检查）
-          (exportableAgent as any).avatarHistory = [assetPath];
-
-          agentExportFile = {
-            version: 1,
-            type: "AIO_Agent_Export",
-            agents: [exportableAgent],
-          };
-
-          // 提取嵌入的世界书
-          const characterBook =
-            jsonData.character_book || jsonData.data?.character_book;
-          if (characterBook && characterBook.entries) {
-            (exportableAgent as any)._tempWorldbook = characterBook;
-          }
-        } else {
-          throw new Error(
-            `无法从 PNG 文件 ${file.name} 中解析出支持的格式 (AIO Bundle 或 SillyTavern)。`
-          );
-        }
-      } else {
-        throw new Error(`不支持的文件格式: ${file.name}`);
       }
 
       assertAgentExchange(agentExportFile);
@@ -610,6 +437,11 @@ export async function preflightImportAgents(
         // 使用标准的 agent ID 格式，而不是 randomUUID
         const tempId = `agent-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
         agent.id = tempId;
+        combinedSourceMeta[tempId] = {
+          source: input.source,
+          sourceLabel: input.sourceLabel,
+          originalPath: file.name,
+        };
 
         combinedAssets[tempId] = {};
         for (const [path, content] of Object.entries(fileAssets)) {
@@ -638,11 +470,7 @@ export async function preflightImportAgents(
           agent.modelId = defaultModelId;
         }
 
-        // 处理暂存的世界书 (酒馆角色卡内嵌)
-        if ((agent as any)._tempWorldbook) {
-          combinedWorldbooks[tempId] = (agent as any)._tempWorldbook;
-          delete (agent as any)._tempWorldbook;
-        }
+        if (embeddedBook) combinedWorldbooks[tempId] = embeddedBook;
 
         combinedAgents.push(agent);
       });

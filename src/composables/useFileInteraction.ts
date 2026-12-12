@@ -56,6 +56,8 @@ export interface FileInteractionOptions extends Omit<
   onFiles?: (files: File[]) => void | Promise<void>;
   // 路径处理回调（用于拖放）
   onPaths?: (paths: string[]) => void | Promise<void>;
+  /** 在创建预览和启动入库前分流粘贴或拖入的原始文件。 */
+  beforeAssetImport?: (files: File[]) => Promise<File[]>;
   // Asset 处理回调（粘贴为 Asset 时）
   onAssets?: (assets: Asset[]) => void | Promise<void>;
   // 是否只接受图片（粘贴时）
@@ -119,6 +121,7 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
     sourceModule = "file-import",
     onFiles,
     onPaths,
+    beforeAssetImport,
     onAssets,
     imageOnly = false,
     assetOptions = {
@@ -357,14 +360,17 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
       isPasting.value = true;
 
       if (pasteMode === "asset" && onAssets) {
-        // 转换为 Asset
-        const assets = await convertFilesToAssets(pastedFiles, "clipboard");
+        const files = beforeAssetImport
+          ? await beforeAssetImport(pastedFiles)
+          : pastedFiles;
+        if (!files.length) return;
+        const assets = await convertFilesToAssets(files, "clipboard");
         await onAssets(assets);
 
         if (showPasteMessage && assets.length > 0) {
           const message =
             assets.length === 1
-              ? `已粘贴文件: ${pastedFiles[0].name}`
+              ? `已粘贴文件: ${files[0].name}`
               : `已粘贴 ${assets.length} 个文件`;
           customMessage.success(message);
         }
@@ -428,7 +434,11 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
     });
 
     if (pasteMode === "asset" && onAssets) {
-      const assets = await convertFilesToAssets(files, "drop");
+      const selected = beforeAssetImport
+        ? await beforeAssetImport(files)
+        : files;
+      if (!selected.length) return;
+      const assets = await convertFilesToAssets(selected, "drop");
       await onAssets(assets);
     } else if (onFiles) {
       await onFiles(files);

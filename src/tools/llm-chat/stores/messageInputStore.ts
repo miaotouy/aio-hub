@@ -542,35 +542,18 @@ export const useMessageInputStore = defineStore(
       chatStore.contextAnalyzerVisible = true;
     };
 
-    // 触发附件选择
-    const handleTriggerAttachment = async (disabled?: boolean) => {
-      if (disabled) return;
+    const selectAttachmentPaths = async (): Promise<string[]> => {
       try {
-        const selected = await open({
-          multiple: true,
-          title: "选择附件",
-        });
-        if (selected) {
-          const paths = Array.isArray(selected) ? selected : [selected];
-          const beforeIds = new Set(attachments.value.map((a) => a.id));
-
-          await inputManager.addAttachments(paths);
-
-          const newAssets = attachments.value.filter(
-            (a) => !beforeIds.has(a.id)
-          );
-
-          // 注意：这里需要外部传入 autoInsertPlaceholder 设置，或者直接从 chatSettings 读取
-          // 为了简化，我们假设外部会处理，或者在 store 内部注入 chatSettings
-          // 这里我们先保留 logic，具体 autoInsertPlaceholder 在 MessageInput.vue 中调用时处理可能更合适
-          // 但为了重构彻底，我们在这里处理
-          return newAssets;
-        }
+        const selected = await open({ multiple: true, title: "选择附件" });
+        return selected
+          ? Array.isArray(selected)
+            ? selected
+            : [selected]
+          : [];
       } catch (error) {
         errorHandler.error(error, "打开文件选择对话框失败");
-        customMessage.error("选择文件失败");
+        return [];
       }
-      return [];
     };
 
     // 处理输入补全
@@ -986,7 +969,7 @@ export const useMessageInputStore = defineStore(
       handleQuickAction,
       handleInsertMacro,
       handleAnalyzeContextWithInput,
-      handleTriggerAttachment,
+      selectAttachmentPaths,
       handleCompleteInput,
       handlePaste,
       handleTranscribeAll,

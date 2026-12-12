@@ -53,6 +53,7 @@ import InputPanelHost from "@/components/common/input-panel/InputPanelHost.vue";
 import { provideInputPanel } from "@/composables/useInputPanel";
 import ChatCodeMirrorEditor from "./ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "./ChatTextareaEditor.vue";
+import CharacterCardIntake from "./CharacterCardIntake.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
 import BranchQueueDock from "./BranchQueueDock.vue";
 import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
@@ -319,6 +320,26 @@ const getWillUseTranscription = (asset: Asset): boolean => {
     undefined
   );
 };
+const cardIntake = ref<InstanceType<typeof CharacterCardIntake>>();
+
+async function addSelectedPaths(paths: string[]) {
+  if (!paths.length || !cardIntake.value) return;
+  const selected = await cardIntake.value.selectAttachments(paths);
+  if (!selected.length) return;
+  const beforeIds = new Set(inputManager.attachments.value.map((a) => a.id));
+  await inputManager.addAttachments(selected);
+  const newAssets = inputManager.attachments.value.filter(
+    (a) => !beforeIds.has(a.id)
+  );
+  if (newAssets.length) {
+    inputManager.handleAssetsAddition(
+      newAssets,
+      textareaRef.value,
+      settings.value.transcription.autoInsertPlaceholder
+    );
+  }
+}
+
 // 统一的文件交互处理
 const { isDraggingOver, isPathOnlyDrop } = useChatFileInteraction({
   element: containerRef,
@@ -331,20 +352,9 @@ const { isDraggingOver, isPathOnlyDrop } = useChatFileInteraction({
     else inputManager.addContent(text);
     void nextTick(() => textareaRef.value?.focus());
   },
-  onPaths: async (paths) => {
-    logger.info("文件拖拽触发", { paths, disabled: props.disabled });
-    const beforeIds = new Set(inputManager.attachments.value.map((a) => a.id));
-    await inputManager.addAttachments(paths);
-
-    const newAssets = inputManager.attachments.value.filter(
-      (a) => !beforeIds.has(a.id)
-    );
-    inputManager.handleAssetsAddition(
-      newAssets,
-      textareaRef.value,
-      settings.value.transcription.autoInsertPlaceholder
-    );
-  },
+  onPaths: addSelectedPaths,
+  beforeAssetImport: async (files) =>
+    cardIntake.value?.selectAttachments(files) ?? [],
   onAssets: async (assets) => {
     logger.info("文件粘贴触发", { count: assets.length });
     const addedAssets: Asset[] = [];
@@ -356,7 +366,7 @@ const { isDraggingOver, isPathOnlyDrop } = useChatFileInteraction({
     if (addedAssets.length > 0) {
       const message =
         addedAssets.length === 1
-          ? `已粘贴文件: ${assets[0].name}`
+          ? `已粘贴文件: ${addedAssets[0].name}`
           : `已粘贴 ${addedAssets.length} 个文件`;
       customMessage.success(message);
 
@@ -488,16 +498,8 @@ provideChatContext({
       if (nodeId) emit("abort", nodeId);
     },
     triggerAttachment: async () => {
-      const newAssets = await inputStore.handleTriggerAttachment(
-        props.disabled
-      );
-      if (newAssets && newAssets.length > 0) {
-        inputManager.handleAssetsAddition(
-          newAssets,
-          textareaRef.value,
-          settings.value.transcription.autoInsertPlaceholder
-        );
-      }
+      if (!props.disabled)
+        await addSelectedPaths(await inputStore.selectAttachmentPaths());
     },
   },
 });
@@ -825,6 +827,7 @@ const handleDragStart = (e: MouseEvent) => {
         </div>
       </div>
     </div>
+    <CharacterCardIntake ref="cardIntake" />
     <!-- 左侧调整宽度手柄，仅在分离模式下显示 -->
     <div
       v-if="props.isDetached"

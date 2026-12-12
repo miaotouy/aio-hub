@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, it, expect, vi } from "vitest";
 import JSZip from "jszip";
+import { embedAgentBundle } from "@/backend/agents/export-png";
+import { splitCharacterCards } from "@/tools/llm-chat/services/chatCharacterCards";
 import { readFileSync } from "node:fs";
 const mocks = vi.hoisted(() => ({
   agents: [] as any[],
@@ -33,7 +35,15 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),
 }));
-vi.mock("@/utils/pngMetadataReader", () => ({ parsePngMetadata: vi.fn() }));
+vi.mock("@/platform/native/fs", () => ({
+  stat: async () => ({ size: 128 }),
+  readFile: async (path: string) => {
+    if (!path.endsWith(".JSON")) throw new Error("unreadable");
+    return new TextEncoder().encode(
+      JSON.stringify({ name: "Luna", description: "Guide", first_mes: "Hi" })
+    );
+  },
+}));
 vi.mock("../vcpChatAgentImportService", () => ({
   convertVcpChatConfigToImportBundle: vi.fn(),
   isVcpChatConfig: () => false,
@@ -55,6 +65,66 @@ const resolved = () =>
     finalModelId: "model",
     overwriteExisting: false,
   }) as any;
+it("keeps mixed card sources and assets aligned from chat intake through hall preflight", async () => {
+  // A 1px PNG with a ccv3 text chunk naming Aster. Reuse it as an AIO preview
+  // to exercise real dual-format exports without mocking either PNG reader.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAlXRFWHRjY3YzAGV5SnpjR1ZqSWpvZ0ltTm9ZWEpoWDJOaGNtUmZkak1pTENBaVpHRjBZU0k2SUhzaWJtRnRaU0k2SUNKQmMzUmxjaUlzSUNKa1pYTmpjbWx3ZEdsdmJpSTZJQ0pCYmlCaGMzUnliMjV2YldWeUlpd2dJbVpwY25OMFgyMWxjeUk2SUNKSVpXeHNieUo5ZlE9PYpf4FIAAAAMSURBVHicYxBynQAAAVQA6DBVhcYAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const zip = new JSZip();
+  zip.file(
+    "Nora.agent.json",
+    JSON.stringify({
+      type: "AIO_Agent_Export",
+      agents: [{ name: "Nora", modelId: "model", icon: "assets/avatar.png" }],
+    })
+  );
+  zip.file("assets/avatar.png", png);
+  const dual = embedAgentBundle(
+    png,
+    await zip.generateAsync({ type: "uint8array" })
+  );
+  const st = new File([new Uint8Array(png)], "Aster.PNG");
+  const aio = new File([new Uint8Array(dual)], "Nora.agent.png");
+  const notes = new File(["{}"], "notes.json");
+  const { cards, ordinary } = await splitCharacterCards([st, notes, aio]);
+  expect(ordinary).toHaveLength(1);
+  expect(ordinary[0]).toBe(notes);
+  expect(cards.map((card) => card.name)).toEqual(["Aster", "Nora"]);
+  const result = await preflightImportAgents(
+    cards.map((card) => card.file),
+    { existingAgentNames: [], availableModelIds: ["model"] }
+  );
+  expect(result.agents.map((agent) => agent.name).sort()).toEqual([
+    "Aster",
+    "Nora",
+  ]);
+  for (const agent of result.agents) {
+    const meta = result.sourceMeta![agent.id!];
+    expect(meta.source).toBe(agent.name === "Aster" ? "silly-tavern" : "aio");
+    expect(meta.originalPath).toBe(agent.name === "Aster" ? st.name : aio.name);
+    expect(Buffer.from(result.assets[agent.id!][agent.icon!])).toEqual(png);
+  }
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it("leaves unrelated and unreadable paths in order and accepts clipboard cards without extensions", async () => {
+  const paths = ["notes.txt", "D:/Luna.JSON", "missing.png"];
+  const result = await splitCharacterCards(paths);
+  expect(result.ordinary).toEqual(["notes.txt", "missing.png"]);
+  expect(result.cards.map((card) => card.name)).toEqual(["Luna"]);
+  const clipboard = new File([result.cards[0].file], "clipboard", {
+    type: "application/json",
+  });
+  const { cards } = await splitCharacterCards([clipboard]);
+  const imported = await preflightImportAgents(cards[0].file, {
+    existingAgentNames: [],
+    availableModelIds: [],
+  });
+  expect(imported.agents[0].name).toBe("Luna");
+});
+
 it("accepts the guide's documented YAML through the real import preflight", async () => {
   const document = readFileSync(
     "docs/user-guide/tools/llm-chat/agents/config-format.md",

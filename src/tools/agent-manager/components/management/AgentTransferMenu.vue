@@ -15,10 +15,10 @@ import { readFile } from "@/platform/native/fs";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStore } from "../../stores/agentStore";
-import type {
-  AgentImportPreflightResult,
-  ConfirmImportParams,
-} from "../../types/agentImportExport";
+import {
+  ImportAgentDialog,
+  useAgentImport,
+} from "../../composables/useAgentImport";
 import {
   convertVcpChatScanItemsToImportBundle,
   scanVcpChatAgents,
@@ -33,9 +33,6 @@ withDefaults(defineProps<{ label?: string; showArrow?: boolean }>(), {
 const ExportAgentDialog = defineAsyncComponent(
   () => import("./ExportAgentDialog.vue")
 );
-const ImportAgentDialog = defineAsyncComponent(
-  () => import("./ImportAgentDialog.vue")
-);
 const VcpChatAgentImportDialog = defineAsyncComponent(
   () => import("./VcpChatAgentImportDialog.vue")
 );
@@ -48,9 +45,13 @@ const agentStore = useAgentStore();
 const errorHandler = createModuleErrorHandler("agent-manager/transfer");
 const exportDialogVisible = ref(false);
 const exportInitialSelection = ref<string[]>([]);
-const importDialogVisible = ref(false);
-const importPreflightResult = ref<AgentImportPreflightResult | null>(null);
-const importLoading = ref(false);
+const {
+  importLoading,
+  importPreflightResult,
+  importFiles,
+  closeImport,
+  confirmImport,
+} = useAgentImport();
 const vcpChatImportDialogVisible = ref(false);
 const vcpChatScanResult = ref<VcpChatAgentScanResult | null>(null);
 const worldbookManagerVisible = ref(false);
@@ -58,19 +59,6 @@ const worldbookManagerVisible = ref(false);
 function openExport(agentIds: string[] = []) {
   exportInitialSelection.value = agentIds;
   exportDialogVisible.value = true;
-}
-
-async function importFiles(files: File[]) {
-  if (files.length === 0 || importLoading.value) return;
-  importLoading.value = true;
-  try {
-    importPreflightResult.value = await agentStore.preflightImportAgents(files);
-    importDialogVisible.value = true;
-  } catch {
-    // 预检服务负责显示错误。
-  } finally {
-    importLoading.value = false;
-  }
 }
 
 async function pickFiles(roleCard = false) {
@@ -115,27 +103,6 @@ async function importFromClipboard() {
   }
 }
 
-function closeImport() {
-  importDialogVisible.value = false;
-  importPreflightResult.value = null;
-}
-
-function confirmImport(
-  resolvedAgents: ConfirmImportParams["resolvedAgents"],
-  worldbookOptions: Pick<
-    ConfirmImportParams,
-    "bundledWorldbooks" | "embeddedWorldbooks"
-  >
-) {
-  if (!importPreflightResult.value) return;
-  void agentStore.confirmImportAgents({
-    resolvedAgents,
-    assets: importPreflightResult.value.assets,
-    ...worldbookOptions,
-  });
-  closeImport();
-}
-
 async function importFromVcpChat() {
   if (importLoading.value) return;
   importLoading.value = true;
@@ -175,7 +142,6 @@ async function importVcpChatItems(items: VcpChatAgentScanItem[]) {
     importPreflightResult.value =
       await agentStore.preflightParsedAgentImportBundle(bundle);
     closeVcpChatImport();
-    importDialogVisible.value = true;
   } catch (error) {
     errorHandler.error(error, "转换 VCPChat Agent 失败");
   } finally {
@@ -232,12 +198,12 @@ defineExpose({ importFiles, openExport });
     @export="agentStore.exportAgents"
   />
   <ImportAgentDialog
-    v-if="importDialogVisible"
-    v-model:visible="importDialogVisible"
+    v-if="importPreflightResult"
+    visible
     :preflight-result="importPreflightResult"
     :loading="importLoading"
     @confirm="confirmImport"
-    @cancel="closeImport"
+    @update:visible="closeImport"
   />
   <VcpChatAgentImportDialog
     v-if="vcpChatImportDialogVisible"

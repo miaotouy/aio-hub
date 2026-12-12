@@ -2,6 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { STWorldbook } from "../worldbook/types";
 import { convertMacros } from "./macros";
+function keywords(value: unknown): string[] {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string"
+    ? value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : [];
+}
 export function normalizeWorldbook(data: any): STWorldbook {
   const result: STWorldbook = {
     entries: {},
@@ -45,22 +54,9 @@ export function normalizeWorldbook(data: any): STWorldbook {
 
     result.entries[uidStr] = {
       uid: Number(uid),
-      key: Array.isArray(e.key)
-        ? e.key
-        : typeof e.key === "string"
-          ? e.key
-              .split(",")
-              .map((s: string) => s.trim())
-              .filter(Boolean)
-          : [],
-      keysecondary: Array.isArray(e.keysecondary)
-        ? e.keysecondary
-        : typeof e.keysecondary === "string"
-          ? e.keysecondary
-              .split(",")
-              .map((s: string) => s.trim())
-              .filter(Boolean)
-          : [],
+      // World Info exports and embedded character books use different field names.
+      key: keywords(e.key ?? e.keys),
+      keysecondary: keywords(e.keysecondary ?? e.secondary_keys),
       comment: e.comment || "",
       content: convertMacros(e.content || ""),
       constant: !!(e.constant ?? ext.constant),

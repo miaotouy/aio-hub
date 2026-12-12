@@ -12,9 +12,8 @@ import type {
   ToolArguments,
   ToolParameter,
 } from "../../shared/runtime/tools";
-import type { ExportProfile } from "../../shared/chat/session-reading";
+import { characterCardMethods, type CardPorts } from "./character-card";
 import { assertChatMedia } from "../file-operator/inspect-media";
-import type { FileByteReader } from "../file-operator/file-access";
 import type { MediaAgentPorts } from "../media-generation/tool";
 import type { BackendToolRegistry } from "../tools/registry";
 import {
@@ -25,17 +24,13 @@ import {
   type ToolMethod,
   type ToolService,
 } from "../tools/types";
-import type { AgentRepository } from "./repository";
 import type { AgentPrivateAssets } from "./private-assets";
 import { sanitizeImportedAgent } from "./import-config";
 
 export const AGENT_MANAGEMENT_TOOL_ID = "agent-manager";
-interface Ports {
-  agents: AgentRepository;
+interface Ports extends CardPorts {
   assets: AgentPrivateAssets;
-  files: FileByteReader;
   registry: BackendToolRegistry;
-  profiles(signal: AbortSignal): Promise<ExportProfile[]>;
   readImage?: MediaAgentPorts["readReferenceImage"];
 }
 const json = (value: object): JsonValue => JSON.parse(JSON.stringify(value));
@@ -260,8 +255,9 @@ export function createAgentManagementTool(ports: Ports): ToolService {
     id: AGENT_MANAGEMENT_TOOL_ID,
     name: "智能体大厅",
     description:
-      "查询、创建和维护角色，配置模型与工具，将本地文件或当前聊天图片保存为头像和角色素材。",
+      "查看与导入酒馆角色卡，查询、创建和维护角色，配置模型与工具，将本地文件或当前聊天图片保存为头像和角色素材。",
     methods: [
+      ...characterCardMethods(ports),
       method(
         "list_agents",
         "查询角色",

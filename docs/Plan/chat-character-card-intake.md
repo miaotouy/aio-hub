@@ -1,6 +1,6 @@
 # 聊天框接收角色卡：先选用途，再导入
 
-> 2026-12-12 · 首期已实现：桌面聊天输入框识别酒馆与 AIO Hub 角色卡，复用智能体大厅预检。向导工具留待后续。
+> 2026-12-12 · 桌面聊天框已支持酒馆与 AIO Hub 角色卡混合预检；使用向导可查看和导入酒馆 PNG / JSON。
 
 用户在任意智能体的聊天框里拖入角色卡，AIO 在本地读取原文件，先问用户想把它导入大厅，还是留在消息里当附件。这个选择发生在创建附件、写入资产库和检查模型视觉能力之前。即使附件已满，用户也能导入角色。
 
@@ -35,12 +35,19 @@
 2. **选择用途。** [角色卡选择框](../../src/tools/llm-chat/components/message-input/CharacterCardIntake.vue) 保留原始批次与普通文件列表。识别时只读配置，用户选择导入后再提取包内素材和世界书。后缀匹配忽略大小写；剪贴板文件缺少扩展名时按 MIME 补充导入文件名。
 3. **复用大厅预检。** 聊天框与[大厅菜单](../../src/tools/agent-manager/components/management/AgentTransferMenu.vue) 通过 [useAgentImport](../../src/tools/agent-manager/composables/useAgentImport.ts) 各自持有预检结果，复用 [ImportAgentDialog.vue](../../src/tools/agent-manager/components/management/ImportAgentDialog.vue) 和[后台导入任务](../../src/backend/agents/imports.ts)。预检逐项显示实际来源和文件名。
 
-在隔离的 Electron 开发窗口中走查了混合拖放、粘贴、取消、按 Esc、打开预检和作为附件添加。测试 PNG 入库后与源文件逐字节相同。向导读取路径、下载链接与改卡能力仍在后续范围内。
+在隔离的 Electron 开发窗口中走查了混合拖放、粘贴、取消、按 Esc、打开预检和作为附件添加。测试 PNG 入库后与源文件逐字节相同。
 
-## 后续：向导按用户意图处理角色卡
+## 第二阶段：让向导处理酒馆角色卡
 
-- **已添加的附件**：附件预览可标记「酒馆角色卡」，提供重新进入预检的操作。[聊天上下文](../../src/backend/chat/image-references.ts) 已提供图片 `asset_id`，[智能体管理工具](../../src/backend/agents/agent-tool.ts) 已有当前聊天媒体引用校验和本地文件读取入口。向导可据此读取卡片摘要，按需查看开场白、世界书或正则。JSON 附件另行核对引用范围，现有媒体引用只覆盖图片、音频和视频。
-- **用户发来的路径或链接**：收到明确请求后，按文件权限读取本地路径，或获取 PNG / JSON 直链的原始内容，再走相同的识别与导入流程。发布详情页、网盘分享和目录批量迁移另排。
-- **向导工具**：候选方法为 `inspect_character_card` 和 `import_character_card`。前者只读，后者展示导入摘要并由用户确认。角色设定和世界书作为待处理数据，由程序转换，模型只需选择来源、解释内容和协助决定导入选项。
+[使用向导 3.1.0](../../src/config/agent-presets/agent-config-wizard.ts) 在智能体大厅工具中只启用[查看和导入角色卡](../../src/backend/agents/character-card.ts)两个方法。预设改动随新建向导生效，已有向导可在工具设置中手动启用这两项。
 
-世界书和酒馆预设的独立文件识别按后续需求安排。
+- **来源三选一。** `asset_id` 读取本轮聊天可见的原始 PNG / JSON 资产。[聊天上下文](../../src/backend/chat/image-references.ts) 为资产库中的 JSON 附件也提供引用。`source_path` 使用现有文件权限读取绝对路径。`url` 通过宿主网络读取 HTTP(S) 文件直链，下载前单独请求授权，遇到重定向提示提供最终地址。单张卡上限 32 MiB，本地文件还受文件工具设置约束。
+- **先看内容。** `inspect_character_card` 默认返回角色名、格式、头像状态及预设消息、开场白、世界书条目和正则数量。按 `section` 查看描述、开场白、世界书或正则，每次最多 4000 个字符，可用 `next_offset` 续读。附件仍按聊天原有规则处理；正文提取与工具返回的摘要各自独立。
+- **直接导入。** `import_character_card` 可指定新名称、跳过世界书或正则，沿用向导的模型。默认向导会请用户核对摘要；若为该智能体开启「全部通过」，下载与导入均沿用该审批设置。确认后用同一次读取的内容调用[大厅的导入流程](../../src/backend/agents/imports.ts)，保存头像、预设消息、开场白、正则和世界书，只新建角色。查看与导入是两次独立操作，直链会重新请求下载授权。
+- **格式归属。** 两个入口共享[格式判断](../../src/shared/agents/card-format.ts)、[PNG 元数据读取](../../src/shared/agents/png-metadata.ts)及[酒馆转换](../../src/shared/agents/tavern-card.ts)。AIO Hub 包和双格式 PNG 交给大厅预检，保留原有的素材、配置与模型选择流程。
+
+隔离 Electron 实例验证了直链下载授权、酒馆摘要、双格式转大厅及本地目录权限。后台集成用例在临时库中核对了向导工具范围、授权与拒绝、头像原始字节、世界书触发词和角色保存结果。
+
+## 后续候选
+
+附件预览标记和重新进入预检、发布详情页或网盘分享解析、目录批量迁移、独立世界书与预设识别，以及按用户要求改卡。

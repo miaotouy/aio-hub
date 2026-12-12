@@ -5,6 +5,14 @@ import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentRepository } from "./repository";
+import { AgentImports } from "./imports";
+import { WorldbooksRepository } from "../worldbooks/repository";
+import {
+  mediaReferences,
+  collectMediaReferenceIds,
+} from "../chat/image-references";
+import { fromAsset } from "../../shared/chat/pipeline-attachment";
+import guide from "../../config/agent-presets/agent-config-wizard";
 import { AgentPrivateAssets } from "./private-assets";
 import { sanitizeImportedAgent } from "./import-config";
 import {
@@ -23,7 +31,7 @@ import { getMessageText } from "../../shared/chat/content";
 import { until } from "../tools/__tests__/fixture";
 
 let home: string, root: string;
-const owners: BackendServices[] = [];
+const owners: (BackendServices | WorldbooksRepository)[] = [];
 const journals: FileReplacementJournals[] = [];
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -74,7 +82,29 @@ async function fixture() {
     warn() {},
     error() {},
   });
+  const books = new WorldbooksRepository(root);
+  owners.push(books);
+  const fetchResource =
+    vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+  const attachment = {
+    id: "attachment",
+    name: "role.json",
+    type: "document" as const,
+    mimeType: "application/json",
+    size: 200,
+    sourceModule: "llm-chat",
+    path: "role.json",
+    createdAt: new Date().toISOString(),
+    origins: [],
+  };
+  const getAsset = vi.fn(async () => attachment);
   const tool = createAgentManagementTool({
+    imports: new AgentImports(agents, assets, books),
+    assetMedia: {
+      getAsset,
+      resolveAssetPath: async (name) => path.join(home, name),
+    },
+    fetchResource,
     agents,
     assets,
     registry,
@@ -113,11 +143,21 @@ async function fixture() {
       )
     ) as {
       agent: ChatAgent;
+      agent_id: string;
       revision: number;
       asset_url?: string;
     };
   };
-  return { agents, assets, readImage, invoke };
+  return {
+    agents,
+    assets,
+    readImage,
+    invoke,
+    books,
+    fetchResource,
+    attachment,
+    getAsset,
+  };
 }
 
 it("creates a saved usable character with caller model, system preset and greeting, and survives a fresh repository", async () => {
@@ -418,4 +458,245 @@ it("registers character management in backend discovery and applies the saved ca
   await expect(
     client.submitAgent({ ...command, operationId: crypto.randomUUID() })
   ).rejects.toMatchObject({ code: "AGENT_TOOL_DISABLED" });
+});
+
+const tavern = {
+  spec: "chara_card_v3",
+  data: {
+    name: "青绡",
+    description: "图书管理员",
+    first_mes: "你好，<user>",
+    alternate_greetings: ["欢迎"],
+    character_book: {
+      entries: [
+        { id: 0, content: "图书馆", keys: ["书"], secondary_keys: ["借阅"] },
+      ],
+    },
+    extensions: {
+      regex_scripts: [
+        {
+          scriptName: "转换",
+          findRegex: "/foo/g",
+          replaceString: "bar",
+          placement: [2],
+        },
+      ],
+    },
+  },
+};
+function cardPng(dual = false) {
+  const chunk = (key: string, data: unknown) => {
+    const payload = Buffer.from(
+      key + "\0" + Buffer.from(JSON.stringify(data)).toString("base64")
+    );
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(payload.length);
+    header.write("tEXt", 4);
+    return Buffer.concat([header, payload, Buffer.alloc(4)]);
+  };
+  return Buffer.concat([
+    pixel.subarray(0, -12),
+    chunk("ccv3", tavern),
+    ...(dual
+      ? [
+          chunk("aiob", {
+            type: "AIO_Agent_Bundle",
+            compressed: true,
+            data: "AA==",
+          }),
+        ]
+      : []),
+    pixel.subarray(-12),
+  ]);
+}
+it("imports the confirmed local PNG snapshot with its avatar, converted settings and worldbook, and keeps dual-format cards in the hall", async () => {
+  const { invoke, agents, books } = await fixture();
+  const source_path = path.join(home, "青绡.PNG");
+  await fs.writeFile(source_path, cardPng(true));
+  await expect(
+    invoke("import_character_card", { source_path })
+  ).rejects.toMatchObject({ code: "CARD_USE_HALL" });
+  const bytes = cardPng();
+  await fs.writeFile(source_path, bytes);
+  const requestApproval = vi.fn(async () => {
+    await fs.writeFile(source_path, "changed");
+  });
+  const result = await invoke(
+    "import_character_card",
+    { source_path },
+    { requestApproval }
+  );
+  expect(requestApproval).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "permission",
+      details: expect.objectContaining({ 新建角色: "青绡", 开场白: 2 }),
+    }),
+    expect.anything(),
+    true
+  );
+  const saved = (await new AgentRepository(root).get(result.agent_id))!;
+  expect(saved).toMatchObject({
+    name: "青绡",
+    profileId: "profile",
+    modelId: "model",
+    toolCallConfig: { enabled: false },
+    regexConfig: { presets: [{ rules: [{ regex: "foo" }] }] },
+  });
+  expect(saved.greetings).toHaveLength(2);
+  expect(saved.defaultGreetingId).toBe(saved.greetings![0].id);
+  expect(
+    saved.presetMessages!.some((p) => getMessageText(p).includes("图书管理员"))
+  ).toBe(true);
+  expect(saved.worldbookIds).toEqual(
+    (await books.list()).items.map((b) => b.id)
+  );
+  expect(saved.worldbookIds).toHaveLength(1);
+  const entry = (await books.read(saved.worldbookIds![0])).content.entries["0"];
+  expect(entry).toMatchObject({ key: ["书"], keysecondary: ["借阅"] });
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", saved.id, saved.icon!)
+    )
+  ).toEqual(bytes);
+  expect((await agents.list()).agents).toHaveLength(2);
+});
+it("only inspects in-context JSON attachments and leaves the hall untouched on rejection", async () => {
+  const { invoke, agents, books, attachment, getAsset } = await fixture();
+  await fs.writeFile(path.join(home, attachment.path), JSON.stringify(tavern));
+  const args = { asset_id: attachment.id };
+  const refs = mediaReferences([fromAsset(attachment)]);
+  const context = {
+    chatSessionId: "chat",
+    referenceMediaAssetIds: collectMediaReferenceIds([
+      { role: "user", content: "查看", _mediaReferences: refs },
+    ]),
+  };
+  await expect(
+    invoke("inspect_character_card", { asset_id: "elsewhere" }, context)
+  ).rejects.toMatchObject({ code: "REFERENCE_NOT_IN_CONTEXT" });
+  expect(getAsset).not.toHaveBeenCalled();
+  expect(await invoke("inspect_character_card", args, context)).toMatchObject({
+    name: "青绡",
+    greetings: 2,
+    worldbook_entries: 1,
+    regex_rules: 1,
+  });
+  expect(
+    await invoke(
+      "inspect_character_card",
+      { ...args, section: "greetings" },
+      context
+    )
+  ).toMatchObject({ content: expect.stringContaining("欢迎") });
+  await expect(
+    invoke("import_character_card", args, {
+      ...context,
+      requestApproval: async () => {
+        throw Error("denied");
+      },
+    })
+  ).rejects.toThrow("denied");
+  expect((await agents.list()).agents).toHaveLength(1);
+  expect((await books.list()).items).toEqual([]);
+});
+it("requires consent before downloading, rejects redirects and imports a direct card with selected options", async () => {
+  const { invoke, agents, fetchResource, books } = await fixture();
+  const url = "https://example.org/download?id=3";
+  await expect(
+    invoke(
+      "inspect_character_card",
+      { url },
+      {
+        requestApproval: async () => {
+          throw Error("denied");
+        },
+      }
+    )
+  ).rejects.toThrow("denied");
+  expect(fetchResource).not.toHaveBeenCalled();
+  fetchResource.mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { location: "https://other.example/" },
+    })
+  );
+  await expect(invoke("inspect_character_card", { url })).rejects.toMatchObject(
+    { code: "CARD_DOWNLOAD_FAILED" }
+  );
+  fetchResource.mockResolvedValueOnce(new Response(JSON.stringify(tavern)));
+  const requestApproval = vi.fn(async () => {});
+  const { agent_id } = await invoke(
+    "import_character_card",
+    { url, name: "馆长", import_worldbook: false, import_regex: false },
+    { requestApproval }
+  );
+  expect(requestApproval).toHaveBeenCalledTimes(2);
+  expect(fetchResource).toHaveBeenLastCalledWith(
+    url,
+    expect.objectContaining({ redirect: "manual" })
+  );
+  const saved = await agents.get(agent_id);
+  expect(saved?.name).toBe("馆长");
+  expect(saved?.regexConfig?.presets ?? []).toEqual([]);
+  expect((await books.list()).items).toEqual([]);
+});
+it("exposes only card methods to the saved guide and separates download consent from creating the role", async () => {
+  const fetchResource = vi.fn(async () => new Response(JSON.stringify(tavern)));
+  const owner = new BackendServices({
+    root,
+    readExportProfiles: async () => profiles,
+    fetchResource,
+  });
+  owners.push(owner);
+  const agent = sanitizeImportedAgent({
+    id: "guide",
+    name: guide.name,
+    toolCallConfig: guide.toolCallConfig,
+    profileId: "profile",
+    modelId: "model",
+    createdAt: new Date().toISOString(),
+  });
+  await owner.agents.save({
+    agent,
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+  });
+  await owner.call("tools.list", {});
+  const scope = await owner.discovery.createScope({ id: agent.id });
+  const hall = scope
+    .getToolDefinitions()
+    .find((t) => t.toolId === AGENT_MANAGEMENT_TOOL_ID);
+  expect(hall?.methods.map((m) => m.name).sort()).toEqual([
+    "import_character_card",
+    "inspect_character_card",
+  ]);
+  const client = createBackendToolsClient({
+    async call<M extends keyof ToolRuntimeRpc>(
+      method: M,
+      payload: ToolRuntimeRpc[M]["params"]
+    ) {
+      return (await owner.call(method, payload)) as ToolRuntimeRpc[M]["result"];
+    },
+  });
+  const approvals: ToolArguments[] = [];
+  const receipt = await client.submitAgent({
+    agent: { id: agent.id },
+    toolId: AGENT_MANAGEMENT_TOOL_ID,
+    method: "import_character_card",
+    args: { url: "https://example.org/card.json", import_worldbook: false },
+    operationId: crypto.randomUUID(),
+  });
+  const done = await client.waitForTask(receipt.id, {
+    onApproval: async (task) => {
+      approvals.push(task.approval!.details);
+      return approvals.length === 1 ? "approve" : "deny";
+    },
+  });
+  expect(fetchResource).toHaveBeenCalledTimes(1);
+  expect(approvals).toMatchObject([
+    { 地址: "https://example.org/card.json" },
+    { 新建角色: "青绡" },
+  ]);
+  expect(done.status).toBe("failed");
+  expect((await owner.agents.list()).agents).toHaveLength(1);
 });

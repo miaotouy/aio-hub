@@ -2,28 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import JSZip from "jszip";
 import yaml from "js-yaml";
-import { isAgentExportType } from "@/shared/agents/exchange-format";
+import { pngCardFormat, jsonCardFormat } from "@/shared/agents/card-format";
 import { parsePngMetadata } from "@/utils/pngMetadataReader";
-import {
-  isCharacterCard,
-  type SillyTavernCharacterCard,
-} from "@/tools/llm-chat/services/sillyTavernParser";
 import type { AgentExportFile } from "../types/agentImportExport";
-
-function tavernCard(card: SillyTavernCharacterCard, avatar?: ArrayBuffer) {
-  const version =
-    card.spec === "chara_card_v3"
-      ? " V3"
-      : card.spec === "chara_card_v2"
-        ? " V2"
-        : "";
-  return {
-    source: "silly-tavern" as const,
-    sourceLabel: `SillyTavern${version}`,
-    card,
-    avatar,
-  };
-}
 
 async function readArchive(bytes: ArrayBuffer | Uint8Array, filename: string) {
   const zip = await JSZip.loadAsync(bytes);
@@ -52,40 +33,19 @@ export async function readAgentFile(file: File) {
   const name = file.name.toLowerCase();
   if (name.endsWith(".zip"))
     return readArchive(await file.arrayBuffer(), file.name);
-  if (name.endsWith(".png")) {
-    const bytes = await file.arrayBuffer();
-    const { aioBundle, stCharacter } = await parsePngMetadata(bytes);
-    if (
-      aioBundle?.type === "AIO_Agent_Bundle" &&
-      aioBundle.compressed &&
-      aioBundle.data
-    ) {
+  if (name.endsWith(".png") || name.endsWith(".json")) {
+    const bytes = name.endsWith(".png") ? await file.arrayBuffer() : null;
+    const input = bytes
+      ? pngCardFormat(await parsePngMetadata(bytes), bytes)
+      : jsonCardFormat(JSON.parse(await file.text()));
+    if (input?.source === "aio-archive")
       return readArchive(
-        Uint8Array.from(atob(aioBundle.data), (c) => c.charCodeAt(0)),
+        Uint8Array.from(atob(input.data), (c) => c.charCodeAt(0)),
         file.name
       );
-    }
-    if (isAgentExportType(aioBundle?.type)) {
-      return {
-        source: "aio" as const,
-        sourceLabel: "AIO Hub",
-        data: aioBundle as AgentExportFile,
-      };
-    }
-    if (stCharacter && isCharacterCard(stCharacter))
-      return tavernCard(stCharacter, bytes);
-    return null;
-  }
-  if (name.endsWith(".json")) {
-    const data = JSON.parse(await file.text());
-    if (data && isCharacterCard(data)) return tavernCard(data);
-    if (!isAgentExportType(data?.type))
-      return { source: "other-json" as const, data: data as unknown };
-    return {
-      source: "aio" as const,
-      sourceLabel: "AIO Hub",
-      data: data as AgentExportFile,
-    };
+    if (input?.source === "aio")
+      return { ...input, data: input.data as AgentExportFile };
+    return input;
   }
   if (/\.ya?ml$/.test(name)) {
     return {

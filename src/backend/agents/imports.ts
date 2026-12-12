@@ -59,17 +59,22 @@ function validate(value: unknown): {
     Array.isArray(value.source) ||
     value.source.kind !== "path" ||
     typeof value.source.path !== "string" ||
-    Object.keys(value.source).some((key) => !["kind", "path"].includes(key)) ||
-    !Array.isArray(value.entries) ||
-    !value.entries.length ||
-    value.entries.length > 128
+    Object.keys(value.source).some((key) => !["kind", "path"].includes(key))
   )
     invalid();
-  if (Buffer.byteLength(JSON.stringify(value)) > 16 * 1024 * 1024)
+  return {
+    source: value.source as unknown as AgentAssetSource,
+    ...validateEntries(value.entries, value.source),
+  };
+}
+function validateEntries(entries: unknown, source?: unknown) {
+  if (!Array.isArray(entries) || !entries.length || entries.length > 128)
+    invalid();
+  if (Buffer.byteLength(JSON.stringify({ source, entries })) > 16 * 1024 * 1024)
     invalid("导入配置与世界书总量需在 16 MiB 以内");
   let size = 0;
   const targets = new Set<string>();
-  for (const entry of value.entries) {
+  for (const entry of entries) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) invalid();
     const e = entry as unknown as AgentImportEntry;
     if (
@@ -135,8 +140,7 @@ function validate(value: unknown): {
     if (size > AGENT_ASSET_MAX_BYTES) invalid("导入资源总量需在 256 MiB 以内");
   }
   return {
-    source: value.source as unknown as AgentAssetSource,
-    entries: value.entries as unknown as AgentImportEntry[],
+    entries: entries as AgentImportEntry[],
     size,
   };
 }
@@ -260,11 +264,26 @@ export class AgentImports {
     }
     return result;
   }
-  private async execute(
-    value: unknown,
+  /** The approved card is already in memory. Never reopen the source after confirmation. */
+  async createFromCard(
+    entry: AgentImportEntry,
+    avatar: Uint8Array,
     context: ToolCallContext
-  ): Promise<JsonValue> {
-    const command = validate(value);
+  ) {
+    if (entry.mode !== "create") invalid();
+    const command = validateEntries([entry]);
+    const result = await this.execute(
+      command,
+      () => Promise.resolve(avatar),
+      context
+    );
+    return result.saved[0];
+  }
+  private async execute(
+    command: ReturnType<typeof validateEntries>,
+    readBytes: () => Promise<Uint8Array>,
+    context: ToolCallContext
+  ): Promise<AgentImportResult> {
     if (this.active >= 2)
       throw new ToolRuntimeError(
         "AGENT_IMPORT_BUSY",
@@ -272,7 +291,7 @@ export class AgentImports {
       );
     this.active++;
     try {
-      const bytes = await this.assets.readSource(command.source, context);
+      const bytes = await readBytes();
       if (bytes.length !== command.size) invalid("资源内容与清单长度不一致");
       const plans = await this.plan(command.entries, context.signal);
       const result: AgentImportResult = {
@@ -409,7 +428,7 @@ export class AgentImports {
           details
         );
       }
-      return json(result) as unknown as JsonValue;
+      return result;
     } catch (error) {
       if (
         error instanceof AgentRepositoryError ||
@@ -439,7 +458,15 @@ export class AgentImports {
             returnType: "object",
             agentCallable: false,
           },
-          invoke: (args, context) => this.execute(args, context),
+          invoke: async (args, context) => {
+            const command = validate(args);
+            const result = await this.execute(
+              command,
+              () => this.assets.readSource(command.source, context),
+              context
+            );
+            return json(result) as unknown as JsonValue;
+          },
         },
       ],
     };

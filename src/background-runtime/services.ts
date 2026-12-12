@@ -270,7 +270,22 @@ export class BackgroundRuntimeServices {
         signal.throwIfAborted();
         return assetPath(await context!.getAssetRoot(signal), relative);
       };
+      const fetchResource = network?.resolveProxy
+        ? (url: string, init: RequestInit) =>
+            llmHttpFetch(
+              url,
+              init,
+              {
+                bodyKind: "raw",
+                expandJson: false,
+                relaxIdCerts: false,
+                proxy: { mode: "system" },
+              },
+              network.resolveProxy!
+            )
+        : undefined;
       this.backend = new BackendServices({
+        fetchResource,
         chatSpeed: () => this.callLogs,
         root,
         appVersion: context?.appVersion,
@@ -297,20 +312,7 @@ export class BackgroundRuntimeServices {
           ? {
               builtinRoot: context.getBuiltinSkillRoot.bind(context),
               settingsChanged: publishSkillSettingsChanged,
-              fetch: network?.resolveProxy
-                ? (url, init) =>
-                    llmHttpFetch(
-                      url,
-                      init,
-                      {
-                        bodyKind: "raw",
-                        expandJson: false,
-                        relaxIdCerts: false,
-                        proxy: { mode: "system" },
-                      },
-                      network.resolveProxy!
-                    )
-                : undefined,
+              fetch: fetchResource,
             }
           : undefined,
         assets: context?.manageAssets,

@@ -191,6 +191,7 @@ export interface BackendServicesOptions {
   importVcpToolAsset?: VcpRuntimePorts["importToolAsset"];
   mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask" | "exports">;
   assetMedia?: AssetMediaPorts;
+  fetchResource?: (url: string, init: RequestInit) => Promise<Response>;
   publishVcpSettingsChanged?: () => void;
   publishVcpRuntimeChanged?: () => void;
   publishVcpEmoticonsChanged?: () => void;
@@ -298,6 +299,7 @@ export class BackendServices {
       assets,
       mediaAgent,
       assetMedia,
+      fetchResource,
       publishVcpSettingsChanged,
       publishVcpRuntimeChanged,
       publishVcpEmoticonsChanged,
@@ -733,6 +735,7 @@ export class BackendServices {
         replacementJournals
       );
       await privateAssets.initializeInputs();
+      const imports = new AgentImports(agents, privateAssets, importWorldbooks);
       const chatOutputs = new ChatOutputFiles(root, sessions);
       await chatOutputs.initializeInputs();
       const processExecution = new ProcessExecutionService();
@@ -804,6 +807,9 @@ export class BackendServices {
         assetDescriptions.tool(),
         privateAssets.tool(),
         createAgentManagementTool({
+          imports,
+          assetMedia,
+          fetchResource,
           agents,
           assets: privateAssets,
           registry,
@@ -823,7 +829,7 @@ export class BackendServices {
           },
           readImage: mediaAgent?.readReferenceImage,
         }),
-        new AgentImports(agents, privateAssets, importWorldbooks).tool(),
+        imports.tool(),
         new AgentCopies(root, agents, privateAssets).tool(),
         new AgentPresetAssets(
           root,

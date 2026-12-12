@@ -6,13 +6,25 @@ import type { ChatMessageNode } from "../../shared/chat/types/message";
 import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
+export function isJsonAttachment(file: {
+  type: string;
+  name: string;
+  mimeType: string;
+}) {
+  return (
+    (file.type === "document" || file.type === "other") &&
+    (file.mimeType === "application/json" || /\.json$/i.test(file.name))
+  );
+}
+
 export function mediaReferences(attachments: readonly PipelineAttachment[]) {
   return attachments.flatMap((attachment, index) =>
-    (attachment.type === "image" ||
-      attachment.type === "audio" ||
-      attachment.type === "video") &&
     attachment.source.kind === "asset-library" &&
-    attachment.mimeType.startsWith(attachment.type + "/")
+    (isJsonAttachment(attachment) ||
+      ((attachment.type === "image" ||
+        attachment.type === "audio" ||
+        attachment.type === "video") &&
+        attachment.mimeType.startsWith(attachment.type + "/")))
       ? [
           {
             id: attachment.id,

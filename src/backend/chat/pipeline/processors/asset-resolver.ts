@@ -114,7 +114,11 @@ export function createAssetResolver({
 
     // 1. 模型安全约束缩放
     const maxDim = context.capabilities?.maxImageDimension;
-    if (maxDim && maxDim > 0) {
+    const imgConfig = context.agentConfig?.parameters?.imageCompression;
+    // WebP 直接从原件按两者中更小的上限编码，避免中间 PNG 丢失动画。
+    const combineWebp = imgConfig?.enabled && imgConfig.format === "webp";
+    async function applyModelLimit() {
+      if (!maxDim || maxDim <= 0) return;
       try {
         if (dims.width > maxDim || dims.height > maxDim) {
           imageBuffer = await run("图片缩放", () =>
@@ -147,13 +151,18 @@ export function createAssetResolver({
       }
     }
 
+    if (!combineWebp) await applyModelLimit();
+
     // 2. 用户压缩策略
-    const imgConfig = context.agentConfig?.parameters?.imageCompression;
     if (imgConfig?.enabled) {
       try {
+        const limit = Math.min(
+          imgConfig.maxDimension || 4096,
+          combineWebp && maxDim && maxDim > 0 ? maxDim : Infinity
+        );
         const resizeOpts: ResizeOptions = {
-          maxWidth: imgConfig.maxDimension || 4096,
-          maxHeight: imgConfig.maxDimension || 4096,
+          maxWidth: limit,
+          maxHeight: limit,
         };
         if (imgConfig.format && imgConfig.format !== "original") {
           resizeOpts.format = imgConfig.format;
@@ -178,6 +187,7 @@ export function createAssetResolver({
           e,
           buffer.byteLength
         );
+        if (combineWebp) await applyModelLimit();
       }
     }
 

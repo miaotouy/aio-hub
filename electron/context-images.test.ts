@@ -241,6 +241,37 @@ describe("Node production context images", () => {
     expect(parts.every((part) => part.width === fixture.width)).toBe(true);
   });
 
+  it("preserves both GIF frame delays through WebP resizing and recompression", async () => {
+    // Two 4x4 frames (red, blue); the codec receives bytes without a filename.
+    const gif = Uint8Array.from(
+      Buffer.from(
+        "R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQADAAAACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7",
+        "base64"
+      )
+    );
+    let input: ArrayBuffer = gif.buffer;
+    for (const size of [4, 2]) {
+      input = await images.resizeImage(input, {
+        maxWidth: size,
+        maxHeight: size,
+        format: "webp",
+      });
+      const data = bytes(input);
+      const delays: number[] = [];
+      for (let i = 12; i < data.length; ) {
+        const length = data.readUInt32LE(i + 4);
+        if (data.toString("ascii", i, i + 4) === "ANMF")
+          delays.push(data.readUIntLE(i + 20, 3));
+        i += 8 + length + (length % 2);
+      }
+      expect(delays).toEqual([50, 120]);
+      expect(await images.getImageDimensions(input)).toMatchObject({
+        width: size,
+        height: size,
+      });
+    }
+  });
+
   it("reencodes PNG, JPEG and quality-controlled WebP, composites transparent JPEG pixels, and reads oriented JPEG dimensions", async () => {
     const fixture = pngFixture(100, 50, (x) =>
       x < 50 ? [0, 0, 0, 0] : [255, 255, 255, 255]

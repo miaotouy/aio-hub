@@ -1,7 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
+use image::{
+    AnimationDecoder, DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader,
+};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde::Deserialize;
@@ -39,7 +41,7 @@ struct EncodeOptions {
 /** One decoded bitmap per operation group. All codecs and pixel loops run off the JS thread. */
 #[napi]
 pub struct RasterImageRuntime {
-    image: Arc<Mutex<Option<DynamicImage>>>,
+    image: Arc<Mutex<Option<LoadedImage>>>,
     cancel: CancellationToken,
 }
 #[napi]
@@ -69,7 +71,7 @@ impl RasterImageRuntime {
         let bytes = input.to_vec();
         tokio::task::spawn_blocking(move || {
             check(&cancel)?;
-            let mut reader = ImageReader::new(Cursor::new(bytes))
+            let mut reader = ImageReader::new(Cursor::new(bytes.as_slice()))
                 .with_guessed_format()
                 .map_err(error)?;
             let mut limits = image::Limits::default();
@@ -77,6 +79,7 @@ impl RasterImageRuntime {
             limits.max_image_height = Some(50000);
             limits.max_alloc = Some(MAX_PIXELS * 8);
             reader.limits(limits);
+            let format = reader.format();
             let mut decoder = reader.into_decoder().map_err(error)?;
             let (width, height) = decoder.dimensions();
             if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
@@ -92,7 +95,15 @@ impl RasterImageRuntime {
             };
             let mut image = state.lock().map_err(error)?;
             check(&cancel)?;
-            *image = Some(DynamicImage::ImageRgba8(bitmap.into_rgba8()));
+            *image = Some(LoadedImage {
+                bitmap: DynamicImage::ImageRgba8(bitmap.into_rgba8()),
+                source: format
+                    .filter(|f| {
+                        matches!(f, ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Png)
+                    })
+                    .map(|f| (f, bytes)),
+                orientation,
+            });
             Ok(result)
         })
         .await
@@ -106,7 +117,10 @@ impl RasterImageRuntime {
             check(&cancel)?;
             let guard = state.lock().map_err(error)?;
             let bitmap = guard.as_ref().ok_or_else(|| error("图片已释放"))?;
-            let rgba = bitmap.as_rgba8().ok_or_else(|| error("图片像素格式无效"))?;
+            let rgba = bitmap
+                .bitmap
+                .as_rgba8()
+                .ok_or_else(|| error("图片像素格式无效"))?;
             let width = rgba.width() as usize;
             let mut rows = Vec::with_capacity(rgba.height() as usize);
             for (y, row) in rgba.as_raw().chunks_exact(width * 4).enumerate() {
@@ -141,7 +155,8 @@ impl RasterImageRuntime {
         tokio::task::spawn_blocking(move || {
             check(&cancel)?;
             let guard = state.lock().map_err(error)?;
-            let original = guard.as_ref().ok_or_else(|| error("图片已释放"))?;
+            let loaded = guard.as_ref().ok_or_else(|| error("图片已释放"))?;
+            let original = &loaded.bitmap;
             let start = options.start_y.unwrap_or(0);
             let end = options.end_y.unwrap_or(original.height());
             if start >= end || end > original.height() {
@@ -156,6 +171,15 @@ impl RasterImageRuntime {
                 || u64::from(width) * u64::from(height) > MAX_PIXELS
             {
                 return Err(error("图片输出尺寸无效"));
+            }
+            let quality = options.quality.unwrap_or(0.85);
+            if !quality.is_finite() || !(0.1..=1.0).contains(&quality) {
+                return Err(error("图片质量需在 0.1 到 1 之间"));
+            }
+            if options.format.as_deref() == Some("webp") && start == 0 && end == original.height() {
+                if let Some(data) = loaded.animated_webp(width, height, quality, &cancel)? {
+                    return Ok(data.into());
+                }
             }
             let mut bitmap = original.crop_imm(0, start, original.width(), end - start);
             // Canvas composites JPEG over white before resampling. Resizing unassociated RGBA first
@@ -177,38 +201,11 @@ impl RasterImageRuntime {
                     bitmap =
                         bitmap.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
                 } else {
-                    // Resample associated alpha like Canvas; straight RGBA interpolation darkens edges.
-                    let mut rgba = bitmap.into_rgba8();
-                    for pixel in rgba.pixels_mut() {
-                        let alpha = u32::from(pixel[3]);
-                        for i in 0..3 {
-                            pixel[i] = ((u32::from(pixel[i]) * alpha + 127) / 255) as u8;
-                        }
-                    }
-                    let mut resized = image::imageops::resize(
-                        &rgba,
-                        width,
-                        height,
-                        image::imageops::FilterType::Lanczos3,
-                    );
-                    for pixel in resized.pixels_mut() {
-                        let alpha = u32::from(pixel[3]);
-                        for i in 0..3 {
-                            pixel[i] = if alpha == 0 {
-                                0
-                            } else {
-                                ((u32::from(pixel[i]) * 255 + alpha / 2) / alpha).min(255) as u8
-                            };
-                        }
-                    }
-                    bitmap = DynamicImage::ImageRgba8(resized);
+                    bitmap =
+                        DynamicImage::ImageRgba8(resize_rgba(bitmap.into_rgba8(), width, height));
                 }
             }
             check(&cancel)?;
-            let quality = options.quality.unwrap_or(0.85);
-            if !quality.is_finite() || !(0.1..=1.0).contains(&quality) {
-                return Err(error("图片质量需在 0.1 到 1 之间"));
-            }
             let mut encoded = Vec::new();
             match options.format.as_deref().unwrap_or("png") {
                 "png" => bitmap
@@ -248,5 +245,127 @@ impl RasterImageRuntime {
         })
         .await
         .map_err(error)?
+    }
+}
+
+struct LoadedImage {
+    bitmap: DynamicImage,
+    source: Option<(ImageFormat, Vec<u8>)>,
+    orientation: image::metadata::Orientation,
+}
+
+fn resize_rgba(mut rgba: image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
+    // Resample associated alpha like Canvas; straight RGBA interpolation darkens edges.
+
+    for pixel in rgba.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for i in 0..3 {
+            pixel[i] = ((u32::from(pixel[i]) * alpha + 127) / 255) as u8;
+        }
+    }
+    let mut resized =
+        image::imageops::resize(&rgba, width, height, image::imageops::FilterType::Lanczos3);
+    for pixel in resized.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for i in 0..3 {
+            pixel[i] = if alpha == 0 {
+                0
+            } else {
+                ((u32::from(pixel[i]) * 255 + alpha / 2) / alpha).min(255) as u8
+            };
+        }
+    }
+    resized
+}
+impl LoadedImage {
+    fn animated_webp(
+        &self,
+        width: u32,
+        height: u32,
+        quality: f32,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some((format, bytes)) = &self.source else {
+            return Ok(None);
+        };
+        let reader = Cursor::new(bytes.as_slice());
+        let (loops, frames) = match format {
+            ImageFormat::Gif => {
+                let decoder = image::codecs::gif::GifDecoder::new(reader).map_err(error)?;
+                (decoder.loop_count(), decoder.into_frames())
+            }
+            ImageFormat::WebP => {
+                let decoder = image::codecs::webp::WebPDecoder::new(reader).map_err(error)?;
+                if !decoder.has_animation() {
+                    return Ok(None);
+                }
+                (decoder.loop_count(), decoder.into_frames())
+            }
+            ImageFormat::Png => {
+                let decoder = image::codecs::png::PngDecoder::new(reader).map_err(error)?;
+                if !decoder.is_apng().map_err(error)? {
+                    return Ok(None);
+                }
+                let decoder = decoder.apng().map_err(error)?;
+                (decoder.loop_count(), decoder.into_frames())
+            }
+            _ => return Ok(None),
+        };
+        let loops = match loops {
+            image::metadata::LoopCount::Infinite => 0,
+            image::metadata::LoopCount::Finite(n) => u16::try_from(n.get()).map_err(error)?,
+        };
+        // Stream composited frames into WebP RIFF; retaining all decoded frames is costly.
+        let mut out = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0".to_vec();
+        let canvas = [
+            &(width - 1).to_le_bytes()[..3],
+            &(height - 1).to_le_bytes()[..3],
+        ]
+        .concat();
+        out.extend(&canvas);
+        out.extend(b"ANIM\x06\0\0\0\0\0\0\0");
+        out.extend(loops.to_le_bytes());
+        let mut count = 0;
+        for frame in frames {
+            check(cancel)?;
+            let frame = frame.map_err(error)?;
+            let delay = std::time::Duration::from(frame.delay()).as_millis();
+            if delay > 0xffffff {
+                return Err(error("动图帧时长超过 WebP 上限"));
+            }
+            let mut bitmap = DynamicImage::ImageRgba8(frame.into_buffer());
+            bitmap.apply_orientation(self.orientation);
+            let mut rgba = bitmap.into_rgba8();
+            if rgba.dimensions() != (width, height) {
+                rgba = resize_rgba(rgba, width, height);
+            }
+            let still = webp::Encoder::from_rgba(&rgba, width, height)
+                .encode_simple(false, quality * 100.0)
+                .map_err(|e| error(format!("WebP 编码失败: {e:?}")))?;
+            // libwebp emits a VP8X header before ALPH + VP8 for transparent frames.
+            let payload = if &still[12..16] == b"VP8X" {
+                out[20] |= 0x10;
+                &still[30..]
+            } else {
+                &still[12..]
+            };
+            if out.len() + 24 + payload.len() > MAX_INPUT {
+                return Err(error("图片输出超过 64 MiB"));
+            }
+            out.extend(b"ANMF");
+            out.extend((16 + payload.len() as u32).to_le_bytes());
+            out.extend([0; 6]);
+            out.extend(&canvas);
+            out.extend(&(delay as u32).to_le_bytes()[..3]);
+            out.push(2); // Replace the entire canvas, including transparent pixels.
+            out.extend(payload);
+            count += 1;
+        }
+        if count < 2 {
+            return Ok(None);
+        }
+        let size = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&size.to_le_bytes());
+        Ok(Some(out))
     }
 }

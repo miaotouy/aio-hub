@@ -37,8 +37,8 @@
 
 处理顺序：
 
-1. 如果模型声明 `maxImageDimension`，先做模型安全缩放。
-2. 如果用户启用 `imageCompression`，再应用用户压缩策略。
+1. 读取模型的 `maxImageDimension` 和用户的 `imageCompression` 配置。
+2. 启用 WebP 压缩时，按两者中较小的尺寸上限从原图直接编码，保留动画。其他格式先按模型上限缩放，再应用用户压缩策略。
 3. 转为 `{ type: "image", imageBase64 }`。
 
 ### PDF / 文档

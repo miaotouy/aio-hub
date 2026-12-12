@@ -1,6 +1,6 @@
 # 图片压缩
 
-> 核对：2026-12-01。生产处理在 Bun 后台执行，原附件继续保留在资产库。
+> 核对：2026-12-12。生产处理在 Bun 后台执行，原附件继续保留在资产库。
 
 ## 配置
 
@@ -21,6 +21,8 @@ Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控
 2. 按模型 `capabilities.maxImageDimension` 等比缩小超限图片。
 3. 用户压缩开启时，再按 Agent 的最大尺寸、格式和质量处理。
 4. 检查内联媒体预算，编码 Base64 后生成 `LlmMessageContent`，交给协议适配层。
+
+选择 WebP 时，后台按文件内容识别 GIF、动态 WebP 和 APNG。整图直接按模型与 Agent 两者中较小的尺寸上限逐帧编码，保留帧时长和循环信息。长图切片和 JPEG 输出仍为静态图片。
 
 图片尺寸读取和编码通过注入端口调用 [`NodeContextImages`](../../../../background-runtime/context/images.ts)，由后台原生编解码服务执行。窗口的 [`core/context-processors/asset-resolver.ts`](../../core/context-processors/asset-resolver.ts) 保留适配与测试入口。取消和依赖失效沿任务作用域传播；普通缩放或用户压缩失败时记录日志并保留最近一次可用的图片缓冲区。
 

@@ -683,10 +683,10 @@ export class VcpRuntime {
         readFile: (command, observer) => files.read(command, observer),
         approve: (data, signal) =>
           this.approve(serverId, data, signal, current),
-        manifests: (id, plugins) => {
-          void this.track(this.bridge.receiveManifests(id, plugins)).catch(
-            (e) => this.fail(e)
-          );
+        manifests: (id, plugins, features) => {
+          void this.track(
+            this.bridge.receiveManifests(id, plugins, features)
+          ).catch((e) => this.fail(e));
         },
         result: (id, response) => this.bridge.receiveResult(id, response),
         status: (data) => this.bridge.receiveStatus(data as any),

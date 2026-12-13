@@ -284,7 +284,9 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 ### 桥接清单兼容与验证
 
-桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。执行时仍发送 manifest 的 `command`。按远端命令保存的禁用设置覆盖其所有调用方式，也可单独禁用某个方法。仅有说明文本时，参数按名称去重并保留首次定义。
+桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。`invocation.command` 只覆盖发送给插件的命令值，`invocation.injectCommand: false` 省略 `command`。例如 LightMemo 的 `MemoryAB` 绑定保持原名，实际发送 `memory_ab`。禁用检查同时覆盖方法名、原命令和映射后的命令。参数优先读取 `parameters` 数组或 JSON Schema；空数组明确表示无参，缺省时从说明提取并按名称保留首次定义。
+
+`VCPToolBridge` 的清单响应在 `data.features` 声明 `functionCall` 时，AIO 通过同一条分布式连接发送 `execute_vcp_tool`，请求数据为 `{ requestId, call: { name: 插件名, arguments: 业务参数和命令映射 } }`。VCP 复用 HumanTool 的单次 JSON 解析器，工具审批、异步进度和结果沿用原桥。旧桥或参数本身包含 `tool_name` 时使用 `{ requestId, toolName, toolArgs }`，避免将业务字段解析为路由。两种格式都在发送前确定，每次调用只发送一次。日记召回继续通过 `AIOContextBridge.ResolveContext`。
 
 相关测试覆盖长历史与长消息完整传递、工具消息、原生调度配置、媒体回传、重新加载、失败保留和取消。
 

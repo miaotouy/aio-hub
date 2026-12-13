@@ -58,7 +58,11 @@ export interface VcpNodePorts {
     signal: AbortSignal
   ): Promise<boolean>;
   cancelApprovals?(): void;
-  manifests?(requestId: string, plugins: VcpManifestsResponse["plugins"]): void;
+  manifests?(
+    requestId: string,
+    plugins: VcpManifestsResponse["plugins"],
+    features?: string[]
+  ): void;
   result?(requestId: string, response: VcpToolExecutionResult): void;
   status?(data: unknown): void;
 }
@@ -380,7 +384,7 @@ export class VcpNodeProtocol {
    */
   public handleVcpManifestsResponse(response: VcpManifestsResponse) {
     const requestId = (response as any).requestId; // 假设后端回传了 requestId
-    this.ports.manifests?.(requestId, response.plugins);
+    this.ports.manifests?.(requestId, response.plugins, response.features);
   }
 
   /**

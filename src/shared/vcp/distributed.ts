@@ -108,7 +108,11 @@ export interface VcpBridgeCommand {
   commandIdentifier?: string; // 清单中的唯一方法标识；多个方法可共用一个 command
   displayName?: string; // 显示名称
   description: string; // 命令描述
-  parameters?: any; // JSON Schema 格式的参数描述
+  parameters?: any; // 参数数组或 JSON Schema
+  /** 仅影响实际分发，保留原方法名和已保存的绑定。 */
+  invocation?:
+    | { command: string; injectCommand?: true }
+    | { injectCommand: false; command?: never };
   example?: string; // 调用示例
 }
 
@@ -116,14 +120,14 @@ export interface VcpBridgeCommand {
 export interface VcpManifestsResponse {
   plugins: VcpBridgeManifest[];
   vcpVersion?: string;
+  features?: string[];
 }
 
 /** AIO -> VCP: 执行远程工具请求 */
-export interface ExecuteVcpToolRequest {
-  requestId: string;
-  toolName: string; // VCP 插件名 (e.g. "FileOperator")
-  toolArgs: Record<string, any>; // 包含 command 和参数
-}
+export type ExecuteVcpToolRequest = { requestId: string } & (
+  | { toolName: string; toolArgs: Record<string, unknown> }
+  | { call: { name: string; arguments: Record<string, unknown> } }
+);
 
 /** VCP -> AIO: 远程工具执行结果 */
 export interface VcpToolExecutionResult {

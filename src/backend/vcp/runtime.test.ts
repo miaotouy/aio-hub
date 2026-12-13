@@ -827,6 +827,84 @@ it("repairs corrupt resident files using a validated archive while keeping old r
   expect((await services.startup.read()).tasks).toHaveLength(1);
 });
 
+it("preserves method bindings and applies the declared command only on the wire", async () => {
+  await connect();
+  const refreshing = services.call("vcpRuntime.refreshBridge", {});
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "get_vcp_manifests"),
+    Boolean
+  );
+  const commands = [
+    { commandIdentifier: "MemoryAB", invocation: { command: "memory_ab" } },
+    { commandIdentifier: "SearchRAG", invocation: { injectCommand: false } },
+  ];
+  socket().receive({
+    type: "vcp_manifest_response",
+    data: {
+      requestId: request.data.requestId,
+      features: ["functionCall"],
+      plugins: [
+        {
+          name: "LightMemo",
+          capabilities: {
+            invocationCommands: commands.map((c) => ({
+              ...c,
+              description: "Search memory",
+              parameters: [{ name: "query", type: "string", required: true }],
+            })),
+          },
+        },
+      ],
+    },
+  });
+  await refreshing;
+  for (const [index, c] of commands.entries()) {
+    const task = await services.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "vcp:LightMemo",
+      method: c.commandIdentifier,
+      args: { query: "memory" },
+    });
+    const frame = await until<any>(
+      () => socket().frames.filter((f) => f.type === "execute_vcp_tool")[index],
+      Boolean
+    );
+    expect(frame.data).toEqual({
+      requestId: expect.any(String),
+      call: {
+        name: "LightMemo",
+        arguments:
+          index === 0
+            ? { query: "memory", command: "memory_ab" }
+            : { query: "memory" },
+      },
+    });
+    socket().receive({
+      type: "vcp_tool_result",
+      data: {
+        requestId: frame.data.requestId,
+        status: "success",
+        result: "ok",
+      },
+    });
+    await until(tasks, (list) =>
+      list.some((t) => t.id === task.id && t.status === "completed")
+    );
+  }
+  await saved("distributed", {
+    disabledBridgeToolIds: ["LightMemo:memory_ab"],
+  });
+  await until(
+    () => services.registry.describe(),
+    (list) => list.find((t) => t.id === "vcp:LightMemo")?.methods.length === 1
+  );
+  expect(
+    (await services.registry.describe())
+      .find((t) => t.id === "vcp:LightMemo")
+      ?.methods.map((m) => m.name)
+  ).toEqual(["SearchRAG"]);
+});
+
 it("imports repeated parameter descriptions and dispatches distinct methods sharing one remote command", async () => {
   await connect();
   const refreshing = services.call("vcpRuntime.refreshBridge", {});

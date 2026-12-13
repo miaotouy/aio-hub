@@ -9,6 +9,7 @@ import {
   assertJson,
   type ToolCallContext,
   type ToolService,
+  type ToolMethod,
 } from "../tools/types";
 import { isToolId } from "../../shared/runtime/tool-id";
 import {
@@ -17,6 +18,7 @@ import {
   normalizeVcpResult,
 } from "../../shared/vcp/bridge";
 import type {
+  ExecuteVcpToolRequest,
   VcpBridgeCommand,
   VcpBridgeManifest,
   VcpToolExecutionResult,
@@ -54,6 +56,7 @@ export class VcpBridge {
   private jobs = new Map<string, Pending>();
   private registryQueue: Promise<unknown> = Promise.resolve();
   private registered = false;
+  private functionCall = false;
   private epoch = 0;
   private appliedFingerprint = "";
   private manifestCompletion?: Promise<void>;
@@ -102,7 +105,7 @@ export class VcpBridge {
             requestId: id,
             client: "aio-hub",
             version: "1.0.0",
-            features: ["configSchema"],
+            features: ["configSchema", "functionCall"],
           },
         });
       } catch (e) {
@@ -172,7 +175,21 @@ export class VcpBridge {
           cmd,
           item.capabilities.invocationCommands as unknown as VcpBridgeCommand[]
         );
-        const remoteCommand = cmd?.command || name;
+        const invocation = cmd?.invocation;
+        if (
+          invocation !== undefined &&
+          (!invocation ||
+            typeof invocation !== "object" ||
+            Array.isArray(invocation) ||
+            (invocation.injectCommand === false
+              ? invocation.command !== undefined
+              : (invocation.injectCommand !== undefined &&
+                  invocation.injectCommand !== true) ||
+                typeof invocation.command !== "string" ||
+                !invocation.command.trim()))
+        )
+          throw failed("VCP 命令调用映射无效");
+        const remoteCommand = invocation?.command || cmd?.command || name;
         if (
           typeof name !== "string" ||
           !name ||
@@ -218,7 +235,11 @@ export class VcpBridge {
     }
     return structuredClone(value) as unknown as VcpBridgeManifest[];
   }
-  async receiveManifests(requestId: string, plugins: unknown) {
+  async receiveManifests(
+    requestId: string,
+    plugins: unknown,
+    features?: string[]
+  ) {
     if (!this.current()) return;
     const pending = this.manifestRequest;
     if (pending && requestId && pending.id !== requestId) return;
@@ -227,6 +248,8 @@ export class VcpBridge {
       const manifests = this.validate(plugins);
       await this.apply(manifests);
       if (epoch !== this.epoch || !this.current()) return;
+      this.functionCall =
+        Array.isArray(features) && features.includes("functionCall");
       this.manifests = manifests;
       this.status = "ready";
       if (pending && this.manifestRequest === pending) {
@@ -282,21 +305,18 @@ export class VcpBridge {
               .filter(([, schema]) => schema.default !== undefined)
               .map(([key, schema]) => [key, schema.default])
           ),
-          methods: m.capabilities.invocationCommands
-            .filter(
-              (c) =>
-                !config.disabledBridgeToolIds.includes(
-                  m.name +
-                    ":" +
-                    methodName(c, m.capabilities.invocationCommands)
-                ) &&
-                !config.disabledBridgeToolIds.includes(
-                  m.name + ":" + (c.command || c.commandIdentifier)
-                )
-            )
-            .map((c) => {
+          methods: m.capabilities.invocationCommands.flatMap<ToolMethod>(
+            (c) => {
               const command = methodName(c, m.capabilities.invocationCommands)!;
-              const remoteCommand = c.command || command;
+              const remoteCommand =
+                c.invocation?.command || c.command || command;
+              const disabled = (settings: VcpDistributedConfig) =>
+                [command, c.command, remoteCommand].some(
+                  (name) =>
+                    name &&
+                    settings.disabledBridgeToolIds.includes(`${m.name}:${name}`)
+                );
+              if (disabled(config)) return [];
               return {
                 timeoutPolicy: "domain" as const,
                 metadata: {
@@ -315,18 +335,15 @@ export class VcpBridge {
                   if (
                     !saved.enableBridge ||
                     saved.disabledBridgeToolIds.includes(m.name) ||
-                    saved.disabledBridgeToolIds.includes(
-                      `${m.name}:${command}`
-                    ) ||
-                    saved.disabledBridgeToolIds.includes(
-                      `${m.name}:${remoteCommand}`
-                    )
+                    disabled(saved)
                   )
                     throw failed("此 VCP 桥接命令已关闭");
                   const connection = this.connection();
                   const value = await this.execute(
                     m.name,
-                    remoteCommand,
+                    c.invocation?.injectCommand === false
+                      ? undefined
+                      : remoteCommand,
                     args,
                     context
                   );
@@ -346,7 +363,8 @@ export class VcpBridge {
                   );
                 },
               };
-            }),
+            }
+          ),
         }));
       await this.registry.registerFactory({
         id: "vcp-bridge",
@@ -358,7 +376,7 @@ export class VcpBridge {
   }
   private execute(
     toolName: string,
-    command: string,
+    command: string | undefined,
     args: ToolArguments,
     context: ToolCallContext
   ): Promise<JsonValue> {
@@ -403,10 +421,15 @@ export class VcpBridge {
         return;
       }
       try {
-        this.send({
-          type: "execute_vcp_tool",
-          data: { requestId: id, toolName, toolArgs: { ...args, command } },
-        });
+        const toolArgs = { ...args };
+        if (command === undefined) delete toolArgs.command;
+        else toolArgs.command = command;
+        // HumanTool reserves tool_name for routing; keep plugin-owned fields intact.
+        const data: ExecuteVcpToolRequest =
+          this.functionCall && !("tool_name" in toolArgs)
+            ? { requestId: id, call: { name: toolName, arguments: toolArgs } }
+            : { requestId: id, toolName, toolArgs };
+        this.send({ type: "execute_vcp_tool", data });
       } catch (e) {
         this.finish(pending, undefined, e as Error);
       }
@@ -521,6 +544,7 @@ export class VcpBridge {
         failed("VCP 连接已断开，远程执行状态请在服务端查看")
       );
     this.manifests = [];
+    this.functionCall = false;
     this.status = "idle";
     await this.serial(async () => {
       this.appliedFingerprint = "";

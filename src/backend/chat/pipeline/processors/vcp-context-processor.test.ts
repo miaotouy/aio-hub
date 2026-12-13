@@ -175,6 +175,87 @@ describe("VCP request-time memory", () => {
     expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
   });
 
+  it("sends a pure image for recall and keeps the original reference before Base64Memo additions", async () => {
+    const ref = { id: "asset-1", name: "pasted-image-123.png", position: 1 };
+    const label = "\n\n附件 1 · pasted-image-123.png · asset_id: asset-1";
+    const image = {
+      type: "image" as const,
+      imageBase64: "data:image/png;base64,AQID",
+    };
+    const ctx = context([
+      { role: "system", content: raw },
+      {
+        role: "user",
+        _mediaReferences: [ref],
+        content: [{ type: "text", text: label }, image],
+        _attachmentPreviews: [
+          { id: ref.id, name: ref.name, contentIndices: [1] },
+        ],
+      },
+    ]);
+    const resolveContext = vi.fn(async ({ messages }: VcpContextRequest) => {
+      const content = messages[1].content;
+      if (!Array.isArray(content)) throw Error("missing image");
+      messages[1].content = [
+        ...content,
+        { type: "text", text: "来源：日记" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,BAUG" } },
+      ];
+      return { messages };
+    });
+    let query: unknown;
+    await createVcpContextProcessor({
+      resolveContext: async (request) => {
+        query = request.messages[1].content;
+        return resolveContext(request);
+      },
+    }).execute(ctx);
+    expect(query).toEqual([
+      { type: "image_url", image_url: { url: image.imageBase64 } },
+    ]);
+    expect(ctx.messages[1].content).toEqual([
+      { type: "text", text: label },
+      image,
+      { type: "text", text: "来源：日记" },
+      { type: "image", imageBase64: "data:image/png;base64,BAUG" },
+    ]);
+    expect(ctx.messages[1]._attachmentPreviews?.[0].contentIndices).toEqual([
+      1,
+    ]);
+  });
+
+  it("removes only generated attachment lists and preserves quoted IDs, transcripts and tool results", async () => {
+    const refs = [
+      { id: "pic", name: "设计.png", position: 1 },
+      { id: "wav", name: "录音.wav", position: 2 },
+    ];
+    const list =
+      "\n\n附件 1 · 设计.png · asset_id: pic\n附件 2 · 录音.wav · asset_id: wav";
+    const quote = `用户引用${list}\n请解释 asset_id: pic`;
+    const ctx = context([
+      { role: "system", content: raw },
+      {
+        role: "user",
+        _mediaReferences: refs,
+        content: quote + list + "\n转写：海报",
+      },
+      {
+        role: "user",
+        _historyRole: "tool",
+        _mediaReferences: refs,
+        content: "结果" + list,
+      },
+      { role: "user", content: list },
+    ]);
+    const original = structuredClone(ctx.messages);
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    await createVcpContextProcessor({ resolveContext }).execute(ctx);
+    expect(
+      resolveContext.mock.calls[0][0].messages.map((m) => m.content)
+    ).toEqual([raw, quote + "\n转写：海报", "结果" + list, list]);
+    expect(ctx.messages).toEqual(original);
+  });
+
   it("accepts native text merging and Base64Memo additions while preserving existing media and local metadata", async () => {
     const ctx = context([
       { role: "system", sourceId: "preset", content: raw },

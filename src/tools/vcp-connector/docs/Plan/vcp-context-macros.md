@@ -26,7 +26,8 @@ AIO 负责模型请求与工具循环，VCP 负责展开选中的环境预设并
 | `{{VCP…}}` 工具说明、`{{VCPAllTools}}`、`{{VCPDynamicTools}}`、`{{VCPJevToolCatalog}}` | 生成 VCP 的调用说明，和 AIO 实际授权的方法范围可能不同。AIO 管循环时由工具投递计划提供声明；工具可调用性不能靠展开文本获得。 |
 | `{{VCPChromePageInfo}}` | 虽列在 manifest，`ChromeBridge` 初始化时会清掉静态值。由 `pageInfoPreprocessor.js` 在当次请求采样，留在 VCP 直连路径。 |
 | `{{VCPTavern::…}}`、记忆思维区、OneRing、ContextFoldingV2、角色拆分 | 可能增删、移动消息或写入跨端记录。现有 AIO 回填按位置校验角色、条数和工具调用，不能直接套整条管线。 |
-| 截图、摄像头、`{{TransBase64+}}`、异步结果、`[[VCPToolUse=Forbidden]]` | 分别涉及设备采集、媒体备份还原、任务状态或执行策略，交给对应能力处理。仅删除标记会丢掉原本的控制效果。 |
+| `{{TransBase64+}}` | 1.2 版桥接器从选中的「VCP 环境」原始模板读取开关。触发记忆检索时仅转写最近一条真实用户消息的内嵌媒体。`ImageProcessor` 复用 VCP 转写配置和 SQLite 缓存；AIO 在发送给桥的副本里按附件记录移除自动引用列表，VCP 用正文和转写描述检索。返回原始消息及检索追加的附件，转写失败时沿用原消息检索。 |
+| 截图、摄像头、异步结果、`[[VCPToolUse=Forbidden]]` | 分别涉及设备采集、任务状态或执行策略，交给对应能力处理。 |
 
 ## 执行边界
 

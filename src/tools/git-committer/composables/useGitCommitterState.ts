@@ -437,7 +437,7 @@ export function addRepository(repo: Omit<RepositoryConfig, "id">): boolean {
     repo.color = pickRandomRepoColor(repoAvatarPalette.value, usedRepoColors());
   }
   repositories.value.push({ ...repo, id: uuidv4() });
-  if (!currentRepoPath.value) {
+  if (!currentRepoPath.value || repositories.value.length === 1) {
     currentRepoPath.value = repo.path;
   }
   persist();

@@ -30,6 +30,7 @@
             type="primary"
             plain
             size="small"
+            :disabled="!repositories.length"
             :loading="isGlobalStaging"
             @click="handleStageAllRepos"
           >
@@ -40,6 +41,7 @@
             type="primary"
             plain
             size="small"
+            :disabled="!repositories.length"
             :loading="isGlobalGenerating"
             @click="handleGenerateAllMessages"
           >
@@ -49,6 +51,7 @@
           <el-button
             type="primary"
             size="small"
+            :disabled="!repositories.length"
             :loading="isGlobalCommitting"
             @click="handleCommitAllRepos"
           >
@@ -58,6 +61,7 @@
           <el-button
             type="success"
             size="small"
+            :disabled="!repositories.length"
             :loading="isGlobalPushing"
             @click="handlePushAllRepos"
           >
@@ -74,6 +78,7 @@
           <el-button
             circle
             size="small"
+            :disabled="!repositories.length"
             :loading="isRefreshing"
             @click="refreshAllStatuses"
             class="refresh-btn"
@@ -89,6 +94,7 @@
       <el-segmented
         v-model="filterMode"
         :options="filterOptions"
+        :disabled="!repositories.length"
         size="small"
       />
       <span class="repo-count">
@@ -98,7 +104,28 @@
 
     <div class="dashboard-body">
       <div class="dashboard-content">
-        <div v-if="visibleRepos.length === 0" class="empty-state">
+        <div v-if="!repositories.length" class="empty-state">
+          <FolderGit2 :size="52" class="text-placeholder empty-icon" />
+          <h3 class="empty-title">添加本地 Git 仓库</h3>
+          <p class="empty-desc">
+            拖入仓库文件夹，或点击下方按钮选择目录。<br />
+            选择上级目录可批量添加多个仓库。
+          </p>
+          <el-button
+            type="primary"
+            class="add-repo-btn"
+            :loading="isImportingRepositories"
+            @click="selectRepositoryFolders"
+          >
+            <FolderPlus
+              v-if="!isImportingRepositories"
+              :size="16"
+              class="btn-icon"
+            />
+            添加仓库
+          </el-button>
+        </div>
+        <div v-else-if="visibleRepos.length === 0" class="empty-state">
           <CheckCircle2 :size="64" class="text-success empty-icon" />
           <h3 class="empty-title">{{ emptyTitle }}</h3>
           <p class="text-secondary empty-desc">
@@ -145,6 +172,8 @@
 <script setup lang="ts">
 import { ref, computed, reactive } from "vue";
 import {
+  FolderGit2,
+  FolderPlus,
   LayoutGrid,
   Plus,
   Sparkles,
@@ -154,6 +183,10 @@ import {
   CheckCircle2,
   X,
 } from "lucide-vue-next";
+import {
+  isImportingRepositories,
+  selectRepositoryFolders,
+} from "../composables/useGitRepositoryImport";
 import { customMessage } from "@/utils/customMessage";
 import {
   repositories,
@@ -240,7 +273,6 @@ const batchRepos = computed(() => {
 });
 
 const emptyTitle = computed(() => {
-  if (repositories.value.length === 0) return "还没有关联仓库";
   if (filterMode.value === "staged") return "没有已暂存更改的仓库";
   if (filterMode.value === "ahead") return "没有待推送的仓库";
   if (filterMode.value === "clean") return "没有干净的仓库";
@@ -249,9 +281,6 @@ const emptyTitle = computed(() => {
 });
 
 const emptyDescription = computed(() => {
-  if (repositories.value.length === 0) {
-    return "使用左侧仓库栏的添加按钮导入本地 Git 仓库。";
-  }
   if (filterMode.value === "staged") {
     return "当前没有已暂存的更改，切换筛选条件查看其他仓库。";
   }
@@ -419,12 +448,20 @@ const handlePushAllRepos = async () => {
 .empty-title {
   font-size: 18px;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin: 0 0 8px;
   color: var(--el-text-color-primary);
 }
 
 .empty-desc {
+  margin: 0;
   font-size: 14px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.add-repo-btn {
+  margin-top: 20px;
 }
 
 .title {

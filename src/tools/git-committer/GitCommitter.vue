@@ -59,7 +59,9 @@
         <!-- 中间主区域 (MainArea) -->
         <div class="main-content-wrapper">
           <SettingsPanel v-if="showSettings" @close="showSettings = false" />
-          <PanoramaDashboard v-else-if="currentRepoPath === '__panorama__'" />
+          <PanoramaDashboard
+            v-else-if="!currentRepoPath || currentRepoPath === '__panorama__'"
+          />
           <MainArea
             v-else
             :repo-path="currentRepoPath"
@@ -102,6 +104,7 @@
       overlay
       hide-content
       show-overlay-on-drag
+      drag-overlay-text="松开以扫描并添加 Git 仓库"
       directory-only
       multiple
       :disabled="isImportingRepositories"

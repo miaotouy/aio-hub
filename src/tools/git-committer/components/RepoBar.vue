@@ -50,17 +50,6 @@
         >
         <div v-if="isPinned || isHovered || isManaging" class="header-actions">
           <el-tooltip
-            content="添加仓库"
-            placement="bottom"
-            :show-after="500"
-            :hide-after="0"
-            :enterable="false"
-          >
-            <el-button circle size="small" @click.stop="selectScanFolders">
-              <Plus :size="14" />
-            </el-button>
-          </el-tooltip>
-          <el-tooltip
             :content="isManaging ? '完成管理' : '管理仓库'"
             placement="bottom"
             :show-after="500"
@@ -80,13 +69,26 @@
         </div>
       </div>
 
+      <button
+        class="repo-item add-repo-btn"
+        type="button"
+        aria-label="添加仓库"
+        title="添加仓库"
+        :disabled="isImportingRepositories"
+        @click="selectRepositoryFolders"
+      >
+        <FolderPlus :size="18" />
+        <span v-if="isPinned || isHovered || isManaging">添加仓库</span>
+      </button>
+
       <!-- 仓库列表 -->
       <div class="repo-list">
         <!-- 全景模式虚拟项 -->
         <div
-          v-if="repositories.length > 0"
           class="repo-item panorama-item"
-          :class="{ active: currentRepoPath === '__panorama__' }"
+          :class="{
+            active: !currentRepoPath || currentRepoPath === '__panorama__',
+          }"
           @click="handleNavigate('__panorama__')"
         >
           <div class="repo-avatar-wrapper">
@@ -243,22 +245,24 @@
 import { ref } from "vue";
 import {
   Check,
+  FolderPlus,
   GripVertical,
   LayoutGrid,
   ListPlus,
   Pin,
   PinOff,
-  Plus,
   RefreshCw,
   Settings,
 } from "lucide-vue-next";
 import { VueDraggableNext } from "vue-draggable-next";
-import { open as openDialog } from "@/platform/native/dialog";
 import Avatar from "@/components/common/Avatar.vue";
 import RepoActionsMenu from "./RepoActionsMenu.vue";
 import RepositoryPromptDialog from "./RepositoryPromptDialog.vue";
 import RepositoryColorDialog from "./RepositoryColorDialog.vue";
-import { importRepositories } from "../composables/useGitRepositoryImport";
+import {
+  isImportingRepositories,
+  selectRepositoryFolders,
+} from "../composables/useGitRepositoryImport";
 import { useGitContextMenu } from "../composables/useGitContextMenu";
 import { buildRepoContextMenuItems } from "../contextMenus";
 import { useGitRepositoryManagement } from "../composables/useGitRepositoryManagement";
@@ -410,16 +414,6 @@ const getAllAheadCount = () => {
     0
   );
 };
-
-const selectScanFolders = async () => {
-  const selected = await openDialog({
-    directory: true,
-    multiple: true,
-    title: "选择要扫描的目录",
-  });
-  if (!selected) return;
-  await importRepositories(Array.isArray(selected) ? selected : [selected]);
-};
 </script>
 
 <style scoped>
@@ -566,6 +560,25 @@ const selectScanFolders = async () => {
   position: relative;
   gap: 12px;
   user-select: none;
+}
+
+.add-repo-btn {
+  flex-shrink: 0;
+  height: 40px;
+  margin: 0 8px;
+  padding: 0 11px;
+  gap: 19px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-color-primary);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.add-repo-btn svg {
+  flex-shrink: 0;
 }
 
 .ghost-item {

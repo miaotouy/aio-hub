@@ -258,9 +258,8 @@
         <div v-else class="empty-guide">
           <GitCommitHorizontal :size="64" class="text-placeholder guide-icon" />
           <h2 class="guide-title">AI 提交助手</h2>
-          <p class="text-secondary max-w-md text-center guide-desc">
-            在左侧选择文件查看代码差异，暂存需要提交的更改，然后让 AI
-            帮您生成完美的提交信息。
+          <p class="text-secondary guide-desc">
+            在左侧查看文件差异，暂存后可用 AI 生成提交信息。
           </p>
           <div class="shortcut-tips">
             <div class="tip-item">
@@ -271,6 +270,17 @@
               <span class="key">双击手柄</span>
               <span class="desc">恢复侧边栏默认宽度</span>
             </div>
+          </div>
+          <div class="import-tip">
+            拖入仓库文件夹，或点击
+            <el-button
+              link
+              type="primary"
+              :disabled="isImportingRepositories"
+              @click="selectRepositoryFolders"
+            >
+              <FolderPlus :size="14" />添加仓库
+            </el-button>
           </div>
         </div>
       </div>
@@ -294,6 +304,7 @@ import {
   FilePenLine,
   FileText,
   FileWarning,
+  FolderPlus,
   GitCommitHorizontal,
   MessageSquareText,
   ArrowUp,
@@ -330,6 +341,10 @@ import {
   stageFile,
   unstageFile,
 } from "../composables/useGitCommitterRunner";
+import {
+  isImportingRepositories,
+  selectRepositoryFolders,
+} from "../composables/useGitRepositoryImport";
 import { errorHandler } from "../composables/useGitCommitterErrorHandler";
 import { useGitContextMenu } from "../composables/useGitContextMenu";
 import { buildTabContextMenuItems } from "../contextMenus";
@@ -1126,9 +1141,10 @@ const getFileStatus = (path: string, isStaged: boolean): string => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  height: 100%;
+  justify-content: safe center;
+  max-height: calc(100% - 64px);
   padding: 24px;
+  overflow: auto;
 }
 
 .guide-icon {
@@ -1138,13 +1154,31 @@ const getFileStatus = (path: string, isStaged: boolean): string => {
 .guide-title {
   font-size: 20px;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin: 0 0 8px;
   color: var(--el-text-color-primary);
 }
 
 .guide-desc {
+  max-width: 32em;
+  text-wrap: balance;
   font-size: 14px;
-  margin-bottom: 24px;
+  line-height: 1.6;
+  text-align: center;
+  margin: 0 0 20px;
+}
+
+.import-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.import-tip svg {
+  margin-right: 4px;
 }
 
 .shortcut-tips {

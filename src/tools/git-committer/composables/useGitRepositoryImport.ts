@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { ref } from "vue";
+import { open as openDialog } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -41,6 +42,22 @@ const errorHandler = createModuleErrorHandler(
 );
 
 export const isImportingRepositories = ref(false);
+
+export async function selectRepositoryFolders(): Promise<void> {
+  if (isImportingRepositories.value) return;
+  const selected = await errorHandler.wrapAsync(
+    () =>
+      openDialog({
+        directory: true,
+        multiple: true,
+        title: "选择仓库或上级目录",
+      }),
+    { userMessage: "打开目录选择窗口失败" }
+  );
+  if (selected) {
+    await importRepositories(Array.isArray(selected) ? selected : [selected]);
+  }
+}
 
 export async function importRepositories(
   paths: string[],

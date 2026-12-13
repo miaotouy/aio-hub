@@ -37,6 +37,17 @@ beforeEach(() => {
   storage.data = {};
 });
 
+it("从空看板添加首个仓库后直接打开，已有仓库时保留看板选择", async () => {
+  const state = await import("./useGitCommitterState");
+  await state.loadRepositories();
+  state.switchRepo("__panorama__");
+  state.addRepository({ path: "/repos/first", name: "first" });
+  expect(state.currentRepoPath.value).toBe("/repos/first");
+  state.switchRepo("__panorama__");
+  state.addRepository({ path: "/repos/second", name: "second" });
+  expect(state.currentRepoPath.value).toBe("__panorama__");
+});
+
 describe("Git 仓库持久身份", () => {
   it("添加时分配独立 UUID，重复导入、修改别名及重新加载均保留身份", async () => {
     const state = await import("./useGitCommitterState");

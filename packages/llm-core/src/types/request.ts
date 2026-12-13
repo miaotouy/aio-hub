@@ -68,6 +68,8 @@ export type LlmMessageContent =
 export interface LlmMessage {
   /** Diagnostic references, never serialised into provider payloads. */
   sourceKeys?: string[];
+  /** Validated by the caller against the complete, routed message sequence. */
+  turnScopedSystem?: boolean;
   role: LlmMessageRole;
   content: string | LlmMessageContent[];
   name?: string;

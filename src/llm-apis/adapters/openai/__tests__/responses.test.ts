@@ -85,6 +85,65 @@ describe("OpenAI Adapter - Responses", () => {
     }
   );
 
+  it.each(["native", "custom", "vcp", "user", "middle"])(
+    "keeps GPT-6.2+ history stable and attributes the turn instruction (%s)",
+    async (mode) => {
+      (fetchWithTimeout as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({ status: "completed", output: [] }),
+      });
+      const observe = vi.fn();
+      await callOpenAiResponsesApi(mockProfile, {
+        profileId: mockProfile.id,
+        modelId: "gpt-6.3-astra",
+        vcpRequest: mode === "vcp",
+        ...(mode === "custom" && { extraBody: { instructions: "custom" } }),
+        transportObserver: { onRequest: observe },
+        messages: [
+          { role: "system", content: "fixed", sourceKeys: ["fixed"] },
+          { role: "user", content: "question", sourceKeys: ["question"] },
+          {
+            role: mode === "user" ? "user" : "system",
+            content: [{ type: "text", text: "memory" }],
+            turnScopedSystem: true,
+            sourceKeys: ["memory"],
+          },
+          ...(mode === "middle"
+            ? [
+                {
+                  role: "user" as const,
+                  content: "after",
+                  sourceKeys: ["after"],
+                },
+              ]
+            : []),
+        ],
+      });
+      const body = JSON.parse((fetchWithTimeout as any).mock.calls[0][1].body);
+      expect(body.input.slice(0, 2)).toEqual([
+        { role: "system", content: "fixed" },
+        { role: "user", content: "question" },
+      ]);
+      if (mode === "native") {
+        expect(body.input).toHaveLength(2);
+        expect(body.instructions).toBe("memory");
+        expect(observe.mock.calls[0][0].request.sourceMap).toEqual({
+          messages: [["fixed"], ["question"]],
+          system: ["memory"],
+          complete: true,
+        });
+      } else {
+        expect(body.instructions).toBe(
+          mode === "custom" ? "custom" : undefined
+        );
+        expect(body.input[2]).toEqual({
+          role: mode === "user" ? "user" : "system",
+          content: [{ type: "input_text", text: "memory" }],
+        });
+      }
+    }
+  );
+
   it.each([64, 1024 * 1024])(
     "preserves the image MIME type for a %i-character reference image",
     async (length) => {
@@ -135,6 +194,26 @@ describe("OpenAI Adapter - Responses", () => {
       json: async () => ({
         id: "resp_1",
         status: "completed",
+        input_transformations: [
+          {
+            type: "reasoning",
+            action: "removed",
+            reason: "prefix_mismatch",
+            id: "rs_old",
+          },
+          {
+            type: "reasoning",
+            action: "removed",
+            reason: "prefix_mismatch",
+            id: "rs_old2",
+          },
+          {
+            type: "reasoning",
+            action: "removed",
+            reason: "unknown-private-value",
+          },
+          { type: "message", action: "removed", reason: "prefix_mismatch" },
+        ],
         output,
       }),
     });
@@ -146,6 +225,7 @@ describe("OpenAI Adapter - Responses", () => {
     });
 
     expect(result.content).toBe("Done.");
+    expect(result.reasoningRemovals).toEqual({ prefix_mismatch: 2, other: 1 });
     expect(result.reasoningArtifacts).toHaveLength(2);
     expect((result.reasoningArtifacts![0].payload as any).item).toEqual(
       output[0]
@@ -345,6 +425,9 @@ describe("OpenAI Adapter - Responses", () => {
   it("maps shared streaming events to desktop callbacks and final response", async () => {
     const completed = {
       id: "resp_stream",
+      input_transformations: [
+        { type: "reasoning", action: "removed", reason: "turn_boundary" },
+      ],
       status: "completed",
       output: [
         {
@@ -415,6 +498,7 @@ describe("OpenAI Adapter - Responses", () => {
         },
       })
     );
+    expect(result.reasoningRemovals).toEqual({ turn_boundary: 1 });
     expect(result.reasoningArtifacts).toHaveLength(1);
   });
 });

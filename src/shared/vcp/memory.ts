@@ -78,7 +78,7 @@ export function buildDiaryDirective(
   modifiers: string
 ): string {
   const title = name.trim();
-  if (!title || /[\[\]{}<>《》\r\n]/.test(title))
+  if (!title || /[\[\]{}<>《》\r\n]/.test(title.replace(/\{\{agent\}\}/g, "")))
     throw new Error("请填写有效的日记本或知识库名称");
   const suffix = modifiers.trim().replace(/^::/, "");
   if (
@@ -104,7 +104,7 @@ export function buildDiaryDirective(
 
 export function scanDiaryDirectives(text: string) {
   const pattern =
-    /《《([^《》\r\n]+)》》|\[\[([^\[\]\r\n]+)\]\]|<<([^<>\r\n]+)>>|\{\{([^{}\r\n]+)\}\}/g;
+    /《《([^《》\r\n]+)》》|\[\[([^\[\]\r\n]+)\]\]|<<([^<>\r\n]+)>>|\{\{((?:\{\{agent\}\}|[^{}\r\n])+)\}\}/g;
   return [...text.matchAll(pattern)].flatMap((match) => {
     const mode: DiaryMode = match[1]
       ? "dynamic"

@@ -151,6 +151,8 @@ export interface LlmReasoningArtifact {
 export interface LlmMessage {
   /** Diagnostic references, never serialised into provider payloads. */
   sourceKeys?: string[];
+  /** Requested by an explicit System preset source, never inferred from text. */
+  turnScopedSystem?: boolean;
   role: "system" | "developer" | "user" | "assistant" | "tool";
   content: string | LlmMessageContent[];
   /** Optional participant name used by providers that support named messages. */
@@ -590,6 +592,7 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  reasoningRemovals?: import("@aiohub/llm-core").ReasoningRemovals;
   /** Present only for desktop workbench media tasks; raw output remains in the Worker. */
   generatedAssets?: import("../shared/runtime/media-generation").MediaAssetResult;
   musicCoverPreprocess?: import("./adapters/minimax-music/types").CoverPreprocessResponse;

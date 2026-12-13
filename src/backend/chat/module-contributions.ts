@@ -10,9 +10,10 @@ export interface ChatModuleContribution {
   sources: { id: string; generate(agent: ChatAgent): string }[];
 }
 export function createChatModuleContributions(
-  backend: BackendServices
+  backend: BackendServices,
+  vcpWsUrl?: string
 ): ChatModuleContribution {
-  const modules = [createVcpChatContribution(backend)];
+  const modules = [createVcpChatContribution(backend, vcpWsUrl)];
   return {
     processors: modules.flatMap((module) => module.processors),
     sources: modules.flatMap((module) => module.sources),

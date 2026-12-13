@@ -68,7 +68,8 @@ export interface ChatRequestAttemptSnapshot {
   captureQuality: "complete" | "partial" | "summaryOnly";
   inputHash: string;
   promptOptionsHash?: string;
-  topLevelSystem?: Omit<SnapshotMessageItem, "role">;
+  topLevelSystem?: Omit<SnapshotMessageItem, "role"> & { afterInput?: boolean };
+  reasoningRemovals?: import("@aiohub/llm-core").ReasoningRemovals;
   messages: SnapshotMessageItem[];
   toolDelivery?: import("../tool-delivery").ChatToolDelivery;
   presetConditionSkips?: import("../tool-delivery").PresetConditionSkip[];

@@ -83,19 +83,18 @@ export function buildAnthropicMessagesRequest(
 export function buildAnthropicMessagesBody(
   request: LlmRequest
 ): AnthropicMessagesBody {
+  const isTopLevel = (message: LlmMessage) =>
+    (message.role === "system" && !message.turnScopedSystem) ||
+    message.role === "developer";
   const system = request.messages
-    .filter(
-      (message) => message.role === "system" || message.role === "developer"
-    )
+    .filter(isTopLevel)
     .map(messageToSystemText)
     .filter(Boolean)
     .join("\n\n");
   const body: AnthropicMessagesBody = {
     model: request.model,
     messages: prepareToolHistory("anthropic-messages", request.messages)
-      .filter(
-        (message) => message.role !== "system" && message.role !== "developer"
-      )
+      .filter((message) => !isTopLevel(message))
       .flatMap(buildAnthropicMessages),
     max_tokens:
       request.maxCompletionTokens ??
@@ -566,6 +565,8 @@ function replayableAnthropicBlocks(
 }
 
 function buildAnthropicMessages(message: LlmMessage): WireJsonValue[] {
+  if (message.role === "system" && message.turnScopedSystem)
+    return [{ role: "system", content: messageToSystemText(message) }];
   const replay =
     message.role === "assistant"
       ? replayableAnthropicBlocks(

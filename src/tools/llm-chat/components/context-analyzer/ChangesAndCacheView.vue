@@ -226,6 +226,12 @@
               </li>
             </ul>
           </div>
+          <div v-if="removalNotes.length" class="diagnosis-section" role="note">
+            <p class="section-label">上游移除了部分推理记录</p>
+            <ul class="cause-list">
+              <li v-for="note in removalNotes" :key="note">{{ note }}</li>
+            </ul>
+          </div>
           <template v-if="diagnosis">
             <div class="diagnosis-head" :class="`tone-${diagnosis.tone}`">
               <el-icon class="diagnosis-icon">
@@ -525,7 +531,7 @@
             <span class="detail-title">
               {{
                 activeBlock.index === -1
-                  ? "顶层 System 指令"
+                  ? activeBlock.label
                   : `第 ${activeBlock.index + 1} 条消息`
               }}
               <el-tag size="small" effect="plain">{{
@@ -961,6 +967,22 @@ const usageBreakdown = computed<{ segments: UsageSegment[] } | null>(() => {
 
 type DiagnosisTone = "success" | "warning" | "info" | "neutral";
 
+const removalNotes = computed(() => {
+  const counts = selected.value?.reasoningRemovals;
+  if (!counts) return [];
+  const reasons = {
+    prefix_mismatch: "输入前缀变化，请核对指令、历史消息和工具定义",
+    model_mismatch: "模型变化，请核对实际使用的模型",
+    organization_mismatch: "请求所属组织变化",
+    end_user_mismatch: "最终用户标识变化",
+    turn_boundary: "超出本轮推理保留范围",
+    other: "上游报告了其他原因",
+  };
+  return (Object.keys(reasons) as Array<keyof typeof reasons>).flatMap((key) =>
+    counts[key] ? [`${counts[key]} 条：${reasons[key]}`] : []
+  );
+});
+
 const upstreamVcp = computed(() =>
   selected.value ? snapshotVcpPlaceholders(selected.value) : []
 );
@@ -991,6 +1013,15 @@ const diagnosis = computed<Diagnosis | null>(() => {
       icon: equal ? Check : InfoFilled,
       title: equal ? "输入整体摘要一致" : "输入已变化（明细已精简）",
       desc: "部分记录因容量预算仅保留整体摘要，消息位置与文本明细已精简。",
+    };
+  }
+
+  if (cmp.boundaryEqual && cmp.turnInstructionsChanged && !cmp.systemChanged) {
+    return {
+      tone: "info",
+      icon: InfoFilled,
+      title: "本轮指令变化，历史消息一致",
+      desc: "模型在输入末尾接收本轮指令。实际缓存读取量以上游用量为准。",
     };
   }
 
@@ -1086,10 +1117,13 @@ const prefixBlocks = computed<PrefixBlock[]>(() => {
         ?.placeholders,
       index: -1,
       role: "system",
-      label: "顶层指令",
+      label: system.afterInput ? "本轮指令" : "顶层指令",
       charLength: parts.reduce((sum, part) => sum + (part.charLength ?? 0), 0),
       partCount: parts.length,
-      status: cmp.systemChanged ? "breakpoint" : "stable",
+      status:
+        cmp.systemChanged || cmp.turnInstructionsChanged
+          ? "breakpoint"
+          : "stable",
       sourceKeys: system.sourceKeys,
     });
   }
@@ -1123,6 +1157,7 @@ const prefixBlocks = computed<PrefixBlock[]>(() => {
     });
   }
 
+  if (system?.afterInput) blocks.push(blocks.shift()!);
   return blocks;
 });
 
@@ -1292,7 +1327,7 @@ const diffScopeLabel = computed(() => {
   if (!block) return "· 无可用内容块";
   const scope =
     block.index === -1
-      ? "顶层 System 指令"
+      ? block.label
       : `第 ${block.index + 1} 条消息（${roleTag(block.role)}）`;
   return `· ${scope}${part && (part.left || part.right) ? ` 第 ${part.firstPart + 1} 个内容块` : ""}`;
 });
@@ -1358,7 +1393,8 @@ watch(
   (cmp) => {
     focusKey.value = cmp?.summaryOnly
       ? null
-      : cmp?.systemChanged
+      : cmp?.systemChanged ||
+          (cmp?.turnInstructionsChanged && cmp.boundaryEqual)
         ? "system"
         : cmp && !cmp.boundaryEqual
           ? `msg-${cmp.firstDiffIndex}`

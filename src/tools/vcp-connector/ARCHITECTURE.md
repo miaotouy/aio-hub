@@ -278,7 +278,7 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 仅召回记忆时输入为 `{ messages }`。包含环境宏时同一请求增加 `model`（本轮绑定的模型 ID）和 `environment`（从 0 开始的 system 消息下标数组）。采用项目现有 OpenAI 消息序列化，保留完整正文、当前角色、顺序、工具调用/结果和媒体内容。普通渠道调用记忆桥前，AIO 按用户消息的附件记录，从检索副本中移除自动生成的附件引用列表。用户正文、转写结果和媒体保留。回填时沿用本地原消息及附件引用，接收 Base64Memo 追加的来源和图片。直接走 VCP 渠道的请求沿用原有组装规则。
 
-环境配置保存于 `moduleConfig["vcp-connector"].environment`，包含 `enabled` 和 `template`。首次开启时在历史前加入独立的 `vcp-connector:environment` 来源，模板槽为 `{{vcp_environment}}`。这条消息由 VCP 解释，避免本地同名宏抢先展开。处理器只将该来源的独立 system 消息列入 `environment`。走 VCP 的请求保留原始宏。
+环境配置保存于 `moduleConfig["vcp-connector"].environment`，包含 `enabled` 和 `template`。首次开启时在历史前加入独立的 `vcp-connector:environment` 来源，模板槽为 `{{vcp_environment}}`。AIO 在生成来源时仅替换 `{{vcp_image_base}}`（复用表情投影的服务根地址）、`{{vcp_emoticons_dir}}`（智能体名称加「表情包」）和 `{{vcp_emoticons}}`（生成对应的 VCP 表情包宏）。其余环境宏由 VCP 解释，避免本地同名宏抢先展开。处理器只将该来源的独立 system 消息列入 `environment`。走 VCP 的请求保留原始宏。
 
 普通渠道通过分布式工具桥使用服务端原生变量解析及静态注入。模板产生的记忆指令继续参与本轮检索；静态插件输出等检索结束再填回。纯环境请求跳过日记调度。VCP 插件清单顶层的 `agentCallable: false` 随 `VCPToolBridge` 透传。VCP 和 AIO 都将这类插件从模型工具发现与调用中排除，后台仍可按原方法绑定调用。AIO 将上下文桥固定为内部服务。服务端在桥接清单的 `capabilities.contextMacros` 中附带常用名称，支持环境扩展的响应包含 `environmentResolved: true`。旧桥沿用记忆请求并提示更新。
 
@@ -295,6 +295,14 @@ AIO 工具循环中，带记忆指令的普通渠道请求首次成功展开后�
 OneRing、Tavern、设备采集、浏览器页面采样和角色拆分留在 VCP 聊天入口。主动工具 `LightMemo`、`DailyNote` 沿用现有工具绑定。支持的宏与验证范围见[普通渠道占位宏接入记录](docs/Plan/vcp-context-macros.md)。
 
 连接、插件或返回格式错误时保留原始上下文，并在管道日志提示检查连接后重试。RAG 内部错误沿用原生调度器处理。取消发送结束本地任务等待，远端计算遵循现有桥接取消语义。初始回执等待沿用连接器的 30 秒。
+
+### 本轮系统记忆的协议投影
+
+预设来源声明 `turnScopedSystem`，管道按来源和显式 System 角色标记消息。默认 User 通知、VCP 环境宏沿用原角色。最终投影依据物理模型、渠道和消息位置决定，只把紧接 user 或工具结果的末尾纯文本系统记忆作为本轮指令。
+
+- 普通 Responses 渠道的 GPT-6.2 及后续 6.x 将固定 system/developer 保留在 `input`，本轮记忆写入 `instructions`。已有自定义 `instructions` 时，记忆留在原位；VCP 渠道沿用 `input` 位置，交由服务端展开。早期模型仍沿用顶层合并。
+- 支持对话中途 system 的 Claude Messages 模型在 `messages` 末尾接收本轮记忆，固定提示词仍在顶层 `system`。Sonnet 5.5、Haiku 5.5 的工具回执后及其他不满足条件的请求沿用顶层合并。AIO 每轮按预设重新组装，未启用要求逐轮原样重发已清除消息的 `clear_at`。
+- 请求快照按实际投影关联消息来源。新版 Responses 的尾部指令单独对比；`input_transformations` 中的推理移除按原因计数，展示在「变化与缓存」。缓存读取量取自上游用量。
 
 ### 桥接清单兼容与验证
 

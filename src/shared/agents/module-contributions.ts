@@ -13,6 +13,8 @@ export interface AgentPresetSource extends ContextAnchorDefinition {
   defaultRole: "system" | "user" | "assistant";
   /** Keep protocol messages separate and in position through formatting. */
   preserveMessageBoundary?: boolean;
+  /** A trailing system message from this source applies to the current request. */
+  turnScopedSystem?: boolean;
   /** Defer this source's template to its own processor, including colliding macro names. */
   literalMacros?: boolean;
   defaultInjection?: import("../chat/types/message").ChatMessageNode["injectionStrategy"];

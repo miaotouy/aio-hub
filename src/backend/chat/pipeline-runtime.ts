@@ -155,7 +155,8 @@ export class ChatPipelineRuntime {
             },
           },
         };
-        const modules = createChatModuleContributions(this.backend);
+        const vcpWsUrl = typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined;
+        const modules = createChatModuleContributions(this.backend, vcpWsUrl);
         const processors = createContextProcessors({
           sessionLoader: tokenPorts,
           regexProcessor: { logger },
@@ -263,7 +264,7 @@ export class ChatPipelineRuntime {
             profile.type === "virtual"
               ? undefined
               : this.compressionContexts.read(input, macros!.agent.id),
-          vcpWsUrl: typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined,
+          vcpWsUrl,
           loadWorldbooks: (ids: string[]) =>
             track(this.configuration.worldbooks([...ids], signal)),
           countCompressionInput: async (
@@ -436,15 +437,9 @@ export class ChatPipelineRuntime {
                     operation: "chat",
                     allowDisabledProfile: true,
                   }).every((candidate) =>
-                    isVcpRequestChannel(
-                      candidate.profile,
-                      typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined
-                    )
+                    isVcpRequestChannel(candidate.profile, vcpWsUrl)
                   )
-                : isVcpRequestChannel(
-                    profile,
-                    typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined
-                  );
+                : isVcpRequestChannel(profile, vcpWsUrl);
             const working = {
               ...context,
               isVcpRequestChannel: routedViaVcp,

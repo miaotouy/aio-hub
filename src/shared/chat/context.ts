@@ -107,6 +107,7 @@ export interface ProcessableMessage {
   _vcpExpanded?: boolean;
   /** Source requires this message's role, position and boundary to survive formatting. */
   _preserveMessageBoundary?: boolean;
+  _turnScopedSystem?: boolean;
   _snapshotFragments?: Array<{
     sourceType: string;
     sourceId?: string;

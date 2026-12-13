@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { vcpHttpBase } from "@/shared/vcp/emoticons";
+export { vcpHttpBase } from "@/shared/vcp/emoticons";
 import { shallowRef, ref } from "vue";
 import type {
   VcpEmoticonEntry,
@@ -16,29 +18,6 @@ export interface VcpEmoticonProjectionPorts {
   settings(): Promise<VcpSettingsSnapshot<"connection">>;
   refresh(): Promise<VcpEmoticonSnapshot>;
   listen(event: string, changed: () => void): Promise<() => void>;
-}
-export function vcpHttpBase(wsUrl: string): string {
-  try {
-    const url = new URL(wsUrl);
-    if (
-      !["ws:", "wss:", "http:", "https:"].includes(url.protocol) ||
-      url.username ||
-      url.password
-    )
-      return "";
-    url.protocol = ["wss:", "https:"].includes(url.protocol)
-      ? "https:"
-      : "http:";
-    url.pathname = url.pathname.replace(
-      /\/(?:vcpinfo|VCPlog|vcp-distributed-server)(?:\/VCP_Key=.*)?\/?$/i,
-      ""
-    );
-    url.search = "";
-    url.hash = "";
-    return url.toString().replace(/\/+$/, "");
-  } catch {
-    return "";
-  }
 }
 /** Pair the credential-free index with a dedicated settings reply of exactly the same revision. */
 export function createVcpEmoticonProjection(ports: VcpEmoticonProjectionPorts) {

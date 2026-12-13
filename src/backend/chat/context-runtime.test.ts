@@ -2261,14 +2261,23 @@ it("counts native tool declarations in full and lightweight previews and preserv
 it("keeps VCP environment templates literal and separate from local macros in statistics", async () => {
   const agent = (await runtime.backend!.agents.get("agent"))!;
   const environment = createVcpEnvironmentAnchor();
+  await fs.mkdir(path.join(root, "vcp-connector"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "vcp-connector/config.json"),
+    JSON.stringify({ wsUrl: "wss://assets.test/proxy/vcpinfo/VCP_Key=old?x=1" })
+  );
   const template = "{{Date}} {{agent}} {{VCPWeatherInfo}}";
+  const images =
+    "{{vcp_image_base}}/images/{{vcp_emoticons_dir}}/ {{vcp_emoticons}}";
   await runtime.backend!.agents.save({
     operationId: crypto.randomUUID(),
     expectedRevision: agent.repositoryRevision!,
     agent: {
       ...agent,
       moduleConfig: {
-        "vcp-connector": { environment: { enabled: true, template } },
+        "vcp-connector": {
+          environment: { enabled: true, template: `${template} ${images}` },
+        },
       },
       presetSources: ["vcp-connector:environment"],
       presetMessages: [...agent.presetMessages!, environment],
@@ -2280,7 +2289,7 @@ it("keeps VCP environment templates literal and separate from local macros in st
     statistics.finalMessages.find((m) => m.sourceId === environment.id)
   ).toMatchObject({
     role: "system",
-    content: template,
+    content: `${template} https://assets.test/proxy/images/Saved Agent表情包/ {{Saved Agent表情包}}`,
   });
 });
 
@@ -2307,7 +2316,7 @@ it("generates module memory after history, estimates statistics and defers VCP r
         "vcp-connector": {
           memory: {
             enabled: true,
-            directiveText: "《《工作日记本::RiverMemo::Time》》",
+            directiveText: "《《{{agent}}工作日记本::RiverMemo::Time》》",
           },
         },
       },
@@ -2321,7 +2330,8 @@ it("generates module memory after history, estimates statistics and defers VCP r
     statistics.finalMessages?.[statistics.finalMessages.length - 2]
   ).toMatchObject({
     role: "user",
-    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+    content:
+      "[系统通知]\n《《Saved Agent工作日记本::RiverMemo::Time》》\n[系统通知结束]",
   });
   expect(
     statistics.finalMessages[statistics.finalMessages.length - 1]
@@ -2346,7 +2356,8 @@ it("generates module memory after history, estimates statistics and defers VCP r
     upstream.finalMessages?.[upstream.finalMessages.length - 2]
   ).toMatchObject({
     role: "user",
-    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+    content:
+      "[系统通知]\n《《Saved Agent工作日记本::RiverMemo::Time》》\n[系统通知结束]",
   });
   expect(upstream.statistics.isEstimated).toBe(true);
   const saved = (await runtime.backend!.agents.get("agent"))!;
@@ -2361,7 +2372,7 @@ it("generates module memory after history, estimates statistics and defers VCP r
           "vcp-connector": {
             memory: {
               enabled,
-              directiveText: "《《工作日记本::RiverMemo::Time》》",
+              directiveText: "《《{{agent}}工作日记本::RiverMemo::Time》》",
             },
           },
         },
@@ -2379,7 +2390,8 @@ it("generates module memory after history, estimates statistics and defers VCP r
   const depth = await preview({ purpose: "statistics" });
   expect(depth.finalMessages[depth.finalMessages.length - 2]).toMatchObject({
     role: "system",
-    content: "[系统通知]\n《《工作日记本::RiverMemo::Time》》\n[系统通知结束]",
+    content:
+      "[系统通知]\n《《Saved Agent工作日记本::RiverMemo::Time》》\n[系统通知结束]",
   });
   expect(depth.finalMessages[depth.finalMessages.length - 1]?.sourceId).toBe(
     afterMemory.id

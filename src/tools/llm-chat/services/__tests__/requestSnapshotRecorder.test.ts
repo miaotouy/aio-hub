@@ -81,6 +81,7 @@ describe("physical request attempt capture", () => {
     capture.observer.onRequest?.({ ...event, startedAt: 3 });
     capture.complete({
       content: "ok",
+      reasoningRemovals: { prefix_mismatch: 2 },
       usage: {
         promptTokens: 2,
         completionTokens: 3,
@@ -94,6 +95,7 @@ describe("physical request attempt capture", () => {
     expect([failed.attemptIndex, completed.attemptIndex]).toEqual([1, 2]);
     expect(failed.attemptId).not.toBe(completed.attemptId);
     expect(failed.status).toBe("error");
+    expect(completed.reasoningRemovals).toEqual({ prefix_mismatch: 2 });
     expect(completed).toMatchObject({
       requestId: "logical-request",
       status: "completed",

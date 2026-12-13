@@ -71,7 +71,21 @@ export type LlmFinishReason =
   | string
   | null;
 
+/** Counts only; raw provider transformations and item IDs stay out of snapshots. */
+export type ReasoningRemovals = Partial<
+  Record<
+    | "prefix_mismatch"
+    | "model_mismatch"
+    | "organization_mismatch"
+    | "end_user_mismatch"
+    | "turn_boundary"
+    | "other",
+    number
+  >
+>;
+
 export interface LlmResponse {
+  reasoningRemovals?: ReasoningRemovals;
   content: string;
   /** Ordered visible content; absent for responses without a part-aware decoder. */
   parts?: MessagePart[];

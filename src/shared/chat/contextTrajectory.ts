@@ -25,8 +25,16 @@ export function compareInputShape(
   const toolsChanged =
     before.nativeToolsDigest?.schemaHash !==
     after.nativeToolsDigest?.schemaHash;
-  const systemChanged =
-    before.topLevelSystem?.wireHash !== after.topLevelSystem?.wireHash;
+  const topHash = (
+    snapshot: ChatRequestAttemptSnapshot,
+    afterInput: boolean
+  ) =>
+    !!snapshot.topLevelSystem?.afterInput === afterInput
+      ? snapshot.topLevelSystem?.wireHash
+      : undefined;
+  const systemChanged = topHash(before, false) !== topHash(after, false);
+  const turnInstructionsChanged =
+    topHash(before, true) !== topHash(after, true);
   const optionsChanged = before.promptOptionsHash !== after.promptOptionsHash;
   if (toolsChanged) configurationChanges.push("工具定义变化");
   if (optionsChanged) configurationChanges.push("输入配置变化");
@@ -70,6 +78,7 @@ export function compareInputShape(
     boundaryEqual,
     configurationChanges,
     systemChanged,
+    turnInstructionsChanged,
     toolsChanged,
     optionsChanged,
     summaryOnly,
@@ -164,6 +173,7 @@ export function trajectorySummary(
         ? "输入相同"
         : "输入有变化，仅保留整体摘要",
     ].join(" · ");
+  if (shape.turnInstructionsChanged) notes.push("本轮指令变化");
   const systemFingerprint = (r: ChatRequestAttemptSnapshot) =>
     r.messages
       .filter((m) => m.role === "system" || m.role === "developer")

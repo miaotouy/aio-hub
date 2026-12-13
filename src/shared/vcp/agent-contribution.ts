@@ -89,6 +89,7 @@ export const vcpMemorySource: AgentPresetSource = {
   defaultTemplate: "[系统通知]\n{{vcp_memory}}\n[系统通知结束]",
   defaultRole: "user",
   supportedRoles: ["system", "user"],
+  turnScopedSystem: true,
   preserveMessageBoundary: true,
   defaultInjection: {
     type: "anchor",

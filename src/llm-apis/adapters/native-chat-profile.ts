@@ -1,4 +1,5 @@
 import type { ProviderProfile } from "@aiohub/llm-core";
+import type { LlmRequestOptions } from "../types";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { ChatAdapterPorts } from "../execution/chatAdapterPorts";
 
@@ -32,4 +33,23 @@ export function nativeChatProfile(
       ? { [endpoint === "anthropicMessages" ? "messages" : endpoint]: path }
       : undefined,
   };
+}
+
+/** Project only the explicit tail. Never move an anchor past a later message or media block. */
+export function hasTrailingTurnSystem(options: LlmRequestOptions) {
+  const messages = options.messages;
+  if (options.vcpRequest || !messages || messages.length < 2) return;
+  const last = messages[messages.length - 1];
+  const previous = messages[messages.length - 2];
+  if (
+    last.role !== "system" ||
+    !last.turnScopedSystem ||
+    (previous.role !== "user" && previous.role !== "tool")
+  )
+    return;
+  if (typeof last.content === "string") return !!last.content.trim();
+  return (
+    last.content.every((part) => part.type === "text") &&
+    last.content.some((part) => part.type === "text" && part.text.trim())
+  );
 }

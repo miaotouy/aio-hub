@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { vcpHttpBase } from "../../shared/vcp/emoticons";
 import { randomUUID } from "node:crypto";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
@@ -16,7 +17,8 @@ import type { BackendServices } from "../services";
 import type { ChatModuleContribution } from "../chat/module-contributions";
 
 export function createVcpChatContribution(
-  backend: Pick<BackendServices, "call">
+  backend: Pick<BackendServices, "call">,
+  wsUrl = ""
 ): ChatModuleContribution {
   return {
     sources: [
@@ -26,7 +28,17 @@ export function createVcpChatContribution(
           const config = readVcpEnvironmentConfig(
             agent.moduleConfig?.[VCP_MODULE_ID]
           );
-          return config.enabled ? config.template : "";
+          if (!config.enabled) return "";
+          // Resolve only the VCP connector slots. VCP expands the resulting category and its other macros.
+          return config.template.replace(
+            /\{\{\s*(vcp_image_base|vcp_emoticons|vcp_emoticons_dir)\s*\}\}/g,
+            (_, key) => {
+              if (key === "vcp_image_base") return vcpHttpBase(wsUrl);
+              if (!/^[^{}\r\n/\\]+$/.test(agent.name)) return "";
+              const category = `${agent.name}表情包`;
+              return key === "vcp_emoticons" ? `{{${category}}}` : category;
+            }
+          );
         },
       },
       {

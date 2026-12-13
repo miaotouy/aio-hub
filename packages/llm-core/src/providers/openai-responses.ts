@@ -85,24 +85,30 @@ export function buildOpenAiResponsesRequest(
   };
 }
 
+/** Starting at GPT-6.2 the API places top-level instructions after input. */
+export function usesTrailingInstructions(model: string): boolean {
+  const version = /(?:^|\/)gpt-6\.(\d+)(?:-|$)/i.exec(model);
+  return !!version && Number(version[1]) >= 2;
+}
+
 export function buildOpenAiResponsesBody(
   request: LlmRequest,
   options: { systemMessages?: "instructions" | "input" } = {}
 ): OpenAiResponsesBody {
   const preserveSystem = options.systemMessages === "input";
-  const inputItems = prepareToolHistory(
-    "openai-responses",
-    request.messages
-  ).flatMap((message) => buildResponsesInputItems(message, preserveSystem));
-  const instructions = preserveSystem
-    ? ""
-    : request.messages
-        .filter(
-          (message) => message.role === "system" || message.role === "developer"
-        )
-        .map(messageToInstruction)
-        .filter(Boolean)
-        .join("\n\n");
+  const trailing = usesTrailingInstructions(request.model);
+  const asInstruction = (message: LlmMessage) =>
+    !preserveSystem &&
+    (message.role === "system" || message.role === "developer") &&
+    (!trailing || message.turnScopedSystem === true);
+  const inputItems = prepareToolHistory("openai-responses", request.messages)
+    .filter((message) => !asInstruction(message))
+    .flatMap(buildResponsesInputItems);
+  const instructions = request.messages
+    .filter(asInstruction)
+    .map(messageToInstruction)
+    .filter(Boolean)
+    .join("\n\n");
   const input =
     inputItems.length === 1 &&
     isObject(inputItems[0]) &&
@@ -191,6 +197,25 @@ export async function parseOpenAiResponsesResponse(
     throw new Error("OpenAI Responses response is not valid JSON");
   }
   return parseOpenAiResponsesResponseValue(value);
+}
+
+function countReasoningRemovals(value: unknown) {
+  const counts: NonNullable<LlmResponse["reasoningRemovals"]> = {};
+  for (const item of readArray(value) ?? []) {
+    const change = asObject(item);
+    if (change?.type !== "reasoning" || change.action !== "removed") continue;
+    const reason = change.reason;
+    const key =
+      reason === "prefix_mismatch" ||
+      reason === "model_mismatch" ||
+      reason === "organization_mismatch" ||
+      reason === "end_user_mismatch" ||
+      reason === "turn_boundary"
+        ? reason
+        : "other";
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return Object.keys(counts).length ? { reasoningRemovals: counts } : {};
 }
 
 export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
@@ -290,6 +315,7 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
 
   return {
     ...projectResponsesParts(parts, refusal),
+    ...countReasoningRemovals(root.input_transformations),
     refusal,
     finishReason:
       status === "incomplete"
@@ -710,16 +736,7 @@ export const openAiResponsesAdapter: ProviderAdapter = {
   createStreamDecoder: () => new OpenAiResponsesStreamDecoder(),
 };
 
-function buildResponsesInputItems(
-  message: LlmMessage,
-  preserveSystem = false
-): WireJsonValue[] {
-  if (
-    !preserveSystem &&
-    (message.role === "system" || message.role === "developer")
-  )
-    return [];
-
+function buildResponsesInputItems(message: LlmMessage): WireJsonValue[] {
   const replayItems =
     message.metadata?.[OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY];
   if (message.role === "assistant" && Array.isArray(replayItems)) {
@@ -804,7 +821,7 @@ function buildResponsesContentPart(
     if (!raw) return undefined;
     const mediaType = isDataUrl
       ? data.slice(5, data.indexOf(";"))
-      : content.mediaType ?? readMediaType(source);
+      : (content.mediaType ?? readMediaType(source));
     const format = audioInputFormat(mediaType);
     let mime = `audio/${format}`;
     if (format === "mp3") mime = "audio/mpeg";

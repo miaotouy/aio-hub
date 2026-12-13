@@ -476,6 +476,8 @@ export async function executeSingleNode(
         content: msg.content,
         reasoningContent: msg.reasoningContent,
         reasoningArtifacts: msg.reasoningArtifacts,
+        ...(msg._turnScopedSystem &&
+          msg.role === "system" && { turnScopedSystem: true }),
         prefix: index === continuationIndex ? true : undefined,
       },
     ];

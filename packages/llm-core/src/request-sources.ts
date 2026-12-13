@@ -30,6 +30,7 @@ export async function attachRequestSources(
 ): Promise<void> {
   if (!request.messages.some((message) => message.sourceKeys?.length)) return;
   const candidates = new Map<string, string[][]>();
+  const systemMessages: LlmRequest["messages"] = [];
   for (const message of prepareToolHistory(adapter.id, request.messages)) {
     const reference = await adapter.buildRequest(profile, {
       ...request,
@@ -37,7 +38,13 @@ export async function attachRequestSources(
       extraBody: undefined,
       extensions: undefined,
     });
-    for (const fragment of protocolInput(reference).messages) {
+    const projected = protocolInput(reference);
+    if (
+      projected.system !== undefined &&
+      (message.role === "system" || message.role === "developer")
+    )
+      systemMessages.push(message);
+    for (const fragment of projected.messages) {
       const key = JSON.stringify(fragment);
       const queue = candidates.get(key) ?? [];
       queue.push(message.sourceKeys ?? []);
@@ -47,9 +54,6 @@ export async function attachRequestSources(
   const final = protocolInput(wire);
   const messages = final.messages.map(
     (fragment) => candidates.get(JSON.stringify(fragment))?.shift() ?? []
-  );
-  const systemMessages = request.messages.filter(
-    (message) => message.role === "system" || message.role === "developer"
   );
   const systemReference = systemMessages.length
     ? protocolInput(

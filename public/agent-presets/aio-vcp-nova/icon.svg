@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x2="0.8" y2="1"><stop stop-color="#112850"/><stop offset="1" stop-color="#148ba8"/></linearGradient>
+    <linearGradient id="hair" x2="0.2" y2="1"><stop stop-color="#70433f"/><stop offset="1" stop-color="#2b2033"/></linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#sky)"/>
+  <path d="M8 62 27 25 89 9 122 55 98 107 18 96Z" fill="none" stroke="#61effc" stroke-width="1.5"/>
+  <path fill="url(#hair)" d="M9 117C30 95 9 55 31 30 48 8 87 8 102 37c14 27-1 49 17 79L65 126Z"/>
+  <path fill="#e9faff" d="M23 128q6-22 32-25h18q25 3 32 25"/>
+  <path fill="#193255" d="m32 128 6-21 12-5 14 12 14-12 12 5 6 21Z"/>
+  <path fill="#5eeaff" d="m64 114-12-4v13l12-5 12 5v-13Z"/>
+  <path fill="#ffe3d4" d="M30 60Q64 14 98 60v13c0 38-66 39-68 0Z"/>
+  <path fill="url(#hair)" d="M26 78Q15 26 64 23q45 2 37 56L87 56l1 8q-20-8-25-25-1 13-17 22l3-11Q33 66 26 78"/>
+  <path fill="#f4fcff" d="m26 43-5-10 9-4 1-9 12-1 5-8 10 3 7-6 9 6 10-2 5 9 10 1 1 9 7 5-6 9Q64 7 26 43"/>
+  <path fill="none" stroke="#38cbec" stroke-width="3" d="M29 40Q63 9 99 41"/>
+  <g id="eye">
+    <rect x="41" y="65" width="13" height="19" rx="6.5" fill="#173249"/>
+    <path d="M43 74q5 4 9 0v5q-4 7-9 0Z" fill="#1cdedb"/>
+    <circle cx="45" cy="69" r="3" fill="white"/>
+    <path d="M37 63q9 1 11 0l7 3-13 2Z" fill="#322439"/>
+    <ellipse cx="37" cy="84" rx="6" ry="2.6" fill="#f6a69b"/>
+  </g>
+  <use href="#eye" transform="translate(128) scale(-1 1)"/>
+  <path d="M59 89q5 6 10 0" fill="none" stroke="#963f4c" stroke-width="2.4" stroke-linecap="round"/>
+  <path fill="#94ffff" d="m103 43 3 10 9 3-9 3-3 10-3-10-9-3 9-3ZM16 70l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z"/>
+</svg>

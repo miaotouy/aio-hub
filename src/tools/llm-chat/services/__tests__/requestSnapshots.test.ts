@@ -79,6 +79,39 @@ function memoryIO() {
   };
 }
 describe("request projections and comparison", () => {
+  it("compares turn instructions after the stable Responses input and preserves legacy prefix semantics", async () => {
+    const project = async (model: string, instructions: string, vcp = false) =>
+      snapshot(
+        instructions,
+        await projectSnapshot(
+          wire({
+            model,
+            instructions,
+            input: [{ role: "user", content: "q" }],
+          }),
+          vcp
+        )
+      );
+    const before = await project("gpt-6.2-sol", "old");
+    const after = await project("gpt-6.2-sol", "new");
+    expect(compareRequestSnapshots(before, after)).toMatchObject({
+      systemChanged: false,
+      turnInstructionsChanged: true,
+      boundaryEqual: true,
+      partDiff: { left: { textPreview: "old" }, right: { textPreview: "new" } },
+    });
+    for (const [model, vcp] of [
+      ["gpt-6.1-sol", false],
+      ["gpt-6.2-sol", true],
+    ] as const) {
+      expect(
+        compareRequestSnapshots(
+          await project(model, "old", vcp),
+          await project(model, "new", vcp)
+        )
+      ).toMatchObject({ systemChanged: true, turnInstructionsChanged: false });
+    }
+  });
   it("locates VCP placeholders in the sent protocol when a stored preview has been dropped", async () => {
     const projected = await projectSnapshot(
       wire({

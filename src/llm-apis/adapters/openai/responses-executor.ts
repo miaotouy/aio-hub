@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { nativeChatProfile } from "../native-chat-profile";
+import {
+  nativeChatProfile,
+  hasTrailingTurnSystem,
+} from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
@@ -145,6 +148,14 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   ) {
     extensions.tools = [buildImageGenerationTool(options, mediaOptions)];
   }
+
+  // Custom instructions own the field. Keep the memory at its original input position then.
+  if (
+    extensions.instructions === undefined &&
+    extraBody?.instructions === undefined &&
+    hasTrailingTurnSystem(options)
+  )
+    messages[messages.length - 1].turnScopedSystem = true;
 
   const compatibleReasoningModel =
     options.thinkingConfigType === "effort" ||
@@ -350,6 +361,9 @@ function mapCoreResponse(
     images,
     revisedPrompt: images?.[0]?.revisedPrompt,
     usage: response.usage,
+    ...(response.reasoningRemovals && {
+      reasoningRemovals: response.reasoningRemovals,
+    }),
     ...(isStream ? { isStream: true } : {}),
   };
 }

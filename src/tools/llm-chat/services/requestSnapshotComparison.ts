@@ -173,13 +173,16 @@ export function compareRequestSnapshots(
     boundaryEqual,
     configurationChanges,
     systemChanged,
+    turnInstructionsChanged,
     toolsChanged,
     optionsChanged,
     summaryOnly,
   } = compareInputShape(before, after);
   const left: SnapshotMessageItem | undefined = before.messages[firstDiffIndex];
   const right: SnapshotMessageItem | undefined = after.messages[firstDiffIndex];
-  const partDiff = systemChanged
+  const compareTop =
+    systemChanged || (turnInstructionsChanged && boundaryEqual);
+  const partDiff = compareTop
     ? compareSnapshotParts(
         before.topLevelSystem?.parts ?? [],
         after.topLevelSystem?.parts ?? []
@@ -273,7 +276,7 @@ export function compareRequestSnapshots(
     })
   );
   if (moved) causes.push("正文稳定的来源在消息列表中发生位置移动");
-  const relatedKeys = systemChanged
+  const relatedKeys = compareTop
     ? (after.topLevelSystem?.sourceKeys ?? [])
     : (right?.sourceKeys ?? []);
   if (kind !== "equal" && !relatedKeys.length && !summaryOnly && !boundaryEqual)
@@ -284,6 +287,7 @@ export function compareRequestSnapshots(
     boundaryEqual,
     configurationChanges,
     systemChanged,
+    turnInstructionsChanged,
     toolsChanged,
     optionsChanged,
     partDiff,

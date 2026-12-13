@@ -92,6 +92,9 @@ export function createPortableSnapshotRecorder(
             assistantNodeIds: ids,
             processingScope: ids.length > 1 ? ("server" as const) : undefined,
             providerUsage: usage,
+            ...(response?.reasoningRemovals && {
+              reasoningRemovals: { ...response.reasoningRemovals },
+            }),
             providerUsageStatus: usage?.providerUsageStatus ?? "missing",
             reportedUsageFields: usage?.reportedUsageFields,
           }) satisfies ChatRequestAttemptSnapshot

@@ -13,7 +13,7 @@ import { PRESET_SOURCE_ANCHORS } from "../chat/anchors";
 
 it("edits recognized diary syntax without dropping advanced modifiers", () => {
   const raw =
-    "before\n《《工作日记本::RiverMemo::Time::Group::Truncate0.7::TimeDecay(30,0.2):1.5》》\n[[研究知识库::Rerank]]\n<<工作日记本::Last5>>\n{{工作日记本::Last10}}\nafter";
+    "before\n《《{{agent}}日记本::RiverMemo::Time::Group::Truncate0.7::TimeDecay(30,0.2):1.5》》\n[[研究知识库::Rerank]]\n<<工作日记本::Last5>>\n{{{{agent}}的知识日记本::Last10}}\nafter";
   const entries = scanDiaryDirectives(raw);
   expect(
     entries.map((entry) =>

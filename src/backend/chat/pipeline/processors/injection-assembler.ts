@@ -981,6 +981,11 @@ export function createInjectionAssembler({
             : undefined;
         if (!source?.type) return [message];
         if (ancestors.has(source.id)) return [];
+        if (
+          message.role === "system" &&
+          getAgentPresetSource(source.type)?.turnScopedSystem
+        )
+          message._turnScopedSystem = true;
         const path = new Set([...ancestors, source.id]);
         const wrapper = worldbookWrappers.get(source.id);
         const body = wrapper

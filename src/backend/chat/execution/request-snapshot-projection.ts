@@ -1,4 +1,4 @@
-import type { WireRequest } from "@aiohub/llm-core";
+import { usesTrailingInstructions, type WireRequest } from "@aiohub/llm-core";
 import type { ProcessableMessage } from "../../../shared/chat/context";
 import { vcpPlaceholders } from "../../../shared/chat/vcp-placeholders";
 import type { MacroExecution } from "../macro-engine/runtime/processor";
@@ -300,6 +300,13 @@ export async function projectSnapshot(wire: WireRequest, vcp = false) {
       ? {}
       : {
           topLevelSystem: {
+            ...(!vcp &&
+              body.input !== undefined &&
+              body.instructions !== undefined &&
+              body.system === undefined &&
+              body.systemInstruction === undefined &&
+              typeof body.model === "string" &&
+              usesTrailingInstructions(body.model) && { afterInput: true }),
             wireHash: await snapshotHash(top),
             parts: await parts(
               object(top).parts ?? top,

@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { nativeChatProfile } from "../native-chat-profile";
+import {
+  nativeChatProfile,
+  hasTrailingTurnSystem,
+} from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
@@ -83,9 +86,26 @@ export function toAnthropicCoreRequest(
     }
   }
 
+  const messages = (options.messages ?? []).map(toCoreMessage);
+  // These Messages models accept a text system message immediately after a user turn.
+  // AIO rebuilds each request; clear_at would require retaining the cleared blocks verbatim.
+  if (
+    hasTrailingTurnSystem(options) &&
+    /(?:^|[./])claude-(?:(?:fable|mythos)-5(?:-[12])?|opus-(?:4-8|5(?:-5)?)|(?:sonnet|haiku)-5-5)(?:[-@:]\d{8})?$/i.test(
+      options.modelId
+    )
+  ) {
+    const previous = messages[messages.length - 2];
+    const hasToolResult =
+      previous.role === "tool" ||
+      (Array.isArray(previous.content) &&
+        previous.content.some((part) => part.type === "tool_result"));
+    if (!hasToolResult || !/claude-(?:sonnet|haiku)-5-5/i.test(options.modelId))
+      messages[messages.length - 1].turnScopedSystem = true;
+  }
   return {
     model: options.modelId,
-    messages: (options.messages ?? []).map(toCoreMessage),
+    messages,
     stream: Boolean(
       options.stream &&
       (options.onMessagePart ||

@@ -34,6 +34,16 @@ export interface AgentPresetMetadata {
 
 export const builtinPresets: AgentPresetMetadata[] = [
   {
+    id: "aio-vcp-nova",
+    name: "AIO·VCP 联动 Nova",
+    description:
+      "VCP 的 AI 女仆 Nova。用 AIO 工具循环查阅日记、记录约定，搭配 VCP 专属表情包。",
+    icon: "/agent-presets/aio-vcp-nova/icon.svg",
+    category: AgentCategory.Character,
+    tags: ["VCP", "AIO 循环", "日记", "陪伴"],
+    configUrl: "/agent-presets/aio-vcp-nova/config.yaml",
+  },
+  {
     id: "yuki-nagato",
     name: "长门有希",
     description:

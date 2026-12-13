@@ -253,6 +253,7 @@ function appendDirective() {
         "
       />
     </el-form-item>
+    <p class="hint" v-pre>日记本名可用 {{agent}} 跟随智能体名称。</p>
     <div v-if="editableDirectives.length" class="directive-list">
       <el-button
         v-for="directive in editableDirectives"
@@ -354,13 +355,15 @@ function appendDirective() {
       />
     </el-form-item>
     <el-select
-      v-if="environmentMacros?.length"
       :model-value="null"
       filterable
       placeholder="插入 VCP 环境宏"
       aria-label="插入 VCP 环境宏"
       @change="appendEnvironmentMacro"
     >
+      <el-option label="角色表情包清单" value="vcp_emoticons" />
+      <el-option label="角色表情包目录名" value="vcp_emoticons_dir" />
+      <el-option label="连接器图床根地址" value="vcp_image_base" />
       <el-option
         v-for="name in environmentMacros"
         :key="name"
@@ -369,7 +372,8 @@ function appendDirective() {
       />
     </el-select>
     <p
-      v-else-if="
+      v-if="
+        !environmentMacros?.length &&
         environment.enabled &&
         runtime.snapshot?.distributed.bridgeStatus === 'ready'
       "
@@ -378,9 +382,9 @@ function appendDirective() {
       普通模型渠道需要新版上下文桥，请更新后刷新工具清单。
     </p>
     <p class="hint" v-pre>
-      可直接填写 {{ VarSystemInfo }}、{{ TarSysPrompt }}、{{
-        SarPrompt1
-      }}、{{agent:别名}} 或 {{toolbox:别名}}。
+      可直接填写
+      {{ VarSystemInfo }}、{{ TarSysPrompt }}、{{ SarPrompt1 }}、{{agent:别名}}
+      或 {{toolbox:别名}}。
     </p>
     <p v-if="environment.enabled && !environmentAnchor" class="hint">
       请在预设消息中重新添加「VCP 环境」。

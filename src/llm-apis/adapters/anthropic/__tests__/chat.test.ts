@@ -178,6 +178,87 @@ describe("Anthropic Adapter - Chat", () => {
     });
   });
 
+  it("round trips signed and redacted thinking and keeps a turn system separate from the fixed prefix", async () => {
+    const blocks = [
+      { type: "thinking", thinking: "plan", signature: "signed+==" },
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "text", text: "answer" },
+    ];
+    (fetchWithTimeout as any).mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: blocks, stop_reason: "end_turn" }),
+    });
+    const common = { profileId: mockProfile.id, modelId: "claude-opus-5-5" };
+    const result = await callClaudeChatApi(mockProfile, {
+      ...common,
+      messages: [{ role: "user", content: "first" }],
+    });
+    const observe = vi.fn();
+    await callClaudeChatApi(mockProfile, {
+      ...common,
+      transportObserver: { onRequest: observe },
+      messages: [
+        { role: "system", content: "fixed", sourceKeys: ["fixed"] },
+        { role: "user", content: "first", sourceKeys: ["first"] },
+        {
+          role: "assistant",
+          content: result.content,
+          reasoningContent: result.reasoningContent,
+          reasoningArtifacts: result.reasoningArtifacts,
+          sourceKeys: ["reply"],
+        },
+        { role: "user", content: "next", sourceKeys: ["next"] },
+        {
+          role: "system",
+          content: "memory",
+          turnScopedSystem: true,
+          sourceKeys: ["memory"],
+        },
+      ],
+    });
+    const body = JSON.parse((fetchWithTimeout as any).mock.calls[1][1].body);
+    expect(body.system).toBe("fixed");
+    expect(body.messages).toEqual([
+      { role: "user", content: "first" },
+      { role: "assistant", content: blocks },
+      { role: "user", content: "next" },
+      { role: "system", content: "memory" },
+    ]);
+    expect(observe.mock.calls[0][0].request.sourceMap).toEqual({
+      messages: [["first"], ["reply"], ["next"], ["memory"]],
+      system: ["fixed"],
+      complete: true,
+    });
+  });
+
+  it.each([
+    ["claude-sonnet-5", false],
+    ["claude-opus-5-5", true],
+  ] as const)(
+    "uses the compatible system field for %s (VCP: %s)",
+    async (modelId, vcpRequest) => {
+      (fetchWithTimeout as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({ content: [{ type: "text", text: "ok" }] }),
+      });
+      await callClaudeChatApi(mockProfile, {
+        profileId: mockProfile.id,
+        modelId,
+        vcpRequest,
+        messages: [
+          { role: "user", content: "q" },
+          { role: "system", content: "memory", turnScopedSystem: true },
+        ],
+      });
+      expect(
+        JSON.parse((fetchWithTimeout as any).mock.calls[0][1].body)
+      ).toMatchObject({
+        system: "memory",
+        messages: [{ role: "user", content: "q" }],
+      });
+    }
+  );
+
   it("should handle thinking mode", async () => {
     const options: LlmRequestOptions = {
       profileId: "test-profile-claude",

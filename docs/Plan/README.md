@@ -1,6 +1,6 @@
 # 桌面端计划总览
 
-最近整理：2026-12-04。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
+最近整理：2026-12-13。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
 
 ## 1. 设备验收入口
 
@@ -28,6 +28,7 @@
 
 ## 4. 候选与按需复查
 
+- **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)待排期。先用三个只读文件方法验证声明合并，再评估跨工具语义调用与 VCP 双向共享。
 - **渠道和模型**：[聚合渠道高级路由](./llm-aggregate-channel-routing-investigation.md)、[Embedding 空间兼容探针](./model-identity-and-embedding-space-design.md)、[决策模型与 Decisions API](./decision-model-and-decisions-api-coverage.md)。
 - **内容工具**：[小说工坊](../design/novel-studio-design.md)等待 Knowledge／Recall 主链稳定后做垂直切片。[Web Canvas 演示稿](./canvas-presentation-generation-plan.md)、[天气](../../src/tools/weather/docs/Plan/weather-feature-plan.md)待排期。
 - **网页身份**：[身份卡计划](../../src/tools/web-distillery/docs/Plan/identity-card-feature-plan.md)的域名匹配已有后台能力，按需补工作台主动推荐。文件级整体加密仍为可选设计。

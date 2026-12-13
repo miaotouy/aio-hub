@@ -21,6 +21,90 @@ const context = (messages: PipelineContext["messages"]): PipelineContext =>
   }) as unknown as PipelineContext;
 
 describe("VCP request-time memory", () => {
+  it("reuses passive recall across tool turns while rebuilding history and the local clock", async () => {
+    const env = createVcpEnvironmentAnchor();
+    const turn = (time: string, toolFollowup: boolean) => {
+      const ctx = context([
+        {
+          role: "system",
+          sourceId: env.id,
+          _preserveMessageBoundary: true,
+          content: "{{VCPWeatherInfo}}",
+        },
+        { role: "user", sourceId: "question", content: "问题" },
+        {
+          role: "user",
+          sourceId: "memory",
+          _preserveMessageBoundary: true,
+          content: `[系统通知]\n${raw}\n当前时间：${time}\n[系统通知结束]`,
+        },
+      ]);
+      ctx.agentConfig.presetMessages = [env];
+      if (toolFollowup)
+        ctx.messages.splice(
+          2,
+          0,
+          { role: "assistant", content: "查询工具" },
+          {
+            role: "user",
+            sourceId: "result",
+            _historyRole: "tool",
+            content: `结果 ${time}`,
+          }
+        );
+      return { ...ctx, toolFollowup };
+    };
+    let count = 0;
+    const resolveContext = vi.fn(async ({ messages }: VcpContextRequest) => {
+      count++;
+      messages[0].content = `天气 ${count}`;
+      const memo = messages[messages.length - 1];
+      memo.content = String(memo.content).replace(raw, `记忆 ${count}`);
+      return { messages, environmentResolved: true };
+    });
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute(turn("10:00", false));
+    for (const time of ["10:01", "10:02"]) {
+      const ctx = turn(time, true);
+      await processor.execute(ctx);
+      expect(ctx.messages.map((m) => m.content)).toEqual([
+        "天气 1",
+        "问题",
+        "查询工具",
+        `结果 ${time}`,
+        `[系统通知]\n记忆 1\n当前时间：${time}\n[系统通知结束]`,
+      ]);
+      expect(ctx.messages[ctx.messages.length - 1]._vcpExpanded).toBe(true);
+    }
+    expect(resolveContext).toHaveBeenCalledOnce();
+    const next = turn("10:03", false);
+    await processor.execute(next);
+    expect(next.messages[next.messages.length - 1].content).toContain("记忆 2");
+  });
+
+  it("retries failed recall and never pastes an old expansion over a changed directive", async () => {
+    const resolveContext = vi
+      .fn(async ({ messages }: VcpContextRequest) => {
+        messages[0].content = messages[0].content === raw ? "第一次" : "第二次";
+        return { messages };
+      })
+      .mockRejectedValueOnce(new Error("offline"));
+    const processor = createVcpContextProcessor({ resolveContext });
+    const run = async (content: string, toolFollowup: boolean) => {
+      const ctx = {
+        ...context([{ role: "system", sourceId: "preset", content }]),
+        toolFollowup,
+      };
+      await processor.execute(ctx);
+      return ctx.messages[0].content;
+    };
+    expect(await run(raw, false)).toBe(raw);
+    expect(await run(raw, true)).toBe("第一次");
+    expect(await run(raw, true)).toBe("第一次");
+    expect(await run("《《另一本日记本》》", true)).toBe("第二次");
+    expect(resolveContext).toHaveBeenCalledTimes(3);
+  });
+
   it("skips remote recall for lightweight statistics and reports the estimate", async () => {
     const resolveContext = vi.fn();
     const ctx = {
@@ -203,13 +287,21 @@ describe("VCP request-time memory", () => {
       ];
       return { messages };
     });
+    const followup = {
+      ...context(structuredClone(ctx.messages)),
+      toolFollowup: true,
+    };
     let query: unknown;
-    await createVcpContextProcessor({
+    const processor = createVcpContextProcessor({
       resolveContext: async (request) => {
         query = request.messages[1].content;
         return resolveContext(request);
       },
-    }).execute(ctx);
+    });
+    await processor.execute(ctx);
+    await processor.execute(followup);
+    expect(resolveContext).toHaveBeenCalledOnce();
+    expect(followup.messages).toEqual(ctx.messages);
     expect(query).toEqual([
       { type: "image_url", image_url: { url: image.imageBase64 } },
     ]);

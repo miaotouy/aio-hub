@@ -49,6 +49,8 @@ export interface PipelineContext {
   readonly isVcpTextChannel?: boolean;
   /** Model request passes through VCP, independent of tool execution ownership. */
   readonly isVcpRequestChannel?: boolean;
+  /** This model request continues the current generation after a tool exchange. */
+  readonly toolFollowup?: boolean;
   readonly toolDelivery?: import("../tool-delivery").ChatToolDelivery;
   /** Replay compatible native exchanges as protected groups within branch history. */
   readonly nativeToolTurn?: {

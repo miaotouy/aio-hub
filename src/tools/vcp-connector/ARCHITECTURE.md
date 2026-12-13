@@ -286,6 +286,8 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 返回 `{ messages }`。AIO 接收整组处理结果，保留本地消息来源和推理元数据；原有媒体沿用原对象，RAG 合并的文本及 Base64Memo 追加的图片回到本次请求中。原生 RAG 保持消息角色、顺序与数量，桥接转换据此关联本地元数据。聊天存档和预设原文保持原样。
 
+AIO 工具循环中，带记忆指令的普通渠道请求首次成功展开后，本次生成的处理器只保留桥改写的消息内容。后续工具轮按消息来源复用这批记忆、随同展开的 VCP 环境和 Base64Memo 附件，保留新工具结果及记忆指令前后的 AIO 动态时间。新一轮用户请求重新召回。首轮失败或改写片段无法匹配时，后续请求重新调用桥。纯环境请求和主动工具调用沿用各自的执行流程。
+
 [记忆处理器与桥接装配](../../backend/vcp/chat-contribution.ts)由 VCP 模块注册，实际处理器位于 `src/backend/vcp/context-processor.ts`，稳定 ID 沿用 `primary:vcp-context-processor`。Chat 汇总模块贡献并调度。处理器按独立的 `isVcpRequestChannel` 选择本地桥或待上游展开；该判断复用已有渠道识别。服务端插件仍须正确加载和运行。
 
 配置保存于 `moduleConfig["vcp-connector"].memory`，预设来源为 `vcp-connector:memory`，模板槽为 `{{vcp_memory}}`。来源声明支持 system / user，并保留消息边界、角色和位置，避免连续 user 合并破坏 `[系统通知]` 前缀。已接管来源后删除或关闭锚点会停止该来源注入。轻量 Token 统计只组装指令并标为估算；完整预览与发送才按路线展开。模块注册、交换与迁移契约见[设计及实施记录](../../../docs/design/chat-agent-module-contributions-vcp-memory.md)。

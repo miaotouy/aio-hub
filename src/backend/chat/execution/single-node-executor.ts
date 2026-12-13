@@ -287,6 +287,7 @@ export async function executeSingleNode(
     settings: ports.getSettings(),
     capabilities,
     isVcpTextChannel: params.splitVcpResponses,
+    toolFollowup: params.toolFollowup,
     toolDelivery: params.toolDelivery,
     nativeToolTurn: params.nativeTools && {
       target: {

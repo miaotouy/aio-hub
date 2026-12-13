@@ -10,6 +10,7 @@ import {
 } from "@/shared/chat/anchors";
 import { getMessageText } from "@/shared/chat/content";
 import {
+  VCP_CONTEXT_TOOL_ID,
   VCP_MEMORY_SOURCE,
   readVcpMemoryConfig,
 } from "@/shared/vcp/agent-contribution";
@@ -69,12 +70,12 @@ const status = computed(() => {
   if (runtime.snapshot.endpoints.distributed !== "connected")
     return "桥接尚未连接。使用普通模型渠道时，请先连接 VCP 分布式端点。";
   const bridge = toolCatalog.snapshot.value.find(
-    (tool) => tool.id === "vcp:AIOContextBridge"
+    (tool) => tool.id === VCP_CONTEXT_TOOL_ID
   );
   return bridge?.enabled &&
     bridge.methods.some((method) => method.name === "ResolveContext")
     ? "上下文桥已就绪，可在请求前召回记忆。"
-    : "请开启工具桥接并刷新清单，确认 AIOContextBridge 已启用。";
+    : "请开启工具桥接并刷新清单，确认「VCP 上下文桥接器」已启用。";
 });
 const anchor = computed(() =>
   props.agent.presetMessages?.find(

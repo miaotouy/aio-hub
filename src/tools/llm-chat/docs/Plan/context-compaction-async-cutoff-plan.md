@@ -32,7 +32,7 @@
 | [`compression-checkpoint.ts`](../../../../backend/chat/execution/compression-checkpoint.ts)、[`generation-merge.ts`](../../../../backend/chat/generation-merge.ts) | `insertCompressionCheckpoint` 会将截点 `parent.childrenIds` 下的全部直接子节点搬到摘要下 | 异步提交须精确重挂发起分支路径上的后继子节点，不得挪动平行兄弟分支 |
 | [`effective-history.ts`](../../../../shared/chat/effective-history.ts) | 有效历史投影隐藏 `compressedNodeIds` 覆盖的节点 | 复用树结构与历史投影机制 |
 | [`message-format-processors.ts`](../../../../backend/chat/pipeline/processors/message-format-processors.ts) | 按规则合并连续消息，合并后可能抹平历史与尾部注入的边界 | 须在合并前后保留消息来源与尾部边界标识，供摘要捕获精准裁剪 |
-| [`vcp-context-processor.ts`](../../../../backend/chat/pipeline/processors/vcp-context-processor.ts) | 非 VCP 文本渠道通过 AIOContextBridge 处理指令；`restoreMessages` 将返回正文关联回本地来源 | 该桥接属于 AIO 可取得结果的路径；需区分本地捕获的结果与聊天上游再次处理的内容 |
+| [`vcp-context-processor.ts`](../../../../backend/chat/pipeline/processors/vcp-context-processor.ts) | 非 VCP 文本渠道通过 VCPContextBridge 处理指令；`restoreMessages` 将返回正文关联回本地来源 | 该桥接属于 AIO 可取得结果的路径；需区分本地捕获的结果与聊天上游再次处理的内容 |
 | [`ContextCompressionConfigPanel.vue`](../../../agent-manager/components/parameters/ContextCompressionConfigPanel.vue) | 摘要模型留空时提示跟随，缺少明确模式选择 | 显式展示“跟随当前对话模型 / 指定摘要模型”模式 |
 | [`LlmModelSelector.vue`](../../../../components/common/LlmModelSelector.vue) | `selectedModelCombo` setter 遇到空值直接 `return` 拦截 | 修复清空传递，检查调用方的 `:clearable` 与空值消费 |
 | [`context-compressor.ts`](../../../../backend/chat/execution/context-compressor.ts) | 留空时优先取路径内 `latestAssistant` 的请求绑定，再回退 Agent | 切换模型后立即压缩会沿用旧模型；改为跟随当前选定绑定 |
@@ -104,7 +104,7 @@
 | AIO 能捕获并固定在头部的检索结果，包括自有 Recall、主动调用 VCP RAG 后自行注入的结果 | 同模型路径重放捕获的结果，省去再次检索。即使内容本轮刚更新，也只表明与上一轮可能有差异；当前快照和后续冻结请求仍有复用机会 |
 | 聊天请求进入 VCP 后，由上游再次展开或改写头部，AIO 无法固定最终结果 | 摘要重建时省去该动态检索段；已有稳定前段仍可复用，实际收益由上游 Usage 确认 |
 
-当前 `vcpContextProcessor` 在非 VCP 文本渠道通过 AIOContextBridge 取得返回结果，AIO 已持有改写后的消息，可归入能捕获结果的路径。`context.isVcpTextChannel` 时该处理器直接跳过，聊天上游自己的预处理需单独判断。`restoreMessages` 的前后比较只能证明本次发生改写，无法证明跨请求每轮变化或服务端缓存失效。
+当前 `vcpContextProcessor` 在非 VCP 文本渠道通过 VCPContextBridge 取得返回结果，AIO 已持有改写后的消息，可归入能捕获结果的路径。`context.isVcpTextChannel` 时该处理器直接跳过，聊天上游自己的预处理需单独判断。`restoreMessages` 的前后比较只能证明本次发生改写，无法证明跨请求每轮变化或服务端缓存失效。
 
 **来源边界与快照时序：** `beforeLimit` 实际由 `pipeline-runtime.ts` 在全部已选处理器完成后的 `assertAssembledChatBudget()` 中调用，已经晚于格式化和本地 VCP 桥接。优先复用现有 `_mergedSources` 和检索来源信息；其中 `_mergedSources` 记录合并时的原消息，本地 VCP 后续改写合并正文时，该记录可能已与最终正文不同。补齐必要的来源段与改写关联；只有能对应到最终正文的片段才直接裁剪。对应关系缺失时，从保留的原始来源重建摘要材料，避免从旧片段拼回最终正文或用字符串猜测。只增加本次裁剪需要的信息。
 

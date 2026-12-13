@@ -5,6 +5,7 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { version } from "../../../package.json";
 import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
+import { canonicalVcpBridgeId } from "../../shared/vcp/agent-contribution";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
 import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
@@ -398,6 +399,7 @@ export class VcpRuntime {
         ...this.state.distributed,
         bridgeManifests: this.bridge.manifests.map((manifest) => {
           const value = structuredClone(manifest);
+          value.name = canonicalVcpBridgeId(value.name);
           for (const field of Object.values(value.configSchema ?? {}))
             if (field.secret || field.type === "password") delete field.default;
           return value;

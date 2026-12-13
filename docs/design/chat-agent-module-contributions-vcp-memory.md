@@ -42,7 +42,7 @@
 | [插件聊天设置](../../src/shared/runtime/plugin-chat-settings.ts) | 使用可序列化的控件声明，保存聊天级设置 | 可参考声明方式；智能体配置另有保存归属 |
 | [管道配置界面](../../src/tools/llm-chat/components/settings/PipelineConfig.vue) | 按固定 VCP 处理器 ID 显示连接状态、帮助和设置入口 | 领域说明迁入 VCP 配置区，管道展示通用状态与配置入口 |
 
-现有 [VCP 记忆处理器](../../src/backend/chat/pipeline/processors/vcp-context-processor.ts)识别消息中的指令，通过 `AIOContextBridge.ResolveContext` 将整组消息交给 VCP 原生 `RAGDiaryPlugin`，再将返回结果关联回本地消息。它目前会在 `isVcpTextChannel` 为真时提前返回。
+现有 [VCP 记忆处理器](../../src/backend/chat/pipeline/processors/vcp-context-processor.ts)识别消息中的指令，通过 `VCPContextBridge.ResolveContext` 将整组消息交给 VCP 原生 `RAGDiaryPlugin`，再将返回结果关联回本地消息。它目前会在 `isVcpTextChannel` 为真时提前返回。
 
 已有渠道类型、显式处理设置及旧配置兼容判断可用于识别当前是否串接 VCP。接入时复用这些信息，把请求途经 VCP 的判断传给上下文处理与自有适配器；AIO 工具启停、工具由谁执行继续沿用原有设置。现有协议与验证记录见 [VCP 架构](../../src/tools/vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)和[工具投递与执行归属](../../src/tools/tool-calling/ARCHITECTURE.md#工具投递与执行归属)。
 
@@ -173,7 +173,7 @@ VCP 首批以原始指令文本作为编辑与发送的统一依据。表单辅�
 2. 注入组装器在来源锚点处调用 VCP 消息来源，应用该锚点的角色、模板及位置。
 3. 常规上下文处理继续执行，得到供记忆处理器使用的整组消息。
 4. VCP 模块结合实际模型请求路线决定展开位置。
-5. 走上下文桥时，继续提交完整消息给 `AIOContextBridge.ResolveContext`，复用服务端原生 RAG 处理与现有结果还原逻辑。
+5. 走上下文桥时，继续提交完整消息给 `VCPContextBridge.ResolveContext`，复用服务端原生 RAG 处理与现有结果还原逻辑。
 6. 交给 VCP 聊天入口展开时，本地保留指令，由相应上游预处理完成召回。
 7. 本轮展开内容用于发送；智能体配置、预设模板和会话历史继续保存各自的原始内容。
 
@@ -190,7 +190,7 @@ VCP `routes/protocolBridge.js` 将 Responses 等协议转入本地 Chat Completi
 
 虚拟渠道继续复用渠道管理的候选解析和回退。涉及 VCP 与普通入口切换时，按实际候选应用相应适配；复用 AIO 已取得的记忆时，要配合 VCP 分支处理重复展开。配置依赖的 VCP 角色引用、变量和拆分标记按当前桥接已支持的范围处理。首批先完成明确 VCP 路线与 AIO 桥接路线；混合路线随现有渠道机制接入，具体行为由对应场景联调确认。
 
-当前 `AIOContextBridge` 只执行 `RAGDiaryPlugin`。后续扩展以 AIO 主导拉取 VCP 信息为方向，按实际需要逐项支持其他占位符及其依赖的服务端处理，并把结果交给同一套来源与预设编排流程。各阶段分别说明已支持的内容、处理顺序和返回形态；既有 RAG 返回契约随新增能力按需调整。
+当前 `VCPContextBridge` 只执行 `RAGDiaryPlugin`。后续扩展以 AIO 主导拉取 VCP 信息为方向，按实际需要逐项支持其他占位符及其依赖的服务端处理，并把结果交给同一套来源与预设编排流程。各阶段分别说明已支持的内容、处理顺序和返回形态；既有 RAG 返回契约随新增能力按需调整。
 
 完整预览与正式发送共用本地生成和处理路径。服务端直连展开只有在取得服务端结果时才能展示；预览应清楚区分「待上游展开」和已获得的桥接结果。轻量统计按第 4.3 节跳过桥接。
 
@@ -200,7 +200,7 @@ VCP `routes/protocolBridge.js` 将 Responses 等协议转入本地 Chat Completi
 
 已核对 VCP 管理面板的 `AdminPanel-Vue/src/views/AgentFilesEditor/diarySyntaxParser.ts`：它是无框架与网络导入的纯 TypeScript，识别四类括号语法、K 倍率、直接引入与高阶后缀及退役 TagMemo；名称识别依赖“日记本”或“知识库”字样。可用来对照支持范围，未识别文本保留给原始编辑。`DiarySyntaxEditorModal.vue` 依赖面板私有 UI 组件，AIO 使用项目组件实现相应编辑体验。上游仓库 LICENSE 标注 CC BY-NC-SA 4.0；涉及复制或裁剪移植代码时先核对许可与来源标注，独立实现时以协议行为为依据。
 
-日记和知识库候选目录来自 `/admin_api/dailynotes/folders`、`/admin_api/knowledge/folders`，由 `routes/admin/dailyNotes.js` 挂载。主服务与独立 `adminServer.js` 均有管理员认证，支持 Basic 请求头或 `admin_auth` Cookie；独立管理服务监听主端口加一。普通模型 API 凭证与桥接连接不能保证拥有目录访问权限，`AIOContextBridge` 当前只声明 `ResolveContext`，`/v1/memory/search` 也未提供目录枚举。
+日记和知识库候选目录来自 `/admin_api/dailynotes/folders`、`/admin_api/knowledge/folders`，由 `routes/admin/dailyNotes.js` 挂载。主服务与独立 `adminServer.js` 均有管理员认证，支持 Basic 请求头或 `admin_auth` Cookie；独立管理服务监听主端口加一。普通模型 API 凭证与桥接连接不能保证拥有目录访问权限，`VCPContextBridge` 当前只声明 `ResolveContext`，`/v1/memory/search` 也未提供目录枚举。
 
 首批以手填日记名称和粘贴指令作为完整可用路径。目录候选是可选增强，后续按已有管理员连接或用户显式配置的本机目录接入；候选读取失败时保留手填能力。
 

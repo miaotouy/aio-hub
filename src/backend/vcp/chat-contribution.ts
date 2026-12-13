@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
 import {
+  VCP_CONTEXT_TOOL_ID,
   VCP_MEMORY_SOURCE,
   VCP_MODULE_ID,
   readVcpMemoryConfig,
@@ -42,7 +43,7 @@ export function createVcpChatContribution(
           });
           const receipt = await tools.submit({
             operationId: `vcp-context-${randomUUID()}`,
-            toolId: "vcp:AIOContextBridge",
+            toolId: VCP_CONTEXT_TOOL_ID,
             method: "ResolveContext",
             args: { ...request },
           });

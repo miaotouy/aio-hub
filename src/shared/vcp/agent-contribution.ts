@@ -7,6 +7,17 @@ import type {
 } from "../agents/module-contributions";
 
 export const VCP_MODULE_ID = "vcp-connector";
+export const VCP_CONTEXT_BRIDGE = "VCPContextBridge";
+export const VCP_CONTEXT_TOOL_ID = `vcp:${VCP_CONTEXT_BRIDGE}`;
+export const LEGACY_CONTEXT_BRIDGE = "AIOContextBridge";
+
+// Normalize both plugin IDs and disabled method IDs (plugin:method).
+export function canonicalVcpBridgeId(id: string) {
+  return id === LEGACY_CONTEXT_BRIDGE || id.startsWith(`${LEGACY_CONTEXT_BRIDGE}:`)
+    ? VCP_CONTEXT_BRIDGE + id.slice(LEGACY_CONTEXT_BRIDGE.length)
+    : id;
+}
+
 export const VCP_MEMORY_SOURCE = "vcp-connector:memory";
 export const VCP_MEMORY_SLOT = "{{vcp_memory}}";
 export const VCP_MEMORY_PROCESSOR = {

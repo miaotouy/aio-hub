@@ -831,6 +831,69 @@ it("repairs corrupt resident files using a validated archive while keeping old r
   expect((await services.startup.read()).tasks).toHaveLength(1);
 });
 
+it("keeps the context tool private and calls an older server by its advertised name", async () => {
+  await connect();
+  const refreshing = services.call("vcpRuntime.refreshBridge", {});
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "get_vcp_manifests"),
+    Boolean
+  );
+  expect(request.data.features).toContain("VCPContextBridge");
+  socket().receive({
+    type: "vcp_manifest_response",
+    data: {
+      requestId: request.data.requestId,
+      plugins: [
+        {
+          name: "AIOContextBridge",
+          capabilities: {
+            invocationCommands: [
+              {
+                commandIdentifier: "ResolveContext",
+                description: "Resolve messages",
+                parameters: [{ name: "messages", type: "array", required: true }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await refreshing;
+  const toolId = "vcp:VCPContextBridge";
+  const method = "ResolveContext";
+  const args = { messages: [{ role: "user", content: "hello" }] };
+  expect((await state()).distributed.bridgeManifests[0].name).toBe(
+    "VCPContextBridge"
+  );
+  expect(() => services.registry.prepare(toolId, method, args, {}, "agent")).toThrow(
+    expect.objectContaining({ code: "METHOD_NOT_ALLOWED" })
+  );
+  const task = await services.tools.submit({
+    operationId: crypto.randomUUID(),
+    toolId,
+    method,
+    args,
+  });
+  const frame = await until<any>(
+    () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
+    Boolean
+  );
+  expect(frame.data.toolName).toBe("AIOContextBridge");
+  socket().receive({
+    type: "vcp_tool_result",
+    data: { requestId: frame.data.requestId, status: "success", result: args },
+  });
+  await until(tasks, (list) =>
+    list.some((t) => t.id === task.id && t.status === "completed")
+  );
+  await saved("distributed", {
+    disabledBridgeToolIds: ["AIOContextBridge:ResolveContext"],
+  });
+  const { config } = await services.vcpSettings.read("distributed");
+  expect(config.disabledBridgeToolIds).toEqual(["VCPContextBridge:ResolveContext"]);
+});
+
 it("keeps internal bridge methods usable by the backend only", async () => {
   await connect();
   await manifests({ agentCallable: false });

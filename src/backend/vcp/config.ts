@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { JsonDocumentFile } from "../storage/json-document";
 import { ToolRuntimeError } from "../tools/types";
+import { canonicalVcpBridgeId } from "../../shared/vcp/agent-contribution";
 import {
   defaultVcpConfig,
   defaultVcpDistributedConfig,
@@ -53,7 +54,10 @@ export function readVcpConfig<S extends VcpSettingsScope>(
       )
         fail();
     }
-    value[key] = structuredClone(v);
+    value[key] =
+      key === "disabledBridgeToolIds" && Array.isArray(v)
+        ? v.map(canonicalVcpBridgeId)
+        : structuredClone(v);
   }
   if (scope === "connection") {
     if (

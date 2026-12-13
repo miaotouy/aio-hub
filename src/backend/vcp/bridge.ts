@@ -3,6 +3,11 @@
 import { validateSettingsFields } from "../tools/settings-schema";
 import { randomUUID } from "node:crypto";
 import { stableJson } from "../../shared/runtime/json";
+import {
+  canonicalVcpBridgeId,
+  LEGACY_CONTEXT_BRIDGE,
+  VCP_CONTEXT_BRIDGE,
+} from "../../shared/vcp/agent-contribution";
 import type { BackendToolRegistry } from "../tools/registry";
 import {
   ToolRuntimeError,
@@ -25,7 +30,10 @@ import type {
   VcpToolStatusData,
 } from "../../shared/vcp/distributed";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
-import type { VcpConfig, VcpDistributedConfig } from "../../shared/vcp/settings";
+import type {
+  VcpConfig,
+  VcpDistributedConfig,
+} from "../../shared/vcp/settings";
 import { storeVcpToolMedia } from "./tool-media";
 import { localVcpConnection } from "./local-tool-media";
 // Preserve existing method names; use identifiers to disambiguate shared commands.
@@ -105,7 +113,7 @@ export class VcpBridge {
             requestId: id,
             client: "aio-hub",
             version: "1.0.0",
-            features: ["configSchema", "functionCall"],
+            features: ["configSchema", "functionCall", VCP_CONTEXT_BRIDGE],
           },
         });
       } catch (e) {
@@ -235,7 +243,11 @@ export class VcpBridge {
         commands.add(name);
       }
     }
-    return structuredClone(value) as unknown as VcpBridgeManifest[];
+    // During a server upgrade the new plugin takes precedence over its old name.
+    const plugins = structuredClone(value) as unknown as VcpBridgeManifest[];
+    return ids.has(VCP_CONTEXT_BRIDGE)
+      ? plugins.filter((m) => m.name !== LEGACY_CONTEXT_BRIDGE)
+      : plugins;
   }
   async receiveManifests(
     requestId: string,
@@ -295,6 +307,11 @@ export class VcpBridge {
       if (!config.enableBridge || !this.current() || epoch !== this.epoch)
         return;
       const services: ToolService[] = manifests
+        .map((m) => ({
+          ...m,
+          name: canonicalVcpBridgeId(m.name),
+          remoteName: m.name,
+        }))
         .filter((m) => !config.disabledBridgeToolIds.includes(m.name))
         .map((m) => ({
           id: "vcp:" + m.name,
@@ -329,7 +346,7 @@ export class VcpBridge {
                   returnType: "Promise<any>",
                   // 旧版上下文桥的清单缺少 agentCallable，仍按内部服务处理。
                   agentCallable:
-                    m.agentCallable !== false && m.name !== "AIOContextBridge",
+                    m.agentCallable !== false && m.name !== VCP_CONTEXT_BRIDGE,
                   distributedExposed: false,
                   ...(c.example ? { example: c.example } : {}),
                 },
@@ -344,7 +361,7 @@ export class VcpBridge {
                     throw failed("此 VCP 桥接命令已关闭");
                   const connection = this.connection();
                   const value = await this.execute(
-                    m.name,
+                    m.remoteName,
                     c.invocation?.injectCommand === false
                       ? undefined
                       : remoteCommand,

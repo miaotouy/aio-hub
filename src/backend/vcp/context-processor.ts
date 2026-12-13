@@ -230,7 +230,7 @@ export function createVcpContextProcessor({
           processorId: this.id,
           level: "warn",
           message:
-            "VCP 记忆未加载，已保留原始上下文；请检查连接和 AIOContextBridge 插件后重试",
+            "VCP 记忆未加载，已保留原始上下文；请检查连接和 VCP 上下文桥接器后重试",
           details: {
             error: error instanceof Error ? error.message : String(error),
           },

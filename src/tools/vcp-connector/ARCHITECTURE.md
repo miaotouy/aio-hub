@@ -260,15 +260,17 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 ## AIO 请求前记忆检索
 
 - **聊天走 VCP**：复用渠道类型、显式 VCP 文本协议与兼容地址判断识别请求路线，保留日记指令交给服务端展开。AIO 工具关闭或由 AIO 执行时同样生效。同主机兼容判断沿用渠道解析的优先级，显式普通渠道、New API 和官方直连按普通路线处理。Responses 自有适配分支将交错 system / developer 放在 input 中保持位置，普通渠道继续使用默认 instructions 转换。
-- **聊天走其他模型渠道，预设仍要用 VCP 日记**：保留 AIO 自有的 `AIOContextBridge`。AIO 通过 WebSocket 把整组消息交给 VCP 展开占位符，再把处理后的消息发给所选模型。桥接插件目前只在本地，尚未向 VCP 上游提 PR。
+- **聊天走其他模型渠道，预设仍要用 VCP 日记**：使用 `VCPContextBridge`。AIO 通过 WebSocket 把整组消息交给 VCP 展开占位符，再把处理后的消息发给所选模型。
 - **只想查几本日记**：VCP 提供 `POST /v1/memory/search`。服务端通过 `MEMORY_READ_GRANTS` 给凭证指定可读日记本；请求传 `query`、`diaries` 和可选的 `k`，返回 `direct[]`，每条带日记名、文件名、片段和分数。适合以后给 AIO 做独立搜索；现有聊天管道没有调用它。
 
 ### 本地桥的用法
 
-1. VCP 安装并启用 `Plugin/AIOContextBridge`，重启服务以加载 direct 插件。
-2. AIO 的 VCP 连接器保持连接，开启工具桥接并刷新工具清单，确认“AIO 上下文桥接”可用。
+1. VCP 安装并启用 `Plugin/VCPContextBridge`，重启服务以加载 direct 插件。
+2. AIO 的 VCP 连接器保持连接，开启工具桥接并刷新工具清单，确认“VCP 上下文桥接器”可用。
 3. 在智能体编辑器「思绪 → VCP 记忆」启用并填写日记指令，例如 `《《AIO开发日记本::RiverMemo::Time》》`。首次启用自动添加「VCP 记忆」来源，默认在会话历史后插入独立 user 通知；在预设中调整角色、模板、位置和渠道条件。旧消息可预览移入新配置。
 4. “VCP 记忆上下文”默认启用，旧管道首次补入时放在 Base64 资源解析器后。可在上下文管道设置中关闭或调整顺序。
+
+兼容旧版本：AIO 在请求清单时声明 `VCPContextBridge`，本地统一注册 `vcp:VCPContextBridge`。旧服务端只提供 `AIOContextBridge` 时，调用仍使用服务端原名，已有禁用项继续生效。本地兼容版工具桥还会向旧版 AIO 提供旧名。使用上游通用插件时，请同步更新 AIO。
 
 ### 消息与原生处理
 
@@ -292,7 +294,7 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。`invocation.command` 只覆盖发送给插件的命令值，`invocation.injectCommand: false` 省略 `command`。例如 LightMemo 的 `MemoryAB` 绑定保持原名，实际发送 `memory_ab`。禁用检查同时覆盖方法名、原命令和映射后的命令。参数优先读取 `parameters` 数组或 JSON Schema；空数组明确表示无参，缺省时从说明提取并按名称保留首次定义。
 
-`VCPToolBridge` 的清单响应在 `data.features` 声明 `functionCall` 时，AIO 通过同一条分布式连接发送 `execute_vcp_tool`，请求数据为 `{ requestId, call: { name: 插件名, arguments: 业务参数和命令映射 } }`。VCP 复用 HumanTool 的单次 JSON 解析器，工具审批、异步进度和结果沿用原桥。旧桥或参数本身包含 `tool_name` 时使用 `{ requestId, toolName, toolArgs }`，避免将业务字段解析为路由。两种格式都在发送前确定，每次调用只发送一次。日记召回继续通过 `AIOContextBridge.ResolveContext`。
+`VCPToolBridge` 的清单响应在 `data.features` 声明 `functionCall` 时，AIO 通过同一条分布式连接发送 `execute_vcp_tool`，请求数据为 `{ requestId, call: { name: 插件名, arguments: 业务参数和命令映射 } }`。VCP 复用 HumanTool 的单次 JSON 解析器，工具审批、异步进度和结果沿用原桥。旧桥或参数本身包含 `tool_name` 时使用 `{ requestId, toolName, toolArgs }`，避免将业务字段解析为路由。两种格式都在发送前确定，每次调用只发送一次。日记召回继续通过 `VCPContextBridge.ResolveContext`。
 
 相关测试覆盖长历史与长消息完整传递、工具消息、原生调度配置、媒体回传、重新加载、失败保留和取消。
 

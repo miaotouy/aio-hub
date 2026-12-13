@@ -144,6 +144,7 @@ export default withMermaid({
           collapsed: false,
           items: [
             { text: "工具总览", link: "/user-guide/tools/index" },
+            { text: "交互指南", link: "/user-guide/tools/interactive-guide" },
             {
               text: "渠道与模型",
               collapsed: true,

@@ -39,6 +39,9 @@ import {
   sessionNavigationTitle,
 } from "../composables/sidebar/sessionNavigation";
 import { customMessage } from "@/utils/customMessage";
+import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { gettingStarted } from "@/tools/interactive-guide/gettingStarted";
+import { useChatEntryPreparation } from "../composables/ui/useChatEntryPreparation";
 import MessageList from "./message/MessageList.vue";
 import MessageInput from "./message-input/MessageInput.vue";
 import ToolCallingApprovalBar from "./message-input/ToolCallingApprovalBar.vue";
@@ -132,6 +135,11 @@ const getMessageAreaWidth = (): number => {
   return messageListRef.value?.getMessageAreaWidth() ?? 0;
 };
 
+const GuideReader = defineAsyncComponent(
+  () => import("@/tools/interactive-guide/GuideReader.vue")
+);
+const agents = useAgentStore();
+const { ensureChatEntryReady } = useChatEntryPreparation();
 const bus = useWindowSyncBus();
 const { viewMode } = useLlmChatUiState();
 const llmChatStore = useLlmChatStore();
@@ -506,7 +514,19 @@ defineExpose({
         </div>
 
         <!-- 消息列表容器 - 用于弹性布局 -->
-        <div class="message-list-wrapper">
+        <GuideReader
+          v-if="
+            bus.windowType === 'main' &&
+            !llmChatStore.currentSessionId &&
+            !agents.agents.length &&
+            !finalMessages.length &&
+            llmChatStore.sessionRecovery.status === 'ready'
+          "
+          :guide="gettingStarted"
+          embedded
+          @choose="ensureChatEntryReady({ promptForModel: true })"
+        />
+        <div v-else class="message-list-wrapper">
           <!-- 根据 viewMode 动态渲染不同的视图 -->
           <template v-if="viewMode === 'linear'">
             <!-- 消息列表 -->
@@ -643,6 +663,7 @@ defineExpose({
 .has-child-session {
   --chat-message-top-space: 24px;
 }
+.chat-content:has(> .guide-reader) :deep(.chat-header),
 .has-child-session :deep(.chat-header) {
   position: relative;
   flex: none;

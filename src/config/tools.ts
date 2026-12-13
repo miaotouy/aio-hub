@@ -22,6 +22,7 @@ export const DEFAULT_TOOLS_ORDER = [
   // AI 工具
   "/llm-chat",
   "/channel-manager",
+  "/interactive-guide",
   "/web-canvas",
   "/media-generator",
   "/comfyui",

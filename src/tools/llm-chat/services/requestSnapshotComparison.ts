@@ -1,4 +1,7 @@
-import { compareInputShape } from "../../../shared/chat/contextTrajectory";
+import {
+  compareInputShape,
+  type TrajectoryAnchor,
+} from "../../../shared/chat/contextTrajectory";
 import { vcpPlaceholders } from "../../../shared/chat/vcp-placeholders";
 import type { TokenUsage } from "@aiohub/llm-core";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
@@ -32,8 +35,10 @@ export function snapshotVcpPlaceholders(snapshot: ChatRequestAttemptSnapshot) {
   });
 }
 
-export function defaultSnapshot(
-  attempts: ChatRequestAttemptSnapshot[],
+type SelectableAttempt = TrajectoryAnchor &
+  Pick<ChatRequestAttemptSnapshot, "triggerNodeId" | "status">;
+export function defaultSnapshot<T extends SelectableAttempt>(
+  attempts: T[],
   nodeId: string | null
 ) {
   const matching = attempts.filter(
@@ -59,9 +64,9 @@ export function ancestorNodeIds(
   }
   return ancestors;
 }
-export function defaultSnapshotBaseline(
-  attempts: ChatRequestAttemptSnapshot[],
-  selected: ChatRequestAttemptSnapshot,
+export function defaultSnapshotBaseline<T extends SelectableAttempt>(
+  attempts: T[],
+  selected: T,
   detail: ChatSessionDetail | null
 ) {
   const ancestors = ancestorNodeIds(

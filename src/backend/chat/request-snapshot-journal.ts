@@ -135,6 +135,29 @@ export class RequestSnapshotJournal {
     if (typeof value !== "string" || !value || value.length > 256)
       fail("INVALID_REQUEST_SNAPSHOTS", "请求记录标识无效");
   }
+  readAttempt(
+    id: string,
+    attemptId: string
+  ): Promise<ChatRequestAttemptSnapshot | null> {
+    identity(id);
+    this.requestId(attemptId);
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      if (!this.ports.exists(id)) return null;
+      return this.readAttemptNow(id, attemptId);
+    });
+  }
+  private readAttemptNow(
+    id: string,
+    attemptId: string
+  ): ChatRequestAttemptSnapshot | null {
+    const row = this.db
+      .prepare(
+        "SELECT body_json FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
+      )
+      .get(id, attemptId);
+    return row ? JSON.parse(String(row.body_json)) : null;
+  }
   reserve(
     id: string,
     requestId: string,
@@ -235,14 +258,10 @@ export class RequestSnapshotJournal {
         this.exists(frozen.sessionId);
         if (this.state(frozen.sessionId) !== epoch) return;
         migrateSnapshotRows(this.db, frozen.sessionId);
-        const old = this.db
-          .prepare(
-            "SELECT body_json FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
-          )
-          .get(frozen.sessionId, frozen.attemptId);
-        const existing = old
-          ? (JSON.parse(String(old.body_json)) as ChatRequestAttemptSnapshot)
-          : undefined;
+        const existing = this.readAttemptNow(
+          frozen.sessionId,
+          frozen.attemptId
+        );
         if (existing) {
           if (
             existing.requestId !== frozen.requestId ||
@@ -276,16 +295,12 @@ export class RequestSnapshotJournal {
               ?.attemptId;
         const baseline =
           !prior && baselineId
-            ? this.db
-                .prepare(
-                  "SELECT body_json FROM request_snapshot_attempts WHERE session_id=? AND attempt_id=?"
-                )
-                .get(frozen.sessionId, baselineId)
-            : undefined;
+            ? this.readAttemptNow(frozen.sessionId, baselineId)
+            : null;
         const entry = makeTrajectoryEntry(
           attempt,
           entries,
-          baseline ? [JSON.parse(String(baseline.body_json))] : [],
+          baseline ? [baseline] : [],
           document.nodes,
           anchors
         );

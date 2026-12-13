@@ -3,15 +3,16 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { ElRadioButton, ElRadioGroup } from "element-plus";
 import type { WireJsonValue } from "@aiohub/llm-core";
 import ChangesAndCacheView from "../ChangesAndCacheView.vue";
+import { snapshotAttemptSummary } from "@/shared/chat/contextTrajectory";
 import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
 import type { ChatRequestAttemptSnapshot } from "../../../../../shared/chat/types/requestSnapshot";
 import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 
-const { list } = vi.hoisted(() => ({ list: vi.fn() }));
+const { list, detail } = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn() }));
 vi.mock("../../../services/requestSnapshots", async () => {
   const { ref } = await import("vue");
   return {
-    requestSnapshots: { history: list },
+    requestSnapshots: { history: list, detail },
     snapshotStorageError: ref(""),
     snapshotRevision: ref(0),
   };
@@ -81,14 +82,26 @@ async function render(before: WireJsonValue, after: WireJsonValue) {
 }
 
 async function renderSnapshots(records: ChatRequestAttemptSnapshot[]) {
-  list.mockResolvedValue({ attempts: records, entries: [], detailBytes: 0 });
+  list.mockResolvedValue({
+    attempts: records.map(snapshotAttemptSummary),
+    entries: [],
+    detailBytes: 0,
+  });
+  detail.mockImplementation(
+    async (_id, attemptId) =>
+      records.find((record) => record.attemptId === attemptId) ?? null
+  );
   const wrapper = mount(ChangesAndCacheView, {
     props: { sessionDetail, nodeId: "after-assistant", isActive: true },
     global: {
       components: { ElRadioButton, ElRadioGroup },
       stubs: {
         InfoCard: card,
-        ElSelect: { template: "<select><slot /></select>" },
+        ElSelect: {
+          props: ["modelValue"],
+          emits: ["update:modelValue"],
+          template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)"><slot /></select>`,
+        },
         ElOption: { template: "<option />" },
         ElPopover: true,
         ElButton: slot,
@@ -111,6 +124,38 @@ const delta = { role: "assistant", content: "added answer" };
 const region = '[role="region"][aria-label="请求文本差异"]';
 
 describe("request changes presentation", () => {
+  it("reads only the selected pair and ignores a late response for a replaced baseline", async () => {
+    const first = await snapshot("before", { messages });
+    const alternate = await snapshot("alternate", {
+      messages: [{ role: "user", content: "late baseline" }],
+    });
+    const current = await snapshot("after", {
+      messages: [{ role: "user", content: "current" }],
+    });
+    const wrapper = await renderSnapshots([first, alternate, current]);
+    expect(detail.mock.calls.map(([, id]) => id).sort()).toEqual([
+      "after",
+      "before",
+    ]);
+    let finish!: (value: ChatRequestAttemptSnapshot) => void;
+    detail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const baseline = wrapper.get("select");
+    await baseline.setValue("alternate");
+    expect(detail).toHaveBeenLastCalledWith("session", "alternate");
+    await baseline.setValue("before");
+    await flushPromises();
+    finish(alternate);
+    await flushPromises();
+    expect(wrapper.get(region).text()).toContain("existing message");
+    expect(detail.mock.calls.filter(([, id]) => id === "after")).toHaveLength(
+      1
+    );
+  });
+
   it("drops the previous session's request choices if loading another session fails", async () => {
     const wrapper = await render(
       { messages },

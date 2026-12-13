@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  snapshotAttemptSummary,
+  type SnapshotAttemptSummary,
+  type TrajectoryAnchor,
+} from "../../shared/chat/contextTrajectory";
 import type { SessionDatabase } from "./database";
 import type {
   ChatRequestAttemptSnapshot,
@@ -18,8 +23,7 @@ export function writeSnapshotAttempt(
   attempt: ChatRequestAttemptSnapshot,
   sessionId = attempt.sessionId
 ) {
-  const { attemptId, requestId, attemptIndex, assistantNodeIds, startedAt } =
-    attempt;
+  const { attemptId, requestId, attemptIndex, startedAt } = attempt;
   const body = JSON.stringify(attempt);
   db.prepare(
     "INSERT INTO request_snapshot_attempts(session_id,attempt_id,request_id,attempt_index,started_at,anchor_json,body_json,bytes) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(session_id,attempt_id) DO UPDATE SET request_id=excluded.request_id,attempt_index=excluded.attempt_index,started_at=excluded.started_at,anchor_json=excluded.anchor_json,body_json=excluded.body_json,bytes=excluded.bytes"
@@ -29,13 +33,7 @@ export function writeSnapshotAttempt(
     requestId,
     attemptIndex,
     startedAt,
-    JSON.stringify({
-      attemptId,
-      requestId,
-      attemptIndex,
-      assistantNodeIds,
-      startedAt,
-    }),
+    JSON.stringify(snapshotAttemptSummary(attempt)),
     body,
     Buffer.byteLength(body)
   );
@@ -74,6 +72,40 @@ export function migrateSnapshotRows(db: SessionDatabase, id: string) {
     replaceSnapshotRows(db, id, file, Number(row.revision));
 }
 
+// Earlier rows only indexed the identifiers. Project their missing fields inside
+// SQLite so even those sessions never send the message bodies with the list.
+export function readSnapshotIndex(db: SessionDatabase, id: string) {
+  const rows = db
+    .prepare(
+      `
+    SELECT bytes, CASE WHEN json_type(anchor_json, '$.messageCount') IS NULL THEN
+      json_patch(anchor_json, json_object(
+        'triggerNodeId', json_extract(body_json, '$.triggerNodeId'),
+        'status', json_extract(body_json, '$.status'),
+        'model', json_extract(body_json, '$.route.actualModelId'),
+        'messageCount', json_array_length(body_json, '$.messages'),
+        'providerUsage', json_extract(body_json, '$.providerUsage')
+      )) ELSE anchor_json END AS summary
+    FROM request_snapshot_attempts WHERE session_id=?
+  `
+    )
+    .all(id);
+  return {
+    attempts: rows
+      .map((row) => JSON.parse(String(row.summary)) as SnapshotAttemptSummary)
+      .sort(compareAttempts),
+    detailBytes: rows.reduce((sum, row) => sum + Number(row.bytes), 0),
+  };
+}
+
+function compareAttempts(a: TrajectoryAnchor, b: TrajectoryAnchor) {
+  return (
+    a.startedAt - b.startedAt ||
+    a.attemptIndex - b.attemptIndex ||
+    a.attemptId.localeCompare(b.attemptId)
+  );
+}
+
 export function readSnapshotRows(
   db: SessionDatabase,
   id: string,
@@ -102,11 +134,6 @@ export function readSnapshotRows(
       )
       .all(id)
       .map((r) => JSON.parse(String(r.body_json)) as ChatRequestAttemptSnapshot)
-      .sort(
-        (a, b) =>
-          a.startedAt - b.startedAt ||
-          a.attemptIndex - b.attemptIndex ||
-          a.attemptId.localeCompare(b.attemptId)
-      );
+      .sort(compareAttempts);
   return file;
 }

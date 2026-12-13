@@ -1,11 +1,11 @@
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { ref } from "vue";
+import { snapshotAttemptSummary } from "../../../shared/chat/contextTrajectory";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
   RequestSnapshotRepository,
   snapshotBytes,
-  SNAPSHOT_LIMITS,
 } from "../../../backend/chat/execution/request-snapshot-repository";
 import type {
   ChatRequestAttemptSnapshot,
@@ -22,25 +22,22 @@ function safeId(id: string) {
   return id;
 }
 const inNative = hasNativeRuntimeMarker;
-const memory = new Map<string, string>();
+// Browser fallback owns the bounded, immutable snapshots produced by save().
+// Keep them addressable without parsing the whole session on every selection.
+const memory = new Map<
+  string,
+  { file: SessionRequestSnapshotFile; detailBytes: number }
+>();
 const browserSnapshots = new RequestSnapshotRepository({
   async read(id) {
-    safeId(id);
-    const content = memory.get(id);
-    if (!content) return null;
-    const file = JSON.parse(content) as SessionRequestSnapshotFile;
-    if (
-      file.schemaVersion !== 1 ||
-      file.sessionId !== id ||
-      !Array.isArray(file.attempts) ||
-      snapshotBytes(file) > SNAPSHOT_LIMITS.sessionBytes
-    )
-      throw new Error("请求记录损坏，请清空当前会话记录");
-    return file;
+    return memory.get(safeId(id))?.file ?? null;
   },
   async write(file) {
-    safeId(file.sessionId);
-    memory.set(file.sessionId, JSON.stringify(file));
+    const detailBytes = file.attempts.reduce(
+      (sum, attempt) => sum + snapshotBytes(attempt),
+      0
+    );
+    memory.set(safeId(file.sessionId), { file, detailBytes });
     snapshotStorageError.value = "";
     snapshotRevision.value++;
   },
@@ -60,13 +57,18 @@ export const requestSnapshots = {
     if (inNative()) return backendSessionsClient.readSnapshotHistory(id);
     const attempts = await browserSnapshots.list(id);
     return {
-      attempts,
+      attempts: structuredClone(attempts.map(snapshotAttemptSummary)),
       entries: [],
-      detailBytes: attempts.reduce(
-        (sum, attempt) => sum + snapshotBytes(attempt),
-        0
-      ),
+      detailBytes: memory.get(id)?.detailBytes ?? 0,
     };
+  },
+  detail: async (id: string, attemptId: string) => {
+    if (inNative())
+      return backendSessionsClient.readSnapshotAttempt(id, attemptId);
+    const attempts = await browserSnapshots.list(id);
+    return structuredClone(
+      attempts.find((item) => item.attemptId === attemptId) ?? null
+    );
   },
   prepare: (id: string): Promise<SnapshotEpoch> =>
     inNative()

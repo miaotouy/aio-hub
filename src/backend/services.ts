@@ -1642,6 +1642,11 @@ export class BackendServices {
           );
         case "sessions.readSnapshotHistory":
           return this.sessions.readSnapshotHistory(payload.id as string);
+        case "sessions.readSnapshotAttempt":
+          return this.sessions.snapshots.readAttempt(
+            payload.id as string,
+            payload.attemptId as string
+          );
         case "sessions.readSnapshots":
           return this.sessions.readSnapshots(payload.id as string);
         case "sessions.prepareSnapshotCapture":

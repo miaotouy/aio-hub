@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { SnapshotAttemptSummary } from "../chat/contextTrajectory";
 import type { SessionTreeMutation } from "../chat/tree";
 import type {
   ChatRequestAttemptSnapshot,
@@ -56,10 +57,14 @@ export interface SessionRepositoryRpc {
   "sessions.readSnapshotHistory": {
     params: { id: string };
     result: {
-      attempts: ChatRequestAttemptSnapshot[];
+      attempts: SnapshotAttemptSummary[];
       detailBytes: number;
       entries: NonNullable<ChatSessionDetail["contextTrajectory"]>;
     };
+  };
+  "sessions.readSnapshotAttempt": {
+    params: { id: string; attemptId: string };
+    result: ChatRequestAttemptSnapshot | null;
   };
   "sessions.readSnapshots": {
     params: { id: string };
@@ -120,6 +125,7 @@ export const SESSION_REPOSITORY_METHODS = [
   "sessions.mutateTree",
   "sessions.readSnapshots",
   "sessions.readSnapshotHistory",
+  "sessions.readSnapshotAttempt",
   "sessions.prepareSnapshotCapture",
   "sessions.reserveSnapshotAttempt",
   "sessions.saveSnapshotAttempt",
@@ -155,6 +161,8 @@ export function createSessionRepositoryClient(
     ) => transport.call("sessions.mutateTree", command),
     readSnapshotHistory: (id: string) =>
       transport.call("sessions.readSnapshotHistory", { id }),
+    readSnapshotAttempt: (id: string, attemptId: string) =>
+      transport.call("sessions.readSnapshotAttempt", { id, attemptId }),
     readSnapshots: (id: string) =>
       transport.call("sessions.readSnapshots", { id }),
     prepareSnapshotCapture: (id: string) =>

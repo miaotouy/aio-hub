@@ -80,6 +80,32 @@ export type TrajectoryAnchor = Pick<
   ChatRequestAttemptSnapshot,
   "attemptId" | "requestId" | "attemptIndex" | "assistantNodeIds" | "startedAt"
 >;
+export type SnapshotAttemptSummary = TrajectoryAnchor &
+  Pick<
+    ChatRequestAttemptSnapshot,
+    "triggerNodeId" | "status" | "providerUsage"
+  > & {
+    model: string;
+    messageCount: number;
+  };
+
+export function snapshotAttemptSummary(
+  attempt: ChatRequestAttemptSnapshot
+): SnapshotAttemptSummary {
+  return {
+    attemptId: attempt.attemptId,
+    requestId: attempt.requestId,
+    attemptIndex: attempt.attemptIndex,
+    assistantNodeIds: attempt.assistantNodeIds,
+    triggerNodeId: attempt.triggerNodeId,
+    startedAt: attempt.startedAt,
+    status: attempt.status,
+    model: attempt.route.actualModelId,
+    messageCount: attempt.messages.length,
+    providerUsage: attempt.providerUsage,
+  };
+}
+
 export function trajectoryBaseline<T extends TrajectoryAnchor>(
   records: T[],
   current: TrajectoryAnchor & { triggerNodeId?: string },

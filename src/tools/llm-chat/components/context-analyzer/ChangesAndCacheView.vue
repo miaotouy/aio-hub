@@ -16,7 +16,7 @@
             v-model="baselineId"
             placeholder="选择对照请求"
             clearable
-            :disabled="!selected || !baselineOptions.length"
+            :disabled="!selectedOption || !baselineOptions.length"
             :loading="loading"
             class="select-control"
           >
@@ -31,8 +31,8 @@
                 <span class="opt-time">{{
                   formatTime(attempt.startedAt)
                 }}</span>
-                <span class="opt-model">{{ attempt.route.actualModelId }}</span>
-                <span class="opt-count">{{ attempt.messages.length }} 条</span>
+                <span class="opt-model">{{ attempt.model }}</span>
+                <span class="opt-count">{{ attempt.messageCount }} 条</span>
                 <el-tag size="small" :type="statusTagType(attempt.status)">
                   {{ statusLabel(attempt.status) }}
                 </el-tag>
@@ -46,7 +46,7 @@
         <label class="selector-field">
           <span class="field-label">本次请求</span>
           <el-select
-            :model-value="selected?.attemptId"
+            :model-value="selectedOption?.attemptId"
             @update:model-value="selectedId = $event"
             :placeholder="archived ? '仅存轨迹摘要' : '选择已记录请求'"
             :disabled="!attempts.length"
@@ -64,8 +64,8 @@
                 <span class="opt-time">{{
                   formatTime(attempt.startedAt)
                 }}</span>
-                <span class="opt-model">{{ attempt.route.actualModelId }}</span>
-                <span class="opt-count">{{ attempt.messages.length }} 条</span>
+                <span class="opt-model">{{ attempt.model }}</span>
+                <span class="opt-count">{{ attempt.messageCount }} 条</span>
                 <el-tag size="small" :type="statusTagType(attempt.status)">
                   {{ statusLabel(attempt.status) }}
                 </el-tag>
@@ -144,8 +144,8 @@
     </header>
 
     <el-alert
-      v-if="localError || snapshotStorageError"
-      :title="localError || snapshotStorageError"
+      v-if="displayError"
+      :title="displayError"
       type="warning"
       :closable="false"
       show-icon
@@ -155,7 +155,14 @@
     <p v-if="loading && !history" role="status" class="muted">
       正在读取请求记录…
     </p>
-    <InfoCard v-else-if="archived && !selected">
+    <p
+      v-else-if="selectedOption && !selected && !selectedError"
+      role="status"
+      class="muted"
+    >
+      正在读取请求详情…
+    </p>
+    <InfoCard v-else-if="archived && !selectedOption">
       <template #header>请求摘要 · {{ archived.model }}</template>
       <p>{{ archived.summary }}</p>
       <p class="muted">
@@ -163,7 +170,7 @@
         {{ statusLabel(archived.status) }}。此请求仅保留轨迹摘要。
       </p>
     </InfoCard>
-    <InfoCard v-else-if="!selected && !localError" class="empty-card">
+    <InfoCard v-else-if="!selectedOption && !localError" class="empty-card">
       <div class="empty-state">
         <el-icon class="empty-icon"><DataAnalysis /></el-icon>
         <template v-if="hasRecords">
@@ -328,6 +335,13 @@
               缓存共享范围未知，渠道配置身份仅作线索。
             </p>
           </template>
+          <p v-else-if="baselineOption" class="muted" role="status">
+            {{
+              baselineError
+                ? "请选择其他对照请求，或刷新后重试。"
+                : "正在读取对照请求…"
+            }}
+          </p>
           <p v-else-if="!baselineOptions.length" class="muted">
             目前只有一条详细快照。再发送一次消息，就能对比两次请求的变化。
           </p>
@@ -668,7 +682,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch, type ComputedRef } from "vue";
+import type { SnapshotAttemptSummary } from "@/shared/chat/contextTrajectory";
 import { SNAPSHOT_LIMITS } from "@/shared/chat/request-snapshot-limits";
 import { ElMessageBox } from "element-plus";
 import {
@@ -717,7 +732,6 @@ const props = defineProps<{
   isActive: boolean;
 }>();
 
-// History is replaced as a unit. Keep large, read-only request bodies out of deep reactivity.
 const history =
   shallowRef<Awaited<ReturnType<typeof requestSnapshots.history>>>();
 const attempts = computed(() => history.value?.attempts ?? []);
@@ -759,7 +773,7 @@ const branchEntries = computed(() => {
     );
 });
 function automaticBaseline() {
-  if (!selected.value) return "";
+  if (!selectedOption.value) return "";
   if (archived.value)
     return attempts.value.some(
       (r) => r.attemptId === archived.value?.baselineId
@@ -767,29 +781,77 @@ function automaticBaseline() {
       ? archived.value.baselineId!
       : "";
   return (
-    defaultSnapshotBaseline(attempts.value, selected.value, props.sessionDetail)
-      ?.attemptId ?? ""
+    defaultSnapshotBaseline(
+      attempts.value,
+      selectedOption.value,
+      props.sessionDetail
+    )?.attemptId ?? ""
   );
 }
-const selected = computed(() =>
+const selectedOption = computed(() =>
   attempts.value.find((attempt) => attempt.attemptId === selectedId.value)
 );
-const baseline = computed(() =>
-  attempts.value.find((attempt) => attempt.attemptId === baselineId.value)
+const baselineOption = computed(() =>
+  selectedOption.value
+    ? attempts.value.find((attempt) => attempt.attemptId === baselineId.value)
+    : undefined
 );
 const baselineOptions = computed(() =>
   attempts.value.filter((attempt) => attempt.attemptId !== selectedId.value)
 );
 const previousRetry = computed(() =>
-  selected.value
+  selectedOption.value
     ? [...attempts.value]
         .reverse()
         .find(
           (attempt) =>
-            attempt.requestId === selected.value!.requestId &&
-            attempt.attemptIndex < selected.value!.attemptIndex
+            attempt.requestId === selectedOption.value!.requestId &&
+            attempt.attemptIndex < selectedOption.value!.attemptIndex
         )
     : undefined
+);
+// Each side follows its own selection. A list refresh replaces the summaries,
+// so a usage supplement to the same attempt is also picked up on refresh.
+function useAttemptDetail(
+  option: ComputedRef<SnapshotAttemptSummary | undefined>
+) {
+  const detail = shallowRef<ChatRequestAttemptSnapshot>();
+  const error = ref("");
+  watch(option, async (item, _, onCleanup) => {
+    detail.value = undefined;
+    error.value = "";
+    const id = props.sessionDetail?.id;
+    if (!id || !item) return;
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    try {
+      const result = await requestSnapshots.detail(id, item.attemptId);
+      if (stale) return;
+      if (result) detail.value = result;
+      else error.value = "该请求的详细快照已清理，请刷新记录。";
+    } catch (cause) {
+      if (stale) return;
+      error.value = "读取请求详情失败，请刷新后重试。";
+      errorHandler.handle(cause as Error, {
+        userMessage: error.value,
+        showToUser: false,
+      });
+    }
+  });
+  return { detail, error };
+}
+const { detail: selected, error: selectedError } =
+  useAttemptDetail(selectedOption);
+const { detail: baseline, error: baselineError } =
+  useAttemptDetail(baselineOption);
+const displayError = computed(
+  () =>
+    localError.value ||
+    selectedError.value ||
+    baselineError.value ||
+    snapshotStorageError.value
 );
 const comparison = computed(() =>
   selected.value && baseline.value
@@ -1318,7 +1380,7 @@ function focusBlock(block: PrefixBlock) {
   focusKey.value = block.key;
 }
 
-function orderOf(attempt: ChatRequestAttemptSnapshot) {
+function orderOf(attempt: SnapshotAttemptSummary) {
   return (
     attempts.value.findIndex((item) => item.attemptId === attempt.attemptId) + 1
   );
@@ -1335,12 +1397,12 @@ function formatTime(timestamp: number) {
   });
 }
 
-function attemptLabel(attempt: ChatRequestAttemptSnapshot) {
+function attemptLabel(attempt: SnapshotAttemptSummary) {
   const parts = [
     `#${orderOf(attempt)}`,
     formatTime(attempt.startedAt),
-    attempt.route.actualModelId || "未知模型",
-    `${attempt.messages.length} 条消息`,
+    attempt.model || "未知模型",
+    `${attempt.messageCount} 条消息`,
   ];
   const ratio = usageReadRatio(attempt.providerUsage);
   if (ratio !== undefined) parts.push(`缓存 ${(ratio * 100).toFixed(0)}%`);
@@ -1419,9 +1481,13 @@ async function refresh() {
   }
 }
 
-watch(selectedId, () => {
-  baselineId.value = automaticBaseline();
-});
+watch(
+  selectedId,
+  () => {
+    baselineId.value = automaticBaseline();
+  },
+  { flush: "sync" }
+);
 
 watch(
   () => [

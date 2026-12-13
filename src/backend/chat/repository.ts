@@ -32,6 +32,7 @@ import {
   SNAPSHOT_ROWS_SCHEMA,
   migrateSnapshotRows,
   readSnapshotRows,
+  readSnapshotIndex,
   replaceSnapshotRows,
 } from "./request-snapshot-rows";
 import { SNAPSHOT_LIMITS } from "../../shared/chat/request-snapshot-limits";
@@ -1305,17 +1306,17 @@ export class SessionRepository {
     return structuredClone(value) as unknown as SessionRequestSnapshotFile;
   }
   async readSnapshotHistory(id: string) {
-    const file = await this.readSnapshots(id);
+    // Header-only reads still migrate legacy files before we query the row index.
+    const header = await this.readSnapshots(id, true);
     const row = this.database
       .prepare(
-        `SELECT json_extract(document_json, '$.contextTrajectory') AS entries,
-                (SELECT SUM(bytes) FROM request_snapshot_attempts WHERE session_id=sessions.id) AS detail_bytes
-           FROM sessions WHERE id=?`
+        "SELECT json_extract(document_json, '$.contextTrajectory') AS entries FROM sessions WHERE id=?"
       )
       .get(id);
     return {
-      attempts: file?.attempts ?? [],
-      detailBytes: Number(row?.detail_bytes ?? 0),
+      ...(header
+        ? readSnapshotIndex(this.database, id)
+        : { attempts: [], detailBytes: 0 }),
       entries: row?.entries
         ? (JSON.parse(String(row.entries)) as NonNullable<
             SessionDocument["contextTrajectory"]

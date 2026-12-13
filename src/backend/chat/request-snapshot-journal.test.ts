@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { SessionRepository } from "./repository";
+import { openSessionDatabase } from "./database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatRequestAttemptSnapshot } from "../../shared/chat/types/requestSnapshot";
 import {
@@ -121,9 +122,45 @@ it("retains long-loop text previews across restart and imports snapshots larger 
       attempts: file.attempts.map((a) => ({ ...a, sessionId: "legacy" })),
     })
   );
+  const history = await owner.readSnapshotHistory("legacy");
+  expect(history.attempts.map((row) => row.messageCount)).toEqual([
+    80, 80, 80, 80,
+  ]);
+  expect(snapshotBytes(history)).toBeLessThan(4096);
+  expect(
+    (await owner.snapshots.readAttempt("legacy", "long2"))?.messages
+  ).toEqual(messages);
   expect(
     (await owner.readSnapshots("legacy"))?.attempts.map((a) => a.messages)
   ).toEqual(Array(4).fill(messages));
+});
+
+it("keeps older row indexes selectable with the same status, model and cache usage", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  await owner.snapshots.save(
+    attempt("older", {
+      triggerNodeId: "user",
+      providerUsage: {
+        promptTokens: 10,
+        completionTokens: 2,
+        totalTokens: 12,
+        promptTokensDetails: { cachedTokens: 5 },
+        reportedUsageFields: { prompt_tokens: 10 },
+      },
+    }),
+    epoch
+  );
+  const expected = await owner.readSnapshotHistory("session");
+  const db = await openSessionDatabase(
+    path.join(root, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.exec(`UPDATE request_snapshot_attempts SET anchor_json=json_remove(anchor_json,
+      '$.triggerNodeId', '$.status', '$.model', '$.messageCount', '$.providerUsage')`);
+  } finally {
+    db.close();
+  }
+  expect(await owner.readSnapshotHistory("session")).toEqual(expected);
 });
 
 it("merges concurrent captures and usage supplements, reserves shared retry indices and replays identical writes", async () => {
@@ -415,10 +452,22 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   owner = new SessionRepository(root);
   const { entries, attempts, detailBytes } =
     await owner.readSnapshotHistory("session");
+  const full = await records();
   expect(detailBytes).toBe(
-    attempts.reduce((sum, attempt) => sum + snapshotBytes(attempt), 0)
+    full.reduce((sum, item) => sum + snapshotBytes(item), 0)
   );
   expect(attempts).toHaveLength(SNAPSHOT_LIMITS.attempts);
+  expect(JSON.stringify(attempts)).not.toContain("private preview");
+  expect(attempts[0]).toMatchObject({
+    attemptId: "later1",
+    messageCount: 1,
+    model: "model",
+    triggerNodeId: "u",
+  });
+  expect(await owner.snapshots.readAttempt("session", "later1")).toEqual(
+    full[0]
+  );
+  expect(await owner.snapshots.readAttempt("session", "base")).toBeNull();
   expect(entries).toHaveLength(SNAPSHOT_LIMITS.attempts + 5);
   expect(entries.find((e) => e.attemptId === "changed")).toMatchObject({
     baselineId: "base",
@@ -444,6 +493,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
     entries,
     attempts: [],
   });
+  expect(await owner.snapshots.readAttempt("copy", "later1")).toBeNull();
   const resumed = await owner.snapshots.prepare("session");
   expect(await owner.snapshots.reserve("session", "reply", resumed)).toBe(3);
   await owner.snapshots.clear("session");
@@ -452,6 +502,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
     expectedRevision: saved.index.repositoryRevision!,
     operationId: crypto.randomUUID(),
   });
+  expect(await owner.snapshots.readAttempt("session", "later1")).toBeNull();
   expect(await owner.readSnapshotHistory("session")).toEqual({
     detailBytes: 0,
     entries: [],

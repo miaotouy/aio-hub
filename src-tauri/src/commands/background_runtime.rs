@@ -905,6 +905,7 @@ pub async fn background_runtime_call(
             | "sessions.list"
             | "sessions.readSnapshots"
             | "sessions.readSnapshotHistory"
+            | "sessions.readSnapshotAttempt"
             | "sessions.prepareSnapshotCapture"
             | "sessions.reserveSnapshotAttempt"
             | "sessions.saveSnapshotAttempt"

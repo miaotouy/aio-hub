@@ -187,6 +187,8 @@ export const repoAvatarPalette = ref<string[]>([
 
 // 运行时状态（不持久化）
 export const repoStatuses = ref<Record<string, RepoStatus>>({});
+export const localSyncTarget = ref("");
+export const recentLocalSyncPeers = new Map<string, string>();
 export const isRefreshing = ref<boolean>(false);
 /** 工作区更改文件搜索关键词（头部栏搜索框，仅过滤暂存/未暂存文件列表，不持久化） */
 export const fileSearchKeyword = ref<string>("");

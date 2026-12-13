@@ -1089,6 +1089,164 @@ pub async fn git_pull(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSyncHead {
+    branch: String,
+    head_commit_hash: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSyncPreview {
+    source: LocalSyncHead,
+    target: LocalSyncHead,
+    source_only: usize,
+    target_only: usize,
+    dirty: bool,
+}
+
+fn local_sync_head(repo: &Repository) -> Result<LocalSyncHead, String> {
+    let (branch, head_commit_hash) = current_branch_and_head(repo);
+    if head_commit_hash.is_empty() || repo.head_detached().unwrap_or(true) {
+        return Err("请在两个仓库中都切换到已有提交的本地分支".into());
+    }
+    Ok(LocalSyncHead {
+        branch,
+        head_commit_hash,
+    })
+}
+
+fn compare_local(path: &str, source_path: &str) -> Result<LocalSyncPreview, String> {
+    for root in [path, source_path].map(Path::new) {
+        if !root.is_absolute() || !is_repository_root(root) {
+            return Err("请选择本地 Git 仓库根目录".into());
+        }
+    }
+    if repository_identity(Path::new(path)) == repository_identity(Path::new(source_path)) {
+        return Err("请选择两个不同的仓库目录".into());
+    }
+    let from = open_repo(source_path)?;
+    let to = open_repo(path)?;
+    let source = local_sync_head(&from)?;
+    let target = local_sync_head(&to)?;
+    let git_error = |e: git2::Error| format!("比较本地仓库失败：{e}");
+    // 仅当前句柄可读取来源仓库的对象，预览结束后随句柄释放。
+    let objects = from.commondir().join("objects");
+    to.odb()
+        .map_err(git_error)?
+        .add_disk_alternate(objects.to_str().ok_or("来源仓库路径无效")?)
+        .map_err(git_error)?;
+    let a = Oid::from_str(&source.head_commit_hash).map_err(git_error)?;
+    let b = Oid::from_str(&target.head_commit_hash).map_err(git_error)?;
+    to.merge_base(a, b).map_err(|e| match e.code() {
+        git2::ErrorCode::NotFound => "两个分支没有共同提交，请检查仓库或补全历史".to_string(),
+        _ => git_error(e),
+    })?;
+    let (source_only, target_only) = to.graph_ahead_behind(a, b).map_err(git_error)?;
+    let dirty = to.state() != git2::RepositoryState::Clean
+        || !to.statuses(None).map_err(git_error)?.is_empty();
+    Ok(LocalSyncPreview {
+        source,
+        target,
+        source_only,
+        target_only,
+        dirty,
+    })
+}
+
+#[tauri::command]
+pub async fn git_compare_local(
+    path: String,
+    source_path: String,
+) -> Result<LocalSyncPreview, String> {
+    compare_local(&path, &source_path)
+}
+
+#[tauri::command]
+pub async fn git_sync_local(
+    app: AppHandle,
+    path: String,
+    source_path: String,
+    expected: LocalSyncPreview,
+) -> Result<(), String> {
+    let preview = compare_local(&path, &source_path)?;
+    if preview.dirty {
+        return Err("请先提交或贮藏目标仓库的改动，并完成正在进行的 Git 操作".into());
+    }
+    if preview != expected || preview.source_only == 0 {
+        return Err("仓库状态已变化，请刷新后再同步".into());
+    }
+    let hash = preview.source.head_commit_hash.as_str();
+    run_git_with_guard(
+        &app,
+        &path,
+        [
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--",
+            &source_path,
+            hash,
+        ],
+    )
+    .await?;
+    let diverged = preview.target_only > 0;
+    if diverged {
+        run_git_with_guard(
+            &app,
+            &path,
+            [
+                "-c",
+                "core.quotepath=false",
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                &preview.target.head_commit_hash,
+                hash,
+            ],
+        )
+        .await
+        .map_err(|e| {
+            // merge-tree 冲突输出首行为树 ID，随后是文件名，空行后为诊断信息。
+            let mut lines = e.lines();
+            if lines.next().and_then(|id| Oid::from_str(id).ok()).is_some() {
+                let files = lines.take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+                format!("存在冲突，请在目标仓库的终端手动合并：\n{}", files.join("\n"))
+            } else {
+                format!("预合并失败，请检查 Git 版本：{e}")
+            }
+        })?;
+    }
+    if local_sync_head(&open_repo(&path)?)? != preview.target
+        || !run_git_with_guard(&app, &path, ["status", "--porcelain"])
+            .await?
+            .is_empty()
+    {
+        return Err("目标仓库已变化，请刷新后再同步".into());
+    }
+    let message = format!(
+        "Merge local branch '{}' into {}",
+        preview.source.branch, preview.target.branch
+    );
+    let mut args = vec![
+        "merge",
+        "--no-edit",
+        "--no-stat",
+        "--no-autostash",
+        "--no-overwrite-ignore",
+    ];
+    if diverged {
+        args.extend(["--no-ff", "-m", &message]);
+    } else {
+        args.push("--ff-only");
+    }
+    args.extend(["--", hash]);
+    run_git_with_guard(&app, &path, args).await?;
+    Ok(())
+}
+
 /// 撤销最近一次提交（保留更改在暂存区，等同于 git reset --soft HEAD~1）。
 #[tauri::command]
 pub async fn git_undo_last_commit(app: AppHandle, path: String) -> Result<(), String> {
@@ -1605,6 +1763,40 @@ mod tests {
             &[],
         )
         .expect("create initial commit")
+    }
+
+    #[test]
+    fn local_sync_compares_independent_object_databases_without_fetching() {
+        let temp = test_tempdir();
+        let source = Repository::init(temp.path().join("source")).unwrap();
+        let base = create_initial_commit(&source);
+        let target = Repository::clone(
+            source.workdir().unwrap().to_str().unwrap(),
+            temp.path().join("target"),
+        )
+        .unwrap();
+        let sig = git2::Signature::now("AIO Hub Test", "test@example.com").unwrap();
+        let parent = source.find_commit(base).unwrap();
+        let next = source
+            .commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                "next",
+                &parent.tree().unwrap(),
+                &[&parent],
+            )
+            .unwrap();
+        let from = source.workdir().unwrap().to_str().unwrap();
+        let to = target.workdir().unwrap().to_str().unwrap();
+        let preview = compare_local(to, from).unwrap();
+        assert_eq!(
+            (preview.source_only, preview.target_only, preview.dirty),
+            (1, 0, false)
+        );
+        assert!(target.find_commit(next).is_err());
+        std::fs::write(target.workdir().unwrap().join("README.md"), "wip").unwrap();
+        assert!(compare_local(to, from).unwrap().dirty);
     }
 
     #[test]

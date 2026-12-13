@@ -26,7 +26,8 @@ export interface GitRepository {
   command(
     args: string[],
     allowFailure?: boolean,
-    maxBytes?: number
+    maxBytes?: number,
+    options?: { alternateObjects?: string }
   ): Promise<BinaryProcessOutput>;
   remoteCommand(args: string[]): Promise<BinaryProcessOutput>;
   check(): void;

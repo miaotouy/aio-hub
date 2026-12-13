@@ -194,6 +194,10 @@
                 <ArrowUp :size="14" class="menu-item-icon" />
                 <span>推送本地提交 (Push)</span>
               </el-dropdown-item>
+              <el-dropdown-item command="sync-local">
+                <ArrowRightLeft :size="14" class="menu-item-icon" />
+                <span>本地仓库同步…</span>
+              </el-dropdown-item>
               <el-dropdown-item command="refresh" :disabled="isRefreshing">
                 <RefreshCw :size="14" class="menu-item-icon" />
                 <span>刷新状态 (Refresh)</span>
@@ -287,6 +291,7 @@ import {
   GitBranch,
   ArrowDown,
   ArrowUp,
+  ArrowRightLeft,
   RefreshCw,
   FolderOpen,
   PanelRight,
@@ -309,6 +314,7 @@ import { invoke, PlatformError } from "@/platform";
 import {
   currentRepo,
   currentRepoPath,
+  localSyncTarget,
   currentStatus,
   isRightSidebarExpanded,
   isRefreshing,
@@ -447,6 +453,9 @@ const handleMoreCommand = async (command: string) => {
       break;
     case "pull":
       await handlePull();
+      break;
+    case "sync-local":
+      localSyncTarget.value = repoPath;
       break;
     case "push":
       await handlePush();

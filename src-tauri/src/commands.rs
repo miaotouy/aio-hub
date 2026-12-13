@@ -204,6 +204,8 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         git_commit,
         git_push,
         git_pull,
+        git_compare_local,
+        git_sync_local,
         git_undo_last_commit,
         git_commit_amend,
         git_checkout_branch,

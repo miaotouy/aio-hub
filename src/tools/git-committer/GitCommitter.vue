@@ -112,6 +112,8 @@
       <span>正在扫描 Git 仓库...</span>
     </div>
 
+    <LocalSyncDialog v-if="localSyncTarget" />
+
     <!-- 工具级右键菜单（各区域通过 provide 的 controller 打开） -->
     <GitContextMenu
       :state="contextMenu.state"
@@ -125,6 +127,7 @@
 import { ref, watch } from "vue";
 import { LoaderCircle } from "lucide-vue-next";
 import DropZone from "@/components/common/DropZone.vue";
+import LocalSyncDialog from "./components/LocalSyncDialog.vue";
 import RepoBar from "./components/RepoBar.vue";
 import GitHeaderBar from "./components/GitHeaderBar.vue";
 import Sidebar from "./components/Sidebar.vue";
@@ -139,6 +142,7 @@ import {
 } from "./composables/useGitContextMenu";
 import {
   currentRepoPath,
+  localSyncTarget,
   sidebarWidth,
   rightSidebarWidth,
   isRightSidebarExpanded,

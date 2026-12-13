@@ -1285,6 +1285,8 @@ async function command(
     case "git_format_log":
     case "git_push":
     case "git_pull":
+    case "git_compare_local":
+    case "git_sync_local":
     case "git_undo_last_commit":
     case "git_commit_amend":
     case "git_checkout_branch":

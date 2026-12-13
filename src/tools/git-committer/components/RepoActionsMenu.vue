@@ -21,6 +21,10 @@
     </el-button>
     <template #dropdown>
       <el-dropdown-menu>
+        <el-dropdown-item command="repo:sync-local">
+          <ArrowRightLeft :size="13" />
+          本地仓库同步…
+        </el-dropdown-item>
         <el-dropdown-item command="repo:alias">
           <Pencil :size="13" />
           修改别名
@@ -48,6 +52,7 @@
 
 <script setup lang="ts">
 import {
+  ArrowRightLeft,
   FolderOpen,
   MessageSquareText,
   MoreVertical,
@@ -56,17 +61,17 @@ import {
   Trash2,
 } from "lucide-vue-next";
 
-/**
- * 仓库操作下拉菜单（管理模式 MoreVertical 按钮）。
- * 只负责发出命令，动作与对话框由 RepoBar 统一处理，
- * 与仓库右键菜单共用同一套命令 id 与处理函数。
- */
+import type { RepositoryConfig } from "../types";
+import { localSyncTarget } from "../composables/useGitCommitterState";
+
+const props = defineProps<{ repo: RepositoryConfig }>();
 const emit = defineEmits<{
   (e: "action", command: string): void;
 }>();
 
 const handleCommand = (command: string) => {
-  emit("action", command);
+  if (command === "repo:sync-local") localSyncTarget.value = props.repo.path;
+  else emit("action", command);
 };
 </script>
 

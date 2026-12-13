@@ -41,6 +41,7 @@ describe("buildRepoContextMenuItems", () => {
       "repo:refresh",
       "repo:pull",
       "repo:push",
+      "repo:sync-local",
       "repo:alias",
       "repo:color",
       "repo:prompt",

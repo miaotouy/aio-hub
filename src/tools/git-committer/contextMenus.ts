@@ -23,6 +23,7 @@ import type { Component } from "vue";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowRightLeft,
   Copy,
   Eye,
   ExternalLink,
@@ -91,6 +92,7 @@ export function buildRepoContextMenuItems(
     { id: "repo:refresh", label: "刷新状态", icon: RefreshCw },
     { id: "repo:pull", label: "拉取 (Pull)", icon: ArrowDown },
     { id: "repo:push", label: "推送 (Push)", icon: ArrowUp },
+    { id: "repo:sync-local", label: "本地仓库同步…", icon: ArrowRightLeft },
     sep(),
     { id: "repo:alias", label: "修改别名", icon: Pencil },
     { id: "repo:color", label: "修改颜色", icon: Palette },

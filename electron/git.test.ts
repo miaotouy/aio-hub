@@ -91,6 +91,75 @@ async function existingHistory() {
   await git(repo, ["sparse-checkout", "set", "--no-cone", "/README.md"]);
   await git(repo, ["reset", "--hard", sourceHead]);
 }
+describe("local repository sync", () => {
+  const compare = () =>
+    call("git_compare_local", { sourcePath: sourceFixture });
+  const sync = (expected: unknown) =>
+    call("git_sync_local", { sourcePath: sourceFixture, expected });
+  beforeEach(async () => {
+    const base = (await git(sourceFixture, ["rev-parse", "HEAD~1"]))
+      .toString()
+      .trim();
+    await git(repo, ["fetch", "--no-write-fetch-head", sourceFixture, base]);
+    await git(repo, ["checkout", "-B", "local", base]);
+    await git(repo, ["config", "user.name", "Fixture User"]);
+    await git(repo, ["config", "user.email", "fixture@example.invalid"]);
+  });
+
+  it("previews without fetching, then fast-forwards only the selected checkout", async () => {
+    const expected = await compare();
+    expect(expected).toMatchObject({
+      sourceOnly: 1,
+      targetOnly: 0,
+      dirty: false,
+    });
+    await expect(git(repo, ["cat-file", "-e", sourceHead])).rejects.toThrow();
+    await sync(expected);
+    expect((await git(repo, ["rev-parse", "HEAD"])).toString().trim()).toBe(
+      sourceHead
+    );
+    expect(
+      (await git(repo, ["branch", "--show-current"])).toString().trim()
+    ).toBe("local");
+    expect((await git(repo, ["remote"])).length).toBe(0);
+    expect(await fs.readFile(path.join(repo, "README.md"), "utf8")).toBe(
+      "fixture head\n"
+    );
+  }, 20000);
+
+  it("rejects dirty and stale previews, and preserves both histories on explicit merge", async () => {
+    const expected = await compare();
+    await fs.writeFile(path.join(repo, "local.txt"), "work");
+    await git(repo, ["add", "local.txt"]);
+    await expect(sync(expected)).rejects.toThrow(/贮藏/);
+    await git(repo, ["commit", "-m", "local work"]);
+    await expect(sync(expected)).rejects.toThrow(/刷新/);
+    const diverged = await compare();
+    expect(diverged).toMatchObject({ sourceOnly: 1, targetOnly: 1 });
+    await sync(diverged);
+    expect(
+      (await git(repo, ["log", "-1", "--format=%P"])).toString().trim()
+    ).toBe(`${diverged.target.headCommitHash} ${sourceHead}`);
+    expect(await fs.readFile(path.join(repo, "local.txt"), "utf8")).toBe(
+      "work"
+    );
+  }, 20000);
+
+  it("leaves the index and checkout clean when a merge would conflict", async () => {
+    await fs.writeFile(path.join(repo, "README.md"), "conflicting edit\n");
+    await git(repo, ["commit", "-am", "conflicting edit"]);
+    const expected = await compare();
+    await expect(sync(expected)).rejects.toThrow(/README\.md/);
+    expect((await git(repo, ["rev-parse", "HEAD"])).toString().trim()).toBe(
+      expected.target.headCommitHash
+    );
+    expect((await git(repo, ["status", "--porcelain"])).length).toBe(0);
+    await expect(
+      fs.stat(path.join(repo, ".git", "MERGE_HEAD"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  }, 20000);
+});
+
 describe("Electron Git workspace contracts", () => {
   it("passes a multiline commit message as one argument and surfaces commit failures", async () => {
     const captured: string[][] = [];

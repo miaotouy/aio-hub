@@ -265,6 +265,7 @@ import { useGitRepositoryManagement } from "../composables/useGitRepositoryManag
 import {
   repositories,
   currentRepoPath,
+  localSyncTarget,
   repoStatuses,
   isRefreshing,
   getRepoColor,
@@ -335,6 +336,9 @@ const handleRepoAction = async (command: string, repo: RepositoryConfig) => {
       break;
     case "repo:pull":
       await pullRepo(repo.path);
+      break;
+    case "repo:sync-local":
+      localSyncTarget.value = repo.path;
       break;
     case "repo:push":
       await pushRepo(repo.path);

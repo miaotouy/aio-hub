@@ -41,6 +41,7 @@ import {
 
 import { streamHistory, streamEnrichment } from "./git-streams";
 
+import { compareLocal, syncLocal } from "./git-local-sync";
 import { gitMutationCommands, mutateGit } from "./git-mutations";
 import { exportCommits } from "./git-export";
 import type { GitNetworkOptions } from "./git-network";
@@ -65,6 +66,7 @@ const writes = new Set([
   "git_unstage_files",
   "git_discard_files",
   "git_commit",
+  "git_sync_local",
   ...gitMutationCommands,
 ]);
 /** Renderer-owned reads are cancellable; accepted repository writes serialize and drain on exit. */
@@ -99,7 +101,10 @@ export class GitCommands {
       args: string[],
       allowFailure = false,
       maxOutputBytes = 16 * 1024 ** 2,
-      network = false
+      {
+        network,
+        alternateObjects,
+      }: { network?: boolean; alternateObjects?: string } = {}
     ): Promise<BinaryProcessOutput> => {
       this.check(operation);
       const networkOptions = network
@@ -132,6 +137,10 @@ export class GitCommands {
             SSH_ASKPASS: "",
             SSH_ASKPASS_REQUIRE: "never",
             ...networkOptions.env,
+            ...(alternateObjects && {
+              GIT_ALTERNATE_OBJECT_DIRECTORIES:
+                JSON.stringify(alternateObjects),
+            }),
             LC_ALL: "C",
             GIT_OPTIONAL_LOCKS: "0",
           },
@@ -157,7 +166,8 @@ export class GitCommands {
       root,
       gitDirectory,
       command,
-      remoteCommand: (args) => command(args, false, undefined, true),
+      remoteCommand: (args) =>
+        command(args, false, undefined, { network: true }),
       check: () => this.check(operation),
     };
   }
@@ -210,7 +220,15 @@ export class GitCommands {
         if (name === "git_scan_repositories")
           return this.scan(args.paths, operation);
         const repo = await this.open(args.path, operation);
-        const action = () => this.dispatch(repo, name, args);
+        const action = async () => {
+          if (name === "git_compare_local" || name === "git_sync_local") {
+            const source = await this.open(args.sourcePath, operation);
+            return name === "git_compare_local"
+              ? compareLocal(source, repo)
+              : syncLocal(source, repo, args.expected);
+          }
+          return this.dispatch(repo, name, args);
+        };
         if (!operation.write) return action();
         const previous = this.queues.get(repo.root) ?? Promise.resolve();
         const current = previous.catch(() => {}).then(action);

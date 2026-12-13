@@ -24,6 +24,7 @@ export const DEFAULT_TOOLS_ORDER = [
   "/channel-manager",
   "/web-canvas",
   "/media-generator",
+  "/comfyui",
   "/smart-ocr",
   "/realtime-subtitle-ocr",
   "/transcription",

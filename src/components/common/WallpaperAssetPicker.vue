@@ -18,9 +18,12 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const props = defineProps<{
   modelValue: boolean;
-  mode: "static" | "slideshow";
+  mode: "static" | "slideshow" | "pick";
 }>();
-const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
+const emit = defineEmits<{
+  "update:modelValue": [value: boolean];
+  pick: [asset: Asset];
+}>();
 const errorHandler = createModuleErrorHandler("wallpaper-picker");
 const query = ref("");
 const origin = ref<AssetOriginType | "all">("all");
@@ -116,8 +119,13 @@ onBeforeUnmount(() => {
   ++request;
 });
 
+function selectable(asset: Asset) {
+  return props.mode === "pick"
+    ? asset.type === "image"
+    : canUseAssetAsWallpaper(asset);
+}
 function toggle(asset: Asset) {
-  if (saving.value || !canUseAssetAsWallpaper(asset)) return;
+  if (saving.value || !selectable(asset)) return;
   const next = new Map(selection.value);
   if (next.has(asset.id)) next.delete(asset.id);
   else {
@@ -128,6 +136,11 @@ function toggle(asset: Asset) {
 }
 async function submit() {
   if (saving.value || !selection.value.size) return;
+  if (props.mode === "pick") {
+    emit("pick", [...selection.value.values()][0]);
+    emit("update:modelValue", false);
+    return;
+  }
   saving.value = true;
   try {
     const ok = await performWallpaperAssetAction(
@@ -206,7 +219,7 @@ async function submit() {
           class="picker-item"
           :class="{ selected: selection.has(item.asset.id) }"
           :aria-pressed="selection.has(item.asset.id)"
-          :disabled="saving || !canUseAssetAsWallpaper(item.asset)"
+          :disabled="saving || !selectable(item.asset)"
           @click="toggle(item.asset)"
         >
           <AssetIcon
@@ -237,7 +250,9 @@ async function submit() {
         :disabled="!selection.size"
         @click="submit"
       >
-        {{ multiple ? "加入壁纸目录" : "设为壁纸" }}
+        {{
+          mode === "pick" ? "使用图片" : multiple ? "加入壁纸目录" : "设为壁纸"
+        }}
       </el-button>
     </template>
   </BaseDialog>

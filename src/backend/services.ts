@@ -56,6 +56,7 @@ import {
   createSkillTools,
   type SkillManagementPorts,
 } from "./skills/management";
+import { createComfyTool } from "./comfyui/tool";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
 import { createPluginOcrTool } from "./plugins/ocr";
@@ -851,6 +852,17 @@ export class BackendServices {
             })
           : []),
         ...(assets ? [createAssetManagementTool(assets, root)] : []),
+        ...(assets && mediaAgent
+          ? [
+              createComfyTool(root, {
+                assets,
+                readImage: mediaAgent.readReferenceImage,
+                capturePage: this.distillery?.captureLocalPage.bind(
+                  this.distillery
+                ),
+              }),
+            ]
+          : []),
         ...(mediaAgent
           ? [
               createMediaAgentTool({

@@ -160,11 +160,6 @@ export class BackendDistilleryLocal {
     return this.run((active) => this.capture(input, active), signal);
   }
   private capture(request: DistilleryBrowserRequest, signal: AbortSignal) {
-    if (!this.browserCapture)
-      throw new DistilleryError(
-        "BROWSER_UNAVAILABLE",
-        "当前宿主的受管浏览器尚未连接"
-      );
     const fetch = distilleryFetchRequest(request);
     const plan = browserPagePlan({
       actions: request.actions,
@@ -172,20 +167,57 @@ export class BackendDistilleryLocal {
       waitFor: request.waitFor,
       waitTimeout: request.waitTimeout,
     });
-    const storage = request.localStorage;
+    return this.capturePage(
+      fetch,
+      request.localStorage,
+      (key) => browserPageScript(plan, key, fetch.url),
+      signal
+    );
+  }
+  /** Backend-owned page kernels only. No renderer-supplied script or shared browser state. */
+  captureLocalPage(
+    port: number,
+    script: (resultKey: string) => string,
+    signal: AbortSignal
+  ) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      throw Error("本机端口无效");
+    return this.run(
+      (active) =>
+        this.capturePage(
+          { url: `http://127.0.0.1:${port}/` },
+          undefined,
+          script,
+          active
+        ),
+      signal
+    );
+  }
+  private capturePage(
+    fetch: DistilleryFetchRequest,
+    storage: Record<string, string> | undefined,
+    script: (resultKey: string) => string,
+    signal: AbortSignal
+  ) {
+    const capture = this.browserCapture;
+    if (!capture)
+      throw new DistilleryError(
+        "BROWSER_UNAVAILABLE",
+        "当前宿主的受管浏览器尚未连接"
+      );
     return this.native.withSession(signal, async (session) => {
       if (fetch.cookies !== undefined) await session.setCookies(fetch.cookies);
       if (storage !== undefined) await session.setLocalStorage(storage);
       const origin = await session.startProxy(fetch);
       const id = crypto.randomUUID(),
         resultKey = "__aioCapture_" + id.replace(/-/g, "");
-      const captured = await this.browserCapture!(
+      const captured = await capture(
         {
           id,
           resultKey,
           url: origin + "/proxy?url=" + encodeURIComponent(fetch.url),
           timeoutMs: Math.min(120000, fetch.timeout ?? 60000),
-          script: browserPageScript(plan, resultKey, fetch.url),
+          script: script(resultKey),
         },
         session.signal
       );

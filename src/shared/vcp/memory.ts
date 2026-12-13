@@ -7,6 +7,8 @@ import {
   replaceMessageText,
 } from "../chat/content";
 import {
+  vcpEnvironmentSource,
+  VCP_ENVIRONMENT_SOURCE,
   VCP_MEMORY_SLOT,
   VCP_MEMORY_SOURCE,
   vcpMemorySource,
@@ -16,15 +18,24 @@ import {
 export const vcpMemoryDirective =
   /\[\[[^\]]*(?:日记本|知识库|VCP元思考|AIMemo=True|VCPTimeLine)[^\]]*\]\]|<<[^>]*日记本[^>]*>>|《《[^》]*(?:日记本|知识库)[^》]*》》|\{\{[^}]*(?:日记本|知识库)[^}]*\}\}/;
 export function createVcpMemoryAnchor(): ChatMessageNode {
+  return createAnchor(VCP_MEMORY_SOURCE, vcpMemorySource);
+}
+export function createVcpEnvironmentAnchor(): ChatMessageNode {
+  return createAnchor(VCP_ENVIRONMENT_SOURCE, vcpEnvironmentSource);
+}
+function createAnchor(
+  type: typeof VCP_MEMORY_SOURCE | typeof VCP_ENVIRONMENT_SOURCE,
+  source: typeof vcpMemorySource
+): ChatMessageNode {
   return {
     id: `preset-${crypto.randomUUID()}`,
     parentId: null,
     childrenIds: [],
-    role: vcpMemorySource.defaultRole,
-    type: VCP_MEMORY_SOURCE,
-    name: vcpMemorySource.name,
-    content: textMessageParts(vcpMemorySource.defaultTemplate!),
-    injectionStrategy: { ...vcpMemorySource.defaultInjection },
+    role: source.defaultRole,
+    type,
+    name: source.name,
+    content: textMessageParts(source.defaultTemplate!),
+    injectionStrategy: { ...source.defaultInjection },
     status: "complete",
     isEnabled: true,
     timestamp: new Date().toISOString(),

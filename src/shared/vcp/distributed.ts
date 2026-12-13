@@ -101,6 +101,7 @@ export interface VcpBridgeManifest {
   >;
   capabilities: {
     invocationCommands: VcpBridgeCommand[];
+    contextMacros?: string[];
   };
 }
 

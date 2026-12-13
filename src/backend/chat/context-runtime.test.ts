@@ -1,4 +1,7 @@
-import { createVcpMemoryAnchor } from "../../shared/vcp/memory";
+import {
+  createVcpEnvironmentAnchor,
+  createVcpMemoryAnchor,
+} from "../../shared/vcp/memory";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
@@ -2253,6 +2256,32 @@ it("counts native tool declarations in full and lightweight previews and preserv
   expect(text.statistics.totalTokenCount).toBeGreaterThan(
     empty.statistics.totalTokenCount!
   );
+});
+
+it("keeps VCP environment templates literal and separate from local macros in statistics", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  const environment = createVcpEnvironmentAnchor();
+  const template = "{{Date}} {{agent}} {{VCPWeatherInfo}}";
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      moduleConfig: {
+        "vcp-connector": { environment: { enabled: true, template } },
+      },
+      presetSources: ["vcp-connector:environment"],
+      presetMessages: [...agent.presetMessages!, environment],
+    },
+  });
+  const statistics = await preview({ purpose: "statistics" });
+  expect(statistics.statistics.isEstimated).toBe(true);
+  expect(
+    statistics.finalMessages.find((m) => m.sourceId === environment.id)
+  ).toMatchObject({
+    role: "system",
+    content: template,
+  });
 });
 
 it("generates module memory after history, estimates statistics and defers VCP routes with tools disabled", async () => {

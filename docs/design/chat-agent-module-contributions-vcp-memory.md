@@ -42,7 +42,7 @@
 | [插件聊天设置](../../src/shared/runtime/plugin-chat-settings.ts) | 使用可序列化的控件声明，保存聊天级设置 | 可参考声明方式；智能体配置另有保存归属 |
 | [管道配置界面](../../src/tools/llm-chat/components/settings/PipelineConfig.vue) | 按固定 VCP 处理器 ID 显示连接状态、帮助和设置入口 | 领域说明迁入 VCP 配置区，管道展示通用状态与配置入口 |
 
-现有 [VCP 记忆处理器](../../src/backend/chat/pipeline/processors/vcp-context-processor.ts)识别消息中的指令，通过 `VCPContextBridge.ResolveContext` 将整组消息交给 VCP 原生 `RAGDiaryPlugin`，再将返回结果关联回本地消息。它目前会在 `isVcpTextChannel` 为真时提前返回。
+现有 [VCP 记忆处理器](../../src/backend/chat/pipeline/processors/vcp-context-processor.ts)识别消息中的指令，通过 `VCPContextBridge.ResolveContext` 将整组消息交给 VCP 原生 `RAGDiaryPlugin`，再将返回结果关联回本地消息。请求路线现由 `isVcpRequestChannel` 判断。
 
 已有渠道类型、显式处理设置及旧配置兼容判断可用于识别当前是否串接 VCP。接入时复用这些信息，把请求途经 VCP 的判断传给上下文处理与自有适配器；AIO 工具启停、工具由谁执行继续沿用原有设置。现有协议与验证记录见 [VCP 架构](../../src/tools/vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)和[工具投递与执行归属](../../src/tools/tool-calling/ARCHITECTURE.md#工具投递与执行归属)。
 
@@ -190,7 +190,7 @@ VCP `routes/protocolBridge.js` 将 Responses 等协议转入本地 Chat Completi
 
 虚拟渠道继续复用渠道管理的候选解析和回退。涉及 VCP 与普通入口切换时，按实际候选应用相应适配；复用 AIO 已取得的记忆时，要配合 VCP 分支处理重复展开。配置依赖的 VCP 角色引用、变量和拆分标记按当前桥接已支持的范围处理。首批先完成明确 VCP 路线与 AIO 桥接路线；混合路线随现有渠道机制接入，具体行为由对应场景联调确认。
 
-当前 `VCPContextBridge` 只执行 `RAGDiaryPlugin`。后续扩展以 AIO 主导拉取 VCP 信息为方向，按实际需要逐项支持其他占位符及其依赖的服务端处理，并把结果交给同一套来源与预设编排流程。各阶段分别说明已支持的内容、处理顺序和返回形态；既有 RAG 返回契约随新增能力按需调整。
+2026-12-13 已加入独立的 `vcp-connector:environment` system 来源。普通渠道使用同一趟桥接请求展开环境模板与记忆指令；直连路由交给 VCP。详见[环境宏接入记录](../../src/tools/vcp-connector/docs/Plan/vcp-context-macros.md)。
 
 完整预览与正式发送共用本地生成和处理路径。服务端直连展开只有在取得服务端结果时才能展示；预览应清楚区分「待上游展开」和已获得的桥接结果。轻量统计按第 4.3 节跳过桥接。
 

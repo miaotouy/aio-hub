@@ -18,12 +18,14 @@ export function canonicalVcpBridgeId(id: string) {
     : id;
 }
 
+export const VCP_ENVIRONMENT_SOURCE = "vcp-connector:environment";
+export const VCP_ENVIRONMENT_SLOT = "{{vcp_environment}}";
 export const VCP_MEMORY_SOURCE = "vcp-connector:memory";
 export const VCP_MEMORY_SLOT = "{{vcp_memory}}";
 export const VCP_MEMORY_PROCESSOR = {
   id: "primary:vcp-context-processor",
-  name: "VCP 记忆上下文",
-  description: "通过 VCP 服务端或上下文桥展开本轮日记、知识库记忆。",
+  name: "VCP 记忆与环境",
+  description: "通过 VCP 服务端或上下文桥展开环境预设、日记和知识库。",
   priority: 10100,
   defaultEnabled: true,
   settingsPath: "/vcp-connector",
@@ -43,6 +45,39 @@ export function readVcpMemoryConfig(value: unknown): VcpMemoryConfig {
       typeof memory.directiveText === "string" ? memory.directiveText : "",
   };
 }
+export function readVcpEnvironmentConfig(value?: JsonValue) {
+  const env =
+    object(value) && object(value.environment) ? value.environment : {};
+  return {
+    enabled: env.enabled === true,
+    template: typeof env.template === "string" ? env.template : "",
+  };
+}
+export const vcpEnvironmentSource: AgentPresetSource = {
+  id: VCP_ENVIRONMENT_SOURCE,
+  name: "VCP 环境",
+  description: "展开智能体的 VCP 环境宏和模板",
+  kind: "source",
+  isSystem: true,
+  hasTemplate: true,
+  slot: VCP_ENVIRONMENT_SLOT,
+  defaultTemplate: VCP_ENVIRONMENT_SLOT,
+  defaultRole: "system",
+  supportedRoles: ["system"],
+  preserveMessageBoundary: true,
+  literalMacros: true,
+  defaultInjection: {
+    type: "anchor",
+    anchorTarget: "chat_history",
+    anchorPosition: "before",
+    order: 100,
+  },
+  validateTemplate(text, role) {
+    if (text.split(VCP_ENVIRONMENT_SLOT).length !== 2)
+      return "请在 VCP 环境模板中保留一个 {{vcp_environment}}";
+    if (role && role !== "system") return "VCP 环境需要 System 角色";
+  },
+};
 export const vcpMemorySource: AgentPresetSource = {
   id: VCP_MEMORY_SOURCE,
   name: "VCP 记忆",
@@ -76,10 +111,21 @@ export const vcpMemorySource: AgentPresetSource = {
 };
 export const vcpAgentContribution: AgentModuleContribution = {
   moduleId: VCP_MODULE_ID,
-  sources: [vcpMemorySource],
+  sources: [vcpMemorySource, vcpEnvironmentSource],
   processors: [VCP_MEMORY_PROCESSOR],
   validateConfig(value) {
     if (!object(value)) return "VCP 配置格式无效";
+    if (value.environment !== undefined) {
+      const env = value.environment;
+      if (
+        !object(env) ||
+        typeof env.enabled !== "boolean" ||
+        typeof env.template !== "string"
+      )
+        return "请填写有效的 VCP 环境配置";
+      if (env.enabled && !env.template.trim())
+        return "启用 VCP 环境后请填写环境模板";
+    }
     if (value.memory === undefined) return;
     if (
       !object(value.memory) ||

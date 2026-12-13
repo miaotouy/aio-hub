@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createVcpEnvironmentAnchor } from "../../../../shared/vcp/memory";
 import { describe, expect, it, vi } from "vitest";
 import {
   createVcpContextProcessor,
@@ -311,6 +312,71 @@ describe("VCP request-time memory", () => {
       expect(ctx.messages).toEqual(before);
     }
   );
+
+  it("resolves an environment-only request and preserves the upstream template for VCP routes", async () => {
+    const source = createVcpEnvironmentAnchor();
+    const ctx = context([
+      {
+        role: "system",
+        content: "{{Festival}}",
+        sourceId: source.id,
+        _preserveMessageBoundary: true,
+      },
+    ]);
+    ctx.agentConfig.presetMessages = [source];
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => ({
+      messages: request.messages.map((message) => ({
+        ...message,
+        content: "农历冬月",
+      })),
+      environmentResolved: true,
+    }));
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute({ ...ctx, isVcpRequestChannel: true });
+    expect(resolveContext).not.toHaveBeenCalled();
+    expect(ctx.messages[0].content).toBe("{{Festival}}");
+    await processor.execute(ctx);
+    expect(resolveContext).toHaveBeenCalledOnce();
+    expect(ctx.messages[0].content).toBe("农历冬月");
+  });
+
+  it("targets only the isolated environment source and combines its expansion with recall", async () => {
+    const source = createVcpEnvironmentAnchor();
+    const ctx = context([
+      { role: "system", content: "{{Date}}" },
+      {
+        role: "system",
+        content: "{{Date}}",
+        sourceId: source.id,
+        _preserveMessageBoundary: true,
+      },
+      { role: "user", content: "{{Date}}" },
+      { role: "user", content: "[系统通知]" + raw },
+    ]);
+    ctx.agentConfig.presetMessages = [source];
+    ctx.agentConfig.modelId = "bound-model";
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => {
+      request.messages[1].content = "today";
+      request.messages[3].content = "memo";
+      return { messages: request.messages, environmentResolved: true };
+    });
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute(ctx);
+    expect(resolveContext).toHaveBeenCalledOnce();
+    expect(resolveContext.mock.calls[0][0]).toMatchObject({
+      environment: [1],
+      model: "bound-model",
+    });
+    expect(ctx.messages.map((m) => m.content)).toEqual([
+      "{{Date}}",
+      "today",
+      "{{Date}}",
+      "memo",
+    ]);
+    expect(ctx.logs).toEqual([]);
+    await processor.execute(ctx);
+    expect(resolveContext).toHaveBeenCalledOnce();
+  });
 
   it("discards cancelled results without changing messages", async () => {
     const abort = new AbortController();

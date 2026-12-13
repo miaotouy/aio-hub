@@ -5,6 +5,8 @@ import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
 import {
   VCP_CONTEXT_TOOL_ID,
+  VCP_ENVIRONMENT_SOURCE,
+  readVcpEnvironmentConfig,
   VCP_MEMORY_SOURCE,
   VCP_MODULE_ID,
   readVcpMemoryConfig,
@@ -18,6 +20,15 @@ export function createVcpChatContribution(
 ): ChatModuleContribution {
   return {
     sources: [
+      {
+        id: VCP_ENVIRONMENT_SOURCE,
+        generate(agent) {
+          const config = readVcpEnvironmentConfig(
+            agent.moduleConfig?.[VCP_MODULE_ID]
+          );
+          return config.enabled ? config.template : "";
+        },
+      },
       {
         id: VCP_MEMORY_SOURCE,
         generate(agent) {
@@ -50,7 +61,7 @@ export function createVcpChatContribution(
           try {
             const task = await tools.waitForTask(receipt.id, { signal });
             if (task.status !== "completed")
-              throw new Error(task.error?.message ?? "VCP 记忆检索失败");
+              throw new Error(task.error?.message ?? "VCP 上下文加载失败");
             return task.result;
           } finally {
             await tools.cancelAndDrain(receipt.id);

@@ -36,7 +36,7 @@ graph TD
         P8[9. Token 限制器<br/>priority: 600]
         P9[10. 消息格式化器<br/>priority: 800]
         P10[11. Base64 资源解析器<br/>priority: 10000]
-        P11[12. VCP 记忆上下文<br/>priority: 10100]
+        P11[12. VCP 记忆与环境<br/>priority: 10100]
 
         P1 --> P0 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10 --> P11
     end
@@ -119,7 +119,7 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 10. **消息格式化** (priority: 800)：应用模型特定的格式化规则（合并 System、合并连续角色、转换 System、确保角色交替等）。
 11. **Base64 资源解析** (priority: 10000)：将剩余的二进制附件引用转换为 LLM 最终发送格式。
 
-12. **VCP 记忆上下文** (priority: 10100)：按渠道与记忆指令决定是否提交已组装消息。
+12. **VCP 记忆与环境** (priority: 10100)：按渠道、环境宏与记忆指令决定是否提交已组装消息。
 
 ### 3.2. 内置处理器
 
@@ -138,7 +138,7 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 | `primary:token-limiter`       | Token 限制器      | 根据预算截断历史消息（优先保留预设消息，支持保留截断消息开头）      | 600    |
 | `message-formatter`           | 消息格式化器      | 负责合并 System、合并连续角色、转换 System、确保角色交替等          | 800    |
 | `asset-resolver`              | Base64 资源解析器 | 将剩余的二进制附件引用转换为最终发送格式（结构化对象或 Base64）     | 10000  |
-| `primary:vcp-context-processor` | VCP 记忆上下文 | 按条件处理组装后的消息 | 10100 |
+| `primary:vcp-context-processor` | VCP 记忆与环境 | 按条件处理组装后的消息 | 10100 |
 
 > **设计要点**：
 >
@@ -452,6 +452,6 @@ export interface ProcessorConfigField {
 
 随后启用图片结果内存池，使用同一会话副本和发送边界探针复查：两张图片样本的后续三轮管道中位数由 1621.4ms 降至 146.6ms，附件解析由 1612.0ms 降至 132.7ms，缩放压缩入口由 1232.2ms 降至 3.7ms，尺寸读取由 291.5ms 降至 3.8ms。最终消息数、字符数与总 Token 保持一致。缓存后的首次管道仍需 3403.4ms，收益来自同进程后续构建的复用；长图分析与切片生成仍按本次配置执行。
 
-### VCP 记忆上下文
+### VCP 记忆与环境
 
-`primary:vcp-context-processor` 默认在消息格式化与附件解析后运行，通过后台工具任务调用 `vcp:VCPContextBridge/ResolveContext`。本次完整消息以 OpenAI 格式交给 VCP 原生 RAG 调度器处理，返回的整组消息回填本次上下文，涵盖正文修改和 Base64Memo 图片。AIO 的上下文预算按原配置执行。当前代码遇到 `isVcpTextChannel` 就跳过记忆桥。这个标记看的是工具归谁执行，代码没有检查上游是否处理了日记占位符。使用方法与失败处理见 [VCP 连接器架构](../../../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。
+`primary:vcp-context-processor` 默认在消息格式化与附件解析后运行。按 `isVcpRequestChannel` 判断请求路线：走 VCP 时保留指令；普通渠道通过后台任务 `vcp:VCPContextBridge/ResolveContext` 一次处理选中的系统环境模板和记忆指令，回填整组消息及 Base64Memo 图片。AIO 的上下文预算按原配置执行。使用方法与失败处理见 [VCP 连接器架构](../../../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。

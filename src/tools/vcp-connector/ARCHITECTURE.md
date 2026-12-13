@@ -260,23 +260,28 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 ## AIO 请求前记忆检索
 
 - **聊天走 VCP**：复用渠道类型、显式 VCP 文本协议与兼容地址判断识别请求路线，保留日记指令交给服务端展开。AIO 工具关闭或由 AIO 执行时同样生效。同主机兼容判断沿用渠道解析的优先级，显式普通渠道、New API 和官方直连按普通路线处理。Responses 自有适配分支将交错 system / developer 放在 input 中保持位置，普通渠道继续使用默认 instructions 转换。
-- **聊天走其他模型渠道，预设仍要用 VCP 日记**：使用 `VCPContextBridge`。AIO 通过 WebSocket 把整组消息交给 VCP 展开占位符，再把处理后的消息发给所选模型。
+- **聊天走其他模型渠道，预设仍要用 VCP 日记**：AIO 通过 `VCPToolBridge` 调用 `VCPContextBridge.ResolveContext`，将完整消息交给 VCP 展开环境宏、召回日记和知识库内容，再把处理后的消息发给所选模型。
 - **只想查几本日记**：VCP 提供 `POST /v1/memory/search`。服务端通过 `MEMORY_READ_GRANTS` 给凭证指定可读日记本；请求传 `query`、`diaries` 和可选的 `k`，返回 `direct[]`，每条带日记名、文件名、片段和分数。适合以后给 AIO 做独立搜索；现有聊天管道没有调用它。
 
-### 本地桥的用法
+### 上下文桥接器的用法
 
 1. VCP 安装并启用 `Plugin/VCPContextBridge`，重启服务以加载 direct 插件。
 2. AIO 的 VCP 连接器保持连接，开启工具桥接并刷新工具清单，确认“VCP 上下文桥接器”可用。
-3. 在智能体编辑器「思绪 → VCP 记忆」启用并填写日记指令，例如 `《《AIO开发日记本::RiverMemo::Time》》`。首次启用自动添加「VCP 记忆」来源，默认在会话历史后插入独立 user 通知；在预设中调整角色、模板、位置和渠道条件。旧消息可预览移入新配置。
-4. “VCP 记忆上下文”默认启用，旧管道首次补入时放在 Base64 资源解析器后。可在上下文管道设置中关闭或调整顺序。
+3. 在智能体编辑器「知识与记忆 → 思绪与记忆 → VCP 记忆」启用并填写日记指令，例如 `《《AIO开发日记本::RiverMemo::Time》》`。首次启用自动添加「VCP 记忆」来源，默认在会话历史后插入独立 user 通知；在预设中调整角色、模板、位置和渠道条件。旧消息可预览移入新配置。
+4. 同页可独立开启「VCP 环境」。在模板里写 `今天是{{Today}}，农历{{Festival}}。`，或从清单选择天气、日程、论坛、论文、表情包等。`{{VarSystemInfo}}`、`{{TarSysPrompt}}`、`{{SarPrompt1}}`、`{{agent:别名}}`、`{{toolbox:别名}}` 可直接填写。展开结果随上下文发给当前模型，涉及个人信息时请先确认渠道条件。
+5. “VCP 记忆与环境”默认启用，旧管道首次补入时放在 Base64 资源解析器后。可在上下文管道设置中关闭或调整顺序。
 
 兼容旧版本：AIO 在请求清单时声明 `VCPContextBridge`，本地统一注册 `vcp:VCPContextBridge`。旧服务端只提供 `AIOContextBridge` 时，调用仍使用服务端原名，已有禁用项继续生效。本地兼容版工具桥还会向旧版 AIO 提供旧名。使用上游通用插件时，请同步更新 AIO。
 
 ### 消息与原生处理
 
-输入为 `{ messages }`，采用项目现有 OpenAI 消息序列化，保留完整正文、当前角色、顺序、工具调用/结果和媒体内容。AIO 自身的上下文预算与预设组装按原配置执行；桥接层传递其完整输出。
+仅召回记忆时输入为 `{ messages }`。包含环境宏时同一请求增加 `model`（本轮绑定的模型 ID）和 `environment`（从 0 开始的 system 消息下标数组）。采用项目现有 OpenAI 消息序列化，保留完整正文、当前角色、顺序、工具调用/结果和媒体内容。AIO 自身的上下文预算与预设组装按原配置执行；桥接层传递其完整输出。
 
-服务端直接调用 `PluginManager.executeMessagePreprocessor('RAGDiaryPlugin', messages, { signal })`，复用 VCP 原生加载的插件实例、配置、上下文向量状态和折叠存储。日记本、知识库、元思考、AIMemo、时间线等指令的角色判断和检索规则交由 RAG 执行，预设周边文本与修饰符一起传入。
+环境配置保存于 `moduleConfig["vcp-connector"].environment`，包含 `enabled` 和 `template`。首次开启时在历史前加入独立的 `vcp-connector:environment` 来源，模板槽为 `{{vcp_environment}}`。这条消息由 VCP 解释，避免本地同名宏抢先展开。处理器只将该来源的独立 system 消息列入 `environment`。走 VCP 的请求保留原始宏。
+
+普通渠道通过分布式工具桥使用服务端原生变量解析及静态注入。模板产生的记忆指令继续参与本轮检索；静态插件输出等检索结束再填回。纯环境请求跳过日记调度。VCP 插件清单顶层的 `agentCallable: false` 随 `VCPToolBridge` 透传。VCP 和 AIO 都将这类插件从模型工具发现与调用中排除，后台仍可按原方法绑定调用。AIO 将上下文桥固定为内部服务。服务端在桥接清单的 `capabilities.contextMacros` 中附带常用名称，支持环境扩展的响应包含 `environmentResolved: true`。旧桥沿用记忆请求并提示更新。
+
+有记忆指令时，服务端调用 `PluginManager.executeMessagePreprocessor('RAGDiaryPlugin', messages, { signal })`，复用 VCP 原生加载的插件实例、配置、上下文向量状态和折叠存储。日记本、知识库、元思考、AIMemo、时间线等指令的角色判断和检索规则交由 RAG 执行，预设周边文本与修饰符一起传入。
 
 返回 `{ messages }`。AIO 接收整组处理结果，保留本地消息来源和推理元数据；原有媒体沿用原对象，RAG 合并的文本及 Base64Memo 追加的图片回到本次请求中。原生 RAG 保持消息角色、顺序与数量，桥接转换据此关联本地元数据。聊天存档和预设原文保持原样。
 
@@ -284,20 +289,20 @@ AIO 掌管循环时，在自己的轮次边界执行主动压缩；混合模式�
 
 配置保存于 `moduleConfig["vcp-connector"].memory`，预设来源为 `vcp-connector:memory`，模板槽为 `{{vcp_memory}}`。来源声明支持 system / user，并保留消息边界、角色和位置，避免连续 user 合并破坏 `[系统通知]` 前缀。已接管来源后删除或关闭锚点会停止该来源注入。轻量 Token 统计只组装指令并标为估算；完整预览与发送才按路线展开。模块注册、交换与迁移契约见[设计及实施记录](../../../docs/design/chat-agent-module-contributions-vcp-memory.md)。
 
-桥接覆盖原生 RAG 预处理阶段。VCP 聊天入口中的其他预处理插件和上游请求组装仍由各自入口负责。主动工具 `LightMemo`、`DailyNote` 沿用现有工具绑定。
+OneRing、Tavern、设备采集、浏览器页面采样和角色拆分留在 VCP 聊天入口。主动工具 `LightMemo`、`DailyNote` 沿用现有工具绑定。支持的宏与验证范围见[普通渠道占位宏接入记录](docs/Plan/vcp-context-macros.md)。
 
 连接、插件或返回格式错误时保留原始上下文，并在管道日志提示检查连接后重试。RAG 内部错误沿用原生调度器处理。取消发送结束本地任务等待，远端计算遵循现有桥接取消语义。初始回执等待沿用连接器的 30 秒。
 
 ### 桥接清单兼容与验证
 
-**多实例桥接**：`VCPToolBridge` 导出与执行共用本机插件筛选，排除分布式节点注册的工具和配置排除项，拒绝指向其他设备的参数。不同连接可并发使用同一个 VCP 本地插件。异步任务按发起连接与请求记录归属；两个在途任务返回相同 `taskId` 时，两边都收到错误，桥丢弃无法区分的进度和完成回调。
-
 桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。`invocation.command` 只覆盖发送给插件的命令值，`invocation.injectCommand: false` 省略 `command`。例如 LightMemo 的 `MemoryAB` 绑定保持原名，实际发送 `memory_ab`。禁用检查同时覆盖方法名、原命令和映射后的命令。参数优先读取 `parameters` 数组或 JSON Schema；空数组明确表示无参，缺省时从说明提取并按名称保留首次定义。
 
 `VCPToolBridge` 的清单响应在 `data.features` 声明 `functionCall` 时，AIO 通过同一条分布式连接发送 `execute_vcp_tool`，请求数据为 `{ requestId, call: { name: 插件名, arguments: 业务参数和命令映射 } }`。VCP 复用 HumanTool 的单次 JSON 解析器，工具审批、异步进度和结果沿用原桥。旧桥或参数本身包含 `tool_name` 时使用 `{ requestId, toolName, toolArgs }`，避免将业务字段解析为路由。两种格式都在发送前确定，每次调用只发送一次。日记召回继续通过 `VCPContextBridge.ResolveContext`。
+
+**多实例桥接**：`VCPToolBridge` 导出与执行共用本机插件筛选，排除分布式节点注册的工具和配置排除项，拒绝指向其他设备的参数。不同连接可并发使用同一个 VCP 本地插件。异步任务按发起连接与请求记录归属；两个在途任务返回相同 `taskId` 时，两边都收到错误，桥丢弃无法区分的进度和完成回调。
 
 相关测试覆盖长历史与长消息完整传递、工具消息、原生调度配置、媒体回传、重新加载、失败保留和取消。
 
 2026-11-14 本地桥接与回显对照（使用真实 VCP，模型端为回显服务；真实模型对话仍待实测）：Windows Electron 独立开发实例通过现有 WebSocket 桥连接真实 VCP，对同一输入分别调用原生 RAG 调度器和桥接工具，逐项比较完整返回消息。18 条消息（最长 29,606 字符，含工具调用、工具结果和图片）返回一致，长消息完整保留；真实 Last1 / RiverMemo 检索的上下文预览与发送两次对照也一致。模型端使用本机 OpenAI 格式回显服务，收到的 10,277 字符系统正文与预览逐字一致，用户正文保持原样，流式响应正常落库。Base64Memo 新增图片及混合媒体回传另由定向测试覆盖。
 
-2026-12-10 Windows Electron dev 使用新增模块配置、真实 VCP 与 `deepseek-flash` 跑通普通渠道桥接及 VCP 渠道日记召回。两次均关闭 AIO 工具调用，最终请求快照保留 system、user 查询、user 通知三条消息：普通渠道通知包含展开后的 RAG 内容，VCP 渠道通知保留指令交由上游展开；两次模型回答均引用真实召回记录。Responses 消息位置由适配器测试覆盖，本次真实模型验证使用 Chat Completions。混合入口回退中的重复 RAG 展开及其他占位符接入继续作为后续范围。
+2026-12-10 Windows Electron dev 使用新增模块配置、真实 VCP 与 `deepseek-flash` 跑通普通渠道桥接及 VCP 渠道日记召回。两次均关闭 AIO 工具调用，最终请求快照保留 system、user 查询、user 通知三条消息：普通渠道通知包含展开后的 RAG 内容，VCP 渠道通知保留指令交由上游展开；两次模型回答均引用真实召回记录。Responses 消息位置由适配器测试覆盖，本次真实模型验证使用 Chat Completions。混合入口回退中的重复 RAG 展开仍需单独处理。

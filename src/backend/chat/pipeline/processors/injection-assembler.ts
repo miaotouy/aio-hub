@@ -648,7 +648,10 @@ export function createInjectionAssembler({
             }
           }
           if (hasToolContent) processedContents.set(msg.id, content.trim());
-        } else if (text.includes("{{")) {
+        } else if (
+          text.includes("{{") &&
+          !getAgentPresetSource(msg.type)?.literalMacros
+        ) {
           processedContents.set(msg.id, await expand(text, msg.id));
         }
       }

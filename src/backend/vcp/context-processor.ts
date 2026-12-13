@@ -7,7 +7,10 @@ import { toCoreMessage } from "../../llm-apis/adapters/openai/chat-executor";
 import type { LlmMessageContent } from "../../llm-apis/types";
 import type { ProcessableMessage } from "../../shared/chat/context";
 import type { ContextProcessor } from "../../shared/chat/pipeline/types";
-import { VCP_MEMORY_PROCESSOR } from "../../shared/vcp/agent-contribution";
+import {
+  VCP_MEMORY_PROCESSOR,
+  VCP_ENVIRONMENT_SOURCE,
+} from "../../shared/vcp/agent-contribution";
 import { describeTextReplacement } from "../../shared/chat/content";
 import {
   editRequestBody,
@@ -30,6 +33,8 @@ interface WirePart {
 }
 export interface VcpContextRequest {
   messages: WireMessage[];
+  model?: string;
+  environment?: number[];
 }
 export interface VcpContextProcessorPorts {
   resolveContext(
@@ -186,7 +191,28 @@ export function createVcpContextProcessor({
       const hasDirective = context.messages.some((message) =>
         DIRECTIVE.test(requestBody(message.content))
       );
-      if (!hasDirective) return;
+      // Trust only isolated system messages created by the environment source.
+      // A quoted placeholder in user input or a tool result is never an environment request.
+      const environmentIds = new Set(
+        context.agentConfig.presetMessages
+          ?.filter(
+            (message) =>
+              message.type === VCP_ENVIRONMENT_SOURCE &&
+              message.isEnabled !== false
+          )
+          .map((message) => message.id)
+      );
+      const environment = context.messages.flatMap((message, index) =>
+        message.role === "system" &&
+        message._preserveMessageBoundary &&
+        typeof message.sourceId === "string" &&
+        environmentIds.has(message.sourceId) &&
+        /\{\{[^{}]+\}\}|\[\[VCPStaticFold::/i.test(requestBody(message.content))
+          ? [index]
+          : []
+      );
+      const hasEnvironment = environment.length > 0;
+      if (!hasDirective && !hasEnvironment) return;
       if (
         context.previewPurpose === "statistics" ||
         (context.isVcpRequestChannel ?? context.isVcpTextChannel)
@@ -197,8 +223,8 @@ export function createVcpContextProcessor({
           level: "info",
           message:
             context.previewPurpose === "statistics"
-              ? "VCP 记忆将在发送时召回，当前 Token 为估算。"
-              : "记忆指令待 VCP 服务端展开。",
+              ? "VCP 上下文将在发送时展开，当前 Token 为估算。"
+              : "上下文指令待 VCP 服务端展开。",
         });
         return;
       }
@@ -212,16 +238,35 @@ export function createVcpContextProcessor({
         const sent = buildOpenAiCompatibleBody(request, undefined, {
           keepEmptyAssistant: true,
         }).messages as unknown as WireMessage[];
-        context.reportPreparation?.("正在召回 VCP 记忆…");
+        context.reportPreparation?.(
+          hasEnvironment ? "正在加载 VCP 上下文…" : "正在召回 VCP 记忆…"
+        );
         let value: unknown;
         try {
           value = await runContextOperation(context, () =>
-            resolveContext({ messages: structuredClone(sent) }, context.signal)
+            resolveContext(
+              {
+                messages: structuredClone(sent),
+                ...(hasEnvironment ? { model, environment } : {}),
+              },
+              context.signal
+            )
           );
         } finally {
           context.reportPreparation?.("正在准备上下文…");
         }
         context.messages = restoreMessages(value, context.messages, sent);
+        if (
+          hasEnvironment &&
+          !(value as { environmentResolved?: boolean }).environmentResolved
+        ) {
+          context.sharedData.set("hasDeferredVcpMemory", true);
+          context.logs.push({
+            processorId: this.id,
+            level: "warn",
+            message: "VCP 环境宏未展开，请更新上下文桥并刷新工具清单。",
+          });
+        }
       } catch (error) {
         context.signal?.throwIfAborted();
         if (error instanceof Error && error.name === "AbortError") throw error;
@@ -229,8 +274,9 @@ export function createVcpContextProcessor({
         context.logs.push({
           processorId: this.id,
           level: "warn",
-          message:
-            "VCP 记忆未加载，已保留原始上下文；请检查连接和 VCP 上下文桥接器后重试",
+          message: hasEnvironment
+            ? "VCP 环境未加载，已保留原始上下文；请检查连接和上下文桥后重试"
+            : "VCP 记忆未加载，已保留原始上下文；请检查连接和 VCP 上下文桥接器后重试",
           details: {
             error: error instanceof Error ? error.message : String(error),
           },

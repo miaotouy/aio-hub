@@ -152,6 +152,15 @@ export class VcpBridge {
         if (item[key] !== undefined && typeof item[key] !== "string")
           throw failed("VCP 工具描述格式无效");
       }
+      const macroNames = item.capabilities.contextMacros;
+      if (
+        macroNames !== undefined &&
+        (!Array.isArray(macroNames) ||
+          macroNames.some(
+            (name) => typeof name !== "string" || !name || /[{}\r\n]/.test(name)
+          ))
+      )
+        throw failed("VCP 环境宏清单格式无效");
       if (item.configSchema !== undefined) {
         if (
           !item.configSchema ||
@@ -336,13 +345,14 @@ export class VcpBridge {
                     settings.disabledBridgeToolIds.includes(`${m.name}:${name}`)
                 );
               if (disabled(config)) return [];
+              const parameters = parseVcpParameters(c);
               return {
                 timeoutPolicy: "domain" as const,
                 metadata: {
                   name: command,
                   displayName: c.displayName || command,
                   description: c.description,
-                  parameters: parseVcpParameters(c),
+                  parameters,
                   returnType: "Promise<any>",
                   // 旧版上下文桥的清单缺少 agentCallable，仍按内部服务处理。
                   agentCallable:
@@ -359,6 +369,17 @@ export class VcpBridge {
                     disabled(saved)
                   )
                     throw failed("此 VCP 桥接命令已关闭");
+                  // Older context bridges accept only messages. Preserve their RAG result
+                  // and let the context processor report missing environment support.
+                  if (
+                    m.name === VCP_CONTEXT_BRIDGE &&
+                    args.environment &&
+                    !parameters.some(
+                      (parameter) => parameter.name === "environment"
+                    )
+                  ) {
+                    args = { messages: args.messages };
+                  }
                   const connection = this.connection();
                   const value = await this.execute(
                     m.remoteName,

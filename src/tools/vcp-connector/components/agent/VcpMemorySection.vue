@@ -10,12 +10,16 @@ import {
 } from "@/shared/chat/anchors";
 import { getMessageText } from "@/shared/chat/content";
 import {
+  VCP_CONTEXT_BRIDGE,
   VCP_CONTEXT_TOOL_ID,
   VCP_MEMORY_SOURCE,
+  VCP_ENVIRONMENT_SOURCE,
+  readVcpEnvironmentConfig,
   readVcpMemoryConfig,
 } from "@/shared/vcp/agent-contribution";
 import {
   buildDiaryDirective,
+  createVcpEnvironmentAnchor,
   createVcpMemoryAnchor,
   planVcpMemoryMigration,
   vcpMemoryDirective,
@@ -64,6 +68,43 @@ function setEnabled(enabled: boolean) {
     ];
   }
 }
+const environment = computed(() => readVcpEnvironmentConfig(props.modelValue));
+const environmentAnchor = computed(() =>
+  props.agent.presetMessages?.find(
+    (message) => message.type === VCP_ENVIRONMENT_SOURCE
+  )
+);
+const environmentMacros = computed(
+  () =>
+    runtime.snapshot?.distributed.bridgeManifests.find(
+      (plugin) => plugin.name === VCP_CONTEXT_BRIDGE
+    )?.capabilities.contextMacros
+);
+function updateEnvironment(
+  patch: Partial<ReturnType<typeof readVcpEnvironmentConfig>>
+) {
+  emit("update:modelValue", {
+    ...namespace(),
+    environment: { ...environment.value, ...patch },
+  });
+  if (patch.enabled && !ownsPresetSource(props.agent, VCP_ENVIRONMENT_SOURCE)) {
+    props.agent.presetMessages = [
+      ...(props.agent.presetMessages ?? []),
+      createVcpEnvironmentAnchor(),
+    ];
+    props.agent.presetSources = [
+      ...(props.agent.presetSources ?? []),
+      VCP_ENVIRONMENT_SOURCE,
+    ];
+  }
+}
+function appendEnvironmentMacro(name: string) {
+  updateEnvironment({
+    template: [environment.value.template.trimEnd(), `{{${name}}}`]
+      .filter(Boolean)
+      .join("\n"),
+  });
+}
 const status = computed(() => {
   if (runtime.error) return `连接状态读取失败：${runtime.error}`;
   if (!runtime.snapshot) return "正在读取连接状态…";
@@ -74,7 +115,9 @@ const status = computed(() => {
   );
   return bridge?.enabled &&
     bridge.methods.some((method) => method.name === "ResolveContext")
-    ? "上下文桥已就绪，可在请求前召回记忆。"
+    ? environmentMacros.value
+      ? "上下文桥已就绪，可展开环境宏和召回记忆。"
+      : "上下文桥已就绪，可在请求前召回记忆。"
     : "请开启工具桥接并刷新清单，确认「VCP 上下文桥接器」已启用。";
 });
 const anchor = computed(() =>
@@ -86,6 +129,8 @@ const legacy = computed(() =>
   (props.agent.presetMessages ?? []).filter(
     (message) =>
       message.type !== VCP_MEMORY_SOURCE &&
+      message.type !== VCP_ENVIRONMENT_SOURCE &&
+      message.isEnabled !== false &&
       vcpMemoryDirective.test(getMessageText(message))
   )
 );
@@ -283,6 +328,69 @@ function appendDirective() {
         >预览移入配置</el-button
       >
     </div>
+    <div class="section-heading environment-heading">
+      <h3>VCP 环境</h3>
+      <el-switch
+        :model-value="environment.enabled"
+        aria-label="启用 VCP 环境"
+        @update:model-value="
+          (value: string | number | boolean) =>
+            updateEnvironment({ enabled: !!value })
+        "
+      />
+    </div>
+    <p class="hint">
+      展开后的内容会发给本轮模型。可在预设的「VCP 环境」中调整位置和渠道条件。
+    </p>
+    <el-form-item label="环境模板">
+      <el-input
+        :model-value="environment.template"
+        type="textarea"
+        :rows="4"
+        placeholder="{{Date}} {{Today}} {{Festival}}"
+        @update:model-value="
+          (template: string) => updateEnvironment({ template })
+        "
+      />
+    </el-form-item>
+    <el-select
+      v-if="environmentMacros?.length"
+      :model-value="null"
+      filterable
+      placeholder="插入 VCP 环境宏"
+      aria-label="插入 VCP 环境宏"
+      @change="appendEnvironmentMacro"
+    >
+      <el-option
+        v-for="name in environmentMacros"
+        :key="name"
+        :label="name"
+        :value="name"
+      />
+    </el-select>
+    <p
+      v-else-if="
+        environment.enabled &&
+        runtime.snapshot?.distributed.bridgeStatus === 'ready'
+      "
+      class="hint"
+    >
+      普通模型渠道需要新版上下文桥，请更新后刷新工具清单。
+    </p>
+    <p class="hint" v-pre>
+      可直接填写 {{ VarSystemInfo }}、{{ TarSysPrompt }}、{{
+        SarPrompt1
+      }}、{{agent:别名}} 或 {{toolbox:别名}}。
+    </p>
+    <p v-if="environment.enabled && !environmentAnchor" class="hint">
+      请在预设消息中重新添加「VCP 环境」。
+    </p>
+    <p
+      v-else-if="environment.enabled && environmentAnchor?.isEnabled === false"
+      class="hint"
+    >
+      预设中的环境来源已关闭。
+    </p>
     <BaseDialog
       v-model="migrationVisible"
       title="将旧记忆指令移入配置"
@@ -312,6 +420,9 @@ function appendDirective() {
   margin-top: 24px;
   padding-top: 20px;
   border-top: 1px solid var(--el-border-color-lighter);
+}
+.environment-heading {
+  margin-top: 24px;
 }
 .section-heading {
   display: flex;

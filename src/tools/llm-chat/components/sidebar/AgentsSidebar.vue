@@ -21,6 +21,10 @@ import { computed, ref, watch, onMounted, defineAsyncComponent } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import { invoke } from "@/platform/native/core";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useRoute, useRouter } from "vue-router";
+import { ElMessageBox } from "element-plus";
+import { chatModels } from "@/composables/chatModels";
+import { channelLocation } from "@/tools/channel-manager/navigation";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import {
@@ -360,21 +364,43 @@ const handleOpenCreateDialog = () => {
   createDialogVisible.value = true;
 };
 
-// 从空白创建
-const handleCreateFromBlank = () => {
-  const { enabledProfiles } = useLlmProfiles();
-  if (
-    enabledProfiles.value.length === 0 ||
-    enabledProfiles.value[0].models.length === 0
-  ) {
-    customMessage.error("没有可用的模型配置，无法创建智能体");
+const route = useRoute();
+const router = useRouter();
+const { enabledProfiles } = useLlmProfiles();
+let pendingCreation: { preset?: AgentPreset } | undefined;
+async function createWithModel(preset?: AgentPreset) {
+  const selection = chatModels(enabledProfiles.value)[0];
+  if (!selection) {
+    if (route.path !== "/llm-chat")
+      return customMessage.info("请在主窗口添加对话模型");
+    const confirmed = await ElMessageBox.confirm(
+      "添加对话模型后，可以继续创建这个智能体。",
+      "需要对话模型",
+      {
+        lockScroll: false,
+        confirmButtonText: "配置渠道",
+        cancelButtonText: "取消",
+      }
+    ).then(
+      () => true,
+      () => false
+    );
+    if (confirmed) {
+      pendingCreation = { preset };
+      await router.push(
+        channelLocation("llm-service", {
+          from: "agent",
+          setup: enabledProfiles.value.length ? "channels" : "preset",
+        })
+      );
+    }
     return;
   }
-
-  // 准备默认数据
-  const defaultProfile = enabledProfiles.value[0];
-  const defaultModel = defaultProfile.models[0];
-
+  const { profile: defaultProfile, model: defaultModel } = selection;
+  if (preset) {
+    preparePreset(preset, defaultProfile.id, defaultModel.id);
+    return;
+  }
   editDialogMode.value = "create";
   editingAgent.value = null;
   editDialogInitialData.value = {
@@ -399,23 +425,25 @@ const handleCreateFromBlank = () => {
   };
 
   editDialogVisible.value = true;
-};
+}
 
-// 从预设创建
-const handleCreateFromPreset = (preset: AgentPreset) => {
-  const { enabledProfiles } = useLlmProfiles();
-  if (
-    enabledProfiles.value.length === 0 ||
-    enabledProfiles.value[0].models.length === 0
-  ) {
-    customMessage.error("没有可用的模型配置，无法创建智能体");
-    return;
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.path !== "/llm-chat" || !pendingCreation) return;
+    const pending = pendingCreation;
+    pendingCreation = undefined;
+    if (route.query.resumeAgent === "1") {
+      void router.replace({ path: route.path });
+      void createWithModel(pending.preset);
+    }
   }
-
-  // 使用预设数据准备初始值
-  const defaultProfile = enabledProfiles.value[0];
-  const defaultModel = defaultProfile.models[0];
-
+);
+function preparePreset(
+  preset: AgentPreset,
+  profileId: string,
+  modelId: string
+) {
   editDialogMode.value = "create";
   editingAgent.value = null;
 
@@ -435,8 +463,8 @@ const handleCreateFromPreset = (preset: AgentPreset) => {
     ...JSON.parse(JSON.stringify(otherProps)),
 
     // 2. 覆盖或特殊处理的字段
-    profileId: defaultProfile.id,
-    modelId: defaultModel.id,
+    profileId,
+    modelId,
 
     // 兼容处理 parameters (扁平化映射到 editDialogInitialData)
     // 注意：EditAgentDialog 内部已经支持处理嵌套的 parameters 对象，
@@ -484,7 +512,7 @@ const handleCreateFromPreset = (preset: AgentPreset) => {
   };
 
   editDialogVisible.value = true;
-};
+}
 
 // 编辑智能体
 const handleEdit = (agent: ChatAgent) => {
@@ -715,8 +743,8 @@ const {
     <CreateAgentDialog
       v-if="createDialogVisible"
       v-model:visible="createDialogVisible"
-      @create-from-preset="handleCreateFromPreset"
-      @create-from-blank="handleCreateFromBlank"
+      @create-from-preset="createWithModel"
+      @create-from-blank="createWithModel()"
     />
 
     <!-- 智能体编辑对话框 -->

@@ -16,7 +16,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { channelManagerPath } from "@/tools/channel-manager/navigation";
+import { chatModels } from "@/composables/chatModels";
 import {
   ExternalLink,
   Plus,
@@ -343,7 +345,36 @@ const openExportDialog = (profileId: string | null) => {
   showProfileExportDialog.value = true;
 };
 
+const router = useRouter();
+const initialCategory = ref<"all" | "direct" | "local">("all");
+const origin = computed(() =>
+  route.path === channelManagerPath &&
+  ["chat", "agent", "guide"].includes(String(route.query.from))
+    ? route.query.from
+    : undefined
+);
+const hasChatModel = computed(
+  () => chatModels(profiles.value.filter((p) => p.enabled)).length > 0
+);
+async function returnToSource() {
+  const from = origin.value;
+  if (
+    !from ||
+    !(await saveCurrentProfile()) ||
+    isDirty.value ||
+    origin.value !== from
+  )
+    return;
+  if (from === "guide") return router.push("/interactive-guide");
+  const query = hasChatModel.value
+    ? from === "agent"
+      ? { resumeAgent: "1" }
+      : { chooseModel: "1" }
+    : {};
+  return router.push({ path: "/llm-chat", query });
+}
 const handleAddClick = () => {
+  initialCategory.value = "all";
   createProfileInitialMode.value = "preset";
   showCreateProfileDialog.value = true;
 };
@@ -360,6 +391,27 @@ const handleImportClick = () => {
   createProfileInitialMode.value = "import";
   showCreateProfileDialog.value = true;
 };
+
+watch(
+  () => route.fullPath,
+  () => {
+    const { setup, ...query } = route.query;
+    if (
+      route.path !== channelManagerPath ||
+      route.query.tab !== "llm-service" ||
+      typeof setup !== "string"
+    )
+      return;
+    if (setup === "import") handleImportClick();
+    else if (["local", "cloud", "compatible", "preset"].includes(setup)) {
+      handleAddClick();
+      initialCategory.value =
+        setup === "local" ? "local" : setup === "cloud" ? "direct" : "all";
+    }
+    void router.replace({ path: route.path, query });
+  },
+  { immediate: true }
+);
 
 const profilesForExport = computed(() =>
   profiles.value.map((profile) =>
@@ -610,6 +662,31 @@ const networkSettingSummary = computed(() => {
     :class="{ 'is-narrow': isNarrow }"
     ref="containerRef"
   >
+    <div v-if="origin" class="setup-toolbar">
+      <span>{{
+        !selectedProfile
+          ? "选择或添加渠道，确认服务地址和对话模型。"
+          : !editForm.enabled
+            ? "请启用要使用的渠道。"
+            : editForm.type !== "virtual" && !apiKeyInput.trim()
+              ? "请核对 API 地址。服务需要密钥时，请填写 API Key。"
+              : "检查模型列表只获取目录。要验证对话，请在模型行点击测试。"
+      }}</span>
+      <el-button
+        type="primary"
+        :disabled="isSaving || !!saveError"
+        @click="returnToSource"
+        >{{
+          origin === "guide"
+            ? "返回指南"
+            : !hasChatModel
+              ? "返回对话"
+              : origin === "agent"
+                ? "继续创建智能体"
+                : "返回对话并选择模型"
+        }}</el-button
+      >
+    </div>
     <div class="settings-layout">
       <!-- 左侧：渠道列表 -->
       <ProfileSidebar
@@ -743,6 +820,7 @@ const networkSettingSummary = computed(() => {
           </template>
           <el-form
             :model="editForm"
+            :class="{ 'setup-form': origin && editForm.type !== 'virtual' }"
             :label-width="formLabelPosition === 'top' ? 'auto' : '120px'"
             :label-position="formLabelPosition"
           >
@@ -795,7 +873,7 @@ const networkSettingSummary = computed(() => {
               :profiles="profiles"
             />
             <template v-else>
-              <el-form-item label="API 地址">
+              <el-form-item class="service-address" label="API 地址">
                 <el-input
                   v-model="editForm.baseUrl"
                   placeholder="https://api.openai.com"
@@ -1024,7 +1102,7 @@ const networkSettingSummary = computed(() => {
                 </el-collapse-item>
               </el-collapse>
 
-              <el-form-item label="API Key">
+              <el-form-item class="service-key" label="API Key">
                 <div style="display: flex; gap: 8px; width: 100%">
                   <el-input
                     v-model="apiKeyInput"
@@ -1079,7 +1157,7 @@ const networkSettingSummary = computed(() => {
 
               <el-divider />
 
-              <el-form-item label="模型配置">
+              <el-form-item class="service-models" label="模型配置">
                 <div class="model-list-container">
                   <ModelList
                     :models="editForm.models"
@@ -1125,6 +1203,7 @@ const networkSettingSummary = computed(() => {
       v-model:visible="showCreateProfileDialog"
       :existing-profiles="profiles"
       :initial-mode="createProfileInitialMode"
+      :initial-category="initialCategory"
       @create-from-preset="createFromPresetTemplate"
       @create-from-blank="createNewProfile()"
       @create-from-config="createProfilesFromImport"
@@ -1239,7 +1318,30 @@ const networkSettingSummary = computed(() => {
 </template>
 
 <style scoped>
+.setup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 12px;
+  font-size: 13px;
+  color: var(--text-color-light);
+}
+.setup-form {
+  display: flex;
+  flex-direction: column;
+}
+.setup-form .service-address {
+  order: -3;
+}
+.setup-form .service-key {
+  order: -2;
+}
+.setup-form .service-models {
+  order: -1;
+}
 .llm-settings-page {
+  flex-direction: column;
   flex: 1;
   display: flex;
   padding: 0;

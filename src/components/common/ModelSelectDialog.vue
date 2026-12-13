@@ -17,6 +17,8 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { ElInput, ElEmpty, ElSelect, ElOption, ElIcon } from "element-plus";
+import { useRoute, useRouter } from "vue-router";
+import { channelLocation } from "@/tools/channel-manager/navigation";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useModelMetadata } from "@/composables/useModelMetadata";
@@ -33,7 +35,28 @@ const {
   select,
   cancel,
 } = useModelSelectDialog();
-const { enabledProfiles } = useLlmProfiles();
+const { enabledProfiles, profiles } = useLlmProfiles();
+const router = useRouter();
+const route = useRoute();
+const filteredByUser = computed(
+  () => !!searchQuery.value.trim() || !!selectedCapabilities.value.length
+);
+const missingModels = computed(() => {
+  if (!profiles.value.length) return "还没有模型渠道";
+  if (!enabledProfiles.value.length) return "请先启用一个模型渠道";
+  if (!enabledProfiles.value.some((p) => p.models.length))
+    return "请先在渠道中添加模型";
+  return "当前渠道中没有符合所需能力的模型";
+});
+function configure() {
+  cancel();
+  void router.push(
+    channelLocation("llm-service", {
+      from: route.path === "/llm-chat" ? "chat" : undefined,
+      setup: profiles.value.length ? "channels" : "preset",
+    })
+  );
+}
 const { getModelIcon, getModelGroup } = useModelMetadata();
 
 const searchQuery = ref("");
@@ -408,7 +431,24 @@ watch(
               </div>
             </div>
           </div>
-          <el-empty v-else description="没有找到匹配的模型" />
+          <el-empty v-else-if="filteredByUser" description="没有找到匹配的模型">
+            <el-button
+              @click="
+                searchQuery = '';
+                selectedCapabilities = [];
+              "
+              >清除筛选</el-button
+            >
+          </el-empty>
+          <el-empty v-else :description="missingModels">
+            <el-button
+              v-if="!route.path.startsWith('/detached-')"
+              type="primary"
+              @click="configure"
+              >{{ profiles.length ? "管理渠道" : "添加模型渠道" }}</el-button
+            >
+            <span v-else>请在主窗口打开「渠道与模型」</span>
+          </el-empty>
         </div>
       </div>
     </template>

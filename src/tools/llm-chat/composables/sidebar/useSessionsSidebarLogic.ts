@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { useChatEntryPreparation } from "../ui/useChatEntryPreparation";
+import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { computed } from "vue";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
@@ -50,10 +52,14 @@ export function useSessionsSidebarLogic({
   const { isGenerating } = useTopicNamer();
   const { settings } = useChatSettings();
 
+  const { ensureChatEntryReady } = useChatEntryPreparation();
+  const bus = useWindowSyncBus();
   const handleQuickNewSession = () => {
     const agentId = currentAgentId.value || agentStore.defaultAgent?.id;
     if (!agentId) {
-      customMessage.warning("没有可用的智能体来创建新会话");
+      if (bus.windowType === "main")
+        void ensureChatEntryReady({ promptForModel: true });
+      else customMessage.info("请在主窗口选择对话模型");
       return;
     }
     emit("new-session", { agentId });

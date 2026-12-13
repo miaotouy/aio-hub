@@ -299,6 +299,21 @@ onMounted(async () => {
     }
   }
 });
+// 从渠道页明确返回时只准备草稿，发送仍由输入框触发。
+watch([active, isLoading, () => route.fullPath], async () => {
+  if (
+    !active.value ||
+    isLoading.value ||
+    bus.windowType !== "main" ||
+    route.path !== "/llm-chat" ||
+    route.query.chooseModel !== "1"
+  )
+    return;
+  const { chooseModel: _, ...query } = route.query;
+  await router.replace({ path: route.path, query });
+  if (active.value && route.path === "/llm-chat")
+    await ensureChatEntryReady({ promptForModel: true });
+});
 // Cached Chat workspaces can receive an entry choice after initialization.
 watch(pendingChatAgentId, async (agentId) => {
   if (!agentId || isLoading.value || bus.windowType !== "main") return;

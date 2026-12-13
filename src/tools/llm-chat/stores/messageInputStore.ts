@@ -30,6 +30,7 @@ import { useContextCompressor } from "../composables/features/useContextCompress
 import { useLlmChatStore } from "./llmChatStore";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useChatEntryPreparation } from "../composables/ui/useChatEntryPreparation";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
@@ -210,7 +211,11 @@ export const useMessageInputStore = defineStore(
       const { currentAgentId } = useLlmChatUiState();
       const agentId = currentAgentId.value || agentStore.defaultAgent?.id;
       if (!agentId) {
-        customMessage.warning("没有可用的智能体来创建新会话");
+        if (bus.windowType === "main")
+          void useChatEntryPreparation().ensureChatEntryReady({
+            promptForModel: true,
+          });
+        else customMessage.info("请在主窗口选择对话模型");
         return false;
       }
       if (isDetached.value) {

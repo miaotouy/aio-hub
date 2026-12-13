@@ -492,7 +492,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
           {{
             isNewSessionDraftActive
               ? "历史会话将显示在此"
-              : "点击下方按钮创建新会话"
+              : "点击上方 ＋ 新建会话"
           }}
         </p>
       </div>

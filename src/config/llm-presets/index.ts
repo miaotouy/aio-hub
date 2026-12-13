@@ -121,6 +121,9 @@ export function getPresetByName(name: string): LlmPreset | undefined {
   );
 }
 
+/** 本地对话入口只列出可直接连接的本机模型服务。 */
+export const localChatPresets = [ollamaPreset, lmStudioPreset];
+
 /** 渠道预设按平台性质分类，协议由执行路由单独解析。 */
 export type LlmPresetCategory = "aggregate" | "direct";
 

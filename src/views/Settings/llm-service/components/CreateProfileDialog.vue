@@ -19,6 +19,7 @@ import { ref, computed, watch } from "vue";
 import { getProviderTypeIconPath } from "@/config/llm-providers";
 import {
   llmPresets,
+  localChatPresets,
   llmPresetCategories,
   getLlmPresetCategory,
   type LlmPresetCategory,
@@ -36,6 +37,7 @@ interface Props {
   visible: boolean;
   existingProfiles?: LlmProfile[];
   initialMode?: "preset" | "import";
+  initialCategory?: LlmPresetCategory | "all" | "local";
 }
 
 // Emits
@@ -62,7 +64,7 @@ watch(
   (visible) => {
     if (visible) {
       creationMode.value = props.initialMode;
-      selectedProviderType.value = "all";
+      selectedProviderType.value = props.initialCategory ?? "all";
     }
   }
 );
@@ -73,10 +75,16 @@ const handleConfigImport = (profiles: ParsedLlmProfileDraft[]) => {
 };
 
 // 先按渠道性质筛选，平台身份与执行协议分别维护。
-const selectedProviderType = ref<LlmPresetCategory | "all">("all");
-const providerCategories = llmPresetCategories;
+const selectedProviderType = ref<LlmPresetCategory | "all" | "local">(
+  props.initialCategory ?? "all"
+);
+const providerCategories = [
+  ...llmPresetCategories,
+  { value: "local", label: "本地对话" } as const,
+];
 const filteredPresets = computed(() => {
   const category = selectedProviderType.value;
+  if (category === "local") return localChatPresets;
   return category === "all"
     ? llmPresets
     : llmPresets.filter((preset) => getLlmPresetCategory(preset) === category);

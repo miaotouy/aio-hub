@@ -56,6 +56,18 @@ interface Pending {
 }
 const failed = (message: string) =>
   new ToolRuntimeError("VCP_REMOTE_FAILED", message);
+
+function initialResponseTimeoutMs(manifest: VcpBridgeManifest): number {
+  if (manifest.pluginType !== "synchronous") return 30_000;
+  // Match VCP's synchronous plugin default and allow time for the reply to arrive.
+  const timeout = manifest.communication?.timeout;
+  const executionMs =
+    typeof timeout === "number" && Number.isSafeInteger(timeout) && timeout > 0
+      ? timeout
+      : 60_000;
+  return Math.min(executionMs + 5_000, 2_147_483_647);
+}
+
 /** Dynamic services and remote waits have the same backend lease as ordinary tools. */
 export class VcpBridge {
   manifests: VcpBridgeManifest[] = [];
@@ -383,6 +395,7 @@ export class VcpBridge {
                   const connection = this.connection();
                   const value = await this.execute(
                     m.remoteName,
+                    initialResponseTimeoutMs(m),
                     c.invocation?.injectCommand === false
                       ? undefined
                       : remoteCommand,
@@ -418,6 +431,7 @@ export class VcpBridge {
   }
   private execute(
     toolName: string,
+    timeoutMs: number,
     command: string | undefined,
     args: ToolArguments,
     context: ToolCallContext
@@ -454,9 +468,11 @@ export class VcpBridge {
           this.finish(
             pending,
             undefined,
-            failed("VCP 远程工具响应超时，请检查服务端")
+            failed(
+              `AIO 等待 VCP 响应超时（${timeoutMs / 1000} 秒），远端工具可能仍在执行。请在服务端确认结果后再重试。`
+            )
           ),
-        30000
+        timeoutMs
       );
       if (context.signal.aborted) {
         abort();

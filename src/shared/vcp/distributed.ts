@@ -88,6 +88,9 @@ export interface VcpToolStatusData {
 /** VCP 侧返回的插件清单（来自 VCPToolBridge 插件） */
 export interface VcpBridgeManifest {
   name: string; // 插件 ID (e.g. "FileOperator")
+  /** 旧版 VCPToolBridge 清单缺少执行类型和时限。 */
+  pluginType?: string;
+  communication?: { timeout?: number };
   /** false 表示仅供后台调用，旧版清单默认开放。 */
   agentCallable?: boolean;
   displayName: string; // 插件显示名

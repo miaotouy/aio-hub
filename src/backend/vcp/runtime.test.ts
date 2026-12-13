@@ -73,7 +73,14 @@ async function connect() {
 async function manifests({
   secret = false,
   agentCallable,
-}: { secret?: boolean; agentCallable?: boolean } = {}) {
+  pluginType,
+  timeout,
+}: {
+  secret?: boolean;
+  agentCallable?: boolean;
+  pluginType?: string;
+  timeout?: number;
+} = {}) {
   await saved("distributed", { enableBridge: true });
   const p = services.call("vcpRuntime.refreshBridge", {});
   const request = await until<any>(
@@ -90,6 +97,8 @@ async function manifests({
           displayName: "Fixture",
           description: "fixture",
           agentCallable,
+          pluginType,
+          communication: timeout === undefined ? undefined : { timeout },
           configSchema: {
             mode: { type: "string", default: "default" },
             ...(secret
@@ -280,6 +289,46 @@ it("keeps server approvals durable across observers and cancels them on transpor
     (t) => t.find((t) => t.id === waiting.id)?.status === "cancelled"
   );
 });
+it.each([
+  ["synchronous", 90_000, 92_000, "completed"],
+  ["synchronous", 60_000, 66_000, "failed"],
+  ["synchronous", undefined, 55_000, "completed"],
+  ["asynchronous", 90_000, 31_000, "failed"],
+  [undefined, undefined, 31_000, "failed"],
+] as const)(
+  "settles a %s plugin (timeout %s) receiving its first reply after %i ms as %s",
+  async (pluginType, timeout, delay, expected) => {
+    await connect();
+    await manifests({ pluginType, timeout });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const task = await services.tools.submitUser({
+        operationId: crypto.randomUUID(),
+        toolId: "vcp:Fixture",
+        method: "Run",
+        args: { text: "hello" },
+      });
+      const request = await vi.waitFor(() => {
+        const frame = socket().frames.find((f) => f.type === "execute_vcp_tool");
+        expect(frame).toBeDefined();
+        return frame;
+      });
+      await vi.advanceTimersByTimeAsync(delay);
+      socket().receive({
+        type: "vcp_tool_result",
+        data: { requestId: request.data.requestId, status: "success", result: "done" },
+      });
+      await vi.waitFor(async () => {
+        const current = (await tasks()).find((t) => t.id === task.id);
+        expect(current?.status).toBe(expected);
+        if (expected === "completed") expect(current?.result).toBe("done");
+        else expect(current?.error?.code).toBe("VCP_REMOTE_FAILED");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
 it("registers remote services and settles async ACK/progress/result on the original durable task", async () => {
   await connect();
   await manifests();

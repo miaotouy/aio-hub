@@ -57,6 +57,7 @@ export interface SessionRepositoryRpc {
     params: { id: string };
     result: {
       attempts: ChatRequestAttemptSnapshot[];
+      detailBytes: number;
       entries: NonNullable<ChatSessionDetail["contextTrajectory"]>;
     };
   };

@@ -25,7 +25,6 @@ const context = () => ({
   logicalModelId: "selected",
   sources: Promise.resolve([]),
   epoch: 0,
-  saveTextPreview: false,
   assistantNodeIds: () => ["assistant", "segment"],
 });
 const route = {

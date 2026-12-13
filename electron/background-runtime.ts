@@ -101,7 +101,6 @@ interface Host {
   onDistillerySettingsChanged?(): void;
   onTranscriptionSettingsChanged?(): void;
   onAssetSettingsChanged?(): void;
-  onRequestSnapshotSettingsChanged?(): void;
   onSessionImportsChanged?(): void;
   onSubAgentNavigationChanged?(): void;
   onDistilleryRecipesChanged?(): void;
@@ -356,7 +355,6 @@ export class BackgroundRuntime {
           message?.type === "canvas-runtime-changed" ||
           message?.type === "transcription-settings-changed" ||
           message?.type === "asset-settings-changed" ||
-          message?.type === "request-snapshot-settings-changed" ||
           message?.type === "session-imports-changed" ||
           message?.type === "sub-agent-navigation-changed" ||
           message?.type === "distillery-settings-changed" ||
@@ -377,8 +375,6 @@ export class BackgroundRuntime {
             this.host.onSessionImportsChanged?.();
           else if (message.type === "sub-agent-navigation-changed")
             this.host.onSubAgentNavigationChanged?.();
-          else if (message.type === "request-snapshot-settings-changed")
-            this.host.onRequestSnapshotSettingsChanged?.();
           else if (message.type === "asset-settings-changed")
             this.host.onAssetSettingsChanged?.();
           else if (message.type === "transcription-settings-changed")
@@ -757,8 +753,6 @@ export class BackgroundRuntime {
         ...TRANSCRIPTION_METHODS,
         "assetDescriptionSettings.read",
         "assetDescriptionSettings.save",
-        "snapshotSettings.read",
-        "snapshotSettings.save",
         "assetSettings.read",
         "assetSettings.save",
         "assetSettings.readView",

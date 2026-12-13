@@ -150,10 +150,6 @@ function fixture() {
       }),
     },
     snapshots: {
-      loadSettings: vi.fn(async () => ({
-        enabled: false,
-        saveTextPreview: false,
-      })),
       prepare: vi.fn(async () => 7),
       reportError: vi.fn(),
       createRecorder: vi.fn<
@@ -203,7 +199,8 @@ describe("single-node execution in Node", () => {
       [image, recent],
       "model",
       "logical-profile",
-      new Set(["image"])
+      new Set(["image"]),
+      undefined
     );
     const context = f.ports.executePipeline.mock.calls[0][0];
     expect(context.agentConfig).toBe(f.params.executionAgent);
@@ -218,13 +215,15 @@ describe("single-node execution in Node", () => {
         messages: result.messagesForRequest,
         temperature: 0.2,
         signal: f.params.abortController.signal,
-      })
+      }),
+      []
     );
     expect(f.ports.finalizeNode).toHaveBeenCalledWith(
       f.session,
       "assistant",
       result.response,
-      "execution-agent"
+      "execution-agent",
+      false
     );
   });
 
@@ -232,10 +231,6 @@ describe("single-node execution in Node", () => {
     const f = fixture();
     f.params.isContinuation = true;
     f.params.currentPathToUserNode = [node("user", { role: "user" })];
-    f.ports.snapshots.loadSettings.mockResolvedValue({
-      enabled: true,
-      saveTextPreview: false,
-    });
     f.ports.executePipeline.mockImplementation(async (context) => {
       context.messages = [
         {
@@ -285,24 +280,12 @@ describe("single-node execution in Node", () => {
     expect(f.ports.sendRequest).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    "snapshot settings",
-    "snapshot prepare",
-    "worldbooks",
-    "transcription",
-    "pipeline",
-  ])(
+  it.each(["snapshot prepare", "worldbooks", "transcription", "pipeline"])(
     "stops before dispatch when cancelled during %s preparation",
     async (phase) => {
       const f = fixture();
       const pending = deferred<any>();
-      if (phase === "snapshot settings")
-        f.ports.snapshots.loadSettings.mockReturnValue(pending.promise);
       if (phase === "snapshot prepare") {
-        f.ports.snapshots.loadSettings.mockResolvedValue({
-          enabled: true,
-          saveTextPreview: false,
-        });
         f.ports.snapshots.prepare.mockReturnValue(pending.promise);
       }
       if (phase === "worldbooks") {
@@ -325,15 +308,13 @@ describe("single-node execution in Node", () => {
       });
       await vi.waitFor(() => {
         const invoked =
-          phase === "snapshot settings"
-            ? f.ports.snapshots.loadSettings
-            : phase === "snapshot prepare"
-              ? f.ports.snapshots.prepare
-              : phase === "worldbooks"
-                ? f.ports.loadWorldbooks
-                : phase === "transcription"
-                  ? f.ports.ensureTranscriptions
-                  : f.ports.executePipeline;
+          phase === "snapshot prepare"
+            ? f.ports.snapshots.prepare
+            : phase === "worldbooks"
+              ? f.ports.loadWorldbooks
+              : phase === "transcription"
+                ? f.ports.ensureTranscriptions
+                : f.ports.executePipeline;
         expect(invoked).toHaveBeenCalledOnce();
       });
       f.params.abortController.abort();

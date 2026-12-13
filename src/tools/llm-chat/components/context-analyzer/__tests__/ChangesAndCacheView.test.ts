@@ -12,16 +12,6 @@ vi.mock("../../../services/requestSnapshots", async () => {
   const { ref } = await import("vue");
   return {
     requestSnapshots: { history: list },
-    loadSnapshotSettings: vi.fn(),
-    saveSnapshotSettings: vi.fn(),
-    snapshotSettings: ref({ enabled: true, saveTextPreview: true }),
-    snapshotSettingsState: {
-      ready: ref(true),
-      loading: ref(false),
-      hasPendingSave: ref(false),
-      error: ref(""),
-    },
-    reloadSnapshotSettings: vi.fn(),
     snapshotStorageError: ref(""),
     snapshotRevision: ref(0),
   };
@@ -53,8 +43,7 @@ const sessionDetail = {
 
 async function snapshot(
   id: string,
-  body: WireJsonValue,
-  preview = true
+  body: WireJsonValue
 ): Promise<ChatRequestAttemptSnapshot> {
   return {
     attemptId: id,
@@ -74,42 +63,34 @@ async function snapshot(
     },
     sources: [],
     providerUsageStatus: "missing",
-    ...(await projectSnapshot(
-      {
-        method: "POST",
-        url: "https://example.test",
-        headers: {},
-        body: { kind: "json", value: body },
-        streaming: false,
-      },
-      preview
-    )),
+    ...(await projectSnapshot({
+      method: "POST",
+      url: "https://example.test",
+      headers: {},
+      body: { kind: "json", value: body },
+      streaming: false,
+    })),
   };
 }
 
-async function render(
-  before: WireJsonValue,
-  after: WireJsonValue,
-  preview = true
-) {
+async function render(before: WireJsonValue, after: WireJsonValue) {
   return renderSnapshots([
-    await snapshot("before", before, preview),
-    await snapshot("after", after, preview),
+    await snapshot("before", before),
+    await snapshot("after", after),
   ]);
 }
 
 async function renderSnapshots(records: ChatRequestAttemptSnapshot[]) {
-  list.mockResolvedValue({ attempts: records, entries: [] });
+  list.mockResolvedValue({ attempts: records, entries: [], detailBytes: 0 });
   const wrapper = mount(ChangesAndCacheView, {
     props: { sessionDetail, nodeId: "after-assistant", isActive: true },
     global: {
       components: { ElRadioButton, ElRadioGroup },
       stubs: {
         InfoCard: card,
-        ElSelect: true,
-        ElOption: true,
+        ElSelect: { template: "<select><slot /></select>" },
+        ElOption: { template: "<option />" },
         ElPopover: true,
-        ElSwitch: true,
         ElButton: slot,
         ElIcon: slot,
         ElTag: slot,
@@ -130,6 +111,24 @@ const delta = { role: "assistant", content: "added answer" };
 const region = '[role="region"][aria-label="请求文本差异"]';
 
 describe("request changes presentation", () => {
+  it("drops the previous session's request choices if loading another session fails", async () => {
+    const wrapper = await render(
+      { messages },
+      { messages: [...messages, delta] }
+    );
+    expect(wrapper.get(region).text()).toContain(delta.content);
+    expect(wrapper.find('option[value="after"]').exists()).toBe(true);
+    await wrapper.setProps({ isActive: false });
+    await wrapper.setProps({
+      sessionDetail: { ...sessionDetail, id: "other" },
+    });
+    list.mockRejectedValueOnce(new Error("read failed"));
+    await wrapper.setProps({ isActive: true });
+    await flushPromises();
+    expect(wrapper.find('option[value="after"]').exists()).toBe(false);
+    expect(wrapper.find(region).exists()).toBe(false);
+  });
+
   it.each(["replace", "remove"])(
     "marks downstream messages as affected after a top-level system %s",
     async (change) => {

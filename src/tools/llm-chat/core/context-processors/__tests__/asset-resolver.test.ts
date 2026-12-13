@@ -263,10 +263,9 @@ describe("asset resolver media-only request compatibility", () => {
       })
     );
     expect(sendRequest).toHaveBeenCalledOnce();
-    expect(result.messagesForRequest).toEqual([
-      ...exchange.messages,
-      { role: "user", content: [image], sourceKeys: undefined },
-    ]);
+    expect(
+      result.messagesForRequest.map(({ sourceKeys, ...message }) => message)
+    ).toEqual([...exchange.messages, { role: "user", content: [image] }]);
     expect(sendRequest).toHaveBeenCalledWith(
       expect.objectContaining({ messages: result.messagesForRequest }),
       []

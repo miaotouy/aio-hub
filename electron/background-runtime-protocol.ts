@@ -38,7 +38,6 @@ import type {
   BackgroundUserProfilesChangedEvent,
   BackgroundAgentsChangedEvent,
   BackgroundChatSearchEvent,
-  BackgroundRequestSnapshotSettingsChangedEvent,
   BackgroundSessionImportsChangedEvent,
   BackgroundSubAgentNavigationChangedEvent,
   BackgroundJsRuntimeRequest,
@@ -62,7 +61,6 @@ export type BackgroundWorkerMessage =
   | BackgroundAgentsChangedEvent
   | { type: "chat-generations-changed"; ids: string[] }
   | BackgroundChatSearchEvent
-  | BackgroundRequestSnapshotSettingsChangedEvent
   | BackgroundSessionImportsChangedEvent
   | BackgroundSubAgentNavigationChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent

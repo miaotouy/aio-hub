@@ -316,7 +316,6 @@ const backgroundRuntime = new BackgroundRuntime({
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onAssetSettingsChanged: () => publish('asset-settings://changed', null),
-  onRequestSnapshotSettingsChanged: () => publish('request-snapshot-settings://changed', null),
   onSessionImportsChanged: () => publish('session-imports://changed', null),
   onSubAgentNavigationChanged: () => publish('sub-agent-navigation://changed', null),
   onTranscriptionSettingsChanged: () => publish('transcription-settings://changed', null),

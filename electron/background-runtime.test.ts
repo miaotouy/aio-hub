@@ -223,27 +223,6 @@ describe("application-owned background runtime", () => {
     runtime.disposeOwner(10);
     expect(await Promise.all(calls)).toEqual(Array(64).fill("DOCUMENT_CLOSED"));
   });
-  it.each(["snapshotSettings.read", "snapshotSettings.save"])(
-    "forwards shared request capture settings RPC %s",
-    async (method) => {
-      await start();
-      const payload = method.endsWith("read")
-        ? null
-        : {
-            operationId: "op",
-            expectedRevision: "base",
-            config: { enabled: false, saveTextPreview: true },
-          };
-      const pending = runtime.call(1, method, payload);
-      await flush();
-      expect(workers[0]!.postMessage.mock.calls[0]![0].request).toMatchObject({
-        method,
-        payload,
-      });
-      workers[0]!.reply(0, { revision: "saved" });
-      expect(await pending).toEqual({ revision: "saved" });
-    }
-  );
   it("shuts down once during startup and prevents resurrection", async () => {
     const start = runtime.start();
     const check = expect(start).rejects.toMatchObject({
@@ -345,7 +324,6 @@ it.each([
   ["chat-search-event", "onChatSearchEvent"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
-  ["request-snapshot-settings-changed", "onRequestSnapshotSettingsChanged"],
   ["session-imports-changed", "onSessionImportsChanged"],
   ["sub-agent-navigation-changed", "onSubAgentNavigationChanged"],
   ["quick-actions-changed", "onQuickActionsChanged"],

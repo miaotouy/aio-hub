@@ -1295,35 +1295,19 @@ it("limits the saved Agent callback grant to the active chat transport", async (
     bind.mockRestore();
   }
 });
-it.each([
-  { enabled: false, saveTextPreview: false },
-  { enabled: true, saveTextPreview: true },
-])(
-  "uses shared saved request capture settings %j for production model turns",
-  async (config) => {
-    const base = (await runtime.backend!.call(
-      "snapshotSettings.read",
-      null
-    )) as { revision: string };
-    await runtime.backend!.call("snapshotSettings.save", {
-      operationId: crypto.randomUUID(),
-      expectedRevision: base.revision,
-      config,
-    });
-    const { owner, executor, execute } = await scope();
-    await execute();
-    await executor.drainMaintenance();
-    await owner.finish("completed");
-    const snapshots = await runtime.backend!.sessions.readSnapshots("session");
-    expect(snapshots?.attempts ?? []).toHaveLength(config.enabled ? 1 : 0);
-    if (config.enabled)
-      expect(
-        snapshots!.attempts[0].messages
-          .flatMap((message) => message.parts)
-          .some((part) => part.textPreview?.includes("Saved history"))
-      ).toBe(true);
-  }
-);
+it("records the actual request and its text preview on production model turns", async () => {
+  const { owner, executor, execute } = await scope();
+  await execute();
+  await executor.drainMaintenance();
+  await owner.finish("completed");
+  const snapshots = await runtime.backend!.sessions.readSnapshots("session");
+  expect(snapshots?.attempts).toHaveLength(1);
+  expect(
+    snapshots!.attempts[0].messages
+      .flatMap((message) => message.parts)
+      .some((part) => part.textPreview?.includes("Saved history"))
+  ).toBe(true);
+});
 it("publishes generated titles through the generation owner without overwriting them at completion", async () => {
   const { owner, executor, pipeline } = await scope();
   pipeline.settings.topicNaming.modelIdentifier = "profile:model";

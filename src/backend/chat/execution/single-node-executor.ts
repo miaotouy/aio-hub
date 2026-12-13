@@ -152,7 +152,6 @@ export interface SingleNodeExecutionPorts {
     updateActiveLeaf(session: ChatSessionDetail, nodeId: string): void;
   };
   snapshots: {
-    loadSettings(): Promise<{ enabled: boolean; saveTextPreview: boolean }>;
     prepare(sessionId: string): Promise<SnapshotEpoch>;
     reportError(error: unknown): void;
     createRecorder(context: SnapshotRecorderContext): {
@@ -231,18 +230,14 @@ export async function executeSingleNode(
       continuationSettings.deduplicate;
   }
 
-  const snapshotSettings = await ports.snapshots.loadSettings();
   throwIfCancelled();
   let snapshotEpoch: SnapshotEpoch | undefined;
-  if (snapshotSettings.enabled) {
-    try {
-      snapshotEpoch = await ports.snapshots.prepare(session.id);
-    } catch (error) {
-      ports.snapshots.reportError(error);
-    }
+  try {
+    snapshotEpoch = await ports.snapshots.prepare(session.id);
+  } catch (error) {
+    ports.snapshots.reportError(error);
   }
   throwIfCancelled();
-  const snapshotPreview = snapshotSettings.saveTextPreview;
   const snapshotTrace =
     snapshotEpoch !== undefined ? createSnapshotPipelineTrace() : undefined;
 
@@ -431,8 +426,7 @@ export async function executeSingleNode(
     snapshotEpoch !== undefined
       ? freezeSnapshotSources(
           messages,
-          pipelineContext.sharedData.get("snapshotMacroExecutions"),
-          snapshotPreview
+          pipelineContext.sharedData.get("snapshotMacroExecutions")
         )
       : undefined;
 
@@ -815,7 +809,6 @@ export async function executeSingleNode(
             "presetConditionSkips"
           ),
           epoch: snapshotEpoch,
-          saveTextPreview: snapshotPreview,
           assistantNodeIds: () => [
             ...new Set([
               assistantNode.id,

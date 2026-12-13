@@ -1308,11 +1308,14 @@ export class SessionRepository {
     const file = await this.readSnapshots(id);
     const row = this.database
       .prepare(
-        "SELECT json_extract(document_json, '$.contextTrajectory') AS entries FROM sessions WHERE id=?"
+        `SELECT json_extract(document_json, '$.contextTrajectory') AS entries,
+                (SELECT SUM(bytes) FROM request_snapshot_attempts WHERE session_id=sessions.id) AS detail_bytes
+           FROM sessions WHERE id=?`
       )
       .get(id);
     return {
       attempts: file?.attempts ?? [],
+      detailBytes: Number(row?.detail_bytes ?? 0),
       entries: row?.entries
         ? (JSON.parse(String(row.entries)) as NonNullable<
             SessionDocument["contextTrajectory"]

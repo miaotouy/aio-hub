@@ -16,7 +16,7 @@
             v-model="baselineId"
             placeholder="选择对照请求"
             clearable
-            :disabled="!selected"
+            :disabled="!selected || !baselineOptions.length"
             :loading="loading"
             class="select-control"
           >
@@ -49,7 +49,7 @@
             :model-value="selected?.attemptId"
             @update:model-value="selectedId = $event"
             :placeholder="archived ? '仅存轨迹摘要' : '选择已记录请求'"
-            clearable
+            :disabled="!attempts.length"
             :loading="loading"
             class="select-control"
           >
@@ -94,86 +94,42 @@
           >跨分支比较</el-tag
         >
         <el-popover
-          v-model:visible="settingsPanelVisible"
           placement="bottom-end"
           :width="360"
           trigger="click"
           popper-class="context-snapshot-settings-popover"
         >
           <template #reference>
-            <el-button text :icon="Setting">
-              {{ captureSummary }}
-            </el-button>
+            <el-button text :icon="Setting">记录管理</el-button>
           </template>
           <div class="settings-panel">
-            <el-switch
-              v-model="snapshotSettings.enabled"
-              active-text="记录请求摘要"
-              :disabled="
-                savingSettings ||
-                !snapshotSettingsState.ready.value ||
-                snapshotSettingsState.loading.value ||
-                snapshotSettingsState.hasPendingSave.value
-              "
-              @change="updateSettings"
-            />
-            <el-switch
-              v-model="snapshotSettings.saveTextPreview"
-              active-text="保存文本预览"
-              :disabled="
-                savingSettings ||
-                !snapshotSettingsState.ready.value ||
-                snapshotSettingsState.loading.value ||
-                snapshotSettingsState.hasPendingSave.value
-              "
-              @change="updateSettings"
-            />
-            <el-alert
-              v-if="snapshotSettingsState.error.value"
-              :title="snapshotSettingsState.error.value"
-              type="error"
-              :closable="false"
-            />
-            <div
-              v-if="
-                snapshotSettingsState.error.value ||
-                snapshotSettingsState.hasPendingSave.value
-              "
-            >
-              <el-button
-                v-if="snapshotSettingsState.hasPendingSave.value"
-                size="small"
-                :loading="savingSettings"
-                @click="updateSettings"
-                >重试保存</el-button
-              >
-              <el-button
-                size="small"
-                :disabled="savingSettings"
-                :loading="snapshotSettingsState.loading.value"
-                @click="reloadSnapshotSettings"
-                >重新加载</el-button
-              >
-            </div>
-            <p class="settings-desc">
-              文本预览保留发送给模型的正文，用于差异对比。设置从下次发送生效。
+            <strong v-if="history" class="records-usage">
+              详细快照 {{ attempts.length }} 条 ·
+              {{ formatBytes(history.detailBytes, 1) }}
+            </strong>
+            <p class="settings-meta">
+              最多保留最近 {{ SNAPSHOT_LIMITS.attempts }} 条快照，单条上限
+              {{ formatBytes(SNAPSHOT_LIMITS.attemptBytes) }}，合计上限
+              {{
+                formatBytes(SNAPSHOT_LIMITS.sessionBytes)
+              }}。超出时清理最早的快照，保留轨迹摘要。
             </p>
             <p class="settings-meta">
-              轨迹摘要随会话保留。详细快照最多保留
-              {{ SNAPSHOT_LIMITS.attempts }} 次发送， 单次
-              {{ SNAPSHOT_LIMITS.attemptBytes / 1024 / 1024 }} MiB， 共
-              {{ SNAPSHOT_LIMITS.sessionBytes / 1024 / 1024 }}
-              MiB。达到上限时清理最早的快照。
+              快照包含发送给模型的正文预览，随会话一起备份。
             </p>
-            <p class="settings-path">请求记录随会话备份保存</p>
             <el-button
               size="small"
               type="danger"
               plain
-              :disabled="!sessionDetail || clearing"
+              :disabled="
+                !sessionDetail ||
+                loading ||
+                clearing ||
+                (!hasRecords && !localError)
+              "
               :loading="clearing"
               @click="clearRecords"
-              >清空当前会话记录</el-button
+              >清空请求记录</el-button
             >
           </div>
         </el-popover>
@@ -196,7 +152,10 @@
     />
 
     <!-- ========== 无可比对记录时的引导 ========== -->
-    <InfoCard v-if="archived && !selected">
+    <p v-if="loading && !history" role="status" class="muted">
+      正在读取请求记录…
+    </p>
+    <InfoCard v-else-if="archived && !selected">
       <template #header>请求摘要 · {{ archived.model }}</template>
       <p>{{ archived.summary }}</p>
       <p class="muted">
@@ -204,35 +163,27 @@
         {{ statusLabel(archived.status) }}。此请求仅保留轨迹摘要。
       </p>
     </InfoCard>
-    <InfoCard v-else-if="!selected" class="empty-card">
-      <template #header>
-        <div class="card-head">
-          <span class="card-title">尚未记录实发请求</span>
-        </div>
-      </template>
+    <InfoCard v-else-if="!selected && !localError" class="empty-card">
       <div class="empty-state">
         <el-icon class="empty-icon"><DataAnalysis /></el-icon>
-        <p class="empty-title">
-          {{
-            snapshotSettings.enabled
-              ? "在当前会话发送一次消息后，这里会自动记录实发请求"
-              : "「记录请求摘要」当前已关闭"
-          }}
-        </p>
-        <p class="empty-desc">
-          记录开启后，可在相邻轮次之间对比消息前缀、定位缓存断裂点，并查看上游上报的缓存读写量。
-        </p>
-        <el-button
-          v-if="!snapshotSettings.enabled"
-          type="primary"
-          size="small"
-          @click="enableRecording"
-          >开启记录请求摘要</el-button
-        >
+        <template v-if="hasRecords">
+          <p class="empty-title">当前消息没有关联的请求</p>
+          <p class="empty-desc">
+            {{
+              attempts.length
+                ? "从「本次请求」中选择一条记录，查看详情。"
+                : "当前分支暂无可查看的轨迹，试试切换到其他分支。"
+            }}
+          </p>
+        </template>
+        <template v-else>
+          <p class="empty-title">发送消息后，这里会自动记录请求。</p>
+          <p class="empty-desc">可查看缓存读写量，或对比两次请求的正文变化。</p>
+        </template>
       </div>
     </InfoCard>
 
-    <template v-else>
+    <template v-else-if="selected">
       <ToolDeliverySummary
         v-if="selected.toolDelivery || selected.presetConditionSkips?.length"
         :delivery="selected.toolDelivery"
@@ -377,6 +328,9 @@
               缓存共享范围未知，渠道配置身份仅作线索。
             </p>
           </template>
+          <p v-else-if="!baselineOptions.length" class="muted">
+            目前只有一条详细快照。再发送一次消息，就能对比两次请求的变化。
+          </p>
           <p v-else class="muted">
             {{
               archived?.baselineId &&
@@ -682,20 +636,7 @@
 
         <div v-else-if="previewMissing" class="preview-guide">
           <el-icon class="guide-icon"><InfoFilled /></el-icon>
-          <div class="guide-text">
-            <p class="guide-title">当前内容块没有可用的文本预览</p>
-            <p v-if="!snapshotSettings.saveTextPreview" class="guide-desc">
-              开启文本预览后，新请求可在此对比正文。
-            </p>
-            <el-button
-              v-if="!snapshotSettings.saveTextPreview"
-              size="small"
-              type="primary"
-              :loading="savingSettings"
-              @click="enableTextPreview"
-              >立即开启文本预览（从下次发送生效）</el-button
-            >
-          </div>
+          <span class="guide-title">当前内容块没有可用的文本预览</span>
         </div>
 
         <p v-else class="muted">
@@ -727,7 +668,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { SNAPSHOT_LIMITS } from "@/shared/chat/request-snapshot-limits";
 import { ElMessageBox } from "element-plus";
 import {
@@ -744,21 +685,16 @@ import {
 import { diffLines, diffWordsWithSpace, type Change } from "diff";
 import TrajectoryList from "./TrajectoryList.vue";
 import InfoCard from "@/components/common/InfoCard.vue";
+import { formatBytes } from "@/utils/fileUtils";
 import { customMessage } from "@/utils/customMessage";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type {
   ChatRequestAttemptSnapshot,
-  ContextTrajectoryEntry,
   SnapshotSource,
 } from "../../../../shared/chat/types/requestSnapshot";
 import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import {
   requestSnapshots,
-  loadSnapshotSettings,
-  snapshotSettings,
-  saveSnapshotSettings,
-  snapshotSettingsState,
-  reloadSnapshotSettings,
   snapshotStorageError,
   snapshotRevision,
 } from "../../services/requestSnapshots";
@@ -781,20 +717,24 @@ const props = defineProps<{
   isActive: boolean;
 }>();
 
-const attempts = ref<ChatRequestAttemptSnapshot[]>([]);
+// History is replaced as a unit. Keep large, read-only request bodies out of deep reactivity.
+const history =
+  shallowRef<Awaited<ReturnType<typeof requestSnapshots.history>>>();
+const attempts = computed(() => history.value?.attempts ?? []);
+const entries = computed(() => history.value?.entries ?? []);
+const hasRecords = computed(
+  () => attempts.value.length > 0 || entries.value.length > 0
+);
 const selectedId = ref("");
 const baselineId = ref("");
 const loading = ref(false);
 const clearing = ref(false);
-const savingSettings = ref(false);
-const settingsPanelVisible = ref(false);
 const debugOpen = ref(false);
 const localError = ref("");
 const diffMode = ref<"inline" | "split">("inline");
 const focusKey = ref<string | null>(null);
 let refreshGeneration = 0;
 
-const entries = ref<ContextTrajectoryEntry[]>([]);
 const archived = computed(() =>
   entries.value.find((e) => e.attemptId === selectedId.value)
 );
@@ -890,11 +830,6 @@ const hasCacheWriteBreakdown = computed(
     selected.value?.providerUsage?.promptTokensDetails?.cacheWrite1hTokens !==
       undefined
 );
-
-const captureSummary = computed(() => {
-  if (!snapshotSettings.value.enabled) return "记录已关闭";
-  return snapshotSettings.value.saveTextPreview ? "摘要 + 预览" : "仅记录摘要";
-});
 
 const usageStatusLabel = computed(() => {
   switch (selected.value?.providerUsageStatus) {
@@ -1446,22 +1381,14 @@ const sourceLabel = (type?: string) =>
 async function refresh() {
   const id = props.sessionDetail?.id;
   const generation = ++refreshGeneration;
-  if (!id) {
-    attempts.value = [];
-    entries.value = [];
-    selectedId.value = "";
-    baselineId.value = "";
-    return;
-  }
+  if (!id) return;
   loading.value = true;
   localError.value = "";
   try {
-    await loadSnapshotSettings();
-    const history = await requestSnapshots.history(id);
+    const result = await requestSnapshots.history(id);
     if (generation !== refreshGeneration) return;
-    const records = history.attempts;
-    entries.value = history.entries;
-    attempts.value = records;
+    history.value = result;
+    const records = result.attempts;
     if (
       !records.some((a) => a.attemptId === selectedId.value) &&
       !archived.value
@@ -1481,6 +1408,7 @@ async function refresh() {
     if (!records.some((a) => a.attemptId === baselineId.value))
       baselineId.value = automaticBaseline();
   } catch (error) {
+    if (generation !== refreshGeneration) return;
     localError.value = "读取请求记录失败，请刷新或清空当前会话记录后重试";
     errorHandler.handle(error as Error, {
       userMessage: localError.value,
@@ -1503,57 +1431,31 @@ watch(
     snapshotRevision.value,
   ],
   (_, old) => {
-    if (!props.isActive) return;
-    if (!old?.[0]) {
-      selectedId.value = "";
-      baselineId.value = "";
+    if (!props.isActive || old?.[1] !== props.sessionDetail?.id) {
+      refreshGeneration++;
+      history.value = undefined;
+      loading.value = false;
+      localError.value = "";
     }
     if (
-      old &&
-      (old[1] !== props.sessionDetail?.id || old[2] !== props.nodeId)
+      !props.isActive ||
+      old?.[1] !== props.sessionDetail?.id ||
+      old?.[2] !== props.nodeId
     ) {
       selectedId.value = "";
       baselineId.value = "";
-      if (old[1] !== props.sessionDetail?.id) {
-        entries.value = [];
-        attempts.value = [];
-      }
     }
-    void refresh();
+    if (props.isActive) void refresh();
   },
   { immediate: true }
 );
-
-async function updateSettings() {
-  savingSettings.value = true;
-  try {
-    await saveSnapshotSettings();
-    return true;
-  } catch {
-    settingsPanelVisible.value = true;
-    return false;
-  } finally {
-    savingSettings.value = false;
-  }
-}
-
-async function enableRecording() {
-  snapshotSettings.value.enabled = true;
-  if (await updateSettings()) customMessage.success("已开启请求记录");
-}
-
-async function enableTextPreview() {
-  snapshotSettings.value.saveTextPreview = true;
-  if (await updateSettings())
-    customMessage.success("已开启文本预览，从下次发送生效");
-}
 
 async function clearRecords() {
   const id = props.sessionDetail?.id;
   if (!id) return;
   try {
     await ElMessageBox.confirm(
-      "清空当前会话的全部轨迹摘要、详细快照和文本预览？",
+      "清空当前会话的轨迹摘要、详细快照和正文预览？聊天消息会保留。",
       "清空请求记录",
       {
         confirmButtonText: "清空",
@@ -1567,11 +1469,9 @@ async function clearRecords() {
   }
   clearing.value = true;
   try {
+    // Both storage backends notify the refresh watcher through snapshotRevision.
     await requestSnapshots.clear(id);
-    selectedId.value = "";
-    baselineId.value = "";
-    await refresh();
-    customMessage.success("已清空当前会话记录");
+    customMessage.success("已清空请求记录");
   } catch (error) {
     errorHandler.handle(error as Error, {
       userMessage: "清空请求记录失败，请重试",
@@ -1681,7 +1581,7 @@ async function clearRecords() {
   flex-shrink: 0;
 }
 
-/* ========== 记录设置面板 ========== */
+/* ========== 记录管理面板 ========== */
 .settings-panel {
   display: flex;
   flex-direction: column;
@@ -1689,18 +1589,16 @@ async function clearRecords() {
   gap: 10px;
 }
 
-.settings-desc,
-.settings-meta,
-.settings-path {
+.settings-meta {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
 
-.settings-path {
-  overflow-wrap: anywhere;
-  color: var(--el-text-color-placeholder);
+.records-usage {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
 }
 
 /* ========== 卡片通用头部 ========== */
@@ -2353,25 +2251,10 @@ async function clearRecords() {
   margin-top: 1px;
 }
 
-.guide-text {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-start;
-  min-width: 0;
-}
-
 .guide-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-}
-
-.guide-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--el-text-color-secondary);
 }
 
 /* ========== 调试明细 ========== */

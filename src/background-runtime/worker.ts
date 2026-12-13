@@ -191,7 +191,6 @@ const initialize = (
     () => write({ type: "asset-settings-changed" }),
     () => write({ type: "agents-changed" }),
     (event) => write({ type: "chat-search-event", event }),
-    () => write({ type: "request-snapshot-settings-changed" }),
     () => write({ type: "session-imports-changed" })
   );
   services.backend?.sessions.generations.onChanged(generationChanged);

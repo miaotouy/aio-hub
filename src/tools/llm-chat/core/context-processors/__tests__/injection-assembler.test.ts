@@ -735,8 +735,7 @@ describe("automatic cache-friendly context", () => {
                 throw new Error("Expected text-only fixture");
               return { role, content };
             }),
-          }),
-          true
+          })
         );
       const left = await project(before);
       const right = await project(after);

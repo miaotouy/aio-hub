@@ -94,7 +94,7 @@
 | `src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts` | 工具调用循环结束后触发 `generateSessionTopic()`；当前调用只解构单次执行结果的 `response` | 可沿用完成时机，保留最终成功请求对应的复用信息 |
 | `src/tools/llm-chat/stores/session/sessionLifecycleManager.ts` | 集中检查自动命名条件，支持强制命名，负责结果持久化 | 连接新策略、自动更新与手动操作 |
 | `src/composables/useLlmRequest.ts` | 统一处理渠道解析、能力过滤、适配器调用与请求采集 | 实际路由、适配后上下文复用的关键边界 |
-| `src/tools/llm-chat/services/requestSnapshotRecorder.ts`、`types/requestSnapshot.ts` | 采集实际路由、输入摘要与 Usage；文本预览可选，依赖快照设置 | 可借鉴采集机制，业务复用需要独立的临时完整数据 |
+| `src/tools/llm-chat/services/requestSnapshotRecorder.ts`、`types/requestSnapshot.ts` | 采集实际路由、输入摘要与 Usage；正文预览可能因容量限制而精简 | 可借鉴采集机制，业务复用需要独立的临时完整数据 |
 | `src/types/llm-profiles.ts` | `ModelCapabilities` 尚无上下文缓存能力字段 | 需要设计与模型预设、编辑入口联动的能力表达 |
 | `packages/llm-core/src/providers/openai-compatible.ts` | `parseOpenAiUsage()` 当前读取 `prompt_tokens_details.cached_tokens` | 需核对并补充 DS 专有命中、未命中字段的归一化 |
 | `src/shared/chat/session.ts` | 索引有名称、收藏与收藏夹字段，尚无通用会话标签及标题来源字段 | 持续更新和标签需要独立的数据模型设计 |

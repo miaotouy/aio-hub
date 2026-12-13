@@ -70,14 +70,15 @@ export function singleNodeFixture(
     isAbortError,
     nodes: executionNodes,
     snapshots: {
-      loadSettings: async () => ({ enabled: false, saveTextPreview: false }),
-      prepare: async () => {
-        throw Error("Unexpected snapshot preparation");
+      prepare: async () => 1,
+      reportError(error) {
+        throw error;
       },
-      reportError() {},
-      createRecorder: () => {
-        throw Error("Unexpected snapshot capture");
-      },
+      createRecorder: () => ({
+        capture: () => ({ observer: {}, complete() {}, error() {} }),
+        supplement() {},
+        flush: async () => {},
+      }),
     },
     logger,
     ...ports,

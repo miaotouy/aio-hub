@@ -787,9 +787,6 @@ export class ChatSingleNodeRuntime {
             isAbortError: (error) => signal.aborted || isAbortError(error),
             nodes: executionNodes,
             snapshots: {
-              loadSettings: async () =>
-                (await this.backend.requestSnapshotSettings.read(signal))
-                  .config,
               prepare: (id) => this.backend.sessions.snapshots.prepare(id),
               reportError: (error) => logger.warn("保存请求诊断失败", error),
               createRecorder: (context) =>

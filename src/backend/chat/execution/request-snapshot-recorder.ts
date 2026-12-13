@@ -38,7 +38,6 @@ export interface SnapshotRecorderContext {
   toolDelivery?: ChatRequestAttemptSnapshot["toolDelivery"];
   presetConditionSkips?: ChatRequestAttemptSnapshot["presetConditionSkips"];
   assistantNodeIds: () => string[];
-  saveTextPreview: boolean;
   epoch: SnapshotEpoch;
 }
 export interface SnapshotRecorderPorts {
@@ -130,7 +129,6 @@ export function createPortableSnapshotRecorder(
           active = Promise.all([
             projectSnapshot(
               frozen,
-              context.saveTextPreview,
               route.providerType === "vcp" ||
                 (context.isVcpTextChannel === true &&
                   route.actualProfileId === context.logicalProfileId)

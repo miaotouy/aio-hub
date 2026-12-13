@@ -195,7 +195,6 @@ export class BackgroundRuntimeServices {
     publishAssetSettingsChanged?: () => void,
     publishAgentsChanged?: () => void,
     publishChatSearchEvent?: (event: ChatSearchEvent) => void,
-    publishRequestSnapshotSettingsChanged?: () => void,
     publishSessionsImported?: () => void
   ) {
     if (root) {
@@ -417,8 +416,6 @@ export class BackgroundRuntimeServices {
         importWorldbooks: this.worldbooks,
         agentPresetRoot: context?.agentPresetRoot,
         publishAgentsChanged,
-        publishRequestSnapshotSettingsChanged:
-          publishRequestSnapshotSettingsChanged,
         publishSessionsImported,
         readExportProfiles: async () =>
           (await this.configuration!.load()).profiles.map((profile) => ({
@@ -1532,7 +1529,6 @@ export class BackgroundRuntimeServices {
         request.method === "vcpAdminPanel.open" ||
         request.method.startsWith("assetDescriptionSettings.") ||
         request.method.startsWith("assetSettings.") ||
-        request.method.startsWith("snapshotSettings.") ||
         request.method.startsWith("approvalSettings.") ||
         request.method.startsWith("transcriptionSettings.") ||
         request.method.startsWith("distillerySettings.") ||

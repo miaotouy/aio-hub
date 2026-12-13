@@ -16,13 +16,6 @@ import type {
 const errorHandler = createModuleErrorHandler("llm-chat/request-snapshots");
 export const snapshotStorageError = ref("");
 export const snapshotRevision = ref(0);
-export {
-  snapshotSettings,
-  snapshotSettingsState,
-  loadSnapshotSettings,
-  saveSnapshotSettings,
-  reloadSnapshotSettings,
-} from "./request-snapshot-settings";
 function safeId(id: string) {
   if (!id || id.length > 180 || id.includes("..") || /[\\/:]/.test(id))
     throw new Error("会话标识无效");
@@ -63,10 +56,18 @@ async function changed(operation: Promise<unknown>) {
   snapshotRevision.value++;
 }
 export const requestSnapshots = {
-  history: async (id: string) =>
-    inNative()
-      ? backendSessionsClient.readSnapshotHistory(id)
-      : { attempts: await browserSnapshots.list(id), entries: [] },
+  history: async (id: string) => {
+    if (inNative()) return backendSessionsClient.readSnapshotHistory(id);
+    const attempts = await browserSnapshots.list(id);
+    return {
+      attempts,
+      entries: [],
+      detailBytes: attempts.reduce(
+        (sum, attempt) => sum + snapshotBytes(attempt),
+        0
+      ),
+    };
+  },
   prepare: (id: string): Promise<SnapshotEpoch> =>
     inNative()
       ? backendSessionsClient.prepareSnapshotCapture(id)

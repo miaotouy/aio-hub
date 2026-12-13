@@ -54,7 +54,6 @@ it.each([
         isVcpTextChannel,
         assistantNodeIds: () => [],
         sources: Promise.resolve([]),
-        saveTextPreview: false,
         epoch: 0,
       },
       { repository: { save, reserve: () => 1 }, reportError }
@@ -87,7 +86,7 @@ it.each([
     expect(part?.vcpPlaceholders).toEqual(
       expected ? ["{{TarSysPrompt}}"] : undefined
     );
-    expect(part?.textPreview).toBeUndefined();
+    expect(part?.textPreview).toBe("{{TarSysPrompt}}");
   }
 );
 it("persists backend request capture across repository restart and rejects completion after session deletion", async () => {
@@ -147,7 +146,6 @@ it("persists backend request capture across repository restart and rejects compl
           condition: "native_only",
         },
       ],
-      saveTextPreview: false,
       epoch: await snapshots.prepare("session"),
     },
     { repository: snapshots, reportError: (error) => errors.push(error) }

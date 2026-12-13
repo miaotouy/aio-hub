@@ -77,10 +77,8 @@ export function limitUtf8(text: string, bytes: number): string {
 }
 function preview(
   text: string,
-  enabled: boolean,
   isMessageText: boolean
 ): Pick<SnapshotContentPart, "textPreview" | "textState"> {
-  if (!enabled) return { textState: "omitted" };
   const projected = isMessageText ? text : redactSnapshotText(text);
   const truncated = utf8.encode(text).byteLength > 64 * 1024;
   return {
@@ -120,7 +118,6 @@ function readableProtocol(value: unknown): unknown {
 async function parts(
   value: unknown,
   keys: string[],
-  enabled: boolean,
   vcp = false
 ): Promise<SnapshotContentPart[]> {
   const items = Array.isArray(value) ? value : [value];
@@ -171,8 +168,8 @@ async function parts(
         ...(readable !== undefined
           ? {
               charLength: (text ?? stableJson(item)).length,
-              ...preview(readable, enabled, text !== undefined),
-              ...(text === undefined && stableJson(item) !== readable && enabled
+              ...preview(readable, text !== undefined),
+              ...(text === undefined && stableJson(item) !== readable
                 ? { textState: "redacted" as const }
                 : {}),
             }
@@ -181,11 +178,7 @@ async function parts(
     })
   );
 }
-export async function projectSnapshot(
-  wire: WireRequest,
-  enabled: boolean,
-  vcp = false
-) {
+export async function projectSnapshot(wire: WireRequest, vcp = false) {
   const body = wire.body?.kind === "json" ? object(wire.body.value) : {};
   const rawMessages = body.messages ?? body.contents ?? body.input;
   const values = Array.isArray(rawMessages)
@@ -199,23 +192,18 @@ export async function projectSnapshot(
       const item = object(value);
       const keys = wire.sourceMap?.messages[index] ?? [];
       const content = item.content ?? item.parts ?? value;
-      const result = await parts(content, keys, enabled, vcp);
+      const result = await parts(content, keys, vcp);
       // Hashes cover the entire item, including tool IDs, replay state and cache_control.
       if (item.reasoning_content !== undefined)
         result.push(
           ...(await parts(
             { type: "reasoning", thinking: item.reasoning_content },
-            keys,
-            enabled
+            keys
           ))
         );
       if (item.tool_calls !== undefined)
         result.push(
-          ...(await parts(
-            { type: "tool_use", calls: item.tool_calls },
-            keys,
-            enabled
-          ))
+          ...(await parts({ type: "tool_use", calls: item.tool_calls }, keys))
         );
       return {
         role: limitUtf8(
@@ -316,7 +304,6 @@ export async function projectSnapshot(
             parts: await parts(
               object(top).parts ?? top,
               wire.sourceMap?.system ?? [],
-              enabled,
               vcp
             ),
             sourceKeys: wire.sourceMap?.system ?? [],
@@ -339,8 +326,7 @@ export async function projectSnapshot(
 
 export function freezeSnapshotSources(
   messages: ProcessableMessage[],
-  macros: Map<string, MacroExecution[]> | undefined,
-  enabled: boolean
+  macros: Map<string, MacroExecution[]> | undefined
 ) {
   const sources: SnapshotSource[] = [];
   const counts = new Map<string, number>();
@@ -398,14 +384,7 @@ export function freezeSnapshotSources(
               argsHash: await snapshotHash(macro.args),
               outputLength: macro.output.length,
               outputHash: await snapshotHash(macro.output),
-              ...(enabled
-                ? {
-                    preview: limitUtf8(
-                      redactSnapshotText(macro.output),
-                      16 * 1024
-                    ),
-                  }
-                : {}),
+              preview: limitUtf8(redactSnapshotText(macro.output), 16 * 1024),
             };
           })
         );

@@ -79,7 +79,7 @@ function memoryIO() {
   };
 }
 describe("request projections and comparison", () => {
-  it("locates VCP placeholders in the sent protocol even with text previews disabled", async () => {
+  it("locates VCP placeholders in the sent protocol when a stored preview has been dropped", async () => {
     const projected = await projectSnapshot(
       wire({
         instructions: "{{AIOgugu}}",
@@ -96,9 +96,12 @@ describe("request projections and comparison", () => {
           },
         ],
       }),
-      false,
       true
     );
+    for (const part of projected.messages[1].parts) {
+      delete part.textPreview;
+      part.textState = "omitted";
+    }
     const current = snapshot("vcp", {
       ...projected,
       route: { ...snapshot().route, providerType: "vcp" },
@@ -113,20 +116,17 @@ describe("request projections and comparison", () => {
         ],
       },
     ]);
-    expect(current.messages[1].parts[0].textPreview).toBeUndefined();
     expect(
       snapshotVcpPlaceholders({ ...current, route: snapshot().route })
     ).toEqual(snapshotVcpPlaceholders(current));
     const ordinary = await projectSnapshot(
-      wire({ messages: [{ role: "system", content: "{{AIOgugu}}" }] }),
-      true
+      wire({ messages: [{ role: "system", content: "{{AIOgugu}}" }] })
     );
     expect(snapshotVcpPlaceholders(snapshot("ordinary", ordinary))).toEqual([]);
   });
   it("recognizes placeholders in older VCP snapshots and attributes changed bridge output", async () => {
     const oldProjection = await projectSnapshot(
-      wire({ messages: [{ role: "system", content: "{{TarSysPrompt}}" }] }),
-      true
+      wire({ messages: [{ role: "system", content: "{{TarSysPrompt}}" }] })
     );
     expect(
       snapshotVcpPlaceholders(
@@ -146,8 +146,7 @@ describe("request projections and comparison", () => {
           _vcpExpanded: true,
         },
       ],
-      undefined,
-      false
+      undefined
     );
     const sources = await frozen.sources;
     const current = snapshot("after", { inputHash: "changed", sources });
@@ -182,7 +181,7 @@ describe("request projections and comparison", () => {
         },
       ],
     };
-    const before = await projectSnapshot(wire(body), false);
+    const before = await projectSnapshot(wire(body));
     for (const message of [
       { ...body.messages[0], reasoning_content: "new" },
       {
@@ -193,14 +192,13 @@ describe("request projections and comparison", () => {
       },
     ]) {
       const after = await projectSnapshot(
-        wire({ ...body, messages: [message] }),
-        false
+        wire({ ...body, messages: [message] })
       );
       expect(after.inputHash).not.toBe(before.inputHash);
       expect(after.messages[0].wireHash).not.toBe(before.messages[0].wireHash);
     }
   });
-  it("keeps body hashes when text previews are disabled and covers media source changes", async () => {
+  it("hashes media changes and keeps text previews without retaining binary data", async () => {
     const make = (url: string) =>
       wire({
         messages: [
@@ -213,20 +211,14 @@ describe("request projections and comparison", () => {
           },
         ],
       });
-    const before = await projectSnapshot(
-      make("data:image/png;base64,AAAA"),
-      false
-    );
-    const after = await projectSnapshot(
-      make("data:image/png;base64,BBBB"),
-      false
-    );
+    const before = await projectSnapshot(make("data:image/png;base64,AAAA"));
+    const after = await projectSnapshot(make("data:image/png;base64,BBBB"));
     expect(after.inputHash).not.toBe(before.inputHash);
     expect(before.messages[0].parts[1]).toMatchObject({
-      textState: "omitted",
+      textState: "full",
+      textPreview: "private text",
       charLength: 12,
     });
-    expect(JSON.stringify(before)).not.toContain("private text");
     expect(JSON.stringify(before)).not.toContain("AAAA");
   });
   it("preserves message text verbatim and keeps long previews bounded", async () => {
@@ -240,8 +232,7 @@ describe("request projections and comparison", () => {
           { role: "user", content: text },
           { role: "assistant", content: protocolLikeText },
         ],
-      }),
-      true
+      })
     );
     expect(projected.messages[0].parts[0]).toMatchObject({
       textState: "full",
@@ -252,8 +243,7 @@ describe("request projections and comparison", () => {
       textPreview: protocolLikeText,
     });
     const long = await projectSnapshot(
-      wire({ messages: [{ role: "user", content: "汉".repeat(40000) }] }),
-      true
+      wire({ messages: [{ role: "user", content: "汉".repeat(40000) }] })
     );
     expect(long.messages[0].parts[0].textState).toBe("truncated");
     expect(
@@ -282,8 +272,7 @@ describe("request projections and comparison", () => {
             ],
           },
         ],
-      }),
-      true
+      })
     );
     const preview = projected.messages[0].parts.find(
       (part) => part.kind === "tool_use"
@@ -333,8 +322,7 @@ describe("request projections and comparison", () => {
             { name: "time", args: [], output: "two" },
           ],
         ],
-      ]),
-      false
+      ])
     );
     const sources = await frozen.sources;
     expect(sources[0].parentSourceKeys).toHaveLength(2);
@@ -363,12 +351,11 @@ describe("request projections and comparison", () => {
     const body = (messages: unknown[], system = "fixed") =>
       wire({ messages, system });
     const first = [{ role: "user", content: "one" }];
-    const a = snapshot("a", await projectSnapshot(body(first), true));
+    const a = snapshot("a", await projectSnapshot(body(first)));
     const b = snapshot(
       "b",
       await projectSnapshot(
-        body([...first, { role: "assistant", content: "two" }]),
-        true
+        body([...first, { role: "assistant", content: "two" }])
       )
     );
     expect(compareRequestSnapshots(a, b)).toMatchObject({
@@ -379,8 +366,7 @@ describe("request projections and comparison", () => {
     const c = snapshot(
       "c",
       await projectSnapshot(
-        body([...first, { role: "assistant", content: "two" }], "changed"),
-        true
+        body([...first, { role: "assistant", content: "two" }], "changed")
       )
     );
     expect(compareRequestSnapshots(a, c)).toMatchObject({
@@ -392,28 +378,22 @@ describe("request projections and comparison", () => {
     const a = snapshot(
       "a",
       await projectSnapshot(
-        wire({ messages: [{ role: "user", content: "prefix-old" }] }),
-        true
+        wire({ messages: [{ role: "user", content: "prefix-old" }] })
       )
     );
     const b = snapshot(
       "b",
       await projectSnapshot(
-        wire({ messages: [{ role: "user", content: "prefix-new" }] }),
-        true
+        wire({ messages: [{ role: "user", content: "prefix-new" }] })
       )
     );
     expect(compareRequestSnapshots(a, b)).toMatchObject({
       firstDiffIndex: 0,
       partDiff: { firstPart: 0, commonCharacters: 7, prefixQuality: "exact" },
     });
-    const hidden = snapshot(
-      "c",
-      await projectSnapshot(
-        wire({ messages: [{ role: "user", content: "prefix-new" }] }),
-        false
-      )
-    );
+    const hidden = structuredClone(b);
+    delete hidden.messages[0].parts[0].textPreview;
+    hidden.messages[0].parts[0].textState = "omitted";
     expect(compareRequestSnapshots(a, hidden).partDiff.prefixQuality).toBe(
       "unavailable"
     );

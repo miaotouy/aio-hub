@@ -638,7 +638,7 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 ## 7. 数据持久化
 
-请求记录的采集开关与文本预览设置由 Bun 的 `RequestSnapshotSettingsRepository` 保存；分析器使用版本化编辑投影，跨窗口更新保留未保存草稿，冲突时提供原命令重试和重新加载。正式模型执行从同一仓储读取已保存配置，设置文件随配置归档协调。详见 [`data-persistence.md`](./docs/architecture/data-persistence.md#4-请求记录与采集设置)。
+实际发送时，后台自动记录请求摘要和正文预览。分析器的「记录管理」展示当前会话的详细快照数量和占用空间，支持清空该会话的请求记录。详见 [请求记录与留存](./docs/architecture/data-persistence.md#4-请求记录与留存)。
 
 - **会话与收藏夹**：[SessionRepository](../../backend/chat/repository.ts) 将消息树、派生索引、收藏夹与回执保存在 `llm-chat/session-repository.sqlite`。旧索引和会话 JSON 用于迁移；窗口各自保留当前会话与阅读位置。外部编辑通过显式导出和重新加载进入仓储，详见[会话持久化](./docs/architecture/data-persistence.md)。
 - **智能体**：[AgentRepository](../../backend/agents/repository.ts) 保存 `agent-manager/repository/{agentId}.json`；`agents/{agentId}/agent.json` 供外部编辑。同目录下的头像与私有资源跟随角色。窗口提交带版本的草稿，生成和工具授权从后台读取保存态。

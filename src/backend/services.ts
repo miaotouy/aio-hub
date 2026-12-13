@@ -13,7 +13,6 @@ import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
-import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { createAgentManagementTool } from "./agents/agent-tool";
@@ -229,7 +228,6 @@ export interface BackendServicesOptions {
   >;
   agentPresetRoot?: string;
   publishAgentsChanged?: () => void;
-  publishRequestSnapshotSettingsChanged?: () => void;
   publishSessionsImported?: () => void;
   readExportProfiles?: () => Promise<
     import("../shared/chat/session-reading").ExportProfile[]
@@ -246,7 +244,6 @@ export class BackendServices {
   readonly assetDescriptionSettings: AssetDescriptionSettingsRepository;
   readonly assetDescriptions: AgentAssetDescriptions;
   readonly assetSettings: AssetManagerSettingsRepository;
-  readonly requestSnapshotSettings: RequestSnapshotSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
   private readonly toolApprovalPolicy: BackendToolApprovalPolicy;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
@@ -328,7 +325,6 @@ export class BackendServices {
       importWorldbooks,
       agentPresetRoot,
       publishAgentsChanged,
-      publishRequestSnapshotSettingsChanged,
       publishSessionsImported,
       readExportProfiles = async () => [],
       branchExportPorts,
@@ -336,10 +332,6 @@ export class BackendServices {
     this.listKnowledgeLibraries = listKnowledgeLibraries;
     this.knowledge = knowledge;
     this.subAgents = subAgents;
-    this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
-      root,
-      publishRequestSnapshotSettingsChanged
-    );
     this.assetSettings = new AssetManagerSettingsRepository(
       root,
       publishAssetSettingsChanged
@@ -647,11 +639,6 @@ export class BackendServices {
       (action, mode) =>
         this.assetDescriptionSettings.archiveScope(action, mode === "restore"),
       (paths) => this.assetDescriptionSettings.validateArchive(paths)
-    );
-    repositoryArchives.registerFileScope(
-      (action, mode) =>
-        this.requestSnapshotSettings.archiveScope(action, mode === "restore"),
-      (paths) => this.requestSnapshotSettings.validateArchive(paths)
     );
     repositoryArchives.registerFileScope(
       (action, mode) =>
@@ -1346,28 +1333,6 @@ export class BackendServices {
       }
     }
     if (
-      method === "snapshotSettings.read" ||
-      method === "snapshotSettings.save"
-    ) {
-      try {
-        if (method === "snapshotSettings.read") {
-          if (payload !== null)
-            throw new ToolRuntimeError(
-              "REQUEST_SNAPSHOT_SETTINGS_INVALID",
-              "请求记录设置查询无需参数"
-            );
-          return await this.requestSnapshotSettings.read();
-        }
-        return await this.requestSnapshotSettings.save(payload);
-      } catch (error) {
-        if (error instanceof ToolRuntimeError) throw error;
-        throw new ToolRuntimeError(
-          "REQUEST_SNAPSHOT_SETTINGS_FAILED",
-          "请求记录设置无法读取或保存，请检查磁盘空间和目录权限后重试"
-        );
-      }
-    }
-    if (
       [
         "assetSettings.read",
         "assetSettings.save",
@@ -1959,7 +1924,6 @@ export class BackendServices {
       () => this.vcpSettings.shutdown(),
       () => this.assetDescriptionSettings.shutdown(),
       () => this.assetSettings.shutdown(),
-      () => this.requestSnapshotSettings.shutdown(),
       () => this.approvalSettings.shutdown(),
       () => this.transcriptionSettings.shutdown(),
       () => this.distillerySettings.shutdown(),

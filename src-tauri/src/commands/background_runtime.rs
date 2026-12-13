@@ -182,7 +182,6 @@ enum WorkerFrame {
     VcpSettingsChanged {},
     TranscriptionSettingsChanged {},
     AssetSettingsChanged {},
-    RequestSnapshotSettingsChanged {},
     SessionImportsChanged {},
     SubAgentNavigationChanged {},
     DistillerySettingsChanged {},
@@ -578,9 +577,6 @@ async fn start_locked(
                 Ok(WorkerFrame::SubAgentNavigationChanged {}) => {
                     let _ = reader_app.emit("sub-agent-navigation://changed", ());
                 }
-                Ok(WorkerFrame::RequestSnapshotSettingsChanged {}) => {
-                    let _ = reader_app.emit("request-snapshot-settings://changed", ());
-                }
                 Ok(WorkerFrame::AssetSettingsChanged {}) => {
                     let _ = reader_app.emit("asset-settings://changed", ());
                 }
@@ -707,7 +703,6 @@ async fn start_locked(
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::TranscriptionSettingsChanged {}
                 | WorkerFrame::AssetSettingsChanged {}
-                | WorkerFrame::RequestSnapshotSettingsChanged {}
                 | WorkerFrame::SessionImportsChanged {}
                 | WorkerFrame::SubAgentNavigationChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
@@ -821,8 +816,6 @@ pub async fn background_runtime_call(
             | "transcription.hide"
             | "assetDescriptionSettings.read"
             | "assetDescriptionSettings.save"
-            | "snapshotSettings.read"
-            | "snapshotSettings.save"
             | "assetSettings.read"
             | "assetSettings.save"
             | "assetSettings.readView"

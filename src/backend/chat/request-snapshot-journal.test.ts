@@ -413,7 +413,11 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   });
   await owner.close();
   owner = new SessionRepository(root);
-  const { entries, attempts } = await owner.readSnapshotHistory("session");
+  const { entries, attempts, detailBytes } =
+    await owner.readSnapshotHistory("session");
+  expect(detailBytes).toBe(
+    attempts.reduce((sum, attempt) => sum + snapshotBytes(attempt), 0)
+  );
   expect(attempts).toHaveLength(SNAPSHOT_LIMITS.attempts);
   expect(entries).toHaveLength(SNAPSHOT_LIMITS.attempts + 5);
   expect(entries.find((e) => e.attemptId === "changed")).toMatchObject({
@@ -436,6 +440,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
     operationId: crypto.randomUUID(),
   });
   expect(await owner.readSnapshotHistory("copy")).toEqual({
+    detailBytes: 0,
     entries,
     attempts: [],
   });
@@ -448,6 +453,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
     operationId: crypto.randomUUID(),
   });
   expect(await owner.readSnapshotHistory("session")).toEqual({
+    detailBytes: 0,
     entries: [],
     attempts: [],
   });

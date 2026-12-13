@@ -119,7 +119,8 @@ export class ChatMaintenanceRuntime {
   private unsupportedTitleModels = new Set<string>();
   constructor(
     root: string,
-    private models: () => Pick<ChannelModelServices, "createScope"> | undefined
+    private models: () => Pick<ChannelModelServices, "createScope"> | undefined,
+    private publishCatalogChange?: () => void
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
@@ -239,6 +240,65 @@ export class ChatMaintenanceRuntime {
           () => {}
         ),
     };
+  }
+  private readonly automaticTitles = new Set<Promise<void>>();
+  private startAutomaticTitle(
+    sessions: SessionRepository,
+    index: ChatSessionIndex,
+    detail: ChatSessionDetail,
+    settings: ChatPipelineScope["settings"],
+    vcpWsUrl: string | undefined,
+    thinkTagNames: string[]
+  ) {
+    if (this.closing || this.namingSessions.has(index.id)) return;
+    // Generation cleanup aborts its model scope. Titles have their own lifetime.
+    const lifetime = new AbortController();
+    this.lifetimes.add(lifetime);
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      AbortSignal.timeout(120_000),
+    ]);
+    const scope = this.namingScope(
+      signal,
+      settings,
+      vcpWsUrl,
+      thinkTagNames,
+      {}
+    );
+    const originalName = index.name;
+    const task = scope.namer
+      .generateTopicName(
+        detail,
+        new Map([[index.id, { ...index }]]),
+        new Map([[index.id, detail]]),
+        async (named) => {
+          const latest = await sessions.get(index.id);
+          signal.throwIfAborted();
+          if (
+            !latest ||
+            latest.index.name !== originalName ||
+            latest.index.createdAt !== index.createdAt ||
+            !latest.detail.nodes[detail.activeLeafId!]
+          )
+            return;
+          await sessions.updateIndex({
+            id: index.id,
+            expectedRevision: latest.index.repositoryRevision!,
+            operationId: crypto.randomUUID(),
+            index: { ...latest.index, name: named.name },
+          });
+          this.publishCatalogChange?.();
+        }
+      )
+      .then(() => {})
+      .finally(async () => {
+        this.lifetimes.delete(lifetime);
+        await scope.closeModels();
+      });
+    this.automaticTitles.add(task);
+    void task
+      .finally(() => this.automaticTitles.delete(task))
+      .catch((error) => logger.warn("自动命名失败", error));
   }
   async nameSession(
     sessions: SessionRepository,
@@ -688,6 +748,21 @@ export class ChatMaintenanceRuntime {
             detail: ChatSessionDetail,
             targetLeafId?: string
           ) => compress(index, detail, true, undefined, targetLeafId),
+          autoName: (
+            sessions: SessionRepository,
+            index: ChatSessionIndex,
+            detail: ChatSessionDetail
+          ) => {
+            if (namer.shouldAutoName(detail, new Map([[index.id, index]])))
+              this.startAutomaticTitle(
+                sessions,
+                index,
+                { ...detail },
+                pipeline.settings,
+                pipeline.vcpWsUrl,
+                thinkTagNames
+              );
+          },
           shouldAutoName: (
             index: ChatSessionIndex,
             detail: ChatSessionDetail
@@ -893,6 +968,7 @@ export class ChatMaintenanceRuntime {
       await Promise.allSettled(
         [...this.heldCompressions.values()].map((task) => task.completion)
       );
+      await Promise.allSettled(this.automaticTitles);
       await Promise.allSettled(this.preparing);
       await Promise.allSettled([...this.scopes].map((dispose) => dispose()));
     })());

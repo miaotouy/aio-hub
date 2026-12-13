@@ -556,7 +556,8 @@ export class BackgroundRuntimeServices {
         );
         this.chatMaintenance = new ChatMaintenanceRuntime(
           root,
-          () => this.models
+          () => this.models,
+          publishSessionsImported
         );
         this.chatCompressions = new ChatCompressionRuntime(
           this.backend,

@@ -1308,6 +1308,49 @@ it("records the actual request and its text preview on production model turns", 
       .some((part) => part.textPreview?.includes("Saved history"))
   ).toBe(true);
 });
+it("releases the completed turn while its automatic title is still pending", async () => {
+  const sessions = runtime.backend!.sessions;
+  const saved = (await sessions.get("session"))!;
+  await sessions.updateIndex({
+    id: "session",
+    expectedRevision: saved.index.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+    index: { ...saved.index, name: "会话 1" },
+  });
+  const { owner, executor, pipeline } = await scope();
+  Object.assign(pipeline.settings.topicNaming, {
+    enabled: true,
+    autoTriggerThreshold: 1,
+    modelIdentifier: "profile:model",
+  });
+  owner.session.activeLeafId = owner.receipt.assistantNodeId;
+  const title = deferred<string>();
+  maintenanceReply = () => title.promise;
+  try {
+    const result = await executor.orchestrate({
+      session: owner.session,
+      assistantNode: owner.session.nodes.answer,
+      pathToUserNode: [owner.session.nodes.user],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: pipeline.agent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+    });
+    expect(result.status).toBe("complete");
+    expect(owner.snapshot.status).toBe("completed");
+    expect(runtime.backend!.chatSessions.resourceRuns("session")).toHaveLength(
+      0
+    );
+  } finally {
+    title.resolve('{"title":"Independent title"}');
+  }
+  await vi.waitFor(async () => {
+    expect((await sessions.get("session"))!.index.name).toBe(
+      "Independent title"
+    );
+  });
+});
 it("publishes generated titles through the generation owner without overwriting them at completion", async () => {
   const { owner, executor, pipeline } = await scope();
   pipeline.settings.topicNaming.modelIdentifier = "profile:model";

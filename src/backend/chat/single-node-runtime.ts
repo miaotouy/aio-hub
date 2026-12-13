@@ -841,6 +841,7 @@ export class ChatSingleNodeRuntime {
       if (params.session !== owner.session)
         fail("CHAT_GENERATION_BINDING_CONFLICT", "编排需要使用本次生成的会话");
       orchestrating = true;
+      let requestTitle = false;
       const tools = this.backend.chatTools.createScope(owner);
       try {
         const result = await runChatOrchestration(
@@ -906,17 +907,7 @@ export class ChatSingleNodeRuntime {
             },
             handleNodeError: response.handleNodeError,
             generateSessionTopic: () => {
-              const operation = maintenance.then(async (scope) => {
-                const index = currentIndex();
-                if (scope.shouldAutoName(index, owner.session)) {
-                  await scope.generateTopicName(index, owner.session);
-                  publishIndex(index);
-                }
-              });
-              background.add(operation);
-              void operation
-                .finally(() => background.delete(operation))
-                .catch((error) => logger.warn("自动命名失败", error));
+              requestTitle = true;
             },
             logger,
           }
@@ -937,6 +928,16 @@ export class ChatSingleNodeRuntime {
                 ? undefined
                 : String(result.error)
           );
+        if (requestTitle && owner.snapshot.status === "completed")
+          void maintenance
+            .then((scope) =>
+              scope.autoName(
+                this.backend.sessions,
+                currentIndex(),
+                owner.session
+              )
+            )
+            .catch((error) => logger.warn("自动命名失败", error));
         return result;
       } finally {
         orchestrating = false;

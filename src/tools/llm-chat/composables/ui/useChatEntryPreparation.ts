@@ -1,6 +1,7 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { chatCapabilities } from "@/composables/chatModels";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -43,11 +44,11 @@ export function useChatEntryPreparation() {
       getModelSelection(options.temporaryModel) || getModelSelection(agent);
 
     if (!selection) {
-      // 页面初始化只恢复已有配置；模型选择由发送动作触发。
+      // 页面初始化只恢复已有配置，显式操作才弹出模型选择。
       if (!options.promptForModel) return false;
       selection = await open({
         current: null,
-        initialCapabilities: { embedding: false, rerank: false },
+        initialCapabilities: chatCapabilities,
       });
       if (!selection) return false;
       if (agent) {

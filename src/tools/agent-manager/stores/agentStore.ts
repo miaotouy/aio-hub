@@ -30,6 +30,7 @@ import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { AGENTS_CHANGED_EVENT } from "@/shared/runtime/agents";
 import { AgentProjection, type AgentRepositoryUpdate } from "./agentProjection";
 import { copyAgentInBackground } from "../services/agentCopyClient";
+import { chatModels } from "@/composables/chatModels";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
 import { prepareAgentPreset } from "../services/prepareAgentPreset";
@@ -965,27 +966,17 @@ export const useAgentStore = defineStore("llmChatAgent", {
       if (this.agents.length) return;
       const { enabledProfiles } = useLlmProfiles();
 
-      if (enabledProfiles.value.length === 0) {
-        logger.warn("无法创建默认智能体：没有可用的 Profile");
-        return;
-      }
-
-      const selectedProfile = selection
-        ? enabledProfiles.value.find(
-            (profile) => profile.id === selection.profileId
+      const candidates = chatModels(enabledProfiles.value);
+      const chosen = selection
+        ? candidates.find(
+            ({ profile, model }) =>
+              profile.id === selection.profileId &&
+              model.id === selection.modelId
           )
-        : undefined;
-      const firstProfile = selectedProfile || enabledProfiles.value[0];
-
-      if (firstProfile.models.length === 0) {
-        logger.warn("无法创建默认智能体：Profile 没有可用模型");
-        return;
-      }
-
-      const selectedModel = selection
-        ? firstProfile.models.find((model) => model.id === selection.modelId)
-        : undefined;
-      const targetModelId = selectedModel?.id || firstProfile.models[0].id;
+        : candidates[0];
+      if (!chosen) return;
+      const { profile: firstProfile, model } = chosen;
+      const targetModelId = model.id;
 
       // 从模板获取默认智能体配置
       const template = createDefaultAgentTemplate();

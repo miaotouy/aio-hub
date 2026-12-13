@@ -106,6 +106,29 @@ describe("agentStore migration loading", () => {
     expect(store.agents).toHaveLength(0);
   });
 
+  it("skips empty channels and specialized models when preparing the first chat", async () => {
+    startup.profiles.push(
+      { id: "empty", models: [] },
+      {
+        id: "services",
+        models: [
+          { id: "index", capabilities: { embedding: true } },
+          { id: "rank", capabilities: { rerank: true } },
+          { id: "route", capabilities: { decision: true } },
+        ],
+      }
+    );
+    const store = useAgentStore();
+    vi.spyOn(store, "persistAgent").mockImplementation(() => {});
+    await store.createDefaultAgents();
+    expect(store.agents).toHaveLength(0);
+    startup.profiles.push({ id: "chat", models: [{ id: "assistant" }] });
+    await store.createDefaultAgents();
+    expect(store.defaultAgent).toMatchObject({
+      profileId: "chat",
+      modelId: "assistant",
+    });
+  });
   it("coalesces concurrent full loads", async () => {
     const store = useAgentStore();
 

@@ -8,6 +8,7 @@ export default {
   path: "/llm-chat",
   description:
     "树状分支对话工具，支持智能体管理、附件上传、多会话系统和上下文分析",
+  searchAliases: ["聊天", "AI 对话", "AI聊天"],
   category: ["AI 工具"],
   version: "5.6.0",
   manual: {

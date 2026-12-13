@@ -195,15 +195,23 @@ const filteredTools = computed(() => {
     return props.tools.filter((tool) =>
       belongsTo(tool, selectedCategory.value)
     );
+  const needle = search.replace(/\s/g, "");
+  const matches = (text?: string) =>
+    text?.toLowerCase().replace(/\s/g, "").includes(needle);
+  const rank = (tool: ToolConfig) =>
+    matches(tool.name)
+      ? 3
+      : tool.searchAliases?.some(matches)
+        ? 2
+        : matches(tool.description)
+          ? 1
+          : 0;
   return props.tools
-    .filter(
-      (tool) =>
-        tool.name.toLowerCase().includes(search) ||
-        tool.description?.toLowerCase().includes(search)
-    )
+    .filter(rank)
     .sort(
       (a, b) =>
-        Number(props.isToolPinned(b.path)) - Number(props.isToolPinned(a.path))
+        Number(props.isToolPinned(b.path)) -
+          Number(props.isToolPinned(a.path)) || rank(b) - rank(a)
     );
 });
 

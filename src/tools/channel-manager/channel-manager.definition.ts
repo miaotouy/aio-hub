@@ -8,6 +8,16 @@ export default {
   name: "渠道与模型",
   path: channelManagerPath,
   description: "管理模型渠道、云端 OCR 渠道和模型元数据规则",
+  searchAliases: [
+    "API Key",
+    "密钥",
+    "DeepSeek",
+    "Ollama",
+    "LM Studio",
+    "OpenAI",
+    "Gemini",
+    "本地模型",
+  ],
   category: ["AI 工具"],
   version: "1.0.0",
   manual: {

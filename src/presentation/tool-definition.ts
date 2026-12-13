@@ -7,6 +7,7 @@ export interface ToolPageMetadata {
   name: string;
   path: string;
   description?: string;
+  searchAliases?: string[];
   category?: string | string[];
   version: string;
   /** Defaults to main-only, matching the tool window policy. */

@@ -70,7 +70,10 @@ async function connect() {
   await services.call("vcpRuntime.connect", {});
   await until(state, (s) => s.endpoints.distributed === "connected");
 }
-async function manifests(secret = false) {
+async function manifests({
+  secret = false,
+  agentCallable,
+}: { secret?: boolean; agentCallable?: boolean } = {}) {
   await saved("distributed", { enableBridge: true });
   const p = services.call("vcpRuntime.refreshBridge", {});
   const request = await until<any>(
@@ -86,6 +89,7 @@ async function manifests(secret = false) {
           name: "Fixture",
           displayName: "Fixture",
           description: "fixture",
+          agentCallable,
           configSchema: {
             mode: { type: "string", default: "default" },
             ...(secret
@@ -282,7 +286,7 @@ it("registers remote services and settles async ACK/progress/result on the origi
   const catalog = await services.registry.describe();
   expect(catalog.find((t) => t.id === "vcp:Fixture")).toMatchObject({
     factoryId: "vcp-bridge",
-    methods: [{ name: "Run", distributedExposed: false }],
+    methods: [{ name: "Run", distributedExposed: false, agentCallable: true }],
   });
   const task = await services.tools.submitUser({
     operationId: crypto.randomUUID(),
@@ -626,7 +630,7 @@ it("reports safe connection errors without publishing the credential URL", async
 
 it("projects remote configuration fields and uses saved settings for later bridge calls without retiring an in-flight task", async () => {
   await connect();
-  await manifests(true);
+  await manifests({ secret: true });
   expect(JSON.stringify(services.registry.list())).not.toContain(
     "private-default"
   );
@@ -825,6 +829,17 @@ it("repairs corrupt resident files using a validated archive while keeping old r
   await services.call("repositories.importFiles", input);
   expect((await state()).messages).toEqual([]);
   expect((await services.startup.read()).tasks).toHaveLength(1);
+});
+
+it("keeps internal bridge methods usable by the backend only", async () => {
+  await connect();
+  await manifests({ agentCallable: false });
+  const prepare = (caller: "agent" | "user") =>
+    services.registry.prepare("vcp:Fixture", "Run", { text: "test" }, {}, caller);
+  expect(() => prepare("agent")).toThrow(
+    expect.objectContaining({ code: "METHOD_NOT_ALLOWED" })
+  );
+  expect(() => prepare("user")).not.toThrow();
 });
 
 it("preserves method bindings and applies the declared command only on the wire", async () => {

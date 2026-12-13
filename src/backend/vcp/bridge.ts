@@ -131,6 +131,8 @@ export class VcpBridge {
         typeof item.name !== "string" ||
         !isToolId("vcp:" + item.name) ||
         ids.has(item.name) ||
+        (item.agentCallable !== undefined &&
+          typeof item.agentCallable !== "boolean") ||
         !item.capabilities ||
         typeof item.capabilities !== "object" ||
         Array.isArray(item.capabilities) ||
@@ -325,7 +327,9 @@ export class VcpBridge {
                   description: c.description,
                   parameters: parseVcpParameters(c),
                   returnType: "Promise<any>",
-                  agentCallable: true,
+                  // 旧版上下文桥的清单缺少 agentCallable，仍按内部服务处理。
+                  agentCallable:
+                    m.agentCallable !== false && m.name !== "AIOContextBridge",
                   distributedExposed: false,
                   ...(c.example ? { example: c.example } : {}),
                 },

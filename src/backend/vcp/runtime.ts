@@ -131,6 +131,8 @@ export class VcpRuntime {
   readonly history: VcpHistory;
   readonly bridge: VcpBridge;
   private sockets = new Map<VcpEndpoint, Slot>();
+  // Retain only the negotiated peer URL across a socket gap, never a retired grant.
+  private callbackPeer?: string;
   private agentCallbacks = new Map<
     string,
     {
@@ -176,6 +178,7 @@ export class VcpRuntime {
       } finally {
         if (restoring) {
           this.config = undefined;
+          this.callbackPeer = undefined;
           this.state.generation = randomUUID();
           this.state.error = "";
           this.changed();
@@ -252,21 +255,26 @@ export class VcpRuntime {
   ) {
     const slot = this.sockets.get("distributed"),
       node = slot?.callbackNodeId;
+    const base = slot?.callbackBase ?? this.callbackPeer;
+    if (signal.aborted || !base) return;
+    const request = new URL(url);
+    const endpoint = request.origin + request.pathname;
     if (
-      signal.aborted ||
+      endpoint !== `${base}/v1/chat/completions` &&
+      endpoint !== `${base}/v1/chatvcp/completions`
+    )
+      return;
+    if (
       !slot?.live ||
       slot.socket.readyState !== 1 ||
       !node ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(node)
-    )
+    ) {
+      // During reconnect a bare chat would be routed by IP to another instance.
+      if (base === this.callbackPeer)
+        return { header: "local-only", dispose() {} };
       return;
-    const request = new URL(url);
-    const endpoint = request.origin + request.pathname;
-    if (
-      endpoint !== `${slot.callbackBase}/v1/chat/completions` &&
-      endpoint !== `${slot.callbackBase}/v1/chatvcp/completions`
-    )
-      return;
+    }
     const token = randomUUID();
     this.agentCallbacks.set(token, {
       slot,
@@ -818,12 +826,14 @@ export class VcpRuntime {
         slot.nodeId = id.slice(0, 4096);
         this.state.distributed.nodeId = slot.nodeId;
       }
-      if (
-        value.type === "connection_ack" &&
-        data.capabilities?.aioAgentCallback === true &&
-        typeof data.serverId === "string"
-      )
-        slot.callbackNodeId = data.serverId;
+      if (value.type === "connection_ack") {
+        slot.callbackNodeId =
+          data.capabilities?.aioAgentCallback === true &&
+          typeof data.serverId === "string"
+            ? data.serverId
+            : undefined;
+        this.callbackPeer = slot.callbackNodeId ? slot.callbackBase : undefined;
+      }
       if (value.type === "register_tools_ack") this.confirmTools();
       this.changed();
     } else if (value.type === "execute_tool") {

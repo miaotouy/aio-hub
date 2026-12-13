@@ -1173,6 +1173,19 @@ it("authorizes callbacks against the originating Agent and the saved node exposu
       status: "error",
       error: expect.stringContaining("授权已失效"),
     });
+    socket().end();
+    await until(state, (s) => s.endpoints.distributed === "disconnected");
+    expect(
+      services.vcpRuntime.bindAgentCallback(url, caller(reader), lifetime.signal)
+        ?.header
+    ).toBe("local-only");
+    expect(
+      services.vcpRuntime.bindAgentCallback(
+        "https://other.invalid/v1/chat/completions",
+        caller(reader),
+        lifetime.signal
+      )
+    ).toBeUndefined();
   } finally {
     lifetime.abort();
   }

@@ -119,6 +119,7 @@ export const vcpMemorySource: AgentPresetSource = {
 };
 export const vcpAgentContribution: AgentModuleContribution = {
   moduleId: VCP_MODULE_ID,
+  exchange: { fields: { memory: "portable", environment: "portable" } },
   sources: [vcpMemorySource, vcpEnvironmentSource],
   processors: [VCP_MEMORY_PROCESSOR],
   validateConfig(value) {

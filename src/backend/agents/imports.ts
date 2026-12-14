@@ -31,6 +31,9 @@ import {
 } from "../../shared/runtime/agent-assets";
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
+import { readAgentSchemaVersion } from "../../shared/agents/agent-schema";
+import { clearExchangeMetadata } from "../../shared/agents/exchange-policy";
+import { importModuleConfig } from "../../shared/agents/module-contributions";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
 import { normalizeWorldbook } from "../../shared/worldbooks/import";
 import type { STWorldbook } from "../../shared/worldbook/types";
@@ -111,7 +114,12 @@ function validateEntries(entries: unknown, source?: unknown) {
         invalid("请选择当前版本的智能体后重新导入");
       targets.add(e.target.id);
     }
+    const inherit =
+      (e.config as Partial<ChatAgent>).subAgentConfig?.modelBindingMode ===
+      "inherit_caller";
     for (const key of ["name", "profileId", "modelId"] as const) {
+      if (inherit && key !== "name" && (e[key] === "" || e[key] === undefined))
+        continue;
       if (
         (e.mode === "create" || e.mode === "update" || e[key] !== undefined) &&
         (typeof e[key] !== "string" || !e[key]!.trim() || e[key]!.length > 512)
@@ -152,6 +160,8 @@ function importedModelBinding(
   // Inherited sub-agents intentionally carry empty bindings.
   const inherited =
     config.subAgentConfig?.modelBindingMode === "inherit_caller";
+  if (inherited && !entry.modelId && !config.modelId)
+    return { profileId: "", modelId: "" };
   const supplied = (value: string | undefined) =>
     !inherited && typeof value === "string" && !value.trim()
       ? undefined
@@ -167,7 +177,9 @@ interface Plan {
   entry: AgentImportEntry;
   id: string;
   current: ChatAgent | null;
+  // Restore only the incoming slots, never an unrelated file belonging to the target.
   config: Partial<ChatAgent>;
+  document: ChatAgent;
   books: { name: string; content: STWorldbook }[];
   start: number;
   size: number;
@@ -199,16 +211,19 @@ export class AgentImports {
       const id = current?.id ?? "agent-" + randomUUID();
       const config = json(entry.config) as Partial<ChatAgent> &
         Record<string, unknown>;
+      readAgentSchemaVersion(config);
+      clearExchangeMetadata(config);
+      if (config.moduleConfig)
+        config.moduleConfig = importModuleConfig(
+          config.moduleConfig,
+          current?.moduleConfig
+        );
       for (const key of [
         "id",
         "repositoryRevision",
         "createdAt",
         "lastUsedAt",
         "customId",
-        "finalProfileId",
-        "finalModelId",
-        "newName",
-        "overwriteExisting",
         "knowledgeConfig",
         "knowledgeSettings",
         "knowledgeBaseConfig",
@@ -244,22 +259,31 @@ export class AgentImports {
           "世界书服务暂未就绪，请稍后重试"
         );
       const size = entry.files.reduce((n, file) => n + file.size, 0);
-      // Admission freezes all configuration transformations before the first filesystem side effect.
-      validateAgentDocument(
-        sanitizeImportedAgent(
-          entry.mode === "merge"
-            ? mergeAgentUpgrade(current!, config, [])
-            : {
-                ...config,
-                id,
-                name,
-                ...importedModelBinding(entry, config, current),
-                createdAt: current?.createdAt ?? new Date().toISOString(),
-              }
-        ),
-        id
-      );
-      result.push({ entry, id, current, config, books, start, size });
+      // Apply defaults and group policy once, before publishing any resources.
+      const raw =
+        entry.mode === "update"
+          ? { ...current, ...sanitizeImportedAgent(config) }
+          : config;
+      const draft =
+        entry.mode === "merge"
+          ? mergeAgentUpgrade(current!, config)
+          : {
+              ...raw,
+              id,
+              name:
+                entry.mode === "update"
+                  ? current!.name
+                  : (entry.name ?? config.name ?? current?.name ?? name),
+              ...importedModelBinding(entry, config, current),
+              createdAt: current?.createdAt ?? new Date().toISOString(),
+              ...(current?.lastUsedAt
+                ? { lastUsedAt: current.lastUsedAt }
+                : {}),
+              category: importedCategory(config.category),
+              worldbookIds: [],
+            };
+      const document = validateAgentDocument(sanitizeImportedAgent(draft), id);
+      result.push({ entry, id, current, config, document, books, start, size });
       start += size;
     }
     return result;
@@ -331,14 +355,14 @@ export class AgentImports {
             context
           );
           directory = restored.directory;
-          const config = applyAgentResourceChanges(
-            plan.config,
+          const agent = applyAgentResourceChanges(
+            plan.document,
             restored.changes
           );
-          if (current)
+          if (current && plan.config.assets)
             await this.assets.relinkImportedAssets(
               current,
-              config.assets,
+              agent.assets,
               restored,
               context.signal
             );
@@ -348,37 +372,9 @@ export class AgentImports {
             : { ids: [], created: [] };
           createdBooks = books.created;
           context.signal.throwIfAborted();
-          let agent: ChatAgent;
-          if (entry.mode === "merge")
-            agent = sanitizeImportedAgent(
-              mergeAgentUpgrade(current!, config, books.ids)
-            );
-          else {
-            const raw =
-              entry.mode === "update"
-                ? { ...current, ...sanitizeImportedAgent(config) }
-                : config;
-            agent = sanitizeImportedAgent({
-              ...raw,
-              id,
-              name:
-                entry.mode === "update"
-                  ? current!.name
-                  : (entry.name ?? config.name ?? current?.name ?? name),
-              ...importedModelBinding(entry, config, current),
-              createdAt: current?.createdAt ?? new Date().toISOString(),
-              ...(current?.lastUsedAt
-                ? { lastUsedAt: current.lastUsedAt }
-                : {}),
-              category: importedCategory(config.category),
-              worldbookIds:
-                entry.mode === "overwrite"
-                  ? [...new Set([...(config.worldbookIds ?? []), ...books.ids])]
-                  : books.ids.length
-                    ? books.ids
-                    : config.worldbookIds,
-            });
-          }
+          agent.worldbookIds = [
+            ...new Set([...(agent.worldbookIds ?? []), ...books.ids]),
+          ];
           // Repository CAS and external-editor checks remain the durable acceptance boundary.
           const receipt = await this.agents.save({
             operationId: randomUUID(),

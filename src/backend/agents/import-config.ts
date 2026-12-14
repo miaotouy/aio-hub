@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { upgradeFields } from "../../shared/agents/exchange-policy";
 import { mergeAgentModuleConfig } from "../../shared/agents/module-contributions";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
@@ -98,37 +99,37 @@ export function importedCategory(value: unknown): AgentCategory | undefined {
 }
 export function mergeAgentUpgrade(
   current: ChatAgent,
-  input: Partial<ChatAgent>,
-  worldbookIds: string[]
+  input: Partial<ChatAgent>
 ): ChatAgent {
-  return {
+  const merged: ChatAgent = {
     ...current,
     moduleConfig: mergeAgentModuleConfig(
       current.moduleConfig,
       input.moduleConfig
     ),
-    presetMessages: input.presetMessages ?? current.presetMessages,
-    presetSources:
-      input.presetSources ??
-      (input.presetMessages == null ? current.presetSources : []),
     parameters: { ...current.parameters, ...input.parameters },
-    llmThinkRules: input.llmThinkRules ?? current.llmThinkRules,
-    richTextStyleOptions:
-      input.richTextStyleOptions ?? current.richTextStyleOptions,
-    regexConfig: input.regexConfig ?? current.regexConfig,
-    interactionConfig: input.interactionConfig ?? current.interactionConfig,
-    virtualTimeConfig: input.virtualTimeConfig ?? current.virtualTimeConfig,
-    worldbookIds: [
-      ...new Set([
-        ...(current.worldbookIds ?? []),
-        ...(input.worldbookIds ?? []),
-        ...worldbookIds,
-      ]),
-    ],
-    agentVersion: input.agentVersion ?? current.agentVersion,
-    worldbookSettings: input.worldbookSettings ?? current.worldbookSettings,
-    assetGroups: input.assetGroups ?? current.assetGroups,
-    assets: input.assets ?? current.assets,
     tags: [...new Set([...(current.tags ?? []), ...(input.tags ?? [])])],
   };
+  for (const key of upgradeFields)
+    if (input[key] != null) Object.assign(merged, { [key]: input[key] });
+  if (input.presetMessages !== undefined) {
+    merged.presetMessages = input.presetMessages;
+    merged.presetGroups = input.presetGroups ?? [];
+    merged.presetSources = input.presetSources ?? [];
+    merged.displayPresetCount = input.displayPresetCount;
+  }
+  if (input.greetings !== undefined) {
+    merged.greetings = input.greetings;
+    merged.defaultGreetingId = input.greetings?.some(
+      (g) => g.id === input.defaultGreetingId
+    )
+      ? input.defaultGreetingId
+      : undefined;
+  }
+  if (input.assets !== undefined) {
+    merged.assets = input.assets;
+    merged.assetGroups = input.assetGroups ?? [];
+  } else if (input.assetGroups !== undefined)
+    merged.assetGroups = input.assetGroups;
+  return merged;
 }

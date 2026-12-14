@@ -152,11 +152,12 @@ it("accepts the guide's documented YAML through the real import preflight", asyn
   ).toBe(true);
 });
 it("submits captured raw configuration, package bytes and the explicit overwrite baseline to one backend batch", async () => {
-  mocks.agents.push({ id: "target", name: "Imported", repositoryRevision: 7 });
+  mocks.agents.push({ id: "another", name: "Imported", repositoryRevision: 9 });
   const files = { "assets/avatar.png": new Uint8Array([1]).buffer };
   const source = {
     ...resolved(),
     overwriteExisting: true,
+    target: { id: "target", revision: 7 },
     icon: "avatar.png",
     presetMessages: [{ id: "p", content: "<char> {{USER}}" }],
   };
@@ -356,3 +357,120 @@ it("preflights an ordered export and rejects unsupported required features", asy
     )
   ).rejects.toThrow("尚未支持的功能");
 });
+
+// Exercise the same package writer and reader. Two independent fixtures can agree on the wrong layout.
+it.each([
+  ["zip", false],
+  ["png", true],
+  ["folder", false],
+] as const)(
+  "reads back all roles, distinct same-name files and books from %s (folders: %s)",
+  async (exportType, separateFolders) => {
+    const { AgentExports } = await import("@/backend/agents/exports");
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const os = await import("node:os");
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "aio-package-"));
+    const root = path.join(home, "data");
+    const destination = path.join(home, "pair." + exportType);
+    const ids = ["Alpha", "Beta"];
+    const asset = "assets/import-a/assets/import-b/assets/avatar.png";
+    const service = new AgentExports(
+      root,
+      {
+        get: async (id) => ({
+          id,
+          name: id,
+          repositoryRevision: 1,
+          modelId: "m",
+          profileId: "p",
+          createdAt: "2026-12-14",
+          parameters: {},
+          presetMessages: [],
+          icon: "avatar.png",
+          assets: [
+            { id: "photo", type: "image", path: asset, filename: "avatar.png" },
+          ],
+          worldbookIds: ["book"],
+        }),
+      },
+      async () => [{ entries: {}, metadata: { name: "Shared" } }],
+      home
+    ).tool();
+    try {
+      for (const id of ids) {
+        const base = path.join(root, "agent-manager/agents", id);
+        await fs.mkdir(path.dirname(path.join(base, asset)), {
+          recursive: true,
+        });
+        await fs.writeFile(path.join(base, "avatar.png"), id + "-icon");
+        await fs.writeFile(path.join(base, asset), id + "-photo");
+      }
+      await service.methods[0].invoke(
+        {
+          agents: ids.map((id) => ({ id, expectedRevision: 1 })),
+          includeAssets: true,
+          includeWorldbooks: true,
+          destination,
+          exportType: exportType === "png" ? "zip" : exportType,
+          separateFolders,
+          format: "yaml",
+        },
+        {
+          signal: new AbortController().signal,
+          reportProgress: vi.fn(),
+        } as unknown as import("@/backend/tools/types").ToolCallContext
+      );
+      const readPackage = async () => {
+        const bytes = await fs.readFile(destination);
+        const data =
+          exportType === "png"
+            ? embedAgentBundle(
+                Buffer.from(
+                  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "base64"
+                ),
+                bytes
+              )
+            : bytes;
+        return new File([new Uint8Array(data)], path.basename(destination));
+      };
+      const members = new Map<string, () => Promise<ArrayBuffer>>();
+      if (exportType === "folder")
+        for (const file of await fs.readdir(destination, { recursive: true })) {
+          const full = path.join(destination, file);
+          if ((await fs.stat(full)).isFile())
+            members.set(
+              file.replace(/\\/g, "/"),
+              async () => new Uint8Array(await fs.readFile(full)).buffer
+            );
+        }
+      const result = await preflightImportAgents(
+        exportType === "folder"
+          ? { name: "pair", members }
+          : await readPackage(),
+        { existingAgentNames: [], availableModelIds: ["m"] }
+      );
+      expect(result.agents.map((a) => a.name).sort()).toEqual(ids);
+      for (const agent of result.agents) {
+        const key = agent.id!;
+        const files = result.assets[key];
+        expect(Buffer.from(files[agent.icon!]).toString()).toBe(
+          agent.name + "-icon"
+        );
+        expect(agent.assets![0].path).toBe("assets/avatar.png");
+        expect(Buffer.from(files[agent.assets![0].path]).toString()).toBe(
+          agent.name + "-photo"
+        );
+        expect(result.bundledWorldbooks?.[key]).toMatchObject([
+          { name: "Shared", content: { entries: {} } },
+        ]);
+        expect(agent.bundledWorldbooks).toBeUndefined();
+      }
+    } finally {
+      await service.dispose?.();
+      if (path.basename(home).startsWith("aio-package-"))
+        await fs.rm(home, { recursive: true, force: true });
+    }
+  }
+);

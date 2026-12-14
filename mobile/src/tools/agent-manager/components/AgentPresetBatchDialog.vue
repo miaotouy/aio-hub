@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { presetMessageText } from "@shared/shared/chat/preset-content";
 import { computed, ref, watch } from "vue";
-import { materializePresetMessage } from "@aiohub/agent-preset-core";
 import { useI18n } from "@/i18n";
 import type { PresetMessage, PresetMessageGroup } from "../types/agent";
 
@@ -38,7 +38,7 @@ watch(
 
 function messagePreview(message: PresetMessage): string {
   try {
-    return materializePresetMessage(message).content || t("空内容");
+    return presetMessageText(message) || t("空内容");
   } catch {
     return t("组合内容无效");
   }

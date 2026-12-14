@@ -5,12 +5,14 @@
 ## 一份基础配置
 
 ```yaml
-type: AIO_Agent_Ordered_Export
-version: 1
+type: AIO_Agent_Package
+packageFormatVersion: 1
 requiredFeatures:
   - ordered-message-content-v1
 agents:
   - name: 阅读助手
+    agentSchemaVersion: 5
+    agentVersion: "1.0"
     displayName: 阅读助手
     description: 帮助整理阅读笔记与问题
     icon: 📖
@@ -57,7 +59,11 @@ agents:
     displayPresetCount: 0
 ```
 
-文件外层使用 `type: AIO_Agent_Ordered_Export`、`version: 1`、有序消息能力声明和 `agents` 数组。每个数组元素是一份智能体配置。`modelId` 留空时在导入确认界面选择可用模型。
+外层 `packageFormatVersion` 标记整个包的格式。`agents` 里的每个角色都有自己的 `agentSchemaVersion`，用于读取和迁移配置。手写配置时沿用示例里的这两个数字。发布角色更新时，只改作者版本 `agentVersion`，例如 `"1.1"`，也可以省略它。
+
+旧版导出包可直接导入。分享给旧版桌面客户端时，在导出窗口勾选「兼容旧版桌面端」，正文和思考会分别合并为一段。
+
+`modelId` 留空时在导入确认界面选择可用模型。
 
 `name` 用于智能体身份和相关宏，`displayName` 用于界面显示。`parameters` 存放模型参数，具体可用选项随所选模型变化。模型输出预算应结合模型能力和任务调整。
 

@@ -63,7 +63,7 @@ function buildAioPngBundle(): Uint8Array {
     compressed: true,
     data: bytesToBase64(zip),
   });
-  return buildPng([["aiob", bundle]]);
+  return buildPng([["aiob", btoa(bundle)]]);
 }
 
 describe("useAgentImporter", () => {
@@ -96,7 +96,9 @@ describe("useAgentImporter", () => {
       tags: ["guide"],
     });
     expect(
-      result.agents[0].presetMessages?.map((message) => message.content)
+      result.agents[0].presetMessages?.flatMap((message) =>
+        message.content.map((part) => part.text)
+      )
     ).toEqual(
       expect.arrayContaining([
         expect.stringContaining("A careful guide."),
@@ -152,15 +154,72 @@ describe("useAgentImporter", () => {
     expect(result.agents[0].name).toBe("AIO Agent");
   });
 
-  it("explains how to re-export ordered desktop presets for mobile", async () => {
+  it("reads the shared package version separately from the agent schema and author version", async () => {
     const { parseFile } = useAgentImporter();
+    const role = {
+      name: "test",
+      agentSchemaVersion: 5,
+      agentVersion: "v9.3",
+      presetMessages: [],
+    };
+    const payload = {
+      type: "AIO_Agent_Package",
+      packageFormatVersion: 1,
+      agents: [role],
+    };
+    const parse = () =>
+      parseFile(new File([JSON.stringify(payload)], "new.agent.json"));
+    expect((await parse()).agents[0]).toMatchObject(role);
+    role.agentSchemaVersion = 99;
+    await expect(parse()).rejects.toThrow("角色的结构版本");
+  });
+
+  it("reads desktop ordered presets and rejects incompatible or ambiguous content", async () => {
+    const { parseFile } = useAgentImporter();
+    const content = [
+      { id: "a", type: "text", text: "first " },
+      { id: "b", type: "reasoning", text: "thought" },
+      { id: "c", type: "text", text: " last" },
+    ];
     const payload = {
       ...aioExport,
       type: "AIO_Agent_Ordered_Export",
       requiredFeatures: ["ordered-message-content-v1"],
+      agents: [{ name: "test", presetMessages: [{ id: "m", content }] }],
     };
-    const file = new File([JSON.stringify(payload)], "ordered.agent.json");
-    await expect(parseFile(file)).rejects.toThrow("兼容旧版和移动端");
+    const parse = () =>
+      parseFile(new File([JSON.stringify(payload)], "ordered.agent.json"));
+    expect((await parse()).agents[0].presetMessages?.[0].content).toEqual(
+      content
+    );
+    payload.requiredFeatures.push("future-v2");
+    await expect(parse()).rejects.toThrow("尚未支持的功能");
+    payload.requiredFeatures.pop();
+    content[2].id = "a";
+    await expect(parse()).rejects.toThrow("预设内容");
+  });
+
+  it("upgrades legacy reasoning and body once, retaining other metadata", async () => {
+    const { parseFile } = useAgentImporter();
+    const message = {
+      content: "reply",
+      metadata: { reasoningContent: "thought", custom: 7 },
+    };
+    const payload = {
+      ...aioExport,
+      agents: [{ name: "test", presetMessages: [message] }],
+    };
+    const file = new File([JSON.stringify(payload)], "legacy.agent.json");
+    const result = await parseFile(file);
+    expect(result.agents[0].presetMessages?.[0]).toMatchObject({
+      content: [
+        { type: "reasoning", text: "thought" },
+        { type: "text", text: "reply" },
+      ],
+    });
+    expect(result.agents[0].presetMessages?.[0].metadata).toEqual({
+      custom: 7,
+    });
   });
 
   it("preserves assetGroups and AgentAsset.group from an AIO export", async () => {
@@ -260,7 +319,7 @@ describe("useAgentImporter", () => {
     expect(result.warnings.join(" ")).toContain("资源文件");
   });
 
-  it("prefers the ST character card when a PNG has both chara and aiob chunks", async () => {
+  it("prefers the AIO bundle over a stale Tavern card in the cover image", async () => {
     const { parseFile } = useAgentImporter();
     const stCard = btoa(
       JSON.stringify({
@@ -287,8 +346,8 @@ describe("useAgentImporter", () => {
       new File([bytes], "both.png", { type: "image/png" })
     );
 
-    expect(result.source).toBe("silly-tavern");
-    expect(result.agents[0].name).toBe("ST First");
+    expect(result.source).toBe("aio");
+    expect(result.agents[0].name).toBe("AIO Agent");
   });
 
   it("extracts the embedded character_book and regex_scripts from an ST card", async () => {

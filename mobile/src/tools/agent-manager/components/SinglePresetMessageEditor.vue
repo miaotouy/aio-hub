@@ -4,8 +4,9 @@ import {
   DYNAMIC_MESSAGE_ANCHORS,
   assertPresetComposition,
   createPresetPart,
-  flattenPresetMessage,
 } from "@aiohub/agent-preset-core";
+import { getMessageText } from "@shared/shared/chat/message-parts";
+import { flattenPresetMessage } from "@shared/shared/chat/preset-content";
 import PresetCompositionEditor from "./PresetCompositionEditor.vue";
 import { ChevronDown, ChevronLeft } from "lucide-vue-next";
 import { useI18n } from "@/i18n";
@@ -35,7 +36,7 @@ function createEmptyMessage(): PresetMessage {
     childrenIds: [],
     role: "system",
     status: "complete",
-    content: "",
+    content: [],
     timestamp: new Date().toISOString(),
     isEnabled: true,
   };
@@ -46,6 +47,7 @@ watch(
   ([open, message]) => {
     if (!open) return;
     form.value = JSON.parse(JSON.stringify(message || createEmptyMessage()));
+    ensurePlainBody();
     baseline.value = JSON.stringify(form.value);
     advancedOpen.value = false;
     modelOpen.value = false;
@@ -108,6 +110,14 @@ function updatePatterns(
 }
 
 const converting = ref(false);
+const hasReasoning = computed(() =>
+  form.value.content.some((part) => part.type === "reasoning")
+);
+
+function ensurePlainBody() {
+  if (!form.value.presetComposition && !form.value.content.length)
+    form.value.content = [{ id: "text", type: "text", text: "" }];
+}
 
 async function changeBodyMode(mode: "plain" | "composition") {
   if (
@@ -116,12 +126,13 @@ async function changeBodyMode(mode: "plain" | "composition") {
   )
     return;
   if (mode === "composition") {
+    if (hasReasoning.value) return;
     form.value.presetComposition = {
       version: 1,
       separator: "",
-      parts: [createPresetPart(form.value.content)],
+      parts: [createPresetPart(getMessageText(form.value))],
     };
-    form.value.content = "";
+    form.value.content = [];
     delete form.value.presetContributingParts;
     return;
   }
@@ -133,7 +144,10 @@ async function changeBodyMode(mode: "plain" | "composition") {
       confirmButtonText: t("转换"),
       cancelButtonText: t("取消"),
     });
-    if (confirmed) form.value = flattenPresetMessage(form.value);
+    if (confirmed) {
+      form.value = flattenPresetMessage(form.value);
+      ensurePlainBody();
+    }
   } catch (error) {
     customMessage((error as Error).message, "error");
   } finally {
@@ -157,12 +171,16 @@ function save(): void {
   if (form.value.presetComposition) {
     try {
       assertPresetComposition(form.value.presetComposition);
-      form.value.content = "";
+      form.value.content = [];
     } catch (error) {
       customMessage((error as Error).message, "error");
       return;
     }
-  } else if (!form.value.content.trim()) {
+  } else if (
+    !form.value.content.some((part) => part.text.trim()) &&
+    !form.value.presetAttachments?.length &&
+    (!form.value.type || form.value.type === "message")
+  ) {
     customMessage(t("消息内容不能为空"), "warning");
     return;
   }
@@ -233,25 +251,33 @@ function save(): void {
               type="button"
               :class="{ active: !!form.presetComposition }"
               :aria-pressed="!!form.presetComposition"
-              :disabled="converting"
+              :disabled="converting || hasReasoning"
               @click="changeBodyMode('composition')"
             >
               {{ t("组合编排") }}
             </button>
           </div>
+          <span v-if="hasReasoning">{{ t("思考分段提示") }}</span>
         </div>
         <PresetCompositionEditor
           v-if="form.presetComposition"
           v-model="form.presetComposition"
         />
-        <label v-else class="field content-field">
-          <span>{{ t("内容") }}</span>
-          <textarea
-            v-model="form.content"
-            rows="14"
-            :placeholder="t('内容占位')"
-          />
-        </label>
+        <template v-else>
+          <label
+            v-for="part in form.content"
+            :key="part.id"
+            class="field"
+            :class="{ 'content-field': form.content.length === 1 }"
+          >
+            <span>{{ part.type === "reasoning" ? t("思考") : t("正文") }}</span>
+            <textarea
+              v-model="part.text"
+              :rows="form.content.length === 1 ? 14 : 4"
+              :placeholder="t('内容占位')"
+            />
+          </label>
+        </template>
 
         <section class="advanced">
           <button type="button" @click="advancedOpen = !advancedOpen">

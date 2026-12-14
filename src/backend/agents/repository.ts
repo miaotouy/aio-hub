@@ -14,7 +14,10 @@ import {
   relativeApplicationPath,
   writeAtomic,
 } from "../../background-runtime/host/application-files";
-import { normalizeMessageNodeContent } from "../../shared/chat/content";
+import {
+  AgentExchangeError,
+  migrateAgentSchema,
+} from "../../shared/agents/agent-schema";
 import { migrateSkillAgentConfig } from "../../shared/skills/agent-access";
 import { migrateDistilleryAgentConfig } from "../../shared/web-distillery/agent-migration";
 import { migrateAgent } from "../../shared/agents/migration";
@@ -102,8 +105,10 @@ function document(value: unknown, id: string): ChatAgent {
   )
     fail("INVALID_AGENT", "智能体详情尚未完整加载，请保留草稿并重新加载");
   try {
-    agent.presetMessages?.forEach(normalizeMessageNodeContent);
-  } catch {
+    migrateAgentSchema(agent);
+  } catch (error) {
+    if (error instanceof AgentExchangeError)
+      fail("UNSUPPORTED_AGENT_SCHEMA", error.message);
     fail("INVALID_AGENT", "智能体包含无效的预设消息内容，请修正后重试");
   }
   delete agent.repositoryRevision;
@@ -183,7 +188,12 @@ export class AgentRepository {
       if (record.document) document(record.document, id);
       else if (record.document !== null) throw new Error();
       return record;
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof AgentRepositoryError &&
+        error.code === "UNSUPPORTED_AGENT_SCHEMA"
+      )
+        throw error;
       return fail(
         "AGENT_RECORD_CORRUPT",
         "智能体仓储文件损坏，原文件已保留，请检查备份"

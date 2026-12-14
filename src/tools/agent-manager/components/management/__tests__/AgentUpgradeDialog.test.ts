@@ -255,3 +255,54 @@ it("imports a pathless dropped YAML file through the real DropZone without a pat
     wrapper.unmount();
   }
 });
+
+it("requires a source choice and submits that role with its own resources and books", async () => {
+  mocks.preflight.mockResolvedValueOnce({
+    agents: [
+      { id: "a", name: "A" },
+      { id: "b", name: "B" },
+    ],
+    assets: { a: {}, b: { "avatar.png": new Uint8Array([2]).buffer } },
+    bundledWorldbooks: { b: [{ name: "B lore", content: { entries: {} } }] },
+  });
+  const wrapper = mount(AgentUpgradeDialog, {
+    props: { visible: true, agent: current as any },
+    global: {
+      stubs: {
+        ...stubs,
+        ElSelect: {
+          props: ["modelValue"],
+          emits: ["update:modelValue"],
+          template: `<select data-source-picker @change="$emit('update:modelValue',Number($event.target.value))"><slot /></select>`,
+        },
+        ElOption: {
+          props: ["value", "label"],
+          template: `<option :value="value">{{label}}</option>`,
+        },
+      },
+      directives: { loading: {} },
+    },
+  });
+  try {
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "选择文件")!
+      .trigger("click");
+    await flushPromises();
+    const confirm = wrapper.get("footer button:last-child");
+    expect(confirm.attributes("disabled")).toBeDefined();
+    await wrapper.get('select[data-source-picker]').setValue("1");
+    await confirm.trigger("click");
+    await flushPromises();
+    expect(mocks.submit.mock.calls[0][0]).toMatchObject([
+      {
+        config: { name: "B" },
+        assets: { "avatar.png": expect.any(ArrayBuffer) },
+        worldbooks: [{ name: "B lore" }],
+        target: { id: "target", revision: 4 },
+      },
+    ]);
+  } finally {
+    wrapper.unmount();
+  }
+});

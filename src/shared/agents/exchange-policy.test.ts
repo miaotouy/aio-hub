@@ -1,0 +1,100 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { expect, it, vi } from "vitest";
+import { assertAgentExchange } from "./exchange-format";
+import { createAgentPackage, portableAgent } from "./exchange-policy";
+import { importModuleConfig } from "./module-contributions";
+import {
+  agentResourceReferences,
+  applyAgentResourceChanges,
+} from "./resource-references";
+import type { ChatAgent } from "./types";
+
+// Stand in for a future module without registering a product feature.
+vi.mock("../vcp/agent-contribution", () => ({
+  vcpAgentContribution: {
+    moduleId: "voice",
+    exchange: {
+      fields: {
+        provider: "local",
+        speed: "portable",
+        audio: "resource",
+        enabled: "portable",
+      },
+      defaults: { speed: 1 },
+      merge: "patch",
+    },
+  },
+}));
+
+it("shares module content and rewrites declared files while keeping the target device binding", () => {
+  const source = {
+    name: "Voice",
+    id: "source",
+    profileId: "source-profile",
+    modelId: "m",
+    createdAt: "2026-12-14",
+    moduleConfig: {
+      voice: {
+        provider: "source-device",
+        enabled: false,
+        audio: "assets/a.wav",
+      },
+      future: { note: "assets/note.txt" },
+    },
+  } satisfies ChatAgent;
+  const shared = portableAgent(source);
+  expect(shared.moduleConfig).toEqual({
+    voice: { enabled: false, audio: "assets/a.wav" },
+    future: { note: "assets/note.txt" },
+  });
+  const refs = agentResourceReferences(shared);
+  expect(refs.map((ref) => ref.value)).toEqual(["assets/a.wav"]);
+  const patched = applyAgentResourceChanges(shared, [
+    {
+      slot: refs[0].slot,
+      expected: refs[0].value,
+      value: "assets/import-1/assets/a.wav",
+    },
+  ]);
+  const imported = importModuleConfig(patched.moduleConfig!, {
+    voice: { provider: "target-device", enabled: true },
+  });
+  expect(imported.voice).toEqual({
+    provider: "target-device",
+    enabled: false,
+    speed: 1,
+    audio: "assets/import-1/assets/a.wav",
+  });
+  expect(source.moduleConfig.voice.provider).toBe("source-device");
+});
+
+it("checks the package header and every role schema independently before import", () => {
+  const bundle = createAgentPackage(
+    portableAgent({
+      id: "hero",
+      name: "Demo",
+      modelId: "m",
+      profileId: "p",
+      createdAt: "2026-12-14",
+      agentVersion: "20.1",
+    })
+  );
+  expect(() => assertAgentExchange(bundle)).not.toThrow();
+  const agent = bundle.agents[0];
+  expect(() =>
+    assertAgentExchange({ ...bundle, packageFormatVersion: 999 })
+  ).toThrow("导出包版本");
+  expect(() =>
+    assertAgentExchange({
+      ...bundle,
+      agents: [agent, { ...agent, agentSchemaVersion: 999 }],
+    })
+  ).toThrow("角色的结构版本");
+  expect(() =>
+    assertAgentExchange({ ...bundle, agents: [{ ...agent, version: 2 }] })
+  ).toThrow("版本字段冲突");
+  expect(() => assertAgentExchange({ ...bundle, version: 1 })).toThrow(
+    "版本字段"
+  );
+});

@@ -1,8 +1,20 @@
-import { ORDERED_AGENT_EXPORT } from "../../../../../src/shared/agents/exchange-format";
 import {
-  importPresetMessage,
-  normalizePresetGroupState,
-} from "@aiohub/agent-preset-core";
+  AGENT_SCHEMA_VERSION,
+  migrateAgentSchema,
+} from "@shared/shared/agents/agent-schema";
+import { decodePngCardChunks } from "@shared/shared/agents/png-metadata";
+import {
+  agentConfigPaths,
+  agentPackagePaths,
+} from "@shared/shared/agents/package-paths";
+import {
+  assertAgentExchange,
+  clearExchangeMetadata,
+  isAgentExportType,
+} from "@shared/shared/agents/exchange-format";
+import { textMessageParts } from "@shared/shared/chat/message-parts";
+import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
+import { normalizePresetMessages } from "../presetMessages";
 import { unzipSync, type Unzipped } from "fflate";
 import { load as loadYaml } from "js-yaml";
 import { v4 as uuidv4 } from "uuid";
@@ -43,6 +55,8 @@ export interface ImportedBinaryAsset {
 
 /** 从导入包提取出、待落盘的 Agent 头像（按 agentIndex 关联）。 */
 export interface ImportedAgentAvatar {
+  current: boolean;
+  inHistory: boolean;
   agentIndex: number;
   /** 建议落盘文件名，如 "avatar.png" */
   filename: string;
@@ -62,9 +76,9 @@ export interface AgentImportResult {
   source: "aio" | "silly-tavern";
   /** 不可表达语义 / 未消费资源的汇总提示，由调用方透出给用户 */
   warnings: string[];
-  /** ST 卡内嵌世界书（含 V2 data.character_book 与 V3 extensions.character_book） */
+  /** 角色卡和角色包中的世界书，按来源文件共享。 */
   importedWorldbooks?: ImportedWorldbookSource[];
-  /** 包内提取出的 Agent 头像，由调用方落盘并回写 agent.icon */
+  /** 仅在写入成功后回填 icon 和 avatarHistory。 */
   agentAvatars?: ImportedAgentAvatar[];
   /** 包内提取出的 Agent 私有资产，由调用方落盘并回写 agent.assets */
   privateAssets?: ImportedAgentPrivateAssets[];
@@ -78,6 +92,7 @@ interface BundleResourceSink {
   importedWorldbooks: ImportedWorldbookSource[];
   /** 已被成功消费的包内条目（normalized 路径），用于避免误告警 */
   consumed: Set<string>;
+  byBookPath: Map<string, ImportedWorldbookSource>;
 }
 
 function isRecord(value: unknown): value is UnknownRecord {
@@ -99,7 +114,7 @@ function createMessage(
     childrenIds: [],
     role: "system",
     status: "complete",
-    content,
+    content: textMessageParts(content),
     name,
     isEnabled: true,
     timestamp: new Date().toISOString(),
@@ -123,32 +138,6 @@ function convertMacros(text: string): string {
     .replace(/\{\{world\}\}/gi, "{{world}}");
 }
 
-function normalizePresetMessages(value: unknown): PresetMessage[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(isRecord).map((message) =>
-    importPresetMessage({
-      ...message,
-      id: readString(message, "id") || crypto.randomUUID(),
-      parentId: typeof message.parentId === "string" ? message.parentId : null,
-      childrenIds: Array.isArray(message.childrenIds)
-        ? message.childrenIds
-        : [],
-      role: ["system", "user", "assistant"].includes(
-        readString(message, "role")
-      )
-        ? (readString(message, "role") as PresetMessage["role"])
-        : "system",
-      status: ["generating", "complete", "error"].includes(
-        readString(message, "status")
-      )
-        ? (readString(message, "status") as PresetMessage["status"])
-        : "complete",
-      content: readString(message, "content"),
-      timestamp: readString(message, "timestamp") || new Date().toISOString(),
-    } as PresetMessage)
-  ) as PresetMessage[];
-}
-
 function normalizeAioAgent(value: unknown): ImportedAgentDraft | null {
   if (!isRecord(value)) return null;
   const name = readString(value, "name");
@@ -169,40 +158,33 @@ function normalizeAioAgent(value: unknown): ImportedAgentDraft | null {
     normalized.presetMessages ?? [],
     normalized.presetGroups
   );
+  migrateAgentSchema(normalized);
   delete normalized.id;
+  delete normalized.repositoryRevision;
+  delete normalized.userProfileId;
+  delete normalized.quickActionSetIds;
+  if (!Array.isArray(normalized.avatarHistory)) delete normalized.avatarHistory;
   delete normalized.createdAt;
   delete normalized.lastUsedAt;
   return normalized;
 }
 
-/** 校验包内存在指定相对路径条目（兼容配置文件位于子目录的场景）。 */
-function bundleHasEntry(entries: Set<string>, fileName: string): boolean {
-  const normalized = normalizeEntryPath(fileName);
-  for (const name of entries) {
-    if (name === normalized || name.endsWith(`/${normalized}`)) return true;
-  }
-  return false;
+interface PackageBooks {
+  layout: ReturnType<typeof agentPackagePaths>;
+  refs: Map<string, number[]>;
 }
 
-/**
- * 消费 AIO Agent 导出中的 bundledWorldbooks：
- * - content 内嵌（桌面 embedWorldbooks=true 导出）：内容为桌面世界书 JSON
- *   （STWorldbook，entries 为字典），转进 importedWorldbooks 通道由调用方
- *   落库并回写 worldbookIds；
- * - fileName 外链（embedWorldbooks=false，包内 worldbooks/ 目录）：包内文件
- *   已由 extractBundleResources 解析落库，这里仅校验包内文件存在，避免双份落库。
- * 无法解析的项进 warnings，不静默丢失；处理后从 draft 删除该字段，避免残留写进落库数据。
- */
 function postProcessAioAgent(
   draft: ImportedAgentDraft,
   agentIndex: number,
   importedWorldbooks: ImportedWorldbookSource[],
   warnings: string[],
-  bundleEntries?: Set<string>
+  bundleEntries?: PackageBooks
 ): void {
   const record = draft as UnknownRecord;
   const bundled = record.bundledWorldbooks;
-  delete record.bundledWorldbooks;
+  clearExchangeMetadata(record);
+  if (!bundleEntries) delete draft.avatarHistory;
   if (!Array.isArray(bundled)) return;
 
   bundled.forEach((item, index) => {
@@ -228,8 +210,11 @@ function postProcessAioAgent(
       return;
     }
     const fileName = readString(item, "fileName");
-    if (fileName && bundleEntries && bundleHasEntry(bundleEntries, fileName)) {
-      // 包内 worldbooks/ 文件由 extractBundleResources 统一解析落库，不重复转换
+    const member = fileName && bundleEntries?.layout.book(fileName);
+    if (member && bundleEntries) {
+      const indexes = bundleEntries.refs.get(member) ?? [];
+      if (!indexes.includes(agentIndex)) indexes.push(agentIndex);
+      bundleEntries.refs.set(member, indexes);
       return;
     }
     warnings.push(
@@ -553,7 +538,7 @@ ${content}`
 
   const extensions = isRecord(data.extensions) ? data.extensions : undefined;
   return {
-    version: 2,
+    agentSchemaVersion: AGENT_SCHEMA_VERSION,
     name,
     displayName: name,
     description:
@@ -635,21 +620,6 @@ function postProcessSillyTavernDraft(
     }
     delete extensionConfig.regexScripts;
   }
-}
-
-function decodeBase64Json(value: string): unknown {
-  const raw = value.trim();
-  if (raw.startsWith("{") || raw.startsWith("[")) return JSON.parse(raw);
-  const encoded = raw
-    .replace(/^data:[^,]+,/, "")
-    .replace(/\s+/g, "")
-    .replace(/-/g, "+")
-    .replace(/_/g, "/");
-  const padded = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=");
-  const bytes = Uint8Array.from(atob(padded), (character) =>
-    character.charCodeAt(0)
-  );
-  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 function base64ToBytes(base64: string): Uint8Array {
@@ -739,8 +709,7 @@ async function extractPngTextChunks(
 }
 
 /** 包内可被消费的配置文件（与桌面端 agentImportService 的匹配规则一致） */
-const AGENT_CONFIG_JSON = /\.agent\.json$/;
-const AGENT_CONFIG_YAML = /\.agent\.(yaml|yml)$/;
+const AGENT_CONFIG_YAML = /\.agent\.(yaml|yml)$/i;
 
 /** 包内世界书文件名匹配（JSON / YAML）。 */
 const WORLD_BOOK_FILE = /\.(json|ya?ml)$/i;
@@ -755,6 +724,7 @@ const ASSET_MIME_TYPES: Record<string, string> = {
   bmp: "image/bmp",
   svg: "image/svg+xml",
   avif: "image/avif",
+  ico: "image/x-icon",
   mp3: "audio/mpeg",
   wav: "audio/wav",
   ogg: "audio/ogg",
@@ -781,54 +751,9 @@ function basenameOf(path: string): string {
   return separator >= 0 ? normalized.slice(separator + 1) : normalized;
 }
 
-/** 返回带结尾 `/` 的目录前缀，配置在包根时为空串。 */
-function dirnameOf(path: string): string {
-  const normalized = normalizeEntryPath(path);
-  const separator = normalized.lastIndexOf("/");
-  return separator >= 0 ? normalized.slice(0, separator + 1) : "";
-}
-
 function guessMimeType(path: string): string | undefined {
   const extension = basenameOf(path).split(".").pop()?.toLowerCase();
   return extension ? ASSET_MIME_TYPES[extension] : undefined;
-}
-
-/** 按包内路径优先返回全部配置文件（JSON 优先，与单配置旧行为一致）。 */
-function findConfigEntries(
-  entries: Map<string, Uint8Array>
-): Array<{ name: string; data: Uint8Array }> {
-  const result: Array<{ name: string; data: Uint8Array }> = [];
-  for (const [name, data] of entries) {
-    if (data.length === 0) continue;
-    if (AGENT_CONFIG_JSON.test(name)) result.push({ name, data });
-  }
-  for (const [name, data] of entries) {
-    if (data.length === 0) continue;
-    if (AGENT_CONFIG_YAML.test(name)) result.push({ name, data });
-  }
-  return result;
-}
-
-/** 递归收集配置对象中引用的私有资产路径（`assets/...`）。 */
-function collectAssetReferences(
-  value: unknown,
-  output: Set<string>,
-  depth = 0
-): void {
-  if (depth > 8 || value === null || value === undefined) return;
-  if (typeof value === "string") {
-    const normalized = normalizeEntryPath(value);
-    if (/(^|\/)assets\//.test(normalized)) output.add(normalized);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectAssetReferences(item, output, depth + 1);
-    return;
-  }
-  if (isRecord(value)) {
-    for (const item of Object.values(value))
-      collectAssetReferences(item, output, depth + 1);
-  }
 }
 
 /** 解析包内世界书文件为 ST 源结构，失败返回 null。 */
@@ -854,16 +779,17 @@ function parseWorldbookEntry(
  */
 function extractBundleResources(
   entries: Map<string, Uint8Array>,
-  configName: string,
+  books: PackageBooks,
+  allowLooseBooks: boolean,
   drafts: ImportedAgentDraft[],
   agentIndexes: number[],
   warnings: string[],
   sink: BundleResourceSink
 ): void {
   if (drafts.length === 0) return;
-  const baseDir = dirnameOf(configName);
+  const { privateBase: baseDir, bookBase } = books.layout;
   const assetsPrefix = `${baseDir}assets/`;
-  const worldbooksPrefix = `${baseDir}worldbooks/`;
+  const worldbooksPrefix = `${bookBase}worldbooks/`;
 
   const assets: Array<ImportedBinaryAsset & { bundlePath: string }> = [];
   for (const [name, data] of entries) {
@@ -877,49 +803,28 @@ function extractBundleResources(
       size: data.length,
       mimeType: guessMimeType(relativePath),
     });
-    sink.consumed.add(name);
   }
 
-  // 单配置多 agent 时按配置内的资产引用精确归属；无引用则整目录归属首个 Agent，
-  // 目录内未被任何 agent 引用的资产兜底归属首个 Agent，确保不丢文件。
-  const matchedByAgent: Array<
-    Array<ImportedBinaryAsset & { bundlePath: string }>
-  > = drafts.map(() => []);
-  const claimed = new Set<string>();
-  drafts.forEach((draft, index) => {
-    const references = new Set<string>();
-    collectAssetReferences(draft, references);
-    const referenceList = [...references];
-    for (const asset of assets) {
-      const filename = basenameOf(asset.bundlePath);
-      const isReferenced =
-        references.has(asset.path) ||
-        references.has(asset.bundlePath) ||
-        references.has(filename) ||
-        referenceList.some((reference) => reference.endsWith(`/${filename}`));
-      if (isReferenced) {
-        matchedByAgent[index].push(asset);
-        claimed.add(asset.path);
-      }
+  // Only a single owner may inherit loose files. Multi-agent configs share exact references.
+  const matchedByAgent = drafts.map((draft) => {
+    if (drafts.length === 1) return assets;
+    const refs = new Set<string>();
+    for (const asset of draft.assets ?? []) {
+      if (!isRecord(asset)) continue;
+      for (const field of ["path", "thumbnailPath"])
+        if (typeof asset[field] === "string")
+          refs.add(normalizeEntryPath(asset[field] as string));
     }
-    if (matchedByAgent[index].length === 0) {
-      for (const asset of assets) {
-        if (claimed.has(asset.path)) continue;
-        matchedByAgent[index].push(asset);
-        claimed.add(asset.path);
-      }
-    }
+    return assets.filter(
+      (asset) => refs.has(asset.path) || refs.has(asset.bundlePath)
+    );
   });
-  if (drafts.length > 0) {
-    for (const asset of assets) {
-      if (!claimed.has(asset.path)) matchedByAgent[0].push(asset);
-    }
-  }
 
   matchedByAgent.forEach((list, index) => {
     if (list.length === 0) return;
     const deduped = new Map<string, ImportedBinaryAsset>();
     for (const asset of list) {
+      sink.consumed.add(asset.bundlePath);
       if (deduped.has(asset.path)) continue;
       deduped.set(asset.path, {
         path: asset.path,
@@ -934,37 +839,55 @@ function extractBundleResources(
     });
   });
 
-  // 头像：icon 指向的包内文件（通常在配置目录或包根，也可能在 assets/ 下）
+  // Publish only resolved files. A current avatar may also occur in history.
   drafts.forEach((draft, index) => {
-    const icon = typeof draft.icon === "string" ? draft.icon.trim() : "";
-    if (!icon || /^(https?:|data:|blob:)/i.test(icon)) return;
-    const candidates = [
-      normalizeEntryPath(`${baseDir}${icon}`),
-      normalizeEntryPath(icon),
-      normalizeEntryPath(`${assetsPrefix}${icon}`),
-    ];
-    for (const candidate of candidates) {
-      const data = entries.get(candidate);
-      if (data && data.length > 0 && !candidate.endsWith("/")) {
-        sink.agentAvatars.push({
-          agentIndex: agentIndexes[index],
-          filename: basenameOf(candidate),
-          bytes: data,
-          size: data.length,
-          mimeType: guessMimeType(candidate),
-        });
-        sink.consumed.add(candidate);
-        break;
-      }
+    const history = draft.avatarHistory ?? [];
+    delete draft.avatarHistory;
+    const byMember = new Map<string, ImportedAgentAvatar>();
+    for (const [position, ref] of [draft.icon, ...history].entries()) {
+      if (
+        typeof ref !== "string" ||
+        !ref.trim() ||
+        /^(?:[a-z][\w+.-]*:|[\\/])/i.test(ref)
+      )
+        continue;
+      const member = books.layout.resource(normalizeEntryPath(ref.trim()));
+      if (!member) continue;
+      const data = entries.get(member);
+      const mimeType = guessMimeType(member);
+      if (!data?.length || !mimeType?.startsWith("image/")) continue;
+      const avatar = byMember.get(member) ?? {
+        agentIndex: agentIndexes[index],
+        filename: basenameOf(member),
+        bytes: data,
+        size: data.length,
+        mimeType,
+        current: false,
+        inHistory: false,
+      };
+      if (position === 0) avatar.current = true;
+      else avatar.inHistory = true;
+      byMember.set(member, avatar);
+      sink.consumed.add(member);
     }
+    sink.agentAvatars.push(...byMember.values());
   });
 
   // 世界书：解析为 ST 源结构，交给调用方落库
   for (const [name, data] of entries) {
     if (name.endsWith("/") || data.length === 0) continue;
-    if (!name.startsWith(worldbooksPrefix) || !WORLD_BOOK_FILE.test(name))
-      continue;
+    const targets =
+      books.refs.get(name)?.map((i) => agentIndexes[i]) ??
+      (allowLooseBooks && !books.refs.size && name.startsWith(worldbooksPrefix)
+        ? agentIndexes
+        : []);
+    if (!targets.length || !WORLD_BOOK_FILE.test(name)) continue;
     sink.consumed.add(name);
+    const shared = sink.byBookPath.get(name);
+    if (shared) {
+      shared.agentIndexes.push(...targets);
+      continue;
+    }
     const book = parseWorldbookEntry(name, data);
     if (!book) {
       warnings.push(`世界书文件 ${basenameOf(name)} 解析失败，已跳过。`);
@@ -976,11 +899,9 @@ function extractBundleResources(
       (metadata ? readString(metadata, "name") : "") ||
       readString(book, "name") ||
       fallbackName;
-    sink.importedWorldbooks.push({
-      book,
-      name: bookName,
-      agentIndexes: [...agentIndexes],
-    });
+    const source = { book, name: bookName, agentIndexes: [...targets] };
+    sink.byBookPath.set(name, source);
+    sink.importedWorldbooks.push(source);
   }
 }
 
@@ -1009,7 +930,7 @@ function parseAgentBundle(zipBytes: Uint8Array): AgentImportResult {
     normalizedEntries.set(normalizeEntryPath(rawName), data);
   }
 
-  const configEntries = findConfigEntries(normalizedEntries);
+  const configEntries = agentConfigPaths(normalizedEntries.keys());
   if (configEntries.length === 0) {
     throw new Error("Unsupported agent file");
   }
@@ -1022,15 +943,21 @@ function parseAgentBundle(zipBytes: Uint8Array): AgentImportResult {
     privateAssets: [],
     importedWorldbooks,
     consumed: new Set<string>(),
+    byBookPath: new Map(),
   };
   let source: AgentImportResult["source"] = "aio";
 
   for (const config of configEntries) {
-    const payload = parseConfigBytes(config.name, config.data);
-    const parsed = parseImportPayload(
-      payload,
-      new Set(normalizedEntries.keys())
-    );
+    const payload = parseConfigBytes(config, normalizedEntries.get(config)!);
+    const books: PackageBooks = {
+      layout: agentPackagePaths(
+        config,
+        configEntries.length,
+        normalizedEntries
+      ),
+      refs: new Map(),
+    };
+    const parsed = parseImportPayload(payload, books);
     source = parsed.source;
     const offset = agents.length;
     agents.push(...parsed.agents);
@@ -1041,11 +968,12 @@ function parseAgentBundle(zipBytes: Uint8Array): AgentImportResult {
         agentIndexes: worldbook.agentIndexes.map((index) => index + offset),
       });
     }
-    sink.consumed.add(config.name);
+    sink.consumed.add(config);
     const agentIndexes = parsed.agents.map((_, index) => offset + index);
     extractBundleResources(
       normalizedEntries,
-      config.name,
+      books,
+      configEntries.length === 1 || !!books.layout.bookBase,
       parsed.agents,
       agentIndexes,
       warnings,
@@ -1078,7 +1006,7 @@ function parseAgentBundle(zipBytes: Uint8Array): AgentImportResult {
 
 function parseImportPayload(
   payload: unknown,
-  bundleEntries?: Set<string>
+  bundleEntries?: PackageBooks
 ): AgentImportResult {
   const warnings: string[] = [];
   const importedWorldbooks: ImportedWorldbookSource[] = [];
@@ -1095,13 +1023,12 @@ function parseImportPayload(
   }
   if (!isRecord(payload)) throw new Error("Unsupported agent file");
 
-  if (payload.type === ORDERED_AGENT_EXPORT) {
-    throw new Error(
-      "此文件含有序消息。请先在桌面端打开，选择「兼容旧版和移动端」重新导出。"
-    );
+  const isAioExport = isAgentExportType(payload.type);
+  let candidates: unknown[] = [payload];
+  if (isAioExport) {
+    assertAgentExchange(payload);
+    candidates = payload.agents;
   }
-  const isAioExport =
-    payload.type === "AIO_Agent_Export" && Array.isArray(payload.agents);
 
   // VCP Chat 的 config.json 顶层恰有 name 时会命中下方单对象兜底被误当
   // AIO Agent 导入；按桌面 isVcpChatConfig 特征识别后跳过并明确提示。
@@ -1115,10 +1042,6 @@ function parseImportPayload(
     };
   }
 
-  const candidates =
-    payload.type === "AIO_Agent_Export" && Array.isArray(payload.agents)
-      ? payload.agents
-      : [payload];
   const agents = candidates
     .map(normalizeAioAgent)
     .filter((agent): agent is ImportedAgentDraft => agent !== null);
@@ -1141,6 +1064,21 @@ function parseImportPayload(
   };
 }
 
+/** Resolve all books once, then bind each local ID to every declared owner. */
+export async function importAgentWorldbooks(
+  result: AgentImportResult,
+  save: (source: ImportedWorldbookSource) => Promise<string>
+): Promise<void> {
+  const bindings = result.agents.map(() => new Set<string>());
+  for (const source of result.importedWorldbooks ?? []) {
+    const id = await save(source);
+    for (const index of source.agentIndexes) bindings[index].add(id);
+  }
+  result.agents.forEach((agent, index) => {
+    if (bindings[index].size) agent.worldbookIds = [...bindings[index]];
+  });
+}
+
 export function useAgentImporter() {
   async function parseFile(file: File): Promise<AgentImportResult> {
     const lowerName = file.name.toLowerCase();
@@ -1152,24 +1090,14 @@ export function useAgentImporter() {
     if (lowerName.endsWith(".png") || file.type === "image/png") {
       const buffer = await file.arrayBuffer();
       const chunks = await extractPngTextChunks(buffer);
-      // ST 卡与 AIO 包并存时保持 ST 卡优先
-      const encoded = chunks.ccv3 || chunks.chara;
+      // A preview reused from a Tavern card can still contain its original chara chunk.
+      const { aioBundle: bundle, stCharacter } = decodePngCardChunks(chunks);
       let result: AgentImportResult;
-      if (encoded) {
-        result = parseImportPayload(decodeBase64Json(encoded));
-      } else if (chunks.aiob) {
-        const bundle = JSON.parse(chunks.aiob) as {
-          type?: unknown;
-          compressed?: unknown;
-          data?: unknown;
-        };
-        if (
-          !isRecord(bundle) ||
-          bundle.type !== "AIO_Agent_Bundle" ||
-          typeof bundle.data !== "string"
-        ) {
-          throw new Error("PNG does not contain a character card");
-        }
+      if (
+        isRecord(bundle) &&
+        bundle.type === "AIO_Agent_Bundle" &&
+        typeof bundle.data === "string"
+      ) {
         const bytes = base64ToBytes(bundle.data);
         // compressed 恒为 true（data 是 ZIP）；兼容 compressed=false 的 JSON 直存
         result =
@@ -1177,10 +1105,18 @@ export function useAgentImporter() {
             ? parseImportPayload(JSON.parse(new TextDecoder().decode(bytes)))
             : parseAgentBundle(bytes);
         result.warnings.unshift("已从 AIO PNG 包导入。");
+      } else if (isRecord(bundle) && isAgentExportType(bundle.type)) {
+        result = parseImportPayload(bundle);
+      } else if (stCharacter) {
+        result = parseImportPayload(stCharacter);
       } else {
         throw new Error("PNG does not contain a character card");
       }
-      if (file.size <= 3 * 1024 * 1024) {
+      if (
+        result.agents.length === 1 &&
+        !result.agentAvatars?.some((avatar) => avatar.current) &&
+        file.size <= 3 * 1024 * 1024
+      ) {
         const avatarDataUrl = `data:image/png;base64,${bytesToBase64(new Uint8Array(buffer))}`;
         result.agents = result.agents.map((agent) => ({
           ...agent,

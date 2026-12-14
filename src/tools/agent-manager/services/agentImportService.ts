@@ -12,15 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  assertAgentExchange,
-  ORDERED_AGENT_EXPORT,
-} from "@/shared/agents/exchange-format";
-import { isMessageParts } from "@/shared/chat/content";
+import { assertAgentExchange } from "@/shared/agents/exchange-format";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import yaml from "js-yaml";
-import { readAgentFile } from "./readAgentFile";
+import {
+  readAgentFile,
+  readAgentDirectory,
+  readArchiveConfig,
+  type AgentArchive,
+  type AgentDirectory,
+} from "./readAgentFile";
+import { agentPackagePaths } from "@/shared/agents/package-paths";
+import { agentResourceReferences } from "@/shared/agents/resource-references";
+import { clearExchangeMetadata } from "@/shared/agents/exchange-policy";
 import type {
   ExportableAgent,
   AgentExportFile,
@@ -28,9 +33,11 @@ import type {
   ConfirmImportParams,
   BundledWorldbook,
   ParsedAgentImportBundle,
+  AgentBundleEntry,
 } from "../types/agentImportExport";
 import { STWorldbook } from "@/shared/worldbook/types";
 import { parseCharacterCard } from "@/tools/llm-chat/services/sillyTavernParser";
+
 import { normalizeWorldbook } from "@/tools/st-worldbook-manager/services/worldbookImportService";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { useAgentStore } from "../stores/agentStore";
@@ -152,6 +159,11 @@ async function createPreflightResultFromBundle(
     const recommendation = agent.id
       ? bundle.modelRecommendations?.[agent.id]
       : undefined;
+    if (
+      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
+      !agent.modelId
+    )
+      return;
     let isMatched = false;
     if (recommendation?.profileId && recommendation.modelId) {
       isMatched = true;
@@ -207,6 +219,100 @@ export async function preflightParsedAgentImportBundle(
   }
 }
 
+/** Temporary keys are scoped to one dialog; a source ID can occur in several files. */
+function projectBundle(entries: AgentBundleEntry[]): ParsedAgentImportBundle {
+  const bundle: Required<ParsedAgentImportBundle> = {
+    agents: [],
+    assets: {},
+    bundledWorldbooks: {},
+    embeddedWorldbooks: {},
+    sourceMeta: {},
+    modelRecommendations: {},
+  };
+  for (const entry of entries) {
+    const key = crypto.randomUUID();
+    bundle.agents.push({ ...entry.definition, id: key });
+    bundle.assets[key] = entry.resources;
+    if (entry.books?.length) bundle.bundledWorldbooks[key] = entry.books;
+    if (entry.embeddedBook) bundle.embeddedWorldbooks[key] = entry.embeddedBook;
+    if (entry.source) bundle.sourceMeta[key] = entry.source;
+    if (entry.recommendation)
+      bundle.modelRecommendations[key] = entry.recommendation;
+  }
+  return bundle;
+}
+
+async function readResources(
+  archive: AgentArchive,
+  path: string,
+  agent: ExportableAgent,
+  warnings: string[]
+) {
+  const layout = agentPackagePaths(
+    path,
+    archive.configs.length,
+    archive.members
+  );
+  const files: Record<string, ArrayBuffer> = Object.create(null);
+  for (const ref of agentResourceReferences(agent)) {
+    const relative = ref.value.replace(/\\/g, "/");
+    if (
+      /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(relative) ||
+      (ref.avatar && !/[/.]/.test(relative))
+    )
+      continue;
+    const member = layout.resource(relative);
+    if (!member) {
+      if (!ref.slot.startsWith("avatarHistory."))
+        warnings.push(`缺少资源：${relative}`);
+      continue;
+    }
+    // Keep avatar.png and assets/avatar.png distinct, even if their basenames match.
+    const key = member.startsWith(layout.privateBase)
+      ? member.slice(layout.privateBase.length)
+      : member;
+    if (!files[key]) files[key] = await archive.members.get(member)!();
+  }
+  return files;
+}
+
+async function readBooks(
+  archive: AgentArchive | undefined,
+  path: string,
+  books: BundledWorldbook[],
+  cache: Map<string, STWorldbook>,
+  warnings: string[]
+) {
+  const result: BundledWorldbook[] = [];
+  const layout =
+    archive && agentPackagePaths(path, archive.configs.length, archive.members);
+  for (const book of books) {
+    if (book.content) {
+      result.push(book);
+      continue;
+    }
+    const member = book.fileName && layout?.book(book.fileName);
+    if (!member || !archive) {
+      warnings.push(`缺少世界书：${book.name}`);
+      continue;
+    }
+    let content = cache.get(member);
+    if (!content) {
+      const text = new TextDecoder().decode(
+        await archive.members.get(member)!()
+      );
+      content = (
+        /\.ya?ml$/i.test(member) ? yaml.load(text) : JSON.parse(text)
+      ) as STWorldbook;
+      if (!content || !content.entries)
+        throw Error(`无法读取世界书：${member}`);
+      cache.set(member, content);
+    }
+    result.push({ ...book, content });
+  }
+  return result;
+}
+
 /**
  * 预检导入文件（支持单个或批量）
  * @param files 导入的文件或文件数组
@@ -214,59 +320,26 @@ export async function preflightParsedAgentImportBundle(
  * @returns 预检结果
  */
 export async function preflightImportAgents(
-  files: File | File[],
+  files: File | File[] | AgentDirectory,
   context: PreflightContext
 ): Promise<AgentImportPreflightResult> {
   try {
     const fileList = Array.isArray(files) ? files : [files];
+    if (!fileList.length) throw Error("请选择智能体配置");
     logger.info("开始预检导入文件", { count: fileList.length });
 
-    // 获取全局默认模型配置（暂时设为空，等全局模型设置加入后再补回）
-    const defaultModelId = "";
-
-    const combinedAgents: ExportableAgent[] = [];
-    const combinedAssets: Record<string, Record<string, ArrayBuffer>> = {};
-    const combinedBundledWorldbooks: Record<string, BundledWorldbook[]> = {};
-    const combinedWorldbooks: Record<string, STWorldbook> = {};
-    const combinedSourceMeta: ParsedAgentImportBundle["sourceMeta"] = {};
-    const combinedModelRecommendations: ParsedAgentImportBundle["modelRecommendations"] =
-      {};
-
-    const mergeParsedBundle = (bundle: ParsedAgentImportBundle) => {
-      for (const agent of bundle.agents) {
-        const originalId = agent.id;
-        const tempId =
-          originalId ||
-          `agent-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-        agent.id = tempId;
-        combinedAgents.push(agent);
-        combinedAssets[tempId] = bundle.assets[originalId || tempId] || {};
-        if (bundle.bundledWorldbooks?.[originalId || tempId]) {
-          combinedBundledWorldbooks[tempId] =
-            bundle.bundledWorldbooks[originalId || tempId];
-        }
-        if (bundle.embeddedWorldbooks?.[originalId || tempId]) {
-          combinedWorldbooks[tempId] =
-            bundle.embeddedWorldbooks[originalId || tempId];
-        }
-        if (bundle.sourceMeta?.[originalId || tempId]) {
-          combinedSourceMeta[tempId] = bundle.sourceMeta[originalId || tempId];
-        }
-        if (bundle.modelRecommendations?.[originalId || tempId]) {
-          combinedModelRecommendations[tempId] =
-            bundle.modelRecommendations[originalId || tempId];
-        }
-      }
-    };
-
+    const entries: AgentBundleEntry[] = [];
     // 辅助函数：解析单个文件
-    const parseFile = async (file: File) => {
+    const parseFile = async (file: File | AgentDirectory) => {
       let agentExportFile: AgentExportFile;
       const fileAssets: Record<string, ArrayBuffer> = {};
-      const fileWorldbooks: Record<string, STWorldbook> = {};
+
       let embeddedBook: STWorldbook | undefined;
 
-      const input = await readAgentFile(file);
+      const input =
+        "members" in file
+          ? await readAgentDirectory(file)
+          : await readAgentFile(file);
       if (!input)
         throw new Error(`无法从 ${file.name} 读取智能体配置或酒馆角色卡`);
       if (input.source === "other-json") {
@@ -280,7 +353,17 @@ export async function preflightImportAgents(
             "裸 config.json 导入无法自动读取同级头像和 regex_rules.json。",
           ],
         });
-        mergeParsedBundle(bundle);
+        for (const definition of bundle.agents) {
+          const key = definition.id!;
+          entries.push({
+            definition,
+            resources: bundle.assets[key] ?? {},
+            books: bundle.bundledWorldbooks?.[key],
+            embeddedBook: bundle.embeddedWorldbooks?.[key],
+            source: bundle.sourceMeta?.[key],
+            recommendation: bundle.modelRecommendations?.[key],
+          });
+        }
         return;
       }
       if (input.source === "silly-tavern") {
@@ -317,7 +400,7 @@ export async function preflightImportAgents(
           name: parsedAgent.name,
           icon: finalIcon,
           avatarHistory: finalIcon ? [finalIcon] : [],
-          modelId: defaultModelId || "",
+          modelId: "",
           parameters: parsedAgent.parameters || {},
           presetMessages,
         };
@@ -338,155 +421,59 @@ export async function preflightImportAgents(
         agentExportFile = input.data;
       }
 
-      if ("archive" in input && input.archive) {
-        const { zip: zipContent, configPath } = input.archive;
-        const agentSubDir = configPath.includes("/")
-          ? configPath.substring(0, configPath.lastIndexOf("/") + 1)
-          : "";
-
-        // 收集所有资产文件（支持新旧两种结构）
-        // 新结构：[agentSubDir]/avatar.png, [agentSubDir]/assets/xxx
-        // 旧结构：assets/xxx（根目录）
-        const allFiles = Object.keys(zipContent.files);
-        for (const filePath of allFiles) {
-          const zipEntry = zipContent.files[filePath];
-          if (zipEntry.dir) continue;
-
-          // 跳过配置文件和世界书
+      const archive =
+        "archive" in input ? (input.archive as AgentArchive) : undefined;
+      const paths = archive?.configs ?? [file.name];
+      const bookCache = new Map<string, STWorldbook>();
+      for (const [index, path] of paths.entries()) {
+        const config =
+          index === 0
+            ? agentExportFile
+            : await readArchiveConfig(archive!, path);
+        assertAgentExchange(config, path);
+        for (const sourceAgent of config.agents) {
           if (
-            filePath.endsWith(".agent.json") ||
-            filePath.endsWith(".agent.yaml") ||
-            filePath.endsWith(".agent.yml")
+            !sourceAgent ||
+            typeof sourceAgent.name !== "string" ||
+            !sourceAgent.name.trim()
           )
-            continue;
-          if (filePath.includes("worldbooks/")) continue;
-
-          // 判断是否为资产文件
-          let isAsset = false;
-          let normalizedPath = filePath;
-
-          if (agentSubDir && filePath.startsWith(agentSubDir)) {
-            // 新结构：在智能体子目录下
-            const relativePath = filePath.substring(agentSubDir.length);
-            if (
-              relativePath.startsWith("assets/") ||
-              !relativePath.includes("/")
-            ) {
-              // assets/ 子目录下的文件，或根目录下的文件（如头像）
-              isAsset = true;
-              normalizedPath = relativePath.startsWith("assets/")
-                ? relativePath
-                : `assets/${relativePath}`;
-            }
-          } else if (filePath.startsWith("assets/")) {
-            // 旧结构：根目录的 assets/
-            isAsset = true;
-            normalizedPath = filePath;
-          } else if (!agentSubDir && !filePath.includes("/")) {
-            // 单 Agent ZIP 的头像位于根目录；在内存中统一为 assets/ 前缀，
-            // 以便后续根据 icon 字段将其写回智能体目录根部。
-            isAsset = true;
-            normalizedPath = `assets/${filePath}`;
-          }
-
-          if (isAsset) {
-            const binary = await zipEntry.async("arraybuffer");
-            fileAssets[normalizedPath] = binary;
-          }
-        }
-
-        // 处理世界书文件
-        const wbFiles = zipContent.file(/worldbooks\/.*/);
-        for (const wbFile of wbFiles) {
-          if (!wbFile.dir) {
-            const text = await wbFile.async("text");
-            try {
-              if (
-                wbFile.name.endsWith(".yaml") ||
-                wbFile.name.endsWith(".yml")
-              ) {
-                fileWorldbooks[wbFile.name] = yaml.load(text) as STWorldbook;
-              } else {
-                fileWorldbooks[wbFile.name] = JSON.parse(text);
-              }
-            } catch (e) {
-              logger.warn(`解析世界书文件 ${wbFile.name} 失败`, e as Error);
-            }
-          }
+            throw Error(`${path} 中缺少智能体名称`);
+          const agent = structuredClone(sourceAgent);
+          const warnings: string[] = [];
+          const assets = archive
+            ? await readResources(archive, path, agent, warnings)
+            : fileAssets;
+          const books = await readBooks(
+            archive,
+            path,
+            agent.bundledWorldbooks ?? [],
+            bookCache,
+            warnings
+          );
+          clearExchangeMetadata(agent);
+          entries.push({
+            definition: agent,
+            resources: assets,
+            books,
+            embeddedBook,
+            source: {
+              source: input.source,
+              sourceLabel: input.sourceLabel,
+              originalPath:
+                archive && paths.length > 1
+                  ? `${file.name} / ${path}`
+                  : file.name,
+              ...(warnings.length ? { warnings } : {}),
+            },
+          });
         }
       }
-
-      assertAgentExchange(agentExportFile);
-      if (agentExportFile.type === ORDERED_AGENT_EXPORT) {
-        for (const agent of agentExportFile.agents) {
-          if (
-            !agent ||
-            typeof agent !== "object" ||
-            !Array.isArray(agent.presetMessages) ||
-            agent.presetMessages.some(
-              (message) => !message || !isMessageParts(message.content)
-            )
-          ) {
-            throw new Error(`文件 ${file.name} 中有无法读取的智能体预设内容`);
-          }
-        }
-      }
-
-      // 将 agent 加入总列表，并分配资产 (按 Agent ID 物理隔离)
-      agentExportFile.agents.forEach((agent) => {
-        // 使用标准的 agent ID 格式，而不是 randomUUID
-        const tempId = `agent-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-        agent.id = tempId;
-        combinedSourceMeta[tempId] = {
-          source: input.source,
-          sourceLabel: input.sourceLabel,
-          originalPath: file.name,
-        };
-
-        combinedAssets[tempId] = {};
-        for (const [path, content] of Object.entries(fileAssets)) {
-          combinedAssets[tempId][path] = content;
-        }
-
-        // 处理随包导出的世界书
-        if (agent.bundledWorldbooks && agent.bundledWorldbooks.length > 0) {
-          const resolvedBundled: BundledWorldbook[] = [];
-          for (const bundled of agent.bundledWorldbooks) {
-            if (bundled.content) {
-              resolvedBundled.push(bundled);
-            } else if (bundled.fileName && fileWorldbooks[bundled.fileName]) {
-              resolvedBundled.push({
-                ...bundled,
-                content: fileWorldbooks[bundled.fileName],
-              });
-            }
-          }
-          if (resolvedBundled.length > 0) {
-            combinedBundledWorldbooks[tempId] = resolvedBundled;
-          }
-        }
-
-        if (!agent.modelId && defaultModelId) {
-          agent.modelId = defaultModelId;
-        }
-
-        if (embeddedBook) combinedWorldbooks[tempId] = embeddedBook;
-
-        combinedAgents.push(agent);
-      });
     };
-
-    await Promise.all(fileList.map((file) => parseFile(file)));
+    // Source order determines collision suffixes and the upgrade selection list.
+    for (const file of fileList) await parseFile(file);
 
     return await preflightParsedAgentImportBundle(
-      {
-        agents: combinedAgents,
-        assets: combinedAssets,
-        bundledWorldbooks: combinedBundledWorldbooks,
-        embeddedWorldbooks: combinedWorldbooks,
-        sourceMeta: combinedSourceMeta,
-        modelRecommendations: combinedModelRecommendations,
-      },
+      projectBundle(entries),
       context
     );
   } catch (error) {
@@ -509,20 +496,18 @@ export async function commitImportAgents(
       finalModelId,
       overwriteExisting,
       newName,
+      target: selectedTarget,
       ...config
     } = resolved;
-    const target = overwriteExisting
-      ? store.agents.find((agent) => agent.name === resolved.name)
-      : undefined;
-    if (target && !target.repositoryRevision)
-      throw Error("请重新加载智能体后再导入");
+    clearExchangeMetadata(config);
+    const target = overwriteExisting ? selectedTarget : undefined;
+    if (overwriteExisting && !target?.revision)
+      throw Error("请重新加载并选择要更新的智能体");
     const embedded = params.embeddedWorldbooks?.[resolved.id ?? ""];
     return {
       mode: target ? "update" : "create",
       config: JSON.parse(JSON.stringify(config)) as Record<string, JsonValue>,
-      ...(target
-        ? { target: { id: target.id, revision: target.repositoryRevision! } }
-        : {}),
+      ...(target ? { target } : {}),
       name: newName ?? resolved.name,
       profileId: finalProfileId,
       modelId: finalModelId,

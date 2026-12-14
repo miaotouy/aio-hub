@@ -43,7 +43,7 @@ AVD 的日常回归继续使用[现有 runner](../../mobile/docs/architecture/mo
 | 聊天基线内存 | 2026-12-09 签名基线优化：连续切换超过 8 个长会话，回到冷会话编辑、删除分支和附件，保存后重开核对；同时验证保存中切换及失败重试。单测与移动构建已通过，真机内存往返数据待补。 | [IO 与内存优化](data-io-storage-memory-investigation.md) |
 | 图片、视频、音频 | 多指缩放、平移、下拉关闭、图集切换与宿主滚动冲突；原生全屏／应用内回退、系统返回、旋转、分屏、安全区、动态字体；长视频拖动、扬声器输出、快速切换及资源回收。 | [资产媒体入口](../../mobile/src/tools/asset-manager/ARCHITECTURE.md)、[富文本](../../mobile/src/tools/rich-text-renderer/ARCHITECTURE.md) |
 | 长消息与 Token | 记录首次／再次计数、100 条消息批量计数、长文本与流式输入的交互、峰值内存、旧结果丢弃及失败后的估算状态；根据设备数据判断是否需要进一步优化。 | [聊天管线](../../mobile/src/tools/llm-chat/ARCHITECTURE.md)、[Token 命令](../../mobile/src-tauri/src/token_counting.rs) |
-| Agent 与注入配置 | 原生预设编辑器选择最后 User／Assistant／任意消息的前后位置和权重，保存重开；上下文预览与发送结果一致；检查协议偏好的移动端原生配置入口。 | [注入契约](../../src/tools/llm-chat/docs/architecture/context-processors/injection-assembler.md)、[移动 Agent](../../mobile/src/tools/agent-manager/ARCHITECTURE.md) |
+| Agent 与注入配置 | 用系统选择器导入桌面默认双角色 ZIP／PNG，重启核对当前及历史头像、同名素材和多本世界书；分段编辑预设并重开，核对思考段、正文顺序及实际请求。原生预设编辑器选择最后 User／Assistant／任意消息的前后位置和权重，保存重开；上下文预览与发送结果一致；检查协议偏好的移动端原生配置入口。 | [注入契约](../../src/tools/llm-chat/docs/architecture/context-processors/injection-assembler.md)、[移动 Agent](../../mobile/src/tools/agent-manager/ARCHITECTURE.md) |
 
 ## iOS
 

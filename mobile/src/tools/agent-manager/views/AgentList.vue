@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AgentExchangeError } from "@shared/shared/agents/exchange-format";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -17,6 +18,7 @@ import { customDialog, customMessage } from "@/utils/feedback";
 import { useLlmProfilesStore } from "@/tools/llm-api/stores/llmProfiles";
 import { useWorldbookStore } from "@/tools/llm-chat/stores/worldbookStore";
 import {
+  importAgentWorldbooks,
   useAgentImporter,
   type ImportedAgentAvatar,
   type ImportedAgentPrivateAssets,
@@ -107,6 +109,7 @@ function uniqueAgentName(baseName: string): string {
 }
 
 function describeImportError(error: unknown, fileName: string): string {
+  if (error instanceof AgentExchangeError) return `${fileName}：${error.message}`;
   const code = error instanceof Error ? error.message : "";
   const reasonKey =
     code === "Unsupported agent file"
@@ -145,21 +148,22 @@ function inferAssetType(mimeType?: string): AgentAssetType {
 async function persistAgentPrivateResources(
   agent: ChatAgent,
   draft: Partial<ChatAgent>,
-  avatar: ImportedAgentAvatar | undefined,
+  avatars: ImportedAgentAvatar[],
   privateAssets: ImportedAgentPrivateAssets | undefined,
   notices: string[]
 ): Promise<void> {
   const label = agent.displayName || agent.name;
   const patch: Partial<ChatAgent> = {};
 
-  if (avatar) {
+  for (const avatar of avatars) {
     try {
       const filename = await agentStorage.saveAgentAvatar(
         agent.id,
         avatar.filename,
         avatar.bytes
       );
-      patch.icon = filename;
+      if (avatar.current) patch.icon = filename;
+      if (avatar.inHistory) (patch.avatarHistory ??= []).push(filename);
       // 头像文件内容已更新；若同名文件被重新导入，需失效显示缓存
       invalidateAgentAvatar(agent.id, filename);
     } catch {
@@ -219,25 +223,27 @@ async function importAgents(event: Event): Promise<void> {
     for (const file of files) {
       try {
         const result = await parseFile(file);
-        // 先把导入器提取的 ST 世界书落库，拿到新 id 后再绑定到对应 Agent
-        const worldbookIdByAgentIndex = new Map<number, string>();
+        if (
+          result.agents.length &&
+          !profilesStore.enabledProfiles.some((item) => item.models.length)
+        )
+          throw new Error("No enabled model profile");
         if (result.importedWorldbooks?.length) {
           await worldbookStore.init();
-          for (const source of result.importedWorldbooks) {
+          await importAgentWorldbooks(result, async ({ book, name }) => {
             const imported = await worldbookStore.importFromSillyTavern({
-              book: source.book,
-              name: source.name,
+              book,
+              name,
             });
             notices.push(...imported.warnings);
-            for (const agentIndex of source.agentIndexes) {
-              worldbookIdByAgentIndex.set(agentIndex, imported.worldbook.id);
-            }
-          }
+            return imported.worldbook.id;
+          });
         }
-        const avatarByAgentIndex = new Map<number, ImportedAgentAvatar>();
-        for (const avatar of result.agentAvatars ?? []) {
-          avatarByAgentIndex.set(avatar.agentIndex, avatar);
-        }
+        const avatarsByAgentIndex = result.agents.map(
+          (): ImportedAgentAvatar[] => []
+        );
+        for (const avatar of result.agentAvatars ?? [])
+          avatarsByAgentIndex[avatar.agentIndex].push(avatar);
         const assetsByAgentIndex = new Map<number, ImportedAgentPrivateAssets>();
         for (const entry of result.privateAssets ?? []) {
           assetsByAgentIndex.set(entry.agentIndex, entry);
@@ -274,19 +280,13 @@ async function importAgents(event: Event): Promise<void> {
           overrides.displayName ||= draft.name;
           overrides.profileId = profile.id;
           overrides.modelId = modelId;
-          const worldbookId = worldbookIdByAgentIndex.get(agentIndex);
-          if (worldbookId) {
-            overrides.worldbookIds = [
-              ...new Set([...(overrides.worldbookIds ?? []), worldbookId]),
-            ];
-          }
           const created = await agentStore.createAgent(overrides);
           if (!created) continue;
           importedCount++;
           await persistAgentPrivateResources(
             created,
             overrides,
-            avatarByAgentIndex.get(agentIndex),
+            avatarsByAgentIndex[agentIndex],
             assetsByAgentIndex.get(agentIndex),
             notices
           );

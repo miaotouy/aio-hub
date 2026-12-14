@@ -33,7 +33,7 @@ const plain = (): PresetMessage => ({
   childrenIds: [],
   role: "user",
   status: "complete",
-  content: "原始正文\n{{user}}",
+  content: [{ id: "text", type: "text", text: "原始正文\n{{user}}" }],
   timestamp: "2026-10-25T00:00:00Z",
   groupId: "g",
   injectionStrategy: { type: "depth", depth: 2 },
@@ -58,14 +58,16 @@ it("converts existing plain text to a single-version composition and saves only 
   const composition = wrapper
     .findComponent(PresetCompositionEditor)
     .props("modelValue");
-  expect(compilePresetComposition(composition).content).toBe(source.content);
+  expect(compilePresetComposition(composition).content).toBe(
+    source.content[0].text
+  );
   await wrapper.get(".save-button").trigger("click");
   expect(wrapper.emitted("save")?.[0]?.[0]).toEqual({
     ...source,
-    content: "",
+    content: [],
     presetComposition: composition,
   });
-  expect(source.content).toBe("原始正文\n{{user}}");
+  expect(source.content[0].text).toBe("原始正文\n{{user}}");
 });
 
 it("requires confirmation to flatten, preserves settings, and protects the resulting unsaved draft", async () => {
@@ -74,7 +76,7 @@ it("requires confirmation to flatten, preserves settings, and protects the resul
   const inactive = { ...createPresetPart("停用正文"), enabled: false };
   const source = {
     ...plain(),
-    content: "",
+    content: [],
     presetComposition: {
       version: 1 as const,
       separator: "\n",
@@ -99,7 +101,28 @@ it("requires confirmation to flatten, preserves settings, and protects the resul
   await wrapper.get(".save-button").trigger("click");
   expect(wrapper.emitted("save")?.[0]?.[0]).toEqual({
     ...plain(),
-    content: "当前正文",
+    content: [{ id: "text", type: "text", text: "当前正文" }],
   });
   expect(source.presetComposition.parts).toHaveLength(2);
+});
+
+it("edits an ordered part without changing its neighbors, ids or the original draft", async () => {
+  const source = plain();
+  source.content = [
+    { id: "a", type: "text", text: "before" },
+    { id: "b", type: "reasoning", text: "private" },
+    { id: "c", type: "text", text: "after" },
+  ];
+  const wrapper = editor(source);
+  expect(modeButtons(wrapper)[1].attributes("disabled")).toBeDefined();
+  await wrapper.findAll("textarea")[2].setValue("edited");
+  await wrapper.get(".save-button").trigger("click");
+  expect(wrapper.emitted("save")?.[0]?.[0]).toEqual({
+    ...source,
+    content: [
+      ...source.content.slice(0, 2),
+      { id: "c", type: "text", text: "edited" },
+    ],
+  });
+  expect(source.content[2].text).toBe("after");
 });

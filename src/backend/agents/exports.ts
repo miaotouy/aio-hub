@@ -5,16 +5,6 @@ import path from "node:path";
 import type { Stats } from "node:fs";
 import JSZip from "jszip";
 import yaml from "js-yaml";
-import { getMessageReasoning, getMessageText } from "../../shared/chat/content";
-import {
-  LEGACY_AGENT_EXPORT,
-  ORDERED_AGENT_EXPORT,
-  ORDERED_AGENT_EXPORT_VERSION,
-  ORDERED_AGENT_FEATURE,
-} from "../../shared/agents/exchange-format";
-import { requiredPresetFeatures } from "@aiohub/agent-preset-core";
-import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
 import {
   containedApplicationPath,
   applicationPath,
@@ -30,6 +20,13 @@ import {
   type AgentExportCommand,
   type AgentExportResult,
 } from "../../shared/runtime/agent-exports";
+import {
+  createAgentPackage,
+  createLegacyAgentPackage,
+  portableAgent,
+  unwrappedAssetPath,
+} from "../../shared/agents/exchange-policy";
+import { agentResourceReferences } from "../../shared/agents/resource-references";
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { STWorldbook } from "../../shared/worldbook/types";
@@ -182,7 +179,15 @@ export class AgentExports {
         applicationPath(this.root, "agent-manager/agents/" + agentId),
         relative
       ),
-      file = await fs.open(filename, "r");
+      file = await fs
+        .open(filename, "r")
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          throw new ToolRuntimeError(
+            "AGENT_EXPORT_ASSET_MISSING",
+            "找不到智能体资源，请补齐文件或更新引用：" + relative
+          );
+        });
     try {
       const before = await file.stat();
       if (!before.isFile() || before.size > MAX_FILE)
@@ -328,94 +333,84 @@ export class AgentExports {
           "." +
           format
       );
+    const bookKeys = new Map(
+      wbIds.map((id, index) => [id, `book-${index + 1}`])
+    );
     const outputs: string[] = [];
     const expected = new Map<string, string | null>();
     let index = 0;
     for (const agent of snapshots) {
       context.signal.throwIfAborted();
       const name = uniqueName(agent.displayName || agent.name, names);
-      const {
-        id: _id,
-        repositoryRevision: _rev,
-        profileId: _profile,
-        createdAt: _created,
-        lastUsedAt: _used,
-        ...data
-      } = structuredClone(agent);
-      data.parameters = stripDefaultContextCompressionPromptsFromParameters(
-        data.parameters
-      ) ?? { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS };
-      data.presetMessages = (data.presetMessages ?? []).map((message) => {
-        const copy = { ...message };
-        if (copy.metadata) {
-          const {
-            lastCalcHash: _hash,
-            contentTokens: _tokens,
-            ...metadata
-          } = copy.metadata;
-          if (Object.keys(metadata).length) copy.metadata = metadata;
-          else delete copy.metadata;
-        }
-        return copy;
-      });
-      if (command.includeAssets && type !== "file") {
-        const copied = new Map<string, string>();
-        const assetPrefix =
-          snapshots.length > 1 || command.separateFolders ? name + "/" : "";
-        const copy = async (relative: string, avatar = false) => {
-          relativeApplicationPath(relative);
-          const output = avatar
-            ? path.posix.basename(relative)
-            : relative.startsWith("assets/")
-              ? relative
-              : "assets/" + relative;
-          const key = relative + ":" + avatar;
-          if (copied.has(key)) return copied.get(key)!;
-          const bytes = await this.readAsset(
-            agent.id,
-            relative,
-            context.signal
+      const data = portableAgent(agent);
+      const includeFiles = command.includeAssets && type !== "file";
+      const copied = new Map<string, string>();
+      const assetPrefix =
+        snapshots.length > 1 || command.separateFolders ? name + "/" : "";
+      const copy = async (relative: string, avatar: boolean) => {
+        relativeApplicationPath(relative);
+        const key = relative + ":" + avatar;
+        if (copied.has(key)) return copied.get(key)!;
+        const base = avatar
+          ? path.posix.basename(relative)
+          : relative.startsWith("assets/")
+            ? unwrappedAssetPath(relative)
+            : "assets/" + relative;
+        const bytes = await this.readAsset(agent.id, relative, context.signal);
+        let output = base;
+        const ext = path.posix.extname(base);
+        for (
+          let n = 2;
+          usedEntries.has(
+            (assetPrefix + output).normalize("NFC").toLowerCase()
           );
-          add(assetPrefix + output, bytes);
-          copied.set(key, output);
-          return output;
-        };
-        const icon = async (value: string | undefined) => {
-          if (!value || /^(?:https?:|blob:|data:)/i.test(value)) return value;
-          const prefixes = [
-            "appdata://agent-manager/agents/" + agent.id + "/",
-            "appdata://llm-chat/agents/" + agent.id + "/",
-          ];
-          const prefix = prefixes.find((prefix) => value.startsWith(prefix));
-          if (prefix) return copy(value.slice(prefix.length), true);
-          if (
-            /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) ||
-            value.startsWith("/") ||
-            value.startsWith("\\\\")
-          )
-            return value;
-          return /[/.]/.test(value) ? copy(value, true) : value;
-        };
-        data.icon = await icon(data.icon);
-        if (data.avatarHistory) {
-          const history: string[] = [];
-          for (const value of data.avatarHistory)
-            history.push(await copy(value, true));
-          data.avatarHistory = history;
-        }
-        for (const group of data.assetGroups ?? [])
-          group.icon = await icon(group.icon);
-        for (const asset of data.assets ?? []) {
-          asset.path = await copy(asset.path);
-          if (asset.thumbnailPath)
-            asset.thumbnailPath = await copy(asset.thumbnailPath);
-        }
+          n++
+        )
+          output = base.slice(0, base.length - ext.length) + "_" + n + ext;
+        add(assetPrefix + output, bytes);
+        copied.set(key, output);
+        return output;
+      };
+      const prefixes = ["agent-manager", "llm-chat"].map(
+        (tool) => `appdata://${tool}/agents/${agent.id}/`
+      );
+      const history: string[] = [];
+      for (const ref of agentResourceReferences(data)) {
+        const isHistory = ref.slot.startsWith("avatarHistory.");
+        const prefix = prefixes.find((base) => ref.value.startsWith(base));
+        let value = prefix ? ref.value.slice(prefix.length) : ref.value;
+        if (isHistory && value.startsWith("appdata://")) continue;
+        const externalIcon =
+          ref.avatar &&
+          !prefix &&
+          (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/|\\\\)/.test(value) ||
+            !/[/.]/.test(value));
+        if (includeFiles && !externalIcon) {
+          try {
+            value = await copy(value, ref.avatar);
+          } catch (error) {
+            if (
+              isHistory &&
+              error instanceof ToolRuntimeError &&
+              error.code === "AGENT_EXPORT_ASSET_MISSING"
+            )
+              continue;
+            throw error;
+          }
+        } else if (!includeFiles && !externalIcon)
+          value = unwrappedAssetPath(value);
+        if (isHistory) history.push(value);
+        else ref.set(value);
       }
+      if (data.avatarHistory) data.avatarHistory = [...new Set(history)];
       if (wbIds.length && agent.worldbookIds?.length) {
         const bundled = [];
         for (const id of new Set(agent.worldbookIds)) {
           const content = books.get(id)!;
-          const base = { id, name: content.metadata?.name ?? "Worldbook" };
+          const base = {
+            id: bookKeys.get(id)!,
+            name: content.metadata?.name ?? "Worldbook",
+          };
           if (command.embedWorldbooks) bundled.push({ ...base, content });
           else {
             const fileName = wbNames.get(id)!;
@@ -427,43 +422,12 @@ export class AgentExports {
         }
         Object.assign(data, { bundledWorldbooks: bundled });
       }
-      const legacy = command.legacyMessageContent === true;
-      const requiredFeatures = requiredPresetFeatures(data.presetMessages);
-      if (!legacy) requiredFeatures.push(ORDERED_AGENT_FEATURE);
-      const presetMessages = legacy
-        ? data.presetMessages.map((message) => {
-            const reasoningContent = getMessageReasoning(message);
-            const {
-              reasoningArtifacts,
-              reasoningStateStatus,
-              reasoningStateWarning,
-              ...metadata
-            } = message.metadata ?? {};
-            return {
-              ...message,
-              content: getMessageText(message),
-              metadata: {
-                ...metadata,
-                ...(reasoningContent ? { reasoningContent } : {}),
-              },
-            };
-          })
-        : data.presetMessages;
+      const bundle = command.legacyMessageContent
+        ? createLegacyAgentPackage(data)
+        : createAgentPackage(data);
       const configPath =
         (command.separateFolders ? name + "/" : "") + name + ".agent." + format;
-      add(
-        configPath,
-        encode({
-          version: legacy
-            ? data.presetMessages.some((message) => message.presetComposition)
-              ? 2
-              : 1
-            : ORDERED_AGENT_EXPORT_VERSION,
-          ...(requiredFeatures.length ? { requiredFeatures } : {}),
-          type: legacy ? LEGACY_AGENT_EXPORT : ORDERED_AGENT_EXPORT,
-          agents: [{ ...data, presetMessages }],
-        })
-      );
+      add(configPath, encode(bundle));
       if (multiFile) {
         const target = path.join(directory, ...configPath.split("/"));
         await guard([target]);

@@ -1,0 +1,54 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import {
+  normalizeMessageNodeContent,
+  type MessagePart,
+} from "../chat/message-parts";
+
+// Earlier clients set version 2/3 at creation and 4 only when migrating Recall.
+// All three can contain either strings or parts, so inspect the actual bodies.
+export const AGENT_SCHEMA_VERSION = 5;
+export class AgentExchangeError extends Error {}
+
+export function readAgentSchemaVersion(value: object): number {
+  const { version, agentSchemaVersion, packageFormatVersion } = value as Record<
+    string,
+    unknown
+  >;
+  if (
+    packageFormatVersion !== undefined ||
+    (version !== undefined && agentSchemaVersion !== undefined)
+  )
+    throw new AgentExchangeError("角色结构版本字段冲突，请检查智能体配置");
+  if (version === undefined && agentSchemaVersion === undefined) return 0;
+  const explicit = agentSchemaVersion !== undefined;
+  const number = explicit ? agentSchemaVersion : version;
+  if (
+    typeof number !== "number" ||
+    !Number.isInteger(number) ||
+    number < 1 ||
+    number > (explicit ? AGENT_SCHEMA_VERSION : 4)
+  )
+    throw new AgentExchangeError("暂不支持此角色的结构版本，请更新应用后重试");
+  return number;
+}
+
+/** Upgrade a caller-owned draft. The author's agentVersion is independent. */
+export function migrateAgentSchema(agent: {
+  agentSchemaVersion?: number;
+  presetMessages?: { content: MessagePart[]; metadata?: object }[];
+}): boolean {
+  const version = readAgentSchemaVersion(agent);
+  let changed = version < AGENT_SCHEMA_VERSION;
+  for (const message of agent.presetMessages ?? []) {
+    if (
+      !Array.isArray(message.content) ||
+      (message.metadata && "reasoningContent" in message.metadata)
+    )
+      changed = true;
+    normalizeMessageNodeContent(message);
+  }
+  delete (agent as { version?: unknown }).version;
+  agent.agentSchemaVersion = AGENT_SCHEMA_VERSION;
+  return changed;
+}

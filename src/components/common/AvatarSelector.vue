@@ -145,42 +145,30 @@ const historyAvatars = computed(() => {
     return b.localeCompare(a);
   });
 });
+// 仅根目录中实际列出的头像文件由选择器管理。导入包内的图片可能还被素材等引用。
+const listAvatarFiles = async (directory: string) => {
+  const entries = await readDirectory(directory, {
+    baseDir: BaseDirectory.AppData,
+  });
+  return entries
+    .filter(
+      (entry) =>
+        entry.isFile && /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(entry.name)
+    )
+    .map((entry) => entry.name);
+};
+
 // 加载历史头像，自动同步目录下的文件
 const loadHistoryAvatars = async () => {
   if (!props.entityId || !props.storageSubdirectory) return;
   isLoadingHistory.value = true;
 
   try {
-    // 读取目录内容
-    const entries = await readDirectory(props.storageSubdirectory, {
-      baseDir: BaseDirectory.AppData,
-    });
-
-    // 过滤出图片文件
-    const imageExtensions = [
-      ".png",
-      ".jpg",
-      ".jpeg",
-      ".gif",
-      ".webp",
-      ".svg",
-      ".ico",
-    ];
-    const foundAvatars: string[] = [];
-
-    for (const entry of entries) {
-      if (entry.isFile) {
-        const name = entry.name.toLowerCase();
-        if (imageExtensions.some((ext) => name.endsWith(ext))) {
-          foundAvatars.push(entry.name);
-        }
-      }
-    }
-
-    // 与现有历史合并并去重
-    const mergedHistory = Array.from(
-      new Set([...foundAvatars, ...props.avatarHistory])
-    );
+    const foundAvatars = await listAvatarFiles(props.storageSubdirectory);
+    const unique = new Map<string, string>();
+    for (const value of [...foundAvatars, ...props.avatarHistory])
+      unique.set(resolveAvatarSource(value), value);
+    const mergedHistory = [...unique.values()];
 
     // 如果有变化，通知父组件更新
     if (JSON.stringify(mergedHistory) !== JSON.stringify(props.avatarHistory)) {
@@ -216,21 +204,26 @@ const deleteHistoryAvatar = async (filename: string, event: Event) => {
       return;
     }
 
-    // 删除物理文件
-    await removeFileOrDir(`${props.storageSubdirectory}/${filename}`, {
-      baseDir: BaseDirectory.AppData,
-    });
-
-    // 从历史记录中移除
-    const newHistory = props.avatarHistory.filter((h) => h !== filename);
-    emit("update:avatarHistory", newHistory);
-
-    // 如果当前选中的就是被删除的头像，清空
-    if (props.modelValue === filename) {
-      emitIconChange("");
+    const directory = props.storageSubdirectory;
+    const source = resolveAvatarSource(filename);
+    const prefix = `appdata://${directory}/`;
+    const name = source.startsWith(prefix) ? source.slice(prefix.length) : "";
+    const owned =
+      name &&
+      isLikelyFilename(name) &&
+      (await listAvatarFiles(directory)).includes(name);
+    if (owned) {
+      await removeFileOrDir(`${directory}/${name}`, {
+        baseDir: BaseDirectory.AppData,
+      });
     }
 
-    customMessage.success("已删除历史头像");
+    emit(
+      "update:avatarHistory",
+      props.avatarHistory.filter((h) => resolveAvatarSource(h) !== source)
+    );
+    if (resolvedAvatarSrc.value === source) emitIconChange("");
+    customMessage.success(owned ? "已删除历史头像" : "已移除头像记录");
   } catch (error) {
     errorHandler.error(error, "删除头像失败");
   } finally {
@@ -627,7 +620,9 @@ const handleIconClick = async () => {
               v-for="filename in historyAvatars"
               :key="filename"
               class="history-avatar-item"
-              :class="{ active: modelValue === filename }"
+              :class="{
+                active: resolvedAvatarSrc === resolveAvatarSource(filename),
+              }"
               @click="selectHistoryAvatar(filename)"
             >
               <Avatar
@@ -642,7 +637,10 @@ const handleIconClick = async () => {
               >
                 <el-icon :size="14"><X /></el-icon>
               </div>
-              <div v-if="modelValue === filename" class="active-badge">
+              <div
+                v-if="resolvedAvatarSrc === resolveAvatarSource(filename)"
+                class="active-badge"
+              >
                 当前
               </div>
             </div>

@@ -1,3 +1,4 @@
+import { textMessageParts } from "@shared/shared/chat/message-parts";
 import { describe, expect, it } from "vitest";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
 import type {
@@ -41,7 +42,7 @@ function createAgent(): ChatAgent {
         id: "base",
         parentId: null,
         childrenIds: [],
-        content: "base",
+        content: textMessageParts("base"),
         role: "system",
         status: "complete",
       },
@@ -49,7 +50,7 @@ function createAgent(): ChatAgent {
         id: "history-anchor",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: textMessageParts(""),
         role: "system",
         status: "complete",
         type: "chat_history",
@@ -58,7 +59,7 @@ function createAgent(): ChatAgent {
         id: "after",
         parentId: null,
         childrenIds: [],
-        content: "after",
+        content: textMessageParts("after"),
         role: "system",
         status: "complete",
       },
@@ -66,7 +67,7 @@ function createAgent(): ChatAgent {
         id: "depth",
         parentId: null,
         childrenIds: [],
-        content: "depth",
+        content: textMessageParts("depth"),
         role: "system",
         status: "complete",
         injectionStrategy: { type: "depth", depth: 1 },
@@ -75,7 +76,7 @@ function createAgent(): ChatAgent {
         id: "anchor-before",
         parentId: null,
         childrenIds: [],
-        content: "anchor before",
+        content: textMessageParts("anchor before"),
         role: "system",
         status: "complete",
         injectionStrategy: {
@@ -89,7 +90,7 @@ function createAgent(): ChatAgent {
         id: "anchor-before-first",
         parentId: null,
         childrenIds: [],
-        content: "anchor before first",
+        content: textMessageParts("anchor before first"),
         role: "system",
         status: "complete",
         injectionStrategy: {
@@ -103,7 +104,7 @@ function createAgent(): ChatAgent {
         id: "anchor-after",
         parentId: null,
         childrenIds: [],
-        content: "anchor after",
+        content: textMessageParts("anchor after"),
         role: "system",
         status: "complete",
         injectionStrategy: {
@@ -116,7 +117,7 @@ function createAgent(): ChatAgent {
         id: "disabled",
         parentId: null,
         childrenIds: [],
-        content: "disabled",
+        content: textMessageParts("disabled"),
         role: "system",
         status: "complete",
         groupId: "disabled",
@@ -138,6 +139,24 @@ function createContext(agentConfig: ChatAgent | null): PipelineContext {
 }
 
 describe("injectionAssembler", () => {
+  it("assembles only prompt text in part order without modifying the stored preset", async () => {
+    const agent = createAgent();
+    const host = agent.presetMessages![0];
+    host.content = [
+      { id: "a", type: "text", text: "Hi " },
+      { id: "b", type: "reasoning", text: "private" },
+      { id: "c", type: "text", text: "{{user}}" },
+    ];
+    const before = structuredClone(host);
+    const context = createContext(agent);
+    await injectionAssembler.execute(context);
+    expect(context.messages[0]).toMatchObject({
+      sourceId: host.id,
+      content: "Hi {{user}}",
+    });
+    expect(host).toEqual(before);
+  });
+
   it("places default messages around history and honours anchor order and depth", async () => {
     const context = createContext(createAgent());
 
@@ -167,7 +186,7 @@ describe("injectionAssembler", () => {
         id: "advanced",
         parentId: null,
         childrenIds: [],
-        content: "advanced",
+        content: textMessageParts("advanced"),
         role: "system",
         status: "complete",
         injectionStrategy: { depthConfig: "1, 3~2" },
@@ -176,7 +195,7 @@ describe("injectionAssembler", () => {
         id: "legacy-anchor",
         parentId: null,
         childrenIds: [],
-        content: "legacy anchor",
+        content: textMessageParts("legacy anchor"),
         role: "system",
         status: "complete",
         injectionStrategy: {
@@ -204,7 +223,7 @@ describe("injectionAssembler", () => {
         id: "model-match",
         parentId: null,
         childrenIds: [],
-        content: "model match",
+        content: textMessageParts("model match"),
         role: "system",
         status: "complete",
         modelMatch: { enabled: true, patterns: ["model-1"] },
@@ -213,7 +232,7 @@ describe("injectionAssembler", () => {
         id: "profile-match",
         parentId: null,
         childrenIds: [],
-        content: "profile match",
+        content: textMessageParts("profile match"),
         role: "system",
         status: "complete",
         modelMatch: {
@@ -227,7 +246,7 @@ describe("injectionAssembler", () => {
         id: "model-miss",
         parentId: null,
         childrenIds: [],
-        content: "model miss",
+        content: textMessageParts("model miss"),
         role: "system",
         status: "complete",
         modelMatch: { enabled: true, patterns: ["does-not-match"] },
@@ -252,7 +271,7 @@ describe("injectionAssembler", () => {
         id: "attachment-only",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: textMessageParts(""),
         role: "system",
         status: "complete",
         presetAttachments: [{ assetId: "sticker_ok", description: "贴纸" }],
@@ -289,7 +308,7 @@ describe("injectionAssembler", () => {
         id: "p1",
         parentId: null,
         childrenIds: [],
-        content: "p1",
+        content: textMessageParts("p1"),
         role: "system",
         status: "complete",
       },
@@ -297,7 +316,7 @@ describe("injectionAssembler", () => {
         id: "p2",
         parentId: null,
         childrenIds: [],
-        content: "p2",
+        content: textMessageParts("p2"),
         role: "system",
         status: "complete",
         modelMatch: { enabled: true, patterns: ["does-not-match"] },
@@ -306,7 +325,7 @@ describe("injectionAssembler", () => {
         id: "p3",
         parentId: null,
         childrenIds: [],
-        content: "p3",
+        content: textMessageParts("p3"),
         role: "system",
         status: "complete",
       },
@@ -314,7 +333,7 @@ describe("injectionAssembler", () => {
         id: "p4-disabled",
         parentId: null,
         childrenIds: [],
-        content: "p4",
+        content: textMessageParts("p4"),
         role: "system",
         status: "complete",
         isEnabled: false,
@@ -323,7 +342,7 @@ describe("injectionAssembler", () => {
         id: "p5",
         parentId: null,
         childrenIds: [],
-        content: "p5",
+        content: textMessageParts("p5"),
         role: "system",
         status: "complete",
       },
@@ -331,7 +350,7 @@ describe("injectionAssembler", () => {
         id: "p6-group-disabled",
         parentId: null,
         childrenIds: [],
-        content: "p6",
+        content: textMessageParts("p6"),
         role: "system",
         status: "complete",
         groupId: "disabled",
@@ -340,7 +359,7 @@ describe("injectionAssembler", () => {
         id: "history-anchor",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: textMessageParts(""),
         role: "system",
         status: "complete",
         type: "chat_history",
@@ -349,7 +368,7 @@ describe("injectionAssembler", () => {
         id: "after",
         parentId: null,
         childrenIds: [],
-        content: "after",
+        content: textMessageParts("after"),
         role: "system",
         status: "complete",
       },
@@ -357,7 +376,7 @@ describe("injectionAssembler", () => {
         id: "depth",
         parentId: null,
         childrenIds: [],
-        content: "depth",
+        content: textMessageParts("depth"),
         role: "system",
         status: "complete",
         injectionStrategy: { type: "depth", depth: 1 },
@@ -386,7 +405,7 @@ describe("injectionAssembler", () => {
         id: "p1",
         parentId: null,
         childrenIds: [],
-        content: "p1",
+        content: textMessageParts("p1"),
         role: "system",
         status: "complete",
       },
@@ -394,7 +413,7 @@ describe("injectionAssembler", () => {
         id: "p2",
         parentId: null,
         childrenIds: [],
-        content: "p2",
+        content: textMessageParts("p2"),
         role: "system",
         status: "complete",
       },
@@ -402,7 +421,7 @@ describe("injectionAssembler", () => {
         id: "history-anchor",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: textMessageParts(""),
         role: "system",
         status: "complete",
         type: "chat_history",
@@ -429,7 +448,7 @@ describe("injectionAssembler", () => {
         id: "p1",
         parentId: null,
         childrenIds: [],
-        content: "p1",
+        content: textMessageParts("p1"),
         role: "system",
         status: "complete",
       },
@@ -437,7 +456,7 @@ describe("injectionAssembler", () => {
         id: "p2",
         parentId: null,
         childrenIds: [],
-        content: "p2",
+        content: textMessageParts("p2"),
         role: "system",
         status: "complete",
       },
@@ -460,7 +479,7 @@ describe("injectionAssembler", () => {
         id: "p1",
         parentId: null,
         childrenIds: [],
-        content: "p1",
+        content: textMessageParts("p1"),
         role: "system",
         status: "complete",
       },
@@ -468,17 +487,13 @@ describe("injectionAssembler", () => {
         id: "history-anchor",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: textMessageParts(""),
         role: "system",
         status: "complete",
         type: "chat_history",
       },
     ];
-    const expected = [
-      "p1",
-      "history-user",
-      "history-assistant",
-    ];
+    const expected = ["p1", "history-user", "history-assistant"];
 
     for (const displayPresetCount of [undefined, 0, -2, Number.NaN]) {
       const agent = createAgent();
@@ -504,7 +519,7 @@ it("injects a structured host with original source index and only its current al
   const agent = createAgent();
   agent.presetMessages![0].isEnabled = false;
   const host = agent.presetMessages![2];
-  host.content = "";
+  host.content = [];
   host.presetComposition = {
     version: 1,
     separator: "",
@@ -531,7 +546,7 @@ it("injects a structured host with original source index and only its current al
   expect(
     context.messages.find((message) => message.sourceId === host.id)
   ).toMatchObject({ content: "common {{second}}", sourceIndex: 2 });
-  expect(host.content).toBe("");
+  expect(host.content).toEqual([]);
   host.isEnabled = false;
   const disabled = createContext(agent);
   await injectionAssembler.execute(disabled);
@@ -544,7 +559,7 @@ it("injects a structured host with original source index and only its current al
 it("combines independent selection dimensions without merging adjacent role messages", async () => {
   const agent = createAgent();
   const host = agent.presetMessages![0];
-  host.content = "";
+  host.content = [];
   host.presetComposition = {
     version: 1,
     separator: "|",
@@ -609,7 +624,7 @@ it("places dynamic and depth injections against the same effective history and r
     {
       ...agent.presetMessages![0],
       id: "after-ai",
-      content: "after-ai",
+      content: textMessageParts("after-ai"),
       injectionStrategy: {
         type: "anchor",
         anchorTarget: "last_assistant",
@@ -620,13 +635,13 @@ it("places dynamic and depth injections against the same effective history and r
     {
       ...agent.presetMessages![0],
       id: "depth",
-      content: "depth",
+      content: textMessageParts("depth"),
       injectionStrategy: { type: "depth", depth: 0, order: 10 },
     },
     {
       ...agent.presetMessages![0],
       id: "before-user",
-      content: "before-user",
+      content: textMessageParts("before-user"),
       injectionStrategy: {
         type: "anchor",
         anchorTarget: "last_user",

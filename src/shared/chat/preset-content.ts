@@ -1,19 +1,30 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type PresetComposition,
+  type PresetContribution,
   assertPresetComposition,
   compilePresetComposition,
   mapPresetCompositionText,
 } from "@aiohub/agent-preset-core";
 import {
+  type MessagePart,
   getMessageText,
   normalizeMessageNodeContent,
   replaceMessageText,
   textMessageParts,
-} from "./content";
-import type { ChatMessageNode } from "./types/message";
+} from "./message-parts";
 
-export function materializePresetMessage<T extends ChatMessageNode>(
+interface OrderedPreset {
+  content: MessagePart[];
+  metadata?: object;
+  presetComposition?: PresetComposition;
+  presetContributingParts?: PresetContribution[];
+  isEnabled?: boolean;
+  groupId?: string;
+}
+
+export function materializePresetMessage<T extends OrderedPreset>(
   message: T
 ): T {
   if (!message.presetComposition) return message;
@@ -25,9 +36,14 @@ export function materializePresetMessage<T extends ChatMessageNode>(
   };
 }
 
+/** The prompt, preview and token counter use the same text projection. */
+export function presetMessageText(message: OrderedPreset): string {
+  return getMessageText(materializePresetMessage(message));
+}
+
 /** Inspect the selected bodies of enabled presets without changing the editor draft. */
 export function someEnabledPresetText(
-  messages: readonly ChatMessageNode[],
+  messages: readonly OrderedPreset[],
   groups: readonly { id: string; enabled?: boolean }[],
   matches: (text: string) => boolean
 ): boolean {
@@ -38,11 +54,11 @@ export function someEnabledPresetText(
     (message) =>
       message.isEnabled !== false &&
       !(message.groupId && disabledGroups.has(message.groupId)) &&
-      matches(getMessageText(materializePresetMessage(message)))
+      matches(presetMessageText(message))
   );
 }
 
-export function importPresetMessage<T extends ChatMessageNode>(
+export function importPresetMessage<T extends OrderedPreset>(
   message: T,
   map?: (text: string) => string
 ): T {
@@ -68,7 +84,7 @@ export function importPresetMessage<T extends ChatMessageNode>(
   return imported;
 }
 
-export function flattenPresetMessage<T extends ChatMessageNode>(message: T): T {
+export function flattenPresetMessage<T extends OrderedPreset>(message: T): T {
   const {
     presetComposition: _composition,
     presetContributingParts: _parts,

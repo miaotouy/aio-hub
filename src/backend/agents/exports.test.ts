@@ -174,8 +174,13 @@ it("bundles saved configuration, typed assets and collision-safe worldbooks with
   });
   const zip = await bundle(),
     data = await config(zip, "Agent.agent.json");
-  expect(data.version).toBe(1);
-  expect(data.type).toBe("AIO_Agent_Ordered_Export");
+  expect(data).toMatchObject({
+    type: "AIO_Agent_Package",
+    packageFormatVersion: 1,
+  });
+  expect(data.agents[0].agentSchemaVersion).toBe(5);
+  expect(data).not.toHaveProperty("version");
+  expect(data.agents[0]).not.toHaveProperty("version");
   expect(data.requiredFeatures).toEqual([
     "preset-composition-v1",
     "ordered-message-content-v1",
@@ -208,6 +213,29 @@ it("bundles saved configuration, typed assets and collision-safe worldbooks with
     JSON.parse(await zip.file("worldbooks/book_1.json")!.async("string"))
       .metadata.custom
   ).toBe("book-b");
+});
+it("exports available avatar history from imported paths without changing the saved history", async () => {
+  const icon = "assets/import-1/assets/current.png";
+  const avatarHistory = [
+    "missing.png",
+    "appdata://agent-manager/agents/one/" + icon,
+    "appdata://llm-chat/agents/one/old.png",
+    "appdata://agent-manager/agents/other/foreign.png",
+  ];
+  const agent = await save({ ...fixture(), icon, avatarHistory });
+  await put("agent-manager/agents/one/" + icon, pixel);
+  await put("agent-manager/agents/one/old.png", pixel);
+  expect((await run(command([agent]))).status).toBe("completed");
+  const zip = await bundle();
+  expect((await config(zip, "Agent.agent.json")).agents[0]).toMatchObject({
+    icon: "current.png",
+    avatarHistory: ["current.png", "old.png"],
+  });
+  for (const name of ["current.png", "old.png"])
+    expect(await zip.file(name)!.async("nodebuffer")).toEqual(pixel);
+  expect((await runtime.backend!.agents.get(agent.id))!.avatarHistory).toEqual(
+    avatarHistory
+  );
 });
 it("publishes a complete YAML folder, embeds worldbooks and keeps an existing export intact", async () => {
   await runtime.worldbooks!.write({
@@ -340,6 +368,11 @@ it("rejects stale saved selections, missing bound assets, unsafe private paths a
   const stale = command([a]);
   a = await save({ ...a, description: "new" });
   expect((await run(stale)).status).toBe("failed");
+  a = await save({ ...a, icon: "missing.png", avatarHistory: ["missing.png"] });
+  expect((await run(command([a]))).status).toBe("failed");
+  a = await save({ ...a, icon: undefined, avatarHistory: ["../old.png"] });
+  expect((await run(command([a]))).status).toBe("failed");
+  a = await save({ ...a, avatarHistory: [] });
   for (const relative of [
     "assets/missing",
     "../agent.json",
@@ -532,7 +565,8 @@ it("exports ordered preset content losslessly and projects it only for legacy fi
   expect((await run(command([agent]))).status).toBe("completed");
   const ordered = await config(await bundle(), "Agent.agent.json");
   expect(ordered).toMatchObject({
-    type: "AIO_Agent_Ordered_Export",
+    type: "AIO_Agent_Package",
+    packageFormatVersion: 1,
     requiredFeatures: ["ordered-message-content-v1"],
     agents: [{ presetMessages: [{ content: parts }] }],
   });
@@ -549,6 +583,7 @@ it("exports ordered preset content losslessly and projects it only for legacy fi
     ).status
   ).toBe("completed");
   const legacy = await config(await bundle(legacyPath), "Agent.agent.json");
+  expect(legacy.agents[0]).not.toHaveProperty("agentSchemaVersion");
   expect(legacy).toMatchObject({
     type: "AIO_Agent_Export",
     version: 1,
@@ -563,4 +598,34 @@ it("exports ordered preset content losslessly and projects it only for legacy fi
   expect(
     (await runtime.backend!.agents.get(agent.id))!.presetMessages![0].content
   ).toEqual(parts);
+});
+
+it("projects saved fields and keeps unshared legacy worldbook content out of a configuration export", async () => {
+  const data = {
+    ...fixture(),
+    agentVersion: "7.5",
+    moduleConfig: { future: { enabled: false } },
+    modelCombo: "local:model",
+    bundledWorldbooks: [
+      { name: "Old", content: { entries: {}, metadata: { name: "Private" } } },
+    ],
+    worldbookIds: ["stale"],
+  };
+  const agent = await save(data);
+  const destination = path.join(external, "portable.json");
+  expect(
+    (await run(command([agent], { destination, exportType: "file" }))).status
+  ).toBe("completed");
+  const [saved] = JSON.parse(await fs.readFile(destination, "utf8")).agents;
+  expect(saved).toMatchObject({
+    agentVersion: "7.5",
+    moduleConfig: data.moduleConfig,
+  });
+  expect(saved.bundledWorldbooks).toBeUndefined();
+  expect(saved.worldbookIds).toBeUndefined();
+  expect(saved.modelCombo).toBeUndefined();
+  expect(await runtime.backend!.agents.get(agent.id)).toHaveProperty(
+    "bundledWorldbooks",
+    data.bundledWorldbooks
+  );
 });

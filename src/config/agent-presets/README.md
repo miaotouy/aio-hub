@@ -27,9 +27,9 @@
 
 ```typescript
 interface AgentPreset {
-  // 预设配置的版本号 (可选, 默认为 1)
-  // 用于未来的配置迁移
-  version?: number;
+  // 角色结构版本和作者发布版本
+  agentSchemaVersion?: number;
+  agentVersion?: string;
 
   // 排序优先级，默认 0；数值大者优先，同级保持注册顺序
   priority?: number;
@@ -53,7 +53,7 @@ interface AgentPreset {
   // 类型为 ChatMessageNode[]
   presetMessages: Array<{
     role: "system" | "user" | "assistant";
-    content: string;
+    content: Array<{ id: string; type: "text" | "reasoning"; text: string }>;
   }>;
 
   // 默认的模型参数
@@ -99,14 +99,14 @@ interface AgentPreset {
 
 ```json
 {
-  "version": 1,
+  "agentSchemaVersion": 5,
   "name": "多语言翻译专家",
   "description": "精通世界多种语言，提供精准、流畅的翻译。",
   "icon": "🌐",
   "presetMessages": [
     {
       "role": "system",
-      "content": "你是一个专业的翻译引擎，请将用户提供的内容翻译成指定的目标语言。如果用户没有指定，则默认翻译成中文。请不要在翻译结果之外添加任何解释或无关内容。"
+      "content": [{ "id": "instruction", "type": "text", "text": "你是一个专业的翻译引擎，请将用户提供的内容翻译成指定的目标语言。如果用户没有指定，则默认翻译成中文。请不要在翻译结果之外添加任何解释或无关内容。" }]
     }
   ],
   "parameters": {
@@ -132,10 +132,11 @@ TypeScript 预设适合通过代码复用配置。使用向导见 `agent-config-
 
 ```typescript
 import { AgentCategory, type AgentPreset } from "@/shared/agents/types";
+import { AGENT_SCHEMA_VERSION } from "@/shared/agents/agent-schema";
 import { textMessageParts } from "@/shared/chat/content";
 
 const preset: Omit<AgentPreset, "id"> = {
-  version: 1,
+  agentSchemaVersion: AGENT_SCHEMA_VERSION,
   name: "配置向导",
   description: "帮助用户配置智能体",
   icon: "🧙",
@@ -177,7 +178,7 @@ export default preset;
 YAML 格式适合复杂的角色扮演预设，支持多行字符串和更好的可读性：
 
 ```yaml
-version: 1
+agentSchemaVersion: 5
 name: 角色名称
 description: 角色描述
 icon: /agent-presets/character-id/icon.jpg
@@ -188,13 +189,16 @@ presetMessages:
     parentId: null
     childrenIds: [user-profile]
     role: system
-    content: |
-      # 角色设定
-      你是【角色名】...
+    content:
+      - id: instruction
+        type: text
+        text: |
+          # 角色设定
+          你是【角色名】...
 
-      ## 性格特点
-      - 特点1
-      - 特点2
+          ## 性格特点
+          - 特点1
+          - 特点2
     status: complete
     isEnabled: true
 
@@ -202,7 +206,7 @@ presetMessages:
     parentId: system-prompt
     childrenIds: [greeting]
     role: system
-    content: 用户档案
+    content: [{ id: text, type: text, text: "用户档案" }]
     type: user_profile
     status: complete
     isEnabled: true
@@ -211,7 +215,7 @@ presetMessages:
     parentId: user-profile
     childrenIds: [chat-history]
     role: assistant
-    content: 你好，{{user}}！
+    content: [{ id: text, type: text, text: "你好，{{user}}！" }]
     status: complete
     isEnabled: true
 
@@ -219,7 +223,7 @@ presetMessages:
     parentId: greeting
     childrenIds: []
     role: system
-    content: 聊天历史
+    content: [{ id: text, type: text, text: "聊天历史" }]
     type: chat_history
     status: complete
     isEnabled: true

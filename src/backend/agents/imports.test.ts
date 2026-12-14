@@ -260,16 +260,29 @@ it("persists complete Agents with resources, shared books and opaque native pres
 it.each(["merge", "overwrite"] as const)(
   "owns %s upgrade policy while retaining durable identity and original resources",
   async (mode) => {
-    const current = await savedAgent({
-      icon: "old.png",
-      tags: ["local"],
-      description: "old description",
-      parameters: { temperature: 1, topP: 0.9 },
-      worldbookIds: ["previous"],
-      presetSources: ["worldbook"],
-      profileId: "old-profile",
-      modelId: "old-model",
-    });
+    const created = await run(
+      await input([
+        entry({
+          worldbooks: [
+            { name: "First book", content: book("original"), normalize: false },
+          ],
+          config: {
+            ...config(),
+            icon: "old.png",
+            tags: ["local"],
+            description: "old description",
+            parameters: { temperature: 1, topP: 0.9 },
+            presetSources: ["worldbook"],
+            profileId: "old-profile",
+            modelId: "old-model",
+          },
+        }),
+      ])
+    );
+    const current = (await runtime.backend!.agents.get(
+      result(created).saved[0].id
+    ))!;
+    const previous = current.worldbookIds![0];
     const original = path.join(
       root,
       "agent-manager/agents",
@@ -293,6 +306,7 @@ it.each(["merge", "overwrite"] as const)(
               parameters: { temperature: 0.1 },
               presetMessages: [],
               description: "new description",
+              worldbookIds: ["foreign"],
             },
             files: [
               { path: "assets/avatar.png", offset: 0, size: pixel.length },
@@ -326,7 +340,7 @@ it.each(["merge", "overwrite"] as const)(
       expect(after.description).toBe("old description");
       expect(after.tags).toEqual(["local", "incoming"]);
       expect(after.parameters).toMatchObject({ temperature: 0.1, topP: 0.9 });
-      expect(after.worldbookIds).toContain("previous");
+      expect(after.worldbookIds).toContain(previous);
     } else {
       expect(after.name).toBe("Incoming");
       expect(after.icon).toContain("assets/import-");
@@ -334,8 +348,9 @@ it.each(["merge", "overwrite"] as const)(
       expect(after.tags).toEqual(["incoming"]);
       expect(after.parameters!.topP).toBeUndefined();
     }
+    expect(after.worldbookIds).toHaveLength(mode === "merge" ? 2 : 1);
     const wb = await runtime.worldbooks!.read(
-      after.worldbookIds!.find((id) => id !== "previous")!
+      after.worldbookIds!.find((id) => id !== previous)!
     );
     expect(wb.content.entries["0"].content).toBe("{{char}} {{user}}");
   }
@@ -784,3 +799,63 @@ it.each([
     expect(after.repositoryRevision).toBe(current.repositoryRevision! + 1);
   }
 );
+
+it("keeps inheritance and drops source book data when the user declines the book", async () => {
+  const task = await run(
+    await input([
+      entry({
+        profileId: "",
+        modelId: "",
+        config: {
+          ...config(),
+          subAgentConfig: { enabled: true, modelBindingMode: "inherit_caller" },
+          modelId: "",
+          worldbookIds: ["foreign"],
+          bundledWorldbooks: [{ content: book() }],
+        },
+      }),
+    ])
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const agent = await runtime.backend!.agents.get(result(task).saved[0].id);
+  expect(agent).toMatchObject({ profileId: "", modelId: "", worldbookIds: [] });
+  expect(agent).not.toHaveProperty("bundledWorldbooks");
+});
+
+it("upgrades preset groups and messages as one unit and respects an explicit empty preset", async () => {
+  let current = await savedAgent({
+    presetGroups: [
+      { id: "old", name: "Old", enabled: true, selectionMode: "checkbox" },
+    ],
+  });
+  const merge = async (incoming: Record<string, JsonValue>) => {
+    const task = await run(
+      await input([
+        entry({
+          mode: "merge",
+          target: { id: current.id, revision: current.repositoryRevision! },
+          config: incoming,
+        }),
+      ])
+    );
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    current = (await runtime.backend!.agents.get(current.id))!;
+  };
+  await merge({
+    presetGroups: [
+      { id: "off", name: "Off", enabled: false, selectionMode: "checkbox" },
+    ],
+    presetMessages: [
+      { ...config().presetMessages[0], groupId: "off", isEnabled: true },
+    ],
+  });
+  expect(current).toMatchObject({
+    presetGroups: [{ id: "off", enabled: false }],
+    presetMessages: [{ groupId: "off", isEnabled: false }],
+  });
+  await merge({ parameters: { temperature: 1 } });
+  expect(current.presetGroups?.[0].id).toBe("off");
+  await merge({ presetMessages: [] });
+  expect(current.presetGroups).toEqual([]);
+  expect(current.presetMessages).toEqual([]);
+});

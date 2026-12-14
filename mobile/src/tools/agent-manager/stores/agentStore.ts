@@ -1,3 +1,4 @@
+import { migrateAgentSchema } from "@shared/shared/agents/agent-schema";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
@@ -60,7 +61,6 @@ export const useAgentStore = defineStore("agent-manager", () => {
     const now = new Date().toISOString();
     const agent: ChatAgent = {
       id: uuidv4(),
-      version: 2,
       name: "assistant",
       displayName: "默认助手",
       description: "通用 AI 助手",
@@ -72,6 +72,7 @@ export const useAgentStore = defineStore("agent-manager", () => {
       createdAt: now,
       ...overrides,
     };
+    migrateAgentSchema(agent);
     agents.value.unshift(agent);
     await storage.saveAgent(agent);
     return agent;
@@ -99,6 +100,7 @@ export const useAgentStore = defineStore("agent-manager", () => {
       ...updates,
       id: agentId,
     };
+    migrateAgentSchema(updated);
     agents.value[index] = updated;
     await storage.saveAgent(updated);
     return updated;

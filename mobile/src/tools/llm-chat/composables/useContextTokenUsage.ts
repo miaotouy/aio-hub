@@ -1,3 +1,4 @@
+import { presetMessageText } from "@shared/shared/chat/preset-content";
 import {
   computed,
   getCurrentScope,
@@ -80,13 +81,13 @@ export function useContextTokenUsage(draft: MaybeRef<string>) {
     );
     const presetTexts = (agent?.presetMessages || [])
       .filter((message) => {
-        if (!message.content.trim() || message.isEnabled === false)
-          return false;
+        if (message.isEnabled === false) return false;
         return (
           !message.groupId || groupMap.get(message.groupId)?.enabled !== false
         );
       })
-      .map((message) => message.content);
+      .map(presetMessageText)
+      .filter((content) => content.trim());
     const historyTexts = chatStore.currentActivePath
       .map((message) => contentToTokenText(message.content))
       .filter((content) => content.length > 0);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { zipSync } from "fflate";
-import { useAgentImporter } from "../useAgentImporter";
+import { importAgentWorldbooks, useAgentImporter } from "../useAgentImporter";
 
 const encoder = new TextEncoder();
 
@@ -48,9 +48,15 @@ describe("useAgentImporter 私有资产提取", () => {
 
     expect(result.source).toBe("aio");
     expect(result.agentAvatars).toEqual([
-      expect.objectContaining({ agentIndex: 0, filename: "avatar.png", size: 4 }),
+      expect.objectContaining({
+        agentIndex: 0,
+        filename: "avatar.png",
+        size: 4,
+      }),
     ]);
-    expect(result.agentAvatars?.[0].bytes).toEqual(new Uint8Array([1, 2, 3, 4]));
+    expect(result.agentAvatars?.[0].bytes).toEqual(
+      new Uint8Array([1, 2, 3, 4])
+    );
 
     expect(result.privateAssets?.[0].agentIndex).toBe(0);
     expect(
@@ -144,4 +150,82 @@ describe("useAgentImporter 私有资产提取", () => {
     });
     expect(result.warnings.join(" ")).toContain("1 个资源文件暂未迁移");
   });
+});
+
+it("keeps flat multi-agent assets and worldbooks scoped to their owners", async () => {
+  const entry = (name: string, book: string) =>
+    encoder.encode(
+      aioConfig([
+        {
+          name,
+          icon: "avatar.png",
+          avatarHistory: ["avatar.png", "old.png", "missing.png", "old.png"],
+          worldbookIds: ["source"],
+          bundledWorldbooks: [
+            { name: book, fileName: `worldbooks/${book}.json` },
+            { name: "Shared", fileName: "worldbooks/Shared.json" },
+          ],
+          assets: [
+            {
+              id: "photo",
+              type: "image",
+              path: "assets/photo.png",
+              filename: "photo.png",
+            },
+          ],
+        },
+      ])
+    );
+  const zip = zipSync({
+    "A.agent.json": entry("A", "First"),
+    "B.agent.json": entry("B", "Second"),
+    "A/avatar.png": new Uint8Array([1]),
+    "B/avatar.png": new Uint8Array([2]),
+    "A/old.png": new Uint8Array([5]),
+    "B/old.png": new Uint8Array([6]),
+    "A/assets/photo.png": new Uint8Array([3]),
+    "B/assets/photo.png": new Uint8Array([4]),
+    "worldbooks/Shared.json": encoder.encode('{"entries":{}}'),
+    "worldbooks/First.json": encoder.encode('{"entries":{}}'),
+    "worldbooks/Second.json": encoder.encode('{"entries":{}}'),
+  });
+  const result = await useAgentImporter().parseFile(
+    new File([zip], "pair.zip")
+  );
+  expect(
+    result.agentAvatars?.map((a) => [
+      a.agentIndex,
+      a.current,
+      a.inHistory,
+      a.bytes[0],
+    ])
+  ).toEqual([
+    [0, true, true, 1],
+    [0, false, true, 5],
+    [1, true, true, 2],
+    [1, false, true, 6],
+  ]);
+  expect(result.agents.map((a) => a.avatarHistory)).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect(result.privateAssets?.map((a) => a.assets[0].bytes[0])).toEqual([
+    3, 4,
+  ]);
+  expect(
+    result.importedWorldbooks?.map((b) => [b.name, b.agentIndexes])
+  ).toEqual([
+    ["Shared", [0, 1]],
+    ["First", [0]],
+    ["Second", [1]],
+  ]);
+  expect(result.agents.map((a) => a.worldbookIds)).toEqual([
+    undefined,
+    undefined,
+  ]);
+  await importAgentWorldbooks(result, async ({ name }) => `local-${name}`);
+  expect(result.agents.map((a) => a.worldbookIds)).toEqual([
+    ["local-Shared", "local-First"],
+    ["local-Shared", "local-Second"],
+  ]);
 });

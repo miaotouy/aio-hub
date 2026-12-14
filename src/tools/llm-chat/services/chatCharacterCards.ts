@@ -47,8 +47,12 @@ async function inspectCard(
   if (input.source === "silly-tavern") {
     name = input.card.data?.name ?? input.card.name;
   } else {
-    // 大厅一次只从压缩包读取一份配置，避免把多配置归档误报成单张角色卡。
-    if ("archive" in input && input.archive && input.archive.configCount !== 1)
+    // 多配置归档交给大厅批量导入，聊天入口只识别单份配置。
+    if (
+      "archive" in input &&
+      input.archive &&
+      input.archive.configs.length !== 1
+    )
       return null;
     assertAgentExchange(input.data);
     const agents = input.data.agents;

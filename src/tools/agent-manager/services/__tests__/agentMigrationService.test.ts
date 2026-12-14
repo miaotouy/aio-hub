@@ -59,6 +59,22 @@ function legacyAgent(): ChatAgent {
 }
 
 describe("agent core detail migration", () => {
+  it("upgrades old schema markers without changing the authored version or nested versions", () => {
+    const agent = Object.assign(legacyAgent(), {
+      version: 3,
+      agentVersion: "12.0-beta",
+      moduleConfig: { future: { version: 99 } },
+    });
+    expect(migrateAgent(agent)).toBe(true);
+    expect(agent).toMatchObject({
+      agentSchemaVersion: 5,
+      agentVersion: "12.0-beta",
+      moduleConfig: { future: { version: 99 } },
+    });
+    expect(agent).not.toHaveProperty("version");
+    expect(migrateAgent(agent)).toBe(false);
+  });
+
   it("fills omitted tool settings while retaining explicit bindings and approval choices", () => {
     const agent = legacyAgent();
     migrateAgent(agent);
@@ -116,7 +132,7 @@ describe("agent recall migration", () => {
     const agent = legacyAgent();
 
     expect(migrateAgent(agent)).toBe(true);
-    expect(agent.version).toBe(4);
+    expect(agent.agentSchemaVersion).toBe(5);
     expect(agent.recallConfig).toMatchObject({
       enabled: true,
       bindings: [

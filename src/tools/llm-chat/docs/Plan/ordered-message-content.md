@@ -409,8 +409,8 @@ Agent 的 `requiredFeatures` 目前属于导出声明，单独增加新特性名
 
 推荐默认导出无损格式，并保留显式的兼容导出选项：
 
-- 无损文件使用新的顶层 `type`，例如 `AIO_Agent_Ordered_Export`（名称待实施时统一），配合独立格式版本及 `ordered-message-content-v1` 必需特性。Agent 数据仍位于 `agents` 数组，顶层只放封装信息，预设消息保留完整有序块。
-- 新端识别旧／新两种格式，在导入预检时检查格式版本和必需特性。移动端支持完整有序预设前，对新格式给出所需版本提示。JSON、YAML、PNG 内嵌载荷和 ZIP 中的配置使用一致的格式识别。
+- 无损文件使用顶层 `type: AIO_Agent_Package`，配合 `packageFormatVersion`、各角色的 `agentSchemaVersion` 及 `ordered-message-content-v1` 必需特性。Agent 数据仍位于 `agents` 数组，顶层只放封装信息，预设消息保留完整有序块。
+- 两端均可识别当前格式和历史 `AIO_Agent_Ordered_Export`、`AIO_Agent_Export`，在导入预检时分别检查包格式版本、角色结构版本和必需特性。JSON、YAML、PNG 内嵌载荷和 ZIP 中的配置使用一致的格式识别。
 - 已核对的桌面导入器会拒绝未知 `type`；移动端未知封装会进入单对象候选解析，该路径要求顶层 `name`。上述封装使其无法作为有效 Agent 接受。实施时复查这些实际识别入口，以当前行为确认旧端拒绝边界。
 - 兼容导出保留现有 `AIO_Agent_Export` 格式，把正文投影为字符串、思考投影到旧元数据；导出前提示交替顺序会简化为旧式展示，协议回传状态按目标兼容能力处理。该转换局限于交换文件，应用保存的有序内容继续保留。
 

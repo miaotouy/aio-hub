@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   createPresetPart,
-  importPresetMessage,
   normalizePresetGroupState,
   clonePresetComposition,
   setPresetOptionSelected,
@@ -21,6 +20,7 @@ import {
   Upload,
 } from "lucide-vue-next";
 import { useI18n } from "@/i18n";
+import { normalizePresetMessages } from "../presetMessages";
 import { customDialog, customMessage } from "@/utils/feedback";
 import { generateUuid } from "@/utils/uuid";
 import { usePresetTokenCalculator } from "../composables/usePresetTokenCalculator";
@@ -88,7 +88,7 @@ function openNewComposition(): void {
     role: "system",
     status: "complete",
     isEnabled: true,
-    content: "",
+    content: [],
     name: t("组合消息"),
     presetComposition: {
       version: 1,
@@ -346,31 +346,6 @@ async function batchApply(
   customMessage(t("批量操作完成"), "success");
 }
 
-function normalizeImportedMessage(value: unknown): PresetMessage | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const source = value as Record<string, unknown>;
-  if (typeof source.content !== "string") return null;
-  const role = ["system", "user", "assistant"].includes(String(source.role))
-    ? (source.role as PresetMessage["role"])
-    : "system";
-  return importPresetMessage({
-    ...source,
-    id: typeof source.id === "string" ? source.id : generateUuid(),
-    parentId: typeof source.parentId === "string" ? source.parentId : null,
-    childrenIds: Array.isArray(source.childrenIds) ? source.childrenIds : [],
-    role,
-    status:
-      source.status === "generating" || source.status === "error"
-        ? source.status
-        : "complete",
-    content: source.content,
-    timestamp:
-      typeof source.timestamp === "string"
-        ? source.timestamp
-        : new Date().toISOString(),
-  } as PresetMessage);
-}
-
 function parsePresetPayload(value: unknown): {
   messages: PresetMessage[];
   groups: PresetMessageGroup[];
@@ -383,11 +358,7 @@ function parsePresetPayload(value: unknown): {
     rawGroups = source.groups ?? source.presetGroups ?? [];
   }
   if (!Array.isArray(rawMessages)) throw new Error("Invalid preset payload");
-  const importedMessages = rawMessages
-    .map(normalizeImportedMessage)
-    .filter((message): message is PresetMessage => message !== null);
-  if (importedMessages.length === 0 && rawMessages.length > 0)
-    throw new Error("Invalid preset messages");
+  const importedMessages = normalizePresetMessages(rawMessages);
   const importedGroups = Array.isArray(rawGroups)
     ? rawGroups.filter((group): group is PresetMessageGroup => {
         if (!group || typeof group !== "object") return false;
@@ -441,23 +412,27 @@ async function handleFileSelected(event: Event): Promise<void> {
   }
 }
 
-function exportPreset(): void {
-  if (messages.value.length === 0) {
-    customMessage(t("没有可导出的消息"), "warning");
-    return;
-  }
-  const content = JSON.stringify(
+function serializePreset(): string {
+  return JSON.stringify(
     {
       version: messages.value.some((message) => message.presetComposition)
         ? 3
         : 2,
       requiredFeatures: requiredPresetFeatures(messages.value),
-      groups: structuredClone(groups.value),
-      messages: structuredClone(messages.value),
+      groups: groups.value,
+      messages: messages.value,
     },
     null,
     2
   );
+}
+
+function exportPreset(): void {
+  if (messages.value.length === 0) {
+    customMessage(t("没有可导出的消息"), "warning");
+    return;
+  }
+  const content = serializePreset();
   const url = URL.createObjectURL(
     new Blob([content], { type: "application/json" })
   );
@@ -471,20 +446,7 @@ function exportPreset(): void {
 
 async function copyPreset(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(
-      JSON.stringify(
-        {
-          version: messages.value.some((message) => message.presetComposition)
-            ? 3
-            : 2,
-          requiredFeatures: requiredPresetFeatures(messages.value),
-          groups: groups.value,
-          messages: messages.value,
-        },
-        null,
-        2
-      )
-    );
+    await navigator.clipboard.writeText(serializePreset());
     customMessage(t("复制成功"), "success");
   } catch {
     customMessage(t("复制失败"), "error");

@@ -17,11 +17,8 @@
  * 负责处理不同版本间的数据格式兼容和迁移逻辑
  */
 
-import {
-  getMessageText,
-  normalizeMessageNodeContent,
-  textMessageParts,
-} from "../chat/content";
+import { getMessageText, textMessageParts } from "../chat/content";
+import { migrateAgentSchema } from "./agent-schema";
 import type { ChatAgent, RecallPresetId } from "./types";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -49,8 +46,6 @@ export function createAgentMigrator(
       ? { hasTemplate: true, defaultTemplate: USER_PROFILE_TEMPLATE }
       : undefined
 ) {
-  const RECALL_AGENT_CONFIG_VERSION = 4;
-
   interface LegacyRecallBinding {
     kbId: string;
     kbName: string;
@@ -182,18 +177,8 @@ export function createAgentMigrator(
    * 迁移单个智能体的数据
    */
   function migrateAgent(agent: ChatAgent): boolean {
-    let hasChanges = false;
-
-    // 0. 先补齐旧文件缺失的核心字段，避免迁移保存被完整性校验拦截。
+    let hasChanges = migrateAgentSchema(agent);
     if (migrateCoreDetails(agent)) hasChanges = true;
-    for (const message of agent.presetMessages ?? []) {
-      if (
-        !Array.isArray(message.content) ||
-        (message.metadata && "reasoningContent" in message.metadata)
-      )
-        hasChanges = true;
-      normalizeMessageNodeContent(message);
-    }
 
     // 1. 迁移旧版 custom 参数格式
     if (migrateCustomParameters(agent)) hasChanges = true;
@@ -361,13 +346,6 @@ export function createAgentMigrator(
           changed = true;
         }
       }
-      if (
-        (agent.recallConfig || agent.recallSettings) &&
-        (agent.version ?? 0) < RECALL_AGENT_CONFIG_VERSION
-      ) {
-        agent.version = RECALL_AGENT_CONFIG_VERSION;
-        changed = true;
-      }
       if (changed)
         logger.info("迁移 Agent Recall 工具权限", { agentId: agent.id });
       return changed;
@@ -423,7 +401,6 @@ export function createAgentMigrator(
     }
     delete legacyAgent.knowledgeBaseConfig;
     if (legacySettings) delete legacyAgent.knowledgeSettings;
-    agent.version = Math.max(agent.version ?? 0, RECALL_AGENT_CONFIG_VERSION);
     logger.info("迁移 Agent Recall 配置", { agentId: agent.id });
     return true;
   }

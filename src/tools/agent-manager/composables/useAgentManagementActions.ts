@@ -2,18 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { reactive, ref } from "vue";
 import { ElMessageBox } from "element-plus";
-import { requiredPresetFeatures } from "@aiohub/agent-preset-core";
-import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { createAgentPackage, portableAgent } from "@/shared/agents/exchange-policy";
 import yaml from "js-yaml";
 import { writeText } from "@/platform/native/clipboard";
 import { invoke } from "@/platform/native/core";
-import {
-  ORDERED_AGENT_EXPORT,
-  ORDERED_AGENT_EXPORT_VERSION,
-  ORDERED_AGENT_FEATURE,
-} from "@/shared/agents/exchange-format";
 import type { ChatAgent } from "@/shared/agents/types";
-import { stripDefaultContextCompressionPromptsFromParameters } from "@/shared/chat/llm";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStorage } from "./storage/useAgentStorage";
@@ -71,30 +64,10 @@ export function useAgentManagementActions(options: {
   ) {
     const agent = await storage.loadAgent(agentId);
     if (!agent) throw new Error("找不到智能体，请刷新列表后重试");
-    const {
-      id,
-      repositoryRevision,
-      profileId,
-      createdAt,
-      lastUsedAt,
-      ...config
-    } = agent;
-    const bundle: AgentExportFile = {
-      type: ORDERED_AGENT_EXPORT,
-      version: ORDERED_AGENT_EXPORT_VERSION,
-      requiredFeatures: [
-        ...requiredPresetFeatures(config.presetMessages ?? []),
-        ORDERED_AGENT_FEATURE,
-      ],
-      agents: [
-        {
-          ...config,
-          parameters: stripDefaultContextCompressionPromptsFromParameters(
-            config.parameters
-          ) ?? { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS },
-        },
-      ],
-    };
+    const config = portableAgent(agent);
+    // Clipboard text carries no historical image files.
+    delete config.avatarHistory;
+    const bundle: AgentExportFile = createAgentPackage(config);
     await writeText(
       format === "yaml"
         ? yaml.dump(bundle, { noRefs: true })

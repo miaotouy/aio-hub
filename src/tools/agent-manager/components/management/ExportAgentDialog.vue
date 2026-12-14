@@ -91,6 +91,18 @@ watch(exportType, (newType) => {
 });
 
 const agents = computed(() => agentStore.agents);
+const localDependencies = computed(() => {
+  const selected = new Set(selectedAgentIds.value);
+  const labels = new Set<string>();
+  for (const agent of agents.value) {
+    if (!selected.has(agent.id)) continue;
+    if (agent.userProfileId) labels.add("用户档案");
+    if (agent.quickActionSetIds?.length) labels.add("快捷操作");
+    if (agent.knowledgeAccess?.enabled) labels.add("知识库");
+    if (agent.recallConfig?.bindings?.length) labels.add("思绪");
+  }
+  return [...labels].join("、");
+});
 const isIndeterminate = computed(() => {
   const selectedCount = selectedAgentIds.value.length;
   return selectedCount > 0 && selectedCount < agents.value.length;
@@ -359,7 +371,10 @@ const canExport = computed(() => {
 
           <div class="option-item">
             <el-checkbox
-              v-model="includeWorldbooks"
+              :model-value="
+                exportType !== 'file' && hasWorldbooks && includeWorldbooks
+              "
+              @update:model-value="includeWorldbooks = !!$event"
               :disabled="exportType === 'file' || !hasWorldbooks"
             >
               包含关联的世界书
@@ -371,7 +386,7 @@ const canExport = computed(() => {
 
           <div
             class="option-item sub-option"
-            v-if="includeWorldbooks && exportType !== 'file'"
+            v-if="includeWorldbooks && hasWorldbooks && exportType !== 'file'"
           >
             <el-checkbox v-model="embedWorldbooks">
               将世界书内嵌到配置文件中 (默认打包为独立文件)
@@ -386,13 +401,16 @@ const canExport = computed(() => {
 
           <div class="option-item">
             <el-checkbox v-model="legacyMessageContent"
-              >兼容旧版和移动端</el-checkbox
+              >兼容旧版桌面端</el-checkbox
             >
             <span v-if="legacyMessageContent" class="disabled-reason"
               >（正文和思考各合并为一段）</span
             >
           </div>
 
+          <div v-if="localDependencies" class="disabled-reason">
+            导入后需重新绑定：{{ localDependencies }}
+          </div>
           <div class="option-item format-select">
             <span class="label">文件格式：</span>
             <el-radio-group v-model="exportFormat" size="small">

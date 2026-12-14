@@ -17,7 +17,7 @@ function message(id: string, content: string, groupId?: string): PresetMessage {
     id,
     parentId: null,
     childrenIds: [],
-    content,
+    content: [{ id: "text", type: "text", text: content }],
     role: "system",
     status: "complete",
     groupId,
@@ -53,7 +53,7 @@ describe("usePresetTokenCalculator", () => {
     const calculator = scope.run(() => usePresetTokenCalculator(messages))!;
 
     await vi.advanceTimersByTimeAsync(500);
-    messages.value[0].content = "second";
+    messages.value[0].content[0].text = "second";
     await nextTick();
     await vi.advanceTimersByTimeAsync(500);
 
@@ -89,7 +89,14 @@ describe("usePresetTokenCalculator", () => {
       fallback: false,
     });
     const messages = ref([
-      message("enabled", "included"),
+      {
+        ...message("enabled", ""),
+        content: [
+          { id: "a", type: "text" as const, text: "in" },
+          { id: "b", type: "reasoning" as const, text: "hidden" },
+          { id: "c", type: "text" as const, text: "cluded" },
+        ],
+      },
       message("disabled-group", "excluded", "off"),
     ]);
     const groups = ref<PresetMessageGroup[]>([

@@ -15,7 +15,7 @@ it("previews active composition text and applies actions by message identity", a
   const messages = [
     {
       id: "host",
-      content: "",
+      content: [],
       name: "组合",
       presetComposition: {
         version: 1,
@@ -23,7 +23,7 @@ it("previews active composition text and applies actions by message identity", a
         parts: [active, { ...createPresetPart("停用"), enabled: false }],
       },
     },
-    { id: "plain", content: "普通正文" },
+    { id: "plain", content: [{ id: "text", type: "text", text: "普通正文" }] },
   ] as PresetMessage[];
   const before = JSON.stringify(messages);
   const wrapper = shallowMount(AgentPresetBatchDialog, {

@@ -124,7 +124,12 @@ const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
       (m) => m.id === recommendation?.modelId
     );
 
-    if (recommendedProfile && recommendation?.reason === "vcp-host") {
+    if (
+      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
+      !agent.modelId
+    ) {
+      finalModelId = "";
+    } else if (recommendedProfile && recommendation?.reason === "vcp-host") {
       finalProfileId = recommendedProfile.id;
       finalModelId =
         recommendedModel?.id ||
@@ -209,7 +214,12 @@ const applyBatchModel = () => {
     displayEntries.value.map((entry: any) => entry.index)
   );
   resolvedAgents.value.forEach((agent: any, index: number) => {
-    if (!visibleIndexes.has(index)) return;
+    if (
+      !visibleIndexes.has(index) ||
+      (agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
+        !agent.modelId)
+    )
+      return;
     agent.finalProfileId = profileId;
     agent.finalModelId = modelId;
   });
@@ -569,7 +579,16 @@ const handleCancel = () => {
             <!-- 冲突解决选项 -->
             <div class="resolve-options">
               <!-- 模型不匹配解决 -->
-              <div class="option-group">
+              <div
+                v-if="
+                  agent.subAgentConfig?.modelBindingMode === 'inherit_caller' &&
+                  !agent.modelId
+                "
+                class="option-group"
+              >
+                继承调用方模型
+              </div>
+              <div v-else class="option-group">
                 <h5>模型确认</h5>
                 <p class="help-text">
                   原模型：{{ agent.modelId || "未设置" }}

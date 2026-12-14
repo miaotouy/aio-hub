@@ -1,4 +1,4 @@
-import { materializePresetMessage } from "@aiohub/agent-preset-core";
+import { presetMessageText } from "@shared/shared/chat/preset-content";
 import {
   getCurrentScope,
   onScopeDispose,
@@ -39,7 +39,7 @@ export function usePresetTokenCalculator(
         try {
           return {
             id: message.id,
-            content: materializePresetMessage(message).content,
+            content: presetMessageText(message),
           };
         } catch {
           return { id: message.id, content: "" };

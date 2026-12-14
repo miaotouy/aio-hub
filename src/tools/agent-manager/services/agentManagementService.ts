@@ -80,7 +80,7 @@ const SECTION_FIELDS: Record<string, string[]> = {
     "profileId",
     "userProfileId",
     "agentVersion",
-    "version",
+    "agentSchemaVersion",
     "subAgentConfig",
   ],
   presetMessages: [

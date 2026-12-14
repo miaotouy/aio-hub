@@ -802,6 +802,8 @@
         "下一个备选": "Part {index}: next version",
         "内容形式": "Body format",
         "普通正文": "Plain text",
+        "思考": "Reasoning",
+        "思考分段提示": "Edit reasoning and text separately. Composition supports text only.",
         "组合编排": "Composition",
         "转为普通消息": "Convert to plain text",
         "转为普通消息提示": "Join the active versions into plain text. Other versions and disabled parts will be removed when saved. Continue?",

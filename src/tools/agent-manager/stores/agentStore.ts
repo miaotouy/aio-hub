@@ -1,3 +1,4 @@
+import { migrateAgentSchema } from "@/shared/agents/agent-schema";
 import { replaceMessageText } from "../../../shared/chat/content";
 import {
   assertPresetComposition,
@@ -308,7 +309,6 @@ export const useAgentStore = defineStore("llmChatAgent", {
         // 先展开所有可选配置
         ...supportedOptions,
         // 然后覆盖必填字段和系统生成字段
-        version: options?.version ?? 3,
         knowledgeAccess: normalizeAgentKnowledgeAccess(
           options?.knowledgeAccess
         ),
@@ -369,6 +369,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
           JSON.parse(JSON.stringify(DEFAULT_AGENT_EXTENSION_CONFIG)),
       };
 
+      migrateAgentSchema(agent);
       this.agents.push(agent);
       if (persistImmediately) this.persistAgent(agent);
 
@@ -1093,7 +1094,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
      * @returns 预检结果
      */
     async preflightImportAgents(
-      files: File | File[],
+      files: File | File[] | import("../services/readAgentFile").AgentDirectory,
       mode: "create" | "update" = "create"
     ) {
       const { enabledProfiles } = useLlmProfiles();

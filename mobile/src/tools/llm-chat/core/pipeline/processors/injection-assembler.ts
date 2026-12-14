@@ -1,7 +1,8 @@
+import { getMessageText } from "@shared/shared/chat/message-parts";
+import { materializePresetMessage } from "@shared/shared/chat/preset-content";
 import {
   assembleHistoryInjections,
   isDynamicMessageAnchor,
-  materializePresetMessage,
   normalizePresetGroupState,
 } from "@aiohub/agent-preset-core";
 import type {
@@ -113,7 +114,7 @@ function toProcessableMessage(
   );
   return {
     role: message.role,
-    content: message.content,
+    content: getMessageText(message),
     sourceType,
     sourceId: message.id,
     presetContributingParts: message.presetContributingParts,
@@ -175,7 +176,7 @@ export const injectionAssembler: ContextProcessor = {
     const activePresets = presetMessages.filter(
       (message) =>
         message.isEnabled !== false &&
-        (Boolean(message.content.trim()) ||
+        (Boolean(getMessageText(message).trim()) ||
           (message.type && message.type !== "message") ||
           Boolean(message.presetAttachments?.length))
     );

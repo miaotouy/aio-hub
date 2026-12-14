@@ -88,11 +88,24 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 
 ## 4. 导入导出
 
+字段归属与旧包案例见[智能体数据结构复审](../../../docs/design/agent-exchange-data-model.md)。本机角色、可分享字段、包内资源和用户的导入选择各自维护。仓储、外部编辑投影和交换文件沿用原来的格式。
+
+### 新增字段与模块
+
+- 为 `ChatAgent` 增加顶层字段时，在 [agentFields](../../shared/agents/exchange-policy.ts) 中选择归属，类型检查会提示漏项。`local` 只用于本机；`upgrade` 在深度合并时按字段采用有值的输入；预设、开局和资产等关联字段由 [mergeAgentUpgrade](../../backend/agents/import-config.ts) 成组处理。其他可携带字段在新建和完全替换时随配置生效，深度合并保留目标值。
+- 功能模块沿用 [AgentModuleContribution](../../shared/agents/module-contributions.ts)。`exchange.fields` 声明模块顶层的 `portable`（携带）、`local`（保留本机值）和 `resource`（私有文件路径）。模块自行校验内部 JSON；声明为 `portable` 的对象整块携带。`defaults` 只在导入该模块时补齐，`merge: "patch"` 沿用目标未提供的键，默认替换模块的可携带部分。未声明交换规则的命名空间按原有 JSON 保留。已注册的示例见 [VCP](../../shared/vcp/agent-contribution.ts)。
+- `resource` 路径和核心资产共用 [agentResourceReferences](../../shared/agents/resource-references.ts)，供打包、恢复、复制和内置资源本地化使用。宏和预设附件继续按角色内 Handle 引用素材。
+
+
 ### 4.1 导出（后台 AgentExports）
 
 窗口侧 `agentExportService` 负责原生路径选择、所选预览图输入及任务观察，向后台提交 Agent 标识与预期保存版本。`agent-exports.export` 是用户专用持久任务，后台读取保存态配置与世界书快照，持有私有资源读取、打包、目标写入与收尾。旧版本选择返回可操作错误；受理回执丢失时按原操作标识查回任务。
 
-导出文件契约：`{ version: 1 | 2, type: "AIO_Agent_Export", agents: ExportableAgent[], requiredFeatures?: string[] }`。组合正文使用文件版本 2，正文自身使用结构版本 1。JSON 与 YAML 保留正文空白、组合结构和扩展配置，剥离本地标识、仓储版本、Profile 和使用时间，清理预设消息中的 `lastCalcHash` 与 `contentTokens`。
+复制配置与文件导出共用 `portableAgent`，统一挑选可分享字段、清理预设缓存和本机绑定。剪贴板只携带配置，省略历史头像列表；迁移头像历史时使用带资源的 ZIP 或 PNG。
+
+默认导出 `AIO_Agent_Package`，当前 `packageFormatVersion: 1`，`requiredFeatures` 包含 `ordered-message-content-v1`。每份角色配置使用 `agentSchemaVersion: 5`，`agentVersion` 保留作者填写的字符串。桌面和移动端共用[角色结构迁移](../../shared/agents/agent-schema.ts)和[包头校验](../../shared/agents/exchange-format.ts)。旧包 `AIO_Agent_Ordered_Export` v1 和 `AIO_Agent_Export` v1/v2 仍可直接读取；旧角色的 `version` 只在迁移入口读取。
+
+勾选「兼容旧版桌面端」后导出 `AIO_Agent_Export`，普通预设使用文件版本 1，含组合预设时使用文件版本 2。两种格式都通过 `agents[]` 承载角色，组合正文自身使用结构版本 1。JSON 与 YAML 保留正文空白、组合结构和扩展配置，剥离本地标识、仓储版本、Profile 和使用时间，清理预设消息中的 `lastCalcHash` 与 `contentTokens`。
 
 | 类型          | 行为                                                                     |
 | ------------- | ------------------------------------------------------------------------ |
@@ -101,14 +114,20 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 | `file`        | 单个配置文件；批量时在所选目录分别发布配置，支持 `separateFolders`       |
 | `png`         | 以 `aiob` tEXt 元数据保存 Base64 编码的 `AIO_Agent_Bundle`，内部仍为 ZIP |
 
-- **资产范围**：按 `assets[].path/thumbnailPath`、头像、头像历史及分组图标读取明确的私有文件引用；描述和预设正文保持原样。路径检查覆盖越界、链接与读取期间的身份／版本变化，缺失的绑定资源返回失败。头像位于 Agent 根目录，其余资源位于 `assets/`；多 Agent 的资产使用独立目录。网络、内置静态资源等外部图标引用保留。
-- **世界书**：从后台 WorldbooksRepository 单事务读取绑定内容，支持内嵌 `bundledWorldbooks[].content` 或独立 `worldbooks/{name}.{format}` 文件。Agent、世界书和输出文件名按跨平台大小写及规范化规则处理重名，遇到文件与目录冲突时返回明确错误。
+- **字段与本机依赖**：`portableAgent` 按字段表构造输出。用户档案、快捷操作组、渠道、思绪集合和知识库授权由目标设备绑定；导出窗口列出受影响的本机依赖。已保存的旧包字段与编辑器临时字段留在原存档，分享时按本次选项重新取值。
+- **资产范围**：按 `assets[].path/thumbnailPath`、头像、头像历史及分组图标读取明确的私有文件引用；描述和预设正文保持原样。历史头像沿用当前头像的路径解析规则。导出包跳过本机缺失的历史头像和指向其他智能体的私有历史引用，原配置保留全部记录。当前头像、分组图标、素材或缩略图缺失时导出失败。路径检查覆盖越界、链接与读取期间的身份／版本变化。头像位于 Agent 根目录，其余资源位于 `assets/`；多 Agent 的资产使用独立目录。网络、内置静态资源等外部图标引用保留。
+- **资源名称**：输出时去掉素材路径外层重复的 `assets/import-批次/` 包装，重名文件加序号并回填引用。根头像 `avatar.png` 与普通素材 `assets/avatar.png` 是两个成员。历史头像选择器仅删除本角色根目录实际列出的图片；失效、跨角色和嵌套资源只移除记录。
+- **世界书**：包内书使用临时编号。启用世界书时从后台 WorldbooksRepository 单事务读取绑定内容，支持内嵌 `bundledWorldbooks[].content` 或独立 `worldbooks/{name}.{format}` 文件。Agent、世界书和输出文件名按跨平台大小写及规范化规则处理重名，遇到文件与目录冲突时返回明确错误。
 - **PNG 预览**：私有头像由后台读取，自定义文件与页面 URL 作为有界临时输入传入。JPEG／WebP 经后台原生编解码器转换为 PNG；PNG 检查分块边界与校验，替换已有 `aiob` 元数据后写入新包。
 - **发布**：目标位于应用数据目录外，生成文件与完整目录在同目录暂存后发布。覆盖前复核目标版本，使用新文件默认权限；批量配置逐文件发布，后续失败保留已完成路径。取消与失败清理本次暂存。
 - **生命周期与容量**：关闭／刷新窗口释放观察，受理后的任务继续执行，结果保存输出路径；显式取消沿工具任务取消并排空。每批最多 64 个 Agent、4096 个输出文件、64 MiB 内容，每文件最多 32 MiB，预览图最多 16 MiB、3200 万像素，同时最多 2 批。任务请求摘要关闭，预览正文只留在当前执行作用域；ZIP 进度按整数百分比投影。
 - **导出反馈**：提交后的常驻提示直接显示后台进度，完成后显示数量与保存位置；失败或取消时关闭进度提示并显示结果。后台任务页继续保留任务记录。
 
 ### 4.2 导入与升级（后台 AgentImports）
+
+桌面 ZIP、PNG 内包与升级目录共用 [配置枚举和相对路径规则](../../shared/agents/package-paths.ts)。默认批量布局用配置文件名定位同名资源目录，独立目录布局相对配置所在目录查找，世界书按配置引用解析。先按用户选文件及包成员顺序构建 `AgentBundleEntry`，再用独立临时键投影给预检窗口。升级窗口有多个候选时需明确选中一个来源。普通更新显式传入目标 ID 和版本。
+
+读取包时拆出 `bundledWorldbooks`，各角色按选择提交书的内容；导入后台剥离源端世界书 ID 和包字段。新建、更新、替换使用本机返回的绑定，深度合并保留目标原有绑定并追加去重。预设消息、分组、来源与展示数量同时更新；整组省略时保留原值。开局列表与默认开局同步更新。预检阶段生成待保存快照，发布阶段只回填资源路径和世界书绑定。
 
 1. **预检** `preflightImportAgents` / `preflightParsedAgentImportBundle`：解析输入并产出 `AgentImportPreflightResult`——显示名冲突自动编号、模型匹配（不在当前 Profile 的模型列入 `unmatchedModels`）、世界书查重、来源元信息与模型推荐。
 2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次写入专用暂存目录后按路径提交用户专用持久任务 `agent-imports.import`。导入配置带有 `toolCallConfig.approveAll: true` 时，预检列出受影响的智能体及跳过审批、进程逐次确认和拒绝规则的影响，列表标为需确认；提交按钮显示「确认导入并保留全部通过」，确认后沿用包内设置。

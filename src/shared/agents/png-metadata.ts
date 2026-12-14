@@ -122,14 +122,33 @@ export const parsePngMetadata = async (
   warn?: Warn
 ): Promise<PngMetadataPayload> => {
   const chunks = await extractPngTextChunks(buffer, warn);
+  return decodePngCardChunks(chunks, warn);
+};
+
+/** Older cards may have JSON directly in a text chunk. AIO exports use UTF-8 in base64. */
+function decodeCardText(chunk: string): string {
+  const raw = chunk.trim();
+  if (raw.startsWith("{") || raw.startsWith("[")) return raw;
+  const encoded = raw
+    .replace(/^data:[^,]+,/, "")
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  return new TextDecoder().decode(
+    Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+  );
+}
+
+export function decodePngCardChunks(
+  chunks: Record<string, string>,
+  warn?: Warn
+): PngMetadataPayload {
   const result: PngMetadataPayload = { chunks };
 
   // 1. 解析 AIO Bundle (aiob) - 优先级最高
   if (chunks["aiob"]) {
     try {
-      const decodedStr = new TextDecoder().decode(
-        Uint8Array.from(atob(chunks["aiob"]), (c) => c.charCodeAt(0))
-      );
+      const decodedStr = decodeCardText(chunks["aiob"]);
       if (decodedStr.trim().startsWith("{")) {
         result.aioBundle = JSON.parse(decodedStr);
       } else {
@@ -144,14 +163,11 @@ export const parsePngMetadata = async (
   const stChunk = chunks["ccv3"] || chunks["chara"];
   if (stChunk) {
     try {
-      const jsonStr = new TextDecoder().decode(
-        Uint8Array.from(atob(stChunk), (c) => c.charCodeAt(0))
-      );
-      result.stCharacter = JSON.parse(jsonStr);
+      result.stCharacter = JSON.parse(decodeCardText(stChunk));
     } catch (e) {
       warn?.("解析 ST 角色卡数据失败", e);
     }
   }
 
   return result;
-};
+}

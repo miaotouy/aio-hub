@@ -1,3 +1,4 @@
+import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "@/tools/llm-chat/types";
 
 /** 与桌面端保持一致的智能体分类。 */
@@ -124,7 +125,7 @@ export function normalizeAgentAssetGroups(value: unknown): AgentAssetGroup[] {
 }
 
 export interface AgentBaseConfig {
-  version?: number;
+  agentSchemaVersion?: number;
   agentVersion?: string;
   name: string;
   displayName?: string;
@@ -169,7 +170,8 @@ export interface AgentBaseConfig {
 }
 
 /** 移动端可编辑字段；其余桌面端字段通过索引签名无损保留。 */
-export interface PresetMessage extends ChatMessageNode {
+export interface PresetMessage extends Omit<ChatMessageNode, "content"> {
+  content: MessagePart[];
   name?: string;
   groupId?: string;
   isEnabled?: boolean;

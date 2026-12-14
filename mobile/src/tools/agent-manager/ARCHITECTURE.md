@@ -82,15 +82,19 @@ AgentList --route query(agentId)--> ChatHome
 - 支持 JSON 角色卡、PNG V2 的 `chara` 元数据和 PNG V3 的 `ccv3` 元数据；PNG 元数据可来自 `tEXt`、`iTXt` 或压缩文本块。
 - V2/V3 的 `data` 结构统一归一化，保留系统提示、描述、性格、场景、示例对话、历史后置指令、深度提示和多开场白。
 - 常见角色宏会转成移动端请求管线使用的 `{{char}}`、`{{user}}`、`{{persona}}` 等形式；原始角色书、正则脚本和创作者信息暂存在 `extensionConfig`，不会因为导入而丢失。
+- **批量角色包（2026-12-14）**：与桌面端共用[配置枚举和资源定位](../../../../src/shared/agents/package-paths.ts)。兼容扁平批量包与独立角色目录；同名头像和素材按角色目录提取。独立世界书按声明的文件引用绑定，多个角色引用同一包成员时只解析一次；历史单角色目录仍可发现目录内散放的世界书。一本书可以绑定多个角色，一个角色也可保留多本书。`worldbookIds` 全部来自本次本机导入结果。当前头像与历史头像按包内文件去重，写入成功后回填本机文件名。
+- **交换与存储**：JSON、YAML、ZIP 和 PNG 均可读取桌面默认 `AIO_Agent_Package`（`packageFormatVersion: 1`）和历史 `AIO_Agent_Ordered_Export`、`AIO_Agent_Export`。角色导入、创建和本机读写共用[角色结构迁移](../../../../src/shared/agents/agent-schema.ts)，将旧 `version` 迁移到 `agentSchemaVersion: 5`，保留作者版本 `agentVersion`。遇到更新的结构版本时保留原文件和索引。两端共用[包版本、能力和正文校验](../../../../src/shared/agents/exchange-format.ts)与 [PNG 角色卡解码](../../../../src/shared/agents/png-metadata.ts)。PNG 同时带 `aiob` 与旧角色卡时优先读取 AIO 包。
 - **AIO 导出包（2026-10-07 补齐）**：桌面 `embedWorldbooks=true` 时 `bundledWorldbooks[].content` 内嵌世界书，移动端导入器 `postProcessAioAgent` 解析后复用 `importedWorldbooks` 通道落库并回写 `worldbookIds`；`fileName` 外链模式由包内 `worldbooks/` 目录解析，不双份落库。AIO `regexConfig` 中脚本型规则（`replacementType: "script"`）在移动端静默跳过，导入时汇总 warning；VCP Chat 的 `config.json` 被识别后跳过并明确提示「暂不支持」，不再误当 AIO Agent 导入。
-- PNG 小于 3 MiB 时会保留一个受控的 data URL 作为角色头像，详情页、角色大厅、聊天顶部和切换面板统一展示；大文件仍可正常读取卡片文本。
+- 单角色 PNG 在包内缺少当前头像且文件不超过 3 MiB 时保留封面 data URL 作为头像，详情页、角色大厅、聊天顶部和切换面板统一展示；大文件仍可正常读取卡片文本。
 - 导入后由当前可用模型 Profile 自动补齐模型绑定，角色可从导入结果直接进入新会话。文件错误会在导入反馈中显示文件名和首个可行动原因。
 
 卡片导入只写入 Agent 配置，不把系统路径写进会话；聊天消息继续只保存 Agent/模型快照与消息内容。
 
 ## 单条消息内部组合
 
-单条编辑器常驻普通正文与组合编排切换，普通正文完整写入首个版本；转回普通正文前确认，并按当前参与状态拼装正文。返回时统一检查未保存的草稿。批量管理预览读取即时编译的正文，持久化继续以组合结构为单一来源。
+角色导入、单独导入预设和旧存档读取共用[预设归一化](./presetMessages.ts)。普通预设保存 `MessagePart[]`，逐段编辑，保留正文和思考段的顺序与 ID；旧字符串及 `metadata.reasoningContent` 在读取时转为内容块。预览、Token 统计和请求组装按原顺序拼接正文，思考段留在预设内。组合预设以 `presetComposition` 保存备选和选择，`content` 为 `[]`，注入时编译当前选择。
+
+纯正文可以切换为组合编排，普通正文完整写入首个版本；转回普通正文前确认，并按当前参与状态拼装正文。返回时统一检查未保存的草稿。批量管理预览读取即时编译的正文，持久化继续以组合结构为单一来源。
 
 两端组合编辑器的结构撤销由 `@aiohub/agent-preset-core` 统一处理：恢复参与状态、顺序、备选选择及连接符，按稳定 ID 保留仍在的片段与备选的最新正文、名称。撤销删除时恢复删除前的内容。新增片段或备选随对应创建操作的撤销一起移除，正文输入沿用编辑器自身的撤销。
 

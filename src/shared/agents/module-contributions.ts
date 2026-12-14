@@ -24,6 +24,12 @@ export interface AgentPresetSource extends ContextAnchorDefinition {
 }
 export interface AgentModuleContribution {
   moduleId: string;
+  /** Omit for opaque, portable namespaces. A declared schema opts into field-level exchange. */
+  exchange?: {
+    fields: Readonly<Record<string, "portable" | "resource" | "local">>;
+    defaults?: Readonly<Record<string, JsonValue>>;
+    merge?: "replace" | "patch";
+  };
   sources: readonly AgentPresetSource[];
   processors: readonly ContextProcessorDescriptor[];
   validateConfig(value: JsonValue): string | undefined;
@@ -57,4 +63,59 @@ export function mergeAgentModuleConfig(
   ...configs: (AgentModuleConfig | undefined)[]
 ): AgentModuleConfig {
   return Object.assign({}, ...configs.filter(Boolean));
+}
+
+/** Existing and unknown namespaces round-trip intact until their owner declares field policies. */
+export function portableModuleConfig(
+  config: AgentModuleConfig
+): AgentModuleConfig {
+  if (typeof config !== "object" || !config || Array.isArray(config))
+    throw Error("智能体模块配置格式无效");
+  const result = { ...config };
+  for (const { moduleId, exchange } of agentModuleContributions) {
+    if (!exchange || !Object.prototype.hasOwnProperty.call(config, moduleId))
+      continue;
+    const value = config[moduleId];
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw Error(`模块 ${moduleId} 配置格式无效`);
+    result[moduleId] = Object.fromEntries(
+      Object.entries(exchange.fields)
+        .filter(
+          ([key, mode]) =>
+            mode !== "local" && Object.prototype.hasOwnProperty.call(value, key)
+        )
+        .map(([key]) => [key, value[key]])
+    );
+  }
+  return result;
+}
+
+export function importModuleConfig(
+  input: AgentModuleConfig,
+  current?: AgentModuleConfig
+): AgentModuleConfig {
+  const result = portableModuleConfig(input);
+  for (const { moduleId, exchange } of agentModuleContributions) {
+    if (!exchange || !Object.prototype.hasOwnProperty.call(result, moduleId))
+      continue;
+    const previous = current?.[moduleId];
+    const base =
+      previous && typeof previous === "object" && !Array.isArray(previous)
+        ? previous
+        : {};
+    const retained =
+      exchange.merge === "patch"
+        ? base
+        : Object.fromEntries(
+            Object.entries(base).filter(
+              ([key]) => exchange.fields[key] === "local"
+            )
+          );
+    result[moduleId] = {
+      ...exchange.defaults,
+      ...retained,
+      ...(result[moduleId] as Record<string, JsonValue>),
+    };
+  }
+  return result;
 }

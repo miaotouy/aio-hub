@@ -29,6 +29,7 @@ import {
 import type { JsonValue } from "../../shared/runtime/tools";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
 import { isAgentId } from "../../shared/agents/identity";
+import { unwrappedAssetPath } from "../../shared/agents/exchange-policy";
 import { agentExportName } from "../../shared/runtime/agent-exports";
 import {
   validateAgentRestoreInput,
@@ -390,10 +391,7 @@ export class AgentPrivateAssets {
     if (typeof value !== "string") return;
     const relative = value.replace(/\\/g, "/");
     if (!relative.startsWith("assets/")) return;
-    const uploaded = relative.replace(
-      /^(?:assets\/import-[^/]+\/)+(?=assets\/)/,
-      ""
-    );
+    const uploaded = unwrappedAssetPath(relative);
     for (const candidate of new Set([relative, uploaded])) {
       const info = await optionalStat(await this.target(id, candidate, true));
       if (info?.isFile()) return { path: candidate, size: info.size };

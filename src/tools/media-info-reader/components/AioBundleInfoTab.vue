@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { isAgentExportType } from "@/shared/agents/exchange-format";
 import { computed } from "vue";
 import { ElScrollbar } from "element-plus";
 import {
@@ -58,7 +59,7 @@ const parsedData = computed(() => {
 const agents = computed(() => {
   if (!parsedData.value) return [];
   const data = parsedData.value as any;
-  if (data.type === "AIO_Agent_Export" || data.type === "AIO_Agent_Bundle") {
+  if (isAgentExportType(data.type) || data.type === "AIO_Agent_Bundle") {
     return data.agents || [];
   }
   if (data.name || data.displayName) {
@@ -142,8 +143,8 @@ const formatInjection = (strategy: any) => {
                     <h2 class="agent-display-name">
                       {{ agent.displayName || agent.name }}
                     </h2>
-                    <span class="version-badge"
-                      >v{{ agent.version || "1.0" }}</span
+                    <span v-if="agent.agentVersion" class="version-badge"
+                      >v{{ agent.agentVersion }}</span
                     >
                   </div>
                   <p class="agent-desc">

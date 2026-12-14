@@ -11,7 +11,10 @@ import {
 import { join } from "@tauri-apps/api/path";
 import { getAppConfigDir } from "@/utils/appPath";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createModuleLogger } from "@/utils/logger";
+import {
+  AgentExchangeError,
+  migrateAgentSchema,
+} from "@shared/shared/agents/agent-schema";
 import {
   normalizeAgentCategory,
   type AgentIndexItem,
@@ -21,7 +24,6 @@ import {
 
 const MODULE_NAME = "agent-manager";
 const INDEX_VERSION = "1.1.0";
-const logger = createModuleLogger("agent-manager/storage");
 const errorHandler = createModuleErrorHandler("agent-manager/storage");
 
 /** 归一化私有资产相对路径，阻止 `..` 逃逸 Agent 目录。 */
@@ -145,6 +147,7 @@ export function useAgentStorage() {
       const path = await getAgentPath(agentId);
       if (!(await exists(path))) return null;
       const agent = JSON.parse(await readTextFile(path)) as ChatAgent;
+      migrateAgentSchema(agent);
       const normalizedCategory = normalizeAgentCategory(agent.category);
       return normalizedCategory === undefined ||
         normalizedCategory === agent.category
@@ -152,8 +155,11 @@ export function useAgentStorage() {
         : { ...agent, category: normalizedCategory };
     } catch (error) {
       errorHandler.handle(error as Error, {
-        userMessage: "加载智能体失败",
-        showToUser: false,
+        userMessage:
+          error instanceof AgentExchangeError
+            ? error.message
+            : "加载智能体失败",
+        showToUser: error instanceof AgentExchangeError,
         context: { agentId },
       });
       return null;
@@ -167,14 +173,18 @@ export function useAgentStorage() {
     );
     const agents = loaded.filter((agent): agent is ChatAgent => agent !== null);
     if (agents.length !== index.agents.length) {
-      logger.warn("智能体索引包含缺失或损坏的条目，已自动修复", {
-        indexed: index.agents.length,
-        loaded: agents.length,
-      });
-      await saveIndex({
-        version: INDEX_VERSION,
-        agents: agents.map(toIndexItem),
-      });
+      // A newer document is still a real agent. Only prune genuinely missing files.
+      const keep = await Promise.all(
+        index.agents.map(
+          async (item, i) =>
+            loaded[i] !== null || (await exists(await getAgentPath(item.id)))
+        )
+      );
+      if (keep.includes(false))
+        await saveIndex({
+          version: INDEX_VERSION,
+          agents: index.agents.filter((_, i) => keep[i]),
+        });
     }
     return agents;
   }
@@ -321,9 +331,7 @@ export function useAgentStorage() {
         const entries = await readDir(dir);
         for (const entry of entries) {
           if (!entry.name) continue;
-          const childRelative = prefix
-            ? `${prefix}/${entry.name}`
-            : entry.name;
+          const childRelative = prefix ? `${prefix}/${entry.name}` : entry.name;
           if (entry.isDirectory) {
             await walk(await join(dir, entry.name), childRelative);
           } else {

@@ -19,7 +19,11 @@ import {
   assertAgentExchange,
   isAgentExportType,
 } from "@/shared/agents/exchange-format";
-import { ref, computed, watch } from "vue";
+import type { AgentDirectory } from "../../services/readAgentFile";
+import type { BundledWorldbook } from "../../types/agentImportExport";
+import { readAgentSchemaVersion } from "@/shared/agents/agent-schema";
+import { clearExchangeMetadata } from "@/shared/agents/exchange-policy";
+import { ref, shallowRef, computed, watch } from "vue";
 import {
   Upload,
   Document,
@@ -63,10 +67,27 @@ const worldbookStore = useWorldbookStore();
 // ========== 响应式状态 ==========
 const importText = ref("");
 const upgradeStrategy = ref<"merge" | "overwrite">("merge");
-const parsedConfig = ref<Partial<ChatAgent> | null>(null);
-const parsedAssets = ref<Record<string, ArrayBuffer>>({});
-const parsedBundledWorldbooks = ref<any[]>([]);
-const parsedEmbeddedWorldbook = ref<any>(null);
+interface UpgradeSource {
+  config: Partial<ChatAgent>;
+  assets: Record<string, ArrayBuffer>;
+  books: BundledWorldbook[];
+  embedded?: unknown;
+  path?: string;
+  warnings?: string[];
+}
+const sources = shallowRef<UpgradeSource[]>([]);
+const selectedIndex = ref<number>();
+const selectedSource = computed(() =>
+  selectedIndex.value === undefined
+    ? undefined
+    : sources.value[selectedIndex.value]
+);
+const parsedConfig = computed(() => selectedSource.value?.config);
+const parsedAssets = computed(() => selectedSource.value?.assets ?? {});
+function setSources(items: UpgradeSource[]) {
+  sources.value = items;
+  selectedIndex.value = items.length === 1 ? 0 : undefined;
+}
 const parseError = ref<string | null>(null);
 const isParsing = ref(false);
 const isImporting = ref(false);
@@ -75,149 +96,123 @@ watch(
   () => [props.visible, props.agent.id],
   () => {
     requestGeneration++;
+    setSources([]);
+    importText.value = "";
+    isParsing.value = false;
+    parseError.value = null;
     isImporting.value = false;
   }
 );
 
-// ========== 常量 ==========
-const MAX_DIR_DEPTH = 3;
-const ALLOWED_EXTENSIONS = ["json", "yaml", "yml", "zip", "png", "jpg", "jpeg"];
-
-// ========== 配置解析 ==========
-
-/** 解析文本配置（JSON/YAML） */
-const parseTextConfig = (text: string) => {
-  parsedAssets.value = {};
-  parsedBundledWorldbooks.value = [];
-  parsedEmbeddedWorldbook.value = null;
-  if (!text.trim()) {
-    parsedConfig.value = null;
-    parseError.value = null;
-    return;
-  }
-
+// A pasted partial configuration is valid for upgrades even without an exchange envelope.
+function parseTextConfig(text: string) {
+  importText.value = text;
+  setSources([]);
+  parseError.value = null;
+  if (!text.trim()) return;
   try {
-    const data = text.trim().startsWith("{")
+    const data = text.trimStart().startsWith("{")
       ? JSON.parse(text)
       : jsYaml.load(text);
-
-    if (!data || typeof data !== "object") {
-      throw new Error("无效的配置文件格式");
-    }
-
-    // 自动识别 AIO 导出包格式
-    if (isAgentExportType(data.type)) {
-      assertAgentExchange(data);
-      const agent = data.agents[0];
-      if (!agent || typeof agent !== "object" || Array.isArray(agent))
-        throw new Error("导出包中的智能体配置无效");
-      parsedConfig.value = agent as Partial<ChatAgent>;
-    } else {
-      parsedConfig.value = data;
-    }
-
-    parseError.value = null;
-    logger.debug("配置解析成功", { strategy: upgradeStrategy.value });
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw Error("无效的配置文件格式");
+    const wrapped = isAgentExportType(data.type);
+    if (wrapped) assertAgentExchange(data);
+    const agents: unknown[] = wrapped ? data.agents : [data];
+    setSources(
+      agents.map((value) => {
+        if (!value || typeof value !== "object" || Array.isArray(value))
+          throw Error("导出包中的智能体配置无效");
+        const config = { ...value } as Partial<ChatAgent> & {
+          bundledWorldbooks?: BundledWorldbook[];
+        };
+        readAgentSchemaVersion(config);
+        const books = config.bundledWorldbooks ?? [];
+        if (!Array.isArray(books)) throw Error("随包世界书格式无效");
+        clearExchangeMetadata(config);
+        return {
+          config,
+          assets: {},
+          books: books.filter((b) => b.content),
+          warnings: books
+            .filter((b) => !b.content)
+            .map((b) => `请从完整目录导入世界书：${b.name}`),
+        };
+      })
+    );
   } catch (error) {
-    parsedConfig.value = null;
     parseError.value = (error as Error).message;
-    logger.warn("配置解析失败", error);
   }
-};
+}
 
-watch(importText, parseTextConfig);
-
-// ========== 文件处理 ==========
-
-/** 处理文件上传（支持 ZIP, PNG, JSON, YAML） */
-const handleFileUpload = async (file: File | File[]) => {
+async function handleFileUpload(input: File | File[] | AgentDirectory) {
+  const generation = ++requestGeneration;
+  setSources([]);
   isParsing.value = true;
   parseError.value = null;
-  const fileList = Array.isArray(file) ? file : [file];
-
+  const items = Array.isArray(input) ? input : [input];
   try {
-    // 如果是单个 yaml/json 文本文件，直接读取内容并填入输入框
-    if (fileList.length === 1) {
-      const firstFile = fileList[0];
-      const ext = firstFile.name.split(".").pop()?.toLowerCase() || "";
-      if (["yaml", "yml", "json"].includes(ext)) {
-        const text = await firstFile.text();
-        importText.value = text;
-        return; // 赋值给 importText 后，watch 会自动触发 parseTextConfig 进行解析
-      }
+    const first = items[0];
+    if (
+      items.length === 1 &&
+      "text" in first &&
+      /\.(json|ya?ml)$/i.test(first.name)
+    ) {
+      const text = await first.text();
+      if (generation === requestGeneration) parseTextConfig(text);
+      return;
     }
-
-    importText.value = fileList.map((f) => f.name).join(", ");
-    const result = await agentStore.preflightImportAgents(file, "update");
-
-    if (result.agents.length === 0) {
-      throw new Error("未在文件中找到有效的智能体配置");
-    }
-
-    const firstAgent = result.agents[0];
-    const tempId = firstAgent.id || "";
-
-    parseError.value = null;
-    parsedConfig.value = firstAgent;
-    parsedAssets.value = result.assets[tempId] || {};
-    parsedBundledWorldbooks.value = result.bundledWorldbooks?.[tempId] || [];
-    parsedEmbeddedWorldbook.value = result.embeddedWorldbooks?.[tempId] || null;
-
-    logger.debug("文件解析成功", {
-      agentName: firstAgent.name,
-      assetCount: Object.keys(parsedAssets.value).length,
-      bundledWbCount: parsedBundledWorldbooks.value.length,
-      hasEmbeddedWb: !!parsedEmbeddedWorldbook.value,
-    });
+    importText.value = items.map((f) => f.name).join(", ");
+    const result = await agentStore.preflightImportAgents(input, "update");
+    if (generation !== requestGeneration) return;
+    if (!result.agents.length) throw Error("未在文件中找到有效的智能体配置");
+    setSources(
+      result.agents.map((config) => {
+        const key = config.id!;
+        return {
+          config,
+          assets: result.assets[key] ?? {},
+          books: result.bundledWorldbooks?.[key] ?? [],
+          embedded: result.embeddedWorldbooks?.[key],
+          path: result.sourceMeta?.[key]?.originalPath,
+          warnings: result.sourceMeta?.[key]?.warnings,
+        };
+      })
+    );
   } catch (error) {
-    parsedConfig.value = null;
-    parsedAssets.value = {};
-    parseError.value = (error as Error).message;
-    logger.warn("文件解析失败", error);
+    if (generation === requestGeneration)
+      parseError.value = (error as Error).message;
   } finally {
-    isParsing.value = false;
+    if (generation === requestGeneration) isParsing.value = false;
   }
-};
+}
 
-/** 递归收集目录中的文件 */
-const collectFilesFromDirectory = async (
-  dirPath: string,
-  maxDepth: number,
-  allowedExts: string[]
-): Promise<File[]> => {
-  const files: File[] = [];
-
-  const processDir = async (
-    currentPath: string,
-    depth: number,
-    relativePrefix = ""
-  ) => {
-    if (depth > maxDepth) return;
-
-    const entries = await readDir(currentPath);
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-
-      const entryPath = `${currentPath}/${entry.name}`;
+/** Index paths first. Only selected configuration members, referenced media and books are read. */
+async function collectDirectory(root: string): Promise<AgentDirectory> {
+  const members: AgentDirectory["members"] = new Map();
+  async function visit(prefix: string) {
+    for (const entry of await readDir(`${root}/${prefix}`)) {
+      if (
+        entry.isSymlink ||
+        (entry.name.startsWith(".") && entry.name !== ".thumbnails")
+      )
+        continue;
+      const relative = prefix + entry.name;
       if (entry.isDirectory) {
-        await processDir(
-          entryPath,
-          depth + 1,
-          `${relativePrefix}${entry.name}/`
+        // Only package roots and resource trees can own members of a folder export.
+        if (!prefix || /(^|\/)(assets|worldbooks)(\/|$)/.test(relative))
+          await visit(relative + "/");
+      } else if (entry.isFile)
+        members.set(
+          relative,
+          async () =>
+            new Uint8Array(await readFile(`${root}/${relative}`)).buffer
         );
-      } else if (entry.isFile) {
-        const ext = entry.name.split(".").pop()?.toLowerCase() || "";
-        if (allowedExts.includes(ext)) {
-          const content = await readFile(entryPath);
-          files.push(new File([content], `${relativePrefix}${entry.name}`));
-        }
-      }
     }
-  };
-
-  await processDir(dirPath, 0);
-  return files;
-};
+  }
+  await visit("");
+  return { name: root.split(/[/\\]/).pop() || "所选目录", members };
+}
 
 // ========== 用户交互处理 ==========
 
@@ -272,26 +267,19 @@ const handleSelectDirectory = async () => {
     if (!selected) return;
 
     isParsing.value = true;
-    const files = await collectFilesFromDirectory(
-      selected as string,
-      MAX_DIR_DEPTH,
-      ALLOWED_EXTENSIONS
-    );
-
-    if (files.length > 0) {
-      await handleFileUpload(files);
-    } else {
-      customMessage.warning("所选目录中未找到有效的配置文件或资产");
-      isParsing.value = false;
-    }
+    setSources([]);
+    const generation = ++requestGeneration;
+    const directory = await collectDirectory(selected as string);
+    if (generation === requestGeneration) await handleFileUpload(directory);
   } catch (error) {
+    parseError.value = (error as Error).message;
     logger.error("选择目录失败", error as Error);
     isParsing.value = false;
   }
 };
 // ========== 后台覆盖任务 ==========
 const handleConfirm = async () => {
-  if (!parsedConfig.value || isImporting.value) return;
+  if (!parsedConfig.value || isImporting.value || isParsing.value) return;
   const generation = ++requestGeneration,
     id = props.agent.id;
   const config = JSON.parse(JSON.stringify(parsedConfig.value)) as Record<
@@ -301,19 +289,19 @@ const handleConfirm = async () => {
   const assets = parsedAssets.value,
     strategy = upgradeStrategy.value;
   const books = [
-    ...(parsedEmbeddedWorldbook.value
+    ...(selectedSource.value?.embedded
       ? [
           {
-            content: parsedEmbeddedWorldbook.value as JsonValue,
+            content: selectedSource.value?.embedded as JsonValue,
             normalize: true,
           },
         ]
       : []),
-    ...parsedBundledWorldbooks.value
+    ...(selectedSource.value?.books ?? [])
       .filter((book) => book.content)
       .map((book) => ({
         name: book.name,
-        content: book.content as JsonValue,
+        content: book.content as unknown as JsonValue,
         normalize: false,
       })),
   ];
@@ -355,10 +343,7 @@ const handleClose = () => {
   isImporting.value = false;
   emit("update:visible", false);
   importText.value = "";
-  parsedConfig.value = null;
-  parsedAssets.value = {};
-  parsedBundledWorldbooks.value = [];
-  parsedEmbeddedWorldbook.value = null;
+  setSources([]);
   parseError.value = null;
   isParsing.value = false;
 };
@@ -380,7 +365,9 @@ const previewInfo = computed(() => {
       (p) => (p.rules?.length ?? 0) > 0
     ),
     hasIcon: !!config.icon,
-    worldbookCount: config.worldbookIds?.length || 0,
+    worldbookCount:
+      (selectedSource.value?.books.length ?? 0) +
+      Number(!!selectedSource.value?.embedded),
     assetCount: config.assets?.length || 0,
   };
 });
@@ -419,7 +406,9 @@ const previewInfo = computed(() => {
         <template #default="{ dragging }">
           <div class="import-area-inner" :class="{ 'is-dragging': dragging }">
             <el-input
-              v-model="importText"
+              :model-value="importText"
+              :disabled="isParsing || isImporting"
+              @update:model-value="parseTextConfig"
               type="textarea"
               :rows="8"
               placeholder="在此粘贴 JSON/YAML 配置内容，或将配置文件拖入此处..."
@@ -450,6 +439,23 @@ const previewInfo = computed(() => {
         {{ parseError }}
       </div>
 
+      <el-select
+        v-if="sources.length > 1"
+        v-model="selectedIndex"
+        aria-label="选择来源智能体"
+        placeholder="请选择用于覆盖的智能体"
+        :disabled="isImporting"
+      >
+        <el-option
+          v-for="(source, index) in sources"
+          :key="index"
+          :value="index"
+          :label="`${index + 1}. ${source.config.displayName || source.config.name || '未命名配置'}${source.path ? ' · ' + source.path : ''}`"
+        />
+      </el-select>
+      <div v-if="selectedSource?.warnings?.length" class="error-msg">
+        {{ selectedSource.warnings.join("；") }}
+      </div>
       <div v-if="previewInfo" class="preview-section">
         <div class="section-title">配置预览</div>
         <div class="preview-grid">
@@ -535,7 +541,7 @@ const previewInfo = computed(() => {
       <el-button @click="handleClose">取消</el-button>
       <el-button
         type="primary"
-        :disabled="!parsedConfig || isImporting"
+        :disabled="!parsedConfig || isImporting || isParsing"
         :loading="isImporting"
         @click="handleConfirm"
       >

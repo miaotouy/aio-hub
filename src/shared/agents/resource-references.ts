@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { agentModuleContributions } from "./module-contributions";
 /** Explicit resource slots only; prompts, descriptions and extension data remain opaque. */
 export interface AgentResourceChange {
   slot: string;
@@ -63,6 +64,14 @@ export function agentResourceReferences(source: object): Reference[] {
         );
       }
     });
+  if (record(source.moduleConfig))
+    for (const { moduleId, exchange } of agentModuleContributions) {
+      const config = source.moduleConfig[moduleId];
+      if (!exchange || !record(config)) continue;
+      for (const [key, mode] of Object.entries(exchange.fields))
+        if (mode === "resource")
+          add(config, key, `moduleConfig.${moduleId}.${key}`, false);
+    }
   return result;
 }
 export function applyAgentResourceChanges<T extends object>(

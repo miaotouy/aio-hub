@@ -16,6 +16,7 @@
  * 世界书导入服务
  */
 
+import { isAgentExportType } from "@/shared/agents/exchange-format";
 import { normalizeWorldbook } from "../../../shared/worldbooks/import";
 import { STWorldbook } from "../../../shared/worldbook/types";
 import { useWorldbookStore } from "../stores/worldbookStore";
@@ -44,7 +45,7 @@ export async function importSTWorldbook(file: File): Promise<string | null> {
       // 1. 优先尝试从 AIO Bundle 提取
       if (
         aioBundle &&
-        aioBundle.type === "AIO_Agent_Export" &&
+        isAgentExportType(aioBundle.type) &&
         aioBundle.agents?.[0]
       ) {
         const agent = aioBundle.agents[0];

@@ -19,9 +19,9 @@
 
 | PC 导出形式 | 移动端现状 | 说明 |
 | --- | --- | --- |
-| `.agent.json`（`AIO_Agent_Export` JSON） | ✅ | 含批量 `agents[]`；`AgentList.vue` 回退匹配 profile/model、重名加后缀 |
+| `.agent.json`（`AIO_Agent_Package` 及历史格式） | ✅ | 含批量 `agents[]`；`AgentList.vue` 回退匹配 profile/model、重名加后缀 |
 | `.agent.yaml` | ✅ 已补齐 | `js-yaml` 解析后走同一 `parseImportPayload` |
-| `.agent.png`（`aiob` tEXt chunk 内嵌 `AIO_Agent_Bundle` ZIP） | ✅ 已补齐 | `fflate.unzipSync` 解包；与 ST `ccv3`/`chara` 并存时 ST 卡优先 |
+| `.agent.png`（`aiob` tEXt chunk 内嵌 `AIO_Agent_Bundle` ZIP） | ✅ 已补齐 | `fflate.unzipSync` 解包；与 ST `ccv3`/`chara` 并存时 AIO 包优先 |
 | `.agent.zip` | ✅ | 解包读取全部 `*.agent.json` / `*.agent.yaml`；包内头像、`assets/`、`worldbooks/` 已提取并落盘（2026-09-26），仅对真正未消费资源 warnings |
 | 目录包（folder） | ❌ 不做 | 移动端无目录选择语义 |
 | ST JSON / PNG（V2 `chara`、V3 `ccv3`） | ✅ | — |
@@ -66,7 +66,7 @@
 
 - [x] 1.1 新增 `js-yaml`、`fflate` 依赖。
 - [x] 1.2 `parseFile` 支持 `.agent.yaml`：`yaml.load` 后走既有 `parseImportPayload`。
-- [x] 1.3 PNG 分支扩展：识别 `aiob` chunk → 解析 `AIO_Agent_Bundle`（`{ version, type, compressed, data }`）→ base64 解码 → `fflate.unzipSync` → 读取包内 `*.agent.json` / `*.agent.yaml` 配置文件 → 走 `parseImportPayload`。`ccv3`/`chara` 与 `aiob` 并存时 ST 卡优先（与现行为一致）。压缩 flag 目前恒为 `true`（ZIP base64），按字段预留 uncompressed 处理。
+- [x] 1.3 PNG 分支扩展：识别 `aiob` chunk → 解析 `AIO_Agent_Bundle`（`{ version, type, compressed, data }`）→ base64 解码 → `fflate.unzipSync` → 读取包内 `*.agent.json` / `*.agent.yaml` 配置文件 → 走 `parseImportPayload`。`ccv3`/`chara` 与 `aiob` 并存时 AIO 包优先。压缩 flag 目前恒为 `true`（ZIP base64），按字段预留 uncompressed 处理。
 - [x] 1.4 支持 `.agent.zip` 直接导入：解包读取配置文件（桌面端 `agentImportService.ts:491-523` 同路径）。包内 `assets/`、世界书文件本阶段不解包消费，避免静默丢数据：解析结果需携带「包内有未消费资源」的提示信息，由调用方透出 warning。
 - [x] 1.5 `AgentList.vue` 失败提示细化：按错误原因（不支持的格式 / 无有效 Agent / 无可用模型）区分提示，替换现在统一吞掉的 `catch`。
 - [x] 1.6 补 AIO 导入包单测：`.agent.json` 现有路径回归 + `.agent.yaml` + `aiob` PNG + `.agent.zip`（含包内 YAML 配置），以及 ST 卡与 AIO PNG 并存时的优先级。

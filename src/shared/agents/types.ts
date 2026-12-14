@@ -351,12 +351,8 @@ export interface PresetMessageGroup {
 export interface AgentBaseConfig {
   /** Module-owned JSON configuration, preserved by Agent and preset exchange. */
   moduleConfig?: import("./module-contributions").AgentModuleConfig;
-  /**
-   * 预设配置的版本号（格式版本）。
-   * 用于未来的迁移和兼容性检查。
-   * 如果未指定，默认为 2。
-   */
-  version?: number;
+  /** 角色结构版本，由共享迁移器维护。 */
+  agentSchemaVersion?: number;
 
   /**
    * 智能体自身的版本号

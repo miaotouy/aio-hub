@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { presetMessageText } from "@shared/shared/chat/preset-content";
 import { computed } from "vue";
 import {
-  materializePresetMessage,
   presetPartContent,
   type PresetChoicePart,
 } from "@aiohub/agent-preset-core";
@@ -51,9 +51,8 @@ const roleLabel = computed(
 const preview = computed(() => {
   try {
     return (
-      materializePresetMessage(props.message)
-        .content.replace(/\s+/g, " ")
-        .trim() || t("空消息")
+      presetMessageText(props.message).replace(/\s+/g, " ").trim() ||
+      t("空消息")
     );
   } catch (error) {
     return (error as Error).message;

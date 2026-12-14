@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { AGENT_SCHEMA_VERSION } from "../../shared/agents/agent-schema";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { AgentCategory, type AgentPreset } from "../../shared/agents/types";
 import { textMessageParts } from "../../shared/chat/content";
@@ -22,7 +23,7 @@ const systemPrompt = `你是 AIO Hub 使用向导，帮助用户找到功能、�
 手册读取失败时，根据工具返回的信息说明恢复入口：在技能管理安装或启用 aio-guide（AIO Hub 使用手册），在当前智能体的技能页检查绑定；文件搜索受限时使用 skill_read_file 读取已知资料，并说明文件工具的目录访问设置。`;
 
 const preset: Omit<AgentPreset, "id"> = {
-  version: 3,
+  agentSchemaVersion: AGENT_SCHEMA_VERSION,
   agentVersion: "3.2.0",
   name: "AIO Hub 使用向导",
   displayName: "AIO Hub 使用向导",

@@ -26,12 +26,12 @@ export const browse = group(
       "browse.templates",
       "查看模板更新",
       "点击大厅筛选栏的「模板更新」，或从角色更多菜单打开模板对照。",
-      "对照现有角色与内置模板的参数、角色指令和开局。可跟随模板、跳过此版、另建新版，或选择「更新当前角色…」核对要替换的条目。",
+      "在「角色指令」展开差异，勾选添加或替换，再点「采纳所选」。要替换全部指令或开局，清空单条选择后点「整组更新…」。也可查看参数、跟随模板、跳过此版或另建新版。",
       {
         kind: "dialog",
-        sources: [`${management}AgentPresetUpdatesDialog.vue`, `${management}AgentPresetReview.vue`],
-        inputs: [field("当前角色"), field("内置模板"), field("角色指令与注入来源"), field("开局与默认选择")],
-        persistence: "跟随、跳过和恢复提醒立即保存。更新当前角色会整组替换勾选的内容（含自定义条目），从本版起跟随模板，保留模型、权限和会话。另建新版会准备所需技能，在编辑器保存后创建独立角色。",
+        sources: [`${management}AgentPresetUpdatesDialog.vue`, `${management}AgentPresetReview.vue`, `${management}AgentPresetDiff.vue`],
+        inputs: [field("当前角色"), field("内置模板"), field("只看差异"), field("保留本版提醒，稍后继续选"), field("角色指令与注入来源"), field("开局与默认选择")],
+        persistence: "跟随、跳过和恢复提醒立即保存。单条替换沿用原启停、分组和附件。整组更新会覆盖组内自定义条目。已有提醒可保留，方便分次选。弹窗内可撤销最近一次更新，角色另存后撤销失效。模型、权限和会话保留。另建新版会准备所需技能，在编辑器保存后创建独立角色。",
       }
     ),
     action(

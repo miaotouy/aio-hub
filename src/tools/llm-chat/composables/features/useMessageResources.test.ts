@@ -1,0 +1,80 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { expect, it, vi } from "vitest";
+import { effectScope } from "vue";
+import type { ChatSessionDetail } from "@/shared/chat/session";
+import {
+  useMessageResources,
+  workspaceDestination,
+} from "./useMessageResources";
+
+vi.mock("@/composables/useImageViewer", () => ({ useImageViewer: () => ({}) }));
+vi.mock("@/services/backend-sessions-client", () => ({
+  backendSessionsClient: {},
+}));
+vi.mock("@/platform/modules/assets", () => ({
+  toLocalAssetUrl: (path: string) => `asset:${path}`,
+}));
+vi.mock("@/composables/useAssetManager", () => ({
+  assetManagerEngine: {
+    getAssetById: async (id: string) => ({
+      id,
+      name: id,
+      path: `images/${id}.png`,
+    }),
+    getAssetBasePath: async () => "/library",
+  },
+}));
+
+it("resolves only the reply's own branch, including a saved generation receipt", async () => {
+  const sessionDetail = {
+    id: "session",
+    activeLeafId: "other",
+    nodes: {
+      input: {
+        id: "input",
+        attachments: [{ id: "original", path: "images/original.png" }],
+      },
+      tool: {
+        id: "tool",
+        parentId: "input",
+        localMedia: [{ id: "drawing", assetPath: "images/drawing.png" }],
+      },
+      reply: { id: "reply", parentId: "tool" },
+      other: {
+        id: "other",
+        parentId: "input",
+        attachments: [{ id: "private", path: "images/private.png" }],
+      },
+    },
+  } as unknown as ChatSessionDetail;
+  const scope = effectScope();
+  const { resources } = scope.run(() =>
+    useMessageResources({ message: sessionDetail.nodes.reply, sessionDetail })
+  )!;
+  try {
+    expect(await resources.image("【file::original】")).toBe(
+      "asset:/library/images/original.png"
+    );
+    expect(await resources.image("【file::drawing】")).toBe(
+      "asset:/library/images/drawing.png"
+    );
+    await expect(resources.image("【file::private】")).rejects.toThrow();
+  } finally {
+    scope.stop();
+  }
+});
+
+it("recovers the same local filename from original and host-converted links", () => {
+  const path = "C:/demo/画 稿#1.svg";
+  for (const source of [
+    "file:///C:/demo/画%20稿%231.svg",
+    `https://asset.localhost/${encodeURIComponent(path)}`,
+    `asset://local/${encodeURIComponent(path)}?token=fixture`,
+  ])
+    expect(workspaceDestination(source)).toBe(path);
+  expect(workspaceDestination("file:///home/demo/a.png")).toBe(
+    "/home/demo/a.png"
+  );
+  expect(() => workspaceDestination("workspace:%2e%2e/outside.txt")).toThrow();
+});

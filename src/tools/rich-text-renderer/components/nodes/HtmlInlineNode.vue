@@ -15,12 +15,23 @@
 -->
 
 <template>
-  <span class="markdown-html-inline" v-html="sanitizedContent"></span>
+  <span
+    class="markdown-html-inline"
+    v-resource-images="resources"
+    v-html="sanitizedContent"
+  ></span>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, inject } from "vue";
 import DOMPurify from "dompurify";
+import {
+  messageResourcesKey,
+  prepareResourceHtml,
+  vResourceImages,
+} from "../../utils/messageResources";
+
+const resources = inject(messageResourcesKey, undefined);
 
 const props = defineProps<{
   nodeId: string;
@@ -29,7 +40,7 @@ const props = defineProps<{
 
 // 净化 HTML 内容以防止 XSS 攻击
 const sanitizedContent = computed(() => {
-  return DOMPurify.sanitize(props.content, {
+  return DOMPurify.sanitize(prepareResourceHtml(props.content, resources), {
     ALLOWED_TAGS: [
       "span",
       "b",

@@ -71,9 +71,16 @@ const handleResetToDefault = async () => {
   >
     <div class="block-header">
       <div class="block-hint">
-        配置该智能体遵循的 HTML/CSS/JS 渲染规范。在 Prompt 中使用
-        <code v-pre>{{ visual_guideline }}</code>
-        宏即可注入此内容。如果留空，系统将回退使用内置的默认规范。
+        在预设提示词中加入 <code v-pre>{{ visual_guideline }}</code
+        >，让智能体了解图文排版、文件链接和交互作品的用法。
+        <template v-if="isInherited"
+          >默认指南会把当前配色单独放在会话历史之后。</template
+        >
+        <template v-else
+          >如需当前配色，可在会话历史后的预设消息中加入
+          <code v-pre>{{ visual_theme }}</code
+          >。</template
+        >
       </div>
     </div>
 

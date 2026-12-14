@@ -5,6 +5,7 @@ import {
   type MediaGenerationOptions,
 } from "../../llm-apis/types";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
+import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
 import { assertChatMedia } from "../file-operator/inspect-media";
 import type { LocalMediaReference } from "../../types/local-media";
 import {
@@ -204,7 +205,7 @@ function buildMethods(
     const playbackTag = kind === "video" ? "video" : "audio";
     const playback =
       kind === "image"
-        ? ' 在回复正文中展示成品时，用 ![图片说明](资产的 path) 或 <img src="资产的 path" alt="图片说明">，将地址替换为回执中的完整 path；可直接使用每项资产的 display。'
+        ? " 在聊天正文展示图片时，直接使用回执中的 display，也可用 ![图片说明](【file::图片ID】)，图片ID 填该项的 id。"
         : ` 在 AIO Hub 聊天中展示成品时，用 <${playbackTag} controls src="资产的 path"></${playbackTag}>，将 src 替换为回执中的完整 path。`;
     catalog.set(
       kind,
@@ -363,7 +364,7 @@ function buildMethods(
             path: `appdata://${asset.path}`,
             ...(asset.type === "image"
               ? {
-                  display: `<img src="appdata://${asset.path.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
+                  display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
                 }
               : {}),
             ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),

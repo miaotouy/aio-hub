@@ -859,6 +859,9 @@ it("uses persisted transcription metadata and text without starting a transcript
   const messages = (await preview({ pendingInput })).finalMessages;
   const modelText = JSON.stringify(messages.map(({ content }) => content));
   expect(modelText).toContain("Saved transcription content");
+  // The usage example must survive transcription without consuming the real attachment.
+  expect(modelText.match(/【file::[^】]+】/g)).toHaveLength(2);
+  expect(modelText.match(/Saved transcription content/g)).toHaveLength(2);
   expect(modelText.match(/asset_id: transcribed/g)).toHaveLength(2);
   expect(
     (await owner.sessions.get("session"))!.detail.nodes.user.content
@@ -2065,7 +2068,7 @@ it("previews an unsaved greeting and pending input without adding history", asyn
   expect(await runtime.backend!.sessions.get(draft.id)).toBeNull();
 });
 
-it("expands nested visual theme macros for statistics and input measurement through the public runtime", async () => {
+it("keeps the visual guideline and history stable when the window palette changes", async () => {
   const agent = (await runtime.backend!.agents.get("agent"))!;
   await runtime.backend!.agents.save({
     operationId: crypto.randomUUID(),
@@ -2095,9 +2098,36 @@ it("expands nested visual theme macros for statistics and input measurement thro
     preview({ themeVariables }),
     preview({ themeVariables: { "--primary-color": "#abcdef" } }),
   ]);
-  expect(JSON.stringify(other.finalMessages)).toContain("#abcdef");
-  expect(JSON.stringify(full.finalMessages)).toContain("#123456");
-  expect(JSON.stringify(full.finalMessages)).not.toContain("{{cssvar");
+  const bodies = (data: ContextPreviewData) =>
+    data.finalMessages.map(({ role, content }) => ({ role, content }));
+  const stable = bodies(full).slice(0, -1);
+  expect(stable).toEqual([
+    { role: "system", content: expect.stringContaining("Saved Agent") },
+    { role: "user", content: "Saved history" },
+  ]);
+  expect(bodies(other).slice(0, -1)).toEqual(stable);
+  expect(bodies(await preview())).toEqual(stable);
+  expect(bodies(result)).toEqual(bodies(full));
+  expect(bodies(full).slice(-1)).toEqual([
+    { role: "user", content: expect.stringContaining("#123456") },
+  ]);
+  expect(bodies(other).slice(-1)[0].content).toContain("#abcdef");
+  const draft = session();
+  draft.id = "continued-draft";
+  draft.nodes.user.role = "assistant";
+  draft.nodes.user.metadata = {
+    isContinuation: true,
+    continuationPrefix: "Saved history",
+  };
+  const continued = await preview({
+    sessionId: draft.id,
+    draft,
+    themeVariables,
+  });
+  expect(bodies(continued).slice(-2)).toEqual([
+    { role: "user", content: expect.stringContaining("#123456") },
+    { role: "assistant", content: "Saved history" },
+  ]);
   const measured = await call("chat.measureInputTokens", {
     requestId: crypto.randomUUID(),
     text: "{{cssvar::primary-color}}",
@@ -2110,6 +2140,50 @@ it("expands nested visual theme macros for statistics and input measurement thro
     ok: true,
     result: { count: expect.any(Number) },
   });
+});
+
+it("respects explicit visual theme placement and custom guideline macros", async () => {
+  const agents = runtime.backend!.agents;
+  const agent = (await agents.get("agent"))!;
+  const [preset, history] = agent.presetMessages!;
+  const guide = {
+    ...preset,
+    content: textMessageParts("{{visual_guideline}}"),
+  };
+  const themeVariables = { "--primary-color": "#123456" };
+  const saved = await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: [
+        guide,
+        history,
+        {
+          ...preset,
+          id: "palette",
+          role: "user",
+          content: textMessageParts("Palette: {{visual_theme}}"),
+        },
+      ],
+    },
+  });
+  const explicit = await preview({ themeVariables });
+  const body = explicit.finalMessages.map((m) => m.content).join("\n");
+  expect(body.match(/#123456/g)).toHaveLength(1);
+  expect(body).toMatch(/Saved history[\s\S]*Palette: .*#123456/);
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.revision,
+    agent: {
+      ...agent,
+      visualGuideline: "Custom: {{cssvar::primary-color}}",
+      presetMessages: [guide, history],
+    },
+  });
+  expect(
+    (await preview({ themeVariables })).finalMessages.map((m) => m.content)
+  ).toEqual(["Custom: #123456", "Saved history"]);
 });
 
 it("counts native tool declarations in full and lightweight previews and preserves edited instructions", async () => {
@@ -2474,6 +2548,31 @@ it("generates module memory after history, estimates statistics and defers VCP r
         message.content.includes("工作日记本")
     )
   ).toBe(false);
+});
+
+it("resolves old and relative message links only within the source session workspace", async () => {
+  const api = runtime.backend!;
+  const directory = (await api.call("sessions.workspace", {
+    id: "session",
+    create: true,
+  })) as string;
+  const source = path.join(directory, "图 1.png");
+  await fs.writeFile(source, "demo");
+  const inspect = (file: string, id = "session") =>
+    api.call("sessions.workspaceFile", { id, file });
+  expect(await inspect("图 1.png")).toEqual({ path: source, size: 4 });
+  expect(await inspect(source)).toEqual(await inspect("图 1.png"));
+  await expect(inspect(source, "other")).rejects.toMatchObject({
+    code: "WORKSPACE_FILE_UNAVAILABLE",
+  });
+  const shared = (await api.call("sessions.workspace", {
+    create: true,
+  })) as string;
+  await fs.writeFile(path.join(shared, "other.txt"), "other");
+  await fs.symlink(shared, path.join(directory, "shortcut"), "junction");
+  await expect(inspect("shortcut/other.txt")).rejects.toMatchObject({
+    code: "WORKSPACE_FILE_UNAVAILABLE",
+  });
 });
 
 it("expands workspace macros and file context to the same paths without creating directories", async () => {

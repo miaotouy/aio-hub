@@ -107,6 +107,10 @@ export interface SessionRepositoryRpc {
     params: SessionCommand;
     result: SessionWriteReceipt;
   };
+  "sessions.workspaceFile": {
+    params: { id: string; file: string };
+    result: { path: string; size: number };
+  };
   "sessions.workspace": {
     params: { id?: string; create?: boolean };
     result: string;
@@ -139,6 +143,7 @@ export const SESSION_REPOSITORY_METHODS = [
   "sessions.saveFolders",
   "sessions.refreshFile",
   "sessions.workspace",
+  "sessions.workspaceFile",
   "sessions.materialize",
   "sessions.reconcile",
   "sessions.diagnostics",
@@ -193,6 +198,8 @@ export function createSessionRepositoryClient(
     ) => transport.call("sessions.saveFolders", command),
     refreshFile: (command: SessionCommand) =>
       transport.call("sessions.refreshFile", command),
+    workspaceFile: (id: string, file: string) =>
+      transport.call("sessions.workspaceFile", { id, file }),
     workspace: (id?: string, create = false) =>
       transport.call("sessions.workspace", {
         ...(id === undefined ? {} : { id }),

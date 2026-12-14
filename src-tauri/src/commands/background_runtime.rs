@@ -920,6 +920,7 @@ pub async fn background_runtime_call(
             | "sessions.refreshFile"
             | "sessions.materialize"
             | "sessions.workspace"
+            | "sessions.workspaceFile"
             | "sessions.reconcile"
             | "sessions.diagnostics"
             | "sessions.clearQuarantine"

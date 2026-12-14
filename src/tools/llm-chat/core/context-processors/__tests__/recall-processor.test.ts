@@ -277,6 +277,23 @@ describe("cache-friendly automatic Recall", () => {
       "context_head"
     );
   });
+  it("keeps before-last-user retrieval ahead of the question when a palette follows history", async () => {
+    const ctx = optimized();
+    ctx.agentConfig.parameters = {};
+    ctx.agentConfig.recallConfig!.autoInjectPosition = "before_last_user";
+    ctx.messages.push({
+      role: "user",
+      content: "palette",
+      sourceType: "anchor_injection",
+      _summaryTransient: true,
+    });
+    await new RecallProcessor().execute(ctx);
+    expect(ctx.messages.map((m) => m.content)).toEqual([
+      "fixed\n\nmemory",
+      "query",
+      "palette",
+    ]);
+  });
   it("retrieves from the original user query and inserts after normalized tool results", async () => {
     const ctx = optimized();
     ctx.messages.push(

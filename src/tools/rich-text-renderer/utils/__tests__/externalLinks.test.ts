@@ -60,6 +60,18 @@ it("preserves local anchors, downloads, context menus and handled interactions",
   expect(openExternalUrl).not.toHaveBeenCalled();
 });
 
+it("keeps host-only links out of the system browser, including in an embedded preview", () => {
+  expect(
+    click("http://asset.localhost/C%3A%2Fwork%2Fdemo.svg").defaultPrevented
+  ).toBe(true);
+  expect(click("asset://local/a.png").defaultPrevented).toBe(true);
+  expect(openExternalUrl).not.toHaveBeenCalled();
+  click("https://asset.localhost.example.org/a");
+  expect(openExternalUrl).toHaveBeenCalledWith(
+    "https://asset.localhost.example.org/a"
+  );
+});
+
 it("reports opener failures while keeping the original navigation cancelled", async () => {
   const error = new Error("opener failed");
   vi.mocked(openExternalUrl).mockRejectedValueOnce(error);

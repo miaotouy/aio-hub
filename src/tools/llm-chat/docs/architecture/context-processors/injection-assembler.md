@@ -56,6 +56,12 @@
 7. 启用 `parameters.contextCacheOptimization.enabled` 时，自动工具说明保持 System，自动运行环境使用本轮输入附近的 User 参考数据块；Recall 处理器复用相同安全落点。目标缺失或工具结果待完成时沿用原保底路径。
 8. `timeWindowMinutes` 独立控制预设时间宏窗口；先换算虚拟时间，再冻结展示时间，原始 `timestamp` 保留真实值。
 
+## 视觉化指南的配色位置
+
+桌面聊天仅在默认 `{{visual_guideline}}` 实际进入请求、且预设未显式放置 `{{visual_theme}}` 时自动附加配色。取值来自本次请求的窗口快照，缺少颜色时省略对应项。自动配色块放在历史及深度注入之后、手动设置的历史后锚点之前；续写时保留末尾的 Assistant 前缀。摘要组装和没有配色的请求跳过自动块。
+
+自动块使用独立的 User 参考数据，避免渠道把动态 System 内容提到请求头部。`_preserveMessageBoundary` 保留它与用户输入的边界，`_summaryTransient` 使它跳过摘要和「最后一条用户消息前」的召回定位。手动放置的宏沿用该预设的角色和合并设置。详见[视觉化输出指南](../../../config/visualGuideline.md)。
+
 ## 深度注入语法
 
 高级深度配置 `depthConfig` 支持：

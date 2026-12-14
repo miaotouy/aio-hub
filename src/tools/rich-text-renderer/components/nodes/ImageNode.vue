@@ -47,7 +47,10 @@
         class="markdown-image"
         referrerpolicy="no-referrer"
         @error="handleImageError"
-        @click="handlePreview"
+        @click="
+          !($event.currentTarget as Element).closest('a[href]') &&
+          handlePreview()
+        "
       />
 
       <!-- 悬停操作栏 -->
@@ -91,13 +94,21 @@ import {
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { ZoomIn, Copy, Download, Check } from "lucide-vue-next";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type RichTextContext,
+} from "../../../../shared/rich-text/types";
 import { customMessage } from "@/utils/customMessage";
 import {
   MISSING_IMAGE_PLACEHOLDER_BACKGROUND,
   resolveAgentAssetUrlSync,
 } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
+import {
+  messageResourcesKey,
+  isResourceImage,
+  isHostAsset,
+} from "../../utils/messageResources";
 import { resolveLocalPath } from "../../utils/path-utils";
 import { resolveResourceLabel } from "../../utils/resourceLabel";
 import { fixVcpEmoticonUrl } from "@/tools/vcp-connector/utils/emoticonFixer";
@@ -110,6 +121,7 @@ const props = defineProps<{
 }>();
 
 // 注入上下文
+const resources = inject(messageResourcesKey, undefined);
 const context = inject<RichTextContext | null>(RICH_TEXT_CONTEXT_KEY, null);
 // 注入当前 Agent（由 MessageContent 提供，用于解析 agent-asset:// URL）
 const currentAgent = inject<ComputedRef<ChatAgent | undefined> | null>(
@@ -157,8 +169,14 @@ const resolveUrl = async () => {
   isLoading.value = true;
   hasError.value = false;
 
+  const original = props.src;
   try {
-    let src = props.src;
+    let src = original;
+    if (resources && isResourceImage(src)) {
+      const url = await resources.image(src);
+      if (isActive && src === props.src) resolvedSrc.value = url;
+      return;
+    }
 
     // 1. 优先尝试 Agent 资产解析 (Chat 专用)
     if (context?.resolveAsset) {
@@ -203,7 +221,7 @@ const resolveUrl = async () => {
       resolvedSrc.value = resolveLocalPath(src);
     }
   } catch (error) {
-    if (isActive) {
+    if (isActive && original === props.src) {
       console.error(
         `[ImageNode] Failed to resolve image source: ${props.src}`,
         error
@@ -211,7 +229,7 @@ const resolveUrl = async () => {
       hasError.value = true;
     }
   } finally {
-    if (isActive) {
+    if (isActive && original === props.src) {
       isLoading.value = false;
     }
   }
@@ -243,7 +261,11 @@ const handleImageError = async () => {
 
   // === 原有逻辑 ===
   // 只有 http/https 链接且未重试过才尝试
-  if (isRetrying.value || !resolvedSrc.value.startsWith("http")) {
+  if (
+    isRetrying.value ||
+    isHostAsset(resolvedSrc.value) ||
+    !resolvedSrc.value.startsWith("http")
+  ) {
     hasError.value = true;
     return;
   }
@@ -347,6 +369,8 @@ if (context?.images) {
  * 辅助函数：将路径转换为可预览的 URL
  */
 const convertToPreviewUrl = async (src: string): Promise<string> => {
+  if (resources && isResourceImage(src))
+    return resources.image(src).catch(() => "");
   let finalSrc = src;
 
   // 1. 处理 Agent 资产
@@ -382,7 +406,8 @@ const convertToPreviewUrl = async (src: string): Promise<string> => {
  */
 const handlePreview = async () => {
   // 1. 转换当前图片 URL
-  const currentUrl = await convertToPreviewUrl(props.src);
+  const currentUrl = resolvedSrc.value;
+  if (!currentUrl) return;
 
   if (!context || !context.images.value.length) {
     // 如果没有上下文，仅预览当前图片
@@ -402,17 +427,23 @@ const handlePreview = async () => {
 
   // 3. 转换上下文中的所有图片 URL（限制数量后）
   const convertedImages = await Promise.all(
-    allImages.map((src) => convertToPreviewUrl(src))
+    allImages.map((src) =>
+      src === props.src ? currentUrl : convertToPreviewUrl(src)
+    )
   );
 
   // 4. 查找当前图片在转换后列表中的索引
   const index = allImages.indexOf(props.src);
 
   if (index !== -1) {
-    imageViewer.show(convertedImages, index);
+    imageViewer.show(
+      convertedImages.filter(Boolean),
+      convertedImages.slice(0, index).filter(Boolean).length
+    );
   } else {
     // 兜底：如果没找到，就把当前图片加到最后
-    imageViewer.show([...convertedImages, currentUrl], convertedImages.length);
+    const ready = convertedImages.filter(Boolean);
+    imageViewer.show([...ready, currentUrl], ready.length);
   }
 };
 

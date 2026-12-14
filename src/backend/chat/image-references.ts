@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { ProcessableMessage } from "../../shared/chat/context";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
@@ -30,6 +31,7 @@ export function mediaReferences(attachments: readonly PipelineAttachment[]) {
             id: attachment.id,
             name: attachment.name,
             position: index + 1,
+            ...(attachment.type === "image" ? { image: true } : {}),
             receipt: attachment.agentImageResult === "receipt",
           },
         ]
@@ -45,15 +47,17 @@ export function toolMediaReferences(node: ChatMessageNode) {
 export function mediaReferenceList(
   refs: ProcessableMessage["_mediaReferences"]
 ) {
-  return refs?.length
-    ? "\n\n" +
-        refs
-          .map(
-            ({ id, name, position }) =>
-              `附件 ${position} · ${name.replace(/[\r\n]/g, " ")} · asset_id: ${id}`
-          )
-          .join("\n")
-    : "";
+  if (!refs?.length) return "";
+  const lines = refs.map(
+    ({ id, name, position }) =>
+      `附件 ${position} · ${name.replace(/[\r\n]/g, " ")} · asset_id: ${id}`
+  );
+  // A real ID here would be consumed by attachment transcription later in the pipeline.
+  if (refs.some((ref) => ref.image))
+    lines.push(
+      `回复中可用 <img src="${generateAssetPlaceholder("图片ID")}"> 引用图片，图片ID 填对应的 asset_id。`
+    );
+  return "\n\n" + lines.join("\n");
 }
 
 export function replayMediaAttachment(media: LocalMediaReference) {

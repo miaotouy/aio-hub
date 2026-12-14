@@ -306,8 +306,8 @@ export const extensions = group(
     action(
       "extensions.visual",
       "设置视觉化输出指南",
-      "选择「交互与呈现 → 视觉化输出」，查看默认指南或编辑自定义指南。",
-      "为智能体设置生成结构化视觉内容时使用的规范。",
+      "在「交互与呈现 → 视觉化输出」查看默认指南或编辑自定义指南，再在预设提示词中加入 {{visual_guideline}}。",
+      "指导智能体在聊天里排版图文、引用图片、提供工作区文件链接和制作交互作品。",
       {
         sources: [
           "src/tools/agent-manager/components/agent-editor/components/VisualGuidelineEditor.vue",

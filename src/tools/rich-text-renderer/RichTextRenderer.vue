@@ -21,8 +21,8 @@
     :class="{ 'rich-text-recyclable': suspendOnDeactivate }"
     :style="[cssVariables, suspendedStyle]"
     :data-render-pending="layoutState.pending.value ? '' : undefined"
-    @click="handleExternalLinkClick"
-    @auxclick="handleExternalLinkClick"
+    @click="handleExternalLinkClick($event, resources)"
+    @auxclick="handleExternalLinkClick($event, resources)"
   >
     <template v-if="displayActive">
       <!-- AST 渲染模式（V1/V2 等） -->
@@ -34,7 +34,12 @@
         :enable-enter-animation="renderEnableAnimation"
       />
       <!-- 纯 markdown-it 渲染模式 -->
-      <div v-else class="pure-markdown-renderer" v-html="htmlContent" />
+      <div
+        v-else
+        class="pure-markdown-renderer"
+        v-resource-images="resources"
+        v-html="htmlContent"
+      />
     </template>
   </div>
 </template>
@@ -56,6 +61,13 @@ import { useThrottleFn } from "@vueuse/core";
 import { useStreamStardust } from "./composables/useStreamStardust";
 import type { StreamEffect } from "../../shared/rich-text/stream-effects";
 import { createAstImageIndex } from "./utils/astImageIndex";
+import {
+  enableMessageFileLinks,
+  messageResourcesKey,
+  prepareResourceHtml,
+  vResourceImages,
+  type MessageResources,
+} from "./utils/messageResources";
 import { handleExternalLinkClick } from "./utils/externalLinks";
 import { provideRendererBlockMounting } from "./composables/useRendererBlockMounting";
 import { provideRendererLayoutState } from "./composables/useRendererLayoutState";
@@ -182,6 +194,7 @@ const props = withDefaults(
     streamEffect?: StreamEffect; // 流式新增文字的装饰特效
     allowExternalScripts?: boolean; // 是否允许加载外部资源（如 CDN 脚本、样式）
     regexRules?: ChatRegexRule[]; // 正则表达式规则
+    resources?: MessageResources;
     resolveAsset?: (content: string) => string; // 资产路径解析钩子
     renderFilePlaceholder?: RichTextContext["renderFilePlaceholder"];
     shouldFreeze?: boolean; // 是否冻结 HTML 预览
@@ -280,6 +293,8 @@ const cssVariables = computed(() => {
 
   return vars;
 });
+
+provide(messageResourcesKey, props.resources);
 
 // 是否使用 AST 渲染器（V1 / V2 等）
 const useAstRenderer = computed(
@@ -484,13 +499,16 @@ const buffer = ref("");
 // 纯模式首次渲染时创建；默认 AST 模式仅持有自身处理器。
 let pureMarkdown: MarkdownIt | null = null;
 const renderPureMarkdown = (text: string): string => {
-  pureMarkdown ??= new MarkdownIt({
-    html: true,
-    breaks: true,
-    linkify: true,
-    typographer: true,
-  });
-  return pureMarkdown.render(text);
+  if (!pureMarkdown) {
+    pureMarkdown = new MarkdownIt({
+      html: true,
+      breaks: true,
+      linkify: true,
+      typographer: true,
+    });
+    if (props.resources) enableMessageFileLinks(pureMarkdown);
+  }
+  return prepareResourceHtml(pureMarkdown.render(text), props.resources);
 };
 
 /**
@@ -515,6 +533,7 @@ const createProcessor = (version: RendererVersion) => {
     case RendererVersion.V1_MARKDOWN_IT:
     default:
       return new StreamProcessor({
+        messageResources: !!props.resources,
         onPatch: enqueuePatch,
         defaultToolCallCollapsed: props.defaultToolCallCollapsed,
       });
@@ -896,6 +915,12 @@ defineExpose({
 }
 
 /* 图片基础样式：仅设置不影响尺寸的属性，避免覆盖自带样式 */
+.rich-text-renderer :deep(img[data-message-resource]) {
+  cursor: zoom-in;
+}
+.rich-text-renderer :deep(a[href] img[data-message-resource]) {
+  cursor: pointer;
+}
 .rich-text-renderer :deep(img) {
   border-radius: 4px;
   margin: 4px 0;

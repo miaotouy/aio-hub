@@ -589,6 +589,9 @@ export function createInjectionAssembler({
         { before: string; after: string }
       >();
       let runtimeToolMessage: ProcessableMessage | undefined;
+      // Only placed, expanded presets count. Escaped macros and skipped anchors have no effect.
+      const visualGuides = new Set<string>();
+      const explicitThemes = new Set<string>();
       const expand = (
         text: string,
         sourceId: string,
@@ -607,9 +610,15 @@ export function createInjectionAssembler({
                 {
                   silent: true,
                   onExecution:
-                    observe || context.traceProcessor
+                    observe ||
+                    context.traceProcessor ||
+                    text.includes("visual_")
                       ? (execution) => {
                           observe?.(execution);
+                          if (execution.name === "visual_guideline")
+                            visualGuides.add(sourceId);
+                          if (execution.name === "visual_theme")
+                            explicitThemes.add(sourceId);
                           if (!context.traceProcessor) return;
                           const entries = macroExecutions.get(sourceId) ?? [];
                           entries.push(execution);
@@ -681,7 +690,19 @@ export function createInjectionAssembler({
           text.includes("{{") &&
           !getAgentPresetSource(msg.type)?.literalMacros
         ) {
-          processedContents.set(msg.id, await expand(text, msg.id));
+          const content = await expand(text, msg.id);
+          processedContents.set(msg.id, content);
+          if (
+            explicitThemes.has(msg.id) &&
+            !content.trim() &&
+            !msg.presetAttachments?.length
+          ) {
+            // A headless request may have no theme snapshot.
+            presetMessages[presetMessages.indexOf(msg)] = {
+              ...msg,
+              isEnabled: false,
+            };
+          }
         }
       }
 
@@ -985,6 +1006,12 @@ export function createInjectionAssembler({
 
       // 2. 插入历史消息本体
       finalMessages.push(...historyWithDepthInjections);
+      // A continuation prefix must remain the final Assistant message.
+      const last = finalMessages[finalMessages.length - 1];
+      const themeBoundary =
+        last?.role === "assistant" && last.metadata?.isContinuation
+          ? finalMessages.length - 1
+          : finalMessages.length;
       // 3. 插入 chat_history 的 after 锚点
       finalMessages.push(
         ...buildAnchorMessages(ANCHOR_IDS.CHAT_HISTORY, "after")
@@ -1032,9 +1059,43 @@ export function createInjectionAssembler({
           ),
         ];
       };
-      context.messages = finalMessages.flatMap((message) =>
-        expandSource(message)
-      );
+      let themeIndex = 0;
+      context.messages = finalMessages.flatMap((message, index) => {
+        const expanded = expandSource(message);
+        if (index < themeBoundary) themeIndex += expanded.length;
+        return expanded;
+      });
+      const placed = (ids: Set<string>) =>
+        context.messages.some(
+          (message) =>
+            message.sourceType !== "session_history" &&
+            typeof message.sourceId === "string" &&
+            ids.has(message.sourceId)
+        );
+      if (
+        visualGuides.size &&
+        !agentConfig.visualGuideline &&
+        context.purpose !== "compression" &&
+        placed(visualGuides) &&
+        !placed(explicitThemes)
+      ) {
+        // Keep changing colors out of the System prefix, including on transports
+        // that collect all System messages into one field.
+        const template = "{{visual_theme}}";
+        const sourceId = "auto-visual-theme";
+        const theme = await expand(template, sourceId);
+        if (theme.trim())
+          context.messages.splice(themeIndex, 0, {
+            role: "user",
+            content: wrapRuntimeContext(theme),
+            sourceType: "anchor_injection",
+            sourceId,
+            _name: "当前界面配色",
+            _originalContent: template,
+            _summaryTransient: true,
+            _preserveMessageBoundary: true,
+          });
+      }
       if (
         context.toolDelivery?.transport === "local_text" &&
         context.agentConfig.parameters?.contextCompression?.enabled
@@ -1053,13 +1114,13 @@ export function createInjectionAssembler({
       }
       ensureRuntimeInstructions(context);
       if (runtimeToolMessage) insertRuntimeContext(context, runtimeToolMessage);
-      const message = `注入组装完成，最终消息数: ${finalMessages.length}。`;
+      const message = `注入组装完成，最终消息数: ${context.messages.length}。`;
       logger.info(message, {
         skeleton: skeleton.length,
         depthInjections: depthInjections.length,
         anchorInjections: anchorInjections.length,
         history: history.length,
-        final: finalMessages.length,
+        final: context.messages.length,
       });
       context.logs.push({
         processorId: "primary:injection-assembler",

@@ -99,6 +99,43 @@ it.each([
   }
 );
 
+it.each([
+  RendererVersion.V1_MARKDOWN_IT,
+  RendererVersion.V2_CUSTOM_PARSER,
+  RendererVersion.PURE_MARKDOWN_IT,
+])(
+  "renders chat resources and sends only the outer link to the message owner (%s)",
+  async (version) => {
+    const resources = {
+      image: vi.fn(async () => "asset://local/example.png"),
+      open: vi.fn(async () => {}),
+    };
+    wrapper = mount(RichTextRenderer, {
+      props: {
+        version,
+        resources,
+        throttleEnabled: false,
+        content:
+          '<div><img src="appdata://images/old.png"><a href="file:///C:/art/draw.py"><img src="【file::portrait】"></a></div>\n\n[archive](workspace:art.zip)\n\n![drawing](workspace:art.png)',
+      },
+    });
+    await settle();
+    const images = wrapper.findAll("img");
+    expect(images.map((img) => img.attributes("src"))).toEqual(
+      Array(3).fill("asset://local/example.png")
+    );
+    await images[0].trigger("click");
+    await images[1].trigger("click");
+    await wrapper.findAll("a")[1].trigger("auxclick", { button: 1 });
+    expect(resources.open.mock.calls).toEqual([
+      ["appdata://images/old.png"],
+      ["file:///C:/art/draw.py"],
+      ["workspace:art.zip"],
+    ]);
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  }
+);
+
 function host(
   content: string,
   options: {

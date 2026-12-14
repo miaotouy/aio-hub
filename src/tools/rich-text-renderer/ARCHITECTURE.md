@@ -244,7 +244,7 @@ V2 版本引入了自研的模块化解析器，以克服 `markdown-it` 的局�
 
 为了支持智能体生成的动态资源（如图片、图表、临时文件），引擎引入了资产解析钩子：
 
-- **解析钩子**: `RichTextRenderer` 接受一个可选的 `resolveAsset` 函数。
+- **解析钩子**: `RichTextRenderer` 接受一个可选的 `resolveAsset` 函数。聊天正文另传 `resources`，由消息所属会话提供异步 `image` 与 `open`。Markdown、V2 HTML 节点和 V1／纯模式的 HTML 片段均保留本地链接目标，在点击时交给聊天处理。图片嵌在链接中时优先响应外层链接。`asset:` 与 `asset.localhost` 是宿主资源，外链委托会拦下它们。交互式 HTML iframe 只安装外链处理器。
 - **协议转换**: 该钩子负责将内容中的自定义协议（如 `agent-asset://`）或相对路径转换为当前环境可用的真实 URL。
 - **分层处理 (Lazy Resolution)**:
   - **预处理阶段**: 仅处理 `file://` 等可能干扰解析或必须全局替换的协议。

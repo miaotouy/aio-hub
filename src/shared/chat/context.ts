@@ -68,6 +68,7 @@ export interface ProcessableMessage {
     name: string;
     position: number;
     receipt?: boolean;
+    image?: boolean;
   }>;
 
   /** 有效历史的原始角色，工具结果转为 User 后仍保留。 */

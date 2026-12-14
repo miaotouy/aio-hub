@@ -25,6 +25,7 @@
 import MarkdownIt from "markdown-it";
 import texmath from "markdown-it-texmath";
 import katex from "katex";
+import { enableMessageFileLinks } from "../utils/messageResources";
 import { isFuzzyMatchCloseTag } from "../parser/utils/text-utils";
 import type {
   AstNode,
@@ -51,6 +52,7 @@ import type {
   EmNode,
   InlineCodeNode,
   LinkNode,
+  ImageNode,
   StrikethroughNode,
   KatexInlineNode,
   KatexBlockNode,
@@ -210,7 +212,9 @@ export class StreamProcessor {
   private pendingBuffer: string | null = null;
   private resolveProcessing: (() => void) | null = null;
 
-  constructor(options: StreamProcessorOptions) {
+  constructor(
+    options: StreamProcessorOptions & { messageResources?: boolean }
+  ) {
     this.onPatch = options.onPatch;
     this.llmThinkTagNames = options.llmThinkTagNames || new Set();
     this.llmThinkRules = options.llmThinkRules || [];
@@ -224,6 +228,7 @@ export class StreamProcessor {
       typographer: true,
     });
 
+    if (options.messageResources) enableMessageFileLinks(this.md);
     // 使用 texmath 插件添加 KaTeX 数学公式支持
     this.md.use(texmath, {
       engine: katex,
@@ -467,6 +472,7 @@ export class StreamProcessor {
     if (node.type === "text") {
       return (node as TextNode).props.content;
     }
+    if (node.type === "image") return node.props.src;
     if (node.type === "code_block") {
       return (node as CodeBlockNode).props.content;
     }
@@ -779,6 +785,18 @@ export class StreamProcessor {
           } as KatexInlineNode);
           break;
         }
+        case "image":
+          nodes.push({
+            id: this.generateNodeId(),
+            type: "image",
+            props: {
+              src: token.attrGet("src") || "",
+              alt: token.content,
+              title: token.attrGet("title") || undefined,
+            },
+            meta: { range: { start: 0, end: 0 } },
+          } as ImageNode);
+          break;
         case "link_open": {
           const { innerTokens, nextIndex } = this.extractInnerTokens(
             tokens,

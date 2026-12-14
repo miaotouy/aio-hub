@@ -627,7 +627,11 @@ export function createFileOperatorTool(
       const security = new FileSecurity(policy);
       try {
         const approval = await security.needsApproval(workspace);
-        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : ""}`;
+        const delivery =
+          sessionId && !approval
+            ? '回复中可用 <img src="workspace:图.png"> 展示图片，用 <a href="workspace:作品.zip">保存作品</a> 交付文件。路径相对当前会话工作区。'
+            : "";
+        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : delivery}`;
       } catch {
         return "";
       }

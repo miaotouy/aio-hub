@@ -120,6 +120,8 @@ import EditableAttachmentList from "../EditableAttachmentList.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAttachmentManager } from "../../composables/features/useAttachmentManager";
+import { useMessageResources } from "../../composables/features/useMessageResources";
+import MessageFileDialog from "./MessageFileDialog.vue";
 import MessageEditFileArea from "./MessageEditFileArea.vue";
 import { generateAssetPlaceholder } from "../../../../shared/chat/asset-placeholders";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -504,6 +506,7 @@ const errorCopied = ref(false);
 const emptyDiagnosticCopied = ref(false);
 
 // 文档预览状态
+const { resources, preview: filePreview } = useMessageResources(props);
 const documentPreviewVisible = ref(false);
 const previewingAsset = ref<Asset | null>(null);
 // 判断是否正在推理中
@@ -1035,7 +1038,7 @@ const showTranslation = computed(() => {
   );
 });
 
-// 只有带相对路径附件的消息才可能用到资产根目录。
+// 当前消息的同步占位符钩子；跨消息图片由 resources 按需解析。
 const assetBasePath = ref("");
 const isRelativeAssetPath = (path: string) =>
   !!path && !path.startsWith("http") && !path.includes(":");
@@ -1617,6 +1620,7 @@ reportMessageCharacterCount(() => props.message, charCount);
                   expanded
                 "
                 :style-options="frozenStyleOptions"
+                :resources="resources"
                 :resolve-asset="resolveAsset"
                 :render-file-placeholder="renderFilePlaceholder"
                 :default-tool-call-collapsed="
@@ -1649,6 +1653,7 @@ reportMessageCharacterCount(() => props.message, charCount);
               currentAgent?.defaultToolCallCollapsed ??
               settings.uiPreferences.defaultToolCallCollapsed
             "
+            :resources="resources"
             :resolve-asset="resolveAsset"
             :render-file-placeholder="renderFilePlaceholder"
             :should-freeze="shouldFreezeHtml"
@@ -1726,6 +1731,7 @@ reportMessageCharacterCount(() => props.message, charCount);
               settings.uiPreferences.defaultToolCallCollapsed
             "
             :is-streaming="isTranslating"
+            :resources="resources"
             :resolve-asset="resolveAsset"
             :render-file-placeholder="renderFilePlaceholder"
             :should-freeze="shouldFreezeHtml"
@@ -1819,6 +1825,12 @@ reportMessageCharacterCount(() => props.message, charCount);
         <span class="diagnostic-text"> {{ emptyResponseDiagnostic }}</span>
       </div>
     </div>
+    <MessageFileDialog
+      v-if="filePreview"
+      :key="filePreview.path"
+      :file="filePreview"
+      @close="filePreview = undefined"
+    />
     <!-- 文档预览对话框 -->
     <BaseDialog
       v-if="documentPreviewVisible"
@@ -2352,5 +2364,26 @@ reportMessageCharacterCount(() => props.message, charCount);
   padding: 4px 0;
   transform: scale(0.8);
   transform-origin: left center;
+}
+</style>
+<style>
+.chat-resource-viewer
+  .viewer-toolbar
+  > ul
+  > li:is(.viewer-copy-image, .viewer-save-image) {
+  width: auto;
+  padding: 0 10px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--text-color);
+  background: color-mix(in srgb, rgb(var(--card-bg-rgb)) 75%, var(--card-bg));
+  backdrop-filter: blur(var(--ui-blur));
+}
+.chat-resource-viewer
+  .viewer-toolbar
+  > ul
+  > li:is(.viewer-copy-image, .viewer-save-image)::before {
+  display: none;
 }
 </style>

@@ -106,8 +106,9 @@
 - `{{tools::id1::id2}}`: 注入工具定义。支持手动指定工具 ID 列表。
 - `{{tool_usage}}`: 注入当前工具调用协议的使用说明（如 VCP 协议）。
 - `{{tool_context}}`: 注入已启用工具/插件的实时运行时上下文。支持通过参数指定工具 ID 列表（如 `{{tool_context::toolId1::toolId2}}`），此时将无视开关状态强制注入。
-- `{{visual_guideline}}`: 注入 Agent 配置的视觉化输出指南。
-- `{{cssvar::--name}}`: 获取当前主题下 CSS 变量的实际值（如颜色代码）。
+- `{{visual_guideline}}`: 注入[视觉化输出指南](../agents/editor-guide#agent-interaction)。优先使用智能体的自定义内容，留空时使用系统默认指南。
+- `{{visual_theme}}`: 获取[当前界面配色](./css-variables-guide#visual-theme)。默认视觉化指南会自动将配色放在会话历史之后。单独指定此宏时，以你设置的位置为准。
+- `{{cssvar::--name}}`: 在当前位置获取一个 CSS 变量的当前值，如 `{{cssvar::--primary-color}}`。
 
 ## 7. 系统信息宏
 

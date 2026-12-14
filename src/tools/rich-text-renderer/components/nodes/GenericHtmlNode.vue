@@ -46,6 +46,7 @@
       v-bind="filteredAttributes"
       :class="computedClass"
       :data-node-id="nodeId"
+      v-resource-images.single="resources"
       :ref="setAudioRef"
     >
       <slot />
@@ -112,6 +113,12 @@ import {
   type RichTextContext,
 } from "../../../../shared/rich-text/types";
 import { Play, Pause, Square, Volume2 } from "lucide-vue-next";
+import {
+  messageResourcesKey,
+  isResourceImage,
+  isResourceLink,
+  vResourceImages,
+} from "../../utils/messageResources";
 import { resolveLocalPath } from "../../utils/path-utils";
 import { createMissingImagePlaceholder } from "@/tools/agent-manager/utils/agentAssetUtils";
 
@@ -126,6 +133,7 @@ const props = defineProps<{
 }>();
 
 // 注入上下文以获取资产解析钩子
+const resources = inject(messageResourcesKey, undefined);
 const context = inject<RichTextContext | null>(RICH_TEXT_CONTEXT_KEY, null);
 
 // 注入聊天设置 (由 MessageContent 提供)
@@ -419,6 +427,7 @@ const filteredAttributes = computed(() => {
     const lowerKey = key.toLowerCase();
 
     // 跳过危险属性
+    if (lowerKey === "data-message-resource") continue;
     if (lowerKey.startsWith("on")) {
       // 跳过事件处理器（如 onclick, onload 等）
       continue;
@@ -451,6 +460,27 @@ const filteredAttributes = computed(() => {
       // 保持 ID 原始值
       attrs.id = value;
     } else if (isUrlAttr && typeof value === "string") {
+      const tag = props.tagName.toLowerCase();
+      const source = value.trim();
+      if (
+        resources &&
+        tag === "a" &&
+        lowerKey === "href" &&
+        isResourceLink(source)
+      ) {
+        attrs.href = "#";
+        attrs["data-message-resource"] = source;
+        continue;
+      }
+      if (
+        resources &&
+        tag === "img" &&
+        lowerKey === "src" &&
+        isResourceImage(source)
+      ) {
+        attrs["data-message-resource"] = source;
+        continue;
+      }
       // 1. 解析业务资产链接（包括 agent-asset:// 和 【file::assetId】等占位符）
       let resolved = value;
       if (context?.resolveAsset) {

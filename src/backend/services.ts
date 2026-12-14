@@ -8,6 +8,7 @@ import {
   getToolWorkDirectory,
   openWorkspaceDirectory,
 } from "../background-runtime/host/tool-work-directory";
+import { resolveWorkspaceFile } from "./chat/workspace-file";
 import { ChatOutputFiles } from "./chat/output-files";
 import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
@@ -1690,6 +1691,13 @@ export class BackendServices {
           return null;
         case "sessions.get":
           return this.sessions.get(payload.id as string);
+        case "sessions.workspaceFile":
+          return resolveWorkspaceFile(
+            this.root,
+            payload.id,
+            payload.file,
+            (await this.fileSettings.read()).config
+          );
         case "sessions.workspace": {
           const { id, create } = payload;
           if (

@@ -75,8 +75,9 @@ export function createRecallProcessors({
       }
     };
     if (position === "before_last_user") {
+      // Request-only reference data after history is not the user's turn.
       const lastUserIndex = messages
-        .map((message) => message.role)
+        .map((message) => !message._summaryTransient && message.role)
         .lastIndexOf("user");
       const previous =
         lastUserIndex > 0 ? messages[lastUserIndex - 1] : undefined;

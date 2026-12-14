@@ -16,10 +16,11 @@
 
 <template>
   <a
-    :href="href"
+    :href="local ? '#' : href"
+    :data-message-resource="local ? href : undefined"
     :title="title"
     class="markdown-link"
-    target="_blank"
+    :target="local ? undefined : '_blank'"
     rel="noopener noreferrer"
   >
     <slot />
@@ -27,11 +28,19 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
+import { computed, inject } from "vue";
+import {
+  isResourceLink,
+  messageResourcesKey,
+} from "../../utils/messageResources";
+
+const props = defineProps<{
   nodeId: string;
   href: string;
   title?: string;
 }>();
+const resources = inject(messageResourcesKey, undefined);
+const local = computed(() => resources && isResourceLink(props.href));
 </script>
 
 <style scoped>

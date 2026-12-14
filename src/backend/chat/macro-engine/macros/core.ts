@@ -294,7 +294,8 @@ export function registerCoreMacros(registry: MacroRegistry): void {
       type: MacroType.VALUE,
       // 放在预处理阶段，以便展开后的内容中包含的宏（如 {{char}}）能在后续阶段被解析
       phase: MacroPhase.PRE_PROCESS,
-      description: "AIO Hub 视觉化输出指南（HTML/CSS 渲染规范）",
+      description:
+        "AIO Hub 视觉化输出指南（图文排版、文件链接、聊天选项与交互作品）",
       example: "{{visual_guideline}}",
       acceptsArgs: false,
       priority: 10,

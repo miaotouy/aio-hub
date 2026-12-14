@@ -18,6 +18,7 @@
   <div
     :id="containerId"
     class="markdown-html-block"
+    v-resource-images="resources"
     v-html="processedContent"
   ></div>
 </template>
@@ -28,6 +29,13 @@ import DOMPurify from "dompurify";
 import { processMessageAssetsSync } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
 import { processHtmlStyles, generateSimpleId } from "../../utils/cssUtils";
+import {
+  messageResourcesKey,
+  prepareResourceHtml,
+  vResourceImages,
+} from "../../utils/messageResources";
+
+const resources = inject(messageResourcesKey, undefined);
 
 const props = defineProps<{
   nodeId: string;
@@ -298,9 +306,10 @@ const sanitizedContent = computed(() => {
   };
 
   // 先解析资产，再统一净化最终 HTML，保留缺失占位并过滤原内容中的危险标签与属性。
-  const content = props.content.includes("agent-asset://")
-    ? processMessageAssetsSync(props.content, currentAgent?.value)
-    : props.content;
+  const prepared = prepareResourceHtml(props.content, resources);
+  const content = prepared.includes("agent-asset://")
+    ? processMessageAssetsSync(prepared, currentAgent?.value)
+    : prepared;
   return DOMPurify.sanitize(content, config);
 });
 

@@ -22,6 +22,7 @@ import { invoke } from "@/platform/native/core";
 import { ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 import { createModuleLogger } from "@/utils/logger";
+import { provideTitleBarSlot } from "@/composables/useTitleBarSlot";
 import TitleBar from "@/components/TitleBar.vue";
 import MainSidebar from "@/components/MainSidebar.vue";
 import WorkspaceRouteCache from "@/components/WorkspaceRouteCache.vue";
@@ -33,6 +34,7 @@ import { useGuidedFlowStore } from "@/stores/guidedFlowStore";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
 import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionHost.vue";
 
+provideTitleBarSlot();
 const logger = createModuleLogger("MainLayout");
 const route = useRoute();
 const router = useRouter();

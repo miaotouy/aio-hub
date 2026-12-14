@@ -134,6 +134,7 @@ export interface ChatSettings {
   continuation: import("@/llm-apis/continuation").ContinuationSettings;
   /** UI 偏好设置 */
   uiPreferences: {
+    titleBarActions: boolean;
     sidebarPortraits: Record<string, SidebarPortraitSettings>;
     contextUsageDisplay: "number" | "ring";
     /** 输入区操作位置、顺序与快捷操作展示 */

@@ -72,6 +72,7 @@ import {
   resolveProfileAvatarPath,
 } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 import BackgroundTaskCenterHost from "@/tools/sub-agent/components/BackgroundTaskCenterHost.vue";
+import { useTitleBarTarget } from "@/composables/useTitleBarSlot";
 import LazyPanelHost from "@/components/common/LazyPanelHost.vue";
 import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
@@ -91,6 +92,7 @@ import {
 const loadProfileCreator = () =>
   import("@/tools/user-profile-manager/components/user-profile/CreateUserProfileDialog.vue");
 const showProfileCreator = ref(false);
+const moduleSlot = useTitleBarTarget();
 const loadProfileManager = () =>
   import("@/tools/user-profile-manager/components/UserProfileManagerDialog.vue");
 
@@ -426,6 +428,7 @@ const isTitleBarInteractiveTarget = (target: EventTarget | null) => {
         "[role='button']",
         ".control-btn",
         ".right-controls",
+        ".module-slot > *",
         ".menu-dropdown",
         ".el-dropdown",
         ".el-popper",
@@ -676,25 +679,29 @@ watch(
         </template>
       </div>
 
-      <!-- 中间标题区域 -->
-      <div class="title-area" data-tauri-drag-region>
-        <!-- 默认图标用于主页，其他页面显示对应工具图标（在主窗口且为主页时隐藏，因为左侧已有 Logo） -->
-        <img
-          v-if="useDefaultIcon && !(isMainWindow && route.path === '/')"
-          :src="logoSrc"
-          alt="Logo"
-          class="app-logo"
-          data-tauri-drag-region
-        />
-        <!-- 统一的图标容器 -->
-        <span v-else-if="!useDefaultIcon" class="icon-wrapper">
-          <component :is="currentIcon" />
-        </span>
-        <span v-if="!(isMainWindow && route.path === '/')" class="app-title">{{
-          currentToolName
-        }}</span>
+      <div class="module-space" data-tauri-drag-region>
+        <div ref="moduleSlot" class="module-slot" data-tauri-drag-region></div>
+        <!-- 中间标题区域 -->
+        <div class="title-area" data-tauri-drag-region>
+          <!-- 默认图标用于主页，其他页面显示对应工具图标（在主窗口且为主页时隐藏，因为左侧已有 Logo） -->
+          <img
+            v-if="useDefaultIcon && !(isMainWindow && route.path === '/')"
+            :src="logoSrc"
+            alt="Logo"
+            class="app-logo"
+            data-tauri-drag-region
+          />
+          <!-- 统一的图标容器 -->
+          <span v-else-if="!useDefaultIcon" class="icon-wrapper">
+            <component :is="currentIcon" />
+          </span>
+          <span
+            v-if="!(isMainWindow && route.path === '/')"
+            class="app-title"
+            >{{ currentToolName }}</span
+          >
+        </div>
       </div>
-
       <!-- 右侧控制区域 -->
       <div class="right-controls">
         <!-- 返回主窗口按钮（仅在分离窗口显示，所有平台通用） -->
@@ -1068,6 +1075,29 @@ watch(
   width: 70px;
 }
 
+.module-space {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: min(4vw, 52px);
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.module-slot {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.module-slot :deep(> *) {
+  -webkit-app-region: no-drag;
+  min-width: 0;
+  max-width: 100%;
+}
+.module-slot:has(> *) + .title-area {
+  display: none;
+}
 .title-area {
   display: flex;
   align-items: center;
@@ -1080,10 +1110,14 @@ watch(
 
 /* 窄屏适配：当窗口较窄时，取消绝对居中，改为靠左显示 */
 @media (max-width: 800px) {
+  .module-space {
+    position: relative;
+  }
   .title-area {
-    position: static;
+    position: absolute;
+    left: 0;
+    max-width: 100%;
     transform: none;
-    flex: 1;
     padding-left: 12px;
     overflow: hidden;
   }

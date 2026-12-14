@@ -490,6 +490,14 @@ export const settingsConfig: SettingsSection[] = [
     icon: PanelRight,
     items: [
       {
+        id: "titleBarActions",
+        label: "在标题栏切换角色和模型",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.titleBarActions",
+        hint: "窗口变窄时，选择器会自动回到聊天顶栏。",
+        keywords: "窗口 标题栏 智能体 模型 选择器",
+      },
+      {
         id: "sidebarPortraits",
         label: "侧栏立绘",
         component: PortraitSettings,

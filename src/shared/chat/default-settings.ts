@@ -29,6 +29,7 @@ import { DEFAULT_CONTINUATION_SETTINGS } from "../../llm-apis/continuation";
 export const DEFAULT_SETTINGS: ChatSettings = {
   continuation: { ...DEFAULT_CONTINUATION_SETTINGS },
   uiPreferences: {
+    titleBarActions: false,
     sidebarPortraits: {},
     contextUsageDisplay: "number",
     inputToolbar: createCompactToolbarLayout(),

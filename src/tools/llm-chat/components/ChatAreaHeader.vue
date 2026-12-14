@@ -26,6 +26,7 @@ import {
   PanelRight,
 } from "lucide-vue-next";
 import CreateUserProfileDialog from "@/tools/user-profile-manager/components/user-profile/CreateUserProfileDialog.vue";
+import { useTitleBarSlot } from "@/composables/useTitleBarSlot";
 import ComponentHeader from "@/components/ComponentHeader.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
@@ -136,10 +137,24 @@ const handleAgentSwitchSelect = async (agentId: string) => {
   await handleQuickSwitchAgent(agentId);
 };
 
+const { target, availableWidth } = useTitleBarSlot();
+const inTitle = computed(
+  () =>
+    !!currentAgent.value &&
+    settings.value.uiPreferences.titleBarActions &&
+    availableWidth.value >= 220
+);
+const modelInTitle = computed(
+  () => inTitle.value && availableWidth.value >= 380
+);
 const showViewModeText = computed(() => props.containerWidth > 700);
-const showModelName = computed(() => props.containerWidth > 560);
+const showModelName = computed(
+  () => modelInTitle.value || props.containerWidth > 560
+);
 const showProfileName = computed(() => props.containerWidth > 420);
-const showAgentName = computed(() => props.containerWidth > 300);
+const showAgentName = computed(
+  () => inTitle.value || props.containerWidth > 300
+);
 
 const chatHeaderStyle = computed(() => {
   const opacity = settings.value.uiPreferences.headerBackgroundOpacity ?? 0.7;
@@ -182,34 +197,35 @@ defineExpose({ headerRef });
     />
 
     <div class="agent-model-info">
-      <el-tooltip
-        v-if="currentAgent"
-        content="点击切换当前绑定的智能体"
-        placement="bottom"
-        :show-after="500"
-      >
-        <div
-          ref="agentInfoRef"
-          class="agent-info clickable"
-          @click.capture="handleAgentInfoClick"
-          @contextmenu.prevent
+      <Teleport :to="target || 'body'" :disabled="!inTitle">
+        <el-tooltip
+          v-if="currentAgent"
+          content="点击切换当前绑定的智能体"
+          placement="bottom"
+          :show-after="500"
         >
-          <Avatar
-            :src="agentAvatarSrc || ''"
-            :alt="currentAgent.displayName || currentAgent.name"
-            :size="28"
-            shape="square"
-            :radius="6"
-          />
-          <span v-if="showAgentName" class="agent-name">
-            {{ currentAgent.displayName || currentAgent.name }}
-          </span>
-          <el-icon class="dropdown-icon" :size="12">
-            <ChevronDown />
-          </el-icon>
-        </div>
-      </el-tooltip>
-
+          <div
+            ref="agentInfoRef"
+            class="agent-info clickable"
+            @click.capture="handleAgentInfoClick"
+            @contextmenu.prevent
+          >
+            <Avatar
+              :src="agentAvatarSrc || ''"
+              :alt="currentAgent.displayName || currentAgent.name"
+              :size="28"
+              shape="square"
+              :radius="6"
+            />
+            <span v-if="showAgentName" class="agent-name">
+              {{ currentAgent.displayName || currentAgent.name }}
+            </span>
+            <el-icon class="dropdown-icon" :size="12">
+              <ChevronDown />
+            </el-icon>
+          </div>
+        </el-tooltip>
+      </Teleport>
       <QuickAgentSwitch
         v-if="currentAgent"
         :visible="isAgentSwitchVisible"
@@ -226,39 +242,42 @@ defineExpose({ headerRef });
         @close="isAgentSwitchVisible = false"
       />
 
-      <el-tooltip
-        v-if="currentAgent && settings.uiPreferences.showModelSelector"
-        :content="
-          currentModel ? '点击选择模型' : '模型未选择或已失效，点击重新选择'
-        "
-        placement="bottom"
-        :show-after="300"
-      >
-        <div
-          :class="[
-            'model-info',
-            'clickable',
-            { 'model-invalid': !currentModel },
-          ]"
-          @click="handleSelectModel"
+      <Teleport :to="target || 'body'" :disabled="!modelInTitle">
+        <el-tooltip
+          v-if="currentAgent && settings.uiPreferences.showModelSelector"
+          :content="
+            currentModel ? '点击选择模型' : '模型未选择或已失效，点击重新选择'
+          "
+          placement="bottom"
+          :show-after="300"
         >
-          <DynamicIcon
-            v-if="currentModel"
-            :src="modelIcon || ''"
-            class="model-icon"
-            :alt="currentModel?.name || currentModel?.id || ''"
-          />
-          <el-icon v-else class="model-icon-fallback" :size="16">
-            <AlertCircle />
-          </el-icon>
-          <span v-if="showModelName" class="model-name">
-            {{
-              currentModel ? currentModel.name || currentModel.id : "未选择模型"
-            }}
-          </span>
-        </div>
-      </el-tooltip>
-
+          <div
+            :class="[
+              'model-info',
+              'clickable',
+              { 'model-invalid': !currentModel },
+            ]"
+            @click="handleSelectModel"
+          >
+            <DynamicIcon
+              v-if="currentModel"
+              :src="modelIcon || ''"
+              class="model-icon"
+              :alt="currentModel?.name || currentModel?.id || ''"
+            />
+            <el-icon v-else class="model-icon-fallback" :size="16">
+              <AlertCircle />
+            </el-icon>
+            <span v-if="showModelName" class="model-name">
+              {{
+                currentModel
+                  ? currentModel.name || currentModel.id
+                  : "未选择模型"
+              }}
+            </span>
+          </div>
+        </el-tooltip>
+      </Teleport>
       <el-tooltip
         v-if="effectiveUserProfile"
         :content="profileSource + ' · 点击编辑用户档案'"
@@ -355,6 +374,15 @@ defineExpose({ headerRef });
 </template>
 
 <style scoped>
+.module-slot .agent-info,
+.module-slot .model-info {
+  max-width: min(46%, 300px);
+  margin: 0 3px;
+  height: 30px;
+}
+.module-slot .agent-info:only-child {
+  max-width: min(100%, 300px);
+}
 .chat-header {
   position: absolute;
   top: 0;

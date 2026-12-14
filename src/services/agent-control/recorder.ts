@@ -15,8 +15,10 @@ export class LayoutRecorder {
   private nextId = 0;
   private dropped = 0;
   private running = false;
+  private dirty = false;
   private startedAt = Date.now();
   private add(kind: string, data: unknown) {
+    this.dirty = true;
     this.entries.push({ at: Date.now(), kind, data });
     if (this.entries.length > MAX_ENTRIES) {
       this.entries.shift();
@@ -24,8 +26,10 @@ export class LayoutRecorder {
     }
   }
   private persist = () => {
+    if (!this.dirty) return;
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(this.read()));
+      this.dirty = false;
     } catch {
       /* storage can be full or disabled */
     }
@@ -192,6 +196,7 @@ export class LayoutRecorder {
     };
   }
   stop(clear = true) {
+    if (this.running) this.dirty = true;
     this.running = false;
     this.timers.forEach(clearInterval);
     this.timers = [];
@@ -199,6 +204,7 @@ export class LayoutRecorder {
     this.cleanups = [];
     if (clear) {
       this.entries = [];
+      this.dirty = false;
       try {
         sessionStorage.removeItem(STORAGE_KEY);
       } catch {

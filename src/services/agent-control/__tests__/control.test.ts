@@ -346,6 +346,35 @@ describe("layout evidence", () => {
     }
   });
 
+  it("only checkpoints new layout evidence and flushes pending changes on pagehide", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<div class="sessions-list"></div>';
+    const list = document.querySelector<HTMLElement>(".sessions-list")!;
+    const recorder = new LayoutRecorder();
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    recorder.start();
+    try {
+      vi.advanceTimersByTime(2000);
+      expect(writes).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(10000);
+      expect(writes).toHaveBeenCalledTimes(1);
+
+      list.scrollTop = 20;
+      vi.advanceTimersByTime(2000);
+      expect(writes).toHaveBeenCalledTimes(2);
+      list.scrollTop = 40;
+      recorder.sample();
+      window.dispatchEvent(new Event("pagehide"));
+      expect(writes).toHaveBeenCalledTimes(3);
+      const saved = JSON.parse(writes.mock.calls[2][1]);
+      expect(saved.entries.at(-1).data[0].top).toBe(40);
+      vi.advanceTimersByTime(2000);
+      expect(writes).toHaveBeenCalledTimes(3);
+    } finally {
+      recorder.stop();
+    }
+  });
+
   it("bounds an active recording and restores the recent geometry after a document reload", () => {
     vi.useFakeTimers();
     document.body.innerHTML =

@@ -18,6 +18,8 @@ export interface AgentPresetSource extends ContextAnchorDefinition {
   /** Defer this source's template to its own processor, including colliding macro names. */
   literalMacros?: boolean;
   defaultInjection?: import("../chat/types/message").ChatMessageNode["injectionStrategy"];
+  /** Adapt the author template when switching roles, before expanding the slot. */
+  templateForRole?(text: string, role: "system" | "user"): string;
   validateTemplate?(text: string, role?: string): string | undefined;
 }
 export interface AgentModuleContribution {

@@ -127,10 +127,21 @@ export function createInjectionAssembler({
     anchorInjections: InjectionMessage[];
   }
 
-  /**
-   * 对预设消息进行分类
-   * 优先级：depth > anchorTarget > 无策略
-   */
+  function presetDelivery(message: ChatMessageNode) {
+    const source = getAgentPresetSource(message.type);
+    const scoped =
+      message.role === "system" &&
+      (message.turnScopedSystem ?? source?.turnScopedSystem) === true;
+    return {
+      _preserveMessageBoundary:
+        scoped ||
+        message.roleSwitchMatch?.enabled ||
+        source?.preserveMessageBoundary,
+      ...(scoped && { _turnScopedSystem: true }),
+    };
+  }
+
+  /** 对预设消息进行分类，优先级：depth > anchorTarget > 无策略。 */
   const classifyPresetMessages = (
     presetMessages: ChatMessageNode[]
   ): ClassifiedMessages => {
@@ -226,8 +237,7 @@ export function createInjectionAssembler({
         getMessageText(injection.message),
       sourceType,
       sourceId: injection.message.id,
-      _preserveMessageBoundary: getAgentPresetSource(injection.message.type)
-        ?.preserveMessageBoundary,
+      ...presetDelivery(injection.message),
       presetContributingParts: injection.message.presetContributingParts,
       sourceIndex: presetMessages.indexOf(injection.message),
       _attachments: resolved.length > 0 ? resolved : undefined,
@@ -342,6 +352,11 @@ export function createInjectionAssembler({
       const profileInfo = context.sharedData.get("profile") as
         LlmProfile | undefined;
 
+      const matchContext = {
+        modelId,
+        modelName: modelInfo?.name,
+        profileName: profileInfo?.name,
+      };
       // 根据模型匹配规则等动态调整预设消息的启用状态
       const conditionSkips: PresetConditionSkip[] = [];
       const seenSources = new Set<string>();
@@ -357,11 +372,7 @@ export function createInjectionAssembler({
 
         // 检查模型/渠道匹配规则
         if (msg.modelMatch?.enabled) {
-          const isMatch = isModelMatchSatisfied(msg.modelMatch, {
-            modelId,
-            modelName: modelInfo?.name,
-            profileName: profileInfo?.name,
-          });
+          const isMatch = isModelMatchSatisfied(msg.modelMatch, matchContext);
 
           // 如果不匹配，则返回一个被禁用的副本，而不是过滤掉它
           if (!isMatch) {
@@ -383,14 +394,32 @@ export function createInjectionAssembler({
         }
 
         // Compile before tool-macro detection, macro expansion and attachment resolution.
-        const materialized = materializePresetMessage(msg);
+        let materialized = materializePresetMessage(msg);
+        const source = getAgentPresetSource(msg.type);
+        const rule = msg.roleSwitchMatch;
+        if (
+          rule?.enabled &&
+          (rule.patterns?.length || rule.profilePatterns?.length) &&
+          (msg.role === "system" || msg.role === "user") &&
+          (!msg.type ||
+            msg.type === "message" ||
+            (source?.supportedRoles.includes("system") &&
+              source.supportedRoles.includes("user"))) &&
+          isModelMatchSatisfied(rule, matchContext)
+        ) {
+          const role = msg.role === "system" ? "user" : "system";
+          materialized = { ...materialized, role };
+          if (source?.templateForRole)
+            materialized.content = textMessageParts(
+              source.templateForRole(getMessageText(materialized), role)
+            );
+        }
         if (isPresetSourceAnchor(msg.type) && msg.type.includes(":")) {
-          const source = getAgentPresetSource(msg.type);
           const generator = sources.find((source) => source.id === msg.type);
           const error = presetSourceTemplateError(
             msg.type,
             getMessageText(materialized),
-            msg.role
+            materialized.role
           );
           if (!source || !generator || error) {
             context.logs.push({
@@ -848,8 +877,7 @@ export function createInjectionAssembler({
           content,
           sourceType: "agent_preset",
           sourceId: msg.id,
-          _preserveMessageBoundary: getAgentPresetSource(msg.type)
-            ?.preserveMessageBoundary,
+          ...presetDelivery(msg),
           presetContributingParts: msg.presetContributingParts,
           sourceIndex: presetMessages.indexOf(msg),
           _attachments: resolved.length > 0 ? resolved : undefined,
@@ -981,11 +1009,6 @@ export function createInjectionAssembler({
             : undefined;
         if (!source?.type) return [message];
         if (ancestors.has(source.id)) return [];
-        if (
-          message.role === "system" &&
-          getAgentPresetSource(source.type)?.turnScopedSystem
-        )
-          message._turnScopedSystem = true;
         const path = new Set([...ancestors, source.id]);
         const wrapper = worldbookWrappers.get(source.id);
         const body = wrapper

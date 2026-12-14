@@ -52,6 +52,8 @@ const outer = (message: ChatMessageNode) =>
     message.role,
     message.injectionStrategy ?? null,
     message.modelMatch ?? null,
+    message.roleSwitchMatch ?? null,
+    message.turnScopedSystem ?? false,
     message.toolCondition ?? null,
     message.presetAttachments ?? [],
   ]);
@@ -80,6 +82,8 @@ function memberMeta(message: ChatMessageNode): string {
     message.role,
     injectionLabels[message.injectionStrategy?.type ?? "default"] ?? "跟随列表",
     message.modelMatch?.enabled ? "模型限定" : "",
+    message.roleSwitchMatch?.enabled ? "条件角色" : "",
+    message.turnScopedSystem ? "本轮指令" : "",
     message.toolCondition ? presetToolConditions[message.toolCondition] : "",
     message.presetComposition ? "组合消息" : "",
     message.presetAttachments?.length

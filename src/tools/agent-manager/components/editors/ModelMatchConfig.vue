@@ -16,10 +16,14 @@
 
 <template>
   <div class="editor-row model-match-row">
-    <span class="field-label">过滤</span>
+    <span class="field-label">{{ switchRole ? "条件角色" : "过滤" }}</span>
     <div class="model-match-config">
       <div class="match-switches">
-        <el-switch v-model="enabled" size="small" active-text="启用过滤" />
+        <el-switch
+          v-model="enabled"
+          size="small"
+          :active-text="switchRole ? `匹配时改用 ${switchRole}` : '启用过滤'"
+        />
         <template v-if="enabled">
           <el-divider direction="vertical" />
           <el-radio-group v-model="mode" size="small">
@@ -28,6 +32,7 @@
           </el-radio-group>
           <el-divider direction="vertical" />
           <el-switch
+            v-if="!switchRole"
             v-model="exclude"
             size="small"
             active-text="排除模式"
@@ -45,11 +50,12 @@
                   <strong>同时满足 (AND)：</strong>
                   必须模型满足规则且渠道满足规则才生效。
                 </p>
-                <p>
+                <p v-if="switchRole">未命中时沿用消息原角色。</p>
+                <p v-else>
                   <strong>排除模式：</strong>
                   开启后逻辑反转——匹配到的模型/渠道将<em>不</em>注入此消息。
                 </p>
-                <p><i>注：如果某项规则为空，则视为该项已通过匹配。</i></p>
+                <p>只填写一类规则时，按该类匹配。</p>
               </div> </template
             ><el-icon class="info-icon" style="margin-left: 4px"
               ><InfoFilled
@@ -93,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, watch, toRaw } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 
 type ModelMatchValue =
@@ -107,7 +113,10 @@ type ModelMatchValue =
     }
   | undefined;
 
-const props = defineProps<{ modelValue: ModelMatchValue }>();
+const props = defineProps<{
+  modelValue: ModelMatchValue;
+  switchRole?: "User" | "System";
+}>();
 const emit = defineEmits<{ "update:modelValue": [value: ModelMatchValue] }>();
 
 const enabled = ref(false);
@@ -135,7 +144,15 @@ function restore(val: ModelMatchValue) {
   profilePatternsText.value = (val.profilePatterns || []).join("\n");
 }
 
-watch(() => props.modelValue, restore, { immediate: true, deep: true });
+// Keep in-progress lines (including the newline for the next pattern) on v-model echo.
+let lastEmitted: ModelMatchValue;
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (!value || toRaw(value) !== lastEmitted) restore(value);
+  },
+  { immediate: true }
+);
 
 watch(
   [enabled, mode, exclude, matchProfileName, patternsText, profilePatternsText],
@@ -156,14 +173,15 @@ watch(
       emit("update:modelValue", undefined);
       return;
     }
-    emit("update:modelValue", {
+    lastEmitted = {
       enabled: true,
       mode: mode.value,
       exclude: exclude.value || undefined,
       patterns,
       profilePatterns,
       matchProfileName: matchProfileName.value,
-    });
+    };
+    emit("update:modelValue", lastEmitted);
   }
 );
 </script>
@@ -202,7 +220,8 @@ watch(
 .match-switches {
   display: flex;
   align-items: center;
-  height: 32px;
+  min-height: 32px;
+  flex-wrap: wrap;
 }
 
 .model-match-patterns-area {

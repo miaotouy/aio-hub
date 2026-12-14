@@ -2382,6 +2382,35 @@ it("generates module memory after history, estimates statistics and defers VCP r
       },
     });
   };
+  const conditional = {
+    ...memory,
+    roleSwitchMatch: { enabled: true, patterns: ["^model$"] },
+    content: textMessageParts(
+      "[系统通知]\nBefore {{vcp_memory}} After\n[系统通知结束]"
+    ),
+  };
+  await saveMemory(conditional);
+  const resolved = await preview({ purpose: "statistics" });
+  expect(
+    resolved.finalMessages.find((m) => m.sourceId === memory.id)
+  ).toMatchObject({
+    role: "system",
+    content: "Before 《《Saved Agent工作日记本::RiverMemo::Time》》 After",
+  });
+  const alternate = await preview({
+    purpose: "statistics",
+    pendingInput: {
+      text: "Another question",
+      temporaryModel: { profileId: "profile", modelId: "temporary" },
+    },
+  });
+  expect(
+    alternate.finalMessages.find((m) => m.sourceId === memory.id)
+  ).toMatchObject({
+    role: "user",
+    content:
+      "[系统通知]\nBefore 《《Saved Agent工作日记本::RiverMemo::Time》》 After\n[系统通知结束]",
+  });
   await saveMemory({
     ...memory,
     role: "system",

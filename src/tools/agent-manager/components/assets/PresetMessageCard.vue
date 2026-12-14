@@ -110,6 +110,9 @@
         title="仅特定模型生效"
         >🎯</span
       >
+      <span v-if="deliveryLabel" class="model-match-badge-compact">{{
+        deliveryLabel
+      }}</span>
       <span
         v-if="element.toolCondition"
         class="model-match-badge-compact"
@@ -244,6 +247,9 @@
           >
             🎯 模型限定
           </el-tag>
+          <el-tag v-if="deliveryLabel" size="small" effect="plain">{{
+            deliveryLabel
+          }}</el-tag>
           <el-tag
             v-if="element.toolCondition"
             size="small"
@@ -483,6 +489,16 @@ function getMessageGroup(groupId?: string) {
   return props.presetGroups.find((g) => g.id === groupId);
 }
 
+const deliveryLabel = computed(() => {
+  const message = props.element;
+  const switched = message.roleSwitchMatch?.enabled;
+  return [
+    switched ? `匹配时 ${message.role === "system" ? "User" : "System"}` : "",
+    message.turnScopedSystem ? "本轮指令" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+});
 const anchorRegistry = useAnchorRegistry();
 
 function getAnchorDef(type?: string): AnchorDefinition | undefined {

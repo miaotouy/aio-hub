@@ -300,7 +300,9 @@ OneRing、Tavern、设备采集、浏览器页面采样和角色拆分留在 VCP
 
 ### 本轮系统记忆的协议投影
 
-预设来源声明 `turnScopedSystem`，管道按来源和显式 System 角色标记消息。默认 User 通知、VCP 环境宏沿用原角色。最终投影依据物理模型、渠道和消息位置决定，只把紧接 user 或工具结果的末尾纯文本系统记忆作为本轮指令。
+VCP 记忆默认使用 User 通知。编辑时切换角色，或请求组装时命中 `roleSwitchMatch`，来源按目标角色增减模板最外层的标准通知标记，随后展开记忆槽。已有固定角色模板按原文发送。System 记忆默认开启 `turnScopedSystem`，消息可显式关闭。普通预设可单独开启。VCP 环境仍使用固定 System。详见[消息级投递](../../../docs/Plan/preset-message-native-delivery.md)。
+
+只有紧接 user 或工具结果、连续位于末尾且全部为纯文本的本轮 System 消息会参与原生临时指令投递。普通 Responses 按顺序连接指令，支持的 Claude 将多条合为一条尾部 System，均保留各条来源。
 
 - 普通 Responses 渠道的 GPT-6.2 及后续 6.x 将固定 system/developer 保留在 `input`，本轮记忆写入 `instructions`。已有自定义 `instructions` 时，记忆留在原位；VCP 渠道沿用 `input` 位置，交由服务端展开。早期模型仍沿用顶层合并。
 - 支持对话中途 system 的 Claude Messages 模型在 `messages` 末尾接收本轮记忆，固定提示词仍在顶层 `system`。Sonnet 5.5、Haiku 5.5 的工具回执后及其他不满足条件的请求沿用顶层合并。AIO 每轮按预设重新组装，未启用要求逐轮原样重发已清除消息的 `clear_at`。

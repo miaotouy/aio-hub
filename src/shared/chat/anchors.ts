@@ -94,7 +94,11 @@ export function presetSourceTemplateError(
 export const CONTEXT_ANCHORS: ContextAnchorDefinition[] = [
   ...agentModuleContributions.flatMap((entry) =>
     entry.sources.map(
-      ({ validateTemplate: _validate, ...descriptor }) => descriptor
+      ({
+        validateTemplate: _validate,
+        templateForRole: _adapt,
+        ...descriptor
+      }) => descriptor
     )
   ),
   {

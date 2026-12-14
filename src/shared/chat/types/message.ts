@@ -230,6 +230,10 @@ export interface ChatMessageNode {
    * - chat_history: 历史消息占位符
    */
   type?: MessageType;
+  /** Switch System ↔ User only for matching preset requests. */
+  roleSwitchMatch?: ChatMessageNode["modelMatch"];
+  /** Prefer native turn instructions for a trailing System message. */
+  turnScopedSystem?: boolean;
   toolCondition?: import("../tool-delivery").PresetToolCondition;
 
   /**

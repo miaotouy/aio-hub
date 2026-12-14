@@ -46,14 +46,20 @@
         <div class="editor-row header-row">
           <span class="field-label">角色</span>
           <div class="role-selector">
-            <el-radio-group v-model="form.role">
+            <el-radio-group v-model="form.role" @change="adaptRoleTemplate">
               <el-radio v-if="!isGreetingMode" value="system">
                 <span class="role-option">
                   <el-icon><ChatDotRound /></el-icon>
                   <span>System</span>
                 </span>
               </el-radio>
-              <el-radio value="user">
+              <el-radio
+                v-if="
+                  !sourceDefinition ||
+                  sourceDefinition.supportedRoles.includes('user')
+                "
+                value="user"
+              >
                 <span class="role-option">
                   <el-icon><User /></el-icon>
                   <span>User</span>
@@ -121,6 +127,38 @@
 
           <!-- 模型匹配配置行 (greeting 模式隐藏) -->
           <ModelMatchConfig v-if="!isGreetingMode" v-model="modelMatchValue" />
+          <ModelMatchConfig
+            v-if="canSwitchRole"
+            v-model="form.roleSwitchMatch"
+            :switch-role="form.role === 'system' ? 'User' : 'System'"
+          />
+          <div v-if="canSendSystem" class="editor-row delivery-row">
+            <span class="field-label">投递</span>
+            <el-checkbox v-model="turnScoped" size="small"
+              >作为本轮临时指令</el-checkbox
+            >
+            <el-tooltip
+              content="将纯文本放在会话历史之后。以 System 发送且位于请求末尾时，优先使用模型的本轮指令。"
+              placement="top"
+            >
+              <el-icon class="delivery-info"><InfoFilled /></el-icon>
+            </el-tooltip>
+            <el-button
+              v-if="turnScoped && !isAfterHistory"
+              link
+              type="primary"
+              size="small"
+              @click="
+                injectionStrategyValue = {
+                  type: 'anchor',
+                  anchorTarget: 'chat_history',
+                  anchorPosition: 'after',
+                  order: injectionStrategyValue?.order ?? 100,
+                }
+              "
+              >放到会话历史之后</el-button
+            >
+          </div>
           <div v-if="!isGreetingMode" class="editor-row">
             <span class="field-label">工具条件</span>
             <el-select
@@ -280,6 +318,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, provide } from "vue";
+import { InfoFilled } from "@element-plus/icons-vue";
 import { cloneDeep } from "lodash-es";
 import {
   createPresetPart,
@@ -348,6 +387,8 @@ interface MessageForm {
   content: string;
   groupId?: string;
   toolCondition?: PresetToolCondition;
+  roleSwitchMatch?: MessageForm["modelMatch"];
+  turnScopedSystem?: boolean;
   injectionStrategy?: InjectionStrategy;
   presetAttachments?: PresetAttachmentRef[];
   modelMatch?: {
@@ -422,6 +463,36 @@ const form = ref<MessageForm>({
   presetAttachments: [],
 });
 
+const canSwitchRole = computed(
+  () =>
+    !isGreetingMode.value &&
+    (form.value.role === "user" || form.value.role === "system") &&
+    (!props.sourceAnchor ||
+      (sourceDefinition.value?.supportedRoles.includes("user") &&
+        sourceDefinition.value.supportedRoles.includes("system")))
+);
+const canSendSystem = computed(
+  () =>
+    !isGreetingMode.value &&
+    (!props.sourceAnchor || sourceDefinition.value?.turnScopedSystem) &&
+    (form.value.role === "system" ||
+      (canSwitchRole.value && form.value.roleSwitchMatch?.enabled))
+);
+const turnScoped = computed({
+  get: () =>
+    form.value.turnScopedSystem ??
+    sourceDefinition.value?.turnScopedSystem ??
+    false,
+  set: (value: boolean) => {
+    form.value.turnScopedSystem = value;
+  },
+});
+function adaptRoleTemplate(role: unknown) {
+  const adapt = sourceDefinition.value?.templateForRole;
+  if (adapt && (role === "user" || role === "system"))
+    form.value.content = adapt(form.value.content, role);
+}
+
 // 附件选择器 ref
 const attachmentPickerRef = ref<InstanceType<
   typeof PresetAttachmentPicker
@@ -435,6 +506,15 @@ const availableAssets = computed<AgentAsset[]>(() => {
 // 模型匹配和注入策略（由子组件管理内部 UI 状态）
 const modelMatchValue = ref<MessageForm["modelMatch"]>(undefined);
 const injectionStrategyValue = ref<InjectionStrategy | undefined>(undefined);
+
+const isAfterHistory = computed(() => {
+  const strategy = injectionStrategyValue.value;
+  return (
+    strategy?.type === "anchor" &&
+    strategy.anchorTarget === "chat_history" &&
+    strategy.anchorPosition === "after"
+  );
+});
 
 // 视图模式：编辑/文本预览/渲染预览
 const viewMode = ref<"edit" | "text" | "preview">("edit");
@@ -809,6 +889,12 @@ async function handleSave(close = true): Promise<boolean> {
     const submittedSnapshot = formSnapshot();
     const result = cloneDeep({
       ...form.value,
+      roleSwitchMatch: canSwitchRole.value
+        ? form.value.roleSwitchMatch
+        : undefined,
+      turnScopedSystem: canSendSystem.value
+        ? form.value.turnScopedSystem
+        : undefined,
       content: form.value.presetComposition ? "" : form.value.content,
       presetAttachments: form.value.presetAttachments?.length
         ? form.value.presetAttachments
@@ -875,8 +961,14 @@ async function handleSave(close = true): Promise<boolean> {
   flex-shrink: 0;
 }
 
+.preset-message-editor :deep(.field-label) {
+  width: 5em;
+  white-space: nowrap;
+}
+.message-settings :deep(.editor-row.model-match-row) {
+  align-items: flex-start;
+}
 .field-label {
-  width: 60px;
   font-weight: 500;
   color: var(--el-text-color-regular);
   flex-shrink: 0;
@@ -900,6 +992,13 @@ async function handleSave(close = true): Promise<boolean> {
   margin-left: 16px;
 }
 
+.delivery-row {
+  flex-wrap: wrap;
+}
+.delivery-info {
+  margin: 0 12px 0 6px;
+  color: var(--el-text-color-secondary);
+}
 .name-row {
   /* 名称行与角色行对齐 */
   min-height: 32px;

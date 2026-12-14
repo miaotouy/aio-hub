@@ -271,6 +271,8 @@
                 element.injectionStrategy,
                 element.modelMatch,
                 element.toolCondition,
+                element.roleSwitchMatch,
+                element.turnScopedSystem,
                 element.presetAttachments,
                 messageTokens.get(element.id),
                 element.groupId,
@@ -603,6 +605,8 @@ const editForm = ref<{
   presetAttachments?: PresetAttachmentRef[];
   modelMatch?: ChatMessageNode["modelMatch"];
   toolCondition?: ChatMessageNode["toolCondition"];
+  roleSwitchMatch?: ChatMessageNode["roleSwitchMatch"];
+  turnScopedSystem?: boolean;
 }>({
   role: "system",
   content: "",
@@ -885,6 +889,8 @@ function handleEditMessage(message: ChatMessageNode, partId?: string) {
       : undefined,
     modelMatch: message.modelMatch,
     toolCondition: message.toolCondition,
+    roleSwitchMatch: message.roleSwitchMatch,
+    turnScopedSystem: message.turnScopedSystem,
   };
   editDialogVisible.value = true;
 }
@@ -920,6 +926,19 @@ async function handleSaveMessage(form: typeof editForm.value) {
   isEditMode.value = true;
   editingOriginal.value = JSON.parse(JSON.stringify(newMsg));
   await syncToParent();
+}
+
+function validDelivery(
+  data: Pick<ChatMessageNode, "roleSwitchMatch" | "turnScopedSystem">
+) {
+  const rule = data.roleSwitchMatch;
+  return (
+    (data.turnScopedSystem == null ||
+      typeof data.turnScopedSystem === "boolean") &&
+    (rule == null ||
+      (Array.isArray(rule.patterns) &&
+        (rule.profilePatterns == null || Array.isArray(rule.profilePatterns))))
+  );
 }
 
 function insertMessage(
@@ -980,6 +999,7 @@ async function handlePasteCommand(command: "message" | "preset") {
         (!Array.isArray(data.modelMatch.patterns) ||
           (data.modelMatch.profilePatterns != null &&
             !Array.isArray(data.modelMatch.profilePatterns)))) ||
+      !validDelivery(data) ||
       (data.toolCondition != null &&
         !Object.keys(presetToolConditions).includes(data.toolCondition)) ||
       (data.presetAttachments != null &&
@@ -997,6 +1017,8 @@ async function handlePasteCommand(command: "message" | "preset") {
       injectionStrategy: data.injectionStrategy,
       modelMatch: data.modelMatch,
       toolCondition: data.toolCondition ?? undefined,
+      roleSwitchMatch: data.roleSwitchMatch ?? undefined,
+      turnScopedSystem: data.turnScopedSystem ?? undefined,
       presetAttachments: data.presetAttachments,
       presetComposition: data.presetComposition
         ? clonePresetComposition(data.presetComposition)
@@ -1020,6 +1042,8 @@ async function handleCopyMessage(message: ChatMessageNode) {
           injectionStrategy: message.injectionStrategy,
           modelMatch: message.modelMatch,
           toolCondition: message.toolCondition ?? null,
+          roleSwitchMatch: message.roleSwitchMatch ?? null,
+          turnScopedSystem: message.turnScopedSystem ?? null,
           presetComposition: message.presetComposition,
           presetAttachments: message.presetAttachments,
         },
@@ -1097,6 +1121,8 @@ async function handlePasteMessage(message: ChatMessageNode) {
         return;
       }
     }
+    if (typeof data === "object" && data && !validDelivery(data))
+      return customMessage.warning("消息投递设置无效，请重新复制单条消息");
     if (data?.presetComposition) {
       assertPresetComposition(data.presetComposition);
       message.presetComposition = data.presetComposition;
@@ -1113,6 +1139,10 @@ async function handlePasteMessage(message: ChatMessageNode) {
       message.injectionStrategy =
         data.injectionStrategy || message.injectionStrategy;
       message.modelMatch = data.modelMatch || message.modelMatch;
+      if ("roleSwitchMatch" in data)
+        message.roleSwitchMatch = data.roleSwitchMatch ?? undefined;
+      if ("turnScopedSystem" in data)
+        message.turnScopedSystem = data.turnScopedSystem ?? undefined;
       if ("toolCondition" in data)
         message.toolCondition = data.toolCondition ?? undefined;
       customMessage.success("已粘贴并覆盖消息");

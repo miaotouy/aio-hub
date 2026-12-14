@@ -13,7 +13,8 @@ export const LEGACY_CONTEXT_BRIDGE = "AIOContextBridge";
 
 // Normalize both plugin IDs and disabled method IDs (plugin:method).
 export function canonicalVcpBridgeId(id: string) {
-  return id === LEGACY_CONTEXT_BRIDGE || id.startsWith(`${LEGACY_CONTEXT_BRIDGE}:`)
+  return id === LEGACY_CONTEXT_BRIDGE ||
+    id.startsWith(`${LEGACY_CONTEXT_BRIDGE}:`)
     ? VCP_CONTEXT_BRIDGE + id.slice(LEGACY_CONTEXT_BRIDGE.length)
     : id;
 }
@@ -90,6 +91,12 @@ export const vcpMemorySource: AgentPresetSource = {
   defaultRole: "user",
   supportedRoles: ["system", "user"],
   turnScopedSystem: true,
+  templateForRole(text, role) {
+    const notice = /^\s*\[系统通知\]([\s\S]*)\[系统通知结束\]\s*$/.exec(text);
+    if (role === "user")
+      return notice ? text : `[系统通知]\n${text}\n[系统通知结束]`;
+    return notice ? notice[1].replace(/^\r?\n|\r?\n$/g, "") : text;
+  },
   preserveMessageBoundary: true,
   defaultInjection: {
     type: "anchor",

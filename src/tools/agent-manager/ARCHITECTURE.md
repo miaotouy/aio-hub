@@ -74,6 +74,8 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 预设组选择由 `utils/presetGroupSelection.ts` 维护；界面和 Store 共用同一份选择规则。
 
+[预设消息的条件角色与本轮指令](../../../docs/Plan/preset-message-native-delivery.md)由整条消息持有。`roleSwitchMatch` 复用模型与渠道匹配规则，在组选择、过滤与工具条件通过后，按本次组装绑定切换 User / System。组合正文保持一条，片段贡献随消息进入请求快照。`turnScopedSystem` 覆盖来源默认值；最终的角色、位置、媒体和物理协议共同决定投递形式。
+
 ### 3.3 加载和搜索
 
 `loadAgentsState` 从 Bun 获取完整 Agent 快照、实体计数和问题列表。存在暂不可读的历史实体时保留其计数，避免误建默认 Agent；读取异常保留当前内存状态。Tauri 和 Electron 共用 Bun 保存态搜索，读取权威实体并识别删除标记；历史文件沿仓储初始化的一次性迁移接纳。

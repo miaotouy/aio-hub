@@ -4,9 +4,7 @@
 import { computed } from "vue";
 import type { AgentBaseConfig } from "@/shared/agents/types";
 import { CONTEXT_ANCHORS } from "@/shared/chat/anchors";
-import { presetMessageText } from "@/shared/chat/preset-content";
-import { presetToolConditions } from "@/shared/chat/tool-delivery";
-import type { ChatMessageNode } from "@/shared/chat/types/message";
+import { instructionSide } from "../../services/presetDifferences";
 
 const props = defineProps<{ config: AgentBaseConfig; section: string }>();
 const roles: Record<string, string> = {
@@ -21,25 +19,11 @@ const tools = computed(() => props.config.toolCallConfig);
 const enabledTools = computed(
   () => Object.values(tools.value?.toolToggles ?? {}).filter(Boolean).length
 );
-function messageInfo(message: ChatMessageNode) {
-  const group = props.config.presetGroups?.find(
-    (g) => g.id === message.groupId
-  );
-  const injection = message.injectionStrategy;
-  const anchor = sourceName(injection?.anchorTarget);
-  return [
-    group?.name,
-    message.isEnabled === false || group?.enabled === false ? "已停用" : "",
-    roles[message.role],
-    sourceName(message.type) !== message.name && sourceName(message.type),
-    anchor && `${anchor}${injection?.anchorPosition === "after" ? "后" : "前"}`,
-    message.toolCondition && presetToolConditions[message.toolCondition],
-    message.modelMatch?.enabled && "按模型启用",
-    message.roleSwitchMatch?.enabled && "按模型切换角色",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
+const messages = computed(() =>
+  props.config.presetMessages?.map((m, i) =>
+    instructionSide(props.config, m, i)
+  )
+);
 </script>
 
 <template>
@@ -50,15 +34,10 @@ function messageInfo(message: ChatMessageNode) {
           config.presetSources.map((id) => sourceName(id) || id).join("、")
         }}
       </p>
-      <article v-for="(message, i) in config.presetMessages" :key="message.id">
-        <strong
-          >{{ i + 1 }}.
-          {{
-            message.name || sourceName(message.type) || roles[message.role]
-          }}</strong
-        >
-        <div class="caption">{{ messageInfo(message) }}</div>
-        <p>{{ presetMessageText(message) }}</p>
+      <article v-for="message in messages" :key="message.index">
+        <strong>{{ message.index + 1 }}. {{ message.name }}</strong>
+        <div class="caption">{{ message.caption }}</div>
+        <p>{{ message.text }}</p>
       </article>
       <p v-if="!config.presetMessages?.length" class="caption">暂无预设消息</p>
     </template>

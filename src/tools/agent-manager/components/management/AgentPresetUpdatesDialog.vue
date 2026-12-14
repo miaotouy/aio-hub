@@ -2,6 +2,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import { cloneDeep, isEqual, pick } from "lodash-es";
+import {
+  adoptInstructions,
+  instructionChanges,
+  greetingChanges,
+} from "../../services/presetDifferences";
+import AgentPresetDiff from "./AgentPresetDiff.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { chatModels } from "@/composables/chatModels";
@@ -36,7 +43,7 @@ const { enabledProfiles } = useLlmProfiles();
 const errorHandler = createModuleErrorHandler("agent-manager/template-updates");
 const agentId = ref(props.targetId);
 const templateId = ref("");
-const section = ref("概览");
+const section = ref("角色指令");
 const busy = ref(false);
 const agent = computed(() => store.getAgentById(agentId.value));
 const preset = computed(() => catalog.value.get(templateId.value));
@@ -87,6 +94,57 @@ const review = shallowRef<{
   template: VersionedPreset;
 }>();
 const sections = ref<PresetSection[]>([]);
+const picked = ref<number[]>([]);
+const keepReminder = ref(false);
+const instructions = computed(() =>
+  agent.value && preset.value
+    ? instructionChanges(agent.value, preset.value)
+    : []
+);
+const greetings = computed(() =>
+  agent.value && preset.value ? greetingChanges(agent.value, preset.value) : []
+);
+const generation = computed(
+  () => store.repositoryGenerations[agentId.value] ?? 0
+);
+const undo = shallowRef<{
+  id: string;
+  revision: number;
+  generation: number;
+  before: Partial<ChatAgent>;
+  after: Partial<ChatAgent>;
+}>();
+const canUndo = computed(() => {
+  const saved = undo.value;
+  return (
+    saved &&
+    agent.value?.id === saved.id &&
+    agent.value.repositoryRevision === saved.revision &&
+    generation.value === saved.generation &&
+    !store.repositoryUpdates[saved.id] &&
+    isEqual(pick(agent.value, Object.keys(saved.after)), saved.after)
+  );
+});
+watch(
+  [agentId, preset, () => agent.value?.repositoryRevision, generation],
+  () => {
+    picked.value = [];
+    sections.value = [];
+    keepReminder.value = false;
+  }
+);
+watch([agentId, preset], () => {
+  section.value = agent.value ? "角色指令" : "概览";
+});
+watch(
+  () => picked.value.length,
+  (count, previous) => {
+    if (!!count !== !!previous) {
+      sections.value = [];
+      keepReminder.value = !!count && pending.value;
+    }
+  }
+);
 const blocker = computed(() => {
   const target = agent.value;
   if (!target || !preset.value) return "";
@@ -114,7 +172,6 @@ function startReview() {
     !preset.value
   )
     return;
-  sections.value = [];
   review.value = {
     id: target.id,
     revision: target.repositoryRevision,
@@ -124,26 +181,84 @@ function startReview() {
 }
 async function applyUpdate() {
   const opened = review.value;
-  if (!opened || stale.value || busy.value || !sections.value.length) return;
+  if (
+    !opened ||
+    stale.value ||
+    busy.value ||
+    (!sections.value.length && !picked.value.length)
+  )
+    return;
   const selected = [...sections.value];
+  const items = [...picked.value];
+  const retain = pending.value && keepReminder.value;
+  let before: Partial<ChatAgent> = {};
   busy.value = true;
   try {
     await store.saveAgentDraft(opened.id, (current) => {
-      // Earlier queued writes may have completed since the user confirmed.
       if (stale.value || current.repositoryRevision !== opened.revision)
         throw new Error("角色已变化，请重新对照");
-      return presetUpdatePatch(current, opened.template, selected);
+      const patch = items.length
+        ? adoptInstructions(current, opened.template, items)
+        : presetUpdatePatch(current, opened.template, selected);
+      if (retain) delete patch.presetOrigin;
+      // Only restore fields actually updated. Explicit defaults clear fields missing on legacy roles.
+      before = cloneDeep(
+        pick(
+          {
+            presetOrigin: current.presetOrigin ?? null,
+            presetMessages: current.presetMessages ?? [],
+            presetGroups: current.presetGroups ?? [],
+            presetSources: current.presetSources ?? [],
+            displayPresetCount: current.displayPresetCount ?? 0,
+            greetings: current.greetings ?? [],
+            defaultGreetingId: current.defaultGreetingId ?? "",
+          },
+          Object.keys(patch)
+        )
+      );
+      return patch;
     });
+    const updated = store.getAgentById(opened.id);
+    if (updated?.repositoryRevision != null) {
+      undo.value = {
+        id: opened.id,
+        revision: updated.repositoryRevision,
+        generation: opened.generation,
+        before,
+        after: cloneDeep(pick(updated, Object.keys(before))),
+      };
+    }
     customMessage.success(
-      selected.includes("greetings")
-        ? "已更新所选内容，新建对话即可体验新版开局"
-        : "已更新角色指令与注入来源"
+      items.length
+        ? `已采纳 ${items.length} 条指令`
+        : selected.includes("greetings")
+          ? "已更新所选内容，新建对话即可体验新版开局"
+          : "已更新角色指令与注入来源"
     );
     review.value = undefined;
   } catch (error) {
     errorHandler.error(error, "更新失败，请重新对照后再试");
     await store.loadAgents(true);
     review.value = undefined;
+  } finally {
+    busy.value = false;
+  }
+}
+async function undoUpdate() {
+  const saved = undo.value;
+  if (!saved || !canUndo.value || busy.value) return;
+  busy.value = true;
+  try {
+    await store.saveAgentDraft(saved.id, (current) => {
+      if (!canUndo.value || current.repositoryRevision !== saved.revision)
+        throw new Error("角色已变化");
+      return saved.before;
+    });
+    undo.value = undefined;
+    customMessage.success("已撤销刚才的更新");
+  } catch (error) {
+    errorHandler.error(error, "撤销失败，请重新对照当前角色");
+    await store.loadAgents(true);
   } finally {
     busy.value = false;
   }
@@ -209,14 +324,30 @@ async function create() {
         角色或模板已变化，请返回对照，重新确认要替换的内容。
       </p>
       <AgentPresetReview
-        v-else-if="agent"
+        v-else-if="agent && !stale"
         v-model="sections"
+        v-model:keep-reminder="keepReminder"
+        :pending="pending"
+        :instructions="instructions"
+        :greetings="greetings"
+        :picked="picked"
         :agent="agent"
         :preset="review.template"
         :busy="busy"
       />
     </template>
-    <div v-else class="panel">
+    <div v-show="!review" class="panel">
+      <div v-if="canUndo" class="undo" role="status">
+        <span
+          >已更新
+          {{
+            agent?.displayName || agent?.name
+          }}，关闭前可撤销最近一次更新。</span
+        >
+        <el-button link type="primary" :disabled="busy" @click="undoUpdate"
+          >撤销本次更新</el-button
+        >
+      </div>
       <div class="columns">
         <div class="field">
           <span
@@ -274,7 +405,26 @@ async function create() {
           :options="['概览', '角色指令', '开局']"
           aria-label="对照内容"
         />
+        <template v-if="agent">
+          <AgentPresetDiff
+            v-show="section === '角色指令'"
+            v-model="picked"
+            :key="`i:${agentId}:${templateId}:${agent.repositoryRevision}`"
+            :rows="instructions"
+            :disabled="busy || !!blocker"
+            instructions
+          />
+          <AgentPresetDiff
+            v-show="section === '开局'"
+            v-model="picked"
+            :key="`g:${agentId}:${templateId}:${agent.repositoryRevision}`"
+            :rows="greetings"
+            :disabled="busy || !!blocker"
+            :instructions="false"
+          />
+        </template>
         <div
+          v-if="!agent || section === '概览'"
           class="columns previews"
           :key="`${agentId}:${templateId}:${section}`"
         >
@@ -329,9 +479,11 @@ async function create() {
         <el-button
           type="primary"
           :loading="busy"
-          :disabled="stale || !sections.length"
+          :disabled="stale || (!picked.length && !sections.length)"
           @click="applyUpdate"
-          >确认替换所选内容</el-button
+          >{{
+            picked.length ? `确认采纳 ${picked.length} 条` : "确认替换所选内容"
+          }}</el-button
         >
       </div>
       <div v-else class="actions">
@@ -375,6 +527,13 @@ async function create() {
           >从下一版起提醒我</el-button
         >
         <div class="spacer" />
+        <el-button
+          v-if="picked.length"
+          :disabled="busy"
+          link
+          @click="picked = []"
+          >清空选择</el-button
+        >
         <el-button :disabled="busy" @click="emit('close')">关闭</el-button>
         <el-button
           :type="agent && !blocker ? 'default' : 'primary'"
@@ -387,7 +546,9 @@ async function create() {
           type="primary"
           :disabled="busy || !!blocker"
           @click="startReview"
-          >更新当前角色…</el-button
+          >{{
+            picked.length ? `采纳所选 ${picked.length} 条…` : "整组更新…"
+          }}</el-button
         >
       </div>
     </template>
@@ -395,6 +556,14 @@ async function create() {
 </template>
 
 <style scoped>
+.undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-color-secondary);
+}
 .panel,
 .field {
   display: flex;

@@ -302,7 +302,8 @@ onBeforeUnmount(hideTooltip);
 }
 
 .code-header.floating .header-actions {
-  background-color: var(--el-bg-color);
+  background-color: var(--container-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
   padding: 4px;

@@ -260,7 +260,8 @@ onUnmounted(clearHideTimer);
   transform-origin: right bottom;
 }
 .readonly-details {
-  background: var(--card-bg);
+  background: var(--container-bg);
+  backdrop-filter: blur(var(--ui-blur));
   border: 1px solid var(--border-color);
   color: var(--text-color);
   border-radius: 4px;

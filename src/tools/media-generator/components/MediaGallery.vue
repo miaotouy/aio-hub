@@ -43,6 +43,7 @@ import {
 import { useAssetManager, type Asset } from "@/composables/useAssetManager";
 import { invokeAsset } from "@/services/backend-assets-client";
 import { invoke } from "@/platform/native/core";
+import { openLocalSheet } from "@/composables/useStickerSheet";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
@@ -481,6 +482,7 @@ const handleRefresh = () => {
           <el-radio-button value="audio">音频</el-radio-button>
         </el-radio-group>
 
+        <el-button @click="openLocalSheet">切分拼图</el-button>
         <div class="stats">
           <el-tag type="info" effect="plain">
             共 {{ totalItems }} 个结果

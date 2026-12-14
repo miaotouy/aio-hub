@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted } from "vue";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { sheetSource } from "@/composables/useStickerSheet";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
@@ -27,6 +28,10 @@ import SyncServiceProvider from "@/components/SyncServiceProvider.vue";
 import NotificationCenter from "@/components/notification/NotificationCenter.vue";
 import TopMessageHost from "@/components/common/TopMessageHost.vue";
 
+const StickerSheetDialog = defineAsyncComponent(
+  () =>
+    import("@/tools/media-generator/components/sticker-sheet/StickerSheetDialog.vue")
+);
 const ImageViewer = defineAsyncComponent(
   () => import("@/components/common/ImageViewer.vue")
 );
@@ -74,6 +79,11 @@ onMounted(() => {
   <!-- 顶部浮动消息 -->
   <TopMessageHost />
 
+  <StickerSheetDialog
+    v-if="sheetSource"
+    :source="sheetSource"
+    @close="sheetSource = undefined"
+  />
   <!-- 全局图片查看器 -->
   <ImageViewer
     v-if="imageViewer.state.value.visible"

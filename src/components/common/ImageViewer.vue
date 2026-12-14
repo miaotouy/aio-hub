@@ -15,6 +15,11 @@
 -->
 
 <template>
+  <Teleport v-if="overlayVisible && overlayRef" :to="overlayRef">
+    <button type="button" class="split-sheet" @click.stop="splitCurrent">
+      切分拼图
+    </button>
+  </Teleport>
   <div ref="containerRef" class="image-viewer-container">
     <img
       v-for="(image, index) in images"
@@ -29,6 +34,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import Viewer from "viewerjs";
+import { openStickerSheet } from "@/composables/useStickerSheet";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
 import { useOverlayFocus } from "@/composables/useOverlayFocus";
 import "viewerjs/dist/viewer.css";
@@ -67,6 +73,11 @@ const { zIndex, bringToFront } = useOverlayZIndex(
 );
 useOverlayFocus(overlayRef, () => overlayVisible.value);
 
+function splitCurrent() {
+  const image =
+    overlayRef.value?.querySelector<HTMLImageElement>(".viewer-canvas img");
+  if (image?.complete && openStickerSheet(image)) hide();
+}
 // Viewer.js 默认配置
 const defaultOptions: Viewer.Options = {
   inline: false,
@@ -293,7 +304,21 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* v-viewer 的样式会全局注入，这里不需要额外样式 */
+.split-sheet {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  z-index: 2;
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: var(--floating-card-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+}
+.split-sheet:hover {
+  border-color: var(--el-color-primary);
+}
 </style>
 
 <style lang="css">

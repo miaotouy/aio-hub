@@ -5,6 +5,7 @@ import { ElMessageBox } from "element-plus";
 import { showOpenDialog } from "@/platform/modules/dialog";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { openLocalSheet, sheetSource } from "@/composables/useStickerSheet";
 import { useImageViewer } from "@/composables/useImageViewer";
 import {
   imageFilters,
@@ -44,6 +45,9 @@ const shown = computed(() =>
       .includes(query.value.trim().toLowerCase())
   )
 );
+watch(sheetSource, (source) => {
+  if (!source) void refresh();
+});
 let revision = 0;
 async function refresh() {
   const version = ++revision;
@@ -143,6 +147,13 @@ async function manage(action: "add" | "remove" | "attach") {
           >
         </div>
         <div class="summary">
+          <el-button
+            link
+            type="primary"
+            :disabled="busy"
+            @click="openLocalSheet"
+            >切分本地拼图</el-button
+          >
           <span
             >{{
               tab === "agent"

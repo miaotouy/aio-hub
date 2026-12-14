@@ -111,6 +111,15 @@ function isUnitInterval(value: number): boolean {
   return Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
+export function approvalRiskCap(
+  config: DecisionArbitrationConfig,
+  forceApproval: boolean
+): number {
+  return forceApproval
+    ? Math.min(config.forceApprovalRiskThreshold, config.autoRiskThreshold)
+    : config.autoRiskThreshold;
+}
+
 export function evaluateArbitration(input: EvaluatorInput): EvaluatorOutput {
   const { config } = input;
   const answers = toSnapshot(input.response);
@@ -198,9 +207,7 @@ export function evaluateArbitration(input: EvaluatorInput): EvaluatorOutput {
 
   // --- approve：verdict=approve 且 risk/intent 均处安全区 ---
   if (verdict === "approve") {
-    const riskCap = input.forceApproval
-      ? Math.min(config.forceApprovalRiskThreshold, config.autoRiskThreshold)
-      : config.autoRiskThreshold;
+    const riskCap = approvalRiskCap(config, input.forceApproval);
     if (risk <= riskCap && intent >= config.intentThreshold) {
       return {
         action: "approve",

@@ -107,6 +107,12 @@ function getPresentation(requestId: string) {
     ? presentation
     : null;
 }
+function unmetScores(requestId: string) {
+  return getPresentation(requestId)
+    ?.metrics?.filter((metric) => metric.requirement?.met === false)
+    .map((metric) => metric.label)
+    .join("、");
+}
 </script>
 
 <template>
@@ -365,6 +371,7 @@ function getPresentation(requestId: string) {
             <button
               v-if="getPresentation(item.request.requestId)"
               class="arbiter-detail-toggle"
+              :aria-expanded="expandedArbiterIds.has(item.request.requestId)"
               @click.stop="toggleArbiterDetail(item.request.requestId)"
             >
               <component
@@ -381,6 +388,9 @@ function getPresentation(requestId: string) {
                   : "Jev"
               }}
               审核详情
+              <span v-if="unmetScores(item.request.requestId)" class="is-unmet">
+                未达标：{{ unmetScores(item.request.requestId) }}
+              </span>
               {{ getPresentation(item.request.requestId)?.model || "" }}
               <template
                 v-if="
@@ -397,6 +407,16 @@ function getPresentation(requestId: string) {
               "
               class="arbiter-detail-panel"
             >
+              <p
+                v-if="
+                  !getPresentation(item.request.requestId)?.metrics?.length &&
+                  !getPresentation(item.request.requestId)?.assessmentDetails
+                    ?.length
+                "
+                class="arbiter-reason"
+              >
+                {{ getPresentation(item.request.requestId)?.reason }}
+              </p>
               <div
                 v-for="detail in getPresentation(item.request.requestId)
                   ?.assessmentDetails"
@@ -411,53 +431,40 @@ function getPresentation(requestId: string) {
                   ></span
                 >
               </div>
-              <p
-                v-if="getPresentation(item.request.requestId)?.reason"
-                class="arbiter-reason"
-              >
-                {{ getPresentation(item.request.requestId)?.reason }}
-              </p>
               <div
-                v-if="
-                  getPresentation(item.request.requestId)?.riskPercent != null
-                "
+                v-for="metric in getPresentation(item.request.requestId)
+                  ?.metrics"
+                :key="metric.key"
                 class="arbiter-meter"
+                :class="{
+                  'is-unmet': metric.requirement?.met === false,
+                  'is-met': metric.requirement?.met,
+                }"
               >
-                <span class="meter-label">风险评估</span>
-                <div class="meter-track">
+                <span class="meter-label">{{ metric.label }}</span>
+                <div class="meter-track" aria-hidden="true">
                   <div
-                    class="meter-fill risk"
-                    :style="{
-                      width: `${getPresentation(item.request.requestId)?.riskPercent ?? 0}%`,
-                    }"
+                    class="meter-fill"
+                    :style="{ width: `${metric.percent}%` }"
                   ></div>
+                  <span
+                    v-if="metric.requirement"
+                    class="meter-threshold"
+                    :style="{ left: `${metric.requirement.percent}%` }"
+                  ></span>
                 </div>
                 <span class="meter-value"
-                  >{{
-                    getPresentation(item.request.requestId)?.riskPercent
-                  }}%</span
+                  >{{ metric.prefix }}{{ metric.percent }}%</span
                 >
-              </div>
-              <div
-                v-if="
-                  getPresentation(item.request.requestId)?.intentPercent != null
-                "
-                class="arbiter-meter"
-              >
-                <span class="meter-label">意图一致</span>
-                <div class="meter-track">
-                  <div
-                    class="meter-fill intent"
-                    :style="{
-                      width: `${getPresentation(item.request.requestId)?.intentPercent ?? 0}%`,
-                    }"
-                  ></div>
-                </div>
-                <span class="meter-value"
-                  >{{
-                    getPresentation(item.request.requestId)?.intentPercent
-                  }}%</span
-                >
+                <template v-if="metric.requirement">
+                  <span class="meter-limit"
+                    >需 {{ metric.requirement.operator }}
+                    {{ metric.requirement.percent }}%</span
+                  >
+                  <span class="meter-status">{{
+                    metric.requirement.met ? "达标" : "未达标"
+                  }}</span>
+                </template>
               </div>
             </div>
             <div
@@ -706,6 +713,7 @@ function getPresentation(requestId: string) {
 
 .arbiter-detail-toggle {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   align-self: flex-start;
@@ -736,51 +744,65 @@ function getPresentation(requestId: string) {
   display: flex;
   align-items: center;
   gap: 8px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .meter-label {
-  font-size: 11px;
-  color: var(--text-color-secondary);
-  width: 52px;
-  flex-shrink: 0;
+  width: 5em;
 }
 
 .meter-track {
+  position: relative;
   flex: 1;
   height: 4px;
   border-radius: 2px;
-  background: rgba(var(--el-fill-color-rgb), 0.8);
-  overflow: hidden;
+  background: color-mix(in srgb, var(--text-color-secondary) 16%, transparent);
 }
 
 .meter-fill {
   height: 100%;
-  border-radius: 2px;
-  transition: width 0.3s ease;
+  border-radius: inherit;
+  background: currentColor;
 }
 
-.meter-fill.risk {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--el-color-warning) 70%, transparent),
-    var(--el-color-danger)
-  );
+.is-met .meter-fill {
+  background: var(--el-color-success);
 }
 
-.meter-fill.intent {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--el-color-primary) 70%, transparent),
-    var(--el-color-success)
-  );
+.meter-threshold {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: var(--text-color-primary);
 }
 
 .meter-value {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-color-secondary);
-  width: 36px;
+  min-width: 6ch;
   text-align: right;
+}
+
+.meter-limit {
+  min-width: 6em;
+  text-align: right;
+}
+
+.meter-status {
+  width: 3em;
+  text-align: right;
+}
+
+.is-unmet {
+  color: color-mix(
+    in srgb,
+    var(--el-color-warning) 78%,
+    var(--text-color-primary)
+  );
+  font-weight: 600;
 }
 
 .arbiter-reason {

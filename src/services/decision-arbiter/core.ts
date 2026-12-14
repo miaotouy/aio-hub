@@ -27,7 +27,7 @@ export interface ArbiterDecisionCallOptions extends SystemOneRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
 }
-import { evaluateArbitration } from "./evaluator";
+import { approvalRiskCap, evaluateArbitration } from "./evaluator";
 import { buildJevQuestionnaire } from "./jevQuestionnaire";
 import { withDangerFeatures } from "./dangerFeatures";
 import {
@@ -462,12 +462,13 @@ export function createDecisionArbiter(deps: DecisionArbiterDeps): Arbiter {
               action: evaluation.action,
               model: channel.model,
               durationMs: now() - startedAt,
-              risk: evaluation.answers.risk,
-              intent: evaluation.answers.intent,
-              verdict: evaluation.answers.verdict,
-              confidence: evaluation.answers.confidence,
-              assessment: evaluation.answers.assessment,
-              assessmentConfidence: evaluation.answers.assessmentConfidence,
+              ...evaluation.answers,
+              thresholds: {
+                riskMax: approvalRiskCap(config, modelContext.forceApproval),
+                denyRiskMin: config.denyRiskThreshold,
+                intentMin: config.intentThreshold,
+                confidenceMin: config.confidenceThreshold,
+              },
               reason: evaluation.reason,
               degraded: response === null,
             },

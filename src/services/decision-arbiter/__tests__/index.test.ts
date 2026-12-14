@@ -15,7 +15,7 @@ vi.mock("@/llm-apis/system-one-core", () => ({
   callTypeSafeSystemOneApi: callSystemOne,
 }));
 
-import { createDecisionArbiter } from "../index";
+import { createDecisionArbiter, describeArbitration } from "../index";
 import { createDecisionArbiterState, setArbitrationConcurrency } from "../core";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
@@ -227,8 +227,19 @@ describe("createDecisionArbiter", () => {
     callSystemOne.mockResolvedValueOnce(
       jevOk({ risk: 0.2, intent: 0.99, verdict: "approve" })
     );
-    expect((await createDecisionArbiter(deps).arbitrate(request)).action).toBe(
-      "escalate"
+    const decision = await createDecisionArbiter(deps).arbitrate(request);
+    expect(decision.action).toBe("escalate");
+    expect(
+      describeArbitration({
+        origin: "jev",
+        arbiter: decision.audit ?? undefined,
+      })?.metrics
+    ).toContainEqual(
+      expect.objectContaining({
+        key: "risk",
+        percent: 20,
+        requirement: { operator: "≤", percent: 10, met: false },
+      })
     );
     callSystemOne.mockResolvedValueOnce(
       jevOk({ risk: 0.95, intent: 0.1, verdict: "deny" })

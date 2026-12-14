@@ -25,6 +25,16 @@
 import type { ArbiterAction, ArbiterAuditInfo } from "./types";
 import { APPROVAL_ASSESSMENT_LABELS } from "./assessment";
 
+type ThresholdOperator = "≤" | "<" | "≥";
+
+interface ApprovalMetric {
+  key: "risk" | "intent" | "confidence";
+  label: string;
+  percent: number;
+  prefix?: "<" | ">";
+  requirement?: { operator: ThresholdOperator; percent: number; met: boolean };
+}
+
 export interface ArbitrationPresentation {
   /** 审计来源：JEV 仲裁或人工确认。 */
   kind: "jev" | "llm" | "manual";
@@ -41,6 +51,7 @@ export interface ArbitrationPresentation {
   riskPercent: number | null;
   /** 意图一致概率百分比（0~100），无有效值为 null。 */
   intentPercent: number | null;
+  metrics?: ApprovalMetric[];
   /** 裁决原因。 */
   reason: string | null;
   /** 仲裁模型名（仅 JEV 来源有值）。 */
@@ -59,6 +70,49 @@ function toPercent(value: number | null | undefined): number | null {
     return null;
   }
   return Math.round(Math.min(1, Math.max(0, value)) * 100);
+}
+
+/** 按审核时的原始分数比较。旧记录只展示实测值，避免套用当前智能体配置。 */
+function describeMetrics(arbiter: NonNullable<ArbiterAuditInfo["arbiter"]>) {
+  const limits = arbiter.thresholds;
+  const metrics: ApprovalMetric[] = [];
+  function add(
+    key: ApprovalMetric["key"],
+    label: string,
+    operator: ThresholdOperator,
+    limit?: number
+  ) {
+    const score = arbiter[key];
+    if (score == null || !Number.isFinite(score)) return;
+    const metric: ApprovalMetric = {
+      key,
+      label,
+      percent: Number((score * 100).toFixed(2)),
+    };
+    if (limit != null && Number.isFinite(limit)) {
+      metric.requirement = {
+        operator,
+        percent: Number((limit * 100).toFixed(2)),
+        met:
+          operator === "≥"
+            ? score >= limit
+            : operator === "≤"
+              ? score <= limit
+              : score < limit,
+      };
+      // 极接近边界时，避免两边都显示 60% 却标为未达标。
+      if (metric.percent === metric.requirement.percent && score !== limit)
+        metric.prefix = score < limit ? "<" : ">";
+    }
+    metrics.push(metric);
+  }
+  // 达到拒绝线就无法自动通过，即使放行上限设得更高。
+  if (limits && limits.denyRiskMin <= limits.riskMax)
+    add("risk", "风险评估", "<", limits.denyRiskMin);
+  else add("risk", "风险评估", "≤", limits?.riskMax);
+  add("intent", "意图一致性", "≥", limits?.intentMin);
+  add("confidence", "裁决置信度", "≥", limits?.confidenceMin);
+  return metrics;
 }
 
 /**
@@ -98,6 +152,7 @@ export function describeArbitration(
       degraded: arbiter.degraded === true,
       riskPercent: toPercent(arbiter.risk),
       intentPercent: toPercent(arbiter.intent),
+      metrics: info.origin === "jev" ? describeMetrics(arbiter) : undefined,
       reason: arbiter.reason ?? null,
       model: arbiter.model ?? null,
       durationMs:

@@ -119,6 +119,13 @@ export interface ArbiterAuditInfo {
     /** 历史快照缺省时按 JEV 解释。 */
     engine?: DecisionEngine;
     llm?: LlmApprovalAssessment;
+    /** 本次 Jev 审核的放行条件，riskMax 已计入强制审批上限。 */
+    thresholds?: {
+      riskMax: number;
+      denyRiskMin: number;
+      intentMin: number;
+      confidenceMin: number;
+    };
     assessment?: ApprovalAssessment;
     assessmentConfidence?: Record<keyof ApprovalAssessment, number>;
     action: ArbiterAction;

@@ -44,6 +44,63 @@ describe("describeArbitration 展示判定契约", () => {
       { label: "授权范围", value: "授权范围待确认", confidencePercent: 79 },
     ]);
   });
+  it("判断依据不足时仍逐项比较放行条件，裁决置信度与各问题的置信度独立", () => {
+    const record = jevInfo({
+      action: "escalate",
+      assessment: {
+        evidence: "missing_goal",
+        taskRelation: "unclear",
+        scope: "unclear",
+      },
+      assessmentConfidence: { evidence: 0.61, taskRelation: 0.83, scope: 0.68 },
+      risk: 0.05,
+      intent: 0.3,
+      confidence: 0.699999,
+      thresholds: {
+        riskMax: 0.05,
+        denyRiskMin: 0.8,
+        intentMin: 0.6,
+        confidenceMin: 0.7,
+      },
+    });
+    expect(describeArbitration(record)?.metrics).toMatchObject([
+      {
+        key: "risk",
+        percent: 5,
+        requirement: { operator: "≤", percent: 5, met: true },
+      },
+      {
+        key: "intent",
+        percent: 30,
+        requirement: { operator: "≥", percent: 60, met: false },
+      },
+      {
+        key: "confidence",
+        percent: 70,
+        prefix: "<",
+        requirement: { operator: "≥", percent: 70, met: false },
+      },
+    ]);
+  });
+
+  it("风险恰好触及拒绝线时，即使放行上限更高也需标出未达标", () => {
+    const record = jevInfo({
+      action: "escalate",
+      risk: 0.6,
+      thresholds: {
+        riskMax: 0.7,
+        denyRiskMin: 0.6,
+        intentMin: 0.92,
+        confidenceMin: 0.95,
+      },
+    });
+    expect(describeArbitration(record)?.metrics).toMatchObject([
+      { key: "risk", requirement: { operator: "<", percent: 60, met: false } },
+      { key: "intent", requirement: { met: true } },
+      { key: "confidence", requirement: { met: true } },
+    ]);
+  });
+
   it("无审计记录时返回 null", () => {
     expect(describeArbitration(undefined)).toBeNull();
     expect(describeArbitration(null)).toBeNull();
@@ -88,6 +145,11 @@ describe("describeArbitration 展示判定契约", () => {
     );
     expect(p?.kind).toBe("jev");
     expect(p?.action).toBe("escalate");
+    expect(p?.metrics?.map((metric) => metric.requirement)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
     expect(p?.degraded).toBe(false);
   });
 

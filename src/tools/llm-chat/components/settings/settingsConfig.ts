@@ -301,6 +301,18 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
     icon: Settings2,
     items: [
       {
+        id: "contextUsageDisplay",
+        label: "上下文用量",
+        component: "ElRadioGroup",
+        modelPath: "uiPreferences.contextUsageDisplay",
+        options: [
+          { label: "数字", value: "number" },
+          { label: "图标＋进度", value: "ring" },
+        ],
+        hint: "输入框下方显示已用 Token。圆环上的刻度表示自动压缩阈值。",
+        keywords: "token 上下文 用量 进度 输入框 自动压缩 阈值 刻度",
+      },
+      {
         id: "showModelSelector",
         label: "显示模型选择器",
         layout: "inline",

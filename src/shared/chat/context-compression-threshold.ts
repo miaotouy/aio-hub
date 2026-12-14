@@ -23,3 +23,17 @@ export function resolveCompressionTokenThreshold(
     ? config.tokenThreshold
     : 80000;
 }
+
+/** 统计卡和输入区只标记实际启用的 Token 触发线。 */
+export function activeCompressionThreshold(
+  config: ContextCompressionConfig | undefined,
+  inputBudget: number
+) {
+  if (
+    !config?.enabled ||
+    config.autoTrigger === false ||
+    config.triggerMode === "count"
+  )
+    return undefined;
+  return resolveCompressionTokenThreshold(config, inputBudget);
+}

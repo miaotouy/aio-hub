@@ -16,6 +16,10 @@
 
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
+import { useAgentModelContext } from "@/tools/agent-manager/composables/useAgentModelContext";
+import { activeCompressionThreshold } from "@/shared/chat/context-compression-threshold";
+import { resolveChatInputBudget } from "@/shared/chat/request-budget";
+import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { ElTooltip } from "element-plus";
 import { computed } from "vue";
 import { X } from "lucide-vue-next";
@@ -48,13 +52,44 @@ const emit = defineEmits<{
 
 const { currentAgentId } = useLlmChatUiState();
 const statuses = computed(() => resolveInputToolbarStatuses(props.statusIds));
-const contextTokens = computed(() =>
-  props.vcpInputTokens ?? props.contextStats?.totalTokenCount
+const contextTokens = computed(
+  () => props.vcpInputTokens ?? props.contextStats?.totalTokenCount
 );
 const panel = useInputPanel();
 const agentStore = useAgentStore();
 const inputStore = useMessageInputStore();
 
+const { settings } = useChatSettings();
+const agent = computed(() =>
+  currentAgentId.value ? agentStore.getAgentById(currentAgentId.value) : null
+);
+const { contextLengthLimit } = useAgentModelContext(
+  () => inputStore.temporaryModel ?? agent.value
+);
+const budget = computed(() =>
+  resolveChatInputBudget(
+    contextLengthLimit.value,
+    agent.value?.parameters?.contextManagement?.maxContextTokens
+  )
+);
+const compression = computed(() =>
+  activeCompressionThreshold(
+    agent.value?.parameters?.contextCompression,
+    budget.value
+  )
+);
+const usage = computed(() =>
+  Math.min(1, (contextTokens.value ?? 0) / budget.value)
+);
+const usedText = computed(() =>
+  formatTokenCount(
+    contextTokens.value ?? 0,
+    props.vcpInputTokens === undefined && props.contextStats?.isEstimated
+  )
+);
+const usageText = computed(
+  () => usedText.value + " / " + formatTokenCount(budget.value) + " Token"
+);
 const unbindCanvas = () => {
   const agent = currentAgentId.value
     ? agentStore.getAgentById(currentAgentId.value)
@@ -212,27 +247,31 @@ const unbindCanvas = () => {
       :show-after="500"
     >
       <template #content>
-        <div v-if="props.vcpInputTokens !== undefined">
-          VCP 输入：{{ formatTokenCount(props.vcpInputTokens) }} tokens
-        </div>
-        <div
-          v-else-if="props.contextStats"
-          style="text-align: left; line-height: 1.6"
-        >
-          <div style="font-weight: 600; margin-bottom: 4px">
-            {{ props.contextStatsError ? "上次上下文统计" : "历史上下文统计" }}
+        <div class="usage-tip">
+          <strong
+            >{{
+              props.vcpInputTokens !== undefined
+                ? "VCP 输入"
+                : props.contextStatsError
+                  ? "上次上下文统计"
+                  : "上下文"
+            }}
+            · {{ usageText }}</strong
+          >
+          <div v-if="compression">
+            自动压缩 {{ formatTokenCount(compression) }} Token ·
+            {{
+              contextTokens >= compression
+                ? "已达阈值"
+                : "还差 " +
+                  formatTokenCount(compression - contextTokens) +
+                  " Token"
+            }}
           </div>
-          <div style="font-size: 12px">
-            <div>
-              总计:
-              {{
-                formatTokenCount(
-                  contextTokens,
-                  props.contextStats.isEstimated
-                )
-              }}
-              tokens
-            </div>
+          <div
+            v-if="props.vcpInputTokens === undefined && props.contextStats"
+            class="usage-details"
+          >
             <div v-if="props.contextStats.presetMessagesTokenCount">
               预设消息:
               {{
@@ -298,14 +337,43 @@ const unbindCanvas = () => {
             </div>
           </div>
         </div> </template
-      ><span class="token-count context-total">
-        <component :is="status.icon" :size="14" />
-        <span>{{
-          formatTokenCount(
-            contextTokens,
-            props.vcpInputTokens === undefined && props.contextStats?.isEstimated
-          )
-        }}</span>
+      ><span
+        class="token-count context-total"
+        :aria-label="usageText"
+        tabindex="0"
+      >
+        <span
+          v-if="settings.uiPreferences.contextUsageDisplay === 'ring'"
+          class="usage-ring"
+        >
+          <svg
+            viewBox="0 0 28 28"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+          >
+            <circle cx="14" cy="14" r="11" opacity=".2" />
+            <circle
+              cx="14"
+              cy="14"
+              r="11"
+              transform="rotate(-90 14 14)"
+              pathLength="100"
+              :stroke-dasharray="usage * 100 + ' 100'"
+            />
+            <path
+              v-if="compression && compression <= budget"
+              d="M14 0.5V5.5"
+              :transform="'rotate(' + (360 * compression) / budget + ' 14 14)'"
+              stroke="var(--text-color)"
+            />
+          </svg>
+          <component :is="status.icon" :size="12" />
+        </span>
+        <template v-else
+          ><component :is="status.icon" :size="14" />{{ usedText }}</template
+        >
       </span>
     </el-tooltip>
 
@@ -381,6 +449,35 @@ const unbindCanvas = () => {
   font-weight: 500;
 }
 
+.usage-tip {
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.usage-details {
+  font-size: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 4px;
+}
+.usage-ring {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.token-count .usage-ring svg {
+  grid-area: 1/1;
+  margin: 0;
+}
+.usage-ring > svg:first-child {
+  width: 24px;
+  height: 24px;
+}
+.token-count.context-total:has(.usage-ring) {
+  background: transparent;
+  border: 0;
+  padding: 0 3px;
+}
 .token-count.input-tokens {
   background: linear-gradient(
     135deg,

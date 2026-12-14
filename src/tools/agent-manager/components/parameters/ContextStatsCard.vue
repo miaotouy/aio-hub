@@ -26,7 +26,7 @@ import type { ContextPreviewData } from "@/shared/chat/context";
 import { formatTokenCount } from "@/utils/formatTokenCount";
 import { computed } from "vue";
 import type { ContextCompressionConfig } from "@/shared/chat/llm";
-import { resolveCompressionTokenThreshold } from "@/shared/chat/context-compression-threshold";
+import { activeCompressionThreshold } from "@/shared/chat/context-compression-threshold";
 
 interface Props {
   stats: ContextPreviewData["statistics"] | null;
@@ -40,16 +40,9 @@ interface Props {
 
 const props = defineProps<Props>();
 defineEmits<{ retry: [] }>();
-const compressionThreshold = computed(() => {
-  const config = props.compression;
-  if (
-    !config?.enabled ||
-    config.autoTrigger === false ||
-    config.triggerMode === "count"
-  )
-    return undefined;
-  return resolveCompressionTokenThreshold(config, props.maxContextTokens);
-});
+const compressionThreshold = computed(() =>
+  activeCompressionThreshold(props.compression, props.maxContextTokens)
+);
 const compressionPercent = computed(() =>
   Math.min(
     100,

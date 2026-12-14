@@ -29,6 +29,7 @@ import { DEFAULT_CONTINUATION_SETTINGS } from "../../llm-apis/continuation";
 export const DEFAULT_SETTINGS: ChatSettings = {
   continuation: { ...DEFAULT_CONTINUATION_SETTINGS },
   uiPreferences: {
+    contextUsageDisplay: "number",
     inputToolbar: createCompactToolbarLayout(),
     messageToolbar: createDefaultMessageToolbarLayout(),
     isStreaming: true, // 默认开启流式输出

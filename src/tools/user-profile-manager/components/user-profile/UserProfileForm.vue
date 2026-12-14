@@ -22,17 +22,16 @@
     require-asterisk-position="right"
     :rules="formRules"
   >
-    <el-form-item label="ID/名称" prop="name" :required="required">
+    <el-form-item label="称呼" prop="name" :required="required">
       <el-input
         v-model="formData.name"
-        placeholder="例如: user1"
+        placeholder="例如：小林"
         maxlength="50"
         show-word-limit
         @input="handleInput"
       />
       <div class="form-hint">
-        此名称将作为宏替换的 ID（如 <code>{{ userMacro }}</code
-        >），请使用简洁的名称。
+        聊天中的 <code>{{ userMacro }}</code> 会替换为这个称呼。
       </div>
     </el-form-item>
 
@@ -65,7 +64,7 @@
       </div>
     </el-form-item>
 
-    <el-form-item label="描述" prop="content" :required="required">
+    <el-form-item label="描述" prop="content">
       <el-input
         v-model="formData.content"
         type="textarea"
@@ -289,8 +288,7 @@ const resolveAvatarSrc = (icon: string) => {
 const formRules = computed(() => {
   if (!props.required) return {};
   return {
-    name: [{ required: true, message: "请输入 ID/名称", trigger: "blur" }],
-    content: [{ required: true, message: "请输入描述内容", trigger: "blur" }],
+    name: [{ required: true, message: "请输入称呼", trigger: "blur" }],
   };
 });
 

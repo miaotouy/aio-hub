@@ -115,7 +115,7 @@
     <CreateUserProfileDialog
       :visible="showCreateDialog"
       @update:visible="showCreateDialog = $event"
-      @create="handleCreateProfile"
+      @created="selectProfile"
     />
   </div>
 </template>
@@ -211,27 +211,9 @@ const handleAddClick = () => {
 };
 
 // 保存完成后更新投影；编辑中的对象继续携带自己的版本。
-const handleCreateProfile = async (data: {
-  name: string;
-  displayName?: string;
-  content: string;
-  icon?: string;
-}) => {
-  try {
-    const id = await userProfileStore.createProfile(
-      data.name,
-      data.content,
-      data
-    );
-    selectProfile(id);
-    customMessage.success("档案创建成功");
-  } catch (error) {
-    errorHandler.error(error, "创建用户档案失败");
-  }
-};
 let pendingDraft: UserProfile | null = null;
 async function saveCurrentProfile(draft: UserProfile) {
-  if (!draft.name.trim() || !draft.content?.trim()) return false;
+  if (!draft.name.trim()) return false;
   try {
     await userProfileStore.saveProfileDraft(draft);
     return true;

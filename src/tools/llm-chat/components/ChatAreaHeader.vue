@@ -19,11 +19,13 @@ import { computed, inject, ref } from "vue";
 import { ElTooltip, ElIcon } from "element-plus";
 import {
   FolderOpen,
+  UserRoundPlus,
   Settings2,
   AlertCircle,
   ChevronDown,
   PanelRight,
 } from "lucide-vue-next";
+import CreateUserProfileDialog from "@/tools/user-profile-manager/components/user-profile/CreateUserProfileDialog.vue";
 import ComponentHeader from "@/components/ComponentHeader.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
@@ -104,6 +106,12 @@ const {
   handleEditUserProfile,
 } = context;
 
+const creatingProfile = ref(false);
+const profileSource = computed(() =>
+  effectiveUserProfile.value?.id === currentAgent.value?.userProfileId
+    ? "智能体绑定"
+    : "全局选择"
+);
 const headerRef = ref<InstanceType<typeof ComponentHeader>>();
 const agentInfoRef = ref<HTMLElement | null>(null);
 const isAgentSwitchVisible = ref(false);
@@ -253,11 +261,16 @@ defineExpose({ headerRef });
 
       <el-tooltip
         v-if="effectiveUserProfile"
-        content="点击编辑用户档案"
+        :content="profileSource + ' · 点击编辑用户档案'"
         placement="bottom"
         :show-after="500"
       >
-        <div class="user-profile-info" @click="handleEditUserProfile">
+        <button
+          type="button"
+          class="user-profile-info"
+          :aria-label="profileSource + '：' + effectiveUserProfile.name"
+          @click="handleEditUserProfile"
+        >
           <span v-if="showProfileName" class="profile-name">
             {{ effectiveUserProfile.displayName || effectiveUserProfile.name }}
           </span>
@@ -268,8 +281,27 @@ defineExpose({ headerRef });
             shape="square"
             :radius="4"
           />
-        </div>
+        </button>
       </el-tooltip>
+      <button
+        v-else
+        class="user-profile-info"
+        type="button"
+        aria-label="新建用户档案"
+        title="新建用户档案"
+        @click="creatingProfile = true"
+      >
+        <UserRoundPlus :size="17" /><span
+          v-if="showProfileName"
+          class="profile-name"
+          >新建档案</span
+        >
+      </button>
+      <CreateUserProfileDialog
+        v-if="creatingProfile"
+        v-model:visible="creatingProfile"
+        activate
+      />
     </div>
 
     <div class="header-actions">
@@ -398,6 +430,9 @@ defineExpose({ headerRef });
   min-width: calc(22px + 2 * var(--chip-padding, 8px));
 }
 .user-profile-info {
+  color: var(--text-color);
+  background: transparent;
+  font: inherit;
   margin-inline-start: auto;
   min-width: calc(30px + 2 * var(--chip-padding, 8px));
 }

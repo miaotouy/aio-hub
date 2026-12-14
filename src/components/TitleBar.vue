@@ -49,7 +49,13 @@ import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { platform } from "@/platform/native/os";
-import { CornerDownLeft, Download, LocateFixed, Puzzle } from "lucide-vue-next";
+import {
+  UserRoundPlus,
+  CornerDownLeft,
+  Download,
+  LocateFixed,
+  Puzzle,
+} from "lucide-vue-next";
 import { useTheme } from "../composables/useTheme";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
 import { useDetachedManager } from "@/composables/useDetachedManager";
@@ -82,6 +88,9 @@ import {
   type BackgroundTaskTone,
 } from "@/tools/sub-agent/components/backgroundTaskPresentation";
 
+const loadProfileCreator = () =>
+  import("@/tools/user-profile-manager/components/user-profile/CreateUserProfileDialog.vue");
+const showProfileCreator = ref(false);
 const loadProfileManager = () =>
   import("@/tools/user-profile-manager/components/UserProfileManagerDialog.vue");
 
@@ -499,6 +508,10 @@ const handleProfileSelect = async (command: string | null | object) => {
   }
 
   // 处理特殊命令
+  if (command === "create_profile") {
+    showProfileCreator.value = true;
+    return;
+  }
   if (command === "manage_profiles") {
     openProfileManager();
     return;
@@ -550,6 +563,14 @@ watch(
 
 <template>
   <Teleport to="body">
+    <LazyPanelHost
+      :open="showProfileCreator"
+      :loader="loadProfileCreator"
+      title="新建用户档案"
+      v-model:visible="showProfileCreator"
+      activate
+      @close="showProfileCreator = false"
+    />
     <!-- 用户档案管理弹窗 -->
     <LazyPanelHost
       :open="showProfileManagerDialog"
@@ -745,7 +766,10 @@ watch(
                 />
                 <span>{{ profile.displayName || profile.name }}</span>
               </el-dropdown-item>
-              <el-dropdown-item divided command="manage_profiles">
+              <el-dropdown-item divided command="create_profile"
+                ><el-icon><UserRoundPlus /></el-icon>新建档案</el-dropdown-item
+              >
+              <el-dropdown-item command="manage_profiles">
                 <el-icon><Setting /></el-icon>
                 <span>管理用户档案</span>
               </el-dropdown-item>

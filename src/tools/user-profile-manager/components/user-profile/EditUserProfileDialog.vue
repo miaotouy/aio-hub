@@ -99,7 +99,7 @@ watch(
 
 // 验证表单是否有效
 const isValid = computed(() => {
-  return form.value.name.trim() !== "" && form.value.content.trim() !== "";
+  return form.value.name.trim() !== "";
 });
 
 // 处理对话框显示状态变化

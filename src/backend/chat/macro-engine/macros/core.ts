@@ -35,13 +35,15 @@ export function registerCoreMacros(registry: MacroRegistry): void {
       name: "user",
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
-      description: "当前用户的名称",
+      description: "当前用户的名称。可指定缺省称呼，例如 {{user::主人}}",
       example: "{{user}}",
-      acceptsArgs: false,
+      acceptsArgs: true,
+      argsOptional: true,
+      argCount: 1,
       priority: 200,
       supported: true,
       contextFree: false,
-      execute: (context) => context.userName || "User",
+      execute: (context, args) => context.userName || args?.[0] || "User",
     },
 
     // 智能体名称

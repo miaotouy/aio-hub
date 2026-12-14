@@ -60,11 +60,10 @@ export function createMacroProcessingFunctions({
    * 这是一个纯函数，所有依赖都由外部传入
    */
   const buildMacroContext = (data: MacroContextData) => {
-    const userName = data.userName || data.userProfile?.name || "User";
     const charName = data.charName || data.agent?.name || "Assistant";
 
     const baseContext = createMacroContext({
-      userName,
+      userName: data.userName,
       charName,
       agent: data.agent,
       userProfile: data.userProfile,

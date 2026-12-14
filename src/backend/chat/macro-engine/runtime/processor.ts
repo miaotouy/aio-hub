@@ -455,7 +455,7 @@ export function createMacroProcessorClass({
           error: `未知的宏: ${name}`,
           suggestions: similar.map((m) => ({
             label: m.name,
-            value: m.acceptsArgs ? `${m.name}::` : m.name,
+            value: m.acceptsArgs && !m.argsOptional ? `${m.name}::` : m.name,
           })),
         };
       }
@@ -463,6 +463,7 @@ export function createMacroProcessorClass({
       // 检查参数数量
       if (macroDef.acceptsArgs) {
         if (!args || args.length === 0) {
+          if (macroDef.argsOptional) return { valid: true };
           return {
             valid: false,
             error: `宏 ${name} 需要参数`,

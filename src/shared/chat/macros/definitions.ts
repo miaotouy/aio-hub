@@ -40,6 +40,8 @@ export interface MacroDefinition {
   example?: string;
   /** 是否接受参数 */
   acceptsArgs: boolean;
+  /** 允许省略整组参数；提供参数时仍按 argCount 校验。 */
+  argsOptional?: boolean;
   /** 参数数量（undefined 表示可变参数） */
   argCount?: number;
   /** 优先级（用于自动补全排序） */

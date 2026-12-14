@@ -102,7 +102,9 @@ export function createMacroContext(options: {
   providerType?: string;
 }): MacroContext {
   return {
-    userName: options.userName || "User",
+    // Leave missing names empty until {{user}} resolves its own fallback.
+    userName:
+      options.userName?.trim() || options.userProfile?.name?.trim() || "",
     charName: options.charName || "Assistant",
     userProfile: options.userProfile?.content,
     charDescription: options.agent?.description,

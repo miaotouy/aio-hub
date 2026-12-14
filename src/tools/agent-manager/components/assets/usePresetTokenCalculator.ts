@@ -102,7 +102,6 @@ export function usePresetTokenCalculator(options: {
     let hasChanges = false;
 
     const baseContext = createMacroContext({
-      userName: effectiveUserProfile.value?.name || "User",
       charName: agentName.value || "Assistant",
       userProfile: effectiveUserProfile.value || undefined,
       agent: agent.value as any,

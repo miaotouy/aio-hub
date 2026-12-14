@@ -69,6 +69,18 @@ export async function preparePdfRuntime(output: string, target: string) {
     format: "esm",
     external: ["pdfjs-dist/legacy/build/pdf.mjs", "@napi-rs/canvas"],
   });
+  const sheet = await Bun.build({
+    entrypoints: [
+      path.join(root, "src/background-runtime/context/sticker-sheet-worker.ts"),
+    ],
+    outdir: directory,
+    naming: "sticker-sheet.mjs",
+    target: "bun",
+    format: "esm",
+    external: ["@napi-rs/canvas"],
+  });
+  if (!sheet.success)
+    throw new AggregateError(sheet.logs, "拼图处理器构建失败");
   if (!worker.success)
     throw new AggregateError(worker.logs, "PDF Worker 构建失败");
 }

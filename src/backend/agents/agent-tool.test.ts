@@ -56,7 +56,9 @@ afterEach(async () => {
   for (const journal of journals.splice(0)) await journal.close();
   await fs.rm(home, { recursive: true, force: true });
 });
-async function fixture() {
+async function fixture(
+  splitSheet?: Parameters<typeof createAgentManagementTool>[0]["splitSheet"]
+) {
   const agents = new AgentRepository(root);
   const caller = sanitizeImportedAgent({
     id: "creator",
@@ -100,6 +102,7 @@ async function fixture() {
   };
   const getAsset = vi.fn(async () => attachment);
   const tool = createAgentManagementTool({
+    splitSheet,
     imports: new AgentImports(agents, assets, books),
     assetMedia: {
       getAsset,
@@ -149,6 +152,7 @@ async function fixture() {
       agent_id: string;
       revision: number;
       asset_url?: string;
+      asset_urls?: string[];
     };
   };
   return {
@@ -287,6 +291,43 @@ it("copies a current-chat image into role storage, sets its avatar and keeps its
   ).toEqual(pixel);
   expect(role.icon).toBe(role.assets![0].path);
   expect(role.avatarHistory).toHaveLength(1);
+});
+
+it("imports only selected sheet cells in one revision, without changing the avatar", async () => {
+  const { invoke, agents } = await fixture(async (_bytes, sheet) =>
+    sheet.cells.map(() => pixel)
+  );
+  const { agent } = await invoke("create_agent", {
+    name: "角色",
+    config: { icon: "🌿" },
+  });
+  const args = {
+    agent_id: agent.id,
+    expected_revision: 1,
+    handle: "face",
+    group: "emotes",
+    asset_id: "image-1",
+    sheet: { rows: 3, columns: 3, cells: [9, 2] },
+  };
+  const ctx = { chatSessionId: "chat", referenceMediaAssetIds: ["image-1"] };
+  await expect(
+    invoke("add_asset", { ...args, sheet: { ...args.sheet, cells: [0] } }, ctx)
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  const result = await invoke("add_asset", args, ctx);
+  expect(result.asset_urls).toEqual([
+    "agent-asset://emotes/face_9",
+    "agent-asset://emotes/face_2",
+  ]);
+  const saved = (await agents.get(agent.id))!;
+  expect(saved.repositoryRevision).toBe(2);
+  expect(saved.icon).toBe("🌿");
+  expect(saved.assets?.map((a) => a.id)).toEqual(["face_9", "face_2"]);
+  for (const item of saved.assets!)
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents", agent.id, item.path)
+      )
+    ).toEqual(pixel);
 });
 
 it("copies a local SVG avatar with file access authorization, preserves image history and leaves the original intact", async () => {

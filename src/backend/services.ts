@@ -16,6 +16,7 @@ import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-tr
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
+import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -801,6 +802,10 @@ export class BackendServices {
         assetDescriptions.tool(),
         privateAssets.tool(),
         createAgentManagementTool({
+          splitSheet: nativeRuntimeRoot
+            ? (bytes, request, signal) =>
+                splitStickerSheet(nativeRuntimeRoot, bytes, request, signal)
+            : undefined,
           imports,
           assetMedia,
           fetchResource,

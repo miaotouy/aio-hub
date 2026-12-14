@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { sheetRequest, type SheetRequest } from "../../shared/sticker-sheet";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { lookup } from "mime-types";
@@ -29,6 +30,11 @@ import { sanitizeImportedAgent } from "./import-config";
 
 export const AGENT_MANAGEMENT_TOOL_ID = "agent-manager";
 interface Ports extends CardPorts {
+  splitSheet?: (
+    bytes: Uint8Array,
+    request: SheetRequest,
+    signal: AbortSignal
+  ) => Promise<Uint8Array[]>;
   assets: AgentPrivateAssets;
   registry: BackendToolRegistry;
   readImage?: MediaAgentPorts["readReferenceImage"];
@@ -441,6 +447,11 @@ export function createAgentManagementTool(ports: Ports): ToolService {
           field("group", "string", "素材分组标识"),
           field("description", "string", "素材描述"),
           field("as_avatar", "boolean", "同时设为角色头像"),
+          field(
+            "sheet",
+            "object",
+            '切分 PNG、JPEG 或 WebP 拼图时填写 {rows:3,columns:3,cells:[1,2,5],background:"#ffffff",tolerance:24}。行列各 1–12。cells 可省略，按从左到右、从上到下从 1 编号。省略 background 保留原底色。素材名为 handle_格号，批量切分时请关闭 as_avatar。'
+          ),
         ],
         async (args, context) => {
           const previous = await current(args);
@@ -462,7 +473,21 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             invalid(
               "handle 请使用字母、数字、中文、下划线或连字符，最多 128 字符"
             );
-          if (previous.assets?.some((asset) => asset.id === handle))
+          let sheet: SheetRequest | undefined;
+          if (args.sheet !== undefined) {
+            if (args.as_avatar) invalid("批量切片请关闭 as_avatar");
+            try {
+              sheet = sheetRequest(args.sheet);
+            } catch (error) {
+              invalid((error as Error).message);
+            }
+          }
+          const handles = sheet
+            ? sheet.cells.map((cell) => handle + "_" + cell)
+            : [handle];
+          if (handles.some((id) => id.length > 128))
+            invalid("素材名称过长，请缩短 handle");
+          if (previous.assets?.some((asset) => handles.includes(asset.id)))
             invalid("素材标识已存在，请使用其他 handle");
           let bytes: Uint8Array, filename: string;
           if (args.asset_id !== undefined) {
@@ -503,27 +528,47 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               : mime.startsWith("video/")
                 ? "video"
                 : "file";
-          const asset: AgentAsset = {
-            id: handle,
-            filename,
-            path: filename,
-            type,
-            size: bytes.byteLength,
-            mimeType: mime,
-            ...(args.group ? { group: args.group as string } : {}),
-            ...(args.description
-              ? { description: args.description as string }
-              : {}),
-          };
+          let images = [bytes];
+          if (sheet) {
+            if (!ports.splitSheet) invalid("当前运行库未提供拼图处理");
+            if (
+              !detected ||
+              !["image/png", "image/jpeg", "image/webp"].includes(detected.mime)
+            )
+              invalid("切分拼图需要 PNG、JPEG 或 WebP 原图");
+            images = await ports.splitSheet(bytes, sheet, context.signal);
+          }
+          const assets = images.map((data, index): AgentAsset => {
+            const id = handles[index],
+              file = sheet ? id + ".png" : filename;
+            return {
+              id,
+              filename: file,
+              path: file,
+              type,
+              size: data.byteLength,
+              mimeType: sheet ? "image/png" : mime,
+              ...(args.group ? { group: args.group as string } : {}),
+              ...(args.description
+                ? { description: args.description as string }
+                : {}),
+            };
+          });
           const additions = {
-            assets: [asset],
+            assets,
             ...(args.as_avatar ? { icon: filename } : {}),
           };
+          let offset = 0;
+          const files = assets.map((asset) => {
+            const item = { path: asset.path, offset, size: asset.size! };
+            offset += item.size;
+            return item;
+          });
           const restored = await ports.assets.restoreBytes(
             previous.id,
             additions,
-            [{ path: filename, offset: 0, size: bytes.byteLength }],
-            bytes,
+            files,
+            sheet ? Buffer.concat(images) : bytes,
             context
           );
           const localized = applyAgentResourceChanges(
@@ -553,8 +598,23 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             );
             return {
               ...saved,
-              asset: json(localized.assets[0]),
-              asset_url: `agent-asset://${args.group ? args.group + "/" : ""}${handle}`,
+              ...(sheet
+                ? {
+                    assets: json(localized.assets),
+                    asset_urls: handles.map(
+                      (id) =>
+                        "agent-asset://" +
+                        (args.group ? args.group + "/" : "") +
+                        id
+                    ),
+                  }
+                : {
+                    asset: json(localized.assets[0]),
+                    asset_url:
+                      "agent-asset://" +
+                      (args.group ? args.group + "/" : "") +
+                      handle,
+                  }),
             };
           } catch (error) {
             throw new ToolRecoveryError(
@@ -562,7 +622,9 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               "素材文件已保存，角色配置保存失败；请重新读取角色后合并素材引用",
               {
                 directory: restored.directory,
-                asset: json(localized.assets[0]),
+                ...(sheet
+                  ? { assets: json(localized.assets) }
+                  : { asset: json(localized.assets[0]) }),
                 ...(args.as_avatar ? { icon: localized.icon! } : {}),
                 reason: error instanceof Error ? error.message : String(error),
               }

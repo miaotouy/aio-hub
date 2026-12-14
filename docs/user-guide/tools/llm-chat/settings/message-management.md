@@ -1,6 +1,6 @@
-# <LIcon name="MessageSquareMore" size="28" /> 消息管理
+# <LIcon name="MessageSquareMore" size="28" /> 会话管理
 
-消息管理模块允许你平衡操作效率与数据安全，通过定制二次确认逻辑来防止因手滑导致的不可逆损失，默认为开启提醒。
+进入「会话管理」调整会话搜索最大结果，以及删除消息、删除会话和清空记录前的确认提示。
 
 ## 风险控制 (Confirmation)
 

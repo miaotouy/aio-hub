@@ -22,12 +22,12 @@ import type {
 } from "@/types/settings-renderer";
 import type { ChatSettings } from "../../../../shared/chat/types/settings";
 
-/**
- * @deprecated 使用 SettingItem<ChatSettings> 代替
- */
-export type SettingItem = GenericSettingItem<ChatSettings>;
+/** 搜索与普通浏览共用设置项的启用条件。 */
+export type SettingItem = GenericSettingItem<ChatSettings> & {
+  prerequisites?: (s: ChatSettings) => { id: string; hint: string }[];
+};
 
-/**
- * @deprecated 使用 SettingsSection<ChatSettings> 代替
- */
-export type SettingsSection = GenericSettingsSection<ChatSettings>;
+export type SettingsSection = Omit<
+  GenericSettingsSection<ChatSettings>,
+  "items"
+> & { items: SettingItem[] };

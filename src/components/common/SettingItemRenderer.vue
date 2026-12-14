@@ -16,18 +16,36 @@
 
 <template>
   <el-form-item
-    :label="resolvedLabel"
+    :label="paired ? rowLabel : resolvedLabel"
     :data-setting-id="item.id"
     :class="[
       'setting-item-renderer-form-item',
       {
         'setting-item-highlight': isHighlighted,
+        'paired-row': paired,
+        'paired-wide':
+          paired &&
+          (item.collapsible ||
+            item.component === 'PromptEditor' ||
+            resolvedProps.type === 'textarea' ||
+            typeof item.component !== 'string'),
+        'paired-switch': paired && item.component === 'ElSwitch',
         'setting-item-external': item.plainText,
       },
     ]"
   >
+    <template v-if="paired" #label>
+      <span class="paired-title">{{ rowLabel }}</span>
+      <span v-if="item.hint && item.plainText" class="paired-hint">{{
+        resolvedHint
+      }}</span>
+      <span v-else-if="item.hint" class="paired-hint" v-html="resolvedHint" />
+      <span v-if="selectedOptionDescription" class="paired-hint">{{
+        selectedOptionDescription
+      }}</span>
+    </template>
     <!-- Block layout (default) -->
-    <template v-if="item.layout !== 'inline'">
+    <template v-if="paired || item.layout !== 'inline'">
       <div class="setting-item-content">
         <!-- Collapsible Component Template -->
         <div v-if="item.collapsible" class="full-width" style="width: 100%">
@@ -135,6 +153,11 @@
           </template>
         </component>
 
+        <output
+          v-if="paired && item.component === 'ElSlider'"
+          class="paired-value"
+          >{{ sliderText ?? modelValue }}</output
+        >
         <!-- SliderWithInput Custom Composite Component -->
         <div
           v-if="item.component === 'SliderWithInput'"
@@ -164,15 +187,21 @@
         </div>
       </div>
 
-      <div v-if="item.hint && item.plainText" class="form-hint">
-        {{ resolvedHint }}
-      </div>
-      <div v-else-if="item.hint" class="form-hint" v-html="resolvedHint"></div>
+      <template v-if="!paired">
+        <div v-if="item.hint && item.plainText" class="form-hint">
+          {{ resolvedHint }}
+        </div>
+        <div
+          v-else-if="item.hint"
+          class="form-hint"
+          v-html="resolvedHint"
+        ></div>
 
-      <!-- 选项详情显示 - 仅显示当前选中的 -->
-      <div v-if="selectedOptionDescription" class="form-hint">
-        {{ selectedOptionDescription }}
-      </div>
+        <!-- 选项详情显示 - 仅显示当前选中的 -->
+        <div v-if="selectedOptionDescription" class="form-hint">
+          {{ selectedOptionDescription }}
+        </div>
+      </template>
     </template>
     <!-- Inline layout -->
     <template v-else>
@@ -225,6 +254,7 @@ import type { Component } from "vue";
 
 const props = defineProps<{
   item: SettingItem<any>;
+  paired?: boolean;
   /** 用于插值和可见性判断的上下文设置对象 */
   settings: any;
   /** 实际进行双向绑定的设置对象 (如果不提供则使用 settings) */
@@ -333,6 +363,20 @@ const renderTemplate = (tpl: string) => {
 
 const resolvedLabel = computed(() =>
   props.item.plainText ? props.item.label : renderTemplate(props.item.label)
+);
+// Built-in slider labels may include a formatted value (units, seconds, percentages).
+const sliderSuffix = computed(() =>
+  !props.item.plainText &&
+  ["ElSlider", "SliderWithInput"].includes(String(props.item.component)) &&
+  props.item.label.includes("{{")
+    ? resolvedLabel.value.match(/\s*[(（]([^()（）]+)[)）]$/)
+    : null
+);
+const sliderText = computed(() => sliderSuffix.value?.[1]);
+const rowLabel = computed(() =>
+  sliderSuffix.value
+    ? resolvedLabel.value.slice(0, sliderSuffix.value.index)
+    : resolvedLabel.value
 );
 const resolvedHint = computed(() =>
   props.item.plainText ? props.item.hint : renderTemplate(props.item.hint)
@@ -545,5 +589,83 @@ defineExpose({
   transition: background-color 0.3s ease-in-out;
   padding: 4px 8px;
   margin: -4px -8px;
+}
+.setting-item-renderer-form-item.paired-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 42%);
+  align-items: center;
+  gap: 10px 28px;
+  padding: 15px 8px;
+  margin: 0;
+}
+.paired-row + .paired-row {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.paired-row :deep(> .el-form-item__label) {
+  display: block;
+  height: auto;
+  text-align: left;
+  line-height: 1.55;
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.paired-title {
+  font-weight: 500;
+  color: var(--text-color);
+}
+.paired-hint {
+  display: block;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 4px;
+}
+.paired-row :deep(> .el-form-item__content) {
+  min-width: 0;
+}
+.paired-row .setting-item-content {
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 16px;
+}
+.paired-row .setting-item-content :deep(.el-slider) {
+  max-width: 268px;
+  min-width: 0;
+}
+.paired-value {
+  min-width: 4.5em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.paired-row .slider-with-input {
+  max-width: 360px;
+}
+.paired-row .slider-with-input .input-part {
+  width: 116px;
+}
+.setting-item-renderer-form-item.paired-switch {
+  grid-template-columns: 1fr auto;
+}
+.setting-item-renderer-form-item.paired-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.paired-wide .setting-item-content {
+  justify-content: flex-start;
+}
+@container settings-page (max-width: 560px) {
+  .setting-item-renderer-form-item.paired-row:not(.paired-switch) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .paired-row:not(.paired-switch) .setting-item-content {
+    justify-content: flex-start;
+  }
+  .paired-row .slider-with-input {
+    flex-wrap: wrap;
+  }
+  .paired-row .slider-with-input .slider-part {
+    min-width: 84px;
+  }
 }
 </style>

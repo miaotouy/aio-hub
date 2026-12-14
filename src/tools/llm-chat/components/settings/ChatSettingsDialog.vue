@@ -26,80 +26,109 @@
     @close="handleClosed"
   >
     <template #content>
-      <div class="settings-container" ref="settingsContainerRef">
-        <div class="settings-header">
-          <el-autocomplete
-            v-model="searchQuery"
-            :fetch-suggestions="querySearch"
-            placeholder="搜索设置项"
-            clearable
-            class="search-input"
-            @select="handleSearchSelect"
-            popper-class="settings-search-popper"
+      <div class="settings-container">
+        <aside class="settings-sidebar">
+          <div
+            class="settings-search"
+            @focusout="onSearchBlur"
+            @keydown="onSearchKey"
           >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-autocomplete>
-        </div>
-
-        <!-- 快速导航标签页 -->
-        <div class="settings-tabs">
-          <el-tabs
-            v-model="activeTab"
-            type="card"
-            @tab-click="handleTabClick"
-            class="navigation-tabs"
-          >
-            <el-tab-pane
-              v-for="section in mergedSettingsConfig"
-              :key="section.id ?? section.title"
-              :label="section.title"
-              :name="section.id ?? section.title"
+            <el-icon><Search /></el-icon>
+            <input
+              v-model="searchQuery"
+              placeholder="搜索设置项"
+              aria-label="搜索设置项"
+              role="combobox"
+              aria-controls="chat-setting-results"
+              :aria-expanded="showResults"
+              :aria-activedescendant="
+                showResults && results.length
+                  ? 'setting-hit-' + selected
+                  : undefined
+              "
+              @focus="searchOpen = true"
+              @input="
+                searchOpen = true;
+                selected = 0;
+              "
+            />
+            <button
+              v-if="searchQuery"
+              type="button"
+              aria-label="清空搜索"
+              @click="searchQuery = ''"
             >
-              <template #label>
-                <div class="tab-label">
-                  <el-icon><component :is="section.icon" /></el-icon>
-                  <span>{{ section.title }}</span>
-                </div>
-              </template>
-            </el-tab-pane>
-          </el-tabs>
-        </div>
-        <div class="settings-content" ref="scrollContainerRef">
-          <el-form
-            :model="localSettings"
-            :label-width="formLabelWidth"
-            :label-position="formLabelPosition"
-          >
-            <template
-              v-for="(section, sectionIndex) in mergedSettingsConfig"
-              :key="section.id ?? section.title"
+              ×
+            </button>
+            <div
+              v-if="showResults"
+              class="results"
+              role="listbox"
+              id="chat-setting-results"
+              ref="resultsRef"
             >
-              <div
-                class="settings-section"
-                :data-section-id="section.id ?? section.title"
-              >
-                <div class="section-title">
-                  <el-icon><component :is="section.icon" /></el-icon>
-                  <span>{{ section.title }}</span>
-                </div>
-
-                <SettingListRenderer
-                  :items="section.items"
-                  :settings="localSettings"
-                  v-model:active-groups="activeGroupCollapses"
-                  :highlighted-item-id="highlightedItemId"
-                  @update:settings="handleSettingsUpdate"
-                  @action="handleAction"
-                />
+              <div v-if="!results.length" class="no-results">
+                没有匹配的设置
               </div>
-              <el-divider
-                v-if="sectionIndex < mergedSettingsConfig.length - 1"
-              />
-            </template>
+              <button
+                v-for="(entry, i) in results"
+                :key="i"
+                :id="'setting-hit-' + i"
+                role="option"
+                :aria-selected="i === selected"
+                tabindex="-1"
+                @mousedown.prevent
+                @click="reveal(entry)"
+              >
+                <strong>{{ entry.label }}</strong
+                ><span>{{ entry.path }}</span
+                ><span v-if="entry.hint" class="condition">{{
+                  entry.hint
+                }}</span>
+              </button>
+            </div>
+          </div>
+          <nav aria-label="聊天设置分页">
+            <section v-for="group in groups" :key="group.title">
+              <h3>{{ group.title }}</h3>
+              <button
+                v-for="page in group.pages"
+                :key="pageId(page)"
+                type="button"
+                :aria-current="pageId(page) === activeTab ? 'page' : undefined"
+                @click="goTo(pageId(page))"
+              >
+                <el-icon><component :is="page.icon" /></el-icon>{{ page.title }}
+              </button>
+            </section>
+          </nav>
+        </aside>
+        <main
+          v-if="activePage"
+          ref="scrollContainerRef"
+          class="settings-content"
+          :data-section-id="pageId(activePage)"
+        >
+          <h2>{{ activePage.title }}</h2>
+          <MessageAppearancePreview
+            v-if="activeTab === '消息外观'"
+            :prefs="localSettings.uiPreferences"
+            class="message-example"
+          />
+          <el-form :model="localSettings" label-position="left" @submit.prevent>
+            <SettingListRenderer
+              :key="activeTab"
+              ref="renderer"
+              paired
+              :items="activePage.items"
+              :settings="localSettings"
+              v-model:active-groups="activeGroupCollapses"
+              :highlighted-item-id="highlightedItemId"
+              @update:settings="handleSettingsUpdate"
+              @action="handleAction"
+            />
           </el-form>
-        </div>
+        </main>
       </div>
     </template>
 
@@ -137,16 +166,7 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick, computed, onUnmounted } from "vue";
-import {
-  ElMessageBox,
-  ElTabs,
-  ElTabPane,
-  ElForm,
-  ElDivider,
-  ElAutocomplete,
-  ElButton,
-  ElIcon,
-} from "element-plus";
+import { ElMessageBox, ElForm, ElButton, ElIcon } from "element-plus";
 import { set } from "lodash-es";
 import {
   RefreshLeft,
@@ -155,7 +175,7 @@ import {
   SuccessFilled,
   CircleClose,
 } from "@element-plus/icons-vue";
-import { useElementSize, useWindowSize, useDebounceFn } from "@vueuse/core";
+import { useDebounceFn } from "@vueuse/core";
 import { open } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
 
@@ -168,39 +188,12 @@ import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { settingsConfig } from "./settingsConfig";
 import { getPluginSettingsSections } from "../../composables/settings/usePluginSettings";
-import type { SettingsSection } from "./settings-types";
+import { groupPages, pageId, searchSettings } from "./settingsNavigation";
+import MessageAppearancePreview from "./MessageAppearancePreview.vue";
 
 const errorHandler = createModuleErrorHandler("ChatSettingsDialog");
 // 合并静态配置与插件配置
-const mergedSettingsConfig = computed<SettingsSection[]>(() => {
-  const staticConfig = settingsConfig;
-  const pluginSections = getPluginSettingsSections().value;
-  return [...staticConfig, ...pluginSections] as SettingsSection[];
-});
-
-// --- 响应式布局 ---
-const settingsContainerRef = ref<HTMLElement | null>(null);
-const { width: containerWidth } = useElementSize(settingsContainerRef);
-const { width: windowWidth } = useWindowSize();
-
-const dialogWidth = computed(() => {
-  if (windowWidth.value < 860) {
-    return "98vw";
-  } else if (windowWidth.value < 1400) {
-    return "80vw";
-  } else {
-    return "1200px"; // 大屏固定最大宽度，避免太宽
-  }
-});
-
-const isCompact = computed(() => containerWidth.value < 600);
-const isWide = computed(() => containerWidth.value > 1000);
-
-const formLabelPosition = computed(() => (isCompact.value ? "top" : "left"));
-const formLabelWidth = computed(() => {
-  if (isCompact.value) return "auto";
-  return isWide.value ? "200px" : "140px";
-});
+const dialogWidth = "min(1120px, 96vw)";
 
 interface Props {
   visible: boolean;
@@ -411,270 +404,271 @@ const handleClosed = () => {
   saveStatus.value = "idle";
 };
 
-// --- 搜索功能 ---
-const scrollContainerRef = ref<HTMLElement | null>(null);
+const groups = computed(() =>
+  groupPages(settingsConfig, getPluginSettingsSections().value)
+);
+const pages = computed(() => groups.value.flatMap((group) => group.pages));
+const activeTab = ref("消息外观");
+const activePage = computed(() =>
+  pages.value.find((section) => pageId(section) === activeTab.value)
+);
+const scrollContainerRef = ref<HTMLElement>();
+const renderer = ref<InstanceType<typeof SettingListRenderer>>();
 const searchQuery = ref("");
-
-// --- 标签页导航功能 ---
-const activeTab = ref("");
-let isClickingTab = false;
-
-const handleTabClick = (tab: any) => {
-  if (!scrollContainerRef.value) return;
-
-  const sectionTitle = tab.props.name;
-
-  const allSections =
-    scrollContainerRef.value.querySelectorAll(".settings-section");
-  let targetSection: HTMLElement | null = null;
-
-  for (const section of allSections) {
-    if (section.getAttribute("data-section-id") === sectionTitle) {
-      targetSection = section as HTMLElement;
-      break;
-    }
-  }
-
-  if (targetSection) {
-    isClickingTab = true;
-    targetSection.scrollIntoView({ behavior: "smooth", block: "start" });
-
-    targetSection.classList.add("section-highlight");
-    setTimeout(() => {
-      targetSection.classList.remove("section-highlight");
-    }, 1500);
-
-    setTimeout(() => {
-      isClickingTab = false;
-    }, 1000);
-  }
-};
-
-interface SearchIndexItem {
-  id: string;
-  label: string;
-  keywords: string;
-  value: string;
+const searchOpen = ref(false);
+const resultsRef = ref<HTMLElement>();
+const results = computed(() =>
+  searchSettings(groups.value, localSettings.value, searchQuery.value)
+);
+const selected = ref(0);
+const showResults = computed(
+  () => searchOpen.value && !!searchQuery.value.trim()
+);
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+function goTo(id: string) {
+  activeTab.value = id;
+  highlightedItemId.value = "";
+  searchOpen.value = false;
+  if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0;
 }
-
-const renderHint = (hint: string) => {
-  return hint.replace(/\{\{ (.*?) \}\}/g, (_, expression) => {
-    try {
-      // eslint-disable-next-line no-new-func
-      return new Function("localSettings", `return ${expression}`)(
-        localSettings.value
-      );
-    } catch (e) {
-      return `{{ ${expression} }}`;
-    }
-  });
-};
-
-const searchIndex = computed<SearchIndexItem[]>(() =>
-  mergedSettingsConfig.value.flatMap((section) =>
-    section.items
-      .filter((item) => !item.visible || item.visible(localSettings.value))
-      .map((item) => ({
-        id: item.id.toString(),
-        label: item.label,
-        keywords: item.keywords,
-        value: item.plainText
-          ? `${section.title} > ${item.label}`
-          : renderHint(`${section.title} > ${item.label}`),
-      }))
+async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
+  goTo(entry.page);
+  searchQuery.value = "";
+  await nextTick();
+  await renderer.value?.revealSetting(entry.id);
+  await nextTick();
+  if (activeTab.value !== entry.page) return;
+  const root = scrollContainerRef.value;
+  const row = root?.querySelector<HTMLElement>(
+    '[data-setting-id="' + CSS.escape(entry.id) + '"]'
+  );
+  if (!root || !row) return;
+  // 等折叠区展开后再取坐标，避免滚动被折叠时的高度截断。
+  await new Promise(requestAnimationFrame);
+  const panel = row.closest(".el-collapse-item__wrap");
+  if (panel)
+    await Promise.allSettled(
+      panel.getAnimations().map((animation) => animation.finished)
+    );
+  if (!row.isConnected || activeTab.value !== entry.page) return;
+  const top =
+    row.getBoundingClientRect().top -
+    root.getBoundingClientRect().top +
+    root.scrollTop;
+  const preview = root.querySelector(".message-example");
+  const offset =
+    preview && getComputedStyle(preview).position === "sticky"
+      ? preview.clientHeight
+      : 0;
+  root.scrollTop =
+    top -
+    Math.max(offset + 12, (root.clientHeight + offset - row.clientHeight) / 2);
+  highlightedItemId.value = entry.id;
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => (highlightedItemId.value = ""), 1800);
+}
+function onSearchBlur(e: FocusEvent) {
+  if (
+    !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)
   )
-);
-
-const querySearch = (
-  queryString: string,
-  cb: (results: SearchIndexItem[]) => void
-) => {
-  const results = queryString
-    ? searchIndex.value.filter((item) => {
-        const query = queryString.toLowerCase().trim();
-        if (!query) return false;
-        return (
-          item.label.toLowerCase().includes(query) ||
-          item.keywords.toLowerCase().includes(query) ||
-          item.value.toLowerCase().includes(query)
-        );
-      })
-    : [];
-  cb(results);
-};
-
-const handleSearchSelect = (item: Record<string, any>) => {
-  if (!scrollContainerRef.value) return;
-
-  const targetElement = scrollContainerRef.value.querySelector(
-    `[data-setting-id="${item.id}"]`
-  ) as HTMLElement;
-
-  if (targetElement) {
-    targetElement.scrollIntoView({ behavior: "smooth", block: "center" });
-
-    // 触发高亮
-    highlightedItemId.value = item.id;
-    setTimeout(() => {
-      highlightedItemId.value = "";
-    }, 1500);
+    searchOpen.value = false;
+}
+function onSearchKey(e: KeyboardEvent) {
+  if (e.isComposing || !showResults.value) return;
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    e.preventDefault();
+    searchOpen.value = false;
+    return;
   }
-
-  nextTick(() => {
-    searchQuery.value = "";
-  });
-};
-
-// --- 滚动监听功能 ---
-let scrollObserver: IntersectionObserver | null = null;
-
-const removeScrollListener = () => {
-  if (scrollObserver) {
-    scrollObserver.disconnect();
-    scrollObserver = null;
+  if (!results.value.length) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    void reveal(results.value[selected.value] ?? results.value[0]);
+    return;
   }
-};
-
-const addScrollListener = () => {
-  if (!scrollContainerRef.value) return;
-
-  removeScrollListener();
-
-  const sections =
-    scrollContainerRef.value.querySelectorAll(".settings-section");
-  const sectionElements = Array.from(sections) as HTMLElement[];
-
-  const options = {
-    root: scrollContainerRef.value,
-    rootMargin: "-30% 0px -60% 0px",
-    threshold: 0,
-  };
-
-  scrollObserver = new IntersectionObserver((entries) => {
-    if (isClickingTab) return;
-    entries.forEach((entry) => {
-      if (entry.isIntersecting) {
-        const sectionElement = entry.target as HTMLElement;
-        const sectionId = sectionElement.getAttribute("data-section-id");
-        if (sectionId) activeTab.value = sectionId;
-      }
-    });
-  }, options);
-
-  sectionElements.forEach((section) => {
-    scrollObserver!.observe(section);
-  });
-};
-
-// Contributions may arrive or retire while the dialog remains open.
-watch(
-  () =>
-    mergedSettingsConfig.value.map((section) => section.id ?? section.title),
-  async (sectionIds, previousIds) => {
-    if (
-      !props.visible ||
-      (sectionIds.length === previousIds.length &&
-        sectionIds.every((id, index) => id === previousIds[index]))
-    )
-      return;
-    if (!sectionIds.includes(activeTab.value)) {
-      activeTab.value = sectionIds[0] ?? "";
-    }
-    await nextTick();
-    if (props.visible) addScrollListener();
-  },
-  { flush: "post" }
-);
-
-onUnmounted(() => {
-  removeScrollListener();
+  if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  selected.value =
+    (selected.value + (e.key === "ArrowDown" ? 1 : -1) + results.value.length) %
+    results.value.length;
+  nextTick(() =>
+    resultsRef.value
+      ?.querySelector("[aria-selected=true]")
+      ?.scrollIntoView({ block: "nearest" })
+  );
+}
+watch(activePage, (page) => {
+  if (!page) goTo("消息外观");
 });
-
+onUnmounted(() => clearTimeout(highlightTimer));
 watch(
   () => props.visible,
   async (visible) => {
     if (visible) {
       saveStatus.value = "idle";
+      searchQuery.value = "";
+      goTo("消息外观");
       await loadLocalSettings();
-      if (mergedSettingsConfig.value.length > 0) {
-        const first = mergedSettingsConfig.value[0];
-        activeTab.value = first.id ?? first.title;
-      }
-      nextTick(() => {
-        addScrollListener();
-      });
-    } else {
-      removeScrollListener();
     }
   },
   { immediate: true }
 );
 </script>
-
 <style scoped>
-/* 主容器使用 flex 布局 */
 .settings-container {
+  display: grid;
+  grid-template-columns: clamp(172px, 22%, 240px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  color: var(--text-color);
+}
+.settings-sidebar {
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0; /* 防止 flex 子元素溢出 */
-  padding-left: 12px;
-  padding-right: 12px;
+  gap: 10px;
+  border-right: 1px solid var(--border-color);
+  padding-right: 14px;
 }
-
-.settings-header {
-  margin-bottom: 16px;
-  flex-shrink: 0; /* 固定高度，不收缩 */
-}
-
-.search-input {
-  width: 100%;
-}
-
-.settings-tabs {
-  border-bottom: 1px solid var(--el-border-color-light);
-  flex-shrink: 0; /* 固定高度，不收缩 */
-}
-
-.settings-content {
-  flex: 1; /* 占据剩余空间 */
-  overflow-y: auto;
-  padding-right: 24px;
-  scroll-behavior: smooth;
-  min-height: 0; /* 确保滚动条正常工作 */
-}
-
-.settings-section {
-  margin-bottom: 24px;
-}
-
-.section-title {
+.settings-search {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--text-color);
-  margin-top: 16px;
-  margin-bottom: 16px;
+  gap: 7px;
+  padding: 0 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  min-height: 34px;
+  color: var(--text-color-secondary);
 }
-
-.section-title .el-icon {
-  color: var(--primary-color);
+.settings-search:focus-within {
+  border-color: var(--el-color-primary);
 }
-
-:deep(.el-form-item) {
-  margin-bottom: 20px;
+.settings-search input,
+.settings-sidebar button {
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 0;
 }
-
-:deep(.el-form-item__label) {
+.settings-search input {
+  width: 100%;
+  outline: 0;
+  min-width: 0;
+  font-size: 13px;
+}
+.settings-sidebar nav,
+.settings-content,
+.results {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.settings-sidebar button {
+  cursor: pointer;
+  padding: 0;
+}
+.settings-sidebar h3 {
+  font-size: 12px;
+  color: var(--text-color-secondary);
   font-weight: 500;
+  margin: 14px 10px 5px;
 }
-
-:deep(.el-slider) {
-  margin-right: 12px;
+.settings-sidebar nav button,
+.results button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font-size: 14px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
 }
-
+.settings-sidebar button:hover {
+  background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
+}
+.settings-sidebar button[aria-current],
+.results button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+  color: var(--el-color-primary);
+}
+.results {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  padding: 6px;
+  z-index: 10;
+  background: var(--floating-container-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  width: min(420px, 75vw);
+  max-height: 48vh;
+  box-shadow: var(--el-box-shadow-light);
+}
+.results button {
+  display: grid;
+  gap: 3px;
+  line-height: 1.5;
+  color: var(--text-color);
+}
+.results span,
+.no-results {
+  font-size: 12px;
+  color: var(--text-color-secondary);
+}
+.results .condition {
+  color: var(--el-color-primary);
+}
+.no-results {
+  padding: 10px;
+}
+.settings-content {
+  padding: 0 14px 18px 24px;
+  min-height: 0;
+  container: settings-page / inline-size;
+}
+.settings-content h2 {
+  margin: 2px 6px 14px;
+  font-size: 19px;
+  font-weight: 600;
+}
+@media (min-height: 810px) and (min-width: 850px) {
+  .message-example {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    backdrop-filter: blur(var(--ui-blur));
+    background: var(--floating-card-bg);
+  }
+}
+@media (max-width: 680px) {
+  .settings-container {
+    grid-template-columns: 128px minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    padding-right: 6px;
+  }
+  .settings-sidebar nav button {
+    font-size: 13px;
+    padding: 8px;
+    gap: 6px;
+  }
+  .settings-content {
+    padding-inline: 8px;
+  }
+  .settings-footer-content,
+  .footer-actions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .settings-sidebar nav .el-icon {
+    display: none;
+  }
+}
 .settings-footer-content {
   display: flex;
   justify-content: space-between;
@@ -711,109 +705,7 @@ watch(
   font-size: 14px;
 }
 
-:global(.settings-search-popper) {
-  width: 60vw !important;
-  max-width: 800px;
-}
-
-/* 导航标签样式 */
-.navigation-tabs :deep(.el-tabs__header) {
-  margin-bottom: 0;
-  border-bottom: none;
-}
-
-.navigation-tabs :deep(.el-tabs__nav-wrap::after) {
-  display: none;
-}
-
-.navigation-tabs :deep(.el-tabs__item) {
-  padding: 8px 16px;
-  height: auto;
-  line-height: 1.5;
-}
-
-.navigation-tabs :deep(.el-tabs__item:hover) {
-  color: var(--el-color-primary);
-}
-
-.navigation-tabs :deep(.el-tabs__item.is-active) {
-  color: var(--el-color-primary);
-  background-color: color-mix(
-    in srgb,
-    var(--el-color-primary-light-5) 30%,
-    transparent
-  );
-  border-radius: 4px 4px 0 0;
-}
-
-/* 标签标题样式 */
-.tab-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-}
-
-.tab-label .el-icon {
-  font-size: 16px;
-}
-
-/* Section 高亮动画 */
-.settings-section.section-highlight {
-  animation: highlightSection 1.5s ease-out;
-}
-@keyframes highlightSection {
-  0% {
-    background-color: transparent;
-    outline: 0px solid transparent;
-  }
-  30% {
-    background-color: rgba(var(--el-color-primary-rgb), 0.2);
-    border-radius: 8px;
-    /* 使用 outline 代替 padding/margin 来避免布局抖动 */
-    outline: 8px solid var(--el-color-primary-light-7);
-    outline-offset: -8px;
-  }
-  100% {
-    background-color: transparent;
-    border-radius: 8px;
-    outline: 0px solid transparent;
-    outline-offset: 0px;
-  }
-}
-
-/* 为较小屏幕优化 */
-@media (max-height: 900px) {
-  :global(.chat-settings-dialog) {
-    /* 在小屏幕上提供更多空间 */
-    --el-dialog-padding-primary: 12px;
-  }
-
-  .settings-header {
-    padding: 0 8px 12px;
-  }
-
-  .settings-tabs {
-    padding: 0 8px 12px;
-  }
-
-  .settings-section {
-    margin-bottom: 20px;
-  }
-}
-
-@media (max-height: 768px) {
-  .section-title {
-    font-size: 15px;
-    margin-bottom: 12px;
-  }
-}
-
-/* 确保对话框内容不溢出 */
-:global(.chat-settings-dialog .el-dialog__body) {
-  padding: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
+.footer-actions {
+  flex-wrap: wrap;
 }
 </style>

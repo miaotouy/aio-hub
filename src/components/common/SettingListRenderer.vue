@@ -15,12 +15,21 @@
 -->
 
 <template>
-  <div class="setting-list-renderer">
+  <div class="setting-list-renderer" :class="{ paired }">
     <template v-for="(item, index) in items" :key="item.id">
       <!-- 如果是分组折叠项 -->
       <template v-if="item.groupCollapsible">
         <!-- 只有组内第一个元素负责渲染折叠容器 -->
-        <template v-if="isFirstInGroup(index)">
+        <template
+          v-if="
+            isFirstInGroup(index) &&
+            (!paired ||
+              getGroupItems(item.groupCollapsible.name).some(
+                (entry) =>
+                  !entry.visible || entry.visible(settingsContext || settings)
+              ))
+          "
+        >
           <el-collapse
             v-model="localActiveGroups"
             class="group-collapsible-container"
@@ -35,6 +44,7 @@
               >
                 <SettingItemRenderer
                   ref="itemRenderers"
+                  :paired="paired"
                   v-if="
                     !subItem.visible ||
                     subItem.visible(settingsContext || settings)
@@ -54,6 +64,7 @@
       <!-- 普通项 (没有分组折叠) -->
       <SettingItemRenderer
         ref="itemRenderers"
+        :paired="paired"
         v-else-if="!item.visible || item.visible(settingsContext || settings)"
         :item="item"
         :settings="settingsContext || settings"
@@ -74,6 +85,7 @@ import SettingItemRenderer from "./SettingItemRenderer.vue";
 
 const props = defineProps<{
   items: SettingItem<any>[];
+  paired?: boolean;
   settings: any;
   /** 可选的上下文，用于插值计算，如果不提供则使用 settings */
   settingsContext?: any;
@@ -164,5 +176,14 @@ const handleAction = (actionName: string) => {
 
 .group-collapsible-container :deep(.el-form-item) {
   margin-bottom: 16px;
+}
+.paired .group-collapsible-container {
+  margin: 8px 0;
+}
+.paired .group-collapsible-container :deep(.el-collapse-item__content) {
+  padding: 0 10px;
+}
+.paired .group-collapsible-container :deep(.paired-row) {
+  margin: 0;
 }
 </style>

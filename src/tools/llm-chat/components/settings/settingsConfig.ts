@@ -17,6 +17,7 @@ import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import { defineAsyncComponent } from "vue";
 import {
   Settings2,
+  Paperclip,
   Bot,
   MessageSquareMore,
   Keyboard,
@@ -32,7 +33,7 @@ import {
   LayoutTemplate,
 } from "lucide-vue-next";
 import { RecallIcon, WorldbookIcon } from "@aiohub/tool-icons";
-import type { SettingsSection } from "@/types/settings-renderer";
+import type { SettingsSection } from "./settings-types";
 import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
 import MessageLayoutControl from "./MessageLayoutControl.vue";
@@ -93,9 +94,252 @@ const QuickActionSelector = defineAsyncComponent(
   () => import("../quick-action/QuickActionSelector.vue")
 );
 
-export const settingsConfig: SettingsSection<ChatSettings>[] = [
+type Requirement = {
+  id: string;
+  hint: string;
+  met: (s: ChatSettings) => boolean;
+};
+function when(...conditions: Requirement[]) {
+  return {
+    visible: (s: ChatSettings) => conditions.every((c) => c.met(s)),
+    prerequisites: (s: ChatSettings) => conditions.filter((c) => !c.met(s)),
+  };
+}
+const needs = {
+  longImages: {
+    id: "longImageSlicing",
+    hint: "开启发送长图时自动切分",
+    met: (s) => !!s.requestSettings.longImageSlicing?.enabled,
+  },
+  retry: {
+    id: "maxRetries",
+    hint: "将最大重试次数设为至少一次",
+    met: (s) => s.requestSettings.maxRetries > 0,
+  },
+  save: {
+    id: "enableIncrementalSave",
+    hint: "开启生成中自动保存",
+    met: (s) => s.requestSettings.enableIncrementalSave,
+  },
+  width: {
+    id: "enableContentWidthLimit",
+    hint: "开启内容宽度限制",
+    met: (s) => s.uiPreferences.enableContentWidthLimit,
+  },
+  scroll: {
+    id: "autoScroll",
+    hint: "开启自动滚动",
+    met: (s) => s.uiPreferences.autoScroll,
+  },
+  navigator: {
+    id: "showMessageNavigator",
+    hint: "显示消息导航器",
+    met: (s) => s.uiPreferences.showMessageNavigator,
+  },
+  compact: {
+    id: "bubbleMode",
+    hint: "开启连续紧凑",
+    met: (s) => s.uiPreferences.bubbleLayout.continuous,
+  },
+  bubble: {
+    id: "bubbleMode",
+    hint: "切换到气泡布局",
+    met: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+  },
+  center: {
+    id: "bubbleSystemAlign",
+    hint: "将系统消息设为居中",
+    met: (s) => s.uiPreferences.bubbleLayout.systemAlign === "center",
+  },
+  avatar: {
+    id: "showAvatar",
+    hint: "开启显示头像",
+    met: (s) => s.uiPreferences.showAvatar,
+  },
+  outsideAvatar: {
+    id: "bubbleAvatarPlacement",
+    hint: "头像位置选择气泡外",
+    met: (s) => s.uiPreferences.bubbleLayout.avatarPlacement === "outside",
+  },
+  outsideHeader: {
+    id: "bubbleHeaderPlacement",
+    hint: "头部信息选择气泡外",
+    met: (s) => s.uiPreferences.bubbleLayout.headerPlacement === "outside",
+  },
+  animation: {
+    id: "enableEnterAnimation",
+    hint: "开启入场动画",
+    met: (s) => s.uiPreferences.enableEnterAnimation,
+  },
+  freezer: {
+    id: "enableHtmlFreezer",
+    hint: "开启HTML冻结",
+    met: (s) => s.uiPreferences.enableHtmlFreezer,
+  },
+  topic: {
+    id: "enabled",
+    hint: "开启自动生成话题标题",
+    met: (s) => s.topicNaming.enabled,
+  },
+  translate: {
+    id: "translationEnabled",
+    hint: "开启翻译功能",
+    met: (s) => s.translation.enabled,
+  },
+  transcribe: {
+    id: "transEnabled",
+    hint: "开启转写功能",
+    met: (s) => s.transcription.enabled,
+  },
+  repetition: {
+    id: "transEnableRepetitionDetection",
+    hint: "开启重复检测",
+    met: (s) => s.transcription.enableRepetitionDetection,
+  },
+  smart: {
+    id: "transStrategy",
+    hint: "选择智能转写策略",
+    met: (s) => s.transcription.strategy === "smart",
+  },
+  imageOcr: {
+    id: "transImageMode",
+    hint: "图片转写选择OCR",
+    met: (s) => s.transcription.image.mode === "ocr",
+  },
+  imagePlugin: {
+    id: "transImageOcrEngineType",
+    hint: "选择插件引擎",
+    met: (s) => s.transcription.image.ocrEngineType === "plugin",
+  },
+  imageExtension: {
+    id: "transImageOcrPluginExtension",
+    hint: "选择OCR插件扩展",
+    met: (s) => !!s.transcription.image.ocrPluginExtensionId,
+  },
+  imageProfiles: {
+    id: "transImageOcrPluginExtension",
+    hint: "选择提供模型档位的扩展",
+    met: (s) => (getSelectedOcrExtension(s)?.modelProfiles.length ?? 0) > 0,
+  },
+  imageLanguages: {
+    id: "transImageOcrPluginExtension",
+    hint: "选择提供语言选项的扩展",
+    met: (s) => (getSelectedOcrExtension(s)?.languages.length ?? 0) > 0,
+  },
+  imageVlm: {
+    id: "transImageMode",
+    hint: "图片转写选择视觉大模型",
+    met: (s) => s.transcription.image.mode !== "ocr",
+  },
+  slicer: {
+    id: "transEnableSlicer",
+    hint: "开启图片切分",
+    met: (s) => !!s.transcription.enableImageSlicer,
+  },
+  audioCompression: {
+    id: "transAudioEnableCompression",
+    hint: "开启音频压缩",
+    met: (s) => s.transcription.audio.enableCompression,
+  },
+  avCompression: {
+    id: "transVideoEnableCompression",
+    hint: "开启音频或视频压缩",
+    met: (s) =>
+      s.transcription.video.enableCompression ||
+      s.transcription.audio.enableCompression,
+  },
+  videoCompression: {
+    id: "transVideoEnableCompression",
+    hint: "开启视频压缩",
+    met: (s) => s.transcription.video.enableCompression,
+  },
+  docOcr: {
+    id: "transDocumentMode",
+    hint: "文档转写选择OCR",
+    met: (s) => s.transcription.document.mode === "ocr",
+  },
+  docPlugin: {
+    id: "transDocumentOcrEngineType",
+    hint: "选择插件引擎",
+    met: (s) => s.transcription.document.ocrEngineType === "plugin",
+  },
+  docExtension: {
+    id: "transDocumentOcrPluginExtension",
+    hint: "选择OCR插件扩展",
+    met: (s) => !!s.transcription.document.ocrPluginExtensionId,
+  },
+  docProfiles: {
+    id: "transDocumentOcrPluginExtension",
+    hint: "选择提供模型档位的扩展",
+    met: (s) =>
+      (getSelectedDocumentOcrExtension(s)?.modelProfiles.length ?? 0) > 0,
+  },
+  docLanguages: {
+    id: "transDocumentOcrPluginExtension",
+    hint: "选择提供语言选项的扩展",
+    met: (s) => (getSelectedDocumentOcrExtension(s)?.languages.length ?? 0) > 0,
+  },
+  docVlm: {
+    id: "transDocumentMode",
+    hint: "文档转写选择大模型",
+    met: (s) => s.transcription.document.mode !== "ocr",
+  },
+  convert: {
+    id: "convertHtmlToMd",
+    hint: "开启HTML转MD",
+    met: (s) => s.contextOptimization.convertHtmlToMd,
+  },
+} satisfies Record<string, Requirement>;
+
+export const settingsConfig: SettingsSection[] = [
   {
-    title: "通用设置",
+    title: "附件发送",
+    icon: Paperclip,
+    items: [
+      {
+        id: "longImageSlicing",
+        label: "发送长图时自动切分",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "requestSettings.longImageSlicing.enabled",
+        hint: "发送前沿图片空白区域切分长图，再分别应用图片压缩。可保留更多文字细节，也可能增加图片数量和 Token 用量。",
+        keywords: "request image slice split 长图 切图 切分 附件 压缩",
+      },
+      {
+        id: "longImageAspectRatio",
+        label:
+          "长宽比阈值（{{ localSettings.requestSettings.longImageSlicing.aspectRatioThreshold }}:1）",
+        component: "SliderWithInput",
+        props: { min: 1, max: 10, step: 0.5 },
+        modelPath: "requestSettings.longImageSlicing.aspectRatioThreshold",
+        hint: "图片高度与宽度之比超过此值时尝试切分；缺少合适空白时保留整图。",
+        ...when(needs.longImages),
+        keywords: "request image slice ratio 长图 长宽比",
+      },
+      {
+        id: "longImageMinCutHeight",
+        label: "最小切片高度",
+        component: "SliderWithInput",
+        props: { min: 100, max: 2000, step: 20 },
+        modelPath: "requestSettings.longImageSlicing.minCutHeight",
+        hint: "单位为像素。较大的值可以减少碎片，保留段落上下文。",
+        ...when(needs.longImages),
+        keywords: "request image slice height 长图 切片 高度",
+      },
+      {
+        id: "imageOnlyMessagePlaceholder",
+        label: "媒体附件消息补充占位文本",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "requestSettings.imageOnlyMessagePlaceholder",
+        hint: "仅发送附件且正文和转写文本为空时，按附件类型补充 [图片]、[音频]、[视频] 或 [文档]，支持混合附件。补充内容仅用于发送请求，聊天记录保持原样；默认开启，可按需关闭。",
+        keywords:
+          "request image audio video document media placeholder 附件 图片 音频 视频 文档 空文本 占位 兼容 400",
+      },
+    ],
+  },
+  {
+    title: "默认模型",
     icon: Bot,
     items: [
       {
@@ -110,6 +354,12 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         keywords: "model default 默认 模型",
         defaultValue: "",
       },
+    ],
+  },
+  {
+    title: "请求设置",
+    icon: Globe,
+    items: [
       {
         id: "splitVcpResponses",
         label: "VCP 消息拆分",
@@ -128,69 +378,6 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         hint: "发送到 VCP 文本渠道时，将同一次回复拆分出的历史合并回原始顺序。修改后从下一次请求生效。",
         keywords: "vcp history merge replay send 合并 历史 发送 回放",
       },
-      {
-        id: "longImageSlicing",
-        label: "发送长图时自动切分",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "requestSettings.longImageSlicing.enabled",
-        hint: "发送前沿图片空白区域切分长图，再分别应用图片压缩。可保留更多文字细节，也可能增加图片数量和 Token 用量。",
-        keywords: "request image slice split 长图 切图 切分 附件 压缩",
-      },
-      {
-        id: "longImageAspectRatio",
-        label:
-          "长宽比阈值（{{ localSettings.requestSettings.longImageSlicing.aspectRatioThreshold }}:1）",
-        component: "SliderWithInput",
-        props: { min: 1, max: 10, step: 0.5 },
-        modelPath: "requestSettings.longImageSlicing.aspectRatioThreshold",
-        hint: "图片高度与宽度之比超过此值时尝试切分；缺少合适空白时保留整图。",
-        visible: (settings) =>
-          !!settings.requestSettings.longImageSlicing?.enabled,
-        keywords: "request image slice ratio 长图 长宽比",
-      },
-      {
-        id: "longImageMinCutHeight",
-        label: "最小切片高度",
-        component: "SliderWithInput",
-        props: { min: 100, max: 2000, step: 20 },
-        modelPath: "requestSettings.longImageSlicing.minCutHeight",
-        hint: "单位为像素。较大的值可以减少碎片，保留段落上下文。",
-        visible: (settings) =>
-          !!settings.requestSettings.longImageSlicing?.enabled,
-        keywords: "request image slice height 长图 切片 高度",
-      },
-      {
-        id: "imageOnlyMessagePlaceholder",
-        label: "媒体附件消息补充占位文本",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "requestSettings.imageOnlyMessagePlaceholder",
-        hint: "仅发送附件且正文和转写文本为空时，按附件类型补充 [图片]、[音频]、[视频] 或 [文档]，支持混合附件。补充内容仅用于发送请求，聊天记录保持原样；默认开启，可按需关闭。",
-        keywords:
-          "request image audio video document media placeholder 附件 图片 音频 视频 文档 空文本 占位 兼容 400",
-      },
-      {
-        id: "searchResultLimit",
-        label:
-          "会话搜索最大结果 ({{ localSettings.uiPreferences.searchResultLimit }}条)",
-        component: "ElSlider",
-        props: {
-          min: 50,
-          max: 1000,
-          step: 50,
-          "format-tooltip": (val: number) => `${val}条`,
-        },
-        modelPath: "uiPreferences.searchResultLimit",
-        hint: "搜索会话时返回的最大结果数量，超过此数量的结果将被截断",
-        keywords: "search limit result 搜索 最大 结果 数量",
-      },
-    ],
-  },
-  {
-    title: "请求设置",
-    icon: Globe,
-    items: [
       {
         id: "timeout",
         label:
@@ -267,7 +454,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         defaultValue: DEFAULT_SETTINGS.requestSettings.retryStatusCodes,
         hint: "仅当响应状态码命中这些号段时才自动重试；逗号分隔的区间或单值（如 500-503,520）。2xx、504、524 始终排除，超时与网络错误不受此限制。",
         keywords: "request retry status code 重试 状态码 白名单 号段",
-        visible: (settings) => settings.requestSettings.maxRetries > 0,
+        ...when(needs.retry),
       },
       {
         id: "enableIncrementalSave",
@@ -292,7 +479,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "requestSettings.incrementalSaveInterval",
         hint: "控制生成过程中增量保存的频率",
         keywords: "request save interval 自动保存 间隔",
-        visible: (settings) => settings.requestSettings.enableIncrementalSave,
+        ...when(needs.save),
       },
     ],
   },
@@ -322,141 +509,6 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         keywords: "ui model selector switch 模型 选择 切换",
       },
       {
-        id: "showTimestamp",
-        label: "显示时间戳",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showTimestamp",
-        hint: "在消息中显示发送时间",
-        keywords: "ui time date 消息 发送时间",
-      },
-      {
-        id: "showTokenCount",
-        label: "显示消息 Token 统计",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showTokenCount",
-        hint: "显示消息总体的 Token 使用情况",
-        keywords: "ui token usage 统计",
-      },
-      {
-        id: "showTokenCountForBlocks",
-        label: "显示块级 Token 统计",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showTokenCountForBlocks",
-        hint: "在代码块和工具调用标题栏显示字数和 Token 估算",
-        keywords: "ui token usage block code tool 统计 块",
-      },
-      {
-        id: "showCharCount",
-        label: "显示消息字数",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showCharCount",
-        hint: "在消息底部显示内容字数统计",
-        keywords: "ui char count word 字数 字符 统计",
-      },
-      {
-        id: "showAvatar",
-        label: "显示头像",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showAvatar",
-        hint: "在消息中显示用户/智能体头像。关闭后卡片模式和气泡模式都不再显示头像。",
-        keywords: "ui avatar 头像 显示 隐藏",
-      },
-      {
-        id: "showModelInfo",
-        label: "显示模型信息",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showModelInfo",
-        hint: "在消息中显示使用的模型",
-        keywords: "ui model name 模型",
-      },
-      {
-        id: "showPerformanceMetrics",
-        label: "显示性能指标",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showPerformanceMetrics",
-        hint: "在消息底部显示生成速度、首字延迟和总耗时",
-        keywords: "ui performance metrics speed latency 性能 速度 延迟",
-      },
-      {
-        id: "showMessageStatus",
-        label: "显示消息状态",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.showMessageStatus",
-        hint: "显示生成中、等待、排队、错误和异常回复等消息状态",
-        keywords:
-          "message status chat generating waiting queued error abnormal 消息 状态 生成 等待 排队 错误 异常",
-      },
-      {
-        id: "fontSize",
-        label: "字体大小 ({{ localSettings.uiPreferences.fontSize }}px)",
-        component: "ElSlider",
-        props: {
-          min: 12,
-          max: 20,
-          step: 1,
-          "format-tooltip": (val: number) => `${val}px`,
-        },
-        modelPath: "uiPreferences.fontSize",
-        hint: "",
-        keywords: "ui font size 字体",
-      },
-      {
-        id: "lineHeight",
-        label: "行高 ({{ localSettings.uiPreferences.lineHeight }})",
-        component: "ElSlider",
-        props: { min: 1.2, max: 2.0, step: 0.1 },
-        modelPath: "uiPreferences.lineHeight",
-        hint: "",
-        keywords: "ui line height 行高",
-      },
-      {
-        id: "letterSpacing",
-        label: "字间距 ({{ localSettings.uiPreferences.letterSpacing }}px)",
-        component: "ElSlider",
-        props: {
-          min: -0.5,
-          max: 5,
-          step: 0.1,
-          "format-tooltip": (val: number) => `${val}px`,
-        },
-        modelPath: "uiPreferences.letterSpacing",
-        hint: "调节文字之间的横向间距，解决文字拥挤问题",
-        keywords: "ui letter spacing 字间距 间距",
-      },
-      {
-        id: "enableContentWidthLimit",
-        label: "限制内容宽度",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.enableContentWidthLimit",
-        hint: "启用后，消息内容将居中显示并限制最大宽度",
-        keywords: "ui width limit 宽度 限制 居中",
-      },
-      {
-        id: "contentMaxWidth",
-        label:
-          "内容最大宽度 ({{ localSettings.uiPreferences.contentMaxWidth }}px)",
-        component: "ElSlider",
-        props: {
-          min: 300,
-          max: 2600,
-          step: 50,
-          "format-tooltip": (val: number) => `${val}px`,
-        },
-        modelPath: "uiPreferences.contentMaxWidth",
-        hint: "设置消息内容区域的最大宽度",
-        keywords: "ui width max 宽度 最大",
-        visible: (settings) => settings.uiPreferences.enableContentWidthLimit,
-      },
-      {
         id: "autoScroll",
         label: "自动滚动",
         layout: "inline",
@@ -473,7 +525,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.smoothAutoScroll",
         hint: "启用后，自动滚动将使用平滑过渡效果",
         keywords: "ui scroll smooth 滚动 平滑",
-        visible: (settings) => settings.uiPreferences.autoScroll,
+        ...when(needs.scroll),
       },
       {
         id: "autoScrollThreshold",
@@ -489,7 +541,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.autoScrollThreshold",
         hint: "当滚动位置距离底部小于此值时，认为用户在查看最新消息，会自动跟随滚动",
         keywords: "ui scroll threshold bottom 滚动 触底 阈值 吸附",
-        visible: (settings) => settings.uiPreferences.autoScroll,
+        ...when(needs.scroll),
       },
       {
         id: "showMessageNavigator",
@@ -509,7 +561,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.navigatorPreviewLength",
         hint: "悬停在刻度上时，超出此字数的内容以省略号收尾",
         keywords: "导航 刻度 悬停 提问 预览 长度 截断",
-        visible: (s) => s.uiPreferences.showMessageNavigator,
+        ...when(needs.navigator),
       },
       {
         id: "autoSwitchAgentOnSessionChange",
@@ -576,7 +628,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
     ],
   },
   {
-    title: "消息布局",
+    title: "消息外观",
     icon: LayoutTemplate,
     items: [
       {
@@ -596,10 +648,78 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.autoCollapseTurnProcess",
         hint: "回复完成后收起过程，保留内容充实的正文与最终回复；关闭后过程保持展开，仍可手动收起。",
         keywords: "auto collapse turn process 自动 折叠 整轮 过程 展开",
-        visible: (s) => s.uiPreferences.bubbleLayout.continuous,
+        ...when(needs.compact),
+      },
+      {
+        id: "fontSize",
+        groupCollapsible: { name: "text", title: "文字与间距" },
+        label: "字体大小 ({{ localSettings.uiPreferences.fontSize }}px)",
+        component: "ElSlider",
+        props: {
+          min: 12,
+          max: 20,
+          step: 1,
+          "format-tooltip": (val: number) => `${val}px`,
+        },
+        modelPath: "uiPreferences.fontSize",
+        hint: "",
+        keywords: "ui font size 字体",
+      },
+      {
+        id: "lineHeight",
+        groupCollapsible: { name: "text", title: "文字与间距" },
+        label: "行高 ({{ localSettings.uiPreferences.lineHeight }})",
+        component: "ElSlider",
+        props: { min: 1.2, max: 2.0, step: 0.1 },
+        modelPath: "uiPreferences.lineHeight",
+        hint: "",
+        keywords: "ui line height 行高",
+      },
+      {
+        id: "letterSpacing",
+        groupCollapsible: { name: "text", title: "文字与间距" },
+        label: "字间距 ({{ localSettings.uiPreferences.letterSpacing }}px)",
+        component: "ElSlider",
+        props: {
+          min: -0.5,
+          max: 5,
+          step: 0.1,
+          "format-tooltip": (val: number) => `${val}px`,
+        },
+        modelPath: "uiPreferences.letterSpacing",
+        hint: "调节文字之间的横向间距，解决文字拥挤问题",
+        keywords: "ui letter spacing 字间距 间距",
+      },
+      {
+        id: "enableContentWidthLimit",
+        groupCollapsible: { name: "text", title: "文字与间距" },
+        label: "限制内容宽度",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.enableContentWidthLimit",
+        hint: "启用后，消息内容将居中显示并限制最大宽度",
+        keywords: "ui width limit 宽度 限制 居中",
+      },
+      {
+        id: "contentMaxWidth",
+        groupCollapsible: { name: "text", title: "文字与间距" },
+        label:
+          "内容最大宽度 ({{ localSettings.uiPreferences.contentMaxWidth }}px)",
+        component: "ElSlider",
+        props: {
+          min: 300,
+          max: 2600,
+          step: 50,
+          "format-tooltip": (val: number) => `${val}px`,
+        },
+        modelPath: "uiPreferences.contentMaxWidth",
+        hint: "设置消息内容区域的最大宽度",
+        keywords: "ui width max 宽度 最大",
+        ...when(needs.width),
       },
       {
         id: "bubbleUserAlign",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label: "用户消息对齐",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.userAlign",
@@ -609,10 +729,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         ],
         hint: "",
         keywords: "bubble user align 气泡 用户 对齐",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleAssistantAlign",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label: "助手消息对齐",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.assistantAlign",
@@ -622,10 +743,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         ],
         hint: "",
         keywords: "bubble assistant align 气泡 助手 对齐",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleSystemAlign",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label: "系统 / 压缩消息位置",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.systemAlign",
@@ -635,10 +757,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         ],
         hint: "压缩节点也跟随此设置",
         keywords: "bubble system compression align 系统 压缩 居中 旁白",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleMaxWidthPercent",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label:
           "气泡最大宽度 ({{ localSettings.uiPreferences.bubbleLayout.maxWidthPercent }}%)",
         component: "ElSlider",
@@ -651,10 +774,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.maxWidthPercent",
         hint: "相对于消息列表容器的最大宽度百分比",
         keywords: "bubble width percent 气泡 宽度 百分比",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleMaxWidthPx",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label:
           "气泡最大绝对宽度 ({{ localSettings.uiPreferences.bubbleLayout.maxWidthPx }}px)",
         component: "ElSlider",
@@ -667,10 +791,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.maxWidthPx",
         hint: "气泡最大宽度的绝对上限（作为百分比的兜底）",
         keywords: "bubble max width 气泡 最大 宽度 像素",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleSystemMaxWidthPercent",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label:
           "系统消息最大宽度 ({{ localSettings.uiPreferences.bubbleLayout.systemMaxWidthPercent }}%)",
         component: "ElSlider",
@@ -683,12 +808,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.systemMaxWidthPercent",
         hint: "居中显示的系统/压缩消息的宽度",
         keywords: "bubble system width 系统 宽度",
-        visible: (s) =>
-          s.uiPreferences.bubbleLayout.mode === "bubble" &&
-          s.uiPreferences.bubbleLayout.systemAlign === "center",
+        ...when(needs.bubble, needs.center),
       },
       {
         id: "bubbleToolAttachment",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label: "工具消息对齐",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.toolAttachment",
@@ -698,10 +822,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         ],
         hint: "跟随模式下，工具调用会自动与上方消息（助手 / 用户嫁接 / 工具链）同侧对齐；居中模式下作为旁白独立显示",
         keywords: "bubble tool align follow center 工具 对齐 跟随 居中 嫁接",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleBorderRadius",
+        groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label:
           "气泡圆角 ({{ localSettings.uiPreferences.bubbleLayout.borderRadius }}px)",
         component: "ElSlider",
@@ -714,10 +839,21 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.borderRadius",
         hint: "",
         keywords: "bubble border radius 气泡 圆角",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
+      },
+      {
+        id: "showAvatar",
+        groupCollapsible: { name: "avatar", title: "头像" },
+        label: "显示头像",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showAvatar",
+        hint: "在消息中显示用户/智能体头像。关闭后卡片模式和气泡模式都不再显示头像。",
+        keywords: "ui avatar 头像 显示 隐藏",
       },
       {
         id: "bubbleAvatarPlacement",
+        groupCollapsible: { name: "avatar", title: "头像" },
         label: "头像位置",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.avatarPlacement",
@@ -725,14 +861,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
           { label: "气泡内 (默认)", value: "inside" },
           { label: "气泡外 (IM 经典)", value: "outside" },
         ],
-        hint: "外置模式下，头像独立于气泡渲染在左右两侧；粘附消息和居中消息不显示头像。<br/>若要完全隐藏头像，请在「界面偏好」中关闭「显示头像」。",
+        hint: "外置头像跟随气泡排列在左右两侧，粘附和居中消息隐藏头像。",
         keywords: "bubble avatar placement 气泡 头像 位置",
-        visible: (s) =>
-          s.uiPreferences.bubbleLayout.mode === "bubble" &&
-          s.uiPreferences.showAvatar,
+        ...when(needs.bubble, needs.avatar),
       },
       {
         id: "bubbleAvatarSize",
+        groupCollapsible: { name: "avatar", title: "头像" },
         label:
           "外置头像尺寸 ({{ localSettings.uiPreferences.bubbleLayout.avatarSize }}px)",
         component: "ElSlider",
@@ -745,13 +880,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.avatarSize",
         hint: "",
         keywords: "bubble avatar size 头像 尺寸",
-        visible: (s) =>
-          s.uiPreferences.bubbleLayout.mode === "bubble" &&
-          s.uiPreferences.showAvatar &&
-          s.uiPreferences.bubbleLayout.avatarPlacement === "outside",
+        ...when(needs.bubble, needs.avatar, needs.outsideAvatar),
       },
       {
         id: "bubbleAvatarGap",
+        groupCollapsible: { name: "avatar", title: "头像" },
         label:
           "头像与气泡间距 ({{ localSettings.uiPreferences.bubbleLayout.avatarGap }}px)",
         component: "ElSlider",
@@ -764,13 +897,82 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.avatarGap",
         hint: "",
         keywords: "bubble avatar gap 头像 间距",
-        visible: (s) =>
-          s.uiPreferences.bubbleLayout.mode === "bubble" &&
-          s.uiPreferences.showAvatar &&
-          s.uiPreferences.bubbleLayout.avatarPlacement === "outside",
+        ...when(needs.bubble, needs.avatar, needs.outsideAvatar),
+      },
+      {
+        id: "showTimestamp",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示时间戳",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showTimestamp",
+        hint: "在消息中显示发送时间",
+        keywords: "ui time date 消息 发送时间",
+      },
+      {
+        id: "showTokenCount",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示消息 Token 统计",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showTokenCount",
+        hint: "显示消息总体的 Token 使用情况",
+        keywords: "ui token usage 统计",
+      },
+      {
+        id: "showTokenCountForBlocks",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示块级 Token 统计",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showTokenCountForBlocks",
+        hint: "在代码块和工具调用标题栏显示字数和 Token 估算",
+        keywords: "ui token usage block code tool 统计 块",
+      },
+      {
+        id: "showCharCount",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示消息字数",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showCharCount",
+        hint: "在消息底部显示内容字数统计",
+        keywords: "ui char count word 字数 字符 统计",
+      },
+      {
+        id: "showModelInfo",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示模型信息",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showModelInfo",
+        hint: "在消息中显示使用的模型",
+        keywords: "ui model name 模型",
+      },
+      {
+        id: "showPerformanceMetrics",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示性能指标",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showPerformanceMetrics",
+        hint: "在消息底部显示生成速度、首字延迟和总耗时",
+        keywords: "ui performance metrics speed latency 性能 速度 延迟",
+      },
+      {
+        id: "showMessageStatus",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
+        label: "显示消息状态",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.showMessageStatus",
+        hint: "显示生成中、等待、排队、错误和异常回复等消息状态",
+        keywords:
+          "message status chat generating waiting queued error abnormal 消息 状态 生成 等待 排队 错误 异常",
       },
       {
         id: "bubbleHeaderPlacement",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
         label: "头部信息位置",
         component: "ElRadioGroup",
         modelPath: "uiPreferences.bubbleLayout.headerPlacement",
@@ -781,10 +983,11 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         hint: "外置模式下，名字、模型信息、时间戳会渲染在气泡上方，气泡内只剩消息内容；仅对用户/助手消息生效，工具调用与压缩节点保持原样",
         keywords:
           "bubble header placement 头部 名字 时间 外置 IM 标头 标题 信息",
-        visible: (s) => s.uiPreferences.bubbleLayout.mode === "bubble",
+        ...when(needs.bubble),
       },
       {
         id: "bubbleHeaderGap",
+        groupCollapsible: { name: "headers", title: "头部与统计" },
         label:
           "头部与气泡间距 ({{ localSettings.uiPreferences.bubbleLayout.headerGap }}px)",
         component: "ElSlider",
@@ -797,9 +1000,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.bubbleLayout.headerGap",
         hint: "",
         keywords: "bubble header gap 头部 间距",
-        visible: (s) =>
-          s.uiPreferences.bubbleLayout.mode === "bubble" &&
-          s.uiPreferences.bubbleLayout.headerPlacement === "outside",
+        ...when(needs.bubble, needs.outsideHeader),
       },
     ],
   },
@@ -912,7 +1113,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         })),
         modelPath: "uiPreferences.streamEffect",
         hint: "为新增文字选择图形、粒子或晕染效果，跟随系统的减少动态效果偏好。",
-        visible: (s) => s.uiPreferences.enableEnterAnimation,
+        ...when(needs.animation),
         keywords: "ui streaming animation particles 流式 动画 粒子 星屑 字幕",
       },
       {
@@ -1001,7 +1202,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "uiPreferences.htmlFreezerKeepAliveCount",
         hint: "设置保持 HTML 预览活跃的最近消息数量。例如设为 5，则最近 5 条消息的 HTML 预览保持活跃，更早的消息将被冻结以节省性能",
         keywords: "ui html freezer count keepalive 保持 数量 冻结 消息",
-        visible: (settings) => settings.uiPreferences.enableHtmlFreezer,
+        ...when(needs.freezer),
       },
       {
         id: "globalMediaVolume",
@@ -1021,9 +1222,24 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
     ],
   },
   {
-    title: "消息管理",
+    title: "会话管理",
     icon: MessageSquareMore,
     items: [
+      {
+        id: "searchResultLimit",
+        label:
+          "会话搜索最大结果 ({{ localSettings.uiPreferences.searchResultLimit }}条)",
+        component: "ElSlider",
+        props: {
+          min: 50,
+          max: 1000,
+          step: 50,
+          "format-tooltip": (val: number) => `${val}条`,
+        },
+        modelPath: "uiPreferences.searchResultLimit",
+        hint: "搜索会话时返回的最大结果数量，超过此数量的结果将被截断",
+        keywords: "search limit result 搜索 最大 结果 数量",
+      },
       {
         id: "confirmBeforeDeleteMessage",
         label: "删除消息确认",
@@ -1222,7 +1438,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "topicNaming.autoTriggerThreshold",
         hint: "当前分支中，用户发言与 AI 完整回复达到此轮数时自动生成标题，开场预设消息跳过计数",
         keywords: "topic naming trigger threshold 话题 命名 自动",
-        visible: (settings) => settings.topicNaming.enabled,
+        ...when(needs.topic),
       },
       {
         id: "contextMessageCount",
@@ -1258,7 +1474,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         },
         hint: "用于执行翻译任务的 LLM 模型。留空则使用全局默认模型。",
         keywords: "translation model 翻译 模型",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
         defaultValue: "",
       },
       {
@@ -1275,7 +1491,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.targetLangList",
         hint: "设置常用的翻译目标语言列表",
         keywords: "translation languages list 翻译 语言列表",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
       },
       {
         id: "transMessageTargetLang",
@@ -1287,7 +1503,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.messageTargetLang",
         hint: "翻译接收到的消息时默认使用的目标语言（通常是母语）",
         keywords: "translation target language message 翻译 目标语言 消息",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
         options: (settings) =>
           settings.translation.targetLangList.map((lang) => ({
             label: lang,
@@ -1304,7 +1520,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.inputTargetLang",
         hint: "翻译输入框内容时默认使用的目标语言（通常是外语）",
         keywords: "translation target language input 翻译 目标语言 输入",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
         options: (settings) =>
           settings.translation.targetLangList.map((lang) => ({
             label: lang,
@@ -1323,7 +1539,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.prompt",
         hint: "使用 <code>{text}</code> 代表原文，<code>{targetLang}</code> 代表目标语言，<code>{thinkTags}</code> 代表需要保护的思考块标签（XML 标签本身保持不变，标签内的内容会被翻译）。<br />例如：<code>Translate to {targetLang}:\\n\\n{text}</code>",
         keywords: "translation prompt 翻译 提示词",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
       },
       {
         id: "transTemperature",
@@ -1333,7 +1549,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.temperature",
         hint: "较低的温度会产生更确定性的翻译结果",
         keywords: "translation temperature 翻译 温度",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
       },
       {
         id: "transMaxTokens",
@@ -1349,7 +1565,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "translation.maxTokens",
         hint: "翻译结果的最大 token 数",
         keywords: "translation max tokens 翻译 上限",
-        visible: (settings) => settings.translation.enabled,
+        ...when(needs.translate),
       },
     ],
   },
@@ -1382,7 +1598,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.modelIdentifier",
         hint: "当具体分类（如图片、视频）未配置独立模型时，将使用此模型作为保底",
         keywords: "transcription model 转写 模型 兜底",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         defaultValue: "",
       },
       {
@@ -1393,7 +1609,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.enableRepetitionDetection",
         hint: "自动检测并处理模型输出中的循环复读现象",
         keywords: "transcription repetition loop 复读 循环",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
       },
       {
         id: "transRepetitionConsecutiveThreshold",
@@ -1405,8 +1621,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         hint: "同一行或同一句话连续出现的次数超过此值将视为复读（群聊截图等真实复读内容建议调大）",
         keywords:
           "transcription repetition threshold consecutive 复读 阈值 连续",
-        visible: (s) =>
-          s.transcription.enabled && s.transcription.enableRepetitionDetection,
+        ...when(needs.transcribe, needs.repetition),
       },
       {
         id: "transRepetitionGlobalThreshold",
@@ -1417,8 +1632,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.repetitionConfig.globalThreshold",
         hint: "文本中任意片段出现的总次数超过此值将视为复读（群聊截图等真实复读内容建议调大）",
         keywords: "transcription repetition threshold global 复读 阈值 全局",
-        visible: (s) =>
-          s.transcription.enabled && s.transcription.enableRepetitionDetection,
+        ...when(needs.transcribe, needs.repetition),
       },
       {
         id: "transRepetitionWhitelist",
@@ -1434,8 +1648,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.repetitionConfig.whitelist",
         hint: "包含这些片段的内容将不会被判定为复读（常用于固定格式的转写）",
         keywords: "transcription repetition whitelist 复读 白名单",
-        visible: (s) =>
-          s.transcription.enabled && s.transcription.enableRepetitionDetection,
+        ...when(needs.transcribe, needs.repetition),
       },
       {
         id: "transStrategy",
@@ -1457,7 +1670,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         ],
         hint: "控制何时触发附件转写功能",
         keywords: "transcription strategy 策略 触发",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
       },
       {
         id: "transForceAfter",
@@ -1474,9 +1687,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.forceTranscriptionAfter",
         hint: "在智能模式下，强制转写早于最新 N 条消息的附件。0 表示不启用。",
         keywords: "transcription force smart 强制 智能",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.strategy === "smart",
+        ...when(needs.transcribe, needs.smart),
       },
       {
         id: "transSmartPrioritizeTranscription",
@@ -1486,9 +1697,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.smartPrioritizeTranscription",
         hint: "在智能模式下，若附件已有转写结果，是否优先发送转写文本（而非原文件）。关闭后，若模型原生支持该模态，将优先发送原文件。",
         keywords: "transcription smart prioritize transcription 智能 优先 转写",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.strategy === "smart",
+        ...when(needs.transcribe, needs.smart),
       },
       {
         id: "transAutoStartOnImport",
@@ -1498,7 +1707,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.autoStartOnImport",
         hint: "附件导入时，根据上述策略自动开始转写任务（利用编辑时间后台处理）",
         keywords: "transcription auto import 自动 导入",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
       },
       {
         id: "transAutoInsertPlaceholder",
@@ -1508,7 +1717,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.autoInsertPlaceholder",
         hint: "导入附件时自动在输入内容插入【file::...】占位符，转写将优先注入占位位置。",
         keywords: "transcription placeholder asset 占位符 资产 自动 插入",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
       },
       // 2. 性能与并发控制
       {
@@ -1525,7 +1734,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.maxConcurrentTasks",
         hint: "同时进行的转写任务数量，建议不要设置过高以免影响性能",
         keywords: "transcription concurrent task 并发 任务",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: {
           name: "concurrencyConfig",
           title: "并发与性能控制",
@@ -1545,7 +1754,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.executionDelay",
         hint: "每个任务开始前的等待时间，用于控制请求频率，避免触发 API 速率限制 (429 错误)",
         keywords: "transcription delay rate limit 延迟 速率",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: {
           name: "concurrencyConfig",
           title: "并发与性能控制",
@@ -1564,7 +1773,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.maxRetries",
         hint: "转写失败时的自动重试次数",
         keywords: "transcription retry 重试",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: {
           name: "concurrencyConfig",
           title: "并发与性能控制",
@@ -1583,7 +1792,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.timeout",
         hint: "转写任务的最大等待时间。在“等待发送”模式下，超时将直接发送原始附件；在“先发送”模式下，超时将停止后台等待并标记为超时。",
         keywords: "transcription timeout 超时",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: {
           name: "concurrencyConfig",
           title: "并发与性能控制",
@@ -1603,7 +1812,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.mode",
         hint: "VLM 适合图片理解和描述；OCR 适合截图、代码、文档扫描等纯文字提取场景。",
         keywords: "transcription image mode vlm ocr 图片 转写 模式",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         defaultValue: DEFAULT_SETTINGS.transcription.image.mode,
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
@@ -1642,9 +1851,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.ocrEngineType",
         hint: "OCR 模式会复用智能 OCR 的对应引擎配置。",
         keywords: "transcription image ocr engine 图片 引擎",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode === "ocr",
+        ...when(needs.transcribe, needs.imageOcr),
         defaultValue: DEFAULT_SETTINGS.transcription.image.ocrEngineType,
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
@@ -1680,10 +1887,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.ocrPluginExtensionId",
         hint: "指定聊天转写使用的 OCR 插件扩展；留空则使用智能 OCR 中配置的插件引擎。",
         keywords: "transcription image ocr plugin extension 插件 扩展",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode === "ocr" &&
-          settings.transcription.image.ocrEngineType === "plugin",
+        ...when(needs.transcribe, needs.imageOcr, needs.imagePlugin),
         defaultValue: DEFAULT_SETTINGS.transcription.image.ocrPluginExtensionId,
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
@@ -1705,12 +1909,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.ocrPluginModelProfile",
         hint: "选择插件暴露的模型档位；留空则使用插件默认值。",
         keywords: "transcription image ocr plugin model profile 插件 模型",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode === "ocr" &&
-          settings.transcription.image.ocrEngineType === "plugin" &&
-          !!settings.transcription.image.ocrPluginExtensionId &&
-          (getSelectedOcrExtension(settings)?.modelProfiles.length ?? 0) > 0,
+        ...when(
+          needs.transcribe,
+          needs.imageOcr,
+          needs.imagePlugin,
+          needs.imageExtension,
+          needs.imageProfiles
+        ),
         defaultValue:
           DEFAULT_SETTINGS.transcription.image.ocrPluginModelProfile,
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
@@ -1733,12 +1938,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.ocrPluginLanguage",
         hint: "选择插件暴露的识别语言；留空则使用插件默认值。",
         keywords: "transcription image ocr plugin language 插件 语言",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode === "ocr" &&
-          settings.transcription.image.ocrEngineType === "plugin" &&
-          !!settings.transcription.image.ocrPluginExtensionId &&
-          (getSelectedOcrExtension(settings)?.languages.length ?? 0) > 0,
+        ...when(
+          needs.transcribe,
+          needs.imageOcr,
+          needs.imagePlugin,
+          needs.imageExtension,
+          needs.imageLanguages
+        ),
         defaultValue: DEFAULT_SETTINGS.transcription.image.ocrPluginLanguage,
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
@@ -1752,9 +1958,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         defaultValue: DEFAULT_SETTINGS.transcription.image.ocrBatchSize,
         hint: "控制每次提交给 OCR 引擎的图片切片数。较小的值可以避免本地引擎过载和内存溢出，并能更及时地响应取消操作。",
         keywords: "transcription image ocr batch size 分批 大小 切片数",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode === "ocr",
+        ...when(needs.transcribe, needs.imageOcr),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1767,9 +1971,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.modelIdentifier",
         hint: "专门用于图片转写的模型。留空则使用上述兜底模型。",
         keywords: "transcription image model 图片 转写 模型",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode !== "ocr",
+        ...when(needs.transcribe, needs.imageVlm),
         defaultValue: "",
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
@@ -1785,9 +1987,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.customPrompt",
         hint: "用于指导模型如何转写图片内容。<br />支持占位符：<code>{filename}</code> - 附件的原始文件名。",
         keywords: "transcription image prompt 图片 提示词 filename 文件名",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode !== "ocr",
+        ...when(needs.transcribe, needs.imageVlm),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1798,9 +1998,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.temperature",
         hint: "较低的温度会产生更确定性的转写结果",
         keywords: "transcription image temperature 图片 转写 温度",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode !== "ocr",
+        ...when(needs.transcribe, needs.imageVlm),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1818,9 +2016,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.image.maxTokens",
         hint: "图片转写结果的最大 token 数",
         keywords: "transcription image max tokens 图片 转写 上限",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.image.mode !== "ocr",
+        ...when(needs.transcribe, needs.imageVlm),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1831,7 +2027,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.enableImageSlicer",
         hint: "开启后，对于长图将自动检测空白区域进行切分，提高识别准确率",
         keywords: "transcription slicer 图片 切图 智能",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1843,9 +2039,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.imageSlicerConfig.aspectRatioThreshold",
         hint: "图片的长宽比超过此值时才会触发智能切图",
         keywords: "transcription slicer aspect ratio 长宽比",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          !!settings.transcription.enableImageSlicer,
+        ...when(needs.transcribe, needs.slicer),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
       {
@@ -1857,9 +2051,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.imageSlicerConfig.minCutHeight",
         hint: "控制切片的最小高度。设置较大的值可以防止切图太碎，保持上下文连贯。建议 400-800px。",
         keywords: "transcription slicer min height 切片 高度",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          !!settings.transcription.enableImageSlicer,
+        ...when(needs.transcribe, needs.slicer),
         groupCollapsible: { name: "imageConfig", title: "图片转写配置" },
       },
 
@@ -1874,7 +2066,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.modelIdentifier",
         hint: "专门用于音频转写的模型。留空则使用上述兜底模型。",
         keywords: "transcription audio model 音频 转写 模型",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         defaultValue: "",
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
@@ -1890,7 +2082,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.customPrompt",
         hint: "用于指导模型如何转写音频内容。<br />支持占位符：<code>{filename}</code> - 附件的原始文件名。",
         keywords: "transcription audio prompt 音频 提示词 filename 文件名",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
       {
@@ -1901,7 +2093,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.temperature",
         hint: "较低的温度会产生更确定性的转写结果",
         keywords: "transcription audio temperature 音频 转写 温度",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
       {
@@ -1919,7 +2111,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.maxTokens",
         hint: "音频转写结果的最大 token 数",
         keywords: "transcription audio max tokens 音频 转写 上限",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
       {
@@ -1930,7 +2122,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.enableCompression",
         hint: "开启后，当音频体积超过限制时，将尝试自动压缩以减少上传体积（需配置 FFmpeg）。",
         keywords: "transcription audio compression 压缩",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
       {
@@ -1942,9 +2134,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.maxDirectSizeMB",
         hint: "音频体积限制，超过将尝试压缩。",
         keywords: "transcription audio size 体积 限制",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.audio.enableCompression,
+        ...when(needs.transcribe, needs.audioCompression),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
       {
@@ -1962,9 +2152,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.audio.bitrate",
         hint: "压缩后的音频比特率。较低的比特率可以显著减小体积，但会损失音质。",
         keywords: "transcription audio bitrate 比特率",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.audio.enableCompression,
+        ...when(needs.transcribe, needs.audioCompression),
         groupCollapsible: { name: "audioConfig", title: "音频转写配置" },
       },
 
@@ -1979,7 +2167,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.modelIdentifier",
         hint: "专门用于视频转写的模型。留空则使用上述兜底模型。",
         keywords: "transcription video model 视频 转写 模型",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         defaultValue: "",
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
@@ -1995,7 +2183,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.customPrompt",
         hint: "用于指导模型如何转写视频内容。<br />支持占位符：<code>{filename}</code> - 附件的原始文件名。",
         keywords: "transcription video prompt 视频 提示词 filename 文件名",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2006,7 +2194,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.temperature",
         hint: "较低的温度会产生更确定性的转写结果",
         keywords: "transcription video temperature 视频 转写 温度",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2024,7 +2212,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.maxTokens",
         hint: "视频转写结果的最大 token 数",
         keywords: "transcription video max tokens 视频 转写 上限",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2035,7 +2223,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.enableCompression",
         hint: "开启后，当视频体积超过限制时，将尝试自动调整码率以满足体积要求（需配置 FFmpeg）。",
         keywords: "transcription video compression enable 启用 压缩",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2045,10 +2233,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.ffmpegPath",
         hint: "留空将跟随全局运行环境中的 FFmpeg 路径；填写后仅覆盖聊天转写。",
         keywords: "transcription ffmpeg path video 视频 路径",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          (settings.transcription.video.enableCompression ||
-            settings.transcription.audio.enableCompression),
+        ...when(needs.transcribe, needs.avCompression),
         defaultValue: "",
         action: "selectFFmpegPath",
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
@@ -2067,9 +2252,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.maxDirectSizeMB",
         hint: "视频的体积阈值。小于此大小直接上传；启用压缩后，超过此大小将尝试压缩至此体积以内。<br /><span style='color: var(--el-color-warning)'>注意：Base64 编码会使上传体积增加约 33%，建议设置略低于 API 的实际限制。</span>",
         keywords: "transcription video size limit 视频 大小 阈值 限制",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.video.enableCompression,
+        ...when(needs.transcribe, needs.videoCompression),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2086,9 +2269,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.maxFps",
         hint: "限制视频的最大帧率。较低的帧率（如 5 FPS）可显著减小体积且通常不影响 AI 理解。",
         keywords: "transcription video fps frame rate 视频 帧率",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.video.enableCompression,
+        ...when(needs.transcribe, needs.videoCompression),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2105,9 +2286,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.maxResolution",
         hint: "限制视频的最大短边尺寸（如 720p）。超过此尺寸的视频将被等比缩放。",
         keywords: "transcription video resolution size 视频 分辨率 尺寸",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.video.enableCompression,
+        ...when(needs.transcribe, needs.videoCompression),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2118,9 +2297,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.enableGpu",
         hint: "使用 NVIDIA GPU (h264_nvenc) 加速压缩，需硬件支持。",
         keywords: "transcription video gpu hardware acceleration 硬件加速",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.video.enableCompression,
+        ...when(needs.transcribe, needs.videoCompression),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
       {
@@ -2131,9 +2308,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.video.autoAdjustResolution",
         hint: "当目标体积过小时，自动降低分辨率以保持画质清晰度。",
         keywords: "transcription video auto resolution 自动 分辨率",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.video.enableCompression,
+        ...when(needs.transcribe, needs.videoCompression),
         groupCollapsible: { name: "videoConfig", title: "视频转写配置" },
       },
 
@@ -2150,7 +2325,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.mode",
         hint: "LLM 模式适合文档理解、总结和结构化提取；OCR 模式适合扫描版 PDF、双栏排版或大体积文档的纯文字提取。",
         keywords: "transcription document mode llm ocr 文档 转写 模式",
-        visible: (settings) => settings.transcription.enabled,
+        ...when(needs.transcribe),
         defaultValue: DEFAULT_SETTINGS.transcription.document.mode,
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
@@ -2189,9 +2364,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.ocrEngineType",
         hint: "OCR 模式会复用智能 OCR 的对应引擎配置。",
         keywords: "transcription document ocr engine 文档 引擎",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode === "ocr",
+        ...when(needs.transcribe, needs.docOcr),
         defaultValue: DEFAULT_SETTINGS.transcription.document.ocrEngineType,
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
@@ -2227,10 +2400,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.ocrPluginExtensionId",
         hint: "指定聊天转写使用的 OCR 插件扩展；留空则使用智能 OCR 中配置的插件引擎。",
         keywords: "transcription document ocr plugin extension 插件 扩展",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode === "ocr" &&
-          settings.transcription.document.ocrEngineType === "plugin",
+        ...when(needs.transcribe, needs.docOcr, needs.docPlugin),
         defaultValue:
           DEFAULT_SETTINGS.transcription.document.ocrPluginExtensionId,
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
@@ -2253,13 +2423,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.ocrPluginModelProfile",
         hint: "选择插件暴露的模型档位；留空则使用插件默认值。",
         keywords: "transcription document ocr plugin model profile 插件 模型",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode === "ocr" &&
-          settings.transcription.document.ocrEngineType === "plugin" &&
-          !!settings.transcription.document.ocrPluginExtensionId &&
-          (getSelectedDocumentOcrExtension(settings)?.modelProfiles.length ??
-            0) > 0,
+        ...when(
+          needs.transcribe,
+          needs.docOcr,
+          needs.docPlugin,
+          needs.docExtension,
+          needs.docProfiles
+        ),
         defaultValue:
           DEFAULT_SETTINGS.transcription.document.ocrPluginModelProfile,
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
@@ -2282,13 +2452,13 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.ocrPluginLanguage",
         hint: "选择插件暴露的识别语言；留空则使用插件默认值。",
         keywords: "transcription document ocr plugin language 插件 语言",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode === "ocr" &&
-          settings.transcription.document.ocrEngineType === "plugin" &&
-          !!settings.transcription.document.ocrPluginExtensionId &&
-          (getSelectedDocumentOcrExtension(settings)?.languages.length ?? 0) >
-            0,
+        ...when(
+          needs.transcribe,
+          needs.docOcr,
+          needs.docPlugin,
+          needs.docExtension,
+          needs.docLanguages
+        ),
         defaultValue: DEFAULT_SETTINGS.transcription.document.ocrPluginLanguage,
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
@@ -2302,9 +2472,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         defaultValue: DEFAULT_SETTINGS.transcription.document.ocrBatchSize,
         hint: "控制每次提交给 OCR 引擎的图片页数。较小的值可以避免本地引擎过载和内存溢出，并能更及时地响应取消操作。",
         keywords: "transcription document ocr batch size 分批 大小 页数",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode === "ocr",
+        ...when(needs.transcribe, needs.docOcr),
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
       {
@@ -2317,9 +2485,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.modelIdentifier",
         hint: "专门用于文档（PDF/Word等）转写的模型。留空则使用上述兜底模型。",
         keywords: "transcription document model 文档 转写 模型",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode !== "ocr",
+        ...when(needs.transcribe, needs.docVlm),
         defaultValue: "",
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
@@ -2335,9 +2501,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.customPrompt",
         hint: "用于指导模型如何解析和转录文档内容。<br />支持占位符：<code>{filename}</code> - 附件的原始文件名。",
         keywords: "transcription document prompt 文档 提示词 filename 文件名",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode !== "ocr",
+        ...when(needs.transcribe, needs.docVlm),
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
       {
@@ -2349,9 +2513,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.temperature",
         hint: "较低的温度会产生更确定性的转写结果",
         keywords: "transcription document temperature 文档 转写 温度",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode !== "ocr",
+        ...when(needs.transcribe, needs.docVlm),
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
       {
@@ -2369,9 +2531,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "transcription.document.maxTokens",
         hint: "文档转写结果的最大 token 数",
         keywords: "transcription document max tokens 文档 转写 上限",
-        visible: (settings) =>
-          settings.transcription.enabled &&
-          settings.transcription.document.mode !== "ocr",
+        ...when(needs.transcribe, needs.docVlm),
         groupCollapsible: { name: "documentConfig", title: "文档转写配置" },
       },
     ],
@@ -2404,7 +2564,7 @@ export const settingsConfig: SettingsSection<ChatSettings>[] = [
         modelPath: "contextOptimization.htmlToMdLastMessages",
         hint: "设置保持原始 HTML 的最近消息数量。例如设为 5，则最近 5 条消息保持原样，更早的消息如果包含 HTML 将被转换。设为 0 则转换所有包含 HTML 的历史消息。",
         keywords: "optimization html markdown threshold 优化 转换 阈值",
-        visible: (settings) => settings.contextOptimization.convertHtmlToMd,
+        ...when(needs.convert),
       },
       {
         id: "regexBindingMode",

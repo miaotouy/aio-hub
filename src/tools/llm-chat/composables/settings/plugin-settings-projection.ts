@@ -69,6 +69,28 @@ export function createPluginSettingsSections(
                   : {}),
                 ...(visibleWhen
                   ? {
+                      prerequisites: () => {
+                        const target = contribution.sections
+                          .flatMap((section) => section.items)
+                          .find(
+                            (control) => control.modelPath === visibleWhen.path
+                          );
+                        if (!target) return [];
+                        const expected = visibleWhen.equals;
+                        const hint =
+                          typeof expected === "boolean"
+                            ? (expected ? "开启" : "关闭") +
+                              "「" +
+                              target.label +
+                              "」"
+                            : "将「" +
+                              target.label +
+                              "」设为 " +
+                              (target.options?.find(
+                                (option) => option.value === expected
+                              )?.label ?? String(expected));
+                        return [{ id: prefix + target.id, hint }];
+                      },
                       visible: (settings: unknown) =>
                         isEqual(
                           get(

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import { computed, markRaw, ref } from "vue";
@@ -165,13 +166,11 @@ const isMethodAutoApproveEnabled = (toolId: string, methodName: string) => {
   return config.value.autoApproveMethods?.[key] === true;
 };
 
-const toggleMethod = (toolId: string, methodName: string) => {
+const setMethods = (toolId: string, names: string[], enabled: boolean) => {
   if (!currentAgent.value) return;
   ensureConfig();
-  const key = `${toolId}_${methodName}`;
-  const currentValue = isMethodEnabled(toolId, methodName);
-  currentAgent.value.toolCallConfig!.methodToggles![key] = !currentValue;
-  agentStore.persistAgent(currentAgent.value);
+  const toggles = (currentAgent.value.toolCallConfig!.methodToggles ??= {});
+  for (const name of names) toggles[toolId + "_" + name] = enabled;
 };
 
 const toggleMethodAutoApprove = (toolId: string, methodName: string) => {
@@ -370,7 +369,16 @@ const effectiveIsVcp = computed(() => {
 
           <!-- 方法列表（展开时显示） -->
           <transition name="el-zoom-in-top">
-            <div v-if="expandedToolId === tool.toolId" class="methods-submenu">
+            <MethodToggleGroup
+              v-if="expandedToolId === tool.toolId"
+              :key="currentAgentId ?? ''"
+              class="methods-submenu"
+              :methods="tool.methods"
+              :enabled-count="getEnabledMethodsCount(tool.toolId).enabled"
+              :is-enabled="(name) => isMethodEnabled(tool.toolId, name)"
+              @set="(names, enabled) => setMethods(tool.toolId, names, enabled)"
+              @commit="currentAgent && agentStore.persistAgent(currentAgent)"
+            >
               <div
                 v-for="method in tool.methods"
                 :key="method.name"
@@ -421,19 +429,23 @@ const effectiveIsVcp = computed(() => {
                     placement="top"
                     :show-after="800"
                   >
-                    <div
+                    <button
+                      type="button"
+                      role="switch"
+                      :aria-label="method.displayName || method.name"
+                      :aria-checked="isMethodEnabled(tool.toolId, method.name)"
                       class="icon-toggle icon-toggle--power icon-toggle--small"
                       :class="{
                         active: isMethodEnabled(tool.toolId, method.name),
                       }"
-                      @click="toggleMethod(tool.toolId, method.name)"
+                      :data-method-toggle="method.name"
                     >
                       <Power :size="12" class="toggle-icon" />
-                    </div>
+                    </button>
                   </el-tooltip>
                 </div>
               </div>
-            </div>
+            </MethodToggleGroup>
           </transition>
         </div>
       </div>

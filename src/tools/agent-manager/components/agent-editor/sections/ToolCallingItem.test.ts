@@ -92,7 +92,20 @@ it("previews only enabled methods with the production declaration format and exp
       wrapper.findComponent(NativeToolDeclarations).props("declarations")[0]
         .function.description
     ).toContain('read({"path":"demo.txt"})');
-    form.toolCallConfig.methodToggles.preview_write = true;
+    const actions = wrapper.findAll(".method-batch button");
+    await actions[1].trigger("click");
+    expect(form.toolCallConfig.methodToggles).toEqual({
+      preview_write: false,
+      preview_read: false,
+    });
+    expect(form.toolCallConfig.toolToggles.preview).toBe(true);
+    expect(form.toolCallConfig.autoApproveMethods).toEqual({});
+    await wrapper.get('[role="switch"][aria-label="read"]').trigger("click");
+    expect(form.toolCallConfig.methodToggles).toEqual({
+      preview_write: false,
+      preview_read: true,
+    });
+    await actions[0].trigger("click");
     await vi.waitFor(() =>
       expect(
         wrapper.findComponent(NativeToolDeclarations).props("declarations")

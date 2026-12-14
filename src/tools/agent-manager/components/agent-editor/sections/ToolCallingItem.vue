@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
 import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
@@ -202,11 +203,11 @@ const isMethodAutoApproveEnabled = (methodName: string) => {
   return editForm.toolCallConfig.autoApproveMethods[key] === true;
 };
 
-const toggleMethod = (methodName: string) => {
+const setMethods = (names: string[], enabled: boolean) => {
   ensureConfig();
-  const key = `${props.tool.toolId}_${methodName}`;
-  const currentValue = isMethodEnabled(methodName);
-  editForm.toolCallConfig.methodToggles[key] = !currentValue;
+  for (const name of names)
+    editForm.toolCallConfig.methodToggles[props.tool.toolId + "_" + name] =
+      enabled;
 };
 
 const toggleMethodAutoApprove = (methodName: string) => {
@@ -597,8 +598,13 @@ const pasteToolSettings = async () => {
         />
 
         <!-- 方法管理列表 -->
-        <div class="methods-management-section">
-          <div class="section-label">方法管理</div>
+        <MethodToggleGroup
+          class="methods-management-section"
+          :methods="tool.methods"
+          :enabled-count="enabledMethodsCount.enabled"
+          :is-enabled="isMethodEnabled"
+          @set="setMethods"
+        >
           <div class="methods-list">
             <div
               v-for="method in tool.methods"
@@ -733,13 +739,17 @@ const pasteToolSettings = async () => {
                     placement="top"
                     :show-after="500"
                   >
-                    <div
+                    <button
+                      type="button"
+                      role="switch"
+                      :aria-label="method.displayName || method.name"
+                      :aria-checked="isMethodEnabled(method.name)"
                       class="icon-toggle icon-toggle--power icon-toggle--small"
                       :class="{ active: isMethodEnabled(method.name) }"
-                      @click="toggleMethod(method.name)"
+                      :data-method-toggle="method.name"
                     >
                       <Power :size="14" class="toggle-icon" />
-                    </div>
+                    </button>
                   </el-tooltip>
                 </div>
               </div>
@@ -818,7 +828,7 @@ const pasteToolSettings = async () => {
               </el-collapse-transition>
             </div>
           </div>
-        </div>
+        </MethodToggleGroup>
 
         <el-divider style="margin: 12px 0" />
 

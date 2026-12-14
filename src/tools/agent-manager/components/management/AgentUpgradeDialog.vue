@@ -495,6 +495,9 @@ const previewInfo = computed(() => {
               <template v-if="Object.keys(parsedAssets).length > 0">
                 {{ Object.keys(parsedAssets).length }} 个文件
               </template>
+              <template v-else-if="previewInfo.assetCount">
+                {{ previewInfo.assetCount }} 项引用（仅配置）
+              </template>
               <template v-else-if="previewInfo.hasIcon"> 仅外部引用 </template>
               <template v-else>无</template>
             </span>

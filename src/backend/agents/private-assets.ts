@@ -27,6 +27,7 @@ import {
   type AgentAssetRemoval,
 } from "../../shared/runtime/agent-assets";
 import type { JsonValue } from "../../shared/runtime/tools";
+import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
 import { isAgentId } from "../../shared/agents/identity";
 import { agentExportName } from "../../shared/runtime/agent-exports";
 import {
@@ -382,6 +383,55 @@ export class AgentPrivateAssets {
         );
       }
     );
+  }
+
+  /** Resolve only the target's own files. An earlier upgrade may have left a foreign batch prefix. */
+  private async localAssetFile(id: string, value?: string) {
+    if (typeof value !== "string") return;
+    const relative = value.replace(/\\/g, "/");
+    if (!relative.startsWith("assets/")) return;
+    const uploaded = relative.replace(
+      /^(?:assets\/import-[^/]+\/)+(?=assets\/)/,
+      ""
+    );
+    for (const candidate of new Set([relative, uploaded])) {
+      const info = await optionalStat(await this.target(id, candidate, true));
+      if (info?.isFile()) return { path: candidate, size: info.size };
+    }
+  }
+
+  /** Keep imported metadata, but bind unbundled resources to the target's saved files. */
+  async relinkImportedAssets(
+    current: ChatAgent,
+    incoming: AgentAsset[] | undefined,
+    restored: AgentAssetRestoreResult,
+    signal: AbortSignal
+  ) {
+    if (!Array.isArray(incoming) || !Array.isArray(current.assets)) return;
+    const published = new Set(restored.changes.map(({ slot }) => slot));
+    const byId = new Map(current.assets.map((asset) => [asset.id, asset]));
+    for (const [index, asset] of incoming.entries()) {
+      signal.throwIfAborted();
+      if (!asset?.id || published.has(`assets.${index}.path`)) continue;
+      const local = byId.get(asset.id);
+      if (
+        !local ||
+        local.filename !== asset.filename ||
+        local.type !== asset.type
+      )
+        continue;
+      const file = await this.localAssetFile(current.id, local.path);
+      if (!file) continue;
+      asset.path = file.path;
+      asset.size = file.size;
+      if (published.has(`assets.${index}.thumbnailPath`)) continue;
+      const thumbnail = await this.localAssetFile(
+        current.id,
+        local.thumbnailPath
+      );
+      if (thumbnail) asset.thumbnailPath = thumbnail.path;
+      else delete asset.thumbnailPath;
+    }
   }
 
   async restoreBytes(

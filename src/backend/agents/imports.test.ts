@@ -12,7 +12,14 @@ import {
   type AgentImportEntry,
   type AgentImportResult,
 } from "../../shared/runtime/agent-imports";
-import { AGENT_ASSET_INPUT_DIRECTORY } from "../../shared/runtime/agent-assets";
+import {
+  AGENT_COPY_TOOL,
+  type AgentCopyResult,
+} from "../../shared/runtime/agent-copies";
+import {
+  AGENT_ASSET_INPUT_DIRECTORY,
+  AGENT_ASSET_TOOL,
+} from "../../shared/runtime/agent-assets";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import * as transfer from "../file-operator/transfer";
 let root: string, runtime: BackgroundRuntimeServices;
@@ -333,6 +340,119 @@ it.each(["merge", "overwrite"] as const)(
     expect(wb.content.entries["0"].content).toBe("{{char}} {{user}}");
   }
 );
+it.each(["merge", "overwrite"] as const)(
+  "keeps local files readable after %s of a copy with another installation's config",
+  async (mode) => {
+    const asset = {
+      id: "smile",
+      filename: "笑.png",
+      type: "image",
+      path: "assets/笑.png",
+      thumbnailPath: "assets/.thumbnails/笑.jpg",
+    };
+    const original = await run(
+      await input(
+        [
+          entry({
+            config: { ...config(), assets: [asset] },
+            files: [asset.path, asset.thumbnailPath].map((path, i) => ({
+              path,
+              offset: i * pixel.length,
+              size: pixel.length,
+            })),
+          }),
+        ],
+        Buffer.concat([pixel, pixel])
+      )
+    );
+    const copy = await client().submit({
+      toolId: AGENT_COPY_TOOL,
+      method: "copy",
+      operationId: crypto.randomUUID(),
+      args: { id: result(original).saved[0].id, expectedRevision: 1 },
+    });
+    const target = (await client().waitForTask(copy.id))
+      .result as unknown as AgentCopyResult;
+    const task = await run(
+      await input([
+        entry({
+          mode,
+          target: { id: target.id, revision: target.revision },
+          config: {
+            ...config(),
+            assets: [
+              {
+                ...asset,
+                description: "新描述",
+                group: "faces",
+                path: "assets/import-other/" + asset.path,
+                thumbnailPath: "assets/import-other/" + asset.thumbnailPath,
+              },
+            ],
+          },
+        }),
+      ])
+    );
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    const saved = (await runtime.backend!.agents.get(target.id))!.assets![0];
+    expect(saved).toMatchObject({ description: "新描述", group: "faces" });
+    for (const relative of [saved.path, saved.thumbnailPath!]) {
+      const file = await client().query<string>(AGENT_ASSET_TOOL, "path", {
+        agentId: target.id,
+        path: relative,
+      });
+      expect(file).toContain(target.id);
+      expect(await fs.readFile(file)).toEqual(pixel);
+    }
+  }
+);
+it("repairs earlier YAML paths while honoring replacement files from the same import", async () => {
+  const assets = ["歪头", "大哭"].map((id) => ({
+    id,
+    filename: id + ".png",
+    type: "image",
+    path: `assets/import-other/assets/${id}.png`,
+    thumbnailPath: `assets/import-other/assets/.thumbnails/${id}.jpg`,
+  }));
+  const current = await savedAgent({ assets });
+  const dir = path.join(root, "agent-manager/agents", current.id);
+  await fs.mkdir(path.join(dir, "assets/.thumbnails"), { recursive: true });
+  for (const asset of assets) {
+    await fs.writeFile(path.join(dir, "assets", asset.filename), pixel);
+    await fs.writeFile(
+      path.join(dir, "assets/.thumbnails", asset.id + ".jpg"),
+      pixel
+    );
+  }
+  const task = await run(
+    await input(
+      [
+        entry({
+          mode: "update",
+          target: { id: current.id, revision: current.repositoryRevision! },
+          config: { ...config(), assets },
+          files: [assets[1].path, assets[1].thumbnailPath].map((path, i) => ({
+            path,
+            offset: i * 3,
+            size: 3,
+          })),
+        }),
+      ],
+      Buffer.from("newpic")
+    )
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const [local, replaced] = (await runtime.backend!.agents.get(current.id))!
+    .assets!;
+  expect(local).toMatchObject({
+    path: "assets/歪头.png",
+    thumbnailPath: "assets/.thumbnails/歪头.jpg",
+  });
+  expect(await fs.readFile(path.join(dir, replaced.path), "utf8")).toBe("new");
+  expect(
+    await fs.readFile(path.join(dir, replaced.thumbnailPath!), "utf8")
+  ).toBe("pic");
+});
 it("rejects stale target versions before publication and preserves saved data", async () => {
   const current = await savedAgent();
   await runtime.backend!.agents.save({

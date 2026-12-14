@@ -335,6 +335,13 @@ export class AgentImports {
             plan.config,
             restored.changes
           );
+          if (current)
+            await this.assets.relinkImportedAssets(
+              current,
+              config.assets,
+              restored,
+              context.signal
+            );
           context.signal.throwIfAborted();
           const books = plan.books.length
             ? await this.worldbooks!.importMany(randomUUID(), plan.books)

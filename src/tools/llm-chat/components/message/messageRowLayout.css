@@ -537,10 +537,19 @@
   box-sizing: border-box;
   margin-inline-start: auto;
 }
-.mode-card .group-footer-row {
+/* 卡片的组尾统计和操作栏仍可并排换行，让操作栏以整个末段为吸附范围。 */
+.mode-card .compact-frame:has(> .group-footer-row > .group-toolbar) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
+}
+.mode-card .compact-frame:has(> .group-footer-row > .group-toolbar)
+  > :is(.compact-header, .segment-content) {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.mode-card .group-footer-row:has(> .group-toolbar) {
+  display: contents;
 }
 .mode-card .group-footer-row > .group-toolbar {
   margin-inline-start: auto;
@@ -560,7 +569,12 @@
 .message-body:hover > .menubar-wrapper::before {
   pointer-events: auto;
 }
+/* 组尾宿主有实际高度，换行后仍能整栏吸底；空白区域透传给正文。 */
 .group-toolbar {
+  position: sticky;
+  bottom: calc(8px - var(--message-list-bottom-space, 0px));
+  z-index: 10;
+  pointer-events: none;
   min-width: 0;
   box-sizing: border-box;
 }

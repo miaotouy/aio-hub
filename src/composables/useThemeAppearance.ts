@@ -449,6 +449,16 @@ function _updateCssVariables(settings: AppearanceSettings) {
           finalBgVar,
           `rgba(${finalRgb.r}, ${finalRgb.g}, ${finalRgb.b}, ${opacityValue})`
         );
+        if (element === "card" || element === "container") {
+          const alpha = Math.max(
+            Number(opacityValue),
+            settings.floatingMinOpacity ?? 0.85
+          );
+          root.style.setProperty(
+            "--floating-" + element + "-bg",
+            `rgba(${finalRgb.r}, ${finalRgb.g}, ${finalRgb.b}, ${alpha})`
+          );
+        }
         // 额外提供一个不透明/高浓度的背景变量，用于分离窗口中需要隔绝背景干扰的场景（如气泡）
         root.style.setProperty(
           `${finalBgVar}-solid`,
@@ -594,6 +604,8 @@ function _updateCssVariables(settings: AppearanceSettings) {
     root.style.removeProperty("--vscode-editor-background");
     root.style.removeProperty("--vscode-editorGutter-background");
     root.style.removeProperty("--container-bg");
+    root.style.removeProperty("--floating-card-bg");
+    root.style.removeProperty("--floating-container-bg");
     root.style.removeProperty("--code-block-bg");
     root.style.setProperty("--sidebar-opacity", "1");
     root.style.setProperty("--content-opacity", "1");

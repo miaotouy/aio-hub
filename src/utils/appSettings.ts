@@ -122,13 +122,14 @@ export interface AppearanceSettings {
   borderWidth?: number; // 边线宽度 (px)
   codeBlockOpacity?: number; // 代码块背景不透明度
 
+  floatingMinOpacity?: number; // 弹窗、气泡和抽屉底色的最低不透明度
   // --- 分层透明度微调 ---
   layerOpacityOffsets?: {
     // 各层级相对于基础值的偏移量
     sidebar?: number; // 侧边栏透明度偏移 (-0.2 ~ 0.2)
     content?: number; // 内容区透明度偏移
     card?: number; // 卡片透明度偏移
-    overlay?: number; // 弹窗透明度偏移
+    overlay?: number; // 容器透明度偏移
   };
 
   // --- 窗口层特效 (OS级) ---
@@ -251,6 +252,7 @@ export const defaultAppearanceSettings: AppearanceSettings = {
   // UI 特效
   enableUiEffects: false, // 默认关闭
   enableUiBlur: true,
+  floatingMinOpacity: 0.85,
   uiBaseOpacity: 0.75, // 稍微不透明一点，保证可读性
   detachedUiBaseOpacity: 0.95, // 分离窗口更不透明，适合独立悬浮效果
   uiBlurIntensity: 15, // 15px 模糊
@@ -264,7 +266,7 @@ export const defaultAppearanceSettings: AppearanceSettings = {
     sidebar: 0.1, // 侧边栏略厚一些
     content: 0, // 内容区使用基准值
     card: 0.05, // 卡片略厚
-    overlay: 0.15, // 弹窗最不透明
+    overlay: 0.15, // 容器略厚一些
   },
 
   // 窗口特效

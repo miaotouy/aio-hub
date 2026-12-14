@@ -13,6 +13,8 @@
 
   --bg-color: #efefef;
   --bg-color-rgb: 239, 239, 239;
+  --floating-card-bg: var(--card-bg);
+  --floating-container-bg: var(--container-bg);
   --container-bg: #f3f3f3;
   --container-bg-rgb: 243, 243, 243;
   --text-color: #333;
@@ -100,7 +102,7 @@
   /* Element Plus 兼容变量 - 映射到我们的主题变量 */
   --el-bg-color: var(--bg-color);
   --el-bg-color-page: var(--bg-color);
-  --el-bg-color-overlay: var(--container-bg);
+  --el-bg-color-overlay: var(--floating-container-bg);
   --el-text-color-primary: var(--text-color);
   --el-text-color-regular: var(--text-color);
   --el-text-color-secondary: var(--text-color-light);
@@ -161,7 +163,7 @@ html.dark {
   /* Element Plus 兼容变量 - 映射到我们的主题变量 */
   --el-bg-color: var(--bg-color);
   --el-bg-color-page: var(--bg-color);
-  --el-bg-color-overlay: var(--container-bg);
+  --el-bg-color-overlay: var(--floating-container-bg);
   --el-text-color-primary: var(--text-color);
   --el-text-color-regular: var(--text-color);
   --el-text-color-secondary: var(--text-color-light);

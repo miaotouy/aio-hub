@@ -200,6 +200,7 @@ html.dark {
 
 为了让自定义组件能够正确响应外观系统的设置，开发时应遵循 `src/styles/theme-appearance.css` 中定义的规范：
 
+- **浮层底色**: 弹窗和抽屉使用 `--floating-card-bg`，提示气泡与箭头使用 `--floating-container-bg`。两者沿用各自的主题混色和分层偏移，再应用「界面质感 → 浮层最低不透明度」（默认 85%，设为 0% 时跟随原层）。遮罩单独控制。
 - **容器背景**: 按用途使用 `--card-bg`、`--input-bg`、`--sidebar-bg`、`--container-bg`，让表面跟随外观透明度和颜色叠加。
 - **图标底色、选中和悬停染色**: 使用 `color-mix(in srgb, var(--el-color-primary) 12%, transparent)`；已有主题 RGB 通道的场景也可使用 `rgba(var(--el-color-primary-rgb), 0.12)`。语义状态色沿用同样的透明混合方式。`--el-color-*-light-*` 只调整颜色明暗，直接铺作装饰背景会形成实色块；主题变量的选择需同时考虑颜色和透明度。主操作按钮、颜色样本等需要实色的内容按其用途保留。
 - **模糊**: 常规毛玻璃组件使用 `backdrop-filter: blur(var(--ui-blur));`；聊天消息背景使用专用的 `--chat-message-bg-blur`，以响应消息模糊系数。

@@ -358,7 +358,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
 
 /* 样式模式 */
 .dialog-styled {
-  background-color: var(--card-bg);
+  background-color: var(--floating-card-bg);
   border-radius: 8px;
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.2);
   border: var(--border-width) solid var(--border-color);

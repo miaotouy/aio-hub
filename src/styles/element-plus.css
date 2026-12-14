@@ -488,59 +488,59 @@
 /* Element Plus Tooltip 主题适配 - 亮色模式 */
 /* 使用 .el-popper 选择器覆盖 Element Plus 默认样式 */
 .el-popper.is-dark {
-  background-color: var(--container-bg);
+  background-color: var(--floating-container-bg);
   color: var(--text-color);
   border: var(--border-width) solid var(--border-color);
 }
 
 .el-popper.is-dark > .el-popper__arrow::before {
-  background: var(--container-bg);
+  background: var(--floating-container-bg);
   border: var(--border-width) solid var(--border-color);
 }
 
 .el-popper.is-light {
-  background-color: var(--container-bg);
+  background-color: var(--floating-container-bg);
   color: var(--text-color);
   border: var(--border-width) solid var(--border-color);
 }
 
 .el-popper.is-light > .el-popper__arrow::before {
-  background: var(--container-bg);
+  background: var(--floating-container-bg);
   border: var(--border-width) solid var(--border-color);
 }
 
 /* 箭头方向颜色 - dark 模式 */
 .el-popper.is-dark[data-popper-placement^="top"] .el-popper__arrow::before {
-  border-top-color: var(--container-bg);
+  border-top-color: var(--floating-container-bg);
 }
 
 .el-popper.is-dark[data-popper-placement^="bottom"] .el-popper__arrow::before {
-  border-bottom-color: var(--container-bg);
+  border-bottom-color: var(--floating-container-bg);
 }
 
 .el-popper.is-dark[data-popper-placement^="left"] .el-popper__arrow::before {
-  border-left-color: var(--container-bg);
+  border-left-color: var(--floating-container-bg);
 }
 
 .el-popper.is-dark[data-popper-placement^="right"] .el-popper__arrow::before {
-  border-right-color: var(--container-bg);
+  border-right-color: var(--floating-container-bg);
 }
 
 /* 箭头方向颜色 - light 模式 */
 .el-popper.is-light[data-popper-placement^="top"] .el-popper__arrow::before {
-  border-top-color: var(--container-bg);
+  border-top-color: var(--floating-container-bg);
 }
 
 .el-popper.is-light[data-popper-placement^="bottom"] .el-popper__arrow::before {
-  border-bottom-color: var(--container-bg);
+  border-bottom-color: var(--floating-container-bg);
 }
 
 .el-popper.is-light[data-popper-placement^="left"] .el-popper__arrow::before {
-  border-left-color: var(--container-bg);
+  border-left-color: var(--floating-container-bg);
 }
 
 .el-popper.is-light[data-popper-placement^="right"] .el-popper__arrow::before {
-  border-right-color: var(--container-bg);
+  border-right-color: var(--floating-container-bg);
 }
 
 /* ========================================================================== */
@@ -559,7 +559,7 @@
 .el-notification,
 .el-dialog,
 .el-drawer {
-  background-color: var(--card-bg);
+  background-color: var(--floating-card-bg);
   backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;

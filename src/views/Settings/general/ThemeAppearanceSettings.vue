@@ -338,6 +338,24 @@
               />
             </el-form-item>
 
+            <el-form-item
+              :label="
+                '浮层最低不透明度 · ' +
+                Math.round(floatingMinOpacity * 100) +
+                '%'
+              "
+            >
+              <el-slider
+                v-model="floatingMinOpacity"
+                :min="0"
+                :max="1"
+                :step="0.05"
+                :format-tooltip="(v: number) => Math.round(v * 100) + '%'"
+              />
+              <p class="form-item-description">
+                弹窗、提示气泡和抽屉的底色至少保持此浓度。设为 0% 时跟随界面。
+              </p>
+            </el-form-item>
             <el-form-item label="分离窗口不透明度">
               <el-slider
                 v-model="detachedUiBaseOpacity"
@@ -1065,6 +1083,11 @@ const uiBaseOpacity = computed({
     updateAppearanceSetting({ uiBaseOpacity: val }, { debounceUi: true }),
 });
 
+const floatingMinOpacity = computed({
+  get: () => appearanceSettings.value.floatingMinOpacity ?? 0.85,
+  set: (val: number) =>
+    updateAppearanceSetting({ floatingMinOpacity: val }, { debounceUi: true }),
+});
 const detachedUiBaseOpacity = computed({
   get: () => appearanceSettings.value.detachedUiBaseOpacity ?? 0.7,
   set: (val) =>

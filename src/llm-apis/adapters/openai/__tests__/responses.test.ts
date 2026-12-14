@@ -144,6 +144,41 @@ describe("OpenAI Adapter - Responses", () => {
     }
   );
 
+  it("projects a whole text suffix in order and attributes both preset messages", async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValue(
+      new Response(JSON.stringify({ status: "completed", output: [] }))
+    );
+    const observe = vi.fn();
+    await callOpenAiResponsesApi(mockProfile, {
+      profileId: mockProfile.id,
+      modelId: "gpt-6.2-sol",
+      transportObserver: { onRequest: observe },
+      messages: [
+        { role: "system", content: "fixed", sourceKeys: ["identity"] },
+        { role: "user", content: "question", sourceKeys: ["q"] },
+        {
+          role: "system",
+          content: "first",
+          turnScopedSystem: true,
+          sourceKeys: ["clock"],
+        },
+        {
+          role: "system",
+          content: [{ type: "text", text: "second" }],
+          turnScopedSystem: true,
+          sourceKeys: ["status"],
+        },
+      ],
+    });
+    const wire = observe.mock.calls[0][0].request;
+    expect(wire.body.value.instructions).toBe("first\n\nsecond");
+    expect(wire.sourceMap).toEqual({
+      messages: [["identity"], ["q"]],
+      system: ["clock", "status"],
+      complete: true,
+    });
+  });
+
   it.each([64, 1024 * 1024])(
     "preserves the image MIME type for a %i-character reference image",
     async (length) => {

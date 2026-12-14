@@ -14,7 +14,7 @@
 
 import {
   nativeChatProfile,
-  hasTrailingTurnSystem,
+  trailingTurnSystemCount,
 } from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
@@ -149,13 +149,15 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     extensions.tools = [buildImageGenerationTool(options, mediaOptions)];
   }
 
-  // Custom instructions own the field. Keep the memory at its original input position then.
+  // Custom instructions own the field; keep the preset messages in input then.
   if (
     extensions.instructions === undefined &&
-    extraBody?.instructions === undefined &&
-    hasTrailingTurnSystem(options)
-  )
-    messages[messages.length - 1].turnScopedSystem = true;
+    extraBody?.instructions === undefined
+  ) {
+    const count = trailingTurnSystemCount(options);
+    for (const message of messages.slice(messages.length - count))
+      message.turnScopedSystem = true;
+  }
 
   const compatibleReasoningModel =
     options.thinkingConfigType === "effort" ||

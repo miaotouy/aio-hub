@@ -35,21 +35,24 @@ export function nativeChatProfile(
   };
 }
 
-/** Project only the explicit tail. Never move an anchor past a later message or media block. */
-export function hasTrailingTurnSystem(options: LlmRequestOptions) {
+/** Only a contiguous text suffix immediately after input can move to a native turn field. */
+export function trailingTurnSystemCount(options: LlmRequestOptions): number {
   const messages = options.messages;
-  if (options.vcpRequest || !messages || messages.length < 2) return;
-  const last = messages[messages.length - 1];
-  const previous = messages[messages.length - 2];
-  if (
-    last.role !== "system" ||
-    !last.turnScopedSystem ||
-    (previous.role !== "user" && previous.role !== "tool")
-  )
-    return;
-  if (typeof last.content === "string") return !!last.content.trim();
-  return (
-    last.content.every((part) => part.type === "text") &&
-    last.content.some((part) => part.type === "text" && part.text.trim())
-  );
+  if (options.vcpRequest || !messages) return 0;
+  let start = messages.length;
+  while (start > 0) {
+    const { role, turnScopedSystem, content } = messages[start - 1];
+    if (role !== "system" || !turnScopedSystem) break;
+    const textOnly =
+      typeof content === "string"
+        ? !!content.trim()
+        : content.every((part) => part.type === "text") &&
+          content.some((part) => part.type === "text" && part.text.trim());
+    if (!textOnly) return 0;
+    start--;
+  }
+  const previous = messages[start - 1]?.role;
+  return previous === "user" || previous === "tool"
+    ? messages.length - start
+    : 0;
 }

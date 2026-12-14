@@ -14,7 +14,7 @@
 
 import {
   nativeChatProfile,
-  hasTrailingTurnSystem,
+  trailingTurnSystemCount,
 } from "../native-chat-profile";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
@@ -89,19 +89,38 @@ export function toAnthropicCoreRequest(
   const messages = (options.messages ?? []).map(toCoreMessage);
   // These Messages models accept a text system message immediately after a user turn.
   // AIO rebuilds each request; clear_at would require retaining the cleared blocks verbatim.
+  const count = trailingTurnSystemCount(options);
   if (
-    hasTrailingTurnSystem(options) &&
+    count &&
     /(?:^|[./])claude-(?:(?:fable|mythos)-5(?:-[12])?|opus-(?:4-8|5(?:-5)?)|(?:sonnet|haiku)-5-5)(?:[-@:]\d{8})?$/i.test(
       options.modelId
     )
   ) {
-    const previous = messages[messages.length - 2];
+    const previous = messages[messages.length - count - 1];
     const hasToolResult =
       previous.role === "tool" ||
       (Array.isArray(previous.content) &&
         previous.content.some((part) => part.type === "tool_result"));
-    if (!hasToolResult || !/claude-(?:sonnet|haiku)-5-5/i.test(options.modelId))
-      messages[messages.length - 1].turnScopedSystem = true;
+    if (
+      !hasToolResult ||
+      !/claude-(?:sonnet|haiku)-5-5/i.test(options.modelId)
+    ) {
+      const tail = messages.splice(-count);
+      messages.push({
+        role: "system",
+        turnScopedSystem: true,
+        sourceKeys: tail.flatMap((message) => message.sourceKeys ?? []),
+        content: tail
+          .map(({ content }) =>
+            typeof content === "string"
+              ? content
+              : content
+                  .map((part) => (part.type === "text" ? part.text : ""))
+                  .join("\n")
+          )
+          .join("\n\n"),
+      });
+    }
   }
   return {
     model: options.modelId,

@@ -214,6 +214,12 @@ describe("Anthropic Adapter - Chat", () => {
           turnScopedSystem: true,
           sourceKeys: ["memory"],
         },
+        {
+          role: "system",
+          content: "clock",
+          turnScopedSystem: true,
+          sourceKeys: ["clock"],
+        },
       ],
     });
     const body = JSON.parse((fetchWithTimeout as any).mock.calls[1][1].body);
@@ -222,10 +228,10 @@ describe("Anthropic Adapter - Chat", () => {
       { role: "user", content: "first" },
       { role: "assistant", content: blocks },
       { role: "user", content: "next" },
-      { role: "system", content: "memory" },
+      { role: "system", content: "memory\n\nclock" },
     ]);
     expect(observe.mock.calls[0][0].request.sourceMap).toEqual({
-      messages: [["first"], ["reply"], ["next"], ["memory"]],
+      messages: [["first"], ["reply"], ["next"], ["memory", "clock"]],
       system: ["fixed"],
       complete: true,
     });

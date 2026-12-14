@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { defineAsyncComponent, h } from "vue";
+import { defineAsyncComponent, h, reactive, watch } from "vue";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { ElSkeleton } from "element-plus";
 import { createModuleLogger } from "@/utils/logger";
@@ -28,6 +28,11 @@ const props = defineProps<{
   isRefreshingSessionIndex?: boolean;
 }>();
 const { leftSidebarActiveTab: activeTab } = useLlmChatUiState();
+// 首次切换时再加载另一栏，之后保留各自的搜索和滚动位置。
+const visitedTabs = reactive(new Set([activeTab.value]));
+watch(activeTab, (tab) => {
+  visitedTabs.add(tab);
+});
 
 // 简单的加载占位组件
 const SidebarLoading = {
@@ -79,10 +84,14 @@ defineOptions({ inheritAttrs: false });
     </div>
     <div class="sidebar-content">
       <SessionsSidebar
+        v-if="visitedTabs.has('sessions')"
         v-show="activeTab === 'sessions'"
         v-bind="{ ...props, ...$attrs }"
       />
-      <AgentsSidebar v-show="activeTab === 'agents'" />
+      <AgentsSidebar
+        v-if="visitedTabs.has('agents')"
+        v-show="activeTab === 'agents'"
+      />
     </div>
   </div>
 </template>

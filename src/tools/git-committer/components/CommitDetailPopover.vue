@@ -16,6 +16,7 @@
 
 <template>
   <el-popover
+    :persistent="false"
     :width="360"
     trigger="hover"
     placement="left-start"
@@ -168,8 +169,7 @@ const loadDetail = async () => {
   isLoading.value = false;
 };
 
-const copyHash = () =>
-  copyTextToClipboard(props.commit.hash, "已复制提交哈希");
+const copyHash = () => copyTextToClipboard(props.commit.hash, "已复制提交哈希");
 
 const openRemote = async () => {
   const info = remoteInfo.value;

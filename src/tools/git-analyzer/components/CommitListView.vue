@@ -52,6 +52,7 @@
               </span>
               <!-- 分支数 > 2 时使用 popover 显示完整列表 -->
               <el-popover
+                :persistent="false"
                 v-else-if="commit.branches && commit.branches.length > 2"
                 placement="top"
                 :show-arrow="false"
@@ -94,6 +95,7 @@
                 </div>
               </el-popover>
               <el-popover
+                :persistent="false"
                 v-if="commit.tags && commit.tags.length > 0"
                 placement="top"
                 :show-after="300"
@@ -118,6 +120,7 @@
               </el-popover>
               <span class="commit-author">{{ commit.author }}</span>
               <el-dropdown
+                :persistent="false"
                 trigger="click"
                 @click.stop
                 class="commit-menu-dropdown"

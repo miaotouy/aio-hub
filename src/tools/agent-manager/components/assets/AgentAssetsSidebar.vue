@@ -118,6 +118,7 @@ const selectGroup = (group: string) => {
         }}</span>
         <span class="count">{{ groupCounts[group.id] || 0 }}</span>
         <el-dropdown
+          :persistent="false"
           trigger="click"
           @command="
             (cmd: string) => {

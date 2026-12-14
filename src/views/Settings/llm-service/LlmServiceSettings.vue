@@ -1210,6 +1210,7 @@ const networkSettingSummary = computed(() => {
     />
 
     <LlmProfileExportDialog
+      v-if="showProfileExportDialog"
       v-model:visible="showProfileExportDialog"
       :profiles="profilesForExport"
       :selected-profile-id="exportSelectedProfileId"
@@ -1226,6 +1227,7 @@ const networkSettingSummary = computed(() => {
 
     <!-- 模型编辑对话框 -->
     <ModelEditDialog
+      v-if="showModelDialog"
       v-model:visible="showModelDialog"
       :model="editingModel"
       :is-editing="isEditingModel"
@@ -1268,6 +1270,7 @@ const networkSettingSummary = computed(() => {
     />
 
     <ModelProbeDialog
+      v-if="showModelProbeDialog"
       v-model="showModelProbeDialog"
       :profile="editForm"
       :initial-model-id="modelProbeInitialId"

@@ -259,6 +259,7 @@ const {
                   />
                 </el-tooltip>
                 <el-dropdown
+                  :persistent="false"
                   trigger="click"
                   @command="
                     (action: AgentManagementAction) =>

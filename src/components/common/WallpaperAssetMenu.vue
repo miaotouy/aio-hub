@@ -31,6 +31,7 @@ async function run(action: "set" | "add") {
     :show-after="500"
   >
     <el-dropdown
+      :persistent="false"
       trigger="click"
       @visible-change="menuOpen = $event"
       @click.stop

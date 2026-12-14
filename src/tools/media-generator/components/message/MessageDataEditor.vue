@@ -105,7 +105,8 @@ watch(
         handleClose();
       }
     }
-  }
+  },
+  { immediate: true }
 );
 
 const handleSave = async () => {
@@ -154,9 +155,9 @@ const handleSave = async () => {
   }
 };
 
-const handleClose = () => {
+function handleClose() {
   emit("update:modelValue", false);
-};
+}
 </script>
 
 <style scoped>

@@ -1430,8 +1430,14 @@ reportMessageCharacterCount(() => props.message, charCount);
             type="primary"
             text
             @click="sortingFiles = false"
-          >退出排序</el-button>
-          <el-dropdown v-else trigger="click" placement="top-end">
+            >退出排序</el-button
+          >
+          <el-dropdown
+            :persistent="false"
+            v-else
+            trigger="click"
+            placement="top-end"
+          >
             <div class="edit-attachments-badge" title="批量附件操作">
               <span class="edit-attachment-count"
                 >{{ attachmentManager.count.value }} 个附件</span
@@ -1815,6 +1821,7 @@ reportMessageCharacterCount(() => props.message, charCount);
     </div>
     <!-- 文档预览对话框 -->
     <BaseDialog
+      v-if="documentPreviewVisible"
       v-model="documentPreviewVisible"
       :title="previewingAsset?.name || '文档预览'"
       width="80%"

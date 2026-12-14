@@ -80,6 +80,7 @@ function runFileAction(action: "download" | "open-directory") {
 
 <template>
   <el-dropdown
+    :persistent="false"
     ref="menu"
     trigger="click"
     placement="bottom-end"

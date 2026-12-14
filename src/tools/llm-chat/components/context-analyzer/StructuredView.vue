@@ -433,7 +433,7 @@
         </div>
       </template>
       <el-collapse-transition>
-        <div v-show="worldbookExpanded" class="worldbook-list">
+        <div v-if="worldbookExpanded" class="worldbook-list">
           <div
             v-for="entry in contextData.worldbookEntries"
             :key="entry.uid"
@@ -484,10 +484,7 @@
               </div>
             </div>
             <el-collapse-transition>
-              <div
-                v-show="expandedEntries.has(entry.uid)"
-                class="entry-details"
-              >
+              <div v-if="expandedEntries.has(entry.uid)" class="entry-details">
                 <!-- 关键词信息 -->
                 <div class="worldbook-keywords">
                   <div v-if="entry.keys.length > 0" class="keyword-group">
@@ -834,6 +831,7 @@
             <template #original="{ sourceId }">
               <el-popover
                 v-for="att in sourceAttachments(msg, sourceId)"
+                :persistent="false"
                 :key="att.id"
                 trigger="click"
                 width="auto"

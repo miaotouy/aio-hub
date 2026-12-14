@@ -17,9 +17,9 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, watch, onUnmounted } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
-import { listen } from "@/platform/native/events";
+import { useAttachmentAsset } from "../composables/features/useAttachmentAsset";
 import {
   ElTooltip,
   ElDropdown,
@@ -40,10 +40,7 @@ import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
-import {
-  useAssetManager,
-  assetManagerEngine,
-} from "@/composables/useAssetManager";
+import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatSettings } from "../composables/settings/useChatSettings";
@@ -98,7 +95,7 @@ const { show: showImage } = useImageViewer();
 const { previewVideo } = useVideoViewer();
 const { previewPlaylist: previewAudioPlaylist } = useAudioViewer();
 const transcriptionViewer = useTranscriptionViewer();
-const { saveAssetThumbnail } = useAssetManager();
+const { saveAssetThumbnail } = assetManagerEngine;
 const {
   tasks,
   getTranscriptionStatus,
@@ -111,51 +108,6 @@ const {
 
 const chatInputManager = useChatInputManager();
 const { settings } = useChatSettings();
-
-const internalAsset = ref<Asset>(props.asset);
-
-let unlistenAssetUpdated: (() => void) | null = null;
-
-onMounted(async () => {
-  unlistenAssetUpdated = await listen<Asset>("asset-updated", (event) => {
-    const updatedAsset = event.payload;
-    if (updatedAsset.id === internalAsset.value.id) {
-      logger.debug("收到全局资产更新事件，同步本地状态", {
-        assetId: updatedAsset.id,
-      });
-      internalAsset.value = updatedAsset;
-    }
-  });
-});
-
-watch(
-  () => props.asset,
-  async (newAsset, oldAsset) => {
-    // 1. 如果 ID 变了，必须去后端取最新的，因为 metadata 肯定不通用
-    if (newAsset.id !== oldAsset?.id) {
-      const latestAsset = await assetManagerEngine.getAssetById(newAsset.id);
-      if (latestAsset) {
-        internalAsset.value = latestAsset;
-      } else {
-        logger.debug("无法立即获取资产信息 (可能是新资产)，临时使用 props", {
-          assetId: newAsset.id,
-        });
-        internalAsset.value = newAsset;
-      }
-      return;
-    }
-
-    // 2. 如果 ID 没变，但 newAsset 对象引用变了（说明父组件同步了新对象）
-    if (newAsset !== internalAsset.value) {
-      // 只要新对象含有转写路径，或者旧对象没有而新对象有（即状态升级），就同步
-      const newPath = newAsset.metadata?.derived?.transcription?.path;
-      if (newPath || (newAsset.metadata && !internalAsset.value.metadata)) {
-        internalAsset.value = newAsset;
-      }
-    }
-  },
-  { immediate: true, deep: false }
-);
 
 const assetUrl = ref<string>("");
 const isLoadingUrl = ref(true);
@@ -226,6 +178,10 @@ const isAssetTranscribable = (asset: Asset) => {
 };
 
 const isTranscribable = computed(() => isAssetTranscribable(props.asset));
+const internalAsset = useAttachmentAsset(
+  () => props.asset,
+  () => props.showTranscription && isTranscribable.value
+);
 
 const hasMultipleTranscribableAssets = computed(() => {
   if (!props.allAssets || props.allAssets.length <= 1) return false;
@@ -664,14 +620,12 @@ onUnmounted(() => {
   if (assetUrl.value && assetUrl.value.startsWith("blob:")) {
     URL.revokeObjectURL(assetUrl.value);
   }
-  if (unlistenAssetUpdated) {
-    unlistenAssetUpdated();
-  }
 });
 </script>
 
 <template>
   <el-dropdown
+    :persistent="false"
     trigger="contextmenu"
     class="attachment-card-dropdown"
     placement="bottom-start"
@@ -902,6 +856,7 @@ onUnmounted(() => {
           <div
             v-if="
               !isBarLayout &&
+              isTranscribable &&
               showTranscription &&
               (transcriptionStatus === 'processing' ||
                 transcriptionStatus === 'pending')
@@ -974,6 +929,7 @@ onUnmounted(() => {
 
       <!-- 文档预览对话框 -->
       <BaseDialog
+        v-if="showDocumentPreview"
         v-model="showDocumentPreview"
         :title="asset.name"
         width="80vw"
@@ -982,7 +938,6 @@ onUnmounted(() => {
         :close-on-backdrop-click="true"
       >
         <DocumentViewer
-          v-if="showDocumentPreview"
           :file-path="previewFilePath"
           :file-name="asset.name"
           :file-type-hint="asset.mimeType"

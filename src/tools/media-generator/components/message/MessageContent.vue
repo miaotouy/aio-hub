@@ -33,7 +33,7 @@ import type { MediaMessage } from "../../types";
 import { isAudioOutputTaskType } from "../../types";
 import type { Asset } from "@/types/asset-management";
 import { useMediaGenStore } from "../../stores/mediaGenStore";
-import { useAssetManager } from "@/composables/useAssetManager";
+import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 import { useAttachmentManager } from "../../composables/useAttachmentManager";
@@ -65,7 +65,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useMediaGenStore();
-const { getAssetUrl } = useAssetManager();
+const { getAssetUrl } = assetManagerEngine;
 const imageViewer = useImageViewer();
 const attachmentManager = useAttachmentManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();

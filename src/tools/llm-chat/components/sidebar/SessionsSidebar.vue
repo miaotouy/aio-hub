@@ -367,7 +367,12 @@ const handleBatchManagerSwitch = (sessionId: string) => {
 
       <div class="header-actions">
         <div class="action-left">
-          <el-popover trigger="click" width="320" popper-class="filter-popover">
+          <el-popover
+            :persistent="false"
+            trigger="click"
+            width="320"
+            popper-class="filter-popover"
+          >
             <template #reference>
               <div>
                 <el-tooltip
@@ -595,9 +600,13 @@ const handleBatchManagerSwitch = (sessionId: string) => {
       @session-updated="emit('session-updated')"
     />
 
-    <FavoriteManagerDialog v-model="favoriteManagerVisible" />
+    <FavoriteManagerDialog
+      v-if="favoriteManagerVisible"
+      v-model="favoriteManagerVisible"
+    />
 
     <BatchManagerDialog
+      v-if="batchManagerVisible"
       v-model="batchManagerVisible"
       @switch="handleBatchManagerSwitch"
     />

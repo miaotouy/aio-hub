@@ -429,10 +429,7 @@ const closeDialog = () => {
                   </el-button>
                 </div>
                 <transition name="group-collapse">
-                  <div
-                    v-show="isGroupExpanded(groupName)"
-                    class="group-content"
-                  >
+                  <div v-if="isGroupExpanded(groupName)" class="group-content">
                     <div
                       v-for="model in groupModels"
                       :key="model.id"

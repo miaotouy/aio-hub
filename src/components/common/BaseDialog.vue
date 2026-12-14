@@ -15,9 +15,12 @@
 -->
 
 <template>
-  <Teleport to="body" :disabled="!props.appendToBody">
+  <Teleport
+    v-if="props.destroyOnClose ? props.modelValue : hasOpened"
+    to="body"
+    :disabled="!props.appendToBody"
+  >
     <div
-      v-if="props.destroyOnClose ? props.modelValue : hasOpened"
       v-show="isVisible"
       class="base-dialog-backdrop"
       :style="backdropStyles"
@@ -47,6 +50,7 @@
         ]"
         :style="dialogStyles"
         @click.stop
+        @keydown="handleKeyDown"
       >
         <!-- 头部区域 -->
         <div
@@ -108,15 +112,7 @@
 </template>
 
 <script setup lang="ts">
-import {
-  ref,
-  watch,
-  onMounted,
-  onBeforeUnmount,
-  useSlots,
-  computed,
-  nextTick,
-} from "vue";
+import { ref, watch, useSlots, computed, nextTick } from "vue";
 import { usePageActivity } from "@/composables/usePageActivity";
 import { useOverlayFocus } from "@/composables/useOverlayFocus";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
@@ -308,23 +304,13 @@ const handleKeyDown = (event: KeyboardEvent) => {
     event.key === "Escape" &&
     !event.defaultPrevented &&
     props.showCloseButton &&
-    isTopmost() &&
-    event.target instanceof Node &&
-    dialogRef.value?.contains(event.target)
+    isTopmost()
   ) {
     event.preventDefault();
     event.stopPropagation();
     handleClose();
   }
 };
-
-onMounted(() => {
-  document.addEventListener("keydown", handleKeyDown);
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener("keydown", handleKeyDown);
-});
 </script>
 
 <style scoped>

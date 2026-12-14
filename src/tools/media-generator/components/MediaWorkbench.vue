@@ -50,6 +50,7 @@ useMediaGenParameterSync();
 const taskManager = useMediaTaskManager();
 const { buildTask, executeGeneration, abortAll, activeTaskCount } =
   useMediaGenerationManager();
+const sessionMenuVisible = ref(false);
 const stopAllLabel = computed(() => `停止全部 (${activeTaskCount.value})`);
 
 // 工作区模式：session (会话模式) | quick (快速单次模式)
@@ -390,6 +391,7 @@ watch(
               </el-tooltip>
 
               <el-popover
+                v-model:visible="sessionMenuVisible"
                 placement="bottom-end"
                 :width="360"
                 trigger="click"
@@ -408,7 +410,7 @@ watch(
                     <el-icon><MessagesSquare /></el-icon>
                   </el-button>
                 </template>
-                <SessionManager />
+                <SessionManager :visible="sessionMenuVisible" />
               </el-popover>
             </div>
           </template>

@@ -233,6 +233,7 @@ const getTypeText = (type: string) => {
 
 <template>
   <el-drawer
+    destroy-on-close
     v-model="visible"
     direction="rtl"
     size="360px"

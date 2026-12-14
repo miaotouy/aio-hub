@@ -22,10 +22,11 @@ import type { AgentManagementAction } from "@/tools/agent-manager/composables/us
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
+import type { MatchDetail } from "../../composables/chat/useLlmSearch";
 import {
-  useLlmSearch,
-  type MatchDetail,
-} from "../../composables/chat/useLlmSearch";
+  getFieldLabel,
+  formatMatchContext,
+} from "../../composables/chat/searchPresentation";
 
 const props = defineProps<{
   agent: ChatAgent;
@@ -51,8 +52,6 @@ const clickMenuRef = ref<any>(null);
 const avatarSrc = computed(() => {
   return resolveAgentAvatarPath(props.agent);
 });
-
-const { getFieldLabel, formatMatchContext } = useLlmSearch();
 
 const handleVisibleChange = (visible: boolean, source: "context" | "click") => {
   isMenuOpen.value = visible;
@@ -132,6 +131,7 @@ const filteredMatches = computed(() => {
 
     <!-- 操作菜单（支持右键） -->
     <el-dropdown
+      :persistent="false"
       v-if="showActions"
       ref="contextMenuRef"
       trigger="contextmenu"
@@ -150,6 +150,7 @@ const filteredMatches = computed(() => {
     <!-- 三点按钮菜单（支持点击） -->
     <div class="agent-actions" @click.stop>
       <el-dropdown
+        :persistent="false"
         v-if="showActions"
         ref="clickMenuRef"
         trigger="click"

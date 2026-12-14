@@ -16,6 +16,7 @@
 
 <template>
   <el-drawer
+    destroy-on-close
     v-model="pageVisible"
     title="分片详情"
     size="520px"

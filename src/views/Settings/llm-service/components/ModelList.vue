@@ -456,7 +456,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
 
           <!-- 分组内容 -->
           <transition name="group-collapse">
-            <div v-show="isGroupExpanded(group.name)" class="group-content">
+            <div v-if="isGroupExpanded(group.name)" class="group-content">
               <div
                 v-for="item in group.models"
                 :key="item.model.id"
@@ -558,6 +558,7 @@ const isChatRouteUnresolved = (model: LlmModelInfo): boolean => {
 
                       <!-- 更多能力折叠 -->
                       <el-popover
+                        :persistent="false"
                         v-if="
                           getEnabledCapabilities(item.model).length >
                           MAX_VISIBLE_CAPS

@@ -44,7 +44,7 @@ import {
 import type { MediaTask } from "../types";
 import { isAudioOutputTaskType } from "../types";
 import type { Asset } from "@/types/asset-management";
-import { useAssetManager } from "@/composables/useAssetManager";
+import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
@@ -75,7 +75,7 @@ const {
   convertToAssetProtocol,
   ensureAudioWaveform,
   getAssetById,
-} = useAssetManager();
+} = assetManagerEngine;
 const imageViewer = useImageViewer();
 const store = useMediaGenStore();
 

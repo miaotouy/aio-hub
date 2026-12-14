@@ -85,7 +85,6 @@ import {
 const loadProfileManager = () =>
   import("@/tools/user-profile-manager/components/UserProfileManagerDialog.vue");
 
-
 // 接收可选的标题和图标 prop（用于分离窗口）
 const props = defineProps<{
   sharedBackground?: boolean;
@@ -565,6 +564,7 @@ watch(
 
     <!-- 侧边栏抽屉 -->
     <el-drawer
+      destroy-on-close
       v-model="drawerVisible"
       direction="ltr"
       :with-header="false"
@@ -621,6 +621,7 @@ watch(
         >
           <!-- 下拉菜单模式 -->
           <el-dropdown
+            :persistent="false"
             v-if="settings.sidebarMode === 'dropdown'"
             ref="dropdownRef"
             trigger="click"
@@ -791,6 +792,7 @@ watch(
 
         <!-- 下载管理入口（仅主窗口显示） -->
         <el-popover
+          :persistent="false"
           v-if="
             isMainWindow && settings?.download?.showDownloadButtonInTitleBar
           "
@@ -813,6 +815,7 @@ watch(
 
         <!-- 后台任务活动胶囊（仅主窗口显示，无活动任务时完全隐藏） -->
         <el-popover
+          :persistent="false"
           v-if="isMainWindow && activeTaskCount > 0"
           placement="bottom-end"
           :width="320"

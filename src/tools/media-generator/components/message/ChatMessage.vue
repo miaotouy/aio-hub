@@ -213,8 +213,16 @@ defineExpose({
     </div>
 
     <!-- 弹窗组件 -->
-    <MessageDataEditor v-model="isRawEditing" :message-id="message.id" />
-    <ExportBranchDialog v-model="isExporting" :message-id="message.id" />
+    <MessageDataEditor
+      v-if="isRawEditing"
+      v-model="isRawEditing"
+      :message-id="message.id"
+    />
+    <ExportBranchDialog
+      v-if="isExporting"
+      v-model="isExporting"
+      :message-id="message.id"
+    />
   </div>
 </template>
 

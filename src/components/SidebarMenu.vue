@@ -250,6 +250,7 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
               @mousedown.left="handleDragStart($event, tool)"
             >
               <el-dropdown
+                :persistent="false"
                 trigger="contextmenu"
                 placement="bottom-start"
                 style="width: 100%; height: 100%"

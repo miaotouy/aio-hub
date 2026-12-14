@@ -41,7 +41,7 @@ import {
 } from "@element-plus/icons-vue";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import type { MatchDetail } from "../../composables/chat/useLlmSearch";
-import { useLlmSearch } from "../../composables/chat/useLlmSearch";
+import { formatMatchContext } from "../../composables/chat/searchPresentation";
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { formatRelativeTime } from "@/utils/time";
@@ -113,7 +113,6 @@ const handleContextMenu = async (event: MouseEvent | KeyboardEvent) => {
 };
 
 const agentStore = useAgentStore();
-const { formatMatchContext } = useLlmSearch();
 
 const displayAgent = computed(() => {
   const id = props.session.subAgent?.agentId ?? props.session.displayAgentId;
@@ -261,6 +260,7 @@ const handleToggleFavorite = () => {
           formatRelativeTime(sessionListTime(session), now)
         }}</span>
         <el-dropdown
+          :persistent="false"
           ref="menuRef"
           :virtual-ref="menuReference"
           :show-arrow="false"

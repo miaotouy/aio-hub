@@ -293,6 +293,7 @@ defineExpose({
       <div class="compression-header">
         <div class="header-left">
           <el-dropdown
+            :persistent="false"
             trigger="click"
             :disabled="props.screenshotMode || isSessionReadOnly"
             @command="handleRoleChange"

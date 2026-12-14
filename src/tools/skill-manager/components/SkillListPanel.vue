@@ -75,7 +75,7 @@
               @change="toggleBundle(group.id)"
               @click.stop
             />
-            <el-dropdown trigger="click" @click.stop>
+            <el-dropdown :persistent="false" trigger="click" @click.stop>
               <component :is="MoreVertical" :size="14" class="more-btn" />
               <template #dropdown>
                 <el-dropdown-menu>
@@ -100,7 +100,7 @@
         <!-- 技能列表项 -->
         <el-collapse-transition>
           <div
-            v-show="group.type === 'standalone' || !isCollapsed(group.id)"
+            v-if="group.type === 'standalone' || !isCollapsed(group.id)"
             class="group-items"
           >
             <div

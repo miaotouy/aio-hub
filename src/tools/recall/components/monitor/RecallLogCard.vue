@@ -138,6 +138,7 @@ const toggleExpand = () => {
     </el-collapse-transition>
 
     <JsonDetailDrawer
+      v-if="showJson"
       v-model="showJson"
       :data="message"
       :title="`日志详情 - ${message.title}`"

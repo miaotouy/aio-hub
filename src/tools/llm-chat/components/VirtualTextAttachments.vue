@@ -340,6 +340,7 @@ defineExpose({ openNew: () => open() });
     </ElDropdown>
   </section>
   <BaseDialog
+    v-if="visible"
     :model-value="visible"
     :title="editing ? '编辑文本附件' : '文本附件'"
     width="min(880px, 94vw)"
@@ -405,9 +406,9 @@ defineExpose({ openNew: () => open() });
         </div>
       </div>
       <RichCodeEditor
+        v-if="editing || viewMode === 'source'"
         ref="editorRef"
         v-show="viewMode === 'source'"
-        v-if="visible"
         v-model="working.text"
         language="plaintext"
         editor-type="codemirror"
@@ -416,7 +417,7 @@ defineExpose({ openNew: () => open() });
         @mousedown="focusSourceBackground"
       />
       <div
-        v-if="visible && viewMode === 'preview'"
+        v-if="viewMode === 'preview'"
         class="text-attachment-rendered-preview"
         role="region"
         aria-label="文本附件预览"

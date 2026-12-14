@@ -1190,7 +1190,7 @@ defineExpose({
                   </button>
                 </div>
                 <div
-                  v-show="!isArgsCollapsed(tc.requestId)"
+                  v-if="!isArgsCollapsed(tc.requestId)"
                   class="args-content-wrapper"
                 >
                   <div class="args-list">
@@ -1240,7 +1240,7 @@ defineExpose({
               </button>
             </div>
             <div
-              v-show="!isArgsCollapsed(toolCalls[0].requestId)"
+              v-if="!isArgsCollapsed(toolCalls[0].requestId)"
               class="args-content-wrapper"
             >
               <div class="args-list">
@@ -1632,6 +1632,7 @@ defineExpose({
 
   <!-- 预览弹窗 -->
   <BaseDialog
+    v-if="previewDialogVisible"
     v-model="previewDialogVisible"
     :title="`预览渲染：${previewDialogLabel}`"
     width="90%"

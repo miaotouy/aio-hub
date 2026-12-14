@@ -226,3 +226,17 @@ export function useAgentMediaTasks() {
   const { start: _start, stop: _stop, ...api } = state;
   return api;
 }
+
+/** 任务页和未打开任务页时的运行角标共用同一合并规则。 */
+export function useMediaTaskOverview(localTasks: () => MediaTask[]) {
+  const agentTasks = useAgentMediaTasks();
+  const allTasks = computed(() => [
+    ...new Map(
+      [...localTasks(), ...agentTasks.tasks.value].map((task) => [
+        task.id,
+        task,
+      ])
+    ).values(),
+  ]);
+  return { agentTasks, allTasks };
+}

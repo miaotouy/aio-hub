@@ -106,7 +106,13 @@
   </div>
 
   <!-- 弹窗预览 -->
-  <BaseDialog v-model="showDialog" title="HTML 预览" width="90%" height="85vh">
+  <BaseDialog
+    v-if="showDialog"
+    v-model="showDialog"
+    title="HTML 预览"
+    width="90%"
+    height="85vh"
+  >
     <HtmlInteractiveViewer :content="processedHtmlContent" :immediate="true" />
   </BaseDialog>
 </template>

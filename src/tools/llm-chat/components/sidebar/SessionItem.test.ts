@@ -12,9 +12,6 @@ vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
 vi.mock("@/tools/agent-manager/utils/agentAssetUtils", () => ({
   resolveAgentAvatarPath: () => "",
 }));
-vi.mock("../../composables/chat/useLlmSearch", () => ({
-  useLlmSearch: () => ({ formatMatchContext: () => [] }),
-}));
 vi.mock("@/components/common/Avatar.vue", () => ({
   default: { template: "<span />" },
 }));

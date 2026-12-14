@@ -533,6 +533,7 @@ const handleSave = async (
           <template v-if="mode === 'edit'">
             <el-popover
               v-model:visible="agentListVisible"
+              :persistent="false"
               placement="top-start"
               :width="300"
               trigger="click"

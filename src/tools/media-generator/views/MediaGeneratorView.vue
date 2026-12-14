@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { useMediaTaskOverview } from "../composables/useAgentMediaTasks";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
   LayoutDashboard,
@@ -32,7 +33,10 @@ import MediaGallery from "../components/MediaGallery.vue";
 
 const store = useMediaGenStore();
 const activeTab = ref("workbench");
-const runningTaskCount = ref(0);
+const { allTasks } = useMediaTaskOverview(() => store.allTasks);
+const hasRunningTask = computed(() =>
+  allTasks.value.some((task) => task.status === "processing")
+);
 
 onMounted(() => {
   store.init();
@@ -41,7 +45,7 @@ onMounted(() => {
 
 <template>
   <div class="media-generator-container">
-    <el-tabs v-model="activeTab" class="main-tabs" lazy>
+    <el-tabs v-model="activeTab" class="main-tabs">
       <!-- 工作台标签页 -->
       <el-tab-pane name="workbench">
         <template #label>
@@ -54,7 +58,7 @@ onMounted(() => {
       </el-tab-pane>
 
       <!-- 生成结果画廊 -->
-      <el-tab-pane name="gallery">
+      <el-tab-pane name="gallery" lazy>
         <template #label>
           <div class="tab-label">
             <el-icon><ImageIcon /></el-icon>
@@ -65,21 +69,20 @@ onMounted(() => {
       </el-tab-pane>
 
       <!-- 任务列表总览 -->
-      <el-tab-pane name="tasks">
+      <el-tab-pane name="tasks" lazy>
         <template #label>
           <div class="tab-label">
             <el-icon><Activity /></el-icon>
             <span>任务列表</span>
             <el-badge
-              v-if="runningTaskCount > 0"
-              :value="runningTaskCount"
+              v-if="hasRunningTask"
               type="primary"
               is-dot
               class="tab-badge"
             />
           </div>
         </template>
-        <MediaTaskList @running-count="runningTaskCount = $event" />
+        <MediaTaskList />
       </el-tab-pane>
 
       <el-tab-pane name="agent-models" lazy>
@@ -93,7 +96,7 @@ onMounted(() => {
       </el-tab-pane>
 
       <!-- 设置标签页 -->
-      <el-tab-pane name="settings">
+      <el-tab-pane name="settings" lazy>
         <template #label>
           <div class="tab-label">
             <el-icon><Settings /></el-icon>

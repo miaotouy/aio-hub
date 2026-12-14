@@ -21,7 +21,7 @@
     direction="rtl"
     size="480px"
     :lock-scroll="false"
-    :destroy-on-close="false"
+    :destroy-on-close="!showHeaderDialog"
   >
     <div class="settings-drawer-content">
       <!-- 基础配置 -->

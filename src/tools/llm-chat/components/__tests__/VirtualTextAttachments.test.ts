@@ -174,6 +174,10 @@ it.each([{ editable: false }, { busy: true }])(
   "keeps protected messages read only: %j",
   async (props) => {
     await open(props);
+    if (props.editable === false) {
+      await wrapper!.get('input[value="source"]').setValue(true);
+      await flushPromises();
+    }
     expect(wrapper!.get(".cm-content").attributes("contenteditable")).toBe(
       "false"
     );

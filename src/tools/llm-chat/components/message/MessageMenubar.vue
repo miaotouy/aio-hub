@@ -656,6 +656,7 @@ const invoke = (action: ToolbarAction) => {
 
       <!-- 分支选择器 Popover -->
       <el-popover
+        :persistent="false"
         v-model:visible="showBranchPopover"
         placement="top"
         :width="360"

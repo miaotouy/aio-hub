@@ -33,6 +33,7 @@ import { zhCN } from "date-fns/locale";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 
+defineProps<{ visible: boolean }>();
 const store = useMediaGenStore();
 
 // 搜索与筛选
@@ -210,7 +211,7 @@ const toggleSortOrder = () => {
       </div>
     </div>
 
-    <el-scrollbar class="session-scroll-area">
+    <el-scrollbar v-if="visible" class="session-scroll-area">
       <div v-if="filteredSessions.length === 0" class="empty-state">
         <el-empty
           :image-size="60"
@@ -245,6 +246,7 @@ const toggleSortOrder = () => {
 
           <div class="session-actions" @click.stop>
             <el-dropdown
+              :persistent="false"
               trigger="click"
               @command="
                 (cmd: any) => {

@@ -115,7 +115,12 @@ const handleDelete = () => emit("delete");
           </h3>
         </div>
         <div class="header-right">
-          <el-dropdown v-if="healthStatus" trigger="click" @click.stop>
+          <el-dropdown
+            :persistent="false"
+            v-if="healthStatus"
+            trigger="click"
+            @click.stop
+          >
             <el-tag
               :type="healthStatus.type"
               size="small"
@@ -190,7 +195,7 @@ const handleDelete = () => emit("delete");
           </el-button>
         </div>
 
-        <el-dropdown trigger="click">
+        <el-dropdown :persistent="false" trigger="click">
           <div class="more-btn">
             <el-icon><MoreVertical :size="16" /></el-icon>
           </div>
@@ -261,7 +266,7 @@ const handleDelete = () => emit("delete");
             </div>
           </el-tooltip>
 
-          <el-dropdown trigger="click">
+          <el-dropdown :persistent="false" trigger="click">
             <div class="action-icon">
               <el-icon><MoreVertical :size="16" /></el-icon>
             </div>

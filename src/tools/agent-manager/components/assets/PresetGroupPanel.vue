@@ -30,7 +30,7 @@
     </div>
 
     <el-collapse-transition>
-      <div v-show="!isCollapsed" class="groups-container">
+      <div v-if="!isCollapsed" class="groups-container">
         <div v-if="presetGroups.length === 0" class="empty-groups">
           暂无分组，点击"新建组"创建
         </div>
@@ -96,7 +96,7 @@
 
           <!-- 展开内容 -->
           <el-collapse-transition>
-            <div v-show="expandedGroups.has(group.id)" class="group-content">
+            <div v-if="expandedGroups.has(group.id)" class="group-content">
               <!-- 组内消息列表 -->
               <div
                 v-for="msg in getGroupMessages(group.id)"

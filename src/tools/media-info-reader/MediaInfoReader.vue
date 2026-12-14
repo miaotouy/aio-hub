@@ -54,6 +54,7 @@
       >
         <!-- WebUI Tab -->
         <el-tab-pane
+          lazy
           label="WebUI Info"
           name="webui"
           v-if="
@@ -65,6 +66,7 @@
 
         <!-- ComfyUI Tab -->
         <el-tab-pane
+          lazy
           label="ComfyUI Workflow"
           name="comfyui"
           v-if="state.comfyuiWorkflow"
@@ -80,11 +82,21 @@
         </el-tab-pane>
 
         <!-- ST Character Tab -->
-        <el-tab-pane label="ST 可视化" name="st" v-if="state.stCharacterInfo">
+        <el-tab-pane
+          lazy
+          label="ST 可视化"
+          name="st"
+          v-if="state.stCharacterInfo"
+        >
           <StCharacterInfo :st-character-info="state.stCharacterInfo" />
         </el-tab-pane>
 
-        <el-tab-pane label="ST 源码" name="st_raw" v-if="state.stCharacterInfo">
+        <el-tab-pane
+          lazy
+          label="ST 源码"
+          name="st_raw"
+          v-if="state.stCharacterInfo"
+        >
           <div class="full-info-wrapper">
             <div class="section-header full-info-header">
               <span class="label">ST Character JSON</span>
@@ -102,7 +114,7 @@
         </el-tab-pane>
 
         <!-- AIO Bundle Tab -->
-        <el-tab-pane label="AIO 可视化" name="aio" v-if="state.aioInfo">
+        <el-tab-pane lazy label="AIO 可视化" name="aio" v-if="state.aioInfo">
           <AioBundleInfoTab
             :info="state.aioInfo"
             :format="state.aioFormat"
@@ -110,7 +122,7 @@
           />
         </el-tab-pane>
 
-        <el-tab-pane label="AIO 源码" name="aio_raw" v-if="state.aioInfo">
+        <el-tab-pane lazy label="AIO 源码" name="aio_raw" v-if="state.aioInfo">
           <div class="full-info-wrapper">
             <div class="section-header full-info-header">
               <span class="label"
@@ -130,7 +142,7 @@
         </el-tab-pane>
 
         <!-- Full Info Tab -->
-        <el-tab-pane label="完整元数据" name="full">
+        <el-tab-pane lazy label="完整元数据" name="full">
           <div class="full-info-wrapper">
             <div class="section-header full-info-header">
               <span class="label">Full Metadata JSON</span>

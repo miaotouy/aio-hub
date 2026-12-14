@@ -185,6 +185,7 @@ function openDocument(item: RequestMediaPreview) {
     </div>
     <p v-if="documentError" role="alert">{{ documentError }}</p>
     <BaseDialog
+      v-if="documentVisible"
       v-model="documentVisible"
       :title="document?.title"
       width="85%"

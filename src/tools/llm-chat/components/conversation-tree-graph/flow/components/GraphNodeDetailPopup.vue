@@ -404,7 +404,7 @@ const chatMessageProps = computed(() => {
         </template>
       </div>
       <PresetCompositionSourceEditor
-        v-if="!readonly && message && structuredSource"
+        v-if="sourceEditorOpen && !readonly && message && structuredSource"
         v-model:visible="sourceEditorOpen"
         :agent-id="sourceAgentId"
         :message-id="message.id"

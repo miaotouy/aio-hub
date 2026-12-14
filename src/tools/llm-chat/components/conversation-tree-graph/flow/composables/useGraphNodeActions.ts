@@ -241,6 +241,8 @@ export function useGraphNodeActions(
    */
   function closeDetailPopup(): void {
     detailPopupState.value.visible = false;
+    detailPopupState.value.nodeId = null;
+    detailPopupState.value.targetElement = null;
   }
 
   return {

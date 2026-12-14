@@ -53,7 +53,7 @@
                   )
                 "
               />
-              <el-dropdown trigger="click" size="small">
+              <el-dropdown :persistent="false" trigger="click" size="small">
                 <el-button size="small" text :icon="MoreFilled" />
                 <template #dropdown>
                   <el-dropdown-menu>

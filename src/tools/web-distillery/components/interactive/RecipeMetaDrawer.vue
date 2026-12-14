@@ -189,6 +189,7 @@ const handleSaveAsNew = async () => {
 
 <template>
   <el-drawer
+    destroy-on-close
     v-model="pageVisible"
     title="保存配方"
     size="400px"

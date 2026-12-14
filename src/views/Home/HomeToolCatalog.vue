@@ -50,6 +50,7 @@
                 @click="emit('toolClick', tool.path)"
               >
                 <el-dropdown
+                  :persistent="false"
                   v-if="isDetached(tool.path)"
                   class="detached-badge-dropdown"
                   trigger="hover"

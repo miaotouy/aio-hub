@@ -258,6 +258,7 @@ const handleSelectModelAndRegenerate = async () => {
     <el-tooltip content="更多操作" placement="bottom" :show-after="300">
       <div>
         <el-dropdown
+          :persistent="false"
           trigger="click"
           placement="bottom"
           @visible-change="(visible: boolean) => (isMoreMenuOpen = visible)"

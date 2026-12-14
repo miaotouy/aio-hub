@@ -766,6 +766,7 @@ useStateSyncEngine(parametersToSync, {
 
     <!-- 上下文分析对话框 -->
     <ContextAnalyzerDialog
+      v-if="store.contextAnalyzerVisible"
       v-model:visible="store.contextAnalyzerVisible"
       :node-id="store.contextAnalyzerNodeId"
       :session-index="store.currentSession"

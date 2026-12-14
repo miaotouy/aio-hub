@@ -638,7 +638,10 @@ defineExpose({
     />
 
     <!-- 快捷操作管理弹窗 -->
-    <QuickActionManagerDialog v-model:visible="showQuickActionManager" />
+    <QuickActionManagerDialog
+      v-if="showQuickActionManager"
+      v-model:visible="showQuickActionManager"
+    />
 
     <!-- 消息截图分享弹窗 -->
     <ShareScreenshotDialog

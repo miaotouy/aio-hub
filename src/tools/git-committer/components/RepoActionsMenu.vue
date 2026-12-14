@@ -15,7 +15,7 @@
 -->
 
 <template>
-  <el-dropdown trigger="click" @command="handleCommand">
+  <el-dropdown :persistent="false" trigger="click" @command="handleCommand">
     <el-button circle size="small" class="repo-menu-trigger" @click.stop>
       <MoreVertical :size="14" />
     </el-button>

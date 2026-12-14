@@ -63,7 +63,7 @@
             <span class="asset-size">{{ formatFileSize(asset.size) }}</span>
             <!-- 操作按钮 -->
             <div class="asset-actions" @click.stop>
-              <el-dropdown trigger="click">
+              <el-dropdown :persistent="false" trigger="click">
                 <el-button text circle size="small">
                   <el-icon><MoreFilled /></el-icon>
                 </el-button>

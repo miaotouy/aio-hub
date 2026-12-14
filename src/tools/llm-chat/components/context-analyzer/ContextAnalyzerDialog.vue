@@ -41,11 +41,11 @@
             />
           </el-tab-pane>
 
-          <el-tab-pane label="请求预览" name="raw">
+          <el-tab-pane lazy label="请求预览" name="raw">
             <RawRequestView v-if="contextData" :context-data="contextData" />
           </el-tab-pane>
 
-          <el-tab-pane label="内容分析" name="analysis">
+          <el-tab-pane lazy label="内容分析" name="analysis">
             <AnalysisChartView
               v-if="contextData"
               :context-data="contextData"
@@ -53,7 +53,7 @@
             />
           </el-tab-pane>
 
-          <el-tab-pane label="上下文轨迹" name="changes">
+          <el-tab-pane lazy label="上下文轨迹" name="changes">
             <ChangesAndCacheView
               :session-detail="sessionDetail"
               :node-id="nodeId"
@@ -61,11 +61,11 @@
             />
           </el-tab-pane>
 
-          <el-tab-pane label="宏调试" name="macro">
+          <el-tab-pane lazy label="宏调试" name="macro">
             <MacroDebugView v-if="contextData" :context-data="contextData" />
           </el-tab-pane>
 
-          <el-tab-pane label="变量状态" name="variables">
+          <el-tab-pane lazy label="变量状态" name="variables">
             <VariablesView v-if="contextData" :context-data="contextData" />
           </el-tab-pane>
         </el-tabs>

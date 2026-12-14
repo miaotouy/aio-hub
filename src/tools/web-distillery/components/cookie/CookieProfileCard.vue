@@ -109,7 +109,7 @@ function handleExportNetscape() {
         >⚠️</span
       >
       <div class="card-actions" @click.stop>
-        <el-dropdown trigger="click" placement="bottom-end">
+        <el-dropdown :persistent="false" trigger="click" placement="bottom-end">
           <div>
             <el-button
               text

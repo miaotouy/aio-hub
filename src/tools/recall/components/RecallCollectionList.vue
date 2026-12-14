@@ -509,7 +509,11 @@ const formatTokens = (num: number) => {
 
         <!-- 条目操作菜单 -->
         <div class="item-actions" v-if="!isBatchMode" @click.stop>
-          <el-dropdown trigger="click" placement="bottom-end">
+          <el-dropdown
+            :persistent="false"
+            trigger="click"
+            placement="bottom-end"
+          >
             <div class="more-btn">
               <MoreVertical :size="14" />
             </div>

@@ -21,6 +21,7 @@
       :key="contribution.rule.id"
     >
       <el-popover
+        :persistent="false"
         trigger="hover"
         placement="bottom-start"
         width="360"

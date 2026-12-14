@@ -191,7 +191,7 @@
     </div>
     <Transition name="collapse">
       <div
-        v-show="!isCollapsed || props.compact"
+        v-if="!isCollapsed || props.compact"
         class="messages-container"
         :class="{ 'auto-height': isAutoHeight }"
         :style="{ height: containerHeight }"

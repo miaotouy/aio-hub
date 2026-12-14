@@ -272,6 +272,7 @@
           </el-tag>
           <!-- 组标签 - 有组 -->
           <el-dropdown
+            :persistent="false"
             v-if="element.groupId"
             trigger="click"
             @command="(cmd: string) => emit('group-command', element, cmd)"
@@ -297,6 +298,7 @@
           </el-dropdown>
           <!-- 组标签 - 无组且有可用组 -->
           <el-dropdown
+            :persistent="false"
             v-else-if="presetGroups && presetGroups.length > 0"
             trigger="click"
             @command="(cmd: string) => emit('group-command', element, cmd)"

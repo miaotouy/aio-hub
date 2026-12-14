@@ -20,8 +20,7 @@ import { writeImage } from "@/platform/native/clipboard";
 
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
-import { useMediaTaskManager } from "../composables/useMediaTaskManager";
-import { useAgentMediaTasks } from "../composables/useAgentMediaTasks";
+import { useMediaTaskOverview } from "../composables/useAgentMediaTasks";
 import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
 import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
 import { createModuleLogger } from "@/utils/logger";
@@ -44,9 +43,7 @@ import MediaTaskCard from "./MediaTaskCard.vue";
 
 const store = useMediaGenStore();
 const restoreInput = useMediaGenRestoreInput();
-const taskManager = useMediaTaskManager();
-const agentTasks = useAgentMediaTasks();
-const emit = defineEmits<{ "running-count": [count: number] }>();
+const { agentTasks, allTasks } = useMediaTaskOverview(() => store.allTasks);
 const { abortTask } = useMediaGenerationManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();
 const logger = createModuleLogger("media-generator/task-list");
@@ -65,14 +62,6 @@ const filterType = ref<MediaTaskType | "all">("all");
 const filterStatus = ref<MediaTaskStatus | "all">("all");
 const viewMode = ref<"grid" | "list">("grid");
 
-const allTasks = computed(() => [
-  ...new Map(
-    [...taskManager.tasks.value, ...agentTasks.tasks.value].map((task) => [
-      task.id,
-      task,
-    ])
-  ).values(),
-]);
 const stats = computed(() => ({
   total: allTasks.value.length,
   processing: allTasks.value.filter((task) => task.status === "processing")
@@ -82,11 +71,6 @@ const stats = computed(() => ({
     .length,
   error: allTasks.value.filter((task) => task.status === "error").length,
 }));
-watch(
-  () => stats.value.processing,
-  (count) => emit("running-count", count),
-  { immediate: true }
-);
 
 // 过滤后的任务列表，按时间倒序排列
 const filteredTasks = computed(() => {

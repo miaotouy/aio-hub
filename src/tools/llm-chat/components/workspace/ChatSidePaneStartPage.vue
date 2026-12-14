@@ -1,7 +1,12 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import SidebarPortrait from "./SidebarPortrait.vue";
+import { useSidebarPortrait } from "./sidebarPortrait";
+import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { useLlmChatStore } from "../../stores/llmChatStore";
+import type { PortraitState } from "@/shared/chat/types/settings";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { ChevronRight } from "lucide-vue-next";
 import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
@@ -12,6 +17,54 @@ import {
   isActiveTaskState,
 } from "@/tools/sub-agent/components/backgroundTaskPresentation";
 const workspace = useChatWorkspace();
+const { settings } = useChatSettings();
+const chat = useLlmChatStore();
+const state = ref<PortraitState>("idle");
+const { config, src, agent } = useSidebarPortrait(
+  () => settings.value.uiPreferences.sidebarPortraits,
+  state
+);
+const activity = computed<PortraitState>(() => {
+  if (
+    !config.value.images.tool &&
+    !config.value.images.thinking &&
+    !config.value.images.reply &&
+    !config.value.images.error
+  )
+    return "idle";
+  const path = chat.currentActivePath;
+  const leaf = path[path.length - 1];
+  if (leaf?.status === "error") return "error";
+  if (
+    !chat.currentBranchGenerationNodeId &&
+    !chat.currentSessionWaitingApproval
+  )
+    return "idle";
+  if (
+    leaf?.role === "tool" ||
+    chat.currentSessionWaitingApproval ||
+    leaf?.metadata?.toolCallsRequested?.some((call) =>
+      ["pending", "executing", "awaiting_approval"].includes(call.status)
+    )
+  )
+    return "tool";
+  return leaf?.role === "assistant" &&
+    leaf.content.some((part) => part.type === "text" && part.text)
+    ? "reply"
+    : "thinking";
+});
+watch(
+  [activity, () => agent.value?.id, workspace.sessionId],
+  ([next, id, session], [, previous, oldSession], cleanup) => {
+    if (id !== previous || session !== oldSession || next === "error") {
+      state.value = next;
+      return;
+    }
+    const timer = setTimeout(() => (state.value = next), 350);
+    cleanup(() => clearTimeout(timer));
+  },
+  { immediate: true }
+);
 const taskVersion = ref(0);
 onUnmounted(subAgentTasks.subscribe(() => taskVersion.value++));
 const taskList = computed(() => {
@@ -35,70 +88,102 @@ const children = computed(() => {
 </script>
 <template>
   <div class="pane-start">
-    <h3>打开功能</h3>
-    <button
-      class="launcher"
-      type="button"
-      @click="workspace.openPanel('parameters')"
-    >
-      <component :is="chatPanelDefinitions.parameters.icon" :size="19" />
-      <span
-        ><strong>{{ chatPanelDefinitions.parameters.title }}</strong
-        ><small>{{ chatPanelDefinitions.parameters.description }}</small></span
+    <SidebarPortrait
+      v-if="src"
+      :src="src"
+      :config="config"
+      class="pane-portrait"
+      :class="{ above: config.order === 'top' }"
+      :style="{ flexBasis: config.height + '%' }"
+    />
+    <div class="pane-actions">
+      <h3>打开功能</h3>
+      <button
+        class="launcher"
+        type="button"
+        @click="workspace.openPanel('parameters')"
       >
-      <ChevronRight :size="16" />
-    </button>
-    <button
-      class="launcher"
-      type="button"
-      @click="workspace.openPanel('tasks')"
-    >
-      <component :is="chatPanelDefinitions.tasks.icon" :size="19" />
-      <span
-        ><strong>{{ chatPanelDefinitions.tasks.title }}</strong
-        ><small
-          >{{ chatPanelDefinitions.tasks.description
-          }}<template v-if="activeTaskCount > 0">
-            · 进行中 {{ activeTaskCount }}</template
-          ></small
-        ></span
+        <component :is="chatPanelDefinitions.parameters.icon" :size="19" />
+        <span
+          ><strong>{{ chatPanelDefinitions.parameters.title }}</strong
+          ><small>{{
+            chatPanelDefinitions.parameters.description
+          }}</small></span
+        >
+        <ChevronRight :size="16" />
+      </button>
+      <button
+        class="launcher"
+        type="button"
+        @click="workspace.openPanel('tasks')"
       >
-      <ChevronRight :size="16" />
-    </button>
-    <h4>{{ chatPanelDefinitions.companion.title }}</h4>
-    <p v-if="!children.length">当前会话的子任务会显示在这里。</p>
-    <button
-      v-for="task in children"
-      :key="task.childSessionId"
-      class="launcher"
-      type="button"
-      @click="
-        workspace.openPanel('companion', {
-          childSessionId: task.childSessionId,
-          taskId: task.taskId,
-          title: getOriginDisplayName(task.targetAgent),
-        })
-      "
-    >
-      <component :is="chatPanelDefinitions.companion.icon" :size="19" />
-      <span
-        ><strong>{{ getOriginDisplayName(task.targetAgent) }}</strong
-        ><small
-          >{{ getTaskStatePresentation(task.state).label }} ·
-          {{ task.lastOperationSummary }}</small
-        ></span
+        <component :is="chatPanelDefinitions.tasks.icon" :size="19" />
+        <span
+          ><strong>{{ chatPanelDefinitions.tasks.title }}</strong
+          ><small
+            >{{ chatPanelDefinitions.tasks.description
+            }}<template v-if="activeTaskCount > 0">
+              · 进行中 {{ activeTaskCount }}</template
+            ></small
+          ></span
+        >
+        <ChevronRight :size="16" />
+      </button>
+      <h4>{{ chatPanelDefinitions.companion.title }}</h4>
+      <p v-if="!children.length">当前会话的子任务会显示在这里。</p>
+      <button
+        v-for="task in children"
+        :key="task.childSessionId"
+        class="launcher"
+        type="button"
+        @click="
+          workspace.openPanel('companion', {
+            childSessionId: task.childSessionId,
+            taskId: task.taskId,
+            title: getOriginDisplayName(task.targetAgent),
+          })
+        "
       >
-      <ChevronRight :size="16" />
-    </button>
+        <component :is="chatPanelDefinitions.companion.icon" :size="19" />
+        <span
+          ><strong>{{ getOriginDisplayName(task.targetAgent) }}</strong
+          ><small
+            >{{ getTaskStatePresentation(task.state).label }} ·
+            {{ task.lastOperationSummary }}</small
+          ></span
+        >
+        <ChevronRight :size="16" />
+      </button>
+    </div>
   </div>
 </template>
 <style scoped>
 .pane-start {
   height: 100%;
   overflow: auto;
-  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
   box-sizing: border-box;
   color: var(--text-color);
+}
+.pane-actions {
+  flex: none;
+  padding: 24px 16px;
+}
+.pane-portrait {
+  flex: 0 1 auto;
+  order: 1;
+  margin-top: auto;
+}
+.pane-portrait.above {
+  order: -1;
+  margin: 0;
+}
+@container (max-height:345px) {
+  .pane-portrait {
+    display: none;
+  }
 }
 h3 {
   font-size: 16px;

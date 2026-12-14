@@ -114,13 +114,27 @@ export interface BubbleLayoutConfig {
 }
 
 /**
- * 聊天设置接口
+ * 侧栏立绘：图片按分组和标识绑定，尺寸、位移及渐隐以百分比保存。
  */
+export type PortraitState = "idle" | "thinking" | "tool" | "reply" | "error";
+export interface SidebarPortraitSettings {
+  images: Partial<Record<PortraitState, string>>;
+  order: "top" | "bottom";
+  height: number;
+  align: "left" | "center" | "right";
+  vertical: "top" | "center" | "bottom";
+  scale: number;
+  x: number;
+  y: number;
+  opacity: number;
+  fade: number;
+}
 export interface ChatSettings {
   /** 消息正文续写偏好 */
   continuation: import("@/llm-apis/continuation").ContinuationSettings;
   /** UI 偏好设置 */
   uiPreferences: {
+    sidebarPortraits: Record<string, SidebarPortraitSettings>;
     contextUsageDisplay: "number" | "ring";
     /** 输入区操作位置、顺序与快捷操作展示 */
     inputToolbar: import("./input-toolbar").InputToolbarLayout;

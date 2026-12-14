@@ -18,6 +18,7 @@ import { defineAsyncComponent } from "vue";
 import {
   Settings2,
   Paperclip,
+  PanelRight,
   Bot,
   MessageSquareMore,
   Keyboard,
@@ -36,6 +37,7 @@ import { RecallIcon, WorldbookIcon } from "@aiohub/tool-icons";
 import type { SettingsSection } from "./settings-types";
 import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
+import PortraitSettings from "./PortraitSettings.vue";
 import MessageLayoutControl from "./MessageLayoutControl.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
@@ -480,6 +482,21 @@ export const settingsConfig: SettingsSection[] = [
         hint: "控制生成过程中增量保存的频率",
         keywords: "request save interval 自动保存 间隔",
         ...when(needs.save),
+      },
+    ],
+  },
+  {
+    title: "聊天工作区",
+    icon: PanelRight,
+    items: [
+      {
+        id: "sidebarPortraits",
+        label: "侧栏立绘",
+        component: PortraitSettings,
+        modelPath: "uiPreferences.sidebarPortraits",
+        hint: "为当前角色选择图片。思考、执行工具、回复和请求失败时可单独选图，留空沿用默认立绘。",
+        keywords:
+          "工作区 侧栏 立绘 角色 图片 操作区 顺序 位置 大小 对齐 构图 高度 缩放 水平偏移 垂直偏移 不透明度 下缘渐隐",
       },
     ],
   },

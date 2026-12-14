@@ -19,6 +19,9 @@ import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 
 import { ref, computed, inject, defineAsyncComponent } from "vue";
+const NovaDiaryGuide = defineAsyncComponent(
+  () => import("./NovaDiaryGuide.vue")
+);
 const PresetCompositionSourceEditor = defineAsyncComponent(
   () =>
     import("@/tools/agent-manager/components/editors/PresetCompositionSourceEditor.vue")
@@ -353,6 +356,17 @@ defineExpose({
           @save-edit="saveEdit"
           @cancel-edit="cancelEdit"
           @save-to-branch="onSaveToBranch"
+        />
+        <NovaDiaryGuide
+          v-if="
+            isLiveGreeting &&
+            message.metadata?.greetingId === 'nova-arrival' &&
+            !isSessionReadOnly &&
+            !isEditing &&
+            !screenshotMode
+          "
+          :key="message.id"
+          :agent-id="message.metadata.agentId"
         />
       </div>
     </div>

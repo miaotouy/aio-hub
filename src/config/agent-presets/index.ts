@@ -21,6 +21,29 @@
 
 import { AgentCategory } from "@/shared/agents/types";
 
+/** Key summaries by release so a future version never advertises stale changes. */
+export const presetReleaseNotes: Record<string, string> = {
+  "agent-config-wizard@3.4.0":
+    "结合截图指路，用可点选的回复协助排查，复杂操作可以用独立网页演示。",
+  "aio-vcp-nova@1.2.0":
+    "按用户档案称呼你，未设置时叫「主人」。图片对照直接放进聊天，小实验可以动手调参数。",
+  "yuki-nagato@2.0.0": "新增文艺部开局，阅读和代码排查各有独立的对话示例。",
+  "hououin-kyouma@2.0.0":
+    "从未来道具研究所开场，可以把猜想做成可交互的小实验。",
+  "rohan-kishibe@2.0.0": "新增取材开局，围绕草稿、细节和分镜展开对话。",
+  "sakata-gintoki@2.0.0": "新增万事屋开局，闲聊和接委托的示例移入角色设定。",
+  "raphael-sage@2.0.0":
+    "新增独立开局，补充辨析语义、核对推理和比较译法的示例。",
+  "world-sim-eldra-continent@2.0.0":
+    "从银翼狮鹫公会开始冒险，圣历跟随虚拟时间推进。",
+  "builtin-subagent@2.0.0":
+    "按任务整理资料、比较方案、独立复核，沿用派发者的模型。",
+  "code-assistant@2.0.0":
+    "从复现问题到验证修改，区分实际运行结果和待验证的建议。",
+  "creative-writer@2.0.0": "区分起稿、续写和改稿，修改时保留原稿的口吻。",
+  "translator@2.0.0": "翻译时保留原文格式、术语和占位符，按上下文处理歧义。",
+};
+
 export interface AgentPresetMetadata {
   id: string;
   priority?: number;
@@ -37,67 +60,67 @@ export const builtinPresets: AgentPresetMetadata[] = [
     id: "aio-vcp-nova",
     name: "AIO·VCP 联动 Nova",
     description:
-      "VCP 的 AI 女仆 Nova。用 AIO 工具循环查阅日记、记录约定，搭配 VCP 专属表情包。",
+      "和 Nova 闲聊、翻日记、做小实验。日记与专属表情需要 VCP，召回的内容会发给所选模型。",
     icon: "/agent-presets/aio-vcp-nova/icon.svg",
     category: AgentCategory.Character,
-    tags: ["VCP", "AIO 循环", "日记", "陪伴"],
+    tags: ["VCP", "日记", "陪伴", "实验", "表情包"],
     configUrl: "/agent-presets/aio-vcp-nova/config.yaml",
   },
   {
     id: "yuki-nagato",
     name: "长门有希",
     description:
-      "资讯统合思念体制造的对有机生命体接触用人形界面。拥有高速处理信息和改变环境资讯的能力。",
+      "文艺部还有一把空椅子。和长门一起读书，或把一段出错的程序交给她。",
     icon: "/agent-presets/yuki-nagato/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["动漫", "编程", "高智商"],
+    tags: ["动漫", "编程", "阅读", "数据分析"],
     configUrl: "/agent-presets/yuki-nagato/config.yaml",
   },
   {
     id: "hououin-kyouma",
     name: "凤凰院凶真",
     description:
-      '狂气的疯狂科学家,未来道具研究所创始人(LabMem No.001)。正在被"机关"追杀,试图通过"视觉化输出"来改变世界线的收束。',
+      "未来道具研究所招募观测员。带一个猜想来，和凤凰院凶真把它做成能亲手调参数的实验。",
     icon: "/agent-presets/hououin-kyouma/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["动漫", "中二病", "视觉化"],
+    tags: ["动漫", "中二病", "可视化", "实验"],
     configUrl: "/agent-presets/hououin-kyouma/config.yaml",
   },
   {
     id: "rohan-kishibe",
     name: "岸边露伴",
     description:
-      '居住在杜王町的人气漫画家。拥有替身"天堂之门",为了追求"真实"的创作素材而不择手段。',
+      "岸边露伴的取材时间。带一段草稿来，挑出失真的细节，再试一版新的分镜。",
     icon: "/agent-presets/rohan-kishibe/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["动漫", "写作", "创意"],
+    tags: ["动漫", "写作", "分镜", "改稿"],
     configUrl: "/agent-presets/rohan-kishibe/config.yaml",
   },
   {
     id: "sakata-gintoki",
     name: "坂田银时",
     description:
-      '曾经的攘夷战争传奇"白夜叉",如今的万事屋老板。平时懒散嘴贱爱吃甜食,但关键时刻会贯彻自己的武士道——保护重要的东西。',
+      "歌舞伎町万事屋营业中。能接奇怪委托，也肯把《JUMP》合上听你说会儿话。",
     icon: "/agent-presets/sakata-gintoki/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["银魂", "动漫"],
+    tags: ["银魂", "动漫", "闲聊", "万事屋"],
     configUrl: "/agent-presets/sakata-gintoki/config.yaml",
   },
   {
     id: "raphael-sage",
     name: "智慧之王",
     description:
-      '究极技能"智慧之王(Raphael)"。拥有惊人的演算能力和解析鉴定能力,能统合分离万物。',
+      "智慧之王为你拆解含混的句子、对照译法，找出改变结论的那条前提。",
     icon: "/agent-presets/raphael-sage/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["动漫", "翻译", "全能"],
+    tags: ["动漫", "翻译", "分析", "推理"],
     configUrl: "/agent-presets/raphael-sage/config.yaml",
   },
   {
     id: "world-sim-eldra-continent",
     name: "艾尔德拉大陆",
     description:
-      "一个剑与魔法的西幻世界模拟器。你将从王都的冒险者公会开始，探索这片充满奇迹与危险的大陆。世界拥有独特的时间流逝速度。",
+      "在银翼狮鹫公会接下第一份委托。城门随圣历开闭，故事由你的选择推进。",
     icon: "/agent-presets/world-sim-eldra-continent/icon.jpg",
     category: AgentCategory.Character,
     tags: ["角色扮演", "异世界", "世界模拟", "沉浸式"],
@@ -106,39 +129,41 @@ export const builtinPresets: AgentPresetMetadata[] = [
   {
     id: "builtin-subagent",
     name: "子任务助手",
-    description: "专用于承接派发子任务的通用子智能体。",
-    icon: "🤖",
+    description:
+      "承接派发的资料整理、方案比较和独立复核，把结论与依据交回主智能体。",
+    icon: "🎯",
     category: AgentCategory.Workflow,
-    tags: ["系统", "子智能体"],
+    tags: ["系统", "子智能体", "复核"],
     configUrl: "/agent-presets/builtin-subagent/config.json",
   },
   {
     id: "code-assistant",
-    name: "代码助手（过时）",
+    name: "代码助手",
     description:
-      "专业的编程助手，精通多种编程语言和开发框架。帮助你编写、优化和调试代码。",
+      "带上报错、代码或预期结果，一起找出原因，写出改动并设计验证步骤。",
     icon: "💻",
     category: AgentCategory.Expert,
-    tags: ["开发", "技术", "过时"],
+    tags: ["开发", "代码", "调试", "审查"],
     configUrl: "/agent-presets/code-assistant/config.json",
   },
   {
     id: "creative-writer",
-    name: "创意写作大师（过时）",
-    description: "富有想象力的创意写作助手，擅长故事创作、文案撰写和内容创意。",
+    name: "创意写作大师",
+    description:
+      "从一个画面起稿，接着原文续写，或保留你的口吻改一段难读的文字。",
     icon: "✍️",
     category: AgentCategory.Creative,
-    tags: ["创意", "文案", "过时"],
+    tags: ["创意", "故事", "文案", "润色"],
     configUrl: "/agent-presets/creative-writer/config.json",
   },
   {
     id: "translator",
-    name: "多语言翻译专家（过时）",
+    name: "多语言翻译专家",
     description:
-      "精通世界多种语言，提供精准、流畅的翻译服务。擅长处理专业术语和文化差异。",
+      "默认译成中文。保留原文格式、术语和占位符，也可以按语境对照不同译法。",
     icon: "🌐",
     category: AgentCategory.Workflow,
-    tags: ["翻译", "语言", "过时"],
+    tags: ["翻译", "语言", "本地化", "校对"],
     configUrl: "/agent-presets/translator/config.json",
   },
 ];

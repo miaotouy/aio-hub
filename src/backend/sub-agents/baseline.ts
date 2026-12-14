@@ -1,6 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { textMessageParts } from "../../shared/chat/content";
 import preset from "../../../public/agent-presets/builtin-subagent/config.json";
 import {
   AgentCategory,
@@ -19,11 +18,14 @@ export class SubAgentBaseline {
       if (await this.agents.get(id)) return;
       const agent: ChatAgent = {
         id,
+        agentSchemaVersion: preset.agentSchemaVersion,
+        agentVersion: preset.agentVersion,
         name: preset.name,
         displayName: preset.displayName,
         description: preset.description,
         icon: preset.icon,
         category: AgentCategory.Workflow,
+        tags: [...preset.tags],
         profileId: "",
         modelId: "",
         createdAt: new Date().toISOString(),
@@ -34,15 +36,15 @@ export class SubAgentBaseline {
           ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
           ...preset.toolCallConfig,
           mode: "auto",
+          formatMode: "auto",
         },
         subAgentConfig: {
           ...preset.subAgentConfig,
           modelBindingMode: "inherit_caller",
         },
-        presetMessages: preset.presetMessages.map((message) => ({
-          ...structuredClone(message),
-          content: textMessageParts(message.content),
-        })) as ChatAgent["presetMessages"],
+        presetMessages: structuredClone(
+          preset.presetMessages
+        ) as ChatAgent["presetMessages"],
       };
       await this.agents.materializeMissing(agent);
     })().finally(() => {

@@ -120,6 +120,10 @@ const emit = defineEmits<{
   (e: "toggle-search"): void;
 }>();
 
+const ChatMaterialsDialog = defineAsyncComponent(
+  () => import("../materials/ChatMaterialsDialog.vue")
+);
+const libraryOpen = ref(false);
 const context = useChatContext();
 const { isSending, disabled } = context.state;
 const { send, abort, triggerAttachment } = context.actions;
@@ -505,6 +509,10 @@ onBeforeUnmount(closePanels);
           :overflow-actions="overflowActions"
           :statistics="compactTokenStatistics"
           @execute="executeAction"
+          @open-materials="
+            closePanels();
+            libraryOpen = true;
+          "
           @open-input-settings="openInputSettings"
           @open-quick-action-manager="handleOpenQuickActionManager"
           @customize="openCustomizer"
@@ -618,6 +626,11 @@ onBeforeUnmount(closePanels);
       </div>
     </div>
   </div>
+  <ChatMaterialsDialog
+    v-if="libraryOpen && triggerAttachment"
+    :attach="triggerAttachment"
+    @close="libraryOpen = false"
+  />
   <QuickActionManagerDialog v-model:visible="quickActionManagerVisible" />
 </template>
 

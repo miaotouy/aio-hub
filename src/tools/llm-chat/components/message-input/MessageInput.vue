@@ -497,9 +497,11 @@ provideChatContext({
       const nodeId = chatStore.currentBranchGenerationNodeId;
       if (nodeId) emit("abort", nodeId);
     },
-    triggerAttachment: async () => {
+    triggerAttachment: async (paths) => {
       if (!props.disabled)
-        await addSelectedPaths(await inputStore.selectAttachmentPaths());
+        await addSelectedPaths(
+          paths ?? (await inputStore.selectAttachmentPaths())
+        );
     },
   },
 });

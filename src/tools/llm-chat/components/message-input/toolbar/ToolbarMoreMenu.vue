@@ -20,6 +20,7 @@ import { ElDropdown, ElDropdownItem, ElDropdownMenu } from "element-plus";
 import {
   Check,
   Grip,
+  Images,
   Settings,
   SlidersHorizontal,
   LoaderCircle,
@@ -40,6 +41,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   execute: [action: ToolbarAction];
+  "open-materials": [];
   "open-input-settings": [];
   "open-quick-action-manager": [];
   customize: [];
@@ -151,8 +153,12 @@ defineExpose({ close });
             tokens</span
           >
         </div>
+        <el-dropdown-item divided @click="emit('open-materials')"
+          ><div class="menu-action">
+            <Images :size="16" />聊天素材…
+          </div></el-dropdown-item
+        >
         <el-dropdown-item
-          divided
           data-testid="chat-toolbar-input-settings"
           @click="emit('open-input-settings')"
           ><div class="menu-action">

@@ -103,7 +103,7 @@ export interface ChatContextActions {
   /** 分析当前上下文（带输入内容） */
   analyzeContextWithInput?: () => void;
   /** 触发附件选择 */
-  triggerAttachment?: () => void;
+  triggerAttachment?: (paths?: string[]) => Promise<void>;
   /** 切换会话 */
   switchSession?: (sessionId: string) => void;
   /** 新建会话 */

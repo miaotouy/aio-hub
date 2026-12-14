@@ -95,7 +95,7 @@ interface AgentPreset {
 
 > **注意**: 渲染引擎会自动根据 `group` 和 `id` 寻址到正确的物理文件。
 
-## 示例 (`translator.json`)
+## JSON 预设示例
 
 ```json
 {
@@ -105,7 +105,11 @@ interface AgentPreset {
   "icon": "🌐",
   "presetMessages": [
     {
+      "id": "translator-system",
+      "parentId": null,
+      "childrenIds": [],
       "role": "system",
+      "status": "complete",
       "content": [{ "id": "instruction", "type": "text", "text": "你是一个专业的翻译引擎，请将用户提供的内容翻译成指定的目标语言。如果用户没有指定，则默认翻译成中文。请不要在翻译结果之外添加任何解释或无关内容。" }]
     }
   ],
@@ -121,6 +125,14 @@ interface AgentPreset {
 1.  在 `public/agent-presets/` 下为新预设创建一个子目录。
 2.  在子目录下创建 `config.yaml` (或 `.json`) 和 `icon.jpg`。
 3.  在 `src/config/agent-presets/index.ts` 中注册该预设的元数据。
+
+## 维护随包角色
+
+- 发布新版时沿用模板 ID，递增模板的 `agentVersion`（例如 `2.1.0`），在 `index.ts` 的 `presetReleaseNotes` 按 `模板 ID@版本` 写一句变化摘要。未提供有效语义版本的配置仍可展示在创建列表，更新面板只收录有版本的模板。共享图文指南、配色与手册资料的独立更新无需调整模板版本。
+- 角色创建时用 `presetOrigin` 记录模板 ID 和提醒起点。用户编辑的配置版本与提醒进度独立。副本、交换包及整包替换均移除来源；本地编辑和合并保留原关联。仅对照时按需读取随包配置，技能安装和访问目录准备留到用户选择另建时执行。
+- 配置文件保存单个模板，使用 `agentSchemaVersion` 和独立的 `agentVersion`。聊天侧栏会根据预设消息的数组顺序和注入策略组装提示，父子字段留为 `null` / `[]`。开局写入 `greetings`，由 `defaultGreetingId` 指定默认项；角色口吻示例留在指令里。
+- 角色的 `character_description` 供世界书匹配。需要完整图文能力时另放 `{{visual_guideline}}`，让角色自己的表达习惯与共享渲染规范分开维护。默认指南会把配色放在历史后。Nova 在 VCP 环境和日记之间单独放置含 `{{visual_theme}}` 的时间通知，艾尔德拉用历史后的临时指令传入虚拟时间。
+- 列表使用配置正文的名称、描述与标签，索引提供图标和加载失败时的展示信息。两处同步修改。模板更新只影响新建角色；子任务助手由后台按稳定 ID 首次创建，继续保留已有实例的设置。
 
 ## TypeScript 预设示例
 
@@ -144,7 +156,7 @@ const preset: Omit<AgentPreset, "id"> = {
     {
       id: "system",
       parentId: null,
-      childrenIds: ["chat-history"],
+      childrenIds: [],
       content: textMessageParts(
         "你是配置向导，请根据用户目标查阅已绑定的手册资料。"
       ),
@@ -154,7 +166,7 @@ const preset: Omit<AgentPreset, "id"> = {
     },
     {
       id: "chat-history",
-      parentId: "system",
+      parentId: null,
       childrenIds: [],
       content: textMessageParts("聊天历史"),
       role: "system",
@@ -182,12 +194,20 @@ agentSchemaVersion: 5
 name: 角色名称
 description: 角色描述
 icon: /agent-presets/character-id/icon.jpg
-displayPresetCount: 2
+agentVersion: "1.0.0"
+displayPresetCount: 0
+presetSources: [character_description]
+greetings:
+  - id: greeting
+    role: assistant
+    content: "你好，{{user}}！"
+defaultGreetingId: greeting
 
 presetMessages:
   - id: system-prompt
     parentId: null
-    childrenIds: [user-profile]
+    childrenIds: []
+    type: character_description
     role: system
     content:
       - id: instruction
@@ -203,24 +223,16 @@ presetMessages:
     isEnabled: true
 
   - id: user-profile
-    parentId: system-prompt
-    childrenIds: [greeting]
+    parentId: null
+    childrenIds: []
     role: system
-    content: [{ id: text, type: text, text: "用户档案" }]
+    content: [{ id: text, type: text, text: "{{persona}}" }]
     type: user_profile
     status: complete
     isEnabled: true
 
-  - id: greeting
-    parentId: user-profile
-    childrenIds: [chat-history]
-    role: assistant
-    content: [{ id: text, type: text, text: "你好，{{user}}！" }]
-    status: complete
-    isEnabled: true
-
   - id: chat-history
-    parentId: greeting
+    parentId: null
     childrenIds: []
     role: system
     content: [{ id: text, type: text, text: "聊天历史" }]

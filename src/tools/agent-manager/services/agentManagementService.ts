@@ -61,6 +61,7 @@ const errorHandler = createModuleErrorHandler(
 /** 字段权限黑名单：禁止修改的字段 */
 const FIELD_BLACKLIST = new Set([
   "repositoryRevision",
+  "presetOrigin",
   "id",
   "createdAt",
   "lastUsedAt",
@@ -478,6 +479,7 @@ export async function read_agent_config(params: {
       const {
         id: _id,
         repositoryRevision: _repositoryRevision,
+        presetOrigin: _presetOrigin,
         createdAt: _ca,
         lastUsedAt: _lu,
         avatarHistory: _ah,
@@ -520,6 +522,7 @@ export async function export_agent_as_text(params: {
     const {
       id: _id,
       repositoryRevision: _repositoryRevision,
+      presetOrigin: _presetOrigin,
       createdAt: _ca,
       lastUsedAt: _lu,
       avatarHistory: _ah,
@@ -1098,6 +1101,7 @@ export async function import_agent_from_text(params: {
       modelId,
       id: _id,
       repositoryRevision: _repositoryRevision,
+      presetOrigin: _presetOrigin,
       createdAt: _ca,
       lastUsedAt: _lu,
       ...options

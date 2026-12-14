@@ -23,6 +23,18 @@ export const browse = group(
       { persistence: "聊天选择由聊天工作区接管。" }
     ),
     action(
+      "browse.templates",
+      "查看模板更新",
+      "点击大厅筛选栏的「模板更新」，或从角色更多菜单打开模板对照。",
+      "对照现有角色与内置模板的参数、角色指令和开局。可跟随模板、跳过此版，或另建新版。",
+      {
+        kind: "dialog",
+        sources: [`${management}AgentPresetUpdatesDialog.vue`],
+        inputs: [field("当前角色"), field("内置模板")],
+        persistence: "跟随、跳过和恢复提醒立即保存。另建新版会准备所需技能，在编辑器保存后创建独立角色。",
+      }
+    ),
+    action(
       "browse.create",
       "新建智能体",
       "点击「新建智能体」。",

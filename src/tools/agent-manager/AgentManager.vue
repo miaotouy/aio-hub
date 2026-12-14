@@ -15,8 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { ref, computed, onMounted, defineAsyncComponent, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useAgentStore } from "./stores/agentStore";
 import { useToolsStore } from "@/stores/tools";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -35,6 +35,12 @@ import type { AgentEditData, ChatAgent } from "../../shared/agents/types";
 import { AgentCategoryLabels } from "../../shared/agents/types";
 import { Plus, Search, MessageSquare, Edit, Ellipsis } from "lucide-vue-next";
 
+import { useAgentPresetUpdates } from "@/tools/agent-manager/composables/useAgentPresetUpdates";
+const AgentPresetUpdatesDialog = defineAsyncComponent(
+  () =>
+    import("@/tools/agent-manager/components/management/AgentPresetUpdatesDialog.vue")
+);
+const { updates: presetUpdates } = useAgentPresetUpdates();
 const agentStore = useAgentStore();
 const toolsStore = useToolsStore();
 const router = useRouter();
@@ -80,13 +86,6 @@ const categories = computed(() => {
   return Array.from(set);
 });
 
-// 初始化加载
-onMounted(async () => {
-  if (agentStore.agents.length === 0) {
-    await agentStore.loadAgents();
-  }
-});
-
 // 发起对话
 const handleStartChat = async (agent: ChatAgent) => {
   const { requestChatAgent } = useLlmChatUiState();
@@ -97,7 +96,10 @@ const handleStartChat = async (agent: ChatAgent) => {
 };
 
 // 新建智能体
-const handleCreateAgent = () => {
+const initialData = ref<Partial<AgentEditData> | null>(null);
+const handleCreateAgent = () => openPresetEditor(null);
+const openPresetEditor = (data: Partial<AgentEditData> | null) => {
+  initialData.value = data;
   editDialogMode.value = "create";
   selectedAgentForEdit.value = null;
   editDialogVisible.value = true;
@@ -107,6 +109,7 @@ const handleCreateAgent = () => {
 const handleEditAgent = async (agent: ChatAgent) => {
   const fullAgent = await agentStore.loadAgentDetails(agent.id);
   if (fullAgent) {
+    initialData.value = null;
     editDialogMode.value = "edit";
     selectedAgentForEdit.value = fullAgent;
     editDialogVisible.value = true;
@@ -138,12 +141,34 @@ const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
 const {
   handleAgentAction,
   refreshingAgentIds,
+  templateTargetId,
   upgradeAgent,
   upgradeDialogVisible,
 } = useAgentManagementActions({
   edit: handleEditAgent,
   exportAgent: (agent) => transferMenu.value?.openExport([agent.id]),
 });
+
+const route = useRoute();
+const ready = ref(false);
+onMounted(async () => {
+  if (!agentStore.agents.length) await agentStore.loadAgents();
+  ready.value = true;
+});
+watch(
+  () =>
+    ready.value &&
+    route.path === "/agent-manager" &&
+    route.query.view === "template-updates",
+  (open) => {
+    if (!open) return;
+    templateTargetId.value = "";
+    void router.replace({
+      path: route.path,
+      query: { ...route.query, view: undefined },
+    });
+  }
+);
 </script>
 
 <template>
@@ -198,6 +223,12 @@ const {
             :value="cat"
           />
         </el-select>
+        <el-button
+          @click="templateTargetId = ''"
+          data-testid="agent-template-updates"
+        >
+          模板更新{{ presetUpdates.size ? ` (${presetUpdates.size})` : "" }}
+        </el-button>
       </div>
 
       <!-- 智能体网格列表 -->
@@ -230,6 +261,15 @@ const {
                   >
                     版本 {{ agent.agentVersion.trim() }}
                   </span>
+                  <el-button
+                    v-if="presetUpdates.has(agent.id)"
+                    text
+                    type="primary"
+                    size="small"
+                    @click="handleAgentAction('templates', agent)"
+                  >
+                    模板有更新
+                  </el-button>
                   <span v-if="agent.category" class="agent-category-tag">
                     {{ AgentCategoryLabels[agent.category] || agent.category }}
                   </span>
@@ -274,6 +314,7 @@ const {
                   <template #dropdown>
                     <AgentActionMenuItems
                       :refreshing="refreshingAgentIds.has(agent.id)"
+                      :has-update="presetUpdates.has(agent.id)"
                     />
                   </template>
                 </el-dropdown>
@@ -297,7 +338,14 @@ const {
         v-model:visible="editDialogVisible"
         :mode="editDialogMode"
         :agent="selectedAgentForEdit"
+        :initial-data="initialData"
         :save-agent="handleSaveAgent"
+      />
+      <AgentPresetUpdatesDialog
+        v-if="templateTargetId !== undefined"
+        :target-id="templateTargetId"
+        @close="templateTargetId = undefined"
+        @create="openPresetEditor"
       />
       <AgentUpgradeDialog
         v-if="upgradeDialogVisible && upgradeAgent"

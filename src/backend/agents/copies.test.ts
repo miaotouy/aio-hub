@@ -82,6 +82,7 @@ afterEach(async () => {
 it("copies the complete private tree, rebinds explicit own references and saves a fresh projection before completion", async () => {
   const uri = "appdata://agent-manager/agents/original/";
   const original = await source({
+    presetOrigin: { id: "translator", baseVersion: "2.0.0" },
     icon: "assets/import-batch/avatar.png",
     avatarHistory: [
       uri + "assets/import-batch/avatar.png",
@@ -166,6 +167,7 @@ it("copies the complete private tree, rebinds explicit own references and saves 
   expect(task.requestSummary).toBeNull();
   const result = output(task),
     copy = (await runtime.backend!.agents.get(result.id))!;
+  expect(copy.presetOrigin).toBeUndefined();
   expect(copy).toMatchObject({
     id: result.id,
     name: original.name,

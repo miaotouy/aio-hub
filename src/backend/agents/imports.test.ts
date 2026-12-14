@@ -271,6 +271,7 @@ it.each(["merge", "overwrite"] as const)(
             icon: "old.png",
             tags: ["local"],
             description: "old description",
+            presetOrigin: { id: "translator", baseVersion: "1.0.0" },
             parameters: { temperature: 1, topP: 0.9 },
             presetSources: ["worldbook"],
             profileId: "old-profile",
@@ -282,6 +283,7 @@ it.each(["merge", "overwrite"] as const)(
     const current = (await runtime.backend!.agents.get(
       result(created).saved[0].id
     ))!;
+    expect(current.presetOrigin).toBeUndefined();
     const previous = current.worldbookIds![0];
     const original = path.join(
       root,
@@ -306,6 +308,7 @@ it.each(["merge", "overwrite"] as const)(
               parameters: { temperature: 0.1 },
               presetMessages: [],
               description: "new description",
+              presetOrigin: { id: "translator", baseVersion: "2.0.0" },
               worldbookIds: ["foreign"],
             },
             files: [
@@ -332,6 +335,7 @@ it.each(["merge", "overwrite"] as const)(
     expect(after.id).toBe(current.id);
     expect(after.createdAt).toBe(current.createdAt);
     expect(after.repositoryRevision).toBe(2);
+    expect(after.presetOrigin).toBeUndefined();
     expect(after.presetSources).toEqual([]);
     expect(await fs.readFile(original)).toEqual(pixel);
     if (mode === "merge") {

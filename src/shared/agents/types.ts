@@ -559,6 +559,12 @@ export interface AgentBaseConfig {
  * 并在会话中快速切换
  */
 export interface ChatAgent extends AgentBaseConfig {
+  /** Local reminder baseline, independent of the editable author version. */
+  presetOrigin?: {
+    id: string;
+    baseVersion: string;
+    skippedVersion?: string;
+  } | null;
   /** 当前编辑快照的仓储版本；创建与导出数据省略此字段。 */
   repositoryRevision?: number;
   /**

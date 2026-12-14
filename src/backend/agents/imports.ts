@@ -221,6 +221,7 @@ export class AgentImports {
       for (const key of [
         "id",
         "repositoryRevision",
+        "presetOrigin",
         "createdAt",
         "lastUsedAt",
         "customId",

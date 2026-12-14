@@ -32,6 +32,7 @@ const props = defineProps<{
   agent: ChatAgent;
   selected: boolean;
   refreshing: boolean;
+  hasUpdate?: boolean;
   matches?: MatchDetail[];
 }>();
 
@@ -143,12 +144,22 @@ const filteredMatches = computed(() => {
       <div class="context-menu-trigger" />
 
       <template #dropdown>
-        <AgentActionMenuItems :refreshing="refreshing" />
+        <AgentActionMenuItems
+          :refreshing="refreshing"
+          :has-update="hasUpdate"
+        />
       </template>
     </el-dropdown>
 
     <!-- 三点按钮菜单（支持点击） -->
     <div class="agent-actions" @click.stop>
+      <button
+        v-if="hasUpdate"
+        class="update-dot"
+        title="查看模板更新"
+        aria-label="查看模板更新"
+        @click="handleCommand('templates')"
+      />
       <el-dropdown
         :persistent="false"
         v-if="showActions"
@@ -159,7 +170,10 @@ const filteredMatches = computed(() => {
       >
         <el-button text circle :icon="MoreFilled" class="action-btn" />
         <template #dropdown>
-          <AgentActionMenuItems :refreshing="refreshing" />
+          <AgentActionMenuItems
+            :refreshing="refreshing"
+            :has-update="hasUpdate"
+          />
         </template>
       </el-dropdown>
     </div>
@@ -286,6 +300,26 @@ const filteredMatches = computed(() => {
   height: 28px;
   position: relative;
   z-index: 2; /* 确保在右键触发层之上 */
+}
+
+.update-dot {
+  position: absolute;
+  right: 100%;
+  width: 16px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.update-dot::before {
+  content: "";
+  display: block;
+  margin: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary-color);
 }
 
 .action-btn {

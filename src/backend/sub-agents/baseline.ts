@@ -20,6 +20,7 @@ export class SubAgentBaseline {
         id,
         agentSchemaVersion: preset.agentSchemaVersion,
         agentVersion: preset.agentVersion,
+        presetOrigin: { id, baseVersion: preset.agentVersion },
         name: preset.name,
         displayName: preset.displayName,
         description: preset.description,

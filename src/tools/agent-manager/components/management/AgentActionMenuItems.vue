@@ -8,15 +8,17 @@ import {
   CopyDocument,
   DocumentCopy,
   FolderOpened,
+  Files,
   Refresh,
 } from "@element-plus/icons-vue";
 import type { AgentManagementAction } from "../../composables/useAgentManagementActions";
 
-defineProps<{ refreshing: boolean }>();
+defineProps<{ refreshing: boolean; hasUpdate?: boolean }>();
 
 const items = [
   { command: "edit", label: "编辑", icon: Edit },
   { command: "duplicate", label: "创建副本", icon: CopyDocument },
+  { command: "templates", label: "与内置模板对照…", icon: Files },
   { command: "upgrade", label: "覆盖配置升级…", icon: Refresh },
   { command: "refresh", label: "从配置文件刷新", icon: Refresh },
   {
@@ -48,7 +50,9 @@ const items = [
       :class="{ 'delete-action': item.command === 'delete' }"
     >
       <el-icon><component :is="item.icon" /></el-icon>
-      {{ item.label }}
+      {{
+        item.command === "templates" && hasUpdate ? "查看模板更新…" : item.label
+      }}
     </el-dropdown-item>
   </el-dropdown-menu>
 </template>

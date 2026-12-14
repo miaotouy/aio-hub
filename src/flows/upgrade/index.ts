@@ -226,9 +226,22 @@ async function initializeUpgradeFlowInternal(): Promise<void> {
   await appLifecycleService.markLaunched(currentVersion);
   if (transition === "upgrade" && lifecycle.lastLaunchedVersion) {
     const previousVersion = normalizeAppVersion(lifecycle.lastLaunchedVersion);
+    // Older roles predate template tracking. Offer comparison on the existing upgrade notice.
+    const templateRelease = "0.8.0-alpha.4";
+    const announceTemplates =
+      detectUpgradeTransition(templateRelease, previousVersion) === "upgrade" &&
+      detectUpgradeTransition(currentVersion, templateRelease) !== "downgrade";
+    const summary = `已从 v${previousVersion} 升级到 v${currentVersion}。`;
     useNotificationStore().push({
-      title: "AIO Hub 已升级",
-      content: `已从 v${previousVersion} 升级到 v${currentVersion}。`,
+      title: announceTemplates
+        ? "AIO Hub 已升级 · 内置角色模板有更新"
+        : "AIO Hub 已升级",
+      content: announceTemplates
+        ? `${summary}\n\n使用向导、Nova 等 12 个模板有了新版。去智能体大厅对照现有角色，或另建一个试试。原角色和会话会保留。`
+        : summary,
+      ...(announceTemplates
+        ? { metadata: { path: "/agent-manager?view=template-updates" } }
+        : {}),
       type: "system",
       source: "AIO Hub 更新",
     });

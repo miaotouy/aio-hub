@@ -419,6 +419,9 @@ const handleSave = async (
     await props.saveAgent(
       {
         repositoryRevision: editForm.repositoryRevision ?? undefined,
+        ...(props.mode === "create" && props.initialData?.presetOrigin
+          ? { presetOrigin: props.initialData.presetOrigin }
+          : {}),
         name: editForm.name,
         displayName: editForm.displayName || undefined,
         agentVersion: editForm.agentVersion,

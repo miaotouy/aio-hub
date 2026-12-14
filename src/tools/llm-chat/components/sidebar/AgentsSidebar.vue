@@ -47,6 +47,8 @@ import type { AgentPreset } from "@/shared/agents/types";
 import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
 import AgentListItem from "./AgentListItem.vue";
 import AgentTransferMenu from "@/tools/agent-manager/components/management/AgentTransferMenu.vue";
+import { presetEditorData } from "@/tools/agent-manager/services/presetUpdates";
+import { useAgentPresetUpdates } from "@/tools/agent-manager/composables/useAgentPresetUpdates";
 import { useAgentManagementActions } from "@/tools/agent-manager/composables/useAgentManagementActions";
 
 // 创建模块错误处理器
@@ -54,6 +56,11 @@ const errorHandler = createModuleErrorHandler("llm-chat/AgentsSidebar");
 
 console.log("[AgentsSidebar] Setup started");
 
+const AgentPresetUpdatesDialog = defineAsyncComponent(
+  () =>
+    import("@/tools/agent-manager/components/management/AgentPresetUpdatesDialog.vue")
+);
+const { updates: presetUpdates } = useAgentPresetUpdates();
 const CreateAgentDialog = defineAsyncComponent(
   () =>
     import("@/tools/agent-manager/components/management/CreateAgentDialog.vue")
@@ -398,7 +405,9 @@ async function createWithModel(preset?: AgentPreset) {
   }
   const { profile: defaultProfile, model: defaultModel } = selection;
   if (preset) {
-    preparePreset(preset, defaultProfile.id, defaultModel.id);
+    openPresetEditor(
+      presetEditorData(preset, defaultProfile.id, defaultModel.id)
+    );
     return;
   }
   editDialogMode.value = "create";
@@ -439,78 +448,10 @@ watch(
     }
   }
 );
-function preparePreset(
-  preset: AgentPreset,
-  profileId: string,
-  modelId: string
-) {
+function openPresetEditor(data: Partial<AgentEditData>) {
   editDialogMode.value = "create";
   editingAgent.value = null;
-
-  // 剔除不需要直接复制的字段（如果有的话，目前预设结构基本都可以直接用）
-  // 使用解构和 rest 运算符获取所有其他属性
-  const {
-    presetMessages,
-    parameters,
-    priority: _priority,
-    builtinSkillIds: _skills,
-    ...otherProps
-  } = preset;
-
-  editDialogInitialData.value = {
-    // 1. 展开所有其他属性 (name, description, icon, category, tags, virtualTimeConfig 等)
-    // 使用深拷贝防止引用污染
-    ...JSON.parse(JSON.stringify(otherProps)),
-
-    // 2. 覆盖或特殊处理的字段
-    profileId,
-    modelId,
-
-    // 兼容处理 parameters (扁平化映射到 editDialogInitialData)
-    // 注意：EditAgentDialog 内部已经支持处理嵌套的 parameters 对象，
-    // 但为了保险和统一，这里我们保留 parameters 对象传递，让 Dialog 内部去解构
-    parameters: parameters
-      ? JSON.parse(JSON.stringify(parameters))
-      : { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS },
-
-    // 深度复制 presetMessages，并确保它们有唯一的 ID，同时保持引用关系
-    presetMessages: (() => {
-      const rawMessages = JSON.parse(JSON.stringify(presetMessages));
-      const idMap = new Map<string, string>();
-
-      // 第一步：生成新 ID 映射
-      rawMessages.forEach((msg: any) => {
-        const newId = `preset-${msg.role}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-        idMap.set(msg.id, newId);
-      });
-
-      // 第二步：重建消息，更新 ID 引用
-      return rawMessages.map((msg: any) => {
-        const newId = idMap.get(msg.id)!;
-
-        // 更新 parentId
-        const newParentId = msg.parentId
-          ? idMap.get(msg.parentId) || null
-          : null;
-
-        // 更新 childrenIds
-        const newChildrenIds = (msg.childrenIds || [])
-          .map((childId: string) => idMap.get(childId))
-          .filter((id: string | undefined): id is string => !!id);
-
-        return {
-          ...msg,
-          id: newId,
-          parentId: newParentId,
-          childrenIds: newChildrenIds,
-          status: "complete",
-          isEnabled: true,
-          timestamp: new Date().toISOString(),
-        };
-      });
-    })(),
-  };
-
+  editDialogInitialData.value = data;
   editDialogVisible.value = true;
 }
 
@@ -557,6 +498,7 @@ const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
 const {
   handleAgentAction,
   refreshingAgentIds,
+  templateTargetId,
   upgradeAgent,
   upgradeDialogVisible,
 } = useAgentManagementActions({
@@ -719,6 +661,7 @@ const {
         >
           <AgentListItem
             :agent="displayAgents[virtualItem.index]"
+            :has-update="presetUpdates.has(displayAgents[virtualItem.index].id)"
             :selected="isAgentSelected(displayAgents[virtualItem.index].id)"
             :matches="getAgentMatches(displayAgents[virtualItem.index].id)"
             @select="selectAgent"
@@ -757,6 +700,12 @@ const {
       :save-agent="handleSaveAgent"
     />
 
+    <AgentPresetUpdatesDialog
+      v-if="templateTargetId !== undefined"
+      :target-id="templateTargetId"
+      @close="templateTargetId = undefined"
+      @create="openPresetEditor"
+    />
     <AgentUpgradeDialog
       v-if="upgradeDialogVisible && upgradeAgent"
       v-model:visible="upgradeDialogVisible"

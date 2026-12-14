@@ -67,3 +67,21 @@ it("publishes a notification for each upgrade, even without release notes", asyn
   await initializeUpgradeFlow();
   expect(store.notifications).toHaveLength(2);
 });
+
+it("routes the rollout upgrade notice to the template comparison once, even across skipped versions", async () => {
+  localStorage.clear();
+  localStorage.setItem("app-notifications-initialized", "true");
+  setActivePinia(createPinia());
+  const store = useNotificationStore();
+  fixture.appVersion = "0.8.0-alpha.3";
+  await initializeUpgradeFlow();
+  fixture.appVersion = "0.8.0-alpha.5";
+  await initializeUpgradeFlow();
+  await refreshUpgradeFlow();
+  fixture.appVersion = "0.8.0-alpha.6";
+  await initializeUpgradeFlow();
+  expect(store.notifications.map((item) => item.metadata?.path)).toEqual([
+    "/agent-manager?view=template-updates",
+    undefined,
+  ]);
+});

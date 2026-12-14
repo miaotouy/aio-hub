@@ -79,6 +79,7 @@ export class AgentCopies {
           const original = agent as unknown as Record<string, unknown>;
           for (const key of [
             "repositoryRevision",
+            "presetOrigin",
             "lastUsedAt",
             "knowledgeBaseConfig",
             "knowledgeConfig",

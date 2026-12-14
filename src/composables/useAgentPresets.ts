@@ -70,8 +70,8 @@ export function useAgentPresets() {
 
           if (parsed) {
             return {
-              id: metadata.id,
               ...parsed,
+              id: metadata.id,
               // 确保元数据中的 icon 覆盖配置中的（如果有冲突，以索引为准）
               icon: metadata.icon || parsed.icon,
               priority: metadata.priority ?? parsed.priority,

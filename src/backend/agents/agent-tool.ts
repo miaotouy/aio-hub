@@ -66,11 +66,17 @@ function config(value: JsonValue | undefined): ToolArguments {
   const result = value ?? {};
   assertArguments(result);
   if (
-    ["id", "createdAt", "lastUsedAt", "repositoryRevision"].some(
-      (key) => key in result
-    )
+    [
+      "id",
+      "createdAt",
+      "lastUsedAt",
+      "repositoryRevision",
+      "presetOrigin",
+    ].some((key) => key in result)
   )
-    invalid("config 仅填写角色配置，身份、创建时间和保存版本由系统维护");
+    invalid(
+      "config 仅填写角色配置，身份、模板来源、创建时间和保存版本由系统维护"
+    );
   return result;
 }
 const field = (

@@ -17,6 +17,7 @@ import { portableModuleConfig } from "./module-contributions";
 export const agentFields = {
   id: "local",
   repositoryRevision: "local",
+  presetOrigin: "local",
   createdAt: "local",
   lastUsedAt: "local",
   recallMigrationIssues: "local",

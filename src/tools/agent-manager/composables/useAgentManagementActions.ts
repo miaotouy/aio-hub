@@ -16,6 +16,7 @@ import type { AgentExportFile } from "../types/agentImportExport";
 export type AgentManagementAction =
   | "edit"
   | "duplicate"
+  | "templates"
   | "upgrade"
   | "refresh"
   | "copy-json"
@@ -33,6 +34,7 @@ export function useAgentManagementActions(options: {
   const agentStore = useAgentStore();
   const storage = useAgentStorage();
   const refreshingAgentIds = reactive(new Set<string>());
+  const templateTargetId = ref<string>();
   const upgradeAgent = ref<ChatAgent | null>(null);
   const upgradeDialogVisible = ref(false);
 
@@ -100,6 +102,7 @@ export function useAgentManagementActions(options: {
   const failureMessages: Record<AgentManagementAction, string> = {
     edit: "打开智能体编辑失败",
     duplicate: "创建智能体副本失败",
+    templates: "打开模板对照失败",
     upgrade: "打开升级对话框失败",
     refresh: "刷新智能体失败",
     "copy-json": "复制配置失败",
@@ -123,6 +126,9 @@ export function useAgentManagementActions(options: {
           if (await agentStore.duplicateAgent(agent.id)) {
             customMessage.success(`智能体 "${name}" 已复制`);
           }
+          break;
+        case "templates":
+          templateTargetId.value = agent.id;
           break;
         case "upgrade":
           upgradeAgent.value = agent;
@@ -159,6 +165,7 @@ export function useAgentManagementActions(options: {
   return {
     handleAgentAction,
     refreshingAgentIds,
+    templateTargetId,
     upgradeAgent,
     upgradeDialogVisible,
   };

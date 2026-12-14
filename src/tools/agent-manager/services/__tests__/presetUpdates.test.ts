@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from "vitest";
 import type { ChatAgent } from "@/shared/agents/types";
+import { textMessageParts } from "@/shared/chat/message-parts";
+import {
+  adoptInstructions,
+  greetingChanges,
+  instructionChanges,
+} from "../presetDifferences";
 import { createDefaultAgentTemplate } from "../../config/defaultAgentTemplate";
 import {
   hasPresetUpdate,
@@ -173,4 +179,129 @@ it("protects missing groups, different origins and newer baselines", () => {
     id: preset.id,
     baseVersion: preset.agentVersion,
   });
+});
+
+const instruction = (id: string, name: string, body: string) => ({
+  ...preset.presetMessages[0],
+  id,
+  name,
+  isEnabled: true,
+  content: textMessageParts(body),
+});
+
+it("inserts selected additions in template order and leaves private instructions and openings in place", () => {
+  const mine = instruction("mine", "人设", "私人称呼");
+  const local = instruction("extra", "私人约定", "留着");
+  const history = {
+    ...instruction("history", "会话历史", "历史"),
+    type: "chat_history",
+  };
+  const agent = { ...personal, presetMessages: [mine, local, history] };
+  const next = {
+    ...preset,
+    presetMessages: [
+      instruction("new", "人设", "模板称呼"),
+      instruction("visual", "图文", "图文指南"),
+      instruction("desk", "工作台", "工作台说明"),
+      { ...history, id: "new-history" },
+    ],
+  };
+  const patch = adoptInstructions(agent, next, [2, 1]);
+  const updated = { ...agent, ...patch };
+  const messages = updated.presetMessages!;
+  expect(messages.map((m) => m.name)).toEqual([
+    "人设",
+    "私人约定",
+    "图文",
+    "工作台",
+    "会话历史",
+  ]);
+  expect([messages[0], messages[1], messages[4]]).toEqual([
+    mine,
+    local,
+    history,
+  ]);
+  expect(updated.greetings).toEqual(personal.greetings);
+  expect(updated.presetSources).toEqual(personal.presetSources);
+  expect(messages[2].id).not.toBe("visual");
+  expect(
+    instructionChanges(updated, next)
+      .slice(1, 4)
+      .every((r) => !r.changes.length)
+  ).toBe(true);
+  expect(() => adoptInstructions(updated, next, [1])).toThrow();
+});
+
+it("matches a renamed source across regenerated ids, keeps a disabled local group member and its attachments", () => {
+  const old = {
+    ...instruction("mine", "笔记", "手写"),
+    type: "character_description",
+    isEnabled: false,
+    groupId: "old",
+    presetAttachments: [{ assetId: "asset" }],
+  };
+  const agent = { ...personal, presetMessages: [old] };
+  const incoming = {
+    ...instruction("new", "角色描述", "新版"),
+    type: "character_description",
+  };
+  const next: VersionedPreset = {
+    ...preset,
+    presetMessages: [incoming],
+    presetSources: ["character_description"],
+  };
+  const [diff] = instructionChanges(agent, next);
+  expect(diff.current?.index).toBe(0);
+  expect(diff.enabledChange).toBe(true);
+  const patch = adoptInstructions(agent, next, [0]);
+  expect(patch.presetMessages).toEqual([
+    { ...old, name: incoming.name, content: incoming.content },
+  ]);
+  expect(patch.presetSources).toEqual(["worldbook", "character_description"]);
+  expect(old.content).toEqual(textMessageParts("手写"));
+  expect(
+    instructionChanges({ ...agent, ...patch }, next)[0].action
+  ).toBeUndefined();
+});
+
+it("does not guess a replacement for duplicate names, or apply a different template", () => {
+  const agent = {
+    ...personal,
+    presetMessages: [
+      instruction("a", "日记", "私人"),
+      instruction("b", "日记", "工作"),
+    ],
+  };
+  const next = {
+    ...preset,
+    presetMessages: [instruction("c", "日记", "新版")],
+  };
+  expect(
+    instructionChanges(agent, next).filter((r) => r.current && !r.next)
+  ).toHaveLength(2);
+  expect(() => adoptInstructions(agent, next, [0])).toThrow();
+  expect(() =>
+    adoptInstructions(
+      { ...agent, presetMessages: [] },
+      { ...next, id: "other" },
+      [0]
+    )
+  ).toThrow();
+});
+
+it("flags changed opening text and a changed default even with identical titles", () => {
+  const greetings = [
+    { ...personal.greetings![0], name: "开局" },
+    { ...personal.greetings![0], id: "other", name: "下班" },
+  ];
+  const agent = { ...personal, greetings };
+  const next = {
+    ...agent,
+    greetings: [{ ...greetings[0], content: "新版开局" }, greetings[1]],
+    defaultGreetingId: "other",
+  };
+  const changes = greetingChanges(agent, next);
+  expect(changes.filter((r) => r.changes.length)).toHaveLength(2);
+  expect(changes[0].current?.text).toBe("私人开局");
+  expect(changes[0].next?.text).toBe("新版开局");
 });

@@ -6,6 +6,7 @@ import { createDefaultAgentTemplate } from "../../config/defaultAgentTemplate";
 import {
   hasPresetUpdate,
   presetEditorData,
+  presetUpdatePatch,
   suggestedPresetId,
   type VersionedPreset,
 } from "../presetUpdates";
@@ -75,4 +76,101 @@ it("offers the legacy wizard for comparison without subscribing an untracked rol
   expect(
     suggestedPresetId({ ...legacy, name: guide.name, greetings: [] })
   ).toBe("");
+});
+
+const personal: ChatAgent = {
+  ...createDefaultAgentTemplate(),
+  id: "personal",
+  name: "自用角色",
+  agentVersion: "手改版",
+  createdAt: "",
+  profileId: "profile",
+  modelId: "model",
+  presetOrigin: {
+    id: preset.id,
+    baseVersion: "2.0.0",
+    skippedVersion: "2.10.0",
+  },
+  presetGroups: [
+    { id: "old", name: "私人分组", selectionMode: "radio", enabled: true },
+  ],
+  presetSources: ["worldbook"],
+  displayPresetCount: 1,
+  greetings: [{ id: "mine", role: "assistant", content: "私人开局" }],
+  defaultGreetingId: "mine",
+};
+
+it("replaces only the chosen group and allows adopting the other group in the same release", () => {
+  const update: VersionedPreset = {
+    ...preset,
+    presetMessages: [
+      {
+        ...preset.presetMessages[0],
+        childrenIds: ["reply"],
+        lastSelectedChildId: "reply",
+      },
+      { ...preset.presetMessages[0], id: "reply", parentId: "old" },
+    ],
+    greetings: [{ id: "new", role: "assistant", content: "新版开局" }],
+    defaultGreetingId: "new",
+    toolCallConfig: {
+      ...personal.toolCallConfig!,
+      enabled: !personal.toolCallConfig?.enabled,
+    },
+  };
+  const origin = { id: preset.id, baseVersion: preset.agentVersion };
+  const first = {
+    ...personal,
+    ...presetUpdatePatch(personal, update, ["greetings"]),
+  };
+  expect(first).toEqual({
+    ...personal,
+    greetings: update.greetings,
+    defaultGreetingId: "new",
+    presetOrigin: origin,
+  });
+  const second = {
+    ...first,
+    ...presetUpdatePatch(first, update, ["instructions"]),
+  };
+  const [parent, child] = second.presetMessages!;
+  expect(parent.id).not.toBe("old");
+  expect(parent.childrenIds).toEqual([child.id]);
+  expect(parent.lastSelectedChildId).toBe(child.id);
+  expect(child.parentId).toBe(parent.id);
+  expect(second).toEqual({
+    ...first,
+    presetMessages: [parent, child],
+    presetGroups: [],
+    presetSources: [],
+    displayPresetCount: 0,
+  });
+});
+
+it("protects missing groups, different origins and newer baselines", () => {
+  expect(() =>
+    presetUpdatePatch(personal, preset, ["instructions", "greetings"])
+  ).toThrow();
+  expect(() =>
+    presetUpdatePatch(personal, { ...preset, id: "other" }, ["instructions"])
+  ).toThrow();
+  expect(() =>
+    presetUpdatePatch(personal, { ...preset, agentVersion: "1.0.0" }, [
+      "instructions",
+    ])
+  ).toThrow();
+  const patch = presetUpdatePatch(
+    { ...personal, presetOrigin: null },
+    {
+      ...preset,
+      greetings: [{ id: "first", role: "assistant", content: "开场" }],
+      defaultGreetingId: "missing",
+    },
+    ["instructions", "greetings"]
+  );
+  expect(patch.defaultGreetingId).toBe("");
+  expect(patch.presetOrigin).toEqual({
+    id: preset.id,
+    baseVersion: preset.agentVersion,
+  });
 });

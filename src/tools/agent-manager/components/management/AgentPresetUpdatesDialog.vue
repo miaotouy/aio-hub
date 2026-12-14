@@ -1,7 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { chatModels } from "@/composables/chatModels";
@@ -15,9 +15,14 @@ import {
   newPresetName,
   presetEditorData,
   presetOrigin,
+  presetUpdateBlocker,
+  presetUpdatePatch,
+  type PresetSection,
+  type VersionedPreset,
   suggestedPresetId,
 } from "../../services/presetUpdates";
 import { prepareAgentPreset } from "../../services/prepareAgentPreset";
+import AgentPresetReview from "./AgentPresetReview.vue";
 import AgentPresetPreview from "./AgentPresetPreview.vue";
 
 const props = defineProps<{ targetId: string }>();
@@ -72,8 +77,76 @@ watch(
 );
 function selectAgent(id: string) {
   const selected = store.getAgentById(id);
-  if (selected)
-    templateId.value = suggestedPresetId(selected) || templateId.value;
+  if (selected) templateId.value = suggestedPresetId(selected);
+}
+
+const review = shallowRef<{
+  id: string;
+  revision: number;
+  generation: number;
+  template: VersionedPreset;
+}>();
+const sections = ref<PresetSection[]>([]);
+const blocker = computed(() => {
+  const target = agent.value;
+  if (!target || !preset.value) return "";
+  if (store.repositoryUpdates[target.id] || target.repositoryRevision == null)
+    return "请先在编辑器中确认并保存当前角色，再回来对照。";
+  return presetUpdateBlocker(target, preset.value);
+});
+const stale = computed(() => {
+  const opened = review.value;
+  return (
+    !!opened &&
+    (!!blocker.value ||
+      agent.value?.id !== opened.id ||
+      agent.value.repositoryRevision !== opened.revision ||
+      (store.repositoryGenerations[opened.id] ?? 0) !== opened.generation ||
+      preset.value !== opened.template)
+  );
+});
+function startReview() {
+  const target = agent.value;
+  if (
+    busy.value ||
+    blocker.value ||
+    target?.repositoryRevision == null ||
+    !preset.value
+  )
+    return;
+  sections.value = [];
+  review.value = {
+    id: target.id,
+    revision: target.repositoryRevision,
+    generation: store.repositoryGenerations[target.id] ?? 0,
+    template: preset.value,
+  };
+}
+async function applyUpdate() {
+  const opened = review.value;
+  if (!opened || stale.value || busy.value || !sections.value.length) return;
+  const selected = [...sections.value];
+  busy.value = true;
+  try {
+    await store.saveAgentDraft(opened.id, (current) => {
+      // Earlier queued writes may have completed since the user confirmed.
+      if (stale.value || current.repositoryRevision !== opened.revision)
+        throw new Error("角色已变化，请重新对照");
+      return presetUpdatePatch(current, opened.template, selected);
+    });
+    customMessage.success(
+      selected.includes("greetings")
+        ? "已更新所选内容，新建对话即可体验新版开局"
+        : "已更新角色指令与注入来源"
+    );
+    review.value = undefined;
+  } catch (error) {
+    errorHandler.error(error, "更新失败，请重新对照后再试");
+    await store.loadAgents(true);
+    review.value = undefined;
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function saveReminder(next: ChatAgent["presetOrigin"]) {
@@ -125,13 +198,25 @@ async function create() {
 <template>
   <BaseDialog
     :model-value="true"
-    title="模板更新"
+    :title="review ? '更新当前角色' : '模板更新'"
     width="920px"
     max-width="94vw"
     :before-close="() => !busy"
     @update:model-value="emit('close')"
   >
-    <div class="panel">
+    <template v-if="review">
+      <p v-if="stale && !busy" role="alert">
+        角色或模板已变化，请返回对照，重新确认要替换的内容。
+      </p>
+      <AgentPresetReview
+        v-else-if="agent"
+        v-model="sections"
+        :agent="agent"
+        :preset="review.template"
+        :busy="busy"
+      />
+    </template>
+    <div v-else class="panel">
       <div class="columns">
         <div class="field">
           <span
@@ -213,6 +298,7 @@ async function create() {
             <AgentPresetPreview :config="preset" :section="section" />
           </div>
         </div>
+        <div class="muted" v-if="blocker">{{ blocker }}</div>
         <div class="muted" v-if="preset.builtinSkillIds?.length">
           另建时会安装或检查手册技能，并允许文件工具读取手册资料目录。
         </div>
@@ -235,7 +321,20 @@ async function create() {
       </div>
     </div>
     <template #footer>
-      <div class="actions">
+      <div v-if="review" class="actions">
+        <el-button :disabled="busy" @click="review = undefined"
+          >返回对照</el-button
+        >
+        <div class="spacer" />
+        <el-button
+          type="primary"
+          :loading="busy"
+          :disabled="stale || !sections.length"
+          @click="applyUpdate"
+          >确认替换所选内容</el-button
+        >
+      </div>
+      <div v-else class="actions">
         <template v-if="agent && origin">
           <span class="muted"
             >已跟随
@@ -277,8 +376,18 @@ async function create() {
         >
         <div class="spacer" />
         <el-button :disabled="busy" @click="emit('close')">关闭</el-button>
-        <el-button type="primary" :disabled="!preset || busy" @click="create"
+        <el-button
+          :type="agent && !blocker ? 'default' : 'primary'"
+          :disabled="!preset || busy"
+          @click="create"
           >另建新版…</el-button
+        >
+        <el-button
+          v-if="agent && preset"
+          type="primary"
+          :disabled="busy || !!blocker"
+          @click="startReview"
+          >更新当前角色…</el-button
         >
       </div>
     </template>

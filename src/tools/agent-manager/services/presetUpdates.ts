@@ -81,7 +81,11 @@ export function presetEditorData(
   } = preset;
   const draft: Partial<AgentEditData> = JSON.parse(JSON.stringify(config));
   if (draft.subAgentConfig) delete draft.subAgentConfig.isBuiltinBaseline;
-  const messages = draft.presetMessages ?? [];
+  refreshMessageIds(draft.presetMessages ?? []);
+  return { ...draft, profileId, modelId, presetOrigin: presetOrigin(preset) };
+}
+
+function refreshMessageIds(messages: NonNullable<ChatAgent["presetMessages"]>) {
   const ids = new Map(
     messages.map((m) => [m.id, `preset-${crypto.randomUUID()}`])
   );
@@ -99,7 +103,50 @@ export function presetEditorData(
     message.isEnabled ??= true;
     message.timestamp = new Date().toISOString();
   }
-  return { ...draft, profileId, modelId, presetOrigin: presetOrigin(preset) };
+}
+
+export type PresetSection = "instructions" | "greetings";
+
+export function presetUpdateBlocker(agent: ChatAgent, preset: VersionedPreset) {
+  const origin = agent.presetOrigin;
+  if (origin && origin.id !== preset.id)
+    return "要改用这个模板，请先停止跟随原模板。";
+  if (
+    origin &&
+    validateStrict(origin.baseVersion) &&
+    compareVersions(preset.agentVersion, origin.baseVersion) < 0
+  )
+    return "当前模板比已跟随的版本旧，可以另建角色体验。";
+  if (!preset.presetMessages.length && !preset.greetings?.length)
+    return "此模板没有可采用的角色指令或开局。";
+  return "";
+}
+
+/** Only the selected groups and reminder baseline belong to the same write. */
+export function presetUpdatePatch(
+  agent: ChatAgent,
+  preset: VersionedPreset,
+  sections: readonly PresetSection[]
+): Partial<ChatAgent> {
+  const blocker = presetUpdateBlocker(agent, preset);
+  if (blocker) throw new Error(blocker);
+  if (!sections.length) throw new Error("请选择更新内容");
+  const patch: Partial<ChatAgent> = { presetOrigin: presetOrigin(preset) };
+  if (sections.includes("instructions")) {
+    if (!preset.presetMessages.length) throw new Error("模板没有角色指令");
+    patch.presetMessages = JSON.parse(JSON.stringify(preset.presetMessages));
+    refreshMessageIds(patch.presetMessages!);
+    patch.presetGroups = JSON.parse(JSON.stringify(preset.presetGroups ?? []));
+    patch.presetSources = [...(preset.presetSources ?? [])];
+    patch.displayPresetCount = preset.displayPresetCount ?? 0;
+  }
+  if (sections.includes("greetings")) {
+    if (!preset.greetings?.length) throw new Error("模板没有独立开局");
+    patch.greetings = JSON.parse(JSON.stringify(preset.greetings));
+    patch.defaultGreetingId =
+      preset.greetings.find((g) => g.id === preset.defaultGreetingId)?.id ?? "";
+  }
+  return patch;
 }
 
 export function newPresetName(preset: VersionedPreset, agents: ChatAgent[]) {

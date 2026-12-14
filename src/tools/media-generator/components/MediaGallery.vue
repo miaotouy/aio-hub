@@ -85,7 +85,7 @@ const galleryGrid = ref<HTMLElement>();
 
 // 资产 URL 缓存
 const assetUrls = ref<Record<string, string>>({});
-const videoPosterUrls = ref<Record<string, string>>({});
+const thumbnailUrls = ref<Record<string, string>>({});
 const generationInfoCache = ref<Record<string, any>>({});
 let unlistenAssetImport: UnlistenFn | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,16 +165,20 @@ const getAssetPrompt = (asset: Asset) => {
   return genInfo?.prompt || genInfo?.revisedPrompt || asset.name;
 };
 
-const hydrateVisibleAssets = async () => {
+const hydrateAssets = async (items: Asset[]) => {
   await Promise.all(
-    assets.value.map(async (asset) => {
-      if (!assetUrls.value[asset.id]) {
-        assetUrls.value[asset.id] = await getAssetUrl(asset);
-      }
-      if (asset.type === "video" && asset.thumbnailPath) {
-        videoPosterUrls.value[asset.id] = await getAssetUrl(asset, true);
-      }
-      await loadGenerationInfo(asset);
+    items.map(async (asset) => {
+      const { id, type, thumbnailPath } = asset;
+      // 同一轮更新中写入两个地址，避免网格先请求原图再换成缩略图。
+      const [original, thumbnail] = await Promise.all([
+        getAssetUrl(asset),
+        thumbnailPath && (type === "image" || type === "video")
+          ? getAssetUrl(asset, true)
+          : "",
+      ]);
+      assetUrls.value[id] = original;
+      thumbnailUrls.value[id] = thumbnail;
+      void loadGenerationInfo(asset);
     })
   );
 };
@@ -226,7 +230,7 @@ const loadData = async (append = false) => {
         totalItems.value = matchedAssets.length;
         hasMore.value = false; // 搜索模式暂不支持分页
 
-        await hydrateVisibleAssets();
+        await hydrateAssets(matchedAssets);
         return;
       }
     } catch (e) {
@@ -236,6 +240,7 @@ const loadData = async (append = false) => {
     }
   }
 
+  const start = append ? assets.value.length : 0;
   await loadAssetsPaginated(
     {
       page: append ? currentPage.value + 1 : 1,
@@ -250,7 +255,7 @@ const loadData = async (append = false) => {
     append
   );
 
-  await hydrateVisibleAssets();
+  await hydrateAssets(assets.value.slice(start));
 };
 
 const scheduleRefreshAfterImport = () => {
@@ -291,7 +296,8 @@ const handleGalleryScroll = useScrollPagination({
   loadMore: async () => {
     await loadData(true);
   },
-  distance: 10,
+  // 提前约两行请求下一页，给卡片挂载和图片解码留出时间。
+  distance: 540,
   fillViewport: {
     element: galleryGrid,
     itemCount: () => assets.value.length,
@@ -509,17 +515,20 @@ const handleRefresh = () => {
           />
           <template v-if="asset.type === 'image'">
             <img
-              :src="assetUrls[asset.id]"
+              v-if="thumbnailUrls[asset.id] || assetUrls[asset.id]"
+              :src="thumbnailUrls[asset.id] || assetUrls[asset.id]"
               :alt="getAssetPrompt(asset)"
-              loading="lazy"
+              decoding="async"
+              @error="delete thumbnailUrls[asset.id]"
             />
           </template>
           <template v-else-if="asset.type === 'video'">
             <img
-              v-if="videoPosterUrls[asset.id]"
-              :src="videoPosterUrls[asset.id]"
+              v-if="thumbnailUrls[asset.id]"
+              :src="thumbnailUrls[asset.id]"
               :alt="getAssetPrompt(asset)"
-              loading="lazy"
+              decoding="async"
+              @error="delete thumbnailUrls[asset.id]"
             />
             <VideoIcon v-else :size="38" class="video-placeholder" />
             <div class="media-badge">
@@ -728,9 +737,6 @@ const handleRefresh = () => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* 优化视口外渲染性能 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 250px;
 }
 
 .gallery-item:hover,

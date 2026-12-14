@@ -87,6 +87,7 @@ const makeAsset = (id: number) =>
     type: "image",
     name: `image-${id}`,
     path: `images/${id}.png`,
+    thumbnailPath: id === 0 ? undefined : `thumbs/${id}.jpg`,
     metadata: {},
   }) as Asset;
 let viewportHeight = 1000;
@@ -99,7 +100,8 @@ const manager = {
   hasMore: ref(false),
   totalItems: ref(0),
   loadAssetsPaginated: vi.fn(),
-  getAssetUrl: async (asset: Asset) => `${asset.id}.png`,
+  getAssetUrl: async (asset: Asset, thumbnail = false) =>
+    (thumbnail && asset.thumbnailPath) || `${asset.id}.png`,
   getAssetBasePath: vi.fn(),
   removeSourceFromAsset: vi.fn(),
 };
@@ -174,7 +176,8 @@ describe("media gallery pagination", () => {
     expect(gallery.get(".stats").text()).toContain("65");
     expect(manager.loadAssetsPaginated).toHaveBeenCalledTimes(2);
     const grid = gallery.get(".gallery-grid");
-    grid.element.scrollTop = 600;
+    // There is still more than a row left before the bottom.
+    grid.element.scrollTop = 250;
     await grid.trigger("scroll");
     await flushPromises();
     expect(gallery.findAll(".gallery-item")).toHaveLength(60);
@@ -222,6 +225,10 @@ describe("media gallery operations", () => {
     resultCount = 3;
     const gallery = await openGallery();
     const cards = gallery.findAll(".gallery-item");
+    expect(cards[0].get("img").attributes("src")).toBe("0.png");
+    expect(cards[1].get("img").attributes("src")).toBe("thumbs/1.jpg");
+    await cards[2].get("img").trigger("error");
+    expect(cards[2].get("img").attributes("src")).toBe("2.png");
     await cards[1].get(".preview-trigger").trigger("click");
     expect(mocks.showImage).toHaveBeenCalledWith(
       ["0.png", "1.png", "2.png"],

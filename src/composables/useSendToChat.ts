@@ -30,7 +30,7 @@
  * - TextDiff - 发送 diff 结果
  */
 
-import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
+import { addContentToInput } from "@/tools/llm-chat/services/addContentToInput";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -125,7 +125,7 @@ export function useSendToChat() {
 
       // 发送到聊天输入框
       const { position = "append" } = options;
-      const result = llmChatService.addContentToInput(formattedContent, {
+      const result = addContentToInput(formattedContent, {
         position,
       });
       if (!result?.success) return false;

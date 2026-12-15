@@ -19,14 +19,11 @@
  * 从 llm-chat.registry.ts 中抽离，以便于维护和复用。
  */
 
-import { useChatInputSettings } from "../composables/input/useChatInputSettings";
 import {
-  createVirtualTextAttachment,
-  textCharacterCount,
-  MAX_TEXT_ATTACHMENT_BYTES,
-  MAX_TEXT_ATTACHMENTS,
-} from "../../../shared/chat/virtual-attachments";
-import { customMessage } from "@/utils/customMessage";
+  addContentToInput,
+  type AddContentOptions,
+  type InputOperationResult,
+} from "./addContentToInput";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useLlmChatStore } from "../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -46,25 +43,10 @@ import type { UserProfile } from "../../../shared/user-profiles/types";
 const logger = createModuleLogger("services/llm-chat-service");
 const errorHandler = createModuleErrorHandler("services/llm-chat-service");
 
-// ==================== 类型定义 ====================
-
-/**
- * 输入框操作结果
- */
-export interface InputOperationResult {
-  success: boolean;
-  currentContent: string;
-  currentAttachmentCount: number;
-}
-
-/**
- * 添加内容的选项
- */
-export interface AddContentOptions {
-  /** 添加位置 */
-  position?: "append" | "prepend";
-  sessionId?: string;
-}
+export type {
+  AddContentOptions,
+  InputOperationResult,
+} from "./addContentToInput";
 
 // ==================== 服务类 ====================
 
@@ -126,62 +108,7 @@ export class LlmChatService {
     content: string,
     options: AddContentOptions = {}
   ): InputOperationResult | null {
-    return errorHandler.wrapSync(
-      () => {
-        const { position = "append", sessionId } = options;
-
-        logger.info("添加内容到输入框", {
-          contentLength: content.length,
-          position,
-        });
-
-        const settings = useChatInputSettings().value;
-        const manager = this.inputManager;
-        const virtualAttachments = sessionId
-          ? (manager.getDraftSnapshot(sessionId).virtualAttachments ?? [])
-          : manager.virtualAttachments.value;
-        const addText = () =>
-          sessionId
-            ? manager.addContent(content, position, sessionId)
-            : manager.addContent(content, position);
-        const shouldAttach =
-          settings.longTextAsAttachment &&
-          content.trim() &&
-          textCharacterCount(content) >=
-            Math.max(1, settings.textAttachmentThreshold);
-        if (shouldAttach) {
-          if (
-            new TextEncoder().encode(content).byteLength >
-              MAX_TEXT_ATTACHMENT_BYTES ||
-            virtualAttachments.length >= MAX_TEXT_ATTACHMENTS
-          ) {
-            customMessage.warning("文本附件已达大小或数量上限，内容已放入正文");
-            addText();
-          } else {
-            manager.addVirtualAttachment(
-              createVirtualTextAttachment(content, virtualAttachments),
-              sessionId,
-              position
-            );
-          }
-        } else {
-          addText();
-        }
-
-        return {
-          success: true,
-          currentContent: manager.getContent(sessionId),
-          currentAttachmentCount: sessionId
-            ? manager.getDraftSnapshot(sessionId).attachments.length
-            : manager.attachmentCount.value,
-        };
-      },
-      {
-        level: ErrorLevel.ERROR,
-        userMessage: "添加内容到输入框失败",
-        context: { contentLength: content.length, options },
-      }
-    );
+    return addContentToInput(content, options);
   }
 
   /**

@@ -222,10 +222,15 @@ const viteConfig = defineConfig({
               name: "window-core",
               test: /[\\/]src[\\/](?:platform[\\/]native[\\/](?:events|core)|utils[\\/]logger)\.ts$/,
             },
-            // 桌面入口始终暴露 SDK。合并其静态依赖，保留各工具的动态导入边界。
+            // 路由和 SDK 随主入口加载，先收走它们与窗口组件共享的依赖。
             {
-              name: "plugin-sdk",
-              test: /[\\/]src[\\/]services[\\/]plugin-sdk\.ts$/,
+              name: "desktop-core",
+              test: /[\\/]src[\\/](?:services[\\/]plugin-sdk|router[\\/]index)\.ts$/,
+            },
+            // 窗口根组件共享同步服务和全局弹窗，随根组件加载，避免分离时请求大量小文件。
+            {
+              name: "window-providers",
+              test: /[\\/]src[\\/]components[\\/]GlobalProviders\.vue$/,
             },
           ],
         },

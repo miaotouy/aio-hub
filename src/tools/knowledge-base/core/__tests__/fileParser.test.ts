@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import JSZip from "jszip";
 import { readFile } from "@/platform/native/fs";
 import {
   KnowledgeFileParseError,
@@ -7,7 +8,8 @@ import {
 } from "../fileParser";
 
 vi.mock("@/platform/native/fs", () => ({ readFile: vi.fn() }));
-vi.mock("@/utils/docxParser", () => ({ parseDocx: vi.fn() }));
+// 桌面前端使用 Mammoth 的浏览器入口读取 ArrayBuffer。
+vi.mock("mammoth", () => vi.importActual("mammoth/mammoth.browser.js"));
 
 const pdfjs = vi.hoisted(() => ({
   GlobalWorkerOptions: { workerSrc: "" },
@@ -71,6 +73,25 @@ describe("Knowledge file parser", () => {
     expect(error).toBeInstanceOf(KnowledgeFileParseError);
     expect(error).toMatchObject({ stage: "read" });
     expect(error.message).toContain("permission denied");
+  });
+
+  it("extracts DOCX text and hashes only the bytes of the supplied view", async () => {
+    const zip = new JSZip();
+    zip.file(
+      "word/document.xml",
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>资料正文</w:t></w:r></w:p></w:body></w:document>`
+    );
+    const file = await zip.generateAsync({ type: "uint8array" });
+    const padded = new Uint8Array(file.length + 8);
+    padded.set(file, 4);
+    readFileMock.mockResolvedValue(padded.subarray(4, -4));
+    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(file));
+    await expect(parseKnowledgeFile("notes.docx")).resolves.toMatchObject({
+      content: "资料正文",
+      sourceChecksum: Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0")
+      ).join(""),
+    });
   });
 
   it("imports a PDF on cold start and hashes the original bytes after worker transfer", async () => {

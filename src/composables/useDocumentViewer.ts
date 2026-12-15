@@ -19,15 +19,11 @@ import { detectMimeTypeFromBuffer } from "@/utils/fileTypeDetector";
 import {
   DOC_MIME,
   DOCX_MIME,
-  docxToHtml,
   isDocMime,
   isDocxMime,
-} from "@/utils/docxParser";
-import {
   inferOpenDocumentTextMime,
   isOpenDocumentTextMime,
-  openDocumentToHtml,
-} from "@/utils/openDocumentParser";
+} from "@/utils/document-types";
 import { isWpsAssetLike, isWpsDocxContainer, WPS_MIME } from "@/utils/wps";
 import { smartDecode } from "@/utils/encoding";
 import { mapMimeToLanguage } from "@/utils/mimeToLanguage";
@@ -36,6 +32,11 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const logger = createModuleLogger("useDocumentViewer");
 const errorHandler = createModuleErrorHandler("useDocumentViewer");
+
+async function docxToHtml(buffer: Uint8Array) {
+  const parser = await import("@/utils/docxParser");
+  return parser.docxToHtml(buffer);
+}
 
 function isAbsolutePath(filePath: string): boolean {
   return (
@@ -280,6 +281,8 @@ export function useDocumentViewer(options: UseDocumentViewerOptions) {
       }
 
       if (isOpenDocumentTextMime(detectedMime)) {
+        const { openDocumentToHtml } =
+          await import("@/utils/openDocumentParser");
         const html = await openDocumentToHtml(buffer);
         if (revision !== loadRevision) return;
         decodedContent.value = html;

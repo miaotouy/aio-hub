@@ -48,8 +48,11 @@ import { generateAssetPlaceholder } from "../../../shared/chat/asset-placeholder
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
-import { isWordDocumentAssetLike, isDocxAssetLike } from "@/utils/docxParser";
-import { isOpenDocumentTextAssetLike } from "@/utils/openDocumentParser";
+import {
+  isWordDocumentAssetLike,
+  isDocxAssetLike,
+  isOpenDocumentTextAssetLike,
+} from "@/utils/document-types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { generateVideoThumbnail } from "@/utils/mediaThumbnailUtils";
 

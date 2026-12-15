@@ -61,9 +61,10 @@ vi.mock("@/utils/errorHandler", () => ({
 }));
 
 vi.mock("@/utils/customMessage", () => ({
-  customMessage: { warning: vi.fn() },
+  customMessage: { warning: vi.fn(), success: vi.fn() },
 }));
 
+import { useSendToChat } from "@/composables/useSendToChat";
 import { LlmChatService } from "../llmChatService";
 import { useChatInputSettings } from "../../composables/input/useChatInputSettings";
 import { customMessage } from "@/utils/customMessage";
@@ -188,6 +189,21 @@ describe("LlmChatService 跨工具长文本", () => {
       longTextAsAttachment: true,
       textAttachmentThreshold: 3000,
     });
+  });
+
+  it("SDK 同步返回写入结果，并保留代码格式和插入位置", () => {
+    const { sendCodeToChat } = useSendToChat();
+    expect(sendCodeToChat("x = 1", "py", { position: "prepend" })).toBe(true);
+    expect(input.addContent).toHaveBeenCalledWith(
+      "```py\nx = 1\n```",
+      "prepend"
+    );
+
+    input.addContent.mockImplementationOnce(() => {
+      throw new Error("草稿不可用");
+    });
+    expect(sendCodeToChat("x = 2", "py")).toBe(false);
+    expect(customMessage.success).toHaveBeenCalledOnce();
   });
 
   it("将含格式和原始换行的完整材料转为附件，保留现有正文", () => {

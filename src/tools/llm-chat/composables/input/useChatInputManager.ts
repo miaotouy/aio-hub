@@ -70,7 +70,7 @@ import type {
   ThinkingOverride,
 } from "../../../../shared/chat/llm";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
-import { normalizeKnowledgeReference } from "@/tools/knowledge-base/services/reference";
+import { normalizeKnowledgeReference } from "@/shared/knowledge/reference";
 import {
   generateAssetPlaceholder,
   generateUploadingPlaceholder,

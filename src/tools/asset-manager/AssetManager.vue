@@ -191,8 +191,10 @@ import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
 import { customMessage } from "@/utils/customMessage";
-import { isWordDocumentAssetLike } from "@/utils/docxParser";
-import { isOpenDocumentTextAssetLike } from "@/utils/openDocumentParser";
+import {
+  isWordDocumentAssetLike,
+  isOpenDocumentTextAssetLike,
+} from "@/utils/document-types";
 import type {
   Asset,
   AssetType,

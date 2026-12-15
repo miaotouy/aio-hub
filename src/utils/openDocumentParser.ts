@@ -15,9 +15,14 @@
 import JSZip from "jszip";
 import DOMPurify from "dompurify";
 
-export const ODT_MIME = "application/vnd.oasis.opendocument.text";
-export const OTT_MIME = "application/vnd.oasis.opendocument.text-template";
-export const FODT_MIME = "application/vnd.oasis.opendocument.text-flat-xml";
+export {
+  ODT_MIME,
+  OTT_MIME,
+  FODT_MIME,
+  isOpenDocumentTextMime,
+  inferOpenDocumentTextMime,
+  isOpenDocumentTextAssetLike,
+} from "./document-types";
 
 const NS = {
   office: "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
@@ -29,36 +34,6 @@ const NS = {
   xlink: "http://www.w3.org/1999/xlink",
   manifest: "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0",
 };
-
-export function isOpenDocumentTextMime(mime?: string | null): boolean {
-  return mime === ODT_MIME || mime === OTT_MIME || mime === FODT_MIME;
-}
-
-export function inferOpenDocumentTextMime(hint?: string | null): string | null {
-  const value = hint?.trim().toLowerCase();
-  if (isOpenDocumentTextMime(value)) return value!;
-  const extension = value?.split(/[\\/]/).pop()?.split(".").pop();
-  switch (extension) {
-    case "odt":
-      return ODT_MIME;
-    case "ott":
-      return OTT_MIME;
-    case "fodt":
-      return FODT_MIME;
-    default:
-      return null;
-  }
-}
-
-export function isOpenDocumentTextAssetLike(asset: {
-  mimeType?: string;
-  name?: string;
-}): boolean {
-  return (
-    isOpenDocumentTextMime(asset.mimeType) ||
-    !!inferOpenDocumentTextMime(asset.name)
-  );
-}
 
 function parseXml(xml: string): XMLDocument {
   // ODF 内容无需 DTD；提前拒绝实体声明，避免文档引入外部资源。

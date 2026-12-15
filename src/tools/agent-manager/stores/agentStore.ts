@@ -39,7 +39,7 @@ import { useAgentStorage } from "../composables/storage/useAgentStorage";
 import type { ChatAgent } from "../../../shared/agents/types";
 import { reconcilePresetGroupSelection } from "../utils/presetGroupSelection";
 import type { LlmParameters } from "@/shared/chat/llm";
-import { normalizeAgentKnowledgeAccess } from "@/tools/knowledge-base/services/access";
+import { normalizeAgentKnowledgeAccess } from "@/shared/agents/knowledge-access";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,

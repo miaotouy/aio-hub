@@ -1,6 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import JSZip from "jszip";
 import yaml from "js-yaml";
 import { pngCardFormat, jsonCardFormat } from "@/shared/agents/card-format";
 import { parsePngMetadata } from "@/utils/pngMetadataReader";
@@ -33,6 +32,7 @@ async function openArchive(members: AgentArchive["members"], filename: string) {
   };
 }
 async function readArchive(bytes: ArrayBuffer | Uint8Array, filename: string) {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(bytes);
   const members: AgentArchive["members"] = new Map();
   zip.forEach((path, entry) => {

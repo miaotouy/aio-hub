@@ -4,7 +4,6 @@
 
 import { readFile } from "@/platform/native/fs";
 import { smartDecode } from "@/utils/encoding";
-import { parseDocx } from "@/utils/docxParser";
 import {
   getKnowledgeFileExtension,
   getKnowledgeFileName,
@@ -112,11 +111,8 @@ async function parseByCapability(
   const parser = capability?.parser ?? "text";
   if (parser === "pdf") return parsePdf(bytes);
   if (parser === "docx") {
-    const buffer = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength
-    ) as ArrayBuffer;
-    return (await parseDocx(buffer)).text;
+    const { parseDocx } = await import("@/utils/docxParser");
+    return (await parseDocx(bytes)).text;
   }
   if (parser === "html") return parseHtml(bytes);
   return smartDecode(bytes);

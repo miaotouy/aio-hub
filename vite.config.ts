@@ -96,6 +96,17 @@ const viteConfig = defineConfig({
     guideSkillPlugin(),
     buildTimePlugin(),
     {
+      name: "dev-lobe-icon-urls",
+      enforce: "pre",
+      apply: "serve",
+      resolveId(id) {
+        if (id === "./lobe-icon-urls")
+          return fileURLToPath(
+            new URL("./src/config/lobe-icon-urls.dev.ts", import.meta.url)
+          );
+      },
+    },
+    {
       name: "desktop-channel-owner",
       enforce: "pre",
       apply: (_config, env) =>

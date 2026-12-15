@@ -21,44 +21,22 @@
 
 import type { PresetIconInfo } from "../types/model-metadata";
 import { MANUAL_PRESET_ICONS, USER_ADDED_ICONS } from "./preset-icons-data";
+import lobeIcons from "./lobe-icon-urls";
 
-// 获取库中的所有图标名
-// 使用 alias @lobe-icons 替代相对路径，更健壮
-const lobeIcons = import.meta.glob("@lobe-icons/*.svg", {
-  eager: true,
-  query: "?url",
-});
-
-// 获取本地自定义图标名
-// 使用 ?url 显式告知 Vite 我们只需要这些资源的 URL 路径，避免 "cannot be imported" 警告
-const localIcons = import.meta.glob(
-  "../../public/model-icons/*.{svg,png,jpg,webp}",
-  {
-    eager: true,
-    query: "?url",
-  }
+// public 目录按原路径提供资源，只需要文件名。
+const localIcons = Object.keys(
+  import.meta.glob("../../public/model-icons/*.{svg,png,jpg,webp}")
 );
 
-export const LOBE_ICONS_MAP = Object.entries(lobeIcons).reduce(
-  (acc, [path, content]) => {
-    const name = path.split("/").pop()!;
-    const iconUrl = (content as any).default;
-    // 统一使用带路径的完整名作为 Key
-    acc[`/model-icons/${name}`] = iconUrl;
-    return acc;
-  },
-  {} as Record<string, string>
-);
+function modelIconPath(path: string) {
+  return `/model-icons/${path.split("/").pop()}`;
+}
 
-export const LOCAL_ICONS_MAP = Object.entries(localIcons).reduce(
-  (acc, [path, _content]) => {
-    const name = path.split("/").pop()!;
-    const publicPath = `/model-icons/${name}`;
-    // 统一使用带路径的完整名作为 Key
-    acc[publicPath] = publicPath;
-    return acc;
-  },
-  {} as Record<string, string>
+export const LOBE_ICONS_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(lobeIcons).map(([path, url]) => [modelIconPath(path), url])
+);
+export const LOCAL_ICONS_MAP: Record<string, string> = Object.fromEntries(
+  localIcons.map(modelIconPath).map((path) => [path, path])
 );
 
 /**

@@ -28,7 +28,6 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useModelMetadataStore } from "./modelMetadataStore";
 import { runMetadataSourceAutoUpdate } from "@/services/modelMetadataSourceService";
 import { initAppContext } from "@/config/appContext";
-import { initializeUpgradeFlow } from "@/flows/upgrade";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { backendAgentsClient } from "@/services/backend-agents-client";
 
@@ -119,7 +118,10 @@ export const useAppInitStore = defineStore("appInit", () => {
       isReady.value = true;
       logger.info("主应用初始化成功");
 
-      schedulePostReadyTask("初始化版本升级引导", initializeUpgradeFlow);
+      schedulePostReadyTask("初始化版本升级引导", async () => {
+        const { initializeUpgradeFlow } = await import("@/flows/upgrade");
+        await initializeUpgradeFlow();
+      });
 
       if (hasNativeRuntimeMarker()) {
         schedulePostReadyTask("维护智能体配置", async () => {
@@ -172,7 +174,9 @@ export const useAppInitStore = defineStore("appInit", () => {
       // 1. 加载应用设置
       setProgress(10, "加载设置...");
       const appSettingsStore = useAppSettingsStore();
-      const settings = await appSettingsStore.load();
+      const settings = appSettingsStore.isLoaded
+        ? appSettingsStore.settings
+        : await appSettingsStore.load();
       applyPersistedCssOverrides(settings.cssOverride);
 
       // 1.5 初始化应用上下文（缓存应用名称、版本号等，供请求头模板变量使用）

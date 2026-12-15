@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, type Component, watch } from "vue";
+import { ref, shallowRef, onMounted, type Component } from "vue";
+import type { DetachedLogicHook } from "@/types/detachable";
 import { getCurrentWindow } from "@/platform/native/window";
 import { Loading } from "@element-plus/icons-vue";
 import { useRoute } from "vue-router";
@@ -54,9 +55,8 @@ const { isPreview } = useDetachedPreview();
 // 组件状态
 const componentToRender = shallowRef<Component | null>(null);
 
-// 从逻辑钩子获取的 props 和 listeners
-const componentProps = ref<Record<string, any>>({});
-const componentEventListeners = ref<Record<string, any>>({});
+// 直接消费逻辑钩子的响应式 props，避免每次流式更新都遍历整个消息树。
+const logic = shallowRef<ReturnType<DetachedLogicHook>>();
 
 // 当前组件 ID
 const currentComponentId = ref<string>("");
@@ -103,17 +103,7 @@ onMounted(async () => {
 
           componentToRender.value = loadDetachableComponent(id);
 
-          const logicResult = componentConfig.logicHook();
-          componentProps.value = logicResult.props.value;
-          componentEventListeners.value = logicResult.listeners;
-
-          watch(
-            logicResult.props,
-            (newProps) => {
-              componentProps.value = newProps;
-            },
-            { deep: true }
-          );
+          logic.value = componentConfig.logicHook();
 
           logger.info("组件加载成功", { id });
         } else {
@@ -154,11 +144,11 @@ onMounted(async () => {
       <template v-if="appInitStore.isReady">
         <!-- 组件渲染区域 -->
         <div class="component-wrapper">
-          <Suspense v-if="componentToRender">
+          <Suspense v-if="componentToRender && logic">
             <component
               :is="componentToRender"
-              v-bind="componentProps"
-              v-on="componentEventListeners"
+              v-bind="logic.props.value"
+              v-on="logic.listeners"
             />
             <template #fallback>
               <div class="loading-message">

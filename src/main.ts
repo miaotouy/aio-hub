@@ -30,6 +30,7 @@ import { onFileDropPaths } from "@/platform/modules/window";
 import { ElNotification } from "element-plus";
 import { extname } from "@/platform/native/path"; // 导入 path 模块用于获取文件扩展名
 import { createPinia } from "pinia";
+import { useAppSettingsStore } from "./stores/appSettingsStore";
 import { isElectronRuntime } from "@/platform/core/env";
 import { getHostCapability } from "@/platform/core/capabilities";
 import { getElectronBridge } from "@/platform/electron/client";
@@ -238,6 +239,10 @@ const loadRootComponent = async () => {
     return (await import("./views/DetachedWindowContainer.vue")).default;
   }
   if (isDetachedComponentLoader()) {
+    const id = window.location.pathname.slice("/detached-component/".length);
+    void import("./services/auto-register")
+      .then(({ preloadDetachedComponent }) => preloadDetachedComponent(id))
+      .catch((error) => logger.warn("预加载分离组件失败", { id, error }));
     return (await import("./views/DetachedComponentContainer.vue")).default;
   }
   if (isCanvasWindow()) {
@@ -305,6 +310,13 @@ window.addEventListener("error", (event) => {
 // 异步挂载应用
 const mountApp = async () => {
   try {
+    const pinia = createPinia();
+    if (isDetachedComponentLoader()) {
+      // 读设置的 IPC 与根组件、目标组件并行。外观和窗口初始化共用同一次读取。
+      void useAppSettingsStore(pinia)
+        .load()
+        .catch((error) => logger.warn("预加载分离窗口设置失败", error));
+    }
     const rootComponent = await loadRootComponent();
     logger.info("选择根组件", {
       component: rootComponent.name || "Unknown",
@@ -317,8 +329,6 @@ const mountApp = async () => {
     Object.entries(PluginUI.components).forEach(([name, component]) => {
       app.component(name, component);
     });
-
-    const pinia = createPinia(); // 创建 Pinia 实例
 
     app.use(ElementPlus, { locale: zhCn });
     app.use(pinia); // 注册 Pinia（必须在所有依赖它的模块之前）

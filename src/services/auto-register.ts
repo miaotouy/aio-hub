@@ -13,13 +13,29 @@ import { toolCatalog } from "./tool-catalog";
 const logger = createModuleLogger("services/auto-register");
 const errorHandler = createModuleErrorHandler("services/auto-register");
 
+const modules = import.meta.glob<{ default: ToolPresentation }>(
+  "../tools/**/*.presentation.ts"
+);
+
+function toolModulePaths(toolId: string) {
+  return Object.keys(modules).filter((path) => path.includes(`/${toolId}/`));
+}
+
+// 与窗口根组件并行加载目标模块。注册、状态同步和挂载仍由窗口初始化流程负责。
+export async function preloadDetachedComponent(id: string) {
+  const [toolId] = id.split(":");
+  await Promise.all(
+    toolModulePaths(toolId).map(async (path) => {
+      const { default: presentation } = await modules[path]();
+      await presentation.detachableComponents?.[id]?.component();
+    })
+  );
+}
+
 /** Register views only. Bun initializes business definitions and their resources. */
 export async function autoRegisterServices(
   priorityToolId?: string
 ): Promise<() => Promise<void>> {
-  const modules = import.meta.glob<{ default: ToolPresentation }>(
-    "../tools/**/*.presentation.ts"
-  );
   const toolsStore = useToolsStore();
   const failed: string[] = [],
     loaded = new Set<string>();
@@ -36,11 +52,7 @@ export async function autoRegisterServices(
     }
   }
   if (priorityToolId)
-    await Promise.all(
-      Object.keys(modules)
-        .filter((path) => path.includes(`/${priorityToolId}/`))
-        .map(loadView)
-    );
+    await Promise.all(toolModulePaths(priorityToolId).map(loadView));
   let remaining: Promise<void> | undefined;
   const loadRemaining = () =>
     (remaining ??= (async () => {

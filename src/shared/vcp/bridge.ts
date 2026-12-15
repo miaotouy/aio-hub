@@ -3,6 +3,29 @@
 import type { ToolSettingField } from "../runtime/tool-settings";
 import type { ToolParameter } from "../runtime/tools";
 import type { VcpBridgeCommand } from "./distributed";
+// Preserve existing method names; use identifiers to disambiguate shared commands.
+export function bridgeMethodName(
+  command: VcpBridgeCommand,
+  commands: VcpBridgeCommand[]
+) {
+  const name = command?.command || command?.commandIdentifier;
+  return commands.some(
+    (other) =>
+      other !== command && (other?.command || other?.commandIdentifier) === name
+  )
+    ? command?.commandIdentifier || name
+    : name;
+}
+export function isBridgeCommandDisabled(
+  disabledIds: string[],
+  tool: string,
+  command: VcpBridgeCommand,
+  method: string
+) {
+  return [method, command.command, command.invocation?.command].some(
+    (name) => name && disabledIds.includes(`${tool}:${name}`)
+  );
+}
 export function normalizeVcpResult(result: any): any {
   if (result == null) return result;
 

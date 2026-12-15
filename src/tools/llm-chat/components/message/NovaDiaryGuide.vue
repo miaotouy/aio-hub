@@ -1,6 +1,9 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useVcpDistributedStore } from "@/tools/vcp-connector/stores/vcpDistributedStore";
+import { bridgeMethodName, isBridgeCommandDisabled } from "@/shared/vcp/bridge";
+import { useChatAreaContext } from "../../composables/useChatAreaContext";
 import { useRouter } from "vue-router";
 import { useToolsStore } from "@/stores/tools";
 import { useVcpRuntimeStore } from "@/tools/vcp-connector/stores/vcpRuntimeStore";
@@ -14,6 +17,8 @@ const props = defineProps<{ agentId?: string }>();
 const { currentAgentId } = useLlmChatUiState();
 const agents = useAgentStore();
 const runtime = useVcpRuntimeStore();
+const bridge = useVcpDistributedStore();
+const { handleEditAgent } = useChatAreaContext();
 const router = useRouter(),
   tools = useToolsStore();
 const errors = createModuleErrorHandler("NovaDiaryGuide");
@@ -30,26 +35,61 @@ const connected = computed(
   () => runtime.snapshot?.distributed.status === "connected"
 );
 const progress = computed(() => {
-  if (!runtime.snapshot || runtime.error) return "VCP 接入进度待确认";
+  const setup = (text: string, action = "检查连接器") => ({
+    text,
+    action,
+    run: connect,
+  });
+  if (!runtime.snapshot || runtime.error) return setup("VCP 接入进度待确认");
   const { distributed, connection } = runtime.snapshot;
   if (!connected.value)
     return connection.status === "connected"
-      ? "监控已连接，请检查分布式节点"
-      : "还没连接 VCP";
-  if (distributed.bridgeStatus !== "ready") return "已连接，请检查工具桥接";
+      ? setup("监控已连接，请检查分布式节点")
+      : setup("还没连接 VCP", "去连接");
+  const { enableBridge, disabledBridgeToolIds: disabled } = bridge.savedConfig;
   if (
-    !distributed.bridgeManifests.some(
-      (m) => m.name === "DailyNote" && m.agentCallable !== false
-    )
+    !bridge.settingsReady ||
+    bridge.settingsError ||
+    distributed.bridgeStatus !== "ready" ||
+    !enableBridge
   )
-    return "已连接，工具清单里还没有 DailyNote";
+    return setup("已连接，请检查工具桥接", "检查桥接");
+  const diary = distributed.bridgeManifests.find((m) => m.name === "DailyNote");
+  if (!diary) return setup("已连接，工具清单里还没有 DailyNote", "检查桥接");
+  const commands = diary.capabilities.invocationCommands;
+  const writers = commands.flatMap((c) => {
+    const method = bridgeMethodName(c, commands);
+    if (
+      !method ||
+      (c.invocation?.command || c.command || method).toLowerCase() !==
+        "create" ||
+      isBridgeCommandDisabled(disabled, diary.name, c, method)
+    )
+      return [];
+    return [method];
+  });
+  if (
+    diary.agentCallable === false ||
+    disabled.includes(diary.name) ||
+    !writers.length
+  )
+    return setup("请在连接器中检查 DailyNote 的新建日记方法", "检查桥接");
   const config =
     props.agentId && agents.getAgentById(props.agentId)?.toolCallConfig;
-  return config &&
-    config.enabled &&
-    (config.toolToggles?.["vcp:DailyNote"] ?? config.defaultToolEnabled)
-    ? "已连接，发现日记工具 DailyNote"
-    : "已发现 DailyNote，请在智能体设置里开启日记工具";
+  if (
+    !config ||
+    !config.enabled ||
+    !(config.toolToggles?.["vcp:DailyNote"] ?? config.defaultToolEnabled) ||
+    !writers.some(
+      (method) => config.methodToggles?.["vcp:DailyNote_" + method] !== false
+    )
+  )
+    return {
+      text: "请为 Nova 开启日记工具和新建方法",
+      action: "设置日记工具",
+      run: () => handleEditAgent({ sectionId: "abilities.tools" }),
+    };
+  return { text: "已连接，Nova 可以新建日记", action: "试记一篇", run: draft };
 });
 function connect() {
   tools.openTool("/vcp-connector");
@@ -76,7 +116,7 @@ async function openProject() {
     v-if="!dismissed && agentId && agentId === currentAgentId"
     class="diary-guide"
   >
-    <strong>{{ progress }}</strong>
+    <strong>{{ progress.text }}</strong>
     <div class="actions">
       <el-button
         v-if="!connected || expanded"
@@ -84,10 +124,9 @@ async function openProject() {
         @click="expanded = !expanded"
         >{{ expanded ? "收起手册" : "还没安装 · 查看手册" }}</el-button
       >
-      <el-button link @click="connect">{{
-        connected ? "检查连接器" : "去连接"
+      <el-button link type="primary" @click="progress.run()">{{
+        progress.action
       }}</el-button>
-      <el-button link type="primary" @click="draft">试记一篇</el-button>
       <el-button link @click="dismissed = true">以后再说</el-button>
     </div>
     <div v-if="expanded">

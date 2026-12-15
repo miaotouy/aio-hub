@@ -18,6 +18,8 @@ import {
 } from "../tools/types";
 import { isToolId } from "../../shared/runtime/tool-id";
 import {
+  bridgeMethodName,
+  isBridgeCommandDisabled,
   parseVcpParameters,
   vcpSettingsFields,
   normalizeVcpResult,
@@ -36,16 +38,6 @@ import type {
 } from "../../shared/vcp/settings";
 import { storeVcpToolMedia } from "./tool-media";
 import { localVcpConnection } from "./local-tool-media";
-// Preserve existing method names; use identifiers to disambiguate shared commands.
-function methodName(command: VcpBridgeCommand, commands: VcpBridgeCommand[]) {
-  const name = command?.command || command?.commandIdentifier;
-  return commands.some(
-    (other) =>
-      other !== command && (other?.command || other?.commandIdentifier) === name
-  )
-    ? command?.commandIdentifier || name
-    : name;
-}
 interface Pending {
   resolve: (value: JsonValue) => void;
   reject: (e: Error) => void;
@@ -202,7 +194,7 @@ export class VcpBridge {
       ids.add(item.name);
       const commands = new Set<string>();
       for (const cmd of item.capabilities.invocationCommands as any[]) {
-        const name = methodName(
+        const name = bridgeMethodName(
           cmd,
           item.capabilities.invocationCommands as unknown as VcpBridgeCommand[]
         );
@@ -347,14 +339,18 @@ export class VcpBridge {
           ),
           methods: m.capabilities.invocationCommands.flatMap<ToolMethod>(
             (c) => {
-              const command = methodName(c, m.capabilities.invocationCommands)!;
+              const command = bridgeMethodName(
+                c,
+                m.capabilities.invocationCommands
+              )!;
               const remoteCommand =
                 c.invocation?.command || c.command || command;
               const disabled = (settings: VcpDistributedConfig) =>
-                [command, c.command, remoteCommand].some(
-                  (name) =>
-                    name &&
-                    settings.disabledBridgeToolIds.includes(`${m.name}:${name}`)
+                isBridgeCommandDisabled(
+                  settings.disabledBridgeToolIds,
+                  m.name,
+                  c,
+                  command
                 );
               if (disabled(config)) return [];
               const parameters = parseVcpParameters(c);

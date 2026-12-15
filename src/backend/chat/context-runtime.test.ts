@@ -2470,6 +2470,10 @@ it("keeps VCP environment templates literal and separate from local macros in st
   });
   const statistics = await preview({ purpose: "statistics" });
   expect(statistics.statistics.isEstimated).toBe(true);
+  expect(statistics.finalMessages.slice(-2).map((m) => m.sourceId)).toEqual([
+    "user",
+    environment.id,
+  ]);
   expect(
     statistics.finalMessages.find((m) => m.sourceId === environment.id)
   ).toMatchObject({

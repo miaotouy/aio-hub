@@ -65,13 +65,14 @@ export const vcpEnvironmentSource: AgentPresetSource = {
   defaultTemplate: VCP_ENVIRONMENT_SLOT,
   defaultRole: "system",
   supportedRoles: ["system"],
+  turnScopedSystem: true,
   preserveMessageBoundary: true,
   literalMacros: true,
   defaultInjection: {
     type: "anchor",
     anchorTarget: "chat_history",
-    anchorPosition: "before",
-    order: 100,
+    anchorPosition: "after",
+    order: 80,
   },
   validateTemplate(text, role) {
     if (text.split(VCP_ENVIRONMENT_SLOT).length !== 2)

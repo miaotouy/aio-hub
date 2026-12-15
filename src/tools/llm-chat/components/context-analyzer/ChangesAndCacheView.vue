@@ -458,7 +458,12 @@
       <InfoCard v-if="comparison" class="prefix-card">
         <template #header>
           <div class="card-head">
-            <span class="card-title">前缀命中图谱</span>
+            <span class="card-title">
+              前缀命中图谱
+              <span v-if="prefixBlocks.length" class="prefix-count">{{
+                prefixBlocks.length
+              }}</span>
+            </span>
             <div v-if="!comparison.summaryOnly" class="prefix-legend">
               <span class="legend-item"
                 ><span class="legend-dot dot-success" />稳定前缀</span
@@ -476,54 +481,85 @@
                 ><span class="legend-dot dot-removed" />已移除</span
               >
             </div>
+            <div
+              v-if="prefixOverflow && !comparison.summaryOnly"
+              class="prefix-actions"
+            >
+              <el-button
+                v-if="firstChange"
+                text
+                size="small"
+                :icon="Aim"
+                @click="locateChange"
+                >定位变化</el-button
+              >
+              <el-button
+                text
+                type="primary"
+                size="small"
+                :aria-expanded="prefixExpanded"
+                :icon="prefixExpanded ? ArrowUp : ArrowDown"
+                @click="prefixExpanded = !prefixExpanded"
+                >{{ prefixExpanded ? "收起" : "展开全部" }}</el-button
+              >
+            </div>
           </div>
         </template>
 
         <p v-if="comparison.summaryOnly" class="muted" role="status">
           当前对比包含仅保留整体摘要的记录，消息序列明细已精简。
         </p>
-        <div v-else class="prefix-track">
-          <button
-            v-for="block in prefixBlocks"
-            :key="block.key"
-            type="button"
-            class="prefix-block"
-            :class="[
-              `role-${block.role}`,
-              `status-${block.status}`,
-              { 'is-active': activeBlock?.key === block.key },
-            ]"
-            :title="`${block.label} · ${block.partCount} 块 · ${block.charLength.toLocaleString()} 字符${block.vcpPlaceholders?.length ? ' · VCP 服务端展开：' + block.vcpPlaceholders.join('、') : ''}`"
-            :aria-label="`${block.label} · ${roleTag(block.role)} · ${prefixStatusLabel(block.status)}`"
-            :aria-pressed="activeBlock?.key === block.key"
-            @click="focusBlock(block)"
-          >
-            <span v-if="block.status === 'stable'" class="block-badge">
-              <el-icon><Check /></el-icon>
-            </span>
-            <span
-              v-else-if="block.status === 'breakpoint'"
-              class="block-badge badge-warning"
+        <div
+          v-else
+          ref="prefixViewport"
+          class="prefix-viewport"
+          :style="{
+            maxHeight: prefixExpanded ? undefined : `${prefixLimit}px`,
+          }"
+        >
+          <div ref="prefixTrack" class="prefix-track">
+            <button
+              v-for="block in prefixBlocks"
+              :key="block.key"
+              type="button"
+              class="prefix-block"
+              :class="[
+                `role-${block.role}`,
+                `status-${block.status}`,
+                { 'is-active': activeBlock?.key === block.key },
+              ]"
+              :title="`${block.label} · ${block.role} · ${block.partCount} 块 · ${block.charLength.toLocaleString()} 字符${block.vcpPlaceholders?.length ? ' · VCP 服务端展开：' + block.vcpPlaceholders.join('、') : ''}`"
+              :aria-label="`${block.label} · ${roleTag(block.role)} · ${prefixStatusLabel(block.status)}`"
+              :aria-pressed="activeBlock?.key === block.key"
+              @click="focusBlock(block)"
             >
-              <el-icon><WarningFilled /></el-icon>
-            </span>
-            <span
-              v-else-if="block.status === 'removed'"
-              class="block-badge badge-removed"
-              >−</span
-            >
-            <span v-else-if="block.status === 'added'" class="block-badge"
-              >+</span
-            >
-            <span class="block-label">{{ block.label }}</span>
-            <span class="block-role">{{ roleTag(block.role) }}</span>
-            <span v-if="block.vcpPlaceholders?.length" class="block-role"
-              >VCP</span
-            >
-            <span class="block-chars">{{
-              compactNumber(block.charLength)
-            }}</span>
-          </button>
+              <span v-if="block.status === 'stable'" class="block-badge">
+                <el-icon><Check /></el-icon>
+              </span>
+              <span
+                v-else-if="block.status === 'breakpoint'"
+                class="block-badge badge-warning"
+              >
+                <el-icon><WarningFilled /></el-icon>
+              </span>
+              <span
+                v-else-if="block.status === 'removed'"
+                class="block-badge badge-removed"
+                >−</span
+              >
+              <span v-else-if="block.status === 'added'" class="block-badge"
+                >+</span
+              >
+              <span class="block-label">{{ block.label }}</span>
+              <span class="block-role">{{ roleTag(block.role) }}</span>
+              <span v-if="block.vcpPlaceholders?.length" class="block-role"
+                >VCP</span
+              >
+              <span class="block-chars">{{
+                compactNumber(block.charLength)
+              }}</span>
+            </button>
+          </div>
         </div>
 
         <div v-if="activeBlock" class="block-detail">
@@ -688,11 +724,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, type ComputedRef } from "vue";
+import {
+  computed,
+  ref,
+  shallowRef,
+  watch,
+  nextTick,
+  type ComputedRef,
+} from "vue";
+import { useResizeObserver } from "@vueuse/core";
 import type { SnapshotAttemptSummary } from "@/shared/chat/contextTrajectory";
 import { SNAPSHOT_LIMITS } from "@/shared/chat/request-snapshot-limits";
 import { ElMessageBox } from "element-plus";
 import {
+  Aim,
+  ArrowDown,
+  ArrowUp,
   Right,
   Refresh,
   RefreshLeft,
@@ -1161,6 +1208,13 @@ const prefixBlocks = computed<PrefixBlock[]>(() => {
   return blocks;
 });
 
+const firstChange = computed(
+  () =>
+    prefixBlocks.value.find((block) => block.status === "breakpoint") ??
+    prefixBlocks.value.find(
+      (block) => block.status === "added" || block.status === "removed"
+    )
+);
 const activeBlock = computed(() => {
   const blocks = prefixBlocks.value;
   if (!blocks.length) return null;
@@ -1168,9 +1222,50 @@ const activeBlock = computed(() => {
     const found = blocks.find((block) => block.key === focusKey.value);
     if (found) return found;
   }
-  const breakpoint = blocks.find((block) => block.status === "breakpoint");
-  return breakpoint ?? blocks[blocks.length - 1];
+  return firstChange.value ?? blocks[blocks.length - 1];
 });
+
+// Four rows, including the gaps and room for the selected outline.
+const prefixRowHeight = 40;
+const prefixLimit = prefixRowHeight * 4;
+const prefixViewport = ref<HTMLElement>();
+const prefixTrack = ref<HTMLElement>();
+const prefixExpanded = ref(false);
+const prefixOverflow = ref(false);
+
+function revealActiveBlock() {
+  const viewport = prefixViewport.value;
+  const active = viewport?.querySelector<HTMLElement>(
+    ".prefix-block.is-active"
+  );
+  if (!viewport || !active || prefixExpanded.value) return;
+  const top = active.offsetTop;
+  if (
+    top < viewport.scrollTop + 3 ||
+    top + active.offsetHeight > viewport.scrollTop + viewport.clientHeight - 3
+  )
+    viewport.scrollTop =
+      (Math.floor(top / prefixRowHeight) - 1) * prefixRowHeight;
+}
+function syncPrefixTrack() {
+  const height = prefixTrack.value?.clientHeight ?? 0;
+  prefixOverflow.value = height > prefixLimit;
+  revealActiveBlock();
+}
+useResizeObserver(prefixTrack, syncPrefixTrack);
+watch([prefixTrack, activeBlock, prefixExpanded], syncPrefixTrack, {
+  flush: "post",
+});
+
+async function locateChange() {
+  if (!firstChange.value) return;
+  focusBlock(firstChange.value);
+  await nextTick();
+  if (!prefixExpanded.value) return revealActiveBlock();
+  prefixViewport.value
+    ?.querySelector<HTMLElement>(".prefix-block.is-active")
+    ?.scrollIntoView({ block: "nearest" });
+}
 
 const activeBlockSources = computed<SnapshotSource[]>(() => {
   const block = activeBlock.value;
@@ -1455,8 +1550,14 @@ const statusTagType = (status: string): "success" | "danger" | "info" =>
   status === "completed" ? "success" : status === "error" ? "danger" : "info";
 
 const roleTag = (role: string) =>
-  ({ system: "SYS", user: "USER", assistant: "AI" })[role] ??
-  role.toUpperCase();
+  ({
+    system: "SYS",
+    user: "USER",
+    assistant: "AI",
+    reasoning: "推理",
+    function_call: "调用",
+    function_call_output: "结果",
+  })[role] ?? role.toUpperCase();
 
 const compactNumber = (value: number) =>
   value >= 10000 ? `${(value / 1000).toFixed(1)}k` : value.toLocaleString();
@@ -2004,21 +2105,46 @@ async function clearRecords() {
 }
 
 /* ========== 前缀命中图谱 ========== */
+.prefix-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
 .prefix-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px 12px;
+  margin-left: auto;
   font-weight: normal;
+}
+
+.prefix-actions {
+  display: flex;
+  margin-left: auto;
+}
+
+.prefix-actions .el-button + .el-button {
+  margin-left: 4px;
+}
+
+.prefix-viewport {
+  position: relative;
+  overflow-y: auto;
+  margin: -4px -4px 8px;
 }
 
 .prefix-track {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 0 12px;
+  padding: 4px;
 }
 
 .prefix-block {
+  box-sizing: border-box;
+  min-height: 32px;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -2041,6 +2167,11 @@ async function clearRecords() {
 
 .prefix-block:hover {
   border-color: var(--el-color-primary);
+}
+
+.prefix-block:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
 }
 
 .prefix-block.is-active {
@@ -2131,7 +2262,11 @@ async function clearRecords() {
 }
 
 .prefix-block.role-system .block-role {
-  color: var(--el-color-info);
+  color: var(--el-text-color-regular);
+}
+
+.prefix-block.is-active :is(.block-label, .block-chars) {
+  color: var(--el-text-color-primary);
 }
 
 .prefix-block.role-user .block-role {

@@ -133,7 +133,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 2. service 编译管线，以 `presetId`、配置哈希、算法版本和 Embedding 身份查询缓存。
 3. 缓存未命中时，Runner 仅在编译结果声明 `query-embedding` 时准备主/次查询的融合向量，并将 bundle 交给各检索模块复用。
 4. Runner 执行候选、归一化、融合、过滤和 finalizer；前端按需格式化结果并执行字符上限截断。
-5. Chat 的 `RecallProcessor` 解析严格命名参数协议、校验 Agent binding 授权，构造 `RecallRetrievalRequest` 并调用 Recall service；旧自由文本语法只生成告警。
+5. Chat 的 `RecallProcessor` 解析严格命名参数协议、校验 Agent binding 授权，再按[桌面记忆回合](../llm-chat/docs/architecture/context-pipeline.md#44-recall-处理器与-knowledge-目录宏)复用占位符展开结果。未命中时构造 `RecallRetrievalRequest` 并调用 Recall service。旧自由文本语法只生成告警。
 
 Chat processor、`{{recall}}` 宏、占位符编排器、Agent action 和普通 service 都不接受
 逐请求 Embedding 模型覆盖；pipeline service 只读取 `WorkspaceConfig.defaultEmbeddingModel`，

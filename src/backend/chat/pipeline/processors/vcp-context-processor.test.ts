@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createVcpEnvironmentAnchor } from "../../../../shared/vcp/memory";
+import {
+  createVcpEnvironmentAnchor,
+  createVcpMemoryAnchor,
+} from "../../../../shared/vcp/memory";
 import { describe, expect, it, vi } from "vitest";
 import {
   createVcpContextProcessor,
@@ -163,6 +166,81 @@ describe("VCP request-time memory", () => {
     const next = turn("10:03", false);
     await processor.execute(next);
     expect(next.messages[next.messages.length - 1].content).toContain("记忆 2");
+  });
+
+  it("appends each tool batch after the original palette and memory while the clock advances", async () => {
+    const memory = { ...createVcpMemoryAnchor(), role: "system" as const };
+    const resolveContext = vi.fn(async ({ messages }: VcpContextRequest) => {
+      messages.find((m) => m.content === raw)!.content = "日记记忆";
+      return { messages };
+    });
+    const processor = createVcpContextProcessor({ resolveContext });
+    const history: PipelineContext["messages"] = [
+      {
+        role: "user",
+        sourceType: "session_history",
+        sourceId: "u",
+        content: "整理日记",
+      },
+    ];
+    const path = [{ id: "u", role: "user" }];
+    const prefix = ["整理日记", "配色", "日记记忆"];
+    for (let batch = 0; batch <= 2; batch++) {
+      const ctx = context([
+        ...history,
+        {
+          role: "user",
+          sourceType: "anchor_injection",
+          sourceId: "auto-visual-theme",
+          content: "配色",
+        },
+        {
+          role: "system",
+          sourceType: "agent_preset",
+          sourceId: memory.id,
+          content: raw,
+        },
+        {
+          role: "system",
+          sourceType: "agent_preset",
+          sourceId: "clock",
+          content: `时间 ${batch}`,
+        },
+      ]);
+      ctx.detail.id = "session";
+      ctx.agentConfig.presetMessages = [memory];
+      ctx.sharedData.set("pathToUserNode", path);
+      ctx.sharedData.set("requestAssistantNodeId", `a${batch}`);
+      const step = { ...ctx, toolFollowup: batch > 0 };
+      await processor.execute(step);
+      expect(step.messages.map((m) => m.content)).toEqual([
+        ...prefix,
+        `时间 ${batch}`,
+      ]);
+      const call = `调用 ${batch}`,
+        result = `结果 ${batch}`;
+      path.push(
+        { id: `a${batch}`, role: "assistant" },
+        { id: `t${batch}`, role: "tool" }
+      );
+      history.push(
+        {
+          role: "assistant",
+          sourceType: "session_history",
+          sourceId: `a${batch}`,
+          content: call,
+        },
+        {
+          role: "user",
+          _historyRole: "tool",
+          sourceType: "session_history",
+          sourceId: `t${batch}`,
+          content: result,
+        }
+      );
+      prefix.push(call, result);
+    }
+    expect(resolveContext).toHaveBeenCalledOnce();
   });
 
   it("retries failed recall and never pastes an old expansion over a changed directive", async () => {

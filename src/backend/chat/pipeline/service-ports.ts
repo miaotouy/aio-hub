@@ -34,7 +34,9 @@ export interface AsyncTaskProcessorPorts {
       }
     | undefined;
 }
+export type RecallTurn = ReadonlyMap<string, RecallRetrievalResponse>;
 export interface RecallProcessorPorts {
+  contextCache?: import("../context-utils/memory-turn-cache").MemoryTurnCache<RecallTurn>;
   resolvePlaceholderRetrieval(
     request: RecallRetrievalRequest
   ): Promise<RecallRetrievalResponse>;

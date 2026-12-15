@@ -15,6 +15,8 @@ import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { ChatContextDiagnostics } from "./context-diagnostics";
+import { MemoryTurnCache } from "./context-utils/memory-turn-cache";
+import type { RecallTurn } from "./pipeline/service-ports";
 import { createBackendRecallScope } from "./recall";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createContextProcessors } from "./pipeline/createContextProcessors";
@@ -50,6 +52,7 @@ export interface ChatPipelineScopeOptions {
 }
 /** Shared production assembly for previews and accepted chat turns. Flags stay on each caller's context. */
 export class ChatPipelineRuntime {
+  private readonly recallTurns = new MemoryTurnCache<RecallTurn>();
   private compressionContexts = new CompressionContextCache();
   private diagnostics: ChatContextDiagnostics;
   private configuration: ChatContextConfiguration;
@@ -174,6 +177,7 @@ export class ChatPipelineRuntime {
             }),
           },
           recallProcessor: {
+            contextCache: this.recallTurns,
             resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
           },
           asyncTaskProcessor: {

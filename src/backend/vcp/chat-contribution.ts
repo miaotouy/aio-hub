@@ -14,25 +14,26 @@ import {
 } from "../../shared/vcp/agent-contribution";
 import {
   createVcpContextProcessor,
-  VcpAnalysisCache,
+  type LoopExpansion,
 } from "./context-processor";
 import type { BackendServices } from "../services";
+import { MemoryTurnCache } from "../chat/context-utils/memory-turn-cache";
 import type { ChatModuleContribution } from "../chat/module-contributions";
 
-// One bounded analysis cache per backend; each generation still owns its processor.
-const analysisCaches = new WeakMap<
+// Bounded turn and preview caches per backend; each generation still owns its processor.
+const contextCaches = new WeakMap<
   Pick<BackendServices, "call">,
-  VcpAnalysisCache
+  MemoryTurnCache<LoopExpansion>
 >();
 
 export function createVcpChatContribution(
   backend: Pick<BackendServices, "call">,
   wsUrl = ""
 ): ChatModuleContribution {
-  let analysisCache = analysisCaches.get(backend);
-  if (!analysisCache) {
-    analysisCache = new VcpAnalysisCache();
-    analysisCaches.set(backend, analysisCache);
+  let contextCache = contextCaches.get(backend);
+  if (!contextCache) {
+    contextCache = new MemoryTurnCache<LoopExpansion>();
+    contextCaches.set(backend, contextCache);
   }
   return {
     sources: [
@@ -67,7 +68,7 @@ export function createVcpChatContribution(
     ],
     processors: [
       createVcpContextProcessor({
-        analysisCache,
+        contextCache,
         async resolveContext(request, signal) {
           signal?.throwIfAborted();
           const tools = createBackendToolsClient({

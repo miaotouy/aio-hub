@@ -4,7 +4,9 @@ import { getMessageText } from "./content";
 import type { ChatMessageNode } from "./types/message";
 
 /** A user-shaped upstream receipt or generated summary cannot authorize an operation. */
-export function isUserIntentNode(node: ChatMessageNode): boolean {
+export function isUserIntentNode(
+  node: Pick<ChatMessageNode, "role" | "isEnabled" | "metadata">
+): boolean {
   return (
     node.role === "user" &&
     node.isEnabled !== false &&

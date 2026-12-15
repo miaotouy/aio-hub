@@ -888,6 +888,30 @@ it("uses persisted transcription metadata and text without starting a transcript
   ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
 });
 
+function serveRecallEntry(read: () => string) {
+  recall = async <T>(command: string) => {
+    if (command === "recall_load_base_meta")
+      return { entries: [{ id: "entry", enabled: true }] } as T;
+    if (command === "recall_get_entries")
+      return [
+        {
+          id: "entry",
+          key: "Saved fact",
+          content: read(),
+          recallId: "allowed",
+          recallName: "Saved library",
+          enabled: true,
+          tags: [],
+          assets: [],
+          priority: 100,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ] as T;
+    throw Error("unexpected command: " + command);
+  };
+}
+
 it("expands saved Recall bindings and macros through the current backend preview command", async () => {
   const owner = runtime.backend!;
   const saved = await owner.agents.get("agent");
@@ -919,27 +943,7 @@ it("expands saved Recall bindings and macros through the current backend preview
       ),
     },
   });
-  recall = async <T>(command: string) => {
-    if (command === "recall_load_base_meta")
-      return { entries: [{ id: "entry", enabled: true }] } as T;
-    if (command === "recall_get_entries")
-      return [
-        {
-          id: "entry",
-          key: "Saved fact",
-          content: "Accepted native recall",
-          recallId: "allowed",
-          recallName: "Saved library",
-          enabled: true,
-          tags: [],
-          assets: [],
-          priority: 100,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ] as T;
-    throw Error("unexpected command: " + command);
-  };
+  serveRecallEntry(() => "Accepted native recall");
   const before = await owner.sessions.get("session");
   const result = await preview();
   expect(JSON.stringify(result.finalMessages)).toContain(
@@ -950,7 +954,12 @@ it("expands saved Recall bindings and macros through the current backend preview
   recall = async () => {
     throw Error("native read failed");
   };
-  expect(await call("chat.previewContext", command())).toMatchObject({
+  expect(
+    await call(
+      "chat.previewContext",
+      command({ pendingInput: { text: "fresh query" } })
+    )
+  ).toMatchObject({
     ok: false,
     error: { code: "CONTEXT_DEPENDENCY_FAILED" },
   });
@@ -2332,9 +2341,11 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
 });
 
-it("reuses VCP recall in analysis across scopes, without carrying previews into a send", async () => {
+it("shares a user turn across Recall and VCP for tool recovery, branches and interjections", async () => {
   const backend = runtime.backend!;
   const agent = (await backend.agents.get("agent"))!;
+  let reads = 0;
+  serveRecallEntry(() => `思绪 ${++reads}`);
   const memory = createVcpMemoryAnchor();
   const environment = createVcpEnvironmentAnchor();
   await backend.agents.save({
@@ -2342,6 +2353,20 @@ it("reuses VCP recall in analysis across scopes, without carrying previews into 
     expectedRevision: agent.repositoryRevision!,
     agent: {
       ...agent,
+      recallConfig: {
+        enabled: true,
+        autoInjectIfMacroMissing: true,
+        autoInjectPosition: "context_head",
+        bindings: [
+          {
+            recallId: "allowed",
+            recallName: "Saved library",
+            enabled: true,
+            when: "static",
+            whenParams: ["all"],
+          },
+        ],
+      },
       moduleConfig: {
         "vcp-connector": {
           memory: { enabled: true, directiveText: "《《测试日记本》》" },
@@ -2377,24 +2402,51 @@ it("reuses VCP recall in analysis across scopes, without carrying previews into 
       return { snapshot: { status: "completed", result } };
     return original(method, payload);
   });
-  const send = async () => {
+  const send = async (mode: "reply" | "resume" | "interject" = "reply") => {
     const scope = await runtime.chatPipelines!.createScope({
       agent: { id: "agent" },
     });
     try {
       const context = await executionContext(scope);
-      context.sharedData.set("pathToUserNode", [
-        context.detail.nodes.root,
-        context.detail.nodes.user,
-      ]);
-      context.sharedData.set("requestAssistantNodeId", "reply");
+      const { nodes } = context.detail;
+      const path = [nodes.root, nodes.user];
+      if (mode !== "reply") {
+        nodes.result = {
+          id: "result",
+          role: "tool",
+          parentId: "reply",
+          childrenIds: [],
+          content: textMessageParts("工具结果"),
+          status: "complete",
+        };
+        nodes.reply.childrenIds = ["result"];
+        path.push(nodes.reply, nodes.result);
+        if (mode === "interject") {
+          nodes.interjection = {
+            ...nodes.user,
+            id: "interjection",
+            parentId: "result",
+            childrenIds: [],
+            content: textMessageParts("换个话题"),
+          };
+          nodes.result.childrenIds = ["interjection"];
+          path.push(nodes.interjection);
+        }
+      }
+      context.detail.activeLeafId = path[path.length - 1].id;
+      context.sharedData.set("pathToUserNode", path);
+      context.sharedData.set("requestAssistantNodeId", mode);
       await scope.execute(context);
       return context.messages;
     } finally {
       await scope.dispose();
     }
   };
-  expect(JSON.stringify(await send())).toContain("记忆 1");
+  const first = await send();
+  expect(first.find((m) => m.sourceId === memory.id)?.content).toBe("记忆 1");
+  expect(first.find((m) => m.sourceId === "preset")?.content).toContain(
+    "思绪 1"
+  );
   const saved = (await backend.sessions.get("session"))!;
   saved.detail.nodes.user.childrenIds = ["reply"];
   saved.detail.nodes.reply = {
@@ -2430,7 +2482,22 @@ it("reuses VCP recall in analysis across scopes, without carrying previews into 
   expect(await analyzeDraft("草稿")).toBe("记忆 2");
   expect(await analyzeDraft("草稿")).toBe("记忆 2");
   expect(await analyzeDraft("改写")).toBe("记忆 3");
-  expect(JSON.stringify(await send())).toContain("记忆 4");
+  const resumed = await send("resume");
+  expect(resumed.map((m) => m.content)).toEqual([
+    ...first.map((m) => m.content),
+    "完成",
+    "工具结果",
+  ]);
+  const interjection = await send("interject");
+  expect(interjection.find((m) => m.sourceId === memory.id)?.content).toBe(
+    "记忆 4"
+  );
+  expect(interjection.find((m) => m.sourceId === "preset")?.content).toContain(
+    "思绪 4"
+  );
+  expect((await send()).map((m) => m.content)).toEqual(
+    first.map((m) => m.content)
+  );
   const edited = (await backend.sessions.get("session"))!;
   edited.detail.nodes.user.content = textMessageParts("修改过的问题");
   await backend.sessions.save({
@@ -2441,6 +2508,11 @@ it("reuses VCP recall in analysis across scopes, without carrying previews into 
   expect(
     JSON.stringify((await preview({ targetNodeId: "reply" })).finalMessages)
   ).toContain("记忆 5");
+  const updated = await send();
+  expect(updated.find((m) => m.sourceId === memory.id)?.content).toBe("记忆 6");
+  expect(updated.find((m) => m.sourceId === "preset")?.content).toContain(
+    "思绪 6"
+  );
 });
 
 it("keeps VCP environment templates literal and separate from local macros in statistics", async () => {

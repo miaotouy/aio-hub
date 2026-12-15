@@ -23,7 +23,10 @@ import type {
   PipelineContext,
 } from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
-import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
+import type {
+  RecallRetrievalRequest,
+  RecallRetrievalResponse,
+} from "../../../../shared/recall/types/retrieval";
 import {
   parseRecallPlaceholder,
   RecallPlaceholderError,
@@ -34,17 +37,22 @@ import { scanRetrievalEnvelopes } from "../../../../shared/chat/retrieval/retrie
 
 import {
   ensureRuntimeInstructions,
-  insertRuntimeContext,
   wrapRuntimeContext,
 } from "../../context-utils/runtime-context";
 
+import {
+  isMemoryInput,
+  memoryTurnBoundary,
+} from "../../context-utils/memory-turn";
 import { runContextOperation } from "../runContextOperation";
 import type { RecallProcessorPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createRecallProcessors({
   resolvePlaceholderRetrieval,
+  contextCache,
 }: RecallProcessorPorts) {
+  const forContext = contextCache?.createScope();
   const LEGACY_RECALL_ENVELOPE = /【kb(?:::[^【】]*)?】/g;
 
   function isLegacyRecallEnvelope(raw: string): boolean {
@@ -54,9 +62,14 @@ export function createRecallProcessors({
   function insertAutoPlaceholders(
     messages: ProcessableMessage[],
     raws: string[],
-    position: "context_head" | "before_last_user"
+    position: "context_head" | "before_last_user",
+    lastUserIndex: number
   ) {
     const content = raws.join("\n");
+    const canAppend = (message: ProcessableMessage) =>
+      message.role === "system" &&
+      message.sourceType !== "session_history" &&
+      !message._preserveMessageBoundary;
     const appendToSystem = (message: ProcessableMessage) => {
       const body = requestBody(message.content);
       const end = body.trimEnd().length;
@@ -75,13 +88,9 @@ export function createRecallProcessors({
       }
     };
     if (position === "before_last_user") {
-      // Request-only reference data after history is not the user's turn.
-      const lastUserIndex = messages
-        .map((message) => !message._summaryTransient && message.role)
-        .lastIndexOf("user");
       const previous =
         lastUserIndex > 0 ? messages[lastUserIndex - 1] : undefined;
-      if (previous?.role === "system") {
+      if (previous && canAppend(previous)) {
         appendToSystem(previous);
         return;
       }
@@ -93,10 +102,12 @@ export function createRecallProcessors({
       return;
     }
 
-    const lastSystemIndex = messages
-      .map((message) => message.role)
-      .lastIndexOf("system");
-    const system = lastSystemIndex >= 0 ? messages[lastSystemIndex] : undefined;
+    // A trailing system preset (e.g. VCP memory or a clock) belongs to the tail.
+    let system: ProcessableMessage | undefined;
+    for (const message of messages) {
+      if (message.sourceType === "session_history") break;
+      if (canAppend(message)) system = message;
+    }
     if (system) {
       appendToSystem(system);
       return;
@@ -104,31 +115,28 @@ export function createRecallProcessors({
     messages.unshift({ role: "user", content, sourceType: "depth_injection" });
   }
 
-  function extractQuery(
-    messages: ProcessableMessage[],
-    useHistoryRole: boolean
-  ) {
-    const history = messages.filter(
-      (message) => message.sourceType === "session_history"
-    );
-    const userIndex = history
-      .map(
-        (message) =>
-          (useHistoryRole ? message._historyRole : undefined) ?? message.role
-      )
-      .lastIndexOf("user");
-    if (userIndex < 0) return { userText: "", aiText: "" };
-    const userText = requestBody(history[userIndex].content).trim();
+  function turnQuery(messages: ProcessableMessage[], userIndex: number) {
+    // Gate scans, turn counts and the embedding query use the same history cutoff.
+    const history = messages
+      .slice(0, userIndex + 1)
+      .filter((message) => message.sourceType === "session_history");
+    const userText =
+      userIndex < 0 ? "" : requestBody(messages[userIndex].content).trim();
     let aiText = "";
-    for (let index = userIndex - 1; index >= 0; index--) {
-      const message = history[index];
-      if (message.role !== "assistant") {
+    for (let i = history.length - 2; i >= 0; i--) {
+      if ((history[i]._historyRole ?? history[i].role) !== "assistant")
         continue;
-      }
-      aiText = requestBody(message.content).trim();
+      aiText = requestBody(history[i].content).trim();
       if (aiText) break;
     }
-    return { userText, aiText };
+    return {
+      userText,
+      aiText,
+      recentMessageTexts: history
+        .map((m) => requestBody(m.content))
+        .filter(Boolean),
+      turnCount: history.filter(isMemoryInput).length,
+    };
   }
 
   function collectRecallPlaceholders(
@@ -194,6 +202,13 @@ export function createRecallProcessors({
       });
       if (!config?.enabled) return;
       ensureRuntimeInstructions(context);
+      const cache = forContext?.(context);
+      const { userIndex } = memoryTurnBoundary(
+        context.messages,
+        cache?.turnUserId
+      );
+      const user = context.messages[userIndex];
+      let query: ReturnType<typeof turnQuery> | undefined;
       let autoMessage: ProcessableMessage | undefined;
       const autoRaws = new Set<string>();
       let placeholders = collectRecallPlaceholders(context, true);
@@ -239,35 +254,26 @@ export function createRecallProcessors({
             _snapshotIdentity: { type: "recall", id: "recall:auto" },
             _originalContent: raw.join("\n"),
           };
-          if (insertRuntimeContext(context, candidate)) {
+          if (
+            context.agentConfig.parameters?.contextCacheOptimization?.enabled &&
+            userIndex >= 0
+          ) {
+            candidate._summaryTransient = true;
+            context.messages.splice(userIndex, 0, candidate);
             autoMessage = candidate;
           } else {
             insertAutoPlaceholders(
               context.messages,
               raw,
-              config.autoInjectPosition ?? "context_head"
+              config.autoInjectPosition ?? "context_head",
+              userIndex
             );
           }
           placeholders = collectRecallPlaceholders(context, false);
         }
       }
-      const useHistoryRole =
-        !!context.agentConfig.parameters?.contextCacheOptimization?.enabled;
-      const { userText, aiText } = extractQuery(
-        context.messages,
-        useHistoryRole
-      );
-      const sessionHistory = context.messages.filter(
-        (message) => message.sourceType === "session_history"
-      );
-      const recentMessageTexts = sessionHistory
-        .map((message) => requestBody(message.content))
-        .filter(Boolean);
-      const turnCount = sessionHistory.filter(
-        (message) =>
-          ((useHistoryRole ? message._historyRole : undefined) ??
-            message.role) === "user"
-      ).length;
+      const results = new Map<string, RecallRetrievalResponse>();
+      const bindingKey = JSON.stringify([enabledBindings, settings]);
       for (const placeholder of placeholders) {
         if (
           placeholder.collection &&
@@ -286,48 +292,56 @@ export function createRecallProcessors({
           });
           continue;
         }
-        const request: RecallRetrievalRequest = {
-          recallId: placeholder.collection,
-          limit: placeholder.limit,
-          minScore: placeholder.minScore,
-          mode: placeholder.when ?? "always",
-          modeParams:
-            placeholder.gateTags ??
-            (placeholder.everyTurns
-              ? [String(placeholder.everyTurns)]
-              : placeholder.entries),
-          presetId:
-            placeholder.preset ??
-            (placeholder.profile === "semantic" ||
-            placeholder.profile === "associative"
-              ? "comprehensive"
-              : undefined) ??
-            settings?.defaultPresetId ??
-            "comprehensive",
-          profile: placeholder.profile,
-          userText,
-          aiText,
-          turnCount,
-          recentMessageTexts,
-          settings: {
-            defaultProfile: settings?.defaultProfile ?? "semantic",
-            defaultPresetId: settings?.defaultPresetId ?? "comprehensive",
-            defaultLimit: settings?.defaultLimit,
-            defaultMinScore: settings?.defaultMinScore,
-            maxRecallChars: settings?.maxRecallChars,
-            enableCache: settings?.enableCache,
-            gateScanDepth: settings?.gateScanDepth,
-            resultTemplate: settings?.resultTemplate,
-            emptyText: settings?.emptyText,
-          },
-          enabledBindings: enabledBindings.map((binding) => ({
-            recallId: binding.recallId,
-            recallName: binding.recallName,
-          })),
-        };
-        const response = await runContextOperation(context, () =>
-          resolvePlaceholderRetrieval(request)
-        );
+        // Recheck access above on every hit. Cache the expansion, not its template or position.
+        const key = bindingKey + placeholder.raw;
+        let response = results.get(key) ?? cache?.previous?.get(key);
+        if (!response) {
+          // Automatic placement may have shifted the original question.
+          query ??= turnQuery(
+            context.messages,
+            user ? context.messages.indexOf(user) : -1
+          );
+          const request: RecallRetrievalRequest = {
+            recallId: placeholder.collection,
+            limit: placeholder.limit,
+            minScore: placeholder.minScore,
+            mode: placeholder.when ?? "always",
+            modeParams:
+              placeholder.gateTags ??
+              (placeholder.everyTurns
+                ? [String(placeholder.everyTurns)]
+                : placeholder.entries),
+            presetId:
+              placeholder.preset ??
+              (placeholder.profile === "semantic" ||
+              placeholder.profile === "associative"
+                ? "comprehensive"
+                : undefined) ??
+              settings?.defaultPresetId ??
+              "comprehensive",
+            profile: placeholder.profile,
+            ...query,
+            settings: {
+              defaultProfile: settings?.defaultProfile ?? "semantic",
+              defaultPresetId: settings?.defaultPresetId ?? "comprehensive",
+              defaultLimit: settings?.defaultLimit,
+              defaultMinScore: settings?.defaultMinScore,
+              maxRecallChars: settings?.maxRecallChars,
+              enableCache: settings?.enableCache,
+              gateScanDepth: settings?.gateScanDepth,
+              resultTemplate: settings?.resultTemplate,
+              emptyText: settings?.emptyText,
+            },
+            enabledBindings: enabledBindings.map((binding) => ({
+              recallId: binding.recallId,
+              recallName: binding.recallName,
+            })),
+          };
+          response = await runContextOperation(context, () =>
+            resolvePlaceholderRetrieval(request)
+          );
+        }
+        results.set(key, response);
         const message = context.messages[placeholder.messageIndex];
         if (message) {
           const start = requestBody(message.content).indexOf(placeholder.raw);
@@ -353,6 +367,7 @@ export function createRecallProcessors({
           ]);
         }
       }
+      if (results.size) cache?.remember(results);
       if (autoMessage && typeof autoMessage.content === "string") {
         if (autoMessage.content.trim()) {
           autoMessage.content = wrapRuntimeContext(autoMessage.content);

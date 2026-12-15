@@ -1,14 +1,12 @@
 import { vcpMemoryDirective } from "../../shared/vcp/memory";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
-import type { ChatMessageNode } from "../../shared/chat/types/message";
+import { MemoryTurnCache } from "../chat/context-utils/memory-turn-cache";
+import { memoryTurnBoundary } from "../chat/context-utils/memory-turn";
 import {
   isVirtualPendingInputNode,
-  type PendingInputData,
   type ProcessableMessage,
 } from "../../shared/chat/context";
-import { compressionSourceVersion } from "../chat/execution/summary-material";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { buildOpenAiCompatibleBody } from "@aiohub/llm-core";
 import { toCoreMessage } from "../../llm-apis/adapters/openai/chat-executor";
@@ -19,6 +17,7 @@ import type {
 } from "../../shared/chat/pipeline/types";
 import {
   VCP_MEMORY_PROCESSOR,
+  VCP_MEMORY_SOURCE,
   VCP_ENVIRONMENT_SOURCE,
 } from "../../shared/vcp/agent-contribution";
 import { describeTextReplacement } from "../../shared/chat/content";
@@ -48,7 +47,7 @@ export interface VcpContextRequest {
   environment?: number[];
 }
 export interface VcpContextProcessorPorts {
-  analysisCache?: VcpAnalysisCache;
+  contextCache?: MemoryTurnCache<LoopExpansion>;
   resolveContext(
     request: VcpContextRequest,
     signal?: AbortSignal
@@ -258,65 +257,10 @@ type LoopChange = Pick<
   after: WireMessage["content"];
 };
 
-interface LoopExpansion {
+export interface LoopExpansion {
   hasDirective: boolean;
   environment: Pick<LoopChange, "sourceId" | "before" | "after">[];
   changes: LoopChange[];
-}
-
-/** Share only VCP edits across pipeline scopes. Actual sends never read previews. */
-export class VcpAnalysisCache {
-  private entries = new Map<string, LoopExpansion>();
-
-  forContext(context: PipelineContext) {
-    const { sharedData, agentConfig: agent } = context;
-    const path = sharedData.get("pathToUserNode") as
-      ChatMessageNode[] | undefined;
-    if (!path?.length || !context.detail.id) return;
-    const target = path[path.length - 1];
-    const preview = sharedData.get("isPreviewMode") === true;
-    const pending = sharedData.get("pendingInput") as
-      PendingInputData | undefined;
-    const draft =
-      pending?.text ||
-      pending?.attachments?.length ||
-      pending?.virtualAttachments?.length
-        ? pending
-        : undefined;
-    // Opening a reply includes its new text in the preview. Its retrieval ran
-    // on the parent path; keep the reply ID to distinguish sibling generations.
-    const input =
-      preview && !draft && target.role === "assistant"
-        ? path.slice(0, -1)
-        : path;
-    const hash = createHash("sha256").update(
-      JSON.stringify([
-        context.detail.id,
-        agent.id,
-        agent.repositoryRevision,
-        agent.profileId,
-        agent.modelId,
-        draft,
-      ])
-    );
-    for (const node of input)
-      hash.update(node.id).update(compressionSourceVersion(node));
-    const prefix = hash.digest("hex");
-    const reply = sharedData.get("requestAssistantNodeId");
-    return {
-      previous: preview ? this.entries.get(prefix + target.id) : undefined,
-      remember: (expansion: LoopExpansion) => {
-        for (const id of [target.id, reply]) {
-          if (typeof id !== "string") continue;
-          this.entries.delete(prefix + id);
-          this.entries.set(prefix + id, expansion);
-        }
-        // Base64Memo edits can include images. Keep only recent targets in memory.
-        while (this.entries.size > 8)
-          this.entries.delete(this.entries.keys().next().value!);
-      },
-    };
-  }
 }
 
 // Unlike local clocks around a diary directive, environment templates are
@@ -386,16 +330,51 @@ function replayRecall(
   return result;
 }
 
+/** Keep the expanded history-tail memory ahead of this turn's growing tool log.
+ * Run after bridge replay so the bridge still sees the original preset positions. */
+function placeTurnMemory(
+  { messages, agentConfig }: PipelineContext,
+  turnUserId: string | undefined
+) {
+  if (!turnUserId) return;
+  const { turnHistory, historyEnd } = memoryTurnBoundary(messages, turnUserId);
+  if (turnHistory < 0) return;
+
+  // A preset tied to a particular message or depth keeps its explicit position.
+  // Only carry the automatic palette and VCP environment when they precede memory.
+  const presets = new Map(agentConfig.presetMessages?.map((p) => [p.id, p]));
+  const block: ProcessableMessage[] = [];
+  for (let i = messages.length - 1; i > historyEnd; i--) {
+    const message = messages[i];
+    if (
+      typeof message.sourceId !== "string" ||
+      (message.sourceType !== "agent_preset" &&
+        message.sourceType !== "anchor_injection")
+    )
+      continue;
+    const preset = presets.get(message.sourceId);
+    const anchor = preset?.injectionStrategy?.anchorTarget;
+    if (anchor && anchor !== "chat_history") continue;
+    const memory = message._vcpExpanded && preset?.type === VCP_MEMORY_SOURCE;
+    const companion =
+      message.sourceId === "auto-visual-theme" ||
+      (message._vcpExpanded && preset?.type === VCP_ENVIRONMENT_SOURCE);
+    if (memory || (block.length && companion)) {
+      block.unshift(message);
+      messages.splice(i, 1);
+    }
+  }
+  if (block.length) messages.splice(turnHistory, 0, ...block);
+}
+
 export function createVcpContextProcessor({
   resolveContext,
-  analysisCache,
+  contextCache = new MemoryTurnCache<LoopExpansion>(),
 }: VcpContextProcessorPorts): ContextProcessor {
-  // A processor instance belongs to one generation's pipeline scope.
-  let recall: LoopExpansion | undefined;
+  const forContext = contextCache.createScope();
   return {
     ...VCP_MEMORY_PROCESSOR,
     async execute(context) {
-      if (!context.toolFollowup) recall = undefined;
       const hasDirective = context.messages.some((message) =>
         DIRECTIVE.test(requestBody(message.content))
       );
@@ -450,8 +429,8 @@ export function createVcpContextProcessor({
         }).messages as unknown as WireMessage[];
         if (sent.length !== context.messages.length)
           throw new Error("VCP 上下文桥消息数量与原始请求不一致");
-        const analysis = analysisCache?.forContext(context);
-        recall ??= analysis?.previous;
+        const cache = forContext(context);
+        const recall = cache.previous;
         const cached =
           recall &&
           replayEnvironment(
@@ -473,7 +452,10 @@ export function createVcpContextProcessor({
               projected,
               sent
             );
-            if (replay) analysis?.remember(recall);
+            if (replay) {
+              cache.remember(recall);
+              placeTurnMemory(context, cache.turnUserId);
+            }
             return;
           }
           // A fresh recall still needs the literal template (e.g. TransBase64+).
@@ -522,7 +504,7 @@ export function createVcpContextProcessor({
               : "VCP 环境宏未展开，请更新上下文桥并刷新工具清单。",
           });
         } else {
-          recall = {
+          cache.remember({
             hasDirective,
             environment: environment.map((i) => ({
               sourceId: original[i].sourceId,
@@ -542,8 +524,8 @@ export function createVcpContextProcessor({
                     },
                   ]
             ),
-          };
-          analysis?.remember(recall);
+          });
+          placeTurnMemory(context, cache.turnUserId);
         }
       } catch (error) {
         context.signal?.throwIfAborted();

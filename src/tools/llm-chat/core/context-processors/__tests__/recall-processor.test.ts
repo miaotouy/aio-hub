@@ -294,24 +294,41 @@ describe("cache-friendly automatic Recall", () => {
       "palette",
     ]);
   });
-  it("retrieves from the original user query and inserts after normalized tool results", async () => {
-    const ctx = optimized();
-    ctx.messages.push(
-      { role: "assistant", content: "calling", sourceType: "session_history" },
-      {
-        role: "user",
-        _historyRole: "tool",
-        content: "tool result",
-        sourceType: "session_history",
-      }
-    );
-    await new RecallProcessor().execute(ctx);
-    expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
-      expect.objectContaining({ userText: "query", turnCount: 1 })
-    );
-    expect(ctx.messages[ctx.messages.length - 1]?.sourceId).toBe("recall:auto");
-    expect(ctx.messages[ctx.messages.length - 2]?.content).toBe("tool result");
-  });
+  it.each([true, false])(
+    "keeps normalized tool receipts out of the recall query and gate (optimization: %s)",
+    async (enabled) => {
+      const ctx = optimized();
+      ctx.agentConfig.parameters!.contextCacheOptimization!.enabled = enabled;
+      ctx.agentConfig.recallConfig!.autoInjectPosition = "before_last_user";
+      ctx.messages.push(
+        {
+          role: "assistant",
+          content: "calling",
+          sourceType: "session_history",
+        },
+        {
+          role: "user",
+          _historyRole: "tool",
+          content: "tool result",
+          sourceType: "session_history",
+        }
+      );
+      await new RecallProcessor().execute(ctx);
+      expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userText: "query",
+          turnCount: 1,
+          recentMessageTexts: ["query"],
+        })
+      );
+      expect(ctx.messages.slice(-3).map((m) => m.content)).toEqual([
+        "query",
+        "calling",
+        "tool result",
+      ]);
+      expect(ctx.messages[ctx.messages.length - 4].content).toContain("memory");
+    }
+  );
   it("keeps explicit Recall in its configured role and position", async () => {
     const ctx = optimized();
     ctx.messages[0].content = "fixed 【recall::collection=collection-1】";

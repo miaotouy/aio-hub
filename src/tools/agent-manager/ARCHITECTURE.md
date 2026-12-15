@@ -11,6 +11,8 @@
 
 大厅和聊天侧栏共用一份角色配置。改角色名称时，编辑器持有草稿，`useAgentStore` 经 [storage 客户端](./composables/storage/useAgentStorage.ts) 提交 `agents.save`；Bun 的 [AgentRepository](../../backend/agents/repository.ts) 校验保存版本、写入配置并通知窗口重读。主聊天和子 Agent 在后台读取已保存的角色。关闭大厅不会切断这条执行路径。
 
+大厅的「新建智能体」进入「模板库」，与聊天侧栏「添加智能体」共用 [AgentTemplateLibrary](./components/management/AgentTemplateLibrary.vue)。浏览只读随包模板，点击「使用此模板」后才准备技能和资料。两端用 `presetEditorData` 生成独立草稿，保存后导入私有资产。大厅的「从空白创建」直接使用编辑器默认值。
+
 大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。
 
 | 要改什么                                 | 从哪里入手                                                                                                                                                                                             |

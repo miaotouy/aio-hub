@@ -31,7 +31,16 @@ import {
   useAgentManagementActions,
   type AgentManagementAction,
 } from "./composables/useAgentManagementActions";
-import type { AgentEditData, ChatAgent } from "../../shared/agents/types";
+import AgentTemplateLibrary from "./components/management/AgentTemplateLibrary.vue";
+import { presetEditorData } from "./services/presetUpdates";
+import { chatModels } from "@/composables/chatModels";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
+import type {
+  AgentEditData,
+  AgentPreset,
+  ChatAgent,
+} from "../../shared/agents/types";
 import { AgentCategoryLabels } from "../../shared/agents/types";
 import { Plus, Search, MessageSquare, Edit, Ellipsis } from "lucide-vue-next";
 
@@ -97,7 +106,21 @@ const handleStartChat = async (agent: ChatAgent) => {
 
 // 新建智能体
 const initialData = ref<Partial<AgentEditData> | null>(null);
-const handleCreateAgent = () => openPresetEditor(null);
+const page = ref<"我的智能体" | "模板库">("我的智能体");
+const { enabledProfiles } = useLlmProfiles();
+const { settings } = useChatSettings();
+function createFromTemplate(preset: AgentPreset) {
+  const models = chatModels(enabledProfiles.value);
+  const preferred = settings.value.modelPreferences.defaultModel;
+  const selected = models.find((m) => m.model.id === preferred) ?? models[0];
+  openPresetEditor(
+    presetEditorData(
+      preset,
+      selected?.profile.id ?? "",
+      selected?.model.id ?? ""
+    )
+  );
+}
 const openPresetEditor = (data: Partial<AgentEditData> | null) => {
   initialData.value = data;
   editDialogMode.value = "create";
@@ -134,6 +157,11 @@ const handleSaveAgent = async (
     true
   );
   await agentStore.ensurePresetAssetsImported(agentId);
+  if (page.value === "模板库") {
+    searchQuery.value = "";
+    selectedCategory.value = "";
+    page.value = "我的智能体";
+  }
   customMessage.success(`智能体 "${data.name}" 创建成功`);
 };
 
@@ -178,14 +206,19 @@ watch(
       <div class="manager-header">
         <div class="header-title">
           <h2>智能体大厅</h2>
-          <p class="subtitle">在这里发现、创建和管理你的专属 AI 智能体</p>
+          <el-segmented
+            v-model="page"
+            :options="['我的智能体', '模板库']"
+            aria-label="大厅视图"
+          />
         </div>
         <div class="header-actions">
           <el-button
+            v-if="page === '我的智能体'"
             type="primary"
             :icon="Plus"
             data-testid="agent-manager-create"
-            @click="handleCreateAgent"
+            @click="page = '模板库'"
           >
             新建智能体
           </el-button>
@@ -197,8 +230,14 @@ watch(
         </div>
       </div>
 
+      <AgentTemplateLibrary
+        v-if="page === '模板库'"
+        class="template-page"
+        @select="createFromTemplate"
+        @blank="openPresetEditor(null)"
+      />
       <!-- 搜索与过滤栏 -->
-      <div class="filter-bar">
+      <div v-show="page === '我的智能体'" class="filter-bar">
         <el-input
           v-model="searchQuery"
           placeholder="搜索智能体名称、描述..."
@@ -232,7 +271,7 @@ watch(
       </div>
 
       <!-- 智能体网格列表 -->
-      <div class="agent-list">
+      <div v-show="page === '我的智能体'" class="agent-list">
         <div v-if="filteredAgents.length > 0" class="agent-grid">
           <div
             v-for="agent in filteredAgents"
@@ -326,7 +365,7 @@ watch(
         <!-- 空状态 -->
         <div v-else class="empty-state">
           <el-empty description="没有找到匹配的智能体">
-            <el-button type="primary" @click="handleCreateAgent">
+            <el-button type="primary" @click="page = '模板库'">
               立即创建一个
             </el-button>
           </el-empty>
@@ -380,16 +419,22 @@ watch(
   margin-bottom: 24px;
 }
 
+.header-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
 .header-title h2 {
-  margin: 0 0 4px 0;
+  margin: 0;
   font-size: 24px;
   color: var(--el-text-color-primary);
 }
 
-.header-title .subtitle {
-  margin: 0;
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
+.template-page {
+  flex: 1;
+  padding-bottom: 18px;
 }
 
 .header-actions {

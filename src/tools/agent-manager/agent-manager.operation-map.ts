@@ -24,7 +24,7 @@ export default {
     group(
       "editor",
       "智能体编辑器",
-      "在「智能体大厅」点击「新建智能体」或卡片「编辑」，也可在「LLM 对话」点击顶栏智能体头像或名称，再点「编辑当前」。",
+      "在「智能体大厅 → 模板库」点击「使用此模板」或「从空白创建」，也可点击已有卡片的「编辑」；在「LLM 对话」点击顶栏智能体头像或名称，再点「编辑当前」。",
       [editing, identity, model, skills, knowledge, tools, extensions],
       {
         kind: "workspace",
@@ -42,7 +42,7 @@ export default {
       label: "创建并使用一个智能体",
       goal: "填写基本信息、选择模型并开聊。",
       steps: [
-        { operation: "browse.create", instruction: "打开创建编辑器。" },
+        { operation: "browse.create", instruction: "在模板库选择模板或从空白创建。" },
         {
           operation: "identity.basic",
           instruction: "填写必填名称及展示信息。",

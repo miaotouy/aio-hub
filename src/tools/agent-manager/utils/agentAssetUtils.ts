@@ -431,12 +431,6 @@ export function resolveAgentAssetUrlSync(
 ): string {
   if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
 
-  // 检查缓存状态
-  if (!_cachedAppDataDir) {
-    logger.warn("resolveAgentAssetUrlSync: 缓存未初始化", { assetUrl });
-    return assetUrl;
-  }
-
   const parsed = parseAssetUrl(assetUrl);
   if (!parsed) {
     logger.warn("resolveAgentAssetUrlSync: URL 解析失败", { assetUrl });
@@ -445,6 +439,17 @@ export function resolveAgentAssetUrlSync(
 
   const asset = agent.assets ? findAsset(parsed, agent.assets) : undefined;
   if (!asset) {
+    return assetUrl;
+  }
+
+  // 模板预览和新建草稿仍指向随包图片，保存后才切换到角色私有目录。
+  // 富文本渲染器会把以斜杠开头的路径当成本机文件，先解析到应用地址。
+  if (asset.path.startsWith("/agent-presets/"))
+    return new URL(asset.path, document.baseURI).href;
+
+  // 检查缓存状态
+  if (!_cachedAppDataDir) {
+    logger.warn("resolveAgentAssetUrlSync: 缓存未初始化", { assetUrl });
     return assetUrl;
   }
 

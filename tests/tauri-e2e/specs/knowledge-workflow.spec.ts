@@ -59,6 +59,7 @@ describeDeterministic("Knowledge cross-tool smoke", () => {
       timeout: 30_000,
     });
     await $('[data-testid="agent-manager-create"]').click();
+    await $('[data-testid="agent-create-blank"]').click();
     await $('[data-testid="agent-editor"]').waitForDisplayed();
 
     const nameInput = await $(

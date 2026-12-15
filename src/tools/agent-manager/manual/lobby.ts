@@ -37,9 +37,9 @@ export const browse = group(
     action(
       "browse.create",
       "新建智能体",
-      "点击「新建智能体」。",
-      "打开创建编辑器；填写名称并选择模型后保存。",
-      { kind: "dialog" }
+      "点击「新建智能体」或切换到「模板库」，选择模板后点「使用此模板」，也可点「从空白创建」。",
+      "可按分类、名称、描述或标签查找模板，预览开局、指令和图片。进入编辑器后，检查名称和对话模型，点击「立即创建」。",
+      { kind: "dialog", sources: [`${management}AgentTemplateLibrary.vue`, `${management}EditAgentDialog.vue`] }
     ),
     action(
       "browse.edit",

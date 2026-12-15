@@ -53,6 +53,24 @@ const render = (content: string, currentAgent = agent) => {
 beforeAll(() => initAgentAssetCache());
 
 describe("message image asset fallback", () => {
+  it("resolves a bundled image before the new role owns a private copy", () => {
+    const path = "/agent-presets/example/assets/room.webp";
+    const image: AgentAsset = {
+      id: "room",
+      group: "scenes",
+      filename: "room.webp",
+      path,
+      type: "image",
+    };
+    const preview = render('<img src="agent-asset://scenes/room.webp">', {
+      ...agent,
+      assets: [image],
+    });
+    expect(preview.querySelector("img")?.getAttribute("src")).toBe(
+      new URL(path, document.baseURI).href
+    );
+  });
+
   it("retains the requested filename and source for HTML and Markdown images", () => {
     const url = "agent-asset://emojis/%E5%96%9D%E8%8C%B6.png";
     expect(processMessageAssetsSync(url, agent)).toBe(url);

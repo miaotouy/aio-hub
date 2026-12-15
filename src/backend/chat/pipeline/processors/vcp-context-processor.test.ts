@@ -21,6 +21,89 @@ const context = (messages: PipelineContext["messages"]): PipelineContext =>
   }) as unknown as PipelineContext;
 
 describe("VCP request-time memory", () => {
+  const weather = "{{VCPWeatherInfo}}\n{{TransBase64+}}";
+  const envSource = createVcpEnvironmentAnchor();
+  function environmentTurn(
+    toolFollowup: boolean,
+    template = weather,
+    memo = ""
+  ) {
+    const ctx = context([]);
+    ctx.agentConfig.presetMessages = [envSource];
+    if (toolFollowup) ctx.messages.push({ role: "tool", content: "新结果" });
+    if (template)
+      ctx.messages.push({
+        role: "system",
+        sourceId: envSource.id,
+        _preserveMessageBoundary: true,
+        content: template,
+      });
+    if (memo)
+      ctx.messages.push({ role: "system", sourceId: "memo", content: memo });
+    return { ...ctx, toolFollowup };
+  }
+
+  it("keeps the environment through tool turns without a diary and refreshes on the next question", async () => {
+    let count = 0;
+    const resolveContext = vi.fn(async ({ messages }: VcpContextRequest) => {
+      if (messages[0].role === "tool") throw new Error("offline");
+      messages[0].content = `天气 ${++count}`;
+      return { messages, environmentResolved: true };
+    });
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute(environmentTurn(false));
+    const followup = environmentTurn(true);
+    await processor.execute(followup);
+    expect(followup.messages).toMatchObject([
+      { content: "新结果" },
+      { content: "天气 1", _vcpExpanded: true },
+    ]);
+    expect(resolveContext).toHaveBeenCalledOnce();
+    const next = environmentTurn(false);
+    await processor.execute(next);
+    expect(next.messages[0].content).toBe("天气 2");
+  });
+
+  it("resolves added and edited environment templates even when memory can replay", async () => {
+    const processor = createVcpContextProcessor({
+      async resolveContext({ messages, environment }) {
+        if (environment) {
+          const env = messages[environment[0]];
+          env.content = env.content === weather ? "晴" : "晴，冬至";
+        }
+        messages[messages.length - 1].content = "记忆";
+        return { messages, environmentResolved: true };
+      },
+    });
+    await processor.execute(environmentTurn(false, "", raw));
+    const added = environmentTurn(true, weather, raw);
+    await processor.execute(added);
+    expect(added.messages[1].content).toBe("晴");
+    const edited = environmentTurn(true, weather + "\n{{Festival}}", raw);
+    await processor.execute(edited);
+    expect(edited.messages[1].content).toBe("晴，冬至");
+  });
+
+  it("retains matching weather when a changed diary needs the bridge and it goes offline", async () => {
+    const processor = createVcpContextProcessor({
+      async resolveContext({ messages }) {
+        if (messages[0].role === "tool") throw new Error("offline");
+        messages[0].content = "晴";
+        messages[1].content = "旧记忆";
+        return { messages, environmentResolved: true };
+      },
+    });
+    await processor.execute(environmentTurn(false, weather, raw));
+    const followup = environmentTurn(true, weather, "《《新日记本》》");
+    await processor.execute(followup);
+    expect(followup.messages.map((m) => m.content)).toEqual([
+      "新结果",
+      "晴",
+      "《《新日记本》》",
+    ]);
+    expect(followup.logs).toMatchObject([{ level: "warn" }]);
+  });
+
   it("reuses passive recall across tool turns while rebuilding history and the local clock", async () => {
     const env = createVcpEnvironmentAnchor();
     const turn = (time: string, toolFollowup: boolean) => {

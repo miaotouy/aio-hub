@@ -2332,6 +2332,117 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
 });
 
+it("reuses VCP recall in analysis across scopes, without carrying previews into a send", async () => {
+  const backend = runtime.backend!;
+  const agent = (await backend.agents.get("agent"))!;
+  const memory = createVcpMemoryAnchor();
+  const environment = createVcpEnvironmentAnchor();
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      moduleConfig: {
+        "vcp-connector": {
+          memory: { enabled: true, directiveText: "《《测试日记本》》" },
+          environment: { enabled: true, template: "{{VCPWeatherInfo}}" },
+        },
+      },
+      presetSources: ["vcp-connector:memory", "vcp-connector:environment"],
+      presetMessages: [...agent.presetMessages!, memory, environment],
+    },
+  });
+  let calls = 0;
+  let result: unknown;
+  const original = backend.call.bind(backend);
+  vi.spyOn(backend, "call").mockImplementation(async (method, payload) => {
+    if (
+      method === "tools.submit" &&
+      (payload as { method: string }).method === "ResolveContext"
+    ) {
+      const { messages, environment } = (
+        payload as {
+          args: import("../vcp/context-processor").VcpContextRequest;
+        }
+      ).args;
+      messages[environment![0]].content = `天气 ${++calls}`;
+      const memo = messages.find((m) =>
+        String(m.content).includes("《《测试日记本》》")
+      )!;
+      memo.content = `记忆 ${calls}`;
+      result = { messages, environmentResolved: true };
+      return { id: "bridge" };
+    }
+    if ((payload as { taskId?: string })?.taskId === "bridge")
+      return { snapshot: { status: "completed", result } };
+    return original(method, payload);
+  });
+  const send = async () => {
+    const scope = await runtime.chatPipelines!.createScope({
+      agent: { id: "agent" },
+    });
+    try {
+      const context = await executionContext(scope);
+      context.sharedData.set("pathToUserNode", [
+        context.detail.nodes.root,
+        context.detail.nodes.user,
+      ]);
+      context.sharedData.set("requestAssistantNodeId", "reply");
+      await scope.execute(context);
+      return context.messages;
+    } finally {
+      await scope.dispose();
+    }
+  };
+  expect(JSON.stringify(await send())).toContain("记忆 1");
+  const saved = (await backend.sessions.get("session"))!;
+  saved.detail.nodes.user.childrenIds = ["reply"];
+  saved.detail.nodes.reply = {
+    id: "reply",
+    parentId: "user",
+    childrenIds: [],
+    role: "assistant",
+    content: textMessageParts("完成"),
+    status: "complete",
+  };
+  saved.detail.activeLeafId = "reply";
+  await backend.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: { ...saved.index, ...saved.detail },
+  });
+  const inspected = await preview({
+    targetNodeId: "reply",
+    pendingInput: { text: "" },
+  });
+  expect(
+    inspected.finalMessages.find((m) => m.sourceId === memory.id)?.content
+  ).toBe("记忆 1");
+  expect(
+    inspected.finalMessages.find((m) => m.sourceId === environment.id)?.content
+  ).toBe("天气 1");
+  expect(JSON.stringify(inspected.finalMessages)).toContain("完成");
+  expect(JSON.stringify((await preview()).finalMessages)).toContain("记忆 1");
+  const analyzeDraft = async (text: string) =>
+    (await preview({ pendingInput: { text } })).finalMessages.find(
+      (m) => m.sourceId === memory.id
+    )?.content;
+  expect(await analyzeDraft("草稿")).toBe("记忆 2");
+  expect(await analyzeDraft("草稿")).toBe("记忆 2");
+  expect(await analyzeDraft("改写")).toBe("记忆 3");
+  expect(JSON.stringify(await send())).toContain("记忆 4");
+  const edited = (await backend.sessions.get("session"))!;
+  edited.detail.nodes.user.content = textMessageParts("修改过的问题");
+  await backend.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: edited.index.repositoryRevision!,
+    session: { ...edited.index, ...edited.detail },
+  });
+  expect(
+    JSON.stringify((await preview({ targetNodeId: "reply" })).finalMessages)
+  ).toContain("记忆 5");
+});
+
 it("keeps VCP environment templates literal and separate from local macros in statistics", async () => {
   const agent = (await runtime.backend!.agents.get("agent"))!;
   const environment = createVcpEnvironmentAnchor();

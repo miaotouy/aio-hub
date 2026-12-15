@@ -12,14 +12,28 @@ import {
   VCP_MODULE_ID,
   readVcpMemoryConfig,
 } from "../../shared/vcp/agent-contribution";
-import { createVcpContextProcessor } from "./context-processor";
+import {
+  createVcpContextProcessor,
+  VcpAnalysisCache,
+} from "./context-processor";
 import type { BackendServices } from "../services";
 import type { ChatModuleContribution } from "../chat/module-contributions";
+
+// One bounded analysis cache per backend; each generation still owns its processor.
+const analysisCaches = new WeakMap<
+  Pick<BackendServices, "call">,
+  VcpAnalysisCache
+>();
 
 export function createVcpChatContribution(
   backend: Pick<BackendServices, "call">,
   wsUrl = ""
 ): ChatModuleContribution {
+  let analysisCache = analysisCaches.get(backend);
+  if (!analysisCache) {
+    analysisCache = new VcpAnalysisCache();
+    analysisCaches.set(backend, analysisCache);
+  }
   return {
     sources: [
       {
@@ -53,6 +67,7 @@ export function createVcpChatContribution(
     ],
     processors: [
       createVcpContextProcessor({
+        analysisCache,
         async resolveContext(request, signal) {
           signal?.throwIfAborted();
           const tools = createBackendToolsClient({

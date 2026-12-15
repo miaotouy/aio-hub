@@ -318,6 +318,7 @@ export async function executeSingleNode(
 
   // 填充额外数据
   pipelineContext.sharedData.set("pathToUserNode", currentPathToUserNode);
+  pipelineContext.sharedData.set("requestAssistantNodeId", assistantNode.id);
   pipelineContext.sharedData.set(
     "transcriptionConfig",
     ports.getSettings().transcription

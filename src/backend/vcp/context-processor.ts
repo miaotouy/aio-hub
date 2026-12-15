@@ -1,12 +1,22 @@
 import { vcpMemoryDirective } from "../../shared/vcp/memory";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
+import {
+  isVirtualPendingInputNode,
+  type PendingInputData,
+  type ProcessableMessage,
+} from "../../shared/chat/context";
+import { compressionSourceVersion } from "../chat/execution/summary-material";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { buildOpenAiCompatibleBody } from "@aiohub/llm-core";
 import { toCoreMessage } from "../../llm-apis/adapters/openai/chat-executor";
 import type { LlmMessageContent } from "../../llm-apis/types";
-import type { ProcessableMessage } from "../../shared/chat/context";
-import type { ContextProcessor } from "../../shared/chat/pipeline/types";
+import type {
+  ContextProcessor,
+  PipelineContext,
+} from "../../shared/chat/pipeline/types";
 import {
   VCP_MEMORY_PROCESSOR,
   VCP_ENVIRONMENT_SOURCE,
@@ -38,6 +48,7 @@ export interface VcpContextRequest {
   environment?: number[];
 }
 export interface VcpContextProcessorPorts {
+  analysisCache?: VcpAnalysisCache;
   resolveContext(
     request: VcpContextRequest,
     signal?: AbortSignal
@@ -247,6 +258,90 @@ type LoopChange = Pick<
   after: WireMessage["content"];
 };
 
+interface LoopExpansion {
+  hasDirective: boolean;
+  environment: Pick<LoopChange, "sourceId" | "before" | "after">[];
+  changes: LoopChange[];
+}
+
+/** Share only VCP edits across pipeline scopes. Actual sends never read previews. */
+export class VcpAnalysisCache {
+  private entries = new Map<string, LoopExpansion>();
+
+  forContext(context: PipelineContext) {
+    const { sharedData, agentConfig: agent } = context;
+    const path = sharedData.get("pathToUserNode") as
+      ChatMessageNode[] | undefined;
+    if (!path?.length || !context.detail.id) return;
+    const target = path[path.length - 1];
+    const preview = sharedData.get("isPreviewMode") === true;
+    const pending = sharedData.get("pendingInput") as
+      PendingInputData | undefined;
+    const draft =
+      pending?.text ||
+      pending?.attachments?.length ||
+      pending?.virtualAttachments?.length
+        ? pending
+        : undefined;
+    // Opening a reply includes its new text in the preview. Its retrieval ran
+    // on the parent path; keep the reply ID to distinguish sibling generations.
+    const input =
+      preview && !draft && target.role === "assistant"
+        ? path.slice(0, -1)
+        : path;
+    const hash = createHash("sha256").update(
+      JSON.stringify([
+        context.detail.id,
+        agent.id,
+        agent.repositoryRevision,
+        agent.profileId,
+        agent.modelId,
+        draft,
+      ])
+    );
+    for (const node of input)
+      hash.update(node.id).update(compressionSourceVersion(node));
+    const prefix = hash.digest("hex");
+    const reply = sharedData.get("requestAssistantNodeId");
+    return {
+      previous: preview ? this.entries.get(prefix + target.id) : undefined,
+      remember: (expansion: LoopExpansion) => {
+        for (const id of [target.id, reply]) {
+          if (typeof id !== "string") continue;
+          this.entries.delete(prefix + id);
+          this.entries.set(prefix + id, expansion);
+        }
+        // Base64Memo edits can include images. Keep only recent targets in memory.
+        while (this.entries.size > 8)
+          this.entries.delete(this.entries.keys().next().value!);
+      },
+    };
+  }
+}
+
+// Unlike local clocks around a diary directive, environment templates are
+// literal. An added or edited macro needs a new trip to the bridge.
+function replayEnvironment(
+  cached: LoopExpansion["environment"],
+  environment: number[],
+  messages: ProcessableMessage[],
+  sent: WireMessage[]
+): WireMessage[] | undefined {
+  if (cached.length !== environment.length) return;
+  if (!environment.length) return sent;
+  const result = sent.slice();
+  for (const [i, index] of environment.entries()) {
+    const { sourceId, before, after } = cached[i];
+    if (
+      messages[index].sourceId !== sourceId ||
+      !equal(sent[index].content, before)
+    )
+      return;
+    result[index] = { ...sent[index], content: after };
+  }
+  return result;
+}
+
 function replayRecall(
   changes: LoopChange[],
   messages: ProcessableMessage[],
@@ -259,7 +354,12 @@ function replayRecall(
         result[i] === sent[i] &&
         message.role === role &&
         message.sourceType === sourceType &&
-        message.sourceId === sourceId &&
+        (message.sourceId === sourceId ||
+          (typeof sourceId === "string" &&
+            typeof message.sourceId === "string" &&
+            isVirtualPendingInputNode(sourceId) &&
+            isVirtualPendingInputNode(message.sourceId) &&
+            equal(sent[i].content, before))) &&
         (sourceId != null || equal(sent[i].content, before))
     );
     if (index < 0) return;
@@ -288,9 +388,10 @@ function replayRecall(
 
 export function createVcpContextProcessor({
   resolveContext,
+  analysisCache,
 }: VcpContextProcessorPorts): ContextProcessor {
   // A processor instance belongs to one generation's pipeline scope.
-  let recall: LoopChange[] | undefined;
+  let recall: LoopExpansion | undefined;
   return {
     ...VCP_MEMORY_PROCESSOR,
     async execute(context) {
@@ -336,6 +437,7 @@ export function createVcpContextProcessor({
         return;
       }
       if (context.purpose === "compression") return;
+      let environmentFallback: ProcessableMessage[] | undefined;
       try {
         const model = context.agentConfig.modelId ?? "";
         const projected = context.messages.map(recallMessage);
@@ -348,19 +450,40 @@ export function createVcpContextProcessor({
         }).messages as unknown as WireMessage[];
         if (sent.length !== context.messages.length)
           throw new Error("VCP 上下文桥消息数量与原始请求不一致");
-        if (hasDirective && recall) {
-          const replay = replayRecall(recall, context.messages, sent);
-          if (replay) {
-            context.signal?.throwIfAborted();
+        const analysis = analysisCache?.forContext(context);
+        recall ??= analysis?.previous;
+        const cached =
+          recall &&
+          replayEnvironment(
+            recall.environment,
+            environment,
+            context.messages,
+            sent
+          );
+        if (recall && cached) {
+          const replay =
+            recall.hasDirective === hasDirective
+              ? replayRecall(recall.changes, context.messages, cached)
+              : undefined;
+          context.signal?.throwIfAborted();
+          if (replay || (!hasDirective && recall.hasDirective)) {
             context.messages = restoreMessages(
-              replay,
+              replay ?? cached,
               context.messages,
               projected,
               sent
             );
+            if (replay) analysis?.remember(recall);
             return;
           }
-          recall = undefined;
+          // A fresh recall still needs the literal template (e.g. TransBase64+).
+          if (hasEnvironment)
+            environmentFallback = restoreMessages(
+              cached,
+              context.messages,
+              projected,
+              sent
+            );
         }
         context.reportPreparation?.(
           hasEnvironment ? "正在加载 VCP 上下文…" : "正在召回 VCP 记忆…"
@@ -386,37 +509,55 @@ export function createVcpContextProcessor({
           hasEnvironment &&
           !(value as { environmentResolved?: boolean }).environmentResolved
         ) {
+          if (environmentFallback) {
+            for (const i of environment)
+              context.messages[i] = environmentFallback[i];
+          }
           context.sharedData.set("hasDeferredVcpMemory", true);
           context.logs.push({
             processorId: this.id,
             level: "warn",
-            message: "VCP 环境宏未展开，请更新上下文桥并刷新工具清单。",
+            message: environmentFallback
+              ? "已沿用本轮 VCP 环境，请更新上下文桥并刷新工具清单。"
+              : "VCP 环境宏未展开，请更新上下文桥并刷新工具清单。",
           });
-        } else if (hasDirective) {
-          recall = original.flatMap(({ role, sourceType, sourceId }, i) =>
-            original[i] === context.messages[i]
-              ? []
-              : [
-                  {
-                    role,
-                    sourceType,
-                    sourceId,
-                    before: sent[i].content,
-                    after: received[i].content,
-                  },
-                ]
-          );
+        } else {
+          recall = {
+            hasDirective,
+            environment: environment.map((i) => ({
+              sourceId: original[i].sourceId,
+              before: sent[i].content,
+              after: received[i].content,
+            })),
+            changes: original.flatMap(({ role, sourceType, sourceId }, i) =>
+              original[i] === context.messages[i] || environment.includes(i)
+                ? []
+                : [
+                    {
+                      role,
+                      sourceType,
+                      sourceId,
+                      before: sent[i].content,
+                      after: received[i].content,
+                    },
+                  ]
+            ),
+          };
+          analysis?.remember(recall);
         }
       } catch (error) {
         context.signal?.throwIfAborted();
         if (error instanceof Error && error.name === "AbortError") throw error;
+        if (environmentFallback) context.messages = environmentFallback;
         context.sharedData.set("hasDeferredVcpMemory", true);
         context.logs.push({
           processorId: this.id,
           level: "warn",
-          message: hasEnvironment
-            ? "VCP 环境未加载，已保留原始上下文；请检查连接和上下文桥后重试"
-            : "VCP 记忆未加载，已保留原始上下文；请检查连接和 VCP 上下文桥接器后重试",
+          message: environmentFallback
+            ? "VCP 记忆加载失败，已沿用本轮环境；请检查连接和上下文桥后重试"
+            : hasEnvironment
+              ? "VCP 环境未加载，已保留原始上下文；请检查连接和上下文桥后重试"
+              : "VCP 记忆未加载，已保留原始上下文；请检查连接和 VCP 上下文桥接器后重试",
           details: {
             error: error instanceof Error ? error.message : String(error),
           },

@@ -110,7 +110,10 @@ export async function listAgentImages(agent: ChatAgent): Promise<Material[]> {
         return {
           path,
           name: asset.id,
-          group: groups.get(asset.group ?? "") ?? asset.group,
+          group:
+            asset.group && asset.group !== "default"
+              ? (groups.get(asset.group) ?? asset.group)
+              : undefined,
           src: convertFileSrc(path),
         };
       })

@@ -470,6 +470,8 @@ async function save() {
 .gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  grid-auto-rows: max-content;
+  overscroll-behavior: contain;
   gap: 8px;
   overflow: auto;
   align-content: start;

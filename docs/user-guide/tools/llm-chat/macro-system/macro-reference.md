@@ -104,6 +104,7 @@
 ## 6. 资产与工具宏
 
 - `{{assets::groupId}}`: 列出 Agent 的可用资产。可选参数为分组 ID。
+- `{{asset_image::分组ID::资产ID}}`：插入当前角色的指定图片，例如 `{{asset_image::scenes::club}}`。未分组用 `default`。角色缺少这张图时留空。
 - `{{tools::id1::id2}}`: 注入工具定义。支持手动指定工具 ID 列表。
 - `{{tool_usage}}`: 注入当前工具调用协议的使用说明（如 VCP 协议）。
 - `{{tool_context}}`: 注入已启用工具/插件的实时运行时上下文。支持通过参数指定工具 ID 列表（如 `{{tool_context::toolId1::toolId2}}`），此时将无视开关状态强制注入。

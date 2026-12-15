@@ -50,6 +50,40 @@ export function registerAssetMacros(registry: MacroRegistry): void {
 
   const assetMacros: MacroDefinition[] = [
     {
+      name: "asset_image",
+      type: MacroType.VALUE,
+      phase: MacroPhase.SUBSTITUTE,
+      description: "按分组和资产 ID 插入图片。当前角色缺少该图片时留空。",
+      example: "{{asset_image::scenes::club}}",
+      acceptsArgs: true,
+      argCount: 2,
+      priority: 100,
+      supported: true,
+      contextFree: false,
+      execute: (context, args) => {
+        // Adopting greetings from a template keeps the existing role's own assets.
+        const [group, id] = args ?? [];
+        const image = context.agent?.assets?.find(
+          (a) =>
+            a.type === "image" &&
+            (a.group || "default") === group &&
+            a.id === id
+        );
+        if (!image) return "";
+        const src = buildAssetRef({
+          group: encodeURIComponent(group),
+          id: encodeURIComponent(id),
+          filename: encodeURIComponent(image.filename),
+        });
+        const alt = (image.description || id)
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+        return `<img src="${src}" alt="${alt}" style="max-width:100%;height:auto" />`;
+      },
+    },
+    {
       name: "assets",
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,

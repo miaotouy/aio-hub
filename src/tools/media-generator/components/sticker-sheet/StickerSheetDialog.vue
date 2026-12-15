@@ -1,6 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
+import { Pipette } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { showOpenDirectory } from "@/platform/modules/dialog";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -27,8 +28,43 @@ const cols = ref(Math.min(3, width)),
 const xs = ref<number[]>([]),
   ys = ref<number[]>([]);
 const cells = computed(() => sheetRects(xs.value, ys.value));
-const selected = ref<boolean[]>([]),
-  names = ref<string[]>([]);
+type Background = { clear: boolean; color: string; tolerance: number };
+const prefix = ref("表情");
+// 用行列坐标记住逐格编辑，切回原网格时还能继续精修。
+const edits = ref<
+  Record<string, { name?: string; selected?: boolean; background?: Background }>
+>({});
+const piecesByCell = computed(() =>
+  cells.value.map((_, i) => {
+    const key = Math.floor(i / cols.value) + ":" + (i % cols.value);
+    return {
+      key,
+      ...edits.value[key],
+      name:
+        edits.value[key]?.name ??
+        (prefix.value.trim() || "表情") + "_" + String(i + 1).padStart(2, "0"),
+      selected: edits.value[key]?.selected ?? true,
+    };
+  })
+);
+function edit(key: string) {
+  edits.value[key] ??= {};
+  return edits.value[key];
+}
+function toggleAll() {
+  const next = count.value !== cells.value.length;
+  for (const { key } of piecesByCell.value) edit(key).selected = next;
+}
+function toggleBackground(key: string) {
+  const cell = edit(key);
+  if (cell.background) delete cell.background;
+  else
+    cell.background = {
+      clear: true,
+      color: color.value,
+      tolerance: tolerance.value,
+    };
+}
 const clear = ref(false),
   color = ref("#ffffff"),
   tolerance = ref(24),
@@ -41,19 +77,28 @@ const target = ref<"export" | "profile" | "public" | "agent">(
 const image = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
   gallery = ref<HTMLElement>();
-const count = computed(() => selected.value.filter(Boolean).length);
+const count = computed(
+  () => piecesByCell.value.filter((cell) => cell.selected).length
+);
+const columnsByCount = new Map<number, number[]>(),
+  rowsByCount = new Map<number, number[]>();
 function reset() {
   xs.value = gridCuts(width, cols.value);
   ys.value = gridCuts(height, rows.value);
 }
 watch(
-  [cols, rows],
-  () => {
-    reset();
-    selected.value = cells.value.map(() => true);
-    names.value = cells.value.map(
-      (_, i) => "表情_" + String(i + 1).padStart(2, "0")
-    );
+  cols,
+  (n, prev) => {
+    if (prev) columnsByCount.set(prev, xs.value);
+    xs.value = columnsByCount.get(n) ?? gridCuts(width, n);
+  },
+  { immediate: true }
+);
+watch(
+  rows,
+  (n, prev) => {
+    if (prev) rowsByCount.set(prev, ys.value);
+    ys.value = rowsByCount.get(n) ?? gridCuts(height, n);
   },
   { immediate: true }
 );
@@ -100,14 +145,15 @@ function crop(index: number) {
     box.width,
     box.height
   );
-  if (clear.value) {
+  const background = piecesByCell.value[index].background;
+  if (background?.clear ?? clear.value) {
     const pixels = ctx.getImageData(0, 0, box.width, box.height);
     clearConnectedBackground(
       pixels.data,
       box.width,
       box.height,
-      color.value,
-      tolerance.value
+      background?.color ?? color.value,
+      background?.tolerance ?? tolerance.value
     );
     ctx.putImageData(pixels, 0, 0);
   }
@@ -127,12 +173,18 @@ function render() {
   });
 }
 watch(
-  [cells, clear, color, tolerance],
+  [
+    cells,
+    clear,
+    color,
+    tolerance,
+    () => Object.values(edits.value).map((cell) => cell.background),
+  ],
   () => {
     clearTimeout(timer);
     timer = setTimeout(render, 130);
   },
-  { flush: "post" }
+  { flush: "post", deep: true }
 );
 onBeforeUnmount(() => clearTimeout(timer));
 onMounted(() => {
@@ -144,9 +196,9 @@ const validName = (name: string) =>
   !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name);
 async function save() {
   if (busy.value || !count.value) return;
-  const picks = names.value
-    .map((name, i) => ({ name: name.trim(), i }))
-    .filter((p) => selected.value[p.i]);
+  const picks = piecesByCell.value
+    .map(({ name, selected }, i) => ({ name: name.trim(), i, selected }))
+    .filter((p) => p.selected);
   failure.value = "";
   if (
     picks.some((p) => !validName(p.name)) ||
@@ -216,17 +268,14 @@ async function save() {
     @update:model-value="emit('close')"
   >
     <template #content>
-      <div class="sheet-workspace" :class="{ busy }">
+      <div class="sheet-workspace" :inert="busy">
         <div class="sheet-tools">
           <el-button-group
             ><el-button
               v-for="n in [2, 3, 4]"
               :key="n"
               :disabled="n > Math.min(width, height)"
-              @click="
-                cols = rows = n;
-                reset();
-              "
+              @click="cols = rows = n"
               >{{ n }} × {{ n }}</el-button
             ></el-button-group
           >
@@ -291,30 +340,85 @@ async function save() {
           </div>
           <div class="pieces">
             <div class="piece-header">
-              <span>已选 {{ count }} / {{ cells.length }}</span
-              ><el-button
-                link
-                type="primary"
-                @click="selected = selected.map(() => count !== cells.length)"
-                >{{ count === cells.length ? "清空选择" : "全选" }}</el-button
-              >
+              <label
+                >命名前缀
+                <input
+                  v-model="prefix"
+                  class="prefix"
+                  maxlength="72"
+                  placeholder="表情" /></label
+              ><span>已选 {{ count }} / {{ cells.length }}</span
+              ><el-button link type="primary" @click="toggleAll">{{
+                count === cells.length ? "清空选择" : "全选"
+              }}</el-button>
             </div>
             <div class="gallery" ref="gallery">
               <div
-                v-for="(_, i) in cells"
-                :key="i"
+                v-for="(cell, i) in piecesByCell"
+                :key="cell.key"
                 class="piece"
-                :class="{ selected: selected[i] }"
+                :class="{ selected: cell.selected }"
               >
                 <label class="checker"
                   ><canvas /><input
-                    v-model="selected[i]"
+                    :checked="cell.selected"
+                    @change="edit(cell.key).selected = !cell.selected"
                     type="checkbox"
                     :aria-label="'选取第' + (i + 1) + '格'"
                 /></label>
+                <el-popover
+                  trigger="click"
+                  placement="top"
+                  :width="212"
+                  :disabled="busy"
+                >
+                  <template #reference
+                    ><button
+                      type="button"
+                      class="adjust-bg"
+                      :class="{ custom: cell.background }"
+                      :aria-label="'第' + (i + 1) + '格去底'"
+                      title="单格去底"
+                    >
+                      <Pipette :size="14" /></button
+                  ></template>
+                  <div class="cell-background">
+                    <el-switch
+                      :model-value="!!cell.background"
+                      active-text="单独设置本格"
+                      @change="toggleBackground(cell.key)"
+                    />
+                    <template v-if="cell.background">
+                      <el-switch
+                        v-model="cell.background.clear"
+                        active-text="去除边缘底色"
+                      />
+                      <template v-if="cell.background.clear"
+                        ><label
+                          >底色
+                          <input type="color" v-model="cell.background.color"
+                        /></label>
+                        <label
+                          >容差
+                          <el-input-number
+                            v-model="cell.background.tolerance"
+                            :min="0"
+                            :max="255"
+                            :precision="0"
+                            size="small" /></label
+                      ></template>
+                    </template>
+                  </div>
+                </el-popover>
                 <input
                   class="name"
-                  v-model="names[i]"
+                  :value="cell.name"
+                  @input="
+                    edit(cell.key).name = (
+                      $event.target as HTMLInputElement
+                    ).value
+                  "
+                  @blur="!cell.name.trim() && (edit(cell.key).name = undefined)"
                   :aria-label="'第' + (i + 1) + '格名称'"
                   maxlength="80"
                 />
@@ -322,7 +426,9 @@ async function save() {
             </div>
           </div>
         </div>
-        <small>拖动切线调整边界。勾选右侧图片，点击名称即可修改。</small>
+        <small
+          >拖动切线调整边界。前缀只更新自动名称，清空单格名称可恢复自动命名。</small
+        >
       </div>
     </template>
     <template #footer>
@@ -380,9 +486,6 @@ async function save() {
   height: 100%;
   gap: 12px;
   color: var(--text-color);
-}
-.busy {
-  pointer-events: none;
 }
 .sheet-tools,
 .piece-header,
@@ -483,7 +586,43 @@ async function save() {
   overflow: auto;
   align-content: start;
 }
+.prefix {
+  width: 85px;
+  background: var(--input-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 5px;
+}
+.cell-background {
+  display: grid;
+  gap: 6px;
+}
+.cell-background label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.adjust-bg {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: var(--floating-card-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 4px;
+}
+.adjust-bg.custom,
+.adjust-bg:hover {
+  color: var(--el-color-primary);
+  border-color: currentColor;
+}
 .piece {
+  position: relative;
   border-radius: 6px;
   border: 1px solid var(--border-color);
   overflow: hidden;

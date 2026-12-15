@@ -35,11 +35,27 @@ export async function savePieces(
   const store = useAgentStore();
   const agent = store.getAgentById(target.id);
   if (!agent) throw Error("请先选择智能体");
-  const names = new Set(agent.assets?.map((asset) => asset.id));
+  const names = new Set(agent.assets?.map((asset) => asset.id.toLowerCase()));
+  const requested = new Set(pieces.map((piece) => piece.name.toLowerCase()));
+  let renamed = 0;
   const files: Record<string, ArrayBuffer> = {};
   const assets: AgentAsset[] = pieces.map(({ name, bytes }) => {
-    if (names.has(name))
-      throw Error("角色已有同名素材：" + name + "，请修改名称");
+    if (names.has(name.toLowerCase())) {
+      const original = name;
+      let index = 2;
+      do {
+        const suffix = "_" + index++;
+        name =
+          Array.from(original)
+            .slice(0, 80 - suffix.length)
+            .join("") + suffix;
+      } while (
+        names.has(name.toLowerCase()) ||
+        requested.has(name.toLowerCase())
+      );
+      renamed++;
+    }
+    names.add(name.toLowerCase());
     const filename = name + ".png";
     files[filename] = bytes;
     return {
@@ -61,7 +77,10 @@ export async function savePieces(
   )
     throw Error("角色图片导入未完成，请检查素材目录");
   await store.saveAgentDraft(agent.id, (current) => {
-    if (current.assets?.some((asset) => !!files[asset.id + ".png"]))
+    const incoming = new Set(
+      localized.assets.map((asset) => asset.id.toLowerCase())
+    );
+    if (current.assets?.some((asset) => incoming.has(asset.id.toLowerCase())))
       throw Error("角色素材已更新，请检查重复名称");
     const groups = current.assetGroups ?? [];
     const group = target.group;
@@ -72,5 +91,10 @@ export async function savePieces(
         : {}),
     };
   });
-  return "已导入 " + agent.name + " 的素材库";
+  return (
+    "已导入 " +
+    agent.name +
+    " 的素材库" +
+    (renamed ? `，${renamed} 张同名图片已追加序号` : "")
+  );
 }

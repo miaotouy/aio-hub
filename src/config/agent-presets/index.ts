@@ -26,7 +26,8 @@ export const presetReleaseNotes: Record<string, string> = {
   "agent-config-wizard@3.5.0": "换称呼时可选择临时使用或由向导带你保存档案。",
   "aio-vcp-nova@1.4.0":
     "支持本轮指令的模型可在会话末尾一起接收环境、时间、配色和日记。",
-  "yuki-nagato@2.0.0": "新增文艺部开局，阅读和代码排查各有独立的对话示例。",
+  "yuki-nagato@3.0.0":
+    "新增共读和调试开局。另建新版可获得三张开场插画、抱书立绘和六张表情。",
   "hououin-kyouma@2.0.0":
     "从未来道具研究所开场，可以把猜想做成可交互的小实验。",
   "rohan-kishibe@2.0.0": "新增取材开局，围绕草稿、细节和分镜展开对话。",
@@ -69,10 +70,10 @@ export const builtinPresets: AgentPresetMetadata[] = [
     id: "yuki-nagato",
     name: "长门有希",
     description:
-      "文艺部还有一把空椅子。和长门一起读书，或把一段出错的程序交给她。",
+      "文艺部靠窗的座位还空着。和长门共读一本书，安静坐一会儿，或一起找出程序第二次运行才出错的原因。",
     icon: "/agent-presets/yuki-nagato/icon.jpg",
     category: AgentCategory.Character,
-    tags: ["动漫", "编程", "阅读", "数据分析"],
+    tags: ["动漫", "编程", "阅读", "数据分析", "立绘", "表情包"],
     configUrl: "/agent-presets/yuki-nagato/config.yaml",
   },
   {

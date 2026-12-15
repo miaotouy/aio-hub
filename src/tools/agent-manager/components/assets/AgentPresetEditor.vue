@@ -1409,7 +1409,7 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
 .messages-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .ghost-message {
@@ -1508,7 +1508,7 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
 }
 
 .agent-preset-editor.compact .messages-list {
-  gap: 8px;
+  gap: 6px;
 }
 .agent-preset-editor.compact .empty-state {
   min-height: 100px;

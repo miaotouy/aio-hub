@@ -261,11 +261,13 @@ const unbindCanvas = () => {
           <div v-if="compression">
             自动压缩 {{ formatTokenCount(compression) }} Token ·
             {{
-              contextTokens >= compression
-                ? "已达阈值"
-                : "还差 " +
-                  formatTokenCount(compression - contextTokens) +
-                  " Token"
+              compression > budget
+                ? "高于当前输入上限"
+                : contextTokens >= compression
+                  ? "已达阈值"
+                  : "还差 " +
+                    formatTokenCount(compression - contextTokens) +
+                    " Token"
             }}
           </div>
           <div

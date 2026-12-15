@@ -118,7 +118,10 @@ const compressionPercent = computed(() =>
           </div>
           <div v-if="compressionThreshold" class="compression-hint">
             自动压缩线 {{ compressionThreshold.toLocaleString() }} Token
-            <span v-if="stats.totalTokenCount >= compressionThreshold">
+            <span v-if="compressionThreshold > maxContextTokens">
+              · 高于当前输入上限</span
+            >
+            <span v-else-if="stats.totalTokenCount >= compressionThreshold">
               · 已达到</span
             >
             <span v-else>

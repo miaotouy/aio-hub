@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, defineAsyncComponent, ref } from "vue";
 import { ElMessageBox } from "element-plus";
 import { Plus } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
@@ -24,7 +24,6 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RenameDialog from "./RenameDialog.vue";
-import ExportSessionDialog from "../export/ExportSessionDialog.vue";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type {
@@ -47,6 +46,9 @@ const renamingSession = ref<ChatSessionIndex | null>(null);
 const newSessionName = ref("");
 
 // 导出会话相关状态
+const ExportSessionDialog = defineAsyncComponent(
+  () => import("../export/ExportSessionDialog.vue")
+);
 const exportSessionDialogVisible = ref(false);
 const sessionToExport = ref<ChatSessionIndex | null>(null);
 const sessionToExportDetail = ref<ChatSessionDetail | null>(null);
@@ -254,6 +256,7 @@ defineExpose({ handleMenuCommand, handleToggleFavorite });
   />
 
   <ExportSessionDialog
+    v-if="sessionToExport"
     v-model:visible="exportSessionDialogVisible"
     :session-index="sessionToExport"
     :session-detail="sessionToExportDetail"

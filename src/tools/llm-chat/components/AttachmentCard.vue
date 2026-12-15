@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { computed, ref, watch, onUnmounted } from "vue";
+import { computed, defineAsyncComponent, ref, watch, onUnmounted } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { useAttachmentAsset } from "../composables/features/useAttachmentAsset";
 import {
@@ -51,9 +51,15 @@ import { customMessage } from "@/utils/customMessage";
 import { isWordDocumentAssetLike, isDocxAssetLike } from "@/utils/docxParser";
 import { isOpenDocumentTextAssetLike } from "@/utils/openDocumentParser";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import DocumentViewer from "@/components/common/DocumentViewer.vue";
-import FileIcon from "@/components/common/FileIcon.vue";
 import { generateVideoThumbnail } from "@/utils/mediaThumbnailUtils";
+
+const DocumentViewer = defineAsyncComponent(
+  () => import("@/components/common/DocumentViewer.vue")
+);
+const FileIcon = defineAsyncComponent({
+  loader: () => import("@/components/common/FileIcon.vue"),
+  suspensible: false,
+});
 
 const logger = createModuleLogger("AttachmentCard");
 const errorHandler = createModuleErrorHandler("AttachmentCard");

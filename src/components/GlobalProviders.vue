@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted } from "vue";
+import { computed, defineAsyncComponent, onMounted } from "vue";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { sheetSource } from "@/composables/useStickerSheet";
 import { useImageViewer } from "@/composables/useImageViewer";
@@ -25,9 +25,17 @@ import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useGenerationInfoViewer } from "@/tools/media-generator/composables/useGenerationInfoViewer";
 import SyncServiceProvider from "@/components/SyncServiceProvider.vue";
-import NotificationCenter from "@/components/notification/NotificationCenter.vue";
+import { useNotificationStore } from "@/stores/notification";
 import TopMessageHost from "@/components/common/TopMessageHost.vue";
 
+const notifications = useNotificationStore();
+// 首次打开后保留搜索、分页和对话框状态。
+const mountNotificationCenter = computed<boolean>(
+  (opened) => opened || notifications.centerVisible
+);
+const NotificationCenter = defineAsyncComponent(
+  () => import("@/components/notification/NotificationCenter.vue")
+);
 const StickerSheetDialog = defineAsyncComponent(
   () =>
     import("@/tools/media-generator/components/sticker-sheet/StickerSheetDialog.vue")
@@ -147,7 +155,7 @@ onMounted(() => {
   />
 
   <!-- 全局消息通知中心 -->
-  <NotificationCenter />
+  <NotificationCenter v-if="mountNotificationCenter" />
 
   <!-- 插槽，用于渲染应用主体内容 -->
   <slot></slot>

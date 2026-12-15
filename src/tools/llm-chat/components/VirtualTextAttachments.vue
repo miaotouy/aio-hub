@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   ref,
   shallowRef,
   watch,
@@ -34,7 +35,6 @@ import { saveChatOutput } from "@/services/backend-chat-output-client";
 import { writeText } from "@/platform/native/clipboard";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
-import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import type { VirtualTextAttachment } from "../../../shared/chat/types/virtual-attachment";
@@ -43,6 +43,11 @@ import {
   normalizeVirtualAttachments,
   textCharacterCount,
 } from "../../../shared/chat/virtual-attachments";
+
+const RichTextRenderer = defineAsyncComponent(
+  async () =>
+    (await import("@/tools/rich-text-renderer/RichTextRenderer.vue")).default
+);
 
 const props = withDefaults(
   defineProps<{

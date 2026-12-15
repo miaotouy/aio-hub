@@ -631,7 +631,10 @@ onBeforeUnmount(closePanels);
     :attach="triggerAttachment"
     @close="libraryOpen = false"
   />
-  <QuickActionManagerDialog v-model:visible="quickActionManagerVisible" />
+  <QuickActionManagerDialog
+    v-if="quickActionManagerVisible"
+    v-model:visible="quickActionManagerVisible"
+  />
 </template>
 
 <style scoped>

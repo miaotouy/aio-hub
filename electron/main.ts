@@ -2081,6 +2081,10 @@ void app
         }
       }
     }
+    const rendererCsp =
+      "default-src 'self'; script-src 'self' 'unsafe-eval' blob: " +
+      Array.from(scriptHashes).join(" ") +
+      "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https: http:; font-src 'self' data: asset:; media-src 'self' blob: data: asset: https: http:; connect-src 'self' asset: https: http: wss: ws:; worker-src 'self' blob:; frame-src 'self' blob: data: aiohub://canvas-preview http://*.localhost:*; object-src 'none'; base-uri 'self'";
     protocol.handle("aiohub", async (request) => {
       try {
         const url = new URL(request.url);
@@ -2128,6 +2132,23 @@ void app
         let file = !path.posix.extname(url.pathname)
           ? path.join(rendererRoot, "index.html")
           : rendererFile(rendererRoot, url.pathname);
+        // Serve bundled modules without a second Chromium file request per chunk.
+        // Document navigations keep the SPA fallback below.
+        const chunk = /^\/assets\/[^/]+\.(js|css)$/.exec(url.pathname);
+        if (
+          chunk &&
+          request.method === "GET" &&
+          request.headers.get("sec-fetch-dest") !== "document"
+        ) {
+          const bytes = await fs.readFile(file);
+          return new Response(bytes, {
+            headers: {
+              "Content-Type": chunk[1] === "js" ? "text/javascript" : "text/css",
+              "Content-Length": String(bytes.byteLength),
+              "Content-Security-Policy": rendererCsp,
+            },
+          });
+        }
         try {
           if (!(await fs.stat(file)).isFile()) throw new Error("not file");
         } catch {
@@ -2139,12 +2160,7 @@ void app
           method: request.method,
         });
         const headers = new Headers(response.headers);
-        headers.set(
-          "Content-Security-Policy",
-          "default-src 'self'; script-src 'self' 'unsafe-eval' blob: " +
-            Array.from(scriptHashes).join(" ") +
-            "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https: http:; font-src 'self' data: asset:; media-src 'self' blob: data: asset: https: http:; connect-src 'self' asset: https: http: wss: ws:; worker-src 'self' blob:; frame-src 'self' blob: data: aiohub://canvas-preview http://*.localhost:*; object-src 'none'; base-uri 'self'"
-        );
+        headers.set("Content-Security-Policy", rendererCsp);
         return new Response(response.body, {
           status: response.status,
           headers,

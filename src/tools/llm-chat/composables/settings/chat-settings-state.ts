@@ -73,10 +73,12 @@ export function createChatSettingsState(
   }
   async function loadSettings(force = false) {
     if (force) {
-      const task = writes.catch(() => {}).then(async () => {
-        pending.value = null;
-        await refresh();
-      });
+      const task = writes
+        .catch(() => {})
+        .then(async () => {
+          pending.value = null;
+          await refresh();
+        });
       writes = task;
       await task;
     } else if (!isLoaded.value) await refresh();
@@ -166,6 +168,11 @@ export function createChatSettingsState(
     loadSettings,
     saveSettings: (expectedRevision?: string) => {
       const next = clone(settings.value);
+      return submit(() => next, expectedRevision);
+    },
+    // 完整表单允许清除选图和独立构图；合并局部偏好会把已删的键补回来。
+    saveDraft: (draft: ChatSettings, expectedRevision: string) => {
+      const next = clone(draft);
       return submit(() => next, expectedRevision);
     },
     updateSettings,

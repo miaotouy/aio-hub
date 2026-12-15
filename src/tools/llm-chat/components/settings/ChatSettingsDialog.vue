@@ -22,11 +22,12 @@
     :width="dialogWidth"
     height="calc(100vh - 100px)"
     :close-on-backdrop-click="false"
+    :before-close="beforeClose"
     dialog-class="chat-settings-dialog"
     @close="handleClosed"
   >
     <template #content>
-      <div class="settings-container">
+      <div class="settings-container" :inert="closing || isLoadingSettings">
         <aside class="settings-sidebar">
           <div
             class="settings-search"
@@ -133,7 +134,10 @@
     </template>
 
     <template #footer>
-      <div class="settings-footer-content">
+      <div
+        class="settings-footer-content"
+        :inert="closing || isLoadingSettings"
+      >
         <el-button @click="handleReset">
           <el-icon><RefreshLeft /></el-icon>
           恢复默认
@@ -153,7 +157,12 @@
               <span>{{ saveError || "保存失败，请保留当前编辑并重试" }}</span>
             </template>
           </span>
-          <el-button v-if="saveStatus === 'error'" @click="autoSave"
+          <el-button
+            v-if="saveStatus === 'error'"
+            @click="
+              autoSave();
+              autoSave.flush();
+            "
             >重试保存</el-button
           >
           <el-button @click="reloadSettings">重新加载</el-button>
@@ -167,7 +176,7 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, computed, onUnmounted } from "vue";
 import { ElMessageBox, ElForm, ElButton, ElIcon } from "element-plus";
-import { set } from "lodash-es";
+import { set, debounce } from "lodash-es";
 import {
   RefreshLeft,
   Loading,
@@ -175,7 +184,7 @@ import {
   SuccessFilled,
   CircleClose,
 } from "@element-plus/icons-vue";
-import { useDebounceFn } from "@vueuse/core";
+
 import { open } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
 
@@ -206,20 +215,15 @@ interface Emits {
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 
-const {
-  settings,
-  revision,
-  loadSettings,
-  updateSettings,
-  resetSettings,
-  isLoaded,
-} = useChatSettings();
+const { settings, revision, loadSettings, saveDraft, resetSettings, isLoaded } =
+  useChatSettings();
 
 const localSettings = ref<ChatSettings>(
   JSON.parse(JSON.stringify(DEFAULT_SETTINGS))
 );
 
 const isLoadingSettings = ref(false);
+const closing = ref(false);
 const draftRevision = ref<string | null>(null);
 const saveError = ref("");
 let editorWrites: Promise<unknown> = Promise.resolve();
@@ -262,7 +266,7 @@ watch(
   }
 );
 
-const autoSave = useDebounceFn(async () => {
+const autoSave = debounce(async () => {
   if (isLoadingSettings.value) return;
   const input: ChatSettings = JSON.parse(JSON.stringify(localSettings.value));
   const epoch = editorEpoch;
@@ -273,7 +277,7 @@ const autoSave = useDebounceFn(async () => {
       saveStatus.value = "saving";
       if (!draftRevision.value)
         throw new Error("聊天设置尚未加载，请重新加载后保存");
-      const receipt = await updateSettings(input, draftRevision.value);
+      const receipt = await saveDraft(input, draftRevision.value);
       if (epoch !== editorEpoch) return;
       draftRevision.value = receipt.revision;
       saveError.value = "";
@@ -300,8 +304,9 @@ const reloadSettings = async () => {
       { lockScroll: false }
     );
     isLoadingSettings.value = true;
-    editorEpoch++;
+    autoSave.cancel();
     await editorWrites.catch(() => {});
+    editorEpoch++;
     await loadSettings(true);
     await loadLocalSettings();
     saveStatus.value = "idle";
@@ -328,9 +333,34 @@ watch(
   { deep: true }
 );
 
-const handleClose = () => {
-  emit("update:visible", false);
-};
+// 所有关闭入口先提交最后一次修改，避免重开时用旧配置覆盖草稿。
+async function beforeClose() {
+  if (closing.value || isLoadingSettings.value) return false;
+  closing.value = true;
+  try {
+    await nextTick();
+    await autoSave.flush();
+    if (saveStatus.value !== "error") return true;
+    return await ElMessageBox.confirm(
+      "当前修改尚未保存，放弃修改并关闭？",
+      "保存失败",
+      {
+        confirmButtonText: "放弃修改",
+        cancelButtonText: "继续编辑",
+        lockScroll: false,
+        type: "warning",
+      }
+    ).then(
+      () => true,
+      () => false
+    );
+  } finally {
+    closing.value = false;
+  }
+}
+async function handleClose() {
+  if (await beforeClose()) emit("update:visible", false);
+}
 
 const handleReset = async () => {
   try {
@@ -342,11 +372,13 @@ const handleReset = async () => {
     });
 
     isLoadingSettings.value = true;
-    editorEpoch++;
+    autoSave.cancel();
     await editorWrites.catch(() => {});
+    editorEpoch++;
     await resetSettings(draftRevision.value ?? undefined);
 
     await loadLocalSettings();
+    saveStatus.value = "idle";
     customMessage.success("已恢复默认设置");
   } catch (error) {
     if (error instanceof Error) {
@@ -501,14 +533,19 @@ function onSearchKey(e: KeyboardEvent) {
 watch(activePage, (page) => {
   if (!page) goTo("消息外观");
 });
-onUnmounted(() => clearTimeout(highlightTimer));
+onUnmounted(() => {
+  clearTimeout(highlightTimer);
+  void autoSave.flush();
+});
 watch(
   () => props.visible,
   async (visible) => {
     if (visible) {
+      isLoadingSettings.value = true;
       saveStatus.value = "idle";
       searchQuery.value = "";
       goTo("消息外观");
+      await editorWrites.catch(() => {});
       await loadLocalSettings();
     }
   },

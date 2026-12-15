@@ -917,17 +917,26 @@ export const useAgentStore = defineStore("llmChatAgent", {
     /**
      * 从磁盘上的 agent.json 刷新单个智能体，并同步内存列表与索引。
      */
-    async refreshAgentFromFile(agentId: string): Promise<{
+    async refreshAgentFromFile(
+      agentId: string,
+      preview?: { revision: number; fileHash: string }
+    ): Promise<{
       agent: ChatAgent | null;
       removed: boolean;
       missing: boolean;
     }> {
       return enqueueAgentWrite(agentId, async () => {
         const { refreshAgentFromFile } = useAgentStorage();
-        const result = await refreshAgentFromFile(
-          agentId,
-          this.agents.find((agent) => agent.id === agentId)?.repositoryRevision
-        );
+        const result = preview
+          ? await refreshAgentFromFile(
+              agentId,
+              preview.revision,
+              preview.fileHash
+            )
+          : await refreshAgentFromFile(
+              agentId,
+              this.getAgentById(agentId)?.repositoryRevision
+            );
         const index = this.agents.findIndex((agent) => agent.id === agentId);
 
         if (result.agent) {

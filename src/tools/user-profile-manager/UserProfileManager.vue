@@ -24,12 +24,34 @@
       <p>加载用户档案中...</p>
     </div>
 
+    <EditorConflictBar
+      v-if="activeConflict && activeEditor"
+      :key="editForm.id"
+      :conflict="activeConflict"
+      :busy="activeEditor.busy.value"
+      @reload="resolveConflict('reload')"
+      @keep="resolveConflict('keep')"
+      @retry="resolveConflict('retry')"
+    />
     <el-alert
-      v-if="userProfileStore.issues.length"
+      v-else-if="userProfileStore.issues.length"
       type="warning"
       :closable="false"
-      :title="userProfileStore.issues.map((issue) => issue.message).join('；')"
-    />
+    >
+      <template #title>
+        <div v-for="issue in userProfileStore.issues" :key="issue.id">
+          <template v-if="issue.code === 'USER_PROFILE_EXTERNAL_CHANGED'">
+            「{{
+              userProfileStore.getProfileById(issue.id)?.name
+            }}」的配置文件已在外部修改
+            <el-button size="small" @click="reviewFile(issue.id)"
+              >查看改动</el-button
+            >
+          </template>
+          <template v-else>{{ issue.message }}</template>
+        </div>
+      </template>
+    </el-alert>
     <div v-if="!isLoading" class="settings-layout">
       <!-- 左侧：档案列表 -->
       <ProfileSidebar
@@ -74,8 +96,17 @@
         @delete="handleDelete"
       >
         <template #extra-actions>
-          <el-button size="small" @click="handleSaveDraft">保存</el-button>
-          <el-button size="small" :icon="RefreshLeft" @click="handleRefreshFile"
+          <el-button
+            size="small"
+            :disabled="!!activeConflict"
+            @click="handleSaveDraft"
+            >保存</el-button
+          >
+          <el-button
+            v-if="!activeConflict"
+            size="small"
+            :icon="RefreshLeft"
+            @click="handleRefreshFile"
             >刷新配置</el-button
           >
           <el-button
@@ -96,13 +127,16 @@
           />
         </template>
 
-        <UserProfileForm
-          v-model="editForm as any"
-          :profile-id="editForm.id"
-          :show-upload="true"
-          :show-clear="true"
-          :show-metadata="true"
-        />
+        <div :inert="!!activeConflict && activeEditor?.busy.value">
+          <UserProfileForm
+            :model-value="editForm"
+            @update:model-value="updateDraft"
+            :profile-id="editForm.id"
+            :show-upload="true"
+            :show-clear="true"
+            :show-metadata="true"
+          />
+        </div>
       </ProfileEditor>
 
       <!-- 空状态 -->
@@ -121,11 +155,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import {
+  ref,
+  shallowReactive,
+  computed,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+} from "vue";
 import { ElMessageBox } from "element-plus";
 import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
 import { customMessage } from "@/utils/customMessage";
+import EditorConflictBar from "@/components/common/EditorConflictBar.vue";
+import { createProfileEditor } from "./composables/useProfileEditor";
 import { useUserProfileStore } from "./stores/userProfileStore";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import Avatar from "@/components/common/Avatar.vue";
@@ -186,24 +229,61 @@ const selectedProfile = computed(() => {
 });
 
 // 选择档案
-const editorDrafts = new Map<string, UserProfile>();
+const editorDrafts = shallowReactive(
+  new Map<string, ReturnType<typeof createProfileEditor>>()
+);
+const activeEditor = computed(() => editorDrafts.get(editForm.value.id));
+const activeConflict = computed(() => activeEditor.value?.conflict.value);
+async function resolveConflict(action: "keep" | "reload" | "retry") {
+  const editor = activeEditor.value;
+  if (!editor) return;
+  if (action === "keep" && !editor.draft.name.trim()) {
+    customMessage.warning("请填写称呼后再保存");
+    return;
+  }
+  if (await editor.perform(action))
+    customMessage.success(
+      action === "reload" ? "已加载最新档案" : "档案已保存"
+    );
+}
 let selecting = false;
+function getEditorDraft(id: string): UserProfile | undefined {
+  const existing = editorDrafts.get(id);
+  if (existing) return existing.draft;
+  const profile = userProfileStore.getProfileById(id);
+  if (!profile) return;
+  const editor = createProfileEditor(profile);
+  editorDrafts.set(id, editor);
+  return editor.draft;
+}
+
+// 表单每次输入都会发出新对象。保留当前草稿及其保存队列，版本只随保存回执更新。
+function updateDraft({
+  id,
+  repositoryRevision: _revision,
+  createdAt: _created,
+  lastUsedAt: _used,
+  enabled: _enabled,
+  ...fields
+}: Partial<UserProfile>) {
+  if (id === editForm.value.id) Object.assign(editForm.value, fields);
+}
+
 const selectProfile = (profileId: string) => {
+  const draft = getEditorDraft(profileId);
+  if (!draft) return;
   void flushAutosave();
   selecting = true;
   selectedProfileId.value = profileId;
-
-  const profile = userProfileStore.profiles.find((p) => p.id === profileId);
-  if (profile) {
-    editForm.value =
-      editorDrafts.get(profileId) ?? JSON.parse(JSON.stringify(profile));
-    editorDrafts.set(profileId, editForm.value);
-    if (!editForm.value.icon) {
-      editForm.value.icon = "";
-    }
-  }
+  editForm.value = draft;
   selecting = false;
 };
+
+function reviewFile(id: string) {
+  if (selectedProfileId.value !== id) selectProfile(id);
+  if (activeEditor.value?.draft.id === id && !activeConflict.value)
+    void activeEditor.value.perform("preview");
+}
 
 // 新建档案 - 显示创建对话框
 const handleAddClick = () => {
@@ -214,13 +294,12 @@ const handleAddClick = () => {
 let pendingDraft: UserProfile | null = null;
 async function saveCurrentProfile(draft: UserProfile) {
   if (!draft.name.trim()) return false;
-  try {
-    await userProfileStore.saveProfileDraft(draft);
-    return true;
-  } catch (error) {
-    errorHandler.error(error, "保存档案失败，请保留草稿并重试");
-    return false;
-  }
+  const editor = editorDrafts.get(draft.id);
+  if (!editor || editor.draft !== draft || editor.conflict.value) return false;
+  const saved = await editor.perform("save");
+  if (!saved && editor.conflict.value && selectedProfileId.value !== draft.id)
+    customMessage.warning(`「${draft.name}」有保存冲突，请切回该档案处理`);
+  return saved;
 }
 async function flushAutosave() {
   if (saveTimer) {
@@ -237,7 +316,13 @@ watch(
     return JSON.stringify(fields);
   },
   () => {
-    if (selecting || !selectedProfileId.value) return;
+    if (
+      selecting ||
+      !selectedProfileId.value ||
+      activeEditor.value?.applying ||
+      activeConflict.value
+    )
+      return;
     if (saveTimer) clearTimeout(saveTimer);
     pendingDraft = editForm.value;
     saveTimer = setTimeout(() => {
@@ -260,25 +345,28 @@ const handleSaveDraft = () => {
   return saveCurrentProfile(editForm.value);
 };
 const handleRefreshFile = async () => {
+  const id = editForm.value.id;
   try {
     await ElMessageBox.confirm(
       "将从配置文件重新读取档案，当前编辑内容会被替换。请先复制需要保留的草稿。",
       "刷新档案配置",
       { lockScroll: false, type: "warning" }
     );
+    if (editForm.value.id !== id) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
     pendingDraft = null;
     await userProfileStore.loadProfiles(true);
-    const accepted = userProfileStore.getProfileById(editForm.value.id);
+    const accepted = userProfileStore.getProfileById(id);
     if (!accepted) throw new Error("用户档案已删除，请重新选择");
     const profile = await userProfileStore.refreshProfileFromFile(accepted);
     if (profile) {
       selecting = true;
-      editForm.value = profile;
-      editorDrafts.set(profile.id, profile);
+      const editor = createProfileEditor(profile);
+      editorDrafts.set(profile.id, editor);
+      if (selectedProfileId.value === profile.id) editForm.value = editor.draft;
       selecting = false;
     }
   } catch (error) {
@@ -303,7 +391,7 @@ const handleDelete = async () => {
       }
     );
 
-    if (!(await flushAutosave())) return;
+    if (activeConflict.value || !(await flushAutosave())) return;
     const deletingId = selectedProfile.value.id;
     await userProfileStore.deleteProfile(deletingId);
     editorDrafts.delete(deletingId);
@@ -321,9 +409,7 @@ const handleDelete = async () => {
 // 切换启用状态
 const handleToggle = async (profile: { id: string }) => {
   try {
-    const draft =
-      editorDrafts.get(profile.id) ??
-      JSON.parse(JSON.stringify(userProfileStore.getProfileById(profile.id)));
+    const draft = getEditorDraft(profile.id);
     if (!draft) return;
     selecting = true;
     draft.enabled = draft.enabled === false;

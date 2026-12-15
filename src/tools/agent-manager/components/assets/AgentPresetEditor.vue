@@ -381,7 +381,6 @@
       :visible="showUserProfileDialog"
       :profile="effectiveUserProfile ?? null"
       @update:visible="showUserProfileDialog = $event"
-      @save="handleSaveUserProfile"
     />
 
     <STPresetImportDialog
@@ -436,7 +435,6 @@ import type {
 } from "@/shared/chat/types/message";
 import { presetToolConditions } from "@/shared/chat/tool-delivery";
 import type { MessageRole } from "@/shared/chat/types/common";
-import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { convertMacros } from "@/tools/llm-chat/services/sillyTavernParser";
 import {
@@ -1268,18 +1266,6 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
   localMessages.value = newMessages;
   await syncToParent();
   customMessage.success("批量修改已应用");
-}
-
-async function handleSaveUserProfile(updates: UserProfileUpdateData) {
-  try {
-    await userProfileStore.updateProfile(updates.id, updates);
-  } catch (error) {
-    customMessage.error(
-      error instanceof Error ? error.message : "保存用户档案失败"
-    );
-    return;
-  }
-  showUserProfileDialog.value = false;
 }
 </script>
 

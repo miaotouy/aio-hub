@@ -144,6 +144,7 @@ export interface ActionResponsePayload {
   data?: any;
   /** 错误信息（失败时） */
   error?: string;
+  errorCode?: string;
 }
 
 /**

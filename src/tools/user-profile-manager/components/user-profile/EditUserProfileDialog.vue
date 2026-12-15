@@ -23,119 +23,104 @@
     maxWidth="1200px"
   >
     <template #content>
-      <UserProfileForm
-        v-model="form as any"
-        :profile-id="profile?.id"
-        :required="true"
-        :description-rows="8"
-        :show-metadata="true"
-        :showUpload="true"
-        icon-placeholder="输入 emoji、路径或选择图像（可选）"
-        icon-hint="可以输入 emoji、从预设选择、上传头像或输入绝对路径"
-      />
+      <div v-if="editor" :inert="busy">
+        <UserProfileForm
+          :model-value="editor.draft"
+          @update:model-value="updateForm"
+          :profile-id="editor.draft.id"
+          :required="true"
+          :description-rows="8"
+          :show-metadata="true"
+          :showUpload="true"
+          icon-placeholder="输入 emoji、路径或选择图像（可选）"
+          icon-hint="可以输入 emoji、从预设选择、上传头像或输入绝对路径"
+        />
+      </div>
     </template>
-
     <template #footer>
-      <el-button @click="handleVisibleChange(false)">取消</el-button>
-      <el-button type="primary" @click="handleSave" :disabled="!isValid">
-        保存
-      </el-button>
+      <div class="profile-footer">
+        <EditorConflictBar
+          v-if="conflict"
+          :conflict="conflict"
+          :busy="busy"
+          @reload="submit('reload')"
+          @keep="submit('keep')"
+          @retry="submit('retry')"
+        />
+        <div class="profile-actions">
+          <el-button :disabled="busy" @click="handleVisibleChange(false)"
+            >取消</el-button
+          >
+          <el-button
+            type="primary"
+            :loading="busy"
+            @click="submit('save')"
+            :disabled="!editor?.draft.name.trim() || !!conflict"
+            >保存</el-button
+          >
+        </div>
+      </div>
     </template>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { shallowRef, computed, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import EditorConflictBar from "@/components/common/EditorConflictBar.vue";
 import UserProfileForm from "./UserProfileForm.vue";
-import { customMessage } from "@/utils/customMessage";
-import {
-  type UserProfile,
-  type UserProfileUpdateData,
-  createDefaultUserProfileConfig,
-} from "../../../../shared/user-profiles/types";
+import { createProfileEditor } from "../../composables/useProfileEditor";
+import { type UserProfile } from "@/shared/user-profiles/types";
 
-interface Props {
-  visible: boolean;
-  profile: UserProfile | null;
-}
-
-interface Emits {
-  (e: "update:visible", value: boolean): void;
-  (e: "save", data: UserProfileUpdateData): void;
-}
-
-const props = defineProps<Props>();
-const emit = defineEmits<Emits>();
-
-// 表单数据类型 - 排除 id，其他字段都应该在表单中维护
-type FormState = Omit<UserProfile, "id">;
-
-// 使用默认配置初始化表单
-const form = ref<FormState>({
-  ...createDefaultUserProfileConfig(),
-  content: "",
-  createdAt: "",
-  lastUsedAt: "",
-});
-
-// A visible editor keeps its own draft and acceptance version across backend notifications.
-const editingId = ref("");
+const props = defineProps<{ visible: boolean; profile: UserProfile | null }>();
+const emit = defineEmits<{ "update:visible": [visible: boolean] }>();
+const editor = shallowRef<ReturnType<typeof createProfileEditor>>();
+const busy = computed(() => !!editor.value?.busy.value);
+const conflict = computed(() => editor.value?.conflict.value);
 watch(
   [() => props.visible, () => props.profile?.id],
   () => {
-    if (props.visible && props.profile) {
-      editingId.value = props.profile.id;
-      form.value = JSON.parse(
-        JSON.stringify({
-          ...createDefaultUserProfileConfig(),
-          ...props.profile,
-        })
-      );
-    }
+    if (!props.visible) editor.value = undefined;
+    else if (props.profile) editor.value = createProfileEditor(props.profile);
   },
   { immediate: true }
 );
-
-// 验证表单是否有效
-const isValid = computed(() => {
-  return form.value.name.trim() !== "";
-});
-
-// 处理对话框显示状态变化
-const handleVisibleChange = (value: boolean) => {
-  emit("update:visible", value);
-};
-
-// 处理保存
-const handleSave = () => {
-  if (!isValid.value) {
-    customMessage.error("请填写所有必填字段");
-    return;
+function handleVisibleChange(value: boolean) {
+  if (!busy.value) emit("update:visible", value);
+}
+function updateForm(value: Partial<UserProfile>) {
+  if (editor.value && !busy.value && value.id === editor.value.draft.id)
+    Object.assign(editor.value.draft, value);
+}
+async function submit(action: "save" | "reload" | "keep" | "retry") {
+  const current = editor.value;
+  if (!current || busy.value) return;
+  const draft = current.draft;
+  if (action === "save" || action === "keep") {
+    if (!draft.name.trim()) return;
+    draft.name = draft.name.trim();
+    draft.content = draft.content.trim();
+    draft.icon = draft.icon?.trim();
+    draft.displayName = draft.displayName?.trim();
   }
-
-  if (!props.profile) {
-    customMessage.error("无法保存：档案数据不存在");
-    return;
-  }
-
-  // 1. 提取不需要保存的系统字段
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { createdAt, lastUsedAt, ...rest } = form.value;
-
-  // 2. 构造保存数据
-  // 使用展开运算符自动包含所有字段，这样新增字段时不需要修改这里
-  const saveData: UserProfileUpdateData = {
-    ...rest,
-    id: editingId.value,
-    repositoryRevision: form.value.repositoryRevision,
-    // 3. 覆盖需要特殊处理的字段 (trim, empty string to undefined)
-    name: form.value.name.trim(),
-    displayName: form.value.displayName?.trim() || undefined,
-    content: (form.value.content || "").trim(),
-    icon: form.value.icon?.trim() || undefined,
-  };
-
-  emit("save", saveData);
-};
+  if (
+    (await current.perform(action)) &&
+    current === editor.value &&
+    action !== "reload"
+  )
+    emit("update:visible", false);
+}
 </script>
+<style scoped>
+.profile-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+</style>

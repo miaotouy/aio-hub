@@ -35,8 +35,12 @@ export interface AgentRepositoryRpc {
   "agents.get": { params: { id: string }; result: ChatAgent | null };
   "agents.save": { params: AgentWriteCommand; result: AgentWriteReceipt };
   "agents.delete": { params: AgentIdentityCommand; result: AgentWriteReceipt };
+  "agents.previewFile": {
+    params: { id: string };
+    result: { document: ChatAgent; fileHash: string };
+  };
   "agents.refreshFile": {
-    params: AgentIdentityCommand;
+    params: AgentIdentityCommand & { expectedFileHash?: string };
     result: { agent: ChatAgent | null; missing: boolean; removed: false };
   };
 }
@@ -45,6 +49,7 @@ export const AGENT_REPOSITORY_METHODS = [
   "agents.get",
   "agents.save",
   "agents.delete",
+  "agents.previewFile",
   "agents.refreshFile",
 ] as const satisfies readonly (keyof AgentRepositoryRpc)[];
 export interface AgentRepositoryTransport {
@@ -63,8 +68,10 @@ export function createAgentRepositoryClient(
       transport.call("agents.save", command),
     delete: (command: AgentIdentityCommand) =>
       transport.call("agents.delete", command),
-    refreshFile: (command: AgentIdentityCommand) =>
-      transport.call("agents.refreshFile", command),
+    previewFile: (id: string) => transport.call("agents.previewFile", { id }),
+    refreshFile: (
+      command: AgentRepositoryRpc["agents.refreshFile"]["params"]
+    ) => transport.call("agents.refreshFile", command),
   };
 }
 

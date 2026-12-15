@@ -18,7 +18,7 @@
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
-import { reactive, watch, ref, computed } from "vue";
+import { reactive, watch, ref, computed, shallowRef } from "vue";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import type {
@@ -30,6 +30,10 @@ import type { LlmParameters } from "@/shared/chat/llm";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import EditorConflictBar from "@/components/common/EditorConflictBar.vue";
+import { createEditorSession } from "@/composables/useEditorSession";
+import { backendAgentsClient } from "@/services/backend-agents-client";
+import { editorCopy } from "@/utils/editorConflict";
 import Avatar from "@/components/common/Avatar.vue";
 import { Users } from "lucide-vue-next";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
@@ -161,6 +165,11 @@ const currentEditingAgent = computed(() => {
 const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
 let loadFormRequestId = 0;
 const isReloading = ref(false);
+const isSaving = ref(false);
+const session =
+  shallowRef<ReturnType<typeof createEditorSession<AgentEditData>>>();
+const conflict = computed(() => session.value?.conflict.value);
+let silentSave = false;
 let openedGeneration = 0;
 const repositoryUpdate = computed(() => {
   if (props.mode !== "edit" || !props.visible || isSaving.value) return null;
@@ -216,6 +225,7 @@ async function reloadSavedConfiguration() {
 // 加载表单数据
 const loadFormData = async () => {
   const requestId = ++loadFormRequestId;
+  session.value = undefined;
 
   // 0. 初始化本地 ID (仅在编辑模式且 localAgentId 为空时，从 props 同步一次)
   if (props.mode === "edit" && !localAgentId.value && props.agent) {
@@ -246,33 +256,9 @@ const loadFormData = async () => {
   openedGeneration =
     agentStore.repositoryGenerations?.[editingAgentId || ""] ?? 0;
 
-  // 1. 彻底重置为默认值（使用 JSON 深拷贝确保引用断开）
-  const defaults = JSON.parse(JSON.stringify(defaultFormState));
-  for (const key of Object.keys(editForm)) {
-    (editForm as any)[key] = defaults[key as keyof typeof defaults];
-  }
+  Object.assign(editForm, formValues(sourceData));
 
-  // 2. 动态合并数据
-  for (const key of Object.keys(editForm)) {
-    // 如果源数据中有该键，则同步（包括 null/undefined）
-    if (key in sourceData) {
-      const val = (sourceData as any)[key];
-      if (val !== undefined && val !== null) {
-        if (typeof val === "object") {
-          (editForm as any)[key] = JSON.parse(JSON.stringify(val));
-        } else {
-          (editForm as any)[key] = val;
-        }
-      } else {
-        // 显式重置为默认值，防止残留
-        (editForm as any)[key] = (defaults as any)[key];
-      }
-    }
-    // 如果源数据中没有该键（比如 Agent 对象缺少某些可选字段），
-    // 由于步骤 1 已经重置过了，这里不需要额外处理
-  }
-
-  // 3. 特殊字段处理
+  // 新建时使用默认模型
   if (props.mode === "create" && !editForm.modelId && !editForm.profileId) {
     const defaultModelId = settings.value.modelPreferences.defaultModel;
     if (defaultModelId) {
@@ -290,14 +276,140 @@ const loadFormData = async () => {
   if (editForm.profileId && editForm.modelId) {
     editForm.modelCombo = `${editForm.profileId}:${editForm.modelId}`;
   }
-  editForm.knowledgeAccess = normalizeAgentKnowledgeAccess(
-    editForm.knowledgeAccess
-  );
+  if (editingAgentId) session.value = openSession(editingAgentId, requestId);
 };
 
 const agentListVisible = ref(false);
 const isSwitching = ref(false);
-const isSaving = ref(false);
+
+function formValues(source: Partial<ChatAgent>) {
+  const values = editorCopy(source) as Record<string, any>;
+  const form = editorCopy(defaultFormState) as Record<string, any>;
+  for (const key of Object.keys(defaultFormState))
+    form[key] = values[key] ?? form[key];
+  form.knowledgeAccess = normalizeAgentKnowledgeAccess(form.knowledgeAccess);
+  form.modelCombo =
+    form.profileId && form.modelId ? `${form.profileId}:${form.modelId}` : "";
+  return form;
+}
+function saveData(editForm: Record<string, any>): AgentEditData {
+  return {
+    repositoryRevision: editForm.repositoryRevision ?? undefined,
+    ...(props.mode === "create" && props.initialData?.presetOrigin
+      ? { presetOrigin: props.initialData.presetOrigin }
+      : {}),
+    name: editForm.name,
+    displayName: editForm.displayName || undefined,
+    agentVersion: editForm.agentVersion,
+    description: editForm.description,
+    icon: editForm.icon,
+    avatarHistory: editForm.avatarHistory,
+    profileId: editForm.profileId,
+    modelId: editForm.modelId,
+    userProfileId: editForm.userProfileId,
+    presetMessages: editForm.presetMessages,
+    presetGroups: editForm.presetGroups,
+    presetSources: editForm.presetSources,
+    moduleConfig: editForm.moduleConfig,
+    greetings: editForm.greetings,
+    defaultGreetingId: editForm.defaultGreetingId,
+    displayPresetCount: editForm.displayPresetCount,
+    parameters: JSON.parse(JSON.stringify(editForm.parameters)),
+    streamEffect: editForm.streamEffect,
+    defaultToolCallCollapsed: editForm.defaultToolCallCollapsed,
+    visualGuideline: editForm.visualGuideline || undefined,
+    llmThinkRules: editForm.llmThinkRules,
+    richTextStyleOptions: editForm.richTextStyleOptions,
+    tags: editForm.tags,
+    category: editForm.category,
+    virtualTimeConfig: editForm.virtualTimeConfig || undefined,
+    regexConfig: editForm.regexConfig,
+    interactionConfig: editForm.interactionConfig,
+    worldbookIds: editForm.worldbookIds,
+    worldbookSettings: editForm.worldbookSettings,
+    assets: editForm.assets,
+    assetGroups: editForm.assetGroups,
+    toolCallConfig: editForm.toolCallConfig,
+    subAgentConfig: editForm.subAgentConfig,
+    recallConfig: editForm.recallConfig,
+    recallSettings: editForm.recallSettings,
+    knowledgeAccess: editForm.knowledgeAccess,
+    extensionConfig: editForm.extensionConfig,
+    quickActionSetIds: editForm.quickActionSetIds,
+    variableConfig: editForm.variableConfig,
+  };
+}
+function openSession(id: string, request: number) {
+  const toData = (agent: ChatAgent | null) =>
+    agent && saveData(formValues(agent));
+  return createEditorSession<AgentEditData>({
+    initial: saveData(editForm),
+    draft: () => saveData(editForm),
+    apply: (value) => {
+      if (loadFormRequestId !== request) return;
+      Object.assign(editForm, formValues({ ...value, id }));
+      openedGeneration = agentStore.repositoryGenerations?.[id] ?? 0;
+    },
+    write: async (value) => {
+      if (loadFormRequestId !== request)
+        throw new Error("编辑对象已切换，请重新保存");
+      await props.saveAgent(value, {
+        agentId: id,
+        ...(silentSave ? { silent: true } : {}),
+      });
+      return {
+        ...value,
+        repositoryRevision:
+          agentStore.getAgentById(id)?.repositoryRevision ??
+          value.repositoryRevision,
+      };
+    },
+    read: async () => toData(await backendAgentsClient.get(id)),
+    reload: async () => toData(await agentStore.reloadSavedAgent(id)),
+    preview: async () => {
+      const { document, fileHash } = await backendAgentsClient.previewFile(id);
+      return { document: toData(document)!, fileHash };
+    },
+    acceptFile: async ({ document, fileHash }) => {
+      const result = await agentStore.refreshAgentFromFile(id, {
+        revision: document.repositoryRevision!,
+        fileHash: fileHash!,
+      });
+      if (!result.agent) throw new Error("配置文件已移走，请检查文件位置");
+      return toData(result.agent);
+    },
+  });
+}
+watch(
+  [
+    repositoryUpdate,
+    () => currentEditingAgent.value?.repositoryRevision,
+    () => agentStore.repositoryGenerations?.[localAgentId.value || ""],
+  ],
+  () => {
+    const current = currentEditingAgent.value;
+    if (
+      repositoryUpdate.value === "updated" &&
+      current &&
+      !agentStore.repositoryUpdates?.[current.id] &&
+      conflict.value?.source !== "file"
+    )
+      session.value?.show({ document: saveData(formValues(current)) });
+  }
+);
+async function reviewChange(action: "retry" | "reload") {
+  if (isReloading.value || isSaving.value) return;
+  isReloading.value = true;
+  try {
+    await session.value?.perform(action);
+  } catch (error) {
+    customMessage.error(
+      error instanceof Error ? error.message : "读取最新配置失败"
+    );
+  } finally {
+    isReloading.value = false;
+  }
+}
 
 // 切换编辑的智能体
 const switchToAgent = async (targetAgent: ChatAgent) => {
@@ -307,10 +419,7 @@ const switchToAgent = async (targetAgent: ChatAgent) => {
   }
 
   // 校验当前表单（复用保存逻辑的校验）
-  if (repositoryUpdate.value) {
-    customMessage.warning("保存内容已变化，请保留草稿并重新加载后合并");
-    return false;
-  }
+  if (repositoryUpdate.value && !conflict.value) return false;
 
   if (!editForm.name.trim()) {
     customMessage.warning("当前正在编辑的智能体名称不能为空，请先修正后再切换");
@@ -391,16 +500,18 @@ const handleClose = () => {
 
 // 保存智能体
 const handleSave = async (
-  options: { silent?: boolean; overrideAgentId?: string } = {}
+  options: { silent?: boolean; overrideAgentId?: string; keep?: boolean } = {}
 ) => {
   // 如果正在切换中，且不是显式指定的 override 保存，则忽略
-  if (isSaving.value || (isSwitching.value && !options.overrideAgentId))
+  if (
+    (props.mode === "edit" && !session.value) ||
+    isSaving.value ||
+    isReloading.value ||
+    (isSwitching.value && !options.overrideAgentId)
+  )
     return false;
 
-  if (repositoryUpdate.value) {
-    customMessage.warning("保存内容已变化，请保留草稿并重新加载后合并");
-    return false;
-  }
+  if (repositoryUpdate.value && !conflict.value) return false;
 
   if (!editForm.name.trim()) {
     customMessage.warning("智能体名称不能为空");
@@ -416,60 +527,19 @@ const handleSave = async (
   isSaving.value = true;
   try {
     if (savingFormRequestId !== loadFormRequestId) return false;
-    await props.saveAgent(
-      {
-        repositoryRevision: editForm.repositoryRevision ?? undefined,
-        ...(props.mode === "create" && props.initialData?.presetOrigin
-          ? { presetOrigin: props.initialData.presetOrigin }
-          : {}),
-        name: editForm.name,
-        displayName: editForm.displayName || undefined,
-        agentVersion: editForm.agentVersion,
-        description: editForm.description,
-        icon: editForm.icon,
-        avatarHistory: editForm.avatarHistory,
-        profileId: editForm.profileId,
-        modelId: editForm.modelId,
-        userProfileId: editForm.userProfileId,
-        presetMessages: editForm.presetMessages,
-        presetGroups: editForm.presetGroups,
-        presetSources: editForm.presetSources,
-        moduleConfig: editForm.moduleConfig,
-        greetings: editForm.greetings,
-        defaultGreetingId: editForm.defaultGreetingId,
-        displayPresetCount: editForm.displayPresetCount,
-        parameters: JSON.parse(JSON.stringify(editForm.parameters)),
-        streamEffect: editForm.streamEffect,
-        defaultToolCallCollapsed: editForm.defaultToolCallCollapsed,
-        visualGuideline: editForm.visualGuideline || undefined,
-        llmThinkRules: editForm.llmThinkRules,
-        richTextStyleOptions: editForm.richTextStyleOptions,
-        tags: editForm.tags,
-        category: editForm.category,
-        virtualTimeConfig: editForm.virtualTimeConfig || undefined,
-        regexConfig: editForm.regexConfig,
-        interactionConfig: editForm.interactionConfig,
-        worldbookIds: editForm.worldbookIds,
-        worldbookSettings: editForm.worldbookSettings,
-        assets: editForm.assets,
-        assetGroups: editForm.assetGroups,
-        toolCallConfig: editForm.toolCallConfig,
-        subAgentConfig: editForm.subAgentConfig,
-        recallConfig: editForm.recallConfig,
-        recallSettings: editForm.recallSettings,
-        knowledgeAccess: editForm.knowledgeAccess,
-        extensionConfig: editForm.extensionConfig,
-        quickActionSetIds: editForm.quickActionSetIds,
-        variableConfig: editForm.variableConfig,
-      },
-      {
+    silentSave = !!options.silent;
+    if (session.value) {
+      if (!(await session.value.perform(options.keep ? "keep" : "save")))
+        return false;
+    } else {
+      await props.saveAgent(saveData(editForm), {
         ...options,
         agentId:
           options.overrideAgentId ||
           localAgentId.value ||
           `agent-${crypto.randomUUID()}`,
-      }
-    );
+      });
+    }
 
     if (savingFormRequestId !== loadFormRequestId) return false;
     openedGeneration =
@@ -506,7 +576,11 @@ const handleSave = async (
     width="90%"
     height="90vh"
   >
-    <div v-if="repositoryUpdate" class="repository-update" role="status">
+    <div
+      v-if="repositoryUpdate && !conflict"
+      class="repository-update"
+      role="status"
+    >
       <span>{{
         repositoryUpdate === "deleted"
           ? "智能体已删除，当前编辑草稿已保留。"
@@ -521,6 +595,7 @@ const handleSave = async (
       >
     </div>
     <AgentEditor
+      :inert="isSaving || isReloading"
       :modelValue="editForm"
       @update:modelValue="Object.assign(editForm, $event)"
       :initial-location="initialLocation"
@@ -531,53 +606,70 @@ const handleSave = async (
     />
 
     <template #footer>
-      <div class="dialog-footer">
-        <div class="footer-left">
-          <template v-if="mode === 'edit'">
-            <el-popover
-              v-model:visible="agentListVisible"
-              :persistent="false"
-              placement="top-start"
-              :width="300"
-              trigger="click"
-              popper-class="mini-agent-list-popover"
+      <div class="agent-footer">
+        <EditorConflictBar
+          v-if="conflict"
+          :conflict="conflict"
+          :busy="isSaving || isReloading"
+          reload-test-id="agent-editor-reload"
+          @reload="reviewChange('reload')"
+          @retry="reviewChange('retry')"
+          @keep="handleSave({ keep: true })"
+        />
+        <div class="dialog-footer">
+          <div class="footer-left">
+            <template v-if="mode === 'edit'">
+              <el-popover
+                v-model:visible="agentListVisible"
+                :persistent="false"
+                placement="top-start"
+                :width="300"
+                trigger="click"
+                popper-class="mini-agent-list-popover"
+              >
+                <template #reference>
+                  <el-button :icon="Users" circle plain title="切换智能体" />
+                </template>
+                <MiniAgentList
+                  :currentAgentId="localAgentId"
+                  @switch="switchToAgent"
+                  @create="handleClose"
+                />
+              </el-popover>
+              <div v-if="currentEditingAgent" class="current-editing-info">
+                <Avatar
+                  :src="resolveAgentAvatarPath(currentEditingAgent) || ''"
+                  :name="currentEditingAgent.name"
+                  :size="24"
+                />
+                <span class="current-editing-label">
+                  正在编辑:
+                  <b>{{
+                    currentEditingAgent.displayName || currentEditingAgent.name
+                  }}</b>
+                </span>
+              </div>
+            </template>
+          </div>
+          <div class="footer-right">
+            <el-button data-testid="agent-editor-cancel" @click="handleClose">
+              取消
+            </el-button>
+            <el-button
+              type="primary"
+              data-testid="agent-editor-save"
+              :loading="isSaving"
+              :disabled="
+                !!conflict &&
+                (conflict.source === 'file' ||
+                  !!conflict.error ||
+                  conflict.differences.some((row) => row.conflict))
+              "
+              @click="handleSave()"
             >
-              <template #reference>
-                <el-button :icon="Users" circle plain title="切换智能体" />
-              </template>
-              <MiniAgentList
-                :currentAgentId="localAgentId"
-                @switch="switchToAgent"
-                @create="handleClose"
-              />
-            </el-popover>
-            <div v-if="currentEditingAgent" class="current-editing-info">
-              <Avatar
-                :src="resolveAgentAvatarPath(currentEditingAgent) || ''"
-                :name="currentEditingAgent.name"
-                :size="24"
-              />
-              <span class="current-editing-label">
-                正在编辑:
-                <b>{{
-                  currentEditingAgent.displayName || currentEditingAgent.name
-                }}</b>
-              </span>
-            </div>
-          </template>
-        </div>
-        <div class="footer-right">
-          <el-button data-testid="agent-editor-cancel" @click="handleClose">
-            取消
-          </el-button>
-          <el-button
-            type="primary"
-            data-testid="agent-editor-save"
-            :loading="isSaving"
-            @click="handleSave()"
-          >
-            {{ mode === "edit" ? "保存修改" : "立即创建" }}
-          </el-button>
+              {{ mode === "edit" ? "保存修改" : "立即创建" }}
+            </el-button>
+          </div>
         </div>
       </div>
     </template>
@@ -585,6 +677,13 @@ const handleSave = async (
 </template>
 
 <style scoped>
+.agent-footer {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
 .repository-update {
   display: flex;
   align-items: center;

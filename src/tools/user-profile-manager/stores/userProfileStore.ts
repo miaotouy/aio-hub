@@ -7,7 +7,10 @@ import {
   type UserProfile,
   createDefaultUserProfileConfig,
 } from "../../../shared/user-profiles/types";
-import { USER_PROFILES_CHANGED_EVENT } from "@/shared/runtime/user-profiles";
+import {
+  USER_PROFILES_CHANGED_EVENT,
+  type UserProfileRepositorySnapshot,
+} from "@/shared/runtime/user-profiles";
 import { listen } from "@/platform/native/events";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -24,7 +27,7 @@ export const useUserProfileStore = defineStore("llmChatUserProfile", {
     profiles: [] as UserProfile[],
     globalProfileId: null as string | null,
     settingsRevision: 1,
-    issues: [] as Array<{ id: string; message: string }>,
+    issues: [] as UserProfileRepositorySnapshot["issues"],
   }),
   getters: {
     getProfileById: (state) => (id: string) =>
@@ -152,10 +155,13 @@ export const useUserProfileStore = defineStore("llmChatUserProfile", {
       });
     },
     async refreshProfileFromFile(
-      profile: UserProfile
+      profile: UserProfile,
+      expectedFileHash?: string
     ): Promise<UserProfile | null> {
-      const result =
-        await useUserProfileStorage().refreshProfileFromFile(profile);
+      const result = await useUserProfileStorage().refreshProfileFromFile(
+        profile,
+        expectedFileHash
+      );
       await this.loadProfiles(true);
       return result.profile;
     },

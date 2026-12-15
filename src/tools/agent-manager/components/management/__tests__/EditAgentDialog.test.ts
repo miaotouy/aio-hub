@@ -265,6 +265,25 @@ describe("agent configuration draft persistence", () => {
     ).toBe("1.2");
     wrapper.unmount();
   });
+  it("merges a local name with a model parameter saved by another window", async () => {
+    const wrapper = openDialog();
+    await flushPromises();
+    await wrapper.get("[data-field=name]").setValue("My name");
+    mocks.agents.set("agent-a", {
+      ...agent("agent-a", 1.8),
+      repositoryRevision: 4,
+    });
+    await flushPromises();
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      name: "My name",
+      parameters: { temperature: 1.8 },
+      repositoryRevision: 4,
+    });
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
+    wrapper.unmount();
+  });
   it("retains an open draft and its original version when another window updates, then reloads only after confirmation", async () => {
     const wrapper = openDialog();
     await flushPromises();

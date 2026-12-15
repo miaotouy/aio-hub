@@ -7,7 +7,16 @@ import { isAgentId } from "../../shared/agents/identity";
 import { createModuleLogger } from "../logging";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import {
+  encodeProjection,
+  hash,
+  importedProjection,
+  inspectJsonProjection,
+  materializeJsonProjection,
+  parseProjection,
+  pendingProjection,
+  type JsonProjection,
+} from "../storage/json-projection";
 import { boundedOperationReceipts } from "../storage/operation-receipts";
 import {
   applicationPath,
@@ -50,16 +59,13 @@ interface RecordFile {
   id: string;
   revision: number;
   document: ChatAgent | null;
-  projection: { before: string | null; after: string | null };
+  projection: JsonProjection;
   operations: Record<
     string,
     { fingerprint: string; receipt: AgentWriteReceipt }
   >;
 }
 const queues = new Map<string, Promise<unknown>>();
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const encoded = (agent: ChatAgent) => JSON.stringify(agent, null, 2);
 const fail = (code: string, message: string): never => {
   throw new AgentRepositoryError(code, message);
 };
@@ -139,10 +145,6 @@ export class AgentRepository {
   }
   private safe(relative: string) {
     return applicationPath(this.root, relative);
-  }
-  private projection(id: string) {
-    identity(id);
-    return this.safe(`agent-manager/agents/${id}/agent.json`);
   }
   private async optional(relative: string) {
     try {
@@ -234,21 +236,24 @@ export class AgentRepository {
     );
     await writeAtomic(target, raw);
   }
-  /** Repairs the commit -> projection crash window only while the observed external file matches the accepted base. */
+  private projectionPath(id: string) {
+    return this.safe(`agent-manager/agents/${id}/agent.json`);
+  }
   private async materialize(record: RecordFile) {
-    if (!record.document) return;
     const relative = `agent-manager/agents/${record.id}/agent.json`;
-    const raw = await this.optional(relative);
-    const currentHash = raw === null ? null : hash(raw);
-    if (currentHash === record.projection.after) return;
-    if (raw !== null && currentHash !== record.projection.before)
-      fail(
-        "AGENT_EXTERNAL_CHANGED",
-        "配置文件有外部改动，请保留草稿并刷新配置后合并"
-      );
-    await writeAtomic(
-      await this.projection(record.id),
-      encoded(record.document)
+    return materializeJsonProjection(
+      this.safe(relative),
+      await this.optional(relative),
+      record,
+      (digest) =>
+        this.optional(
+          `agent-manager/repository-backups/${record.id}/${digest}.json`
+        ),
+      () =>
+        fail(
+          "AGENT_EXTERNAL_CHANGED",
+          "配置文件有外部改动，请保留草稿并刷新配置后合并"
+        )
     );
   }
   private async materializeCleanup(record: RecordFile) {
@@ -262,25 +267,36 @@ export class AgentRepository {
   private async cleanSavedBindings(record: RecordFile) {
     if (!record.document) return;
     const { id } = record;
-    const removed = pruneRetiredAgentBindings(record.document);
+    const cleaned = structuredClone(record.document);
+    const removed = pruneRetiredAgentBindings(cleaned);
     if (!removed.length) return;
     const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
+    const { state, observed } = await inspectJsonProjection(
+      this.projectionPath(id),
+      raw,
+      record,
+      (digest) =>
+        this.optional(`agent-manager/repository-backups/${id}/${digest}.json`)
+    );
     // Preserve an external edit and still accept the migration in the repository.
     const next = {
       ...record,
+      document: cleaned,
       revision: record.revision + 1,
-      projection: {
-        before:
-          raw !== null && hash(raw) === record.projection.before
-            ? record.projection.before
-            : record.projection.after,
-        after: hash(encoded(record.document)),
-      },
+      projection: await pendingProjection(
+        this.projectionPath(id),
+        state === "conflict" ? null : observed,
+        cleaned
+      ),
     };
     await this.commit(next, removed);
     await this.materializeCleanup(next);
   }
-  private async migrateOwnedAvatar(agent: ChatAgent, sourceBase: string) {
+  private async migrateOwnedAvatar(
+    agent: ChatAgent,
+    sourceBase: string,
+    preview: boolean
+  ) {
     const icon = agent.icon?.trim().replace(/^"(.*)"$/, "$1");
     if (!icon) return;
     let source: string, destination: string;
@@ -310,10 +326,12 @@ export class AgentRepository {
       throw error;
     }
     if (!stat.isFile()) return;
-    await fs.mkdir(path.dirname(to), { recursive: true });
-    await fs.copyFile(from, to, fs.constants.COPYFILE_EXCL).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    });
+    if (!preview) {
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.copyFile(from, to, fs.constants.COPYFILE_EXCL).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      });
+    }
     agent.icon = destination;
     if (agent.avatarHistory && !agent.avatarHistory.includes(destination))
       agent.avatarHistory.push(destination);
@@ -321,9 +339,10 @@ export class AgentRepository {
   private async normalize(
     raw: string,
     id: string,
-    sourceBase = `agent-manager/agents/${id}`
+    sourceBase = `agent-manager/agents/${id}`,
+    preview = false
   ): Promise<ChatAgent> {
-    const agent = JSON.parse(raw) as ChatAgent;
+    const agent = parseProjection(raw) as ChatAgent;
     if (!agent || typeof agent !== "object" || Array.isArray(agent))
       fail("INVALID_AGENT", "智能体配置格式无效");
     agent.id = id;
@@ -343,7 +362,7 @@ export class AgentRepository {
         legacy[agent.category] ??
         agent.category) as AgentCategory;
     }
-    await this.migrateOwnedAvatar(agent, sourceBase);
+    await this.migrateOwnedAvatar(agent, sourceBase, preview);
     if (!agent.avatarHistory) {
       const entries = await this.entries(`agent-manager/agents/${id}`);
       agent.avatarHistory = entries
@@ -519,12 +538,13 @@ export class AgentRepository {
                 revision: 1,
                 document: agent,
                 // Keep historical sources untouched. The current source is already backed up.
-                projection: {
-                  before,
-                  after: publishCleanup
-                    ? hash(encoded(agent))
-                    : (before ?? hash(encoded(agent))),
-                },
+                projection: publishCleanup
+                  ? await pendingProjection(
+                      this.projectionPath(id),
+                      before,
+                      agent
+                    )
+                  : { before, after: before ?? hash(encodeProjection(agent)) },
                 operations: {},
               };
               await this.commit(record, removed);
@@ -655,11 +675,12 @@ export class AgentRepository {
       const replay = this.replay(record, command.operationId, fingerprint);
       if (replay) return replay;
       this.compare(record, command.expectedRevision);
-      if (record) await this.materialize(record);
-      const external = await this.optional(
-        `agent-manager/agents/${agent.id}/agent.json`
-      );
-      if (!record && external !== null)
+      const before = record ? await this.materialize(record) : null;
+      if (
+        !record &&
+        (await this.optional(`agent-manager/agents/${agent.id}/agent.json`)) !==
+          null
+      )
         fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
       const receipt = {
         id: agent.id,
@@ -672,10 +693,11 @@ export class AgentRepository {
         id: agent.id,
         revision: receipt.revision,
         document: agent,
-        projection: {
-          before: external === null ? null : hash(external),
-          after: hash(encoded(agent)),
-        },
+        projection: await pendingProjection(
+          this.projectionPath(agent.id),
+          before,
+          agent
+        ),
         operations: boundedOperationReceipts(record?.operations, {
           id: command.operationId,
           value: { fingerprint, receipt },
@@ -711,10 +733,11 @@ export class AgentRepository {
         id: agent.id,
         revision: (record?.revision ?? 0) + 1,
         document: agent,
-        projection: {
-          before: external === null ? null : hash(external),
-          after: hash(encoded(agent)),
-        },
+        projection: await pendingProjection(
+          this.projectionPath(agent.id),
+          external === null ? null : hash(external),
+          agent
+        ),
         operations: record?.operations ?? {},
       };
       await this.commit(next, removed);
@@ -756,14 +779,43 @@ export class AgentRepository {
       return receipt;
     });
   }
-  async refreshFile(command: AgentIdentityCommand) {
+  async previewFile(id: string) {
+    identity(id);
+    await this.initialize();
+    return this.transaction(async () => {
+      const record = await this.readRecord(id);
+      if (!record?.document) return fail("AGENT_NOT_FOUND", "智能体已删除");
+      const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
+      if (raw === null)
+        return fail(
+          "AGENT_FILE_MISSING",
+          "找不到智能体配置文件，请检查文件位置"
+        );
+      const agent = await this.normalize(raw, id, undefined, true);
+      pruneRetiredAgentBindings(agent);
+      return {
+        document: this.snapshot({ ...record, document: agent })!,
+        fileHash: hash(raw),
+      };
+    });
+  }
+  async refreshFile(
+    command: AgentIdentityCommand & { expectedFileHash?: string }
+  ) {
     this.operation(command);
     identity(command.id);
     await this.initialize();
     return this.transaction(async () => {
       const record = await this.readRecord(command.id);
       const fingerprint = hash(
-        stableJson(["refresh", command.id, command.expectedRevision])
+        stableJson([
+          "refresh",
+          command.id,
+          command.expectedRevision,
+          ...(command.expectedFileHash !== undefined
+            ? [command.expectedFileHash]
+            : []),
+        ])
       );
       if (this.replay(record, command.operationId, fingerprint))
         return {
@@ -778,6 +830,11 @@ export class AgentRepository {
       );
       if (raw === null)
         return { agent: null, missing: true, removed: false as const };
+      if (
+        command.expectedFileHash !== undefined &&
+        hash(raw) !== command.expectedFileHash
+      )
+        fail("AGENT_EXTERNAL_CHANGED", "文件再次发生变化，请核对最新内容");
       const agent = await this.normalize(raw, command.id);
       const removed = pruneRetiredAgentBindings(agent);
       const receipt = {
@@ -785,15 +842,17 @@ export class AgentRepository {
         revision: record.revision + 1,
         deleted: false,
       };
-      const before = hash(raw);
       const next: RecordFile = {
         ...record,
         revision: receipt.revision,
         document: agent,
-        projection: {
-          before,
-          after: removed.length ? hash(encoded(agent)) : before,
-        },
+        projection: removed.length
+          ? await pendingProjection(
+              this.projectionPath(command.id),
+              hash(raw),
+              agent
+            )
+          : importedProjection(raw),
         operations: boundedOperationReceipts(record.operations, {
           id: command.operationId,
           value: { fingerprint, receipt },

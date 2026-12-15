@@ -177,6 +177,53 @@ describe("User profile backend ownership", () => {
       "saved persona"
     );
   });
+  it("keeps a migrated draft writable after rebuilding a missing profile file", async () => {
+    const file = await put(location(), {
+      id: "profile-1",
+      name: "Legacy",
+      content: "original",
+    });
+    const repository = new UserProfileRepository(root);
+    const [draft] = (await repository.list()).profiles;
+    await fs.unlink(file);
+    await repository.list();
+    const restarted = new UserProfileRepository(root);
+    await save(restarted, { ...draft, content: "edited" });
+    expect(JSON.parse(await fs.readFile(file, "utf8")).content).toBe("edited");
+  });
+  it("recognizes reformatted migration sources without overlooking field removals", async () => {
+    const legacy = { id: "profile-1", name: "Legacy", content: "original" };
+    await put(location(), legacy);
+    const repository = new UserProfileRepository(root);
+    const [draft] = (await repository.list()).profiles;
+    const reformatted = JSON.stringify(legacy, null, 2);
+    const file = await put(location(), reformatted);
+    expect((await repository.list()).issues).toEqual([]);
+    expect(await fs.readFile(file, "utf8")).toBe(reformatted);
+    await put(location(), { id: legacy.id, name: legacy.name });
+    await expect(save(repository, draft)).rejects.toMatchObject({
+      code: "USER_PROFILE_EXTERNAL_CHANGED",
+    });
+  });
+  it("accepts formatting changes during usage tracking but protects external edits", async () => {
+    const repository = new UserProfileRepository(root);
+    const profile = { ...fixture(), worldbookIds: ["first", "second"] };
+    await save(repository, profile);
+    const reordered = Object.fromEntries(Object.entries(profile).reverse());
+    const raw =
+      "\uFEFF" + JSON.stringify(reordered, null, 4).replace(/\n/g, "\r\n");
+    const file = await put(location(), raw);
+    expect((await repository.list()).issues).toEqual([]);
+    expect(await fs.readFile(file, "utf8")).toBe(raw);
+    await repository.markUsed({ id: profile.id, operationId: "usage" });
+    const external = JSON.parse(await fs.readFile(file, "utf8"));
+    external.worldbookIds.reverse();
+    await put(location(), external);
+    await expect(save(repository, profile, 1)).rejects.toMatchObject({
+      code: "USER_PROFILE_EXTERNAL_CHANGED",
+    });
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(external);
+  });
   it("fences external edits, imports only on explicit refresh and keeps replay from rebasing to later content", async () => {
     const repository = new UserProfileRepository(root);
     await save(repository);
@@ -211,6 +258,48 @@ describe("User profile backend ownership", () => {
       })
     ).rejects.toMatchObject({ code: "USER_PROFILE_FILE_MISSING" });
     expect((await repository.get("profile-1"))?.content).toBe("later");
+  });
+  it("previews without importing and rejects an external file changed since review", async () => {
+    const repo = new UserProfileRepository(root);
+    await save(repo);
+    await put(location(), { ...fixture(), content: "reviewed" });
+    const preview = await repo.previewFile("profile-1");
+    expect(preview.document.content).toBe("reviewed");
+    expect((await repo.get("profile-1"))?.content).toBe("saved persona");
+    await put(location(), { ...fixture(), content: "another edit" });
+    await expect(
+      repo.refreshFile({
+        id: "profile-1",
+        expectedRevision: 1,
+        operationId: "review",
+        expectedFileHash: preview.fileHash,
+      })
+    ).rejects.toMatchObject({ code: "USER_PROFILE_EXTERNAL_CHANGED" });
+    expect((await repo.get("profile-1"))?.repositoryRevision).toBe(1);
+    const next = await repo.previewFile("profile-1");
+    const accepted = await repo.refreshFile({
+      id: "profile-1",
+      expectedRevision: 1,
+      operationId: "accept",
+      expectedFileHash: next.fileHash,
+    });
+    expect(accepted.profile?.content).toBe("another edit");
+  });
+  it("preserves an external restore of the exact previous file after a completed save", async () => {
+    const repository = new UserProfileRepository(root);
+    await save(repository);
+    const file = path.join(root, location());
+    const previous = await fs.readFile(file, "utf8");
+    await save(repository, { ...fixture(), content: "new" }, 1);
+    await repository.close();
+    await fs.writeFile(file, previous);
+    const restarted = new UserProfileRepository(root);
+    expect((await restarted.list()).issues).toHaveLength(1);
+    await expect(save(restarted, fixture(), 2)).rejects.toMatchObject({
+      code: "USER_PROFILE_EXTERNAL_CHANGED",
+    });
+    expect(await fs.readFile(file, "utf8")).toBe(previous);
+    await restarted.close();
   });
   it("repairs an interrupted projection without overwriting a later external edit", async () => {
     const repository = new UserProfileRepository(root);

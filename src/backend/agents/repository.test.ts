@@ -164,7 +164,7 @@ describe("Agent authoritative repository", () => {
     const currentRaw = JSON.stringify(existing);
     const currentFile = await put(
       "agent-manager/agents/agent-1/agent.json",
-      currentRaw
+      JSON.stringify(existing, null, 4)
     );
     const currentHash = createHash("sha256").update(currentRaw).digest("hex");
     await put("agent-manager/repository/agent-1.json", {
@@ -356,6 +356,22 @@ describe("Agent authoritative repository", () => {
     await expect(
       save(repository, { ...draft, name: "Draft" })
     ).rejects.toMatchObject({ code: "AGENT_EXTERNAL_CHANGED" });
+    const preview = await repository.previewFile(draft.id);
+    expect(preview.document.name).toBe("External");
+    expect((await repository.get(draft.id))?.name).toBe("Agent");
+    await fs.writeFile(
+      filename,
+      JSON.stringify({ ...external, name: "Later" })
+    );
+    await expect(
+      repository.refreshFile({
+        id: draft.id,
+        expectedRevision: 1,
+        operationId: crypto.randomUUID(),
+        expectedFileHash: preview.fileHash,
+      })
+    ).rejects.toMatchObject({ code: "AGENT_EXTERNAL_CHANGED" });
+    await fs.writeFile(filename, JSON.stringify(external));
     const refreshed = await repository.refreshFile({
       id: draft.id,
       expectedRevision: 1,
@@ -368,6 +384,10 @@ describe("Agent authoritative repository", () => {
     await expect(save(repository, draft)).rejects.toMatchObject({
       code: "AGENT_REVISION_CONFLICT",
     });
+    // A file editor may reformat the imported source before the app has
+    // published its added defaults. The source still describes the same agent.
+    await fs.writeFile(filename, JSON.stringify(external, null, 4));
+    expect((await repository.list()).issues).toEqual([]);
     await fs.unlink(filename);
     expect(
       await repository.refreshFile({
@@ -376,10 +396,11 @@ describe("Agent authoritative repository", () => {
         operationId: crypto.randomUUID(),
       })
     ).toEqual({ agent: null, missing: true, removed: false });
-    expect(await new AgentRepository(root).get(draft.id)).toMatchObject({
-      name: "External",
-      repositoryRevision: 2,
-    });
+    const restarted = new AgentRepository(root);
+    const rebuilt = (await restarted.get(draft.id))!;
+    expect(rebuilt).toMatchObject({ name: "External", repositoryRevision: 2 });
+    await save(restarted, { ...rebuilt, name: "Edited" });
+    expect(JSON.parse(await fs.readFile(filename, "utf8")).name).toBe("Edited");
   });
   it("recovers an accepted write after projection I/O failure and backend restart", async () => {
     const repository = new AgentRepository(root);

@@ -27,7 +27,7 @@ export interface UserProfileRepositorySnapshot {
   profiles: UserProfile[];
   globalProfileId: string | null;
   settingsRevision: number;
-  issues: Array<{ id: string; message: string }>;
+  issues: Array<{ id: string; message: string; code?: string }>;
 }
 export interface UserProfileRepositoryRpc {
   "userProfiles.list": { params: null; result: UserProfileRepositorySnapshot };
@@ -52,9 +52,14 @@ export interface UserProfileRepositoryRpc {
     params: UserProfileSelectionCommand;
     result: UserProfileReceipt;
   };
+  "userProfiles.previewFile": {
+    params: { id: string };
+    result: { document: UserProfile; fileHash: string };
+  };
   "userProfiles.refreshFile": {
     params: Omit<UserProfileIdentityCommand, "expectedRevision"> & {
       expectedRevision: number | null;
+      expectedFileHash?: string;
     };
     result: { receipt: UserProfileReceipt; profile: UserProfile | null };
   };
@@ -67,6 +72,7 @@ export const USER_PROFILE_REPOSITORY_METHODS = [
   "userProfiles.save",
   "userProfiles.delete",
   "userProfiles.selectGlobal",
+  "userProfiles.previewFile",
   "userProfiles.refreshFile",
 ] as const satisfies readonly (keyof UserProfileRepositoryRpc)[];
 export function createUserProfileRepositoryClient(transport: {
@@ -88,6 +94,8 @@ export function createUserProfileRepositoryClient(transport: {
       transport.call("userProfiles.delete", command),
     selectGlobal: (command: UserProfileSelectionCommand) =>
       transport.call("userProfiles.selectGlobal", command),
+    previewFile: (id: string) =>
+      transport.call("userProfiles.previewFile", { id }),
     refreshFile: (
       command: UserProfileRepositoryRpc["userProfiles.refreshFile"]["params"]
     ) => transport.call("userProfiles.refreshFile", command),

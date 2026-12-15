@@ -23,7 +23,12 @@ interface DraftQueue {
 const drafts = new WeakMap<UserProfile, DraftQueue>();
 const pendingRefreshes = new Map<
   string,
-  { id: string; expectedRevision: number | null; operationId: string }
+  {
+    id: string;
+    expectedRevision: number | null;
+    operationId: string;
+    expectedFileHash?: string;
+  }
 >();
 const pendingDeletes = new Map<string, UserProfileIdentityCommand>();
 const pendingSelections = new Map<string, UserProfileSelectionCommand>();
@@ -80,7 +85,7 @@ export function useUserProfileStorage() {
           profile: snapshot,
         };
         draft.pending = command;
-        const receipt = await client.save(command);
+        const receipt = await sendSave(command, draft);
         profile.repositoryRevision = receipt.revision;
         draft.pending = undefined;
         return receipt;
@@ -136,13 +141,21 @@ export function useUserProfileStorage() {
     },
     deleteProfile,
     saveSettings,
-    refreshProfileFromFile: async (profile: UserProfile) => {
+    refreshProfileFromFile: async (
+      profile: UserProfile,
+      expectedFileHash?: string
+    ) => {
       const expectedRevision = profile.repositoryRevision ?? null;
-      const key = profile.id + ":" + expectedRevision;
+      const key = JSON.stringify([
+        profile.id,
+        expectedRevision,
+        expectedFileHash,
+      ]);
       let command = pendingRefreshes.get(key);
       if (!command) {
         command = {
           id: profile.id,
+          ...(expectedFileHash ? { expectedFileHash } : {}),
           expectedRevision,
           operationId: crypto.randomUUID(),
         };

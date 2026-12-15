@@ -17,7 +17,6 @@ import { computed, inject, provide, ref } from "vue";
 import type { ComputedRef, Ref } from "vue";
 import type { ChatAgent, AgentEditData } from "../../../shared/agents/types";
 import type { UserProfile } from "../../../shared/user-profiles/types";
-import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../stores/userProfileStore";
@@ -56,7 +55,6 @@ export interface ChatAreaContext {
     options?: { silent?: boolean; agentId?: string }
   ) => Promise<void>;
   handleQuickSwitchAgent: (agentId: string) => Promise<void>;
-  handleSaveUserProfile: (updates: UserProfileUpdateData) => Promise<void>;
   handleEditUserProfile: () => void;
 }
 
@@ -220,16 +218,6 @@ export function provideChatAreaContext(options: {
     }
   };
 
-  const handleSaveUserProfile = async (updates: UserProfileUpdateData) => {
-    try {
-      await userProfileStore.updateProfile(updates.id, updates);
-    } catch (error) {
-      errorHandler.error(error, "保存用户档案失败，请保留草稿");
-      return;
-    }
-    showEditProfileDialog.value = false;
-  };
-
   const context: ChatAreaContext = {
     currentAgent,
     currentModel,
@@ -248,7 +236,6 @@ export function provideChatAreaContext(options: {
     handleSelectModel,
     handleSaveAgent,
     handleQuickSwitchAgent,
-    handleSaveUserProfile,
     handleEditUserProfile,
   };
 

@@ -1620,6 +1620,8 @@ export class BackendServices {
           return this.userProfiles.selectGlobal(
             payload as unknown as UserProfileRepositoryRpc["userProfiles.selectGlobal"]["params"]
           );
+        case "userProfiles.previewFile":
+          return this.userProfiles.previewFile((payload as { id: string }).id);
         case "userProfiles.refreshFile":
           return this.userProfiles.refreshFile(
             payload as unknown as UserProfileRepositoryRpc["userProfiles.refreshFile"]["params"]
@@ -1777,6 +1779,8 @@ export class BackendServices {
           return this.agents.delete(
             payload as AgentRepositoryRpc["agents.delete"]["params"]
           );
+        case "agents.previewFile":
+          return this.agents.previewFile((payload as { id: string }).id);
         case "agents.refreshFile":
           return this.agents.refreshFile(
             payload as AgentRepositoryRpc["agents.refreshFile"]["params"]

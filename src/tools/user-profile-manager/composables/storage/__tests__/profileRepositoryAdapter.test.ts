@@ -62,6 +62,21 @@ describe("user profile accepted draft adapter", () => {
     expect(draft.content).toBe("two");
     expect(draft.repositoryRevision).toBe(3);
   });
+  it("submits the corrected draft directly after a confirmed rejection", async () => {
+    const draft = profile(),
+      storage = useUserProfileStorage();
+    const rejected = Object.assign(Error("external edit"), {
+      code: "USER_PROFILE_EXTERNAL_CHANGED",
+    });
+    client.save.mockRejectedValueOnce(rejected).mockResolvedValue(receipt());
+    await expect(storage.persistProfile(draft)).rejects.toBe(rejected);
+    draft.content = "corrected";
+    await storage.persistProfile(draft);
+    expect(client.save.mock.calls[1][0]).toMatchObject({
+      expectedRevision: 1,
+      profile: { content: "corrected" },
+    });
+  });
   it("replays the original uncertain command before accepting a later edit", async () => {
     client.save
       .mockRejectedValueOnce(Error("transport lost"))

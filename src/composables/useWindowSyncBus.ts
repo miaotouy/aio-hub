@@ -422,6 +422,11 @@ class WindowSyncBus {
             requestId,
             success: false,
             error: error instanceof Error ? error.message : String(error),
+            ...(error instanceof Error &&
+            "code" in error &&
+            typeof error.code === "string"
+              ? { errorCode: error.code }
+              : {}),
           },
           message.from
         );
@@ -633,7 +638,11 @@ class WindowSyncBus {
             if (responsePayload.success) {
               resolve(responsePayload.data as TResult);
             } else {
-              reject(new Error(responsePayload.error || "操作失败"));
+              reject(
+                Object.assign(new Error(responsePayload.error || "操作失败"), {
+                  code: responsePayload.errorCode,
+                })
+              );
             }
           }
         }

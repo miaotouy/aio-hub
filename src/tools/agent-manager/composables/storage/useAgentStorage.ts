@@ -66,11 +66,16 @@ export function useAgentStorage() {
       operationId: crypto.randomUUID(),
     });
   }
-  async function refreshAgentFromFile(id: string, expectedRevision?: number) {
+  async function refreshAgentFromFile(
+    id: string,
+    expectedRevision?: number,
+    expectedFileHash?: string
+  ) {
     if (expectedRevision === undefined)
       throw new Error("请重新加载智能体后刷新配置");
     return backendAgentsClient.refreshFile({
       id,
+      ...(expectedFileHash ? { expectedFileHash } : {}),
       expectedRevision,
       operationId: crypto.randomUUID(),
     });

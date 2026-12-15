@@ -175,7 +175,6 @@ const {
   showSearchPanel,
   handleEditAgent,
   handleSaveAgent,
-  handleSaveUserProfile,
 } = chatAreaContext;
 
 // 计算用户消息的样式配置
@@ -620,7 +619,6 @@ defineExpose({
       :visible="showEditProfileDialog"
       :profile="effectiveUserProfile || null"
       @update:visible="showEditProfileDialog = $event"
-      @save="handleSaveUserProfile"
     />
 
     <!-- 聊天设置对话框 -->

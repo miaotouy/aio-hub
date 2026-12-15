@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import {
+  encodeProjection,
+  hash,
+  importedProjection,
+  materializeJsonProjection,
+  parseProjection,
+  pendingProjection,
+  type JsonProjection,
+} from "../storage/json-projection";
 import { boundedOperationReceipts } from "../storage/operation-receipts";
 import {
   applicationPath,
@@ -38,8 +46,6 @@ export class UserProfileRepositoryError extends Error {
 function fail(code: string, message: string): never {
   throw new UserProfileRepositoryError(code, message);
 }
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const own = <T>(record: Record<string, T>, id: string): T | undefined =>
   Object.prototype.hasOwnProperty.call(record, id) ? record[id] : undefined;
@@ -49,7 +55,7 @@ const filename = `${base}/repository.json`;
 interface ProfileRecord {
   revision: number;
   document: UserProfile | null;
-  projection: { before: string | null; after: string | null };
+  projection: JsonProjection;
 }
 interface State {
   schema: 1;
@@ -236,19 +242,18 @@ export class UserProfileRepository {
     );
   }
   private async materialize(id: string, record: ProfileRecord) {
-    if (!record.document) return;
-    const relative = this.projection(id),
-      raw = await this.optional(relative),
-      observed = raw === null ? null : hash(raw);
-    if (observed === record.projection.after) return;
-    if (raw !== null && observed !== record.projection.before)
-      fail(
-        "USER_PROFILE_EXTERNAL_CHANGED",
-        "档案文件有外部改动，请保留草稿并刷新配置后合并"
-      );
-    await writeAtomic(
+    const relative = this.projection(id);
+    return materializeJsonProjection(
       this.safe(relative),
-      JSON.stringify(record.document, null, 2)
+      await this.optional(relative),
+      record,
+      (digest) =>
+        this.optional(`${base}/repository-backups/${id}/${digest}.json`),
+      () =>
+        fail(
+          "USER_PROFILE_EXTERNAL_CHANGED",
+          "档案文件有外部改动，请保留草稿并刷新配置后合并"
+        )
     );
   }
   private async copyAssets(source: string, destination: string) {
@@ -278,8 +283,12 @@ export class UserProfileRepository {
       }
     }
   }
-  private async normalize(raw: string, id: string): Promise<UserProfile> {
-    const value = JSON.parse(raw);
+  private async normalize(
+    raw: string,
+    id: string,
+    preview = false
+  ): Promise<UserProfile> {
+    const value = parseProjection(raw);
     if (
       !value ||
       typeof value !== "object" ||
@@ -312,13 +321,15 @@ export class UserProfileRepository {
         try {
           const info = await fs.stat(from);
           if (info.isFile()) {
-            await fs.mkdir(path.dirname(to), { recursive: true });
-            await fs
-              .copyFile(from, to, fs.constants.COPYFILE_EXCL)
-              .catch((error) => {
-                if ((error as NodeJS.ErrnoException).code !== "EEXIST")
-                  throw error;
-              });
+            if (!preview) {
+              await fs.mkdir(path.dirname(to), { recursive: true });
+              await fs
+                .copyFile(from, to, fs.constants.COPYFILE_EXCL)
+                .catch((error) => {
+                  if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+                    throw error;
+                });
+            }
             profile.icon = name;
           }
         } catch (error) {
@@ -422,7 +433,7 @@ export class UserProfileRepository {
               document: profile,
               projection: {
                 before,
-                after: before ?? hash(JSON.stringify(profile, null, 2)),
+                after: before ?? hash(encodeProjection(profile)),
               },
             },
           });
@@ -468,6 +479,9 @@ export class UserProfileRepository {
           await this.materialize(id, record).catch((error) =>
             issues.push({
               id,
+              ...(error instanceof UserProfileRepositoryError
+                ? { code: error.code }
+                : {}),
               message:
                 error instanceof Error ? error.message : "档案文件同步失败",
             })
@@ -571,9 +585,8 @@ export class UserProfileRepository {
       if (replay) return replay;
       const previous = own(state.profiles, id);
       this.compare(previous, command.expectedRevision);
-      if (previous) await this.materialize(id, previous);
-      const external = await this.optional(this.projection(id));
-      if (!previous && external !== null)
+      const before = previous ? await this.materialize(id, previous) : null;
+      if (!previous && (await this.optional(this.projection(id))) !== null)
         fail(
           "USER_PROFILE_EXTERNAL_CHANGED",
           "该档案已有配置文件，请先刷新配置"
@@ -583,10 +596,11 @@ export class UserProfileRepository {
       const record: ProfileRecord = {
         revision: (previous?.revision ?? 0) + 1,
         document: profile,
-        projection: {
-          before: external === null ? null : hash(external),
-          after: hash(JSON.stringify(profile, null, 2)),
-        },
+        projection: await pendingProjection(
+          this.safe(this.projection(id)),
+          before,
+          profile
+        ),
       };
       Object.defineProperty(state.profiles, id, {
         value: record,
@@ -622,13 +636,13 @@ export class UserProfileRepository {
       const record = own(state.profiles, command.id);
       if (!record?.document)
         return fail("USER_PROFILE_NOT_FOUND", "用户档案已删除，请重新选择");
-      await this.materialize(command.id, record);
-      const raw = await this.optional(this.projection(command.id));
+      const before = await this.materialize(command.id, record);
       record.document.lastUsedAt = new Date().toISOString();
-      record.projection = {
-        before: raw === null ? null : hash(raw),
-        after: hash(JSON.stringify(record.document, null, 2)),
-      };
+      record.projection = await pendingProjection(
+        this.safe(this.projection(command.id)),
+        before,
+        record.document
+      );
       const receipt = this.receipt(state, command.id);
       await this.commit(state);
       this.usageReceipts.set(command.operationId, {
@@ -706,6 +720,25 @@ export class UserProfileRepository {
       return receipt;
     });
   }
+  async previewFile(id: string) {
+    identity(id);
+    return this.transaction(async (state) => {
+      const record = own(state.profiles, id);
+      if (!record?.document)
+        return fail("USER_PROFILE_NOT_FOUND", "用户档案已删除");
+      const raw = await this.optional(this.projection(id));
+      if (raw === null)
+        return fail(
+          "USER_PROFILE_FILE_MISSING",
+          "找不到档案文件，请检查文件位置"
+        );
+      const profile = await this.normalize(raw, id, true);
+      return {
+        document: { ...profile, repositoryRevision: record.revision },
+        fileHash: hash(raw),
+      };
+    });
+  }
   async refreshFile(
     command: UserProfileRepositoryRpc["userProfiles.refreshFile"]["params"]
   ) {
@@ -713,7 +746,14 @@ export class UserProfileRepository {
     identity(command.id);
     revision(command.expectedRevision, true);
     const fingerprint = hash(
-      stableJson(["refresh", command.id, command.expectedRevision])
+      stableJson([
+        "refresh",
+        command.id,
+        command.expectedRevision,
+        ...(command.expectedFileHash !== undefined
+          ? [command.expectedFileHash]
+          : []),
+      ])
     );
     return this.transaction(async (state) => {
       const replay = this.replay(state, command.operationId, fingerprint);
@@ -736,11 +776,19 @@ export class UserProfileRepository {
           "USER_PROFILE_FILE_MISSING",
           "档案文件暂时不可读，请检查文件位置后重试"
         );
+      if (
+        command.expectedFileHash !== undefined &&
+        hash(raw) !== command.expectedFileHash
+      )
+        fail(
+          "USER_PROFILE_EXTERNAL_CHANGED",
+          "文件再次发生变化，请核对最新内容"
+        );
       const profile = await this.normalize(raw, command.id);
       const record: ProfileRecord = {
         revision: (previous?.revision ?? 0) + 1,
         document: profile,
-        projection: { before: hash(raw), after: hash(raw) },
+        projection: importedProjection(raw),
       };
       Object.defineProperty(state.profiles, command.id, {
         value: record,

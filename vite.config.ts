@@ -206,20 +206,28 @@ const viteConfig = defineConfig({
         /^.*\/plugins\/.*\/(build\.js|vite\.config\.js|package\.json|Cargo\.toml|.*\.rs)$/,
       ],
       output: {
-        manualChunks(id) {
-          if (id.includes("node_modules")) {
-            if (
-              /[\\/]node_modules[\\/](?:@vue|@vueuse|vue|vue-router|pinia|vue-demi)[\\/]/.test(
-                id
-              )
-            ) {
-              return "vendor-vue";
-            }
-            if (id.includes("element-plus")) {
-              return "vendor-element";
-            }
-            // Keep editor engines and language parsers at their dynamic import boundaries.
-          }
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-vue",
+              test: /[\\/]node_modules[\\/](?:@vue|@vueuse|vue|vue-router|pinia|vue-demi)[\\/]/,
+            },
+            {
+              name: "vendor-element",
+              test: (id) =>
+                id.includes("node_modules") && id.includes("element-plus"),
+            },
+            // 弹幕覆盖层只共享宿主通信和日志，优先从 SDK 的静态依赖中分出。
+            {
+              name: "window-core",
+              test: /[\\/]src[\\/](?:platform[\\/]native[\\/](?:events|core)|utils[\\/]logger)\.ts$/,
+            },
+            // 桌面入口始终暴露 SDK。合并其静态依赖，保留各工具的动态导入边界。
+            {
+              name: "plugin-sdk",
+              test: /[\\/]src[\\/]services[\\/]plugin-sdk\.ts$/,
+            },
+          ],
         },
       },
     },

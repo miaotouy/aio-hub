@@ -48,9 +48,10 @@ const offset = (n: number) => Math.min(100, Math.max(-100, Math.round(n)));
 function move(event: PointerEvent) {
   if (!drag || event.pointerId !== drag.pointer) return;
   const el = event.currentTarget as HTMLElement;
+  const rect = el.getBoundingClientRect();
   emit("adjust", {
-    x: offset(drag.startX + (100 * (event.clientX - drag.x)) / el.clientWidth),
-    y: offset(drag.startY + (100 * (event.clientY - drag.y)) / el.clientHeight),
+    x: offset(drag.startX + (100 * (event.clientX - drag.x)) / rect.width),
+    y: offset(drag.startY + (100 * (event.clientY - drag.y)) / rect.height),
   });
 }
 function zoom(event: WheelEvent) {
@@ -66,15 +67,14 @@ function zoom(event: WheelEvent) {
 </script>
 <template>
   <div
-    v-if="!failed || editing"
+    :class="{ editing, failed }"
     class="portrait"
-    :class="{ editing }"
     @pointerdown="start"
     @pointermove="move"
     @lostpointercapture="stop"
     @wheel="zoom"
   >
-    <span v-if="failed">图片无法加载，请重新选择</span>
+    <span v-if="failed">立绘加载失败，请在聊天工作区重新选图</span>
     <img
       v-else
       :key="src"
@@ -105,6 +105,13 @@ function zoom(event: WheelEvent) {
   min-height: 0;
   mask-image: v-bind(mask);
   user-select: none;
+}
+.portrait.failed {
+  flex-basis: auto !important;
+  mask-image: none;
+  font-size: 12px;
+  color: var(--text-color-secondary);
+  text-align: center;
 }
 .portrait.editing {
   cursor: grab;

@@ -29,7 +29,7 @@ export function useSidebarPortrait(
   const agent = computed(() =>
     currentAgentId.value ? store.getAgentById(currentAgentId.value) : undefined
   );
-  const config = computed(() => ({
+  const base = computed(() => ({
     ...initialPortrait,
     ...profiles()?.[agent.value?.id ?? ""],
   }));
@@ -49,6 +49,13 @@ export function useSidebarPortrait(
         path: asset.path,
       }));
   });
+  const custom = computed(() =>
+    state.value !== "idle" &&
+    options.value.some((o) => o.key === base.value.images[state.value])
+      ? base.value.compositions?.[state.value]
+      : undefined
+  );
+  const config = computed(() => ({ ...base.value, ...custom.value }));
   const src = computed(() => {
     const target = agent.value;
     if (!target) return;
@@ -59,5 +66,5 @@ export function useSidebarPortrait(
     if (choice)
       return convertAgentAssetToUrl(target.id, choice.path) ?? undefined;
   });
-  return { agent, config, options, src };
+  return { agent, base, custom, config, options, src };
 }

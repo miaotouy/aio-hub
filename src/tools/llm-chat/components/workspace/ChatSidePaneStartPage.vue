@@ -5,7 +5,10 @@ import SidebarPortrait from "./SidebarPortrait.vue";
 import { useSidebarPortrait } from "./sidebarPortrait";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { PortraitState } from "@/shared/chat/types/settings";
+import type {
+  PortraitState,
+  SidebarPortraitSettings,
+} from "@/shared/chat/types/settings";
 import { computed, onUnmounted, ref, watch } from "vue";
 import { ChevronRight } from "lucide-vue-next";
 import { subAgentTasks } from "@/services/backend-sub-agents-client";
@@ -16,15 +19,28 @@ import {
   getTaskStatePresentation,
   isActiveTaskState,
 } from "@/tools/sub-agent/components/backgroundTaskPresentation";
+const props = defineProps<{
+  preview?: { config: SidebarPortraitSettings; src?: string; editing: boolean };
+}>();
+const emit = defineEmits<{
+  adjust: [patch: Partial<SidebarPortraitSettings>];
+}>();
 const workspace = useChatWorkspace();
 const { settings } = useChatSettings();
 const chat = useLlmChatStore();
 const state = ref<PortraitState>("idle");
-const { config, src, agent } = useSidebarPortrait(
+const {
+  config: liveConfig,
+  src: liveSrc,
+  agent,
+} = useSidebarPortrait(
   () => settings.value.uiPreferences.sidebarPortraits,
   state
 );
+const config = computed(() => props.preview?.config ?? liveConfig.value);
+const src = computed(() => (props.preview ? props.preview.src : liveSrc.value));
 const activity = computed<PortraitState>(() => {
+  if (props.preview) return "idle";
   if (
     !config.value.images.tool &&
     !config.value.images.thinking &&
@@ -92,11 +108,13 @@ const children = computed(() => {
       v-if="src"
       :src="src"
       :config="config"
+      :editing="preview?.editing"
+      @adjust="emit('adjust', $event)"
       class="pane-portrait"
       :class="{ above: config.order === 'top' }"
       :style="{ flexBasis: config.height + '%' }"
     />
-    <div class="pane-actions">
+    <div class="pane-actions" :inert="!!preview">
       <h3>打开功能</h3>
       <button
         class="launcher"

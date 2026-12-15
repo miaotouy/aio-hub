@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { toRaw } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { createChatSettingsState } from "../../composables/settings/chat-settings-state";
 import { createCompactToolbarLayout } from "../../../../shared/chat/input-toolbar";
@@ -52,6 +53,48 @@ describe("input toolbar shared settings", () => {
       await second.refresh();
       expect(second.settings.value.uiPreferences.inputToolbar).toEqual(layout);
     }
+  });
+  it("preserves removed state images and composition overrides across a full draft save and a second window", async () => {
+    const { first, second } = fixture();
+    const composition = {
+      x: 0,
+      y: 0,
+      scale: 100,
+      opacity: 100,
+      fade: 0,
+      align: "center",
+      vertical: "bottom",
+    } as const;
+    await first.updateSettings({
+      uiPreferences: {
+        sidebarPortraits: {
+          agent: {
+            ...composition,
+            order: "bottom",
+            height: 40,
+            images: { idle: "default", reply: "reply" },
+            compositions: { reply: { ...composition, x: 50 } },
+          },
+        },
+      },
+    });
+    await second.loadSettings();
+    const draft = structuredClone(toRaw(second.settings.value));
+    const portrait = draft.uiPreferences.sidebarPortraits.agent;
+    delete portrait.images.reply;
+    delete portrait.compositions?.reply;
+    await second.saveDraft(draft, second.revision.value!);
+    await first.refresh();
+    expect(
+      first.settings.value.uiPreferences.sidebarPortraits.agent
+    ).toMatchObject({ images: { idle: "default" }, height: 40 });
+    expect(
+      first.settings.value.uiPreferences.sidebarPortraits.agent.images.reply
+    ).toBeUndefined();
+    expect(
+      first.settings.value.uiPreferences.sidebarPortraits.agent.compositions
+        ?.reply
+    ).toBeUndefined();
   });
   it("rejects an old form version even after its window has observed another edit", async () => {
     const { first, second } = fixture();

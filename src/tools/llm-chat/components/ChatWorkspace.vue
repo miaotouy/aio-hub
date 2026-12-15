@@ -26,7 +26,7 @@ const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
 defineExpose({
   scrollToMessage: (id: string) => chatAreaRef.value?.scrollToMessage(id),
 });
-const { width } = useElementSize(containerRef);
+const { width, height } = useElementSize(containerRef);
 const minChatWidth = 380;
 const canSplit = computed(() => width.value >= 840);
 const overlayOpen = ref(workspace.workspaceUi.value.revealRequest > 0);
@@ -54,6 +54,8 @@ function revealPane() {
   overlayOpen.value = true;
 }
 provide(CHAT_WORKSPACE_CONTEXT, {
+  paneWidth,
+  paneBodyHeight: computed(() => Math.max(0, height.value - 44)),
   paneVisible,
   revealPane,
   beforeReattach: workspace.flush,

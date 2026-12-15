@@ -117,7 +117,14 @@ export interface BubbleLayoutConfig {
  * 侧栏立绘：图片按分组和标识绑定，尺寸、位移及渐隐以百分比保存。
  */
 export type PortraitState = "idle" | "thinking" | "tool" | "reply" | "error";
+export type PortraitComposition = Pick<
+  SidebarPortraitSettings,
+  "x" | "y" | "align" | "vertical" | "scale" | "opacity" | "fade"
+>;
 export interface SidebarPortraitSettings {
+  compositions?: Partial<
+    Record<Exclude<PortraitState, "idle">, PortraitComposition>
+  >;
   images: Partial<Record<PortraitState, string>>;
   order: "top" | "bottom";
   height: number;

@@ -1,6 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, watch, computed, inject } from "vue";
 import type {
   SidebarPortraitSettings,
   PortraitState,
@@ -9,7 +9,10 @@ import {
   initialPortrait,
   useSidebarPortrait,
 } from "../workspace/sidebarPortrait";
-import SidebarPortrait from "../workspace/SidebarPortrait.vue";
+import ChatSidePaneStartPage from "../workspace/ChatSidePaneStartPage.vue";
+import { useElementSize } from "@vueuse/core";
+import { CHAT_WORKSPACE_CONTEXT } from "../../types/workspaceContext";
+import { useChatAreaContext } from "../../composables/useChatAreaContext";
 import {
   Image as ImageIcon,
   AlignLeft,
@@ -19,11 +22,28 @@ import {
   AlignCenterHorizontal,
   AlignEndHorizontal,
 } from "lucide-vue-next";
+const { handleEditAgent } = useChatAreaContext();
+const workspace = inject(CHAT_WORKSPACE_CONTEXT, null);
+const frame = ref<HTMLElement>();
+const { width, height } = useElementSize(frame);
+const paneStyle = computed(() => {
+  const w = workspace?.paneWidth.value || 420,
+    h = workspace?.paneBodyHeight.value || 680;
+  const scale = Math.min(width.value / w, height.value / h);
+  return {
+    width: w + "px",
+    height: h + "px",
+    transform: `translate(-50%, -50%) scale(${scale})`,
+  };
+});
 const profiles = defineModel<Record<string, SidebarPortraitSettings>>({
   required: true,
 });
 const editing = ref(false);
 const state = ref<PortraitState>("idle");
+watch(state, () => {
+  editing.value = false;
+});
 const states = {
   idle: "默认",
   thinking: "思考",
@@ -31,7 +51,7 @@ const states = {
   reply: "回复",
   error: "请求失败",
 };
-const { agent, config, options, src } = useSidebarPortrait(
+const { agent, base, custom, config, options, src } = useSidebarPortrait(
   () => profiles.value,
   state
 );
@@ -42,18 +62,42 @@ watch(
     state.value = "idle";
   }
 );
-function update(patch: Partial<SidebarPortraitSettings>) {
+function write(patch: Partial<SidebarPortraitSettings>) {
   if (!agent.value) return;
   profiles.value = {
     ...profiles.value,
-    [agent.value.id]: { ...config.value, ...patch },
+    [agent.value.id]: { ...base.value, ...patch },
   };
 }
+function setComposition(enabled: boolean) {
+  if (state.value === "idle") return;
+  const compositions = { ...base.value.compositions };
+  const { x, y, align, vertical, scale, opacity, fade } = config.value;
+  if (enabled)
+    compositions[state.value] = { x, y, align, vertical, scale, opacity, fade };
+  else delete compositions[state.value];
+  write({ compositions });
+}
+function update(patch: Partial<SidebarPortraitSettings>) {
+  if (!custom.value || patch.height !== undefined || patch.order !== undefined)
+    return write(patch);
+  write({
+    compositions: {
+      ...base.value.compositions,
+      [state.value]: { ...custom.value, ...patch },
+    },
+  });
+}
 function choose(key?: string) {
-  const images = { ...config.value.images };
+  const images = { ...base.value.images };
   if (key) images[state.value] = key;
   else delete images[state.value];
-  update({ images });
+  write({ images });
+  editing.value = false;
+}
+function resetComposition() {
+  if (custom.value) return setComposition(false);
+  write({ ...initialPortrait, images: base.value.images });
 }
 const sliders = [
   ["height", "区域高度", 15, 85],
@@ -72,31 +116,16 @@ const vertical = {
 </script>
 <template>
   <div class="portrait-settings">
-    <div class="preview-column">
-      <div class="mock-pane">
-        <div
-          v-if="src"
-          class="mock-image"
-          :class="{ above: config.order === 'top' }"
-          :style="{ height: config.height + '%' }"
-        >
-          <SidebarPortrait
-            :config="config"
-            :src="src"
-            :editing="editing"
-            @adjust="update"
-          />
-        </div>
-        <div class="mock-actions">
-          <span
-            v-for="title in ['Agent 参数', '后台任务', '子会话']"
-            :key="title"
-            >{{ title }}</span
-          >
-        </div>
+    <div v-if="src" class="preview-column">
+      <div ref="frame" class="mock-pane">
+        <ChatSidePaneStartPage
+          class="scaled-pane"
+          :style="paneStyle"
+          :preview="{ config, src, editing }"
+          @adjust="update"
+        />
       </div>
       <el-button
-        :disabled="!src"
         :type="editing ? 'primary' : 'default'"
         :aria-pressed="editing"
         @click="editing = !editing"
@@ -106,7 +135,10 @@ const vertical = {
     </div>
     <div class="controls">
       <strong>{{ agent?.name || "请先选择智能体" }}</strong>
-      <div class="choices">
+      <div
+        class="choices"
+        data-portrait-field="角色状态 默认 思考 执行工具 回复 请求失败 图片"
+      >
         <el-select v-model="state" aria-label="角色状态"
           ><el-option
             v-for="(label, key) in states"
@@ -129,8 +161,12 @@ const vertical = {
             :value="image.key"
         /></el-select>
       </div>
-      <small v-if="!options.length"
-        >在智能体编辑器的资产管理中添加图片后，即可选择立绘。</small
+      <el-button
+        v-if="agent && !options.length"
+        link
+        type="primary"
+        @click="handleEditAgent({ sectionId: 'character.assets' })"
+        >去角色资产添加图片</el-button
       >
       <small
         v-else-if="
@@ -139,7 +175,16 @@ const vertical = {
         "
         >这张图片已移除，请重新选择。</small
       >
-      <div class="order-options">
+      <el-switch
+        v-if="
+          state !== 'idle' &&
+          options.some((o) => o.key === config.images[state])
+        "
+        active-text="为此状态单独构图"
+        :model-value="!!custom"
+        @change="setComposition(Boolean($event))"
+      />
+      <div class="order-options" data-portrait-field="操作区 顺序 位置">
         <button
           v-for="order in ['top', 'bottom'] as const"
           :key="order"
@@ -153,7 +198,7 @@ const vertical = {
           >立绘在{{ order === "top" ? "上" : "下" }}
         </button>
       </div>
-      <div class="alignments">
+      <div class="alignments" data-portrait-field="对齐">
         <el-radio-group
           :model-value="config.align"
           size="small"
@@ -187,7 +232,12 @@ const vertical = {
             ><component :is="icon" :size="15" /></el-radio-button
         ></el-radio-group>
       </div>
-      <div v-for="[key, label, min, max] in sliders" :key="key" class="adjust">
+      <div
+        v-for="[key, label, min, max] in sliders"
+        :key="key"
+        class="adjust"
+        :data-portrait-field="label"
+      >
         <span>{{ label }}</span
         ><el-slider
           :model-value="config[key]"
@@ -217,8 +267,8 @@ const vertical = {
         link
         type="primary"
         :disabled="!agent"
-        @click="update({ ...initialPortrait, images: config.images })"
-        >重置构图</el-button
+        @click="resetComposition"
+        >{{ custom ? "恢复共用构图" : "重置构图" }}</el-button
       >
     </div>
   </div>
@@ -240,35 +290,25 @@ const vertical = {
 }
 .mock-pane {
   width: 100%;
-  height: clamp(230px, 45vh, 420px);
-  display: flex;
-  flex-direction: column;
+  height: clamp(200px, 48vh, 480px);
+  position: relative;
+  overflow: hidden;
+}
+.scaled-pane {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   background: var(--sidebar-bg);
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  overflow: hidden;
 }
-.mock-image {
-  min-height: 0;
-  order: 1;
-  margin-top: auto;
+.search-highlight {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
-.mock-image.above {
-  order: -1;
-  margin: 0;
-}
-.mock-image .portrait {
-  height: 100%;
-}
-.mock-actions {
-  flex: none;
-  display: grid;
-  padding: 10px 14px;
-  gap: 6px;
-  font-size: 12px;
-}
-.mock-actions span {
-  line-height: 1.6;
+.portrait-settings:not(:has(.mock-pane)) {
+  grid-template-columns: minmax(0, 1fr);
 }
 .controls {
   display: grid;
@@ -341,11 +381,15 @@ small {
     grid-template-columns: minmax(0, 1fr);
   }
   .preview-column {
-    position: static;
+    z-index: 2;
+    background: var(--floating-card-bg);
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .mock-pane {
-    max-width: 210px;
-    height: 240px;
+    max-width: 46%;
+    height: clamp(100px, calc(35vh - 90px), 195px);
   }
   .adjust {
     gap: 10px;

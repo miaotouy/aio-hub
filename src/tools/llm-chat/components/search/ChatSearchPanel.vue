@@ -331,7 +331,7 @@ const highlightText = (text: string, query: string) => {
 .search-container {
   width: 640px;
   max-width: 90vw;
-  background: var(--card-bg);
+  background: var(--floating-card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 16px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
@@ -352,7 +352,7 @@ const highlightText = (text: string, query: string) => {
   align-items: center;
   padding: 14px 18px;
   gap: 12px;
-  background: var(--card-bg);
+  background: transparent;
   z-index: 10;
 }
 

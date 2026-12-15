@@ -270,6 +270,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   backdrop-filter: blur(var(--ui-blur));
 }
 .chat-side-pane.overlay {
+  background: var(--floating-card-bg);
   position: absolute;
   top: 0;
   right: 0;

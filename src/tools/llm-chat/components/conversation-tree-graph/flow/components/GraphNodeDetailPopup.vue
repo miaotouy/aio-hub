@@ -429,7 +429,7 @@ const chatMessageProps = computed(() => {
   width: 100%;
   flex: 1; /* Allow this to grow and shrink */
   min-height: 0; /* Crucial for nested flex scrolling */
-  background-color: var(--card-bg);
+  background-color: var(--floating-card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   box-shadow: var(--el-box-shadow-light);

@@ -89,7 +89,7 @@
               </button>
             </div>
           </div>
-          <nav aria-label="聊天设置分页">
+          <nav ref="navigation" aria-label="聊天设置分页">
             <section v-for="group in groups" :key="group.title">
               <h3>{{ group.title }}</h3>
               <button
@@ -444,6 +444,7 @@ const activeTab = ref("消息外观");
 const activePage = computed(() =>
   pages.value.find((section) => pageId(section) === activeTab.value)
 );
+const navigation = ref<HTMLElement>();
 const scrollContainerRef = ref<HTMLElement>();
 const renderer = ref<InstanceType<typeof SettingListRenderer>>();
 const searchQuery = ref("");
@@ -457,16 +458,27 @@ const showResults = computed(
   () => searchOpen.value && !!searchQuery.value.trim()
 );
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+let highlightedField: HTMLElement | undefined;
+function clearHighlight() {
+  clearTimeout(highlightTimer);
+  highlightedItemId.value = "";
+  highlightedField?.classList.remove("search-highlight");
+  highlightedField = undefined;
+}
 function goTo(id: string) {
   activeTab.value = id;
-  highlightedItemId.value = "";
+  clearHighlight();
   searchOpen.value = false;
   if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0;
 }
 async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
+  const term = searchQuery.value.replace(/\s/g, "");
   goTo(entry.page);
   searchQuery.value = "";
   await nextTick();
+  navigation.value
+    ?.querySelector('[aria-current="page"]')
+    ?.scrollIntoView({ block: "nearest" });
   await renderer.value?.revealSetting(entry.id);
   await nextTick();
   if (activeTab.value !== entry.page) return;
@@ -483,21 +495,39 @@ async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
       panel.getAnimations().map((animation) => animation.finished)
     );
   if (!row.isConnected || activeTab.value !== entry.page) return;
+  const field =
+    entry.id === "sidebarPortraits"
+      ? Array.from(
+          row.querySelectorAll<HTMLElement>("[data-portrait-field]")
+        ).find((el) => el.dataset.portraitField?.includes(term))
+      : undefined;
+  const target = field ?? row;
   const top =
-    row.getBoundingClientRect().top -
+    target.getBoundingClientRect().top -
     root.getBoundingClientRect().top +
     root.scrollTop;
-  const preview = root.querySelector(".message-example");
+  const preview = root.querySelector(
+    ".message-example, .portrait-settings .preview-column"
+  );
   const offset =
-    preview && getComputedStyle(preview).position === "sticky"
+    preview &&
+    getComputedStyle(preview).position === "sticky" &&
+    (preview.matches(".message-example") ||
+      preview.clientWidth > root.clientWidth * 0.7)
       ? preview.clientHeight
       : 0;
   root.scrollTop =
     top -
-    Math.max(offset + 12, (root.clientHeight + offset - row.clientHeight) / 2);
-  highlightedItemId.value = entry.id;
-  clearTimeout(highlightTimer);
-  highlightTimer = setTimeout(() => (highlightedItemId.value = ""), 1800);
+    Math.max(
+      (field || entry.id !== "sidebarPortraits" ? offset : 0) + 12,
+      (root.clientHeight + offset - target.clientHeight) / 2
+    );
+  clearHighlight();
+  if (field) {
+    highlightedField = field;
+    field.classList.add("search-highlight");
+  } else highlightedItemId.value = entry.id;
+  highlightTimer = setTimeout(clearHighlight, 1800);
 }
 function onSearchBlur(e: FocusEvent) {
   if (
@@ -534,7 +564,7 @@ watch(activePage, (page) => {
   if (!page) goTo("消息外观");
 });
 onUnmounted(() => {
-  clearTimeout(highlightTimer);
+  clearHighlight();
   void autoSave.flush();
 });
 watch(
@@ -673,7 +703,7 @@ watch(
   font-size: 19px;
   font-weight: 600;
 }
-@media (min-height: 810px) and (min-width: 850px) {
+@media (min-height: 540px) {
   .message-example {
     position: sticky;
     top: 0;

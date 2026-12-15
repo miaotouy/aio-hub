@@ -504,7 +504,7 @@ export const settingsConfig: SettingsSection[] = [
         modelPath: "uiPreferences.sidebarPortraits",
         hint: "为当前角色选择图片。思考、执行工具、回复和请求失败时可单独选图，留空沿用默认立绘。",
         keywords:
-          "工作区 侧栏 立绘 角色 图片 操作区 顺序 位置 大小 对齐 构图 高度 缩放 水平偏移 垂直偏移 不透明度 下缘渐隐",
+          "工作区 侧栏 立绘 角色状态 默认 思考 执行工具 回复 请求失败 图片 操作区 顺序 位置 大小 对齐 构图 高度 缩放 水平偏移 垂直偏移 不透明度 下缘渐隐",
       },
     ],
   },
@@ -522,7 +522,8 @@ export const settingsConfig: SettingsSection[] = [
           { label: "图标＋进度", value: "ring" },
         ],
         hint: "输入框下方显示已用 Token。圆环上的刻度表示自动压缩阈值。",
-        keywords: "token 上下文 用量 进度 输入框 自动压缩 阈值 刻度",
+        keywords:
+          "token 上下文 用量 进度 输入框 自动压缩 压缩线 进度环 圆环 阈值 刻度",
       },
       {
         id: "showModelSelector",

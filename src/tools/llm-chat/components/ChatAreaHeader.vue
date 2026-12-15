@@ -351,11 +351,16 @@ defineExpose({ headerRef });
         </template>
       </el-dropdown>
       <el-tooltip content="聊天设置" placement="bottom" :show-after="500">
-        <div class="header-action-button" @click="showChatSettings = true">
+        <button
+          type="button"
+          aria-label="聊天设置"
+          class="header-action-button"
+          @click="showChatSettings = true"
+        >
           <el-icon :size="18">
             <Settings2 />
           </el-icon>
-        </div>
+        </button>
       </el-tooltip>
       <el-tooltip content="功能区" placement="bottom" :show-after="500">
         <span

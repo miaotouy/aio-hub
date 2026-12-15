@@ -31,7 +31,8 @@ it("routes a hidden plugin result across pages without modifying defaults, and r
               id: "limit",
               modelPath: "limit",
               label: "Limit",
-              component: "ElInputNumber",
+              component: "ElSelect",
+              options: [{ label: "Compact mode", value: "compact" }],
               visibleWhen: { path: "enabled", equals: true },
             },
           ],
@@ -42,7 +43,7 @@ it("routes a hidden plugin result across pages without modifying defaults, and r
   const pages = createPluginSettingsSections(entries);
   const settings = structuredClone(DEFAULT_SETTINGS);
   const lookup = () =>
-    searchSettings(groupPages([], pages.value), settings, "Limit");
+    searchSettings(groupPages([], pages.value), settings, "compact mode");
   const before = structuredClone(settings);
   expect(lookup()[0]).toMatchObject({
     page: pages.value[0].id,

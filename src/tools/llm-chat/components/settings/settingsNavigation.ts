@@ -81,7 +81,13 @@ export function searchSettings(
       const path = [group, page.title, item.groupCollapsible?.title]
         .filter(Boolean)
         .join(" / ");
-      const direct = compact(label).includes(query);
+      const options =
+        typeof item.options === "function"
+          ? item.options(settings)
+          : item.options;
+      const direct =
+        compact(label).includes(query) ||
+        !!options?.some((option) => compact(option.label).includes(query));
       if (
         !direct &&
         ![path, item.keywords, item.hint].some((field) =>

@@ -474,7 +474,7 @@ export function useAttachmentManager(
   const importPendingAsset = async (
     pendingAsset: Asset,
     notify: boolean
-  ): Promise<void> => {
+  ): Promise<"duplicate" | "added" | undefined> => {
     if (!pendingAsset.originalPath) {
       errorHandler.handle(new Error("缺少原始路径，无法导入"), {
         userMessage: "缺少原始路径，无法导入",
@@ -540,7 +540,7 @@ export function useAttachmentManager(
           uploadingId: pendingAsset.uploadingId,
           existingId: existingAsset.id,
         });
-        return;
+        return index === -1 ? undefined : "duplicate";
       }
 
       // 找到数组中的索引并替换整个对象（触发 Vue 响应式更新）
@@ -573,17 +573,9 @@ export function useAttachmentManager(
           assetId: importedAsset.id,
           name: importedAsset.name,
         });
+        return "added";
       }
     } catch (error) {
-      errorHandler.handle(error, {
-        userMessage: "导入资产失败",
-        context: {
-          assetId: pendingAsset.id,
-          path: pendingAsset.originalPath,
-        },
-        showToUser: false,
-      });
-
       // 标记为错误状态
       pendingAsset.importStatus = "error";
       pendingAsset.importError =
@@ -648,12 +640,6 @@ export function useAttachmentManager(
     // 立即添加到附件列表（用户立即看到预览）
     attachments.value.push(...pendingAssets);
 
-    const message =
-      pendingAssets.length === 1
-        ? `已添加附件: ${pendingAssets[0].name}`
-        : `已添加 ${pendingAssets.length} 个附件`;
-    if (notify) customMessage.success(message);
-
     logger.info("附件预览已显示", {
       count: pendingAssets.length,
       totalCount: attachments.value.length,
@@ -677,13 +663,28 @@ export function useAttachmentManager(
 
     // 第二阶段：异步导入到存储系统（不阻塞 UI）
     // 并行导入所有资产，但不等待它们完成，让导入在后台进行
-    pendingAssets.forEach((asset) => {
-      importPendingAsset(asset, notify).catch((err) => {
-        logger.error("后台导入资产失败", err, {
-          assetId: asset.id,
-          name: asset.name,
-        });
-      });
+    void Promise.allSettled(
+      pendingAssets.map((asset) => importPendingAsset(asset, notify))
+    ).then((results) => {
+      let added = 0,
+        duplicate = 0;
+      for (const result of results) {
+        if (result.status === "rejected")
+          logger.error("后台导入资产失败", result.reason);
+        else if (result.value === "duplicate") duplicate++;
+        else if (result.value === "added") added++;
+      }
+      if (!notify) return;
+      if (duplicate)
+        customMessage.info(
+          `新增 ${added} 个附件，已合并 ${duplicate} 个重复文件`
+        );
+      else if (added)
+        customMessage.success(
+          pendingAssets.length === 1
+            ? `已添加附件: ${pendingAssets[0].name}`
+            : `已添加 ${added} 个附件`
+        );
     });
 
     logger.info("已启动后台附件导入", {

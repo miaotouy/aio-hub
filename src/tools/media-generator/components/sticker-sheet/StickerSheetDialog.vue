@@ -5,6 +5,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import { showOpenDirectory } from "@/platform/modules/dialog";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
+import type { SheetProfile } from "@/composables/useStickerSheet";
 import { useMaterialOwners } from "@/tools/llm-chat/components/materials/chatMaterials";
 import {
   clearConnectedBackground,
@@ -12,10 +13,14 @@ import {
   sheetRects,
 } from "@/shared/sticker-sheet";
 import { savePieces, type SheetPiece } from "./stickerSheet";
-const props = defineProps<{ source: HTMLCanvasElement }>();
+const props = defineProps<{
+  source: HTMLCanvasElement;
+  managedProfile?: SheetProfile;
+}>();
 const emit = defineEmits<{ close: [] }>();
 const errors = createModuleErrorHandler("StickerSheet");
-const { agent, profile } = useMaterialOwners();
+const { agent, profile: chatProfile } = useMaterialOwners();
+const profile = computed(() => props.managedProfile ?? chatProfile.value);
 const { width, height } = props.source;
 const cols = ref(Math.min(3, width)),
   rows = ref(Math.min(3, height));
@@ -30,7 +35,9 @@ const clear = ref(false),
   busy = ref(false),
   failure = ref("");
 const group = ref("default");
-const target = ref<"export" | "profile" | "public" | "agent">("export");
+const target = ref<"export" | "profile" | "public" | "agent">(
+  props.managedProfile ? "profile" : "export"
+);
 const image = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
   gallery = ref<HTMLElement>();
@@ -328,7 +335,7 @@ async function save() {
           />
           <el-option
             v-if="profile"
-            :label="'用户档案 · ' + profile.name"
+            :label="'用户资产 · ' + profile.name"
             value="profile"
           /><el-option
             v-if="agent"

@@ -482,7 +482,7 @@ const handleRefresh = () => {
           <el-radio-button value="audio">音频</el-radio-button>
         </el-radio-group>
 
-        <el-button @click="openLocalSheet">切分拼图</el-button>
+        <el-button @click="openLocalSheet()">切分拼图</el-button>
         <div class="stats">
           <el-tag type="info" effect="plain">
             共 {{ totalItems }} 个结果

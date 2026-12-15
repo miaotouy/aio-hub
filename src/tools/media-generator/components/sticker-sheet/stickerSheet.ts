@@ -5,10 +5,7 @@ import { applyAgentResourceChanges } from "@/shared/agents/resource-references";
 import type { AgentAsset } from "@/shared/agents/types";
 import { writeFile, mkdir } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
-import {
-  addMaterial,
-  type Library,
-} from "@/tools/llm-chat/components/materials/chatMaterials";
+import { addMaterial, type Library } from "@/services/imageLibrary";
 
 export interface SheetPiece {
   name: string;
@@ -33,9 +30,7 @@ export async function savePieces(
   if (target.kind !== "agent") {
     for (const { name, bytes } of pieces)
       await addMaterial(target, name + ".png", new Uint8Array(bytes));
-    return (
-      "已保存到" + (target.kind === "public" ? "公共图库" : "用户档案图库")
-    );
+    return "已保存到" + (target.kind === "public" ? "公共图库" : "用户资产");
   }
   const store = useAgentStore();
   const agent = store.getAgentById(target.id);

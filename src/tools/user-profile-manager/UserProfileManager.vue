@@ -157,12 +157,15 @@
 <script setup lang="ts">
 import {
   ref,
+  h,
   shallowReactive,
   computed,
   watch,
   onMounted,
   onBeforeUnmount,
 } from "vue";
+import { listMaterials } from "@/services/imageLibrary";
+import { deleteToTrash } from "@/platform/modules/fs";
 import { ElMessageBox } from "element-plus";
 import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
@@ -379,9 +382,34 @@ const handleRefreshFile = async () => {
 const handleDelete = async () => {
   if (!selectedProfile.value) return;
 
+  const { id: deletingId, name } = selectedProfile.value;
+  const removeImages = ref(false);
   try {
+    const images = await listMaterials({
+      kind: "profile",
+      id: deletingId,
+    }).catch((error) => {
+      errorHandler.handle(error, { showToUser: false });
+      return null;
+    });
     await ElMessageBox.confirm(
-      `确定要删除用户档案 "${selectedProfile.value.name}" 吗？配置与头像保留在应用数据目录，可从备份恢复。`,
+      h("div", [
+        h("p", `删除用户档案「${name}」？配置与头像将保留在应用数据目录。`),
+        images === null
+          ? h("p", "读取图库失败，用户资产将保留。")
+          : images.length
+            ? h("label", [
+                h("input", {
+                  type: "checkbox",
+                  onChange: (e: Event) =>
+                    (removeImages.value = (
+                      e.target as HTMLInputElement
+                    ).checked),
+                }),
+                ` 同时将该档案的 ${images.length} 张图片移至回收站`,
+              ])
+            : null,
+      ]),
       "删除确认",
       {
         confirmButtonText: "确定",
@@ -391,13 +419,34 @@ const handleDelete = async () => {
       }
     );
 
-    if (activeConflict.value || !(await flushAutosave())) return;
-    const deletingId = selectedProfile.value.id;
+    if (
+      activeConflict.value ||
+      !(await flushAutosave()) ||
+      selectedProfile.value?.id !== deletingId
+    )
+      return;
     await userProfileStore.deleteProfile(deletingId);
     editorDrafts.delete(deletingId);
     selectedProfileId.value = userProfileStore.profiles[0]?.id || null;
     if (selectedProfileId.value) {
       selectProfile(selectedProfileId.value);
+    }
+    if (removeImages.value && images) {
+      let failed = 0;
+      for (const image of images) {
+        try {
+          await deleteToTrash(image.path);
+        } catch (error) {
+          failed++;
+          errorHandler.handle(error, { showToUser: false });
+        }
+      }
+      if (failed) {
+        customMessage.warning(
+          `档案已删除，${failed} 张图片未能移至回收站，请检查应用数据目录中的用户资产。`
+        );
+        return;
+      }
     }
     customMessage.success("删除成功");
   } catch (error) {

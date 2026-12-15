@@ -6,21 +6,35 @@ import { ElMessageBox } from "element-plus";
 import { showOpenDialog } from "@/platform/modules/dialog";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { openLocalSheet, sheetSource } from "@/composables/useStickerSheet";
+import {
+  openLocalSheet,
+  sheetSource,
+  type SheetProfile,
+} from "@/composables/useStickerSheet";
+import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
+import { customMessage } from "@/utils/customMessage";
 import { useImageViewer } from "@/composables/useImageViewer";
 import {
   imageFilters,
   importMaterials,
-  listAgentImages,
   listMaterials,
   removeMaterial,
-  useMaterialOwners,
   type Library,
   type Material,
-} from "./chatMaterials";
-const emit = defineEmits<{ close: [] }>();
-const props = defineProps<{ attach: (paths: string[]) => Promise<void> }>();
-const { agent, profile } = useMaterialOwners();
+} from "@/services/imageLibrary";
+import { listAgentImages, useMaterialOwners } from "./chatMaterials";
+const emit = defineEmits<{
+  close: [];
+  "update:portraitAsset": [name: string];
+}>();
+const props = defineProps<{
+  attach?: (paths: string[]) => Promise<void>;
+  managedProfile?: SheetProfile;
+  portraitAsset?: string;
+}>();
+const { agent, profile: chatProfile } = useMaterialOwners();
+const profile = computed(() => props.managedProfile ?? chatProfile.value);
+const profiles = useUserProfileStore();
 const viewer = useImageViewer();
 const errors = createModuleErrorHandler("ChatMaterials");
 const tab = ref<"profile" | "public" | "agent">(
@@ -33,12 +47,49 @@ const owner = computed<Library | undefined>(() =>
       ? { kind: "public" }
       : undefined
 );
+type Source = typeof tab.value;
+const queries = ref({ profile: "", public: "", agent: "" });
+const query = computed({
+  get: () => queries.value[tab.value],
+  set: (v: string) => (queries.value[tab.value] = v),
+});
+const sourceNames = {
+  profile: "用户资产",
+  public: "Chat 公共",
+  agent: "当前角色",
+};
+const selection = ref(new Map<string, { source: Source; image: Material }>());
+const selected = computed(() => Array.from(selection.value.keys()));
+const localPaths = computed(() =>
+  selected.value.filter(
+    (path) => selection.value.get(path)?.source === tab.value
+  )
+);
+function toggle(image: Material) {
+  if (!selection.value.delete(image.path))
+    selection.value.set(image.path, { source: tab.value, image });
+}
+function clearSource(source: Source) {
+  for (const [path, entry] of selection.value)
+    if (entry.source === source) selection.value.delete(path);
+  queries.value[source] = "";
+}
 const items = ref<Material[]>([]),
-  query = ref(""),
-  selected = ref<string[]>([]),
   busy = ref(false),
   loading = ref(false),
   failure = ref("");
+const portrait = computed(() =>
+  tab.value === "profile"
+    ? props.managedProfile
+      ? props.portraitAsset
+      : chatProfile.value?.portraitAsset
+    : undefined
+);
+const singleImage = computed(() =>
+  selected.value.length === 1
+    ? items.value.find((image) => image.path === selected.value[0])
+    : undefined
+);
 const grid = ref<HTMLElement>();
 const selectedOnly = ref(false);
 const libraryName = computed(() =>
@@ -50,10 +101,7 @@ const libraryName = computed(() =>
 );
 const shown = computed(() => {
   if (selectedOnly.value) {
-    const byPath = new Map(items.value.map((image) => [image.path, image]));
-    return selected.value
-      .map((path) => byPath.get(path))
-      .filter((image) => image !== undefined);
+    return Array.from(selection.value.values(), (entry) => entry.image);
   }
   const term = query.value.trim().toLowerCase();
   return items.value.filter((image) =>
@@ -76,19 +124,27 @@ async function refresh() {
   failure.value = "";
   loading.value = true;
   try {
-    const result = owner.value
-      ? await listMaterials(owner.value)
-      : tab.value === "agent" && agent.value
+    const { images, failed } =
+      tab.value === "agent" && agent.value
         ? await listAgentImages(agent.value)
-        : [];
+        : {
+            images: owner.value ? await listMaterials(owner.value) : [],
+            failed: 0,
+          };
     if (version !== revision) return;
-    items.value = result;
-    const available = new Set(result.map((item) => item.path));
-    selected.value = selected.value.filter((path) => available.has(path));
+    if (failed)
+      failure.value = `${failed} 张图片读取失败，请检查角色资产后刷新。`;
+    items.value = images;
+    const available = new Map(images.map((image) => [image.path, image]));
+    for (const path of localPaths.value) {
+      const image = available.get(path);
+      if (image) selection.value.set(path, { source: tab.value, image });
+      else selection.value.delete(path);
+    }
   } catch (error) {
     if (version === revision) {
       items.value = [];
-      selected.value = [];
+      clearSource(tab.value);
       failure.value = "读取图片失败，请刷新重试。";
     }
     errors.handle(error, { showToUser: false });
@@ -96,6 +152,20 @@ async function refresh() {
     if (version === revision) loading.value = false;
   }
 }
+watch(
+  () => profile.value?.id,
+  (id) => {
+    clearSource("profile");
+    if (!id && tab.value === "profile") tab.value = "public";
+  }
+);
+watch(
+  () => agent.value?.id,
+  (id) => {
+    clearSource("agent");
+    if (!id && tab.value === "agent") tab.value = "public";
+  }
+);
 watch(
   [
     tab,
@@ -108,8 +178,8 @@ watch(
   ],
   () => {
     items.value = [];
-    selected.value = [];
-    query.value = "";
+    selectedOnly.value = false;
+    grid.value?.scrollTo(0, 0);
     void refresh();
   },
   { immediate: true }
@@ -122,10 +192,11 @@ watch(
 );
 async function manage(action: "add" | "remove" | "attach") {
   const target = owner.value,
-    paths = selected.value.slice();
+    paths = action === "remove" ? localPaths.value : selected.value;
   busy.value = true;
   try {
     if (action === "attach") {
+      if (!props.attach) return;
       await props.attach(paths);
       emit("close");
       return;
@@ -139,8 +210,25 @@ async function manage(action: "add" | "remove" | "attach") {
       if (!chosen) return;
       await importMaterials(target, Array.isArray(chosen) ? chosen : [chosen]);
     } else {
+      if (target.kind === "profile") {
+        const saved = profiles.getProfileById(target.id)?.portraitAsset;
+        if (
+          items.value.some(
+            (image) =>
+              (image.name === saved || image.name === portrait.value) &&
+              paths.includes(image.path)
+          )
+        ) {
+          customMessage.warning(
+            "请先在用户档案中更换或清除默认立绘并保存，再移除图片。"
+          );
+          return;
+        }
+      }
       await ElMessageBox.confirm(
-        "从图库移除所选的 " +
+        "从「" +
+          sourceNames[tab.value] +
+          "」移除所选的 " +
           paths.length +
           " 张图片？已导入聊天的附件会保留。",
         "移除素材",
@@ -162,7 +250,7 @@ async function manage(action: "add" | "remove" | "attach") {
 <template>
   <BaseDialog
     :model-value="true"
-    title="聊天素材"
+    :title="managedProfile ? '用户资产' : '聊天素材'"
     width="840px"
     height="min(760px, 90vh)"
     :before-close="() => !busy"
@@ -171,10 +259,16 @@ async function manage(action: "add" | "remove" | "attach") {
     <template #content>
       <div class="library">
         <div class="library-toolbar">
-          <el-radio-group v-model="tab" :disabled="busy" aria-label="素材来源">
+          <el-radio-group
+            v-if="!managedProfile"
+            v-model="tab"
+            @click="selectedOnly = false"
+            :disabled="busy"
+            aria-label="素材来源"
+          >
             <el-radio-button value="public">Chat 公共</el-radio-button>
             <el-radio-button value="profile" :disabled="!profile"
-              >用户档案</el-radio-button
+              >用户资产</el-radio-button
             >
             <el-radio-button value="agent" :disabled="!agent"
               >当前角色</el-radio-button
@@ -190,17 +284,17 @@ async function manage(action: "add" | "remove" | "attach") {
         </div>
         <div class="summary">
           <span class="library-name" :title="libraryName">{{
-            libraryName
+            selectedOnly ? "已选图片" : libraryName
           }}</span>
           <span class="count"
             >{{ shown.length
-            }}<template v-if="selectedOnly || query.trim()">
+            }}<template v-if="!selectedOnly && query.trim()">
               / {{ items.length }}</template
             >
             张</span
           >
           <el-button
-            v-if="owner"
+            v-if="owner && !selectedOnly"
             link
             type="primary"
             :icon="ImagePlus"
@@ -212,7 +306,7 @@ async function manage(action: "add" | "remove" | "attach") {
             link
             :icon="Grid2X2"
             :disabled="busy"
-            @click="openLocalSheet"
+            @click="openLocalSheet(managedProfile)"
             >切分本地拼图</el-button
           >
           <el-button
@@ -223,6 +317,7 @@ async function manage(action: "add" | "remove" | "attach") {
             >刷新</el-button
           >
         </div>
+        <small v-if="failure && items.length" role="alert">{{ failure }}</small>
         <div ref="grid" v-loading="loading" class="material-grid">
           <div v-if="!loading && !shown.length" class="empty">
             {{
@@ -231,30 +326,44 @@ async function manage(action: "add" | "remove" | "attach") {
                 ? "没有匹配的图片"
                 : tab === "agent"
                   ? "在智能体资产中添加图片后可在这里选用。"
-                  : "点击「导入图片」添加常用素材。")
+                  : managedProfile
+                    ? "点击「导入图片」添加立绘、表情或参考图。"
+                    : "点击「导入图片」添加常用素材。")
             }}
           </div>
           <div
             v-for="image in shown"
             :key="image.path"
             class="material-card"
-            :class="{ selected: selected.includes(image.path) }"
+            :class="{ selected: selection.has(image.path) }"
           >
             <label>
               <img :src="image.src" alt="" loading="lazy" />
               <input
-                v-model="selected"
+                :checked="selection.has(image.path)"
+                @change="toggle(image)"
                 type="checkbox"
                 :value="image.path"
                 :disabled="busy || loading"
               />
+              <span
+                v-if="
+                  image.name === portrait &&
+                  (!selectedOnly ||
+                    selection.get(image.path)?.source === 'profile')
+                "
+                class="portrait-label"
+                >默认立绘</span
+              >
               <span
                 class="caption"
                 :title="
                   image.group ? image.group + ' / ' + image.name : image.name
                 "
               >
-                <span v-if="image.group" class="group"
+                <span v-if="selectedOnly && !managedProfile" class="group"
+                  >{{ sourceNames[selection.get(image.path)!.source] }} / </span
+                ><span v-else-if="image.group" class="group"
                   >{{ image.group }} / </span
                 >{{ image.name }}
               </span>
@@ -264,7 +373,9 @@ async function manage(action: "add" | "remove" | "attach") {
               class="preview"
               :aria-label="'预览 ' + image.name"
               title="预览"
-              @click="viewer.show(image.path)"
+              @click="
+                viewer.show(image.path, 0, { sheetProfile: managedProfile })
+              "
             >
               <ZoomIn :size="16" />
             </button>
@@ -274,33 +385,52 @@ async function manage(action: "add" | "remove" | "attach") {
     </template>
     <template #footer>
       <div class="selection">
+        <span v-if="managedProfile && !selected.length" class="asset-hint">
+          选中一张图片可设为默认立绘。导入和移除图片即时生效。
+        </span>
         <template v-if="selected.length">
           <el-button
             link
             type="primary"
             :disabled="busy"
             :aria-pressed="selectedOnly"
-            @click="
-              selectedOnly = !selectedOnly;
-              query = '';
-            "
+            @click="selectedOnly = !selectedOnly"
             >{{ selectedOnly ? "返回图库" : "查看已选" }}</el-button
           >
-          <el-button link :disabled="busy" @click="selected = []"
+          <el-button link :disabled="busy" @click="selection.clear()"
             >清空选择</el-button
           >
           <el-button
-            v-if="owner"
+            v-if="
+              owner && localPaths.length && (!selectedOnly || managedProfile)
+            "
             link
             type="danger"
             :disabled="busy || loading"
             @click="manage('remove')"
-            >从图库移除</el-button
+            >移除本库 {{ localPaths.length }} 张</el-button
           >
         </template>
       </div>
-      <el-button :disabled="busy" @click="emit('close')">取消</el-button>
       <el-button
+        v-if="managedProfile && singleImage"
+        type="primary"
+        :disabled="busy || loading"
+        @click="
+          emit(
+            'update:portraitAsset',
+            singleImage.name === portrait ? '' : singleImage.name
+          )
+        "
+        >{{
+          singleImage.name === portrait ? "清除立绘" : "设为默认立绘"
+        }}</el-button
+      >
+      <el-button :disabled="busy" @click="emit('close')">{{
+        managedProfile ? "关闭" : "取消"
+      }}</el-button>
+      <el-button
+        v-if="attach"
         type="primary"
         :loading="busy"
         :disabled="loading || !selected.length"
@@ -406,6 +536,22 @@ async function manage(action: "add" | "remove" | "attach") {
   font-size: 12px;
   line-height: 18px;
   margin-top: 5px;
+}
+.asset-hint {
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+.portrait-label {
+  position: absolute;
+  left: 8px;
+  bottom: 31px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  background: var(--floating-card-bg);
+  color: var(--text-color);
+  border: 1px solid var(--el-color-primary);
 }
 .group {
   display: inline-block;

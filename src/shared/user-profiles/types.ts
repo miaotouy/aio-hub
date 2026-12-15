@@ -16,7 +16,7 @@ import type { RichTextRendererStyleOptions } from "@/shared/rich-text/types";
 
 /**
  * 用户档案 (User Profile)
- * 定义用户在对话中扮演的角色
+ * 描述用户角色的身份、形象与偏好
  */
 export interface UserProfile {
   /** Backend acceptance version, carried by this exact editor draft. */
@@ -40,6 +40,9 @@ export interface UserProfile {
    * 档案图标（emoji、图标路径或相对文件名）
    */
   icon?: string;
+
+  /** 当前档案的默认立绘，引用用户资产中的图片文件名。 */
+  portraitAsset?: string;
 
   /**
    * 历史头像列表（相对文件名）

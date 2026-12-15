@@ -89,7 +89,7 @@ onMounted(() => {
 
   <StickerSheetDialog
     v-if="sheetSource"
-    :source="sheetSource"
+    v-bind="sheetSource"
     @close="sheetSource = undefined"
   />
   <!-- 全局图片查看器 -->
@@ -98,6 +98,7 @@ onMounted(() => {
     :images="imageViewer.state.value.images"
     :initial-index="imageViewer.state.value.currentIndex"
     :options="imageViewer.state.value.options"
+    :sheet-profile="imageViewer.state.value.sheetProfile"
     @close="imageViewer.hide()"
     @change="(index) => (imageViewer.state.value.currentIndex = index)"
   />

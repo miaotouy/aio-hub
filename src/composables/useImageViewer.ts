@@ -14,12 +14,15 @@
 
 import { ref, type Ref } from "vue";
 import type Viewer from "viewerjs";
+import type { SheetProfile } from "./useStickerSheet";
 import { acquireBlobUrl, releaseBlobUrl } from "@/utils/avatarImageCache";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const logger = createModuleLogger("useImageViewer");
 const errorHandler = createModuleErrorHandler("useImageViewer");
+
+type ImageViewerOptions = Viewer.Options & { sheetProfile?: SheetProfile };
 
 export interface ImageViewerState {
   /** 当前显示的图片列表（处理后的 URL） */
@@ -32,6 +35,7 @@ export interface ImageViewerState {
   visible: boolean;
   /** 自定义配置 */
   options?: Viewer.Options;
+  sheetProfile?: SheetProfile;
 }
 
 export interface UseImageViewerReturn {
@@ -41,7 +45,7 @@ export interface UseImageViewerReturn {
   show: (
     images: string | string[],
     index?: number,
-    options?: Viewer.Options
+    options?: ImageViewerOptions
   ) => void;
   /** 隐藏图片查看器 */
   hide: () => void;
@@ -127,8 +131,9 @@ export function useImageViewer(): UseImageViewerReturn {
   const show = async (
     images: string | string[],
     index = 0,
-    options?: Viewer.Options
+    options?: ImageViewerOptions
   ) => {
+    const { sheetProfile, ...viewerOptions } = options ?? {};
     const originalImageArray = Array.isArray(images) ? images : [images];
     // 关键: 不要把完整的 data URL 打进 logger — 它可能 MB 级,
     // 完整序列化会让 logger 内部的 sanitize 触发 V8 栈溢出。
@@ -174,7 +179,8 @@ export function useImageViewer(): UseImageViewerReturn {
       originalImages: originalImageArray, // 保存原始路径
       currentIndex: index,
       visible: true,
-      options,
+      options: options ? viewerOptions : undefined,
+      sheetProfile,
     };
   };
 
@@ -201,6 +207,7 @@ export function useImageViewer(): UseImageViewerReturn {
         globalState.value.originalImages = [];
         globalState.value.currentIndex = 0;
         globalState.value.options = undefined;
+        globalState.value.sheetProfile = undefined;
       }
     }, 300);
   };

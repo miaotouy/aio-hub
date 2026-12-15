@@ -93,7 +93,12 @@ function document(value: unknown, id: string): UserProfile {
     !Array.isArray(profile.regexConfig.presets)
   )
     fail("INVALID_USER_PROFILE", "用户档案尚未完整加载，请保留草稿并重新加载");
-  for (const key of ["displayName", "icon", "lastUsedAt"] as const)
+  for (const key of [
+    "displayName",
+    "icon",
+    "portraitAsset",
+    "lastUsedAt",
+  ] as const)
     if (profile[key] !== undefined && typeof profile[key] !== "string")
       fail("INVALID_USER_PROFILE", "用户档案文本字段无效");
   if (profile.enabled !== undefined && typeof profile.enabled !== "boolean")

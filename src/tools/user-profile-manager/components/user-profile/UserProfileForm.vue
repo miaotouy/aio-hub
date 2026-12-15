@@ -117,6 +117,33 @@
       </div>
     </el-form-item>
 
+    <el-form-item v-if="profileId" label="用户资产">
+      <div class="form-hint-with-action profile-assets">
+        <template v-if="formData.portraitAsset">
+          <img
+            v-if="portrait && !portraitMissing"
+            :src="portrait.src"
+            alt="默认立绘"
+            @error="portraitMissing = true"
+          />
+          <span class="asset-description" :title="formData.portraitAsset">
+            {{
+              portraitMissing
+                ? "立绘图片已失效，请重新选择"
+                : `默认立绘 · ${formData.portraitAsset}`
+            }}
+          </span>
+          <el-button link @click="setPortrait('')">清除立绘</el-button>
+        </template>
+        <span v-else class="asset-description"
+          >管理此档案的立绘、表情和参考图。</span
+        >
+        <el-button type="primary" link @click="materialsVisible = true">
+          管理资产
+        </el-button>
+      </div>
+    </el-form-item>
+
     <el-divider />
 
     <el-form-item label="消息样式">
@@ -191,10 +218,23 @@
 
   <!-- 快捷操作管理弹窗 -->
   <QuickActionManagerDialog v-model:visible="quickActionManagerVisible" />
+
+  <ChatMaterialsDialog
+    v-if="materialsVisible && profileId"
+    :managed-profile="{
+      id: profileId,
+      name: formData.displayName?.trim() || formData.name.trim() || profileId,
+    }"
+    :portrait-asset="formData.portraitAsset"
+    @update:portrait-asset="setPortrait"
+    @close="materialsVisible = false"
+  />
 </template>
 
 <script setup lang="ts">
 import { ref, watch, computed, defineAsyncComponent } from "vue";
+import { resolveProfilePortrait, type Material } from "@/services/imageLibrary";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import AvatarSelector from "@/components/common/AvatarSelector.vue";
 import WorldbookSelector from "@/tools/st-worldbook-manager/components/WorldbookSelector.vue";
 import QuickActionSelector from "@/tools/llm-chat/components/quick-action/QuickActionSelector.vue";
@@ -223,12 +263,16 @@ const QuickActionManagerDialog = defineAsyncComponent(
   () =>
     import("@/tools/llm-chat/components/quick-action/QuickActionManagerDialog.vue")
 );
+const ChatMaterialsDialog = defineAsyncComponent(
+  () => import("@/tools/llm-chat/components/materials/ChatMaterialsDialog.vue")
+);
 
 interface UserProfileFormData {
   id?: string; // 允许ID传入
   name: string;
   displayName?: string;
   icon?: string;
+  portraitAsset?: string;
   avatarHistory?: string[];
   content: string;
   createdAt?: string;
@@ -307,6 +351,38 @@ const formData = ref<UserProfileFormData>({
 const styleLoading = ref(false);
 const worldbookManagerVisible = ref(false);
 const quickActionManagerVisible = ref(false);
+const materialsVisible = ref(false);
+const portrait = ref<Material>();
+const portraitMissing = ref(false);
+const errors = createModuleErrorHandler("UserProfileForm");
+watch(
+  [() => props.profileId, () => formData.value.portraitAsset, materialsVisible],
+  async ([id, portraitAsset, managing], _, onCleanup) => {
+    if (managing) return;
+    portrait.value = undefined;
+    portraitMissing.value = false;
+    if (!id || !portraitAsset) return;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    try {
+      const image = await resolveProfilePortrait({ id, portraitAsset });
+      if (current) {
+        portrait.value = image;
+        portraitMissing.value = !image;
+      }
+    } catch (error) {
+      if (current) portraitMissing.value = true;
+      errors.handle(error, { showToUser: false });
+    }
+  },
+  { immediate: true }
+);
+function setPortrait(name: string) {
+  formData.value.portraitAsset = name;
+  handleInput();
+}
 
 // 监听外部数据变化
 watch(
@@ -375,6 +451,23 @@ const formatDateTime = (dateStr?: string) => {
   font-size: 12px;
   color: var(--text-color-secondary);
   margin-top: 4px;
+}
+
+.profile-assets {
+  gap: 12px;
+  margin-top: 0;
+}
+.profile-assets img {
+  width: 56px;
+  height: 76px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.asset-description {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 信息文本 */

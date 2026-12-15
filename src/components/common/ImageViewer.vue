@@ -34,7 +34,10 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import Viewer from "viewerjs";
-import { openStickerSheet } from "@/composables/useStickerSheet";
+import {
+  openStickerSheet,
+  type SheetProfile,
+} from "@/composables/useStickerSheet";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
 import { useOverlayFocus } from "@/composables/useOverlayFocus";
 import "viewerjs/dist/viewer.css";
@@ -46,6 +49,7 @@ export interface ImageViewerProps {
   initialIndex?: number;
   /** viewer.js 配置选项 */
   options?: Viewer.Options;
+  sheetProfile?: SheetProfile;
 }
 
 const props = withDefaults(defineProps<ImageViewerProps>(), {
@@ -76,7 +80,7 @@ useOverlayFocus(overlayRef, () => overlayVisible.value);
 function splitCurrent() {
   const image =
     overlayRef.value?.querySelector<HTMLImageElement>(".viewer-canvas img");
-  if (image?.complete && openStickerSheet(image)) hide();
+  if (image?.complete && openStickerSheet(image, props.sheetProfile)) hide();
 }
 // Viewer.js 默认配置
 const defaultOptions: Viewer.Options = {

@@ -1,13 +1,21 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { shallowRef } from "vue";
+import type { UserProfile } from "@/shared/user-profiles/types";
 import { checkSheetSize } from "@/shared/sticker-sheet";
 import { showOpenFile } from "@/platform/modules/dialog";
 import { readFile } from "@/platform/native/fs";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 const errors = createModuleErrorHandler("StickerSheet");
-export const sheetSource = shallowRef<HTMLCanvasElement>();
+export type SheetProfile = Pick<UserProfile, "id" | "name" | "displayName">;
+export const sheetSource = shallowRef<{
+  source: HTMLCanvasElement;
+  managedProfile?: SheetProfile;
+}>();
 /** 在查看器释放临时地址前取得独立像素副本。 */
-export function openStickerSheet(image: HTMLImageElement) {
+export function openStickerSheet(
+  image: HTMLImageElement,
+  managedProfile?: SheetProfile
+) {
   try {
     const { naturalWidth: width, naturalHeight: height } = image;
     checkSheetSize(width, height);
@@ -17,7 +25,7 @@ export function openStickerSheet(image: HTMLImageElement) {
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(image, 0, 0);
     ctx.getImageData(0, 0, 1, 1);
-    sheetSource.value = canvas;
+    sheetSource.value = { source: canvas, managedProfile };
     return true;
   } catch (error) {
     errors.error(
@@ -29,7 +37,7 @@ export function openStickerSheet(image: HTMLImageElement) {
     return false;
   }
 }
-export async function openLocalSheet() {
+export async function openLocalSheet(managedProfile?: SheetProfile) {
   try {
     const path = await showOpenFile({
       title: "选择表情拼图",
@@ -45,7 +53,7 @@ export async function openLocalSheet() {
       const image = new Image();
       image.src = url;
       await image.decode();
-      openStickerSheet(image);
+      openStickerSheet(image, managedProfile);
     } finally {
       URL.revokeObjectURL(url);
     }

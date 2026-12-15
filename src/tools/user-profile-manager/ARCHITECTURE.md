@@ -75,9 +75,11 @@ storage 适配器按具体草稿串行保存。确认丢失后先结算原命令
 - 不可读的索引或权威仓储给出明确错误。单个详情读取失败保留身份和问题记录，阻止草稿将它当作新实体覆盖；修复文件后可按该记录版本显式刷新。
 - 应用相对路径统一检查越界、Windows 保留名称和重定向链接。
 
-## 6. 头像与消费方
+## 6. 头像、用户资产与消费方
 
 `utils/profileAssetUtils.ts` 解析相对头像名称和历史 `appdata://llm-chat/user-profiles/` 引用。运行期二进制读取复用 `avatarImageCache.ts` 与平台文件接口；上传继续使用共享 `AvatarSelector` 的宿主能力。后台接管档案选择和配置接受，头像选择器完整业务仍沿原资产调用链运行。
+
+用户资产沿用 `llm-chat/materials/profile-{编码后的档案 ID}/`，由 `src/services/imageLibrary.ts` 统一读写。编辑器使用正在编辑的档案 ID，聊天选图使用当前生效档案。图片操作即时落盘，`portraitAsset` 随档案草稿保存，值为该档案图库中的文件名。场景通过 `resolveProfilePortrait(profile)` 取得图片路径和展示地址，未设置或文件缺失时返回 `undefined`。构图和站位由各场景管理。档案中心删除时默认保留图库；用户勾选清理后，先等待档案删除成功，再按确认时列出的图片逐张移至回收站。
 
 现有前端消费方通过本模块 Store 读取；`llm-chat/stores/userProfileStore.ts` 保留 re-export。
 

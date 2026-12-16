@@ -37,6 +37,7 @@ import type {
   BackgroundDistilleryCookiesChangedEvent,
   BackgroundUserProfilesChangedEvent,
   BackgroundAgentsChangedEvent,
+  BackgroundChatContextProgress,
   BackgroundChatSearchEvent,
   BackgroundSessionImportsChangedEvent,
   BackgroundSubAgentNavigationChangedEvent,
@@ -60,6 +61,7 @@ export type BackgroundWorkerMessage =
   | BackgroundUserProfilesChangedEvent
   | BackgroundAgentsChangedEvent
   | { type: "chat-generations-changed"; ids: string[] }
+  | BackgroundChatContextProgress
   | BackgroundChatSearchEvent
   | BackgroundSessionImportsChangedEvent
   | BackgroundSubAgentNavigationChangedEvent

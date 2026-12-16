@@ -322,6 +322,7 @@ it.each([
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["agents-changed", "onAgentsChanged"],
   ["chat-search-event", "onChatSearchEvent"],
+  ["chat-context-progress", "onChatContextProgress"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
   ["session-imports-changed", "onSessionImportsChanged"],
@@ -350,20 +351,21 @@ it.each([
     });
     await start();
     const first = workers.at(-1)!;
-    const event = {
-      requestId: "search-request",
-      payload: {
-        type: "progress",
-        data: { filesScanned: 3, filesMatched: 1 },
-      },
-    };
-    const message = {
-      type,
-      ...(type === "chat-search-event" ? { event } : {}),
-    };
+    const event =
+      type === "chat-context-progress"
+        ? { requestId: "preview-request", message: "progress" }
+        : type === "chat-search-event"
+          ? {
+              requestId: "search-request",
+              payload: {
+                type: "progress",
+                data: { filesScanned: 3, filesMatched: 1 },
+              },
+            }
+          : undefined;
+    const message = { type, ...(event ? { event } : {}) };
     first.emit("message", message);
-    if (type === "chat-search-event")
-      expect(changed).toHaveBeenLastCalledWith(event);
+    if (event) expect(changed).toHaveBeenLastCalledWith(event);
     expect(changed).toHaveBeenCalledTimes(1);
     first.emit("exit", 1);
     await start();

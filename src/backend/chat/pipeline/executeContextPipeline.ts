@@ -61,6 +61,7 @@ export async function executeContextPipeline(
         context.messages = material;
       }
     }
+    context.onProcessorStart?.(processor);
     let trace: ((messages: PipelineContext["messages"]) => void) | undefined;
     try {
       trace = context.traceProcessor?.(processor.name, context.messages);

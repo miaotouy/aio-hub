@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { listen } from "@/platform/native/events";
+import {
+  CHAT_CONTEXT_PROGRESS,
+  type ChatContextProgress,
+} from "@/shared/runtime/chat-context";
 import { useLlmChatStore } from "../stores/llmChatStore";
 import { backendChatContextClient } from "@/services/backend-chat-context-client";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -19,7 +24,10 @@ export function createChatContextPreview() {
     session: ChatSessionDetail,
     targetNodeId: string,
     agentId?: string,
-    options?: GetContextPreviewOptions
+    options?: GetContextPreviewOptions & {
+      signal?: AbortSignal;
+      onProgress?: (message: string) => void;
+    }
   ): Promise<ContextPreviewData | null> {
     const requestId = crypto.randomUUID(),
       previous = active;
@@ -52,9 +60,17 @@ export function createChatContextPreview() {
       profileId: binding?.profileId || agent?.profileId,
       modelId: binding?.modelId || agent?.modelId,
     };
+    const { signal, onProgress } = options ?? {};
+    let stop: (() => void) | undefined;
+    const cancel = () => {
+      if (active !== requestId) return;
+      active = undefined;
+      void backendChatContextClient.cancel(requestId).catch(() => {});
+    };
     try {
+      onProgress?.("正在同步会话…");
       await useChatStorageSeparated().flushSession(session.id);
-      if (active !== requestId) return null;
+      if (active !== requestId || signal?.aborted) return null;
       const selected = target.agentId;
       if (!selected) {
         logger.warn("上下文预览缺少智能体", target);
@@ -67,6 +83,22 @@ export function createChatContextPreview() {
         draft?.index.id === session.id
           ? JSON.parse(JSON.stringify({ ...draft.index, ...session }))
           : undefined;
+      if (onProgress && !statistics) {
+        onProgress("正在准备上下文…");
+        stop = await listen<ChatContextProgress>(
+          CHAT_CONTEXT_PROGRESS,
+          ({ payload }) => {
+            if (
+              active === requestId &&
+              payload.requestId === requestId &&
+              !signal?.aborted
+            )
+              onProgress(payload.message);
+          }
+        ).catch(() => undefined);
+        if (active !== requestId || signal?.aborted) return null;
+      }
+      signal?.addEventListener("abort", cancel, { once: true });
       const result = await backendChatContextClient.preview({
         requestId,
         sessionId: session.id,
@@ -85,7 +117,7 @@ export function createChatContextPreview() {
         pendingInput: options?.pendingInput,
         purpose: options?.purpose,
       });
-      if (active !== requestId) return null;
+      if (active !== requestId || signal?.aborted) return null;
       if (result) {
         const s = result.statistics;
         const summary = {
@@ -107,6 +139,7 @@ export function createChatContextPreview() {
       } else logger.debug("上下文预览无结果", target);
       return result;
     } catch (error) {
+      if (signal?.aborted || active !== requestId) return null;
       if ((error as { code?: string })?.code === "CONTEXT_PREVIEW_CANCELED")
         return null;
       logger.warn("上下文预览失败", {
@@ -116,6 +149,8 @@ export function createChatContextPreview() {
       });
       throw error;
     } finally {
+      signal?.removeEventListener("abort", cancel);
+      stop?.();
       if (active === requestId) active = undefined;
     }
   };

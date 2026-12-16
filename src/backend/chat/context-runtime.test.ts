@@ -721,6 +721,20 @@ it.each([
   expect(await pending).toMatchObject({ ok: false, error: { code } });
 });
 
+it("reports progress for the analyzer without broadcasting automatic token counts", async () => {
+  const progress = vi.fn();
+  runtime.chatContexts!.onProgress = progress;
+  await preview({ purpose: "statistics" });
+  expect(progress).not.toHaveBeenCalled();
+  const requestId = crypto.randomUUID();
+  await preview({ requestId });
+  expect(
+    new Set(progress.mock.calls.map(([event]) => event.message)).size
+  ).toBeGreaterThan(1);
+  for (const [event] of progress.mock.calls)
+    expect(event).toEqual({ requestId, message: expect.any(String) });
+});
+
 it("cancels blocked asset metadata without waiting for the host, while retaining its request until host work drains", async () => {
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => {

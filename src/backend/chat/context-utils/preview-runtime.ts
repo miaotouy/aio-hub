@@ -604,7 +604,14 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
     };
 
     // 串行执行以保证顺序
-    for (const msg of messages) {
+    let lastUpdate = -Infinity;
+    for (const [index, msg] of messages.entries()) {
+      if (context.reportPreparation && performance.now() - lastUpdate >= 150) {
+        lastUpdate = performance.now();
+        context.reportPreparation(
+          `正在统计消息和附件的 Token（${index + 1}/${messages.length}）…`
+        );
+      }
       await processMessage(msg);
     }
 
@@ -623,6 +630,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
     const historyDisabled = isChatHistoryDisabled(agentConfig.presetMessages);
 
     if (activatedWorldbookEntries && activatedWorldbookEntries.length > 0) {
+      context.reportPreparation?.("正在统计世界书条目的 Token…");
       for (const matched of activatedWorldbookEntries) {
         const entry = matched.raw;
         if (historyDisabled && entry.position === STWorldbookPosition.Depth)

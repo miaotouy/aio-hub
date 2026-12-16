@@ -39,7 +39,7 @@ import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipel
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
 import { CHAT_ATTACHMENT_TEXT_METHODS } from "../src/shared/runtime/chat-attachment-text";
 import { CHAT_TOKEN_METHODS } from "../src/shared/runtime/chat-tokens";
-import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
+import { CHAT_CONTEXT_METHODS, type ChatContextProgress } from "../src/shared/runtime/chat-context";
 import { QUICK_ACTION_METHODS } from "../src/shared/runtime/quick-actions";
 import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
 import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
@@ -91,6 +91,7 @@ interface Host {
   onUserProfilesChanged?(): void;
   onAgentsChanged?(): void;
   onChatGenerationsChanged?(ids: string[]): void;
+  onChatContextProgress?(event: ChatContextProgress): void;
   onChatSearchEvent?(event: ChatSearchEvent): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
@@ -291,14 +292,16 @@ export class BackgroundRuntime {
       ) {
         this.host.onChatGenerationsChanged?.(message.ids);
       } else if (
-        message?.type === "chat-search-event" &&
+        (message?.type === "chat-search-event" || message?.type === "chat-context-progress") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          this.host.onChatSearchEvent?.(message.event);
+          if (message.type === "chat-context-progress")
+            this.host.onChatContextProgress?.(message.event);
+          else this.host.onChatSearchEvent?.(message.event);
         } catch {
-          /* The final search reply remains available. */
+          /* The final RPC reply remains available. */
         }
       } else if (
         message?.type === "agents-changed" &&

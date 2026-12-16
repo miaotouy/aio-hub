@@ -5,6 +5,7 @@ import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { createChatContextPreview } from "../contextPreview";
 const mocks = vi.hoisted(() => ({
   info: vi.fn(),
+  listen: vi.fn(),
   draft: null as {
     index: { id: string; name: string };
     detail: ChatSessionDetail;
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(async () => true),
   flush: vi.fn(async (_id: string) => {}),
 }));
+vi.mock("@/platform/native/events", () => ({ listen: mocks.listen }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
     info: mocks.info,
@@ -98,6 +100,37 @@ describe("context preview command boundary", () => {
       })
     );
   });
+  it("isolates progress by request and stops updating when the analyzer closes", async () => {
+    const stop = vi.fn();
+    const onProgress = vi.fn();
+    const controller = new AbortController();
+    mocks.listen.mockResolvedValueOnce(stop);
+    let finish!: () => void;
+    mocks.preview.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const pending = createChatContextPreview()(session, "user", "agent", {
+      onProgress,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledOnce());
+    const { requestId } = mocks.preview.mock.calls[0][0];
+    const receive = mocks.listen.mock.calls[0][1];
+    onProgress.mockClear();
+    receive({ payload: { requestId: "other", message: "unrelated" } });
+    receive({ payload: { requestId, message: "current" } });
+    controller.abort();
+    receive({ payload: { requestId, message: "late" } });
+    finish();
+    expect(await pending).toBeNull();
+    expect(onProgress.mock.calls).toEqual([["current"]]);
+    expect(mocks.cancel).toHaveBeenCalledWith(requestId);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("cancels superseded requests and suppresses an older response even when cancellation loses the race", async () => {
     let resolve!: (value: unknown) => void;
     mocks.preview

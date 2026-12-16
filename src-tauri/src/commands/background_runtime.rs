@@ -166,6 +166,9 @@ enum WorkerFrame {
     ChatGenerationsChanged {
         ids: Vec<String>,
     },
+    ChatContextProgress {
+        event: Value,
+    },
     ChatSearchEvent {
         event: Value,
     },
@@ -541,6 +544,9 @@ async fn start_locked(
                 Ok(WorkerFrame::ChatGenerationsChanged { ids }) => {
                     let _ = reader_app.emit("chat-generation://changed", ids);
                 }
+                Ok(WorkerFrame::ChatContextProgress { event }) => {
+                    let _ = reader_app.emit("chat-context://progress", event);
+                }
                 Ok(WorkerFrame::ChatSearchEvent { event }) => {
                     let _ = reader_app.emit("chat-search://event", event);
                 }
@@ -696,6 +702,7 @@ async fn start_locked(
                 | WorkerFrame::AssetEvent { .. }
                 | WorkerFrame::RecallBackupProgress { .. }
                 | WorkerFrame::ChatGenerationsChanged { .. }
+                | WorkerFrame::ChatContextProgress { .. }
                 | WorkerFrame::ChatSearchEvent { .. }
                 | WorkerFrame::AgentsChanged {}
                 | WorkerFrame::UserProfilesChanged {}

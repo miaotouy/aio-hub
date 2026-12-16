@@ -128,6 +128,7 @@ import { GitCommands } from "./git";
 import { gitNetworkOptions } from "./git-network";
 import { searchMediaGeneratorData } from "./media-search";
 import type { LlmKeyState } from "../src/llm-apis/configuration/keyStateRuntime";
+import { CHAT_CONTEXT_PROGRESS } from "../src/shared/runtime/chat-context";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
 import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 import { LlmChatPersistence } from "./llm-chat-persistence";
@@ -304,6 +305,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onAssetEvent: (event, payload) => publish(event, payload),
   onAgentsChanged: () => publish("agents://changed", null),
   onChatGenerationsChanged: (ids) => publish("chat-generation://changed", ids),
+  onChatContextProgress: (event) => publish(CHAT_CONTEXT_PROGRESS, event),
   onChatSearchEvent: (event) => publish("chat-search://event", event),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),

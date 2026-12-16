@@ -4,6 +4,11 @@ import type { ToolAgentReference } from "./tools";
 import type { LlmParameters } from "../chat/llm";
 import type { PendingInputData, ContextPreviewData } from "../chat/context";
 import type { SessionDocument } from "./sessions";
+export const CHAT_CONTEXT_PROGRESS = "chat-context://progress";
+export interface ChatContextProgress {
+  requestId: string;
+  message: string;
+}
 export interface ChatContextPreviewCommand {
   requestId: string;
   sessionId: string;

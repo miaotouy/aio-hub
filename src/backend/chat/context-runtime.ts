@@ -4,7 +4,10 @@ import { sessionIndex } from "./document";
 // SPDX-License-Identifier: Apache-2.0
 import type { BackendServices } from "../services";
 import type { ChatPipelineRuntime } from "./pipeline-runtime";
-import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
+import type {
+  ChatContextPreviewCommand,
+  ChatContextProgress,
+} from "../../shared/runtime/chat-context";
 import type { ContextPreviewData } from "../../shared/chat/context";
 import type { PipelineContext } from "../../shared/chat/pipeline/types";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
@@ -26,8 +29,24 @@ import {
   waitForOwnerOperation,
   waitForOwnerTask,
 } from "../../utils/waitForOwnerOperation";
+const processorSteps: Record<string, string> = {
+  "primary:session-loader": "正在整理历史消息…",
+  "async-task-processor": "正在更新异步任务状态…",
+  "primary:regex-processor": "正在应用正则规则…",
+  "transcription-processor": "正在读取转写和附件文本…",
+  "primary:worldbook-processor": "正在匹配世界书条目…",
+  "primary:injection-assembler": "正在展开预设和宏…",
+  "primary:recall-processor": "正在检索记忆…",
+  "primary:variable-processor": "正在解析会话变量…",
+  "primary:token-limiter": "正在核对上下文长度…",
+  "message-formatter": "正在格式化消息…",
+  "asset-resolver": "正在解析媒体附件…",
+  "primary:vcp-context-processor": "正在处理 VCP 记忆与环境…",
+};
+
 /** One execution owner for previews; transient input never becomes saved chat state. */
 export class ChatContextRuntime {
+  onProgress?: (event: ChatContextProgress) => void;
   private active = new Map<
     string,
     { abort: AbortController; result: Promise<ContextPreviewData | null> }
@@ -121,6 +140,14 @@ export class ChatContextRuntime {
       signal.throwIfAborted();
       return result;
     };
+    const report =
+      !owned && command.purpose !== "statistics" && this.onProgress
+        ? (message?: string) => {
+            if (message && !signal.aborted)
+              this.onProgress?.({ requestId: command.requestId, message });
+          }
+        : undefined;
+    report?.("正在读取会话…");
     const saved = await run(() => this.backend.sessions.get(command.sessionId));
     const session =
       saved ??
@@ -156,6 +183,7 @@ export class ChatContextRuntime {
     const pending = command.pendingInput;
     const binding =
       pending?.temporaryModel ?? (statistics ? undefined : target.metadata);
+    report?.("正在加载智能体和模型配置…");
     const scope = await this.pipelines.createScope({
       agent: command.agent ?? { id: agentId },
       themeVariables,
@@ -208,6 +236,10 @@ export class ChatContextRuntime {
       const context: PipelineContext = {
         signal,
         previewPurpose: command.purpose,
+        reportPreparation: report,
+        onProcessorStart: report
+          ? ({ id, name }) => report(processorSteps[id] ?? `正在处理${name}…`)
+          : undefined,
         messages: [],
         index: session.index,
         detail: session.detail,
@@ -233,6 +265,7 @@ export class ChatContextRuntime {
           ["isPreviewMode", true],
         ] as [string, unknown][]),
       };
+      report?.("正在读取世界书…");
       const worldbooks = await scope.loadWorldbooks([
         ...new Set([
           ...(settings.worldbookIds ?? []),
@@ -243,6 +276,8 @@ export class ChatContextRuntime {
       context.sharedData.set("loadedWorldbooks", worldbooks);
       if (pending) {
         const input = pending.text ?? "";
+        if (input && pending.enableMacroParsing !== false)
+          report?.("正在解析输入中的宏…");
         const text =
           input && pending.enableMacroParsing !== false
             ? await run(() =>
@@ -278,6 +313,7 @@ export class ChatContextRuntime {
         context.capabilities,
         executionAgent.parameters.imageCompression
       );
+      report?.("正在计算请求的 Token 总数…");
       const totals = await Promise.all(
         context.messages.map((message) =>
           scope!.tokens.calculateMessageTokens(
@@ -290,6 +326,7 @@ export class ChatContextRuntime {
       );
       const declarations = toolPlan.native?.declarations ?? [];
       // Match the send budget: tokenize normalized declarations separately from messages.
+      if (declarations.length) report?.("正在统计工具声明的 Token…");
       const declarationText = declarations.length
         ? JSON.stringify(declarations)
         : "";
@@ -331,6 +368,7 @@ export class ChatContextRuntime {
         });
       }
       signal.throwIfAborted();
+      report?.("正在生成分析结果…");
       return {
         ...preview,
         processorIds: scope.processorIds,

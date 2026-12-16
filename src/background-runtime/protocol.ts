@@ -150,6 +150,11 @@ export type BackgroundAssetSettingsChangedEvent = {
 
 export type BackgroundAgentsChangedEvent = { type: "agents-changed" };
 
+export type BackgroundChatContextProgress = {
+  type: "chat-context-progress";
+  event: import("../shared/runtime/chat-context").ChatContextProgress;
+};
+
 export type BackgroundChatSearchEvent = {
   type: "chat-search-event";
   event: import("../shared/runtime/chat-search").ChatSearchEvent;

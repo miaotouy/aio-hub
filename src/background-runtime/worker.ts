@@ -193,6 +193,9 @@ const initialize = (
     (event) => write({ type: "chat-search-event", event }),
     () => write({ type: "session-imports-changed" })
   );
+  if (services.chatContexts)
+    services.chatContexts.onProgress = (event) =>
+      write({ type: "chat-context-progress", event });
   services.backend?.sessions.generations.onChanged(generationChanged);
   services.backend?.sessions.subAgents.onNavigationChanged(() => {
     if (!closing) write({ type: "sub-agent-navigation-changed" });

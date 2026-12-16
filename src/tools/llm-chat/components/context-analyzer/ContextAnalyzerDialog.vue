@@ -25,20 +25,13 @@
   >
     <template #content>
       <div class="analyzer-content">
-        <el-tabs v-model="activeTab" class="analyzer-tabs">
+        <el-tabs
+          v-model="activeTab"
+          class="analyzer-tabs"
+          :class="{ 'show-status': showStatus }"
+        >
           <el-tab-pane label="结构化视图" name="structured">
-            <div v-if="loading" class="loading-container">
-              <el-icon class="loading-icon" :size="32"><Loading /></el-icon>
-              <p>正在分析上下文…</p>
-            </div>
-            <div v-else-if="error" class="error-container">
-              <el-icon class="error-icon" :size="32"><WarningFilled /></el-icon>
-              <p>{{ error }}</p>
-            </div>
-            <StructuredView
-              v-else-if="contextData"
-              :context-data="contextData"
-            />
+            <StructuredView v-if="contextData" :context-data="contextData" />
           </el-tab-pane>
 
           <el-tab-pane lazy label="请求预览" name="raw">
@@ -69,6 +62,15 @@
             <VariablesView v-if="contextData" :context-data="contextData" />
           </el-tab-pane>
         </el-tabs>
+        <div v-if="showStatus" class="analysis-status" role="status">
+          <el-icon v-if="loading" class="loading-icon" :size="32"
+            ><Loading
+          /></el-icon>
+          <el-icon v-else class="error-icon" :size="32"
+            ><WarningFilled
+          /></el-icon>
+          <p>{{ loading ? step : error }}</p>
+        </div>
       </div>
     </template>
 
@@ -127,46 +129,40 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const contextData = ref<ContextPreviewData | null>(null);
 
-// 当对话框打开或分析目标变化时，重新分析
+const step = ref("");
+const showStatus = computed(
+  () => activeTab.value !== "changes" && (loading.value || !!error.value)
+);
+
 watch(
   [
     () => props.visible,
+    () => props.sessionDetail?.id,
     () => props.nodeId,
     () => useLlmChatStore().contextAnalyzerPendingInput,
   ],
-  async (
-    [newVisible, newNodeId, newPendingInput],
-    [oldVisible, oldNodeId, oldPendingInput]
-  ) => {
-    if (newVisible && newNodeId && props.sessionDetail) {
-      // 只有在 visible 变为 true，或者在 visible 为 true 时 nodeId 或 pendingInput 发生变化才重新分析
-      const isVisibleOpened = newVisible && !oldVisible;
-      const isTargetChanged =
-        newVisible &&
-        (newNodeId !== oldNodeId || newPendingInput !== oldPendingInput);
-
-      if (isVisibleOpened || isTargetChanged) {
-        await analyzeContext();
-      }
-    } else if (!newVisible) {
-      // 关闭时重置状态
-      contextData.value = null;
-      error.value = null;
+  ([visible], _, onCleanup) => {
+    contextData.value = null;
+    error.value = null;
+    loading.value = false;
+    if (!visible) {
       activeTab.value = "structured";
+      return;
     }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void analyzeContext(controller.signal);
   },
   { immediate: true }
 );
 
-async function analyzeContext() {
+async function analyzeContext(signal: AbortSignal) {
   if (!props.nodeId || !props.sessionIndex || !props.sessionDetail) {
     error.value = "缺少必要参数";
     return;
   }
 
   loading.value = true;
-  error.value = null;
-  contextData.value = null;
 
   try {
     const chatStore = useLlmChatStore();
@@ -181,9 +177,16 @@ async function analyzeContext() {
       props.sessionDetail,
       props.nodeId,
       historicalAgentId,
-      { pendingInput }
+      {
+        pendingInput,
+        signal,
+        onProgress: (message) => {
+          step.value = message;
+        },
+      }
     );
 
+    if (signal.aborted) return;
     if (!result) {
       error.value = "无法生成上下文预览数据";
       logger.warn("上下文分析失败", { nodeId: props.nodeId });
@@ -192,6 +195,7 @@ async function analyzeContext() {
 
     contextData.value = result;
   } catch (err) {
+    if (signal.aborted) return;
     error.value = err instanceof Error ? err.message : "分析上下文时发生错误";
     errorHandler.handle(err as Error, {
       userMessage: "上下文分析异常",
@@ -199,19 +203,26 @@ async function analyzeContext() {
       showToUser: false,
     });
   } finally {
-    loading.value = false;
+    if (!signal.aborted) loading.value = false;
   }
 }
 </script>
 
 <style scoped>
-.loading-container,
-.error-container {
+.analyzer-tabs.show-status {
+  flex: none;
+}
+
+.show-status :deep(.el-tabs__content) {
+  display: none;
+}
+
+.analysis-status {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 400px;
+  flex: 1;
   gap: 16px;
 }
 

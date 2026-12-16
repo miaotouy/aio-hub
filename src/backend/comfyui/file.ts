@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { dataObject } from "../storage/json-document";
+import { assertJson } from "../tools/types";
 import { fail, resolveBindings, type Graph, type Workflow } from "./app";
 import type { ComfyPorts } from "./client";
 
@@ -87,14 +88,58 @@ function executionGraph(value: unknown): value is Graph {
   return (
     dataObject(value) &&
     Object.keys(value).length > 0 &&
-    Object.values(value).every(
-      (node) =>
+    Object.entries(value).every(
+      ([id, node]) =>
+        !!id.trim() &&
         dataObject(node) &&
         typeof node.class_type === "string" &&
-        !!node.class_type &&
+        !!node.class_type.trim() &&
+        node.class_type !== "." &&
+        node.class_type !== ".." &&
+        (node._meta == null ||
+          (dataObject(node._meta) &&
+            (node._meta.title == null ||
+              typeof node._meta.title === "string"))) &&
         dataObject(node.inputs)
     )
   );
+}
+
+function parseWorkflow(content: string) {
+  let input: unknown;
+  try {
+    input = JSON.parse(content.replace(/^\uFEFF/, ""));
+  } catch {
+    fail("工作流 JSON 格式无效，请检查文件");
+  }
+  if (!dataObject(input)) fail("请选择 ComfyUI 工作流或 API 格式的 JSON");
+  return input;
+}
+
+// A bridge message must contain both parts from graphToPrompt. Never load page
+// data into the disposable local editor, even if the execution graph is missing.
+export function resolvePublication(content: unknown) {
+  if (typeof content !== "string") fail("请从编辑器重新发布工作流");
+  if (Buffer.byteLength(content) > 4 * 1024 * 1024)
+    fail("画布和执行图超过 4 MiB，请改用文件导入");
+  const input = parseWorkflow(content);
+  assertJson(input);
+  const { workflow, output } = input;
+  if (
+    !dataObject(workflow) ||
+    !Array.isArray(workflow.nodes) ||
+    !workflow.nodes.length ||
+    !workflow.nodes.every(
+      (node) =>
+        dataObject(node) &&
+        (typeof node.id === "number" ||
+          (typeof node.id === "string" && node.id.trim())) &&
+        typeof node.type === "string" &&
+        node.type.trim()
+    )
+  )
+    fail("未找到可编辑的 ComfyUI 画布，请检查工作流后重新发布");
+  return { workflow, ...resolveGraph(output, workflow) };
 }
 
 export async function resolveFile(
@@ -104,13 +149,7 @@ export async function resolveFile(
   signal: AbortSignal
 ) {
   if (typeof content !== "string") fail("请选择工作流文件");
-  let input: unknown;
-  try {
-    input = JSON.parse(content.replace(/^\uFEFF/, ""));
-  } catch {
-    fail("工作流 JSON 格式无效，请检查文件");
-  }
-  if (!dataObject(input)) fail("请选择 ComfyUI 工作流或 API 格式的 JSON");
+  const input = parseWorkflow(content);
   const metadata =
     dataObject(input.extra_data) && dataObject(input.extra_data.extra_pnginfo)
       ? input.extra_data.extra_pnginfo
@@ -134,6 +173,10 @@ export async function resolveFile(
       );
     graph = await compile(visual, port, capture, signal);
   }
+  return resolveGraph(graph, workflow);
+}
+
+function resolveGraph(graph: unknown, workflow?: Workflow) {
   if (!executionGraph(graph))
     fail("未找到有效的 ComfyUI 执行图，请重新导出工作流");
   const app = workflow?.extra?.linearData;

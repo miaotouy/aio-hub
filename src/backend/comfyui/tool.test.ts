@@ -96,6 +96,10 @@ it("lazily migrates colliding history IDs and updates a favorite by source after
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, legacy);
   const [a, b] = await call("library", {});
+  expect(a.hasWorkflow).toBeFalsy();
+  await expect(call("workflow", { appId: a.appId })).rejects.toThrow(
+    /重新发布/
+  );
   expect(a.appId).not.toBe(b.appId);
   expect(a.defaultConnectionId).not.toBe(b.defaultConnectionId);
   expect(await call("library", {})).toEqual([a, b]);
@@ -265,6 +269,249 @@ const remote = {
   apiBaseUrl: "https://example.test/proxy/a/",
   editorUrl: "https://editor.test/ui/",
 };
+
+const canvas = {
+  nodes: [{ id: 1, type: "SaveImage", pos: [50, 90] }],
+  links: [],
+};
+const appCanvas = {
+  ...canvas,
+  extra: { linearData: { inputs: [[1, "filename_prefix"]], outputs: [1] } },
+};
+const appPublication = JSON.stringify({
+  workflow: appCanvas,
+  output: {
+    1: { ...graph[1], _meta: { title: "成品" } },
+    2: { class_type: "PreviewImage", inputs: {} },
+  },
+});
+
+it("previews the selected APP bindings locally and only reads definitions from the confirmed API", async () => {
+  const target = await call("saveConnection", remote);
+  const draft = {
+    connectionId: target.connectionId,
+    editorUrl: remote.editorUrl,
+    content: appPublication,
+  };
+  const file = path.join(root, "comfyui/apps.json");
+  const previous = await fs.readFile(file, "utf8");
+  const request = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json(saveNode)
+  );
+  vi.stubGlobal("fetch", request);
+  const preview = await call("previewPublish", draft);
+  expect(preview).toEqual({
+    connectionName: remote.name,
+    apiBaseUrl: target.apiBaseUrl,
+    inputs: ["成品 · filename_prefix"],
+    outputs: ["成品 · SaveImage"],
+  });
+  expect(request).not.toHaveBeenCalled();
+  expect(await fs.readFile(file, "utf8")).toBe(previous);
+  const args = {
+    ...draft,
+    name: "图片",
+    confirmedApiBaseUrl: preview.apiBaseUrl,
+  };
+  const publish = service.methods.find((m) => m.metadata.name === "publish")!;
+  expect(await publish.summarizeRequest?.(args)).toBeNull();
+  const app = await call("publish", args);
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    `${preview.apiBaseUrl}/object_info/SaveImage`,
+    expect.objectContaining({ method: "GET", body: undefined })
+  );
+  expect(app).toMatchObject({
+    hasWorkflow: true,
+    inputs: [{ kind: "text", initial: "photo" }],
+    defaultConnectionId: target.connectionId,
+    editorConnectionId: target.connectionId,
+  });
+  expect(app).not.toHaveProperty("workflow");
+  expect(app).not.toHaveProperty("graph");
+  await service.dispose?.();
+  service = start();
+  expect(await call("library", {})).toEqual([app]);
+  expect(JSON.parse(await call("workflow", { appId: app.appId }))).toEqual(
+    appCanvas
+  );
+  expect(await call("runs", {})).toEqual([]);
+});
+
+it("links only an identical graph, preserving the favorite and its settings without reading definitions", async () => {
+  const [local] = await call("connections", {});
+  const { connectionId, apiBaseUrl } = await call("saveConnection", remote);
+  vi.stubGlobal("fetch", async () => Response.json({ job: entry }));
+  const favorite = await call("capture", {
+    connectionId: local.connectionId,
+    promptId: "job",
+    name: "原应用",
+  });
+  const previous = await call("setDefault", {
+    appId: favorite.appId,
+    connectionId,
+  });
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  // A different key order is immaterial. The new canvas exposes a control
+  // that was not public on the saved favorite; linking must keep its old form.
+  const args = {
+    connectionId,
+    editorUrl: remote.editorUrl,
+    content: JSON.stringify({
+      workflow: appCanvas,
+      output: { 1: { inputs: graph[1].inputs, class_type: "SaveImage" } },
+    }),
+    name: "新名字",
+    confirmedApiBaseUrl: apiBaseUrl,
+    linkAppId: previous.appId,
+  };
+  expect((await call("previewPublish", args)).linkableApps).toEqual([
+    { appId: previous.appId, name: previous.name },
+  ]);
+  const updated = await call("publish", args);
+  expect(updated).toEqual({ ...previous, hasWorkflow: true });
+  expect(await call("library", {})).toEqual([updated]);
+  expect((await call("previewPublish", args)).linkableApps).toBeUndefined();
+  await expect(call("publish", args)).rejects.toThrow(/已有画布/);
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json({ job: entry }));
+  const refreshed = await call("capture", {
+    connectionId: local.connectionId,
+    promptId: "job",
+    name: "重新收藏",
+  });
+  expect(refreshed).toEqual({ ...updated, name: "重新收藏" });
+  expect(JSON.parse(await call("workflow", { appId: previous.appId }))).toEqual(
+    appCanvas
+  );
+});
+
+it("rejects linking if another favorite capture changed a saved parameter since preview", async () => {
+  const [local] = await call("connections", {});
+  const favorite = {
+    connectionId: local.connectionId,
+    promptId: "job",
+    name: "原应用",
+  };
+  const changed = structuredClone(entry);
+  changed.prompt[2] = {
+    1: { ...graph[1], inputs: { filename_prefix: "changed" } },
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ job: entry }))
+    .mockResolvedValueOnce(Response.json({ job: changed }));
+  vi.stubGlobal("fetch", request);
+  const { appId } = await call("capture", favorite);
+  const draft = {
+    connectionId: local.connectionId,
+    editorUrl: local.editorUrl!,
+    content: JSON.stringify({ workflow: canvas, output: graph }),
+  };
+  expect((await call("previewPublish", draft)).linkableApps?.[0].appId).toBe(
+    appId
+  );
+  const replacement = await call("capture", favorite);
+  expect((await call("previewPublish", draft)).linkableApps).toBeUndefined();
+  await expect(
+    call("publish", {
+      ...draft,
+      name: "新名字",
+      linkAppId: appId,
+      confirmedApiBaseUrl: local.apiBaseUrl,
+    })
+  ).rejects.toThrow(/执行图/);
+  expect(await call("library", {})).toEqual([replacement]);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("rejects stale editors and changed API addresses before fetching and again before saving", async () => {
+  const { connectionId, apiBaseUrl } = await call("saveConnection", remote);
+  const args = {
+    connectionId,
+    editorUrl: remote.editorUrl,
+    content: appPublication,
+    name: "图片",
+    confirmedApiBaseUrl: apiBaseUrl,
+  };
+  const edit = {
+    ...remote,
+    connectionId,
+    editorUrl: "https://editor.test/other/",
+  };
+  const request = vi.fn(async () => {
+    await call("saveConnection", edit);
+    return Response.json(saveNode);
+  });
+  vi.stubGlobal("fetch", request);
+  await call("saveConnection", edit);
+  await expect(call("previewPublish", args)).rejects.toThrow(/编辑器/);
+  await expect(call("publish", args)).rejects.toThrow(/编辑器/);
+  await call("saveConnection", {
+    ...remote,
+    connectionId,
+    apiBaseUrl: "https://other.test/",
+  });
+  await expect(call("publish", args)).rejects.toThrow(/确认/);
+  expect(request).not.toHaveBeenCalled();
+  await call("saveConnection", { ...remote, connectionId });
+  await expect(call("publish", args)).rejects.toThrow(/地址已变更/);
+  expect(await call("library", {})).toEqual([]);
+});
+
+it("requires both bridge graphs even locally, limits UTF-8 bytes and keeps ordinary workflows runnable", async () => {
+  const [local] = await call("connections", {});
+  const args = {
+    connectionId: local.connectionId,
+    editorUrl: local.editorUrl!,
+    name: "普通工作流",
+    confirmedApiBaseUrl: local.apiBaseUrl,
+    content: JSON.stringify({ workflow: canvas, output: graph }),
+  };
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  for (const value of [
+    { workflow: canvas, prompt: graph },
+    {
+      workflow: canvas,
+      output: { 1: { class_type: "SaveImage", inputs: [] } },
+    },
+    { output: graph },
+    { workflow: { nodes: [] }, output: graph },
+  ]) {
+    const invalid = { ...args, content: JSON.stringify(value) };
+    await expect(call("previewPublish", invalid)).rejects.toThrow(
+      /画布|执行图/
+    );
+    await expect(call("publish", invalid)).rejects.toThrow(/画布|执行图/);
+  }
+  await expect(
+    call("previewPublish", {
+      ...args,
+      content: JSON.stringify({
+        workflow: { ...canvas, note: "图".repeat(1400000) },
+        output: graph,
+      }),
+    })
+  ).rejects.toThrow(/4 MiB/);
+  await expect(
+    call("publish", { ...args, confirmedApiBaseUrl: "" })
+  ).rejects.toThrow(/确认/);
+  expect(await call("previewPublish", args)).toMatchObject({
+    inputs: [],
+    outputs: ["SaveImage"],
+  });
+  const { appId } = await call("publish", args);
+  expect(request).not.toHaveBeenCalled();
+  request
+    .mockResolvedValueOnce(Response.json({ prompt_id: "job" }))
+    .mockResolvedValueOnce(Response.json({ job: entry }))
+    .mockResolvedValueOnce(
+      new Response("image", { headers: { "content-type": "image/png" } })
+    );
+  await call("run", { appId, values: [] });
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ prompt: graph });
+});
 
 it("requires approval of the exact destination before any remote input or workflow transfer", async () => {
   const [local] = await call("connections", {});

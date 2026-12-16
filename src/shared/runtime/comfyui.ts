@@ -16,6 +16,7 @@ export type ComfyApp = {
   /** 删除连接后仍保留引用；在 connections 中找不到时请重新选择。 */
   defaultConnectionId: string;
   editorConnectionId?: string;
+  hasWorkflow?: boolean;
   history?: { connectionId: string; promptId: string };
   name: string;
   inputs: AppInput[];
@@ -64,7 +65,14 @@ export type ComfyRun = {
   promptId: string;
 };
 
-/** comfyui 工具调用。library/connections/runs/recent 用 query，其余用 execute。
+/** 编辑窗口交给主窗口的发布内容。content 为 JSON.stringify({ workflow, output })。 */
+export type ComfyPublication = {
+  connectionId: string;
+  editorUrl: string;
+  content: string;
+};
+
+/** comfyui 工具调用。library/connections/runs/recent/previewPublish/workflow 用 query，其余用 execute。
  * 标准 ComfyUI API 支持远程执行；纯画布转换需要本机编辑器。
  * run 省略 connectionId 走应用默认；等待阶段进度 data 含 runId、promptId。
  * runs 返回已取得任务号的记录，最新在前。refetch 只取结果，沿用原目标。
@@ -75,6 +83,26 @@ export type ComfyMethods = {
   removeConnection: [{ connectionId: string }, boolean];
   testConnection: [{ connectionId: string }, ComfyConnectionTest];
   library: [Record<string, never>, ComfyApp[]];
+  workflow: [{ appId: string }, string];
+  previewPublish: [
+    ComfyPublication,
+    {
+      connectionName: string;
+      apiBaseUrl: string;
+      inputs: string[];
+      outputs: string[];
+      linkableApps?: { appId: string; name: string }[];
+    },
+  ];
+  publish: [
+    ComfyPublication & {
+      name: string;
+      confirmedApiBaseUrl: string;
+      /** 指定时仅为匹配的应用补充画布，沿用原名称和运行配置。 */
+      linkAppId?: string;
+    },
+    ComfyApp,
+  ];
   recent: [{ connectionId: string }, AppCandidate[]];
   capture: [{ connectionId: string; promptId: string; name: string }, ComfyApp];
   importFile: [

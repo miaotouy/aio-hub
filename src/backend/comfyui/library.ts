@@ -1,9 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ComfyApp, ComfyConnection } from "../../shared/runtime/comfyui";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  ComfyApp,
+  ComfyConnection,
+  ComfyMethods,
+} from "../../shared/runtime/comfyui";
 import { documentHash } from "../storage/json-document";
 import { fail, type Snapshot } from "./app";
 import { connectionFromInput, localConnection } from "./connection";
+import type { resolvePublication } from "./file";
 
 type LegacySnapshot = Omit<Snapshot, "appId" | "defaultConnectionId"> & {
   port: number;
@@ -103,6 +109,7 @@ export function summary({
   appId,
   defaultConnectionId,
   editorConnectionId,
+  workflow,
   history,
   name,
   inputs,
@@ -112,6 +119,7 @@ export function summary({
     defaultConnectionId,
     name,
     inputs,
+    ...(workflow && { hasWorkflow: true }),
     ...(editorConnectionId && { editorConnectionId }),
     ...(history && { history }),
   };
@@ -128,8 +136,57 @@ export function saveApp(library: Library, snapshot: Snapshot) {
   if (previous) {
     snapshot.appId = previous.appId;
     snapshot.defaultConnectionId = previous.defaultConnectionId;
+    if (previous.workflow && isDeepStrictEqual(previous.graph, snapshot.graph))
+      snapshot.workflow = previous.workflow;
     library.apps.splice(library.apps.indexOf(previous), 1);
   }
   library.apps.unshift(snapshot);
   return summary(snapshot);
+}
+
+type Publication = ReturnType<typeof resolvePublication>;
+function canLink(app: Snapshot, graph: Publication["graph"]) {
+  return !app.workflow && isDeepStrictEqual(app.graph, graph);
+}
+
+export function previewPublish(
+  library: Library,
+  target: ComfyConnection,
+  { graph, targets, outputs }: Publication
+): ComfyMethods["previewPublish"][1] {
+  const linkableApps = library.apps
+    .filter((app) => canLink(app, graph))
+    .map(({ appId, name }) => ({ appId, name }));
+  return {
+    connectionName: target.name,
+    apiBaseUrl: target.apiBaseUrl,
+    inputs: targets.map(({ id, key }) => {
+      const node = graph[id];
+      return `${node._meta?.title?.trim() || node.class_type} · ${key}`;
+    }),
+    outputs: outputs.map((id) => {
+      const node = graph[id];
+      const title = node._meta?.title?.trim();
+      return title && title !== node.class_type
+        ? `${title} · ${node.class_type}`
+        : node.class_type;
+    }),
+    ...(linkableApps.length && { linkableApps }),
+  };
+}
+
+export function linkWorkflow(
+  library: Library,
+  appId: unknown,
+  { graph, workflow }: Publication
+) {
+  const app = findApp(library, appId);
+  if (!canLink(app, graph))
+    fail(
+      app.workflow
+        ? "该应用已有画布，请选择其他应用"
+        : "执行图与原应用不匹配，请重新选择应用"
+    );
+  app.workflow = workflow;
+  return summary(app);
 }

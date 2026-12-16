@@ -1,10 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ComfyMethods } from "../../shared/runtime/comfyui";
+import type { ComfyApp, ComfyMethods } from "../../shared/runtime/comfyui";
 import { JsonDocumentFile } from "../storage/json-document";
 import type { ToolService } from "../tools/types";
 import { fail, type Snapshot, type StoredRun } from "./app";
-import { resolveFile } from "./file";
+import { resolveFile, resolvePublication } from "./file";
 import { ComfyClient, type ComfyPorts } from "./client";
 import {
   apiHeaders,
@@ -16,6 +16,8 @@ import { testConnection } from "./connection";
 import {
   findApp,
   findConnection,
+  linkWorkflow,
+  previewPublish,
   readLibrary,
   saveApp,
   saveConnection,
@@ -29,6 +31,9 @@ const methods = {
   removeConnection: "移除连接",
   testConnection: "测试连接",
   library: "读取应用库",
+  workflow: "导出工作流画布",
+  previewPublish: "预览发布内容",
+  publish: "发布工作流应用",
   recent: "读取最近运行",
   capture: "收藏应用",
   importFile: "导入工作流",
@@ -67,13 +72,20 @@ export function createComfyTool(
       await Promise.all([library.shutdown(), history.shutdown()]);
     },
     methods: Object.entries(methods).map(([name, displayName]) => ({
-      ...(["library", "connections", "recent", "runs"].includes(name)
+      ...([
+        "library",
+        "connections",
+        "recent",
+        "runs",
+        "workflow",
+        "previewPublish",
+      ].includes(name)
         ? { kind: "query" as const }
         : {}),
       defaultTimeoutMs:
         name === "run" || name === "refetch"
           ? 30 * 60 * 1000
-          : name === "importFile"
+          : name === "importFile" || name === "publish"
             ? 90000
             : 30000,
       metadata: {
@@ -81,7 +93,7 @@ export function createComfyTool(
         displayName,
         agentCallable: false,
         parameters: [],
-        returnType: "object",
+        returnType: name === "workflow" ? "string" : "object",
       },
       summarizeRequest: () => null,
       async invoke(args, context) {
@@ -156,6 +168,14 @@ export function createComfyTool(
         const data = readLibrary((await library.read()).value);
         if (name === "connections") return data.connections;
         if (name === "library") return data.apps.map(summary);
+        if (name === "workflow") {
+          const { workflow } = findApp(data, args.appId);
+          if (!workflow)
+            fail(
+              "该应用只保存了执行图，请在 ComfyUI 编辑器中打开原工作流并重新发布"
+            );
+          return JSON.stringify(workflow);
+        }
         if (args.port !== undefined || args.apiBaseUrl !== undefined)
           fail("请通过已保存的连接选择运行位置");
         if (name === "run") {
@@ -202,6 +222,35 @@ export function createComfyTool(
           return client.collect(run, ports, context, true);
         }
         const target = findConnection(data, args.connectionId);
+        const saveFromSource = (edit: (current: Library) => ComfyApp) =>
+          update((current) => {
+            const connection = findConnection(current, target.connectionId);
+            if (
+              connection.apiBaseUrl !== target.apiBaseUrl ||
+              (name === "publish" && connection.editorUrl !== target.editorUrl)
+            )
+              fail("连接地址已变更，请重新选择来源");
+            return edit(current);
+          });
+        const publishing = name === "previewPublish" || name === "publish";
+        if (publishing) {
+          if (!target.editorUrl || target.editorUrl !== args.editorUrl)
+            fail("编辑器地址已变更，请从当前连接重新打开编辑器并发布");
+          if (
+            name === "publish" &&
+            args.confirmedApiBaseUrl !== target.apiBaseUrl
+          )
+            fail("请重新核对并确认发布连接的 API 地址");
+        }
+        const publication = publishing
+          ? resolvePublication(args.content)
+          : undefined;
+        if (publication && name === "previewPublish")
+          return previewPublish(data, target, publication);
+        if (publication && args.linkAppId !== undefined)
+          return saveFromSource((current) =>
+            linkWorkflow(current, args.linkAppId, publication)
+          );
         const headers = () =>
           apiHeaders(data, target, ports.credentialCrypto, signal);
         if (name === "testConnection")
@@ -212,7 +261,10 @@ export function createComfyTool(
           fail("请输入应用名称");
         const title = args.name.trim();
         let snapshot: Snapshot;
-        if (name === "importFile") {
+        if (publication) {
+          snapshot = await client.snapshot(title, publication);
+          snapshot.workflow = publication.workflow;
+        } else if (name === "importFile") {
           context.reportProgress("读取工作流");
           const resolved = await resolveFile(
             args.content,
@@ -226,14 +278,7 @@ export function createComfyTool(
             fail("请选择运行记录");
           snapshot = await client.capture(args.promptId, title);
         }
-        return update((current) => {
-          if (
-            findConnection(current, target.connectionId).apiBaseUrl !==
-            target.apiBaseUrl
-          )
-            fail("连接地址已变更，请重新选择来源");
-          return saveApp(current, snapshot);
-        });
+        return saveFromSource((current) => saveApp(current, snapshot));
       },
     })),
   };

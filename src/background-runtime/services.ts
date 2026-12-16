@@ -28,6 +28,8 @@ import {
   recallBackupRequest,
 } from "./recall/private-protocol";
 import { AssetRuntime } from "./assets/runtime";
+import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
+import { galleryTaskOutputs } from "./assets/gallery-history";
 import {
   ASSET_HOST_METHODS,
   type AssetHostMethod,
@@ -200,7 +202,14 @@ export class BackgroundRuntimeServices {
   ) {
     if (root) {
       if (context?.ownedAssets) {
-        this.assets = new AssetRuntime(root, context.ownedAssets);
+        this.assets = new AssetRuntime(root, {
+          ...context.ownedAssets,
+          galleryOutputs: (module) =>
+            this.backend!.tools.projectTasks(
+              galleryTaskOutputs,
+              module === "comfyui" ? module : MEDIA_AGENT_TOOL_ID
+            ),
+        });
         const history = (module: HistoryModule) =>
           new ToolHistoryRepository(
             root,

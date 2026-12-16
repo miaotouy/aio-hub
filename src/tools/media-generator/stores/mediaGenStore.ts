@@ -29,9 +29,7 @@ import { DEFAULT_MEDIA_GENERATOR_SETTINGS } from "../config";
 import { createModuleLogger } from "@/utils/logger";
 import type { Asset } from "@/types/asset-management";
 import { assetManagerEngine } from "@/composables/useAssetManager";
-import { useImageViewer } from "@/composables/useImageViewer";
-import { useVideoViewer } from "@/composables/useVideoViewer";
-import { useAudioViewer } from "@/composables/useAudioViewer";
+import { useGalleryPreview } from "../composables/useGalleryPreview";
 import { useNodeManager } from "../composables/useNodeManager";
 import { useBranchManager } from "../composables/useBranchManager";
 import { useSessionManager } from "../composables/useSessionManager";
@@ -52,9 +50,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   const sessionManager = useSessionManager();
   const attachmentManager = useAttachmentManager();
   const taskManager = useMediaTaskManager();
-  const imageViewer = useImageViewer();
-  const videoViewer = useVideoViewer();
-  const audioViewer = useAudioViewer();
+  const { showResults, showMedia } = useGalleryPreview();
 
   // --- 核心状态 ---
   const sessionIndexMap = ref<Map<string, MediaSessionIndexItem>>(new Map());
@@ -191,22 +187,18 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     if (!task || assets.length === 0) return;
 
     if (task.type === "image") {
-      const urls = (
-        await Promise.all(
-          assets.map((asset) => assetManagerEngine.getAssetUrl(asset))
-        )
-      ).filter(Boolean) as string[];
-      if (urls.length > 0) imageViewer.show(urls, 0);
-      return;
-    }
-
-    if (task.type === "video") {
-      videoViewer.previewVideo(assets[0]);
-      return;
-    }
-
-    if (isAudioOutputTaskType(task.type)) {
-      audioViewer.previewAudio(assets[0]);
+      const items = await Promise.all(
+        assets.map(async (asset) => ({
+          asset,
+          url: await assetManagerEngine.getAssetUrl(asset),
+        }))
+      );
+      showResults(
+        items.filter((item) => item.url),
+        0
+      );
+    } else if (task.type === "video" || isAudioOutputTaskType(task.type)) {
+      showMedia(assets[0], "media-generator");
     }
   };
 

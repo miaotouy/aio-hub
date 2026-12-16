@@ -16,9 +16,12 @@
 
 <template>
   <Teleport v-if="overlayVisible && overlayRef" :to="overlayRef">
-    <button type="button" class="split-sheet" @click.stop="splitCurrent">
-      切分拼图
-    </button>
+    <div class="viewer-actions" @click.stop>
+      <slot name="actions" />
+      <button type="button" class="split-sheet" @click.stop="splitCurrent">
+        切分拼图
+      </button>
+    </div>
   </Teleport>
   <div ref="containerRef" class="image-viewer-container">
     <img
@@ -308,11 +311,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.split-sheet {
+.viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   position: absolute;
   left: 16px;
   top: 14px;
   z-index: 2;
+}
+.split-sheet {
   padding: 7px 12px;
   border-radius: 7px;
   background: var(--floating-card-bg);

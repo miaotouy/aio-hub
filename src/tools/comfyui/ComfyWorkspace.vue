@@ -19,6 +19,8 @@ import DropZone from "@/components/common/DropZone.vue";
 import { readWorkflow } from "./readWorkflow";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import WallpaperAssetPicker from "@/components/common/WallpaperAssetPicker.vue";
+import GalleryMarks from "../media-generator/components/GalleryMarks.vue";
+import { useGalleryPreview } from "../media-generator/composables/useGalleryPreview";
 import { assetManagerEngine as assets } from "@/composables/useAssetManager";
 import { backendToolsClient as tools } from "@/services/backend-tools-client";
 import { openUrl } from "@/platform/native/opener";
@@ -42,7 +44,8 @@ const pending = ref(false);
 const progress = ref("");
 const taskId = ref("");
 const problem = ref("");
-const results = ref<string[]>([]);
+const { showImages } = useGalleryPreview();
+const results = ref<{ assetId: string; url: string; source: "comfyui" }[]>([]);
 const current = ref(0);
 const importing = ref(false);
 const fileDialog = ref(false);
@@ -220,14 +223,18 @@ function run() {
         },
       }
     );
-    const urls = await Promise.all(
+    const items = await Promise.all(
       ids.map(async (id) => {
         const asset = await assets.getAssetById(id);
         if (!asset) throw Error("图片已入库，请在资产管理中查看");
-        return assets.getAssetUrl(asset);
+        return {
+          assetId: id,
+          url: await assets.getAssetUrl(asset),
+          source: "comfyui" as const,
+        };
       })
     );
-    results.value = urls;
+    results.value = items;
     current.value = 0;
   });
 }
@@ -311,20 +318,27 @@ function openComfy() {
         <div class="heading">
           {{ active?.name || "生成结果" }}
           <div class="spacer" />
+          <GalleryMarks
+            v-if="results[current]"
+            :asset-id="results[current].assetId"
+            source="comfyui"
+          />
           <span v-if="results.length" class="muted"
             >已存入资产库 · {{ current + 1 }} / {{ results.length }}</span
           >
         </div>
         <div class="stage">
-          <el-image
-            v-if="results.length"
+          <button
+            type="button"
+            v-if="results[current]"
             class="result"
-            :src="results[current]"
-            fit="contain"
-            :preview-src-list="results"
-            :initial-index="current"
-            preview-teleported
-          />
+            @click="showImages(results, current)"
+          >
+            <img
+              :src="results[current].url"
+              :alt="`查看第 ${current + 1} 张结果`"
+            />
+          </button>
           <div v-else class="empty">
             <Images :size="40" :stroke-width="1.35" />
             <strong>{{
@@ -344,12 +358,12 @@ function openComfy() {
         </div>
         <div v-if="results.length > 1" class="strip">
           <button
-            v-for="(url, i) in results"
+            v-for="(item, i) in results"
             :key="i"
             :class="{ selected: i === current }"
             @click="current = i"
           >
-            <img :src="url" :alt="`结果 ${i + 1}`" />
+            <img :src="item.url" :alt="`结果 ${i + 1}`" />
           </button>
         </div>
         <div
@@ -752,6 +766,14 @@ small {
   overflow: hidden;
 }
 .result {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.result,
+.result img {
+  object-fit: contain;
   width: 100%;
   height: 100%;
 }

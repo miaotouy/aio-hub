@@ -24,6 +24,8 @@ import {
 } from "./transcription-results";
 import {
   removeOwnedFiles,
+  releaseFrom,
+  type AssetRelease,
   type AssetRemovalPreparation,
   type AssetRemovalTarget,
   type AssetRemovalResult,
@@ -34,6 +36,7 @@ import {
   holdConversionWorkspace,
 } from "../documents/conversion-workspaces";
 import { createModuleLogger } from "../../backend/logging";
+import { ToolRuntimeError } from "../../backend/tools/types";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -51,6 +54,8 @@ import {
   entryFromAsset,
   exists,
   hashFile,
+  mergeOrigin,
+  galleryModule,
   origin,
   record,
   text,
@@ -68,10 +73,13 @@ import {
 } from "../host/transcription-result";
 import type { AssetInspection } from "./types";
 import { AssetImportTrace } from "./import-diagnostics";
+import { galleryPage, previewCleanup, repairGalleryOrigins } from "./gallery";
+import { publishGeneration } from "./gallery-history";
 import type {
   AssetImportOptions,
   AssetImportWarning,
   DerivedDataInfo,
+  GalleryModule,
   ListAssetsPaginatedPayload,
 } from "../../types/asset-management";
 class AssetRollbackError extends Error {
@@ -85,6 +93,7 @@ class AssetRollbackError extends Error {
 }
 export interface AssetHost {
   root: string;
+  galleryOutputs?: (module: GalleryModule) => Promise<Set<string>>;
   documents?: DocumentConverter;
   trashItem: (filename: string) => Promise<void>;
   emit: (event: string, payload: unknown) => void;
@@ -209,6 +218,12 @@ export class AssetManager {
           } else {
             await this.store.selectRoot(name === "rebuild_catalog_index");
           }
+          if (
+            name === "list_gallery_assets" ||
+            (name === "list_assets_paginated" &&
+              record(args.payload).filterOrigin === "generated")
+          )
+            await repairGalleryOrigins(this.store, this.host);
           const snapshot = this.store.entries;
           try {
             return await this.command(name, args, trace);
@@ -570,13 +585,8 @@ export class AssetManager {
           return;
         }
         let asset: Asset;
-        if (
-          !existing.origins.some(
-            (item) => item.sourceModule === newOrigin.sourceModule
-          )
-        ) {
-          const updated = structuredClone(existing);
-          updated.origins.push(newOrigin);
+        const updated = structuredClone(existing);
+        if (mergeOrigin(updated, newOrigin)) {
           asset = await this.update(updated, "asset-imported");
         } else {
           asset = await this.store.asset(existing);
@@ -905,18 +915,20 @@ export class AssetManager {
       for (const entry of all)
         if (entry.sha256)
           counts.set(entry.sha256, (counts.get(entry.sha256) ?? 0) + 1);
+    const filterOrigin =
+      input.filterOrigin === "all" ? undefined : input.filterOrigin;
+    const filterModule =
+      input.filterSourceModule === "all" ? undefined : input.filterSourceModule;
     const filtered = all.filter(
       (entry) =>
         (!input.filterType ||
           input.filterType === "all" ||
           entry.assetType === input.filterType) &&
-        (!input.filterOrigin ||
-          input.filterOrigin === "all" ||
-          entry.origins.some((item) => item.type === input.filterOrigin)) &&
-        (!input.filterSourceModule ||
-          input.filterSourceModule === "all" ||
+        ((!filterOrigin && !filterModule) ||
           entry.origins.some(
-            (item) => item.sourceModule === input.filterSourceModule
+            (item) =>
+              (!filterOrigin || item.type === filterOrigin) &&
+              (!filterModule || item.sourceModule === filterModule)
           )) &&
         (!input.searchQuery ||
           entry.name.toLowerCase().includes(input.searchQuery.toLowerCase())) &&
@@ -967,25 +979,85 @@ export class AssetManager {
         throw new Error("衍生数据路径指向原始资产，已保留该文件");
     return full;
   }
+  private async evaluateRelease(
+    entry: CatalogEntry | undefined,
+    release: AssetRelease
+  ): Promise<AssetRemovalResult> {
+    if (!entry) return { removed: false, asset: null };
+    const { next, sourceCount, changed, retained, requiresConfirmation } =
+      releaseFrom(entry, release);
+    if (!retained) return { removed: true, asset: null, sourceCount };
+    return {
+      removed: false,
+      sourceCount,
+      requiresConfirmation,
+      asset: changed ? await this.update(next) : await this.store.asset(entry),
+    };
+  }
   private async command(
     name: string,
     args: Record<string, unknown>,
     trace?: AssetImportTrace
   ): Promise<unknown> {
     switch (name) {
+      case "list_gallery_assets":
+        return galleryPage(this.store, this.host.root, args);
+      case "preview_gallery_cleanup":
+        return previewCleanup(this.store, this.host.root, args);
+      case "save_asset_generation": {
+        const entry = this.store.get(args.assetId);
+        const next = await publishGeneration(
+          this.store,
+          entry,
+          record(args.metadata)
+        );
+        return this.update(next);
+      }
+      case "set_asset_favorite":
+      case "set_gallery_discarded": {
+        const entry = structuredClone(this.store.get(args.assetId));
+        const favorite = name === "set_asset_favorite";
+        const module =
+          favorite && args.sourceModule === undefined
+            ? undefined
+            : galleryModule(args.sourceModule);
+        const source = entry.origins.find(
+          (item) => item.type === "generated" && item.sourceModule === module
+        );
+        if (module && !source)
+          throw new ToolRuntimeError(
+            "GALLERY_SOURCE_MISSING",
+            "生成来源已移除，请刷新画廊"
+          );
+        const now = new Date().toISOString();
+        if (favorite) {
+          if (args.favorite !== true) throw Error("收藏参数无效");
+          entry.favoritedAt ??= now;
+          if (source) delete source.discardedAt;
+          return {
+            asset: await this.update(entry),
+            requiresConfirmation: false,
+          };
+        }
+        if (!source || typeof args.discarded !== "boolean")
+          throw Error("弃用参数无效");
+        if (args.discarded) {
+          if (entry.favoritedAt)
+            throw new ToolRuntimeError("ASSET_FAVORITED", "请先取消收藏再弃用");
+          source.discardedAt ??= now;
+        } else delete source.discardedAt;
+        return this.update(entry);
+      }
       case "_prepare_asset_removal": {
         const id = assetId(args.assetId),
           entry = this.store.entries.get(id);
-        if (entry && args.sourceModule !== undefined) {
-          const source = text(args.sourceModule),
-            next = structuredClone(entry);
-          next.origins = next.origins.filter(
-            (origin) => origin.sourceModule !== source
-          );
-          if (next.origins.length)
+        const release = args.release as AssetRelease | undefined;
+        if (release) {
+          const result = await this.evaluateRelease(entry, release);
+          if (!result.removed)
             return {
               kind: "retained",
-              asset: await this.update(next),
+              result,
             } satisfies AssetRemovalPreparation;
         }
         if (
@@ -1001,9 +1073,7 @@ export class AssetManager {
             root: this.store.root,
             assetId: id,
             ...(entry ? { path: entry.path } : {}),
-            ...(args.sourceModule !== undefined
-              ? { sourceModule: text(args.sourceModule) }
-              : {}),
+            release,
           },
         } satisfies AssetRemovalPreparation;
       }
@@ -1013,22 +1083,18 @@ export class AssetManager {
           throw Error("资产目录已切换，请切回原目录后重试删除");
         const entry = this.store.entries.get(target.assetId);
         if (!entry)
-          return { removed: true, asset: null } satisfies AssetRemovalResult;
+          return {
+            removed: !target.release,
+            asset: null,
+          } satisfies AssetRemovalResult;
         if (target.path !== entry.path)
           throw Error("资产路径已更新，请重新确认删除");
-        if (target.sourceModule !== undefined) {
-          const next = structuredClone(entry);
-          next.origins = next.origins.filter(
-            (origin) => origin.sourceModule !== target.sourceModule
-          );
-          if (next.origins.length)
-            return {
-              removed: false,
-              asset: await this.update(next),
-            } satisfies AssetRemovalResult;
-        }
+        const result = target.release
+          ? await this.evaluateRelease(entry, target.release)
+          : { removed: true, asset: null };
+        if (!result.removed) return result;
         await this.remove(entry);
-        return { removed: true, asset: null } satisfies AssetRemovalResult;
+        return result;
       }
       case "_prepare_transcription_delete":
         return prepareResultDelete(this.store, resultDelete(args));
@@ -1138,12 +1204,13 @@ export class AssetManager {
           stats.totalSize += entry.size;
           stats.typeCounts[entry.assetType] =
             (stats.typeCounts[entry.assetType] ?? 0) + 1;
-          for (const item of entry.origins) {
-            stats.originCounts[item.type] =
-              (stats.originCounts[item.type] ?? 0) + 1;
-            stats.sourceModuleCounts[item.sourceModule] =
-              (stats.sourceModuleCounts[item.sourceModule] ?? 0) + 1;
-          }
+          for (const type of new Set(entry.origins.map((item) => item.type)))
+            stats.originCounts[type] = (stats.originCounts[type] ?? 0) + 1;
+          for (const module of new Set(
+            entry.origins.map((item) => item.sourceModule)
+          ))
+            stats.sourceModuleCounts[module] =
+              (stats.sourceModuleCounts[module] ?? 0) + 1;
         }
         return stats;
       }
@@ -1153,33 +1220,23 @@ export class AssetManager {
         if (args.sourceToAdd != null) {
           const next = structuredClone(entry),
             added = origin(args.sourceToAdd);
-          if (
-            next.origins.some(
-              (item) => item.sourceModule === added.sourceModule
-            )
-          )
-            return this.store.asset(entry);
-          next.origins.push(added);
-          return this.update(next);
+          if (mergeOrigin(next, added)) return this.update(next);
         }
         return this.store.asset(entry);
       }
       case "add_asset_source": {
         const entry = structuredClone(this.store.get(args.assetId)),
           added = origin(args.origin);
-        if (
-          entry.origins.some((item) => item.sourceModule === added.sourceModule)
-        )
-          return this.store.asset(entry);
-        entry.origins.push(added);
-        return this.update(entry);
+        return mergeOrigin(entry, added)
+          ? this.update(entry)
+          : this.store.asset(entry);
       }
       case "remove_asset_source": {
         const entry = structuredClone(this.store.get(args.assetId));
         entry.origins = entry.origins.filter(
           (item) => item.sourceModule !== text(args.sourceModule)
         );
-        if (!entry.origins.length) {
+        if (!entry.origins.length && !entry.favoritedAt) {
           await this.remove(entry);
           return { deleted: true, asset: null };
         }

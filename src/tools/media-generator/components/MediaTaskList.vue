@@ -33,11 +33,7 @@ import { join } from "@/platform/native/path";
 import { Search, Trash2 as TrashIcon, Grid, List } from "lucide-vue-next";
 import type { MediaTask, MediaTaskStatus, MediaTaskType } from "../types";
 import type { Asset } from "@/types/asset-management";
-import { isAudioOutputTaskType } from "../types";
 import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
-import { useImageViewer } from "@/composables/useImageViewer";
-import { useVideoViewer } from "@/composables/useVideoViewer";
-import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useVirtualList } from "@vueuse/core";
 import MediaTaskCard from "./MediaTaskCard.vue";
 
@@ -49,9 +45,6 @@ const { addImage: addReferenceImage } = useMediaGenReferenceInput();
 const logger = createModuleLogger("media-generator/task-list");
 const errorHandler = createModuleErrorHandler("media-generator/task-list");
 const { getAssetBasePath, getAssetUrl } = useAssetManager();
-const imageViewer = useImageViewer();
-const videoViewer = useVideoViewer();
-const audioViewer = useAudioViewer();
 
 // 资产 URL 映射缓存 (供复制和打开使用)
 const assetUrls = ref<Record<string, string>>({});
@@ -338,31 +331,6 @@ const handleCopyResult = async (task: MediaTask) => {
     customMessage.error("复制失败，请重试或下载文件");
   }
 };
-
-const handleOpenAsset = async (task: MediaTask) => {
-  const assets = task.resultAssets?.length
-    ? task.resultAssets
-    : task.resultAsset
-      ? [task.resultAsset]
-      : [];
-  if (assets.length === 0) return;
-
-  if (task.type === "image") {
-    // 多图预览：加载所有结果图 URL
-    const urls: string[] = [];
-    for (const asset of assets) {
-      const url = await getAssetUrl(asset);
-      if (url) urls.push(url);
-    }
-    if (urls.length > 0) {
-      imageViewer.show(urls, 0);
-    }
-  } else if (task.type === "video") {
-    videoViewer.previewVideo(assets[0]);
-  } else if (isAudioOutputTaskType(task.type)) {
-    audioViewer.previewAudio(assets[0]);
-  }
-};
 </script>
 
 <template>
@@ -486,7 +454,6 @@ const handleOpenAsset = async (task: MediaTask) => {
             @copy-prompt="handleCopyPrompt"
             @copy-result="handleCopyResult"
             @add-reference="handleAddResultAsReference"
-            @open="handleOpenAsset"
           />
         </div>
       </div>
@@ -505,7 +472,6 @@ const handleOpenAsset = async (task: MediaTask) => {
               @copy-prompt="handleCopyPrompt"
               @copy-result="handleCopyResult"
               @add-reference="handleAddResultAsReference"
-              @open="handleOpenAsset"
             />
           </div>
         </div>

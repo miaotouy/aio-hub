@@ -40,6 +40,9 @@ const StickerSheetDialog = defineAsyncComponent(
   () =>
     import("@/tools/media-generator/components/sticker-sheet/StickerSheetDialog.vue")
 );
+const GalleryMarks = defineAsyncComponent(
+  () => import("@/tools/media-generator/components/GalleryMarks.vue")
+);
 const ImageViewer = defineAsyncComponent(
   () => import("@/components/common/ImageViewer.vue")
 );
@@ -61,6 +64,10 @@ const ModelSelectDialog = defineAsyncComponent(
 
 // 全局图片查看器状态
 const imageViewer = useImageViewer();
+const viewedImage = computed(() => {
+  const { galleryItems, currentIndex } = imageViewer.state.value;
+  return galleryItems?.[currentIndex];
+});
 // 全局视频查看器状态
 const videoViewer = useVideoViewer();
 // 全局音频查看器状态
@@ -101,7 +108,11 @@ onMounted(() => {
     :sheet-profile="imageViewer.state.value.sheetProfile"
     @close="imageViewer.hide()"
     @change="(index) => (imageViewer.state.value.currentIndex = index)"
-  />
+  >
+    <template #actions>
+      <GalleryMarks v-if="viewedImage" v-bind="viewedImage" />
+    </template>
+  </ImageViewer>
 
   <!-- 全局模型选择弹窗 -->
   <ModelSelectDialog v-if="modelSelectDialog.isDialogVisible.value" />
@@ -114,7 +125,14 @@ onMounted(() => {
     :title="videoViewer.title.value"
     :poster="videoViewer.poster.value"
     @close="videoViewer.close"
-  />
+  >
+    <template #actions>
+      <GalleryMarks
+        v-if="videoViewer.galleryItem.value"
+        v-bind="videoViewer.galleryItem.value"
+      />
+    </template>
+  </VideoViewer>
 
   <!-- 全局音频预览器 -->
   <AudioViewer
@@ -126,8 +144,16 @@ onMounted(() => {
     :artist="audioViewer.artist.value"
     :playlist="audioViewer.playlist.value"
     :initial-index="audioViewer.initialIndex.value"
+    @change="audioViewer.selectTrack"
     @close="audioViewer.close"
-  />
+  >
+    <template #actions>
+      <GalleryMarks
+        v-if="audioViewer.galleryItem.value"
+        v-bind="audioViewer.galleryItem.value"
+      />
+    </template>
+  </AudioViewer>
 
   <!-- 全局转写编辑器 -->
   <TranscriptionDialog

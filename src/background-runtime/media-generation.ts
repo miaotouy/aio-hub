@@ -7,8 +7,6 @@ import type { MediaAssetOutput } from "../shared/runtime/media-generation";
 import { storeGeneratedMedia } from "../tools/media-generator/services/storeGeneratedMedia";
 import type { AssetManager } from "./assets/asset-manager";
 import type { ChannelTaskChatOptions } from "./channel-task-protocol";
-import { writeAtomic } from "./host/application-files";
-import { assetPath } from "./host/asset-path";
 import { llmHttpFetch } from "./host/network/node-fetch";
 
 const logger = createModuleLogger("media-generator/assets");
@@ -86,21 +84,9 @@ export function createMediaAssetImporter(
             options,
           })) as Asset,
         async writeDerived(asset, metadata) {
-          const now = new Date().toISOString();
-          const relative = `derived/media-generator/${now.slice(0, 10)}/${asset.id}.json`;
-          const target = await assetPath(
-            (await manager.run("get_asset_base_path")) as string,
-            relative
-          );
-          await writeAtomic(target, JSON.stringify(metadata, null, 2));
-          await manager.run("update_asset_derived_data", {
+          await manager.run("save_asset_generation", {
             assetId: asset.id,
-            key: "generation",
-            data: {
-              path: relative,
-              updatedAt: now,
-              provider: "media-generator",
-            },
+            metadata,
           });
         },
         logger,

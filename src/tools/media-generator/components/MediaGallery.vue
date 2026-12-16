@@ -21,14 +21,13 @@ import { save } from "@/platform/native/dialog";
 import { copyFile } from "@/platform/native/fs";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { ElMessageBox } from "element-plus";
 import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
 import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import type { MediaTask } from "../types";
 import MediaResultMoreMenu from "./MediaResultMoreMenu.vue";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
-import { computed, ref, onMounted, onUnmounted, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Search,
   Info,
@@ -41,55 +40,51 @@ import {
   RefreshCw,
 } from "lucide-vue-next";
 import { useAssetManager, type Asset } from "@/composables/useAssetManager";
-import { invokeAsset } from "@/services/backend-assets-client";
+import { galleryAssets } from "@/services/backend-assets-client";
 import { invoke } from "@/platform/native/core";
 import { openLocalSheet } from "@/composables/useStickerSheet";
-import { useImageViewer } from "@/composables/useImageViewer";
-import { useVideoViewer } from "@/composables/useVideoViewer";
-import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useGenerationInfoViewer } from "../composables/useGenerationInfoViewer";
-import type { AssetType } from "@/types/asset-management";
-import { useScrollPagination } from "@/composables/useScrollPagination";
 import { readTextFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
-import { listen, type UnlistenFn } from "@/platform/native/events";
-import { createModuleLogger } from "@/utils/logger";
 
-const logger = createModuleLogger("media-generator/gallery");
+import { useGalleryListing } from "../composables/useGalleryListing";
+import {
+  removeGallerySource,
+  sourceNames,
+  confirmGallery,
+} from "../composables/useGalleryAsset";
+import GalleryMarks from "./GalleryMarks.vue";
+import GalleryFilters from "./GalleryFilters.vue";
+
 const errorHandler = createModuleErrorHandler("media-generator/gallery");
 const store = useMediaGenStore();
 const restoreInput = useMediaGenRestoreInput();
 const { addImage } = useMediaGenReferenceInput();
-const emit = defineEmits<{ "edit-input": [] }>();
+const emit = defineEmits<{ "edit-input": []; collect: [assetId: string] }>();
 
+const { getAssetUrl, getAssetBasePath } = useAssetManager();
 const {
   assets,
-  isLoading,
-  isAppending,
-  currentPage,
-  hasMore,
+  assetUrls,
+  thumbnailUrls,
+  searchQuery,
+  filterType,
+  sourceModule,
+  view,
+  filters,
+  galleryGrid,
   totalItems,
-  loadAssetsPaginated,
-  getAssetUrl,
-  getAssetBasePath,
-  removeSourceFromAsset,
-} = useAssetManager();
-const { show: showImageViewer } = useImageViewer();
-const { previewVideo } = useVideoViewer();
-const { previewAudio } = useAudioViewer();
+  isLoading,
+  failed,
+  handleGalleryScroll,
+  refresh,
+  handlePreview,
+  rowSource,
+  rowKey,
+} = useGalleryListing();
 const { show: showInfoViewer } = useGenerationInfoViewer();
-
-const searchQuery = ref("");
-const filterType = ref<AssetType | "all">("all");
-const pageSize = ref(20);
-const galleryGrid = ref<HTMLElement>();
-
-// 资产 URL 缓存
-const assetUrls = ref<Record<string, string>>({});
-const thumbnailUrls = ref<Record<string, string>>({});
 const generationInfoCache = ref<Record<string, any>>({});
-let unlistenAssetImport: UnlistenFn | null = null;
-let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+const generationVersions = new Map<string, string>();
 
 const getInlineGenerationInfo = (asset: Asset) => {
   const metadata = asset.metadata as any;
@@ -99,32 +94,21 @@ const getInlineGenerationInfo = (asset: Asset) => {
 };
 
 const loadGenerationInfo = async (asset: Asset) => {
-  if (
-    Object.prototype.hasOwnProperty.call(generationInfoCache.value, asset.id)
-  ) {
-    return;
-  }
-
-  const inlineInfo = getInlineGenerationInfo(asset);
-  if (inlineInfo?.prompt || inlineInfo?.revisedPrompt) {
-    generationInfoCache.value[asset.id] = inlineInfo;
-    return;
-  }
-
-  const derivedPath = (asset.metadata as any)?.derived?.generation?.path;
-  if (!derivedPath) {
-    generationInfoCache.value[asset.id] = null;
-    return;
-  }
-
+  const derived = asset.metadata?.derived?.generation;
+  const version = `${derived?.path}:${derived?.updatedAt}`;
+  if (generationVersions.get(asset.id) === version) return;
+  generationVersions.set(asset.id, version);
+  delete generationInfoCache.value[asset.id];
+  if (!derived?.path) return;
   try {
     const basePath = await getAssetBasePath();
-    const fullPath = await join(basePath, derivedPath);
-    generationInfoCache.value[asset.id] = JSON.parse(
-      await readTextFile(fullPath)
-    );
+    const fullPath = await join(basePath, derived.path);
+    const info = JSON.parse(await readTextFile(fullPath));
+    if (generationVersions.get(asset.id) === version)
+      generationInfoCache.value[asset.id] = info;
   } catch {
-    generationInfoCache.value[asset.id] = null;
+    if (generationVersions.get(asset.id) === version)
+      generationVersions.delete(asset.id);
   }
 };
 
@@ -136,7 +120,15 @@ const assetTasks = computed(() => {
       : task.resultAsset
         ? [task.resultAsset]
         : [];
-    for (const asset of results) result.set(asset.id, task);
+    for (const asset of results) {
+      const prev = result.get(asset.id);
+      if (
+        !prev ||
+        (prev.completedAt ?? prev.createdAt) <
+          (task.completedAt ?? task.createdAt)
+      )
+        result.set(asset.id, task);
+    }
   }
   return result;
 });
@@ -147,9 +139,9 @@ const getGenerationInfo = (asset: Asset) => {
     generationInfoCache.value[asset.id] || getInlineGenerationInfo(asset);
   return task
     ? {
-        ...info,
         ...task.input,
         genType: task.type,
+        ...info,
       }
     : info;
 };
@@ -166,164 +158,12 @@ const getAssetPrompt = (asset: Asset) => {
   return genInfo?.prompt || genInfo?.revisedPrompt || asset.name;
 };
 
-const hydrateAssets = async (items: Asset[]) => {
-  await Promise.all(
-    items.map(async (asset) => {
-      const { id, type, thumbnailPath } = asset;
-      // 同一轮更新中写入两个地址，避免网格先请求原图再换成缩略图。
-      const [original, thumbnail] = await Promise.all([
-        getAssetUrl(asset),
-        thumbnailPath && (type === "image" || type === "video")
-          ? getAssetUrl(asset, true)
-          : "",
-      ]);
-      assetUrls.value[id] = original;
-      thumbnailUrls.value[id] = thumbnail;
-      void loadGenerationInfo(asset);
-    })
-  );
-};
-
-// 加载数据
-const loadData = async (append = false) => {
-  // 如果有搜索词，且不是追加模式，我们尝试使用专门的后端搜索
-  // 注意：目前的后端搜索不支持分页，所以我们仅在第一页且有搜索词时尝试
-  if (searchQuery.value && !append) {
-    try {
-      isLoading.value = true;
-      const searchResults = await invoke<any[]>("search_media_generator_data", {
-        query: searchQuery.value,
-        limit: 100,
-      });
-
-      // 提取所有关联的资产 ID
-      const assetIds = searchResults
-        .map((r) => r.asset_id)
-        .filter((id): id is string => !!id);
-
-      if (assetIds.length > 0) {
-        // 去重
-        const uniqueAssetIds = [...new Set(assetIds)];
-
-        // 根据 ID 获取资产对象
-        const matchedAssets: Asset[] = [];
-        for (const id of uniqueAssetIds) {
-          try {
-            const asset = await invokeAsset<Asset>("get_asset_by_id", {
-              assetId: id,
-            });
-            if (asset) {
-              // 检查类型过滤
-              if (
-                filterType.value !== "all" &&
-                asset.type !== filterType.value
-              ) {
-                continue;
-              }
-              matchedAssets.push(asset);
-            }
-          } catch (e) {
-            // 忽略找不到的资产
-          }
-        }
-
-        assets.value = matchedAssets;
-        totalItems.value = matchedAssets.length;
-        hasMore.value = false; // 搜索模式暂不支持分页
-
-        await hydrateAssets(matchedAssets);
-        return;
-      }
-    } catch (e) {
-      console.error("后端搜索失败，退回到普通搜索", e);
-    } finally {
-      isLoading.value = false;
-    }
+watch(assets, (items, previous) => {
+  const old = new Set(previous);
+  for (const asset of items) {
+    if (!old.has(asset)) void loadGenerationInfo(asset);
   }
-
-  const start = append ? assets.value.length : 0;
-  await loadAssetsPaginated(
-    {
-      page: append ? currentPage.value + 1 : 1,
-      pageSize: pageSize.value,
-      searchQuery: searchQuery.value,
-      filterType: filterType.value === "all" ? undefined : filterType.value,
-      filterOrigin: "generated",
-      filterSourceModule: "media-generator",
-      sortBy: "date",
-      sortOrder: "desc",
-    },
-    append
-  );
-
-  await hydrateAssets(assets.value.slice(start));
-};
-
-const scheduleRefreshAfterImport = () => {
-  if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => {
-    refreshTimer = undefined;
-    void loadData();
-  }, 200);
-};
-
-// 初始加载并同步其他组件导入的资产
-onMounted(async () => {
-  try {
-    unlistenAssetImport = await listen<Asset>(
-      "asset-imported",
-      scheduleRefreshAfterImport
-    );
-  } catch (error) {
-    logger.warn("订阅资产导入事件失败", error);
-  }
-
-  await loadData();
 });
-
-onUnmounted(() => {
-  unlistenAssetImport?.();
-  if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-});
-
-// 监听搜索和筛选
-watch([searchQuery, filterType], () => {
-  loadData();
-});
-
-// 无限滚动
-const handleGalleryScroll = useScrollPagination({
-  canLoadMore: () => hasMore.value && !isLoading.value && !isAppending.value,
-  loadMore: async () => {
-    await loadData(true);
-  },
-  // 提前约两行请求下一页，给卡片挂载和图片解码留出时间。
-  distance: 540,
-  fillViewport: {
-    element: galleryGrid,
-    itemCount: () => assets.value.length,
-    onError: (error) => logger.warn("补充画廊结果失败", error),
-  },
-});
-
-const handlePreview = (asset: Asset) => {
-  const url = assetUrls.value[asset.id];
-  if (!url) return;
-
-  if (asset.type === "image") {
-    const images = assets.value.filter(
-      (item) => item.type === "image" && assetUrls.value[item.id]
-    );
-    showImageViewer(
-      images.map((item) => assetUrls.value[item.id]),
-      images.findIndex((item) => item.id === asset.id)
-    );
-  } else if (asset.type === "video") {
-    previewVideo(asset);
-  } else if (asset.type === "audio") {
-    previewAudio(asset);
-  }
-};
 
 const handleViewInfo = (asset: Asset) => {
   // 从资产元数据中提取生成信息
@@ -436,41 +276,50 @@ const handleRegenerate = (asset: Asset) => {
   customMessage.success("已恢复生成参数，可编辑后生成");
 };
 
-const handleRemove = async (asset: Asset) => {
+const cleaning = ref(false);
+async function cleanup() {
+  if (cleaning.value || isLoading.value || view.value !== "discarded") return;
+  cleaning.value = true;
   try {
-    await ElMessageBox.confirm(
-      "移除后，文件会在没有其他引用时一并删除。",
-      "从画廊移除？",
-      {
-        confirmButtonText: "移除",
-        cancelButtonText: "取消",
-        type: "warning",
-        lockScroll: false,
-      }
+    const scope = filters.value;
+    const preview = await galleryAssets.previewCleanup(scope);
+    if (filters.value !== scope || view.value !== "discarded") return;
+    if (!preview.sourceCount) {
+      customMessage.info("当前筛选下没有可清理的来源");
+      await refresh();
+      return;
+    }
+    const accepted = await confirmGallery(
+      `将从当前筛选的所有结果中移除 ${preview.sourceCount} 个生成来源，删除 ${preview.fileCount} 个文件。已恢复或已收藏的作品会跳过。`,
+      "清理弃用作品？",
+      "确认清理"
     );
-  } catch {
-    return;
+    if (!accepted) return;
+    const result = await galleryAssets.commitCleanup(preview.targets);
+    customMessage.success(
+      `已移除 ${result.sourceCount} 个生成来源，删除 ${result.fileCount} 个文件`
+    );
+    await refresh();
+  } catch (error) {
+    errorHandler.error(error, "清理失败，请刷新后重试");
+  } finally {
+    cleaning.value = false;
   }
-  await removeSourceFromAsset(asset.id, "media-generator");
-  await loadData();
-};
-
-const handleRefresh = () => {
-  loadData();
-};
+}
 </script>
 
 <template>
   <div class="media-gallery">
     <!-- 工具栏 -->
     <div class="gallery-toolbar">
+      <GalleryFilters v-model:view="view" v-model:source="sourceModule" />
       <div class="search-box">
         <el-input
           v-model="searchQuery"
-          placeholder="搜索提示词、模型..."
+          placeholder="搜索文件名、提示词、模型"
           clearable
           :prefix-icon="Search"
-          @keyup.enter="handleRefresh"
+          @keyup.enter="refresh"
         />
       </div>
 
@@ -482,17 +331,27 @@ const handleRefresh = () => {
           <el-radio-button value="audio">音频</el-radio-button>
         </el-radio-group>
 
-        <el-button @click="openLocalSheet()">切分拼图</el-button>
+        <el-button
+          v-if="view === 'discarded'"
+          :disabled="!totalItems || isLoading || failed"
+          aria-label="清理弃用"
+          :loading="cleaning"
+          type="danger"
+          plain
+          @click="cleanup"
+          >清理弃用</el-button
+        >
+        <el-button v-else @click="openLocalSheet()">切分拼图</el-button>
         <div class="stats">
           <el-tag type="info" effect="plain">
-            共 {{ totalItems }} 个结果
+            共 {{ totalItems }} {{ view === "discarded" ? "个来源" : "个结果" }}
           </el-tag>
           <el-button
             :icon="RefreshCw"
             circle
             size="small"
             aria-label="刷新画廊"
-            @click="handleRefresh"
+            @click="refresh"
             :loading="isLoading"
           />
         </div>
@@ -506,7 +365,7 @@ const handleRefresh = () => {
       class="gallery-grid"
       @scroll.passive="handleGalleryScroll"
     >
-      <div v-for="asset in assets" :key="asset.id" class="gallery-item">
+      <div v-for="asset in assets" :key="rowKey(asset)" class="gallery-item">
         <!-- 预览图 -->
         <div class="item-preview">
           <button
@@ -552,6 +411,19 @@ const handleRefresh = () => {
             </div>
           </template>
 
+          <div class="selection-bar">
+            <GalleryMarks
+              :asset-id="asset.id"
+              :current="asset"
+              :source="rowSource(asset)"
+              :matched-sources="asset.matchedSources"
+            />
+            <span v-if="asset.matchedSources.length" class="origin-label">{{
+              asset.matchedSources
+                .map((source) => sourceNames[source])
+                .join(" · ")
+            }}</span>
+          </div>
           <!-- 悬浮层 -->
           <div class="item-overlay">
             <div class="overlay-top">
@@ -635,6 +507,8 @@ const handleRefresh = () => {
             </el-tooltip>
             <MediaResultMoreMenu
               :assets="[asset]"
+              :allow-collect="asset.type === 'image'"
+              @collect="emit('collect', asset.id)"
               :prompt="
                 getGenerationInfo(asset)?.prompt ||
                 getGenerationInfo(asset)?.revisedPrompt ||
@@ -644,37 +518,69 @@ const handleRefresh = () => {
               @download="handleDownload(asset)"
               @open-directory="handleOpenDirectory(asset)"
             />
-            <el-tooltip content="从画廊移除" placement="top" :show-after="500">
+            <el-button
+              v-if="asset.matchedSources.length === 1"
+              :icon="Trash2"
+              circle
+              size="small"
+              type="danger"
+              plain
+              aria-label="从画廊移除"
+              :title="`移除 · ${sourceNames[asset.matchedSources[0]]}`"
+              @click="removeGallerySource(asset.id, asset.matchedSources[0])"
+            />
+            <el-dropdown
+              v-else-if="asset.matchedSources.length > 1"
+              trigger="click"
+              :persistent="false"
+            >
               <el-button
                 :icon="Trash2"
                 circle
                 size="small"
                 type="danger"
                 plain
-                aria-label="从画廊移除"
-                @click="handleRemove(asset)"
+                aria-label="选择要移除的生成来源"
+                title="选择要移除的生成来源"
               />
-            </el-tooltip>
+              <template #dropdown
+                ><el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="source in asset.matchedSources"
+                    :key="source"
+                    @click="removeGallerySource(asset.id, source)"
+                    >移除 · {{ sourceNames[source] }}</el-dropdown-item
+                  >
+                </el-dropdown-menu></template
+              >
+            </el-dropdown>
           </div>
         </div>
       </div>
 
       <!-- 加载中状态 -->
-      <div v-if="isLoading || isAppending" class="loading-indicator">
+      <div v-if="isLoading" class="loading-indicator">
         <el-icon class="is-loading"><RefreshCw /></el-icon>
         <span>加载中...</span>
       </div>
     </div>
 
-    <!-- 空状态 -->
-    <div v-else-if="!isLoading" class="empty-state">
+    <div v-else class="empty-state">
       <el-empty
-        :description="searchQuery ? '未找到匹配的结果' : '暂无生成结果'"
-      >
-        <template v-if="!searchQuery" #extra>
-          <p>去工作台创作一些作品吧！</p>
-        </template>
-      </el-empty>
+        :description="
+          isLoading
+            ? '加载中…'
+            : failed
+              ? '加载失败，请刷新重试'
+              : searchQuery
+                ? '未找到匹配的结果'
+                : view === 'favorites'
+                  ? '暂无收藏'
+                  : view === 'discarded'
+                    ? '暂无弃用作品'
+                    : '暂无生成结果'
+        "
+      />
     </div>
   </div>
 </template>
@@ -695,7 +601,7 @@ const handleRefresh = () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 20px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -826,6 +732,31 @@ const handleRefresh = () => {
   backdrop-filter: blur(var(--ui-blur));
 }
 
+.selection-bar {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.selection-bar > :first-child {
+  pointer-events: auto;
+}
+.origin-label {
+  font-size: 11px;
+  color: var(--text-color);
+  background: var(--floating-card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 5px;
+  padding: 4px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .item-overlay {
   position: absolute;
   z-index: 2;
@@ -849,7 +780,32 @@ const handleRefresh = () => {
 }
 
 .gallery-item:hover .item-overlay,
-.gallery-item:focus-within .item-overlay {
+.gallery-item:focus-within .selection-bar {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.selection-bar > :first-child {
+  pointer-events: auto;
+}
+.origin-label {
+  font-size: 11px;
+  color: var(--text-color);
+  background: var(--floating-card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 5px;
+  padding: 4px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-overlay {
   opacity: 1;
 }
 

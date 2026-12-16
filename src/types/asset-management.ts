@@ -39,6 +39,9 @@ export interface AssetOrigin {
   source: string;
   /** 来源模块 (e.g., 'llm-chat', 'smart-ocr') */
   sourceModule: string;
+  /** 此来源最近一次生成、弃用的 ISO 时间。 */
+  generatedAt?: string;
+  discardedAt?: string;
 }
 
 /**
@@ -201,6 +204,8 @@ export interface Asset {
    * 文件被添加到系统时的 ISO 8601 时间戳
    */
   createdAt: string;
+  /** 全局收藏时间；即使所有来源已解除，收藏仍保留文件。 */
+  favoritedAt?: string;
 
   /**
    * 资产的来源信息列表（支持多个来源）
@@ -388,6 +393,44 @@ export interface PaginatedAssetsResponse {
   totalPages: number;
   hasMore: boolean;
   page: number;
+}
+
+export type GalleryModule = "media-generator" | "comfyui";
+export type GalleryView = "active" | "favorites" | "discarded";
+export interface GalleryFilters {
+  sourceModule?: GalleryModule | "all";
+  filterType?: AssetType | "all";
+  searchQuery?: string;
+}
+export interface GalleryQuery extends GalleryFilters {
+  page: number;
+  pageSize: number;
+  view?: GalleryView;
+}
+export interface GalleryAsset extends Asset {
+  /** 弃用页每行一个来源，仅靠收藏保留时为空。 */
+  matchedSources: GalleryModule[];
+}
+export interface GalleryPage extends PaginatedAssetsResponse {
+  items: GalleryAsset[];
+}
+export interface GalleryCleanupTarget {
+  assetId: string;
+  sourceModule: GalleryModule;
+  discardedAt: string;
+  /** 预览时该资产是否计入待删除文件。 */
+  deleteFile: boolean;
+}
+export interface GalleryCleanupResult {
+  sourceCount: number;
+  fileCount: number;
+}
+export interface GalleryCleanupPreview extends GalleryCleanupResult {
+  targets: GalleryCleanupTarget[];
+}
+export interface GalleryFavoriteResult {
+  asset: Asset | null;
+  requiresConfirmation: boolean;
 }
 
 export interface AssetStats {

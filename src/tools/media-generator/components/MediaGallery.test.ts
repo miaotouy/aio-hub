@@ -3,13 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, shallowMount, type VueWrapper } from "@vue/test-utils";
 import { ref } from "vue";
 import ElementPlus, { ElMessageBox } from "element-plus";
-import type { Asset } from "@/types/asset-management";
+import type {
+  Asset,
+  GalleryAsset,
+  GalleryQuery,
+} from "@/types/asset-management";
+import GalleryMarks from "./GalleryMarks.vue";
 import MediaGallery from "./MediaGallery.vue";
 
 const mocks = vi.hoisted(() => ({
   resize: () => {},
-  search: vi.fn(),
-  getAsset: vi.fn(),
+  list: vi.fn(),
+  removeSource: vi.fn(),
+  previewCleanup: vi.fn(),
+  commitCleanup: vi.fn(),
+  setFavorite: vi.fn(),
+  setDiscarded: vi.fn(),
   showImage: vi.fn(),
   writeText: vi.fn(),
   writeImage: vi.fn(),
@@ -63,9 +72,9 @@ vi.mock("@/composables/useAssetManager", () => ({
   useAssetManager: () => manager,
 }));
 vi.mock("@/services/backend-assets-client", () => ({
-  invokeAsset: mocks.getAsset,
+  galleryAssets: mocks,
 }));
-vi.mock("@/platform/native/core", () => ({ invoke: mocks.search }));
+vi.mock("@/platform/native/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/platform/native/events", () => ({ listen: async () => () => {} }));
 vi.mock("@/components/common/WallpaperAssetMenu.vue", () => ({ default: {} }));
 vi.mock("@/composables/useImageViewer", () => ({
@@ -89,21 +98,18 @@ const makeAsset = (id: number) =>
     path: `images/${id}.png`,
     thumbnailPath: id === 0 ? undefined : `thumbs/${id}.jpg`,
     metadata: {},
-  }) as Asset;
+    origins: [
+      { sourceModule: "media-generator", type: "generated", source: "" },
+    ],
+    matchedSources: ["media-generator"],
+  }) as GalleryAsset;
 let viewportHeight = 1000;
 let resultCount = 65;
 const manager = {
-  assets: ref<Asset[]>([]),
-  isLoading: ref(false),
-  isAppending: ref(false),
-  currentPage: ref(1),
-  hasMore: ref(false),
-  totalItems: ref(0),
-  loadAssetsPaginated: vi.fn(),
+  assets: ref<GalleryAsset[]>([]),
   getAssetUrl: async (asset: Asset, thumbnail = false) =>
     (thumbnail && asset.thumbnailPath) || `${asset.id}.png`,
   getAssetBasePath: vi.fn(),
-  removeSourceFromAsset: vi.fn(),
 };
 let wrapper: VueWrapper | undefined;
 
@@ -116,28 +122,20 @@ beforeEach(() => {
   viewportHeight = 1000;
   resultCount = 65;
   manager.assets.value = [];
-  manager.currentPage.value = 1;
-  manager.hasMore.value = false;
-  manager.totalItems.value = 0;
-  manager.isLoading.value = false;
-  manager.isAppending.value = false;
-  manager.loadAssetsPaginated.mockImplementation(
-    async ({ page, pageSize }, append) => {
-      const loading = append ? manager.isAppending : manager.isLoading;
-      loading.value = true;
-      await Promise.resolve();
-      const items = Array.from({ length: resultCount }, (_, index) =>
-        makeAsset(index)
-      ).slice((page - 1) * pageSize, page * pageSize);
-      manager.assets.value = append
-        ? [...manager.assets.value, ...items]
-        : items;
-      manager.currentPage.value = page;
-      manager.hasMore.value = page * pageSize < resultCount;
-      manager.totalItems.value = resultCount;
-      loading.value = false;
-    }
-  );
+  mocks.list.mockImplementation(async ({ page, pageSize }: GalleryQuery) => {
+    const items = Array.from({ length: resultCount }, (_, index) =>
+      makeAsset(index)
+    ).slice((page - 1) * pageSize, page * pageSize);
+    manager.assets.value =
+      page === 1 ? items : [...manager.assets.value, ...items];
+    return {
+      items,
+      page,
+      totalItems: resultCount,
+      hasMore: page * pageSize < resultCount,
+      totalPages: Math.ceil(resultCount / pageSize),
+    };
+  });
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
     function (this: HTMLElement) {
       return this.classList.contains("gallery-grid") ? viewportHeight : 0;
@@ -163,7 +161,16 @@ afterEach(() => {
 
 async function openGallery() {
   wrapper = shallowMount(MediaGallery, {
-    global: { plugins: [ElementPlus], renderStubDefaultSlot: true },
+    global: {
+      plugins: [ElementPlus],
+      renderStubDefaultSlot: true,
+      stubs: {
+        ElDropdown: {
+          name: "ElDropdown",
+          template: '<div><slot name="dropdown" /></div>',
+        },
+      },
+    },
   });
   await flushPromises();
   return wrapper;
@@ -174,16 +181,15 @@ describe("media gallery pagination", () => {
     const gallery = await openGallery();
     expect(gallery.findAll(".gallery-item")).toHaveLength(40);
     expect(gallery.get(".stats").text()).toContain("65");
-    expect(manager.loadAssetsPaginated).toHaveBeenCalledTimes(2);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
     const grid = gallery.get(".gallery-grid");
     // There is still more than a row left before the bottom.
     grid.element.scrollTop = 250;
     await grid.trigger("scroll");
     await flushPromises();
     expect(gallery.findAll(".gallery-item")).toHaveLength(60);
-    expect(manager.loadAssetsPaginated).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 3 }),
-      true
+    expect(mocks.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 3 })
     );
   });
 
@@ -191,7 +197,7 @@ describe("media gallery pagination", () => {
     viewportHeight = 0;
     const gallery = await openGallery();
     expect(gallery.findAll(".gallery-item")).toHaveLength(20);
-    expect(manager.loadAssetsPaginated).toHaveBeenCalledTimes(1);
+    expect(mocks.list).toHaveBeenCalledTimes(1);
     viewportHeight = 1000;
     mocks.resize();
     await flushPromises();
@@ -200,23 +206,37 @@ describe("media gallery pagination", () => {
     mocks.resize();
     await flushPromises();
     expect(gallery.findAll(".gallery-item")).toHaveLength(65);
-    expect(manager.loadAssetsPaginated).toHaveBeenCalledTimes(4);
+    expect(mocks.list).toHaveBeenCalledTimes(4);
   });
 
-  it("updates the count when switching between search and the paginated gallery", async () => {
+  it("keeps source, view and keyword on subsequent search pages and resets when cleared", async () => {
+    resultCount = 1;
     const gallery = await openGallery();
-    mocks.search.mockResolvedValue([{ asset_id: "100" }]);
-    mocks.getAsset.mockResolvedValue(makeAsset(100));
+    const filters = gallery.getComponent({ name: "GalleryFilters" });
+    filters.vm.$emit("update:view", "favorites");
+    filters.vm.$emit("update:source", "comfyui");
     gallery
       .getComponent({ name: "ElInput" })
-      .vm.$emit("update:modelValue", "example");
+      .vm.$emit("update:modelValue", "rain");
+    resultCount = 26;
+    viewportHeight = 1200;
     await flushPromises();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(1);
-    expect(manager.totalItems.value).toBe(1);
+    expect(mocks.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        view: "favorites",
+        sourceModule: "comfyui",
+        searchQuery: "rain",
+        page: 2,
+      })
+    );
+    expect(gallery.findAll(".gallery-item")).toHaveLength(26);
+    expect(gallery.get(".stats").text()).toContain("26");
+    viewportHeight = 1000;
+    resultCount = 2;
     gallery.getComponent({ name: "ElInput" }).vm.$emit("update:modelValue", "");
     await flushPromises();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(40);
-    expect(manager.totalItems.value).toBe(65);
+    expect(gallery.findAll(".gallery-item")).toHaveLength(2);
+    expect(gallery.get(".stats").text()).toContain("2");
   });
 });
 
@@ -230,9 +250,12 @@ describe("media gallery operations", () => {
     await cards[2].get("img").trigger("error");
     expect(cards[2].get("img").attributes("src")).toBe("2.png");
     await cards[1].get(".preview-trigger").trigger("click");
+    cards[1].getComponent({ name: "MediaResultMoreMenu" }).vm.$emit("collect");
+    expect(gallery.emitted("collect")).toEqual([["1"]]);
     expect(mocks.showImage).toHaveBeenCalledWith(
       ["0.png", "1.png", "2.png"],
-      1
+      1,
+      { galleryItems: [{ assetId: "0" }, { assetId: "1" }, { assetId: "2" }] }
     );
     mocks.showImage.mockClear();
     await cards[1].getComponent('[aria-label="复制结果"]').trigger("click");
@@ -307,22 +330,103 @@ describe("media gallery operations", () => {
       "export/image.png"
     );
   });
-  it("removes the gallery source only after confirmation and refreshes shared assets", async () => {
-    resultCount = 1;
+  it("shares favorites across views and requires confirmation before releasing the last copy", async () => {
+    const asset = makeAsset(14);
+    wrapper = shallowMount(GalleryMarks, {
+      props: { assetId: asset.id, current: asset },
+    });
+    const viewer = shallowMount(GalleryMarks, {
+      props: { assetId: asset.id, source: "media-generator" },
+    });
+    const favorite = { ...asset, origins: [], favoritedAt: "2026-12-16" };
+    try {
+      mocks.setFavorite.mockResolvedValueOnce({
+        asset: favorite,
+        requiresConfirmation: false,
+      });
+      await wrapper.get("button[aria-pressed]").trigger("click");
+      await flushPromises();
+      expect(mocks.setFavorite).toHaveBeenCalledWith(asset.id, true, undefined);
+      expect(
+        viewer.get("button[aria-pressed]").attributes("aria-pressed")
+      ).toBe("true");
+      mocks.setFavorite.mockResolvedValue({
+        asset: favorite,
+        requiresConfirmation: true,
+      });
+      mocks.confirm.mockRejectedValueOnce("cancel");
+      await viewer.get("button[aria-pressed]").trigger("click");
+      await flushPromises();
+      expect(mocks.setFavorite).toHaveBeenCalledTimes(2);
+      mocks.confirm.mockResolvedValueOnce("confirm");
+      mocks.setFavorite
+        .mockResolvedValueOnce({ asset: favorite, requiresConfirmation: true })
+        .mockResolvedValueOnce({ asset: null, requiresConfirmation: false });
+      await viewer.get("button[aria-pressed]").trigger("click");
+      await flushPromises();
+      expect(mocks.setFavorite).toHaveBeenLastCalledWith(
+        asset.id,
+        false,
+        undefined,
+        true
+      );
+      expect(wrapper.find("button").exists()).toBe(false);
+    } finally {
+      viewer.unmount();
+    }
+  });
+  it("removes only the chosen generated source after confirmation", async () => {
+    const asset = {
+      ...makeAsset(7),
+      matchedSources: ["media-generator", "comfyui"],
+    };
+    mocks.list.mockResolvedValueOnce({
+      items: [asset],
+      totalItems: 1,
+      hasMore: false,
+      page: 1,
+    });
     const gallery = await openGallery();
-    const remove = gallery.getComponent('[aria-label="从画廊移除"]');
+    const remove = gallery.findAllComponents({ name: "ElDropdownItem" })[1];
     mocks.confirm.mockRejectedValueOnce("cancel");
     await remove.trigger("click");
     await flushPromises();
-    expect(manager.removeSourceFromAsset).not.toHaveBeenCalled();
+    expect(mocks.removeSource).not.toHaveBeenCalled();
     mocks.confirm.mockResolvedValueOnce("confirm");
-    const loads = manager.loadAssetsPaginated.mock.calls.length;
+    mocks.removeSource.mockResolvedValueOnce(makeAsset(7));
     await remove.trigger("click");
     await flushPromises();
-    expect(manager.removeSourceFromAsset).toHaveBeenCalledExactlyOnceWith(
-      "0",
-      "media-generator"
-    );
-    expect(manager.loadAssetsPaginated.mock.calls.length).toBe(loads + 1);
+    expect(mocks.removeSource).toHaveBeenCalledExactlyOnceWith("7", "comfyui");
+  });
+  it("previews the entire filtered discard list and only commits the confirmed targets", async () => {
+    resultCount = 1;
+    const gallery = await openGallery();
+    const filters = gallery.getComponent({ name: "GalleryFilters" });
+    filters.vm.$emit("update:view", "discarded");
+    filters.vm.$emit("update:source", "comfyui");
+    await flushPromises();
+    const targets = [
+      { assetId: "55", sourceModule: "comfyui", discardedAt: "2026-12-15" },
+    ];
+    mocks.previewCleanup.mockResolvedValue({
+      sourceCount: 1,
+      fileCount: 0,
+      targets,
+    });
+    mocks.commitCleanup.mockResolvedValueOnce({ sourceCount: 1, fileCount: 0 });
+    const cleanup = gallery.getComponent('[aria-label="清理弃用"]');
+    mocks.confirm.mockRejectedValueOnce("cancel");
+    await cleanup.trigger("click");
+    await flushPromises();
+    expect(mocks.commitCleanup).not.toHaveBeenCalled();
+    mocks.confirm.mockResolvedValueOnce("confirm");
+    await cleanup.trigger("click");
+    await flushPromises();
+    expect(mocks.previewCleanup).toHaveBeenCalledWith({
+      sourceModule: "comfyui",
+      filterType: "all",
+      searchQuery: "",
+    });
+    expect(mocks.commitCleanup).toHaveBeenCalledExactlyOnceWith(targets);
   });
 });

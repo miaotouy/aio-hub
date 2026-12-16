@@ -15,23 +15,28 @@
 import { reactive, toRefs } from "vue";
 import { isLocalAssetUrl } from "@/platform/modules/assets";
 import { assetManagerEngine } from "@/composables/useAssetManager";
+import type { GalleryTarget } from "@/tools/media-generator/composables/useGalleryAsset";
 import type { Asset } from "@/types/asset-management";
 
 import type { AudioItem } from "@/components/common/AudioPlayer.vue";
 
+type ViewerTrack = AudioItem & { galleryItem?: GalleryTarget };
+
 interface AudioViewerState {
   visible: boolean;
+  galleryItem: GalleryTarget | undefined;
   src: string;
   title: string;
   poster: string;
   artist: string;
-  playlist: AudioItem[];
+  playlist: ViewerTrack[];
   initialIndex: number;
 }
 
 // 全局单例状态
 const state = reactive<AudioViewerState>({
   visible: false,
+  galleryItem: undefined,
   src: "",
   title: "",
   poster: "",
@@ -51,7 +56,12 @@ export function useAudioViewer() {
    */
   const previewAudio = async (
     source: string | Asset,
-    options: { title?: string; poster?: string; artist?: string } = {}
+    options: {
+      galleryItem?: GalleryTarget;
+      title?: string;
+      poster?: string;
+      artist?: string;
+    } = {}
   ) => {
     const item = await resolveAudioItem(source, options);
     if (!item) return;
@@ -63,6 +73,7 @@ export function useAudioViewer() {
     state.artist = item.artist || "";
     state.playlist = [item];
     state.initialIndex = 0;
+    state.galleryItem = options.galleryItem;
     state.visible = true;
   };
 
@@ -76,7 +87,7 @@ export function useAudioViewer() {
     initialIndex = 0
   ) => {
     try {
-      const resolvedItems: AudioItem[] = [];
+      const resolvedItems: ViewerTrack[] = [];
       for (const item of items) {
         if (typeof item === "object" && "src" in item && !("id" in item)) {
           // 已经是 AudioItem
@@ -84,7 +95,16 @@ export function useAudioViewer() {
         } else {
           // 可能是 string 或 Asset
           const resolved = await resolveAudioItem(item as string | Asset);
-          if (resolved) resolvedItems.push(resolved);
+          if (resolved)
+            resolvedItems.push({
+              ...resolved,
+              galleryItem:
+                typeof item === "object" &&
+                "id" in item &&
+                typeof item.id === "string"
+                  ? { assetId: item.id }
+                  : undefined,
+            });
         }
       }
 
@@ -97,6 +117,7 @@ export function useAudioViewer() {
       state.artist = current.artist || "";
       state.playlist = resolvedItems;
       state.initialIndex = initialIndex;
+      state.galleryItem = current.galleryItem;
       state.visible = true;
     } catch (error) {
       console.error("无法预览音频列表:", error);
@@ -168,6 +189,9 @@ export function useAudioViewer() {
     ...toRefs(state),
     previewAudio,
     previewPlaylist,
+    selectTrack(index: number) {
+      state.galleryItem = state.playlist[index]?.galleryItem;
+    },
     close,
   };
 }

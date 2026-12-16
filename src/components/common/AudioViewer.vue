@@ -24,6 +24,7 @@
     content-class="audio-viewer-content"
     @close="emit('close')"
   >
+    <slot name="actions" />
     <div class="player-wrapper">
       <AudioPlayer
         v-if="visible"
@@ -35,6 +36,7 @@
         :artist="artist"
         :playlist="playlist"
         :initial-index="initialIndex"
+        @change="(index) => emit('change', index)"
       />
     </div>
   </BaseDialog>
@@ -57,6 +59,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "update:visible", value: boolean): void;
+  (e: "change", index: number): void;
   (e: "close"): void;
 }>();
 

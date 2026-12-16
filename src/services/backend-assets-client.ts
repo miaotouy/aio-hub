@@ -13,7 +13,18 @@ import type { ToolArguments } from "@/shared/runtime/tools";
 import { backgroundJsRuntimeBridge } from "./background-js-runtime-bridge";
 import { createModuleLogger } from "@/utils/logger";
 import { convertArrayBufferToBase64 } from "@/utils/base64";
-import type { Asset, AssetImportResult } from "@/types/asset-management";
+import type {
+  Asset,
+  AssetImportResult,
+  GalleryModule,
+  GalleryFilters,
+  GalleryQuery,
+  GalleryPage,
+  GalleryCleanupPreview,
+  GalleryCleanupTarget,
+  GalleryCleanupResult,
+  GalleryFavoriteResult,
+} from "@/types/asset-management";
 const logger = createModuleLogger("AssetImport");
 const COMPACT_BYTES_MIN = 64 * 1024;
 function isByteArray(value: unknown): value is number[] {
@@ -26,6 +37,46 @@ const client = createBackendToolsClient({
   call: (method, payload) =>
     backgroundJsRuntimeBridge.call(method, payload, 120000),
 });
+
+export const galleryAssets = {
+  saveGeneration: (assetId: string, metadata: object) =>
+    invokeAsset<Asset>("save_asset_generation", { assetId, metadata }),
+  list: (query: GalleryQuery) =>
+    invokeAsset<GalleryPage>("list_gallery_assets", { ...query }),
+  setFavorite: (
+    assetId: string,
+    favorite: boolean,
+    sourceModule?: GalleryModule,
+    confirmDelete = false
+  ) =>
+    invokeAsset<GalleryFavoriteResult>("set_asset_favorite", {
+      assetId,
+      favorite,
+      sourceModule,
+      confirmDelete,
+    }),
+  setDiscarded: (
+    assetId: string,
+    sourceModule: GalleryModule,
+    discarded: boolean
+  ) =>
+    invokeAsset<Asset>("set_gallery_discarded", {
+      assetId,
+      sourceModule,
+      discarded,
+    }),
+  removeSource: (assetId: string, sourceModule: GalleryModule) =>
+    invokeAsset<Asset | null>("remove_gallery_source", {
+      assetId,
+      sourceModule,
+    }),
+  previewCleanup: (filters: GalleryFilters = {}) =>
+    invokeAsset<GalleryCleanupPreview>("preview_gallery_cleanup", {
+      ...filters,
+    }),
+  commitCleanup: (targets: readonly GalleryCleanupTarget[]) =>
+    invokeAsset<GalleryCleanupResult>("commit_gallery_cleanup", { targets }),
+};
 /** Detaching an observer leaves accepted writes owned by the backend. */
 export async function invokeAsset<T = unknown>(
   command: AssetCommand,

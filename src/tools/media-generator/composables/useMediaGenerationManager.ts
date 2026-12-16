@@ -13,11 +13,10 @@
 // limitations under the License.
 
 import { getMessageText } from "../../../shared/chat/content";
-import { invokeAsset } from "@/services/backend-assets-client";
+import { galleryAssets } from "@/services/backend-assets-client";
 import { computed, ref } from "vue";
 import { v4 as uuidv4 } from "uuid";
 import { findLastIndex } from "lodash-es";
-import { writeTextFile, mkdir } from "@/platform/native/fs";
 import { fetch as tauriFetch } from "@/platform/native/http";
 import { getHostCapability } from "@/platform/core/capabilities";
 import {
@@ -138,8 +137,7 @@ export function useMediaGenerationManager() {
   const taskManager = useMediaTaskManager();
   const userProfileStore = useUserProfileStore();
   const { sendRequest } = useLlmRequest();
-  const { importAssetFromBytes, getAssetBasePath, getAssetBinary } =
-    useAssetManager();
+  const { importAssetFromBytes, getAssetBinary } = useAssetManager();
   const { profiles: allProfiles } = useLlmProfiles();
   const {
     getModelParamRules,
@@ -965,33 +963,10 @@ export function useMediaGenerationManager() {
     await executeGeneration(task, contextMessages, config);
   };
 
-  /**
-   * 处理响应中的资产并导入系统
-   */
-  /**
-   * 持久化资产衍生数据
-   */
+  // 回退路径也交由资产目录在覆盖前合并历次提示词。
   async function persistDerivedData(asset: Asset, metadata: object) {
     try {
-      const basePath = await getAssetBasePath();
-      const dateStr = new Date().toISOString().split("T")[0];
-      const derivedRelPath = `derived/media-generator/${dateStr}/${asset.id}.json`;
-
-      const fullPath = `${basePath}/${derivedRelPath}`.replace(/\\/g, "/");
-      const dirPath = fullPath.substring(0, fullPath.lastIndexOf("/"));
-
-      await mkdir(dirPath, { recursive: true });
-      await writeTextFile(fullPath, JSON.stringify(metadata, null, 2));
-
-      await invokeAsset("update_asset_derived_data", {
-        assetId: asset.id,
-        key: "generation",
-        data: {
-          path: derivedRelPath,
-          updatedAt: new Date().toISOString(),
-          provider: "media-generator",
-        },
-      });
+      await galleryAssets.saveGeneration(asset.id, metadata);
     } catch (e) {
       logger.warn("持久化衍生数据失败", e);
     }

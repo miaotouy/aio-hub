@@ -3,6 +3,7 @@
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
+  BookmarkPlus,
   Download,
   FolderOpen,
   MessageSquare,
@@ -16,12 +17,14 @@ import type { Asset } from "@/types/asset-management";
 const props = withDefaults(
   defineProps<{
     assets: Asset[];
+    allowCollect?: boolean;
     prompt?: string;
     references?: Asset[];
   }>(),
   { prompt: "", references: () => [] }
 );
 const emit = defineEmits<{
+  collect: [];
   download: [];
   "open-directory": [];
 }>();
@@ -71,6 +74,10 @@ async function sendToChat() {
   }
 }
 
+function collect() {
+  menu.value?.handleClose();
+  emit("collect");
+}
 function runFileAction(action: "download" | "open-directory") {
   menu.value?.handleClose();
   if (action === "download") emit("download");
@@ -116,6 +123,12 @@ function runFileAction(action: "download" | "open-directory") {
             附带参考素材
           </el-checkbox>
         </li>
+        <el-dropdown-item
+          v-if="allowCollect"
+          :icon="BookmarkPlus"
+          @click="collect"
+          >收进角色库</el-dropdown-item
+        >
         <el-dropdown-item
           divided
           :icon="Download"

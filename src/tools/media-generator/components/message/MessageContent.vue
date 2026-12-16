@@ -34,6 +34,8 @@ import { isAudioOutputTaskType } from "../../types";
 import type { Asset } from "@/types/asset-management";
 import { useMediaGenStore } from "../../stores/mediaGenStore";
 import { assetManagerEngine } from "@/composables/useAssetManager";
+import GalleryMarks from "../GalleryMarks.vue";
+import { useGalleryPreview } from "../../composables/useGalleryPreview";
 import { useImageViewer } from "@/composables/useImageViewer";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
 import { useAttachmentManager } from "../../composables/useAttachmentManager";
@@ -67,6 +69,7 @@ const emit = defineEmits<{
 const store = useMediaGenStore();
 const { getAssetUrl } = assetManagerEngine;
 const imageViewer = useImageViewer();
+const { showResults } = useGalleryPreview();
 const attachmentManager = useAttachmentManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();
 const logger = createModuleLogger("media-generator/message-content");
@@ -465,14 +468,19 @@ const generationMetaForRenderer = computed(() => {
           <div v-if="resultUrls.length > 0" class="image-grid">
             <div
               v-for="(item, index) in resultItems"
-              :key="item.asset.id"
+              :key="`${item.asset.id}-${index}`"
               class="media-item"
             >
               <img
                 :src="item.url"
                 :alt="task.input.prompt"
                 class="media-preview clickable"
-                @click="handleImageClick(item.url)"
+                @click="showResults(resultItems, index)"
+              />
+              <GalleryMarks
+                class="result-marks"
+                :asset-id="item.asset.id"
+                source="media-generator"
               />
               <el-tooltip
                 content="添加到参考图"
@@ -512,8 +520,16 @@ const generationMetaForRenderer = computed(() => {
         <!-- 视频 -->
         <template v-else-if="task.type === 'video'">
           <div v-if="resultUrls.length > 0" class="video-list">
-            <div v-for="url in resultUrls" :key="url" class="media-item">
-              <VideoPlayer :src="url" class="media-preview" />
+            <div
+              v-for="(item, index) in resultItems"
+              :key="`${item.asset.id}-${index}`"
+              class="media-item"
+            >
+              <GalleryMarks
+                :asset-id="item.asset.id"
+                source="media-generator"
+              />
+              <VideoPlayer :src="item.url" class="media-preview" />
             </div>
           </div>
         </template>
@@ -521,8 +537,20 @@ const generationMetaForRenderer = computed(() => {
         <!-- 音频 -->
         <template v-else-if="isAudioOutputTaskType(task.type)">
           <div v-if="resultUrls.length > 0" class="audio-list">
-            <div v-for="url in resultUrls" :key="url" class="media-item">
-              <AudioPlayer :src="url" layout="compact" class="audio-preview" />
+            <div
+              v-for="(item, index) in resultItems"
+              :key="`${item.asset.id}-${index}`"
+              class="media-item"
+            >
+              <GalleryMarks
+                :asset-id="item.asset.id"
+                source="media-generator"
+              />
+              <AudioPlayer
+                :src="item.url"
+                layout="compact"
+                class="audio-preview"
+              />
             </div>
           </div>
         </template>
@@ -532,6 +560,12 @@ const generationMetaForRenderer = computed(() => {
 </template>
 
 <style scoped>
+.result-marks {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+}
 .image-wallpaper-menu {
   position: absolute;
   left: 8px;

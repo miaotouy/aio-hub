@@ -5,19 +5,77 @@ import path from "node:path";
 import { assetPath, type AssetStore, type CatalogEntry } from "./asset-store";
 import { canonicalPath } from "../host/application-files";
 import { transcriptionResultPath } from "../host/transcription-result";
-import type { Asset } from "../../types/asset-management";
+import type {
+  Asset,
+  GalleryModule,
+  GalleryCleanupTarget,
+} from "../../types/asset-management";
+export type AssetRelease =
+  | { kind: "module"; sourceModule: string }
+  | { kind: "generated"; sourceModule: GalleryModule }
+  | { kind: "favorite"; confirmed: boolean }
+  | { kind: "cleanup"; targets: GalleryCleanupTarget[] };
 export interface AssetRemovalTarget {
   root: string;
   assetId: string;
   path?: string;
-  sourceModule?: string;
+  release?: AssetRelease;
 }
 export type AssetRemovalPreparation =
-  | { kind: "retained"; asset: Asset }
+  | { kind: "retained"; result: AssetRemovalResult }
   | { kind: "remove"; target: AssetRemovalTarget };
 export interface AssetRemovalResult {
   removed: boolean;
   asset: Asset | null;
+  sourceCount?: number;
+  requiresConfirmation?: boolean;
+}
+/** Re-evaluate the same release after the transcription owner has drained. */
+export function releaseFrom(entry: CatalogEntry, release: AssetRelease) {
+  const next = { ...entry };
+  let requiresConfirmation = false;
+  if (release.kind === "favorite") {
+    if (next.favoritedAt && !next.origins.length && !release.confirmed)
+      requiresConfirmation = true;
+    else delete next.favoritedAt;
+  } else {
+    next.origins = next.origins.filter((origin) => {
+      if (release.kind === "module")
+        return origin.sourceModule !== release.sourceModule;
+      if (origin.type !== "generated") return true;
+      if (release.kind === "generated")
+        return origin.sourceModule !== release.sourceModule;
+      return (
+        !!next.favoritedAt ||
+        !origin.discardedAt ||
+        !release.targets.some(
+          (target) =>
+            target.sourceModule === origin.sourceModule &&
+            target.discardedAt === origin.discardedAt
+        )
+      );
+    });
+  }
+  // Another caller may have released the last *other* reference after preview.
+  // Leave the discarded row available for a fresh confirmation in that case.
+  if (
+    release.kind === "cleanup" &&
+    !next.origins.length &&
+    !release.targets.every((target) => target.deleteFile)
+  )
+    next.origins = entry.origins;
+  const sourceCount = entry.origins.length - next.origins.length;
+  if (
+    sourceCount &&
+    (release.kind === "generated" || release.kind === "cleanup")
+  )
+    next.galleryOriginsChecked = true;
+  const changed = sourceCount > 0 || next.favoritedAt !== entry.favoritedAt;
+  const retained =
+    !!next.favoritedAt ||
+    next.origins.length > 0 ||
+    (!changed && release.kind !== "module");
+  return { next, sourceCount, changed, retained, requiresConfirmation };
 }
 export type AssetRemovalWork<T> =
   | { kind: "retained"; value: T }

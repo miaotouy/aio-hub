@@ -18,6 +18,13 @@ const labels: Record<AssetCommand, string> = {
   list_all_assets: "读取资产列表",
   get_asset_by_id: "读取资产信息",
   list_assets_paginated: "查询资产",
+  list_gallery_assets: "查询画廊",
+  preview_gallery_cleanup: "预览弃用清理",
+  remove_gallery_source: "移除生成来源",
+  set_asset_favorite: "更新资产收藏",
+  set_gallery_discarded: "更新弃用状态",
+  save_asset_generation: "保存生成参数",
+  commit_gallery_cleanup: "清理弃用来源",
   get_asset_stats: "读取资产统计",
   find_duplicate_files: "扫描重复文件",
   import_asset_from_path: "导入文件",
@@ -86,6 +93,7 @@ export function createAssetManagementTool(
                 return result as JsonValue;
               } catch (error) {
                 context.signal.throwIfAborted();
+                if (error instanceof ToolRuntimeError) throw error;
                 logger.error("资产操作失败", { command, error });
                 throw new ToolRuntimeError(
                   "ASSET_OPERATION_FAILED",

@@ -24,6 +24,7 @@ import type {
   AssetMetadata,
   AssetOrigin,
   AssetType,
+  GalleryModule,
 } from "../../types/asset-management";
 export type { Asset, AssetMetadata, AssetOrigin, AssetType };
 export const assetTypes: AssetType[] = [
@@ -49,6 +50,10 @@ export interface CatalogEntry extends AssetMetadata {
   assetType: AssetType;
   createdAt: string;
   origins: AssetOrigin[];
+  favoritedAt?: string;
+  /** Internal only: prompts survive detaching a generated source. */
+  generationSearch?: Partial<Record<GalleryModule, string[]>>;
+  galleryOriginsChecked?: boolean;
 }
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -75,17 +80,42 @@ export function binary(value: unknown): Uint8Array {
     return new Uint8Array(value);
   throw new TypeError("资产内容需为有效字节数组");
 }
-export function origin(value: unknown): AssetOrigin {
+export function isGalleryModule(value: unknown): value is GalleryModule {
+  return value === "media-generator" || value === "comfyui";
+}
+export function galleryModule(value: unknown): GalleryModule {
+  if (!isGalleryModule(value)) throw Error("请选择有效的生成来源");
+  return value;
+}
+export function origin(value: unknown, persisted = false): AssetOrigin {
   const item = record(value);
   if (
     !["local", "clipboard", "network", "generated"].includes(String(item.type))
   )
     throw new TypeError("资产来源类型无效");
-  return {
+  const result: AssetOrigin = {
     type: item.type as AssetOrigin["type"],
     source: text(item.source),
     sourceModule: text(item.sourceModule),
   };
+  if (result.type === "generated" && isGalleryModule(result.sourceModule)) {
+    if (!persisted) result.generatedAt = new Date().toISOString();
+    else {
+      if (item.generatedAt) result.generatedAt = text(item.generatedAt);
+      if (item.discardedAt) result.discardedAt = text(item.discardedAt);
+    }
+  }
+  return result;
+}
+export function mergeOrigin(entry: CatalogEntry, added: AssetOrigin): boolean {
+  const current = entry.origins.find(
+    (item) =>
+      item.sourceModule === added.sourceModule && item.type === added.type
+  );
+  if (!current) entry.origins.push(added);
+  else if (added.generatedAt) Object.assign(current, added);
+  else return false;
+  return true;
 }
 export async function exists(filename: string): Promise<boolean> {
   try {
@@ -134,6 +164,8 @@ export function entryFromAsset(asset: Asset): CatalogEntry {
     mimeType: asset.mimeType,
     assetType: asset.type,
     createdAt: asset.createdAt,
+    ...(asset.favoritedAt ? { favoritedAt: asset.favoritedAt } : {}),
+    galleryOriginsChecked: true,
     origins: structuredClone(asset.origins),
     ...structuredClone(asset.metadata ?? {}),
   };
@@ -151,6 +183,7 @@ export async function entryToAsset(
     mimeType: entry.mimeType,
     type: entry.assetType,
     createdAt: entry.createdAt,
+    ...(entry.favoritedAt ? { favoritedAt: entry.favoritedAt } : {}),
     origins: structuredClone(entry.origins),
     sourceModule: entry.origins[0]?.sourceModule ?? "unknown",
     metadata: structuredClone(metadata(entry)),
@@ -172,17 +205,20 @@ function loadEntry(value: unknown): CatalogEntry {
     item.origins == null
       ? []
       : Array.isArray(item.origins)
-        ? item.origins.map(origin)
+        ? item.origins.map((item) => origin(item, true))
         : (() => {
             throw new Error("资产索引来源无效");
           })();
   if (!origins.length && typeof item.sourceModule === "string")
     origins.push(
-      origin({
-        type: item.originType ?? "local",
-        source: "",
-        sourceModule: item.sourceModule,
-      })
+      origin(
+        {
+          type: item.originType ?? "local",
+          source: "",
+          sourceModule: item.sourceModule,
+        },
+        true
+      )
     );
   return {
     ...item,

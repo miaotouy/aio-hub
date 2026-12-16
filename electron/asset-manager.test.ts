@@ -76,7 +76,7 @@ describe("Electron asset workflows", () => {
     const before = await fs.stat(catalog);
     emit.mockClear();
     const reused = await importBytes("renamed.txt", {
-      origin: { type: "network", source: "new-source", sourceModule: "chat" },
+      origin: { type: "clipboard", source: "new-source", sourceModule: "chat" },
     });
     expect(reused).toEqual(first);
     expect((await fs.stat(catalog)).mtimeMs).toBe(before.mtimeMs);

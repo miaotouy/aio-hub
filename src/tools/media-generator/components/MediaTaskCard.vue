@@ -50,6 +50,8 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
 import MediaSourceLinks from "./MediaSourceLinks.vue";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
+import GalleryMarks from "./GalleryMarks.vue";
+import { useGalleryPreview } from "../composables/useGalleryPreview";
 import MediaTaskMoreMenu from "./MediaTaskMoreMenu.vue";
 
 const props = defineProps<{
@@ -66,7 +68,6 @@ const emit = defineEmits<{
   (e: "copyPrompt", prompt: string): void;
   (e: "copyResult", task: MediaTask): void;
   (e: "add-reference", asset: Asset): void;
-  (e: "open", task: MediaTask): void;
 }>();
 
 const {
@@ -77,6 +78,7 @@ const {
   getAssetById,
 } = assetManagerEngine;
 const imageViewer = useImageViewer();
+const { showResults } = useGalleryPreview();
 const store = useMediaGenStore();
 
 // 结果多图支持
@@ -579,7 +581,16 @@ const openFileDirectory = async () => {
         >
           <!-- 完成状态：显示缩略图/视频 -->
           <template v-if="task.status === 'completed'">
-            <div class="media-preview" @click="emit('open', task)">
+            <GalleryMarks
+              v-if="activeResultAsset"
+              class="result-marks"
+              :asset-id="activeResultAsset.id"
+              source="media-generator"
+            />
+            <div
+              class="media-preview"
+              @click="showResults(resultItems, activeResultIndex)"
+            >
               <img
                 v-if="task.type === 'image'"
                 :src="resultAssetUrls[activeResultIndex] || ''"
@@ -645,7 +656,7 @@ const openFileDirectory = async () => {
                     type="button"
                     class="preview-action-btn"
                     aria-label="预览当前结果"
-                    @click.stop="emit('open', task)"
+                    @click.stop="showResults(resultItems, activeResultIndex)"
                   >
                     <ExternalLink :size="22" />
                   </button>
@@ -1244,6 +1255,12 @@ const openFileDirectory = async () => {
   border: var(--border-width) solid var(--border-color);
 }
 
+.result-marks {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+}
 .media-preview {
   width: 100%;
   height: 100%;

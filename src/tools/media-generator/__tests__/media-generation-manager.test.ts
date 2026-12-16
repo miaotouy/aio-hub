@@ -22,7 +22,6 @@ vi.mock("@/composables/useAssetManager", () => ({
   useAssetManager: () => ({
     importAssetFromBytes,
     importAssetFromPath: vi.fn(),
-    getAssetBasePath: vi.fn(),
     getAssetBinary: vi.fn(),
   }),
 }));
@@ -52,9 +51,9 @@ vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),
 }));
 vi.mock("@/platform/native/core", () => ({ invoke: vi.fn() }));
-vi.mock("@/platform/native/fs", () => ({
-  writeTextFile: vi.fn(),
-  mkdir: vi.fn(),
+const saveGeneration = vi.hoisted(() => vi.fn());
+vi.mock("@/services/backend-assets-client", () => ({
+  galleryAssets: { saveGeneration },
 }));
 vi.mock("@/platform/native/http", () => ({ fetch: vi.fn() }));
 
@@ -318,6 +317,10 @@ describe("media generation queue", () => {
       expect.any(ArrayBuffer),
       "generated-webp-result-0.webp",
       expect.objectContaining({ sourceModule: "media-generator" })
+    );
+    expect(saveGeneration).toHaveBeenCalledWith(
+      "webp-asset",
+      expect.objectContaining({ prompt: task.input.prompt })
     );
     expect(taskManager.getTask(task.id)).toMatchObject({
       status: "completed",

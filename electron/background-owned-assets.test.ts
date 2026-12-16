@@ -266,6 +266,22 @@ it("reloads the media concurrency setting while waiting and returns stored image
       prompt: "test pixel",
       modelId: "image",
     });
+    // The workbench has not written any session snapshots yet.
+    await tools().execute("asset-manager", "set_asset_favorite", {
+      assetId: asset.id,
+      favorite: true,
+    });
+    expect(
+      await tools().query("asset-manager", "list_gallery_assets", {
+        view: "favorites",
+        searchQuery: "test pixel",
+        page: 1,
+        pageSize: 10,
+      })
+    ).toMatchObject({
+      totalItems: 1,
+      items: [{ id: asset.id, matchedSources: ["media-generator"] }],
+    });
     const encoded = (await client.run("get_asset_base64", {
       relativePath: asset.path,
     })) as string;

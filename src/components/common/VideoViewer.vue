@@ -33,6 +33,7 @@
           <!-- 顶部栏 -->
           <div class="viewer-header">
             <span class="viewer-title">{{ displayTitle }}</span>
+            <slot name="actions" />
             <button class="close-btn" @click="handleClose">
               <X />
             </button>

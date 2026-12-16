@@ -7,7 +7,7 @@ export interface AssetInspection {
 }
 export type AssetStoragePorts = Pick<
   import("./asset-manager").AssetHost,
-  "trashItem" | "inspectMedia" | "emit"
+  "trashItem" | "inspectMedia" | "emit" | "galleryOutputs"
 >;
 export const ASSET_EVENTS = [
   "asset-import-progress",

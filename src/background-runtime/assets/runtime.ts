@@ -1,7 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { assetId, text } from "./asset-store";
+import { assetId, text, galleryModule, record } from "./asset-store";
 import type {
+  AssetRelease,
   AssetRemovalScope,
   AssetRemovalPreparation,
   AssetRemovalResult,
@@ -14,7 +15,7 @@ import {
   ASSET_QUERY_COMMANDS,
   ASSET_TASK_COMMANDS,
 } from "../../shared/runtime/assets";
-import type { Asset } from "../../types/asset-management";
+import type { Asset, GalleryCleanupTarget } from "../../types/asset-management";
 import type { BackgroundContextHostCapabilities } from "../host/capabilities";
 import {
   generatedAssetRequest,
@@ -47,14 +48,45 @@ export class AssetRuntime {
   connectRemovalScope(scope: AssetRemovalScope) {
     this.removalScope = scope;
   }
-  private async remove(command: string, args: Record<string, unknown>) {
+  private async remove(
+    command: string,
+    args: Record<string, unknown>,
+    cleanup?: GalleryCleanupTarget[]
+  ) {
     const id = assetId(args.assetId);
+    let release: AssetRelease | undefined;
+    if (cleanup) release = { kind: "cleanup", targets: cleanup };
+    else if (command === "remove_asset_source")
+      release = { kind: "module", sourceModule: text(args.sourceModule) };
+    else if (command === "remove_gallery_source")
+      release = {
+        kind: "generated",
+        sourceModule: galleryModule(args.sourceModule),
+      };
+    else if (command === "set_asset_favorite")
+      release = { kind: "favorite", confirmed: args.confirmDelete === true };
+    const response = (result: AssetRemovalResult) => {
+      switch (release?.kind) {
+        case "module":
+          return { deleted: result.removed, asset: result.asset };
+        case "generated":
+          return result.asset;
+        case "favorite":
+          return {
+            asset: result.asset,
+            requiresConfirmation: !!result.requiresConfirmation,
+          };
+        case "cleanup":
+          return {
+            sourceCount: result.sourceCount ?? 0,
+            fileCount: Number(result.removed),
+          };
+      }
+    };
     const prepare = async (): Promise<AssetRemovalWork<unknown>> => {
       const plan = (await this.manager.run("_prepare_asset_removal", {
         assetId: id,
-        ...(command === "remove_asset_source"
-          ? { sourceModule: text(args.sourceModule) }
-          : {}),
+        release,
         ...(command === "delete_asset"
           ? { relativePath: text(args.relativePath) }
           : {}),
@@ -62,7 +94,7 @@ export class AssetRuntime {
       if (plan.kind === "retained")
         return {
           kind: "retained",
-          value: { deleted: false, asset: plan.asset },
+          value: response(plan.result),
         };
       return {
         kind: "remove",
@@ -72,10 +104,7 @@ export class AssetRuntime {
           })) as AssetRemovalResult;
           return {
             removed: result.removed,
-            value:
-              command === "remove_asset_source"
-                ? { deleted: result.removed, asset: result.asset }
-                : undefined,
+            value: response(result),
           };
         },
       };
@@ -83,6 +112,33 @@ export class AssetRuntime {
     if (this.removalScope) return this.removalScope(id, prepare);
     const plan = await prepare();
     return plan.kind === "retained" ? plan.value : (await plan.commit()).value;
+  }
+  private async cleanup(input: unknown) {
+    if (!Array.isArray(input)) throw Error("清理目标无效");
+    const groups = new Map<string, GalleryCleanupTarget[]>();
+    for (const item of input) {
+      const value = record(item),
+        id = assetId(value.assetId);
+      const targets = groups.get(id) ?? [];
+      targets.push({
+        assetId: id,
+        sourceModule: galleryModule(value.sourceModule),
+        discardedAt: text(value.discardedAt),
+        deleteFile: value.deleteFile === true,
+      });
+      groups.set(id, targets);
+    }
+    const totals = { sourceCount: 0, fileCount: 0 };
+    for (const [id, targets] of groups) {
+      const result = (await this.remove(
+        "commit_gallery_cleanup",
+        { assetId: id },
+        targets
+      )) as typeof totals;
+      totals.sourceCount += result.sourceCount;
+      totals.fileCount += result.fileCount;
+    }
+    return totals;
   }
   transcriptionResults(): TranscriptionResultsPort {
     const run = (name: string, args: object) => {
@@ -120,6 +176,9 @@ export class AssetRuntime {
   }
   run(command: string, args: Record<string, unknown> = {}) {
     if (this.closing) return Promise.reject(new Error("资产服务正在退出"));
+    if (command === "commit_gallery_cleanup") return this.cleanup(args.targets);
+    if (command === "set_asset_favorite" && args.favorite === false)
+      return this.remove(command, args);
     if (
       ["update_asset_derived_data", "remove_asset_derived_data"].includes(
         command
@@ -132,6 +191,7 @@ export class AssetRuntime {
         "delete_asset",
         "remove_asset_completely",
         "remove_asset_source",
+        "remove_gallery_source",
       ].includes(command)
     )
       return this.remove(command, args);

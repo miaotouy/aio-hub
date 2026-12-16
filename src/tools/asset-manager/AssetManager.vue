@@ -187,6 +187,7 @@ import {
   useAssetManager,
   assetManagerEngine,
 } from "@/composables/useAssetManager";
+import { useGalleryChanges } from "@/tools/media-generator/composables/useGalleryAsset";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
@@ -466,9 +467,11 @@ const handleSelectAsset = async (asset: Asset) => {
     const index = imageAssets.findIndex((a) => a.id === asset.id);
 
     // 打开查看器，传入完整列表和当前索引
-    imageViewer.show(urls, index >= 0 ? index : 0);
+    imageViewer.show(urls, index >= 0 ? index : 0, {
+      galleryItems: imageAssets.map(({ id }) => ({ assetId: id })),
+    });
   } else if (asset.type === "video") {
-    videoViewer.previewVideo(asset);
+    videoViewer.previewVideo(asset, { galleryItem: { assetId: asset.id } });
   } else if (asset.type === "audio") {
     // 筛选当前列表中的所有音频
     const audioAssets = assets.value.filter((a) => a.type === "audio");
@@ -501,7 +504,43 @@ const handleShowInFolder = async (path: string) => {
   }
 };
 
+// 确认彻底删除时使用当前收藏状态，包含查看器和其他窗口刚做的修改。
+useGalleryChanges((id, asset) => {
+  const index = assets.value.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  if (asset) assets.value[index] = asset;
+  else {
+    assets.value.splice(index, 1);
+    selectedAssetIds.value.delete(id);
+  }
+});
+async function confirmAssetDeletion(ids: string[]) {
+  const selected = new Set(ids);
+  const favorites = assets.value.filter(
+    (a) => selected.has(a.id) && a.favoritedAt
+  ).length;
+  const impact = favorites
+    ? `其中 ${favorites} 个已收藏，收藏也会一并移除。`
+    : "已收藏的文件也会一并删除。";
+  try {
+    await ElMessageBox.confirm(
+      `将删除 ${ids.length} 个资产的文件和全部来源。${impact}`,
+      "彻底删除资产？",
+      {
+        confirmButtonText: "彻底删除",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const handleDeleteAsset = async (assetId: string) => {
+  if (!(await confirmAssetDeletion([assetId]))) return;
   try {
     // 使用新的批量完全删除命令
     await invokeAsset("remove_asset_completely", { assetId });
@@ -579,22 +618,9 @@ const handleAssetSelection = (asset: Asset, event: MouseEvent) => {
 };
 
 const handleDeleteSelected = async () => {
-  if (selectedCount.value === 0) return;
-
+  const idsToDelete = Array.from(selectedAssetIds.value);
+  if (!idsToDelete.length || !(await confirmAssetDeletion(idsToDelete))) return;
   try {
-    await ElMessageBox.confirm(
-      `确定要删除选中的 ${selectedCount.value} 个资产吗？文件将被移动到回收站。`,
-      "确认删除",
-      {
-        confirmButtonText: "删除",
-        cancelButtonText: "取消",
-        type: "warning",
-        lockScroll: false,
-      }
-    );
-
-    // 使用新的批量完全删除命令
-    const idsToDelete = Array.from(selectedAssetIds.value);
     const failedIds = await invokeAsset<string[]>("remove_assets_completely", {
       assetIds: idsToDelete,
     });

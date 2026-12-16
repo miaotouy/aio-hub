@@ -14,6 +14,7 @@
 
 import { ref, type Ref } from "vue";
 import type Viewer from "viewerjs";
+import type { GalleryTarget } from "@/tools/media-generator/composables/useGalleryAsset";
 import type { SheetProfile } from "./useStickerSheet";
 import { acquireBlobUrl, releaseBlobUrl } from "@/utils/avatarImageCache";
 import { createModuleLogger } from "@/utils/logger";
@@ -22,7 +23,10 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 const logger = createModuleLogger("useImageViewer");
 const errorHandler = createModuleErrorHandler("useImageViewer");
 
-type ImageViewerOptions = Viewer.Options & { sheetProfile?: SheetProfile };
+type ImageViewerOptions = Viewer.Options & {
+  sheetProfile?: SheetProfile;
+  galleryItems?: GalleryTarget[];
+};
 
 export interface ImageViewerState {
   /** 当前显示的图片列表（处理后的 URL） */
@@ -36,6 +40,7 @@ export interface ImageViewerState {
   /** 自定义配置 */
   options?: Viewer.Options;
   sheetProfile?: SheetProfile;
+  galleryItems?: GalleryTarget[];
 }
 
 export interface UseImageViewerReturn {
@@ -133,7 +138,7 @@ export function useImageViewer(): UseImageViewerReturn {
     index = 0,
     options?: ImageViewerOptions
   ) => {
-    const { sheetProfile, ...viewerOptions } = options ?? {};
+    const { sheetProfile, galleryItems, ...viewerOptions } = options ?? {};
     const originalImageArray = Array.isArray(images) ? images : [images];
     // 关键: 不要把完整的 data URL 打进 logger — 它可能 MB 级,
     // 完整序列化会让 logger 内部的 sanitize 触发 V8 栈溢出。
@@ -181,6 +186,7 @@ export function useImageViewer(): UseImageViewerReturn {
       visible: true,
       options: options ? viewerOptions : undefined,
       sheetProfile,
+      galleryItems,
     };
   };
 
@@ -208,6 +214,7 @@ export function useImageViewer(): UseImageViewerReturn {
         globalState.value.currentIndex = 0;
         globalState.value.options = undefined;
         globalState.value.sheetProfile = undefined;
+        globalState.value.galleryItems = undefined;
       }
     }, 300);
   };
@@ -236,6 +243,7 @@ export function useImageViewer(): UseImageViewerReturn {
    */
   const updateImages = (images: string[]) => {
     globalState.value.images = images;
+    globalState.value.galleryItems = undefined;
     // 确保当前索引在有效范围内
     if (globalState.value.currentIndex >= images.length) {
       globalState.value.currentIndex = Math.max(0, images.length - 1);

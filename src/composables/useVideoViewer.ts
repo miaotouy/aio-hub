@@ -15,10 +15,12 @@
 import { reactive, toRefs } from "vue";
 import { isLocalAssetUrl } from "@/platform/modules/assets";
 import { assetManagerEngine } from "@/composables/useAssetManager";
+import type { GalleryTarget } from "@/tools/media-generator/composables/useGalleryAsset";
 import type { Asset } from "@/types/asset-management";
 
 interface VideoViewerState {
   visible: boolean;
+  galleryItem: GalleryTarget | undefined;
   src: string;
   title: string;
   poster: string;
@@ -27,6 +29,7 @@ interface VideoViewerState {
 // 全局单例状态
 const state = reactive<VideoViewerState>({
   visible: false,
+  galleryItem: undefined,
   src: "",
   title: "",
   poster: "",
@@ -43,7 +46,11 @@ export function useVideoViewer() {
    */
   const previewVideo = async (
     source: string | Asset,
-    options: { title?: string; poster?: string } = {}
+    options: {
+      galleryItem?: GalleryTarget;
+      title?: string;
+      poster?: string;
+    } = {}
   ) => {
     let url = "";
     let title = options.title || "";
@@ -87,6 +94,7 @@ export function useVideoViewer() {
       state.src = url;
       state.title = title || "视频预览";
       state.poster = options.poster || "";
+      state.galleryItem = options.galleryItem;
       state.visible = true;
     } catch (error) {
       console.error("无法预览视频:", error);

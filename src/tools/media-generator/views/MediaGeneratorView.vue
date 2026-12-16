@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, defineAsyncComponent } from "vue";
 import { useMediaTaskOverview } from "../composables/useAgentMediaTasks";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
@@ -31,6 +31,15 @@ import AgentIntegrationSettings from "../components/AgentIntegrationSettings.vue
 import MediaSettings from "../components/MediaSettings.vue";
 import MediaGallery from "../components/MediaGallery.vue";
 
+const CollectAssetDialog = defineAsyncComponent(
+  () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
+);
+const collectVisible = ref(false);
+const collectId = ref("");
+function collect(assetId: string) {
+  collectId.value = assetId;
+  collectVisible.value = true;
+}
 const store = useMediaGenStore();
 const activeTab = ref("workbench");
 const { allTasks } = useMediaTaskOverview(() => store.allTasks);
@@ -65,7 +74,10 @@ onMounted(() => {
             <span>画廊</span>
           </div>
         </template>
-        <MediaGallery @edit-input="activeTab = 'workbench'" />
+        <MediaGallery
+          @collect="collect"
+          @edit-input="activeTab = 'workbench'"
+        />
       </el-tab-pane>
 
       <!-- 任务列表总览 -->
@@ -106,6 +118,11 @@ onMounted(() => {
         <MediaSettings />
       </el-tab-pane>
     </el-tabs>
+    <CollectAssetDialog
+      v-if="collectId"
+      v-model="collectVisible"
+      :asset-id="collectId"
+    />
   </div>
 </template>
 

@@ -14,9 +14,10 @@ export function createKeyExecutionPort(
   ) => Promise<Pick<KeyCommandReply, "key" | "unavailable">>
 ) {
   return {
-    pickKey: async (profile: KeySelectionProfile) => {
+    pickKey: async (profile: KeySelectionProfile, sessionId?: string) => {
       const reply = await call({
         method: "pick",
+        sessionId,
         profile: {
           id: profile.id,
           name: profile.name,

@@ -156,12 +156,12 @@ const {
 
 完整轮询、熔断和恢复策略位于 [共享密钥内核](/src/llm-apis/configuration/keyManager.ts)。桌面生产 Key 状态由 Worker 内的 [LlmKeyState](/src/llm-apis/configuration/keyStateRuntime.ts) 持有，Renderer 使用 [Key 状态客户端](/src/llm-apis/configuration/keyClient.ts) 保持响应式投影，模型执行端访问同一所有者。`keys.call` 提交选钥与增量操作，后台原子落盘后经宿主广播哈希状态，多窗口共享轮询位置与熔断策略。投影的所有者标识与 revision 支持 Worker 重建后的客户端对账。正常退出排空已接受事务，浏览器保留原配置存储。
 
-**轮询策略**（[`pickKey()`](/src/llm-apis/configuration/keyManager.ts)）：
+**会话亲和与轮询**（[`pickKey()`](/src/llm-apis/configuration/keyManager.ts)）：
 
-1. 调用 `syncKeyStates()` 同步所有 Key 的状态
-2. 过滤出可用 Key：`isEnabled && !isBroken`
-3. 从 `lastUsedIndices` 记录的下标开始轮询下一个可用 Key
-4. 若无可用 Key，执行严格的**全熔断硬阻断**防御机制
+1. 每次选 Key 都先同步渠道密钥，处理到期恢复，仅在已启用且未熔断的 Key 中选择。全部不可用时沿用下方的阻断规则。
+2. 桌面聊天按会话和实际物理渠道分配 Key。新会话沿用渠道轮询，后续对话、工具续轮、子智能体和上下文压缩优先复用该会话的 Key。复用时保留轮询位置。虚拟渠道先选成员，各成员独立分配。
+3. 绑定按 Key 哈希匹配，调整顺序仍可复用。原 Key 被移除、禁用或熔断后重新分配。认证失败或限流时，该会话下一次请求优先换用另一把可用 Key；渠道级熔断仍由原设置控制。网络中断、主动取消和参数错误沿用原绑定，除非 Key 已被熔断。
+4. 后台在内存中保留最近使用的 512 组会话绑定，重启或恢复备份后重新分配。标题生成、输入补全和其他工具沿用普通轮询，显式指定 Key 的单次请求沿用指定值。
 
 **全熔断硬阻断与降级策略加固**：
 

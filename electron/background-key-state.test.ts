@@ -6,6 +6,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BackgroundRuntimeServices } from "../src/background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
+import { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
+import { LlmApiError } from "../src/llm-apis/errors";
 import { createKeyExecutionPort } from "../src/llm-apis/configuration/keyExecutionPort";
 import { createLlmKeyStateClient } from "../src/llm-apis/configuration/keyClient";
 import type {
@@ -93,6 +95,164 @@ describe("background key state contract", () => {
       error: { code: "RUNTIME_STOPPED" },
     });
     await stopping;
+  });
+
+  it("reuses a physical channel key across chat scopes and rotates just that session on rate limit", async () => {
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "aiohub-background-keys-")
+    );
+    const services = new BackgroundRuntimeServices(root);
+    fixtures.push({ root, services: [services] });
+    const sent: string[] = [];
+    let limited = false;
+    const models = new ChannelModelServices({
+      loadConfiguration: async () => ({
+        revision: "fixture",
+        profiles: [
+          {
+            ...profile,
+            type: "openai-compatible",
+            baseUrl: "https://fixture.invalid/v1",
+            models: [{ id: "m", name: "model" }],
+          },
+        ],
+      }),
+      keys: createKeyExecutionPort((command) => services.keys!.run(command)),
+      createTransport: () => ({
+        async send(wire) {
+          sent.push(new Headers(wire.headers).get("authorization")!);
+          if (limited)
+            throw new LlmApiError("rate limited", 429, "Too Many Requests");
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: {},
+            body: (async function* () {
+              yield new TextEncoder().encode(
+                JSON.stringify({
+                  choices: [
+                    {
+                      message: { role: "assistant", content: "ok" },
+                      finish_reason: "stop",
+                    },
+                  ],
+                })
+              );
+            })(),
+          };
+        },
+        dispose() {},
+      }),
+      diagnostics: {
+        logger: { debug() {}, info() {}, warn() {} },
+        errors: { error() {}, warn() {} },
+      },
+    });
+    const send = async (
+      sessionId: string,
+      purpose = "chat",
+      apiKey?: string
+    ) => {
+      const scope = await models.createScope({
+        headers: {
+          appName: "fixture",
+          appVersion: "1",
+          userAgent: "fixture",
+          secChUa: "",
+          secChUaPlatform: "",
+          acceptLanguage: "",
+        },
+      });
+      try {
+        await scope.sendRequest(
+          {
+            profileId: profile.id,
+            modelId: "m",
+            messages: [{ role: "user", content: "hello" }],
+            apiKey,
+          },
+          { toolId: "llm-chat", sessionId, purpose }
+        );
+        return sent.at(-1);
+      } finally {
+        await scope.dispose();
+      }
+    };
+    const [a, b] = profile.apiKeys.map((key) => `Bearer ${key}`);
+    try {
+      expect(await send("first")).toBe(a);
+      expect(await send("first", "tool-followup")).toBe(a);
+      expect(await send("second")).toBe(b);
+      expect(await send("first", "context-compress")).toBe(a);
+      expect(await send("third")).toBe(a);
+      expect(await send("first", "chat", profile.apiKeys[1])).toBe(b);
+      limited = true;
+      await expect(send("first")).rejects.toThrow();
+      expect(sent.at(-1)).toBe(a);
+      limited = false;
+      // An unrelated request moves the round-robin cursor before the retry.
+      expect(await send("third", "regen-title")).toBe(b);
+      expect(await send("first")).toBe(b);
+      expect(await send("third")).toBe(a);
+      expect(await send("first")).toBe(b);
+    } finally {
+      await models.shutdown();
+    }
+  });
+
+  it("keeps concurrent picks together, follows keys through reordering and respects availability", async () => {
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "aiohub-background-keys-")
+    );
+    const services = new BackgroundRuntimeServices(root);
+    fixtures.push({ root, services: [services] });
+    const keys = createKeyExecutionPort((command) =>
+      services.keys!.run(command)
+    );
+    const [a, b] = profile.apiKeys;
+    const pick = () => keys.pickKey(profile, "session");
+    expect(await Promise.all([pick(), pick()])).toEqual([a, a]);
+    expect(await keys.pickKey({ ...profile, apiKeys: [b, a] }, "session")).toBe(
+      a
+    );
+    expect(
+      await keys.pickKey(
+        { ...profile, id: "other", apiKeys: [b, a] },
+        "session"
+      )
+    ).toBe(b);
+    await execute(services, {
+      method: "update",
+      profileId: profile.id,
+      key: a,
+      updates: { isEnabled: false },
+    });
+    expect(await pick()).toBe(b);
+    await execute(services, {
+      method: "update",
+      profileId: profile.id,
+      key: a,
+      updates: { isEnabled: true },
+    });
+    expect(await pick()).toBe(b);
+    await execute(services, {
+      method: "autoDisable",
+      profileId: profile.id,
+      enabled: true,
+    });
+    await keys.reportFailure(
+      profile.id,
+      b,
+      { status: 401, message: "failed" },
+      { forceBroken: true }
+    );
+    expect(await pick()).toBe(a);
+    await execute(services, {
+      method: "enabled",
+      profileId: profile.id,
+      enabled: false,
+    });
+    await expect(pick()).rejects.toMatchObject({ reason: "all-disabled" });
   });
 
   it("reconciles an existing client after owner restart and keeps invalid/storage failures classified", async () => {

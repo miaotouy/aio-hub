@@ -19,6 +19,8 @@ import type {
 } from "../../types/llm-key-manager";
 export const LLM_KEY_STATE_EVENT = "llm://key-state";
 export type KeyFailureOptions = {
+  /** Rotate this chat session on its next pick, independently of the channel breaker. */
+  rotateSessionId?: string;
   allowAutoDisable?: boolean;
   countTowardThreshold?: boolean;
   treatRateLimitAsImmediateBreak?: boolean;
@@ -30,7 +32,8 @@ export type KeySelectionProfile = Pick<
 >;
 export type KeyCommand =
   | { method: "load" }
-  | { method: "pick" | "sync"; profile: KeySelectionProfile }
+  | { method: "pick"; profile: KeySelectionProfile; sessionId?: string }
+  | { method: "sync"; profile: KeySelectionProfile }
   | { method: "success"; profileId: string; key: string }
   | {
       method: "failure";

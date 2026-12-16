@@ -390,6 +390,18 @@ export class ChannelModelServices {
                 );
             const profile = profiles.find(({ id }) => id === request.profileId);
             const operation = getRequestOperation(options, profile);
+            // Keep routing metadata out of adapter options and independent of diagnostic capture.
+            const affinitySessionId =
+              operation === "chat" &&
+              callContext?.toolId === "llm-chat" &&
+              [
+                "chat",
+                "tool-followup",
+                "sub-agent",
+                "context-compress",
+              ].includes(callContext.purpose ?? "")
+                ? callContext.sessionId
+                : undefined;
             return track(
               observeCall(
                 this.ports.callLogs,
@@ -405,7 +417,8 @@ export class ChannelModelServices {
                 options,
                 callContext,
                 !!draft,
-                (observation) => executor.sendRequest(options, observation)
+                (observation) =>
+                  executor.sendRequest(options, observation, affinitySessionId)
               )
             );
           },

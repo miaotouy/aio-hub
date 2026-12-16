@@ -15,6 +15,7 @@
 import type { ChannelFileStorage } from "./configurationStorage";
 import {
   createLlmKeyManagerRuntime,
+  type SessionKeyBindings,
   ApiKeyUnavailableError,
 } from "./keyManager";
 import { normalizeKeyStatesStorage } from "../../utils/llm-secret/keyStates";
@@ -40,6 +41,12 @@ function record(value: unknown): Record<string, unknown> {
     throw new Error("密钥状态参数无效");
   return value as Record<string, unknown>;
 }
+function sessionId(value: unknown): string | undefined {
+  if (value === undefined) return;
+  if (typeof value !== "string" || !value || value.length > 180)
+    throw new Error("会话标识无效");
+  return value;
+}
 function parseCommand(value: unknown): KeyCommand {
   const command = record(value);
   if (command.method === "load") return { method: "load" };
@@ -58,6 +65,9 @@ function parseCommand(value: unknown): KeyCommand {
       throw new Error("渠道密钥快照无效");
     return {
       method: command.method,
+      ...(command.method === "pick" && {
+        sessionId: sessionId(command.sessionId),
+      }),
       profile: {
         id: input.id,
         name: input.name,
@@ -122,6 +132,7 @@ function parseCommand(value: unknown): KeyCommand {
     > = {};
     if (command.options !== undefined) {
       const raw = record(command.options);
+      options.rotateSessionId = sessionId(raw.rotateSessionId);
       for (const field of [
         "allowAutoDisable",
         "countTowardThreshold",
@@ -157,6 +168,7 @@ export class LlmKeyState {
   private stopping?: Promise<void>;
   private revision = 0;
   private readonly ownerId = crypto.randomUUID();
+  private readonly sessionKeys: SessionKeyBindings = new Map();
   private knownKeys = new Map<string, string[]>();
   constructor(
     private storage: ChannelFileStorage<"key-states.json">,
@@ -179,6 +191,7 @@ export class LlmKeyState {
       } finally {
         if (restoring) {
           this.knownKeys.clear();
+          this.sessionKeys.clear();
           this.revision++;
         }
       }
@@ -246,6 +259,7 @@ export class LlmKeyState {
           throw new Error("密钥恢复设置无效，请修复配置后重试");
       let dirty = changed || stored.version !== "1.1.0";
       const runtime = createLlmKeyManagerRuntime({
+        sessionKeys: this.sessionKeys,
         state,
         loaded: { value: true },
         logger,
@@ -280,7 +294,8 @@ export class LlmKeyState {
             break;
           case "pick":
             reply.key = runtime.pickKey(
-              profile! as import("../../types/llm-profiles").LlmProfile
+              profile! as import("../../types/llm-profiles").LlmProfile,
+              command.sessionId
             );
             break;
           case "sync":

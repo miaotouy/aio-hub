@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { KeyFailureOptions } from "./keyProtocol";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type {
   ApiKeyStatus,
@@ -38,7 +39,17 @@ export class ApiKeyUnavailableError extends Error {
   }
 }
 
+// Kept by the owner across short-lived key transactions, never part of KeyStatesStorage.
+export type SessionKeyBindings = Map<
+  string,
+  { keyHash: string; rotate: boolean }
+>;
+const MAX_SESSION_KEYS = 512;
+const bindingId = (profileId: string, sessionId: string) =>
+  JSON.stringify([profileId, sessionId]);
+
 export interface LlmKeyManagerPorts {
+  sessionKeys?: SessionKeyBindings;
   state: { value: KeyStatesStorage };
   loaded: { value: boolean };
   storage: {
@@ -69,6 +80,7 @@ export function createLlmKeyManagerRuntime(ports: LlmKeyManagerPorts) {
     logger,
     errors: errorHandler,
   } = ports;
+  const sessionKeys: SessionKeyBindings = ports.sessionKeys ?? new Map();
   let loadingPromise: Promise<void> | null = null;
   const getProfileSettings = (profileId: string): ProfileKeyManagerSettings => {
     if (!keyStates.value.profileSettings[profileId]) {
@@ -158,9 +170,12 @@ export function createLlmKeyManagerRuntime(ports: LlmKeyManagerPorts) {
   };
 
   /**
-   * 选择一个可用的 API Key (轮询策略 + 状态过滤)
+   * 先过滤可用密钥，再按会话复用或轮询分配。
    */
-  const pickKey = (profile: LlmProfile): string | undefined => {
+  const pickKey = (
+    profile: LlmProfile,
+    sessionId?: string
+  ): string | undefined => {
     if (!profile.apiKeys || profile.apiKeys.length === 0) return undefined;
 
     // 同步状态
@@ -170,29 +185,31 @@ export function createLlmKeyManagerRuntime(ports: LlmKeyManagerPorts) {
     const now = Date.now();
     const autoRecoveryTime = getAutoRecoveryTime(profile.id);
 
-    const availableKeys = profile.apiKeys.filter((key) => {
-      const state = profileStates[hashApiKey(key)];
+    const availableKeys = profile.apiKeys
+      .map((key, index) => ({ index, keyHash: hashApiKey(key) }))
+      .filter(({ keyHash }) => {
+        const state = profileStates[keyHash];
 
-      // 检查自动恢复
-      if (
-        state.isEnabled &&
-        state.isBroken &&
-        state.disabledTime &&
-        autoRecoveryTime > 0
-      ) {
-        if (now - state.disabledTime > autoRecoveryTime) {
-          state.isBroken = false;
-          state.errorCount = 0;
-          logger.info("API Key 已自动恢复可用", {
-            profileId: profile.id,
-            keyHash: hashApiKey(key),
-          });
-          return true;
+        // 检查自动恢复
+        if (
+          state.isEnabled &&
+          state.isBroken &&
+          state.disabledTime &&
+          autoRecoveryTime > 0
+        ) {
+          if (now - state.disabledTime > autoRecoveryTime) {
+            state.isBroken = false;
+            state.errorCount = 0;
+            logger.info("API Key 已自动恢复可用", {
+              profileId: profile.id,
+              keyHash,
+            });
+            return true;
+          }
         }
-      }
 
-      return state.isEnabled && !state.isBroken;
-    });
+        return state.isEnabled && !state.isBroken;
+      });
 
     if (availableKeys.length === 0) {
       const enabledStates = profile.apiKeys
@@ -233,42 +250,42 @@ export function createLlmKeyManagerRuntime(ports: LlmKeyManagerPorts) {
       );
     }
 
-    // 轮询逻辑
-    let lastIndex = keyStates.value.lastUsedIndices[profile.id] ?? -1;
-
-    // 找到下一个可用 Key 的索引
-    // 我们在原始 apiKeys 数组中寻找，以保持轮询的连续性
-    let nextKey: string | undefined;
-    for (let i = 1; i <= profile.apiKeys.length; i++) {
-      const checkIndex = (lastIndex + i) % profile.apiKeys.length;
-      const key = profile.apiKeys[checkIndex];
-      const state = profileStates[hashApiKey(key)];
-
-      if (state.isEnabled && !state.isBroken) {
-        lastIndex = checkIndex;
-        nextKey = key;
-        break;
+    // 复用原 Key 时保留轮询位置，下一段新会话仍能分到下一把 Key。
+    const id = sessionId ? bindingId(profile.id, sessionId) : undefined;
+    const binding = id ? sessionKeys.get(id) : undefined;
+    const preferred =
+      binding && availableKeys.find((item) => item.keyHash === binding.keyHash);
+    let selected = binding?.rotate ? undefined : preferred;
+    if (!selected) {
+      // 认证失败或限流后从原 Key 往后找，避免其他会话移动游标后又选到失败的 Key。
+      const cursor =
+        preferred?.index ?? keyStates.value.lastUsedIndices[profile.id] ?? -1;
+      const candidates = preferred
+        ? availableKeys.filter((item) => item.keyHash !== preferred.keyHash)
+        : availableKeys;
+      selected =
+        candidates.find((item) => item.index > cursor) ??
+        candidates[0] ??
+        availableKeys[0];
+      keyStates.value.lastUsedIndices[profile.id] = selected.index;
+    }
+    const { index, keyHash } = selected;
+    if (id) {
+      sessionKeys.delete(id);
+      if (profile.apiKeys.length > 1) {
+        sessionKeys.set(id, { keyHash, rotate: false });
+        if (sessionKeys.size > MAX_SESSION_KEYS)
+          sessionKeys.delete(sessionKeys.keys().next().value!);
       }
     }
-
-    // 更新索引并返回
-    if (nextKey) {
-      keyStates.value.lastUsedIndices[profile.id] = lastIndex;
-      // 异步保存状态（不阻塞请求）
-      saveKeyStates();
-
-      const state = profileStates[hashApiKey(nextKey)];
-      state.lastUsedTime = Date.now();
-
-      logger.debug("选择了 API Key", {
-        profileId: profile.id,
-        index: lastIndex,
-        isRotated: availableKeys.length > 1,
-      });
-      return nextKey;
-    }
-
-    return undefined;
+    profileStates[keyHash].lastUsedTime = now;
+    saveKeyStates();
+    logger.debug("选择了 API Key", {
+      profileId: profile.id,
+      index,
+      isRotated: availableKeys.length > 1 && preferred !== selected,
+    });
+    return profile.apiKeys[index];
   };
 
   /**
@@ -292,17 +309,18 @@ export function createLlmKeyManagerRuntime(ports: LlmKeyManagerPorts) {
     profileId: string,
     key: string,
     error: any,
-    options: {
-      allowAutoDisable?: boolean;
-      countTowardThreshold?: boolean;
-      treatRateLimitAsImmediateBreak?: boolean;
-      forceBroken?: boolean;
-    } = {}
+    options: KeyFailureOptions = {}
   ) => {
     const profileStates = keyStates.value.states[profileId];
     const keyIndex = hashApiKey(key);
     if (profileStates && profileStates[keyIndex]) {
       const state = profileStates[keyIndex];
+      if (options.rotateSessionId) {
+        const current = sessionKeys.get(
+          bindingId(profileId, options.rotateSessionId)
+        );
+        if (current?.keyHash === keyIndex) current.rotate = true;
+      }
       if (options.countTowardThreshold !== false) {
         state.errorCount++;
       }

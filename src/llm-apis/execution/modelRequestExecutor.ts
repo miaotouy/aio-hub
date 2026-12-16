@@ -15,6 +15,7 @@
 import { omitNativeToolParameters } from "../tool-parameters";
 import { isVcpRequestChannel } from "../../shared/chat/channel-tool-handling";
 import { prepareResultContract } from "../text-result";
+import type { KeyFailureOptions } from "../configuration/keyProtocol";
 import { waitForKeyOperation } from "../configuration/keyOperation";
 import { getEmbeddingInput } from "../embedding-input";
 import { getTranscriptionInput } from "../transcription-input";
@@ -71,19 +72,15 @@ export interface ModelRequestPorts {
   getVcpWsUrl(): string;
   keys: {
     pickKey(
-      profile: LlmProfile
+      profile: LlmProfile,
+      sessionId?: string
     ): string | undefined | Promise<string | undefined>;
     reportSuccess(profileId: string, key: string): void | Promise<void>;
     reportFailure(
       profileId: string,
       key: string,
       error: unknown,
-      options?: {
-        forceBroken?: boolean;
-        treatRateLimitAsImmediateBreak?: boolean;
-        allowAutoDisable?: boolean;
-        countTowardThreshold?: boolean;
-      }
+      options?: KeyFailureOptions
     ): void | Promise<void>;
   };
   adapters: Record<string, LlmAdapter | undefined>;
@@ -151,11 +148,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
   const sendPhysicalRequest = async (
     options: LlmRequestOptions | MediaGenerationOptions,
     profiles: readonly LlmProfile[],
-    timing?: AttemptTiming
+    timing?: AttemptTiming,
+    sessionId?: string
   ): Promise<LlmResponse> => {
     options.signal?.throwIfAborted();
     const getProfileById = (id: string) =>
       profiles.find((profile) => profile.id === id);
+    const affinitySessionId = options.apiKey ? undefined : sessionId;
     let selectedApiKey: string | undefined;
     let requestDispatched = false;
     let dispatchedTarget:
@@ -298,7 +297,10 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       // 获取 API Key：优先使用 options 中显式指定的，否则调用 pickKey
       selectedApiKey =
         options.apiKey ||
-        (await waitForKeyOperation(() => pickKey(profile), options.signal));
+        (await waitForKeyOperation(
+          () => pickKey(profile, affinitySessionId),
+          options.signal
+        ));
 
       options.signal?.throwIfAborted();
 
@@ -846,10 +848,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           case "authentication-failure":
             await reportFailure(options.profileId, selectedApiKey, error, {
               forceBroken: true,
+              rotateSessionId: affinitySessionId,
             });
             break;
           case "rate-limit-failure":
-            await reportFailure(options.profileId, selectedApiKey, error);
+            await reportFailure(options.profileId, selectedApiKey, error, {
+              rotateSessionId: affinitySessionId,
+            });
             break;
           case "transient-failure":
             await reportFailure(options.profileId, selectedApiKey, error, {
@@ -971,7 +976,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
 
   const sendRequest = async (
     options: LlmRequestOptions | MediaGenerationOptions,
-    observation?: CallObservation
+    observation?: CallObservation,
+    sessionId?: string
   ) => {
     options.signal?.throwIfAborted();
     // Persisted profile DTOs are JSON data; this also unwraps Renderer reactive proxies.
@@ -982,7 +988,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
     return sendChannelRequest(
       options,
       () => profiles,
-      (request, timing) => sendPhysicalRequest(request, profiles, timing),
+      (request, timing) =>
+        sendPhysicalRequest(request, profiles, timing, sessionId),
       ports.getVcpWsUrl,
       ports.resolveChannelCandidates,
       ports.onChannelExecution,

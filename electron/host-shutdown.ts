@@ -25,10 +25,23 @@ export class HostShutdown {
   get started(): boolean {
     return !!this.pending;
   }
-  request(code = 0): Promise<void> {
+  request(code = 0, confirm?: () => Promise<boolean>): Promise<void> {
     if (this.pending) return this.pending;
     // Assign before any action executes, so reentrant requests join the same drain.
     this.pending = Promise.resolve().then(async () => {
+      // Keep the host intact and allow another quit attempt if a page vetoes.
+      if (confirm) {
+        let accepted = false;
+        try {
+          accepted = await confirm();
+        } catch (error) {
+          this.actions.report(error);
+        }
+        if (!accepted) {
+          this.pending = undefined;
+          return;
+        }
+      }
       try {
         this.actions.snapshot();
       } catch (error) {

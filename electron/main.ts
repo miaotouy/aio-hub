@@ -14,6 +14,7 @@
 
 import { ContextFilePolicyReader } from "./context-file-policy";
 import { ManagedBrowser } from "./managed-browser";
+import { ComfyEditorWindows } from "./comfy-editor-window";
 import { VcpAdminWindow } from "./vcp-admin-window";
 import { createBackgroundHostServices } from "./background-host-services";
 import {
@@ -190,6 +191,7 @@ const rendererRoot = path.join(hostRoot, "renderer");
 const builtinRoot = devOrigin ? path.join(process.cwd(), "public") : path.join(runtimeRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
 const vcpAdminWindow = new VcpAdminWindow();
+const comfyEditorWindows = new ComfyEditorWindows();
 const transparentWindows = new WeakSet<BrowserWindow>();
 const windowDecorations = new WeakMap<BrowserWindow, boolean>();
 const externalPlayer = new ExternalPlayer({
@@ -1140,9 +1142,13 @@ const hostShutdown = new HostShutdown({
     else app.exit(code);
   },
 });
-function exitApplication(code: number) {
-  quitting = true;
-  return hostShutdown.request(code);
+function exitApplication(code: number, relaunch = false) {
+  return hostShutdown.request(code, async () => {
+    if (!(await comfyEditorWindows.closeAll())) return false;
+    if (relaunch && !appUpdates.hasPendingInstall) app.relaunch();
+    quitting = true;
+    return true;
+  });
 }
 async function confirmApplicationExit() {
   if (emitMainEvent("request-close-confirmation")) return;
@@ -1225,10 +1231,7 @@ function createSystemTray(): Tray {
         { type: "separator" },
         {
           label: "退出",
-          click: () => {
-            quitting = true;
-            app.quit();
-          },
+          click: () => app.quit(),
         },
       ])
     );
@@ -1257,6 +1260,14 @@ async function command(
   documentLabel = [...windows].find(([, candidate]) => candidate === win)?.[0] ?? "main"
 ): Promise<unknown> {
   switch (name) {
+    case "open_comfy_editor_window":
+      // Keep other IPC live while a page can still cancel shutdown.
+      if (hostShutdown.started) throw new Error("正在关闭编辑器，请稍后再试");
+      return comfyEditorWindows.open({
+        connectionId: str(args.connectionId),
+        url: str(args.url),
+        name: str(args.name),
+      });
     case "open_vcp_admin_panel_window":
       return vcpAdminWindow.open(String(args.url));
     case "find_player_windows":
@@ -1938,8 +1949,7 @@ async function operation(
     case "updater.close":
       return appUpdates.close(event.sender.id, args.id);
     case "process.relaunch":
-      if (!appUpdates.hasPendingInstall) app.relaunch();
-      return exitApplication(0);
+      return exitApplication(0, true);
     case "process.exit":
       return exitApplication(Number(args.code) || 0);
     default:
@@ -1950,7 +1960,7 @@ ipcMain.handle(
   IPC_REQUEST,
   async (event, name: unknown, args: unknown): Promise<HostReply> => {
     try {
-      if (quitting || hostShutdown.started) throw new Error("应用正在退出");
+      if (quitting) throw new Error("应用正在退出");
       return {
         ok: true,
         value: await operation(

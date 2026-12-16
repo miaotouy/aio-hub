@@ -227,8 +227,10 @@ export async function parseOpenAiResponsesResponse(
 }
 
 function countReasoningRemovals(value: unknown) {
+  if (!Array.isArray(value)) return {};
   const counts: NonNullable<LlmResponse["reasoningRemovals"]> = {};
-  for (const item of readArray(value) ?? []) {
+  const items: NonNullable<LlmResponse["reasoningRemovalItems"]> = [];
+  for (const item of value) {
     const change = asObject(item);
     if (change?.type !== "reasoning" || change.action !== "removed") continue;
     const reason = change.reason;
@@ -241,8 +243,13 @@ function countReasoningRemovals(value: unknown) {
         ? reason
         : "other";
     counts[key] = (counts[key] ?? 0) + 1;
+    const id = readString(change.id);
+    if (id?.trim()) items.push({ id, reason: key });
   }
-  return Object.keys(counts).length ? { reasoningRemovals: counts } : {};
+  return {
+    ...(Object.keys(counts).length && { reasoningRemovals: counts }),
+    reasoningRemovalItems: items,
+  };
 }
 
 export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {

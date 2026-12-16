@@ -84,8 +84,15 @@ export type ReasoningRemovals = Partial<
   >
 >;
 
+export interface ReasoningRemovalItem {
+  reason: keyof ReasoningRemovals;
+  id: string;
+}
+
 export interface LlmResponse {
   reasoningRemovals?: ReasoningRemovals;
+  /** Identifiable removals for diagnostics. An empty report differs from an omitted one. */
+  reasoningRemovalItems?: ReasoningRemovalItem[];
   content: string;
   /** Ordered visible content; absent for responses without a part-aware decoder. */
   parts?: MessagePart[];

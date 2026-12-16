@@ -152,7 +152,13 @@ async function parts(
       const readable =
         text ??
         (/tool|function|reasoning/.test(kind)
-          ? stableJson(readableProtocol(item))
+          ? stableJson(
+              readableProtocol(
+                kind === "reasoning" && obj.id
+                  ? { ...obj, id: undefined }
+                  : item
+              )
+            )
           : undefined);
       const placeholders = vcp && text ? vcpPlaceholders(text) : [];
       return {
@@ -212,6 +218,11 @@ export async function projectSnapshot(wire: WireRequest, vcp = false) {
           100
         ),
         wireHash: await snapshotHash(value),
+        ...(item.type === "reasoning" &&
+        typeof item.id === "string" &&
+        item.id.trim()
+          ? { reasoningIdHash: await snapshotHash(item.id) }
+          : {}),
         parts: result,
         sourceKeys: keys,
       };

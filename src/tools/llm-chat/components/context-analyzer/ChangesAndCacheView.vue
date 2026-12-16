@@ -452,6 +452,66 @@
             含服务端内部处理，分段用量单独归属。
           </p>
           <div
+            v-if="removals"
+            class="diagnosis-section removal-report"
+            role="note"
+          >
+            <div class="removal-head">
+              <strong>上游移除 {{ removals.total }} 条历史推理记录</strong>
+              <span v-if="removals.previous != null"
+                >对照 {{ removals.previous }} 条</span
+              >
+            </div>
+            <div
+              v-for="group in removalGroups"
+              :key="group.status"
+              class="removal-positions"
+            >
+              <span
+                >{{ group.label }} <b>{{ group.count }}</b> 条</span
+              >
+              <template v-for="item in group.items" :key="item.index">
+                <button
+                  v-if="comparison && !comparison.summaryOnly"
+                  type="button"
+                  class="removal-link"
+                  :title="removalLabel(item)"
+                  :aria-label="`定位第 ${item.index + 1} 条消息，${removalLabel(item)}`"
+                  @click="locateRemoval(item.index)"
+                >
+                  #{{ item.index + 1 }}
+                </button>
+                <span v-else :title="removalLabel(item)"
+                  >#{{ item.index + 1 }}</span
+                >
+              </template>
+            </div>
+            <p
+              v-if="
+                baseline && removals.total && removals.previous === undefined
+              "
+              class="muted"
+            >
+              对照请求缺少上游移除报告。
+            </p>
+            <p
+              v-if="
+                removals.matches.length &&
+                removals.matches.length < removals.total
+              "
+              class="muted"
+            >
+              另有 {{ removals.total - removals.matches.length }} 条位置未知。
+            </p>
+            <ul v-if="removalNotes.length" class="cause-list">
+              <li v-for="note in removalNotes" :key="note">{{ note }}</li>
+            </ul>
+            <p v-if="selected.reasoningRemovals?.prefix_mismatch" class="muted">
+              本地对比两次发出的请求。上游逐条核对推理生成时的前文，同一条推理可能反复被移除。缓存读取量按
+              Token 另计。
+            </p>
+          </div>
+          <div
             v-if="organizationMismatch"
             class="diagnosis-section diagnosis-head tone-warning"
             role="note"
@@ -461,33 +521,20 @@
               <p class="diagnosis-title">上游组织不匹配</p>
               <p class="diagnosis-desc">
                 上游移除了
-                {{
-                  organizationMismatch
-                }}
+                {{ organizationMismatch }}
                 条来自其他组织的历史推理记录。不同组织的缓存相互隔离。
               </p>
               <p class="diagnosis-desc">
                 <template
                   v-if="baseline?.reasoningRemovals?.organization_mismatch"
                 >
-                  对照请求也因组织不匹配移除了
-                  {{ baseline.reasoningRemovals.organization_mismatch }} 条。
+                  对照请求中有
+                  {{ baseline.reasoningRemovals.organization_mismatch }}
+                  条来自其他组织。
                 </template>
                 这些记录可能来自更早的请求。若渠道和密钥一直相同，可向中转服务核对同一会话是否固定使用同一上游组织。
               </p>
             </div>
-          </div>
-          <div v-if="removalNotes.length" class="diagnosis-section" role="note">
-            <p class="section-label">
-              {{
-                organizationMismatch
-                  ? "其他推理记录移除原因"
-                  : "上游移除推理记录的原因"
-              }}
-            </p>
-            <ul class="cause-list">
-              <li v-for="note in removalNotes" :key="note">{{ note }}</li>
-            </ul>
           </div>
         </InfoCard>
       </div>
@@ -520,7 +567,10 @@
               >
             </div>
             <div
-              v-if="prefixOverflow && !comparison.summaryOnly"
+              v-if="
+                !comparison.summaryOnly &&
+                (prefixOverflow || (firstChange && activeBlock !== firstChange))
+              "
               class="prefix-actions"
             >
               <el-button
@@ -532,6 +582,7 @@
                 >定位变化</el-button
               >
               <el-button
+                v-if="prefixOverflow"
                 text
                 type="primary"
                 size="small"
@@ -622,6 +673,9 @@
             </div>
           </div>
 
+          <p v-if="activeRemoval" class="removal-detail">
+            上游已移除此条推理 · {{ removalLabel(activeRemoval) }}
+          </p>
           <div v-if="activeBlockSources.length" class="detail-sources">
             <span
               v-for="source in activeBlockSources"
@@ -811,6 +865,8 @@ import {
   defaultSnapshotBaseline,
   snapshotVcpPlaceholders,
   compareRequestSnapshots,
+  compareReasoningRemovals,
+  type ReasoningRemovalMatch,
   compareSnapshotParts,
   usageReadRatio,
 } from "../../services/requestSnapshotComparison";
@@ -1059,18 +1115,62 @@ type DiagnosisTone = "success" | "warning" | "info" | "neutral";
 const organizationMismatch = computed(
   () => selected.value?.reasoningRemovals?.organization_mismatch
 );
+const removals = computed(
+  () =>
+    selected.value && compareReasoningRemovals(selected.value, baseline.value)
+);
+const removalReasons = {
+  prefix_mismatch: "本次前文与生成推理时不同",
+  model_mismatch: "模型不匹配",
+  organization_mismatch: "上游组织不匹配",
+  end_user_mismatch: "最终用户标识不匹配",
+  turn_boundary: "超出本轮推理保留范围",
+  other: "其他原因",
+};
+const removalStatuses = {
+  onlyCurrent: "仅本次移除",
+  repeated: "两次都移除",
+  unknown: "无法逐条对照",
+};
+const removalGroups = computed(() => {
+  const report = removals.value;
+  if (!report) return [];
+  const statuses: ReasoningRemovalMatch["status"][] = [
+    "onlyCurrent",
+    "repeated",
+    "unknown",
+  ];
+  return statuses.flatMap((status) => {
+    const count = report[status];
+    if (!count) return [];
+    const items = report.matches.filter((item) => item.status === status);
+    const hasBaseline = report.previous !== undefined;
+    if (!hasBaseline && !items.length) return [];
+    return [
+      {
+        status,
+        count,
+        items,
+        label: hasBaseline ? removalStatuses[status] : "本次移除",
+      },
+    ];
+  });
+});
+function removalLabel(item: ReasoningRemovalMatch) {
+  const reason = removalReasons[item.reason];
+  return item.status === "unknown"
+    ? reason
+    : `${reason} · ${removalStatuses[item.status]}`;
+}
 const removalNotes = computed(() => {
   const counts = selected.value?.reasoningRemovals;
   if (!counts) return [];
-  const reasons = {
-    prefix_mismatch: "输入前缀变化，请核对指令、历史消息和工具定义",
-    model_mismatch: "模型不匹配，请核对实际使用的模型",
-    end_user_mismatch: "最终用户标识不匹配，请核对上游传递的用户标识",
-    turn_boundary: "超出本轮推理保留范围",
-    other: "上游报告了其他原因",
-  };
-  return (Object.keys(reasons) as Array<keyof typeof reasons>).flatMap((key) =>
-    counts[key] ? [`${counts[key]} 条：${reasons[key]}`] : []
+  return (
+    Object.keys(removalReasons) as Array<keyof typeof removalReasons>
+  ).flatMap((key) =>
+    key !== "organization_mismatch" && counts[key]
+      ? [`${counts[key]} 条：${removalReasons[key]}`]
+      : []
   );
 });
 
@@ -1330,6 +1430,21 @@ const activeBlock = computed(() => {
   }
   return firstChange.value ?? blocks[blocks.length - 1];
 });
+
+const activeRemoval = computed(() =>
+  removals.value?.matches.find(
+    (item) => item.index === activeBlock.value?.index
+  )
+);
+async function locateRemoval(index: number) {
+  focusKey.value = `msg-${index}`;
+  await nextTick();
+  const target = prefixViewport.value?.querySelector<HTMLElement>(
+    ".prefix-block.is-active"
+  );
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "center" });
+}
 
 // Four rows, including the gaps and room for the selected outline.
 const prefixRowHeight = 40;
@@ -2087,6 +2202,47 @@ async function clearRecords() {
 }
 
 /* ========== 用量卡 ========== */
+.removal-report {
+  border-top: 1px solid var(--el-border-color-lighter);
+  padding-top: 12px;
+  font-size: 13px;
+}
+.removal-head,
+.removal-positions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
+}
+.removal-head strong,
+.removal-positions b {
+  color: var(--el-text-color-primary);
+}
+.removal-positions {
+  margin: 4px 0;
+  gap: 4px 8px;
+  max-height: 72px;
+  overflow-y: auto;
+}
+.removal-link {
+  background: transparent;
+  font: inherit;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  border: 0;
+  padding: 2px;
+}
+.removal-link:hover {
+  text-decoration: underline;
+}
+.removal-detail {
+  font-size: 13px;
+  color: var(--el-color-warning);
+  margin: 6px 0;
+}
+
 .usage-bar {
   display: flex;
   width: 100%;

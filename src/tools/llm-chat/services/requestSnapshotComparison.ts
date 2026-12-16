@@ -87,6 +87,65 @@ export function defaultSnapshotBaseline<T extends SelectableAttempt>(
         attempt.assistantNodeIds.some((id) => ancestors.has(id))
     );
 }
+export interface ReasoningRemovalMatch {
+  index: number;
+  reason: keyof NonNullable<ChatRequestAttemptSnapshot["reasoningRemovals"]>;
+  status: "repeated" | "onlyCurrent" | "unknown";
+}
+
+function removalTotal(snapshot: ChatRequestAttemptSnapshot) {
+  if (!snapshot.reasoningRemovals && !snapshot.reasoningRemovalItems) return;
+  return Object.values(snapshot.reasoningRemovals ?? {}).reduce(
+    (sum, n) => sum + n,
+    0
+  );
+}
+
+/** A missing ID can hide a match. Only a complete baseline can prove absence. */
+export function compareReasoningRemovals(
+  current: ChatRequestAttemptSnapshot,
+  baseline?: ChatRequestAttemptSnapshot | null
+) {
+  const total = removalTotal(current);
+  const previous = baseline ? removalTotal(baseline) : undefined;
+  if (total === undefined || (!total && !previous)) return;
+  const previousIds = new Set(
+    baseline?.reasoningRemovalItems?.map((item) => item.idHash)
+  );
+  const positions = new Map<string, number>();
+  current.messages.forEach(({ reasoningIdHash: hash }, index) => {
+    // A duplicated input ID cannot identify a unique message position.
+    if (hash) positions.set(hash, positions.has(hash) ? -1 : index);
+  });
+  const seen = new Set<string>();
+  let repeated = 0,
+    onlyCurrent = 0;
+  const matches: ReasoningRemovalMatch[] = [];
+  for (const { idHash, reason } of current.reasoningRemovalItems ?? []) {
+    if (!idHash || seen.has(idHash)) continue;
+    seen.add(idHash);
+    const status = previousIds.has(idHash)
+      ? "repeated"
+      : previousIds.size === previous
+        ? "onlyCurrent"
+        : "unknown";
+    if (status === "repeated") repeated++;
+    if (status === "onlyCurrent") onlyCurrent++;
+    const index = positions.get(idHash);
+    if (index !== undefined && index >= 0)
+      matches.push({ index, reason, status });
+  }
+  matches.sort((a, b) => a.index - b.index);
+  return {
+    total,
+    previous,
+    repeated,
+    onlyCurrent,
+    unknown: total - repeated - onlyCurrent,
+    matches,
+  };
+}
+
 export function usageReadRatio(
   usage: TokenUsage | undefined
 ): number | undefined {

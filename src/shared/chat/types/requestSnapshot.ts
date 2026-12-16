@@ -1,6 +1,6 @@
 /** Backend capture tokens are opaque; the browser-only memory adapter uses local counters. */
 export type SnapshotEpoch = string | number;
-import type { TokenUsage } from "@aiohub/llm-core";
+import type { ReasoningRemovals, TokenUsage } from "@aiohub/llm-core";
 
 export interface ExecutedMacroSummary {
   name: string;
@@ -36,6 +36,7 @@ export interface SnapshotContentPart {
   sourceKeys: string[];
 }
 export interface SnapshotMessageItem {
+  reasoningIdHash?: string;
   role: string;
   wireHash: string;
   parts: SnapshotContentPart[];
@@ -71,7 +72,11 @@ export interface ChatRequestAttemptSnapshot {
   inputHash: string;
   promptOptionsHash?: string;
   topLevelSystem?: Omit<SnapshotMessageItem, "role"> & { afterInput?: boolean };
-  reasoningRemovals?: import("@aiohub/llm-core").ReasoningRemovals;
+  reasoningRemovals?: ReasoningRemovals;
+  reasoningRemovalItems?: Array<{
+    idHash: string;
+    reason: keyof ReasoningRemovals;
+  }>;
   messages: SnapshotMessageItem[];
   toolDelivery?: import("../tool-delivery").ChatToolDelivery;
   presetConditionSkips?: import("../tool-delivery").PresetConditionSkip[];

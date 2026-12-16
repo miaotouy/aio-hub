@@ -380,6 +380,9 @@ function mapCoreResponse(
     ...(response.reasoningRemovals && {
       reasoningRemovals: response.reasoningRemovals,
     }),
+    ...(response.reasoningRemovalItems && {
+      reasoningRemovalItems: response.reasoningRemovalItems,
+    }),
     ...(isStream ? { isStream: true } : {}),
   };
 }

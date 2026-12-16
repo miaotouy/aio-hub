@@ -40,6 +40,7 @@ export function boundAttempt(
   }
   if (snapshotBytes(attempt) <= SNAPSHOT_LIMITS.attemptBytes) return attempt;
   attempt.messages = [];
+  delete attempt.reasoningRemovalItems;
   delete attempt.topLevelSystem;
   attempt.captureQuality = "summaryOnly";
   attempt.assistantNodeIds = attempt.assistantNodeIds

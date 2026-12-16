@@ -110,6 +110,43 @@ describe("physical request attempt capture", () => {
     expect(JSON.stringify(completed)).not.toContain("private");
     expect(storage.reportError).not.toHaveBeenCalled();
   });
+  it("links a provider removal to the actual input item without persisting raw IDs", async () => {
+    const recorder = createRequestSnapshotRecorder(context());
+    const capture = recorder.capture({
+      ...route,
+      providerType: "openai",
+      adapterId: "openai-responses",
+    });
+    const id = "rs_private_item";
+    capture.observer.onRequest?.({
+      ...event,
+      request: {
+        ...event.request,
+        body: {
+          kind: "json",
+          value: {
+            input: [
+              { type: "reasoning", id, encrypted_content: "opaque-replay" },
+            ],
+          },
+        },
+      },
+    });
+    capture.complete({
+      content: "ok",
+      reasoningRemovals: { prefix_mismatch: 1 },
+      reasoningRemovalItems: [{ id, reason: "prefix_mismatch" }],
+    });
+    await recorder.flush();
+    const saved = storage.save.mock.calls[0][0];
+    expect(saved.reasoningRemovalItems).toEqual([
+      { idHash: expect.any(String), reason: "prefix_mismatch" },
+    ]);
+    expect(saved.messages[0].reasoningIdHash).toBe(
+      saved.reasoningRemovalItems[0].idHash
+    );
+    expect(JSON.stringify(saved)).not.toMatch(/rs_private_item|opaque-replay/);
+  });
   it("retains explicit upstream zero separately from later local estimation", async () => {
     const recorder = createRequestSnapshotRecorder(context());
     const capture = recorder.capture(route);

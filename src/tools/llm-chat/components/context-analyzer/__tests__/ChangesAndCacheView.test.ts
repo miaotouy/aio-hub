@@ -156,6 +156,36 @@ describe("request changes presentation", () => {
     );
   });
 
+  it("locates a removed reasoning item inside the stable prefix without moving the actual change", async () => {
+    const input: WireJsonValue[] = [
+      { role: "user", content: "hello" },
+      { type: "reasoning", id: "rs_old" },
+    ];
+    const first = await snapshot("before", { input });
+    const current = await snapshot("after", {
+      input: [...input, { role: "user", content: "question" }],
+    });
+    current.reasoningRemovals = { prefix_mismatch: 1 };
+    current.reasoningRemovalItems = [
+      {
+        idHash: current.messages[1].reasoningIdHash!,
+        reason: "prefix_mismatch",
+      },
+    ];
+    const wrapper = await renderSnapshots([first, current]);
+    const scroll = vi.fn();
+    const blocks = wrapper.findAll(".prefix-block");
+    Object.defineProperty(blocks[1].element, "scrollIntoView", {
+      value: scroll,
+    });
+    expect(blocks[2].attributes("aria-pressed")).toBe("true");
+    await wrapper.get(".removal-link").trigger("click");
+    await flushPromises();
+    expect(blocks[1].attributes("aria-pressed")).toBe("true");
+    expect(scroll).toHaveBeenCalled();
+    expect(blocks[2].classes()).toContain("status-breakpoint");
+  });
+
   it("drops the previous session's request choices if loading another session fails", async () => {
     const wrapper = await render(
       { messages },

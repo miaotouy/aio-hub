@@ -8,6 +8,7 @@ import {
 } from "../../../../backend/chat/execution/request-snapshot-projection";
 import {
   compareRequestSnapshots,
+  compareReasoningRemovals,
   defaultSnapshot,
   defaultSnapshotBaseline,
   usageReadRatio,
@@ -79,6 +80,50 @@ function memoryIO() {
     }),
   };
 }
+describe("reasoning removal comparison", () => {
+  const item = (idHash: string) => ({
+    idHash,
+    reason: "prefix_mismatch" as const,
+  });
+  const after = snapshot("after", {
+    reasoningRemovals: { prefix_mismatch: 2 },
+    reasoningRemovalItems: [item("a"), item("b")],
+  });
+  it("compares identities even when totals match and the removal reason changes", () => {
+    const before = snapshot("before", {
+      reasoningRemovals: { prefix_mismatch: 1, turn_boundary: 1 },
+      reasoningRemovalItems: [
+        item("c"),
+        { idHash: "b", reason: "turn_boundary" },
+      ],
+    });
+    expect(compareReasoningRemovals(after, before)).toMatchObject({
+      repeated: 1,
+      onlyCurrent: 1,
+      unknown: 0,
+    });
+  });
+  it("preserves uncertainty for legacy, missing and partial reports, unlike an explicit empty report", () => {
+    const before = snapshot("before", {
+      reasoningRemovals: { prefix_mismatch: 2 },
+    });
+    expect(compareReasoningRemovals(after, before)?.unknown).toBe(2);
+    expect(compareReasoningRemovals(after, snapshot())?.unknown).toBe(2);
+    before.reasoningRemovalItems = [item("b")];
+    expect(compareReasoningRemovals(after, before)).toMatchObject({
+      repeated: 1,
+      onlyCurrent: 0,
+      unknown: 1,
+    });
+    expect(
+      compareReasoningRemovals(
+        after,
+        snapshot("empty", { reasoningRemovalItems: [] })
+      )?.onlyCurrent
+    ).toBe(2);
+  });
+});
+
 describe("request projections and comparison", () => {
   it("compares turn instructions after the stable Responses input and preserves legacy prefix semantics", async () => {
     const project = async (model: string, instructions: string, vcp = false) =>

@@ -261,6 +261,10 @@ describe("OpenAI Adapter - Responses", () => {
 
     expect(result.content).toBe("Done.");
     expect(result.reasoningRemovals).toEqual({ prefix_mismatch: 2, other: 1 });
+    expect(result.reasoningRemovalItems).toEqual([
+      { id: "rs_old", reason: "prefix_mismatch" },
+      { id: "rs_old2", reason: "prefix_mismatch" },
+    ]);
     expect(result.reasoningArtifacts).toHaveLength(2);
     expect((result.reasoningArtifacts![0].payload as any).item).toEqual(
       output[0]
@@ -461,7 +465,12 @@ describe("OpenAI Adapter - Responses", () => {
     const completed = {
       id: "resp_stream",
       input_transformations: [
-        { type: "reasoning", action: "removed", reason: "turn_boundary" },
+        {
+          type: "reasoning",
+          action: "removed",
+          reason: "turn_boundary",
+          id: "rs_stream",
+        },
       ],
       status: "completed",
       output: [
@@ -534,6 +543,9 @@ describe("OpenAI Adapter - Responses", () => {
       })
     );
     expect(result.reasoningRemovals).toEqual({ turn_boundary: 1 });
+    expect(result.reasoningRemovalItems).toEqual([
+      { id: "rs_stream", reason: "turn_boundary" },
+    ]);
     expect(result.reasoningArtifacts).toHaveLength(1);
   });
 });

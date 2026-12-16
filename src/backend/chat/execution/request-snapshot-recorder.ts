@@ -24,6 +24,7 @@ import {
   limitUtf8,
   projectSnapshot,
   redactSnapshotText,
+  snapshotHash,
 } from "./request-snapshot-projection";
 export interface SnapshotRecorderContext {
   signal?: AbortSignal;
@@ -84,7 +85,7 @@ export function createPortableSnapshotRecorder(
           ? JSON.parse(JSON.stringify(observed))
           : undefined;
       const settled = current.then(
-        (snapshot) =>
+        async (snapshot) =>
           ({
             ...snapshot,
             endedAt,
@@ -94,6 +95,14 @@ export function createPortableSnapshotRecorder(
             providerUsage: usage,
             ...(response?.reasoningRemovals && {
               reasoningRemovals: { ...response.reasoningRemovals },
+            }),
+            ...(response?.reasoningRemovalItems && {
+              reasoningRemovalItems: await Promise.all(
+                response.reasoningRemovalItems.map(async ({ id, reason }) => ({
+                  idHash: await snapshotHash(id),
+                  reason,
+                }))
+              ),
             }),
             providerUsageStatus: usage?.providerUsageStatus ?? "missing",
             reportedUsageFields: usage?.reportedUsageFields,

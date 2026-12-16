@@ -594,6 +594,7 @@ export type Annotation = UrlCitation | FileCitation;
  */
 export interface LlmResponse {
   reasoningRemovals?: import("@aiohub/llm-core").ReasoningRemovals;
+  reasoningRemovalItems?: import("@aiohub/llm-core").ReasoningRemovalItem[];
   /** Present only for desktop workbench media tasks; raw output remains in the Worker. */
   generatedAssets?: import("../shared/runtime/media-generation").MediaAssetResult;
   musicCoverPreprocess?: import("./adapters/minimax-music/types").CoverPreprocessResponse;

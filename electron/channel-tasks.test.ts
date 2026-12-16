@@ -8,7 +8,8 @@ import type {
   ChannelTaskRef,
   ChannelTaskSubmit,
 } from "../src/background-runtime/channel-task-protocol";
-import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
+import type { LlmProfile } from "../src/types/llm-profiles";
+import { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
 import type {
   LlmRequestOptions,
   LlmResponse,
@@ -413,6 +414,142 @@ it("delivers a worker-resolved reference image above the inline RPC limit, bound
   });
 });
 
+function checkedModelFixture() {
+  const f = fixture();
+  const members: LlmProfile[] = ["primary", "backup"].map((id) => ({
+    ...f.scope.getProfiles()[0],
+    id,
+    name: id,
+    baseUrl: "https://" + id + ".invalid/v1",
+    apiKeys: ["fixture-key"],
+    models: [
+      { id: id + "-model", name: id, capabilities: { imageGeneration: true } },
+    ],
+  }));
+  const virtual: LlmProfile = {
+    ...f.scope.getProfiles()[0],
+    id: "virtual",
+    type: "virtual",
+    virtualChannel: {
+      mode: "failover",
+      members: members.map((p) => p.id),
+      maxAttempts: 2,
+      totalTimeoutMs: 5000,
+    },
+    models: [
+      {
+        id: "virtual-model",
+        name: "logical",
+        virtualBindings: {
+          image: members.map((p) => ({
+            profileId: p.id,
+            modelId: p.models[0].id,
+          })),
+        },
+      },
+    ],
+  };
+  const events: string[] = [];
+  const reportFailure = vi.fn();
+  const models = new ChannelModelServices({
+    loadConfiguration: async () => ({
+      revision: "fixture",
+      profiles: [virtual, ...members],
+    }),
+    keys: { pickKey: (p) => p.apiKeys[0], reportSuccess() {}, reportFailure },
+    createTransport: () => ({
+      async send(request) {
+        events.push("send:" + new URL(request.url).hostname);
+        throw new LlmApiError("unavailable", 503, "Service Unavailable");
+      },
+      dispose() {},
+    }),
+    diagnostics: {
+      logger: { debug() {}, info() {}, warn() {} },
+      errors: { error() {}, warn() {} },
+    },
+  });
+  return { models, events, reportFailure, scope: f.input().scope };
+}
+
+it("checks each actual media recipient before dispatch, including failover", async () => {
+  const { models, events, reportFailure, scope } = checkedModelFixture();
+  const runtime = new ChannelTaskRuntime({
+    createScope: (options) => models.createScope(options),
+    importGeneratedMedia: vi.fn(),
+  });
+  runtimes.push(runtime);
+  const run = (profileId: string) =>
+    runtime.runMedia(
+      {
+        profileId,
+        modelId: profileId + "-model",
+        mediaOperation: "image",
+        prompt: "edit",
+        inputAttachments: [
+          { type: "image", b64: "data:image/png;base64,AAAA" },
+        ],
+      },
+      { taskId: "edit", type: "image" },
+      scope,
+      new AbortController().signal,
+      () => {},
+      async (profile, modelId) => {
+        events.push("check:" + profile.id + ":" + modelId);
+        if (profile.id === "backup") throw new Error("参考图未授权给此渠道");
+      }
+    );
+  try {
+    await expect(run("backup")).rejects.toThrow("参考图未授权给此渠道");
+    expect(events).toEqual(["check:backup:backup-model"]);
+    expect(reportFailure).not.toHaveBeenCalled();
+    events.length = 0;
+    await expect(run("virtual")).rejects.toThrow("参考图未授权给此渠道");
+    expect(events).toEqual([
+      "check:primary:primary-model",
+      "send:primary.invalid",
+      "check:backup:backup-model",
+    ]);
+    expect(reportFailure).toHaveBeenCalledOnce();
+  } finally {
+    await models.shutdown();
+  }
+});
+
+it("keeps a pending model check local to its scope and cancels before embedding dispatch", async () => {
+  const { models, events, scope } = checkedModelFixture();
+  const started = deferred<void>();
+  const approval = deferred<void>();
+  const guarded = await models.createScope({
+    ...scope,
+    beforeModelRequest: async () => {
+      started.resolve();
+      await approval.promise;
+    },
+  });
+  try {
+    const controller = new AbortController();
+    const request = { modelId: "primary-model", input: "fixture" };
+    const pending = guarded.sendEmbedding("primary", {
+      ...request,
+      signal: controller.signal,
+    });
+    await started.promise;
+    const other = await models.createScope(scope);
+    await expect(other.sendEmbedding("primary", request)).rejects.toThrow(
+      "unavailable"
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    approval.resolve();
+    await guarded.dispose();
+    expect(events).toEqual(["send:primary.invalid"]);
+  } finally {
+    approval.resolve();
+    await models.shutdown();
+  }
+});
+
 it("cancels the channel run owned by a synchronous media tool", async () => {
   const f = fixture();
   const importGeneratedMedia = vi.fn();
@@ -544,6 +681,20 @@ it("rejects credential/callback payloads and drains accepted requests on shutdow
       },
     })
   ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  for (const invalid of [
+    { ...input, scope: { ...input.scope, beforeModelRequest: true } },
+    {
+      ...input,
+      request: {
+        ...input.request,
+        options: { ...input.request.options, beforeModelRequest: true },
+      },
+    },
+  ]) {
+    expect(() => f.runtime.submit(invalid)).toThrow(
+      expect.objectContaining({ code: "INVALID_REQUEST" })
+    );
+  }
   f.runtime.submit(input);
   await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
   await f.runtime.shutdown();

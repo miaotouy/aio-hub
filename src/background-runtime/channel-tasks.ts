@@ -232,10 +232,12 @@ function submitInput(
       "onResponseChunk",
       "onPartialImage",
       "onMediaProgress",
+      "beforeModelRequest",
       "transportObserver",
       "requestCapture",
     ].some((key) => key in options) ||
     "signal" in scope ||
+    "beforeModelRequest" in scope ||
     "onChannelExecution" in scope ||
     "proxy" in scope ||
     "vcpWsUrl" in scope
@@ -457,7 +459,8 @@ export class ChannelTaskRuntime {
     output: NonNullable<ChannelTaskSubmit["mediaOutput"]>,
     scope: ChannelTaskSubmit["scope"],
     signal: AbortSignal,
-    onMediaProgress: NonNullable<Task["onMediaProgress"]>
+    onMediaProgress: NonNullable<Task["onMediaProgress"]>,
+    beforeModelRequest?: ModelScopeOptions["beforeModelRequest"]
   ) {
     await this.ready();
     signal.throwIfAborted();
@@ -473,7 +476,8 @@ export class ChannelTaskRuntime {
       options.inputAttachments?.length
         ? this.limits.inputBytes
         : this.limits.requestBytes,
-      onMediaProgress
+      onMediaProgress,
+      beforeModelRequest
     );
     const task = this.tasks.get(ref.requestId)!;
     const abort = () => task.abort.abort(signal.reason);
@@ -564,7 +568,8 @@ export class ChannelTaskRuntime {
   private submitWithinLimit(
     value: unknown,
     limit: number,
-    onMediaProgress?: Task["onMediaProgress"]
+    onMediaProgress?: Task["onMediaProgress"],
+    beforeModelRequest?: ModelScopeOptions["beforeModelRequest"]
   ): ChannelTaskMetadata {
     this.archive.assertAvailable();
     if (this.closing)
@@ -689,7 +694,7 @@ export class ChannelTaskRuntime {
     if (this.ports.records) task.admitted = this.record(metadata);
     if (media) this.mediaRequestBytes += executionBytes;
     else this.ordinaryActive++;
-    task.done = this.execute(task, executionInput);
+    task.done = this.execute(task, executionInput, beforeModelRequest);
     this.pending.add(task.done);
     const settled = () => {
       this.pending.delete(task.done!);
@@ -788,7 +793,11 @@ export class ChannelTaskRuntime {
       task.eventBytes -= task.events.shift()!.bytes;
     return true;
   }
-  private async execute(task: Task, input: ChannelTaskSubmit) {
+  private async execute(
+    task: Task,
+    input: ChannelTaskSubmit,
+    beforeModelRequest?: ModelScopeOptions["beforeModelRequest"]
+  ) {
     const { signal } = task.abort;
     const startTimer = () =>
       setTimeout(
@@ -826,6 +835,7 @@ export class ChannelTaskRuntime {
       }
       const scopeOptions: ModelScopeOptions = {
         ...input.scope,
+        beforeModelRequest,
         onEmbeddingCapture: (route) => task.diagnostics?.capture(route),
         signal,
         onChannelExecution: (execution) => {

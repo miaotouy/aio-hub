@@ -55,8 +55,14 @@ import {
 } from "../continuation";
 
 import type { AttemptTiming, CallObservation } from "./callObservation";
+import {
+  checkModelRequest,
+  ModelRequestCheckError,
+  type BeforeModelRequest,
+} from "./modelRequestCheck";
 
 export interface ModelRequestPorts {
+  beforeModelRequest?: BeforeModelRequest;
   onChannelExecution?: (
     execution: import("@aiohub/llm-core").ChannelExecution
   ) => void;
@@ -603,6 +609,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         throw error;
       }
 
+      if (ports.beforeModelRequest)
+        await checkModelRequest(
+          ports.beforeModelRequest,
+          effectiveProfile,
+          model.id,
+          options.signal
+        );
       options.signal?.throwIfAborted();
       // 根据模型能力分发请求
       let response: LlmResponse;
@@ -839,7 +852,11 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
 
       // 所有非静默失败先统一分类。与 Key 无关的错误只记录最近状态，
       // 主动取消完全忽略；是否自动熔断最终仍由 Key 管理器总开关决定。
-      if (selectedApiKey && !suppressErrorLog) {
+      if (
+        selectedApiKey &&
+        !suppressErrorLog &&
+        !(error instanceof ModelRequestCheckError)
+      ) {
         const keyHealthAction = getKeyHealthActionForError(
           error,
           options.signal

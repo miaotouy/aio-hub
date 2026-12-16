@@ -12,6 +12,7 @@ import { snapshotTarget, type CallObservation } from "./callObservation";
 import type { TransportObserver } from "@aiohub/llm-core";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { ModelRequestPorts } from "./modelRequestExecutor";
+import { ModelRequestCheckError } from "./modelRequestCheck";
 
 export interface ConfiguredChannelRequest<R extends object> {
   profile: LlmProfile;
@@ -68,6 +69,7 @@ export async function executeConfiguredChannelRequest<R extends object>(
           if (key) await reportSuccess(profile.id, key);
           return response;
         } catch (error) {
+          if (error instanceof ModelRequestCheckError) throw error;
           const action = getKeyHealthActionForError(error, signal);
           if (key && action !== "ignore" && action !== "success")
             await reportFailure(

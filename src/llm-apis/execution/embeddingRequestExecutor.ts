@@ -15,6 +15,10 @@ import {
   type CallObservation,
 } from "./callObservation";
 import type { ConfiguredChannelExecutor } from "./configuredChannelExecutor";
+import {
+  checkModelRequest,
+  type BeforeModelRequest,
+} from "./modelRequestCheck";
 
 export type EmbeddingAdapter = (
   profile: LlmProfile,
@@ -33,6 +37,7 @@ export type EmbeddingCaptureFactory = (
 
 /** Shared model routing and channel policy; hosts supply adapters and key ownership. */
 export function createEmbeddingRequestExecutor(ports: {
+  beforeModelRequest?: BeforeModelRequest;
   executeChannel: ConfiguredChannelExecutor;
   executePhysicalChannel?: boolean;
   capture?: EmbeddingCaptureFactory;
@@ -154,6 +159,15 @@ export function createEmbeddingRequestExecutor(ports: {
           }
         : undefined;
     try {
+      if (ports.beforeModelRequest) {
+        await checkModelRequest(
+          ports.beforeModelRequest,
+          execution.effectiveProfile,
+          model.id,
+          options.signal
+        );
+        options.signal?.throwIfAborted();
+      }
       const response = await adapter(execution.effectiveProfile, {
         ...options,
         transportObserver: observer,

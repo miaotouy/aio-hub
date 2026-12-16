@@ -38,8 +38,11 @@ import { VCP_AGENT_CALLBACK_HEADER } from "../../shared/vcp/tools";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { ModelPreferences } from "./modelPreferences";
 import type { LlmProfilesSnapshot } from "../configuration/profiles";
+import type { BeforeModelRequest } from "./modelRequestCheck";
 
 export type ModelScopeOptions = {
+  /** Backend-only, checked separately for each physical attempt. */
+  beforeModelRequest?: BeforeModelRequest;
   signal?: AbortSignal;
   onChannelExecution?: ModelRequestPorts["onChannelExecution"];
   onEmbeddingCapture?: EmbeddingCaptureFactory;
@@ -244,6 +247,7 @@ export class ChannelModelServices {
           if (adapter) adapters[provider] = { ...adapter, embedding };
         }
         const executor = createModelRequestExecutor({
+          beforeModelRequest: input.beforeModelRequest,
           onChannelExecution: input.onChannelExecution,
           resolveChannelCandidates: resolveCandidates,
           ...this.ports.diagnostics,
@@ -306,6 +310,7 @@ export class ChannelModelServices {
         const embeddingPorts: Parameters<
           typeof createEmbeddingRequestExecutor
         >[0] = {
+          beforeModelRequest: input.beforeModelRequest,
           warn: (error) =>
             this.ports.diagnostics.logger.warn("向量请求诊断失败", error),
           // Task scopes route physical embeddings through the same channel/key owner.

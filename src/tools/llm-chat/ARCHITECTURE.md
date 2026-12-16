@@ -629,6 +629,8 @@ graph TD
 
 流式用量沿传输观察器实时写入消息的 `usage` / `providerUsage`，同一请求按累计值合并稀疏字段，重试重新计数；VCP 拆分沿各段的响应身份归属用量。OpenAI 兼容流式请求默认携带 `stream_options.include_usage: true`，显式 `streamOptions.includeUsage: false` 可关闭。生成读取接口从当前所有者返回最新报告，窗口即使用量到达时没有正文变化也会更新统计；常规检查点和请求收尾负责持久化。`usageIncomplete` 在生成期间为 true，正常完成后清除，取消或失败保留最后一次报告和部分用量提示。界面隐藏尚未报告的输入／输出字段；调用消耗与输入栏的上下文统计各自展示。
 
+输入栏等待发送时显示分支预览，自动统计跳过 VCP 检索。发送时复用最终输入预算的逐条结果，包含桥接后记忆与环境、实际保留历史、媒体和工具声明。每轮替换输入基数，输出按流式增量估算，提供方回报后按字段校准。完成后从当前回复的 `contextUsage` 数字快照显示末次请求的输入与输出，悬停另列下次基础上下文。输入占比以本地组装量为分母，合并消息按来源文本长度分摊；上游额外展开只体现在提供方总量。压缩判定仍使用原有预算策略。悬浮详情顶部以输入与输出总量显示窗口占比，模型窗口未知时明确标注按输入上限参考。界面偏好中的「简化上下文用量详情」默认开启，将输入合并为对话记录、记忆与知识、预设与环境、工具、媒体附件；关闭后展示原始分项。
+
 后台 [ChatPipelineRuntime](../../backend/chat/pipeline-runtime.ts) 为本轮读取保存态配置并注入服务，[执行器](../../backend/chat/pipeline/executeContextPipeline.ts) 按启用状态与优先级运行处理器。窗口读取目录和预览结果；开发入口见[处理器索引](./docs/architecture/context-processors/README.md)。
 
 `macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。

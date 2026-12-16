@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     titleBarActions: false,
     sidebarPortraits: {},
     contextUsageDisplay: "number",
+    simplifyContextUsage: true,
     inputToolbar: createCompactToolbarLayout(),
     messageToolbar: createDefaultMessageToolbarLayout(),
     isStreaming: true, // 默认开启流式输出

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { inputBreakdown } from "../../context-utils/input-breakdown";
 import { mediaReferenceList } from "../../image-references";
 import { nativeReplayTokenText } from "../../execution/native-tools";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
@@ -72,7 +73,7 @@ function budgetConfiguration(context: PipelineContext) {
   return { modelId, maxTokens, autoTrim, options, request };
 }
 
-function budgetMessageText(msg: BudgetMessage): string {
+export function budgetMessageText(msg: BudgetMessage): string {
   return msg.nativeToolExchange
     ? nativeReplayTokenText(msg.nativeToolExchange.messages)
     : requestText(msg);
@@ -153,6 +154,10 @@ export async function assertAssembledChatBudget(
   const totalTokens = counts.reduce(
     (total, result) => total + result.count,
     declarationCount
+  );
+  context.sharedData.set(
+    "inputBreakdown",
+    inputBreakdown(context, counts, declarationCount)
   );
   context.sharedData.set("assembledInputUsage", {
     tokens: totalTokens,

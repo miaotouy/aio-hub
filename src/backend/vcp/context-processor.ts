@@ -326,7 +326,12 @@ function restoreMessages(
       projected[i] !== source
     );
     if (content === source.content) return source;
-    const updated = { ...source, content, _vcpExpanded: true };
+    const updated = {
+      ...source,
+      content,
+      _vcpExpanded: true,
+      _vcpOriginalLength: requestBody(source.content).length,
+    };
     const previousContent = source.content;
     if (source._attachmentPreviews && Array.isArray(previousContent)) {
       updated._attachmentPreviews = source._attachmentPreviews.map(

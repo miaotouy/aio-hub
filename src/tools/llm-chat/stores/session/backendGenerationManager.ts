@@ -3,6 +3,7 @@
 import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
 import { shallowReactive, watch, type Ref } from "vue";
+import type { RequestContextUsage } from "@/shared/chat/context-usage";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
@@ -42,8 +43,8 @@ export function createBackendGenerationManager(state: {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const snapshots = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const preparation = shallowReactive(new Map<string, string>());
-  const vcpInputTokens = shallowReactive(
-    new Map<string, { nodeId: string; count: number }>()
+  const contextUsage = shallowReactive(
+    new Map<string, { nodeId: string; usage: RequestContextUsage }>()
   );
   // Nodes made by a running reply are still the same branch as its first output.
   const branchOf = shallowReactive(new Map<string, string>());
@@ -137,17 +138,16 @@ export function createBackendGenerationManager(state: {
         activeRuns.set(run.id, run);
       else activeRuns.delete(run.id);
     },
-    vcpInputTokens: (run, count) => {
-      const nodeId = run.assistantNodeId;
+    contextUsage: (run, usage) => {
       if (!generationIsActive(run)) {
-        vcpInputTokens.delete(run.id);
+        contextUsage.delete(run.id);
         return;
       }
-      // A loop can prepare its next request before publishing a fresh count.
-      if (count === undefined) return;
-      const previous = vcpInputTokens.get(run.id);
-      if (!previous || previous.nodeId !== nodeId || previous.count !== count)
-        vcpInputTokens.set(run.id, { nodeId, count });
+      if (!usage) return;
+      const nodeId = run.assistantNodeId;
+      const previous = contextUsage.get(run.id);
+      if (previous?.nodeId !== nodeId || !deepEqual(previous.usage, usage))
+        contextUsage.set(run.id, { nodeId, usage });
     },
     preparation: (run, message) => {
       if (message && generationIsActive(run)) preparation.set(run.id, message);
@@ -305,7 +305,7 @@ export function createBackendGenerationManager(state: {
     preparation,
     queued,
     branchOf,
-    vcpInputTokens,
+    contextUsage,
     isSessionActive(sessionId: string) {
       return (
         unloadedActive.has(sessionId) ||

@@ -45,7 +45,10 @@ interface Ports {
   sessionNodes(sessionId: string): ChatSessionDetail["nodes"] | undefined;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
   ownership(run: ChatGenerationSnapshot): void;
-  vcpInputTokens?(run: ChatGenerationSnapshot, count?: number): void;
+  contextUsage?(
+    run: ChatGenerationSnapshot,
+    usage: ChatGenerationRead["contextUsage"]
+  ): void;
   preparation?(run: ChatGenerationSnapshot, message?: string): void;
   usage?(run: ChatGenerationSnapshot, usage: ChatGenerationRead["usage"]): void;
   project(
@@ -290,7 +293,7 @@ export class BackendGenerationObserver {
             applied === false ? undefined : read.snapshot.revision;
         }
         this.lifetime.signal.throwIfAborted();
-        this.ports.vcpInputTokens?.(read.snapshot, read.vcpInputTokens);
+        this.ports.contextUsage?.(read.snapshot, read.contextUsage);
         this.ports.preparation?.(read.snapshot, read.preparation);
         if (appliedRevision !== undefined)
           this.ports.usage?.(read.snapshot, read.usage);

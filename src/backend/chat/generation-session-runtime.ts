@@ -20,6 +20,7 @@ import type {
   ChatGenerationSnapshot,
   ChatGenerationStatus,
 } from "../../shared/runtime/chat-generation";
+import type { RequestContextUsage } from "../../shared/chat/context-usage";
 import type { ChatSessionDetail } from "../../shared/chat/session";
 import type { ChatStreamDelta } from "./execution/response-handler";
 import { fail, normalizeDocument, sessionIndex } from "./document";
@@ -87,7 +88,7 @@ interface Lane {
   preparation?: string;
   speed?: { origin: SpeedOrigin; task?: SpeedTask };
   run: ChatGenerationSnapshot;
-  vcpInputTokens?: number;
+  contextUsage?: RequestContextUsage;
   session: SessionDocument;
   /** Last submitted view; it intentionally excludes concurrent sibling additions. */
   base: SessionDocument;
@@ -107,7 +108,7 @@ export interface ChatGenerationSessionScope {
   readonly signal: AbortSignal;
   readonly speedTask?: SpeedOrigin;
   recordSpeedTool(step: SpeedToolStep): void;
-  reportVcpInputTokens(count: number): void;
+  reportContextUsage(usage: RequestContextUsage): void;
   reportPreparation(message?: string): void;
   start(): Promise<void>;
   setWaitingApproval(waiting: boolean): Promise<void>;
@@ -555,8 +556,8 @@ export class ChatGenerationSessionRuntime {
       session: lane.session,
       abortController: lane.controller,
       signal: lane.controller.signal,
-      reportVcpInputTokens: (count) => {
-        if (!lane.ending) lane.vcpInputTokens = count;
+      reportContextUsage: (usage) => {
+        if (!lane.ending) lane.contextUsage = usage;
       },
       reportPreparation: (message) => {
         if (!lane.ending) lane.preparation = message;
@@ -687,8 +688,8 @@ export class ChatGenerationSessionRuntime {
     const lane = this.lanes.get(id);
     if (lane && !lane.ending && lane.preparation)
       read.preparation = lane.preparation;
-    if (lane && !lane.ending && lane.vcpInputTokens !== undefined)
-      read.vcpInputTokens = lane.vcpInputTokens;
+    if (lane && !lane.ending && lane.contextUsage)
+      read.contextUsage = structuredClone(lane.contextUsage);
     if (lane && !lane.ending) {
       read.usage = read.snapshot.nodeIds.flatMap((nodeId) => {
         const metadata = lane.session.nodes[nodeId]?.metadata;

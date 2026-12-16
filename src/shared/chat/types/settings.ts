@@ -144,6 +144,7 @@ export interface ChatSettings {
     titleBarActions: boolean;
     sidebarPortraits: Record<string, SidebarPortraitSettings>;
     contextUsageDisplay: "number" | "ring";
+    simplifyContextUsage: boolean;
     /** 输入区操作位置、顺序与快捷操作展示 */
     inputToolbar: import("./input-toolbar").InputToolbarLayout;
     /** 消息悬停工具栏的常驻操作与展开状态 */

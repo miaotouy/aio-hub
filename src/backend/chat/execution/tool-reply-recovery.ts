@@ -74,6 +74,7 @@ export class ToolReplyObserver {
       /^chatcmpl-vcp-start-/.test(chunk.responseId ?? "")
     )
       this.pending = true;
+    return update;
   }
   snapshot(
     initial: ChatMessageNode,

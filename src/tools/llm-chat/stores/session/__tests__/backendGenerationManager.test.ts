@@ -20,7 +20,7 @@ vi.mock("../../../composables/storage/useChatStorageSeparated", () => ({
 }));
 import { createBackendGenerationManager } from "../backendGenerationManager";
 
-it("retains VCP input usage across missing loop counts and anchors it to the original reply", async () => {
+it("retains request context usage across missing loop counts and anchors it to the original reply", async () => {
   const scope = effectScope();
   const manager = scope.run(() =>
     createBackendGenerationManager({
@@ -55,13 +55,16 @@ it("retains VCP input usage across missing loop counts and anchors it to the ori
       snapshot,
       events: [],
       hasMore: true,
-      vcpInputTokens: count,
+      contextUsage:
+        count === undefined
+          ? undefined
+          : { input: count, output: 5, breakdown: {} },
     });
     finishRead(result(run, 12000));
     await vi.waitFor(() =>
-      expect(manager.vcpInputTokens.get(run.id)).toEqual({
+      expect(manager.contextUsage.get(run.id)).toEqual({
         nodeId: "first-assistant",
-        count: 12000,
+        usage: { input: 12000, output: 5, breakdown: {} },
       })
     );
     const next = {
@@ -73,17 +76,17 @@ it("retains VCP input usage across missing loop counts and anchors it to the ori
     await vi.waitFor(() =>
       expect(manager.snapshots.get(run.id)?.revision).toBe(2)
     );
-    expect(manager.vcpInputTokens.get(run.id)).toEqual({
+    expect(manager.contextUsage.get(run.id)).toEqual({
       nodeId: "first-assistant",
-      count: 12000,
+      usage: { input: 12000, output: 5, breakdown: {} },
     });
     finishRead(result({ ...next, revision: 3 }, 13000));
     await vi.waitFor(() =>
-      expect(manager.vcpInputTokens.get(run.id)?.count).toBe(13000)
+      expect(manager.contextUsage.get(run.id)?.usage.input).toBe(13000)
     );
     finishRead(result({ ...next, revision: 4, status: "completed" }));
     await vi.waitFor(() =>
-      expect(manager.vcpInputTokens.has(run.id)).toBe(false)
+      expect(manager.contextUsage.has(run.id)).toBe(false)
     );
   } finally {
     manager.stop();

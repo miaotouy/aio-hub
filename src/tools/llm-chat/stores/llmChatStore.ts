@@ -349,13 +349,41 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     });
   });
 
-  const vcpInputTokens = computed(() => {
-    const counts = backendGenerations.vcpInputTokens;
-    if (!counts.size || !isCurrentSessionGenerating.value) return undefined;
-    const path = currentActivePath.value;
-    return [...counts.values()].find(({ nodeId }) =>
-      path.some((node) => node.id === nodeId)
-    )?.count;
+  const requestUsage = computed(() => {
+    const detail = currentSessionDetail.value;
+    if (!detail) return;
+    if (isCurrentSessionGenerating.value) {
+      for (const [id, { nodeId, usage }] of backendGenerations.contextUsage) {
+        if (
+          backendGenerations.snapshots.get(id)?.sessionId === detail.id &&
+          currentActivePath.value.some((n) => n.id === nodeId)
+        )
+          return { ...usage, live: true };
+      }
+      return;
+    }
+    const leaf = detail.activeLeafId
+      ? detail.nodes[detail.activeLeafId]
+      : undefined;
+    const meta = leaf?.metadata;
+    if (
+      leaf?.role !== "assistant" ||
+      leaf.status !== "complete" ||
+      leaf.isEnabled === false ||
+      !meta?.contextUsage
+    )
+      return;
+    const agentId = useLlmChatUiState().currentAgentId.value;
+    const model =
+      inputManager.temporaryModel.value ??
+      (agentId ? useAgentStore().getAgentById(agentId) : undefined);
+    if (
+      (meta.agentId && meta.agentId !== agentId) ||
+      meta.profileId !== model?.profileId ||
+      meta.modelId !== model?.modelId
+    )
+      return;
+    return { ...meta.contextUsage, live: false };
   });
 
   const currentActivePathWithPresets = computed((): ChatMessageNode[] => {
@@ -1023,7 +1051,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     currentSessionWaitingApproval,
     currentActivePath,
     currentBranchGenerationNodeId,
-    vcpInputTokens,
+    requestUsage,
     currentActivePathWithPresets,
     llmContext,
     getSiblings,

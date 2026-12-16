@@ -681,6 +681,7 @@ describe("VCP request-time memory", () => {
     expect(ctx.messages[0]).toEqual({
       ...before[0],
       _vcpExpanded: true,
+      _vcpOriginalLength: raw.length,
       content: "retrieved $& " + raw,
     });
     const original = before[1].content as Exclude<
@@ -690,6 +691,7 @@ describe("VCP request-time memory", () => {
     expect(ctx.messages[1]).toEqual({
       ...before[1],
       _vcpExpanded: true,
+      _vcpOriginalLength: "firstsecond".length,
       _attachmentPreviews: [
         { id: "image", name: "image.png", contentIndices: [1] },
         { id: "audio", name: "audio.wav", contentIndices: [2] },

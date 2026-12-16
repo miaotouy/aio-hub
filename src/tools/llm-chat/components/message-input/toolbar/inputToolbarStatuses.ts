@@ -51,7 +51,7 @@ export const INPUT_TOOLBAR_STATUSES: {
     label: "上下文 Token",
     icon: Book,
     sample: "12,480",
-    description: "显示历史上下文的 Token 数量",
+    description: "显示请求输入、输出和上下文来源占比",
   },
 ];
 

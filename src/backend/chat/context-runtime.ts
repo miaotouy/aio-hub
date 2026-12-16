@@ -1,4 +1,5 @@
-import { requestText } from "../../shared/chat/request-content";
+import { budgetMessageText } from "./pipeline/processors/token-limiter";
+import { inputBreakdown } from "./context-utils/input-breakdown";
 import { sessionIndex } from "./document";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
@@ -317,7 +318,7 @@ export class ChatContextRuntime {
       const totals = await Promise.all(
         context.messages.map((message) =>
           scope!.tokens.calculateMessageTokens(
-            requestText(message),
+            budgetMessageText(message),
             modelId,
             message._attachments ?? [],
             mediaOptions
@@ -404,6 +405,11 @@ export class ChatContextRuntime {
             context.sharedData.get("hasDeferredMedia") === true ||
             context.sharedData.get("hasDeferredVcpMemory") === true ||
             declarations.length > 0,
+          inputBreakdown: inputBreakdown(
+            context,
+            totals,
+            declarationTokens?.count ?? 0
+          ),
           totalTokenCount:
             totals.reduce((sum, value) => sum + value.count, 0) +
             (declarationTokens?.count ?? 0),

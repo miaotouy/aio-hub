@@ -346,6 +346,9 @@ export function createRecallProcessors({
         if (message) {
           const start = requestBody(message.content).indexOf(placeholder.raw);
           if (start < 0) continue;
+          if (response.activated && response.content)
+            message._recallLength =
+              (message._recallLength ?? 0) + response.content.length;
           if (context.traceProcessor) {
             (message._snapshotFragments ??= []).push({
               sourceType: "recall",

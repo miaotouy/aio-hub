@@ -134,8 +134,8 @@ export interface ChatGenerationCursor {
 export interface ChatGenerationRead {
   snapshot: ChatGenerationSnapshot;
   preparation?: string;
-  /** Latest provider-reported input count during a live VCP request. */
-  vcpInputTokens?: number;
+  /** Current model call, including locally assembled input before the first byte. */
+  contextUsage?: import("../chat/context-usage").RequestContextUsage;
   /** Live reports read from the generation owner; checkpoints persist the same metadata. */
   usage?: Array<{
     nodeId: string;

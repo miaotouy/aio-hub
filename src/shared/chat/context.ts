@@ -57,6 +57,10 @@ export const ANCHOR_IDS = {
  * 统一的消息类型（用于管道处理）
  */
 export interface ProcessableMessage {
+  /** Local text length before the bridge replaced an inline directive. */
+  _vcpOriginalLength?: number;
+  /** Text supplied by the local Recall processor inside a mixed preset. */
+  _recallLength?: number;
   /** A complete assistant/result group occupying one history slot. */
   nativeToolExchange?: Pick<
     import("./types/message").NativeToolExchange,
@@ -349,6 +353,7 @@ export interface ContextPreviewData {
     postProcessingCharCount?: number;
     messageCount: number;
     totalTokenCount?: number;
+    inputBreakdown?: import("./context-usage").InputBreakdown;
     /** 原生工具声明的本地估算，已计入总数；文本协议说明随消息计数。 */
     nativeToolTokenCount?: number;
     nativeToolCharCount?: number;

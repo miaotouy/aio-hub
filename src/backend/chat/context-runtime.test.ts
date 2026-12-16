@@ -2388,6 +2388,9 @@ it("counts native tool declarations in full and lightweight previews and preserv
   expect(description).toContain('read({"path":"example.txt"})');
   const nativeTokens = full.statistics.nativeToolTokenCount!;
   expect(nativeTokens).toBeGreaterThan(0);
+  expect(light.statistics.inputBreakdown?.tools).toBeGreaterThanOrEqual(
+    nativeTokens
+  );
   expect(full.statistics.nativeToolCharCount).toBe(
     JSON.stringify(full.nativeToolDeclarations).length
   );
@@ -2521,7 +2524,17 @@ it("shares a user turn across Recall and VCP for tool recovery, branches and int
       context.detail.activeLeafId = path[path.length - 1].id;
       context.sharedData.set("pathToUserNode", path);
       context.sharedData.set("requestAssistantNodeId", mode);
+      context.sharedData.set("requestBudget", {
+        requiredHistoryIds: new Set<string>(),
+      });
       await scope.execute(context);
+      const shares = context.sharedData.get("inputBreakdown");
+      expect(shares.memory).toBeGreaterThan(0);
+      expect(shares.recall).toBeGreaterThan(0);
+      expect(shares.environment).toBeGreaterThan(0);
+      expect(
+        (Object.values(shares) as number[]).reduce((sum, n) => sum + n, 0)
+      ).toBe(context.sharedData.get("assembledInputUsage").tokens);
       return context.messages;
     } finally {
       await scope.dispose();
@@ -2677,6 +2690,7 @@ it("generates module memory after history, estimates statistics and defers VCP r
   });
   const statistics = await preview({ purpose: "statistics" });
   expect(statistics.statistics.isEstimated).toBe(true);
+  expect(statistics.statistics.inputBreakdown?.memory).toBeUndefined();
   expect(
     statistics.finalMessages?.[statistics.finalMessages.length - 2]
   ).toMatchObject({

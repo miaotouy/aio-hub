@@ -1865,6 +1865,7 @@ it.each([true, false])(
   async (split) => {
     const afterFirstRound = deferred();
     const afterSecondRound = deferred();
+    const beforeSecondUsage = deferred();
     const usageFrame = (id: string, prompt_tokens: number) =>
       `data: ${JSON.stringify({
         id,
@@ -1881,6 +1882,7 @@ it.each([true, false])(
       await afterFirstRound.promise;
       yield frame("chatcmpl-vcp-1", { content: "tool result" });
       yield frame("chatcmpl-second", { content: "Checked" });
+      await beforeSecondUsage.promise;
       yield usageFrame("chatcmpl-second", 131128);
       await afterSecondRound.promise;
       yield frame("chatcmpl-second", {}, "stop");
@@ -1899,20 +1901,81 @@ it.each([true, false])(
         await vi.waitFor(async () => {
           expect(await read()).toMatchObject({
             snapshot: { status: "running" },
-            vcpInputTokens: count,
+            contextUsage: {
+              input: count,
+              output: 10,
+              inputReported: true,
+              outputReported: true,
+            },
           });
         }, { timeout: 5000 });
         advance.resolve();
+        if (advance === afterFirstRound) {
+          await vi.waitFor(async () => {
+            const next = (await read()).contextUsage!;
+            expect(next.input).toBeGreaterThan(120929 + 10);
+            expect(next.output).toBeGreaterThan(0);
+            expect(next.output).toBeLessThan(10);
+            expect(next.breakdown.exchange).toBeGreaterThan(10);
+          });
+          beforeSecondUsage.resolve();
+        }
       }
     } finally {
+      beforeSecondUsage.resolve();
       afterFirstRound.resolve();
       afterSecondRound.resolve();
       await execution;
       await owner.finish("completed");
     }
-    expect((await read()).vcpInputTokens).toBeUndefined();
+    expect((await read()).contextUsage).toBeUndefined();
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(
+      saved.nodes[saved.activeLeafId!].metadata?.contextUsage
+    ).toMatchObject({ input: 131128, output: 10 });
   }
 );
+
+it("reports assembled input before any model frames and estimates output without provider usage", async () => {
+  const start = deferred(),
+    release = deferred(),
+    sent = deferred(),
+    done = deferred();
+  frames = async function* () {
+    start.resolve();
+    await release.promise;
+    yield frame("plain", { content: "测试内容 hello" });
+    sent.resolve();
+    await done.promise;
+    yield "data: [DONE]\n\n";
+  };
+  const { owner, execute } = await scope();
+  const running = execute();
+  try {
+    await start.promise;
+    const read = async () =>
+      (await runtime.backend!.chatSessions.read(owner.receipt.id))
+        .contextUsage!;
+    const initial = await read();
+    expect(initial.input).toBeGreaterThan(0);
+    expect(initial.output).toBe(0);
+    expect(initial.breakdown.user).toBeGreaterThan(0);
+    release.resolve();
+    await sent.promise;
+    await vi.waitFor(async () =>
+      expect((await read()).output).toBeGreaterThan(0)
+    );
+  } finally {
+    release.resolve();
+    done.resolve();
+    await running;
+    await owner.finish("completed");
+  }
+  const saved = await runtime.backend!.sessions.get("session");
+  const usage = saved!.detail.nodes.answer.metadata?.contextUsage;
+  expect(usage?.inputReported).toBeFalsy();
+  expect(usage?.output).toBeGreaterThan(0);
+});
 
 it.each(["cancel", "shutdown"] as const)(
   "flushes pending frame tails before %s and waits for the active request to unwind",
@@ -3741,6 +3804,11 @@ it.each(["completed", "cancelled", "error"] as const)(
     try {
       await started.promise;
       const first = await generations.read(receipt.id);
+      expect(first.contextUsage).toMatchObject({
+        input: 100,
+        inputReported: true,
+        output: 0,
+      });
       expect(first.usage).toMatchObject([
         {
           nodeId: receipt.assistantNodeId,
@@ -3758,6 +3826,11 @@ it.each(["completed", "cancelled", "error"] as const)(
       advance.resolve();
       await updated.promise;
       const latest = await generations.read(receipt.id, first.cursor);
+      expect(latest.contextUsage).toMatchObject({
+        input: 100,
+        output: 13,
+        outputReported: true,
+      });
       expect(latest.usage).toMatchObject([
         {
           incomplete: true,
@@ -3775,6 +3848,15 @@ it.each(["completed", "cancelled", "error"] as const)(
         .poll(async () => (await generations.read(receipt.id)).snapshot.status)
         .toBe(ending);
       const saved = (await runtime.backend!.sessions.get("session"))!;
+      if (ending === "completed")
+        expect(
+          saved.detail.nodes[receipt.assistantNodeId].metadata?.contextUsage
+        ).toMatchObject({
+          input: 100,
+          output: 15,
+          inputReported: true,
+          outputReported: true,
+        });
       expect(saved.detail.nodes[receipt.assistantNodeId]).toMatchObject({
         content: [{ type: "text", text: "partial answer" }],
         metadata: {

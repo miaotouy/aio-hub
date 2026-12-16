@@ -526,6 +526,15 @@ export const settingsConfig: SettingsSection[] = [
           "token 上下文 用量 进度 输入框 自动压缩 压缩线 进度环 圆环 阈值 刻度",
       },
       {
+        id: "simplifyContextUsage",
+        label: "简化上下文用量详情",
+        layout: "inline",
+        component: "ElSwitch",
+        modelPath: "uiPreferences.simplifyContextUsage",
+        hint: "悬停时按对话、记忆、预设、工具和附件合并显示。关闭后查看各项明细。",
+        keywords: "上下文 用量 简化 占比 悬浮 详情 记忆 VCP 召回 token",
+      },
+      {
         id: "showModelSelector",
         label: "显示模型选择器",
         layout: "inline",

@@ -34,6 +34,7 @@ import QuickActionsBar from "./toolbar/QuickActionsBar.vue";
 import ToolbarMoreMenu from "./toolbar/ToolbarMoreMenu.vue";
 import InputSettingsPanel from "./toolbar/InputSettingsPanel.vue";
 import { useInputPanel } from "@/composables/useInputPanel";
+import { describeContext, type ToolbarUsage } from "./toolbar/contextUsage";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import ToolbarThinkingControl from "./toolbar/ToolbarThinkingControl.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
@@ -85,7 +86,7 @@ interface Props {
   isExpanded: boolean;
   isStreamingEnabled: boolean;
   contextStats: ContextPreviewData["statistics"] | null;
-  vcpInputTokens?: number;
+  requestUsage?: ToolbarUsage;
   contextStatsError?: string | null;
   contextStatsLoading?: boolean;
   inputText: string;
@@ -253,18 +254,15 @@ const compactTokenStatistics = computed(() => {
   if (!compactStatistics.value) return undefined;
   const showContext = layout.value.statusIds.includes("context-tokens");
   const showInput = layout.value.statusIds.includes("input-tokens");
-  const vcpInputTokens = props.vcpInputTokens;
-  const contextTokens = showContext
-    ? (vcpInputTokens ?? props.contextStats?.totalTokenCount)
-    : undefined;
+  const summary = describeContext(props.requestUsage, props.contextStats);
+  const contextTokens = showContext ? summary.total : undefined;
   const inputTokens = showInput ? inputStore.tokenCount : undefined;
   if (!(contextTokens || inputTokens)) return undefined;
   return {
     contextTokens,
     inputTokens,
-    contextEstimated:
-      vcpInputTokens === undefined && props.contextStats?.isEstimated,
-    contextLabel: vcpInputTokens === undefined ? "上下文" : "VCP 输入",
+    contextEstimated: summary.estimated,
+    contextLabel: summary.label,
     inputEstimated: inputStore.tokenEstimated,
   };
 });
@@ -577,7 +575,7 @@ onBeforeUnmount(closePanels);
             :canvas-binding-info="canvasBindingInfo"
             :has-canvas-pending-changes="hasCanvasPendingChanges"
             :context-stats="props.contextStats"
-            :vcp-input-tokens="props.vcpInputTokens"
+            :request-usage="props.requestUsage"
             :context-stats-error="props.contextStatsError"
             :context-stats-loading="props.contextStatsLoading"
             @retry-context-stats="emit('retry-context-stats')"

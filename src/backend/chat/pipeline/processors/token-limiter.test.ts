@@ -68,6 +68,10 @@ it("charges live native tool results against the model budget even with automati
   await expect(assertAssembledChatBudget(input, calculator)).rejects.toThrow(
     "超过 10 Token"
   );
+  expect(input.sharedData.get("inputBreakdown")).toMatchObject({
+    user: 5,
+    exchange: 6,
+  });
 });
 
 it("offers the complete assembled request to the generation owner before trimming or rejecting it", async () => {

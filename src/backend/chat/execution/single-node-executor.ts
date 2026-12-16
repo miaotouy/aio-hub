@@ -53,6 +53,8 @@ import {
 } from "../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import { HostedVcpObserver } from "../../../shared/chat/tool-calling/hosted-vcp-calls";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
+import { trackRequestContext } from "./request-context-usage";
+import type { RequestContextUsage } from "../../../shared/chat/context-usage";
 import { getMessageText } from "../../../shared/chat/content";
 import { requiredChatHistoryIds } from "../../../shared/chat/effective-history";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
@@ -101,7 +103,7 @@ export interface SingleNodeExecutionPorts {
     mediaScope: ToolMediaScope
   ): Promise<LlmResponse>;
   publishStreamMetadata?(): void;
-  reportVcpInputTokens?(count: number): void;
+  reportContextUsage?(usage: RequestContextUsage): void;
   handleStreamUsage?(
     session: ChatSessionDetail,
     nodeId: string,
@@ -506,10 +508,19 @@ export async function executeSingleNode(
     ports.getSettings().uiPreferences;
   const splitVcpResponses =
     params.splitVcpResponses && splitEnabled && isStreaming;
-  const reportVcpInputTokens =
-    params.splitVcpResponses && isStreaming
-      ? ports.reportVcpInputTokens
+  const observeVcp = params.splitVcpResponses && isStreaming;
+  const assembled = pipelineContext.sharedData.get("assembledInputUsage");
+  const meter =
+    assembled && ports.reportContextUsage
+      ? trackRequestContext(
+          assembled.tokens,
+          pipelineContext.sharedData.get("inputBreakdown") ?? {},
+          ports.reportContextUsage
+        )
       : undefined;
+  function saveUsage(node: ChatMessageNode, usage?: TokenUsage) {
+    if (meter) (node.metadata ??= {}).contextUsage = meter.finish(usage);
+  }
   const segmenter = splitVcpResponses ? new VcpStreamSegmenter() : undefined;
   const hosted =
     params.toolDelivery?.hostedVcpCalls &&
@@ -608,16 +619,25 @@ export async function executeSingleNode(
   const onResponseChunk: NonNullable<LlmRequestOptions["onResponseChunk"]> = (
     chunk
   ) => {
-    const usage = chunk.usage;
-    if (usage && !usage.isLocalEstimated && usage.promptTokens > 0)
-      reportVcpInputTokens?.(usage.promptTokens);
     const hostedCall = !!hosted && !!chunk.toolCallDeltas?.length;
-    replyObserver?.push(
+    const observed = replyObserver?.push(
       chunk,
       hostedCall,
       params.toolDelivery?.transport === "vcp_mixed" &&
         chunk.finishReason === "tool_calls"
     );
+    if (observed) {
+      meter?.upstream(
+        observed.segment.index,
+        observed.segment.kind === "tool",
+        observed.contentDelta,
+        observed.reasoningDelta,
+        chunk.usage
+      );
+    } else if (observeVcp) meter?.report(chunk.usage);
+    if (!chunk.usage?.completionTokens)
+      for (const delta of chunk.toolCallDeltas ?? [])
+        meter?.append(delta.arguments);
     if (hostedCall) hasReceivedStreamData = true;
     if (!segmenter) {
       // Native tool arguments are model output even when the reply has no text.
@@ -872,6 +892,7 @@ export async function executeSingleNode(
             },
             onRequest: () => {
               if (!canUpdate()) return;
+              meter?.reset();
               if (liveUsage) {
                 const metadata = assistantNode.metadata;
                 if (metadata) {
@@ -891,17 +912,15 @@ export async function executeSingleNode(
                 usage.providerUsageStatus === "missing"
               )
                 return;
+              if (!observeVcp) meter?.report(usage);
               liveUsage = mergeTokenUsage(liveUsage, usage);
               if (liveUsage)
                 ports.handleStreamUsage?.(session, assistantNode.id, liveUsage);
             },
           },
-          ...(splitVcpResponses ||
-          hosted ||
-          reportVcpInputTokens ||
-          params.nativeTools
+          ...(hosted || observeVcp || params.nativeTools
             ? {
-                ...((splitVcpResponses || reportVcpInputTokens) && {
+                ...(observeVcp && {
                   streamOptions: {
                     ...effectiveParams.streamOptions,
                     includeUsage: true,
@@ -921,6 +940,11 @@ export async function executeSingleNode(
               ? (event) => {
                   if (!canUpdate() || hasResponseChunks) return;
                   hasReceivedStreamData = true;
+                  if (!observeVcp) {
+                    if (event.type === "part-delta") meter?.append(event.delta);
+                    else if (event.type === "part-start")
+                      meter?.append(event.part.text);
+                  }
                   ports.handleMessagePart!(session, assistantNode.id, event);
                 }
               : undefined,
@@ -928,6 +952,7 @@ export async function executeSingleNode(
             ? (chunk: string) => {
                 if (!canUpdate() || hasResponseChunks) return;
                 hasReceivedStreamData = true;
+                if (!observeVcp) meter?.append(chunk);
                 ports.handleStreamUpdate(
                   session,
                   assistantNode.id,
@@ -940,6 +965,7 @@ export async function executeSingleNode(
             ? (chunk: string) => {
                 if (!canUpdate() || hasResponseChunks) return;
                 hasReceivedStreamData = true;
+                if (!observeVcp) meter?.append(chunk);
                 ports.handleStreamUpdate(
                   session,
                   assistantNode.id,
@@ -1118,6 +1144,8 @@ export async function executeSingleNode(
                 priorMessages as any
               );
               throwIfCancelled();
+              if (segment === lastAssistant)
+                saveUsage(node, segmentResponse.usage);
               await ports.finalizeNode(
                 session,
                 node.id,
@@ -1144,6 +1172,10 @@ export async function executeSingleNode(
             messagesForRequest as any
           );
           throwIfCancelled();
+          saveUsage(
+            session.nodes[assistantNode.id] ?? assistantNode,
+            response.usage
+          );
           await ports.finalizeNode(
             session,
             assistantNode.id,

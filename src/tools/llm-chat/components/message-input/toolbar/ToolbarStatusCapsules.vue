@@ -30,6 +30,12 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { formatTokenCount } from "@/utils/formatTokenCount";
+import {
+  describeContext,
+  formatShare,
+  inputShares,
+  type ToolbarUsage,
+} from "./contextUsage";
 import ToolbarThinkingControl from "./ToolbarThinkingControl.vue";
 
 const props = defineProps<{
@@ -40,7 +46,7 @@ const props = defineProps<{
   canvasBindingInfo: { id: string; name: string } | null;
   hasCanvasPendingChanges: boolean;
   contextStats: ContextPreviewData["statistics"] | null;
-  vcpInputTokens?: number;
+  requestUsage?: ToolbarUsage;
   contextStatsError?: string | null;
   contextStatsLoading?: boolean;
 }>();
@@ -52,14 +58,27 @@ const emit = defineEmits<{
 
 const { currentAgentId } = useLlmChatUiState();
 const statuses = computed(() => resolveInputToolbarStatuses(props.statusIds));
-const contextTokens = computed(
-  () => props.vcpInputTokens ?? props.contextStats?.totalTokenCount
+const summary = computed(() =>
+  describeContext(props.requestUsage, props.contextStats)
+);
+const contextTokens = computed(() => summary.value.total);
+const { settings } = useChatSettings();
+const simple = computed(
+  () => settings.value.uiPreferences.simplifyContextUsage !== false
+);
+const shares = computed(() =>
+  inputShares(
+    props.requestUsage?.breakdown ?? props.contextStats?.inputBreakdown,
+    simple.value
+  )
+);
+const compressionInput = computed(
+  () => props.requestUsage?.input ?? contextTokens.value ?? 0
 );
 const panel = useInputPanel();
 const agentStore = useAgentStore();
 const inputStore = useMessageInputStore();
 
-const { settings } = useChatSettings();
 const agent = computed(() =>
   currentAgentId.value ? agentStore.getAgentById(currentAgentId.value) : null
 );
@@ -78,18 +97,25 @@ const compression = computed(() =>
     budget.value
   )
 );
-const usage = computed(() =>
-  Math.min(1, (contextTokens.value ?? 0) / budget.value)
-);
+const windowLimit = computed(() => contextLengthLimit.value ?? budget.value);
+const ratio = computed(() => (contextTokens.value ?? 0) / windowLimit.value);
+const usage = computed(() => Math.min(1, ratio.value));
 const usedText = computed(() =>
-  formatTokenCount(
-    contextTokens.value ?? 0,
-    props.vcpInputTokens === undefined && props.contextStats?.isEstimated
-  )
+  formatTokenCount(contextTokens.value ?? 0, summary.value.estimated)
 );
+const occupancy = computed(() => formatShare(ratio.value * 100));
 const usageText = computed(
-  () => usedText.value + " / " + formatTokenCount(budget.value) + " Token"
+  () => usedText.value + " / " + formatTokenCount(windowLimit.value) + " Token"
 );
+const usagePopper = {
+  modifiers: [
+    { name: "flip", options: { padding: 12 } },
+    {
+      name: "preventOverflow",
+      options: { padding: 12, altAxis: true, tether: false },
+    },
+  ],
+};
 const unbindCanvas = () => {
   const agent = currentAgentId.value
     ? agentStore.getAgentById(currentAgentId.value)
@@ -213,7 +239,7 @@ const unbindCanvas = () => {
     <button
       v-if="
         status.id === 'context-tokens' &&
-        props.vcpInputTokens === undefined &&
+        !props.requestUsage?.live &&
         props.contextStatsError
       "
       type="button"
@@ -227,7 +253,7 @@ const unbindCanvas = () => {
     <span
       v-else-if="
         status.id === 'context-tokens' &&
-        props.vcpInputTokens === undefined &&
+        !props.requestUsage &&
         props.contextStatsLoading &&
         !props.contextStats
       "
@@ -243,69 +269,113 @@ const unbindCanvas = () => {
         status.id === 'context-tokens' &&
         contextTokens !== undefined
       "
-      placement="top"
+      placement="top-end"
+      :fallback-placements="['bottom-end', 'top-start', 'bottom-start']"
+      :popper-options="usagePopper"
       :show-after="500"
+      :enterable="true"
     >
       <template #content>
         <div class="usage-tip">
-          <strong
-            >{{
-              props.vcpInputTokens !== undefined
-                ? "VCP 输入"
-                : props.contextStatsError
+          <div class="usage-pair usage-title">
+            <strong
+              >{{
+                props.contextStatsError && !props.requestUsage
                   ? "上次上下文统计"
-                  : "上下文"
-            }}
-            · {{ usageText }}</strong
+                  : summary.label
+              }}
+              · {{ contextLengthLimit ? "窗口占用" : "参考占用" }}</strong
+            >
+            <strong>{{ occupancy }}</strong>
+          </div>
+          <div class="share-track usage-track" aria-hidden="true">
+            <i :style="{ width: usage * 100 + '%' }"></i>
+          </div>
+          <div>
+            {{ usageText
+            }}<span v-if="!contextLengthLimit">（按输入上限）</span>
+          </div>
+          <div v-if="props.requestUsage" class="usage-pair">
+            <span
+              >输入
+              {{
+                formatTokenCount(
+                  props.requestUsage.input,
+                  !props.requestUsage.inputReported
+                )
+              }}
+              <template v-if="budget !== windowLimit">
+                / {{ formatTokenCount(budget) }}</template
+              ></span
+            >
+            <span
+              >输出
+              {{
+                formatTokenCount(
+                  props.requestUsage.output,
+                  !props.requestUsage.outputReported
+                )
+              }}</span
+            >
+          </div>
+          <div v-if="!props.requestUsage && budget !== windowLimit">
+            输入上限 {{ formatTokenCount(budget) }} Token
+          </div>
+          <div
+            v-if="compression && (!simple || compressionInput >= compression)"
           >
-          <div v-if="compression">
-            自动压缩 {{ formatTokenCount(compression) }} Token ·
+            输入压缩阈值 {{ formatTokenCount(compression) }} Token ·
             {{
               compression > budget
                 ? "高于当前输入上限"
-                : contextTokens >= compression
+                : compressionInput >= compression
                   ? "已达阈值"
                   : "还差 " +
-                    formatTokenCount(compression - contextTokens) +
+                    formatTokenCount(compression - compressionInput) +
                     " Token"
             }}
           </div>
+          <div v-if="shares.total" class="usage-details">
+            <div class="usage-pair">
+              <span>输入构成 · 本地估算</span
+              ><span>{{ formatTokenCount(shares.total, true) }}</span>
+            </div>
+            <div v-for="row in shares.rows" :key="row.key" class="usage-row">
+              <span>{{ row.label }}</span
+              ><span class="share-track"
+                ><i :style="{ width: row.percent + '%' }"></i
+              ></span>
+              <span>{{ formatTokenCount(row.count) }}</span
+              ><span>{{ formatShare(row.percent) }}</span>
+            </div>
+          </div>
           <div
-            v-if="props.vcpInputTokens === undefined && props.contextStats"
+            v-if="
+              props.requestUsage &&
+              !props.requestUsage.live &&
+              props.contextStats?.totalTokenCount !== undefined &&
+              !props.contextStatsError
+            "
+            class="usage-details usage-pair"
+          >
+            <span>下次基础上下文</span
+            ><span>{{
+              formatTokenCount(
+                props.contextStats.totalTokenCount,
+                props.contextStats.isEstimated
+              )
+            }}</span>
+          </div>
+          <div
+            v-if="
+              !props.requestUsage &&
+              props.contextStats &&
+              (!simple || props.contextStats.truncatedMessageCount)
+            "
             class="usage-details"
           >
-            <div v-if="props.contextStats.presetMessagesTokenCount">
-              预设消息:
-              {{
-                formatTokenCount(
-                  props.contextStats.presetMessagesTokenCount,
-                  props.contextStats.isEstimated
-                )
-              }}
-              tokens
-            </div>
-            <div v-if="props.contextStats.worldbookTokenCount">
-              世界书:
-              {{
-                formatTokenCount(
-                  props.contextStats.worldbookTokenCount,
-                  props.contextStats.isEstimated
-                )
-              }}
-              tokens
-            </div>
-            <div v-if="props.contextStats.chatHistoryTokenCount">
-              会话历史:
-              {{
-                formatTokenCount(
-                  props.contextStats.chatHistoryTokenCount,
-                  props.contextStats.isEstimated
-                )
-              }}
-              tokens
-            </div>
-            <div v-if="props.contextStats.postProcessingTokenCount">
-              后处理:
+            <div v-if="!simple && props.contextStats.postProcessingTokenCount">
+              后处理变化:
               {{
                 formatTokenCount(
                   props.contextStats.postProcessingTokenCount,
@@ -331,7 +401,7 @@ const unbindCanvas = () => {
               </span>
             </div>
             <div
-              v-if="props.contextStats.tokenizerName"
+              v-if="!simple && props.contextStats.tokenizerName"
               style="margin-top: 4px; opacity: 0.8"
             >
               {{ props.contextStats.isEstimated ? "估算" : "Token 计算" }}
@@ -341,7 +411,13 @@ const unbindCanvas = () => {
         </div> </template
       ><span
         class="token-count context-total"
-        :aria-label="usageText"
+        :aria-label="
+          summary.label +
+          ' · ' +
+          usageText +
+          (contextLengthLimit ? ' · ' : ' · 按输入上限 ') +
+          occupancy
+        "
         tabindex="0"
       >
         <span
@@ -367,7 +443,9 @@ const unbindCanvas = () => {
             <path
               v-if="compression && compression <= budget"
               d="M14 0.5V5.5"
-              :transform="'rotate(' + (360 * compression) / budget + ' 14 14)'"
+              :transform="
+                'rotate(' + (360 * compression) / windowLimit + ' 14 14)'
+              "
               stroke="var(--text-color)"
             />
           </svg>
@@ -451,9 +529,67 @@ const unbindCanvas = () => {
   font-weight: 500;
 }
 
+.usage-pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 0 12px;
+  flex-wrap: wrap;
+}
+.usage-title {
+  font-size: 13px;
+  align-items: baseline;
+}
+.usage-title strong:last-child {
+  font-size: 16px;
+}
+.usage-track {
+  margin: 3px 0 6px;
+}
+.usage-row {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: minmax(0, 7.1em) minmax(0, 1fr) 5.3em 3.8em;
+  text-align: right;
+}
+.usage-row > :first-child {
+  text-align: left;
+}
+.share-track {
+  height: 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.share-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary-color);
+}
+.usage-row .share-track i {
+  min-width: 1px;
+}
 .usage-tip {
+  width: min(290px, calc(100vw - 56px));
+  box-sizing: border-box;
+  padding-inline-end: 3px;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
   line-height: 1.65;
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 320px) {
+  .usage-row {
+    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) 5.3em 3.8em;
+  }
+  .usage-row .share-track {
+    display: none;
+  }
 }
 .usage-details {
   font-size: 12px;

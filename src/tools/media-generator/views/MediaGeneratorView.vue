@@ -17,6 +17,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, defineAsyncComponent } from "vue";
 import { useMediaTaskOverview } from "../composables/useAgentMediaTasks";
+import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
+import { mediaReference } from "../composables/workflowImages";
+import { customMessage } from "@/utils/customMessage";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
   LayoutDashboard,
@@ -47,9 +50,23 @@ const hasRunningTask = computed(() =>
   allTasks.value.some((task) => task.status === "processing")
 );
 
-onMounted(() => {
-  store.init();
+const { addImageWithFeedback } = useMediaGenReferenceInput();
+const initializing = ref(true);
+onMounted(async () => {
+  await store.init();
+  initializing.value = false;
 });
+mediaReference.receive(
+  () => !initializing.value,
+  (asset) => {
+    activeTab.value = "workbench";
+    if (!store.isInitialized) {
+      customMessage.warning("工作台加载失败，请重新打开后添加参考图");
+      return;
+    }
+    addImageWithFeedback(asset);
+  }
+);
 </script>
 
 <template>

@@ -25,18 +25,20 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   copyFile: vi.fn(),
   restoreInput: vi.fn(),
-  addImage: vi.fn(),
+  addAsset: vi.fn(),
   info: vi.fn(),
   confirm: vi.fn(),
 }));
 vi.mock("../stores/mediaGenStore", () => ({
-  useMediaGenStore: () => ({ tasks: [], maxAttachmentCount: 4 }),
+  useMediaGenStore: () => ({
+    tasks: [],
+    attachments: [],
+    maxAttachmentCount: 4,
+    addAsset: mocks.addAsset,
+  }),
 }));
 vi.mock("../composables/useMediaGenRestoreInput", () => ({
   useMediaGenRestoreInput: () => mocks.restoreInput,
-}));
-vi.mock("../composables/useMediaGenReferenceInput", () => ({
-  useMediaGenReferenceInput: () => ({ addImage: mocks.addImage }),
 }));
 vi.mock("@/platform", () => ({ writeClipboardText: mocks.writeText }));
 vi.mock("@/platform/native/clipboard", () => ({
@@ -117,7 +119,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(ElMessageBox, "confirm").mockImplementation(mocks.confirm);
   manager.getAssetBasePath.mockResolvedValue("assets");
-  mocks.addImage.mockReturnValue("added");
+  mocks.addAsset.mockReturnValue(true);
   mocks.save.mockResolvedValue(null);
   viewportHeight = 1000;
   resultCount = 65;
@@ -306,12 +308,12 @@ describe("media gallery operations", () => {
     resultCount = 1;
     const gallery = await openGallery();
     const button = gallery.getComponent('[aria-label="添加到参考图"]');
-    mocks.addImage.mockReturnValue("full");
+    mocks.addAsset.mockReturnValue(false);
     await button.trigger("click");
     expect(gallery.emitted("edit-input")).toBeUndefined();
-    mocks.addImage.mockReturnValue("added");
+    mocks.addAsset.mockReturnValue(true);
     await button.trigger("click");
-    expect(mocks.addImage).toHaveBeenCalledWith(manager.assets.value[0]);
+    expect(mocks.addAsset).toHaveBeenCalledWith(manager.assets.value[0]);
     expect(gallery.emitted("edit-input")).toHaveLength(1);
   });
 

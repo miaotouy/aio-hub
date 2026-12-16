@@ -3,18 +3,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
+import { createMemoryHistory, createRouter, routerKey } from "vue-router";
 import type {
   ComfyApp,
   ComfyConnection,
   ComfyRun,
 } from "@/shared/runtime/comfyui";
+import ComfyConnectionDialog from "../ComfyConnectionDialog.vue";
 import ComfyWorkspace from "../ComfyWorkspace.vue";
+import {
+  mediaReference,
+  workflowImage,
+} from "../../media-generator/composables/workflowImages";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   execute: vi.fn(),
   openUrl: vi.fn(),
+  readWorkflow: vi.fn(),
 }));
+vi.mock("../readWorkflow", () => ({ readWorkflow: mocks.readWorkflow }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
@@ -24,7 +32,7 @@ vi.mock("@/utils/errorHandler", () => ({
 }));
 vi.mock("@/composables/useAssetManager", () => ({
   assetManagerEngine: {
-    getAssetById: async (id: string) => ({ id }),
+    getAssetById: async (id: string) => ({ id, type: "image" }),
     getAssetUrl: async ({ id }: { id: string }) => `${id}.png`,
   },
 }));
@@ -61,6 +69,19 @@ function local(port: number, connectionId: string): ComfyConnection {
 }
 const first = local(8188, "a");
 const second = local(8190, "b");
+const remote: ComfyConnection = {
+  connectionId: "gpu",
+  kind: "remote",
+  adapter: "native",
+  name: "工作室",
+  apiBaseUrl: "https://example.com/prefix/comfy",
+  editorUrl: "https://example.com/editor/",
+};
+async function selectRemote() {
+  wrapper.getComponent(ComfyConnectionDialog).vm.$emit("saved", remote);
+  await flushPromises();
+  await location().setValue(remote.connectionId);
+}
 const app: ComfyApp = {
   appId: "legacy-1",
   defaultConnectionId: "a",
@@ -77,6 +98,7 @@ const record: ComfyRun = {
   target: first,
   promptId: "remote-task",
 };
+let router: ReturnType<typeof createRouter>;
 let wrapper: VueWrapper;
 const button = (name: string) => {
   const match = wrapper.findAll("button").find((b) => b.text() === name);
@@ -98,6 +120,10 @@ const calls = (method: string) =>
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/:pathMatch(.*)*", component: {} }],
+  });
   vi.spyOn(ElMessageBox, "confirm").mockResolvedValue(
     "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
   );
@@ -121,6 +147,7 @@ beforeEach(async () => {
   wrapper = mount(ComfyWorkspace, {
     global: {
       plugins: [ElementPlus],
+      provide: { [routerKey]: router },
       stubs: {
         ElSelect: {
           props: ["modelValue"],
@@ -231,15 +258,7 @@ describe("ComfyUI 运行位置", () => {
     expect(button("运行应用").element.disabled).toBe(true);
   });
 
-  it("远程地址保留反代路径，API 和编辑器独立测试；能开网页也禁止发送工作流", async () => {
-    const remote: ComfyConnection = {
-      connectionId: "gpu",
-      kind: "remote",
-      adapter: "native",
-      name: "工作室",
-      apiBaseUrl: "https://example.com/prefix/comfy",
-      editorUrl: "https://example.com/editor/",
-    };
+  it("远程地址保留反代路径，API 和编辑器独立测试与打开", async () => {
     await click("管理连接");
     await click("新增连接");
     await wrapper
@@ -273,13 +292,125 @@ describe("ComfyUI 运行位置", () => {
     await click("设为默认");
     await click("工作室");
     expect(mocks.openUrl).toHaveBeenCalledWith(remote.editorUrl);
-    for (const action of ["运行历史", "导入工作流", "运行应用"])
-      expect(button(action).element.disabled).toBe(true);
+  });
+
+  it("远端按所选连接读取历史、收藏和导入 API 工作流", async () => {
+    await selectRemote();
+    await click("运行历史");
+    expect(mocks.query).toHaveBeenCalledWith("comfyui", "recent", {
+      connectionId: remote.connectionId,
+    });
+    const captured = { ...app, defaultConnectionId: remote.connectionId };
+    mocks.execute.mockResolvedValueOnce(captured);
+    await click("收藏应用");
+    expect(calls("capture")).toEqual([
+      {
+        connectionId: remote.connectionId,
+        promptId: "original",
+        name: app.name,
+      },
+    ]);
+    const json = JSON.stringify({ 1: { class_type: "SaveImage", inputs: {} } });
+    mocks.readWorkflow.mockResolvedValueOnce({ name: "output.json", json });
     wrapper
       .getComponent({ name: "DropZone" })
-      .vm.$emit("drop", ["workflow.json"]);
+      .vm.$emit("drop", ["output.json"]);
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    mocks.execute.mockResolvedValueOnce({ ...captured, name: "output" });
+    await click("添加应用");
+    expect(calls("importFile")).toEqual([
+      { connectionId: remote.connectionId, content: json, name: "output" },
+    ]);
+  });
+
+  it("画廊传图后手动确认远程运行，取消保留输入，确认只发送展示时的地址和参数", async () => {
+    await click("运行历史");
+    mocks.execute.mockResolvedValueOnce({
+      ...app,
+      inputs: [...app.inputs, { kind: "image", label: "原图", initial: "" }],
+    });
+    await click("收藏应用");
+    await selectRemote();
+    const image = {
+      appId: app.appId,
+      index: 1,
+      assetId: "gallery-image",
+      url: "preview.png",
+    };
+    await workflowImage.send(router, image);
+    await flushPromises();
+    expect(wrapper.get(".params img").attributes("src")).toBe("preview.png");
+    await input("提示词").setValue("edited");
+    await click("运行应用");
+    const confirmation = wrapper.get('[role="dialog"]').text();
+    expect(confirmation).toContain(remote.apiBaseUrl);
+    expect(confirmation).toContain(app.name);
+    expect(confirmation).toMatch(/1\s*张/);
+    expect(confirmation).toContain("费用");
+    await click("取消");
     expect(calls("run")).toEqual([]);
+    expect(location().element.value).toBe(remote.connectionId);
+    await click("运行应用");
+    // 确认期间从画廊送来的下一张图留给下次运行。
+    await router.push("/media-generator");
+    await workflowImage.send(router, {
+      ...image,
+      assetId: "later-image",
+      url: "later.png",
+    });
+    await flushPromises();
+    expect(wrapper.get(".params img").attributes("src")).toBe(image.url);
+    wrapper.getComponent(ComfyConnectionDialog).vm.$emit("saved", {
+      ...remote,
+      apiBaseUrl: "https://example.com/replacement",
+    });
+    await click("确认运行");
+    expect(calls("run")).toEqual([
+      {
+        appId: app.appId,
+        connectionId: remote.connectionId,
+        confirmedApiBaseUrl: remote.apiBaseUrl,
+        values: ["edited", "gallery-image"],
+      },
+    ]);
+    expect(location().element.value).toBe(first.connectionId);
+    expect(wrapper.get(".params img").attributes("src")).toBe("later.png");
+  });
+
+  it("同一连接改址后重新确认，旧任务从原地址重取，当前结果可送作参考图", async () => {
+    await selectRemote();
+    await click("设为默认");
+    await click("运行应用");
+    await click("确认运行");
+    const replacement = { ...remote, apiBaseUrl: "https://example.com/next" };
+    wrapper.getComponent(ComfyConnectionDialog).vm.$emit("saved", replacement);
+    await flushPromises();
+    await click("运行应用");
+    expect(calls("run")).toHaveLength(1);
+    expect(wrapper.get('[role="dialog"]').text()).toContain(
+      replacement.apiBaseUrl
+    );
+    await click("确认运行");
+    expect(calls("run").map((args) => args.confirmedApiBaseUrl)).toEqual([
+      remote.apiBaseUrl,
+      replacement.apiBaseUrl,
+    ]);
+    mocks.query.mockResolvedValueOnce([{ ...record, target: remote }]);
+    await click("重取结果");
+    const original = wrapper.get('[role="dialog"] button');
+    expect(original.text()).toContain(remote.apiBaseUrl);
+    mocks.execute.mockResolvedValueOnce(["one", "two"]);
+    await original.trigger("click");
+    await flushPromises();
+    expect(calls("refetch")).toEqual([{ runId: record.runId }]);
+    expect(wrapper.get("main").text()).toContain(remote.apiBaseUrl);
+    expect(location().attributes("title")).toBe(replacement.apiBaseUrl);
+    await wrapper.get('img[alt="结果 2"]').trigger("click");
+    const send = vi.spyOn(mediaReference, "send").mockResolvedValue(undefined);
+    await click("用作参考图");
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      router,
+      expect.objectContaining({ id: "two" })
+    );
   });
 });

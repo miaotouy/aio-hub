@@ -69,7 +69,7 @@ async function openMenu() {
     global: { plugins: [ElementPlus] },
   });
   await wrapper.get('button[aria-label="更多操作"]').trigger("click");
-  await flushPromises();
+  await vi.waitFor(() => expect(actions().length).toBeGreaterThan(0));
   return wrapper;
 }
 

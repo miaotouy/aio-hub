@@ -1,6 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
 import {
   ExternalLink,
   ChevronDown,
@@ -21,6 +21,7 @@ import DropZone from "@/components/common/DropZone.vue";
 import { readWorkflow } from "./readWorkflow";
 import ComfyConnectionDialog from "./ComfyConnectionDialog.vue";
 import { execute, query } from "./comfyClient";
+import { useWorkflowTransfer } from "./useWorkflowTransfer";
 import type { ToolTaskObserver } from "@/shared/runtime/tool-client";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import WallpaperAssetPicker from "@/components/common/WallpaperAssetPicker.vue";
@@ -52,9 +53,6 @@ const targetId = ref<string>();
 const connection = (id?: string) =>
   connections.value.find((c) => c.connectionId === id);
 const target = computed(() => connection(targetId.value));
-const local = computed(() =>
-  target.value?.kind === "local" ? target.value : undefined
-);
 const defaultTarget = computed(() =>
   connection(active.value?.defaultConnectionId)
 );
@@ -63,16 +61,25 @@ const override = computed(
 );
 const editors = computed(() => connections.value.filter((c) => c.editorUrl));
 const restriction = computed(() => {
-  if (!connections.value.length) return "请在「管理连接」中添加本机连接";
+  if (!connections.value.length) return "请在「管理连接」中添加连接";
   if (!target.value) return "连接已失效，请重新选择运行位置";
-  if (!local.value) return "导入、历史收藏和运行暂时仅支持本机，请切换运行位置";
   return "";
 });
 const runs = ref<ComfyRun[]>([]);
 const recovering = ref(false);
 const runningAt = ref<ComfyConnection>();
 const resultTarget = ref<ComfyConnection>();
-const pending = ref(false);
+const runTarget = computed(() => runningAt.value ?? target.value);
+type RunRequest = {
+  target: ComfyConnection;
+  appId: string;
+  appName: string;
+  values: AppValue[];
+  imageCount: number;
+};
+const review = shallowRef<RunRequest>();
+const busy = ref(false);
+const pending = computed(() => busy.value || !!review.value);
 const progress = ref("");
 const taskId = ref("");
 const problem = ref("");
@@ -106,7 +113,7 @@ const ready = computed(
 
 async function perform(action: () => Promise<void>) {
   if (pending.value) return;
-  pending.value = true;
+  busy.value = true;
   problem.value = "";
   try {
     await action();
@@ -114,7 +121,7 @@ async function perform(action: () => Promise<void>) {
     problem.value = e instanceof Error ? e.message : "操作失败，请重试";
     errors.handle(e, { showToUser: false });
   } finally {
-    pending.value = false;
+    busy.value = false;
     taskId.value = "";
     progress.value = "";
     runningAt.value = undefined;
@@ -146,6 +153,14 @@ onMounted(() =>
     select(library.value[0]);
   })
 );
+const { sendToMediaReference } = useWorkflowTransfer({
+  library,
+  active,
+  pending,
+  select,
+  values,
+  pictures,
+});
 function saved(c: ComfyConnection) {
   const index = connections.value.findIndex(
     (item) => item.connectionId === c.connectionId
@@ -177,7 +192,7 @@ function added(app: ComfyApp) {
   select(library.value[0]);
 }
 function openImport(file?: File | string) {
-  if (pending.value || !local.value || managing.value || recovering.value)
+  if (pending.value || !target.value || managing.value || recovering.value)
     return;
   fileDialog.value = true;
   problem.value = "";
@@ -198,7 +213,7 @@ function closeImport() {
   problem.value = "";
 }
 function importFile() {
-  const selected = local.value;
+  const selected = target.value;
   if (!content.value || !title.value.trim() || !selected) return;
   void perform(async () => {
     added(
@@ -212,7 +227,7 @@ function importFile() {
   });
 }
 function discover() {
-  const selected = local.value;
+  const selected = target.value;
   if (!selected || pending.value) return;
   importing.value = true;
   candidate.value = undefined;
@@ -232,7 +247,7 @@ function choose(item: AppCandidate) {
 }
 function capture() {
   const selected = candidate.value;
-  const source = local.value;
+  const source = target.value;
   if (!selected || !title.value.trim() || !source) return;
   void perform(async () => {
     added(
@@ -293,19 +308,35 @@ const observer: ToolTaskObserver = {
 };
 function run() {
   const app = active.value;
-  const selected = local.value;
-  if (!app || !selected || !ready.value) return;
+  const selected = target.value;
+  if (!app || !selected || !ready.value || pending.value) return;
+  // 确认和提交共用这次选择的地址、应用和输入，避免弹窗期间重新读取表单。
+  const request = {
+    target: { ...selected },
+    appId: app.appId,
+    appName: app.name,
+    values: [...values.value],
+    imageCount: app.inputs.filter((field) => field.kind === "image").length,
+  };
+  if (selected.kind === "local") submitRun(request);
+  else review.value = request;
+}
+function submitRun({ target: selected, appId, values }: RunRequest) {
+  review.value = undefined;
   void perform(async () => {
     runningAt.value = selected;
     progress.value = "准备输入";
     // 当前任务始终显示提交时的目标，工具栏可提前选择下一次运行位置。
-    targetId.value = app.defaultConnectionId;
+    targetId.value = active.value?.defaultConnectionId;
     const ids = await execute(
       "run",
       {
-        appId: app.appId,
+        appId,
         connectionId: selected.connectionId,
-        values: [...values.value],
+        values,
+        ...(selected.kind !== "local" && {
+          confirmedApiBaseUrl: selected.apiBaseUrl,
+        }),
       },
       observer
     );
@@ -322,7 +353,6 @@ function showRuns() {
   });
 }
 function refetch(record: ComfyRun) {
-  if (record.target.kind !== "local") return;
   void perform(async () => {
     recovering.value = false;
     runningAt.value = record.target;
@@ -419,13 +449,16 @@ function openComfy(c: ComfyConnection) {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-button :icon="History" :disabled="pending || !local" @click="discover"
+      <el-button
+        :icon="History"
+        :disabled="pending || !target"
+        @click="discover"
         >运行历史</el-button
       >
       <el-button
         type="primary"
         :icon="FilePlus2"
-        :disabled="pending || !local"
+        :disabled="pending || !target"
         @click="openImport()"
         >导入工作流</el-button
       >
@@ -466,7 +499,7 @@ function openComfy(c: ComfyConnection) {
         >
       </aside>
       <main>
-        <div class="heading">
+        <div class="heading result-heading">
           {{ active?.name || "生成结果" }}
           <div class="spacer" />
           <GalleryMarks
@@ -474,6 +507,14 @@ function openComfy(c: ComfyConnection) {
             :asset-id="results[current].assetId"
             source="comfyui"
           />
+          <el-button
+            v-if="results[current]"
+            text
+            size="small"
+            :icon="ImagePlus"
+            @click="sendToMediaReference(results[current].assetId)"
+            >用作参考图</el-button
+          >
           <span
             v-if="results.length"
             class="muted"
@@ -492,6 +533,12 @@ function openComfy(c: ComfyConnection) {
             >重取结果</el-button
           >
         </div>
+        <small
+          v-if="resultTarget && resultTarget.kind !== 'local'"
+          class="result-address"
+        >
+          结果来源：{{ resultTarget.apiBaseUrl }}
+        </small>
         <div class="stage">
           <button
             type="button"
@@ -509,9 +556,11 @@ function openComfy(c: ComfyConnection) {
             <strong>{{
               active ? "生成的图片将在这里显示" : "从 ComfyUI 收藏图片应用"
             }}</strong>
-            <span v-if="local"
-              >拖入工作流 JSON 或含工作流的 PNG 即可添加应用</span
-            >
+            <span v-if="target">{{
+              target.kind === "local"
+                ? "拖入工作流 JSON 或含工作流的 PNG 即可添加应用"
+                : "拖入 API 格式的 JSON 或含执行图的 PNG 即可添加应用"
+            }}</span>
           </div>
           <DropZone
             v-bind="workflowDrop"
@@ -522,7 +571,7 @@ function openComfy(c: ComfyConnection) {
             drag-overlay-text="导入工作流 JSON 或 PNG"
             :disabled="
               pending ||
-              !local ||
+              !target ||
               fileDialog ||
               importing ||
               picker ||
@@ -665,6 +714,9 @@ function openComfy(c: ComfyConnection) {
               >设为默认</el-button
             >
           </div>
+          <small v-if="runTarget && runTarget.kind !== 'local'">{{
+            runTarget.apiBaseUrl
+          }}</small>
           <small
             v-if="restriction && !runningAt"
             class="warning"
@@ -674,7 +726,7 @@ function openComfy(c: ComfyConnection) {
           <el-button
             type="primary"
             :icon="Play"
-            :disabled="!ready || !local || pending"
+            :disabled="!ready || !target || pending"
             :loading="!!progress"
             @click="run"
             >{{ progress || "运行应用" }}</el-button
@@ -697,6 +749,29 @@ function openComfy(c: ComfyConnection) {
       @removed="removed"
     />
     <BaseDialog
+      :model-value="!!review"
+      title="确认远程运行"
+      width="480px"
+      @update:model-value="review = undefined"
+    >
+      <div v-if="review" class="run-review">
+        <div>
+          将「{{ review.appName }}」发送到「{{ review.target.name }}」运行
+        </div>
+        <strong>{{ review.target.apiBaseUrl }}</strong>
+        <div>发送内容：工作流和参数 · 输入图片 {{ review.imageCount }} 张</div>
+        <div class="warning">
+          远程服务可能收取运行费用，请确认地址和计费规则。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="review = undefined">取消</el-button>
+        <el-button type="primary" @click="review && submitRun(review)"
+          >确认运行</el-button
+        >
+      </template>
+    </BaseDialog>
+    <BaseDialog
       v-model="recovering"
       title="重取结果"
       width="560px"
@@ -712,19 +787,14 @@ function openComfy(c: ComfyConnection) {
           :key="record.runId"
           type="button"
           class="row"
-          :disabled="pending || record.target.kind !== 'local'"
+          :disabled="pending"
           @click="refetch(record)"
         >
           <RefreshCw :size="16" />
           <span
             ><strong>{{ record.target.name }}</strong> ·
             {{ new Date(record.created).toLocaleString() }}
-            <small
-              >{{ record.target.apiBaseUrl
-              }}{{
-                record.target.kind !== "local" ? " · 暂仅支持本机" : ""
-              }}</small
-            >
+            <small>{{ record.target.apiBaseUrl }}</small>
           </span>
         </button>
         <p v-if="!pending && !problem && !runs.length" class="muted">
@@ -760,6 +830,10 @@ function openComfy(c: ComfyConnection) {
         <div class="explain">
           {{ target?.name }} · 仅导入可信的工作流。APP Mode
           可调整公开参数，普通工作流使用文件中保存的参数。
+          <div v-if="target && target.kind !== 'local'">
+            远程导入需要执行图。请在 ComfyUI 将画布导出为 API 格式的
+            JSON，或选择含执行图的 PNG。
+          </div>
         </div>
         <div v-if="problem" class="notice" role="alert">{{ problem }}</div>
       </div>
@@ -937,6 +1011,20 @@ footer .el-button + .el-button {
   overflow-wrap: anywhere;
   overflow: auto;
 }
+.result-heading {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 44px;
+  max-height: 30%;
+  padding-block: 6px;
+  box-sizing: border-box;
+}
+.result-address {
+  overflow-wrap: anywhere;
+  padding: 6px 16px 0;
+  max-height: 4.8em;
+  overflow: auto;
+}
 .spacer,
 .workbench,
 main,
@@ -1098,6 +1186,7 @@ footer {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.run-review,
 .file-import {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

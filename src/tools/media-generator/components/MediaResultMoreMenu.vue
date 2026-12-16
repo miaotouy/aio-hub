@@ -8,6 +8,7 @@ import {
   FolderOpen,
   MessageSquare,
   MoreHorizontal,
+  Workflow,
 } from "lucide-vue-next";
 import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { customMessage } from "@/utils/customMessage";
@@ -18,6 +19,7 @@ const props = withDefaults(
   defineProps<{
     assets: Asset[];
     allowCollect?: boolean;
+    allowWorkflow?: boolean;
     prompt?: string;
     references?: Asset[];
   }>(),
@@ -25,6 +27,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{
   collect: [];
+  workflow: [];
   download: [];
   "open-directory": [];
 }>();
@@ -74,6 +77,10 @@ async function sendToChat() {
   }
 }
 
+function sendToWorkflow() {
+  menu.value?.handleClose();
+  emit("workflow");
+}
 function collect() {
   menu.value?.handleClose();
   emit("collect");
@@ -123,6 +130,12 @@ function runFileAction(action: "download" | "open-directory") {
             附带参考素材
           </el-checkbox>
         </li>
+        <el-dropdown-item
+          v-if="allowWorkflow"
+          :icon="Workflow"
+          @click="sendToWorkflow"
+          >发送到工作流应用</el-dropdown-item
+        >
         <el-dropdown-item
           v-if="allowCollect"
           :icon="BookmarkPlus"

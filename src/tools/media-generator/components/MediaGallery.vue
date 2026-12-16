@@ -27,7 +27,7 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import type { MediaTask } from "../types";
 import MediaResultMoreMenu from "./MediaResultMoreMenu.vue";
 import WallpaperAssetMenu from "@/components/common/WallpaperAssetMenu.vue";
-import { computed, ref, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import {
   Search,
   Info,
@@ -59,7 +59,11 @@ import GalleryFilters from "./GalleryFilters.vue";
 const errorHandler = createModuleErrorHandler("media-generator/gallery");
 const store = useMediaGenStore();
 const restoreInput = useMediaGenRestoreInput();
-const { addImage } = useMediaGenReferenceInput();
+const { addImageWithFeedback } = useMediaGenReferenceInput();
+const WorkflowImagePicker = defineAsyncComponent(
+  () => import("./WorkflowImagePicker.vue")
+);
+const workflowAsset = ref<Asset>();
 const emit = defineEmits<{ "edit-input": []; collect: [assetId: string] }>();
 
 const { getAssetUrl, getAssetBasePath } = useAssetManager();
@@ -234,17 +238,7 @@ const handleOpenDirectory = async (asset: Asset) => {
 };
 
 const handleAddReference = (asset: Asset) => {
-  const result = addImage(asset);
-  if (result === "full") {
-    customMessage.warning(
-      `参考图最多添加 ${store.maxAttachmentCount} 张，请先移除后再添加`
-    );
-    return;
-  }
-  customMessage[result === "added" ? "success" : "info"](
-    result === "added" ? "已添加到参考图输入" : "这张图片已在参考图输入中"
-  );
-  emit("edit-input");
+  if (addImageWithFeedback(asset) !== "full") emit("edit-input");
 };
 
 const handleRegenerate = (asset: Asset) => {
@@ -507,6 +501,8 @@ async function cleanup() {
             </el-tooltip>
             <MediaResultMoreMenu
               :assets="[asset]"
+              :allow-workflow="asset.type === 'image'"
+              @workflow="workflowAsset = asset"
               :allow-collect="asset.type === 'image'"
               @collect="emit('collect', asset.id)"
               :prompt="
@@ -582,6 +578,11 @@ async function cleanup() {
         "
       />
     </div>
+    <WorkflowImagePicker
+      v-if="workflowAsset"
+      :asset="workflowAsset"
+      @close="workflowAsset = undefined"
+    />
   </div>
 </template>
 

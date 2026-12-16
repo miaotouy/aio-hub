@@ -129,6 +129,7 @@ export function useMessagePresentation(
         old.title === slot.title &&
         old.expanded === slot.expanded &&
         old.active === slot.active &&
+        old.spinning === slot.spinning &&
         old.bounded === slot.bounded &&
         sameMembers(old.members, slot.members)
         ? old

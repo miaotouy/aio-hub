@@ -182,7 +182,7 @@ tool_name:「始」read「末」
       "message",
       "turn",
       "message",
-      "message",
+      "process",
       "message",
     ]);
     expect(open.rows.get("a")?.index).toBe(2);
@@ -264,7 +264,7 @@ content:「始」${explanation.join("\n\n")}「末」
       open.slots
         .filter((slot) => slot.kind === "message")
         .map((slot) => slot.message.id)
-    ).toEqual(["u", "a", "t", "body", "request", "f"]);
+    ).toEqual(["u", "a", "body", "f"]);
     topology(closed);
     topology(open);
   });
@@ -367,21 +367,205 @@ content:「始」${explanation.join("\n\n")}「末」
     }
   );
 
-  it("keeps running commentary and the most recent silent batch expanded until the turn settles", () => {
+  it("folds a finished batch once the reply streams, keeping the turn open", () => {
     const nodes = loop("检查中");
     nodes.splice(2, 0, node("thinking", "assistant", "a"));
     nodes[3].parentId = "thinking";
+    nodes[4].status = "generating";
     const current = run(nodes, { status: "running" });
     const live = project(nodes, [current]);
     expect(live.slots.find((s) => s.kind === "turn")?.expanded).toBe(true);
+    expect(live.slots.some((s) => s.spinning)).toBe(false);
     expect(live.slots.find((s) => s.kind === "process")).toMatchObject({
-      active: true,
-      expanded: true,
+      active: false,
+      expanded: false,
     });
+    nodes[4].status = "complete";
     expect(
       project(nodes, [{ ...current, status: "completed" }]).slots
     ).toHaveLength(3);
     topology(live);
+  });
+
+  it("hands progress from the visible tool to its collapsed group, then to the turn between requests", () => {
+    const nodes = loop();
+    const request = node("next", "assistant", "f");
+    request.metadata!.toolCallsRequested = [
+      { requestId: "run", toolName: "shell", args: {}, status: "executing" },
+    ];
+    const tool = node("result", "tool", "next");
+    tool.status = "generating";
+    tool.metadata!.toolCalls = [
+      { requestId: "copy", toolName: "copy", status: "success" },
+      { requestId: "run", toolName: "shell", status: "executing" },
+    ];
+    nodes.push(request, tool);
+    const runs = [run(nodes, { status: "running" })];
+    const open = project(nodes, runs);
+    const [previous, current] = open.slots.filter((s) => s.kind === "process");
+    expect(previous).toMatchObject({ active: false, expanded: false });
+    expect(current).toMatchObject({ active: true, expanded: true });
+    expect(open.slots.some((s) => s.spinning)).toBe(false);
+    const closed = project(nodes, runs, new Map([[current.id, false]]));
+    expect(closed.slots.filter((s) => s.spinning)).toMatchObject([
+      { id: current.id, title: "执行中 · shell" },
+    ]);
+    tool.status = "complete";
+    tool.metadata!.toolCalls[1].status = "success";
+    const gap = project(nodes, runs);
+    expect(gap.slots.filter((s) => s.spinning)).toMatchObject([
+      { kind: "turn" },
+    ]);
+    expect(gap.slots.find((s) => s.id === current.id)?.expanded).toBe(true);
+    topology(gap);
+  });
+
+  it("holds the latest receipt through request preparation, then folds it on prose", () => {
+    for (const intro of ["", "先检查文件"]) {
+      const nodes = loop(intro);
+      const reply = nodes.pop()!;
+      const view = (choices = new Map<string, boolean>(), auto = true) => {
+        const p = project(
+          nodes,
+          [run(nodes, { status: "running" })],
+          choices,
+          true,
+          auto
+        );
+        topology(p);
+        expect(
+          p.slots.some((s) => s.kind === "message" && s.message.role === "tool")
+        ).toBe(false);
+        return p.slots.find(
+          (s) => s.kind === "process" && s.members.includes(nodes[2])
+        )!;
+      };
+      const group = view();
+      expect(group).toMatchObject({ expanded: true });
+      reply.status = "waiting";
+      reply.content = [];
+      nodes.push(reply);
+      expect(view()).toMatchObject({ id: group.id, expanded: true });
+      expect(view(new Map([[group.id, false]])).expanded).toBe(false);
+      reply.status = "generating";
+      expect(view()).toMatchObject({ id: group.id, expanded: true });
+      reply.content = textMessageParts("查到了");
+      expect(view()).toMatchObject({
+        id: group.id,
+        expanded: false,
+        active: false,
+      });
+      expect(view(new Map([[group.id, true]])).expanded).toBe(true);
+      expect(view(new Map(), false).expanded).toBe(true);
+    }
+  });
+
+  it("compacts consecutive silent batches into one history and the latest batch", () => {
+    const nodes = loop().slice(0, 3);
+    for (const key of ["second", "last"]) {
+      const a = node(key, "assistant", nodes[nodes.length - 1].id);
+      a.metadata!.toolCallsRequested = [
+        { requestId: key, toolName: key, status: "completed", args: {} },
+      ];
+      const t = node(key + "-result", "tool", key);
+      t.metadata!.toolCall = {
+        requestId: key,
+        toolName: key,
+        status: "success",
+      };
+      nodes.push(a, t);
+    }
+    const last = nodes[nodes.length - 1];
+    for (const status of ["generating", "complete"] as const) {
+      last.status = status;
+      last.metadata!.toolCall!.status =
+        status === "generating" ? "executing" : "success";
+      const p = project(nodes, [run(nodes, { status: "running" })]);
+      const tracks = p.slots.filter((s) => s.kind === "process");
+      expect(tracks.map((s) => s.expanded)).toEqual([false, true]);
+      expect(tracks[0].members).toEqual(nodes.slice(1, -2));
+      expect(tracks[1].members).toEqual(nodes.slice(-2));
+      topology(p);
+    }
+    const history = new Map([["process:a", true]]);
+    const reply = node("reply", "assistant", last.id, "开始输出");
+    reply.status = "generating";
+    const path = [...nodes, reply];
+    const p = project(path, [run(path, { status: "running" })], history);
+    expect(p.slots.find((s) => s.id === "process:a")?.expanded).toBe(true);
+    expect(project(nodes, [run(nodes)]).slots).toHaveLength(2);
+  });
+
+  it("keeps a streaming VCP request inside until it closes, without hiding malformed history", () => {
+    const nodes = loop();
+    const tail = nodes[3];
+    const request = `<<<[TOOL_REQUEST]>>>\ntool_name:「始」read「末」\npath:「始」${"x".repeat(500)}`;
+    tail.status = "generating";
+    tail.content = textMessageParts(request);
+    const open = project(nodes, [run(nodes, { status: "running" })]);
+    expect(
+      open.slots.find((s) => s.kind === "process" && s.members.includes(tail))
+        ?.expanded
+    ).toBe(true);
+    tail.status = "complete";
+    expect(project(nodes, [run(nodes)]).slots.slice(-1)[0]?.kind).toBe(
+      "message"
+    );
+    tail.content = textMessageParts(
+      request + "「末」\n<<<[END_TOOL_REQUEST]>>>"
+    );
+    expect(project(nodes, [run(nodes)]).slots.slice(-1)[0]?.kind).toBe(
+      "process"
+    );
+  });
+
+  it("keeps owned singleton tools grouped across snapshot gaps and user interruptions", () => {
+    const nodes = loop("先查一下");
+    const gap = project(nodes, [run(nodes, { nodeIds: ["a", "f"] })]);
+    expect(gap.slots.find((s) => s.message.id === "t")).toMatchObject({
+      kind: "process",
+      title: "read",
+      expanded: false,
+    });
+    const user = node("more", "user", "t", "继续");
+    nodes.splice(3, 0, user);
+    nodes[4].parentId = user.id;
+    nodes[4].status = "generating";
+    const p = project(nodes, [run(nodes, { status: "running" })]);
+    expect(p.slots.map((s) => s.kind)).toEqual([
+      "message",
+      "turn",
+      "message",
+      "message",
+    ]);
+    expect(p.slots[1]).toMatchObject({
+      active: false,
+      expanded: false,
+      members: nodes.slice(1, 3),
+    });
+    expect(p.slots[2].message).toBe(user);
+    topology(p);
+  });
+
+  it("distinguishes a queued call from execution in a merged disclosure", () => {
+    const nodes = loop().slice(0, 3);
+    const tool = nodes[2];
+    tool.status = "generating";
+    tool.metadata!.toolCall!.status = "pending";
+    const runs = [run(nodes, { status: "running" })];
+    const entry = project(nodes, runs).slots[1];
+    const collapsed = () =>
+      project(nodes, runs, new Map([[entry.id, false]])).slots[1];
+    expect(collapsed()).toMatchObject({
+      spinning: false,
+      title: "排队中 · read",
+    });
+    tool.metadata!.toolCall!.status = "executing";
+    expect(collapsed()).toMatchObject({
+      spinning: true,
+      title: "执行中 · read",
+    });
+    expect(project(nodes, runs).slots[1].spinning).toBe(false);
   });
 
   it("keeps stopped terminal nodes and their retry actions outside collapsed process", () => {
@@ -534,7 +718,7 @@ content:「始」${explanation.join("\n\n")}「末」
       const open = project(nodes, runs, new Map([[closed.slots[1].id, true]]));
       expect(
         open.slots.filter((s) => s.kind === "message").map((s) => s.message.id)
-      ).toEqual(["u", "a", "card", "t", "f"]);
+      ).toEqual(["u", "a", "card", "f"]);
       const user = node("interjection", "user", "t", "new input");
       nodes.splice(4, 0, user);
       nodes[5].parentId = user.id;

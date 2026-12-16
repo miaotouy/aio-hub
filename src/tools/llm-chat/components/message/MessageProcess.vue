@@ -100,9 +100,9 @@ onBeforeUnmount(() => observer?.disconnect());
       :disabled="process.kind === 'turn' && process.active"
       @click="emit('toggle', $event.currentTarget as HTMLElement)"
     >
-      <Loader2 v-if="process.active" class="process-spinner" :size="13" />
+      <Loader2 v-if="process.spinning" class="process-spinner" :size="13" />
       <Layers
-        v-else-if="process.kind === 'process'"
+        v-else-if="process.kind === 'process' || process.active"
         class="process-kind-icon"
         :size="13"
       />
@@ -189,6 +189,7 @@ onBeforeUnmount(() => observer?.disconnect());
   transform: rotate(90deg);
 }
 .process-spinner {
+  color: var(--primary-color);
   animation: process-spin 1s linear infinite;
 }
 .process-viewport {

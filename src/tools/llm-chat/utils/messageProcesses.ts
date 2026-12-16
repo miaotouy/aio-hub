@@ -6,7 +6,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { scanVcpToolRequests } from "@/shared/tool-calling/vcp-request-scan";
 import { projectMessageMedia } from "@/shared/chat/media-presentation";
-import { formatToolSummary } from "@/shared/chat/tool-summary";
+import { countToolNames, formatToolSummary } from "@/shared/chat/tool-summary";
 import { transformContent } from "@/shared/content-transform";
 import type {
   MessagePresentationGroup,
@@ -23,7 +23,10 @@ export interface MessageProcessSlot {
   groupId: string;
   title?: string;
   expanded?: boolean;
+  /** Keep the current viewport following and its stop action mounted. */
   active?: boolean;
+  /** Only a header standing in for a hidden or not-yet-created step spins. */
+  spinning?: boolean;
   /** A merged L2/L3 entry has the same bounded scrolling as a step group. */
   bounded?: boolean;
 }
@@ -43,22 +46,30 @@ interface ProcessContent {
   body: string;
   toolNames: string[];
   substantive?: boolean;
+  streaming: boolean;
 }
 const processContentCache = new WeakMap<ChatMessageNode, ProcessContent>();
 /** Share the renderer's request boundaries, including code and escaped values. */
 function processContent(node: ChatMessageNode) {
   const text = getMessageText(node);
   const cached = processContentCache.get(node);
-  if (cached?.text === text) return cached;
-  const content: ProcessContent = { text, body: text, toolNames: [] };
+  const streaming = node.status === "generating";
+  if (cached?.text === text && cached.streaming === streaming) return cached;
+  const content: ProcessContent = {
+    text,
+    body: text,
+    toolNames: [],
+    streaming,
+  };
   if (text.includes("<<<[TOOL_REQUEST]>>>")) {
     let cursor = 0;
     const body: string[] = [];
     for (const block of scanVcpToolRequests(text)) {
-      if (!block.closed || !block.toolName) continue;
+      // Only an in-flight request can borrow an open boundary for display.
+      if (block.closed ? !block.toolName : !streaming) continue;
       body.push(text.slice(cursor, block.start));
       cursor = block.end;
-      content.toolNames.push(block.toolName);
+      content.toolNames.push(block.toolName || "工具调用");
     }
     body.push(text.slice(cursor));
     content.body = body.join("");
@@ -129,27 +140,101 @@ export function silent(node: ChatMessageNode, foldToolFailures = false) {
       (node.role === "assistant" && !processContent(node).body.trim()))
   );
 }
-export function stepsTitle(nodes: ChatMessageNode[]) {
+function toolStep(node: ChatMessageNode) {
+  return (
+    node.role === "tool" ||
+    (node.role === "assistant" &&
+      !!(
+        node.metadata?.toolCallsRequested?.length ||
+        node.metadata?.hostedVcpBatches?.length ||
+        processContent(node).toolNames.length
+      ))
+  );
+}
+
+/** Split only the newest silent request off its history, even after many calls. */
+function latestBatch(nodes: ChatMessageNode[], end: number) {
+  for (let i = end; i > 0; i--) {
+    const node = nodes[i];
+    if (node.role !== "assistant") continue;
+    if (!silent(node, true)) break;
+    if (toolStep(node)) {
+      const previous = nodes[i - 1];
+      if (toolStep(previous) && silent(previous, true)) return node;
+      break;
+    }
+  }
+}
+
+function toolLabel(name: string) {
+  return name.split(/\s+\/\s+/).pop() || name;
+}
+function stepCounts(nodes: ChatMessageNode[]) {
   const counts = new Map<string, number>();
   const requests = new Map<string, number>();
   for (const node of nodes) {
-    if (node.role === "assistant" && !node.metadata?.toolCallsRequested?.length)
-      for (const name of processContent(node).toolNames)
-        requests.set(name, (requests.get(name) ?? 0) + 1);
+    if (node.role === "assistant") {
+      const requested = node.metadata?.toolCallsRequested;
+      if (!requested?.length) {
+        for (const name of processContent(node).toolNames)
+          requests.set(name, (requests.get(name) ?? 0) + 1);
+      } else if (nodes.length === 1) {
+        return countToolNames(
+          requested.map((call) => toolLabel(call.toolName))
+        );
+      }
+    }
     if (node.role !== "tool") continue;
     const calls = toolCalls(node);
     if (!calls.length)
       counts.set("工具调用", (counts.get("工具调用") ?? 0) + 1);
     for (const call of calls) {
-      const name = call.toolName.split(/\s+\/\s+/).pop() || call.toolName;
+      const name = toolLabel(call.toolName);
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
   // Text requests and their result nodes describe the same calls.
   for (const [name, count] of requests)
     counts.set(name, Math.max(count, counts.get(name) ?? 0));
-  if (!counts.size) return "思考过程";
-  return formatToolSummary(counts);
+  return counts;
+}
+export function stepsTitle(nodes: ChatMessageNode[]) {
+  const counts = stepCounts(nodes);
+  return counts.size ? formatToolSummary(counts) : "思考过程";
+}
+
+/** A collapsed group reports only outstanding calls, not the batch history. */
+function collapsedActivity(members: ChatMessageNode[]) {
+  const executing: string[] = [];
+  const queued: string[] = [];
+  let generating = false;
+  for (const node of members) {
+    if (!liveNode(node)) continue;
+    if (node.status === "generating") generating = true;
+    if (node.role !== "tool") continue;
+    for (const call of toolCalls(node)) {
+      if (call.status === "executing") executing.push(toolLabel(call.toolName));
+      if (call.status === "pending") queued.push(toolLabel(call.toolName));
+    }
+  }
+  if (executing.length)
+    return {
+      title: `执行中 · ${formatToolSummary(countToolNames(executing))}`,
+      spinning: true,
+    };
+  if (queued.length)
+    return {
+      title: `排队中 · ${formatToolSummary(countToolNames(queued))}`,
+      spinning: false,
+    };
+  return generating
+    ? { title: "处理中", spinning: true }
+    : { title: "排队中", spinning: false };
+}
+function activeTurnTitle(nodes: ChatMessageNode[], betweenSteps: boolean) {
+  const count = stepCounts(nodes).size;
+  const summary = betweenSteps ? "处理中" : "本轮过程";
+  return count ? `${summary} · ${count} 类工具` : summary;
 }
 function elapsedTitle(runs: ChatGenerationSnapshot[]) {
   // Continuations can happen hours apart. Sum the union of execution intervals.
@@ -217,69 +302,87 @@ export function projectMessageProcesses(
   function steps(
     nodes: ChatMessageNode[],
     groupId: string,
-    active: boolean,
-    foldToolFailures = false
+    {
+      activeTail,
+      focus = activeTail,
+      splitBefore,
+      foldToolFailures = false,
+    }: {
+      activeTail?: ChatMessageNode;
+      focus?: ChatMessageNode;
+      splitBefore?: ChatMessageNode;
+      foldToolFailures?: boolean;
+    } = {}
   ) {
     const result: MessageProcessSlot[] = [];
     const isSilent = (node: ChatMessageNode) => silent(node, foldToolFailures);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
-        while (i < nodes.length && isSilent(nodes[i])) i++;
+        while (
+          i < nodes.length &&
+          nodes[i] !== splitBefore &&
+          isSilent(nodes[i])
+        )
+          i++;
       const members = nodes.slice(start, i);
-      if (members.length < 2 || !isSilent(members[0])) {
+      if (
+        !isSilent(members[0]) ||
+        (members.length === 1 && !toolStep(members[0]))
+      ) {
         result.push(messageSlot(members[0], groupId));
       } else {
         const id = `process:${members[0].id}`;
-        const running = active || members.some(liveNode);
+        const live = members.some(liveNode);
+        const last = members[members.length - 1];
+        const expanded =
+          choices.get(id) ??
+          (live ||
+            last === focus ||
+            (!!activeTail && !autoCollapseTurnProcess));
+        const activity = !expanded && live ? collapsedActivity(members) : null;
         result.push({
           id,
           kind: "process",
           message: members[0],
           members,
           groupId,
-          title: stepsTitle(members),
-          active: running,
+          title: activity?.title ?? stepsTitle(members),
+          spinning: activity?.spinning ?? false,
+          active: live || last === activeTail,
           bounded: true,
-          expanded: choices.get(id) ?? running,
+          expanded,
         });
       }
     }
     return result;
   }
   function turn(nodes: ChatMessageNode[], groupId: string, chain?: RunChain) {
-    if (!chain) return steps(nodes, groupId, false);
+    if (!chain) return steps(nodes, groupId);
     const latest = chain.runs[chain.runs.length - 1];
-    const active = chain.runs.some(activeRun) || nodes.some(liveNode);
+    const live = nodes.some(liveNode);
     const tail = nodes[nodes.length - 1];
+    // User interventions and actor changes can split one run into several fragments.
+    const atRunTail = latest.nodeIds[latest.nodeIds.length - 1] === tail.id;
+    const active = live || (atRunTail && activeRun(latest));
+    const activeTail = active ? tail : undefined;
     const final =
       tail?.role === "assistant" &&
       !!processContent(tail).body.trim() &&
-      !processContent(tail).toolNames.length &&
-      !tail.metadata?.toolCallsRequested?.length &&
-      !tail.metadata?.hostedVcpBatches?.length
+      !toolStep(tail)
         ? tail
         : undefined;
     // A failed/stopped run keeps its terminal node and retry controls visible.
     const terminal =
-      !active && latest.status !== "completed" ? tail : undefined;
+      atRunTail && !active && latest.status !== "completed" ? tail : undefined;
     const process = nodes.filter(
       (node) =>
         node !== final &&
         node !== terminal &&
         !exposed(node, node !== tail || active)
     );
-    if (
-      nodes.length < 2 ||
-      !process.length ||
-      !nodes.some(
-        (node) =>
-          node.role === "tool" ||
-          node.metadata?.toolCallsRequested?.length ||
-          (node.role === "assistant" && processContent(node).toolNames.length)
-      )
-    )
-      return steps(nodes, groupId, active);
+    if (nodes.length < 2 || !process.length || !nodes.some(toolStep))
+      return steps(nodes, groupId, { activeTail });
     const processIds = new Set(process.map((node) => node.id));
     const outside = (node: ChatMessageNode) => !processIds.has(node.id);
     // An exposed card between silent steps also splits their scrollable groups.
@@ -291,25 +394,56 @@ export function projectMessageProcesses(
           node.role === "assistant" && !!processContent(node).body.trim()
       ) || nodes.slice(first, last + 1).some(outside);
     const id = `turn:${chain.runs[0].id}:${latest.id}:${nodes[0].id}`;
+    // A waiting placeholder is exposed for its stop action. Keep the receipt
+    // open until the next request or visible text, not merely a status change.
+    const preparing =
+      activeTail?.role === "assistant" &&
+      tail.status === "waiting" &&
+      !final &&
+      !toolStep(tail);
+    const focusIndex = nodes.length - (preparing ? 2 : 1);
+    const focus = active ? nodes[focusIndex] : undefined;
+    const choice = choices.get(id);
+    const splitBefore =
+      active &&
+      !final &&
+      autoCollapseTurnProcess &&
+      (hasCommentary || choice !== false)
+        ? latestBatch(nodes, focusIndex)
+        : undefined;
+    const separate =
+      hasCommentary ||
+      !!splitBefore ||
+      (active &&
+        choice === undefined &&
+        choices.get(`process:${process[0].id}`) === true);
+    const expanded =
+      separate && active
+        ? true
+        : (choice ?? (!autoCollapseTurnProcess || (active && !final)));
+    // Only the last fragment of a split turn can own the gap between requests.
+    const betweenSteps = !live && latest.status === "running" && atRunTail;
+    const liveSteps = live && process.some(liveNode);
+    const activity = !expanded && liveSteps ? collapsedActivity(process) : null;
     const entry: MessageProcessSlot = {
       id,
-      kind: hasCommentary ? "turn" : "process",
+      kind: separate ? "turn" : "process",
       groupId,
       message: process[0],
       members: process,
-      active,
-      bounded: !hasCommentary,
-      title: active
-        ? `处理中 · ${stepsTitle(process)}`
-        : chain.ids.size === nodes.length
-          ? elapsedTitle(chain.runs)
-          : stepsTitle(process),
-      expanded:
-        hasCommentary && active
-          ? true
-          : (choices.get(id) ?? (active || !autoCollapseTurnProcess)),
+      active: separate ? active : liveSteps || nodes[last] === activeTail,
+      spinning: activity?.spinning ?? betweenSteps,
+      bounded: !separate,
+      title:
+        activity?.title ??
+        (active
+          ? activeTurnTitle(process, betweenSteps)
+          : chain.ids.size === nodes.length
+            ? elapsedTitle(chain.runs)
+            : stepsTitle(process)),
+      expanded,
     };
-    if (!hasCommentary) {
+    if (!separate) {
       // Keep deliverables and diagnostics in their original order around the entry.
       return nodes.flatMap((node) =>
         node === process[0]
@@ -330,7 +464,14 @@ export function projectMessageProcesses(
         const start = i++;
         while (i < nodes.length && !outside(nodes[i])) i++;
         if (entry.expanded)
-          result.push(...steps(nodes.slice(start, i), groupId, active, true));
+          result.push(
+            ...steps(nodes.slice(start, i), groupId, {
+              activeTail,
+              focus,
+              splitBefore,
+              foldToolFailures: true,
+            })
+          );
       }
     }
     return result;

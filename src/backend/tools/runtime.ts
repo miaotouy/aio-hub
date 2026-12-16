@@ -1032,6 +1032,7 @@ export class BackendToolRuntime {
           taskId: id,
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
+          chatGenerationId: this.current(id).owner?.generationId,
           ...mediaScope,
           ...(admission
             ? {

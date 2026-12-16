@@ -67,7 +67,7 @@ export function willUseTranscription(
   return needsTranscription(asset, config, model);
 }
 export function transcriptionModelIdentifier(
-  asset: Asset,
+  asset: Pick<Asset, "type">,
   settings: ChatSettings,
   current?: { profileId: string; modelId: string } | null
 ): string {

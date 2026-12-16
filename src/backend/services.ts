@@ -14,6 +14,8 @@ import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
+import { createAgentImageAccess } from "./agents/image-access";
+import { createAgentImageInspector } from "./agents/image-inspection";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
@@ -673,6 +675,22 @@ export class BackendServices {
         (await this.fileSettings.read()).config.enableAuditLog
           ? summarizeFileRequest(args)
           : null;
+      const privateAssets = new AgentPrivateAssets(
+        root,
+        agentAssetPorts,
+        replacementJournals
+      );
+      await privateAssets.initializeInputs();
+      const images = createAgentImageAccess(
+        (id) => agents.get(id),
+        privateAssets
+      );
+      const inspectImage = createAgentImageInspector({
+        images,
+        models,
+        generation: (id) => sessions.generations.get(id),
+        chatSettings: assetMedia?.chatSettings,
+      });
       const fileTool = createFileOperatorTool(root, {
         replacementJournals,
         loadPolicy,
@@ -682,12 +700,13 @@ export class BackendServices {
       });
       if (assetMedia)
         fileTool.methods.push(
-          ...[inspectAssetMedia(assetMedia), getAssetMediaPath(assetMedia)].map(
-            (method) => ({
-              ...method,
-              summarizeRequest: summarizeFile,
-            })
-          )
+          ...[
+            inspectAssetMedia(assetMedia, inspectImage),
+            getAssetMediaPath(assetMedia),
+          ].map((method) => ({
+            ...method,
+            summarizeRequest: summarizeFile,
+          }))
         );
       fileTool.methods.push({
         ...fileTransfers.method,
@@ -731,12 +750,6 @@ export class BackendServices {
       repositoryArchives.registerFileScope((action) =>
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
-      const privateAssets = new AgentPrivateAssets(
-        root,
-        agentAssetPorts,
-        replacementJournals
-      );
-      await privateAssets.initializeInputs();
       const imports = new AgentImports(agents, privateAssets, importWorldbooks);
       const chatOutputs = new ChatOutputFiles(root, sessions);
       await chatOutputs.initializeInputs();
@@ -886,6 +899,14 @@ export class BackendServices {
           ? [
               createMediaAgentTool({
                 ...mediaAgent,
+                agentImages: images.read,
+                generate: (options, kind, context, check) =>
+                  mediaAgent.generate(
+                    options,
+                    kind,
+                    context,
+                    images.guard(context, check)
+                  ),
                 exports: new MediaFileExports(
                   root,
                   loadPolicy ??

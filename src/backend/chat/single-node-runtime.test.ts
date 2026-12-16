@@ -7658,3 +7658,125 @@ it("compresses the window-selected branch with its protected range while preserv
     content: textMessageParts("Unrelated newer branch"),
   });
 });
+
+it("sends a private portrait only to the authorized viewer, never as a replayable attachment", async () => {
+  const backend = runtime.backend!;
+  const agent = (await backend.agents.get("agent"))!;
+  const dir = path.join(root, "agent-manager/agents/agent/assets");
+  const bytes = Buffer.from(pngFixture(1, 1, () => [0, 0, 255, 255]).buffer);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "portrait.png"), bytes);
+  agent.assets = [
+    {
+      id: "portrait",
+      type: "image",
+      path: "assets/portrait.png",
+      filename: "portrait.png",
+    },
+  ];
+  agent.assetImageAccess = [
+    {
+      group: "default",
+      vision: ["profile"],
+      generation: [],
+      transcription: [],
+    },
+  ];
+  const toolId = "aio-file-operator",
+    method = "inspect_media";
+  agent.toolCallConfig = {
+    ...agent.toolCallConfig!,
+    enabled: true,
+    mode: "auto",
+    defaultAutoApprove: true,
+    toolToggles: { [toolId]: true },
+    autoApproveTools: { [toolId]: true },
+    methodToggles: { [`${toolId}_${method}`]: true },
+  };
+  const save = async () => {
+    const saved = await backend.agents.save({
+      agent,
+      expectedRevision: agent.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
+    agent.repositoryRevision = saved.revision;
+  };
+  await save();
+  const config = await runtime.configuration!.load();
+  for (const model of config.profiles[0].models)
+    model.capabilities = { vision: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const { owner } = await scope();
+  const ref = "agent-asset://self/default/portrait";
+  const question = "什么颜色？";
+  nonStreamReply = "蓝色";
+  const inspect = async (args: Record<string, string> = { ref, question }) => {
+    const { id } = await backend.tools.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId,
+        method,
+        agent: { id: agent.id },
+        args,
+      },
+      {
+        kind: "chatGeneration",
+        sessionId: "session",
+        generationId: owner.receipt.id,
+      }
+    );
+    return vi.waitUntil(
+      async () => {
+        const { snapshot } = await backend.tools.read(id);
+        if (["failed", "completed"].includes(snapshot.status)) return snapshot;
+      },
+      { timeout: 3000 }
+    );
+  };
+  const receipt = { success: true, ref, answer: "蓝色" };
+  expect(await inspect({ ref, question, asset_id: "other" })).toMatchObject({
+    error: { code: "INVALID_ARGUMENTS" },
+  });
+  expect((await inspect())?.result).toEqual(receipt);
+  const { settings, revision } = await runtime.chatSettings!.read();
+  Object.assign(settings.transcription, { enabled: true, strategy: "always" });
+  Object.assign(settings.transcription.image, {
+    mode: "vlm",
+    modelIdentifier: "profile:temporary",
+  });
+  await runtime.chatSettings!.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: revision,
+    settings,
+  });
+  expect(await inspect()).toMatchObject({
+    error: { code: "AGENT_IMAGE_ACCESS_DENIED" },
+  });
+  agent.assetImageAccess[0].transcription = ["profile"];
+  await save();
+  expect((await inspect())?.result).toEqual(receipt);
+  expect(requests.map(({ body }) => body)).toEqual(
+    ["model", "temporary"].map((model) =>
+      expect.objectContaining({
+        kind: "json",
+        value: expect.objectContaining({
+          model,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: question },
+                {
+                  type: "image_url",
+                  image_url: {
+                    url: `data:image/png;base64,${bytes.toString("base64")}`,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    )
+  );
+});

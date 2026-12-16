@@ -327,7 +327,12 @@ export class BackgroundRuntimeServices {
         assets: context?.manageAssets,
         importVcpToolAsset: this.assets?.importVcpToolAsset.bind(this.assets),
         assetMedia: context?.getAssetById
-          ? { getAsset: context.getAssetById.bind(context), resolveAssetPath }
+          ? {
+              getAsset: context.getAssetById.bind(context),
+              resolveAssetPath,
+              chatSettings: async (signal) =>
+                (await this.chatSettings!.read(signal)).settings,
+            }
           : undefined,
         mediaAgent:
           network && this.assets
@@ -336,7 +341,7 @@ export class BackgroundRuntimeServices {
                   signal.throwIfAborted();
                   return (await this.configuration!.load()).profiles;
                 },
-                generate: async (options, type, task) => {
+                generate: async (options, type, task, beforeModelRequest) => {
                   task.reportProgress("正在准备生成", 0);
                   try {
                     return await this.tasks!.runMedia(
@@ -360,7 +365,8 @@ export class BackgroundRuntimeServices {
                           progress.progress === undefined
                             ? undefined
                             : Math.min(1, Math.max(0, progress.progress / 100))
-                        )
+                        ),
+                      beforeModelRequest
                     );
                   } catch (error) {
                     if (error instanceof ChannelTaskError)

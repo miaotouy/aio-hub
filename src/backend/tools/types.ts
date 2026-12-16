@@ -45,6 +45,7 @@ export interface ToolCallContext extends ToolMediaScope {
   readonly taskId: string;
   /** Assigned only by the backend owner of a chat generation. */
   readonly chatSessionId?: string;
+  readonly chatGenerationId?: string;
   readonly settings: Readonly<ToolArguments>;
   /** Agent fallback for methods without their own default; domain timers use their own rules. */
   readonly timeoutMs?: number;

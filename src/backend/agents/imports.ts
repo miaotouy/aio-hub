@@ -225,6 +225,7 @@ export class AgentImports {
         "repositoryRevision",
         "presetOrigin",
         "assetCollection",
+        "assetImageAccess",
         "createdAt",
         "lastUsedAt",
         "customId",

@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMediaAgentTool, type MediaAgentPorts } from "./tool";
 import type { LlmProfile } from "../../types/llm-profiles";
-import type { ToolCallContext } from "../tools/types";
+import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 
 async function fixture(image: ToolArguments[string]) {
@@ -40,19 +40,25 @@ async function fixture(image: ToolArguments[string]) {
       },
     ],
   })) as LlmProfile[];
-  const generate = vi.fn(async () => ({ assets: [], assetIds: [] }));
+  const generate = vi.fn<MediaAgentPorts["generate"]>(async () => ({
+    assets: [],
+    assetIds: [],
+  }));
+  const agentImages = vi.fn<NonNullable<MediaAgentPorts["agentImages"]>>();
+  const readReferenceImage = vi.fn<MediaAgentPorts["readReferenceImage"]>(
+    async (id) => ({
+      type: "image",
+      id,
+      b64: `data:image/png;base64,${id}`,
+    })
+  );
   const tool = createMediaAgentTool({
     settings: async () => ({ image }),
     profiles: async () => profiles,
     generate,
     queryTask: vi.fn(),
-    readReferenceImage: vi.fn<MediaAgentPorts["readReferenceImage"]>(
-      async (id) => ({
-        type: "image",
-        id,
-        b64: `data:image/png;base64,${id}`,
-      })
-    ),
+    agentImages,
+    readReferenceImage,
     resolveAssetPath: vi.fn(),
   } satisfies MediaAgentPorts);
   const context = {
@@ -63,7 +69,15 @@ async function fixture(image: ToolArguments[string]) {
   const methods = await tool.getMethods!(context.signal);
   const invoke = async (name: string, args: ToolArguments = {}) =>
     methods.find((m) => m.metadata.name === name)!.invoke(args, context);
-  return { invoke, generate, methods, context };
+  return {
+    invoke,
+    generate,
+    methods,
+    context,
+    agentImages,
+    readReferenceImage,
+    profiles,
+  };
 }
 
 describe("Agent media model selection", () => {
@@ -96,7 +110,8 @@ describe("Agent media model selection", () => {
         mask: "data:image/png;base64,mask",
       }),
       "image",
-      expect.anything()
+      expect.anything(),
+      expect.any(Function)
     );
     await expect(
       invoke("generate_image", { prompt: "edit", mask_asset_id: "mask" })
@@ -178,5 +193,158 @@ describe("Agent media model selection", () => {
       })
     ).rejects.toMatchObject({ code: "MEDIA_MODEL_UNAVAILABLE" });
     expect(generate).toHaveBeenCalledOnce();
+  });
+});
+
+const ref = "agent-asset://self/setting/标准立绘";
+const privateImage = {
+  type: "image" as const,
+  id: "agent-asset-entry://self/portrait",
+  name: "标准立绘",
+  mimeType: "image/png",
+  size: 3,
+  b64: "data:image/png;base64,QUJD",
+};
+
+async function imageFixture() {
+  const setup = await fixture(["first:image:model", "second:image:model"]);
+  Object.assign(setup.context, {
+    chatSessionId: "chat",
+    referenceMediaAssetIds: ["pose", "mask"],
+  });
+  setup.agentImages.mockResolvedValue(privateImage);
+  return setup;
+}
+
+describe("Agent image references", () => {
+  it("reads each source once, preserves mixed positions and keeps the mask separate", async () => {
+    const {
+      invoke,
+      generate,
+      context,
+      agentImages,
+      readReferenceImage,
+      profiles,
+    } = await imageFixture();
+    const result = await invoke("generate_image", {
+      model: "second:image:model",
+      prompt: "edit",
+      reference_images: [ref, { asset_id: "pose" }, ref, { asset_id: "pose" }],
+      mask_asset_id: "pose",
+    });
+    expect(agentImages).toHaveBeenCalledExactlyOnceWith(ref, context, {
+      purpose: "generation",
+      position: expect.stringContaining("reference_images[0]"),
+    });
+    expect(readReferenceImage).toHaveBeenCalledExactlyOnceWith(
+      "pose",
+      context.signal
+    );
+    const [options, , , check] = generate.mock.calls[0];
+    const pose = expect.objectContaining({ id: "pose" });
+    expect(options.inputAttachments).toEqual([
+      privateImage,
+      pose,
+      privateImage,
+      pose,
+    ]);
+    expect(options.mask).toBe("data:image/png;base64,pose");
+    expect(options).not.toHaveProperty("reference_images");
+    expect(result).toMatchObject({ assetIds: [], localMedia: [] });
+    await check!(profiles[1], "image:model");
+    await expect(
+      check!({ ...profiles[1], type: "openrouter" }, "image:model")
+    ).rejects.toThrow(/mask_asset_id/);
+  });
+
+  it("validates both input forms and the chat scope before reading any private image", async () => {
+    const { invoke, generate, agentImages, readReferenceImage } =
+      await imageFixture();
+    const send = (args: ToolArguments) =>
+      invoke("generate_image", { prompt: "edit", ...args });
+    await expect(
+      send({ reference_images: [ref], reference_asset_ids: [] })
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+    await expect(
+      send({ reference_images: [ref, "pose"] })
+    ).rejects.toMatchObject({
+      code: "INVALID_ARGUMENTS",
+      message: expect.stringContaining("reference_images[1]"),
+    });
+    await expect(
+      send({ reference_images: [ref, { asset_id: "foreign" }] })
+    ).rejects.toMatchObject({
+      code: "REFERENCE_NOT_IN_CONTEXT",
+      message: expect.stringContaining("reference_images[1]"),
+    });
+    await expect(
+      send({ reference_asset_ids: ["pose", privateImage.id] })
+    ).rejects.toThrow(/reference_asset_ids\[1\]/);
+    await expect(
+      send({ reference_images: [ref], mask_asset_id: "foreign" })
+    ).rejects.toMatchObject({
+      code: "REFERENCE_NOT_IN_CONTEXT",
+      message: expect.stringContaining("mask_asset_id"),
+    });
+    await expect(
+      send({ reference_images: Array(17).fill(ref) })
+    ).rejects.toThrow(/reference_images\[16\]/);
+    expect(agentImages).not.toHaveBeenCalled();
+    expect(readReferenceImage).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("preserves the failing position and denial reason without submitting a partial set", async () => {
+    const { invoke, generate, agentImages, readReferenceImage } =
+      await imageFixture();
+    agentImages.mockRejectedValueOnce(
+      new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "请授权参考图生成")
+    );
+    await expect(
+      invoke("generate_image", {
+        prompt: "edit",
+        reference_images: [{ asset_id: "pose" }, ref],
+      })
+    ).rejects.toMatchObject({
+      code: "AGENT_IMAGE_ACCESS_DENIED",
+      message: expect.stringMatching(/reference_images\[1\].*请授权参考图生成/),
+    });
+    readReferenceImage.mockResolvedValueOnce(null);
+    await expect(
+      invoke("generate_image", {
+        prompt: "edit",
+        reference_images: [ref, ref, { asset_id: "pose" }],
+      })
+    ).rejects.toMatchObject({
+      code: "REFERENCE_IMAGE_UNAVAILABLE",
+      message: expect.stringContaining("reference_images[2]"),
+    });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("checks every physical route, counting repeated positions and respecting adapter changes", async () => {
+    const { invoke, generate, profiles } = await imageFixture();
+    await invoke("generate_image", {
+      prompt: "compose",
+      reference_asset_ids: Array(4).fill("pose"),
+    });
+    const check = generate.mock.calls[0][3]!;
+    const physical: LlmProfile = {
+      ...profiles[0],
+      type: "openai-compatible",
+      channelType: "siliconflow",
+    };
+    await check(profiles[0], "image:model");
+    await expect(check(physical, "image:model")).rejects.toThrow(
+      /reference_asset_ids\[3\].*3 张/
+    );
+    await check({ ...physical, type: "gemini" }, "image:model");
+    const single = "Qwen/Qwen-Image-Edit";
+    await expect(
+      check(
+        { ...physical, models: [{ ...physical.models[0], id: single }] },
+        single
+      )
+    ).rejects.toThrow(/reference_asset_ids\[1\].*首张/);
   });
 });

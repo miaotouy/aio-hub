@@ -119,7 +119,8 @@ function generationParameters(options: Record<string, unknown>) {
             if (
               !item ||
               typeof item !== "object" ||
-              typeof item.id !== "string"
+              typeof item.id !== "string" ||
+              item.id.startsWith("agent-asset-entry://")
             )
               return [];
             const { id, name, mimeType, type, size, role } = item;

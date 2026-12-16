@@ -4,7 +4,14 @@ import {
   DEFAULT_MEDIA_TIMEOUT,
   type MediaGenerationOptions,
 } from "../../llm-apis/types";
+import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
+import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import type { AgentImageReader } from "../agents/image-access";
+import {
+  imageReferenceCapabilities,
+  maxReferenceImages,
+} from "./reference-capabilities";
 import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
 import { assertChatMedia } from "../file-operator/inspect-media";
 import type { LocalMediaReference } from "../../types/local-media";
@@ -33,13 +40,15 @@ import {
 } from "../tools/types";
 
 export interface MediaAgentPorts {
+  agentImages?: AgentImageReader;
   exports?: Pick<MediaFileExports, "prepare">;
   settings(): Promise<Readonly<ToolArguments>>;
   profiles(signal: AbortSignal): Promise<LlmProfile[]>;
   generate(
     options: ChannelTaskChatOptions,
     kind: MediaAgentKind,
-    context: ToolCallContext
+    context: ToolCallContext,
+    beforeModelRequest?: BeforeModelRequest
   ): Promise<MediaAssetResult>;
   queryTask(
     taskId: string | undefined,
@@ -55,42 +64,165 @@ export interface MediaAgentPorts {
 type ReferenceImage = NonNullable<
   MediaGenerationOptions["inputAttachments"]
 >[number];
+const referenceImagesField = "reference_images";
 const referenceIdsField = "reference_asset_ids";
 const maskIdField = "mask_asset_id";
 
-async function prepareReferenceImages(
-  value: JsonValue | undefined,
-  context: ToolCallContext,
-  readReferenceImage: MediaAgentPorts["readReferenceImage"]
-): Promise<ReferenceImage[] | undefined> {
-  if (value === undefined) return;
+function referencePosition(field: string, index: number) {
+  return `${field}[${index}]（第 ${index + 1} 张参考图）`;
+}
+
+function referenceError(position: string, error?: unknown) {
+  return error instanceof ToolRuntimeError
+    ? new ToolRuntimeError(
+        error.code,
+        `${position}：${error.message}`,
+        error.details
+      )
+    : new ToolRuntimeError(
+        "REFERENCE_IMAGE_UNAVAILABLE",
+        `${position}：图片已移除或无法读取，请重新选择图片`
+      );
+}
+
+function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
   if (
-    !Array.isArray(value) ||
-    value.some((id) => typeof id !== "string" || !id.trim())
+    typeof id !== "string" ||
+    !id.trim() ||
+    id.startsWith(AGENT_ASSET_PROTOCOL) ||
+    id.startsWith("agent-asset-entry://")
   )
     throw new ToolRuntimeError(
       "INVALID_ARGUMENTS",
-      "参考图 ID 必须是字符串数组"
+      `${position}：请提供聊天图片的 asset_id`
     );
-  const ids = value as string[];
-  assertChatMedia(ids, context);
-  const images: ReferenceImage[] = [];
-  const prepared = new Map<string, ReferenceImage>();
-  for (const id of ids) {
-    context.signal.throwIfAborted();
-    let image = prepared.get(id);
-    if (!image) {
-      image = (await readReferenceImage(id, context.signal)) ?? undefined;
-      if (!image)
-        throw new ToolRuntimeError(
-          "REFERENCE_IMAGE_UNAVAILABLE",
-          `参考图已移除或无法读取（${id}），请重新选择图片`
-        );
-      prepared.set(id, image);
-    }
-    images.push(image);
+  try {
+    assertChatMedia([id], context);
+  } catch (error) {
+    throw referenceError(position, error);
   }
-  return images.length ? images : undefined;
+  return { id, position, agent: false };
+}
+
+function validateReferences(
+  field: string,
+  count: number,
+  hasMask: boolean
+): BeforeModelRequest {
+  return async (profile, modelId) => {
+    const { limit, supportsMask } = imageReferenceCapabilities(
+      profile,
+      modelId
+    );
+    if (count > limit) {
+      const reason =
+        limit === 0
+          ? "无法使用参考图"
+          : limit === 1
+            ? "只能使用首张参考图"
+            : `最多接收 ${limit} 张参考图`;
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `${referencePosition(field, limit)}：${profile.name} / ${modelId} ${reason}`
+      );
+    }
+    if (hasMask && !supportsMask)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `mask_asset_id：${profile.name} / ${modelId} 当前生成方式无法使用遮罩`
+      );
+  };
+}
+
+async function prepareReferenceImages(
+  args: ToolArguments,
+  context: ToolCallContext,
+  ports: MediaAgentPorts,
+  options: ChannelTaskChatOptions
+): Promise<BeforeModelRequest | undefined> {
+  const mixed = args[referenceImagesField] !== undefined;
+  if (mixed && args[referenceIdsField] !== undefined)
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      "reference_images 与 reference_asset_ids 只能选择一个"
+    );
+  const field = mixed ? referenceImagesField : referenceIdsField;
+  const value = args[field];
+  const maskId = args[maskIdField];
+  if (value !== undefined && !Array.isArray(value))
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", `${field} 必须是数组`);
+  if (
+    maskId !== undefined &&
+    (!value?.length || typeof maskId !== "string" || !maskId.trim())
+  )
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      "局部编辑需要参考原图和 mask_asset_id 遮罩图片"
+    );
+  if (!value?.length) return;
+  if (value.length > maxReferenceImages)
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      `${referencePosition(field, maxReferenceImages)}：一次最多使用 ${maxReferenceImages} 张参考图`
+    );
+
+  const sources = value.map((item, index) => {
+    const position = referencePosition(field, index);
+    if (!mixed) return chatImage(item, position, context);
+    if (
+      typeof item === "string" &&
+      item.startsWith(AGENT_ASSET_PROTOCOL) &&
+      item.length > AGENT_ASSET_PROTOCOL.length
+    )
+      return { id: item, position, agent: true };
+    if (
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      Object.keys(item).length === 1 &&
+      "asset_id" in item
+    )
+      return chatImage(item.asset_id, position, context);
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      `${position}：请使用角色素材地址或 {"asset_id":"聊天图片ID"}`
+    );
+  });
+  const mask =
+    maskId === undefined ? undefined : chatImage(maskId, maskIdField, context);
+  const prepared = new Map<string, ReferenceImage>();
+  async function read({ id, position, agent }: (typeof sources)[number]) {
+    context.signal.throwIfAborted();
+    const cached = prepared.get(id);
+    if (cached) return cached;
+    let image: ReferenceImage | null;
+    try {
+      if (agent) {
+        if (!ports.agentImages)
+          throw new ToolRuntimeError(
+            "REFERENCE_IMAGE_UNAVAILABLE",
+            "当前环境无法读取角色素材"
+          );
+        image = await ports.agentImages(id, context, {
+          purpose: "generation",
+          position,
+        });
+      } else image = await ports.readReferenceImage(id, context.signal);
+    } catch (error) {
+      context.signal.throwIfAborted();
+      throw referenceError(position, error);
+    }
+    context.signal.throwIfAborted();
+    if (image?.type !== "image" || !image.b64?.trim())
+      throw referenceError(position);
+    prepared.set(id, image);
+    return image;
+  }
+  const images: ReferenceImage[] = [];
+  for (const source of sources) images.push(await read(source));
+  options.inputAttachments = images;
+  if (mask) options.mask = (await read(mask)).b64;
+  return validateReferences(field, images.length, !!mask);
 }
 
 const { sanitizeParams, usesAspectRatioMode, buildXaiSizeParams } =
@@ -273,38 +405,10 @@ function buildMethods(
           model,
           prompt
         );
-        if (kind === "image") {
-          const attachments = await prepareReferenceImages(
-            args[referenceIdsField],
-            context,
-            ports.readReferenceImage
-          );
-          if (attachments)
-            (options as MediaGenerationOptions).inputAttachments = attachments;
-          if (args[maskIdField] !== undefined) {
-            const maskId = args[maskIdField];
-            if (
-              typeof maskId !== "string" ||
-              !maskId.trim() ||
-              !attachments?.length
-            )
-              throw new ToolRuntimeError(
-                "INVALID_ARGUMENTS",
-                "局部编辑需要 reference_asset_ids 原图和 mask_asset_id 遮罩图片"
-              );
-            const mask = (await prepareReferenceImages(
-              [maskId],
-              context,
-              ports.readReferenceImage
-            ))![0];
-            if (!mask.b64)
-              throw new ToolRuntimeError(
-                "REFERENCE_IMAGE_UNAVAILABLE",
-                "遮罩图片无法读取，请重新发送遮罩附件"
-              );
-            (options as MediaGenerationOptions).mask = mask.b64;
-          }
-        }
+        const beforeModelRequest =
+          kind === "image"
+            ? await prepareReferenceImages(args, context, ports, options)
+            : undefined;
         if (args.export_path !== undefined && !ports.exports)
           throw new ToolRuntimeError(
             "MEDIA_EXPORT_UNAVAILABLE",
@@ -315,11 +419,9 @@ function buildMethods(
           Number((options as MediaGenerationOptions).n ?? 1),
           context
         );
-        const { assets, assetIds } = await ports.generate(
-          options,
-          kind,
-          context
-        );
+        const { assets, assetIds } = beforeModelRequest
+          ? await ports.generate(options, kind, context, beforeModelRequest)
+          : await ports.generate(options, kind, context);
         const returnImages =
           context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
         const localMedia: LocalMediaReference[] = [];
@@ -510,6 +612,7 @@ function buildOptions(
   for (const { name } of parameters) {
     if (
       name === "prompt" ||
+      name === referenceImagesField ||
       name === referenceIdsField ||
       name === maskIdField ||
       name === "export_path" ||
@@ -594,18 +697,25 @@ function generationParameters(
   if (kind === "image")
     result.push(
       {
+        name: referenceImagesField,
+        type: "array",
+        required: false,
+        description:
+          '按顺序混用角色素材地址与聊天图片，重复项保留。例如 ["agent-asset://self/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
+      },
+      {
         name: referenceIdsField,
         type: "array",
         required: false,
         description:
-          "从本轮聊天上下文取得的图片 asset_id 字符串数组；按数组顺序使用原图。省略则仅按文字生成。",
+          "本轮聊天图片的 asset_id 字符串数组，按顺序使用。与 reference_images 二选一。",
       },
       {
         name: maskIdField,
         type: "string",
         required: false,
         description:
-          "局部编辑的遮罩图片 asset_id，来自当前聊天；同时提供 reference_asset_ids 原图。透明区域表示待编辑部分，具体支持由模型和渠道决定。",
+          "局部编辑的遮罩图片 asset_id，来自当前聊天；原图由 reference_images 或 reference_asset_ids 提供。透明区域表示待编辑部分。",
       }
     );
   const add = (

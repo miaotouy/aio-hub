@@ -159,6 +159,14 @@ it("persists complete Agents with resources, shared books and opaque native pres
           icon: "avatar.png",
           avatarHistory: ["assets/avatar.png"],
           assetCollection: { enabled: true, group: "g" },
+          assetImageAccess: [
+            {
+              group: "g",
+              vision: ["local"],
+              transcription: [],
+              generation: [],
+            },
+          ],
           assetGroups: [
             { id: "g", displayName: "Group", icon: "assets/avatar.png" },
           ],
@@ -208,6 +216,7 @@ it("persists complete Agents with resources, shared books and opaque native pres
     second = (await runtime.backend!.agents.get(output.saved[1].id))!;
   expect(first.repositoryRevision).toBe(1);
   expect(first.assetCollection?.enabled).not.toBe(true);
+  expect(first).not.toHaveProperty("assetImageAccess");
   expect(first.category).toBe("expert");
   expect((first as unknown as Record<string, unknown>).plugin).toEqual({
     keep: true,

@@ -64,6 +64,14 @@ export interface AssetGroup {
   sortOrder?: number;
 }
 
+/** 分组内图片按用途授权，列表只保存实际渠道 ID。 */
+export interface AgentImageAccess {
+  group: string;
+  vision: string[];
+  transcription: string[];
+  generation: string[];
+}
+
 /** 用户在本机授权角色追加图片的分组，省略的额度维度不限。 */
 export interface AgentAssetCollectionConfig {
   enabled: boolean;
@@ -508,6 +516,7 @@ export interface AgentBaseConfig {
   assetGroups?: AssetGroup[];
 
   assetCollection?: AgentAssetCollectionConfig;
+  assetImageAccess?: AgentImageAccess[];
 
   /**
    * 智能体专属资产

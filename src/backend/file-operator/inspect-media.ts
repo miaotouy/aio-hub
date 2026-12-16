@@ -15,6 +15,9 @@ import {
 } from "../tools/types";
 
 export interface AssetMediaPorts {
+  chatSettings?(
+    signal: AbortSignal
+  ): Promise<import("../../shared/chat/types/settings").ChatSettings>;
   getAsset(id: string, signal: AbortSignal): Promise<Asset | null>;
   resolveAssetPath(relative: string, signal: AbortSignal): Promise<string>;
 }
@@ -36,21 +39,32 @@ export function assertChatMedia(
     );
 }
 
-export function inspectAssetMedia(ports: AssetMediaPorts): ToolMethod {
+export function inspectAssetMedia(
+  ports: AssetMediaPorts,
+  inspectImage?: (
+    ref: string,
+    question: string,
+    context: ToolCallContext
+  ) => Promise<JsonValue>
+): ToolMethod {
   return {
     metadata: {
       name: INSPECT_ASSET_MEDIA,
       displayName: "查看资产媒体",
       description:
-        "按 asset_id 读取当前聊天中的图片、音频或视频，包括仅返回 ID 的生成结果。可用 question 指定要核对的细节。",
+        "用 asset_id 查看当前聊天中的图片、音频或视频；或用 ref 单次调用聊天视觉模型或图片转写模型查看角色图片，返回文字答案。两者选一。",
       agentCallable: true,
       executionMode: "sync",
       parameters: [
         {
           name: "asset_id",
           type: "string",
-          required: true,
           description: "消息附件或生成回执中的媒体资产 ID",
+        },
+        {
+          name: "ref",
+          type: "string",
+          description: "query_assets 返回的 agent-asset://self/组/名称",
         },
         {
           name: "question",
@@ -62,11 +76,25 @@ export function inspectAssetMedia(ports: AssetMediaPorts): ToolMethod {
     },
     async invoke(args, context) {
       const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
-      if (!id)
+      const ref = typeof args.ref === "string" ? args.ref.trim() : "";
+      const question =
+        typeof args.question === "string" ? args.question.trim() : "";
+      if (
+        (args.asset_id !== undefined && args.ref !== undefined) ||
+        (!id && !ref)
+      )
         throw new ToolRuntimeError(
           "INVALID_ARGUMENTS",
-          "请选择要查看的媒体资产 ID"
+          "请在 asset_id 和 ref 中选择一项填写"
         );
+      if (ref) {
+        if (!inspectImage)
+          throw new ToolRuntimeError(
+            "RUNTIME_UNAVAILABLE",
+            "当前环境无法查看角色图片"
+          );
+        return inspectImage(ref, question, context);
+      }
       assertChatMedia([id], context);
       const asset = await ports.getAsset(id, context.signal);
       if (
@@ -81,8 +109,6 @@ export function inspectAssetMedia(ports: AssetMediaPorts): ToolMethod {
           "该资产已移除或无法作为媒体读取，请重新发送附件"
         );
       const path = await ports.resolveAssetPath(asset.path, context.signal);
-      const question =
-        typeof args.question === "string" ? args.question.trim() : "";
       const localMedia: LocalMediaReference[] = [
         {
           id: asset.id,

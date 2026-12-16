@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createAgentImageAccess } from "./image-access";
+import type { LlmProfile } from "../../types/llm-profiles";
 import { AgentRepository } from "./repository";
 import { AgentImports } from "./imports";
 import { WorldbooksRepository } from "../worldbooks/repository";
@@ -200,6 +202,22 @@ it("merges nested role settings and replaces arrays while rejecting stale update
       toolCallConfig: { toolToggles: { process: true } },
     },
   });
+  await expect(
+    invoke("update_agent", {
+      agent_id: agent.id,
+      expected_revision: 1,
+      config: {
+        assetImageAccess: [
+          {
+            group: "default",
+            vision: ["profile"],
+            generation: [],
+            transcription: [],
+          },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const updated = await invoke("update_agent", {
     agent_id: agent.id,
     expected_revision: 1,
@@ -854,5 +872,79 @@ it("lets the guide search and read the tail of a large worldbook through the cha
   });
   expect(read.data).toMatchObject({
     content: expect.stringContaining("尾页线索"),
+  });
+});
+
+async function privatePortrait() {
+  const { agents, assets, invoke } = await fixture();
+  const { asset_url: ref } = await invoke(
+    "add_asset",
+    {
+      agent_id: "creator",
+      expected_revision: 1,
+      asset_id: "image-1",
+      handle: "portrait",
+    },
+    { chatSessionId: "chat", referenceMediaAssetIds: ["image-1"] }
+  );
+  const images = createAgentImageAccess((id) => agents.get(id), assets);
+  const agent = (await agents.get("creator"))!;
+  const context: ToolCallContext = {
+    agent: {
+      id: agent.id,
+      revision: 2,
+      knowledgeAccess: agent.knowledgeAccess!,
+    },
+    chatSessionId: "chat",
+    chatGenerationId: "turn",
+    taskId: crypto.randomUUID(),
+    signal: new AbortController().signal,
+    settings: {},
+    reportProgress() {},
+    requestApproval: vi.fn(),
+  };
+  const grant = async (
+    vision: string[],
+    transcription: string[],
+    generation: string[]
+  ) => {
+    const saved = (await agents.get(agent.id))!;
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: saved.repositoryRevision!,
+      agent: {
+        ...saved,
+        assetImageAccess: [
+          { group: "default", vision, transcription, generation },
+        ],
+      },
+    });
+  };
+  return { images, ref: ref!, context, grant };
+}
+
+it("checks a private reference again on physical fallback and after revocation", async () => {
+  const { images, ref, context, grant } = await privatePortrait();
+  const first = { id: "paint", name: "A" } as LlmProfile;
+  const next = { id: "other", name: "B" } as LlmProfile;
+  await grant(["other"], [], []);
+  await expect(
+    images.read(ref, context, { purpose: "generation" })
+  ).rejects.toMatchObject({ code: "AGENT_IMAGE_ACCESS_DENIED" });
+  await grant(["other"], [], ["paint"]);
+  expect(
+    (
+      await images.read(ref, context, {
+        purpose: "generation",
+        position: "reference_images[2]",
+      })
+    ).b64
+  ).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
+  const check = images.guard(context);
+  await check(first, "model");
+  await expect(check(next, "model")).rejects.toThrow(/reference_images\[2\]/);
+  await grant([], [], []);
+  await expect(check(first, "model")).rejects.toMatchObject({
+    code: "AGENT_IMAGE_ACCESS_DENIED",
   });
 });

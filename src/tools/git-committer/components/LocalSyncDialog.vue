@@ -91,7 +91,10 @@
         </el-button>
       </div>
       <div
-        v-if="preview?.sourceOnly && preview.blockedReason"
+        v-if="
+          (preview?.sourceOnly || preview?.canRefreshUpstream) &&
+          preview.blockedReason
+        "
         class="sync-warning"
       >
         {{ preview.blockedReason }}
@@ -101,6 +104,9 @@
         class="sync-warning"
       >
         两个分支已分叉，合并会在目标仓库创建一个提交。遇到冲突或可能覆盖本地改动时会停止。
+      </div>
+      <div v-else-if="preview?.canRefreshUpstream" class="sync-hint">
+        上游记录已过期，刷新后会重新计算待推送和待拉取数量。
       </div>
       <div v-else-if="preview?.targetOnly" class="sync-hint">
         目标已包含来源的全部提交。可交换方向更新另一边。
@@ -113,14 +119,16 @@
       <el-button :disabled="syncing" @click="visible = false">取消</el-button>
       <el-button
         type="primary"
-        :disabled="!preview?.sourceOnly || !!preview.blockedReason"
+        :disabled="!canSubmit"
         :loading="syncing"
         @click="submit"
       >
         {{
-          preview?.sourceOnly && preview.targetOnly
-            ? "合并并创建提交"
-            : "快进同步"
+          preview?.canRefreshUpstream
+            ? "刷新上游"
+            : preview?.sourceOnly && preview.targetOnly
+              ? "合并并创建提交"
+              : "快进同步"
         }}
       </el-button>
     </template>
@@ -149,6 +157,7 @@ interface Preview {
   target: Pick<RepoStatus, "branch" | "headCommitHash">;
   sourceOnly: number;
   targetOnly: number;
+  canRefreshUpstream: boolean;
   blockedReason: string | null;
 }
 const syncing = ref(false);
@@ -173,6 +182,14 @@ const paths = reactive({
 const revision = ref(0);
 const comparing = ref(false);
 const preview = shallowRef<Preview>();
+const canSubmit = computed(() => {
+  const value = preview.value;
+  return (
+    !!value &&
+    !value.blockedReason &&
+    (value.sourceOnly > 0 || value.canRefreshUpstream)
+  );
+});
 const error = ref("");
 function repoName(path: string) {
   const repo = repositories.value.find((r) => r.path === path);
@@ -214,7 +231,7 @@ watch(
 
 async function submit() {
   const expected = preview.value;
-  if (!expected?.sourceOnly || expected.blockedReason || syncing.value) return;
+  if (!expected || !canSubmit.value || syncing.value) return;
   const { target: path, source: sourcePath } = paths;
   const workflow = getRepoWorkflowState(path);
   if (workflow.isPulling || workflow.isCommitting) {
@@ -227,7 +244,9 @@ async function submit() {
     recentLocalSyncPeers.set(path, sourcePath);
     recentLocalSyncPeers.set(sourcePath, path);
     customMessage.success(
-      `已将 ${expected.sourceOnly} 个提交同步到 ${repoName(path)}`
+      expected.canRefreshUpstream
+        ? "已刷新上游"
+        : `已将 ${expected.sourceOnly} 个提交同步到 ${repoName(path)}`
     );
     localSyncTarget.value = "";
   } catch (e) {
@@ -235,7 +254,7 @@ async function submit() {
     showError(e);
   } finally {
     syncing.value = workflow.isPulling = false;
-    await refreshStatus(path);
+    await Promise.all([refreshStatus(path), refreshStatus(sourcePath)]);
   }
 }
 </script>

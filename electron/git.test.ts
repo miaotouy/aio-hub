@@ -127,6 +127,78 @@ describe("local repository sync", () => {
     );
   }, 20000);
 
+  it("updates only the matching mapped upstream and can repair stale counts without merging", async () => {
+    const tracking = "refs/remotes/peer/mirror/codex/fixture";
+    await git(repo, ["remote", "add", "peer", sourceFixture]);
+    await git(repo, [
+      "config",
+      "remote.peer.fetch",
+      "+refs/heads/*:refs/remotes/peer/mirror/*",
+    ]);
+    await git(repo, ["update-ref", tracking, "HEAD"]);
+    await git(repo, ["branch", "--set-upstream-to=peer/mirror/codex/fixture"]);
+    const fetchHead = path.join(repo, ".git/FETCH_HEAD");
+    await fs.writeFile(fetchHead, "previous fetch\n");
+    await sync(await compare());
+    expect(await call("git_get_repo_status")).toMatchObject({
+      ahead: 0,
+      behind: 0,
+      upstream: { hash: sourceHead },
+    });
+
+    await git(repo, ["update-ref", tracking, "HEAD~1"]);
+    const stale = await compare();
+    expect(stale).toMatchObject({
+      sourceOnly: 0,
+      targetOnly: 0,
+      canRefreshUpstream: true,
+    });
+    expect((await call("git_get_repo_status")).ahead).toBe(1);
+    await fs.writeFile(path.join(repo, "README.md"), "draft");
+    await git(repo, ["add", "README.md"]);
+    await sync(stale);
+    expect((await call("git_get_repo_status")).ahead).toBe(0);
+    expect((await compare()).canRefreshUpstream).toBe(false);
+    expect((await git(repo, ["show", ":README.md"])).toString()).toBe("draft");
+    expect(await fs.readFile(fetchHead, "utf8")).toBe("previous fetch\n");
+  }, 30000);
+
+  it("fetches the new merge commit back when the source tracks the target", async () => {
+    const sourcePath = path.join(directory, "source");
+    await git(directory, ["clone", repo, sourcePath]);
+    await git(sourcePath, [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "outgoing",
+    ]);
+    await git(repo, ["commit", "--allow-empty", "-m", "target"]);
+    const expected = await call("git_compare_local", { sourcePath });
+    await call("git_sync_local", { sourcePath, expected });
+    const merged = (await git(repo, ["rev-parse", "HEAD"])).toString().trim();
+    expect(
+      await call("git_get_repo_status", { path: sourcePath })
+    ).toMatchObject({
+      headCommitHash: expected.source.headCommitHash,
+      ahead: 0,
+      behind: 2,
+      upstream: { hash: merged },
+    });
+  }, 20000);
+
+  it("leaves tracking for a different branch alone even on the same remote", async () => {
+    await git(repo, ["remote", "add", "peer", sourceFixture]);
+    await git(repo, ["update-ref", "refs/remotes/peer/other", "HEAD"]);
+    await git(repo, ["branch", "--set-upstream-to=peer/other"]);
+    await sync(await compare());
+    expect((await call("git_get_repo_status")).ahead).toBe(1);
+    expect((await compare()).canRefreshUpstream).toBe(false);
+  }, 20000);
+
   it("fast-forwards around staged, unstaged, untracked and ignored work added after preview", async () => {
     const expected = await compare();
     const local = path.join(repo, "local.txt");

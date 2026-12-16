@@ -3,9 +3,67 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { GitRepository } from "./git-files";
 import { head } from "./git-history";
+
+// 使用 Git 的实际 fetch 映射，两边的本地分支名可以不同。
+async function localUpstream(
+  repo: GitRepository,
+  branch: string,
+  peer: GitRepository,
+  peerBranch: string,
+  syncedHash?: string
+) {
+  const info = await repo.command([
+    "for-each-ref",
+    "--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+    `refs/heads/${branch}`,
+  ]);
+  const [ref, remote, merge] = info.stdout.toString().trim().split("\0");
+  if (!ref.startsWith("refs/remotes/") || merge !== `refs/heads/${peerBranch}`)
+    return;
+  const result = await repo.command(["remote", "get-url", "--", remote], true);
+  if (result.exitCode) return;
+  const url = result.stdout.toString().trim();
+  if (
+    !url ||
+    (!path.isAbsolute(url) && !url.startsWith("file://") && url.includes(":"))
+  )
+    return;
+  try {
+    const local = url.startsWith("file://")
+      ? fileURLToPath(url)
+      : path.resolve(repo.root, url);
+    const root = await fs.realpath(local);
+    if (root !== peer.root && root !== peer.gitDirectory) return;
+  } catch {
+    return;
+  }
+  const current = await repo.command([
+    "for-each-ref",
+    "--format=%(objectname)%00%(symref)",
+    ref,
+  ]);
+  const [hash, symbolic] = current.stdout.toString().trim().split("\0");
+  if (symbolic || hash === syncedHash) return;
+  return `+${merge}:${ref}`;
+}
+
+function fetchLocal(repo: GitRepository, peer: GitRepository, refspec: string) {
+  return repo.command([
+    "fetch",
+    "--no-tags",
+    "--no-prune",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+    "--refmap=",
+    "--",
+    peer.root,
+    refspec,
+  ]);
+}
 
 async function syncBlocker(repo: GitRepository, diverged: boolean) {
   const files = await fs.readdir(repo.gitDirectory);
@@ -34,7 +92,7 @@ async function syncBlocker(repo: GitRepository, diverged: boolean) {
   return null;
 }
 
-export async function compareLocal(from: GitRepository, to: GitRepository) {
+async function prepareLocal(from: GitRepository, to: GitRepository) {
   if (from.root === to.root) throw new Error("请选择两个不同的仓库目录");
   const [source, target] = await Promise.all([head(from), head(to)]);
   if ([source, target].some((h) => !h.headCommitHash || h.branch === "HEAD"))
@@ -65,13 +123,24 @@ export async function compareLocal(from: GitRepository, to: GitRepository) {
     .trim()
     .split(/\s+/)
     .map(Number);
-  return {
+  const syncedHash = a === b ? a : undefined;
+  const [toRef, fromRef] = await Promise.all([
+    localUpstream(to, target.branch, from, source.branch, syncedHash),
+    localUpstream(from, source.branch, to, target.branch, syncedHash),
+  ]);
+  const preview = {
+    canRefreshUpstream: a === b && !!(toRef || fromRef),
     source,
     target,
     sourceOnly,
     targetOnly,
     blockedReason: await syncBlocker(to, sourceOnly > 0 && targetOnly > 0),
   };
+  return { preview, toRef, fromRef };
+}
+
+export async function compareLocal(from: GitRepository, to: GitRepository) {
+  return (await prepareLocal(from, to)).preview;
 }
 
 export async function syncLocal(
@@ -79,21 +148,32 @@ export async function syncLocal(
   to: GitRepository,
   expected: unknown
 ) {
-  const preview = await compareLocal(from, to);
+  const { preview, toRef, fromRef } = await prepareLocal(from, to);
   if (preview.blockedReason) throw new Error(preview.blockedReason);
-  if (!isDeepStrictEqual(preview, expected) || !preview.sourceOnly)
+  if (
+    !isDeepStrictEqual(preview, expected) ||
+    !(preview.sourceOnly || preview.canRefreshUpstream)
+  )
     throw new Error("仓库状态已变化，请刷新后再同步");
+  if (preview.sourceOnly) await mergeLocal(from, to, preview);
+  // 反向跟踪时，目标可能刚创建了合并提交，来源仓库也需要取回该对象。
+  try {
+    if (toRef) await fetchLocal(to, from, toRef);
+    if (fromRef) await fetchLocal(from, to, fromRef);
+  } catch (e) {
+    throw new Error(`提交已同步，刷新上游失败：${e}`);
+  }
+  return null;
+}
+
+async function mergeLocal(
+  from: GitRepository,
+  to: GitRepository,
+  preview: Awaited<ReturnType<typeof compareLocal>>
+) {
   const { source, target, targetOnly } = preview;
   const hash = source.headCommitHash;
-  await to.command([
-    "fetch",
-    "--no-tags",
-    "--no-recurse-submodules",
-    "--no-write-fetch-head",
-    "--",
-    from.root,
-    hash,
-  ]);
+  await fetchLocal(to, from, hash);
   if (targetOnly) {
     const check = await to.command(
       [
@@ -162,5 +242,4 @@ export async function syncLocal(
     "--",
     hash,
   ]);
-  return null;
 }

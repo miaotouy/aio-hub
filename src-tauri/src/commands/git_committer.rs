@@ -1103,6 +1103,7 @@ pub struct LocalSyncPreview {
     target: LocalSyncHead,
     source_only: usize,
     target_only: usize,
+    can_refresh_upstream: bool,
     blocked_reason: Option<String>,
 }
 
@@ -1137,7 +1138,54 @@ fn local_sync_head(repo: &Repository) -> Result<LocalSyncHead, String> {
     })
 }
 
-fn compare_local(path: &str, source_path: &str) -> Result<LocalSyncPreview, String> {
+// 只跟踪对方当前分支，引用名由远程的 fetch 映射决定。
+fn local_upstream(
+    repo: &Repository,
+    branch: &str,
+    peer: &Repository,
+    peer_branch: &str,
+    synced: Option<Oid>,
+) -> Option<String> {
+    let local = format!("refs/heads/{branch}");
+    let merge = repo.branch_upstream_merge(&local).ok()?;
+    let merge = merge.as_str()?;
+    if merge != format!("refs/heads/{peer_branch}") {
+        return None;
+    }
+    let upstream = repo.branch_upstream_name(&local).ok()?;
+    let upstream = upstream.as_str()?;
+    if !upstream.starts_with("refs/remotes/") {
+        return None;
+    }
+    let name = repo.branch_upstream_remote(&local).ok()?;
+    let remote = repo.find_remote(name.as_str()?).ok()?;
+    let url = remote.url()?;
+    let path = if url.starts_with("file://") {
+        url::Url::parse(url).ok()?.to_file_path().ok()?
+    } else if Path::new(url).is_absolute() || !url.contains(':') {
+        repo.workdir()?.join(url)
+    } else {
+        return None;
+    };
+    let root = std::fs::canonicalize(path).ok()?;
+    if root != repository_identity(peer.workdir()?) && root != repository_identity(peer.path()) {
+        return None;
+    }
+    if let Ok(current) = repo.find_reference(upstream) {
+        if current.symbolic_target().is_some() || current.target() == synced {
+            return None;
+        }
+    }
+    Some(format!("+{merge}:{upstream}"))
+}
+
+struct PreparedLocalSync {
+    preview: LocalSyncPreview,
+    to_ref: Option<String>,
+    from_ref: Option<String>,
+}
+
+fn prepare_local(path: &str, source_path: &str) -> Result<PreparedLocalSync, String> {
     for root in [path, source_path].map(Path::new) {
         if !root.is_absolute() || !is_repository_root(root) {
             return Err("请选择本地 Git 仓库根目录".into());
@@ -1165,13 +1213,26 @@ fn compare_local(path: &str, source_path: &str) -> Result<LocalSyncPreview, Stri
     })?;
     let (source_only, target_only) = to.graph_ahead_behind(a, b).map_err(git_error)?;
     let blocked_reason = local_sync_blocker(&to, source_only > 0 && target_only > 0)?;
-    Ok(LocalSyncPreview {
+    let synced = (a == b).then_some(a);
+    let to_ref = local_upstream(&to, &target.branch, &from, &source.branch, synced);
+    let from_ref = local_upstream(&from, &source.branch, &to, &target.branch, synced);
+    let preview = LocalSyncPreview {
+        can_refresh_upstream: a == b && (to_ref.is_some() || from_ref.is_some()),
         source,
         target,
         source_only,
         target_only,
         blocked_reason,
+    };
+    Ok(PreparedLocalSync {
+        preview,
+        to_ref,
+        from_ref,
     })
+}
+
+fn compare_local(path: &str, source_path: &str) -> Result<LocalSyncPreview, String> {
+    Ok(prepare_local(path, source_path)?.preview)
 }
 
 #[tauri::command]
@@ -1189,33 +1250,67 @@ pub async fn git_sync_local(
     source_path: String,
     expected: LocalSyncPreview,
 ) -> Result<(), String> {
-    let preview = compare_local(&path, &source_path)?;
+    let PreparedLocalSync {
+        preview,
+        to_ref,
+        from_ref,
+    } = prepare_local(&path, &source_path)?;
     if let Some(reason) = preview.blocked_reason {
         return Err(reason);
     }
-    if preview != expected || preview.source_only == 0 {
+    if preview != expected || (preview.source_only == 0 && !preview.can_refresh_upstream) {
         return Err("仓库状态已变化，请刷新后再同步".into());
     }
-    let hash = preview.source.head_commit_hash.as_str();
+    if preview.source_only > 0 {
+        merge_local(&app, &path, &source_path, &preview).await?;
+    }
+    // 反向跟踪时，来源仓库也要取回目标刚创建的合并提交。
+    for (repo, peer, refspec) in [
+        (&path, &source_path, to_ref),
+        (&source_path, &path, from_ref),
+    ] {
+        if let Some(refspec) = refspec {
+            fetch_local(&app, repo, peer, &refspec)
+                .await
+                .map_err(|e| format!("提交已同步，刷新上游失败：{e}"))?;
+        }
+    }
+    Ok(())
+}
+
+async fn fetch_local(app: &AppHandle, path: &str, peer: &str, refspec: &str) -> Result<(), String> {
     run_git_with_guard(
-        &app,
-        &path,
+        app,
+        path,
         [
             "fetch",
             "--no-tags",
+            "--no-prune",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
+            "--refmap=",
             "--",
-            &source_path,
-            hash,
+            peer,
+            refspec,
         ],
     )
     .await?;
+    Ok(())
+}
+
+async fn merge_local(
+    app: &AppHandle,
+    path: &str,
+    source_path: &str,
+    preview: &LocalSyncPreview,
+) -> Result<(), String> {
+    let hash = preview.source.head_commit_hash.as_str();
+    fetch_local(app, path, source_path, hash).await?;
     let diverged = preview.target_only > 0;
     if diverged {
         let result = run_git_with_guard(
-            &app,
-            &path,
+            app,
+            path,
             [
                 "-c",
                 "core.quotepath=false",
@@ -1245,8 +1340,8 @@ pub async fn git_sync_local(
         // 部分 Git 版本的 ort 合并会覆盖同名忽略文件，即便指定了 --no-overwrite-ignore。
         let tree = result.lines().next().ok_or("预合并未返回结果树")?;
         let added = run_git_with_guard(
-            &app,
-            &path,
+            app,
+            path,
             [
                 "diff",
                 "--no-renames",
@@ -1260,14 +1355,14 @@ pub async fn git_sync_local(
         )
         .await?;
         for file in added.split_terminator('\0') {
-            match Path::new(&path).join(file).symlink_metadata() {
+            match Path::new(path).join(file).symlink_metadata() {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(format!("无法检查目标路径 {file}：{e}")),
                 Ok(_) => return Err(format!("合并会覆盖目标仓库的本地文件，请先移走：\n{file}")),
             }
         }
     }
-    let to = open_repo(&path)?;
+    let to = open_repo(path)?;
     if local_sync_head(&to)? != preview.target {
         return Err("目标仓库已变化，请刷新后再同步".into());
     }
@@ -1293,7 +1388,7 @@ pub async fn git_sync_local(
         args.push("--ff-only");
     }
     args.extend(["--", hash]);
-    run_git_with_guard(&app, &path, args).await?;
+    run_git_with_guard(app, path, args).await?;
     Ok(())
 }
 
@@ -1813,6 +1908,45 @@ mod tests {
             &[],
         )
         .expect("create initial commit")
+    }
+
+    #[test]
+    fn local_sync_refreshes_only_the_matching_stale_upstream() {
+        let temp = test_tempdir();
+        let source = Repository::init(temp.path().join("source")).unwrap();
+        let base = create_initial_commit(&source);
+        let parent = source.find_commit(base).unwrap();
+        let sig = git2::Signature::now("AIO Hub Test", "test@example.com").unwrap();
+        let next = source
+            .commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                "next",
+                &parent.tree().unwrap(),
+                &[&parent],
+            )
+            .unwrap();
+        let from = source.workdir().unwrap().to_str().unwrap();
+        let target = Repository::clone(from, temp.path().join("target")).unwrap();
+        let to = target.workdir().unwrap().to_str().unwrap();
+        assert!(!compare_local(to, from).unwrap().can_refresh_upstream);
+        let branch = local_sync_head(&source).unwrap().branch;
+        let tracking = format!("refs/remotes/origin/{branch}");
+        target
+            .reference(&tracking, base, true, "simulate stale tracking")
+            .unwrap();
+        assert_eq!(target.head().unwrap().target(), Some(next));
+        let prepared = prepare_local(to, from).unwrap();
+        assert!(prepared.preview.can_refresh_upstream);
+        assert_eq!(
+            prepared.to_ref,
+            Some(format!("+refs/heads/{branch}:{tracking}"))
+        );
+        assert_eq!(prepare_local(from, to).unwrap().from_ref, prepared.to_ref);
+        assert_eq!(target.refname_to_id(&tracking).unwrap(), base);
+        target.remote_set_url("origin", "../other").unwrap();
+        assert!(!compare_local(to, from).unwrap().can_refresh_upstream);
     }
 
     #[test]

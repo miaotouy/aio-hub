@@ -202,7 +202,7 @@
         <InfoCard class="diagnosis-card">
           <template #header>
             <div class="card-head">
-              <span class="card-title">变化诊断</span>
+              <span class="card-title">本地请求对比</span>
               <el-tag
                 v-if="selected"
                 size="small"
@@ -225,12 +225,6 @@
                 }}
                 · {{ item.placeholders.join("、") }}
               </li>
-            </ul>
-          </div>
-          <div v-if="removalNotes.length" class="diagnosis-section" role="note">
-            <p class="section-label">上游移除了部分推理记录</p>
-            <ul class="cause-list">
-              <li v-for="note in removalNotes" :key="note">{{ note }}</li>
             </ul>
           </div>
           <template v-if="diagnosis">
@@ -341,7 +335,7 @@
               "
               class="muted"
             >
-              缓存共享范围未知，渠道配置身份仅作线索。
+              本地快照记录了请求使用的渠道，实际缓存范围由上游决定。
             </p>
           </template>
           <p v-else-if="baselineOption" class="muted" role="status">
@@ -431,6 +425,9 @@
             </div>
           </div>
 
+          <p v-if="baselineReadRatio !== undefined" class="muted">
+            对照请求的缓存读取占比：{{ (baselineReadRatio * 100).toFixed(1) }}%
+          </p>
           <p v-if="hasCacheWriteBreakdown" class="muted">
             写入细分：5 分钟
             {{
@@ -454,6 +451,44 @@
           <p v-if="selected.processingScope === 'server'" class="muted">
             含服务端内部处理，分段用量单独归属。
           </p>
+          <div
+            v-if="organizationMismatch"
+            class="diagnosis-section diagnosis-head tone-warning"
+            role="note"
+          >
+            <el-icon class="diagnosis-icon"><WarningFilled /></el-icon>
+            <div class="diagnosis-text">
+              <p class="diagnosis-title">上游组织不匹配</p>
+              <p class="diagnosis-desc">
+                上游移除了
+                {{
+                  organizationMismatch
+                }}
+                条来自其他组织的历史推理记录。不同组织的缓存相互隔离。
+              </p>
+              <p class="diagnosis-desc">
+                <template
+                  v-if="baseline?.reasoningRemovals?.organization_mismatch"
+                >
+                  对照请求也因组织不匹配移除了
+                  {{ baseline.reasoningRemovals.organization_mismatch }} 条。
+                </template>
+                这些记录可能来自更早的请求。若渠道和密钥一直相同，可向中转服务核对同一会话是否固定使用同一上游组织。
+              </p>
+            </div>
+          </div>
+          <div v-if="removalNotes.length" class="diagnosis-section" role="note">
+            <p class="section-label">
+              {{
+                organizationMismatch
+                  ? "其他推理记录移除原因"
+                  : "上游移除推理记录的原因"
+              }}
+            </p>
+            <ul class="cause-list">
+              <li v-for="note in removalNotes" :key="note">{{ note }}</li>
+            </ul>
+          </div>
         </InfoCard>
       </div>
 
@@ -916,6 +951,9 @@ const comparison = computed(() =>
     : undefined
 );
 const readRatio = computed(() => usageReadRatio(selected.value?.providerUsage));
+const baselineReadRatio = computed(() =>
+  usageReadRatio(baseline.value?.providerUsage)
+);
 const hasReportedInput = computed(() =>
   Object.keys(selected.value?.reportedUsageFields ?? {}).some((key) =>
     /^(input_tokens|prompt_tokens|promptTokenCount)$/.test(key)
@@ -1018,14 +1056,16 @@ const usageBreakdown = computed<{ segments: UsageSegment[] } | null>(() => {
 
 type DiagnosisTone = "success" | "warning" | "info" | "neutral";
 
+const organizationMismatch = computed(
+  () => selected.value?.reasoningRemovals?.organization_mismatch
+);
 const removalNotes = computed(() => {
   const counts = selected.value?.reasoningRemovals;
   if (!counts) return [];
   const reasons = {
     prefix_mismatch: "输入前缀变化，请核对指令、历史消息和工具定义",
-    model_mismatch: "模型变化，请核对实际使用的模型",
-    organization_mismatch: "请求所属组织变化",
-    end_user_mismatch: "最终用户标识变化",
+    model_mismatch: "模型不匹配，请核对实际使用的模型",
+    end_user_mismatch: "最终用户标识不匹配，请核对上游传递的用户标识",
     turn_boundary: "超出本轮推理保留范围",
     other: "上游报告了其他原因",
   };
@@ -2121,6 +2161,10 @@ async function clearRecords() {
   background-color: var(--el-color-primary);
 }
 
+.usage-card {
+  container-type: inline-size;
+}
+
 .usage-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2147,7 +2191,7 @@ async function clearRecords() {
 }
 
 .usage-cell strong {
-  font-size: 20px;
+  font-size: clamp(16px, 3.6cqi, 20px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -2573,13 +2617,16 @@ async function clearRecords() {
   .diff-split {
     grid-template-columns: 1fr;
   }
+}
 
+@container (max-width: 460px) {
   .usage-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .usage-cell:nth-child(2) {
     border-right: 0;
+    padding-right: 0;
   }
 }
 </style>

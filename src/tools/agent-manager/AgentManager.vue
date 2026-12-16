@@ -154,6 +154,7 @@ const handleSaveAgent = async (
   customMessage.success(`智能体 "${data.name}" 创建成功`);
 };
 
+const managerRef = ref<HTMLElement>();
 const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
 const {
   handleAgentAction,
@@ -189,7 +190,11 @@ watch(
 </script>
 
 <template>
-  <div class="agent-manager-wrapper" data-testid="agent-manager">
+  <div
+    ref="managerRef"
+    class="agent-manager-wrapper"
+    data-testid="agent-manager"
+  >
     <div class="agent-manager-container">
       <header class="manager-header">
         <div class="header-main">
@@ -215,6 +220,13 @@ watch(
           <div class="header-actions">
             <AgentTransferMenu
               ref="transferMenu"
+              :drop-target="managerRef"
+              :drop-disabled="
+                editDialogVisible ||
+                upgradeDialogVisible ||
+                templateTargetId !== undefined ||
+                preparing
+              "
               label="导入 / 导出"
               show-arrow
             />
@@ -311,6 +323,7 @@ watch(
 
 <style scoped>
 .agent-manager-wrapper {
+  position: relative;
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;

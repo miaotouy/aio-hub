@@ -15,7 +15,7 @@
 
 [AgentManager](./AgentManager.vue) 常驻一套顶栏，分别保存「我的智能体」和「模板库」的搜索词与分类。两页共享筛选列宽和主操作位置，正文独立滚动。[大厅选项](./components/lobby/AgentLobbyOptions.vue) 在窄窗收进更多菜单。大厅通过 `externalToolbar` 接管模板库工具栏，读取模板分类和准备状态；聊天侧栏的 [CreateAgentDialog](./components/management/CreateAgentDialog.vue) 使用模板库自带的筛选和空白创建入口。
 
-大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。
+大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。[AgentTransferMenu](./components/management/AgentTransferMenu.vue) 通过 `useFileDrop` 接收大厅两个页签和聊天智能体侧栏的文件拖放，与文件选择共用格式和导入预检。
 
 「我的智能体」由 [AgentLobby](./components/lobby/AgentLobby.vue) 展示。[大厅投影](./utils/agentLobby.ts) 读取 `agentStore.sortedAgents` 的摘要，按固定顺序、个人组顺序、未分组依次排布。每个角色按 ID 展示一次，固定期间仍保留组归属。组内可选最近使用或名称排序。搜索名称、显示名、描述、版本，或按分类筛选时，结果跨组平铺；清空筛选恢复原折叠状态。开聊、编辑、模板对照与更多操作各有独立按钮。
 

@@ -1,7 +1,8 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, ref, toRef } from "vue";
+import { useFileDrop } from "@/composables/useFileDrop";
 import {
   ArrowDown,
   DocumentAdd,
@@ -26,9 +27,15 @@ import {
   type VcpChatAgentScanResult,
 } from "../../services/vcpChatAgentImportService";
 
-withDefaults(defineProps<{ label?: string; showArrow?: boolean }>(), {
-  label: "更多",
-});
+const props = withDefaults(
+  defineProps<{
+    label?: string;
+    showArrow?: boolean;
+    dropTarget?: HTMLElement;
+    dropDisabled?: boolean;
+  }>(),
+  { label: "更多" }
+);
 
 const ExportAgentDialog = defineAsyncComponent(
   () => import("./ExportAgentDialog.vue")
@@ -61,6 +68,34 @@ function openExport(agentIds: string[] = []) {
   exportDialogVisible.value = true;
 }
 
+const importExtensions = ["zip", "json", "yaml", "yml", "png"];
+const { isDraggingOver } = useFileDrop({
+  element: toRef(props, "dropTarget"),
+  disabled: computed(
+    () =>
+      props.dropDisabled ||
+      importLoading.value ||
+      !!importPreflightResult.value ||
+      exportDialogVisible.value ||
+      vcpChatImportDialogVisible.value ||
+      worldbookManagerVisible.value
+  ),
+  fileOnly: true,
+  multiple: true,
+  accept: importExtensions.map((ext) => `.${ext}`),
+  onDrop: importPaths,
+  onFiles: importFiles,
+});
+
+async function importPaths(paths: string[]) {
+  const files: File[] = [];
+  for (const path of paths) {
+    const content = await readFile(path);
+    files.push(new File([content], path.split(/[/\\]/).pop() || "agent"));
+  }
+  await importFiles(files);
+}
+
 async function pickFiles(roleCard = false) {
   try {
     const selected = await open({
@@ -69,19 +104,12 @@ async function pickFiles(roleCard = false) {
       filters: [
         {
           name: roleCard ? "酒馆角色卡" : "智能体配置",
-          extensions: roleCard
-            ? ["json", "png"]
-            : ["zip", "json", "yaml", "yml", "png"],
+          extensions: roleCard ? ["json", "png"] : importExtensions,
         },
       ],
     });
     if (!selected) return;
-    const files: File[] = [];
-    for (const path of Array.isArray(selected) ? selected : [selected]) {
-      const content = await readFile(path);
-      files.push(new File([content], path.split(/[/\\]/).pop() || "agent"));
-    }
-    await importFiles(files);
+    await importPaths(Array.isArray(selected) ? selected : [selected]);
   } catch (error) {
     errorHandler.error(error, "读取导入文件失败");
   }
@@ -149,10 +177,18 @@ async function importVcpChatItems(items: VcpChatAgentScanItem[]) {
   }
 }
 
-defineExpose({ importFiles, openExport });
+defineExpose({ openExport });
 </script>
 
 <template>
+  <Teleport v-if="isDraggingOver && dropTarget" :to="dropTarget">
+    <div class="agent-import-overlay">
+      <div class="agent-import-hint">
+        <el-icon :size="32"><Download /></el-icon>
+        <span>松开以导入智能体</span>
+      </div>
+    </div>
+  </Teleport>
   <el-dropdown trigger="click">
     <el-button :type="showArrow ? 'default' : 'info'">
       {{ label }}
@@ -219,3 +255,31 @@ defineExpose({ importFiles, openExport });
     v-model:visible="worldbookManagerVisible"
   />
 </template>
+
+<style scoped>
+.agent-import-overlay {
+  position: absolute;
+  inset: 4px;
+  z-index: 100;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  color: var(--el-color-primary);
+  border: 2px dashed currentColor;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+  backdrop-filter: blur(var(--ui-blur));
+}
+
+.agent-import-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 20px;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--floating-container-bg);
+}
+</style>

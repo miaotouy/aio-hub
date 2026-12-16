@@ -19,7 +19,6 @@ import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
 import { computed, ref, watch, onMounted, defineAsyncComponent } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
-import { invoke } from "@/platform/native/core";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessageBox } from "element-plus";
@@ -32,14 +31,7 @@ import {
   type MatchDetail,
   type SearchMatchMode,
 } from "../../composables/chat/useLlmSearch";
-import { useFileDrop } from "@/composables/useFileDrop";
-import {
-  Plus,
-  Refresh,
-  Search,
-  Download,
-  Loading,
-} from "@element-plus/icons-vue";
+import { Plus, Refresh, Search, Loading } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
@@ -314,32 +306,6 @@ const getAgentMatches = (agentId: string): MatchDetail[] | undefined => {
 const sidebarRef = ref<HTMLElement>();
 const parentRef = ref<HTMLElement | null>(null);
 
-// 拖拽导入支持
-const { isDraggingOver } = useFileDrop({
-  element: sidebarRef,
-  fileOnly: true,
-  multiple: true,
-  accept: [".zip", ".json", ".yaml", ".yml", ".png"],
-  onDrop: async (paths) => {
-    if (paths.length === 0) return;
-
-    try {
-      const files: File[] = [];
-      for (const path of paths) {
-        const contents = await invoke<number[]>("read_file_binary", { path });
-        const name = path.split(/[/\\]/).pop() || "file";
-        files.push(new File([new Uint8Array(contents)], name));
-      }
-      await transferMenu.value?.importFiles(files);
-    } catch (error) {
-      errorHandler.error(error, "读取拖放文件失败");
-    }
-  },
-  onFiles: async (files) => {
-    await transferMenu.value?.importFiles(files);
-  },
-});
-
 const virtualizer = useMeasuredVirtualizer(displayAgents, {
   getItemKey: (agent) => agent.id,
   getScrollElement: () => parentRef.value,
@@ -509,14 +475,6 @@ const {
 
 <template>
   <div class="agents-sidebar-content" ref="sidebarRef">
-    <!-- 拖拽覆盖层 -->
-    <div v-if="isDraggingOver" class="drop-overlay">
-      <div class="drop-hint">
-        <el-icon :size="40"><Download /></el-icon>
-        <span>松开以导入智能体</span>
-      </div>
-    </div>
-
     <!-- 搜索和排序工具栏 -->
     <div class="agents-toolbar">
       <div class="toolbar-row">
@@ -679,7 +637,16 @@ const {
       <el-button type="primary" @click="handleOpenCreateDialog" :icon="Plus">
         添加智能体
       </el-button>
-      <AgentTransferMenu ref="transferMenu" />
+      <AgentTransferMenu
+        ref="transferMenu"
+        :drop-target="sidebarRef"
+        :drop-disabled="
+          createDialogVisible ||
+          editDialogVisible ||
+          upgradeDialogVisible ||
+          templateTargetId !== undefined
+        "
+      />
     </div>
 
     <!-- 创建智能体选择对话框 -->
@@ -720,34 +687,6 @@ const {
   flex-direction: column;
   height: 100%;
   position: relative;
-}
-
-.drop-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 100;
-  /* 使用 rgba 确保背景半透明，配合 backdrop-filter 实现磨砂效果 */
-  background-color: rgba(var(--el-color-primary-rgb), 0.1);
-  border: 2px dashed var(--el-color-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(var(--ui-blur));
-  pointer-events: none;
-  border-radius: 4px;
-  margin: 4px;
-}
-
-.drop-hint {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  color: var(--el-color-primary);
-  font-weight: bold;
 }
 
 .agents-toolbar {

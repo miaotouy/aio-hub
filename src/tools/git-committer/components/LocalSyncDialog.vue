@@ -90,27 +90,30 @@
           <RefreshCw :size="14" />
         </el-button>
       </div>
-      <div v-if="preview?.sourceOnly && preview.dirty" class="sync-warning">
-        请先提交或贮藏目标仓库的改动，完成进行中的 Git 操作后再刷新。
+      <div
+        v-if="preview?.sourceOnly && preview.blockedReason"
+        class="sync-warning"
+      >
+        {{ preview.blockedReason }}
       </div>
       <div
         v-else-if="preview?.sourceOnly && preview.targetOnly"
         class="sync-warning"
       >
-        两个分支已分叉，合并会在目标仓库创建一个提交。
+        两个分支已分叉，合并会在目标仓库创建一个提交。遇到冲突或可能覆盖本地改动时会停止。
       </div>
       <div v-else-if="preview?.targetOnly" class="sync-hint">
         目标已包含来源的全部提交。可交换方向更新另一边。
       </div>
       <div v-else-if="!error" class="sync-hint">
-        只同步来源当前分支已提交的更改。
+        只同步已提交的更改。目标仓库可继续编辑，遇到可能覆盖的改动时会停止。
       </div>
     </div>
     <template #footer>
       <el-button :disabled="syncing" @click="visible = false">取消</el-button>
       <el-button
         type="primary"
-        :disabled="!preview?.sourceOnly || preview.dirty"
+        :disabled="!preview?.sourceOnly || !!preview.blockedReason"
         :loading="syncing"
         @click="submit"
       >
@@ -140,14 +143,13 @@ import {
   getRepoWorkflowState,
 } from "../composables/useGitCommitterState";
 import type { RepoStatus } from "../types";
-import { summarizeGitError } from "../utils/gitError";
 
 interface Preview {
   source: Pick<RepoStatus, "branch" | "headCommitHash">;
   target: Pick<RepoStatus, "branch" | "headCommitHash">;
   sourceOnly: number;
   targetOnly: number;
-  dirty: boolean;
+  blockedReason: string | null;
 }
 const syncing = ref(false);
 const { visible } = usePageOverlay(
@@ -181,7 +183,8 @@ function swap() {
 }
 function showError(e: unknown) {
   const issue = errorHandler.handle(e, { showToUser: false });
-  error.value = summarizeGitError(issue.message);
+  // Git 会把可能被覆盖的文件列在错误标题之后，弹窗保留完整路径列表。
+  error.value = issue.message;
 }
 watch(
   [() => paths.source, () => paths.target, revision],
@@ -211,7 +214,7 @@ watch(
 
 async function submit() {
   const expected = preview.value;
-  if (!expected?.sourceOnly || expected.dirty || syncing.value) return;
+  if (!expected?.sourceOnly || expected.blockedReason || syncing.value) return;
   const { target: path, source: sourcePath } = paths;
   const workflow = getRepoWorkflowState(path);
   if (workflow.isPulling || workflow.isCommitting) {

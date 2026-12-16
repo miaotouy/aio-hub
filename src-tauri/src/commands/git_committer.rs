@@ -1103,7 +1103,27 @@ pub struct LocalSyncPreview {
     target: LocalSyncHead,
     source_only: usize,
     target_only: usize,
-    dirty: bool,
+    blocked_reason: Option<String>,
+}
+
+fn local_sync_blocker(repo: &Repository, diverged: bool) -> Result<Option<String>, String> {
+    if repo.state() != git2::RepositoryState::Clean {
+        return Ok(Some("请先完成目标仓库正在进行的 Git 操作，再刷新。".into()));
+    }
+    // 快进由 Git 判断能否保留暂存内容。只有创建合并提交时才要求暂存区与 HEAD 一致。
+    if diverged {
+        let mut options = git2::StatusOptions::new();
+        options.show(git2::StatusShow::Index).include_ignored(false);
+        let staged = repo
+            .statuses(Some(&mut options))
+            .map_err(|e| format!("检查目标仓库暂存区失败：{e}"))?;
+        if !staged.is_empty() {
+            return Ok(Some(
+                "两个分支已分叉，请先提交或取消暂存目标仓库的改动，再刷新。".into(),
+            ));
+        }
+    }
+    Ok(None)
 }
 
 fn local_sync_head(repo: &Repository) -> Result<LocalSyncHead, String> {
@@ -1144,14 +1164,13 @@ fn compare_local(path: &str, source_path: &str) -> Result<LocalSyncPreview, Stri
         _ => git_error(e),
     })?;
     let (source_only, target_only) = to.graph_ahead_behind(a, b).map_err(git_error)?;
-    let dirty = to.state() != git2::RepositoryState::Clean
-        || !to.statuses(None).map_err(git_error)?.is_empty();
+    let blocked_reason = local_sync_blocker(&to, source_only > 0 && target_only > 0)?;
     Ok(LocalSyncPreview {
         source,
         target,
         source_only,
         target_only,
-        dirty,
+        blocked_reason,
     })
 }
 
@@ -1171,8 +1190,8 @@ pub async fn git_sync_local(
     expected: LocalSyncPreview,
 ) -> Result<(), String> {
     let preview = compare_local(&path, &source_path)?;
-    if preview.dirty {
-        return Err("请先提交或贮藏目标仓库的改动，并完成正在进行的 Git 操作".into());
+    if let Some(reason) = preview.blocked_reason {
+        return Err(reason);
     }
     if preview != expected || preview.source_only == 0 {
         return Err("仓库状态已变化，请刷新后再同步".into());
@@ -1194,7 +1213,7 @@ pub async fn git_sync_local(
     .await?;
     let diverged = preview.target_only > 0;
     if diverged {
-        run_git_with_guard(
+        let result = run_git_with_guard(
             &app,
             &path,
             [
@@ -1212,25 +1231,56 @@ pub async fn git_sync_local(
             // merge-tree 冲突输出首行为树 ID，随后是文件名，空行后为诊断信息。
             let mut lines = e.lines();
             if lines.next().and_then(|id| Oid::from_str(id).ok()).is_some() {
-                let files = lines.take_while(|line| !line.is_empty()).collect::<Vec<_>>();
-                format!("存在冲突，请在目标仓库的终端手动合并：\n{}", files.join("\n"))
+                let files = lines
+                    .take_while(|line| !line.is_empty())
+                    .collect::<Vec<_>>();
+                format!(
+                    "存在冲突，请在目标仓库的终端手动合并：\n{}",
+                    files.join("\n")
+                )
             } else {
                 format!("预合并失败，请检查 Git 版本：{e}")
             }
         })?;
+        // 部分 Git 版本的 ort 合并会覆盖同名忽略文件，即便指定了 --no-overwrite-ignore。
+        let tree = result.lines().next().ok_or("预合并未返回结果树")?;
+        let added = run_git_with_guard(
+            &app,
+            &path,
+            [
+                "diff",
+                "--no-renames",
+                "--diff-filter=A",
+                "--name-only",
+                "-z",
+                &preview.target.head_commit_hash,
+                tree,
+                "--",
+            ],
+        )
+        .await?;
+        for file in added.split_terminator('\0') {
+            match Path::new(&path).join(file).symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(format!("无法检查目标路径 {file}：{e}")),
+                Ok(_) => return Err(format!("合并会覆盖目标仓库的本地文件，请先移走：\n{file}")),
+            }
+        }
     }
-    if local_sync_head(&open_repo(&path)?)? != preview.target
-        || !run_git_with_guard(&app, &path, ["status", "--porcelain"])
-            .await?
-            .is_empty()
-    {
+    let to = open_repo(&path)?;
+    if local_sync_head(&to)? != preview.target {
         return Err("目标仓库已变化，请刷新后再同步".into());
+    }
+    if let Some(reason) = local_sync_blocker(&to, diverged)? {
+        return Err(reason);
     }
     let message = format!(
         "Merge local branch '{}' into {}",
         preview.source.branch, preview.target.branch
     );
     let mut args = vec![
+        "-c",
+        "core.quotepath=false",
         "merge",
         "--no-edit",
         "--no-stat",
@@ -1789,14 +1839,23 @@ mod tests {
             .unwrap();
         let from = source.workdir().unwrap().to_str().unwrap();
         let to = target.workdir().unwrap().to_str().unwrap();
+        std::fs::write(target.path().join("info/exclude"), "cache/\n").unwrap();
+        std::fs::create_dir(target.workdir().unwrap().join("cache")).unwrap();
+        std::fs::write(target.workdir().unwrap().join("cache/output"), "cache").unwrap();
         let preview = compare_local(to, from).unwrap();
-        assert_eq!(
-            (preview.source_only, preview.target_only, preview.dirty),
-            (1, 0, false)
-        );
+        assert_eq!((preview.source_only, preview.target_only), (1, 0));
+        assert!(preview.blocked_reason.is_none());
         assert!(target.find_commit(next).is_err());
         std::fs::write(target.workdir().unwrap().join("README.md"), "wip").unwrap();
-        assert!(compare_local(to, from).unwrap().dirty);
+        assert_eq!(compare_local(to, from).unwrap(), preview);
+        assert!(local_sync_blocker(&target, true).unwrap().is_none());
+        let mut index = target.index().unwrap();
+        index.add_path(Path::new("README.md")).unwrap();
+        index.write().unwrap();
+        assert_eq!(compare_local(to, from).unwrap(), preview);
+        assert!(local_sync_blocker(&target, true).unwrap().is_some());
+        std::fs::write(target.path().join("MERGE_HEAD"), format!("{base}\n")).unwrap();
+        assert!(compare_local(to, from).unwrap().blocked_reason.is_some());
     }
 
     #[test]

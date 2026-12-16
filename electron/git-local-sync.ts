@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs/promises";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { GitRepository } from "./git-files";
 import { head } from "./git-history";
 
-async function targetDirty(repo: GitRepository) {
-  const status = await repo.command(["status", "--porcelain"]);
-  if (status.stdout.length) return true;
+async function syncBlocker(repo: GitRepository, diverged: boolean) {
   const files = await fs.readdir(repo.gitDirectory);
-  return [
+  const busy = [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
@@ -19,6 +18,20 @@ async function targetDirty(repo: GitRepository) {
     "sequencer",
     "BISECT_LOG",
   ].some((name) => files.includes(name));
+  if (busy) return "请先完成目标仓库正在进行的 Git 操作，再刷新。";
+  if (diverged) {
+    const staged = await repo.command(
+      ["diff", "--cached", "--quiet", "HEAD", "--"],
+      true
+    );
+    if (staged.exitCode === 1)
+      return "两个分支已分叉，请先提交或取消暂存目标仓库的改动，再刷新。";
+    if (staged.exitCode !== 0)
+      throw new Error(
+        `检查目标仓库暂存区失败：${staged.stderr.toString().trim()}`
+      );
+  }
+  return null;
 }
 
 export async function compareLocal(from: GitRepository, to: GitRepository) {
@@ -57,7 +70,7 @@ export async function compareLocal(from: GitRepository, to: GitRepository) {
     target,
     sourceOnly,
     targetOnly,
-    dirty: await targetDirty(to),
+    blockedReason: await syncBlocker(to, sourceOnly > 0 && targetOnly > 0),
   };
 }
 
@@ -67,8 +80,7 @@ export async function syncLocal(
   expected: unknown
 ) {
   const preview = await compareLocal(from, to);
-  if (preview.dirty)
-    throw new Error("请先提交或贮藏目标仓库的改动，并完成正在进行的 Git 操作");
+  if (preview.blockedReason) throw new Error(preview.blockedReason);
   if (!isDeepStrictEqual(preview, expected) || !preview.sourceOnly)
     throw new Error("仓库状态已变化，请刷新后再同步");
   const { source, target, targetOnly } = preview;
@@ -108,9 +120,32 @@ export async function syncLocal(
       throw new Error(
         `预合并失败，请检查 Git 版本：${check.stderr.toString().trim()}`
       );
+    // 部分 Git 版本的 ort 合并会覆盖同名忽略文件，即便指定了 --no-overwrite-ignore。
+    const tree = check.stdout.toString().split(/\r?\n/, 1)[0];
+    const added = await to.command([
+      "diff",
+      "--no-renames",
+      "--diff-filter=A",
+      "--name-only",
+      "-z",
+      target.headCommitHash,
+      tree,
+      "--",
+    ]);
+    for (const file of added.stdout.toString().split("\0").filter(Boolean)) {
+      try {
+        await fs.lstat(path.join(to.root, file));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new Error(`无法检查目标路径 ${file}：${e}`);
+      }
+      throw new Error(`合并会覆盖目标仓库的本地文件，请先移走：\n${file}`);
+    }
   }
-  if (!isDeepStrictEqual(await head(to), target) || (await targetDirty(to)))
+  if (!isDeepStrictEqual(await head(to), target))
     throw new Error("目标仓库已变化，请刷新后再同步");
+  const reason = await syncBlocker(to, targetOnly > 0);
+  if (reason) throw new Error(reason);
   await to.command([
     "merge",
     "--no-edit",

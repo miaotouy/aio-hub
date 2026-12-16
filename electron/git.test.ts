@@ -111,7 +111,7 @@ describe("local repository sync", () => {
     expect(expected).toMatchObject({
       sourceOnly: 1,
       targetOnly: 0,
-      dirty: false,
+      blockedReason: null,
     });
     await expect(git(repo, ["cat-file", "-e", sourceHead])).rejects.toThrow();
     await sync(expected);
@@ -127,21 +127,90 @@ describe("local repository sync", () => {
     );
   }, 20000);
 
-  it("rejects dirty and stale previews, and preserves both histories on explicit merge", async () => {
+  it("fast-forwards around staged, unstaged, untracked and ignored work added after preview", async () => {
     const expected = await compare();
-    await fs.writeFile(path.join(repo, "local.txt"), "work");
+    const local = path.join(repo, "local.txt");
+    await fs.writeFile(local, "staged");
     await git(repo, ["add", "local.txt"]);
-    await expect(sync(expected)).rejects.toThrow(/贮藏/);
+    await fs.writeFile(local, "working");
+    await fs.writeFile(path.join(repo, "draft.txt"), "draft");
+    await fs.writeFile(path.join(repo, ".git/info/exclude"), "cache.txt\n");
+    await fs.writeFile(path.join(repo, "cache.txt"), "cache");
+    await sync(expected);
+    expect((await git(repo, ["rev-parse", "HEAD"])).toString().trim()).toBe(
+      sourceHead
+    );
+    expect((await git(repo, ["show", ":local.txt"])).toString()).toBe("staged");
+    expect(await fs.readFile(local, "utf8")).toBe("working");
+    expect(await fs.readFile(path.join(repo, "draft.txt"), "utf8")).toBe(
+      "draft"
+    );
+    expect(await fs.readFile(path.join(repo, "cache.txt"), "utf8")).toBe(
+      "cache"
+    );
+  }, 20000);
+
+  it("reports a fast-forward collision and keeps local edits and HEAD", async () => {
+    const expected = await compare();
+    const file = path.join(repo, "README.md");
+    await fs.writeFile(file, "in progress");
+    await expect(sync(expected)).rejects.toThrow(/README\.md/);
+    expect(await fs.readFile(file, "utf8")).toBe("in progress");
+    expect((await git(repo, ["rev-parse", "HEAD"])).toString().trim()).toBe(
+      expected.target.headCommitHash
+    );
+  }, 20000);
+
+  it("rejects stale previews and staged work, but merges around unrelated edits", async () => {
+    const expected = await compare();
+    const local = path.join(repo, "local.txt");
+    await fs.writeFile(local, "work");
+    await git(repo, ["add", "local.txt"]);
     await git(repo, ["commit", "-m", "local work"]);
     await expect(sync(expected)).rejects.toThrow(/刷新/);
     const diverged = await compare();
     expect(diverged).toMatchObject({ sourceOnly: 1, targetOnly: 1 });
+    await fs.writeFile(local, "in progress");
+    await git(repo, ["add", "local.txt"]);
+    await expect(sync(diverged)).rejects.toThrow(/暂存/);
+    expect((await git(repo, ["show", ":local.txt"])).toString()).toBe(
+      "in progress"
+    );
+    await git(repo, ["restore", "--staged", "local.txt"]);
     await sync(diverged);
     expect(
       (await git(repo, ["log", "-1", "--format=%P"])).toString().trim()
     ).toBe(`${diverged.target.headCommitHash} ${sourceHead}`);
-    expect(await fs.readFile(path.join(repo, "local.txt"), "utf8")).toBe(
+    expect((await git(repo, ["show", "HEAD:local.txt"])).toString()).toBe(
       "work"
+    );
+    expect(await fs.readFile(local, "utf8")).toBe("in progress");
+  }, 30000);
+
+  it("protects an ignored file at a newly merged path", async () => {
+    const sourcePath = path.join(directory, "incoming");
+    await git(directory, ["clone", repo, sourcePath]);
+    await fs.writeFile(path.join(sourcePath, "new.txt"), "incoming");
+    await git(sourcePath, ["add", "new.txt"]);
+    await git(sourcePath, [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-m",
+      "add file",
+    ]);
+    await git(repo, ["commit", "--allow-empty", "-m", "diverge"]);
+    await fs.writeFile(path.join(repo, ".git/info/exclude"), "new.txt\n");
+    await fs.writeFile(path.join(repo, "new.txt"), "local");
+    const expected = await call("git_compare_local", { sourcePath });
+    await expect(
+      call("git_sync_local", { sourcePath, expected })
+    ).rejects.toThrow(/new\.txt/);
+    expect(await fs.readFile(path.join(repo, "new.txt"), "utf8")).toBe("local");
+    expect((await git(repo, ["rev-parse", "HEAD"])).toString().trim()).toBe(
+      expected.target.headCommitHash
     );
   }, 20000);
 

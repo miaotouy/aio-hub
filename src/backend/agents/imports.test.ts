@@ -425,6 +425,42 @@ it.each(["merge", "overwrite"] as const)(
     }
   }
 );
+it.each(["update", "overwrite"] as const)(
+  "keeps the local imported avatar on a configuration-only %s without an asset list",
+  async (mode) => {
+    const icon = "avatar-1770695141721.png";
+    const created = await run(
+      await input(
+        [
+          entry({
+            config: { ...config(), icon },
+            files: [{ path: `assets/${icon}`, offset: 0, size: pixel.length }],
+          }),
+        ],
+        pixel
+      )
+    );
+    const target = result(created).saved[0];
+    const previous = (await runtime.backend!.agents.get(target.id))!.icon!;
+    const task = await run(
+      await input([
+        entry({
+          mode,
+          target: { id: target.id, revision: target.revision },
+          config: { ...config(), icon },
+        }),
+      ])
+    );
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    const saved = (await runtime.backend!.agents.get(target.id))!;
+    expect(saved.icon).toBe(previous);
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents", target.id, saved.icon!)
+      )
+    ).toEqual(pixel);
+  }
+);
 it("repairs earlier YAML paths while honoring replacement files from the same import", async () => {
   const assets = ["歪头", "大哭"].map((id) => ({
     id,

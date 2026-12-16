@@ -360,6 +360,12 @@ export class AgentImports {
             plan.document,
             restored.changes
           );
+          if (
+            current &&
+            plan.config.icon &&
+            !restored.changes.some(({ slot }) => slot === "icon")
+          )
+            await this.assets.relinkAvatar(current, agent, context.signal);
           if (current && plan.config.assets)
             await this.assets.relinkImportedAssets(
               current,

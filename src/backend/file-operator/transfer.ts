@@ -257,6 +257,10 @@ export function removeOwnedEntries(
 ) {
   return removeOwned(savedSnapshot(entries), guard);
 }
+interface DirectoryCopyLayout {
+  excluded: ReadonlySet<string>;
+  flatten: ReadonlySet<string>;
+}
 async function copyTree(
   source: string,
   destination: string,
@@ -265,7 +269,7 @@ async function copyTree(
   original: Snapshot,
   staged: Snapshot,
   operation?: ReplacementOperation,
-  excluded?: ReadonlySet<string>
+  layout?: DirectoryCopyLayout
 ) {
   await access.guard([source, destination]);
   const info = await fs.lstat(source);
@@ -274,35 +278,43 @@ async function copyTree(
       "FILE_LINK_UNSUPPORTED",
       "目录包含符号链接，请单独处理该链接"
     );
+  // A collapsed directory still participates in source verification. Its parent
+  // owns the staged directory and settles its metadata after all children.
+  const flatten = layout?.flatten.has(source);
+  if (flatten && !info.isDirectory()) changed();
   const metadata = await captureFileMetadata(source);
   try {
     if (version(await fs.lstat(source)) !== version(info)) changed();
     original.set(source, { info, directory: info.isDirectory() });
     if (info.isDirectory()) {
-      await fs.mkdir(destination);
-      const created = await remember(destination, staged);
-      operation?.remember("staged", destination, savedInfo(created));
+      if (!flatten) {
+        await fs.mkdir(destination);
+        const created = await remember(destination, staged);
+        operation?.remember("staged", destination, savedInfo(created));
+      }
       for (const name of (await fs.readdir(source)).sort()) {
         context.signal.throwIfAborted();
+        const child = path.join(source, name);
         if (
-          excluded?.has(
-            process.platform === "win32"
-              ? path.join(source, name).toLowerCase()
-              : path.join(source, name)
+          layout?.excluded.has(
+            process.platform === "win32" ? child.toLowerCase() : child
           )
         )
           continue;
         await copyTree(
-          path.join(source, name),
-          path.join(destination, name),
+          child,
+          layout?.flatten.has(child)
+            ? destination
+            : path.join(destination, name),
           access,
           context,
           original,
           staged,
           operation,
-          excluded
+          layout
         );
       }
+      if (flatten) return;
     } else if (info.isFile()) {
       access.security.ensureSize(info.size);
       await fs.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
@@ -1089,7 +1101,8 @@ export async function copyDirectory(
   excludedPaths: readonly string[],
   access: TransferAccess,
   context: ToolCallContext,
-  journals: FileReplacementJournals
+  journals: FileReplacementJournals,
+  flattenDirectories: readonly string[] = []
 ) {
   if (excludedPaths.length > 32)
     throw new ToolRuntimeError("INVALID_DIRECTORY", "目录排除项过多");
@@ -1113,7 +1126,14 @@ export async function copyDirectory(
     context,
     journals,
     undefined,
-    excluded
+    {
+      excluded,
+      flatten: new Set(
+        flattenDirectories.map((name) =>
+          path.join(from, relativeApplicationPath(name))
+        )
+      ),
+    }
   );
 }
 /** A share, mount or hardlink can expose the same entry under unrelated canonical paths. */
@@ -1167,7 +1187,7 @@ async function runTransfer(
   context: ToolCallContext,
   journals: FileReplacementJournals,
   write?: FileWrite,
-  excluded?: ReadonlySet<string>
+  layout?: DirectoryCopyLayout
 ) {
   if (
     path.dirname(source) === source ||
@@ -1290,7 +1310,7 @@ async function runTransfer(
         original,
         staged,
         operation,
-        excluded
+        layout
       );
     await verify(original, access);
     await verify(staged, access, true);

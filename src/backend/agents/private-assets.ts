@@ -30,6 +30,7 @@ import type { JsonValue } from "../../shared/runtime/tools";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
 import { isAgentId } from "../../shared/agents/identity";
 import { unwrappedAssetPath } from "../../shared/agents/exchange-policy";
+import { inspectAssetLayout } from "./asset-layout";
 import { agentExportName } from "../../shared/runtime/agent-exports";
 import {
   validateAgentRestoreInput,
@@ -398,6 +399,46 @@ export class AgentPrivateAssets {
     }
   }
 
+  /** A configuration-only export can reduce a nested avatar to its filename. */
+  async relinkAvatar(
+    current: ChatAgent,
+    agent: ChatAgent,
+    signal: AbortSignal,
+    layout?: Awaited<ReturnType<typeof inspectAssetLayout>>
+  ) {
+    const icon = agent.icon;
+    if (
+      !icon ||
+      !/^(?:assets\/)?[^/\\:]+\.(?:png|jpe?g|webp|gif|avif|bmp|svg|ico)$/i.test(
+        icon
+      )
+    )
+      return;
+    const exists = async (relative: string) =>
+      (await optionalStat(await this.target(current.id, relative)))?.isFile();
+    if (await exists(icon)) return;
+    const name = path.posix.basename(icon);
+    const previous = current.icon;
+    if (
+      previous &&
+      previous !== icon &&
+      (previous === name || previous.startsWith("assets/")) &&
+      path.posix.basename(previous) === name &&
+      (await exists(previous))
+    ) {
+      agent.icon = previous;
+      return;
+    }
+    const local =
+      layout ??
+      (await inspectAssetLayout(
+        applicationPath(this.root, this.base(current.id)),
+        signal
+      ));
+    const match = local.files.get(name);
+    if (match && (await exists(match))) agent.icon = match;
+  }
+
   /** Keep imported metadata, but bind unbundled resources to the target's saved files. */
   async relinkImportedAssets(
     current: ChatAgent,
@@ -502,7 +543,8 @@ export class AgentPrivateAssets {
   async copyPrivateDirectory(
     sourceId: string,
     targetId: string,
-    context: ToolCallContext
+    context: ToolCallContext,
+    flatten: readonly string[]
   ): Promise<string> {
     agentId(sourceId);
     agentId(targetId);
@@ -551,7 +593,8 @@ export class AgentPrivateAssets {
           }),
         },
         context,
-        this.journals
+        this.journals,
+        flatten
       );
       return this.base(targetId);
     });

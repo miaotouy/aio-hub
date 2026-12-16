@@ -7,6 +7,7 @@ import {
   validateAgentDocument,
   type AgentRepository,
 } from "./repository";
+import { inspectAssetLayout } from "./asset-layout";
 import type { AgentPrivateAssets } from "./private-assets";
 import { FileOperationLanes } from "../file-operator/lanes";
 import {
@@ -104,6 +105,13 @@ export class AgentCopies {
             this.root,
             "agent-manager/agents/" + sourceId
           );
+          const layout = await inspectAssetLayout(sourceRoot, context.signal);
+          await this.assets.relinkAvatar(
+            current,
+            agent,
+            context.signal,
+            layout
+          );
           for (const ref of agentResourceReferences(agent)) {
             let relative: string | undefined;
             for (const prefix of [
@@ -126,12 +134,16 @@ export class AgentCopies {
                   path.relative(sourceRoot, absolute).split(path.sep).join("/")
                 );
             }
-            if (relative !== undefined)
+            if (relative !== undefined) {
+              const destination = layout.destination(relative);
               ref.set(
                 ref.avatar
-                  ? "appdata://agent-manager/agents/" + id + "/" + relative
-                  : relative
+                  ? "appdata://agent-manager/agents/" + id + "/" + destination
+                  : destination
               );
+            } else if (ref.value.startsWith("assets/")) {
+              ref.set(layout.destination(ref.value));
+            }
           }
           validateAgentDocument(agent, id);
           context.signal.throwIfAborted();
@@ -139,7 +151,8 @@ export class AgentCopies {
           directory = await this.assets.copyPrivateDirectory(
             sourceId,
             id,
-            context
+            context,
+            layout.flatten
           );
           context.signal.throwIfAborted();
           const latest = await this.agents.get(sourceId);

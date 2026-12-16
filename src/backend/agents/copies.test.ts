@@ -241,6 +241,94 @@ it("copies the complete private tree, rebinds explicit own references and saves 
     copy.displayName
   );
 });
+it("unwraps imported assets and repairs a filename-only avatar in the copy, keeping the source intact", async () => {
+  const batch = `assets/import-${crypto.randomUUID()}/assets`;
+  const avatar = "avatar-1770695141721.png";
+  const original = await source({
+    icon: avatar,
+    avatarHistory: [
+      `appdata://agent-manager/agents/original/${batch}/${avatar}`,
+    ],
+    assets: [
+      {
+        id: "face",
+        filename: "face.png",
+        type: "image",
+        group: "faces",
+        path: `${batch}/face.png`,
+        thumbnailPath: `${batch}/.thumbnails/face.jpg`,
+      },
+    ],
+    description: `${batch}/face.png`,
+  });
+  const dir = path.join(folder(original.id), batch);
+  await fs.mkdir(path.join(dir, ".thumbnails"), { recursive: true });
+  await fs.writeFile(path.join(dir, avatar), "avatar");
+  await fs.writeFile(path.join(dir, "face.png"), "face");
+  await fs.writeFile(path.join(dir, ".thumbnails/face.jpg"), "thumb");
+  await fs.writeFile(path.join(dir, "unlisted.txt"), "extra");
+  const task = await run();
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const copy = (await runtime.backend!.agents.get(output(task).id))!;
+  expect(copy.icon).toBe(`assets/${avatar}`);
+  expect(copy.avatarHistory).toEqual([
+    `appdata://agent-manager/agents/${copy.id}/assets/${avatar}`,
+  ]);
+  expect(copy.description).toBe(original.description);
+  expect(copy.assets![0]).toMatchObject({
+    path: "assets/face.png",
+    thumbnailPath: "assets/.thumbnails/face.jpg",
+  });
+  for (const [relative, value] of [
+    [copy.icon!, "avatar"],
+    [copy.assets![0].path, "face"],
+    [copy.assets![0].thumbnailPath!, "thumb"],
+    ["assets/unlisted.txt", "extra"],
+  ]) {
+    expect(
+      await fs.readFile(path.join(folder(copy.id), relative), "utf8")
+    ).toBe(value);
+  }
+  expect(await fs.readFile(path.join(dir, avatar), "utf8")).toBe("avatar");
+  expect((await runtime.backend!.agents.get(original.id))!.icon).toBe(avatar);
+});
+it("preserves colliding batches and leaves an ambiguous missing avatar unresolved", async () => {
+  const batches = [crypto.randomUUID(), crypto.randomUUID()].map(
+    (id) => `assets/import-${id}/assets`
+  );
+  const original = await source({
+    icon: "avatar.png",
+    assets: batches.map((batch, i) => ({
+      id: `face${i}`,
+      filename: "face.png",
+      type: "image",
+      group: "faces",
+      path: `${batch}/face.png`,
+    })),
+  });
+  for (const [i, batch] of batches.entries()) {
+    const dir = path.join(folder(original.id), batch);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "face.png"), `image${i}`);
+    await fs.writeFile(path.join(dir, "avatar.png"), `avatar${i}`);
+  }
+  await fs.writeFile(
+    path.join(folder(original.id), "assets/face.png"),
+    "local"
+  );
+  const task = await run();
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const copy = (await runtime.backend!.agents.get(output(task).id))!;
+  expect(copy.icon).toBe("avatar.png");
+  expect(
+    await fs.readFile(path.join(folder(copy.id), "assets/face.png"), "utf8")
+  ).toBe("local");
+  for (const [i, asset] of copy.assets!.entries()) {
+    expect(
+      await fs.readFile(path.join(folder(copy.id), asset.path), "utf8")
+    ).toBe(`image${i}`);
+  }
+});
 it("serializes concurrent copies to select distinct visible names from saved state", async () => {
   await source();
   const results = await Promise.all([run(), run()]);

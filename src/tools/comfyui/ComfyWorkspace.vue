@@ -1,7 +1,8 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import {
+  Download,
   ExternalLink,
   ChevronDown,
   Settings2,
@@ -20,7 +21,10 @@ import { ElMessageBox } from "element-plus";
 import DropZone from "@/components/common/DropZone.vue";
 import { readWorkflow } from "./readWorkflow";
 import ComfyConnectionDialog from "./ComfyConnectionDialog.vue";
-import { execute, query } from "./comfyClient";
+import { execute, query, publishedApp } from "./comfyClient";
+import { save } from "@/platform/native/dialog";
+import { writeTextFile } from "@/platform/native/fs";
+import { sanitizeFilename } from "@/utils/fileUtils";
 import { useWorkflowTransfer } from "./useWorkflowTransfer";
 import type { ToolTaskObserver } from "@/shared/runtime/tool-client";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -182,12 +186,32 @@ function setDefault() {
     app.defaultConnectionId = updated.defaultConnectionId;
   });
 }
-function added(app: ComfyApp) {
+watch(publishedApp, (app) => {
+  if (!app) return;
+  const existing = library.value.find((item) => item.appId === app.appId);
+  // Associating a canvas keeps the existing form, run target and results intact.
+  if (existing) existing.hasWorkflow = app.hasWorkflow;
+  else added(app, !active.value && !pending.value);
+});
+function added(app: ComfyApp, focus = true) {
   library.value = [
     app,
     ...library.value.filter((item) => item.appId !== app.appId),
   ];
-  select(library.value[0]);
+  if (focus) select(library.value[0]);
+}
+function exportWorkflow() {
+  const app = active.value;
+  if (!app?.hasWorkflow) return;
+  void perform(async () => {
+    const path = await save({
+      defaultPath: `${sanitizeFilename(app.name) || "workflow"}.json`,
+      filters: [{ name: "ComfyUI 画布", extensions: ["json"] }],
+    });
+    if (!path) return;
+    const content = await query("workflow", { appId: app.appId });
+    await writeTextFile(path, content);
+  });
 }
 function openImport(file?: File | string) {
   if (pending.value || !target.value || managing.value || recovering.value)
@@ -483,6 +507,14 @@ async function stop() {
           </button>
           <p v-if="!library.length" class="muted">还没有收藏的应用</p>
         </div>
+        <el-button
+          v-if="active?.hasWorkflow"
+          text
+          :icon="Download"
+          :disabled="pending"
+          @click="exportWorkflow"
+          >导出画布</el-button
+        >
         <el-button
           v-if="active"
           text

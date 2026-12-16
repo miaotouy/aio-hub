@@ -11,6 +11,7 @@ import type {
 } from "@/shared/runtime/comfyui";
 import ComfyConnectionDialog from "../ComfyConnectionDialog.vue";
 import ComfyWorkspace from "../ComfyWorkspace.vue";
+import { publishedApp } from "../comfyClient";
 import {
   mediaReference,
   workflowImage,
@@ -19,6 +20,8 @@ import {
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   execute: vi.fn(),
+  save: vi.fn(),
+  writeTextFile: vi.fn(),
   invoke: vi.fn(),
   readWorkflow: vi.fn(),
 }));
@@ -26,6 +29,8 @@ vi.mock("../readWorkflow", () => ({ readWorkflow: mocks.readWorkflow }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
+vi.mock("@/platform/native/dialog", () => ({ save: mocks.save }));
+vi.mock("@/platform/native/fs", () => ({ writeTextFile: mocks.writeTextFile }));
 vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),
@@ -168,6 +173,25 @@ afterEach(() => {
 });
 
 describe("ComfyUI 运行位置", () => {
+  it("关联画布后保留现有输入与临时运行位置，导出原应用的可编辑画布", async () => {
+    await input("提示词").setValue("draft");
+    await location().setValue("b");
+    publishedApp.value = { ...app, hasWorkflow: true };
+    await flushPromises();
+    expect(input("提示词").element.value).toBe("draft");
+    expect(location().element.value).toBe("b");
+    mocks.save.mockResolvedValueOnce("draft.json");
+    mocks.query.mockResolvedValueOnce('{"nodes":[{"id":1}]}');
+    await click("导出画布");
+    expect(mocks.query).toHaveBeenCalledWith("comfyui", "workflow", {
+      appId: app.appId,
+    });
+    expect(mocks.writeTextFile).toHaveBeenCalledExactlyOnceWith(
+      "draft.json",
+      '{"nodes":[{"id":1}]}'
+    );
+  });
+
   it("本次选择只用一次，显式保存默认后沿用；两者都保留已填参数和编辑来源", async () => {
     await input("提示词").setValue("edited");
     await location().setValue("b");

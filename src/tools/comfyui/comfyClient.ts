@@ -1,10 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { backendToolsClient as tools } from "@/services/backend-tools-client";
-import type { ComfyMethods } from "@/shared/runtime/comfyui";
+import { shallowRef } from "vue";
+import type { ComfyApp, ComfyMethods } from "@/shared/runtime/comfyui";
 import type { ToolTaskObserver } from "@/shared/runtime/tool-client";
 
-type Query = "connections" | "library" | "recent" | "runs";
+// An editor can publish while the application tab is cached or running a different job.
+export const publishedApp = shallowRef<ComfyApp>();
+
+type Query =
+  "connections" | "library" | "recent" | "runs" | "previewPublish" | "workflow";
 
 export function query<M extends Query>(method: M, args: ComfyMethods[M][0]) {
   return tools.query<ComfyMethods[M][1]>("comfyui", method, args);

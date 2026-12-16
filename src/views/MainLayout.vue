@@ -32,6 +32,7 @@ import { useToolsStore } from "@/stores/tools";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { useGuidedFlowStore } from "@/stores/guidedFlowStore";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
+import ComfyPublishDialog from "@/tools/comfyui/ComfyPublishDialog.vue";
 import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionHost.vue";
 
 provideTitleBarSlot();
@@ -210,6 +211,7 @@ onUnmounted(() => {
     <!-- Deep Link 确认弹窗 -->
     <LlmDeepLinkConfirmDialog />
 
+    <ComfyPublishDialog />
     <CompanionSessionHost />
 
     <!-- 主布局容器 -->

@@ -11,6 +11,8 @@ import {
   Settings2,
   Workflow,
 } from "lucide-vue-next";
+import { invoke } from "@/platform/native/core";
+import { customMessage } from "@/utils/customMessage";
 import { openUrl } from "@/platform/native/opener";
 import type { ComfyConnection } from "@/shared/runtime/comfyui";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -60,6 +62,20 @@ function showApps() {
     errors.error(error, "打开工作流应用失败，请重试")
   );
 }
+async function enablePublish(c: ComfyConnection) {
+  if (!c.editorUrl) return;
+  try {
+    await invoke<void>("enable_comfy_publish", {
+      connectionId: c.connectionId,
+      url: c.editorUrl,
+    });
+  } catch (error) {
+    errors.handle(error, { showToUser: false });
+    customMessage.warning(
+      "请先打开此连接的编辑器，等待画布加载完成后重试。若页面不兼容，可从工作流应用导入文件。"
+    );
+  }
+}
 function openBrowser(url: string) {
   void openUrl(url).catch((error) =>
     errors.error(error, "打开浏览器失败，请检查编辑器网址")
@@ -108,6 +124,12 @@ function openBrowser(url: string) {
               :aria-label="`在浏览器中打开${c.name}`"
               @click="openBrowser(c.editorUrl)"
             />
+            <el-button
+              text
+              title="仅在已打开的当前编辑页添加「发布到 AIO」按钮，刷新后需重新启用"
+              @click="enablePublish(c)"
+              >启用发布</el-button
+            >
             <el-button
               type="primary"
               plain

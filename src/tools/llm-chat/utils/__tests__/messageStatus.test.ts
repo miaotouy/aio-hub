@@ -73,6 +73,20 @@ describe("messageStatus", () => {
     ).toMatchObject({ status: "error", label: "已取消", detail: "已取消" });
   });
 
+  it("shows preparation only while pending and preserves the message outcome", () => {
+    const input = createMessage({ role: "user" });
+    const progress = "正在加载 VCP 上下文…";
+    expect(getMessageStatusPresentation(input, progress)).toMatchObject({
+      status: "waiting",
+      detail: progress,
+    });
+    expect(getMessageStatusPresentation(input)).toBeNull();
+    const failed = createMessage({ role: "user", status: "error" });
+    expect(getMessageStatusPresentation(failed, progress)).toEqual(
+      getMessageStatusPresentation(failed)
+    );
+  });
+
   it("keeps normal completed messages without a display status", () => {
     expect(resolveMessageDisplayStatus(createMessage())).toBeNull();
   });

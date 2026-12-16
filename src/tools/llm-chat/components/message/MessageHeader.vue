@@ -40,6 +40,7 @@ import { getMessageStatusPresentation } from "../../../../shared/chat/message-st
 
 interface Props {
   message: ChatMessageNode;
+  preparation?: string;
   /** 组头可展示活动成员的状态，null 表示只展示身份。 */
   statusMessage?: ChatMessageNode | null;
   /** 是否隐藏头像 (用于气泡模式的外置头像场景) */
@@ -68,7 +69,10 @@ const { settings } = useChatSettings();
 const messageStatusPresentation = computed(() =>
   props.statusMessage === null
     ? null
-    : getMessageStatusPresentation(props.statusMessage ?? props.message)
+    : getMessageStatusPresentation(
+        props.statusMessage ?? props.message,
+        props.preparation
+      )
 );
 
 const messageStatusIcon = computed(() => {

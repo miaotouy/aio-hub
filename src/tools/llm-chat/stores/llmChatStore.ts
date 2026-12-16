@@ -319,6 +319,36 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     );
   });
 
+  const currentGenerationPreparations = computed(() => {
+    const detail = currentSessionDetail.value;
+    if (!detail) return [];
+    return [...backendGenerations.snapshots.values()].flatMap((run) => {
+      if (
+        run.sessionId !== detail.id ||
+        run.pendingBranch ||
+        run.awaitingStart ||
+        !["queued", "running"].includes(run.status)
+      )
+        return [];
+      const anchor =
+        run.inputNodeIds?.[run.inputNodeIds.length - 1] ??
+        run.preparationSourceId ??
+        run.branchAnchorId;
+      const message = backendGenerations.preparation.get(run.id);
+      if (!message && (run.nodeIds.length || !run.deferredAssistant)) return [];
+      if (!anchor || !currentActivePath.value.some((node) => node.id === anchor))
+        return [];
+      return [
+        {
+          id: run.id,
+          nodeId: anchor,
+          message:
+            message ?? (run.status === "queued" ? "等待发送…" : "正在准备消息…"),
+        },
+      ];
+    });
+  });
+
   const vcpInputTokens = computed(() => {
     const counts = backendGenerations.vcpInputTokens;
     if (!counts.size || !isCurrentSessionGenerating.value) return undefined;
@@ -970,6 +1000,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     branchQueue: backendGenerations.queued,
     generationSnapshots: backendGenerations.snapshots,
     generationPreparation: backendGenerations.preparation,
+    currentGenerationPreparations,
     queueBranchOf: backendGenerations.branchOf,
     // Getters
     currentSession,

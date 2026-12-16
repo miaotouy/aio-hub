@@ -9,7 +9,7 @@
 - **消息区**：`.message-list-wrapper` 根据 `viewMode` 切换 `MessageList` 与 `FlowTreeGraph`。列表管理自身滚动，容器限制滚动链，避免内部定位带动整个工作区。
 - **工具审批**：`ToolCallingApprovalBar` 展示当前会话待审请求，提供逐项和批量操作。`ApprovalRequestDetails` 在折叠行展示命令或参数摘要，展开后呈现执行程序、Shell、工作目录和完整脚本，保留完整参数入口；画布写入可展开文件差异。批量决定覆盖当时列出的请求。
 - **输入区**：独立分离输入框时隐藏工作区内的输入组件；子会话阅读态保留其只读与输入限制。
-- **发送准备提示**：准备消息、等待发送等进度显示在编辑区下方的 `MessageInputToolbar`，与文件处理、上下文压缩提示保持同一位置和紧凑样式。
+- **发送准备提示**：`MessageInputToolbar` 显示当前分支的发送准备进度。对应消息的头部同步显示「等待中」，悬停可查看具体进度。消息已有状态时优先展示原状态。
 - **工作区外壳**：[ChatWorkspace.vue](../../components/ChatWorkspace.vue) 承载分离根元素、壁纸、圆角、阴影和缩放手柄，测量范围覆盖正文与功能区。
 - **多功能区**：[ChatSidePane.vue](../../components/workspace/ChatSidePane.vue) 提供功能起始页与可关闭标签，参数页跟随当前 Agent，子会话按显式身份观察。窄工作区自动收起，主动展开采用内部覆盖层。
 

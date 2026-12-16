@@ -63,6 +63,7 @@ interface Props {
   richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   buttonVisibility?: ButtonVisibility;
   messageDepth?: number;
+  preparation?: string;
   isCompressed?: boolean; // 是否因为上下文压缩而视作禁用
   /** 是否隐藏消息头部内的头像（气泡模式外置头像场景使用） */
   hideHeaderAvatar?: boolean;
@@ -146,7 +147,9 @@ const isLiveGreeting = computed(
 );
 
 const messageDisplayStatus = computed(
-  () => resolveMessageDisplayStatus(props.message) || props.message.status
+  () =>
+    resolveMessageDisplayStatus(props.message, props.preparation) ||
+    props.message.status
 );
 
 const messageRef = ref<HTMLElement | null>(null);
@@ -327,6 +330,7 @@ defineExpose({
         <MessageHeader
           v-if="!hideHeader"
           :message="message"
+          :preparation="preparation"
           :hide-avatar="hideHeaderAvatar"
           :inline-status="props.inlineStatus"
           :screenshot-mode="props.screenshotMode"

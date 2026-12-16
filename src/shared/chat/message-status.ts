@@ -28,7 +28,8 @@ export interface MessageStatusPresentation {
  * 两者都必须继续被识别为 queued，避免旧会话加载后丢失状态提示。
  */
 export function resolveMessageDisplayStatus(
-  message: ChatMessageNode
+  message: ChatMessageNode,
+  preparation?: string
 ): MessageDisplayStatus | null {
   const rawStatus = message.status as string;
   const metadata = message.metadata;
@@ -62,13 +63,15 @@ export function resolveMessageDisplayStatus(
     return "abnormal";
   }
 
-  return null;
+  // 发送准备仅影响展示，原消息保持完成态。
+  return preparation && message.status === "complete" ? "waiting" : null;
 }
 
 export function getMessageStatusPresentation(
-  message: ChatMessageNode
+  message: ChatMessageNode,
+  preparation?: string
 ): MessageStatusPresentation | null {
-  const status = resolveMessageDisplayStatus(message);
+  const status = resolveMessageDisplayStatus(message, preparation);
   if (!status) return null;
 
   const presentation: Record<
@@ -91,7 +94,9 @@ export function getMessageStatusPresentation(
       ? message.metadata?.error
       : status === "abnormal"
         ? message.metadata?.emptyResponseDiagnostic
-        : undefined;
+        : status === "waiting"
+          ? preparation
+          : undefined;
   const label =
     status === "error" && (detail === "队列已停止" || detail === "用户手动停止")
       ? "已停止"

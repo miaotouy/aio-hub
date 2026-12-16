@@ -918,6 +918,15 @@ function embeddedRow(row: MessagePresentationRow, last: boolean) {
   }
   return variants[Number(last)];
 }
+
+const preparationByNode = computed(() => {
+  if (screenshotMode.value || viewSessionId.value !== store.currentSessionId)
+    return;
+  const pending = store.currentGenerationPreparations;
+  if (pending.length)
+    return new Map(pending.map((run) => [run.nodeId, run.message]));
+});
+
 function rowProps(
   message: ChatMessageNode,
   row: MessagePresentationRow,
@@ -931,6 +940,7 @@ function rowProps(
     sessionIndex: props.sessionIndex,
     sessionDetail: props.sessionDetail,
     message,
+    preparation: preparationByNode.value?.get(message.id),
     messageDepth: props.messages.length - 1 - index,
     screenshotMode: screenshotMode.value,
     readonly: isSessionReadOnly.value,

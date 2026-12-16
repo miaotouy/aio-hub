@@ -33,6 +33,7 @@ const props = defineProps<{
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   message: ChatMessageNode;
+  preparation?: string;
   messageDepth: number;
   segmentSelected?: boolean;
   screenshotMode?: boolean;
@@ -262,6 +263,7 @@ const common = computed(() => ({
         class="external-header"
         :message="headerMessage"
         :status-message="groupStatusMessage"
+        :preparation="preparation"
         :hide-avatar="hideHeaderAvatar"
         :inline-status="true"
         :screenshot-mode="screenshotMode"
@@ -285,6 +287,7 @@ const common = computed(() => ({
           class="compact-header"
           :message="headerMessage"
           :status-message="groupStatusMessage"
+          :preparation="preparation"
           :hide-avatar="hideHeaderAvatar"
           :inline-status="bubbleLayout.mode === 'bubble'"
           :screenshot-mode="screenshotMode"
@@ -336,6 +339,7 @@ const common = computed(() => ({
             :current-sibling-index="siblingInfo.currentIndex"
             :is-compressed="compressed"
             :toolbar-target="toolbarTarget"
+            :preparation="preparation"
             :hide-header="hideHeader"
             :hide-diagnostics="hideSegmentDetails && !embedded"
             :hide-header-avatar="hideHeaderAvatar"

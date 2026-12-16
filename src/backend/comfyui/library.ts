@@ -1,0 +1,115 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ComfyApp, ComfyConnection } from "../../shared/runtime/comfyui";
+import { documentHash } from "../storage/json-document";
+import { fail, type Snapshot } from "./app";
+import { connectionFromInput, localConnection } from "./connection";
+
+type LegacySnapshot = Omit<Snapshot, "appId" | "defaultConnectionId"> & {
+  port: number;
+  id: string;
+};
+
+/** Project legacy data in memory. Only a regular library transaction writes it back. */
+export function readLibrary(data: Record<string, unknown>) {
+  const connections = (data.connections ?? []) as ComfyConnection[];
+  const saved = (data.apps ?? []) as (LegacySnapshot | Snapshot)[];
+  if (!Array.isArray(connections) || !Array.isArray(saved))
+    fail("应用库格式无效，请检查原文件");
+  function localId(port: number) {
+    const existing = connections.find(
+      (c) => c.kind === "local" && c.port === port
+    );
+    if (existing) return existing.connectionId;
+    const connection = localConnection(port, `local-${port}`);
+    connections.push(connection);
+    return connection.connectionId;
+  }
+  const apps = saved.map((item): Snapshot => {
+    if ("appId" in item) return item;
+    const { port, id, ...fields } = item;
+    const connectionId = localId(port);
+    return {
+      ...fields,
+      appId: `legacy-${documentHash([port, id])}`,
+      defaultConnectionId: connectionId,
+      editorConnectionId: connectionId,
+      history: { connectionId, promptId: id },
+    };
+  });
+  // An explicitly empty list means the last connection was removed.
+  if (data.connections === undefined && !connections.length) localId(8188);
+  return { ...data, apps, connections };
+}
+export type Library = ReturnType<typeof readLibrary>;
+
+export function findConnection(library: Library, connectionId: unknown) {
+  return (
+    library.connections.find((c) => c.connectionId === connectionId) ??
+    fail("连接已移除或无效，请重新选择运行位置")
+  );
+}
+export function saveConnection(
+  library: Library,
+  input: Record<string, unknown>
+) {
+  const previous =
+    input.connectionId === undefined
+      ? undefined
+      : findConnection(library, input.connectionId);
+  const connection = connectionFromInput(
+    input,
+    previous?.connectionId ?? crypto.randomUUID()
+  );
+  if (
+    connection.kind === "local" &&
+    library.connections.some(
+      (c) => c !== previous && c.kind === "local" && c.port === connection.port
+    )
+  )
+    fail("该本机端口已有连接，请直接选择");
+  if (previous)
+    library.connections[library.connections.indexOf(previous)] = connection;
+  else library.connections.push(connection);
+  return connection;
+}
+export function findApp(library: Library, appId: unknown) {
+  return (
+    library.apps.find((app) => app.appId === appId) ??
+    fail("应用已移除，请重新收藏")
+  );
+}
+export function summary({
+  appId,
+  defaultConnectionId,
+  editorConnectionId,
+  history,
+  name,
+  inputs,
+}: Snapshot): ComfyApp {
+  return {
+    appId,
+    defaultConnectionId,
+    name,
+    inputs,
+    ...(editorConnectionId && { editorConnectionId }),
+    ...(history && { history }),
+  };
+}
+export function saveApp(library: Library, snapshot: Snapshot) {
+  const history = snapshot.history;
+  const previous =
+    history &&
+    library.apps.find(
+      (app) =>
+        app.history?.connectionId === history.connectionId &&
+        app.history.promptId === history.promptId
+    );
+  if (previous) {
+    snapshot.appId = previous.appId;
+    snapshot.defaultConnectionId = previous.defaultConnectionId;
+    library.apps.splice(library.apps.indexOf(previous), 1);
+  }
+  library.apps.unshift(snapshot);
+  return summary(snapshot);
+}

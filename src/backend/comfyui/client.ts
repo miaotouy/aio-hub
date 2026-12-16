@@ -3,7 +3,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { AssetManagementPort } from "../../background-runtime/host/asset-management";
 import type { BackendDistilleryLocal } from "../web-distillery/local";
-import type { AppCandidate } from "../../shared/runtime/comfyui";
+import type {
+  AppCandidate,
+  ComfyConnection,
+} from "../../shared/runtime/comfyui";
 import type { Asset } from "../../types/asset-management";
 import type { MediaAgentPorts } from "../media-generation/tool";
 import type { ToolCallContext } from "../tools/types";
@@ -14,7 +17,9 @@ import {
   resolveApp,
   type HistoryEntry,
   type Snapshot,
+  type StoredRun,
 } from "./app";
+import { localConnection } from "./connection";
 
 export type ComfyPorts = {
   capturePage?: BackendDistilleryLocal["captureLocalPage"];
@@ -23,17 +28,24 @@ export type ComfyPorts = {
 };
 type History = Record<string, HistoryEntry>;
 export class ComfyClient {
-  private base: string;
+  readonly port: number;
   constructor(
-    readonly port: number,
+    private readonly target: ComfyConnection,
     private signal: AbortSignal
   ) {
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
-      fail("请填写本机 ComfyUI 端口");
-    this.base = `http://127.0.0.1:${port}`;
+    if (target.kind !== "local" || target.adapter !== "native")
+      fail("远程连接当前仅支持连接测试，请选择本机连接处理工作流和图片");
+    const { port } = target;
+    if (
+      !port ||
+      localConnection(port, target.connectionId).apiBaseUrl !==
+        target.apiBaseUrl
+    )
+      fail("本机连接地址无效，请恢复原连接或重新选择运行位置");
+    this.port = port;
   }
   private async request(path: string, body?: BodyInit) {
-    const response = await fetch(this.base + path, {
+    const response = await fetch(this.target.apiBaseUrl + path, {
       method: body ? "POST" : "GET",
       body,
       headers:
@@ -42,9 +54,11 @@ export class ComfyClient {
       redirect: "error",
     }).catch(() => {
       this.signal.throwIfAborted();
-      return fail(`无法连接本机 ${this.port} 端口，请检查 ComfyUI 服务`);
+      return fail(`无法连接本机 ${this.port} 端口，请恢复原 ComfyUI 服务`);
     });
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403)
+        fail(`请恢复原连接「${this.target.name}」的 ComfyUI 授权`);
       const error = (await response.json().catch(() => null)) as {
         error?: { message?: string; details?: string };
       } | null;
@@ -98,10 +112,11 @@ export class ComfyClient {
     const entry = await this.history(id);
     if (entry?.status.status_str !== "success")
       fail("运行记录已失效，请在 ComfyUI 重新运行");
-    return this.snapshot(id, name, resolveApp(entry));
+    const app = await this.snapshot(name, resolveApp(entry));
+    app.history = { connectionId: this.target.connectionId, promptId: id };
+    return app;
   }
   async snapshot(
-    id: string,
     name: string,
     { graph, targets, outputs }: ReturnType<typeof resolveApp>
   ): Promise<Snapshot> {
@@ -127,7 +142,16 @@ export class ComfyClient {
       }
       inputs.push(describeInput(node, key, definitions.get(type)?.[key]));
     }
-    return { id, name, port: this.port, graph, targets, inputs, outputs };
+    return {
+      appId: crypto.randomUUID(),
+      defaultConnectionId: this.target.connectionId,
+      editorConnectionId: this.target.connectionId,
+      name,
+      graph,
+      targets,
+      inputs,
+      outputs,
+    };
   }
   private async upload(assetId: string, readImage: ComfyPorts["readImage"]) {
     const image = await readImage(assetId, this.signal);
@@ -150,7 +174,7 @@ export class ComfyClient {
     if (!saved.name) fail("ComfyUI 未返回上传文件名");
     return [saved.subfolder, saved.name].filter(Boolean).join("/");
   }
-  async run(
+  async submit(
     app: Snapshot,
     values: unknown,
     ports: ComfyPorts,
@@ -171,20 +195,35 @@ export class ComfyClient {
       "/prompt",
       JSON.stringify({ prompt: graph })
     );
-    if (!id) fail("ComfyUI 未返回任务编号，请检查队列");
-    context.reportProgress("等待 ComfyUI 处理", undefined, { promptId: id });
+    if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id))
+      fail("ComfyUI 未返回有效任务编号，请检查队列");
+    return id;
+  }
+  async collect(
+    run: StoredRun,
+    ports: ComfyPorts,
+    context: ToolCallContext,
+    wait: boolean
+  ) {
+    const { runId, promptId } = run;
+    context.reportProgress("等待 ComfyUI 处理", undefined, { runId, promptId });
     let entry: HistoryEntry | undefined;
-    while (!(entry = await this.history(id)))
+    while (!(entry = await this.history(promptId))) {
+      if (!wait)
+        fail(
+          `原连接「${this.target.name}」暂无该任务记录，请确认服务已恢复，任务完成后再重取`
+        );
       await delay(1000, undefined, { signal: this.signal });
+    }
     if (entry.status.status_str !== "success") {
       const detail = entry.status.messages?.find(
         ([event]) => event === "execution_error"
       )?.[1].exception_message;
       fail(detail?.slice(0, 400) || "执行中止，请在 ComfyUI 检查任务记录");
     }
-    context.reportProgress("保存到资产库");
+    context.reportProgress("保存到资产库", undefined, { runId, promptId });
     const results: string[] = [];
-    for (const output of app.outputs) {
+    for (const output of run.outputs) {
       for (const image of entry.outputs[output]?.images ?? []) {
         const params = new URLSearchParams({
           filename: image.filename,
@@ -207,7 +246,7 @@ export class ComfyClient {
               generateThumbnail: true,
               origin: {
                 type: "generated",
-                source: app.name,
+                source: run.appName,
                 sourceModule: "comfyui",
               },
             },

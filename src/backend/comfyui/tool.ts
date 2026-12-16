@@ -1,11 +1,40 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ComfyApp } from "../../shared/runtime/comfyui";
+import type { ComfyMethods } from "../../shared/runtime/comfyui";
 import { JsonDocumentFile } from "../storage/json-document";
 import type { ToolService } from "../tools/types";
-import { fail, type Snapshot } from "./app";
+import { fail, type Snapshot, type StoredRun } from "./app";
 import { resolveFile } from "./file";
 import { ComfyClient, type ComfyPorts } from "./client";
+import { testConnection } from "./connection";
+import {
+  findApp,
+  findConnection,
+  readLibrary,
+  saveApp,
+  saveConnection,
+  summary,
+  type Library,
+} from "./library";
+
+const methods = {
+  connections: "读取连接",
+  saveConnection: "保存连接",
+  removeConnection: "移除连接",
+  testConnection: "测试连接",
+  library: "读取应用库",
+  recent: "读取最近运行",
+  capture: "收藏应用",
+  importFile: "导入工作流",
+  setDefault: "设为默认运行位置",
+  remove: "移除应用",
+  run: "运行应用",
+  runs: "读取应用运行记录",
+  refetch: "重取运行结果",
+} satisfies Record<keyof ComfyMethods, string>;
+
+const runs = (data: Record<string, unknown>) =>
+  (data.runs ?? []) as StoredRun[];
 
 export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
   const library = new JsonDocumentFile({
@@ -15,26 +44,29 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
     label: "ComfyUI 应用库",
     limit: 32 * 1024 * 1024,
   });
-  const apps = (data: Record<string, unknown>) =>
-    (data.apps ?? []) as Snapshot[];
-  const methods = {
-    library: "读取应用库",
-    recent: "读取最近运行",
-    capture: "收藏应用",
-    importFile: "导入工作流",
-    remove: "移除应用",
-    run: "运行应用",
-  };
+  const history = new JsonDocumentFile({
+    root,
+    file: "comfyui/runs.json",
+    code: "COMFY_RUNS",
+    label: "ComfyUI 运行记录",
+    limit: 32 * 1024 * 1024,
+  });
   return {
     id: "comfyui",
     name: "ComfyUI",
-    dispose: () => library.shutdown(),
+    async dispose() {
+      await Promise.all([library.shutdown(), history.shutdown()]);
+    },
     methods: Object.entries(methods).map(([name, displayName]) => ({
-      ...(["library", "recent"].includes(name)
+      ...(["library", "connections", "recent", "runs"].includes(name)
         ? { kind: "query" as const }
         : {}),
       defaultTimeoutMs:
-        name === "run" ? 30 * 60 * 1000 : name === "importFile" ? 90000 : 30000,
+        name === "run" || name === "refetch"
+          ? 30 * 60 * 1000
+          : name === "importFile"
+            ? 90000
+            : 30000,
       metadata: {
         name,
         displayName,
@@ -44,47 +76,122 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
       },
       summarizeRequest: () => null,
       async invoke(args, context) {
-        if (name === "library")
-          return apps((await library.read()).value).map(
-            ({ id, name, port, inputs }): ComfyApp => ({
-              id,
-              name,
-              port,
-              inputs,
-            })
+        const { signal } = context;
+        const update = <T>(edit: (library: Library) => T) =>
+          library.transact((data) => {
+            signal.throwIfAborted();
+            const next = readLibrary(data);
+            return { next, result: edit(next) };
+          });
+        if (name === "saveConnection")
+          return update((data) => saveConnection(data, args));
+        if (name === "removeConnection")
+          return update((data) => {
+            const connection = findConnection(data, args.connectionId);
+            data.connections.splice(data.connections.indexOf(connection), 1);
+            return true;
+          });
+        if (name === "setDefault")
+          return update((data) => {
+            const app = findApp(data, args.appId);
+            app.defaultConnectionId = findConnection(
+              data,
+              args.connectionId
+            ).connectionId;
+            return summary(app);
+          });
+        if (name === "remove")
+          return update((data) => {
+            const app = findApp(data, args.appId);
+            data.apps.splice(data.apps.indexOf(app), 1);
+            return true;
+          });
+        if (name === "runs" || name === "refetch") {
+          const records = runs((await history.read()).value);
+          if (name === "runs")
+            return records
+              .filter(
+                (run) => args.appId === undefined || run.appId === args.appId
+              )
+              .sort((a, b) => b.created - a.created)
+              .map(({ outputs: _outputs, ...run }) => run);
+          const run = records.find((item) => item.runId === args.runId);
+          if (!run) fail("未找到原任务，请检查运行记录");
+          return new ComfyClient(run.target, signal).collect(
+            run,
+            ports,
+            context,
+            false
           );
-        const port = Number(args.port);
-        const client = new ComfyClient(port, context.signal);
-        if (name === "recent") return client.recent();
-        const id =
-          name === "importFile" ? crypto.randomUUID() : String(args.id);
-        const matches = (item: Snapshot) =>
-          item.id === id && item.port === port;
+        }
+
+        const data = readLibrary((await library.read()).value);
+        if (name === "connections") return data.connections;
+        if (name === "library") return data.apps.map(summary);
+        if (args.port !== undefined || args.apiBaseUrl !== undefined)
+          fail("请通过已保存的连接选择运行位置");
         if (name === "run") {
-          const app = apps((await library.read()).value).find(matches);
-          if (!app) fail("应用已移除，请重新收藏");
-          return client.run(app, args.values, ports, context);
+          const app = findApp(data, args.appId);
+          const target = findConnection(
+            data,
+            args.connectionId === undefined
+              ? app.defaultConnectionId
+              : args.connectionId
+          );
+          const client = new ComfyClient(target, signal);
+          // This read owns a detached snapshot. Never resolve the connection again
+          // after uploading, even when another window edits it during submission.
+          const submission = {
+            runId: crypto.randomUUID(),
+            created: Date.now(),
+            target,
+            appId: app.appId,
+            appName: app.name,
+            outputs: app.outputs,
+          };
+          const promptId = await client.submit(
+            app,
+            args.values,
+            ports,
+            context
+          );
+          const run = { ...submission, promptId };
+          // Keep the receipt even if the user stopped waiting just after acceptance.
+          await history.transact((value) => ({
+            next: { runs: [run, ...runs(value)] },
+            result: true,
+          }));
+          return client.collect(run, ports, context, true);
         }
-        let snapshot: Snapshot | undefined;
-        if (name === "capture" || name === "importFile") {
-          if (typeof args.name !== "string" || !args.name.trim())
-            fail("请输入应用名称");
-          if (name === "importFile") {
-            context.reportProgress("读取工作流");
-            const resolved = await resolveFile(
-              args.content,
-              port,
-              ports.capturePage,
-              context.signal
-            );
-            snapshot = await client.snapshot(id, args.name.trim(), resolved);
-          } else snapshot = await client.capture(id, args.name.trim());
+        const target = findConnection(data, args.connectionId);
+        if (name === "testConnection") return testConnection(target, signal);
+        const client = new ComfyClient(target, signal);
+        if (name === "recent") return client.recent();
+        if (typeof args.name !== "string" || !args.name.trim())
+          fail("请输入应用名称");
+        const title = args.name.trim();
+        let snapshot: Snapshot;
+        if (name === "importFile") {
+          context.reportProgress("读取工作流");
+          const resolved = await resolveFile(
+            args.content,
+            client.port,
+            ports.capturePage,
+            signal
+          );
+          snapshot = await client.snapshot(title, resolved);
+        } else {
+          if (name !== "capture" || typeof args.promptId !== "string")
+            fail("请选择运行记录");
+          snapshot = await client.capture(args.promptId, title);
         }
-        return library.transact((data) => {
-          context.signal.throwIfAborted();
-          const next = apps(data).filter((item) => !matches(item));
-          if (snapshot) next.unshift(snapshot);
-          return { next: { apps: next }, result: true };
+        return update((current) => {
+          if (
+            findConnection(current, target.connectionId).apiBaseUrl !==
+            target.apiBaseUrl
+          )
+            fail("连接地址已变更，请重新选择来源");
+          return saveApp(current, snapshot);
         });
       },
     })),

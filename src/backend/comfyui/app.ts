@@ -4,6 +4,7 @@ import type {
   AppInput,
   AppValue,
   ComfyApp,
+  ComfyRun,
 } from "../../shared/runtime/comfyui";
 import { dataObject } from "../storage/json-document";
 import { ToolRuntimeError } from "../tools/types";
@@ -44,6 +45,9 @@ export type Snapshot = ComfyApp & {
   targets: { id: string; key: string }[];
   outputs: string[];
 };
+// Keep only the selected output nodes for recovery, even if the app is later
+// replaced or removed. The run history never needs a graph or user inputs.
+export type StoredRun = ComfyRun & Pick<Snapshot, "outputs">;
 export function fail(message: string): never {
   throw new ToolRuntimeError("COMFYUI", message);
 }

@@ -45,8 +45,8 @@ describe("ComfyUI APP Mode", () => {
     const resolved = resolveApp(history());
     const app = {
       ...resolved,
-      port: 8188,
-      id: "job",
+      defaultConnectionId: "local-8188",
+      appId: "example",
       name: "photo",
       inputs: [
         describeInput(resolved.graph["76:6"], "text", [

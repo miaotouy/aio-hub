@@ -152,20 +152,6 @@ function toolStep(node: ChatMessageNode) {
   );
 }
 
-/** Split only the newest silent request off its history, even after many calls. */
-function latestBatch(nodes: ChatMessageNode[], end: number) {
-  for (let i = end; i > 0; i--) {
-    const node = nodes[i];
-    if (node.role !== "assistant") continue;
-    if (!silent(node, true)) break;
-    if (toolStep(node)) {
-      const previous = nodes[i - 1];
-      if (toolStep(previous) && silent(previous, true)) return node;
-      break;
-    }
-  }
-}
-
 function toolLabel(name: string) {
   return name.split(/\s+\/\s+/).pop() || name;
 }
@@ -305,12 +291,12 @@ export function projectMessageProcesses(
     {
       activeTail,
       focus = activeTail,
-      splitBefore,
+      betweenSteps = false,
       foldToolFailures = false,
     }: {
       activeTail?: ChatMessageNode;
       focus?: ChatMessageNode;
-      splitBefore?: ChatMessageNode;
+      betweenSteps?: boolean;
       foldToolFailures?: boolean;
     } = {}
   ) {
@@ -319,12 +305,7 @@ export function projectMessageProcesses(
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
-        while (
-          i < nodes.length &&
-          nodes[i] !== splitBefore &&
-          isSilent(nodes[i])
-        )
-          i++;
+        while (i < nodes.length && isSilent(nodes[i])) i++;
       const members = nodes.slice(start, i);
       if (
         !isSilent(members[0]) ||
@@ -341,14 +322,16 @@ export function projectMessageProcesses(
             last === focus ||
             (!!activeTail && !autoCollapseTurnProcess));
         const activity = !expanded && live ? collapsedActivity(members) : null;
+        const pendingNext = betweenSteps && last === activeTail;
+        const title = activity?.title ?? stepsTitle(members);
         result.push({
           id,
           kind: "process",
           message: members[0],
           members,
           groupId,
-          title: activity?.title ?? stepsTitle(members),
-          spinning: activity?.spinning ?? false,
+          title: pendingNext ? `处理中 · ${title}` : title,
+          spinning: activity?.spinning ?? pendingNext,
           active: live || last === activeTail,
           bounded: true,
           expanded,
@@ -388,41 +371,34 @@ export function projectMessageProcesses(
     // An exposed card between silent steps also splits their scrollable groups.
     const first = nodes.indexOf(process[0]);
     const last = nodes.indexOf(process[process.length - 1]);
-    const hasCommentary =
+    const separate =
       process.some(
         (node) =>
           node.role === "assistant" && !!processContent(node).body.trim()
       ) || nodes.slice(first, last + 1).some(outside);
-    const id = `turn:${chain.runs[0].id}:${latest.id}:${nodes[0].id}`;
-    // A waiting placeholder is exposed for its stop action. Keep the receipt
-    // open until the next request or visible text, not merely a status change.
-    const preparing =
-      activeTail?.role === "assistant" &&
-      tail.status === "waiting" &&
-      !final &&
-      !toolStep(tail);
-    const focusIndex = nodes.length - (preparing ? 2 : 1);
-    const focus = active ? nodes[focusIndex] : undefined;
-    const choice = choices.get(id);
-    const splitBefore =
-      active &&
-      !final &&
-      autoCollapseTurnProcess &&
-      (hasCommentary || choice !== false)
-        ? latestBatch(nodes, focusIndex)
-        : undefined;
-    const separate =
-      hasCommentary ||
-      !!splitBefore ||
-      (active &&
-        choice === undefined &&
-        choices.get(`process:${process[0].id}`) === true);
-    const expanded =
-      separate && active
-        ? true
-        : (choice ?? (!autoCollapseTurnProcess || (active && !final)));
     // Only the last fragment of a split turn can own the gap between requests.
     const betweenSteps = !live && latest.status === "running" && atRunTail;
+    if (active && separate) {
+      // While prose separates the steps, only the individual groups can toggle.
+      // A waiting placeholder keeps its stop action outside the preceding group.
+      const preparing =
+        tail.role === "assistant" &&
+        tail.status === "waiting" &&
+        !final &&
+        !toolStep(tail);
+      return steps(nodes, groupId, {
+        activeTail,
+        focus: preparing ? nodes[nodes.length - 2] : activeTail,
+        betweenSteps,
+        foldToolFailures: true,
+      });
+    }
+    const id = `turn:${chain.runs[0].id}:${latest.id}:${nodes[0].id}`;
+    // A lone request may have been toggled before its first receipt arrived.
+    const choice =
+      choices.get(id) ??
+      (active ? choices.get(`process:${process[0].id}`) : undefined);
+    const expanded = choice ?? (!autoCollapseTurnProcess || (active && !final));
     const liveSteps = live && process.some(liveNode);
     const activity = !expanded && liveSteps ? collapsedActivity(process) : null;
     const entry: MessageProcessSlot = {
@@ -431,7 +407,7 @@ export function projectMessageProcesses(
       groupId,
       message: process[0],
       members: process,
-      active: separate ? active : liveSteps || nodes[last] === activeTail,
+      active: liveSteps || nodes[last] === activeTail,
       spinning: activity?.spinning ?? betweenSteps,
       bounded: !separate,
       title:
@@ -466,9 +442,6 @@ export function projectMessageProcesses(
         if (entry.expanded)
           result.push(
             ...steps(nodes.slice(start, i), groupId, {
-              activeTail,
-              focus,
-              splitBefore,
               foldToolFailures: true,
             })
           );

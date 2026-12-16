@@ -360,34 +360,43 @@ content:「始」${explanation.join("\n\n")}「末」
         true,
         false
       );
-      expect(live.slots.find((s) => s.id === entry.id)?.expanded).toBe(true);
+      expect(live.slots.find((s) => s.kind === "process")?.expanded).toBe(true);
       topology(open);
       topology(closed);
       topology(live);
     }
   );
 
-  it("folds a finished batch once the reply streams, keeping the turn open", () => {
+  it("shows commentary and the folded batch until the reply finishes", () => {
     const nodes = loop("检查中");
     nodes.splice(2, 0, node("thinking", "assistant", "a"));
     nodes[3].parentId = "thinking";
     nodes[4].status = "generating";
     const current = run(nodes, { status: "running" });
     const live = project(nodes, [current]);
-    expect(live.slots.find((s) => s.kind === "turn")?.expanded).toBe(true);
+    expect(live.slots.map((s) => s.kind)).toEqual([
+      "message",
+      "message",
+      "process",
+      "message",
+    ]);
     expect(live.slots.some((s) => s.spinning)).toBe(false);
     expect(live.slots.find((s) => s.kind === "process")).toMatchObject({
       active: false,
       expanded: false,
     });
     nodes[4].status = "complete";
-    expect(
-      project(nodes, [{ ...current, status: "completed" }]).slots
-    ).toHaveLength(3);
+    const done = project(nodes, [{ ...current, status: "completed" }]);
+    expect(done.slots.map((s) => s.kind)).toEqual([
+      "message",
+      "turn",
+      "message",
+    ]);
+    expect(done.slots[1].expanded).toBe(false);
     topology(live);
   });
 
-  it("hands progress from the visible tool to its collapsed group, then to the turn between requests", () => {
+  it("keeps progress on the current group across prose and the gap between requests", () => {
     const nodes = loop();
     const request = node("next", "assistant", "f");
     request.metadata!.toolCallsRequested = [
@@ -402,7 +411,14 @@ content:「始」${explanation.join("\n\n")}「末」
     nodes.push(request, tool);
     const runs = [run(nodes, { status: "running" })];
     const open = project(nodes, runs);
-    const [previous, current] = open.slots.filter((s) => s.kind === "process");
+    expect(open.slots.map((s) => s.kind)).toEqual([
+      "message",
+      "process",
+      "message",
+      "process",
+    ]);
+    const [, previous, prose, current] = open.slots;
+    expect(prose.message).toBe(nodes[3]);
     expect(previous).toMatchObject({ active: false, expanded: false });
     expect(current).toMatchObject({ active: true, expanded: true });
     expect(open.slots.some((s) => s.spinning)).toBe(false);
@@ -414,9 +430,9 @@ content:「始」${explanation.join("\n\n")}「末」
     tool.metadata!.toolCalls[1].status = "success";
     const gap = project(nodes, runs);
     expect(gap.slots.filter((s) => s.spinning)).toMatchObject([
-      { kind: "turn" },
+      { id: current.id, expanded: true },
     ]);
-    expect(gap.slots.find((s) => s.id === current.id)?.expanded).toBe(true);
+    expect(gap.slots.map((s) => s.id)).toEqual(open.slots.map((s) => s.id));
     topology(gap);
   });
 
@@ -460,40 +476,51 @@ content:「始」${explanation.join("\n\n")}「末」
     }
   });
 
-  it("compacts consecutive silent batches into one history and the latest batch", () => {
+  it("keeps one disclosure across silent requests, receipts and the streaming reply", () => {
     const nodes = loop().slice(0, 3);
+    const view = (choices = new Map<string, boolean>()) => {
+      const p = project(nodes, [run(nodes, { status: "running" })], choices);
+      topology(p);
+      const entries = p.slots.filter((s) => s.kind !== "message");
+      expect(entries).toHaveLength(1);
+      return entries[0];
+    };
+    const { id } = view();
     for (const key of ["second", "last"]) {
       const a = node(key, "assistant", nodes[nodes.length - 1].id);
       a.metadata!.toolCallsRequested = [
         { requestId: key, toolName: key, status: "completed", args: {} },
       ];
+      nodes.push(a);
+      expect(view()).toMatchObject({ id, expanded: true });
       const t = node(key + "-result", "tool", key);
+      t.status = "generating";
       t.metadata!.toolCall = {
         requestId: key,
         toolName: key,
-        status: "success",
+        status: "executing",
       };
-      nodes.push(a, t);
+      nodes.push(t);
+      const current = view();
+      expect(current).toMatchObject({ id, expanded: true, active: true });
+      expect(current.members).toEqual(nodes.slice(1));
+      expect(view(new Map([[id, false]]))).toMatchObject({
+        id,
+        expanded: false,
+        title: `执行中 · ${key}`,
+      });
+      t.status = "complete";
+      t.metadata!.toolCall.status = "success";
+      expect(view()).toMatchObject({ id, expanded: true, spinning: true });
     }
-    const last = nodes[nodes.length - 1];
-    for (const status of ["generating", "complete"] as const) {
-      last.status = status;
-      last.metadata!.toolCall!.status =
-        status === "generating" ? "executing" : "success";
-      const p = project(nodes, [run(nodes, { status: "running" })]);
-      const tracks = p.slots.filter((s) => s.kind === "process");
-      expect(tracks.map((s) => s.expanded)).toEqual([false, true]);
-      expect(tracks[0].members).toEqual(nodes.slice(1, -2));
-      expect(tracks[1].members).toEqual(nodes.slice(-2));
-      topology(p);
-    }
-    const history = new Map([["process:a", true]]);
-    const reply = node("reply", "assistant", last.id, "开始输出");
+    const reply = node("reply", "assistant", "last-result", "开始输出");
     reply.status = "generating";
-    const path = [...nodes, reply];
-    const p = project(path, [run(path, { status: "running" })], history);
-    expect(p.slots.find((s) => s.id === "process:a")?.expanded).toBe(true);
-    expect(project(nodes, [run(nodes)]).slots).toHaveLength(2);
+    nodes.push(reply);
+    expect(view()).toMatchObject({ id, expanded: false, active: false });
+    expect(view(new Map([[id, true]]))).toMatchObject({ id, expanded: true });
+    reply.status = "complete";
+    const done = project(nodes, [run(nodes)]);
+    expect(done.slots.map((s) => s.id)).toEqual(["u", id, reply.id]);
   });
 
   it("keeps a streaming VCP request inside until it closes, without hiding malformed history", () => {

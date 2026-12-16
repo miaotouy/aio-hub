@@ -97,21 +97,16 @@ onBeforeUnmount(() => observer?.disconnect());
       class="process-toggle"
       :aria-expanded="!!process.expanded"
       :aria-controls="process.bounded ? contentId : undefined"
-      :disabled="process.kind === 'turn' && process.active"
       @click="emit('toggle', $event.currentTarget as HTMLElement)"
     >
       <Loader2 v-if="process.spinning" class="process-spinner" :size="13" />
       <Layers
-        v-else-if="process.kind === 'process' || process.active"
+        v-else-if="process.kind === 'process'"
         class="process-kind-icon"
         :size="13"
       />
       <span class="process-title">{{ process.title }}</span>
-      <ChevronRight
-        v-if="!(process.kind === 'turn' && process.active)"
-        class="process-chevron"
-        :size="13"
-      />
+      <ChevronRight class="process-chevron" :size="13" />
     </button>
     <div
       v-if="process.bounded && (process.expanded || process.active)"
@@ -162,12 +157,6 @@ onBeforeUnmount(() => observer?.disconnect());
 .process-toggle:hover,
 .process-toggle:focus-visible {
   color: var(--text-color);
-}
-.process-toggle:disabled {
-  cursor: default;
-}
-.process-toggle:disabled:hover {
-  color: var(--text-color-light);
 }
 .process-toggle:focus-visible {
   outline: 1px solid var(--primary-color);

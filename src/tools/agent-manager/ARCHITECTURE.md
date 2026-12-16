@@ -173,7 +173,9 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 [agentAssetUtils.ts](./utils/agentAssetUtils.ts) 提供资产路径的统一解析：
 
 - **目录映射**：窗口通过 `getAgentStorageSubdirectory(agentId, sub?)` 构造展示及兼容导入所需的相对子目录；普通资源访问提交 Agent 标识和相对路径，由后台 `AgentPrivateAssets` 校验并解析 `agent-manager/agents/{id}`。
-- **`agent-asset://{group}/{id}.{ext}`**：消息内容中的资产引用协议。`resolveAgentAssetUrlSync` 依赖 `initAgentAssetCache()` 预热的 appData 路径缓存做同步解析；匹配优先级为 group+id 精确 → group+文件名 → 仅 id → 仅文件名 → 同 group 内模糊匹配（Levenshtein 相似度，阈值 0.7）。
+- **`agent-asset://self/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
+- **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息正文按作者和条目回放，已删除的素材显示缺失占位。
+- **查询与收藏**：[角色库服务](../../backend/agents/asset-library.ts)提供 `query_assets` 与 `collect_asset`。角色在工具调用里启用「智能体私有资产」，另由用户选择自主收藏组和可选额度。收藏同时核对可读范围与后台记录的生图归属，按内容查重后追加私有副本。用户从聊天或画廊手动收图时自行选角色和分组。本机授权保存在 `assetCollection`，交换时只携带素材和分组。
 - **缺失占位**：无法解析的引用渲染为带文件名的紫黑棋盘占位卡片（`createMissingImagePlaceholder`），保留原始 URL 供排查。
 - **头像路径解析**：`resolveAgentAvatarPath` 将旧前缀 `appdata://llm-chat/agents/` 动态重定向到 `appdata://agent-manager/agents/`，嵌套 `assets/` 私有路径和纯文件名（疑似内置文件名）自动拼接智能体目录。
 

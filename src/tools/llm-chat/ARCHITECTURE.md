@@ -271,7 +271,7 @@ graph TD
 为了增强智能体的表现力和沉浸感，系统支持智能体携带专属的私有媒体资产。
 
 - **私有化存储**: 资产存储在智能体的专属目录下（`assets/`），确保数据的自包含性。
-- **引用协议 (`agent-asset://`)**: 自定义协议，格式为 `agent-asset://{group}/{id}.{ext}`，支持 HTML / Markdown 行内渲染。
+- **引用协议**：`agent-asset://self/{group}/{id}` 支持 HTML / Markdown 行内渲染。`metadata.assetBindings` 记录正文地址对应的作者和 `entryId`，分支、编辑历史和导出共用。旧消息按原地址查找。
 - **资产分组**: 支持自定义分组（如 `stickers`, `bgm`, `scenes`）。
 - **宏集成**: 通过 `{{assets}}` 宏向 LLM 注入可用资产列表及引用格式说明。
 

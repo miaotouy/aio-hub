@@ -19,7 +19,8 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 资产包含以下核心元数据：
 
-- **Handle (ID)**: 唯一标识符，用于协议引用。
+- **Handle (`id`)**：角色内唯一、可编辑的名称，用于协议引用。
+- **`entryId`**：条目身份，改名和换组时保持不变。
 - **Type**: 媒体类型（`image`, `audio`, `video`, `file`）。
 - **Group**: 逻辑分组（如 `stickers`, `bgm`）。
 - **Usage**: 渲染用途（`inline` 行内渲染，`background` 背景环境）。
@@ -28,12 +29,12 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 ### 3.1 协议格式
 
-推荐格式：`agent-asset://{group}/{id}.{ext}`
+推荐格式：`agent-asset://self/{group}/{id}`。例如 `agent-asset://self/setting/雨夜.v2`。`self` 指发言角色，未分组和失效分组统一归入 `default`。只在指定组里匹配完整名称，再尝试去掉已知媒体后缀。历史单段和两段引用沿用旧规则。
 
 ### 3.2 路径解析流程
 
 1.  **正则匹配**: 渲染器识别消息中的 `agent-asset://` 链接。
-2.  **资产检索**: 根据 `agentId` 和协议中的 `group`/`id` 查找对应的 `AgentAsset` 记录。
+2.  **资产检索**: 消息有 `metadata.assetBindings` 时用原作者和 `entryId` 找回条目。已绑定的条目删除后显示缺失占位。同名新图只供新引用使用。
 3.  **物理转换**: 窗口的 `resolveAgentAssetUrlSync` 匹配资产后，通过缓存的数据根目录拼出本地路径。
 4.  **安全渲染**: `convertAgentAssetToUrl` 通过平台 `convertFileSrc` 生成当前桌面宿主可显示的 URL。
 
@@ -44,7 +45,13 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 系统通过宏引擎将可用资产信息注入到 Agent 的 System Prompt 中：
 
 - **展开结果**: 向 LLM 描述资产的引用格式、类型及用途。
-- **引导**: LLM 会根据上下文，在合适的时候输出 `![ok](agent-asset://emojis/ok.png)` 或 `<audio src="agent-asset://bgm/sad.mp3" autoplay></audio>`。
+- **引导**: LLM 会根据上下文，在合适的时候输出 `![ok](agent-asset://self/emojis/ok)` 或 `<audio src="agent-asset://self/bgm/sad" autoplay></audio>`。
+
+### 4.2 换会话继续用自己生成的图片
+
+1. 在角色编辑器中打开资产管理器，创建 `handmade` 分组。在「自主收藏」选中该组并开启授权，按需填写条数或容量上限。在工具调用中启用「智能体私有资产」。
+2. 生图后让角色选中一张，调用 `collect_asset`，传入回执中的 `asset_id`、`group`、`name` 和可选 `description`。重复收藏同图会返回已有地址。用户也能从聊天图片或画廊的菜单手动收图。
+3. 新会话用 `query_assets` 指定 `group: "handmade"`，按名称或描述查找。直接使用结果中的 `ref`。角色收藏保存私有副本，原生成记录清理后仍可使用。
 
 ## 5. 渲染场景
 

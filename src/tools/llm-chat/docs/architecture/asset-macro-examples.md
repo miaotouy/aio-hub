@@ -4,35 +4,24 @@
 
 ## 1. 基础用法
 
-### 1.1 列出所有资产
+### 1.1 按组和类型列出名称
 
-在系统提示词中使用 `{{assets}}` 宏，让 LLM 了解 Agent 的所有可用资产：
+把 `{{assets}}` 放进角色预设。假设角色有一张标志图、一段音乐和一段视频，展开后会得到：
 
-```typescript
-const presetMessages: ChatMessageNode[] = [
-  {
-    id: "system-main",
-    role: "system",
-    content: `你是一位创意助手。
+```text
+引用示例：![logo](agent-asset://self/default/logo)
 
-## 可用资产
+[self/default · 图片]
+logo
 
-{{assets}}
+[self/bgm · 音频]
+calm
 
-请根据对话内容，选择合适的资产来丰富你的回复。`
-  }
-];
+[self/scenes · 视频]
+sunset
 ```
 
-**宏展开效果**：
-```
-Available Assets:
-Reference format: agent-asset://{group}/{id}.{ext}
-
-- [Image] agent-asset://default/logo.png: 应用 Logo
-- [Audio] agent-asset://bgm/calm.mp3: 平静的背景音乐
-- [Video] agent-asset://scenes/sunset.mp4: 日落场景视频
-```
+`{{assets::scenes::desc}}` 列出该组的名称和描述，`{{assets::::full}}` 展示所有常规组的完整地址。首个参数始终是组名，`{{assets::full}}` 选择名为 `full` 的组。自主收藏组默认只提示组名，可用 `{{assets::handmade}}` 或 `query_assets` 单独展开。查询结果含 `ref` 时直接使用。
 
 ### 1.2 按分组列出资产
 
@@ -119,7 +108,7 @@ const presetMessages: ChatMessageNode[] = [
 
 ## 使用指南
 1. 在回复中适当使用表情包来增强表达效果
-2. 使用 \`<img src="agent-asset://biaoqingbao/happy.png" />\` 格式引用表情包
+2. 使用 \`<img src="agent-asset://self/biaoqingbao/happy" />\` 格式引用表情包
 3. 可以结合 CSS 样式调整表情的大小和位置
 4. 语音片段用于特殊场合，如庆祝、感谢等`
   },
@@ -133,7 +122,7 @@ const presetMessages: ChatMessageNode[] = [
     role: "assistant",
     content: `今天心情超级好呢！刚刚录完一首新歌~ ٩(๑❛ᴗ❛๑)۶
 
-<img src="agent-asset://biaoqingbao/happy.png" style="width: 80px; display: inline-block; vertical-align: middle;" />
+<img src="agent-asset://self/biaoqingbao/happy" style="width: 80px; display: inline-block; vertical-align: middle;" />
 
 要听听看吗？`
   }
@@ -166,16 +155,16 @@ const presetMessages: ChatMessageNode[] = [
 ## 使用规范
 
 1. **表情包**: 在 NPC 对话时使用，增强角色表现力
-   \`<img src="agent-asset://reactions/npc_smile.png" style="width: 60px;" />\`
+   \`<img src="agent-asset://self/reactions/npc_smile" style="width: 60px;" />\`
 
 2. **场景背景**: 当场景切换时，使用 background 类型资产
-   \`<img src="agent-asset://scenes/forest.jpg" data-usage="background" />\`
+   \`<img src="agent-asset://self/scenes/forest" data-usage="background" />\`
 
 3. **背景音乐**: 配合场景氛围播放
-   \`<audio src="agent-asset://bgm/adventure.mp3" data-usage="background" />\`
+   \`<audio src="agent-asset://self/bgm/adventure" data-usage="background" />\`
 
 4. **音效**: 在特定事件发生时使用
-   \`<audio src="agent-asset://sfx/sword_clash.mp3" />\`
+   \`<audio src="agent-asset://self/sfx/sword_clash" />\`
 
 请根据剧情发展，适时使用这些资产来增强沉浸感。`
   }
@@ -203,9 +192,9 @@ const presetMessages: ChatMessageNode[] = [
 
 \`\`\`html
 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;">
-  <img src="agent-asset://inspiration/design_1.jpg" style="width: 100%; border-radius: 8px;" />
-  <img src="agent-asset://inspiration/design_2.jpg" style="width: 100%; border-radius: 8px;" />
-  <img src="agent-asset://inspiration/design_3.jpg" style="width: 100%; border-radius: 8px;" />
+  <img src="agent-asset://self/inspiration/design_1" style="width: 100%; border-radius: 8px;" />
+  <img src="agent-asset://self/inspiration/design_2" style="width: 100%; border-radius: 8px;" />
+  <img src="agent-asset://self/inspiration/design_3" style="width: 100%; border-radius: 8px;" />
 </div>
 \`\`\`
 
@@ -215,11 +204,11 @@ const presetMessages: ChatMessageNode[] = [
 <div style="display: flex; gap: 20px;">
   <div style="flex: 1;">
     <h4>方案 A</h4>
-    <img src="agent-asset://inspiration/option_a.jpg" style="width: 100%;" />
+    <img src="agent-asset://self/inspiration/option_a" style="width: 100%;" />
   </div>
   <div style="flex: 1;">
     <h4>方案 B</h4>
-    <img src="agent-asset://inspiration/option_b.jpg" style="width: 100%;" />
+    <img src="agent-asset://self/inspiration/option_b" style="width: 100%;" />
   </div>
 </div>
 \`\`\``
@@ -245,13 +234,13 @@ const presetMessages: ChatMessageNode[] = [
 ## 教学指南
 
 1. **发音示范**: 使用音频资产展示正确发音
-   \`<audio src="agent-asset://learning/pronunciation_1.mp3" controls />\`
+   \`<audio src="agent-asset://self/learning/pronunciation_1" controls />\`
 
 2. **词汇图片**: 使用图片资产展示词汇含义
-   \`<img src="agent-asset://learning/vocab_cat.jpg" style="width: 120px;" />\`
+   \`<img src="agent-asset://self/learning/vocab_cat" style="width: 120px;" />\`
 
 3. **场景视频**: 使用视频资产展示实际使用场景
-   \`<video src="agent-asset://learning/dialogue_1.mp4" controls style="width: 300px;" />\`
+   \`<video src="agent-asset://self/learning/dialogue_1" controls style="width: 300px;" />\`
 
 请根据学生的学习进度，选择合适的资源进行教学。`
   }
@@ -285,8 +274,8 @@ const presetMessages: ChatMessageNode[] = [
 
 \`\`\`html
 <!-- 根据情绪动态选择 -->
-<img src="agent-asset://emotions/happy_celebrate.png" style="width: 100px;" />
-<audio src="agent-asset://emotions/cheerful_bgm.mp3" data-usage="background" />
+<img src="agent-asset://self/emotions/happy_celebrate" style="width: 100px;" />
+<audio src="agent-asset://self/emotions/cheerful_bgm" data-usage="background" />
 \`\`\``
   }
 ];
@@ -324,15 +313,15 @@ const presetMessages: ChatMessageNode[] = [
 \`\`\`html
 <div style="position: relative; width: 400px; height: 300px;">
   <!-- 背景模板 -->
-  <img src="agent-asset://templates/social_media_1.png" style="width: 100%; height: 100%;" />
+  <img src="agent-asset://self/templates/social_media_1" style="width: 100%; height: 100%;" />
   
   <!-- 前景内容 -->
   <div style="position: absolute; top: 50px; left: 50px;">
-    <img src="agent-asset://visuals/product_shot.jpg" style="width: 200px; border-radius: 12px;" />
+    <img src="agent-asset://self/visuals/product_shot" style="width: 200px; border-radius: 12px;" />
   </div>
   
   <!-- 背景音乐 -->
-  <audio src="agent-asset://audio/upbeat_bgm.mp3" data-usage="background" />
+  <audio src="agent-asset://self/audio/upbeat_bgm" data-usage="background" />
 </div>
 \`\`\``
   }

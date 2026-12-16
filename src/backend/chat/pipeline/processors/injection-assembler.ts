@@ -575,6 +575,7 @@ export function createInjectionAssembler({
         providerType: profileInfo?.type || modelInfo?.provider,
         suppressTools,
       });
+      macroContext.assetList = {};
       const timeWindow =
         agentConfig.parameters?.contextCacheOptimization?.timeWindowMinutes;
       freezeDatetimeDisplay(macroContext, timeWindow);

@@ -528,8 +528,13 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     );
     // Late completion belongs to the original editor; the background receipt retains its result.
     if (props.agentId !== agentId) return false;
+    const base = extractBaseName(info.filename);
+    const handles = new Set(assets.value.map((asset) => asset.id));
+    let id = base;
+    for (let i = 1; handles.has(id); i++) id = `${base}-${i}`;
     const newAsset: AgentAsset = {
-      id: extractBaseName(info.filename),
+      entryId: crypto.randomUUID(),
+      id,
       path: info.path,
       filename: fileName,
       type: inferAssetType(info.mimeType),
@@ -718,8 +723,14 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     editingAsset: AgentAsset,
     editForm: { id: string; description: string; group: string }
   ) => {
-    const index = assets.value.findIndex(
-      (asset) => asset.path === editingAsset.path
+    if (!editForm.id.trim()) {
+      customMessage.warning("请输入资产 ID");
+      return false;
+    }
+    const index = assets.value.findIndex((asset) =>
+      editingAsset.entryId
+        ? asset.entryId === editingAsset.entryId
+        : asset.path === editingAsset.path
     );
     if (index < 0) {
       customMessage.warning("资产已被移除，请关闭编辑窗口");

@@ -79,6 +79,20 @@ export async function getAgentPrivateAssetPath(agentId: string, path: string) {
 }
 export const listAgentPrivateAssets = (agentId: string) =>
   query<AgentPrivateAssetInfo[]>("list", { agentId });
+export function collectAgentAsset(input: {
+  agentId: string;
+  assetId: string;
+  group: string;
+  name: string;
+  description?: string;
+}) {
+  const { agentId, assetId, group, name, description } = input;
+  return executeAgentTask<{ status: "created" | "existing"; ref: string }>(
+    AGENT_ASSET_TOOL,
+    "collect",
+    { agentId, assetId, group, name, ...(description ? { description } : {}) }
+  );
+}
 export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>
   executeAgentTask<AgentAssetRemoval>(AGENT_ASSET_TOOL, "remove", {
     agentId,

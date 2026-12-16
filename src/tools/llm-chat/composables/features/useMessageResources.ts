@@ -24,6 +24,7 @@ type MessageOwner = {
   sessionDetail: ChatSessionDetail | null;
 };
 export interface MessageFile {
+  assetId?: string;
   path: string;
   name: string;
   size: number;
@@ -96,6 +97,7 @@ async function resolveMessageFile(
     if (!asset || asset.path !== relative) throw Error("附件已移除");
     const base = await assetManagerEngine.getAssetBasePath();
     return {
+      assetId: asset.id,
       path: `${base.replace(/[\\/]+$/, "")}/${relative}`,
       name: asset.name.split(/[\\/]/).pop()!,
       size: asset.size,
@@ -129,6 +131,7 @@ export async function saveMessageFile(file: MessageFile) {
 
 export function useMessageResources(props: MessageOwner) {
   const preview = shallowRef<MessageFile>();
+  const collectingId = shallowRef("");
   const viewer = useImageViewer();
   let request = 0;
   onScopeDispose(() => {
@@ -139,6 +142,7 @@ export function useMessageResources(props: MessageOwner) {
     () => {
       request++;
       preview.value = undefined;
+      collectingId.value = "";
     }
   );
   const resolve = (source: string) =>
@@ -157,6 +161,7 @@ export function useMessageResources(props: MessageOwner) {
         const file = await resolve(source);
         if (current !== request) return;
         if (/\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i.test(file.path)) {
+          const { assetId } = file;
           viewer.show(toLocalAssetUrl(file.path), 0, {
             title: () => file.name,
             className: "chat-resource-viewer",
@@ -170,6 +175,12 @@ export function useMessageResources(props: MessageOwner) {
                 }
               },
               saveImage: () => saveMessageFile(file),
+              ...(assetId && {
+                collectImage: () => {
+                  viewer.hide();
+                  collectingId.value = assetId;
+                },
+              }),
             },
             ready() {
               const root = document.querySelector(
@@ -178,6 +189,7 @@ export function useMessageResources(props: MessageOwner) {
               for (const [action, label] of [
                 ["copy", "复制"],
                 ["save", "另存为"],
+                ["collect", "收进角色库"],
               ]) {
                 const button = root?.querySelector(`.viewer-${action}-image`);
                 if (button) button.textContent = label;
@@ -196,5 +208,5 @@ export function useMessageResources(props: MessageOwner) {
       }
     },
   };
-  return { resources, preview };
+  return { resources, preview, collectingId };
 }

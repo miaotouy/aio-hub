@@ -57,9 +57,8 @@
     <div class="preview-content" :aria-busy="loading">
       <RichTextRenderer
         v-if="format === 'markdown' && viewMode === 'preview'"
-        :content="content"
+        :content="previewMarkdown"
         v-bind="rendererSettingsProps"
-        :resolve-asset="resolveAsset"
         class="markdown-preview"
       />
       <RichCodeEditor
@@ -81,6 +80,12 @@ import { useClipboard } from "@vueuse/core";
 import { customMessage } from "@/utils/customMessage";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
+import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import {
+  buildAgentAssetUrlSync,
+  processMessageAssetsSync,
+} from "../../utils/agentAssetUtils";
+import { resolveExportedAssets } from "@/shared/agents/asset-bindings";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 
@@ -89,10 +94,20 @@ interface Props {
   loading?: boolean;
   error?: string;
   format: "markdown" | "text" | "json" | "backup" | "raw";
-  resolveAsset?: (content: string) => string;
 }
 
 const props = defineProps<Props>();
+const agents = useAgentStore();
+// Only the renderer receives local URLs. Source view, clipboard and saved bytes stay identical.
+const previewMarkdown = computed(() =>
+  processMessageAssetsSync(
+    resolveExportedAssets(props.content, (id, entryId) => {
+      const agent = agents.getAgentById(id);
+      const asset = agent?.assets?.find((item) => item.entryId === entryId);
+      return agent && asset ? buildAgentAssetUrlSync(asset, agent) : null;
+    })
+  )
+);
 const emit = defineEmits<{ (event: "retry"): void }>();
 const { settings } = useChatSettings();
 const rendererSettingsProps = computed(() =>

@@ -21,33 +21,90 @@ import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
+  type MacroDefinition,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
+import type { AgentAsset, AssetType } from "../../../../shared/agents/types";
+import type { MacroContext } from "../../../../shared/chat/macros/context";
+import {
+  buildAgentAssetRef,
+  effectiveAssetGroup,
+  encodeAssetSegment,
+} from "../../../../shared/agents/asset-refs";
 
-/**
- * 注册资产宏
- */
+const typeLabels: Record<AssetType, string> = {
+  image: "图片",
+  audio: "音频",
+  video: "视频",
+  file: "文件",
+};
+
+function compactNames(items: AgentAsset[]) {
+  const names = items.map((asset) => encodeAssetSegment(asset.id));
+  const lines: string[] = [];
+  for (let i = 0; i < names.length; i += 16) {
+    const row = names.slice(i, i + 16);
+    lines.push(
+      row.some((name) => /[、，,]/.test(name))
+        ? JSON.stringify(row)
+        : row.join("、")
+    );
+  }
+  return lines.join("\n");
+}
+
+function listAssets(
+  context: MacroContext,
+  [filter, format]: string[] = []
+): string {
+  const { agent } = context;
+  const empty = "No assets available for this agent.";
+  if (!agent) return empty;
+  const collection = agent.assetCollection;
+  const queryGroup =
+    !filter &&
+    collection?.enabled &&
+    agent.assetGroups?.some((g) => g.id === collection.group)
+      ? collection.group
+      : undefined;
+  const sections = new Map<string, AgentAsset[]>();
+  for (const asset of agent.assets ?? []) {
+    if (!asset.id || !asset.path) continue;
+    const group = effectiveAssetGroup(asset, agent);
+    if ((filter && filter !== group) || group === queryGroup) continue;
+    const header = `[self/${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
+    const section = sections.get(header) ?? [];
+    section.push(asset);
+    sections.set(header, section);
+  }
+  const lines: string[] = [];
+  const first = sections.values().next().value?.[0];
+  if (first && format !== "full" && !context.assetList?.exampleShown) {
+    const link = `[${encodeAssetSegment(first.id)}](${buildAgentAssetRef(first, agent)})`;
+    lines.push(`引用示例：${first.type === "image" ? "!" : ""}${link}`);
+    if (context.assetList) context.assetList.exampleShown = true;
+  }
+  for (const [header, items] of sections) {
+    const body =
+      format === "desc" || format === "full"
+        ? items
+            .map((asset) => {
+              const name =
+                format === "full"
+                  ? buildAgentAssetRef(asset, agent)
+                  : encodeAssetSegment(asset.id);
+              return `- ${name}${asset.description ? `：${asset.description}` : ""}`;
+            })
+            .join("\n")
+        : compactNames(items);
+    lines.push(`${header}\n${body}`);
+  }
+  if (queryGroup) lines.push(`可查询：self/${encodeAssetSegment(queryGroup)}`);
+  return (
+    lines.join("\n\n") || (filter ? `No assets in group "${filter}".` : empty)
+  );
+}
+
 export function registerAssetMacros(registry: MacroRegistry): void {
-  // 辅助函数：获取文件后缀
-  const getFileExtension = (filename: string): string => {
-    const lastDot = filename.lastIndexOf(".");
-    if (lastDot === -1 || lastDot === filename.length - 1) return "";
-    return filename.substring(lastDot + 1).toLowerCase();
-  };
-
-  // 辅助函数：生成完整的资产引用路径
-  const buildAssetRef = (asset: {
-    group?: string;
-    id: string;
-    filename: string;
-  }): string => {
-    const group = asset.group || "default";
-    const ext = getFileExtension(asset.filename);
-    return ext
-      ? `agent-asset://${group}/${asset.id}.${ext}`
-      : `agent-asset://${group}/${asset.id}`;
-  };
-
   const assetMacros: MacroDefinition[] = [
     {
       name: "asset_image",
@@ -60,21 +117,20 @@ export function registerAssetMacros(registry: MacroRegistry): void {
       priority: 100,
       supported: true,
       contextFree: false,
-      execute: (context, args) => {
-        // Adopting greetings from a template keeps the existing role's own assets.
+      execute: ({ agent }, args) => {
         const [group, id] = args ?? [];
-        const image = context.agent?.assets?.find(
-          (a) =>
-            a.type === "image" &&
-            (a.group || "default") === group &&
-            a.id === id
+        if (!agent || !group || !id) return "";
+        // 保留只带原组名、未附分组定义的旧开场白。新引用使用有效组。
+        const image = agent.assets?.find(
+          (asset) =>
+            asset.type === "image" &&
+            asset.id === id &&
+            asset.path &&
+            (effectiveAssetGroup(asset, agent) === group ||
+              asset.group === group)
         );
         if (!image) return "";
-        const src = buildAssetRef({
-          group: encodeURIComponent(group),
-          id: encodeURIComponent(id),
-          filename: encodeURIComponent(image.filename),
-        });
+        const src = buildAgentAssetRef(image, agent);
         const alt = (image.description || id)
           .replace(/&/g, "&amp;")
           .replace(/"/g, "&quot;")
@@ -88,65 +144,16 @@ export function registerAssetMacros(registry: MacroRegistry): void {
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
       description:
-        "列出当前智能体可用的资产。可选参数：分组ID，只列出该分组下的资产",
+        "按分组和类型列出角色素材。第一参数选分组，第二参数选 compact（名称）、desc（描述）或 full（完整地址）。",
       example: "{{assets}}",
       acceptsArgs: true,
+      argsOptional: true,
+      perOccurrence: true,
       priority: 100,
       supported: true,
       contextFree: false,
-      execute: (context, args) => {
-        const allAssets = context.agent?.assets;
-        if (!allAssets || allAssets.length === 0) {
-          return "No assets available for this agent.";
-        }
-
-        // 如果指定了分组参数，则过滤
-        const groupFilter = args?.[0];
-        let assets = allAssets;
-
-        if (groupFilter) {
-          if (groupFilter === "default") {
-            // 未分组：group 为空、为 'default'、或引用了不存在的分组
-            const definedGroupIds = new Set(
-              context.agent?.assetGroups?.map((g) => g.id) || []
-            );
-            assets = allAssets.filter(
-              (a) =>
-                !a.group ||
-                a.group === "default" ||
-                !definedGroupIds.has(a.group)
-            );
-          } else {
-            assets = allAssets.filter((a) => a.group === groupFilter);
-          }
-        }
-
-        if (assets.length === 0) {
-          return groupFilter
-            ? `No assets in group "${groupFilter}".`
-            : "No assets available for this agent.";
-        }
-
-        let output = groupFilter
-          ? `Assets in group "${groupFilter}":\n`
-          : "Available Assets:\n";
-        output += "Reference format: agent-asset://{group}/{id}.{ext}\n\n";
-
-        assets.forEach((asset) => {
-          const typeLabel =
-            asset.type.charAt(0).toUpperCase() + asset.type.slice(1);
-          const ref = buildAssetRef(asset);
-          output += `- [${typeLabel}] ${ref}`;
-          if (asset.description) {
-            output += `: ${asset.description}`;
-          }
-          output += "\n";
-        });
-
-        return output.trim();
-      },
+      execute: listAssets,
     },
   ];
-
   registry.registerMany(assetMacros);
 }

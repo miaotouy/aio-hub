@@ -15,10 +15,22 @@ import { formatFencedText } from "./fenced-text";
 import { formatVirtualAttachments } from "./virtual-attachments";
 import type { VirtualTextAttachment } from "./types/virtual-attachment";
 import type { ChatMessageNode } from "./types/message";
-import type { SessionReadingOptions } from "./session-reading";
+import type {
+  SessionReadingOptions,
+  SessionReadingPorts,
+} from "./session-reading";
 
 /** Convert message content before export scaffolding and attachment descriptions are added. */
 export function readingMessageContent(
+  message: Pick<ChatMessageNode, "content" | "metadata">,
+  options: SessionReadingOptions,
+  resolveAssets?: SessionReadingPorts["resolveAssets"]
+): string {
+  const content = formatReadingContent(message, options);
+  return resolveAssets?.(content, message.metadata) ?? content;
+}
+
+function formatReadingContent(
   message: Pick<ChatMessageNode, "content" | "metadata">,
   options: SessionReadingOptions
 ): string {

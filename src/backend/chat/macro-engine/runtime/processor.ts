@@ -247,6 +247,8 @@ export function createMacroProcessorClass({
         skippedCount,
       });
 
+      // 批量预览的各段共用一次示例，保留调用方上下文供下一次独立展开。
+      context = { ...context, assetList: context.assetList ?? {} };
       // 并行处理所有文本（静默模式）
       const results = await Promise.all(
         texts.map((text) =>
@@ -299,6 +301,8 @@ export function createMacroProcessorClass({
 
       // 创建替换映射表，用于批量替换
       const replacements = new Map<string, string>();
+      const occurrences = new Map<number, string>();
+      const assetList = context.assetList ?? {};
       const executedMacros: Array<{
         name: string;
         args?: string[];
@@ -331,13 +335,16 @@ export function createMacroProcessorClass({
         }
 
         // 如果这个宏已经处理过（相同的宏文本），跳过
-        if (replacements.has(fullMatch)) {
+        if (!macroDef.perOccurrence && replacements.has(fullMatch)) {
           continue;
         }
 
         try {
           // 执行宏
-          let result = await macroDef.execute(context, args);
+          let result = await macroDef.execute(
+            macroDef.perOccurrence ? { ...context, assetList } : context,
+            args
+          );
           context.signal?.throwIfAborted();
 
           // 应用值转换器
@@ -345,7 +352,8 @@ export function createMacroProcessorClass({
             result = valueTransformer(result);
           }
 
-          replacements.set(fullMatch, result);
+          if (macroDef.perOccurrence) occurrences.set(match.index, result);
+          else replacements.set(fullMatch, result);
           count++;
 
           executedMacros.push({
@@ -387,7 +395,13 @@ export function createMacroProcessorClass({
         }
       }
 
-      // 一次性替换所有宏（使用正则全局替换确保替换所有出现）
+      // 此时偏移量仍对应原文，先按位置替换，再复用其余宏的缓存结果。
+      if (occurrences.size) {
+        output = output.replace(
+          MacroProcessor.getMacroPattern(),
+          (match, _, offset) => occurrences.get(offset) ?? match
+        );
+      }
       for (const [macro, result] of replacements) {
         // 转义特殊字符，因为宏中包含 {{}}
         const escapedMacro = macro.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -399,7 +413,8 @@ export function createMacroProcessorClass({
 
       if (onExecution) {
         for (const match of matches) {
-          const replacement = replacements.get(match[0]);
+          const replacement =
+            occurrences.get(match.index) ?? replacements.get(match[0]);
           if (replacement !== undefined) {
             const { name, args } = this.parseMacro(match[1]);
             try {

@@ -18,6 +18,7 @@
  */
 
 import { getMessageText, textMessageParts } from "../chat/content";
+import { ensureAgentAssetEntryIds } from "./asset-refs";
 import { migrateAgentSchema } from "./agent-schema";
 import type { ChatAgent, RecallPresetId } from "./types";
 import {
@@ -178,6 +179,8 @@ export function createAgentMigrator(
    */
   function migrateAgent(agent: ChatAgent): boolean {
     let hasChanges = migrateAgentSchema(agent);
+    // 先按原路径计算身份。仅补齐条目 ID 时无需触发迁移写盘。
+    if (agent.id) ensureAgentAssetEntryIds(agent);
     if (migrateCoreDetails(agent)) hasChanges = true;
 
     // 1. 迁移旧版 custom 参数格式

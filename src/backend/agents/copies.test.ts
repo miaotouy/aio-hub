@@ -185,6 +185,8 @@ it("copies the complete private tree, rebinds explicit own references and saves 
   );
   expect(copy.avatarHistory![1]).toBe(copy.avatarHistory![0]);
   expect(copy.avatarHistory![2]).toBe(original.avatarHistory![2]);
+  expect(copy.assets![0].entryId).toBeTruthy();
+  expect(copy.assets![0].entryId).not.toBe(original.assets![0].entryId);
   expect(copy.assets![1].path).toBe("unlisted.txt");
   expect(copy.assetGroups![0].icon).toContain("/" + copy.id + "/");
   expect(copy.assets![0]).toMatchObject({

@@ -1,6 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy); SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { defineAsyncComponent, ref, watch } from "vue";
 import { ImageOff } from "lucide-vue-next";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
@@ -16,10 +16,15 @@ const props = defineProps<{
   media: LocalMediaReference[];
   compact?: boolean;
 }>();
+const CollectAssetDialog = defineAsyncComponent(
+  () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
+);
+const collectingId = ref("");
 const { show } = useImageViewer();
 const entries = ref<
   Array<{
     image: LocalMediaReference;
+    assetId?: string;
     thumbnail?: string;
     original?: string;
     unavailable?: boolean;
@@ -40,10 +45,14 @@ watch(
       void (async () => {
         let original: string;
         let thumbnail: string | undefined;
+        let assetId: string | undefined;
         if (image.vcpLocal) {
           const url = new URL(
             toLocalAssetUrl(
-              await vcpRuntimeClient.resolveToolMedia(image.path, image.vcpLocal)
+              await vcpRuntimeClient.resolveToolMedia(
+                image.path,
+                image.vcpLocal
+              )
             )
           );
           // VCP can overwrite an output at the same path between card openings.
@@ -58,13 +67,14 @@ watch(
         } else {
           const asset = await assetManagerEngine.getAssetById(image.id);
           if (asset?.type !== image.type) return { image, unavailable: true };
+          assetId = asset.id;
           original = await assetManagerEngine.getAssetUrl(asset);
           if (image.type === "image")
             thumbnail = await assetManagerEngine.getAssetUrl(asset, true);
         }
         if (!original || !current) return { image, unavailable: true };
         if (image.type === "image")
-          return { image, original, thumbnail: thumbnail || original };
+          return { image, assetId, original, thumbnail: thumbnail || original };
         const lease = await resolveMediaSource(original);
         if (current) releases.push(lease.release);
         else await lease.release();
@@ -112,22 +122,41 @@ function onImageError(index: number) {
       :key="`${entry.image.id}:${index}`"
       class="tool-image-item"
     >
-      <button
+      <el-dropdown
         v-if="
           entry.image.type === 'image' && entry.thumbnail && !entry.unavailable
         "
-        type="button"
-        class="tool-image-preview"
-        :aria-label="`查看原图：${entry.image.name}`"
-        @click="preview(index)"
+        trigger="contextmenu"
+        :persistent="false"
+        class="tool-image-menu"
       >
-        <img
-          :src="entry.thumbnail"
-          :alt="entry.image.name"
-          loading="lazy"
-          @error="onImageError(index)"
-        />
-      </button>
+        <button
+          type="button"
+          class="tool-image-preview"
+          :aria-label="`查看原图：${entry.image.name}`"
+          @click="preview(index)"
+        >
+          <img
+            :src="entry.thumbnail"
+            :alt="entry.image.name"
+            loading="lazy"
+            @error="onImageError(index)"
+          />
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item @click="preview(index)"
+              >查看原图</el-dropdown-item
+            >
+            <el-dropdown-item
+              v-if="entry.assetId"
+              @click="collectingId = entry.assetId ?? ''"
+            >
+              收进角色库
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <video
         v-else-if="
           entry.image.type === 'video' && entry.original && !entry.unavailable
@@ -166,6 +195,12 @@ function onImageError(index: number) {
         }}</span>
       </div>
     </div>
+    <CollectAssetDialog
+      v-if="collectingId"
+      :model-value="true"
+      :asset-id="collectingId"
+      @update:model-value="collectingId = ''"
+    />
   </div>
 </template>
 
@@ -186,6 +221,10 @@ function onImageError(index: number) {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: var(--el-fill-color-light);
+}
+.tool-image-menu {
+  display: block;
+  width: 100%;
 }
 .tool-image-preview {
   display: block;

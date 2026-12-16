@@ -18,6 +18,7 @@ import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
+import { createAgentAssetTool } from "./agents/asset-library";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
 import { AgentPresetAssets } from "./agents/preset-assets";
@@ -92,7 +93,10 @@ import {
 } from "./tools/knowledge";
 import { AsyncOperationOwner } from "../utils/asyncOperationOwner";
 import { createBackendMacroScope } from "./chat/macros";
-import type { ToolAgentReference, ToolArguments } from "../shared/runtime/tools";
+import type {
+  ToolAgentReference,
+  ToolArguments,
+} from "../shared/runtime/tools";
 import { BackendToolDiscovery } from "./tools/discovery";
 import { QuickActionRepository } from "./quick-actions/repository";
 import {
@@ -422,7 +426,9 @@ export class BackendServices {
       root,
       async () => (await this.fileSettings.read()).config
     ));
-    const sessions = (this.sessions = new SessionRepository(root));
+    const sessions = (this.sessions = new SessionRepository(root, (id) =>
+      this.agents.get(id)
+    ));
     const quickActions = (this.quickActions = new QuickActionRepository(
       root,
       publishQuickActionsChanged
@@ -526,7 +532,8 @@ export class BackendServices {
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
-      loadFilePolicy: loadPolicy ?? (async () => (await this.fileSettings.read()).config),
+      loadFilePolicy:
+        loadPolicy ?? (async () => (await this.fileSettings.read()).config),
       importToolAsset: options.importVcpToolAsset,
       appVersion: options.appVersion,
       appMode: options.appMode,
@@ -756,7 +763,9 @@ export class BackendServices {
             return branchExportPorts.readAttachments(command, signal);
           },
         }).tool(),
-        new SessionExports(root, sessions, readExportProfiles).tool(),
+        new SessionExports(root, sessions, readExportProfiles, (id) =>
+          this.agents.get(id)
+        ).tool(),
         chatOutputs.tool(),
         new SessionTransfers(
           root,
@@ -800,7 +809,11 @@ export class BackendServices {
           })
         ).tool(),
         assetDescriptions.tool(),
-        privateAssets.tool(),
+        createAgentAssetTool({
+          agents,
+          assets: privateAssets,
+          readImage: mediaAgent?.readReferenceImage,
+        }),
         createAgentManagementTool({
           splitSheet: nativeRuntimeRoot
             ? (bytes, request, signal) =>

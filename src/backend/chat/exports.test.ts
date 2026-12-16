@@ -680,3 +680,69 @@ it("exports through a user-selected directory junction", async () => {
     (await preview(await options())).content
   );
 });
+
+it("exports identical self links by speaker and pinned entry, even when author labels are disabled", async () => {
+  const ref = "agent-asset://self/setting/标准立绘";
+  const doc = document();
+  const author = (id: string) => ({
+    id,
+    name: id,
+    assetGroups: [{ id: "setting" }],
+    assets: [
+      {
+        id: "标准立绘",
+        entryId: `${id}-original`,
+        path: "assets/p.png",
+        filename: "p.png",
+        group: "setting",
+        type: "image" as const,
+      },
+    ],
+  });
+  const first = author("first"),
+    second = author("second");
+  vi.spyOn(runtime.backend!.agents, "get").mockImplementation(
+    async (id) =>
+      (id === first.id
+        ? first
+        : second) as import("../../shared/agents/types").ChatAgent
+  );
+  doc.nodes.user = {
+    ...doc.nodes.user,
+    role: "assistant",
+    metadata: { agentId: first.id },
+    content: textMessageParts(`![甲](${ref})`),
+  };
+  doc.nodes.assistant = {
+    ...doc.nodes.assistant,
+    metadata: { agentId: second.id },
+    content: textMessageParts(`<img src="${ref}">`),
+  };
+  await saveDocument(doc);
+  first.assets.push({ ...first.assets[0], entryId: "replacement" });
+  first.assets[0].id = "原图";
+  const input = await branchOptions();
+  input.options.includeAgentInfo = false;
+  const branch = await branchPreview(input);
+  for (const result of [branch, await preview(await options())]) {
+    expect(result.content).toContain(
+      "![甲](agent-asset-entry://first/first-original)"
+    );
+    expect(result.content).toContain(
+      '<img src="agent-asset-entry://second/second-original">'
+    );
+  }
+  const json = JSON.parse(
+    (await branchPreview(await branchOptions("json"))).content
+  );
+  expect(
+    json.messages.map(
+      (m: { assetBindings: Record<string, { entryId: string }> }) =>
+        m.assetBindings[ref].entryId
+    )
+  ).toEqual(["first-original", "second-original"]);
+  const args = branchArgs(branch);
+  const receipt = await branchSubmit(args);
+  expect((await client().waitForTask(receipt.id)).status).toBe("completed");
+  expect(await fs.readFile(args.destination, "utf8")).toBe(branch.content);
+});

@@ -265,6 +265,69 @@ describe("agent configuration draft persistence", () => {
     ).toBe("1.2");
     wrapper.unmount();
   });
+  it("refreshes successive collections without losing local edits or quotas", async () => {
+    const original: ChatAgent = {
+      ...agent("agent-a", 0.4),
+      assetGroups: [{ id: "made", displayName: "手作" }],
+      assetCollection: { enabled: true, group: "made", maxCount: 6 },
+    };
+    mocks.agents.set(original.id, original);
+    const wrapper = openDialog();
+    await flushPromises();
+    const form = wrapper
+      .getComponent({ name: "AgentEditor" })
+      .props("modelValue") as AgentEditData;
+    await wrapper.get("[data-field=name]").setValue("草稿");
+    form.assetCollection!.maxBytes = 524288;
+    expect(original.assetCollection?.maxBytes).toBeUndefined();
+    const assets: NonNullable<ChatAgent["assets"]> = [];
+    for (const id of ["one", "two"]) {
+      assets.push({ id, type: "image", group: "made", filename: id, path: id });
+      mocks.agents.set(original.id, {
+        ...original,
+        assets: [...assets],
+        repositoryRevision: 3 + assets.length,
+      });
+      await flushPromises();
+      expect(form.assets).toEqual(assets);
+    }
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      name: "草稿",
+      repositoryRevision: 5,
+      assets,
+      assetCollection: {
+        enabled: true,
+        group: "made",
+        maxCount: 6,
+        maxBytes: 524288,
+      },
+    });
+    wrapper.unmount();
+  });
+
+  it("revokes collection when a removed group is recreated with its old name", async () => {
+    const group = { id: "made", displayName: "手作" };
+    mocks.agents.set("agent-a", {
+      ...agent("agent-a", 0.4),
+      assetGroups: [group],
+      assetCollection: { enabled: true, group: group.id },
+    });
+    const wrapper = openDialog();
+    await flushPromises();
+    const form = wrapper
+      .getComponent({ name: "AgentEditor" })
+      .props("modelValue") as AgentEditData;
+    form.assetGroups = [];
+    await flushPromises();
+    form.assetGroups = [group];
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0].assetCollection?.enabled).toBeFalsy();
+    wrapper.unmount();
+  });
+
   it("merges a local name with a model parameter saved by another window", async () => {
     const wrapper = openDialog();
     await flushPromises();

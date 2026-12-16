@@ -19,6 +19,7 @@ import {
   filterSessionExportReasoning,
   getBranchExportPath,
 } from "./export-content";
+import { messageAssetPattern } from "../agents/asset-bindings";
 import { portableSessionPart } from "./content";
 import { cloneVirtualAttachments } from "./virtual-attachments";
 import { materializePresetMessage } from "./preset-content";
@@ -115,6 +116,42 @@ export function createBranchReader(ports: BranchReadingPorts) {
     };
   };
 
+  function resolveProcessedAssets(
+    text: string,
+    msg: ProcessableMessage,
+    detail: ChatSessionDetail
+  ) {
+    const resolve = ports.resolveAssets;
+    if (!resolve || !text.includes("agent-asset://")) return text;
+    const metadata = (part: ProcessableMessage) =>
+      part.sourceType === "session_history" && typeof part.sourceId === "string"
+        ? detail.nodes[part.sourceId]?.metadata
+        : undefined;
+    if (!msg._mergedSources?.length) return resolve(text, metadata(msg));
+    // Consecutive replies can share one payload and repeat the exact same self ref.
+    // Use the original speakers only if all occurrences still line up after rewriting.
+    const originals: Array<{ ref: string; source: ProcessableMessage }> = [];
+    function visit(part: ProcessableMessage): void {
+      if (part._mergedSources?.length)
+        return part._mergedSources.forEach(visit);
+      for (const ref of formatProcessedContent(part.content).match(
+        messageAssetPattern
+      ) ?? [])
+        originals.push({ ref, source: part });
+    }
+    visit(msg);
+    const refs = text.match(messageAssetPattern) ?? [];
+    if (
+      refs.length !== originals.length ||
+      refs.some((ref, i) => ref !== originals[i].ref)
+    )
+      return text;
+    let i = 0;
+    return text.replace(messageAssetPattern, (ref) =>
+      resolve(ref, metadata(originals[i++].source))
+    );
+  }
+
   const exportBranchAsMarkdown = async (
     index: ChatSessionIndex,
     detail: ChatSessionDetail,
@@ -206,7 +243,13 @@ export function createBranchReader(ports: BranchReadingPorts) {
             type: "reasoning",
             text: exported.reasoningContent,
           });
-        lines.push(readingMessageContent({ content: parts }, options));
+        lines.push(
+          resolveProcessedAssets(
+            readingMessageContent({ content: parts }, options),
+            msg,
+            detail
+          )
+        );
         lines.push("");
         lines.push(separator);
         lines.push("");
@@ -290,7 +333,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(heading(`系统提示${nameStr}`, 3));
             lines.push("");
             lines.push(
-              readingMessageContent(node, options) +
+              readingMessageContent(node, options, ports.resolveAssets) +
                 readingVirtualAttachments(node.virtualAttachments, options)
             );
             lines.push("");
@@ -304,7 +347,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(heading(`${role}${nameStr}`, 3));
             lines.push("");
             lines.push(
-              readingMessageContent(node, options) +
+              readingMessageContent(node, options, ports.resolveAssets) +
                 readingVirtualAttachments(node.virtualAttachments, options)
             );
             lines.push("");
@@ -425,7 +468,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
       // 消息内容
       let messageContent =
-        readingMessageContent(node, options) +
+        readingMessageContent(node, options, ports.resolveAssets) +
         readingVirtualAttachments(node.virtualAttachments, options);
       // 解析附件并替换占位符/追加内容
       if (
@@ -573,6 +616,14 @@ export function createBranchReader(ports: BranchReadingPorts) {
           ...processedContent(msg, options.includeReasoning),
           sourceType: msg.sourceType,
           sourceId: msg.sourceId,
+          ...(msg.sourceType === "session_history" &&
+          typeof msg.sourceId === "string" &&
+          detail.nodes[msg.sourceId]?.metadata?.assetBindings
+            ? {
+                assetBindings:
+                  detail.nodes[msg.sourceId].metadata?.assetBindings,
+              }
+            : {}),
         })),
       };
     }
@@ -663,6 +714,9 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : node.content,
         timestamp: node.timestamp,
         isEnabled: node.isEnabled,
+        ...(node.metadata?.assetBindings
+          ? { assetBindings: node.metadata.assetBindings }
+          : {}),
       };
 
       // 用户信息

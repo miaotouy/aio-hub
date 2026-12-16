@@ -15,7 +15,11 @@
 -->
 
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount } from "vue";
+import {
+  buildAgentAssetRef,
+  effectiveAssetGroup,
+} from "@/shared/agents/asset-refs";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { MagicStick } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -61,7 +65,7 @@ watch(
       form.value = {
         id: asset.id,
         description: asset.description || "",
-        group: asset.group || "default",
+        group: effectiveAssetGroup(asset, { assetGroups: props.sortedGroups }),
       };
     }
   },
@@ -107,11 +111,12 @@ const generate = async () => {
     }
   }
 };
-const getFileExtension = (filename: string): string => {
-  const lastDot = filename.lastIndexOf(".");
-  if (lastDot === -1 || lastDot === filename.length - 1) return "";
-  return filename.substring(lastDot + 1).toLowerCase();
-};
+const previewRef = computed(() =>
+  buildAgentAssetRef(
+    { id: form.value.id || "ID", group: form.value.group },
+    { assetGroups: props.sortedGroups }
+  )
+);
 
 const handleSave = () => {
   emit("save", { ...form.value });
@@ -130,13 +135,7 @@ const handleSave = () => {
         <el-input v-model="form.id" placeholder="唯一标识符，用于引用" />
         <div class="form-tip">
           在对话中使用
-          <code
-            >agent-asset://{{ form.group || "default" }}/{{
-              form.id || "ID"
-            }}.{{
-              asset ? getFileExtension(asset.filename) || "ext" : "ext"
-            }}</code
-          >
+          <code>{{ previewRef }}</code>
           引用此资产
         </div>
       </el-form-item>

@@ -33,9 +33,10 @@ import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { executionNodes } from "./execution-nodes";
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ToolMediaScope } from "../tools/types";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { VcpImageResultProjection } from "../vcp/tools";
-import { agentImageUnavailable } from "./image-references";
+import { agentImageUnavailable, generatedImageIds } from "./image-references";
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { chatMediaTokenOptions } from "./media-input";
 import { fail, sessionIndex } from "./document";
@@ -96,7 +97,7 @@ export class ChatSingleNodeRuntime {
     let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
     const requestContext = new AsyncLocalStorage<{
       nodeId: string;
-      referenceMediaAssetIds: readonly string[];
+      mediaScope: ToolMediaScope;
       projectImageResult: VcpImageResultProjection;
     }>();
     let executing = false,
@@ -183,8 +184,7 @@ export class ChatSingleNodeRuntime {
                   sessionId: owner.receipt.sessionId,
                   generationId: owner.receipt.id,
                 },
-                referenceMediaAssetIds:
-                  requestContext.getStore()?.referenceMediaAssetIds,
+                ...requestContext.getStore()?.mediaScope,
                 recentUserMessage: recentUserIntent(
                   executionNodes.getNodePath(
                     owner.session,
@@ -468,7 +468,7 @@ export class ChatSingleNodeRuntime {
               }
               if (updated) await owner.persistSession(owner.session);
             },
-            sendRequest: async (request, referenceMediaAssetIds) => {
+            sendRequest: async (request, mediaScope) => {
               const model = await waitForOwnerOperation(getModels, signal);
               if (compressionContext && pipeline.profile.type !== "virtual")
                 pipeline.rememberCompressionContext?.(
@@ -478,11 +478,13 @@ export class ChatSingleNodeRuntime {
               const projectImageResult: VcpImageResultProjection = async (
                 value,
                 callbackSignal,
-                readText
+                readText,
+                method
               ) => {
                 const result = value as
                   | {
                       localMedia?: LocalMediaReference[];
+                      success?: boolean;
                       question?: string;
                       task_id?: string;
                     }
@@ -491,7 +493,11 @@ export class ChatSingleNodeRuntime {
                   result?.localMedia?.filter((item) => item.assetPath) ?? [];
                 const assetIds = media.map((item) => item.id);
                 // A generation owns its gallery. Inspection reuses the existing asset.
-                if (result?.task_id)
+                const generated =
+                  method.startsWith("generate_") &&
+                  result?.task_id &&
+                  result.success === true;
+                if (generated)
                   for (const item of media) vcpMedia.set(item.id, item);
                 const images = media.filter((item) => item.agentImageResult);
                 if (!images.length) return { value, assetIds };
@@ -559,6 +565,10 @@ export class ChatSingleNodeRuntime {
                 }
                 return {
                   assetIds,
+                  collectibleMediaAssetIds:
+                    generated && method === "generate_image"
+                      ? generatedImageIds(images, binding.agentId)
+                      : [],
                   value: notes.length
                     ? {
                         ...result,
@@ -669,7 +679,7 @@ export class ChatSingleNodeRuntime {
                 return await requestContext.run(
                   {
                     nodeId: params.assistantNode.id,
-                    referenceMediaAssetIds,
+                    mediaScope,
                     projectImageResult,
                   },
                   () =>

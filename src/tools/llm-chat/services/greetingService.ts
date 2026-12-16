@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { bindMessageAssets } from "@/shared/agents/asset-bindings";
 import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import type { ChatAgent, GreetingMessage } from "../../../shared/agents/types";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
@@ -76,7 +77,7 @@ async function createGreetingNode(
     userProfile
   );
 
-  return {
+  const node: ChatMessageNode = {
     id: generateGreetingNodeId(),
     parentId: rootNodeId,
     childrenIds: [],
@@ -101,6 +102,8 @@ async function createGreetingNode(
       modelId: agent.modelId,
     },
   };
+  bindMessageAssets(node, agent);
+  return node;
 }
 
 export async function insertLiveGreetings(

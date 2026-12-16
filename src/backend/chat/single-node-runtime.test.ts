@@ -1295,6 +1295,68 @@ it("limits the saved Agent callback grant to the active chat transport", async (
     bind.mockRestore();
   }
 });
+it("shares new hosted image receipts with mixed local calls and preserves the author across public edits", async () => {
+  const backend = runtime.backend!;
+  const bind = vi
+    .spyOn(backend.vcpRuntime, "bindAgentCallback")
+    .mockReturnValue({ header: "hosted-media", dispose() {} });
+  try {
+    const image = {
+      id: "hosted",
+      name: "hosted.png",
+      type: "image",
+      mimeType: "image/png",
+      size: 20,
+      path: "hosted.png",
+      assetPath: "hosted.png",
+      agentImageResult: "receipt",
+      generatedByAgentId: "agent",
+    };
+    frames = async function* () {
+      const [, , signal, project] = bind.mock.calls[0];
+      const receipt = { success: true, task_id: "task", localMedia: [image] };
+      const projected = await project!(
+        receipt,
+        signal,
+        vi.fn(),
+        "generate_image"
+      );
+      expect(projected.collectibleMediaAssetIds).toEqual([image.id]);
+      const inspection = await project!(
+        { ...receipt, localMedia: [{ ...image, id: "viewed" }] },
+        signal,
+        vi.fn(),
+        "inspect_media"
+      );
+      expect(inspection.collectibleMediaAssetIds).toEqual([]);
+      yield frame("chatcmpl-answer", { content: "answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, execute } = await scope();
+    expect((await execute()).mediaScope).toEqual({
+      referenceMediaAssetIds: [image.id],
+      collectibleMediaAssetIds: [image.id],
+    });
+    await owner.finish("completed");
+    const saved = (await backend.sessions.get("session"))!;
+    const media = saved.detail.nodes.answer.localMedia!;
+    media[0].generatedByAgentId = "other";
+    media.push({ ...media[0], id: "injected" });
+    await backend.sessions.save({
+      session: { ...saved.index, ...saved.detail },
+      expectedRevision: saved.index.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
+    const edited = (await backend.sessions.get("session"))!;
+    expect(
+      edited.detail.nodes.answer.localMedia!.map(
+        (item) => item.generatedByAgentId
+      )
+    ).toEqual(["agent", undefined]);
+  } finally {
+    bind.mockRestore();
+  }
+});
 it("records the actual request and its text preview on production model turns", async () => {
   const { owner, executor, execute } = await scope();
   await execute();
@@ -3008,6 +3070,7 @@ it.each([
     const agent = (await backend.agents.get("agent"))!;
     const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
     const inspectKey = "aio-file-operator_inspect_media";
+    const toolCalls = vi.spyOn(backend.registry, "execute");
     const inspectsGeneratedImage = ["inspect", "inspect-text"].includes(delivery);
     const inspectBlocked = delivery === "inspect-blocked";
     const usesTranscription = ["transcription", "inspect-text"].includes(delivery);
@@ -3351,6 +3414,20 @@ it.each([
     });
     const output = task.result as { assetIds: string[] };
     const [assetId] = output.assetIds;
+    if (inspectsGeneratedImage || delivery === "status") {
+      const nextMethod = inspectsGeneratedImage
+        ? "inspect_media"
+        : "get_task_status";
+      const call = toolCalls.mock.calls.find(
+        ([, method]) => method === nextMethod
+      );
+      expect(call?.[3]).toMatchObject({
+        agent: { id: agent.id },
+        chatSessionId: "session",
+        referenceMediaAssetIds: [assetId],
+        collectibleMediaAssetIds: [assetId],
+      });
+    }
     if (delivery === "status") {
       const status = tasks.find((item) => item.method === "get_task_status");
       expect(status?.result).toMatchObject({task_id: task.id, status: "completed", assetIds: [assetId]});
@@ -3381,7 +3458,13 @@ it.each([
       Object.values(session.detail.nodes).flatMap(
         (node) => node.localMedia ?? []
       )
-    ).toContainEqual(expect.objectContaining({ id: assetId, type: "image" }));
+    ).toContainEqual(
+      expect.objectContaining({
+        id: assetId,
+        type: "image",
+        generatedByAgentId: agent.id,
+      })
+    );
     const nextModelRequest = JSON.stringify(
       requests[requests.length - 1]?.body
     );

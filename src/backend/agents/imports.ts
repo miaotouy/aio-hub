@@ -213,6 +213,8 @@ export class AgentImports {
         Record<string, unknown>;
       readAgentSchemaVersion(config);
       clearExchangeMetadata(config);
+      // 包内条目属于来源角色；确认复用目标角色原文件时再沿用本地身份。
+      for (const asset of config.assets ?? []) asset.entryId = randomUUID();
       if (config.moduleConfig)
         config.moduleConfig = importModuleConfig(
           config.moduleConfig,
@@ -222,6 +224,7 @@ export class AgentImports {
         "id",
         "repositoryRevision",
         "presetOrigin",
+        "assetCollection",
         "createdAt",
         "lastUsedAt",
         "customId",

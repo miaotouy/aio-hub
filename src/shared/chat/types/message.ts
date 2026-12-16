@@ -296,6 +296,8 @@ export interface ChatMessageNode {
       /** Server framing omitted from the displayed segment; no body duplication. */
       contextReplay?: { prefix: string; suffix: string };
     };
+    /** 该条正文实际使用的角色素材，随分支和编辑历史保留。 */
+    assetBindings?: import("../../agents/asset-bindings").AgentAssetBindings;
     /** 生成此消息时使用的 Agent ID */
     agentId?: string;
     /** 生成此消息时使用的 Agent 名称（快照，防止 Agent 被删除后无法显示） */

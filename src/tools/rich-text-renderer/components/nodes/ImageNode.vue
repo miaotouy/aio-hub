@@ -124,6 +124,9 @@ const props = defineProps<{
 const resources = inject(messageResourcesKey, undefined);
 const context = inject<RichTextContext | null>(RICH_TEXT_CONTEXT_KEY, null);
 // 注入当前 Agent（由 MessageContent 提供，用于解析 agent-asset:// URL）
+const assetBindings = inject<ComputedRef<
+  import("@/shared/agents/asset-bindings").AgentAssetBindings | undefined
+> | null>("messageAssetBindings", null);
 const currentAgent = inject<ComputedRef<ChatAgent | undefined> | null>(
   "currentAgent",
   null
@@ -185,7 +188,7 @@ const resolveUrl = async () => {
       // 降级使用同步解析（依赖缓存）
       const agent = currentAgent?.value;
       if (agent) {
-        src = resolveAgentAssetUrlSync(src, agent);
+        src = resolveAgentAssetUrlSync(src, agent, assetBindings?.value);
       } else {
         console.warn(
           `[ImageNode] No agent context or resolveAsset hook for agent-asset:// URL: ${src}`
@@ -341,7 +344,7 @@ watch(
 
 // Agent 上下文变化时重新解析（仅针对 agent-asset:// 协议）
 watch(
-  () => currentAgent?.value,
+  () => [currentAgent?.value, assetBindings?.value],
   () => {
     if (!isActive) return; // 组件已停用，跳过
     if (props.src.startsWith("agent-asset://")) {
@@ -380,7 +383,11 @@ const convertToPreviewUrl = async (src: string): Promise<string> => {
     } else {
       const agent = currentAgent?.value;
       if (agent) {
-        finalSrc = resolveAgentAssetUrlSync(finalSrc, agent);
+        finalSrc = resolveAgentAssetUrlSync(
+          finalSrc,
+          agent,
+          assetBindings?.value
+        );
       }
     }
   }

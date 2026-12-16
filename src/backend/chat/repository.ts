@@ -39,6 +39,13 @@ import { SNAPSHOT_LIMITS } from "../../shared/chat/request-snapshot-limits";
 import { SessionSearchIndex, SESSION_SEARCH_SCHEMA } from "./search-index";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../shared/chat/types/requestSnapshot";
+import type { ChatAgent } from "../../shared/agents/types";
+import {
+  bindMessageAssets,
+  messageAssetPattern,
+} from "../../shared/agents/asset-bindings";
+import { getMessageText } from "../../shared/chat/message-parts";
+import { visitSessionMessageNodes } from "../../shared/chat/content";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
 import { SessionTreeError } from "../../shared/chat/tree";
 import fs from "node:fs/promises";
@@ -55,6 +62,7 @@ import {
   identity,
   normalizeDocument,
   normalizePortableDocument,
+  retainImageAuthors,
   sessionIndex,
   documentFromRow,
   sessionMetadata,
@@ -125,7 +133,10 @@ export class SessionRepository {
   readonly generations: ChatGenerationJournal;
   readonly compressions: ChatCompressionJournal;
   readonly subAgents: SubAgentJournal;
-  constructor(private readonly root: string) {
+  constructor(
+    private readonly root: string,
+    private readonly getAgent?: (id: string) => Promise<ChatAgent | null>
+  ) {
     this.snapshots = new RequestSnapshotJournal({
       accepted: (command, kind, action) => this.accepted(command, kind, action),
       ready: () => this.ensureInitialized(),
@@ -162,6 +173,7 @@ export class SessionRepository {
           revision: Number(row.revision),
         };
       },
+      getAgent: getAgent ? (id) => this.assetAuthor(id) : undefined,
       put: (document, revision) => this.put(document, revision),
     };
     this.generations = new ChatGenerationJournal(ports);
@@ -173,6 +185,15 @@ export class SessionRepository {
           this.appendNode(command)
         ),
     });
+  }
+  private async assetAuthor(id: string) {
+    try {
+      return (await this.getAgent?.(id)) ?? null;
+    } catch (error) {
+      // An unavailable library must not lose a completed reply or block an unrelated edit.
+      logger.warn("读取消息作者素材失败，保留正文与已有绑定", { id, error });
+      return null;
+    }
   }
   private safe(relative: string) {
     return applicationPath(this.root, relative);
@@ -834,12 +855,45 @@ export class SessionRepository {
     assertArguments(command.mutation);
     const input = structuredClone(command);
     await this.ensureInitialized();
+    const mutation = input.mutation;
+    const updated =
+      mutation.kind === "edit" || mutation.kind === "branchFromEdit"
+        ? mutation.content
+        : mutation.kind === "update"
+          ? mutation.updates?.content
+          : undefined;
+    let agent: ChatAgent | null = null;
+    if (
+      this.getAgent &&
+      updated &&
+      (typeof updated === "string"
+        ? updated
+        : JSON.stringify(updated)
+      ).includes("agent-asset://") &&
+      "nodeId" in mutation
+    ) {
+      const row = this.row(input.id);
+      const author =
+        row?.document_json &&
+        documentFromRow(row).nodes[mutation.nodeId]?.metadata?.agentId;
+      if (author) agent = await this.assetAuthor(author);
+    }
     const receipt = this.accepted(input, "tree", () => {
       const row = this.expected(input.id, input.expectedRevision)!;
       const document = documentFromRow(row);
       let targetNodeId: string | undefined;
       try {
-        targetNodeId = applyTreeMutation(document, input.mutation);
+        if (mutation.kind === "update" && mutation.updates)
+          retainImageAuthors(mutation.updates, document.nodes[mutation.nodeId]);
+        if (mutation.kind === "branchFromEdit" && mutation.nodeData)
+          retainImageAuthors(mutation.nodeData);
+        targetNodeId = applyTreeMutation(
+          document,
+          input.mutation,
+          undefined,
+          undefined,
+          agent
+        );
       } catch (error) {
         if (error instanceof SessionTreeError) fail(error.code, error.message);
         fail(
@@ -1033,6 +1087,16 @@ export class SessionRepository {
       ? normalizePortableDocument(input.session)
       : normalizeDocument(input.session);
     await this.ensureInitialized();
+    const libraries = new Map<string, ChatAgent | null>();
+    if (!importing && this.getAgent) {
+      for (const node of Object.values(document.nodes)) {
+        const id = node.metadata?.agentId;
+        if (!id || libraries.has(id) || node.status !== "complete") continue;
+        const refs = getMessageText(node).match(messageAssetPattern);
+        if (refs?.some((ref) => !node.metadata?.assetBindings?.[ref]))
+          libraries.set(id, await this.assetAuthor(id));
+      }
+    }
     return this.accepted(input, importing ? "importSession" : "save", () => {
       const previous = this.expected(
         document.id,
@@ -1040,8 +1104,40 @@ export class SessionRepository {
         true,
         importing
       );
-      if (!importing && previous?.document_json) {
-        const accepted = JSON.parse(String(previous.document_json));
+      const accepted =
+        !importing && previous?.document_json
+          ? (JSON.parse(String(previous.document_json)) as SessionDocument)
+          : undefined;
+      if (!importing && this.getAgent) {
+        for (const node of Object.values(document.nodes)) {
+          if (node.status !== "complete" || !node.metadata?.agentId) continue;
+          const old = accepted?.nodes[node.id];
+          if (
+            !old?.metadata?.assetBindings &&
+            !node.metadata.assetBindings &&
+            !libraries.has(node.metadata.agentId)
+          )
+            continue;
+          if (
+            old?.status === "complete" &&
+            getMessageText(old) === getMessageText(node)
+          ) {
+            if (old.metadata?.assetBindings)
+              node.metadata.assetBindings = old.metadata.assetBindings;
+            continue;
+          }
+          bindMessageAssets(
+            node,
+            libraries.get(node.metadata.agentId),
+            old?.status === "complete" ? old : undefined
+          );
+        }
+      }
+      if (!importing && !accepted)
+        visitSessionMessageNodes(document, retainImageAuthors);
+      if (accepted) {
+        for (const node of Object.values(document.nodes))
+          retainImageAuthors(node, accepted.nodes[node.id]);
         document.history = accepted.history;
         document.historyIndex = accepted.historyIndex;
         document = normalizeDocument(document);
@@ -1282,6 +1378,10 @@ export class SessionRepository {
     await this.backup({ id: input.id, relative: "refresh", raw });
     return this.accepted(input, "refresh", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
+      const accepted = documentFromRow(previous);
+      visitSessionMessageNodes(document, (node) =>
+        retainImageAuthors(node, accepted.nodes[node.id])
+      );
       const receipt = this.put(document, Number(previous.revision) + 1);
       if (exported !== null)
         this.database

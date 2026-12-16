@@ -12,6 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  AGENT_ASSET_PROTOCOL,
+  resolveAgentAssetRef,
+} from "@/shared/agents/asset-refs";
+import {
+  messageAssetPattern,
+  resolveMessageAsset,
+  type AgentAssetBindings,
+} from "@/shared/agents/asset-bindings";
 import { computed, type Ref } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { getAgentPrivateAssetPath } from "../services/agentPrivateAssetClient";
@@ -21,84 +30,6 @@ import { createModuleLogger } from "@/utils/logger";
 import { resolveResourceLabel } from "@/tools/rich-text-renderer/utils/resourceLabel";
 
 const logger = createModuleLogger("agentAssetUtils");
-
-/** 智能体资产协议前缀 */
-const AGENT_ASSET_PROTOCOL = "agent-asset://";
-
-// ============================================================================
-// 字符串相似度算法 (Fuzzy Matching)
-// ============================================================================
-
-/** 模糊匹配的最低分数阈值 */
-const FUZZY_MATCH_THRESHOLD = 0.7;
-
-/**
- * 计算两个字符串的 Levenshtein 编辑距离
- * @returns 编辑距离（越小越相似）
- */
-function levenshteinDistance(a: string, b: string): number {
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-
-  const matrix: number[][] = [];
-
-  for (let i = 0; i <= b.length; i++) {
-    matrix[i] = [i];
-  }
-  for (let j = 0; j <= a.length; j++) {
-    matrix[0][j] = j;
-  }
-
-  for (let i = 1; i <= b.length; i++) {
-    for (let j = 1; j <= a.length; j++) {
-      const cost = a[j - 1] === b[i - 1] ? 0 : 1;
-      matrix[i][j] = Math.min(
-        matrix[i - 1][j] + 1, // deletion
-        matrix[i][j - 1] + 1, // insertion
-        matrix[i - 1][j - 1] + cost // substitution
-      );
-    }
-  }
-
-  return matrix[b.length][a.length];
-}
-
-/**
- * 计算两个字符串的相似度分数 (0.0 - 1.0)
- *
- * 策略：
- * 1. 完全相等: 1.0
- * 2. A 是 B 的子串，或 B 是 A 的子串: 基于子串长度比例计算高分
- * 3. 否则: 使用基于 Levenshtein 距离的标准化分数
- *
- * @param query 用户查询的字符串 (来自 AI 的输出)
- * @param target 目标字符串 (资产的 id 或 filename)
- */
-function calculateSimilarity(query: string, target: string): number {
-  const q = query.toLowerCase();
-  const t = target.toLowerCase();
-
-  if (q === t) return 1.0;
-
-  // 子串匹配策略：对于 "盯" vs "盯着你" 这类情况非常有效
-  if (t.includes(q)) {
-    // 目标包含查询，例如资产名是 "盯"，AI 写的是 "盯着你"
-    // 分数基于查询在目标中的占比，确保较短的精确匹配能得分
-    // 如果查询很短(如单字)，避免误匹配，稍微降低分数
-    return 0.7 + 0.3 * (q.length / t.length);
-  }
-  if (q.includes(t)) {
-    // 查询包含目标，例如资产名是 "盯着你"，AI 写的是 "盯"
-    return 0.7 + 0.3 * (t.length / q.length);
-  }
-
-  // Levenshtein 距离标准化
-  const maxLen = Math.max(q.length, t.length);
-  if (maxLen === 0) return 1.0;
-
-  const distance = levenshteinDistance(q, t);
-  return 1.0 - distance / maxLen;
-}
 
 /** 紫黑缺失纹理由元素背景绘制，供 HTML 占位与 Markdown 图片节点共用。 */
 export const MISSING_IMAGE_PLACEHOLDER_BACKGROUND =
@@ -276,232 +207,37 @@ export function convertAgentAssetToUrl(
   return convertFileSrc(fullPath);
 }
 
-/**
- * 解析 agent-asset:// URL 的各个部分
- *
- * 支持的格式：
- * - agent-asset://{group}/{id}.{ext}  (新格式，推荐)
- * - agent-asset://{id}                (旧格式，向后兼容)
- *
- * @param assetUrl agent-asset:// 格式的 URL
- * @returns 解析后的 group、id、ext，如果解析失败返回 null
- */
-function parseAssetUrl(
-  assetUrl: string
-): { group: string; id: string; ext: string } | null {
-  if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return null;
-
-  const path = assetUrl.replace(AGENT_ASSET_PROTOCOL, "");
-
-  // 尝试解析新格式: {group}/{id}.{ext}
-  const slashIndex = path.indexOf("/");
-  if (slashIndex > 0) {
-    const group = decodeURIComponent(path.substring(0, slashIndex));
-    const rest = path.substring(slashIndex + 1);
-    const lastDotIndex = rest.lastIndexOf(".");
-
-    if (lastDotIndex > 0) {
-      const id = decodeURIComponent(rest.substring(0, lastDotIndex));
-      const ext = rest.substring(lastDotIndex + 1).toLowerCase();
-      return { group, id, ext };
-    } else {
-      // 没有后缀的情况
-      const id = decodeURIComponent(rest);
-      return { group, id, ext: "" };
-    }
-  }
-
-  // 旧格式兼容: 只有 id
-  return { group: "", id: decodeURIComponent(path), ext: "" };
-}
-
-/**
- * 从文件名中提取不带扩展名的部分
- */
-function getFilenameWithoutExt(filename: string): string {
-  const lastDot = filename.lastIndexOf(".");
-  if (lastDot === -1 || lastDot === 0) return filename;
-  return filename.substring(0, lastDot);
-}
-
-/**
- * 根据解析结果查找匹配的资产
- *
- * 匹配优先级：
- * 1. group + id 精确匹配
- * 2. group + filename（不带扩展名）精确匹配
- * 3. 仅 id 精确匹配（向后兼容）
- * 4. 仅 filename（不带扩展名）精确匹配
- * 5. (Fuzzy) group + filename 模糊匹配
- * 6. (Fuzzy) 仅 filename 模糊匹配
- *
- * @param parsed 解析后的 URL 部分
- * @param assets 资产列表
- * @returns 匹配的资产，如果找不到返回 undefined
- */
-function findAsset(
-  parsed: { group: string; id: string; ext: string },
-  assets: AgentAsset[]
-): AgentAsset | undefined {
-  // 优先精确匹配：group + id
-  if (parsed.group) {
-    const exactMatch = assets.find((a) => {
-      const assetGroup = a.group || "default";
-      return assetGroup === parsed.group && a.id === parsed.id;
-    });
-    if (exactMatch) return exactMatch;
-    // 尝试 group + filename（不带扩展名）匹配
-    // 这支持用户使用原始文件名来引用资产，如 agent-asset://biaoqingbao/盯.png
-    const filenameMatch = assets.find((a) => {
-      const assetGroup = a.group || "default";
-      const filenameWithoutExt = getFilenameWithoutExt(a.filename);
-      return assetGroup === parsed.group && filenameWithoutExt === parsed.id;
-    });
-    if (filenameMatch) return filenameMatch;
-  }
-
-  // 回退：只匹配 id（向后兼容旧格式）
-  const idMatch = assets.find((a) => a.id === parsed.id);
-  if (idMatch) return idMatch;
-
-  // 尝试：只匹配 filename（不带扩展名）
-  const filenameOnlyMatch = assets.find(
-    (a) => getFilenameWithoutExt(a.filename) === parsed.id
-  );
-  if (filenameOnlyMatch) return filenameOnlyMatch;
-
-  // ============================================================================
-  // 模糊匹配阶段 (Fuzzy Matching)
-  // ============================================================================
-
-  let bestFuzzyMatch: AgentAsset | undefined;
-  let bestScore = FUZZY_MATCH_THRESHOLD;
-
-  // 模糊匹配时，优先限制在同一 group 内
-  const targetGroup = parsed.group || null;
-
-  for (const asset of assets) {
-    const assetGroup = asset.group || "default";
-
-    // 如果指定了 group，则只在该 group 内进行模糊匹配
-    if (targetGroup && assetGroup !== targetGroup) {
-      continue;
-    }
-
-    // 分别计算与 id 和 filename 的相似度，取较高者
-    const filenameWithoutExt = getFilenameWithoutExt(asset.filename);
-    const scoreById = calculateSimilarity(parsed.id, asset.id);
-    const scoreByFilename = calculateSimilarity(parsed.id, filenameWithoutExt);
-    const score = Math.max(scoreById, scoreByFilename);
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestFuzzyMatch = asset;
-    }
-  }
-
-  if (bestFuzzyMatch) {
-    logger.info("通过模糊匹配找到资产", {
-      query: parsed.id,
-      matchedAsset: {
-        id: bestFuzzyMatch.id,
-        filename: bestFuzzyMatch.filename,
-        group: bestFuzzyMatch.group,
-      },
-      score: bestScore.toFixed(2),
-    });
-  }
-
-  return bestFuzzyMatch;
-}
-
-/**
- * 同步版本：将 agent-asset:// 协议的 URL 转换为真实的浏览器可访问 URL
- *
- * 这是推荐使用的版本，利用缓存实现同步解析，避免异步渲染问题。
- * 注意：必须先调用 initAgentAssetCache() 初始化缓存。
- *
- * @param assetUrl 格式如 agent-asset://biaoqingbao/喝茶.png 或 agent-asset://sticker_ok
- * @param agent 当前智能体对象
- * @returns 真实的 URL，如果找不到或缓存未初始化则返回原始 URL
- */
-export function resolveAgentAssetUrlSync(
-  assetUrl: string,
-  agent: ChatAgent
-): string {
-  if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
-
-  const parsed = parseAssetUrl(assetUrl);
-  if (!parsed) {
-    logger.warn("resolveAgentAssetUrlSync: URL 解析失败", { assetUrl });
-    return assetUrl;
-  }
-
-  const asset = agent.assets ? findAsset(parsed, agent.assets) : undefined;
-  if (!asset) {
-    return assetUrl;
-  }
-
-  // 模板预览和新建草稿仍指向随包图片，保存后才切换到角色私有目录。
-  // 富文本渲染器会把以斜杠开头的路径当成本机文件，先解析到应用地址。
+/** 已匹配条目的预览地址；这里仅处理随包资源和当前窗口的路径缓存。 */
+export function buildAgentAssetUrlSync(
+  asset: AgentAsset,
+  agent: Pick<ChatAgent, "id">
+): string | null {
+  if (!asset.path) return null;
   if (asset.path.startsWith("/agent-presets/"))
     return new URL(asset.path, document.baseURI).href;
-
-  // 检查缓存状态
-  if (!_cachedAppDataDir) {
-    logger.warn("resolveAgentAssetUrlSync: 缓存未初始化", { assetUrl });
-    return assetUrl;
-  }
-
-  // 使用缓存同步解析
-  const resolvedUrl = convertAgentAssetToUrl(agent.id, asset.path);
-  if (!resolvedUrl) {
-    return assetUrl;
-  }
-
-  return resolvedUrl;
+  return convertAgentAssetToUrl(agent.id, asset.path);
 }
 
-/**
- * 异步版本：将 agent-asset:// 协议的 URL 转换为真实的浏览器可访问 URL
- *
- * 支持的格式：
- * - agent-asset://{group}/{id}.{ext}  (新格式，推荐)
- * - agent-asset://{id}                (旧格式，向后兼容)
- *
- * @param assetUrl 格式如 agent-asset://biaoqingbao/喝茶.png 或 agent-asset://sticker_ok
- * @param agent 当前智能体对象
- * @returns 真实的 URL，如果找不到则返回原始 URL
- * @deprecated 推荐使用 resolveAgentAssetUrlSync，它利用缓存实现同步解析
- */
+/** 找不到条目或路径缓存尚未就绪时保留原地址，供调用方生成缺失占位。 */
+export function resolveAgentAssetUrlSync(
+  assetUrl: string,
+  agent: ChatAgent,
+  bindings?: AgentAssetBindings
+): string {
+  if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
+  const asset = resolveMessageAsset(assetUrl, agent, bindings);
+  return (asset && buildAgentAssetUrlSync(asset, agent)) ?? assetUrl;
+}
+
+/** @deprecated 优先使用 resolveAgentAssetUrlSync。 */
 export async function resolveAgentAssetUrl(
   assetUrl: string,
   agent: ChatAgent
 ): Promise<string> {
-  if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
-
-  // 优先尝试同步解析
-  const syncResult = resolveAgentAssetUrlSync(assetUrl, agent);
-  if (syncResult !== assetUrl) {
-    return syncResult;
-  }
-
-  // 回退到异步解析（缓存未初始化时）
-  const parsed = parseAssetUrl(assetUrl);
-  if (!parsed) return assetUrl;
-
-  const asset = agent.assets ? findAsset(parsed, agent.assets) : undefined;
-  if (!asset) {
-    logger.warn("Asset not found", {
-      parsed,
-      availableAssets: agent.assets?.map((a: AgentAsset) => ({
-        id: a.id,
-        group: a.group,
-      })),
-    });
-    return assetUrl;
-  }
-
+  const asset = resolveAgentAssetRef(assetUrl, agent);
+  if (!asset) return assetUrl;
+  const url = buildAgentAssetUrlSync(asset, agent);
+  if (url) return url;
   try {
     const fullPath = await getAgentPrivateAssetPath(agent.id, asset.path);
     return convertFileSrc(fullPath);
@@ -523,7 +259,8 @@ export async function resolveAgentAssetUrl(
  */
 export function processMessageAssetsSync(
   content: string,
-  agent?: ChatAgent
+  agent?: ChatAgent,
+  bindings?: AgentAssetBindings
 ): string {
   const hasAgentAsset = content.includes("agent-asset://");
   const hasFileAsset = content.includes("file://");
@@ -538,17 +275,15 @@ export function processMessageAssetsSync(
 
   let result = content;
 
-  // 使用统一的正则表达式匹配所有 agent-asset:// 链接
-  // 改进正则：排除末尾可能存在的标点符号（如 Markdown 链接的闭括号）
-  // 匹配规则：以 agent-asset:// 开头，直到遇到引号、空格、尖括号、或者作为结尾的括号
-  const assetPattern = /agent-asset:\/\/[^"'\s<>\)]+?(?=[)\]"'\s<>]|$)/g;
+  // 和正文绑定使用相同的地址边界，避免把 Markdown 标点算入绑定键。
+  const assetPattern = messageAssetPattern;
 
   // 一次处理 Markdown 图片、HTML 图片和剩余链接，保留缺失资源的来源。
   if (hasAgentAsset) {
     const mdImagePattern = /!\[(.*?)\]\((agent-asset:\/\/[^)]+)\)/g;
     // 单个 URL 交给节点判断缺失状态，保留原始来源。
     const replaceAssetUrl = (url: string) =>
-      agent ? resolveAgentAssetUrlSync(url, agent) : url;
+      agent ? resolveAgentAssetUrlSync(url, agent, bindings) : url;
     // 一次扫描图片标签与其他链接，避免再次改写占位元素 title 中的原始 URL。
     const imageOrAssetPattern = new RegExp(
       `${mdImagePattern.source}|<(?:img|span)\\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|${assetPattern.source}`,

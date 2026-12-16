@@ -64,10 +64,20 @@ export interface AssetGroup {
   sortOrder?: number;
 }
 
+/** 用户在本机授权角色追加图片的分组，省略的额度维度不限。 */
+export interface AgentAssetCollectionConfig {
+  enabled: boolean;
+  group: string;
+  maxCount?: number;
+  maxBytes?: number;
+}
+
 /**
  * 智能体专属资产定义
  */
 export interface AgentAsset {
+  /** 条目身份。旧配置加载时补齐；改名、换组后仍供历史消息引用。 */
+  entryId?: string;
   /** 唯一标识符（Handle），用于宏替换，如 "sticker_ok" */
   id: string;
   /** 相对路径，如 "assets/xxx.png" */
@@ -90,6 +100,11 @@ export interface AgentAsset {
   mimeType?: string;
   /** 缩略图相对路径（如果有） */
   thumbnailPath?: string;
+  /** 私有副本内容的 SHA-256（十六进制）。 */
+  sha256?: string;
+  /** 收藏时间，Unix 毫秒。 */
+  collectedAt?: number;
+  collectionSource?: "generated" | "manual";
 }
 
 /** Recall 与 Knowledge binding 共用的展示分组。 */
@@ -491,6 +506,8 @@ export interface AgentBaseConfig {
    * 定义资产的分组元数据，如显示名称、描述等
    */
   assetGroups?: AssetGroup[];
+
+  assetCollection?: AgentAssetCollectionConfig;
 
   /**
    * 智能体专属资产

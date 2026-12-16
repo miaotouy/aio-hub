@@ -90,6 +90,11 @@ export const agentEditSections: AgentEditSection[] = [
     label: "角色资产",
     items: [
       { id: "assets", label: "资产管理", keywords: "assets 资产 图片 音频" },
+      {
+        id: "assetCollection",
+        label: "自主收藏",
+        keywords: "收藏 分组 授权 数量 容量",
+      },
     ],
   },
   {

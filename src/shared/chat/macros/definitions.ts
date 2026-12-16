@@ -55,6 +55,8 @@ export interface MacroDefinition {
   contextFree?: boolean;
   /** 依赖本轮时间、会话或可变状态，供上下文诊断使用。 */
   dynamic?: boolean;
+  /** 每次出现单独展开，适用于同一段文本内各处输出有差异的宏。 */
+  perOccurrence?: boolean;
   /** 执行函数 */
   execute: (context: MacroContext, args?: string[]) => string | Promise<string>;
 }

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { exportMessageAssets } from "../../shared/agents/asset-bindings";
 import { ChatContextError } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { randomUUID } from "node:crypto";
@@ -239,10 +240,16 @@ export class BranchExports {
       Promise.all(
         [
           ...new Set(
-            ((input.format === "markdown" || input.format === "text") &&
-            !input.options.useContextPipeline &&
-            input.options.includeAgentInfo !== false
-              ? path
+            (input.format === "markdown" || input.format === "text"
+              ? path.filter(
+                  (node) =>
+                    (!input.options.useContextPipeline &&
+                      input.options.includeAgentInfo !== false) ||
+                    node.content.some((p) =>
+                      p.text.includes("agent-asset://")
+                    ) ||
+                    node.metadata?.assetBindings
+                )
               : []
             )
               .map((n) => n.metadata?.agentId)
@@ -280,15 +287,21 @@ export class BranchExports {
           )
         : null;
     signal.throwIfAborted();
+    const byAuthor = new Map(
+      agents.filter((agent) => agent !== null).map((agent) => [agent.id, agent])
+    );
+    if (preset) byAuthor.set(preset.id, preset);
     const reader = createBranchReader({
       signal,
       maxBytes: MAX_BYTES,
       now: () => new Date(input.exportedAt),
       formatDateTime: (value, pattern) =>
         formatInTimeZone(value, input.timezone, pattern),
+      resolveAssets: (text, metadata) =>
+        exportMessageAssets(text, metadata, (id) => byAuthor.get(id)),
       getProfileById: (id) => profiles.find((p) => p.id === id),
       getUserById: (id) => users.find((u) => u?.id === id) ?? undefined,
-      getAgentById: (id) => agents.find((a) => a?.id === id) ?? undefined,
+      getAgentById: (id) => byAuthor.get(id),
       readAttachmentText: async (assets, modelId, profileId) => {
         const ids = [...new Set(assets.map((a) => a.id))];
         const texts: ChatAttachmentTextResult["texts"] = [];
@@ -329,9 +342,12 @@ export class BranchExports {
       processedMessages: pipeline?.finalMessages ?? [],
     };
     const presets =
-      preset?.presetMessages?.filter(
-        (m) => m.isEnabled !== false && m.type !== "chat_history"
-      ) ?? [];
+      preset?.presetMessages
+        ?.filter((m) => m.isEnabled !== false && m.type !== "chat_history")
+        .map((node) => ({
+          ...node,
+          metadata: { ...node.metadata, agentId: preset.id },
+        })) ?? [];
     let content: string;
     if (input.format === "raw")
       content = reader.exportBranchAsRaw(

@@ -62,6 +62,8 @@ export interface MacroContext {
   index?: ChatSessionIndex;
   /** 当前会话详情引用 */
   detail?: ChatSessionDetail;
+  /** 同一轮提示词各预设共用；独立预览由处理器按次创建。 */
+  assetList?: { exampleShown?: boolean };
   /** 当前智能体引用 */
   agent?: ChatAgent;
   /** 当前用户档案引用 */

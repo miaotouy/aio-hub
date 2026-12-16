@@ -523,8 +523,17 @@ const currentAgent = computed(() => {
 });
 
 // ----- 内容解析与正则规则 -----
+provide("currentAgent", currentAgent);
+provide(
+  "messageAssetBindings",
+  computed(() => props.message.metadata?.assetBindings)
+);
 const resolveAsset = (content: string) => {
-  return processMessageAssetsSync(content, currentAgent.value);
+  return processMessageAssetsSync(
+    content,
+    currentAgent.value,
+    props.message.metadata?.assetBindings
+  );
 };
 
 const resultIsStreaming = computed(

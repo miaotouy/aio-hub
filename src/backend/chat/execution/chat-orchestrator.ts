@@ -40,6 +40,7 @@ import type {
 } from "./types";
 import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
+import { resultMedia } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
@@ -95,7 +96,7 @@ export interface ChatOrchestrationPorts {
     delegationDepth: number | undefined,
     modelBinding: ToolContext["modelBinding"],
     signal?: AbortSignal,
-    referenceMediaAssetIds?: readonly string[],
+    mediaScope?: SingleNodeExecuteResult["mediaScope"],
     approvalNodeId?: string
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
@@ -322,7 +323,7 @@ export async function runChatOrchestration(
 
       let responseContent: string;
       let nativeResponse: LlmResponse | undefined;
-      let referenceMediaAssetIds: readonly string[] | undefined;
+      let mediaScope: SingleNodeExecuteResult["mediaScope"];
 
       // 压缩等内部准备阶段与真正的模型请求使用不同的等待标签。
       currentAssistantNode.metadata ??= {};
@@ -693,7 +694,7 @@ export async function runChatOrchestration(
         ) {
           logger.warn("VCP 文本工具回复包含结构化调用");
         }
-        referenceMediaAssetIds = result.referenceMediaAssetIds;
+        mediaScope = result.mediaScope;
       }
 
       abortController.signal.throwIfAborted();
@@ -885,7 +886,7 @@ export async function runChatOrchestration(
           delegationDepth,
           { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
           abortController.signal,
-          referenceMediaAssetIds,
+          mediaScope,
           currentAssistantNode.id
         ).finally(() => statusCheckpoints.flush());
         const controlResults = controlRequests.map((request) =>
@@ -928,7 +929,8 @@ export async function runChatOrchestration(
             : formatCycleResults(modelResults, requestToolConfig.protocol);
 
           const localMedia = cycleResult.executionResults.flatMap(
-            (result) => result.localMedia ?? []
+            (result, index) =>
+              resultMedia(result, cycleResult.parsedRequests[index])
           );
           const nativeExchange: NativeToolExchange | undefined =
             nativePlan && nativeResponse && toolNode

@@ -81,6 +81,7 @@ export class AgentCopies {
           for (const key of [
             "repositoryRevision",
             "presetOrigin",
+            "assetCollection",
             "lastUsedAt",
             "knowledgeBaseConfig",
             "knowledgeConfig",
@@ -88,6 +89,7 @@ export class AgentCopies {
           ])
             delete original[key];
           agent.id = id;
+          for (const asset of agent.assets ?? []) asset.entryId = randomUUID();
           agent.createdAt = new Date().toISOString();
           agent.knowledgeAccess = normalizeAgentKnowledgeAccess(
             agent.knowledgeAccess

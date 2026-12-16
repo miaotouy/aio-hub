@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ToolMediaScope } from "../../tools/types";
 import type { LocalMediaReference } from "../../../types/local-media";
 import {
-  collectMediaReferenceIds,
+  collectChatMediaScope,
+  extendMediaScope,
   isAgentImageDelivery,
 } from "../image-references";
 import {
@@ -96,7 +98,7 @@ export interface SingleNodeExecutionPorts {
   /** Keep the host's existing channel selection, fallback and request capture. */
   sendRequest(
     options: LlmRequestOptions,
-    referenceMediaAssetIds: readonly string[]
+    mediaScope: ToolMediaScope
   ): Promise<LlmResponse>;
   publishStreamMetadata?(): void;
   reportVcpInputTokens?(count: number): void;
@@ -422,7 +424,11 @@ export async function executeSingleNode(
   await ports.executePipeline(pipelineContext);
   throwIfCancelled();
   const messages = pipelineContext.messages;
-  const referenceMediaAssetIds = collectMediaReferenceIds(messages);
+  const mediaScope = collectChatMediaScope(
+    messages,
+    session.nodes,
+    executionAgent.id
+  );
 
   const snapshotSources =
     snapshotEpoch !== undefined
@@ -966,7 +972,7 @@ export async function executeSingleNode(
           await ports.beforeRequest?.();
           throwIfCancelled();
         }
-        response = await ports.sendRequest(request, referenceMediaAssetIds);
+        response = await ports.sendRequest(request, mediaScope);
         activeAttempt = undefined;
         throwIfCancelled();
         break;
@@ -1059,13 +1065,14 @@ export async function executeSingleNode(
       }
     }
 
+    const vcpMedia = ports.getVcpMediaResults?.() ?? [];
     try {
       if (response) {
         const consumesNativeToolCalls = Boolean(
           params.nativeTools?.declarations.length && response.toolCalls?.length
         );
         // Attach callback media to its tool segment, or to the assistant in unsplit history.
-        for (const image of ports.getVcpMediaResults?.() ?? []) {
+        for (const image of vcpMedia) {
           const toolSegments =
             segmenter?.segments.filter(({ kind }) => kind === "tool") ?? [];
           const segment =
@@ -1191,7 +1198,7 @@ export async function executeSingleNode(
             }
           : response,
       messagesForRequest,
-      referenceMediaAssetIds,
+      mediaScope: extendMediaScope(mediaScope, vcpMedia, executionAgent.id),
     };
   } finally {
     await Promise.allSettled(

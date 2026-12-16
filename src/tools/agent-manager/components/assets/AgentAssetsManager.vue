@@ -36,6 +36,7 @@ import type {
   AssetType,
 } from "../../../../shared/agents/types";
 
+import { buildAgentAssetRef } from "@/shared/agents/asset-refs";
 import { useAgentAssetsManager } from "./useAgentAssetsManager";
 import AgentAssetsSidebar from "./AgentAssetsSidebar.vue";
 import AgentAssetsToolbar from "./AgentAssetsToolbar.vue";
@@ -232,19 +233,11 @@ const handlePreview = async (asset: AgentAsset) => {
 
 // 复制资产引用
 const handleCopyId = (asset: AgentAsset) => {
-  const group = asset.group || "default";
-  const ext = getFileExtension(asset.filename);
-  const refText = ext
-    ? `agent-asset://${group}/${asset.id}.${ext}`
-    : `agent-asset://${group}/${asset.id}`;
+  const refText = buildAgentAssetRef(asset, {
+    assetGroups: manager.assetGroups.value,
+  });
   copy(refText);
   customMessage.success(`已复制引用: ${refText}`);
-};
-
-const getFileExtension = (filename: string): string => {
-  const lastDot = filename.lastIndexOf(".");
-  if (lastDot === -1 || lastDot === filename.length - 1) return "";
-  return filename.substring(lastDot + 1).toLowerCase();
 };
 
 // 打开编辑弹窗

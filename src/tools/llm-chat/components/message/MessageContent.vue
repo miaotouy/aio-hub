@@ -44,6 +44,7 @@ import {
   provide,
   nextTick,
   shallowRef,
+  defineAsyncComponent,
   inject,
   h,
 } from "vue";
@@ -506,7 +507,14 @@ const errorCopied = ref(false);
 const emptyDiagnosticCopied = ref(false);
 
 // 文档预览状态
-const { resources, preview: filePreview } = useMessageResources(props);
+const CollectAssetDialog = defineAsyncComponent(
+  () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
+);
+const {
+  resources,
+  preview: filePreview,
+  collectingId,
+} = useMessageResources(props);
 const documentPreviewVisible = ref(false);
 const previewingAsset = ref<Asset | null>(null);
 // 判断是否正在推理中
@@ -1072,9 +1080,17 @@ const renderFilePlaceholder = (assetId: string) => {
 };
 
 // 资产转换钩子
+provide(
+  "messageAssetBindings",
+  computed(() => props.message.metadata?.assetBindings)
+);
 const resolveAsset = (content: string) => {
   // 1. 处理 agent-asset:// 和 file://
-  let processed = processMessageAssetsSync(content, currentAgent.value);
+  let processed = processMessageAssetsSync(
+    content,
+    currentAgent.value,
+    props.message.metadata?.assetBindings
+  );
 
   // 2. 处理 【file::assetId】 占位符（同时消耗前面可能残留的 file:// 前缀）
   if (processed.includes("【file::")) {
@@ -1825,6 +1841,12 @@ reportMessageCharacterCount(() => props.message, charCount);
         <span class="diagnostic-text"> {{ emptyResponseDiagnostic }}</span>
       </div>
     </div>
+    <CollectAssetDialog
+      v-if="collectingId"
+      :model-value="true"
+      :asset-id="collectingId"
+      @update:model-value="collectingId = ''"
+    />
     <MessageFileDialog
       v-if="filePreview"
       :key="filePreview.path"
@@ -2370,7 +2392,7 @@ reportMessageCharacterCount(() => props.message, charCount);
 .chat-resource-viewer
   .viewer-toolbar
   > ul
-  > li:is(.viewer-copy-image, .viewer-save-image) {
+  > li:is(.viewer-copy-image, .viewer-save-image, .viewer-collect-image) {
   width: auto;
   padding: 0 10px;
   border-radius: 14px;
@@ -2383,7 +2405,11 @@ reportMessageCharacterCount(() => props.message, charCount);
 .chat-resource-viewer
   .viewer-toolbar
   > ul
-  > li:is(.viewer-copy-image, .viewer-save-image)::before {
+  > li:is(
+    .viewer-copy-image,
+    .viewer-save-image,
+    .viewer-collect-image
+  )::before {
   display: none;
 }
 </style>

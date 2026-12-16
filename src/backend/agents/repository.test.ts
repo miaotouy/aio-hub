@@ -59,6 +59,33 @@ afterEach(async () => {
 });
 
 describe("Agent authoritative repository", () => {
+  it("reads stable legacy asset identities without a write and persists them on the next edit", async () => {
+    const legacy = {
+      ...fixture(),
+      assets: [
+        {
+          id: "tea",
+          filename: "tea.png",
+          path: "assets/tea.png",
+          type: "image",
+        },
+      ],
+    };
+    const file = await put("agent-manager/agents/agent-1/agent.json", legacy);
+    const first = (await new AgentRepository(root).get(legacy.id))!;
+    const repository = new AgentRepository(root);
+    const current = (await repository.get(legacy.id))!;
+    const identity = current.assets![0].entryId;
+    expect(identity).toBeTruthy();
+    expect(first.assets![0].entryId).toBe(identity);
+    expect(current.repositoryRevision).toBe(1);
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(legacy);
+    current.assets![0].id = "teatime";
+    await save(repository, current);
+    expect(JSON.parse(await fs.readFile(file, "utf8")).assets[0].entryId).toBe(
+      identity
+    );
+  });
   it("migrates legacy details and assets once, preserving originals and explicit deletion across restarts", async () => {
     const legacy = {
       ...fixture(),

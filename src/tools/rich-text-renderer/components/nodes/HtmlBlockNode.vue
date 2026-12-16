@@ -48,6 +48,9 @@ const props = defineProps<{
 const containerId = props.id || generateSimpleId("html-block");
 
 // 注入当前 Agent（由 MessageContent 提供，用于解析 agent-asset:// URL）
+const assetBindings = inject<ComputedRef<
+  import("@/shared/agents/asset-bindings").AgentAssetBindings | undefined
+> | null>("messageAssetBindings", null);
 const currentAgent = inject<ComputedRef<ChatAgent | undefined> | null>(
   "currentAgent",
   null
@@ -308,7 +311,11 @@ const sanitizedContent = computed(() => {
   // 先解析资产，再统一净化最终 HTML，保留缺失占位并过滤原内容中的危险标签与属性。
   const prepared = prepareResourceHtml(props.content, resources);
   const content = prepared.includes("agent-asset://")
-    ? processMessageAssetsSync(prepared, currentAgent?.value)
+    ? processMessageAssetsSync(
+        prepared,
+        currentAgent?.value,
+        assetBindings?.value
+      )
     : prepared;
   return DOMPurify.sanitize(content, config);
 });

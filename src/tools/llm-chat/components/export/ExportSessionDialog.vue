@@ -78,7 +78,6 @@
           :error="previewError"
           @retry="previewRetry++"
           :format="exportFormat"
-          :resolve-asset="resolveAsset"
         />
       </div>
     </template>
@@ -119,8 +118,6 @@ import type {
   ChatSessionDetail,
   ChatSessionIndex,
 } from "../../../../shared/chat/session";
-import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { sanitizeFilename } from "@/utils/fileUtils";
 import { save } from "@/platform/native/dialog";
 import { customMessage } from "@/utils/customMessage";
@@ -165,7 +162,6 @@ const convertHtmlToMarkdown = ref(true);
 
 const exporting = ref(false);
 const errorHandler = createModuleErrorHandler("LlmChat/ExportSessionDialog");
-const agentStore = useAgentStore();
 
 // 格式化日期
 const formatDate = (timestamp?: string) => {
@@ -297,31 +293,6 @@ watch(
   },
   { immediate: true, deep: true }
 );
-// 资产路径解析钩子
-const resolveAsset = (content: string) => {
-  if (!props.sessionDetail) return content;
-  let processed = content;
-
-  // 收集会话中涉及的所有智能体
-  const agentIds = new Set<string>();
-  if (props.sessionDetail.nodes) {
-    Object.values(props.sessionDetail.nodes).forEach((node: any) => {
-      if (node.role === "assistant" && node.metadata?.agentId) {
-        agentIds.add(node.metadata.agentId);
-      }
-    });
-  }
-
-  agentIds.forEach((id) => {
-    const agent = agentStore.getAgentById(id);
-    if (agent) {
-      processed = processMessageAssetsSync(processed, agent);
-    }
-  });
-
-  return processed;
-};
-
 const handleExport = async () => {
   if (previewLoading.value || previewError.value || !previewContent.value)
     return;

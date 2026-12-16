@@ -340,7 +340,12 @@ function buildMethods(
             path,
             assetPath: asset.path,
             ...(kind === "image" && asset.type === "image"
-              ? { agentImageResult: returnImages ? "auto" : "receipt" }
+              ? {
+                  agentImageResult: returnImages ? "auto" : "receipt",
+                  ...(context.chatSessionId && context.agent
+                    ? { generatedByAgentId: context.agent.id }
+                    : {}),
+                }
               : {}),
           });
         }

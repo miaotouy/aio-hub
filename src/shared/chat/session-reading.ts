@@ -37,6 +37,10 @@ export interface ExportProfile {
   models: { id: string; name?: string }[];
 }
 export interface SessionReadingPorts {
+  resolveAssets?: (
+    text: string,
+    metadata: ChatMessageNode["metadata"]
+  ) => string;
   formatDateTime(value: string | Date, pattern: string): string;
   getProfileById(id: string): ExportProfile | undefined;
   now(): Date;
@@ -242,7 +246,7 @@ export async function renderSessionMarkdownTree(
 
     // 添加消息内容（需要适当缩进和换行处理）
     const messageContent =
-      readingMessageContent(node, options) +
+      readingMessageContent(node, options, ports.resolveAssets) +
       readingVirtualAttachments(node.virtualAttachments, options);
     const contentLines = messageContent.split("\n");
     contentLines.forEach((line, index) => {

@@ -158,6 +158,7 @@ it("persists complete Agents with resources, shared books and opaque native pres
           ...config(),
           icon: "avatar.png",
           avatarHistory: ["assets/avatar.png"],
+          assetCollection: { enabled: true, group: "g" },
           assetGroups: [
             { id: "g", displayName: "Group", icon: "assets/avatar.png" },
           ],
@@ -206,6 +207,7 @@ it("persists complete Agents with resources, shared books and opaque native pres
   const first = (await runtime.backend!.agents.get(output.saved[0].id))!,
     second = (await runtime.backend!.agents.get(output.saved[1].id))!;
   expect(first.repositoryRevision).toBe(1);
+  expect(first.assetCollection?.enabled).not.toBe(true);
   expect(first.category).toBe("expert");
   expect((first as unknown as Record<string, unknown>).plugin).toEqual({
     keep: true,
@@ -499,6 +501,10 @@ it("repairs earlier YAML paths while honoring replacement files from the same im
   expect(task.status, JSON.stringify(task)).toBe("completed");
   const [local, replaced] = (await runtime.backend!.agents.get(current.id))!
     .assets!;
+  expect(local.entryId).toBeTruthy();
+  expect(local.entryId).toBe(current.assets![0].entryId);
+  expect(replaced.entryId).toBeTruthy();
+  expect(replaced.entryId).not.toBe(current.assets![1].entryId);
   expect(local).toMatchObject({
     path: "assets/歪头.png",
     thumbnailPath: "assets/.thumbnails/歪头.jpg",

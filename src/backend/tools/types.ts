@@ -20,7 +20,12 @@ export interface ToolServiceScope {
   readonly logger: ToolLogger;
   defer(dispose: () => void | Promise<void>): void;
 }
-export interface ToolCallContext {
+export interface ToolMediaScope {
+  readonly referenceMediaAssetIds?: readonly string[];
+  /** Visible generate_image receipts of this invocation's saved agent. */
+  readonly collectibleMediaAssetIds?: readonly string[];
+}
+export interface ToolCallContext extends ToolMediaScope {
   /** Resolved from the saved backend Agent, frozen at task acceptance. */
   readonly agent?: {
     readonly id: string;
@@ -40,7 +45,6 @@ export interface ToolCallContext {
   readonly taskId: string;
   /** Assigned only by the backend owner of a chat generation. */
   readonly chatSessionId?: string;
-  readonly referenceMediaAssetIds?: readonly string[];
   readonly settings: Readonly<ToolArguments>;
   /** Agent fallback for methods without their own default; domain timers use their own rules. */
   readonly timeoutMs?: number;

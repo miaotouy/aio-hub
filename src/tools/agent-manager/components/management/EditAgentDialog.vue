@@ -127,6 +127,7 @@ const defaultFormState = {
   },
   assets: [] as import("../../../../shared/agents/types").AgentAsset[],
   assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
+  assetCollection: undefined as ChatAgent["assetCollection"],
   virtualTimeConfig: null as {
     virtualBaseTime: string;
     realBaseTime: string;
@@ -163,6 +164,18 @@ const currentEditingAgent = computed(() => {
 
 // 编辑表单
 const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
+// 删除授权组时同时撤销授权，之后复用组名也需要用户重新开启。
+watch(
+  () => editForm.assetGroups,
+  (groups: ChatAgent["assetGroups"]) => {
+    const config = editForm.assetCollection;
+    if (config?.group && !groups?.some((group) => group.id === config.group)) {
+      config.enabled = false;
+      config.group = "";
+    }
+  },
+  { deep: true }
+);
 let loadFormRequestId = 0;
 const isReloading = ref(false);
 const isSaving = ref(false);
@@ -257,6 +270,9 @@ const loadFormData = async () => {
     agentStore.repositoryGenerations?.[editingAgentId || ""] ?? 0;
 
   Object.assign(editForm, formValues(sourceData));
+  if (props.mode === "create") {
+    for (const asset of editForm.assets) asset.entryId = crypto.randomUUID();
+  }
 
   // 新建时使用默认模型
   if (props.mode === "create" && !editForm.modelId && !editForm.profileId) {
@@ -329,6 +345,7 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     worldbookSettings: editForm.worldbookSettings,
     assets: editForm.assets,
     assetGroups: editForm.assetGroups,
+    assetCollection: editForm.assetCollection,
     toolCallConfig: editForm.toolCallConfig,
     subAgentConfig: editForm.subAgentConfig,
     recallConfig: editForm.recallConfig,
@@ -339,11 +356,11 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     variableConfig: editForm.variableConfig,
   };
 }
-function openSession(id: string, request: number) {
+function openSession(id: string, request: number, initial = saveData(editForm)) {
   const toData = (agent: ChatAgent | null) =>
     agent && saveData(formValues(agent));
   return createEditorSession<AgentEditData>({
-    initial: saveData(editForm),
+    initial,
     draft: () => saveData(editForm),
     apply: (value) => {
       if (loadFormRequestId !== request) return;
@@ -392,9 +409,25 @@ watch(
       repositoryUpdate.value === "updated" &&
       current &&
       !agentStore.repositoryUpdates?.[current.id] &&
-      conflict.value?.source !== "file"
-    )
-      session.value?.show({ document: saveData(formValues(current)) });
+      conflict.value?.source !== "file" &&
+      session.value
+    ) {
+      const document = saveData(formValues(current));
+      session.value.show({ document });
+      // 收藏只更新资产列表时立即显示新图，以已提交版本为基准保留其他字段的草稿。
+      const changes = session.value.conflict.value?.differences ?? [];
+      if (
+        changes.some((row) => row.key === "assets" && !row.local) &&
+        changes.every(
+          (row) => !row.conflict && (row.local || row.key === "assets")
+        )
+      ) {
+        editForm.assets = document.assets;
+        editForm.repositoryRevision = document.repositoryRevision;
+        openedGeneration = agentStore.repositoryGenerations?.[current.id] ?? 0;
+        session.value = openSession(current.id, loadFormRequestId, document);
+      }
+    }
   }
 );
 async function reviewChange(action: "retry" | "reload") {

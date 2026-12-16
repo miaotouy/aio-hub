@@ -277,7 +277,7 @@ it("copies a current-chat image into role storage, sets its avatar and keeps its
   });
   readImage.mockResolvedValueOnce({ type: "image", b64: "" });
   const role = (await agents.get(agent.id))!;
-  expect(saved.asset_url).toBe("agent-asset://expressions/focused");
+  expect(saved.asset_url).toBe("agent-asset://self/default/focused");
   expect(role.assets![0]).toMatchObject({
     id: "focused",
     type: "image",
@@ -299,7 +299,10 @@ it("imports only selected sheet cells in one revision, without changing the avat
   );
   const { agent } = await invoke("create_agent", {
     name: "角色",
-    config: { icon: "🌿" },
+    config: {
+      icon: "🌿",
+      assetGroups: [{ id: "emotes", displayName: "表情" }],
+    },
   });
   const args = {
     agent_id: agent.id,
@@ -315,8 +318,8 @@ it("imports only selected sheet cells in one revision, without changing the avat
   ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const result = await invoke("add_asset", args, ctx);
   expect(result.asset_urls).toEqual([
-    "agent-asset://emotes/face_9",
-    "agent-asset://emotes/face_2",
+    "agent-asset://self/emotes/face_9",
+    "agent-asset://self/emotes/face_2",
   ]);
   const saved = (await agents.get(agent.id))!;
   expect(saved.repositoryRevision).toBe(2);

@@ -1,0 +1,298 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resolveAgentAssetRef } from "../../shared/agents/asset-refs";
+import type { ChatAgent } from "../../shared/agents/types";
+import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
+import { BackendServices } from "../services";
+import { sanitizeImportedAgent } from "./import-config";
+import { AgentPrivateAssets } from "./private-assets";
+
+const pixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+const image = (bytes: Buffer) => ({
+  type: "image" as const,
+  b64: `data:image/png;base64,${bytes.toString("base64")}`,
+});
+const readImage = vi.fn(async (id: string) =>
+  image(id === "other" ? Buffer.concat([pixel, Buffer.from([1])]) : pixel)
+);
+let root: string, owner: BackendServices;
+const client = createBackendToolsClient({
+  async call<M extends keyof ToolRuntimeRpc>(
+    method: M,
+    payload: ToolRuntimeRpc[M]["params"]
+  ) {
+    return (await owner.call(method, payload)) as ToolRuntimeRpc[M]["result"];
+  },
+});
+const target = { id: "gugu" };
+const request = {
+  asset_id: "second",
+  group: "handmade",
+  name: "雨夜.v2",
+  description: "适合下雨",
+};
+const scope = {
+  referenceMediaAssetIds: ["second", "other", "foreign"],
+  collectibleMediaAssetIds: ["second", "other", "hidden"],
+};
+const command = (method: string, args: ToolArguments) => ({
+  operationId: crypto.randomUUID(),
+  toolId: AGENT_ASSET_TOOL,
+  method,
+  args,
+});
+async function run(method: string, args: ToolArguments) {
+  const task = await owner.tools.submitOwnedAgent(
+    { ...command(method, args), agent: target },
+    {
+      kind: "chatGeneration",
+      sessionId: "visible",
+      generationId: crypto.randomUUID(),
+    },
+    undefined,
+    scope
+  );
+  return client.waitForTask(task.id);
+}
+async function edit(changes: Partial<ChatAgent>) {
+  const agent = (await owner.agents.get(target.id))!;
+  await owner.agents.save({
+    agent: { ...agent, ...changes },
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+}
+function race(changes: Partial<ChatAgent>) {
+  const restore = AgentPrivateAssets.prototype.restoreBytes;
+  return vi
+    .spyOn(AgentPrivateAssets.prototype, "restoreBytes")
+    .mockImplementationOnce(async function (this: AgentPrivateAssets, ...args) {
+      const result = await restore.apply(this, args);
+      await edit(changes);
+      return result;
+    });
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-agent-library-"));
+  readImage.mockClear();
+  owner = new BackendServices({
+    root,
+    mediaAgent: {
+      profiles: async () => [],
+      generate: vi.fn(),
+      readReferenceImage: readImage,
+      resolveAssetPath: vi.fn(),
+    },
+  });
+  const agent = sanitizeImportedAgent({
+    ...target,
+    name: "咕咕",
+    profileId: "profile",
+    modelId: "model",
+    createdAt: new Date().toISOString(),
+    assetGroups: [
+      { id: "handmade", displayName: "自制" },
+      { id: "portrait", displayName: "立绘" },
+    ],
+    assetCollection: {
+      enabled: true,
+      group: "handmade",
+      maxCount: 1,
+      maxBytes: pixel.length,
+    },
+  });
+  agent.toolCallConfig!.enabled = true;
+  agent.toolCallConfig!.toolToggles[AGENT_ASSET_TOOL] = true;
+  agent.toolCallConfig!.autoApproveTools[AGENT_ASSET_TOOL] = true;
+  await owner.agents.save({
+    agent,
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await client.list();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await owner.shutdown();
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+it("requires a readable own generation, a permitted group and the narrow method", async () => {
+  await expect(
+    client.submitAgent({
+      ...command("collect", { agentId: "other" }),
+      agent: target,
+    })
+  ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+  for (const [args, code] of [
+    [{ asset_id: "foreign" }, "ASSET_NOT_COLLECTIBLE"],
+    [{ asset_id: "hidden" }, "REFERENCE_NOT_IN_CONTEXT"],
+    [{ group: "portrait" }, "ASSET_COLLECTION_DENIED"],
+    [{ agent_id: "other" }, "INVALID_ARGUMENTS"],
+  ] as const) {
+    expect(await run("collect_asset", { ...request, ...args })).toMatchObject({
+      status: "failed",
+      error: { code },
+    });
+  }
+  expect(readImage).not.toHaveBeenCalled();
+});
+
+it("reuses one private copy across a simultaneous edit and returns a live ref even at quota", async () => {
+  const copy = race({ description: "同时编辑的人设" });
+  const ref = "agent-asset://self/handmade/雨夜.v2";
+  expect(await run("collect_asset", request)).toMatchObject({
+    status: "completed",
+    result: { status: "created", ref },
+  });
+  expect(
+    await run("collect_asset", { ...request, name: "别名" })
+  ).toMatchObject({ result: { status: "existing", ref } });
+  expect(
+    await run("collect_asset", { ...request, asset_id: "other" })
+  ).toMatchObject({
+    error: {
+      code: "ASSET_NAME_CONFLICT",
+      message: expect.stringContaining("雨夜.v2_2"),
+    },
+  });
+  expect(
+    await run("collect_asset", { ...request, asset_id: "other", name: "新图" })
+  ).toMatchObject({ error: { code: "ASSET_COUNT_LIMIT" } });
+  expect(copy).toHaveBeenCalledTimes(1);
+  const agent = (await owner.agents.get(target.id))!;
+  expect(agent).toMatchObject({
+    repositoryRevision: 3,
+    description: "同时编辑的人设",
+  });
+  const added = resolveAgentAssetRef(ref, agent)!;
+  expect(added).toMatchObject({
+    entryId: expect.any(String),
+    collectionSource: "generated",
+    sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    collectedAt: expect.any(Number),
+  });
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", agent.id, added.path)
+    )
+  ).toEqual(pixel);
+  readImage.mockClear();
+  expect(await run("query_assets", {})).toMatchObject({
+    result: { collectionGroup: "handmade", items: [] },
+  });
+  expect(
+    await run("query_assets", {
+      group: "handmade",
+      name: "雨夜",
+      description: "下雨",
+    })
+  ).toMatchObject({
+    result: {
+      items: [{ ref, type: "image", description: "适合下雨" }],
+      usage: {
+        usedCount: 1,
+        usedBytes: pixel.length,
+        remainingBytes: 0,
+        remainingCount: 0,
+      },
+    },
+  });
+  expect(readImage).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ assetGroups: [] }, "ASSET_COLLECTION_DENIED"],
+  [
+    { assetCollection: { enabled: false, group: "handmade" } },
+    "ASSET_COLLECTION_DENIED",
+  ],
+  [
+    {
+      assetCollection: {
+        enabled: true,
+        group: "handmade",
+        maxBytes: pixel.length - 1,
+      },
+    },
+    "ASSET_BYTES_LIMIT",
+  ],
+] satisfies [Partial<ChatAgent>, string][])(
+  "rechecks a concurrent policy change after publication: %s",
+  async (changes, code) => {
+    race(changes);
+    const task = await run("collect_asset", request);
+    expect(task).toMatchObject({ status: "failed", error: { code } });
+    expect(task.result).toBeUndefined();
+    expect((await owner.agents.get(target.id))!.assets ?? []).toHaveLength(0);
+  }
+);
+
+it("retains the private copy for manual recovery if the selected group disappears", async () => {
+  race({ assetGroups: [] });
+  const task = await client.submit(
+    command("collect", {
+      agentId: target.id,
+      assetId: "foreign",
+      group: "portrait",
+      name: "立绘",
+    })
+  );
+  const done = await client.waitForTask(task.id);
+  expect(done).toMatchObject({
+    status: "failed",
+    error: { code: "AGENT_ASSET_SAVED" },
+    result: {
+      directory: expect.stringMatching(/^assets\/import-/),
+      asset: { id: "立绘", collectionSource: "manual" },
+    },
+  });
+  const { asset } = done.result as { asset: { path: string } };
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", target.id, asset.path)
+    )
+  ).toEqual(pixel);
+});
+
+it("lets the user file an old attachment and recognizes the bytes of legacy entries before checking names", async () => {
+  await edit({ assetCollection: { enabled: false, group: "handmade" } });
+  const add = async (assetId: string, name: string) => {
+    const task = await client.submit(
+      command("collect", {
+        agentId: target.id,
+        assetId,
+        group: "default",
+        name,
+      })
+    );
+    return client.waitForTask(task.id);
+  };
+  expect(await add("foreign", "旧图")).toMatchObject({
+    result: { status: "created", ref: "agent-asset://self/default/旧图" },
+  });
+  const agent = (await owner.agents.get(target.id))!;
+  expect(agent.assets![0].collectionSource).toBe("manual");
+  delete agent.assets![0].sha256;
+  delete agent.assets![0].size;
+  await edit({ assets: agent.assets });
+  await add("other", "新图");
+  expect(await add("foreign", "新图")).toMatchObject({
+    result: { status: "existing", ref: "agent-asset://self/default/旧图" },
+  });
+  expect(await run("query_assets", { limit: 1 })).toMatchObject({
+    result: { total: 2, next_offset: 1, items: [{ name: "旧图" }] },
+  });
+  expect(await run("query_assets", { limit: 1, offset: 1 })).toMatchObject({
+    result: { total: 2, next_offset: null, items: [{ name: "新图" }] },
+  });
+});

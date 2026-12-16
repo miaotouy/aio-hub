@@ -70,6 +70,7 @@ import {
   assertJson,
   ToolRuntimeError,
   ToolRecoveryError,
+  type ToolMediaScope,
 } from "./types";
 import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 
@@ -89,11 +90,10 @@ const initial = (): ToolRuntimeState => ({
   settings: { revision: 0, tools: {} },
   tasks: [],
 });
-export interface DistributedTaskBoundary {
+export interface DistributedTaskBoundary extends ToolMediaScope {
   /** Set only by a verified backend conversation callback. */
   agent?: ToolAgentReference;
   owner?: ToolTaskOwner;
-  referenceMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
   conversation?: ApprovalConversationContext;
   identity: JsonValue;
@@ -574,7 +574,10 @@ export class BackendToolRuntime {
       boundary.owner,
       boundary.recentUserMessage?.slice(0, 8192),
       boundary,
-      boundary.referenceMediaAssetIds,
+      {
+        referenceMediaAssetIds: boundary.referenceMediaAssetIds,
+        collectibleMediaAssetIds: boundary.collectibleMediaAssetIds,
+      },
       boundary.conversation
     );
   }
@@ -597,7 +600,7 @@ export class BackendToolRuntime {
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
     recentUserMessage?: string,
-    referenceMediaAssetIds?: readonly string[],
+    mediaScope?: ToolMediaScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
@@ -608,7 +611,7 @@ export class BackendToolRuntime {
       structuredClone(owner),
       recentUserMessage?.slice(0, 8192),
       undefined,
-      referenceMediaAssetIds,
+      mediaScope,
       conversation
     );
   }
@@ -645,7 +648,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[],
+    mediaScope?: ToolMediaScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
@@ -656,7 +659,7 @@ export class BackendToolRuntime {
       owner,
       recentUserMessage,
       boundary,
-      referenceMediaAssetIds,
+      mediaScope,
       conversation
     );
     const pending = this.submissions.get(operationId) ?? new Set();
@@ -692,7 +695,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[],
+    mediaScope?: ToolMediaScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     if (
@@ -709,7 +712,12 @@ export class BackendToolRuntime {
       ? structuredClone(conversation)
       : undefined;
     const referenceScope =
-      owner && referenceMediaAssetIds ? [...referenceMediaAssetIds] : undefined;
+      owner && mediaScope
+        ? {
+            referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
+            collectibleMediaAssetIds: mediaScope.collectibleMediaAssetIds?.slice(),
+          }
+        : undefined;
     // Capture the caller's input before initialization or storage can yield.
     await this.initialize();
     await this.flushResults().catch(() => {});
@@ -909,7 +917,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[],
+    mediaScope?: ToolMediaScope,
     releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
@@ -936,7 +944,7 @@ export class BackendToolRuntime {
       caller,
       admission,
       boundary,
-      referenceMediaAssetIds
+      mediaScope
     ).finally(async () => {
       clearTimeout(timer);
       await this.registry.drainTask(id);
@@ -1007,7 +1015,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    referenceMediaAssetIds?: readonly string[]
+    mediaScope?: ToolMediaScope
   ) {
     const policy = admission?.policy;
     let outcome: Partial<ToolTaskSnapshot>;
@@ -1024,7 +1032,7 @@ export class BackendToolRuntime {
           taskId: id,
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
-          referenceMediaAssetIds,
+          ...mediaScope,
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),

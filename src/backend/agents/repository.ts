@@ -3,6 +3,7 @@
 import { validateAgentModuleConfig } from "../../shared/agents/module-contributions";
 import { stableJson } from "../../shared/runtime/json";
 import type { JsonValue } from "../../shared/runtime/tools";
+import { ensureAgentAssetEntryIds } from "../../shared/agents/asset-refs";
 import { isAgentId } from "../../shared/agents/identity";
 import { createModuleLogger } from "../logging";
 import fs from "node:fs/promises";
@@ -226,6 +227,8 @@ export class AgentRepository {
   private snapshot(record: RecordFile): ChatAgent | null {
     if (!record.document) return null;
     const agent = document(record.document, record.id);
+    // 只归一化快照，读取旧角色时保持原版本与外部文件不变。
+    ensureAgentAssetEntryIds(agent);
     migrateDistilleryAgentConfig(agent.toolCallConfig);
     migrateSkillAgentConfig(agent.toolCallConfig);
     return { ...agent, repositoryRevision: record.revision };
@@ -687,6 +690,10 @@ export class AgentRepository {
         revision: (record?.revision ?? 0) + 1,
         deleted: false,
       };
+      // 旧条目在读取时已补齐；保存时还缺 ID 的是新建条目。保留原请求指纹以便重放。
+      for (const asset of agent.assets ?? [])
+        asset.entryId ||= crypto.randomUUID();
+      ensureAgentAssetEntryIds(agent);
       const removed = pruneRetiredAgentBindings(agent);
       const next: RecordFile = {
         schema: 1,
@@ -717,7 +724,7 @@ export class AgentRepository {
   /** Internal bundled-default admission. Saved entities win; an explicit deletion can be reset. */
   async materializeMissing(input: ChatAgent): Promise<void> {
     identity(input.id);
-    const agent = document(input, input.id);
+    const agent = ensureAgentAssetEntryIds(document(input, input.id));
     await this.initialize();
     return this.transaction(async () => {
       const record = await this.readRecord(agent.id);

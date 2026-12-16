@@ -31,8 +31,11 @@ import type { MessageRole } from "./types/common";
 import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
 import { formatDateTime } from "@/utils/time";
 import { createBranchReader } from "@/shared/chat/branch-reading";
-const branchReader = () =>
+const branchReader = (
+  resolveAssets?: import("./session-reading").SessionReadingPorts["resolveAssets"]
+) =>
   createBranchReader({
+    resolveAssets,
     now: () => new Date("2026-11-11T00:00:00Z"),
     formatDateTime,
     getProfileById: () => undefined,
@@ -700,4 +703,43 @@ it("uses visible message numbering after compression for the selector and readin
   ]);
   expect(markdown).toContain("content-4");
   expect(markdown).not.toContain("content-3");
+});
+
+it("按原作者解析管道合并后重复的 self 地址", async () => {
+  const ref = "agent-asset://self/setting/标准立绘";
+  const reader = branchReader((text, metadata) =>
+    text.replace(ref, metadata?.agentId ?? "missing")
+  );
+  const sources = ["甲", "乙"].map((agentId, i) => ({
+    role: "assistant",
+    sourceType: "session_history",
+    sourceId: `reply-${i}`,
+    content: `![立绘](${ref})`,
+    metadata: { agentId },
+  }));
+  const nodes = Object.fromEntries(
+    sources.map((s) => [
+      s.sourceId,
+      { ...root, id: s.sourceId, metadata: s.metadata },
+    ])
+  );
+  const output = await reader.exportBranchAsMarkdown(
+    index,
+    { ...detail, nodes },
+    "reply-1",
+    false,
+    [],
+    {
+      useContextPipeline: true,
+      processedMessages: [
+        {
+          role: "assistant",
+          sourceType: "merged",
+          _mergedSources: sources,
+          content: sources.map((s) => s.content).join("\n"),
+        },
+      ],
+    }
+  );
+  expect(output).toContain("![立绘](甲)\n![立绘](乙)");
 });

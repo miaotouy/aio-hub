@@ -6,7 +6,12 @@ import { randomUUID } from "node:crypto";
 import { lookup } from "mime-types";
 import type { ChatAgent, AgentAsset } from "../../shared/agents/types";
 import { textMessageParts } from "../../shared/chat/content";
-import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
+import { buildAgentAssetRef } from "../../shared/agents/asset-refs";
+import {
+  appendAgentAssets,
+  copyAgentAssets,
+  readAssetImage,
+} from "./asset-write";
 import { AGENT_ASSET_MAX_BYTES } from "../../shared/runtime/agent-assets";
 import type {
   JsonValue,
@@ -71,6 +76,8 @@ function merge(base: ToolArguments, patch: ToolArguments): ToolArguments {
 function config(value: JsonValue | undefined): ToolArguments {
   const result = value ?? {};
   assertArguments(result);
+  if ("assetCollection" in result)
+    invalid("请由用户在角色设置中配置自主收藏权限");
   if (
     [
       "id",
@@ -469,9 +476,9 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             args.handle === undefined
               ? `asset-${randomUUID()}`
               : text(args.handle, "handle");
-          if (!/^[\p{L}\p{N}_-]{1,128}$/u.test(handle))
+          if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,127}$/u.test(handle))
             invalid(
-              "handle 请使用字母、数字、中文、下划线或连字符，最多 128 字符"
+              "handle 可用字母、数字、中文、下划线、连字符或非开头的点，最多 128 字符"
             );
           let sheet: SheetRequest | undefined;
           if (args.sheet !== undefined) {
@@ -493,21 +500,13 @@ export function createAgentManagementTool(ports: Ports): ToolService {
           if (args.asset_id !== undefined) {
             const id = text(args.asset_id, "asset_id");
             assertChatMedia([id], context);
-            const image = await ports.readImage?.(id, context.signal);
-            if (!image?.b64)
-              throw new ToolRuntimeError(
-                "MEDIA_ASSET_UNAVAILABLE",
-                "图片已移除或无法读取，请重新发送图片"
-              );
-            const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(image.b64);
-            if (!match) invalid("图片内容无法读取，请使用本地原始文件");
-            bytes = Buffer.from(match![2], "base64");
-            const extension =
-              match![1]
-                .split("/")[1]
-                ?.replace("jpeg", "jpg")
-                .replace("svg+xml", "svg") || "png";
-            filename = `${handle}.${extension}`;
+            const image = await readAssetImage(
+              ports.readImage,
+              id,
+              context.signal
+            );
+            bytes = image.bytes;
+            filename = `${handle}.${image.ext}`;
           } else {
             const source = text(args.source_path, "source_path");
             bytes = await ports.files.readFileBytes(source, context);
@@ -554,42 +553,15 @@ export function createAgentManagementTool(ports: Ports): ToolService {
                 : {}),
             };
           });
-          const additions = {
-            assets,
-            ...(args.as_avatar ? { icon: filename } : {}),
-          };
-          let offset = 0;
-          const files = assets.map((asset) => {
-            const item = { path: asset.path, offset, size: asset.size! };
-            offset += item.size;
-            return item;
-          });
-          const restored = await ports.assets.restoreBytes(
+          const localized = await copyAgentAssets(
+            ports.assets,
             previous.id,
-            additions,
-            files,
+            assets,
             sheet ? Buffer.concat(images) : bytes,
-            context
+            context,
+            args.as_avatar === true
           );
-          const localized = applyAgentResourceChanges(
-            additions,
-            restored.changes
-          );
-          const agent = {
-            ...previous,
-            assets: [...(previous.assets ?? []), ...localized.assets],
-            ...(args.as_avatar
-              ? {
-                  icon: localized.icon,
-                  avatarHistory: [
-                    ...new Set([
-                      localized.icon!,
-                      ...(previous.avatarHistory ?? []),
-                    ]),
-                  ],
-                }
-              : {}),
-          };
+          const agent = appendAgentAssets(previous, localized);
           try {
             const saved = await save(
               agent,
@@ -601,19 +573,13 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               ...(sheet
                 ? {
                     assets: json(localized.assets),
-                    asset_urls: handles.map(
-                      (id) =>
-                        "agent-asset://" +
-                        (args.group ? args.group + "/" : "") +
-                        id
+                    asset_urls: localized.assets.map((asset) =>
+                      buildAgentAssetRef(asset, agent)
                     ),
                   }
                 : {
                     asset: json(localized.assets[0]),
-                    asset_url:
-                      "agent-asset://" +
-                      (args.group ? args.group + "/" : "") +
-                      handle,
+                    asset_url: buildAgentAssetRef(localized.assets[0], agent),
                   }),
             };
           } catch (error) {
@@ -621,7 +587,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               "AGENT_ASSET_SAVED",
               "素材文件已保存，角色配置保存失败；请重新读取角色后合并素材引用",
               {
-                directory: restored.directory,
+                directory: localized.directory,
                 ...(sheet
                   ? { assets: json(localized.assets) }
                   : { asset: json(localized.assets[0]) }),

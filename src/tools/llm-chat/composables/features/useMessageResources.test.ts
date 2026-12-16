@@ -8,7 +8,10 @@ import {
   workspaceDestination,
 } from "./useMessageResources";
 
-vi.mock("@/composables/useImageViewer", () => ({ useImageViewer: () => ({}) }));
+const viewer = vi.hoisted(() => ({ show: vi.fn(), hide: vi.fn() }));
+vi.mock("@/composables/useImageViewer", () => ({
+  useImageViewer: () => viewer,
+}));
 vi.mock("@/services/backend-sessions-client", () => ({
   backendSessionsClient: {},
 }));
@@ -49,7 +52,7 @@ it("resolves only the reply's own branch, including a saved generation receipt",
     },
   } as unknown as ChatSessionDetail;
   const scope = effectScope();
-  const { resources } = scope.run(() =>
+  const { resources, collectingId } = scope.run(() =>
     useMessageResources({ message: sessionDetail.nodes.reply, sessionDetail })
   )!;
   try {
@@ -60,6 +63,9 @@ it("resolves only the reply's own branch, including a saved generation receipt",
       "asset:/library/images/drawing.png"
     );
     await expect(resources.mediaUrl("【file::private】")).rejects.toThrow();
+    await resources.open("【file::drawing】");
+    viewer.show.mock.calls[0][2].toolbar.collectImage();
+    expect(collectingId.value).toBe("drawing");
   } finally {
     scope.stop();
   }

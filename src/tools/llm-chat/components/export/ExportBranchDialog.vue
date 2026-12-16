@@ -97,7 +97,6 @@
             :error="previewError"
             @retry="previewRetry++"
             :format="exportFormat"
-            :resolve-asset="resolveAsset"
           />
         </div>
       </div>
@@ -151,7 +150,6 @@ import type {
 } from "../../../../shared/chat/session";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
-import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { save } from "@/platform/native/dialog";
 import { customMessage } from "@/utils/customMessage";
 import { formatDateTime } from "@/utils/time";
@@ -438,21 +436,6 @@ watch(
   },
   { immediate: true, deep: true }
 );
-// 资产路径解析钩子：在预览渲染时动态解析 agent-asset://
-const resolveAsset = (content: string) => {
-  let processed = content;
-  // 遍历路径中的所有智能体进行解析
-  participatingAgents.value.forEach((agentInfo) => {
-    if (agentInfo.id) {
-      const agent = agentStore.getAgentById(agentInfo.id);
-      if (agent) {
-        processed = processMessageAssetsSync(processed, agent);
-      }
-    }
-  });
-  return processed;
-};
-
 const handleExport = async () => {
   if (previewLoading.value || previewError.value || !previewContent.value)
     return;

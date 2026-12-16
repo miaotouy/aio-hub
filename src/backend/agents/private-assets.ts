@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
 import {
   containedApplicationPath,
@@ -188,6 +189,24 @@ export class AgentPrivateAssets {
     if (!info.isFile() || info.isSymbolicLink()) invalid("资产需为普通文件");
     signal.throwIfAborted();
     return target;
+  }
+  /** 缺失文件没有可用引用。旧素材只在大小匹配时读取内容。 */
+  async inspectContent(
+    id: string,
+    asset: AgentAsset,
+    signal: AbortSignal,
+    candidateSize?: number
+  ) {
+    signal.throwIfAborted();
+    const file = await this.target(id, asset.path);
+    const info = await optionalStat(file);
+    if (!info?.isFile()) return;
+    if (info.size !== candidateSize || asset.sha256)
+      return { size: info.size, sha256: asset.sha256 };
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file, { signal }))
+      hash.update(chunk);
+    return { size: info.size, sha256: hash.digest("hex") };
   }
   private async list(id: unknown, signal: AbortSignal) {
     const directory = applicationPath(this.root, this.base(id) + "/assets");
@@ -461,6 +480,9 @@ export class AgentPrivateAssets {
         continue;
       const file = await this.localAssetFile(current.id, local.path);
       if (!file) continue;
+      asset.entryId = local.entryId;
+      if (local.sha256) asset.sha256 = local.sha256;
+      else delete asset.sha256;
       asset.path = file.path;
       asset.size = file.size;
       if (published.has(`assets.${index}.thumbnailPath`)) continue;

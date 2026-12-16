@@ -107,6 +107,34 @@ describe("useAgentAssetsManager", () => {
     expect(manager.assets.value).toHaveLength(1);
   });
 
+  it("keeps entry identity on edits but renews it on a same-name upload after deletion", async () => {
+    const manager = useAgentAssetsManager(
+      { modelValue: [], agentId: "agent-1" },
+      vi.fn()
+    );
+    const upload = () => manager.handleFileUpload(["C:/fixtures/听歌.png"]);
+    await upload();
+    const original = manager.assets.value[0];
+    expect(original.entryId).toBeTruthy();
+    manager.saveEdit(original, {
+      id: "听歌.v2",
+      group: "faces",
+      description: "",
+    });
+    expect(manager.assets.value[0]).toMatchObject({
+      id: "听歌.v2",
+      entryId: original.entryId,
+    });
+    mocks.removeAssets.mockResolvedValueOnce({
+      removed: [original.path],
+      failed: [],
+    });
+    await manager.handleDeleteAsset(manager.assets.value[0]);
+    await upload();
+    expect(manager.assets.value[0].entryId).toBeTruthy();
+    expect(manager.assets.value[0].entryId).not.toBe(original.entryId);
+  });
+
   it.each(["switch", "close"])(
     "discards a native selection after the editor %s",
     async (change) => {

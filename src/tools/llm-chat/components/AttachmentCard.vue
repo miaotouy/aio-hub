@@ -56,6 +56,9 @@ import {
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { generateVideoThumbnail } from "@/utils/mediaThumbnailUtils";
 
+const CollectAssetDialog = defineAsyncComponent(
+  () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
+);
 const DocumentViewer = defineAsyncComponent(
   () => import("@/components/common/DocumentViewer.vue")
 );
@@ -123,6 +126,13 @@ const isLoadingUrl = ref(true);
 const loadError = ref(false);
 const basePath = ref<string>("");
 const showDocumentPreview = ref(false);
+const collecting = ref(false);
+watch(
+  () => props.asset.id,
+  () => {
+    collecting.value = false;
+  }
+);
 
 // 预览文件的路径
 const previewFilePath = computed(() => {
@@ -936,6 +946,11 @@ onUnmounted(() => {
         </button>
       </el-tooltip>
 
+      <CollectAssetDialog
+        v-if="collecting"
+        v-model="collecting"
+        :asset-id="asset.id"
+      />
       <!-- 文档预览对话框 -->
       <BaseDialog
         v-if="showDocumentPreview"
@@ -957,6 +972,14 @@ onUnmounted(() => {
 
     <template #dropdown>
       <el-dropdown-menu>
+        <el-dropdown-item
+          v-if="
+            isImage && asset.id && !isImporting && !hasImportError && !loadError
+          "
+          @click="collecting = true"
+        >
+          收进角色库
+        </el-dropdown-item>
         <el-dropdown-item
           v-if="isDocument || isVideo || isAudio"
           @click="handlePreview"

@@ -16,8 +16,10 @@ import type {
 
 let root: string;
 const owners: SessionRepository[] = [];
-const repository = () => {
-  const owner = new SessionRepository(root);
+const repository = (
+  getAgent?: ConstructorParameters<typeof SessionRepository>[1]
+) => {
+  const owner = new SessionRepository(root, getAgent);
   owners.push(owner);
   return owner;
 };
@@ -831,4 +833,68 @@ it("keeps token enrichment outside active generation ownership and commits only 
   );
   expect(applied!.detail.nodes.user.metadata?.contentTokens).toBe(7);
   expect(applied!.detail.nodes.user.content).toEqual(textMessageParts("Hello"));
+});
+
+it("binds streamed references at completion and preserves identity across edits, branches and undo", async () => {
+  const ref = "agent-asset://self/setting/雨夜.v2";
+  const original = {
+    id: "雨夜.v2",
+    entryId: "original",
+    group: "setting",
+    filename: "night.png",
+    path: "assets/night.png",
+    type: "image" as const,
+  };
+  const author = {
+    id: "agent",
+    assetGroups: [{ id: "setting" }],
+    assets: [original],
+  } as import("../../shared/agents/types").ChatAgent;
+  const owner = repository(async () => author);
+  const { journal, run } = await start(owner);
+  const draft = await document(owner);
+  const streamed = await startPart(
+    journal,
+    run,
+    `![夜](${ref})<img src="${ref}">`
+  );
+  draft.nodes.assistant.status = "complete";
+  draft.nodes.assistant.metadata = { agentId: author.id };
+  await journal.checkpoint({
+    ...checkpoint(streamed),
+    status: "completed",
+    session: draft,
+  });
+  const bindings = { [ref]: { agentId: "agent", entryId: "original" } };
+  const read = async (id = "assistant") =>
+    (await document(owner)).nodes[id].metadata?.assetBindings;
+  expect(await read()).toEqual(bindings);
+  author.assets = [
+    { ...original, id: "旧名" },
+    { ...original, entryId: "new" },
+  ];
+  const mutate = async (
+    mutation: import("../../shared/chat/tree").SessionTreeMutation
+  ) =>
+    owner.mutateTree({
+      id: "session",
+      operationId: crypto.randomUUID(),
+      expectedRevision: (await owner.get("session"))!.index.repositoryRevision!,
+      mutation,
+    });
+  const copy = await mutate({
+    kind: "branchFromEdit",
+    nodeId: "assistant",
+    content: `修改 ![夜](${ref})`,
+  });
+  const nodeId = copy.receipt.targetNodeId!;
+  expect(await read(nodeId)).toEqual(bindings);
+  await mutate({ kind: "edit", nodeId, content: "清空引用" });
+  expect(await read(nodeId)).toBeUndefined();
+  await mutate({ kind: "undo" });
+  expect(await read(nodeId)).toEqual(bindings);
+  await mutate({ kind: "redo" });
+  await mutate({ kind: "edit", nodeId, content: `![新版](${ref})` });
+  expect((await read(nodeId))?.[ref].entryId).toBe("new");
+  expect(await read()).toEqual(bindings);
 });

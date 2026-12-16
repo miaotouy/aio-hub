@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
+import type { ChatAgent } from "../../shared/agents/types";
+import { exportMessageAssets } from "../../shared/agents/asset-bindings";
 import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import {
@@ -132,7 +134,8 @@ export class SessionExports {
   constructor(
     private root: string,
     private repository: SessionRepository,
-    private profiles: () => Promise<ExportProfile[]>
+    private profiles: () => Promise<ExportProfile[]>,
+    private getAgent?: (id: string) => Promise<ChatAgent | null>
   ) {}
   private async render(
     input: SessionPreviewCommand,
@@ -199,6 +202,20 @@ export class SessionExports {
       const profiles =
         input.options.includeModelInfo === false ? [] : await this.profiles();
       context.signal.throwIfAborted();
+      const authors = new Map<string, ChatAgent | null>();
+      for (const node of Object.values(saved.detail.nodes)) {
+        const id = node.metadata?.agentId;
+        if (
+          !this.getAgent ||
+          !id ||
+          authors.has(id) ||
+          (!node.metadata?.assetBindings &&
+            !node.content.some((p) => p.text.includes("agent-asset://")))
+        )
+          continue;
+        context.signal.throwIfAborted();
+        authors.set(id, await this.getAgent(id));
+      }
       content = await renderSessionMarkdownTree(
         saved.index,
         saved.detail,
@@ -214,6 +231,12 @@ export class SessionExports {
           now: () => new Date(input.exportedAt),
           formatDateTime: (value, pattern) =>
             formatInTimeZone(value, input.timezone, pattern),
+          resolveAssets: (text, metadata) =>
+            exportMessageAssets(
+              text,
+              metadata,
+              (id) => authors.get(id) ?? undefined
+            ),
           getProfileById: (id) => profiles.find((p) => p.id === id),
         }
       );

@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { bindMessageAssets } from "../agents/asset-bindings";
+import type { ChatAgent } from "../agents/types";
 import type { ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import type { HistoryActionTag } from "./types/history";
@@ -245,7 +247,8 @@ export function applyTreeMutation(
   session: ChatSessionDetail,
   mutation: SessionTreeMutation,
   makeId = () => "node-" + crypto.randomUUID(),
-  now = new Date()
+  now = new Date(),
+  assetAgent?: ChatAgent | null
 ): string | undefined {
   if (!mutation || typeof mutation !== "object") treeFail("消息操作格式无效");
   const millis = now.getTime(),
@@ -389,6 +392,14 @@ export function applyTreeMutation(
       break;
     default:
       treeFail("无法识别消息操作");
+  }
+  if (
+    mutation.kind === "edit" ||
+    mutation.kind === "branchFromEdit" ||
+    (mutation.kind === "update" &&
+      ("content" in mutation.updates || "metadata" in mutation.updates))
+  ) {
+    bindMessageAssets(session.nodes[targetNodeId], assetAgent, before[node.id]);
   }
   for (const current of Object.values(session.nodes))
     canonicalizeMessageRole(current);

@@ -19,7 +19,7 @@ import type {
   VcpImageResultProjection,
   VerifiedVcpCallback,
 } from "./tools";
-import { MEDIA_AGENT_TOOL_ID, isAssetInspection } from "../../shared/runtime/media-generation";
+import { isMediaGeneration, isAssetInspection } from "../../shared/runtime/media-generation";
 import { requiresVcpAgentContext } from "./tools";
 import type {
   VcpNodeMetadata,
@@ -323,6 +323,13 @@ export class VcpRuntime {
               ...projected.assetIds,
             ]),
           ];
+          if (projected.collectibleMediaAssetIds?.length)
+            current.caller.collectibleMediaAssetIds = [
+              ...new Set([
+                ...(current.caller.collectibleMediaAssetIds ?? []),
+                ...projected.collectibleMediaAssetIds,
+              ]),
+            ];
           return projected;
         }),
     };
@@ -667,7 +674,8 @@ export class VcpRuntime {
             signal: AbortSignal.any([signal, verified.signal]),
           });
           if (
-            (toolId !== MEDIA_AGENT_TOOL_ID && !isAssetInspection(toolId, command.method)) ||
+            (!isMediaGeneration(toolId, command.method) &&
+              !isAssetInspection(toolId, command.method)) ||
             !verified.projectImageResult
           )
             return value;
@@ -686,7 +694,8 @@ export class VcpRuntime {
                   { signal: callbackSignal }
                 );
                 return Buffer.from(file.fileData, "base64").toString("utf8");
-              }
+              },
+              command.method
             )
           ).value;
         },

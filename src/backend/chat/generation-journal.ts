@@ -45,7 +45,10 @@ import type {
 import { assertArguments, assertJson } from "../tools/types";
 import { fail, identity, normalizeDocument, fingerprint } from "./document";
 import { resetTreeHistory } from "../../shared/chat/history";
+import { bindMessageAssets } from "../../shared/agents/asset-bindings";
+import type { ChatAgent } from "../../shared/agents/types";
 export interface GenerationJournalPorts {
+  getAgent?(id: string): Promise<ChatAgent | null>;
   ready(): Promise<void>;
   database(): SessionDatabase;
   atomic<T>(action: () => T): T;
@@ -1046,6 +1049,31 @@ export class ChatGenerationJournal {
       fail("INVALID_CHAT_GENERATION", "生成错误摘要过长");
     return this.ports.track(async () => {
       await this.ports.ready();
+      // Stream appends advance the run revision. Recheck it after reading the library,
+      // so the final checkpoint can reuse the same projection without holding SQLite open.
+      const final = command.status && terminal(command.status);
+      const projection =
+        final && command.session && this.ports.getAgent
+          ? this.projection(command.id)
+          : undefined;
+      let author: ChatAgent | null = null;
+      if (projection && this.ports.getAgent && command.session) {
+        const run = this.expected(
+          command.id,
+          command.expectedRevision,
+          command.ownerId
+        );
+        const draft = command.session;
+        const hasRefs = (node: Pick<ChatMessageNode, "content">) =>
+          getMessageText(node).includes("agent-asset://");
+        if (
+          projection.some(({ parts }) => hasRefs({ content: parts })) ||
+          (command.nodeIds ?? run.nodeIds).some(
+            (id) => draft.nodes[id] && hasRefs(draft.nodes[id])
+          )
+        )
+          author = await this.ports.getAgent(run.binding.agentId);
+      }
       return this.ports.atomic(() => {
         const record = this.expected(
           command.id,
@@ -1105,7 +1133,10 @@ export class ChatGenerationJournal {
           if (command.replaceOutputNodes?.some((id) => !ids.includes(id)))
             fail("INVALID_CHAT_GENERATION", "正文变换超出本次生成节点");
           const streams = new Map(
-            this.projection(record.id).map((entry) => [entry.nodeId, entry])
+            (projection ?? this.projection(record.id)).map((entry) => [
+              entry.nodeId,
+              entry,
+            ])
           );
           for (const id of ids) {
             const node = document.nodes[id];
@@ -1117,6 +1148,8 @@ export class ChatGenerationJournal {
             ) {
               node.content = mergeStreamParts(node.content, stream.parts);
             }
+            if (final && (author || node.metadata?.assetBindings))
+              bindMessageAssets(node, author);
             this.setStream(record, id, node.content);
           }
           record.nodeIds = [...ids];

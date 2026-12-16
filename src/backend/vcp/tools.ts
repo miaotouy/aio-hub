@@ -7,6 +7,7 @@ import {
   isChatMediaMethod,
 } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
+import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
 import { AGENT_MANAGEMENT_TOOL_ID } from "../agents/agent-tool";
 import type {
   ToolAgentReference,
@@ -21,14 +22,20 @@ export interface VcpCallbackCaller {
   agent: Pick<ToolAgentReference, "id">;
   owner: ToolTaskOwner;
   referenceMediaAssetIds?: readonly string[];
+  collectibleMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
   conversation?: ApprovalConversationContext;
 }
 export type VcpImageResultProjection = (
   value: unknown,
   signal: AbortSignal,
-  readText: (path: string) => Promise<string>
-) => Promise<{ value: unknown; assetIds: string[] }>;
+  readText: (path: string) => Promise<string>,
+  method: string
+) => Promise<{
+  value: unknown;
+  assetIds: string[];
+  collectibleMediaAssetIds?: string[];
+}>;
 
 export interface VerifiedVcpCallback extends VcpCallbackCaller {
   projectImageResult?: VcpImageResultProjection;
@@ -38,6 +45,7 @@ export interface VerifiedVcpCallback extends VcpCallbackCaller {
 export const requiresVcpAgentContext = (toolId: string, method: string) =>
   toolId === SKILL_AGENT_TOOL_ID ||
   toolId === AGENT_MANAGEMENT_TOOL_ID ||
+  toolId === AGENT_ASSET_TOOL ||
   toolId === MEDIA_AGENT_TOOL_ID ||
   isChatMediaMethod(toolId, method);
 export class BackendVcpTools {
@@ -156,6 +164,7 @@ export class BackendVcpTools {
               agent,
               owner: callback!.owner,
               referenceMediaAssetIds: callback!.referenceMediaAssetIds,
+              collectibleMediaAssetIds: callback!.collectibleMediaAssetIds,
               recentUserMessage: callback!.recentUserMessage,
               conversation: callback!.conversation,
             }

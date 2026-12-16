@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { textMessageParts } from "../../shared/chat/content";
+import { textMessageParts, visitSessionMessageNodes } from "../../shared/chat/content";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -569,6 +569,53 @@ describe("accepted tree commands", () => {
     expectedRevision: revision,
     operationId,
     mutation,
+  });
+  it("keeps imported and edited images readable without accepting author claims, including undo history", async () => {
+    const owner = repository();
+    const input = populated();
+    const media = [
+      {
+        id: "shared",
+        name: "shared.png",
+        type: "image" as const,
+        mimeType: "image/png",
+        size: 20,
+        path: "image.png",
+        assetPath: "shared.png",
+        agentImageResult: "receipt" as const,
+        generatedByAgentId: "agent-test",
+      },
+    ];
+    input.nodes.a.localMedia = media;
+    input.history = [
+      {
+        isSnapshot: true,
+        actionTag: "INITIAL_STATE",
+        timestamp: 1,
+        context: {},
+        snapshot: structuredClone(input.nodes),
+      },
+    ];
+    input.historyIndex = 0;
+    const saved = await owner.importSession({
+      session: input,
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+    });
+    const updated = await owner.mutateTree(
+      command(saved.revision, {
+        kind: "update",
+        nodeId: "b",
+        updates: { localMedia: media },
+      })
+    );
+    const detail = updated.snapshot!.detail;
+    expect(detail.nodes.a.localMedia?.[0].id).toBe("shared");
+    expect(detail.nodes.b.localMedia?.[0].id).toBe("shared");
+    visitSessionMessageNodes(detail, (node) => {
+      for (const image of node.localMedia ?? [])
+        expect(image.generatedByAgentId).toBeUndefined();
+    });
   });
   it("accepts one generated branch identity, replays its receipt after restart, and rejects stale windows", async () => {
     const owner = repository();

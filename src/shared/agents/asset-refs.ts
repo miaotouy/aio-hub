@@ -1,0 +1,147 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { v5 as uuidv5 } from "uuid";
+import type { AgentAsset, ChatAgent } from "./types";
+
+export const AGENT_ASSET_PROTOCOL = "agent-asset://";
+const ENTRY_NAMESPACE = "6d31b8cf-21fa-422a-a11b-a9f679ced4cc";
+type Library = Pick<ChatAgent, "assets" | "assetGroups">;
+type Handle = Pick<AgentAsset, "id" | "group">;
+
+/** 旧配置只在内存补齐，沿用角色下一次正常保存。路径和名称都取首次加载时的值。 */
+export function ensureAgentAssetEntryIds<
+  T extends Pick<ChatAgent, "id" | "assets">,
+>(agent: T): T {
+  if (!Array.isArray(agent.assets)) return agent;
+  const used = new Set<string>();
+  for (const asset of agent.assets) {
+    if (!asset || typeof asset !== "object") continue;
+    if (
+      typeof asset.entryId !== "string" ||
+      !asset.entryId.trim() ||
+      used.has(asset.entryId)
+    ) {
+      const key = JSON.stringify([agent.id, asset.path, asset.id]);
+      let candidate = uuidv5(key, ENTRY_NAMESPACE);
+      for (let i = 1; used.has(candidate); i++) {
+        candidate = uuidv5(`${key}:${i}`, ENTRY_NAMESPACE);
+      }
+      asset.entryId = candidate;
+    }
+    used.add(asset.entryId);
+  }
+  return agent;
+}
+
+export function effectiveAssetGroup(
+  asset: Pick<AgentAsset, "group">,
+  agent: Library
+): string {
+  const group = asset.group;
+  return group && agent.assetGroups?.some((g) => g.id === group)
+    ? group
+    : "default";
+}
+
+/** 中文名称保持可读，分隔符和 Markdown/HTML 边界按段转义。 */
+export function encodeAssetSegment(value: string): string {
+  return value.replace(/[\s\x00-\x1f\x7f%\/\\?#"'<>()[\]`{}&]/gu, (char) =>
+    encodeURIComponent(char).replace(
+      /[()']/g,
+      (c) => `%${c.charCodeAt(0).toString(16)}`
+    )
+  );
+}
+
+export function buildAgentAssetRef(asset: Handle, agent: Library): string {
+  return `${AGENT_ASSET_PROTOCOL}self/${encodeAssetSegment(effectiveAssetGroup(asset, agent))}/${encodeAssetSegment(asset.id)}`;
+}
+
+const mediaSuffix =
+  /\.(?:png|apng|jpe?g|gif|webp|avif|bmp|tiff?|svg|ico|heic|heif|mp3|wav|flac|ogg|oga|m4a|aac|opus|wma|mp4|m4v|webm|mov|mkv|avi|ogv|wmv|flv)$/i;
+
+/** 先切段再解码，避免名称中的 %2F 变成路径层级。三段地址只匹配本组 handle。 */
+export function resolveAgentAssetRef(
+  ref: string,
+  agent: Library
+): AgentAsset | undefined {
+  if (!ref.startsWith(AGENT_ASSET_PROTOCOL) || !agent.assets?.length) return;
+  const parts = ref.slice(AGENT_ASSET_PROTOCOL.length).split("/");
+  if (parts.length > 3 || parts.some((part) => !part)) return;
+  let segments: string[];
+  try {
+    segments = parts.map(decodeURIComponent);
+  } catch {
+    return;
+  }
+  if (segments.length === 3) {
+    const [namespace, group, handle] = segments;
+    if (namespace !== "self") return;
+    const exact = (id: string) =>
+      agent.assets?.find(
+        (asset) =>
+          asset.id === id && effectiveAssetGroup(asset, agent) === group
+      );
+    const asset = exact(handle);
+    if (asset) return asset;
+    const stem = handle.replace(mediaSuffix, "");
+    return stem && stem !== handle ? exact(stem) : undefined;
+  }
+  const [group, id] = segments.length === 2 ? segments : ["", segments[0]];
+  return resolveLegacy(agent.assets, group, group ? withoutExtension(id) : id);
+}
+
+function withoutExtension(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? filename.slice(0, dot) : filename;
+}
+
+/** 旧消息优先原组，允许按文件名和跨组精确回退；模糊查找仍限于指定组。 */
+function resolveLegacy(assets: AgentAsset[], group: string, id: string) {
+  const candidates = group
+    ? assets.filter((a) => (a.group || "default") === group)
+    : assets;
+  const exact = (items: AgentAsset[]) =>
+    items.find((a) => a.id === id) ??
+    items.find((a) => withoutExtension(a.filename) === id);
+  const found = exact(candidates) ?? (group ? exact(assets) : undefined);
+  if (found) return found;
+  let best: AgentAsset | undefined;
+  let threshold = 0.7;
+  for (const asset of candidates) {
+    const score = Math.max(
+      similarity(id, asset.id),
+      similarity(id, withoutExtension(asset.filename))
+    );
+    if (score > threshold) {
+      best = asset;
+      threshold = score;
+    }
+  }
+  return best;
+}
+
+/** 保留旧子串评分和 Levenshtein 距离，只保存上一行。 */
+function similarity(query: string, target: string) {
+  const a = query.toLowerCase(),
+    b = target.toLowerCase();
+  if (a === b) return 1;
+  const length = Math.max(a.length, b.length);
+  if (a.includes(b) || b.includes(a))
+    return 0.7 + (0.3 * Math.min(a.length, b.length)) / length;
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const previous = row[j];
+      row[j] = Math.min(
+        previous + 1,
+        row[j - 1] + 1,
+        diagonal + Number(a[i - 1] !== b[j - 1])
+      );
+      diagonal = previous;
+    }
+  }
+  return 1 - row[b.length] / length;
+}

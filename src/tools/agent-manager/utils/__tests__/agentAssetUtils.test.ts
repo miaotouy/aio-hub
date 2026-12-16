@@ -170,6 +170,42 @@ describe("message image asset fallback", () => {
     wrapper.unmount();
   });
 
+  it("uses bound entries for Markdown and HTML and shows missing images after deletion", () => {
+    const ref = "agent-asset://self/default/tea";
+    const content = `<img src="${ref}"> ![tea](${ref})`;
+    const bindings = { [ref]: { agentId: agent.id, entryId: "original" } };
+    const original: AgentAsset = {
+      entryId: "original",
+      id: "renamed",
+      filename: "original.png",
+      path: "assets/original.png",
+      type: "image",
+    };
+    const other = {
+      ...original,
+      id: "tea",
+      entryId: "new",
+      path: "assets/new.png",
+    };
+    const resolved = processMessageAssetsSync(
+      content,
+      { ...agent, assets: [other, original] },
+      bindings
+    );
+    expect(resolved.match(/assets\/original.png/g)).toHaveLength(2);
+    const missing = processMessageAssetsSync(
+      content,
+      { ...agent, assets: [other] },
+      bindings
+    );
+    expect(missing.match(/data-agent-asset-missing/g)).toHaveLength(2);
+    expect(
+      render("![broken](agent-asset://self/default/%)").querySelector(
+        "[data-agent-asset-missing]"
+      )
+    ).toBeTruthy();
+  });
+
   it("still resolves available HTML and Markdown assets", () => {
     const currentAgent = {
       ...agent,

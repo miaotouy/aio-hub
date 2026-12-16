@@ -3,7 +3,11 @@
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
+import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
+import type { LocalMediaReference } from "../../types/local-media";
+import { extendMediaScope } from "./image-references";
 import { executionNodes } from "./execution-nodes";
+import type { ToolMediaScope } from "../tools/types";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
@@ -111,7 +115,7 @@ export class ChatToolCycleRuntime {
         });
     };
     const createExecutor = (
-      referenceMediaAssetIds?: readonly string[],
+      mediaScope?: ToolMediaScope,
       approvalNodeId = owner.receipt.assistantNodeId
     ) =>
       createToolRequestExecutor({
@@ -132,7 +136,7 @@ export class ChatToolCycleRuntime {
               recentUserIntent(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               ) || undefined,
-              referenceMediaAssetIds,
+              mediaScope,
               buildApprovalConversation(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               )
@@ -174,6 +178,24 @@ export class ChatToolCycleRuntime {
               },
             });
             recordTool(id, task.status);
+            // Serial calls in this batch can use a finished receipt before history is rebuilt.
+            if (
+              task.status === "completed" &&
+              task.toolId === MEDIA_AGENT_TOOL_ID &&
+              task.method === "generate_image" &&
+              task.agent?.id === binding.agentId &&
+              task.owner?.generationId === owner.receipt.id
+            ) {
+              const result = task.result as
+                | { success?: boolean; localMedia?: LocalMediaReference[] }
+                | undefined;
+              if (result?.success === true && result.localMedia)
+                mediaScope = extendMediaScope(
+                  mediaScope ?? {},
+                  result.localMedia,
+                  binding.agentId
+                );
+            }
             return task;
           } finally {
             setWaiting(id, false);
@@ -191,7 +213,7 @@ export class ChatToolCycleRuntime {
       return requests;
     };
     const createCycle = (
-      referenceMediaAssetIds?: readonly string[],
+      mediaScope?: ToolMediaScope,
       approvalNodeId?: string
     ) =>
       createToolCallCycle({
@@ -213,7 +235,7 @@ export class ChatToolCycleRuntime {
           validateToolRequest(request, (id) =>
             catalog.find((tool) => tool.id === id)
           ),
-        executeRequests: createExecutor(referenceMediaAssetIds, approvalNodeId),
+        executeRequests: createExecutor(mediaScope, approvalNodeId),
       });
     const flush = async () => {
       await statusWrites;
@@ -241,14 +263,14 @@ export class ChatToolCycleRuntime {
         delegationDepth,
         modelBinding,
         externalSignal,
-        referenceMediaAssetIds,
+        mediaScope,
         approvalNodeId
       ) => {
         signal.throwIfAborted();
         externalSignal?.throwIfAborted();
         const abortCycle = () => controller.abort(externalSignal?.reason);
         externalSignal?.addEventListener("abort", abortCycle, { once: true });
-        const operation = createCycle(referenceMediaAssetIds, approvalNodeId)(
+        const operation = createCycle(mediaScope, approvalNodeId)(
           text,
           {
             protocol,

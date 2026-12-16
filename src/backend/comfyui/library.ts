@@ -13,6 +13,10 @@ type LegacySnapshot = Omit<Snapshot, "appId" | "defaultConnectionId"> & {
 /** Project legacy data in memory. Only a regular library transaction writes it back. */
 export function readLibrary(data: Record<string, unknown>) {
   const connections = (data.connections ?? []) as ComfyConnection[];
+  const credentials = (data.credentials ?? {}) as Record<
+    string,
+    { connectionId: string; sealed: string }
+  >;
   const saved = (data.apps ?? []) as (LegacySnapshot | Snapshot)[];
   if (!Array.isArray(connections) || !Array.isArray(saved))
     fail("应用库格式无效，请检查原文件");
@@ -26,11 +30,19 @@ export function readLibrary(data: Record<string, unknown>) {
     return connection.connectionId;
   }
   const apps = saved.map((item): Snapshot => {
-    if ("appId" in item) return item;
+    if ("appId" in item) {
+      const source = connections.find(
+        (c) => c.connectionId === item.editorConnectionId
+      );
+      if (!item.sourceApiBaseUrl && source)
+        item.sourceApiBaseUrl = source.apiBaseUrl;
+      return item;
+    }
     const { port, id, ...fields } = item;
     const connectionId = localId(port);
     return {
       ...fields,
+      sourceApiBaseUrl: localConnection(port, connectionId).apiBaseUrl,
       appId: `legacy-${documentHash([port, id])}`,
       defaultConnectionId: connectionId,
       editorConnectionId: connectionId,
@@ -39,7 +51,7 @@ export function readLibrary(data: Record<string, unknown>) {
   });
   // An explicitly empty list means the last connection was removed.
   if (data.connections === undefined && !connections.length) localId(8188);
-  return { ...data, apps, connections };
+  return { ...data, apps, connections, credentials };
 }
 export type Library = ReturnType<typeof readLibrary>;
 
@@ -68,6 +80,14 @@ export function saveConnection(
     )
   )
     fail("该本机端口已有连接，请直接选择");
+  if (
+    previous?.authRef &&
+    previous.apiBaseUrl === connection.apiBaseUrl &&
+    input.auth === undefined
+  ) {
+    connection.authRef = previous.authRef;
+    if (previous.authMode) connection.authMode = previous.authMode;
+  }
   if (previous)
     library.connections[library.connections.indexOf(previous)] = connection;
   else library.connections.push(connection);

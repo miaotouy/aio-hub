@@ -29,6 +29,7 @@ export type AppCandidate = {
 };
 
 export type ComfyConnectionKind = "local" | "lan" | "remote" | "cloud";
+export type ComfyAuthMode = "bearer" | "api-key" | "basic";
 export type ComfyConnection = {
   connectionId: string;
   kind: ComfyConnectionKind;
@@ -36,6 +37,7 @@ export type ComfyConnection = {
   apiBaseUrl: string;
   editorUrl?: string;
   authRef?: string;
+  authMode?: ComfyAuthMode;
   adapter: "native";
   port?: number; // 仅本机
 };
@@ -47,7 +49,8 @@ export type ComfyConnectionInput = { connectionId?: string } & (
       name: string;
       apiBaseUrl: string;
       editorUrl?: string;
-      authRef?: string;
+      /** 仅保存时传入。省略保留同址认证；null 仅清除所填地址的认证。 */
+      auth?: { mode: ComfyAuthMode; value: string } | null;
     }
 );
 export type ComfyProbe = { ok: boolean; message: string };
@@ -62,7 +65,7 @@ export type ComfyRun = {
 };
 
 /** comfyui 工具调用。library/connections/runs/recent 用 query，其余用 execute。
- * 当前仅 local 可 recent/capture/importFile/run；远端可管理、测试、设默认。
+ * 标准 ComfyUI API 支持远程执行；纯画布转换需要本机编辑器。
  * run 省略 connectionId 走应用默认；等待阶段进度 data 含 runId、promptId。
  * runs 返回已取得任务号的记录，最新在前。refetch 只取结果，沿用原目标。
  */
@@ -80,7 +83,15 @@ export type ComfyMethods = {
   ];
   setDefault: [{ appId: string; connectionId: string }, ComfyApp];
   remove: [{ appId: string }, boolean];
-  run: [{ appId: string; connectionId?: string; values: AppValue[] }, string[]];
+  run: [
+    {
+      appId: string;
+      connectionId?: string;
+      values: AppValue[];
+      confirmedApiBaseUrl?: string;
+    },
+    string[],
+  ];
   runs: [{ appId?: string }, ComfyRun[]];
   refetch: [{ runId: string }, string[]];
 };

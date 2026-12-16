@@ -6,6 +6,12 @@ import type { ToolService } from "../tools/types";
 import { fail, type Snapshot, type StoredRun } from "./app";
 import { resolveFile } from "./file";
 import { ComfyClient, type ComfyPorts } from "./client";
+import {
+  apiHeaders,
+  clearCredentials,
+  saveAuth,
+  type ComfyCredentialCrypto,
+} from "./auth";
 import { testConnection } from "./connection";
 import {
   findApp,
@@ -36,7 +42,10 @@ const methods = {
 const runs = (data: Record<string, unknown>) =>
   (data.runs ?? []) as StoredRun[];
 
-export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
+export function createComfyTool(
+  root: string,
+  ports: ComfyPorts & { credentialCrypto?: ComfyCredentialCrypto }
+): ToolService {
   const library = new JsonDocumentFile({
     root,
     file: "comfyui/apps.json",
@@ -77,17 +86,28 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
       summarizeRequest: () => null,
       async invoke(args, context) {
         const { signal } = context;
-        const update = <T>(edit: (library: Library) => T) =>
-          library.transact((data) => {
+        const update = <T>(edit: (library: Library) => T | Promise<T>) =>
+          library.transact(async (data) => {
             signal.throwIfAborted();
             const next = readLibrary(data);
-            return { next, result: edit(next) };
+            return { next, result: await edit(next) };
           });
         if (name === "saveConnection")
-          return update((data) => saveConnection(data, args));
+          return update(async (data) => {
+            const target = saveConnection(data, args);
+            await saveAuth(
+              data,
+              target,
+              args.auth,
+              ports.credentialCrypto,
+              signal
+            );
+            return target;
+          });
         if (name === "removeConnection")
           return update((data) => {
             const connection = findConnection(data, args.connectionId);
+            clearCredentials(data, connection.connectionId);
             data.connections.splice(data.connections.indexOf(connection), 1);
             return true;
           });
@@ -117,7 +137,15 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
               .map(({ outputs: _outputs, ...run }) => run);
           const run = records.find((item) => item.runId === args.runId);
           if (!run) fail("未找到原任务，请检查运行记录");
-          return new ComfyClient(run.target, signal).collect(
+          const headers = run.target.authRef
+            ? await apiHeaders(
+                readLibrary((await library.read()).value),
+                run.target,
+                ports.credentialCrypto,
+                signal
+              )
+            : {};
+          return new ComfyClient(run.target, signal, headers).collect(
             run,
             ports,
             context,
@@ -138,7 +166,17 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
               ? app.defaultConnectionId
               : args.connectionId
           );
-          const client = new ComfyClient(target, signal);
+          // Do not send a graph (or upload anything) to an address changed by another window.
+          if (
+            target.kind !== "local" &&
+            args.confirmedApiBaseUrl !== target.apiBaseUrl
+          )
+            fail("请核对并确认当前远程地址、工作流和图片后再运行");
+          const client = new ComfyClient(
+            target,
+            signal,
+            await apiHeaders(data, target, ports.credentialCrypto, signal)
+          );
           // This read owns a detached snapshot. Never resolve the connection again
           // after uploading, even when another window edits it during submission.
           const submission = {
@@ -164,8 +202,11 @@ export function createComfyTool(root: string, ports: ComfyPorts): ToolService {
           return client.collect(run, ports, context, true);
         }
         const target = findConnection(data, args.connectionId);
-        if (name === "testConnection") return testConnection(target, signal);
-        const client = new ComfyClient(target, signal);
+        const headers = () =>
+          apiHeaders(data, target, ports.credentialCrypto, signal);
+        if (name === "testConnection")
+          return testConnection(target, signal, headers);
+        const client = new ComfyClient(target, signal, await headers());
         if (name === "recent") return client.recent();
         if (typeof args.name !== "string" || !args.name.trim())
           fail("请输入应用名称");

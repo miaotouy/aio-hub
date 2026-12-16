@@ -9,7 +9,8 @@ import type {
 } from "../../shared/runtime/comfyui";
 import type { Asset } from "../../types/asset-management";
 import type { MediaAgentPorts } from "../media-generation/tool";
-import type { ToolCallContext } from "../tools/types";
+import { dataObject } from "../storage/json-document";
+import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 import {
   bindValues,
   describeInput,
@@ -20,6 +21,7 @@ import {
   type StoredRun,
 } from "./app";
 import { localConnection } from "./connection";
+import { preflight } from "./preflight";
 
 export type ComfyPorts = {
   capturePage?: BackendDistilleryLocal["captureLocalPage"];
@@ -27,14 +29,18 @@ export type ComfyPorts = {
   readImage: MediaAgentPorts["readReferenceImage"];
 };
 type History = Record<string, HistoryEntry>;
+const uncertainSubmission =
+  "提交结果不明，请先检查原连接的 ComfyUI 队列和历史记录，避免重复提交";
+
 export class ComfyClient {
-  readonly port: number;
+  readonly port: number | undefined;
   constructor(
     private readonly target: ComfyConnection,
-    private signal: AbortSignal
+    private readonly signal: AbortSignal,
+    private readonly headers: Record<string, string> = {}
   ) {
-    if (target.kind !== "local" || target.adapter !== "native")
-      fail("远程连接当前仅支持连接测试，请选择本机连接处理工作流和图片");
+    if (target.adapter !== "native") fail("请选择标准 ComfyUI API 连接");
+    if (target.kind !== "local") return;
     const { port } = target;
     if (
       !port ||
@@ -44,44 +50,63 @@ export class ComfyClient {
       fail("本机连接地址无效，请恢复原连接或重新选择运行位置");
     this.port = port;
   }
+  private requestFailed(path: string, message: string): never {
+    if (path === "/prompt") fail(uncertainSubmission);
+    this.signal.throwIfAborted();
+    fail(message);
+  }
   private async request(path: string, body?: BodyInit) {
-    const response = await fetch(this.target.apiBaseUrl + path, {
-      method: body ? "POST" : "GET",
-      body,
-      headers:
-        typeof body === "string" ? { "Content-Type": "application/json" } : {},
-      signal: AbortSignal.any([this.signal, AbortSignal.timeout(30000)]),
-      redirect: "error",
-    }).catch(() => {
-      this.signal.throwIfAborted();
-      return fail(`无法连接本机 ${this.port} 端口，请恢复原 ComfyUI 服务`);
-    });
+    this.signal.throwIfAborted();
+    let response: Response;
+    try {
+      response = await fetch(this.target.apiBaseUrl + path, {
+        method: body ? "POST" : "GET",
+        body,
+        headers:
+          typeof body === "string"
+            ? { ...this.headers, "Content-Type": "application/json" }
+            : this.headers,
+        signal: AbortSignal.any([this.signal, AbortSignal.timeout(30000)]),
+        credentials: "omit",
+        redirect: "error",
+      });
+    } catch {
+      return this.requestFailed(
+        path,
+        `无法连接「${this.target.name}」，请检查原服务和 API 基址`
+      );
+    }
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403)
+      // Proxies and custom nodes can echo the prompt or request headers in errors.
+      await response.body?.cancel().catch(() => {});
+      const { status } = response;
+      if (status === 401 || status === 403)
         fail(`请恢复原连接「${this.target.name}」的 ComfyUI 授权`);
-      const error = (await response.json().catch(() => null)) as {
-        error?: { message?: string; details?: string };
-      } | null;
-      fail(
-        error?.error?.details ||
-          error?.error?.message ||
-          `ComfyUI 请求失败（${response.status}）`
+      if (status >= 400 && status < 500 && status !== 408)
+        fail(`ComfyUI 拒绝了请求（HTTP ${status}），请检查 API 基址和请求参数`);
+      return this.requestFailed(
+        path,
+        `ComfyUI 请求失败（HTTP ${status}），请检查原服务`
       );
     }
     return response;
   }
   private async json<T>(path: string, body?: BodyInit): Promise<T> {
     const response = await this.request(path, body);
-    return response
-      .json()
-      .catch(() => fail("服务返回格式异常，请检查 ComfyUI 端口")) as Promise<T>;
+    const value: unknown = await response.json().catch(() => null);
+    if (!dataObject(value))
+      return this.requestFailed(
+        path,
+        "服务返回格式异常，请检查 ComfyUI API 基址和授权"
+      );
+    return value as T;
   }
   async recent(): Promise<AppCandidate[]> {
     const history = await this.json<History>("/history?max_items=50");
     return Object.entries(history)
       .reverse()
       .flatMap(([id, entry]) => {
-        const data = entry.prompt?.[3];
+        const data = entry?.prompt?.[3];
         const app = data?.extra_pnginfo?.workflow?.extra?.linearData;
         if (!app || entry.status?.status_str !== "success") return [];
         let issue = "";
@@ -91,7 +116,8 @@ export class ComfyClient {
           const node = graph[outputs[0]];
           name = node._meta?.title || node.class_type;
         } catch (e) {
-          issue = e instanceof Error ? e.message : "应用结构无法识别";
+          issue =
+            e instanceof ToolRuntimeError ? e.message : "应用结构无法识别";
         }
         return [
           {
@@ -110,7 +136,7 @@ export class ComfyClient {
   }
   async capture(id: string, name: string): Promise<Snapshot> {
     const entry = await this.history(id);
-    if (entry?.status.status_str !== "success")
+    if (entry?.status?.status_str !== "success")
       fail("运行记录已失效，请在 ComfyUI 重新运行");
     const app = await this.snapshot(name, resolveApp(entry));
     app.history = { connectionId: this.target.connectionId, promptId: id };
@@ -145,6 +171,7 @@ export class ComfyClient {
     return {
       appId: crypto.randomUUID(),
       defaultConnectionId: this.target.connectionId,
+      sourceApiBaseUrl: this.target.apiBaseUrl,
       editorConnectionId: this.target.connectionId,
       name,
       graph,
@@ -167,11 +194,16 @@ export class ComfyClient {
       `aio-${crypto.randomUUID()}.${image.mimeType.split("/")[1]}`
     );
     form.append("subfolder", "aiohub");
-    const saved = await this.json<{ name: string; subfolder: string }>(
+    const saved = await this.json<{ name: string; subfolder?: string }>(
       "/upload/image",
       form
     );
-    if (!saved.name) fail("ComfyUI 未返回上传文件名");
+    if (
+      typeof saved.name !== "string" ||
+      !saved.name ||
+      (saved.subfolder != null && typeof saved.subfolder !== "string")
+    )
+      fail("ComfyUI 未返回有效的上传文件名");
     return [saved.subfolder, saved.name].filter(Boolean).join("/");
   }
   async submit(
@@ -181,6 +213,9 @@ export class ComfyClient {
     context: ToolCallContext
   ) {
     const graph = bindValues(app, values);
+    await preflight(app, graph, this.target, (type) =>
+      this.json(`/object_info/${encodeURIComponent(type)}`)
+    );
     for (const [i, field] of app.inputs.entries()) {
       if (field.kind !== "image") continue;
       context.reportProgress("上传参考图");
@@ -196,7 +231,7 @@ export class ComfyClient {
       JSON.stringify({ prompt: graph })
     );
     if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id))
-      fail("ComfyUI 未返回有效任务编号，请检查队列");
+      fail(uncertainSubmission);
     return id;
   }
   async collect(
@@ -215,16 +250,12 @@ export class ComfyClient {
         );
       await delay(1000, undefined, { signal: this.signal });
     }
-    if (entry.status.status_str !== "success") {
-      const detail = entry.status.messages?.find(
-        ([event]) => event === "execution_error"
-      )?.[1].exception_message;
-      fail(detail?.slice(0, 400) || "执行中止，请在 ComfyUI 检查任务记录");
-    }
+    if (entry.status?.status_str !== "success")
+      fail("执行中止，请在原连接的 ComfyUI 中检查任务记录");
     context.reportProgress("保存到资产库", undefined, { runId, promptId });
     const results: string[] = [];
     for (const output of run.outputs) {
-      for (const image of entry.outputs[output]?.images ?? []) {
+      for (const image of entry.outputs?.[output]?.images ?? []) {
         const params = new URLSearchParams({
           filename: image.filename,
           subfolder: image.subfolder || "",
@@ -233,9 +264,11 @@ export class ComfyClient {
         const response = await this.request(`/view?${params}`);
         if (!response.headers.get("content-type")?.startsWith("image/"))
           fail("该应用返回了非图片结果，请在 ComfyUI 查看");
-        const bytesBase64 = Buffer.from(await response.arrayBuffer()).toString(
-          "base64"
-        );
+        const bytes = await response.arrayBuffer().catch(() => {
+          this.signal.throwIfAborted();
+          return fail("图片下载中断，请从原任务重取结果");
+        });
+        const bytesBase64 = Buffer.from(bytes).toString("base64");
         this.signal.throwIfAborted();
         const asset = (await ports.assets({
           command: "import_asset_from_bytes",

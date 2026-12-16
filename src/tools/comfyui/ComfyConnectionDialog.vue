@@ -9,6 +9,7 @@ import type {
   ComfyConnection,
   ComfyConnectionInput,
   ComfyConnectionKind,
+  ComfyAuthMode,
   ComfyConnectionTest,
 } from "@/shared/runtime/comfyui";
 import { execute } from "./comfyClient";
@@ -35,6 +36,19 @@ const port = ref("");
 const name = ref("");
 const api = ref("");
 const editor = ref("");
+const mode = ref<ComfyAuthMode | "none">("none");
+const credential = ref("");
+const retainsAuth = computed(() => {
+  const current = editing.value;
+  return (
+    !!current?.authRef &&
+    current.authMode === mode.value &&
+    api.value.trim().replace(/\/+$/, "") === current.apiBaseUrl
+  );
+});
+watch(mode, () => {
+  credential.value = "";
+});
 const busy = ref(false);
 const problem = ref("");
 const test = ref<ComfyConnectionTest>();
@@ -46,7 +60,9 @@ const dirty = computed(() => {
         name.value !== (c.name === `本机 ${c.port}` ? "" : c.name)
     : c.name !== name.value ||
         c.apiBaseUrl !== api.value ||
-        (c.editorUrl ?? "") !== editor.value;
+        (c.editorUrl ?? "") !== editor.value ||
+        mode.value !== (c.authMode ?? "none") ||
+        !!credential.value;
 });
 function edit(connection?: ComfyConnection) {
   editing.value = connection;
@@ -59,11 +75,14 @@ function edit(connection?: ComfyConnection) {
       : (connection?.name ?? "");
   api.value = connection?.apiBaseUrl ?? "";
   editor.value = connection?.editorUrl ?? "";
+  mode.value = connection?.authMode ?? "none";
+  credential.value = "";
   problem.value = "";
   test.value = undefined;
 }
 watch(visible, (open) => {
   if (open) edit(props.selected ?? props.connections[0]);
+  else credential.value = "";
 });
 async function perform(action: () => Promise<void>) {
   if (busy.value) return;
@@ -104,13 +123,27 @@ function save() {
       problem.value = "请填写连接名称与完整 API 地址";
       return;
     }
+    if (
+      mode.value !== "none" &&
+      !credential.value.trim() &&
+      !retainsAuth.value
+    ) {
+      problem.value = "请为当前 API 地址填写认证信息，或选择无需认证";
+      return;
+    }
     input = {
       ...id,
       kind: kind.value,
       name: name.value.trim(),
       apiBaseUrl: api.value.trim(),
       ...(editor.value.trim() && { editorUrl: editor.value.trim() }),
-      ...(current?.authRef && { authRef: current.authRef }),
+      ...(mode.value === "none"
+        ? current?.authRef
+          ? { auth: null }
+          : {}
+        : credential.value.trim()
+          ? { auth: { mode: mode.value, value: credential.value } }
+          : {}),
     };
   }
   void perform(async () => {
@@ -132,7 +165,7 @@ async function remove() {
   const current = editing.value;
   if (!current) return;
   const ok = await ElMessageBox.confirm(
-    `删除「${current.name}」？应用和已填参数会保留，使用此连接的应用需要重新选择运行位置。`,
+    `删除「${current.name}」？${current.kind === "local" ? "" : "此连接各地址的认证信息将一起删除。"}应用和已填参数会保留，请为关联应用重新选择运行位置。`,
     "删除连接",
     { lockScroll: false, confirmButtonText: "删除", cancelButtonText: "取消" }
   ).then(
@@ -213,9 +246,45 @@ async function remove() {
               placeholder="留空仅使用 API"
               :disabled="busy"
           /></label>
+          <div class="auth-row">
+            <label
+              >API 认证
+              <el-select v-model="mode" aria-label="API 认证" :disabled="busy">
+                <el-option label="无需认证" value="none" />
+                <el-option label="Bearer" value="bearer" />
+                <el-option label="X-API-Key" value="api-key" />
+                <el-option label="Basic" value="basic" />
+              </el-select>
+            </label>
+            <label v-if="mode !== 'none'"
+              >{{ mode === "basic" ? "用户名:密码" : "密钥" }}
+              <el-input
+                v-model="credential"
+                type="password"
+                autocomplete="new-password"
+                aria-label="API 凭据"
+                :disabled="busy"
+                :placeholder="
+                  retainsAuth
+                    ? '已保存，留空保留'
+                    : mode === 'basic'
+                      ? '用户名:密码'
+                      : '填写服务提供的密钥'
+                "
+              />
+            </label>
+          </div>
           <small
-            >可测试连接、打开已配置的编辑器。工作流导入、历史收藏和运行暂时仅支持本机。请勿在网址中填写密钥。</small
+            v-if="
+              mode !== 'none' && api.trim().toLowerCase().startsWith('http://')
+            "
+            class="warning"
+            >HTTP 会明文传输认证信息，请优先使用 HTTPS。</small
           >
+          <small v-else-if="editing?.authRef && mode === 'none'"
+            >保存后将清除所填地址的认证信息，该地址的历史任务可能需要重新授权。</small
+          >
+          <small v-else>适用于标准 ComfyUI 接口。编辑器网页单独登录。</small>
         </template>
         <small v-if="editing && dirty"
           >保存后可测试新地址。已提交的任务仍从原地址取回。</small
@@ -293,6 +362,14 @@ label {
 }
 .connections button[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--el-color-primary) 40%, transparent);
+}
+.auth-row {
+  display: grid;
+  grid-template-columns: minmax(125px, 38%) minmax(0, 1fr);
+  gap: 12px;
+}
+.warning {
+  color: var(--el-color-warning);
 }
 form {
   gap: 14px;

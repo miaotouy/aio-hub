@@ -99,7 +99,7 @@ function executionGraph(value: unknown): value is Graph {
 
 export async function resolveFile(
   content: unknown,
-  port: number,
+  port: number | undefined,
   capture: ComfyPorts["capturePage"],
   signal: AbortSignal
 ) {
@@ -127,8 +127,13 @@ export async function resolveFile(
     dataObject(visual) &&
     Array.isArray(visual.nodes) &&
     visual.nodes.length
-  )
+  ) {
+    if (port === undefined)
+      fail(
+        "仅本机连接支持转换画布，请在 ComfyUI 中导出 API 格式的 JSON 后导入"
+      );
     graph = await compile(visual, port, capture, signal);
+  }
   if (!executionGraph(graph))
     fail("未找到有效的 ComfyUI 执行图，请重新导出工作流");
   const app = workflow?.extra?.linearData;

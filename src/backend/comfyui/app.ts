@@ -41,6 +41,7 @@ export type HistoryEntry = {
   };
 };
 export type Snapshot = ComfyApp & {
+  sourceApiBaseUrl?: string;
   graph: Graph;
   targets: { id: string; key: string }[];
   outputs: string[];

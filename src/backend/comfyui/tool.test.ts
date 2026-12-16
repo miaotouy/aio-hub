@@ -15,7 +15,18 @@ const readImage = vi.fn(async () => ({
   mimeType: "image/png",
 }));
 const assets = vi.fn(async () => ({ id: "output-asset" }));
-const start = () => createComfyTool(root, { assets, readImage });
+const credentialCrypto = {
+  encrypt: async (values: string[]) =>
+    values.map((v) => Buffer.from(v).toString("base64")),
+  decrypt: async (values: string[]) =>
+    values.map((v) => Buffer.from(v, "base64").toString()),
+};
+const start = () =>
+  createComfyTool(root, { assets, readImage, credentialCrypto });
+const saveNode = {
+  SaveImage: { input: { required: { filename_prefix: ["STRING"] } } },
+};
+const loadNode = { LoadImage: { input: { required: { image: ["STRING"] } } } };
 let service: ReturnType<typeof start>;
 async function call<M extends keyof ComfyMethods>(
   method: M,
@@ -135,6 +146,7 @@ it("pins an override before submission and recovers the accepted job after an ed
   let unavailable = true;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     urls.push(url);
+    if (url.endsWith("/object_info/SaveImage")) return Response.json(saveNode);
     if (url.endsWith("/prompt")) {
       expect(JSON.parse(String(init.body))).toEqual({ prompt: graph });
       await call("saveConnection", {
@@ -154,7 +166,11 @@ it("pins an override before submission and recovers the accepted job after an ed
   expect((await call("library", {}))[0].defaultConnectionId).toBe(
     local.connectionId
   );
-  expect(urls).toEqual([original + "/prompt", original + "/history/job"]);
+  expect(urls).toEqual([
+    original + "/object_info/SaveImage",
+    original + "/prompt",
+    original + "/history/job",
+  ]);
   await call("removeConnection", { connectionId: other.connectionId });
   await call("remove", { appId });
   await service.dispose?.();
@@ -214,6 +230,8 @@ it("uploads the selected image and runs against the saved local default", async 
     Response.error()
   );
   request
+    .mockResolvedValueOnce(Response.json(saveNode))
+    .mockResolvedValueOnce(Response.json(loadNode))
     .mockResolvedValueOnce(
       Response.json({ subfolder: "aiohub", name: "sample.png" })
     )
@@ -227,73 +245,122 @@ it("uploads the selected image and runs against the saved local default", async 
     "output-asset",
   ]);
   expect(request.mock.calls.map(([url]) => url.split("?")[0])).toEqual(
-    ["/upload/image", "/prompt", "/history/job", "/view"].map(
-      (path) => "http://127.0.0.1:8192" + path
-    )
+    [
+      "/object_info/SaveImage",
+      "/object_info/LoadImage",
+      "/upload/image",
+      "/prompt",
+      "/history/job",
+      "/view",
+    ].map((path) => "http://127.0.0.1:8192" + path)
   );
   expect(
-    JSON.parse(String(request.mock.calls[1][1].body)).prompt["2"].inputs.image
+    JSON.parse(String(request.mock.calls[3][1].body)).prompt["2"].inputs.image
   ).toBe("aiohub/sample.png");
 });
 
-it("probes the prefixed API independently of HTML and blocks remote work before input upload", async () => {
+const remote = {
+  kind: "remote" as const,
+  name: "GPU",
+  apiBaseUrl: "https://example.test/proxy/a/",
+  editorUrl: "https://editor.test/ui/",
+};
+
+it("requires approval of the exact destination before any remote input or workflow transfer", async () => {
   const [local] = await call("connections", {});
   const { appId } = await importImageApp(local.connectionId);
-  const remote = {
-    kind: "remote" as const,
-    name: "GPU",
-    authRef: "profile-1",
-    apiBaseUrl: "https://example.test/proxy/a/",
-    editorUrl: "https://editor.test/ui/",
-  };
-  const request = vi.fn(
-    async (_url: string, _init: RequestInit) =>
-      new Response("login", { headers: { "content-type": "text/html" } })
-  );
-  vi.stubGlobal("fetch", request);
-  const { connectionId } = await call("saveConnection", remote);
+  const target = await call("saveConnection", remote);
+  const { connectionId } = target;
   await call("setDefault", { appId, connectionId });
-  await expect(
-    call("run", { appId, values: ["private-image"] })
-  ).rejects.toThrow(/本机/);
-  await expect(
-    call("importFile", {
-      connectionId,
-      content: JSON.stringify(graph),
-      name: "app",
-    })
-  ).rejects.toThrow(/本机/);
-  expect(readImage).not.toHaveBeenCalled();
-  expect(request).not.toHaveBeenCalled();
-  expect(await call("testConnection", { connectionId })).toMatchObject({
-    api: { ok: false },
-    editor: { ok: true },
-  });
-  expect(request.mock.calls.map(([url]) => url)).toEqual([
-    remote.apiBaseUrl + "system_stats",
-    remote.editorUrl,
-  ]);
-  for (const [, init] of request.mock.calls) {
-    expect(init.body).toBeUndefined();
-    expect(init.headers).toBeUndefined();
-  }
-  const edited = await call("saveConnection", {
-    kind: "cloud",
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const args = { appId, values: ["test-image"] };
+  await expect(call("run", args)).rejects.toThrow(/确认/);
+  await call("saveConnection", {
+    ...remote,
     connectionId,
-    name: remote.name,
-    authRef: remote.authRef,
     apiBaseUrl: "https://new.test/api",
   });
-  expect(edited).toMatchObject({ connectionId, authRef: remote.authRef });
-  request.mockResolvedValueOnce(Response.json({ system: {}, devices: [] }));
-  const tested = await call("testConnection", { connectionId });
-  expect(tested.api.ok).toBe(true);
-  expect(tested.editor).toBeUndefined();
-  expect(request.mock.lastCall?.[0]).toBe("https://new.test/api/system_stats");
+  await expect(
+    call("run", { ...args, confirmedApiBaseUrl: target.apiBaseUrl })
+  ).rejects.toThrow(/确认/);
+  expect(readImage).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
   await expect(
     call("saveConnection", {
       ...remote,
       apiBaseUrl: "https://user:pass@example.test",
     })
   ).rejects.toThrow(/认证/);
+});
+
+it("keeps API authentication bound to the submitted service across edits, restart, and explicit removal", async () => {
+  const secret = "fixture-only";
+  const connection = await call("saveConnection", {
+    ...remote,
+    auth: { mode: "bearer", value: secret },
+  });
+  const { connectionId, apiBaseUrl } = connection;
+  const { appId } = await call("importFile", {
+    name: "sample",
+    connectionId,
+    content: JSON.stringify(graph),
+  });
+  const request = vi.fn(async (url: string, _init: RequestInit) => {
+    if (url === remote.editorUrl)
+      return new Response("login", {
+        headers: { "Content-Type": "text/html" },
+      });
+    if (url.endsWith("/system_stats"))
+      return Response.json({ system: {}, devices: [] });
+    if (url.endsWith("/object_info/SaveImage")) return Response.json(saveNode);
+    if (url.endsWith("/prompt")) return Response.json({ prompt_id: "job" });
+    if (url.endsWith("/history/job")) return Response.json({ job: entry });
+    return new Response("image", { headers: { "content-type": "image/png" } });
+  });
+  vi.stubGlobal("fetch", request);
+  expect(await call("testConnection", { connectionId })).toMatchObject({
+    api: { ok: true },
+    editor: { ok: true },
+  });
+  expect(
+    await call("run", { appId, confirmedApiBaseUrl: apiBaseUrl, values: [] })
+  ).toEqual(["output-asset"]);
+  const [run] = await call("runs", { appId });
+  expect(
+    JSON.stringify([
+      connection,
+      run,
+      await call("connections", {}),
+      await call("library", {}),
+    ])
+  ).not.toContain(secret);
+  for (const file of ["apps.json", "runs.json"])
+    expect(
+      await fs.readFile(path.join(root, "comfyui", file), "utf8")
+    ).not.toContain(secret);
+  const changed = await call("saveConnection", {
+    ...remote,
+    connectionId,
+    apiBaseUrl: "https://new.test/api",
+    auth: null,
+  });
+  await call("testConnection", { connectionId });
+  await service.dispose?.();
+  service = start();
+  expect(await call("refetch", { runId: run.runId })).toEqual(["output-asset"]);
+  for (const [url, init] of request.mock.calls) {
+    const auth = new Headers(init.headers).get("authorization");
+    expect(auth).toBe(
+      url.startsWith(apiBaseUrl + "/") ? `Bearer ${secret}` : null
+    );
+  }
+  expect(
+    request.mock.calls.some(([url]) => url.startsWith(changed.apiBaseUrl))
+  ).toBe(true);
+  expect(request.mock.lastCall?.[0]).toContain(apiBaseUrl + "/view");
+  await call("removeConnection", { connectionId });
+  request.mockClear();
+  await expect(call("refetch", { runId: run.runId })).rejects.toThrow(/认证/);
+  expect(request).not.toHaveBeenCalled();
 });

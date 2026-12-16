@@ -64,26 +64,24 @@ export function connectionFromInput(
   };
   if (input.editorUrl)
     connection.editorUrl = address(input.editorUrl, "编辑器网址");
-  if (input.authRef) {
-    if (
-      typeof input.authRef !== "string" ||
-      !/^[\w.:-]{1,128}$/.test(input.authRef.trim())
-    )
-      fail("请填写认证配置 ID");
-    connection.authRef = input.authRef.trim();
-  }
+  if (input.authRef !== undefined) fail("请在连接中直接配置 API 认证");
   return connection;
 }
 
-// A connection test is the only remote request. No workflow, reference image,
-// browser session or configured API credential is passed to either endpoint.
+// The editor is a separate site. Only the API probe receives API credentials.
 export async function testConnection(
   connection: ComfyConnection,
-  signal: AbortSignal
+  signal: AbortSignal,
+  headers: () => Promise<Record<string, string>>
 ): Promise<ComfyConnectionTest> {
   async function probe(url: string, api: boolean): Promise<ComfyProbe> {
     try {
+      const auth = api ? await headers().catch(() => null) : {};
+      signal.throwIfAborted();
+      if (!auth)
+        return { ok: false, message: "无法读取 API 认证，请重新保存凭据" };
       const response = await fetch(url, {
+        ...(api && { headers: auth }),
         redirect: "manual",
         credentials: "omit",
         signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),

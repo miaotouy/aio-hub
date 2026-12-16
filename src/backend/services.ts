@@ -365,10 +365,15 @@ export class BackendServices {
         this.assetDescriptionSettings,
         this.transcriptionSettings
       ));
+    const credentialCrypto = new DistilleryCookieCrypto(
+      undefined,
+      undefined,
+      nativeRuntimeRoot
+    );
     this.distilleryCookies = new DistilleryCookieRepository(
       root,
       publishDistilleryCookiesChanged,
-      new DistilleryCookieCrypto(undefined, undefined, nativeRuntimeRoot)
+      credentialCrypto
     );
     this.distilleryRecipes = new DistilleryRecipeRepository(
       root,
@@ -887,6 +892,7 @@ export class BackendServices {
         ...(assets && mediaAgent
           ? [
               createComfyTool(root, {
+                credentialCrypto,
                 assets,
                 readImage: mediaAgent.readReferenceImage,
                 capturePage: this.distillery?.captureLocalPage.bind(

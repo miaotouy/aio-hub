@@ -90,7 +90,8 @@ describe("VCP request-time memory", () => {
   it("retains matching weather when a changed diary needs the bridge and it goes offline", async () => {
     const processor = createVcpContextProcessor({
       async resolveContext({ messages }) {
-        if (messages[0].role === "tool") throw new Error("offline");
+        if (messages.some((m) => m.content === "《《新日记本》》"))
+          throw new Error("offline");
         messages[0].content = "晴";
         messages[1].content = "旧记忆";
         return { messages, environmentResolved: true };
@@ -117,7 +118,12 @@ describe("VCP request-time memory", () => {
           _preserveMessageBoundary: true,
           content: "{{VCPWeatherInfo}}",
         },
-        { role: "user", sourceId: "question", content: "问题" },
+        {
+          role: "user",
+          sourceType: "session_history",
+          sourceId: "question",
+          content: "问题",
+        },
         {
           role: "user",
           sourceId: "memory",
@@ -243,6 +249,94 @@ describe("VCP request-time memory", () => {
     expect(resolveContext).toHaveBeenCalledOnce();
   });
 
+  it("excludes the opening greeting from bridge search while retaining real replies and model history", async () => {
+    const ctx = context([
+      {
+        role: "assistant",
+        sourceType: "session_history",
+        metadata: { isGreeting: true },
+        content: "固定开场白",
+      },
+      { role: "user", sourceType: "session_history", content: "问题" },
+      { role: "system", content: raw },
+    ]);
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute(ctx);
+    expect(
+      resolveContext.mock.calls[0][0].messages.map((m) => m.content)
+    ).toEqual(["问题", raw]);
+    expect(ctx.messages[0].content).toBe("固定开场白");
+    ctx.messages.splice(
+      2,
+      0,
+      {
+        role: "assistant",
+        sourceType: "session_history",
+        content: "真正的回答",
+      },
+      { role: "user", sourceType: "session_history", content: "继续" }
+    );
+    await processor.execute(ctx);
+    expect(resolveContext.mock.calls[1][0].messages[1].content).toBe(
+      "真正的回答"
+    );
+  });
+
+  it.each([false, true])(
+    "keeps presets and palette out of the VCP query (upstream: %s)",
+    async (upstream) => {
+      const question = "本轮界面配色能用于 HTML 吗？";
+      const notice = `[系统通知]\n${raw}\n[系统通知结束]`;
+      const input = context([
+        {
+          role: "user",
+          sourceType: "merged",
+          content: question + "\n补充设定",
+          _mergeSeparator: "\n",
+          _mergedSources: [
+            { role: "user", sourceType: "session_history", content: question },
+            {
+              role: "user",
+              sourceType: "depth_injection",
+              content: "补充设定",
+            },
+          ],
+        },
+        { role: "user", sourceType: "agent_preset", content: "用中文" },
+        { role: "assistant", sourceType: "agent_preset", content: "示例回答" },
+        {
+          role: "user",
+          sourceType: "anchor_injection",
+          sourceId: "auto-visual-theme",
+          content: "<runtime-context>配色</runtime-context>",
+        },
+        { role: "user", sourceType: "anchor_injection", content: notice },
+      ]);
+      const ctx = { ...input, isVcpRequestChannel: upstream };
+      const original = structuredClone(ctx.messages);
+      const resolveContext = vi.fn(
+        async (request: VcpContextRequest) => request
+      );
+      await createVcpContextProcessor({ resolveContext }).execute(ctx);
+      const sent = upstream
+        ? ctx.messages
+        : resolveContext.mock.calls[0][0].messages;
+      expect(sent.map((m) => m.content)).toEqual(
+        upstream
+          ? [
+              question + "\n[系统通知]\n补充设定\n[系统通知结束]",
+              "[系统通知]\n用中文\n[系统通知结束]",
+              "示例回答",
+              "[系统通知]\n<runtime-context>配色</runtime-context>\n[系统通知结束]",
+              notice,
+            ]
+          : [question, notice]
+      );
+      if (!upstream) expect(ctx.messages).toEqual(original);
+    }
+  );
+
   it("retries failed recall and never pastes an old expansion over a changed directive", async () => {
     const resolveContext = vi
       .fn(async ({ messages }: VcpContextRequest) => {
@@ -319,7 +413,7 @@ describe("VCP request-time memory", () => {
       expect(ctx.messages[0].content).toBe(raw);
     }
   );
-  it("delivers complete assembled messages, surrounding flags and long history with final roles", async () => {
+  it("preserves directive flags, long history and native tool exchanges before the current question", async () => {
     const messages: PipelineContext["messages"] = [
       {
         role: "system",
@@ -338,6 +432,7 @@ describe("VCP request-time memory", () => {
       },
       {
         role: "assistant",
+        sourceType: "session_history",
         content: [
           {
             type: "tool_use",
@@ -349,6 +444,7 @@ describe("VCP request-time memory", () => {
       },
       {
         role: "tool",
+        sourceType: "session_history",
         content: [
           {
             type: "tool_result",
@@ -357,6 +453,7 @@ describe("VCP request-time memory", () => {
           },
         ],
       },
+      { role: "user", sourceType: "session_history", content: "当前问题" },
     ];
     const ctx = context(structuredClone(messages));
     const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
@@ -388,7 +485,8 @@ describe("VCP request-time memory", () => {
     ];
     const ctx = context([
       {
-        role: "assistant",
+        role: "system",
+        sourceType: "agent_preset",
         content: parts,
         reasoningArtifacts: [
           {
@@ -431,6 +529,7 @@ describe("VCP request-time memory", () => {
       { role: "system", content: raw },
       {
         role: "user",
+        sourceType: "session_history",
         _mediaReferences: [ref],
         content: [{ type: "text", text: label }, image],
         _attachmentPreviews: [
@@ -477,7 +576,7 @@ describe("VCP request-time memory", () => {
     ]);
   });
 
-  it("removes only generated attachment lists and preserves quoted IDs, transcripts and tool results", async () => {
+  it("keeps quoted IDs and transcripts in recall while user-shaped tool receipts stay local", async () => {
     const refs = [
       { id: "pic", name: "设计.png", position: 1 },
       { id: "wav", name: "录音.wav", position: 2 },
@@ -489,23 +588,25 @@ describe("VCP request-time memory", () => {
       { role: "system", content: raw },
       {
         role: "user",
+        sourceType: "session_history",
         _mediaReferences: refs,
         content: quote + list + "\n转写：海报",
       },
       {
         role: "user",
         _historyRole: "tool",
+        sourceType: "session_history",
         _mediaReferences: refs,
         content: "结果" + list,
       },
-      { role: "user", content: list },
+      { role: "user", sourceType: "session_history", content: list },
     ]);
     const original = structuredClone(ctx.messages);
     const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
     await createVcpContextProcessor({ resolveContext }).execute(ctx);
     expect(
       resolveContext.mock.calls[0][0].messages.map((m) => m.content)
-    ).toEqual([raw, quote + "\n转写：海报", "结果" + list, list]);
+    ).toEqual([raw, quote + "\n转写：海报", list]);
     expect(ctx.messages).toEqual(original);
   });
 
@@ -515,6 +616,7 @@ describe("VCP request-time memory", () => {
       {
         role: "user",
         sourceId: "question",
+        sourceType: "session_history",
         _attachmentPreviews: [
           { id: "image", name: "image.png", contentIndices: [1] },
           { id: "audio", name: "audio.wav", contentIndices: [3] },
@@ -611,7 +713,13 @@ describe("VCP request-time memory", () => {
   ])("delegates directive interpretation: %s", async (content) => {
     const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
     await createVcpContextProcessor({ resolveContext }).execute(
-      context([{ role: "user", content }])
+      context([
+        {
+          role: content.startsWith("[系统提示]") ? "user" : "system",
+          sourceType: "agent_preset",
+          content,
+        },
+      ])
     );
     expect(resolveContext).toHaveBeenCalledOnce();
   });
@@ -684,21 +792,21 @@ describe("VCP request-time memory", () => {
         sourceId: source.id,
         _preserveMessageBoundary: true,
       },
-      { role: "user", content: "{{Date}}" },
+      { role: "user", sourceType: "session_history", content: "{{Date}}" },
       { role: "user", content: "[系统通知]" + raw },
     ]);
     ctx.agentConfig.presetMessages = [source];
     ctx.agentConfig.modelId = "bound-model";
     const resolveContext = vi.fn(async (request: VcpContextRequest) => {
-      request.messages[1].content = "today";
-      request.messages[3].content = "memo";
+      request.messages[0].content = "today";
+      request.messages[2].content = "memo";
       return { messages: request.messages, environmentResolved: true };
     });
     const processor = createVcpContextProcessor({ resolveContext });
     await processor.execute(ctx);
     expect(resolveContext).toHaveBeenCalledOnce();
     expect(resolveContext.mock.calls[0][0]).toMatchObject({
-      environment: [1],
+      environment: [0],
       model: "bound-model",
     });
     expect(ctx.messages.map((m) => m.content)).toEqual([

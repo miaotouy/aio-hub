@@ -2406,6 +2406,7 @@ it("shares a user turn across Recall and VCP for tool recovery, branches and int
       presetMessages: [...agent.presetMessages!, memory, environment],
     },
   });
+  const bridgeInputs: unknown[][] = [];
   let calls = 0;
   let result: unknown;
   const original = backend.call.bind(backend);
@@ -2419,6 +2420,7 @@ it("shares a user turn across Recall and VCP for tool recovery, branches and int
           args: import("../vcp/context-processor").VcpContextRequest;
         }
       ).args;
+      bridgeInputs.push(messages.map((message) => message.content));
       messages[environment![0]].content = `天气 ${++calls}`;
       const memo = messages.find((m) =>
         String(m.content).includes("《《测试日记本》》")
@@ -2472,6 +2474,11 @@ it("shares a user turn across Recall and VCP for tool recovery, branches and int
     }
   };
   const first = await send();
+  expect(bridgeInputs[0]).toEqual([
+    "Saved history",
+    "{{VCPWeatherInfo}}",
+    expect.stringContaining("《《测试日记本》》"),
+  ]);
   expect(first.find((m) => m.sourceId === memory.id)?.content).toBe("记忆 1");
   expect(first.find((m) => m.sourceId === "preset")?.content).toContain(
     "思绪 1"

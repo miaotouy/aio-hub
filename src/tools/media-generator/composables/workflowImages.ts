@@ -1,19 +1,51 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { onMounted, shallowRef, watch } from "vue";
+import { onMounted, ref, shallowRef, watch } from "vue";
 import type { Router } from "vue-router";
 import { usePageActivity } from "@/composables/usePageActivity";
 import type { Asset } from "@/types/asset-management";
+import definition from "../media-generator.definition";
 
-// 同窗口的一次性投递。路由完成时目标页面可能还在挂载，也可能已从缓存恢复。
-function imageTransfer<T>(path: string) {
-  const image = shallowRef<T>();
+type TransferTab = "workflows" | "workbench";
+const requestedTab = shallowRef<TransferTab>();
 
-  async function send(router: Router, value: T) {
+async function openMediaTab(router: Router, tab: TransferTab) {
+  const { path } = definition;
+  if (router.currentRoute.value.path !== path) {
     const failure = await router.push(path);
     if (failure || router.currentRoute.value.path !== path) {
       throw new Error("页面打开失败，请重试");
     }
+  }
+  requestedTab.value = tab;
+}
+
+export function openWorkflowApps(router: Router): Promise<void> {
+  return openMediaTab(router, "workflows");
+}
+
+// 路由完成时页面可能还在加载。只让活动页面接收一次，普通返回沿用上次选中的标签。
+export function useMediaTab() {
+  const activeTab = ref("workbench");
+  const active = usePageActivity();
+  watch(
+    [requestedTab, active],
+    ([tab, visible]) => {
+      if (!tab || !visible) return;
+      activeTab.value = tab;
+      requestedTab.value = undefined;
+    },
+    { immediate: true }
+  );
+  return activeTab;
+}
+
+// 切页后再投递，图片等懒加载的表单或工作台会话就绪后消费。
+function imageTransfer<T>(tab: TransferTab) {
+  const image = shallowRef<T>();
+
+  async function send(router: Router, value: T) {
+    await openMediaTab(router, tab);
     image.value = value;
   }
 
@@ -40,5 +72,5 @@ export const workflowImage = imageTransfer<{
   index: number;
   assetId: string;
   url: string;
-}>("/comfyui");
-export const mediaReference = imageTransfer<Asset>("/media-generator");
+}>("workflows");
+export const mediaReference = imageTransfer<Asset>("workbench");

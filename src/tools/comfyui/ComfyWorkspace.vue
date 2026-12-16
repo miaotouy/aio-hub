@@ -29,7 +29,13 @@ import GalleryMarks from "../media-generator/components/GalleryMarks.vue";
 import { useGalleryPreview } from "../media-generator/composables/useGalleryPreview";
 import { assetManagerEngine as assets } from "@/composables/useAssetManager";
 import { backendToolsClient as tools } from "@/services/backend-tools-client";
-import { openUrl } from "@/platform/native/opener";
+import {
+  connections,
+  loadConnections,
+  connectionSaved,
+  connectionRemoved,
+  openComfyEditor,
+} from "./comfyConnections";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { Asset } from "@/types/asset-management";
 import type {
@@ -47,7 +53,6 @@ const values = ref<AppValue[]>([]);
 const pictures = ref<Record<number, string>>({});
 const picker = ref(false);
 const imageIndex = ref(0);
-const connections = ref<ComfyConnection[]>([]);
 const managing = ref(false);
 const targetId = ref<string>();
 const connection = (id?: string) =>
@@ -146,9 +151,9 @@ function select(app?: ComfyApp) {
 }
 onMounted(() =>
   perform(async () => {
-    [connections.value, library.value] = await Promise.all([
-      query("connections", {}),
+    [library.value] = await Promise.all([
       query("library", {}),
+      loadConnections(),
     ]);
     select(library.value[0]);
   })
@@ -162,15 +167,8 @@ const { sendToMediaReference } = useWorkflowTransfer({
   pictures,
 });
 function saved(c: ComfyConnection) {
-  const index = connections.value.findIndex(
-    (item) => item.connectionId === c.connectionId
-  );
-  if (index >= 0) connections.value[index] = c;
-  else connections.value.push(c);
+  connectionSaved(c);
   if (!active.value && !target.value) targetId.value = c.connectionId;
-}
-function removed(id: string) {
-  connections.value = connections.value.filter((c) => c.connectionId !== id);
 }
 function setDefault() {
   const app = active.value;
@@ -384,10 +382,6 @@ async function stop() {
     errors.error(e, "停止等待失败");
   }
 }
-function openComfy(c: ComfyConnection) {
-  if (!c.editorUrl) return;
-  void openUrl(c.editorUrl).catch((e) => errors.error(e, "打开 ComfyUI 失败"));
-}
 </script>
 
 <template>
@@ -437,7 +431,7 @@ function openComfy(c: ComfyConnection) {
               v-for="c in editors"
               :key="c.connectionId"
               :title="c.editorUrl"
-              @click="openComfy(c)"
+              @click="openComfyEditor(c)"
             >
               {{ c.name
               }}{{
@@ -746,7 +740,7 @@ function openComfy(c: ComfyConnection) {
       :connections="connections"
       :selected="target"
       @saved="saved"
-      @removed="removed"
+      @removed="connectionRemoved"
     />
     <BaseDialog
       :model-value="!!review"

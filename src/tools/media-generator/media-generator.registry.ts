@@ -5,6 +5,7 @@ import type { Asset } from "@/types/asset-management";
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaGenInputManager } from "./composables/useMediaGenInputManager";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import definition from "./media-generator.definition";
 
 const logger = createModuleLogger("media-generator/registry");
 
@@ -13,7 +14,7 @@ const errorHandler = createModuleErrorHandler("media-generator/registry");
 export default class MediaGeneratorRegistry implements ToolRegistry {
   readonly id = "media-generator";
   readonly name = "媒体生成中心";
-  readonly description = "一站式媒体生成工作站，支持图片、视频和音频生成。";
+  readonly description = definition.description;
 
   private _inputManager: ReturnType<typeof useMediaGenInputManager> | null =
     null;

@@ -19,14 +19,14 @@ import {
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   execute: vi.fn(),
-  openUrl: vi.fn(),
+  invoke: vi.fn(),
   readWorkflow: vi.fn(),
 }));
 vi.mock("../readWorkflow", () => ({ readWorkflow: mocks.readWorkflow }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
-vi.mock("@/platform/native/opener", () => ({ openUrl: mocks.openUrl }));
+vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),
 }));
@@ -127,7 +127,7 @@ beforeEach(async () => {
   vi.spyOn(ElMessageBox, "confirm").mockResolvedValue(
     "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
   );
-  mocks.openUrl.mockResolvedValue(undefined);
+  mocks.invoke.mockResolvedValue(undefined);
   mocks.query.mockImplementation(async (_tool, method) => {
     if (method === "connections") return [first, second];
     if (method === "library") return [{ ...app }];
@@ -181,7 +181,11 @@ describe("ComfyUI 运行位置", () => {
       { appId: app.appId, connectionId: "b" },
     ]);
     await click("本机 8188 · 编辑来源");
-    expect(mocks.openUrl).toHaveBeenCalledWith(first.editorUrl);
+    expect(mocks.invoke).toHaveBeenCalledWith("open_comfy_editor_window", {
+      connectionId: first.connectionId,
+      url: first.editorUrl,
+      name: first.name,
+    });
     await click("运行应用");
     expect(calls("run")).toEqual(
       ["b", "a", "b"].map((connectionId) => ({
@@ -291,7 +295,11 @@ describe("ComfyUI 运行位置", () => {
     await location().setValue("gpu");
     await click("设为默认");
     await click("工作室");
-    expect(mocks.openUrl).toHaveBeenCalledWith(remote.editorUrl);
+    expect(mocks.invoke).toHaveBeenCalledWith("open_comfy_editor_window", {
+      connectionId: remote.connectionId,
+      url: remote.editorUrl,
+      name: remote.name,
+    });
   });
 
   it("远端按所选连接读取历史、收藏和导入 API 工作流", async () => {

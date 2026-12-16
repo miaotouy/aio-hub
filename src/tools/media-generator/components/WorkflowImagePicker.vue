@@ -86,7 +86,7 @@ async function send(appId: string, index: number) {
         <el-button link type="primary" @click="load">重试</el-button>
       </div>
       <p v-else-if="!loading && !apps.length">
-        请先在 ComfyUI 中收藏带图片输入的应用。
+        请先到「工作流应用」导入或收藏带图片输入的应用。
       </p>
       <div v-for="app in apps" :key="app.appId">
         <button

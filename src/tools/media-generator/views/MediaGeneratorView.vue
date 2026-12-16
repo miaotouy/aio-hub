@@ -18,7 +18,7 @@
 import { computed, onMounted, ref, defineAsyncComponent } from "vue";
 import { useMediaTaskOverview } from "../composables/useAgentMediaTasks";
 import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
-import { mediaReference } from "../composables/workflowImages";
+import { mediaReference, useMediaTab } from "../composables/workflowImages";
 import { customMessage } from "@/utils/customMessage";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import {
@@ -27,6 +27,7 @@ import {
   Bot,
   Settings,
   Image as ImageIcon,
+  Workflow,
 } from "lucide-vue-next";
 import MediaWorkbench from "../components/MediaWorkbench.vue";
 import MediaTaskList from "../components/MediaTaskList.vue";
@@ -34,6 +35,9 @@ import AgentIntegrationSettings from "../components/AgentIntegrationSettings.vue
 import MediaSettings from "../components/MediaSettings.vue";
 import MediaGallery from "../components/MediaGallery.vue";
 
+const ComfyWorkspace = defineAsyncComponent(
+  () => import("../../comfyui/ComfyWorkspace.vue")
+);
 const CollectAssetDialog = defineAsyncComponent(
   () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
 );
@@ -44,7 +48,7 @@ function collect(assetId: string) {
   collectVisible.value = true;
 }
 const store = useMediaGenStore();
-const activeTab = ref("workbench");
+const activeTab = useMediaTab();
 const { allTasks } = useMediaTaskOverview(() => store.allTasks);
 const hasRunningTask = computed(() =>
   allTasks.value.some((task) => task.status === "processing")
@@ -59,7 +63,6 @@ onMounted(async () => {
 mediaReference.receive(
   () => !initializing.value,
   (asset) => {
-    activeTab.value = "workbench";
     if (!store.isInitialized) {
       customMessage.warning("工作台加载失败，请重新打开后添加参考图");
       return;
@@ -95,6 +98,16 @@ mediaReference.receive(
           @collect="collect"
           @edit-input="activeTab = 'workbench'"
         />
+      </el-tab-pane>
+
+      <el-tab-pane name="workflows" lazy>
+        <template #label>
+          <div class="tab-label">
+            <el-icon><Workflow /></el-icon>
+            <span>工作流应用</span>
+          </div>
+        </template>
+        <ComfyWorkspace />
       </el-tab-pane>
 
       <!-- 任务列表总览 -->

@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { reactive, ref } from "vue";
+import { h, reactive, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import ElementPlus from "element-plus";
 import type { Asset } from "@/types/asset-management";
 import ComfyWorkspace from "../../comfyui/ComfyWorkspace.vue";
 import MediaGeneratorView from "../views/MediaGeneratorView.vue";
 import WorkflowImagePicker from "./WorkflowImagePicker.vue";
+import { openWorkflowApps } from "../composables/workflowImages";
 import { useAttachmentManager } from "../composables/useAttachmentManager";
 
 const mocks = vi.hoisted(() => ({
@@ -55,7 +56,7 @@ vi.mock("@/utils/customMessage", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("@/platform/native/opener", () => ({ openUrl: vi.fn() }));
+vi.mock("@/platform/native/core", () => ({ invoke: vi.fn() }));
 vi.mock("../composables/useGalleryPreview", () => ({
   useGalleryPreview: () => ({}),
 }));
@@ -85,23 +86,39 @@ vi.mock("./AgentIntegrationSettings.vue", () => ({
   default: { template: "<div />" },
 }));
 vi.mock("./MediaSettings.vue", () => ({ default: { template: "<div />" } }));
-vi.mock("./MediaGallery.vue", () => ({ default: { template: "<div />" } }));
+const galleryImage = ref<Asset>();
+vi.mock("./MediaGallery.vue", () => ({
+  default: {
+    setup: () => () =>
+      galleryImage.value &&
+      h(WorkflowImagePicker, {
+        asset: galleryImage.value,
+        onClose: () => (galleryImage.value = undefined),
+      }),
+  },
+}));
 
 let wrapper: VueWrapper;
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
-    {
-      path: "/pick/:id",
-      component: WorkflowImagePicker,
-      props: (route) => ({ asset: image(String(route.params.id)) }),
-    },
-    { path: "/comfyui", component: ComfyWorkspace },
+    { path: "/comfyui", component: { template: "<div />" } },
     { path: "/media-generator", component: MediaGeneratorView },
   ],
 });
+const tab = (name: string) => wrapper.get(`[role="tab"]#tab-${name}`);
+async function switchTab(name: string) {
+  await tab(name).trigger("click");
+  await flushPromises();
+}
+async function pick(id: string) {
+  await switchTab("gallery");
+  galleryImage.value = image(id);
+  await flushPromises();
+}
 async function click(label: string) {
-  const button = wrapper
+  const picker = wrapper.findComponent(WorkflowImagePicker);
+  const button = (picker.exists() ? picker : wrapper)
     .findAll("button")
     .find((b) => b.text().includes(label));
   if (!button) throw Error(`找不到操作：${label}`);
@@ -111,9 +128,12 @@ async function click(label: string) {
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.execute.mockResolvedValue(["result-a", "result-b"]);
+  galleryImage.value = undefined;
   store.isInitialized = false;
   store.attachments = [];
-  await router.push("/pick/first");
+  await router.push("/comfyui");
+});
+async function render() {
   wrapper = mount(
     {
       template:
@@ -122,20 +142,51 @@ beforeEach(async () => {
     { global: { plugins: [router, ElementPlus] } }
   );
   await flushPromises();
-});
+}
 afterEach(() => wrapper.unmount());
 
-it("按公开图片字段的原始位置填图，返回缓存应用时保留已编辑参数，等手动运行", async () => {
-  expect(wrapper.findAll("button")).toHaveLength(2);
+it("从独立入口首次打开、同页切换和激活缓存都能定位工作流，普通返回保留用户选择", async () => {
+  await openWorkflowApps(router);
+  await render();
+  expect(router.currentRoute.value.path).toBe("/media-generator");
+  expect(tab("workflows").attributes("aria-selected")).toBe("true");
+  await wrapper.get('input[aria-label="提示词"]').setValue("edited");
+  await switchTab("gallery");
+  await router.push("/comfyui");
+  await router.push("/media-generator");
+  await flushPromises();
+  expect(tab("gallery").attributes("aria-selected")).toBe("true");
+  await openWorkflowApps(router);
+  await flushPromises();
+  expect(tab("workflows").attributes("aria-selected")).toBe("true");
+  await switchTab("workbench");
+  await router.push("/comfyui");
+  await openWorkflowApps(router);
+  await flushPromises();
+  expect(tab("workflows").attributes("aria-selected")).toBe("true");
+  expect(
+    wrapper.get<HTMLInputElement>('input[aria-label="提示词"]').element.value
+  ).toBe("edited");
+});
+
+it("画廊按公开图片字段填图，切换标签保留同一应用的其他输入，等手动运行", async () => {
+  await router.push("/media-generator");
+  await render();
+  await pick("first");
+  expect(wrapper.findComponent(ComfyWorkspace).exists()).toBe(false);
+  expect(
+    wrapper.getComponent(WorkflowImagePicker).findAll("button")
+  ).toHaveLength(2);
   await click("合成");
-  expect(router.currentRoute.value.path).toBe("/pick/first");
+  expect(tab("gallery").attributes("aria-selected")).toBe("true");
   await click("背景");
+  expect(tab("workflows").attributes("aria-selected")).toBe("true");
+  expect(router.currentRoute.value.path).toBe("/media-generator");
   expect(wrapper.get('img[alt="输入图片"]').attributes("src")).toBe(
     "first.png"
   );
   await wrapper.get('input[aria-label="提示词"]').setValue("edited");
-  await router.push("/pick/second");
-  await flushPromises();
+  await pick("second");
   await click("合成");
   await click("原图");
   expect(mocks.execute).not.toHaveBeenCalled();
@@ -151,12 +202,7 @@ it("按公开图片字段的原始位置填图，返回缓存应用时保留已�
   );
 });
 
-it("单字段直达；当前产物在会话恢复后加入参考图，缓存返回时去重并遵守上限", async () => {
-  await click("抠图");
-  expect(router.currentRoute.value.path).toBe("/comfyui");
-  expect(mocks.execute).not.toHaveBeenCalled();
-  await click("运行应用");
-  await wrapper.get('img[alt="结果 2"]').trigger("click");
+it("单字段直达，选中结果在工作台恢复后只接收一次，再次发送去重并遵守上限", async () => {
   let finish!: () => void;
   mocks.init.mockImplementationOnce(
     () =>
@@ -164,27 +210,39 @@ it("单字段直达；当前产物在会话恢复后加入参考图，缓存返�
         finish = resolve;
       })
   );
+  await router.push("/media-generator");
+  await render();
+  await pick("first");
+  await click("抠图");
+  expect(tab("workflows").attributes("aria-selected")).toBe("true");
+  expect(mocks.execute).not.toHaveBeenCalled();
+  await click("运行应用");
+  await wrapper.get('img[alt="结果 2"]').trigger("click");
   await click("用作参考图");
-  expect(router.currentRoute.value.path).toBe("/media-generator");
+  expect(tab("workbench").attributes("aria-selected")).toBe("true");
+  expect(store.attachments).toHaveLength(0);
   store.attachments = [image("draft")];
   store.isInitialized = true;
   finish();
   await flushPromises();
   expect(store.attachments.map((a) => a.id)).toEqual(["draft", "result-b"]);
 
-  const tabs = wrapper.findAll('[role="tab"]');
-  await tabs[1].trigger("click");
+  store.attachments = [];
   await router.push("/comfyui");
+  await openWorkflowApps(router);
+  await flushPromises();
+  expect(store.attachments).toHaveLength(0);
   await click("用作参考图");
-  expect(wrapper.get('[role="tab"][aria-selected="true"]').element).toBe(
-    tabs[0].element
-  );
-  expect(store.attachments).toHaveLength(2);
+  expect(tab("workbench").attributes("aria-selected")).toBe("true");
+  expect(store.attachments.map((a) => a.id)).toEqual(["result-b"]);
+  await switchTab("workflows");
+  await click("用作参考图");
+  expect(store.attachments.map((a) => a.id)).toEqual(["result-b"]);
   const full = Array.from({ length: store.maxAttachmentCount }, (_, i) =>
     image(String(i))
   );
   store.attachments = full;
-  await router.push("/comfyui");
+  await switchTab("workflows");
   await click("用作参考图");
   expect(mocks.warning).toHaveBeenCalledOnce();
   expect(store.attachments.map((a) => a.id)).toEqual(

@@ -9,6 +9,6 @@ export default {
   toolConfig: {
     ...definition,
     icon: markRaw(Workflow),
-    component: () => import("./ComfyWorkspace.vue"),
+    component: () => import("./ComfyEditorLauncher.vue"),
   },
 } satisfies ToolPresentation;

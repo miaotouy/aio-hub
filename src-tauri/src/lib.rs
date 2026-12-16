@@ -251,9 +251,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(SidecarPluginManager::default())
         .manage(frontend_monitor::FrontendMonitorState::default())
         .on_page_load(|webview, payload| {
-            if commands::background_runtime::browser::is_page(webview.label())
-                || commands::vcp_admin_panel::is_page(webview.label())
-            {
+            if commands::is_unprivileged_page(webview.label()) {
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -521,6 +519,18 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     app.run(|app_handle, event| {
         #[cfg(desktop)]
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code == Some(0) {
+                match commands::comfy_editor::close_for_quit(app_handle) {
+                    Ok(false) => {}
+                    pending => {
+                        api.prevent_exit();
+                        if let Err(error) = pending {
+                            log::warn!("请求关闭 ComfyUI 编辑器失败: {error}");
+                        }
+                        return;
+                    }
+                }
+            }
             let state = app_handle.state::<commands::background_runtime::BackgroundJsRuntimeState>();
             if state.defer_exit(app_handle.clone(), code.unwrap_or(0)) { api.prevent_exit(); }
         }

@@ -18,8 +18,6 @@ use local_ip_address::list_afinet_netifas;
 use std::sync::Mutex;
 use tauri_plugin_opener::OpenerExt;
 
-use super::sidecar_plugin_manager::SidecarPluginManager;
-
 // 应用状态管理
 #[derive(Default)]
 pub struct AppState {
@@ -66,12 +64,7 @@ pub fn get_tray_setting(state: tauri::State<AppState>) -> Result<bool, String> {
 
 // 退出应用命令
 #[tauri::command]
-pub async fn exit_app(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, SidecarPluginManager>,
-) -> Result<(), String> {
-    // 清理所有常驻 Sidecar 进程
-    state.kill_all().await;
+pub async fn exit_app(app: tauri::AppHandle) -> Result<(), String> {
     app.exit(0);
     Ok(())
 }

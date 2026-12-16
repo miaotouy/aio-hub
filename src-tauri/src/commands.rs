@@ -20,6 +20,7 @@ pub mod canvas_window;
 pub mod clipboard;
 pub mod code_formatter;
 pub mod color_picker_batch;
+pub(crate) mod comfy_editor;
 pub mod config_manager;
 pub mod content_deduplicator;
 pub mod dev_control;
@@ -45,12 +46,19 @@ pub mod sidecar_plugin_manager;
 pub mod symlink_mover;
 pub mod system;
 pub mod system_pulse;
+pub mod vcp_admin_panel;
+mod web_panel;
 #[cfg(windows)]
 pub mod window_automator;
 pub mod window_config;
 pub mod window_effects;
 pub mod window_manager;
-pub mod vcp_admin_panel;
+
+pub(crate) fn is_unprivileged_page(label: &str) -> bool {
+    background_runtime::browser::is_page(label)
+        || vcp_admin_panel::is_page(label)
+        || comfy_editor::is_page(label)
+}
 
 // 重新导出所有命令
 pub use asset_manager::*;
@@ -269,6 +277,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         capture_screen_rect,
         // 窗口管理命令
         create_tool_window,
+        comfy_editor::open_comfy_editor_window,
         vcp_admin_panel::open_vcp_admin_panel_window,
         focus_window,
         set_window_position,
@@ -481,9 +490,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         color_picker_organize_images,
     ];
     builder.invoke_handler(move |invoke| {
-        if background_runtime::browser::is_page(invoke.message.webview_ref().label())
-            || vcp_admin_panel::is_page(invoke.message.webview_ref().label())
-        {
+        if is_unprivileged_page(invoke.message.webview_ref().label()) {
             invoke.resolver.reject("此页面无应用命令权限");
             return true;
         }

@@ -74,6 +74,8 @@ impl BackgroundJsRuntimeState {
         if !self.0.closing.swap(true, Ordering::SeqCst) {
             let state = self.clone();
             tauri::async_runtime::spawn(async move {
+                // Only stop sidecars once all editors have accepted the exit request.
+                app.state::<super::SidecarPluginManager>().kill_all().await;
                 state.shutdown().await;
                 state.0.asset_operations.drain().await;
                 state.0.shutdown_complete.store(true, Ordering::SeqCst);

@@ -116,6 +116,20 @@ const workflowApps = group(
       }
     ),
     action(
+      "workflows.publish",
+      "从编辑器发布应用或给旧应用关联画布",
+      "在 ComfyUI 连接列表打开编辑器，画布就绪后点同一连接的「启用发布」。回到编辑器点「发布到 AIO」。",
+      "新应用保存可编辑的画布和执行图。执行图与缺少画布的应用一致时，可改选「关联画布」。在「我的应用」中选中已保存画布的应用即可导出画布 JSON。",
+      {
+        confirmation:
+          "在主窗口核对来源和公开输入、输出，填写应用名称后点「确认发布」；给已有应用补画布时点「确认关联」。",
+        sources: [
+          "src/tools/comfyui/ComfyEditorLauncher.vue",
+          "src/tools/comfyui/ComfyPublishDialog.vue",
+        ],
+      }
+    ),
+    action(
       "workflows.add",
       "添加工作流应用",
       "在「运行位置」选择来源，从「运行历史」收藏带 APP 配置的记录，或点「导入工作流」选择 JSON 或 PNG。",

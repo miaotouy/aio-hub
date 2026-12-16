@@ -12,6 +12,8 @@ export interface ExecutedMacroSummary {
 }
 export interface SnapshotSource {
   vcpExpanded?: boolean;
+  /** Digest of the two text spans around a uniquely located local clock output. */
+  withoutClockHash?: string;
   originalRole?: string;
   sourceKey: string;
   occurrence: number;

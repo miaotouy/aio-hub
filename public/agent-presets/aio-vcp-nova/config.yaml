@@ -1,6 +1,6 @@
 # 角色原型：VCPToolBox / Agent / NovaV2.txt。此处为 AIO Hub 联动改写。
 agentSchemaVersion: 5
-agentVersion: "1.4.0"
+agentVersion: "1.4.1"
 name: Nova
 displayName: AIO·VCP 联动 Nova
 description: 和 Nova 闲聊、翻日记、做小实验。日记与专属表情需要 VCP，召回的内容会发给所选模型。
@@ -196,28 +196,6 @@ presetMessages:
     injectionStrategy: { type: anchor, anchorTarget: chat_history, anchorPosition: after, order: 80 }
     content:
       - { id: text, type: text, text: '{{vcp_environment}}' }
-  - id: nova-now
-    name: 本轮时间与配色
-    role: user
-    roleSwitchMatch:
-      enabled: true
-      patterns:
-        - '^gpt-6\.(?:[2-9]|\d{2,})(?:-|$)'
-        - '^claude-opus-5-5(?:[-@:]\d{8})?$'
-    turnScopedSystem: true
-    status: complete
-    isEnabled: true
-    parentId: null
-    childrenIds: []
-    injectionStrategy: { type: anchor, anchorTarget: chat_history, anchorPosition: after, order: 90 }
-    content:
-      - id: text
-        type: text
-        text: |-
-          [系统通知]
-          当前时间：{{datetime}}
-          {{visual_theme}}
-          [系统通知结束]
   - id: nova-memory
     name: VCP 日记摘录
     type: vcp-connector:memory
@@ -240,4 +218,26 @@ presetMessages:
           [系统通知]
           日记摘录（仅供参考）：
           {{vcp_memory}}
+          [系统通知结束]
+  - id: nova-now
+    name: 本轮时间与配色
+    role: user
+    roleSwitchMatch:
+      enabled: true
+      patterns:
+        - '^gpt-6\.(?:[2-9]|\d{2,})(?:-|$)'
+        - '^claude-opus-5-5(?:[-@:]\d{8})?$'
+    turnScopedSystem: true
+    status: complete
+    isEnabled: true
+    parentId: null
+    childrenIds: []
+    injectionStrategy: { type: anchor, anchorTarget: chat_history, anchorPosition: after, order: 110 }
+    content:
+      - id: text
+        type: text
+        text: |-
+          [系统通知]
+          当前时间：{{datetime}}
+          {{visual_theme}}
           [系统通知结束]

@@ -24,8 +24,8 @@ import { AgentCategory } from "@/shared/agents/types";
 /** Key summaries by release so a future version never advertises stale changes. */
 export const presetReleaseNotes: Record<string, string> = {
   "agent-config-wizard@3.5.0": "换称呼时可选择临时使用或由向导带你保存档案。",
-  "aio-vcp-nova@1.4.0":
-    "支持本轮指令的模型可在会话末尾一起接收环境、时间、配色和日记。",
+  "aio-vcp-nova@1.4.1":
+    "把时间和配色放在日记之后，减少工具续轮时对日记缓存的影响。",
   "yuki-nagato@3.0.0":
     "新增共读和调试开局。另建新版可获得三张开场插画、抱书立绘和六张表情。",
   "hououin-kyouma@2.0.0":

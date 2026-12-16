@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   ChatRequestAttemptSnapshot,
-  SnapshotSource,
   ContextTrajectoryEntry,
 } from "./types/requestSnapshot";
+import {
+  firstMacroChange,
+  movedTurnSources,
+  sourceIdentity,
+} from "./snapshotSourceChanges";
 import type { ChatSessionDetail } from "./session";
 export function compareInputShape(
   before: ChatRequestAttemptSnapshot,
@@ -53,11 +57,21 @@ export function compareInputShape(
   const leadingEqual =
     !toolsChanged &&
     !systemChanged &&
+    !turnInstructionsChanged &&
     !optionsChanged &&
     configurationChanges.length === 0;
   const summaryOnly =
     before.captureQuality === "summaryOnly" ||
     after.captureQuality === "summaryOnly";
+  const compareTop =
+    systemChanged || (turnInstructionsChanged && boundaryEqual);
+  const macroChange = summaryOnly
+    ? undefined
+    : firstMacroChange(before, after, compareTop ? -1 : firstDiffIndex);
+  const movedInstructions =
+    !summaryOnly && turnInstructionsChanged
+      ? movedTurnSources(before, after)
+      : [];
   const kind =
     before.inputHash === after.inputHash
       ? "equal"
@@ -74,6 +88,9 @@ export function compareInputShape(
             : "changed";
   return {
     kind,
+    compareTop,
+    macroChange,
+    movedInstructions,
     firstDiffIndex,
     boundaryEqual,
     configurationChanges,
@@ -173,37 +190,37 @@ export function trajectorySummary(
         ? "输入相同"
         : "输入有变化，仅保留整体摘要",
     ].join(" · ");
-  if (shape.turnInstructionsChanged) notes.push("本轮指令变化");
-  const systemFingerprint = (r: ChatRequestAttemptSnapshot) =>
-    r.messages
-      .filter((m) => m.role === "system" || m.role === "developer")
-      .map((m) => m.wireHash)
-      .join(":");
-  if (
-    shape.systemChanged ||
-    systemFingerprint(before) !== systemFingerprint(after)
-  )
-    notes.push("系统提示词变化");
-  const identity = (s: SnapshotSource) =>
-    JSON.stringify([s.sourceType, s.sourceId, s.occurrence]);
+  const focus = shape.macroChange;
+  if (focus) notes.push(focus.summary);
+  if (shape.movedInstructions.length) {
+    const names = shape.movedInstructions
+      .slice(0, 2)
+      .map((m) => m.source.sourceName)
+      .filter(Boolean)
+      .join("、");
+    notes.push(`${names || "本轮指令"}移入消息列表，正文一致`);
+  } else if (shape.turnInstructionsChanged && focus?.index !== -1)
+    notes.push("本轮指令变化");
+  if (!focus && shape.systemChanged) notes.push("顶层指令变化");
   if (
     before.captureQuality === "complete" &&
     after.captureQuality === "complete"
   ) {
-    const left = new Map(before.sources.map((s) => [identity(s), s]));
-    const right = new Set(after.sources.map(identity));
+    const left = new Map(before.sources.map((s) => [sourceIdentity(s), s]));
+    const right = new Set(after.sources.map(sourceIdentity));
     const removed = before.sources.filter(
-      (s) => s.sourceType === "session_history" && !right.has(identity(s))
+      (s) => s.sourceType === "session_history" && !right.has(sourceIdentity(s))
     ).length;
     if (removed) notes.push(`移出 ${removed} 条历史消息`);
     if (
       after.sources.some(
         (s) =>
-          (s.vcpExpanded || left.get(identity(s))?.vcpExpanded) &&
-          left.get(identity(s))?.contentHash !== s.contentHash
+          s !== focus?.source &&
+          (s.vcpExpanded || left.get(sourceIdentity(s))?.vcpExpanded) &&
+          left.get(sourceIdentity(s))?.contentHash !== s.contentHash
       )
     )
-      notes.push("VCP 记忆展开变化");
+      notes.push("VCP 消息内容变化");
     for (const [kind, label] of [
       ["recall", "记忆"],
       ["worldbook", "世界书"],
@@ -211,11 +228,11 @@ export function trajectorySummary(
       const changes = after.sources.filter(
         (s) =>
           s.sourceType === kind &&
-          left.get(identity(s))?.contentHash !== s.contentHash
+          left.get(sourceIdentity(s))?.contentHash !== s.contentHash
       );
       changes.push(
         ...before.sources.filter(
-          (s) => s.sourceType === kind && !right.has(identity(s))
+          (s) => s.sourceType === kind && !right.has(sourceIdentity(s))
         )
       );
       if (changes.length) {
@@ -238,8 +255,13 @@ export function trajectorySummary(
     notes.push(
       `末尾减少 ${before.messages.length - after.messages.length} 条消息`
     );
-  else if (!shape.boundaryEqual && !notes.length)
-    notes.push(`第 ${shape.firstDiffIndex + 1} 条消息起有变化`);
+  else if (!shape.boundaryEqual && !notes.length) {
+    const i = shape.firstDiffIndex;
+    const role = after.messages[i]?.role;
+    const first =
+      role === "system" || role === "developer" ? "系统消息" : "消息";
+    notes.push(`第 ${i + 1} 条${first}起有变化`);
+  }
   return (
     notes.join(" · ") || (shape.kind === "equal" ? "输入相同" : "输入有变化")
   );

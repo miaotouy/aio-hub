@@ -1,4 +1,9 @@
 import {
+  changedMacroNames,
+  snapshotLeaves,
+  sourceIdentity,
+} from "../../../shared/chat/snapshotSourceChanges";
+import {
   compareInputShape,
   type TrajectoryAnchor,
 } from "../../../shared/chat/contextTrajectory";
@@ -9,7 +14,6 @@ import type {
   ChatRequestAttemptSnapshot,
   SnapshotContentPart,
   SnapshotMessageItem,
-  SnapshotSource,
 } from "../../../shared/chat/types/requestSnapshot";
 
 export function snapshotVcpPlaceholders(snapshot: ChatRequestAttemptSnapshot) {
@@ -98,32 +102,6 @@ export function usageReadRatio(
     return undefined;
   return usage.promptTokensDetails.cachedTokens / usage.promptTokens;
 }
-const sourceIdentity = (source: SnapshotSource) =>
-  JSON.stringify([
-    source.sourceType ?? "unknown",
-    source.sourceId ?? null,
-    source.occurrence,
-  ]);
-function leaves(
-  snapshot: ChatRequestAttemptSnapshot,
-  keys: string[]
-): SnapshotSource[] {
-  const byKey = new Map(
-    snapshot.sources.map((source) => [source.sourceKey, source])
-  );
-  const visited = new Set<string>();
-  const result: SnapshotSource[] = [];
-  function visit(key: string) {
-    if (visited.has(key)) return;
-    visited.add(key);
-    const source = byKey.get(key);
-    if (!source) return;
-    if (source.parentSourceKeys?.length) source.parentSourceKeys.forEach(visit);
-    else result.push(source);
-  }
-  keys.forEach(visit);
-  return result;
-}
 export function compareSnapshotParts(
   before: SnapshotContentPart[],
   after: SnapshotContentPart[]
@@ -169,6 +147,9 @@ export function compareRequestSnapshots(
 ) {
   const {
     kind,
+    compareTop,
+    macroChange,
+    movedInstructions,
     firstDiffIndex,
     boundaryEqual,
     configurationChanges,
@@ -180,15 +161,16 @@ export function compareRequestSnapshots(
   } = compareInputShape(before, after);
   const left: SnapshotMessageItem | undefined = before.messages[firstDiffIndex];
   const right: SnapshotMessageItem | undefined = after.messages[firstDiffIndex];
-  const compareTop =
-    systemChanged || (turnInstructionsChanged && boundaryEqual);
   const partDiff = compareTop
     ? compareSnapshotParts(
         before.topLevelSystem?.parts ?? [],
         after.topLevelSystem?.parts ?? []
       )
     : compareSnapshotParts(left?.parts ?? [], right?.parts ?? []);
-  const causes: string[] = [];
+  const causes: string[] = movedInstructions.map(
+    ({ source, index }) =>
+      `${source.sourceName ? `「${source.sourceName}」` : "指令内容"}从本轮指令移到第 ${index + 1} 条消息，正文一致`
+  );
   const oldSources = new Map(
     before.sources.map((source) => [sourceIdentity(source), source])
   );
@@ -197,33 +179,17 @@ export function compareRequestSnapshots(
   );
   for (const source of after.sources) {
     const old = oldSources.get(sourceIdentity(source));
-    if (
+    if (source === macroChange?.source || source.sourceType === "merged")
+      continue;
+    const changed = old ? changedMacroNames(old, source) : [];
+    const label = source.sourceName ? `「${source.sourceName}」` : "";
+    if (changed.length && old?.contentHash !== source.contentHash)
+      causes.push(`${label}宏变化：${changed.join("、")}`);
+    else if (
       (source.vcpExpanded || old?.vcpExpanded) &&
       old?.contentHash !== source.contentHash
     )
-      causes.push("VCP 记忆展开内容变化");
-    if (source.sourceType === "merged") continue;
-    if (old?.executedMacros && source.executedMacros) {
-      const macroKey = (macro: { name: string; occurrence: number }) =>
-        `${macro.name}:${macro.occurrence}`;
-      const beforeMacros = new Map(
-        old.executedMacros.map((macro) => [macroKey(macro), macro])
-      );
-      const afterMacros = new Map(
-        source.executedMacros.map((macro) => [macroKey(macro), macro])
-      );
-      const changed = [
-        ...new Set([...beforeMacros.keys(), ...afterMacros.keys()]),
-      ]
-        .filter(
-          (key) =>
-            beforeMacros.get(key)?.outputHash !==
-            afterMacros.get(key)?.outputHash
-        )
-        .map((key) => (afterMacros.get(key) ?? beforeMacros.get(key))!.name);
-      if (changed.length)
-        causes.push(`动态宏结果变化：${[...new Set(changed)].join("、")}`);
-    }
+      causes.push(`${label || "VCP 消息"}内容变化`);
     if (
       old &&
       source.sourceType === "session_history" &&
@@ -245,8 +211,10 @@ export function compareRequestSnapshots(
   );
   if (removed.length)
     causes.push(`先前输入中的 ${removed.length} 条历史来源已移出当前输入`);
-  const oldLeaves = leaves(before, left?.sourceKeys ?? []);
-  const newLeaves = leaves(after, right?.sourceKeys ?? []);
+  const beforeLeaves = snapshotLeaves(before),
+    afterLeaves = snapshotLeaves(after);
+  const oldLeaves = beforeLeaves(left?.sourceKeys ?? []);
+  const newLeaves = afterLeaves(right?.sourceKeys ?? []);
   if (
     left &&
     right &&
@@ -261,12 +229,12 @@ export function compareRequestSnapshots(
     causes.push("消息合并扩展了末条内容");
   const positionMap = new Map<string, number>();
   before.messages.forEach((message, index) =>
-    leaves(before, message.sourceKeys).forEach((source) =>
+    beforeLeaves(message.sourceKeys).forEach((source) =>
       positionMap.set(sourceIdentity(source), index)
     )
   );
   const moved = after.messages.some((message, index) =>
-    leaves(after, message.sourceKeys).some((source) => {
+    afterLeaves(message.sourceKeys).some((source) => {
       const key = sourceIdentity(source);
       return (
         oldSources.get(key)?.contentHash === source.contentHash &&
@@ -293,6 +261,8 @@ export function compareRequestSnapshots(
     partDiff,
     causes: [...new Set(causes)],
     summaryOnly,
-    sources: leaves(after, relatedKeys),
+    macroChange,
+    movedInstructions,
+    sources: afterLeaves(relatedKeys),
   };
 }

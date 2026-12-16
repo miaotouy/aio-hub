@@ -1,5 +1,6 @@
 import { usesTrailingInstructions, type WireRequest } from "@aiohub/llm-core";
 import type { ProcessableMessage } from "../../../shared/chat/context";
+import { isClockMacro } from "../../../shared/chat/snapshotSourceChanges";
 import { vcpPlaceholders } from "../../../shared/chat/vcp-placeholders";
 import type { MacroExecution } from "../macro-engine/runtime/processor";
 import type {
@@ -377,8 +378,23 @@ export function freezeSnapshotSources(
     const executions = (macros?.get(String(message.sourceId)) ?? []).map(
       (macro) => ({ ...macro, args: [...macro.args] })
     );
+    // The retained preview may end thousands of characters before the clock.
+    // Only mask a single unambiguous occurrence, never arbitrary dates in a diary.
+    const clocks = message._vcpExpanded
+      ? executions.filter((m) => isClockMacro(m.name))
+      : [];
+    const body = message.content;
+    const clock = clocks.length === 1 && clocks[0].output;
     pending.push(
       (async () => {
+        if (clock && typeof body === "string") {
+          const at = body.indexOf(clock);
+          if (at >= 0 && at === body.lastIndexOf(clock))
+            source.withoutClockHash = await snapshotHash([
+              body.slice(0, at),
+              body.slice(at + clock.length),
+            ]);
+        }
         source.contentHash = await snapshotHash(JSON.parse(content));
         const macroOccurrences = new Map<string, number>();
         source.executedMacros = await Promise.all(

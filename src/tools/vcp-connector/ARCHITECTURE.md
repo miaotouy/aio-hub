@@ -308,7 +308,7 @@ OneRing、Tavern、设备采集、浏览器页面采样和角色拆分留在 VCP
 
 ### 本轮系统记忆的协议投影
 
-VCP 记忆默认使用 User 通知。编辑时切换角色，或请求组装时命中 `roleSwitchMatch`，来源按目标角色增减模板最外层的标准通知标记，随后展开记忆槽。已有固定角色模板按原文发送。System 记忆默认开启 `turnScopedSystem`，消息可显式关闭。普通预设可单独开启。VCP 环境仍使用固定 System。详见[消息级投递](../../../docs/Plan/preset-message-native-delivery.md)。
+VCP 记忆默认使用 User 通知。编辑时切换角色，或请求组装时命中 `roleSwitchMatch`，来源按目标角色增减模板最外层的标准通知标记，随后展开记忆槽。已有固定角色模板按原文发送。System 记忆默认开启 `turnScopedSystem`，消息可显式关闭。普通预设可单独开启。VCP 环境使用 System，默认开启本轮指令。Nova 1.4.1 将时间与配色单独放在日记摘录之后。详见[消息级投递](../../../docs/Plan/preset-message-native-delivery.md)。
 
 只有紧接 user 或工具结果、连续位于末尾且全部为纯文本的本轮 System 消息会参与原生临时指令投递。普通 Responses 按顺序连接指令，支持的 Claude 将多条合为一条尾部 System，均保留各条来源。
 

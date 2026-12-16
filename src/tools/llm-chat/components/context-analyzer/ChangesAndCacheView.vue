@@ -115,7 +115,8 @@
               }}。超出时清理最早的快照，保留轨迹摘要。
             </p>
             <p class="settings-meta">
-              快照包含发送给模型的正文预览，随会话一起备份。
+              详细快照含请求正文预览，保存在本机。导出单会话备份 JSON
+              时只带轨迹摘要。
             </p>
             <el-button
               size="small"
@@ -280,14 +281,16 @@
             </div>
 
             <div v-if="comparison?.causes.length" class="diagnosis-section">
-              <p class="section-label">变化来源</p>
+              <p class="section-label">
+                {{ comparison.macroChange ? "其他变化" : "变化来源" }}
+              </p>
               <ul class="cause-list">
                 <li v-for="cause in comparison.causes" :key="cause">
                   {{ cause }}
                 </li>
               </ul>
             </div>
-            <p v-else-if="comparison" class="muted">
+            <p v-else-if="comparison && !comparison.macroChange" class="muted">
               {{
                 comparison.kind === "equal"
                   ? "所记录的输入完全一致。"
@@ -459,7 +462,7 @@
         <template #header>
           <div class="card-head">
             <span class="card-title">
-              前缀命中图谱
+              请求前缀对比
               <span v-if="prefixBlocks.length" class="prefix-count">{{
                 prefixBlocks.length
               }}</span>
@@ -733,6 +736,7 @@ import {
   type ComputedRef,
 } from "vue";
 import { useResizeObserver } from "@vueuse/core";
+import { snapshotLeaves } from "@/shared/chat/snapshotSourceChanges";
 import type { SnapshotAttemptSummary } from "@/shared/chat/contextTrajectory";
 import { SNAPSHOT_LIMITS } from "@/shared/chat/request-snapshot-limits";
 import { ElMessageBox } from "element-plus";
@@ -1063,6 +1067,68 @@ const diagnosis = computed<Diagnosis | null>(() => {
     };
   }
 
+  const change = cmp.macroChange;
+  if (change) {
+    const { vcp, clock, duplicate, onlyClock, otherTextChanged } = change;
+    let desc =
+      "在预设消息里检查这个宏的位置。需要实时更新的内容可以单独放在会话历史之后。";
+    if (change.index === -1 && !cmp.systemChanged && !vcp)
+      desc = "历史消息一致，本轮指令在输入末尾更新。";
+    if (vcp && clock) {
+      const macro = `{{${clock}}}`;
+      const where = duplicate?.sourceName
+        ? `「${duplicate.sourceName}」`
+        : "后面的预设";
+      const target = change.source.sourceName
+        ? `「${change.source.sourceName}」`
+        : "这条消息";
+      const evidence = onlyClock
+        ? "去掉时间后，这条消息的正文一致。"
+        : otherTextChanged
+          ? "除了时间，这条消息的其他内容也有变化。"
+          : "快照能确认时间变化，其他内容是否相同还无法判断。";
+      desc =
+        evidence +
+        (duplicate
+          ? `${where}已提供相同时间，可从${target}中删除 ${macro}。`
+          : `建议把 ${macro} 移到日记摘录之后的独立消息里。`);
+    }
+    return {
+      tone: change.index === -1 && !cmp.systemChanged ? "info" : "warning",
+      icon:
+        change.index === -1 && !cmp.systemChanged ? InfoFilled : WarningFilled,
+      title: change.summary,
+      desc,
+    };
+  }
+
+  if (
+    cmp.movedInstructions.length &&
+    !cmp.systemChanged &&
+    cmp.firstDiffIndex === baseline.value?.messages.length
+  ) {
+    return {
+      tone: "info",
+      icon: InfoFilled,
+      title: "部分本轮指令移到了消息列表",
+      desc: `前 ${cmp.firstDiffIndex} 条消息一致。请结合下方的位置变化和服务端用量判断缓存复用情况。`,
+    };
+  }
+
+  if (
+    cmp.turnInstructionsChanged &&
+    !cmp.boundaryEqual &&
+    !cmp.systemChanged &&
+    cmp.firstDiffIndex === baseline.value?.messages.length
+  ) {
+    return {
+      tone: "info",
+      icon: InfoFilled,
+      title: "追加了消息，本轮指令也有变化",
+      desc: `前 ${cmp.firstDiffIndex} 条消息一致，输入末尾的指令已更新。`,
+    };
+  }
+
   if (cmp.boundaryEqual && cmp.turnInstructionsChanged && !cmp.systemChanged) {
     return {
       tone: "info",
@@ -1121,7 +1187,7 @@ const diagnosis = computed<Diagnosis | null>(() => {
       tone: "warning",
       icon: WarningFilled,
       title: "顶层 System 指令发生变化",
-      desc: "上游抽取的顶层系统指令已改变，缓存会从指令处开始断裂。",
+      desc: "两次请求的顶层指令不同，可能影响后续消息的缓存复用。",
     };
   }
 
@@ -1131,7 +1197,7 @@ const diagnosis = computed<Diagnosis | null>(() => {
   return {
     tone: "warning",
     icon: WarningFilled,
-    title: `前缀在第 ${position} 条消息处发生断裂`,
+    title: `第 ${position} 条消息起有变化`,
     desc: `前 ${cmp.firstDiffIndex} 条完整消息一致，从第 ${position} 条${roleText}开始发生变化。`,
   };
 });
@@ -1278,24 +1344,7 @@ const activeBlockSources = computed<SnapshotSource[]>(() => {
         ? selected.value
         : baseline.value;
   if (!block || !snapshot) return [];
-  const byKey = new Map(
-    snapshot.sources.map((source) => [source.sourceKey, source])
-  );
-  const visited = new Set<string>();
-  const result: SnapshotSource[] = [];
-  const visit = (key: string) => {
-    if (visited.has(key)) return;
-    visited.add(key);
-    const source = byKey.get(key);
-    if (!source) return;
-    if (source.parentSourceKeys?.length) {
-      source.parentSourceKeys.forEach(visit);
-    } else {
-      result.push(source);
-    }
-  };
-  block.sourceKeys.forEach(visit);
-  return result;
+  return snapshotLeaves(snapshot)(block.sourceKeys);
 });
 
 interface VisualDiffLine {

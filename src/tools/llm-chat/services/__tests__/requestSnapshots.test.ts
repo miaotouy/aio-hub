@@ -1,3 +1,4 @@
+import { trajectorySummary } from "../../../../shared/chat/contextTrajectory";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import {
@@ -191,11 +192,119 @@ describe("request projections and comparison", () => {
       vcpExpanded: true,
     });
     expect(compareRequestSnapshots(before, current).causes).toContain(
-      "VCP 记忆展开内容变化"
+      "VCP 消息内容变化"
     );
     expect(compareRequestSnapshots(current, current).causes).not.toContain(
-      "VCP 记忆展开内容变化"
+      "VCP 消息内容变化"
     );
+  });
+  async function clockSnapshot(time: string, diary: string, tool = false) {
+    const messages = [
+      {
+        role: "system" as const,
+        sourceId: "memory",
+        sourceType: "agent_preset" as const,
+        _name: "日记摘录",
+        _vcpExpanded: true,
+        content: `${diary}\n当前时间：${time}`,
+      },
+      ...(tool
+        ? [
+            {
+              role: "assistant" as const,
+              sourceType: "session_history" as const,
+              sourceId: "call",
+              content: "lookup",
+            },
+          ]
+        : []),
+      {
+        role: "system" as const,
+        sourceId: "environment",
+        sourceType: "agent_preset" as const,
+        _name: "运行环境",
+        content: `当前时间：${time}`,
+      },
+    ];
+    const clocks = [{ name: "datetime", args: [], output: time }];
+    const frozen = freezeSnapshotSources(
+      messages,
+      new Map([
+        ["memory", clocks],
+        ["environment", clocks],
+      ])
+    );
+    const request = wire({
+      messages: messages.map(({ role, content }) => ({ role, content })),
+    });
+    request.sourceMap = {
+      messages: frozen.messageKeys,
+      system: [],
+      complete: false,
+    };
+    return snapshot(time, {
+      ...(await projectSnapshot(request)),
+      sources: await frozen.sources,
+    });
+  }
+  it("isolates the clock in a truncated VCP message and locates its duplicate across tool insertion", async () => {
+    const diary = "日记".repeat(12000);
+    const a = await clockSnapshot("09:51:07", diary);
+    const b = await clockSnapshot("09:51:19", diary, true);
+    expect(a.messages[0].parts[0].textState).toBe("truncated");
+    expect(a.messages[0].parts[0].textPreview).toEqual(
+      b.messages[0].parts[0].textPreview
+    );
+    const result = compareRequestSnapshots(a, b);
+    expect(result.macroChange).toMatchObject({
+      index: 0,
+      clock: "datetime",
+      onlyClock: true,
+      source: { sourceId: "memory" },
+      duplicate: { sourceId: "environment" },
+    });
+    expect(trajectorySummary(a, b)).toBe(result.macroChange!.summary);
+    const mixed = await clockSnapshot("09:51:19", diary + "新增内容", true);
+    expect(compareRequestSnapshots(a, mixed).macroChange).toMatchObject({
+      onlyClock: false,
+      otherTextChanged: true,
+    });
+    delete a.sources[0].withoutClockHash;
+    expect(compareRequestSnapshots(a, b).macroChange).toMatchObject({
+      onlyClock: false,
+      otherTextChanged: false,
+    });
+  });
+  it("does not attribute a new tool record to a later clock or mask a timestamp also found in a diary", async () => {
+    const a = await clockSnapshot("09:51:07", "记录 09:51:07");
+    const b = await clockSnapshot("09:51:19", "记录 09:51:19", true);
+    expect(compareRequestSnapshots(a, b).macroChange).toMatchObject({
+      onlyClock: false,
+      otherTextChanged: false,
+    });
+    const unchanged = await clockSnapshot("09:51:07", "记录 09:51:07", true);
+    unchanged.messages[2] = b.messages[2];
+    unchanged.sources[2] = b.sources[2];
+    expect(compareRequestSnapshots(a, unchanged)).toMatchObject({
+      firstDiffIndex: 1,
+      macroChange: undefined,
+    });
+  });
+  it("distinguishes a stable diary moving out of trailing instructions from pure append", async () => {
+    const a = await clockSnapshot("09:51:07", "日记");
+    const b = structuredClone(a);
+    const memory = a.messages.shift()!;
+    a.topLevelSystem = { ...memory, afterInput: true };
+    a.messages = [];
+    b.inputHash = "moved";
+    const result = compareRequestSnapshots(a, b);
+    expect(result).toMatchObject({
+      kind: "changed",
+      turnInstructionsChanged: true,
+      movedInstructions: [{ index: 0, source: { sourceId: "memory" } }],
+    });
+    b.sources[0].contentHash = "different";
+    expect(compareRequestSnapshots(a, b).movedInstructions).toEqual([]);
   });
   it("hashes semantic object key order consistently and keeps ordered protocol fields", async () => {
     expect(await snapshotHash({ b: 2, a: 1 })).toBe(

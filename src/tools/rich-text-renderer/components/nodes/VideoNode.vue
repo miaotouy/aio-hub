@@ -20,7 +20,9 @@
     :class="{ 'is-streaming': isStreaming }"
     :title="title"
   >
+    <p v-if="error" role="alert">{{ error }}</p>
     <VideoPlayer
+      v-else-if="resolvedSrc"
       :src="resolvedSrc"
       :title="displayTitle"
       :poster="poster"
@@ -36,7 +38,7 @@
 import { computed, inject } from "vue";
 import VideoPlayer from "@/components/common/VideoPlayer.vue";
 import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
-import { resolveLocalPath } from "../../utils/path-utils";
+import { useMessageMedia } from "../../composables/useMessageMedia";
 
 const props = defineProps<{
   nodeId: string;
@@ -58,21 +60,15 @@ const displayTitle = computed(() => {
   return props.title;
 });
 
-// 解析资源链接
-const resolvedSrc = computed(() => {
-  let src = props.src;
-
-  // 1. 优先处理 Agent 内部资产 (Chat 专用钩子)
-  if (context?.resolveAsset) {
-    src = context.resolveAsset(props.src);
-  }
-
-  // 2. 处理本地路径或特殊协议
-  return resolveLocalPath(src);
-});
+const { resolvedSrc, error } = useMessageMedia(() => props.src, context);
 </script>
 
 <style scoped>
+[role="alert"] {
+  margin: 12px;
+  color: var(--el-color-danger);
+}
+
 .video-node-container {
   margin: 12px 0;
   max-width: 100%;

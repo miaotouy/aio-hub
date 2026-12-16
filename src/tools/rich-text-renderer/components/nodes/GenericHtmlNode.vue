@@ -46,7 +46,7 @@
       v-bind="filteredAttributes"
       :class="computedClass"
       :data-node-id="nodeId"
-      v-resource-images.single="resources"
+      v-resource-media.single="resources"
       :ref="setAudioRef"
     >
       <slot />
@@ -115,9 +115,9 @@ import {
 import { Play, Pause, Square, Volume2 } from "lucide-vue-next";
 import {
   messageResourcesKey,
-  isResourceImage,
+  isResourceMedia,
   isResourceLink,
-  vResourceImages,
+  vResourceMedia,
 } from "../../utils/messageResources";
 import { resolveLocalPath } from "../../utils/path-utils";
 import { createMissingImagePlaceholder } from "@/tools/agent-manager/utils/agentAssetUtils";
@@ -476,7 +476,7 @@ const filteredAttributes = computed(() => {
         resources &&
         tag === "img" &&
         lowerKey === "src" &&
-        isResourceImage(source)
+        isResourceMedia(source)
       ) {
         attrs["data-message-resource"] = source;
         continue;

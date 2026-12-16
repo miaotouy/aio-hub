@@ -18,7 +18,7 @@
   <div
     :id="containerId"
     class="markdown-html-block"
-    v-resource-images="resources"
+    v-resource-media="resources"
     v-html="processedContent"
   ></div>
 </template>
@@ -32,7 +32,7 @@ import { processHtmlStyles, generateSimpleId } from "../../utils/cssUtils";
 import {
   messageResourcesKey,
   prepareResourceHtml,
-  vResourceImages,
+  vResourceMedia,
 } from "../../utils/messageResources";
 
 const resources = inject(messageResourcesKey, undefined);

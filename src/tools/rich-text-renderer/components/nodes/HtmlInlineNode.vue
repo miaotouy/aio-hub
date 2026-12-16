@@ -17,7 +17,7 @@
 <template>
   <span
     class="markdown-html-inline"
-    v-resource-images="resources"
+    v-resource-media="resources"
     v-html="sanitizedContent"
   ></span>
 </template>
@@ -28,7 +28,7 @@ import DOMPurify from "dompurify";
 import {
   messageResourcesKey,
   prepareResourceHtml,
-  vResourceImages,
+  vResourceMedia,
 } from "../../utils/messageResources";
 
 const resources = inject(messageResourcesKey, undefined);

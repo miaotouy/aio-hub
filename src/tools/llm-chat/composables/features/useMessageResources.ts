@@ -147,7 +147,7 @@ export function useMessageResources(props: MessageOwner) {
       source
     );
   const resources: MessageResources = {
-    async image(source) {
+    async mediaUrl(source) {
       const file = await resolve(source);
       return toLocalAssetUrl(file.path);
     },

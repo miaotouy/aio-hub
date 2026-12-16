@@ -107,7 +107,7 @@ it.each([
   "renders chat resources and sends only the outer link to the message owner (%s)",
   async (version) => {
     const resources = {
-      image: vi.fn(async () => "asset://local/example.png"),
+      mediaUrl: vi.fn(async () => "asset://local/example.png"),
       open: vi.fn(async () => {}),
     };
     wrapper = mount(RichTextRenderer, {
@@ -133,6 +133,42 @@ it.each([
       ["workspace:art.zip"],
     ]);
     expect(openExternalUrl).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  RendererVersion.V1_MARKDOWN_IT,
+  RendererVersion.V2_CUSTOM_PARSER,
+  RendererVersion.PURE_MARKDOWN_IT,
+])(
+  "resolves workspace playback through the message owner (%s)",
+  async (version) => {
+    const resources = {
+      mediaUrl: vi.fn(async (src: string) => `asset://local/${src.slice(10)}`),
+      open: vi.fn(),
+    };
+    wrapper = mount(RichTextRenderer, {
+      props: {
+        version,
+        resources,
+        throttleEnabled: false,
+        content:
+          '<div><audio controls src="workspace:test-01.wav"></audio><video src="workspace:demo.mp4"></video></div>',
+      },
+      global: {
+        stubs: {
+          AudioPlayer: { props: ["src"], template: '<audio :src="src" />' },
+          VideoPlayer: { props: ["src"], template: '<video :src="src" />' },
+        },
+      },
+    });
+    await settle();
+    expect(wrapper.get("audio").attributes("src")).toBe(
+      "asset://local/test-01.wav"
+    );
+    expect(wrapper.get("video").attributes("src")).toBe(
+      "asset://local/demo.mp4"
+    );
   }
 );
 

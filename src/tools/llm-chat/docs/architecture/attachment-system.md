@@ -8,6 +8,8 @@
 
 `workspace:相对路径` 指向这条消息所属会话的工作区；旧消息中的工作区 `file:` 链接也可打开。`sessions.workspaceFile` 在后台按会话确定目录，检查实际文件位置、文件访问规则与大小，返回路径和大小。图片进入查看器；SVG 在弹窗里看图或源码，文本和脚本使用只读编辑器；其他文件提供定位和另存。详见[聊天里的图片引用与文件交付](../../../../../docs/Plan/chat-resource-delivery-investigation.md)。
 
+正文中的 `<audio src="workspace:test-01.wav" controls></audio>` 和 `<video>` 使用同一套会话文件解析，也支持子标签 `<source>` 和 `【file::资产ID】`。`useMessageResources` 将文件转换为宿主媒体地址，默认渲染器通过 `useMessageMedia` 交给播放器，流式更新地址时丢弃旧查询结果。
+
 ## 消息内文本附件
 
 - 单次粘贴默认达到 3,000 Unicode 字符时转换成文本卡片，可在输入设置中关闭或调整阈值；输入区也支持手动创建。

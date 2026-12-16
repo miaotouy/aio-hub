@@ -53,13 +53,13 @@ it("resolves only the reply's own branch, including a saved generation receipt",
     useMessageResources({ message: sessionDetail.nodes.reply, sessionDetail })
   )!;
   try {
-    expect(await resources.image("【file::original】")).toBe(
+    expect(await resources.mediaUrl("【file::original】")).toBe(
       "asset:/library/images/original.png"
     );
-    expect(await resources.image("【file::drawing】")).toBe(
+    expect(await resources.mediaUrl("【file::drawing】")).toBe(
       "asset:/library/images/drawing.png"
     );
-    await expect(resources.image("【file::private】")).rejects.toThrow();
+    await expect(resources.mediaUrl("【file::private】")).rejects.toThrow();
   } finally {
     scope.stop();
   }

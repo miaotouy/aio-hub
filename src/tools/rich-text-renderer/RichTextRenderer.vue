@@ -37,7 +37,7 @@
       <div
         v-else
         class="pure-markdown-renderer"
-        v-resource-images="resources"
+        v-resource-media="resources"
         v-html="htmlContent"
       />
     </template>
@@ -65,7 +65,7 @@ import {
   enableMessageFileLinks,
   messageResourcesKey,
   prepareResourceHtml,
-  vResourceImages,
+  vResourceMedia,
   type MessageResources,
 } from "./utils/messageResources";
 import { handleExternalLinkClick } from "./utils/externalLinks";

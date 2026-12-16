@@ -11,7 +11,7 @@ export function enableMessageFileLinks(md: MarkdownIt) {
 
 /** Only the message owner can resolve a reference against a branch or workspace. */
 export interface MessageResources {
-  image(source: string): Promise<string>;
+  mediaUrl(source: string): Promise<string>;
   open(source: string): Promise<void>;
 }
 export const messageResourcesKey: InjectionKey<MessageResources | undefined> =
@@ -41,8 +41,8 @@ export function isResourceLink(source: string) {
   );
 }
 
-export function isResourceImage(source: string) {
-  // Existing absolute images (e.g. pasted chat logs) keep their renderer fallback.
+export function isResourceMedia(source: string) {
+  // Existing absolute media (e.g. pasted chat logs) keep their renderer fallback.
   return (
     /^(?:workspace:|appdata:\/\/)/i.test(source) ||
     !!attachmentId(source) ||
@@ -51,22 +51,28 @@ export function isResourceImage(source: string) {
   );
 }
 
+export function mediaLoadError(source: string) {
+  return attachmentId(source) || /^appdata:/i.test(source)
+    ? "附件已失效，请重新发送"
+    : "无法加载媒体，请检查会话工作区中的文件和访问权限";
+}
+
 /** Move local destinations out of navigation attributes before V1 sanitization. */
 export function prepareResourceHtml(
   html: string,
   resources?: MessageResources
 ) {
-  if (!resources || !/<(?:img|a)\b/i.test(html)) return html;
+  if (!resources || !/<(?:img|a|audio|video)\b/i.test(html)) return html;
   const template = document.createElement("template");
   template.innerHTML = html;
   let changed = false;
   for (const element of template.content.querySelectorAll(
-    "a[href], img[src]"
+    "a[href], img[src], audio[src], video[src], audio > source[src], video > source[src]"
   )) {
     const link = element.localName === "a";
     const attr = link ? "href" : "src";
     const source = element.getAttribute(attr)!.trim();
-    if (link ? isResourceLink(source) : isResourceImage(source)) {
+    if (link ? isResourceLink(source) : isResourceMedia(source)) {
       changed = true;
       element.setAttribute("data-message-resource", source);
       if (link) element.setAttribute("href", "#");
@@ -77,10 +83,10 @@ export function prepareResourceHtml(
 }
 
 // A v-html block can be replaced during streaming; ignore obsolete resolutions.
-const loading = new WeakMap<HTMLImageElement, string>();
+const loading = new WeakMap<Element, string>();
 function loadImage(img: HTMLImageElement, resources: MessageResources) {
   const source = img.dataset.messageResource;
-  if (!source || !isResourceImage(source)) {
+  if (!source || !isResourceMedia(source)) {
     if (loading.delete(img)) img.onerror = null;
     return;
   }
@@ -95,14 +101,14 @@ function loadImage(img: HTMLImageElement, resources: MessageResources) {
         ? "图片已失效，请重新发送"
         : "图片不可用，请检查会话工作区";
   };
-  void resources.image(source).then((url) => {
+  void resources.mediaUrl(source).then((url) => {
     if (img.dataset.messageResource !== source) return;
     img.alt = originalAlt;
     img.onerror = fail;
     img.src = url;
   }, fail);
 }
-export const vResourceImages: Directive<
+export const vResourceMedia: Directive<
   HTMLElement,
   MessageResources | undefined
 > = (element, binding) => {
@@ -111,6 +117,34 @@ export const vResourceImages: Directive<
   if (binding.modifiers.single) {
     if (element instanceof HTMLImageElement) loadImage(element, resources);
     return;
+  }
+  for (const media of element.querySelectorAll<
+    HTMLMediaElement | HTMLSourceElement
+  >(
+    "audio[data-message-resource], video[data-message-resource], audio > source[data-message-resource], video > source[data-message-resource]"
+  )) {
+    const source = media.dataset.messageResource;
+    if (!source || !isResourceMedia(source) || loading.get(media) === source)
+      continue;
+    loading.set(media, source);
+    const player =
+      media instanceof HTMLMediaElement ? media : media.parentElement;
+    if (!(player instanceof HTMLMediaElement)) continue;
+    void resources.mediaUrl(source).then(
+      (url) => {
+        if (
+          !element.contains(media) ||
+          media.dataset.messageResource !== source
+        )
+          return;
+        media.src = url;
+        if (media !== player) player.load();
+      },
+      () => {
+        if (media.dataset.messageResource === source)
+          player.title = mediaLoadError(source);
+      }
+    );
   }
   for (const img of element.querySelectorAll<HTMLImageElement>(
     "img[data-message-resource]"

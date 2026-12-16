@@ -106,7 +106,7 @@ import {
 import type { ChatAgent } from "@/shared/agents/types";
 import {
   messageResourcesKey,
-  isResourceImage,
+  isResourceMedia,
   isHostAsset,
 } from "../../utils/messageResources";
 import { resolveLocalPath } from "../../utils/path-utils";
@@ -172,8 +172,8 @@ const resolveUrl = async () => {
   const original = props.src;
   try {
     let src = original;
-    if (resources && isResourceImage(src)) {
-      const url = await resources.image(src);
+    if (resources && isResourceMedia(src)) {
+      const url = await resources.mediaUrl(src);
       if (isActive && src === props.src) resolvedSrc.value = url;
       return;
     }
@@ -369,8 +369,8 @@ if (context?.images) {
  * 辅助函数：将路径转换为可预览的 URL
  */
 const convertToPreviewUrl = async (src: string): Promise<string> => {
-  if (resources && isResourceImage(src))
-    return resources.image(src).catch(() => "");
+  if (resources && isResourceMedia(src))
+    return resources.mediaUrl(src).catch(() => "");
   let finalSrc = src;
 
   // 1. 处理 Agent 资产

@@ -72,6 +72,10 @@ const grouped = computed(
 const interactive = computed(
   () => grouped.value && !props.readonly && !props.screenshotMode
 );
+const selectable = computed(
+  () => interactive.value && (props.embedded || !props.presentation.last)
+);
+const selected = computed(() => selectable.value && props.segmentSelected);
 const hideSegmentDetails = computed(
   () =>
     interactive.value &&
@@ -116,7 +120,7 @@ const segmentTrigger =
   '[data-testid="message-toolbar-more"],.tool-summary,.llm-think-header';
 
 function selectSegment(event: MouseEvent) {
-  if (!interactive.value || !(event.target instanceof Element)) return;
+  if (!selectable.value || !(event.target instanceof Element)) return;
   if (!props.embedded && event.target.closest(".process-step")) return;
   if (
     event.target.closest(segmentTrigger) ||
@@ -155,7 +159,7 @@ function openSegmentMenu(event: MouseEvent | KeyboardEvent) {
   if (content.value?.openContextMenu(point)) {
     event.preventDefault();
     event.stopPropagation();
-    emit("select-segment", props.message.id);
+    if (selectable.value) emit("select-segment", props.message.id);
   }
 }
 const groupStatusMessage = computed(() => {
@@ -228,8 +232,8 @@ const common = computed(() => ({
       'process-step': embedded,
       'is-continuous': bubbleLayout.continuous,
       'grouped-segment': grouped,
-      'interactive-segment': interactive,
-      'selected-segment': interactive && segmentSelected,
+      'interactive-segment': selectable,
+      'selected-segment': selected,
       'group-start': !embedded && presentation.first,
       'group-end': !embedded && presentation.last,
     }"
@@ -297,10 +301,10 @@ const common = computed(() => ({
           class="segment-content"
           :tabindex="interactive ? 0 : undefined"
           @keydown.enter.self="
-            interactive && emit('select-segment', message.id)
+            selectable && emit('select-segment', message.id)
           "
           @keydown.space.self.prevent="
-            interactive && emit('select-segment', message.id)
+            selectable && emit('select-segment', message.id)
           "
           @click="selectSegment"
           @contextmenu="openSegmentMenu"
@@ -353,7 +357,7 @@ const common = computed(() => ({
             :media="inlineResultImages"
           />
           <MessageStatistics
-            v-if="interactive && segmentSelected && !$slots.default"
+            v-if="selected && !$slots.default"
             class="segment-statistics"
             :message="message"
             :char-count="
@@ -367,7 +371,6 @@ const common = computed(() => ({
         >
           <MessageGroupFooter
             :group="group"
-            :tail-selected="interactive && segmentSelected"
             :character-counts="characterCounts"
             :screenshot-mode="screenshotMode"
             @layout-change="emit('layout-change')"

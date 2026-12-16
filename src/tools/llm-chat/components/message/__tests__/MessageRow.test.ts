@@ -117,6 +117,29 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
   }
 });
 
+it("组尾正文跳过分段选中，折叠区内的最后一步仍可选中", async () => {
+  const props = rowProps();
+  const wrapper = mount(MessageRow, {
+    props: {
+      ...props,
+      bubbleLayout: { ...layout, continuous: true },
+      presentation: { ...props.presentation, first: false, grouped: true },
+    },
+  });
+  try {
+    const body = wrapper.get(".segment-content");
+    await body.trigger("click");
+    await body.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("select-segment")).toBeUndefined();
+
+    await wrapper.setProps({ embedded: true });
+    await body.trigger("click");
+    expect(wrapper.emitted("select-segment")).toEqual([[props.message.id]]);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it("组内活动状态归组头，分段的错误标记随显示偏好切换", async () => {
   const props = rowProps();
   const tail = {

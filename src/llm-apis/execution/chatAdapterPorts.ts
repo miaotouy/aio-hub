@@ -15,6 +15,7 @@
 import type { LlmTransport } from "@aiohub/llm-core";
 import type { LlmProfile } from "../../types/llm-profiles";
 export interface ChatAdapterPorts {
+  openVideo?: import("../adapters/openai/responses-video").OpenVideo;
   transport: LlmTransport;
   resolveCustomHeaders(
     headers: LlmProfile["customHeaders"]

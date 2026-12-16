@@ -18,7 +18,7 @@ export type MessageTokenCalculator = (
   text: string,
   modelId: string,
   attachments?: TokenMediaAttachment[],
-  options?: { maxImageDimension?: number }
+  options?: { maxImageDimension?: number; videoAsReference?: boolean }
 ) => Promise<TokenCalculationResult>;
 
 export interface TokenCalculationScope {
@@ -92,6 +92,7 @@ export function createMessageTokenCalculator(
         }
         // 处理视频
         else if (asset.type === "video") {
+          if (options?.videoAsReference) return;
           if (asset.metadata?.duration) {
             const videoTokens = await ports.media.calculateVideoTokens(
               asset.metadata.duration
@@ -125,6 +126,7 @@ export function createMessageTokenCalculator(
       attachments.some((a) => {
         if (a.type === "image")
           return !a.metadata?.width || !a.metadata?.height;
+        if (a.type === "video" && options?.videoAsReference) return false;
         if (a.type === "video" || a.type === "audio")
           return !a.metadata?.duration;
         return false;

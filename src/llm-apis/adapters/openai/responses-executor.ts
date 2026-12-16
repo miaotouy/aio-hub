@@ -16,10 +16,12 @@ import {
   nativeChatProfile,
   trailingTurnSystemCount,
 } from "../native-chat-profile";
+import { executeVideoResponses, type VideoSources } from "./responses-video";
 import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   executeProviderRequest,
+  type ExecuteProviderRequestOptions,
   OPENAI_RESPONSES_ID_METADATA_KEY,
   OPENAI_RESPONSES_OUTPUT_METADATA_KEY,
   OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY,
@@ -51,10 +53,11 @@ import {
 export const executeOpenAiResponses = async (
   profile: LlmProfile,
   options: LlmRequestOptions,
-  { transport, resolveCustomHeaders }: ChatAdapterPorts
+  { transport, resolveCustomHeaders, openVideo }: ChatAdapterPorts
 ): Promise<LlmResponse> => {
-  const request = buildCoreRequest(options);
-  const response = await executeProviderRequest({
+  const videos: VideoSources = new Map();
+  const request = buildCoreRequest(options, videos);
+  const execution: ExecuteProviderRequestOptions = {
     adapter: options.vcpRequest
       ? {
           ...openAiResponsesAdapter,
@@ -87,12 +90,17 @@ export const executeOpenAiResponses = async (
       },
     },
     onEvent: (event: LlmStreamEvent) => mapStreamEvent(event, options),
-  });
-
+  };
+  const response = videos.size
+    ? await executeVideoResponses(execution, videos, openVideo)
+    : await executeProviderRequest(execution);
   return mapCoreResponse(response, request.stream === true);
 };
 
-function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
+function buildCoreRequest(
+  options: LlmRequestOptions,
+  videos: VideoSources
+): CoreLlmRequest {
   const mediaOptions = options as LlmRequestOptions & {
     prompt?: string;
     inputAttachments?: Array<{ type: string; b64?: string; url?: string }>;
@@ -104,7 +112,9 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     outputFormat?: JsonValue;
     outputCompression?: JsonValue;
   };
-  const messages = (options.messages ?? []).map(toCoreMessage);
+  const messages = (options.messages ?? []).map((message) =>
+    toCoreMessage(message, videos)
+  );
 
   if (mediaOptions.prompt && messages.length === 0) {
     const content: CoreLlmMessageContent[] = [
@@ -213,7 +223,10 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   };
 }
 
-function toCoreMessage(message: LlmMessage): CoreLlmMessage {
+function toCoreMessage(
+  message: LlmMessage,
+  videos: VideoSources
+): CoreLlmMessage {
   const replayItems =
     message.role === "assistant" ? getOpenAiResponsesReplayItems(message) : [];
   const metadata = {
@@ -231,7 +244,7 @@ function toCoreMessage(message: LlmMessage): CoreLlmMessage {
     content:
       typeof message.content === "string"
         ? message.content
-        : toCoreContents(message.content),
+        : toCoreContents(message.content, videos),
     reasoningContent: message.reasoningContent,
     name: message.name,
     toolCallId: message.toolCallId,
@@ -241,11 +254,17 @@ function toCoreMessage(message: LlmMessage): CoreLlmMessage {
 }
 
 function toCoreContents(
-  contents: LlmMessageContent[]
+  contents: LlmMessageContent[],
+  videos: VideoSources
 ): CoreLlmMessageContent[] {
   return contents.flatMap((content): CoreLlmMessageContent[] => {
     if (content.type === "text" || content.type === "reasoning")
       return content.text ? [{ type: content.type, text: content.text }] : [];
+    if (content.type === "video") {
+      const video_id = `video_${videos.size + 1}`;
+      videos.set(video_id, content.source);
+      return [{ type: "video", source: { video_id } }];
+    }
     const parsed = parseMessageContents([content]);
     return [
       ...parsed.imageParts.map((part) => ({
@@ -263,11 +282,6 @@ function toCoreContents(
       ...parsed.audioParts.map((part) => ({
         type: "audio" as const,
         source: toJsonValue(part.source) ?? {},
-      })),
-      ...parsed.videoParts.map((part) => ({
-        type: "video" as const,
-        source: toJsonValue(part.source) ?? {},
-        metadata: toJsonValue(part.videoMetadata),
       })),
       ...parsed.toolUseParts.map((part) => ({
         type: "tool_use" as const,

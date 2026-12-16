@@ -85,7 +85,8 @@ export interface AudioContent {
 
 export interface VideoContent {
   type: "video";
-  source: MediaSource;
+  source:
+    MediaSource | { type: "video_asset"; assetId: string; mimeType: string };
   videoMetadata?: VideoMetadata;
 }
 

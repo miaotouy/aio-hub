@@ -106,6 +106,7 @@ import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
 import { CallLogService } from "../backend/llm-call-log/service";
 import { callLogMethods } from "../shared/runtime/call-logs";
+import { createVideoReader } from "../backend/chat/responses-video-reader";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import type {
   BackgroundModelHostCapabilities,
@@ -574,6 +575,7 @@ export class BackgroundRuntimeServices {
           this.http = new BackgroundHttpRequests(network.resolveProxy);
         this.callLogs = new CallLogService(root);
         this.models = new ChannelModelServices({
+          openVideo: createVideoReader(root, context),
           inspector: this.internalInspector,
           callLogs: this.callLogs,
           loadConfiguration: () => this.configuration!.load(),

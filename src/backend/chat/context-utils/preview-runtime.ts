@@ -22,7 +22,8 @@ import type {
   WorldbookEntryPreview,
 } from "../../../shared/chat/context";
 import type { Asset } from "@/types/asset-management";
-import type { LlmModelInfo } from "@/types/llm-profiles";
+import type { LlmProfile } from "@/types/llm-profiles";
+import { usesClientVideo } from "../media-input";
 import type { ProcessableMessage } from "../../../shared/chat/context";
 import {
   STWorldbookPosition,
@@ -95,18 +96,8 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
 
     // Read the profile's persisted model snapshot. Preview code must not merge the
     // mutable global rules catalog back into an existing chat configuration.
-    const profile = context.sharedData.get("profile") as
-      | {
-          name?: string;
-          type?: string;
-          models?: Array<{
-            id: string;
-            name?: string;
-            icon?: string;
-            capabilities?: LlmModelInfo["capabilities"];
-          }>;
-        }
-      | undefined;
+    const profile = context.sharedData.get("profile") as LlmProfile | undefined;
+    const videoAsReference = usesClientVideo(profile, agentConfig.modelId);
     const selectedModel = profile?.models?.find(
       (model) => model.id === agentConfig.modelId
     );
@@ -211,7 +202,8 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
               attachTokenCount = result.count;
               isAttachmentEstimated = result.isEstimated;
             } else if (attachment.type === "video") {
-              if (attachment.metadata?.duration) {
+              if (videoAsReference) attachTokenCount = 0;
+              else if (attachment.metadata?.duration) {
                 try {
                   attachTokenCount = ports.media.calculateVideoTokens(
                     attachment.metadata.duration
@@ -440,7 +432,8 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
             tokenCount = result.count;
             isAttachmentEstimated = result.isEstimated;
           } else if (asset.type === "video") {
-            if (asset.metadata?.duration) {
+            if (videoAsReference) tokenCount = 0;
+            else if (asset.metadata?.duration) {
               try {
                 tokenCount = ports.media.calculateVideoTokens(
                   asset.metadata.duration
@@ -569,7 +562,11 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
                 const result = await calculateImageAttachment(asset);
                 addedTokens = result.count;
                 if (result.isEstimated) isEstimated = true;
-              } else if (asset.type === "video" && asset.metadata?.duration) {
+              } else if (
+                asset.type === "video" &&
+                !videoAsReference &&
+                asset.metadata?.duration
+              ) {
                 addedTokens = ports.media.calculateVideoTokens(
                   asset.metadata.duration
                 );

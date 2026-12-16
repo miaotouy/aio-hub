@@ -37,7 +37,7 @@ import type { LocalMediaReference } from "../../types/local-media";
 import type { VcpImageResultProjection } from "../vcp/tools";
 import { agentImageUnavailable } from "./image-references";
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";
 import { createAgentCompactionRuntime } from "./agent-compaction-runtime";
@@ -404,7 +404,9 @@ export class ChatSingleNodeRuntime {
               const model = pipeline.profile.models.find(
                 (model) => model.id === binding.modelId
               )!;
-              const maxImageDimension = resolveEffectiveImageMaxDimension(
+              const mediaOptions = chatMediaTokenOptions(
+                pipeline.profile,
+                model.id,
                 model.capabilities,
                 pipeline.agent.parameters?.imageCompression
               );
@@ -445,9 +447,7 @@ export class ChatSingleNodeRuntime {
                         prepared.combinedText,
                         model.id,
                         prepared.mediaAttachments,
-                        maxImageDimension === undefined
-                          ? undefined
-                          : { maxImageDimension }
+                        mediaOptions
                       ),
                     signal
                   );

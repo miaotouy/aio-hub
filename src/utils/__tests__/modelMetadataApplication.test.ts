@@ -692,11 +692,14 @@ describe("current OpenAI model metadata", () => {
     }
   });
 
-  it("enables audio input for GPT-6.3 Astra and its dated snapshots", () => {
+  it("enables audio and video input for GPT-6.3 Astra and its dated snapshots", () => {
     for (const id of ["gpt-6.3-astra", "gpt-6.3-astra-2026-12-11"]) {
       expect(
         getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
-      ).toMatchObject({ capabilities: { audio: true } });
+      ).toMatchObject({
+        capabilities: { audio: true, video: true },
+        protocolPreferences: { chat: ["openai-responses"] },
+      });
     }
   });
 

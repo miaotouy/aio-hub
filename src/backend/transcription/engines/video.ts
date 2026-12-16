@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { usesClientVideo } from "../../chat/media-input";
 import type { Asset } from "../../../types/asset-management";
 import { parseModelCombo } from "../../../utils/modelIdUtils";
 import type {
@@ -39,7 +40,7 @@ export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
   async execute(ctx: EngineContext): Promise<EngineResult> {
     const { task } = ctx;
     const config = getEffectiveConfig(ctx);
-    const { sendRequest, getNetworkStrategy } = this.ports;
+    const { sendRequest } = this.ports;
 
     const {
       modelIdentifier,
@@ -53,6 +54,77 @@ export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
     } = getModelParams(ctx, "video");
     const [profileId, modelId] = parseModelCombo(modelIdentifier);
 
+    const clientVideo = usesClientVideo(
+      this.ports.getProfileById(profileId),
+      modelId
+    );
+    const { source, hasLocalFile } = clientVideo
+      ? {
+          source: {
+            type: "video_asset" as const,
+            assetId: task.assetId,
+            mimeType: task.mimeType || "video/mp4",
+          },
+          hasLocalFile: false,
+        }
+      : await this.prepareInlineVideo(ctx, profileId);
+
+    const finalPrompt = task.filename
+      ? prompt.replace(/\{filename\}/g, task.filename)
+      : prompt;
+
+    const response = await sendRequest({
+      profileId,
+      modelId,
+      textResult: TRANSCRIPTION_TEXT_RESULT,
+
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: finalPrompt },
+            {
+              type: "video",
+              source,
+            },
+          ],
+        },
+      ],
+      inspectorContext: {
+        toolName: "transcription",
+        sessionId: task.assetId,
+        purpose: "transcribe-video",
+      },
+      stream: false,
+      temperature,
+      maxTokens,
+      hasLocalFile,
+      timeout: timeout * 1000, // 转换为毫秒
+      signal: ctx.signal,
+    });
+
+    const cleanedText = response.content;
+    const repetition = detectRepetition(cleanedText, config.repetitionConfig);
+
+    if (enableRepetitionDetection && repetition.isRepetitive) {
+      throw new Error(`检测到模型回复存在严重复读: ${repetition.reason}`);
+    }
+
+    const refusal = detectModelRefusal(cleanedText, {
+      enabled: enableRefusalDetection,
+      refusalKeywords,
+    });
+
+    return {
+      text: cleanedText,
+      isEmpty: !cleanedText || cleanedText.trim().length === 0,
+      warning: refusal.isRefusal ? refusal.reason : undefined,
+    };
+  }
+
+  private async prepareInlineVideo(ctx: EngineContext, profileId: string) {
+    const { task } = ctx;
+    const config = getEffectiveConfig(ctx);
     // 1. 获取二进制数据 (处理视频压缩逻辑)
     const assetPath = task.path;
     let finalPath = assetPath;
@@ -148,82 +220,28 @@ export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
       }
     }
 
-    // 2. 发送请求
-    // 让出主线程执行权，确保 UI 状态（如转圈动画）能优先渲染
-    // 增加延迟到 50ms，确保在大文件处理前，浏览器有足够时间完成 UI 渲染（转圈动画等）
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
     const basePath = await this.ports.assets.getAssetBasePath();
     const fullPath = `${basePath}/${finalPath}`.replace(/\\/g, "/");
-    const networkStrategy = getNetworkStrategy(profileId);
+    const networkStrategy = this.ports.getNetworkStrategy(profileId);
 
     let videoData: string | ArrayBuffer;
     let hasLocalFile = false;
 
     if (networkStrategy !== "native") {
-      // 劫持逻辑：不再在前端读取 Base64，而是传递一个本地文件协议标记
-      // 后端会在发送请求前自动读取该文件并转换为 Base64，从而避开 IPC 传输大字符串导致的挂起
+      // 由传输层在发送时展开文件引用。
       videoData = `local-file://${fullPath}`;
       hasLocalFile = true;
     } else {
-      // 原生模式：直接在前端读取二进制数据
       videoData = await this.ports.assets.getAssetBinary(finalPath);
     }
 
-    const finalPrompt = task.filename
-      ? prompt.replace(/\{filename\}/g, task.filename)
-      : prompt;
-
-    const response = await sendRequest({
-      profileId,
-      modelId,
-      textResult: TRANSCRIPTION_TEXT_RESULT,
-
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: finalPrompt },
-            {
-              type: "video",
-              source: {
-                type: "base64",
-                media_type: task.mimeType || "video/mp4",
-                data: videoData,
-              },
-            },
-          ],
-        },
-      ],
-      inspectorContext: {
-        toolName: "transcription",
-        sessionId: task.assetId,
-        purpose: "transcribe-video",
-      },
-      stream: false,
-      temperature,
-      maxTokens,
-      hasLocalFile,
-      timeout: timeout * 1000, // 转换为毫秒
-      signal: ctx.signal,
-    });
-
-    const cleanedText = response.content;
-    const repetition = detectRepetition(cleanedText, config.repetitionConfig);
-
-    if (enableRepetitionDetection && repetition.isRepetitive) {
-      throw new Error(`检测到模型回复存在严重复读: ${repetition.reason}`);
-    }
-
-    const refusal = detectModelRefusal(cleanedText, {
-      enabled: enableRefusalDetection,
-      refusalKeywords,
-    });
-
     return {
-      text: cleanedText,
-      isEmpty: !cleanedText || cleanedText.trim().length === 0,
-      warning: refusal.isRefusal ? refusal.reason : undefined,
+      source: {
+        type: "base64" as const,
+        media_type: task.mimeType || "video/mp4",
+        data: videoData,
+      },
+      hasLocalFile,
     };
   }
 }

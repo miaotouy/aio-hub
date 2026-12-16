@@ -17,7 +17,7 @@ import {
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
 import { apportionToolTokens } from "./context-utils/tool-preview-counts";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import { resolveChatToolPlan } from "./execution/tool-plan";
 import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
@@ -272,7 +272,9 @@ export class ChatContextRuntime {
         ...attachments,
         media: new TokenCalculatorEngine(),
       }).buildPreviewDataFromContext(context);
-      const maxImageDimension = resolveEffectiveImageMaxDimension(
+      const mediaOptions = chatMediaTokenOptions(
+        profile,
+        modelId,
         context.capabilities,
         executionAgent.parameters.imageCompression
       );
@@ -282,7 +284,7 @@ export class ChatContextRuntime {
             requestText(message),
             modelId,
             message._attachments ?? [],
-            maxImageDimension === undefined ? undefined : { maxImageDimension }
+            mediaOptions
           )
         )
       );

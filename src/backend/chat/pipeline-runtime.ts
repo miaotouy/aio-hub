@@ -40,7 +40,7 @@ import type {
   SummaryAssemblyResult,
 } from "./execution/compression-summary";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import { CompressionContextCache } from "./execution/compression-context-cache";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
@@ -293,7 +293,9 @@ export class ChatPipelineRuntime {
               logger,
             });
             try {
-              const maxImageDimension = resolveEffectiveImageMaxDimension(
+              const mediaOptions = chatMediaTokenOptions(
+                target,
+                binding.modelId,
                 model.capabilities,
                 parameters?.imageCompression
               );
@@ -303,7 +305,7 @@ export class ChatPipelineRuntime {
                     input.text,
                     binding.modelId,
                     input.attachments,
-                    { maxImageDimension }
+                    mediaOptions
                   )
                 )
               );

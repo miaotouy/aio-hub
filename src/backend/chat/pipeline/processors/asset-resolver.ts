@@ -16,6 +16,7 @@ import {
   agentImageUnavailable,
   isAgentImageDelivery,
 } from "../../image-references";
+import { usesClientVideo } from "../../media-input";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import {
@@ -393,6 +394,16 @@ export function createAssetResolver({
             stage = name;
             return runContextOperation(context, operation);
           };
+          const appendMedia = (parts: LlmMessageContent[]) => {
+            newContentParts.push(...parts);
+            if (capturePreview) {
+              const entries = previewParts.get(msg) ?? [];
+              entries.push({ asset, parts });
+              previewParts.set(msg, entries);
+            }
+            mediaPartCount += parts.length;
+            processedCount++;
+          };
           try {
             if (
               asset.type !== "image" &&
@@ -421,6 +432,27 @@ export function createAssetResolver({
               types.push(type);
               deferredMedia.set(msg, types);
               context.sharedData.set("hasDeferredMedia", true);
+              continue;
+            }
+
+            // The Responses client reads the original from the library on demand.
+            const profile = context.sharedData.get("profile");
+            if (
+              asset.type === "video" &&
+              asset.source.kind === "asset-library" &&
+              !asset.toolAssetMedia &&
+              usesClientVideo(profile, context.agentConfig.modelId)
+            ) {
+              appendMedia([
+                {
+                  type: "video",
+                  source: {
+                    type: "video_asset",
+                    assetId: asset.id,
+                    mimeType: asset.mimeType,
+                  },
+                },
+              ]);
               continue;
             }
 
@@ -495,14 +527,7 @@ export function createAssetResolver({
 
             if (!parts.length)
               throw new Error("附件处理未产生可发送的媒体内容");
-            newContentParts.push(...parts);
-            if (capturePreview) {
-              const entries = previewParts.get(msg) ?? [];
-              entries.push({ asset, parts });
-              previewParts.set(msg, entries);
-            }
-            mediaPartCount += parts.length;
-            processedCount++;
+            appendMedia(parts);
           } catch (error) {
             if (error instanceof InlineMediaSizeError && asset.toolAssetMedia) {
               encodedMediaTotal = previousMediaTotal;

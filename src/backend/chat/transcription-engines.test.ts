@@ -230,6 +230,20 @@ it("converts STT audio to WAV and retains the prepared file for a retry", async 
   await engine.execute(ctx);
   expect(state.ports.runFfmpegPlan).toHaveBeenCalledOnce();
 });
+it("keeps Responses video transcription on the original asset", async () => {
+  const state = fixture({ video: true });
+  state.profile.type = "openai-responses";
+  await new VideoTranscriptionEngineCore(state.ports).execute(
+    context("video", "mp4")
+  );
+  expect(state.ports.runFfmpegPlan).not.toHaveBeenCalled();
+  expect(
+    state.sendRequest.mock.calls[0][0].messages?.[0].content
+  ).toContainEqual({
+    type: "video",
+    source: { type: "video_asset", assetId: "asset", mimeType: "video/mp4" },
+  });
+});
 it("uses the compressed video and preserves its audio in the model input", async () => {
   const state = fixture({ video: true });
   const ctx = context("video", "mp4");

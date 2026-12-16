@@ -10,7 +10,7 @@ import type {
   ChatTokenEstimate,
 } from "../../shared/runtime/chat-tokens";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createBackendMacroScope } from "./macros";
@@ -252,7 +252,9 @@ export class ChatTokenRuntime {
           attachments
         )
       );
-      const maxImageDimension = resolveEffectiveImageMaxDimension(
+      const mediaOptions = chatMediaTokenOptions(
+        profile,
+        model.id,
         model.capabilities,
         savedAgent?.parameters?.imageCompression
       );
@@ -261,7 +263,7 @@ export class ChatTokenRuntime {
           prepared.combinedText,
           model.id,
           prepared.mediaAttachments,
-          maxImageDimension === undefined ? undefined : { maxImageDimension }
+          mediaOptions
         )
       );
       return {

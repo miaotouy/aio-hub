@@ -33,7 +33,7 @@ import type {
   ContextProcessor,
   PipelineContext,
 } from "../../../../shared/chat/pipeline/types";
-import { resolveEffectiveImageMaxDimension } from "../../../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "../../media-input";
 
 import type {
   ContextTokenCalculator,
@@ -61,12 +61,12 @@ function budgetConfiguration(context: PipelineContext) {
     model?.tokenLimits?.contextLength,
     management?.maxContextTokens
   );
-  const options = {
-    maxImageDimension: resolveEffectiveImageMaxDimension(
-      context.capabilities,
-      parameters?.imageCompression
-    ),
-  };
+  const options = chatMediaTokenOptions(
+    context.sharedData.get("profile"),
+    modelId,
+    context.capabilities,
+    parameters?.imageCompression
+  );
   const request = context.sharedData.get("requestBudget") as
     RequestBudget | undefined;
   return { modelId, maxTokens, autoTrim, options, request };

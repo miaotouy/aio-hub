@@ -63,6 +63,7 @@ export const openaiPreset: LlmPreset = {
       tokenLimits: { contextLength: 1050000, output: 128000 },
       capabilities: {
         ...model.capabilities,
+        ...(model.id === "gpt-6.3-astra" && { video: false }),
         toolUse: model.id !== "gpt-6-astra",
         webSearch: false,
         fileSearch: false,

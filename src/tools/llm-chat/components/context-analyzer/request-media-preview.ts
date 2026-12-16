@@ -99,6 +99,10 @@ export function requestMediaPreviews(
           : inferImageMimeType(data);
     } else {
       const source = part.source;
+      if (source.type === "video_asset")
+        return [
+          { index, type: "video", title, mimeType: source.mimeType, url: "" },
+        ];
       if (source.type === "file_uri")
         return [
           {

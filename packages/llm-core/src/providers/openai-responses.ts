@@ -165,6 +165,33 @@ export function buildOpenAiResponsesBody(
   assignDefined(body, "metadata", request.metadata);
 
   Object.assign(body, request.extraBody, request.extensions);
+  if (
+    request.messages.some(
+      (message) =>
+        Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "video")
+    )
+  ) {
+    // Keep local references paired with the inputs actually sent to the model.
+    body.input = input;
+    const tools = Array.isArray(body.tools) ? body.tools : [];
+    // A function exchange belongs to the outer chat loop, a read to the client.
+    if (tools.some((tool) => isObject(tool) && tool.type === "function"))
+      body.parallel_tool_calls = false;
+    body.tools = [
+      ...tools.filter((tool) => !isObject(tool) || tool.type !== "video_read"),
+      { type: "video_read", execution: "client" },
+    ];
+    if (body.store !== true) {
+      body.store = false;
+      body.include = [
+        ...new Set([
+          ...(Array.isArray(body.include) ? body.include : []),
+          "reasoning.encrypted_content",
+        ]),
+      ];
+    }
+  }
 
   if (usesOpenAiReasoning(request)) {
     delete body.temperature;
@@ -828,7 +855,13 @@ function buildResponsesContentPart(
     if (format === "m4a" || format === "x-m4a") mime = "audio/mp4";
     return { type: "input_audio", audio_url: `data:${mime};base64,${raw}` };
   }
-  return { type: "input_video", input_video: content.source };
+  const videoId = readStringField(asObject(content.source), "video_id");
+  if (!videoId) throw new Error("Responses 视频需要绑定本轮的本地视频引用");
+  return {
+    type: "input_video_reference",
+    execution: "client",
+    video_id: videoId,
+  };
 }
 
 function readMediaType(source: JsonObject | undefined): string | undefined {

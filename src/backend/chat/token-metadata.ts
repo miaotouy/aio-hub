@@ -17,7 +17,7 @@ import {
   fromAsset,
   fromLocalMedia,
 } from "../../shared/chat/pipeline-attachment";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
@@ -217,7 +217,9 @@ async function updateOwnedSessionTokenMetadata(
         prepared.mediaAttachments.push(
           ...(node.localMedia ?? []).map(fromLocalMedia)
         );
-        const maxImageDimension = resolveEffectiveImageMaxDimension(
+        const mediaOptions = chatMediaTokenOptions(
+          profile,
+          model.id,
           model.capabilities,
           agent?.parameters?.imageCompression
         );
@@ -226,7 +228,7 @@ async function updateOwnedSessionTokenMetadata(
             prepared.combinedText,
             model.id,
             prepared.mediaAttachments,
-            maxImageDimension === undefined ? undefined : { maxImageDimension }
+            mediaOptions
           )
         );
         counts[node.id] = result.count;

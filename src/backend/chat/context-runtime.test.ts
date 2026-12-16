@@ -234,6 +234,46 @@ afterEach(async () => {
   await cleanup(root);
 });
 
+it("budgets a long Responses video as a reference and previews it without loading the original", async () => {
+  const config = await runtime.configuration!.load();
+  const profile = config.profiles[0];
+  profile.models[0].routing = {
+    bindings: { chat: { adapterId: "openai-responses" } },
+  };
+  profile.models[0].capabilities = { video: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const asset: Asset = {
+    id: "long-video",
+    name: "recording.mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    path: "recording.mp4",
+    size: 256 * 1024 * 1024,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+    importStatus: "complete",
+    metadata: { duration: 7200 },
+  };
+  lookup = async (id) => (id === asset.id ? asset : null);
+  const { finalMessages } = await preview({
+    pendingInput: { text: "Draft", attachments: [asset] },
+  });
+  expect(
+    finalMessages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  ).toContainEqual({
+    type: "video",
+    source: {
+      type: "video_asset",
+      assetId: asset.id,
+      mimeType: asset.mimeType,
+    },
+  });
+  expect((await measureDraft({ assetIds: [asset.id] })).count).toEqual(
+    (await measureDraft()).count
+  );
+});
+
 it.each(["missing", "decoder"])(
   "returns an actionable attachment failure and persists its cause when %s fails",
   async (failure) => {

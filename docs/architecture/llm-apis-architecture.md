@@ -49,6 +49,10 @@ OpenAI Chat Completions、Responses、Anthropic Messages（含 Vertex 转接）�
 
 ## 流式结束与工具历史
 
+桌面端通过 [Responses 客户端视频读取](https://developers.openai.com/api/docs/guides/tools-video-understanding) 处理视频附件。聊天和视频转写按资产 ID 使用原片，首轮只发送本轮的 `input_video_reference` 与 `video_read` 工具。上下文预算按引用计算，后续帧和音频的用量按各轮响应累计。后台使用环境设置中的 FFprobe 获取元数据，按模型指定的时间段调用 FFmpeg 裁剪、缩放、采样并提取音轨。渠道需透传视频工具调用及结果；本地程序路径留空时使用系统 PATH。
+
+客户端按调用顺序回传结果。默认使用 `store: false`，逐轮回放原始输出（含加密推理和帧压缩参数）；显式开启存储时用 `previous_response_id` 续接。读取范围限于本轮引用的视频，单次最多 512 帧，内联读取结果沿用聊天的 16 MiB 总预算。超出时提示模型缩小范围。每次请求最多处理 16 轮视频调用。
+
 共享解码器按协议确认流是否结束。Responses 读取最终响应事件，Claude Messages 等待 `message_stop`，Gemini 等待有效的 `finishReason`。提前关流会保留已送达的内容和用量，并报告上游响应未完成。OpenAI 兼容流可用 `[DONE]` 结束正文，但含原生工具调用的流还需收到结束原因。Responses 的输出额度和内容过滤分别映射为 `length` 与 `content_filter`，并保留上游原始原因。Gemini 会先拼完分片参数，再交付工具调用。
 
 发送历史时，共享核心兼容带调用 ID 的文本结果和成组的工具结果块。目标协议决定每条结果的编码与分组，需要 ID 时为旧 Gemini 无 ID 记录补配对 ID。转换发生在请求构建时，历史记录仍按原格式读取。

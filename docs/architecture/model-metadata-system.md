@@ -80,7 +80,7 @@
 
 `gpt-6.3-astra-healthcare` 通过模型 ID 匹配，使用独立的优惠价格说明，适用于有资格访问该型号的 Responses API 渠道。[更新日志](https://developers.openai.com/api/docs/changelog) · [价格表](https://developers.openai.com/api/docs/pricing)
 
-OpenAI Responses API 提供原生音频输入、`video_read` 视频理解和持续推理。AIO Hub 需要对应的请求适配后才能在聊天中启用这些能力。[GPT-6.3 指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra)
+桌面端通过 OpenAI Responses 支持原生音频输入和 `video_read` 客户端视频理解。GPT-6.3 Astra 和日期快照在可用时优先选择 Responses。已有配置可重新应用模型预设，或手动开启视频理解并绑定 Responses。[GPT-6.3 指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra)
 
 ### 2026-12-02 目录校准
 

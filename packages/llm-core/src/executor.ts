@@ -28,9 +28,9 @@ export interface ExecuteProviderWireRequestOptions extends Omit<
   wireRequest: WireRequest;
 }
 
-export async function executeProviderRequest(
+export async function prepareProviderWireRequest(
   options: ExecuteProviderRequestOptions
-): Promise<LlmResponse> {
+): Promise<WireRequest> {
   const wireRequest = await options.adapter.buildRequest(
     options.profile,
     options.request
@@ -47,6 +47,13 @@ export async function executeProviderRequest(
     /* Incomplete diagnostics must never prevent a request. */
   }
 
+  return wireRequest;
+}
+
+export async function executeProviderRequest(
+  options: ExecuteProviderRequestOptions
+): Promise<LlmResponse> {
+  const wireRequest = await prepareProviderWireRequest(options);
   return executeProviderWireRequest({
     adapter: options.adapter,
     request: options.request,

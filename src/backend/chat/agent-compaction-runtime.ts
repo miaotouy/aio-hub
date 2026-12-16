@@ -25,7 +25,7 @@ import type { ChatSessionDetail } from "../../shared/chat/session";
 import { groupCompressionMessages } from "../../shared/chat/context-compression-counting";
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
-import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { chatMediaTokenOptions } from "./media-input";
 import {
   buildCompressionSummaryRequest,
   completeSummary,
@@ -139,7 +139,9 @@ export function createAgentCompactionRuntime({
       task ? "\n当前用户要求原文：\n" + JSON.stringify(task) : "",
     ].join("\n");
     const model = pipeline.profile.models.find((entry) => entry.id === modelId);
-    const maxImageDimension = resolveEffectiveImageMaxDimension(
+    const mediaOptions = chatMediaTokenOptions(
+      pipeline.profile,
+      modelId,
       model?.capabilities,
       pipeline.agent.parameters?.imageCompression
     );
@@ -177,7 +179,7 @@ export function createAgentCompactionRuntime({
             prepared.combinedText,
             modelId,
             prepared.mediaAttachments,
-            { maxImageDimension }
+            mediaOptions
           );
         })
       ),

@@ -185,11 +185,20 @@ export function prepareResultContract(
     !options.tools?.some((tool) => tool.function.name === existingTool)
   )
     throw invalidResult("LLM_RESULT_CONFIGURATION");
+  // Forcing a submission function on the first turn would prevent native video reads.
+  const needsVideoRead =
+    profile.type === "openai-responses" &&
+    options.messages?.some(
+      (message) =>
+        Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "video")
+    );
   const useTool =
     !!existingTool ||
     // Google function arguments are aggregated as objects; text JSON keeps
     // incremental output on Gemini and Vertex until string deltas are available.
-    (!textContract?.preserveResponseFormat &&
+    (!needsVideoRead &&
+      !textContract?.preserveResponseFormat &&
       (!options.stream || !["gemini", "vertexai"].includes(profile.type)) &&
       model.capabilities?.toolUse === true &&
       !options.tools?.length &&

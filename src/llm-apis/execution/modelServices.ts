@@ -55,6 +55,7 @@ export type ModelScopeOptions = {
 type Diagnostics = Pick<ModelRequestPorts, "logger" | "errors">;
 /** Task-scoped channel/header/network snapshots over the shared production model middleware. */
 export interface ModelServicePorts {
+  openVideo?: import("./chatAdapterPorts").ChatAdapterPorts["openVideo"];
   loadConfiguration(signal?: AbortSignal): Promise<LlmProfilesSnapshot>;
   /** Production hosts load persisted policy per scope; internal callers can inject explicit snapshots. */
   loadPreferences?(signal?: AbortSignal): Promise<ModelPreferences>;
@@ -231,6 +232,7 @@ export class ChannelModelServices {
             }
           : native;
         const adapterPorts = {
+          openVideo: this.ports.openVideo,
           transport: modelTransport,
           resolveCustomHeaders: (headers: LlmProfile["customHeaders"]) =>
             resolveHeaderTemplates(headers, input.headers),

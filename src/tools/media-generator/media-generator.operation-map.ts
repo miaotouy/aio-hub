@@ -98,6 +98,43 @@ const workbench = group(
   { sources: [`${components}/MediaWorkbench.vue`] }
 );
 
+const workflowApps = group(
+  "workflows",
+  "ComfyUI 工作流应用",
+  "选择顶部「工作流应用」，也可从 ComfyUI 的编辑器列表点「工作流应用」。",
+  [
+    action(
+      "workflows.editor",
+      "打开或切回编辑器窗口",
+      "点「打开编辑器」并选择连接。要添加本机端口或编辑器网址，先点「管理连接」。",
+      "相同连接和网址会回到已打开的画布。可以同时打开多个编辑器，运行位置单独选择。",
+      {
+        sources: [
+          "src/tools/comfyui/ComfyEditorLauncher.vue",
+          "src/tools/comfyui/ComfyConnectionDialog.vue",
+        ],
+      }
+    ),
+    action(
+      "workflows.add",
+      "添加工作流应用",
+      "在「运行位置」选择来源，从「运行历史」收藏带 APP 配置的记录，或点「导入工作流」选择 JSON 或 PNG。",
+      "应用出现在「我的应用」，选中后可调整公开参数。远程导入需要 API 格式 JSON 或带执行图的 PNG。"
+    ),
+    action(
+      "workflows.run",
+      "运行应用并取回图片",
+      "选择应用和运行位置，填写参数与图片，点击「运行应用」。",
+      "成品自动入库。点「用作参考图」可将当前结果带回工作台。已有任务号时可用「重取结果」恢复下载。",
+      {
+        confirmation:
+          "远程运行前核对目标地址、图片数量和可能产生的费用，再点「确认运行」。",
+      }
+    ),
+  ],
+  { sources: ["src/tools/comfyui/ComfyWorkspace.vue"] }
+);
+
 const tasks = group(
   "tasks",
   "任务列表与失败恢复",
@@ -213,6 +250,16 @@ const gallery = group(
       }
     ),
     action(
+      "gallery.workflow",
+      "发送图片到工作流应用",
+      "在图片卡片「更多操作」中选择「发送到工作流应用」，选择应用，有多个图片输入时再选目标字段。",
+      "切到「工作流应用」并填入图片，保留同一应用的其他参数，检查后手动运行。",
+      {
+        condition: "已添加带公开图片输入的应用。",
+        sources: [`${components}/WorkflowImagePicker.vue`],
+      }
+    ),
+    action(
       "gallery.download",
       "保存或定位成品文件",
       "打开结果卡片的「更多操作」，选择「下载」或「打开文件所在位置」。",
@@ -288,13 +335,13 @@ const agent = group(
 
 export default {
   summary:
-    "从工作台选择模型并生成媒体，在任务列表查看进度与错误，在画廊预览、导出或复用成品，也可配置智能体生成媒体。",
+    "从工作台生成媒体或运行 ComfyUI 工作流应用，在任务列表查看模型生成进度与错误，在画廊预览、导出或复用成品，也可配置智能体生成媒体。",
   operations: [
     group(
       "media",
       "媒体生成中心",
       "从工具导航打开「媒体生成中心」。",
-      [workbench, tasks, gallery, agent],
+      [workbench, gallery, workflowApps, tasks, agent],
       {
         kind: "workspace",
         location: { path: definition.path },

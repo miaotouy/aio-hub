@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { EventEmitter } from "node:events";
-import type { BrowserWindowConstructorOptions } from "electron";
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  WebContents,
+} from "electron";
+import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComfyEditorWindows } from "./comfy-editor-window";
 import { HostShutdown } from "./host-shutdown";
@@ -27,6 +32,12 @@ const windows: FakeWindow[] = [];
 class FakeWindow extends EventEmitter {
   webContents = Object.assign(new EventEmitter(), {
     setWindowOpenHandler: vi.fn(),
+    getURL: vi.fn(() => ""),
+    isDestroyed: () => this.destroyed,
+    isLoadingMainFrame: () => false,
+    mainFrame: {
+      executeJavaScript: vi.fn<(script: string) => Promise<unknown>>(),
+    },
   });
   destroyed = false;
   dirty = false;
@@ -40,7 +51,14 @@ class FakeWindow extends EventEmitter {
     this.title = title;
   }
   getTitle = () => this.title;
-  loadURL = vi.fn((url: string) => load(url));
+  loadURL = vi.fn((url: string) => {
+    this.webContents.getURL.mockReturnValue(url);
+    return load(url);
+  });
+  popup(url: string) {
+    const handler = this.webContents.setWindowOpenHandler.mock.calls[0][0];
+    return handler({ url });
+  }
   focus = vi.fn();
   restore = vi.fn();
   show = vi.fn();
@@ -57,6 +75,19 @@ class FakeWindow extends EventEmitter {
     this.emit("closed");
   });
 }
+function createHost() {
+  const main = {
+    webContents: { id: 42, isDestroyed: () => false },
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+  } as unknown as BrowserWindow;
+  const publish = vi.fn();
+  const editors = new ComfyEditorWindows(() => main, publish);
+  return { editors, main, publish };
+}
 const local = {
   connectionId: "local-1",
   name: "本机",
@@ -68,7 +99,7 @@ afterEach(() => {
 });
 
 it("focuses concurrent and renamed targets without reloading, retaining old canvases after edits", async () => {
-  const editors = new ComfyEditorWindows();
+  const { editors } = createHost();
   await Promise.all([
     editors.open(local),
     editors.open({ ...local, url: "HTTP://LOCALHOST:8188" }),
@@ -92,7 +123,7 @@ it("focuses concurrent and renamed targets without reloading, retaining old canv
 });
 
 it("keeps external pages unprivileged and allows ordinary HTTP(S) login redirects", async () => {
-  const editors = new ComfyEditorWindows();
+  const { editors } = createHost();
   for (const url of [
     "file:///private",
     "mailto:a@example.com",
@@ -117,7 +148,7 @@ it("keeps external pages unprivileged and allows ordinary HTTP(S) login redirect
   isolated.setPermissionRequestHandler.mock.calls[0][0](null, "media", grant);
   expect(grant).toHaveBeenCalledWith(false);
   expect(isolated.setPermissionCheckHandler.mock.calls[0][0]()).toBe(false);
-  expect(win.webContents.setWindowOpenHandler.mock.calls[0][0]()).toEqual({
+  expect(win.popup("https://example.com/")).toEqual({
     action: "deny",
   });
   for (const event of ["will-redirect", "will-navigate"]) {
@@ -132,8 +163,156 @@ it("keeps external pages unprivileged and allows ordinary HTTP(S) login redirect
   }
 });
 
+it("requires the main document, an open matching connection and a compatible entry", async () => {
+  const { editors, main, publish } = createHost();
+  await expect(
+    editors.enablePublish(main.webContents, local)
+  ).rejects.toThrow();
+  await editors.open(local);
+  const [win] = windows;
+  const { getURL, mainFrame } = win.webContents;
+  await expect(
+    editors.enablePublish({ id: 43 } as WebContents, local)
+  ).rejects.toThrow();
+  for (const target of [
+    { ...local, connectionId: "other" },
+    { ...local, url: "http://localhost:8189/" },
+  ])
+    await expect(
+      editors.enablePublish(main.webContents, target)
+    ).rejects.toThrow();
+  for (const url of [
+    "https://localhost:8188/",
+    local.url + "login",
+    local.url + "?next=ui",
+    local.url + "#login",
+  ]) {
+    getURL.mockReturnValue(url);
+    await expect(
+      editors.enablePublish(main.webContents, local)
+    ).rejects.toThrow();
+  }
+  expect(mainFrame.executeJavaScript).not.toHaveBeenCalled();
+  getURL.mockReturnValue(local.url);
+  mainFrame.executeJavaScript.mockResolvedValueOnce(false);
+  await expect(
+    editors.enablePublish(main.webContents, local)
+  ).rejects.toThrow();
+  expect(publish).not.toHaveBeenCalled();
+});
+
+// Run the host's actual serialized scripts in a separate page context.
+function editorPage(win: FakeWindow, url: string) {
+  const { window } = new JSDOM("", { url, runScripts: "outside-only" });
+  const graphs = { workflow: { nodes: [] }, output: { 1: {} } };
+  const open = vi.fn((_url: string) => null);
+  Object.assign(window, {
+    TextEncoder,
+    open,
+    app: { graph: {}, graphToPrompt: async () => graphs },
+  });
+  win.webContents.getURL.mockReturnValue(url);
+  const execute = win.webContents.mainFrame.executeJavaScript;
+  execute.mockImplementation(async (script) => window.eval(script));
+  async function publishSignal() {
+    window.document
+      .getElementById("aio-comfy-publisher")!
+      .shadowRoot!.querySelector("button")!
+      .click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+    return open.mock.calls[0][0];
+  }
+  return { window, graphs, publishSignal, execute };
+}
+
+it("denies popups and hands one snapshot from the authorized editor only to main", async () => {
+  const { editors, main, publish } = createHost();
+  const target = { ...local, url: "HTTPS://EXAMPLE.COM:443/sub/ui/" };
+  await editors.open(target);
+  await editors.open({ ...target, connectionId: "other" });
+  const [win, other] = windows;
+  const { window, graphs, publishSignal, execute } = editorPage(
+    win,
+    "https://example.com/sub/ui"
+  );
+  try {
+    win.focus.mockClear();
+    await editors.enablePublish(main.webContents, target);
+    expect(win.focus).toHaveBeenCalledOnce();
+    const signal = await publishSignal();
+    expect(other.popup(signal)).toEqual({ action: "deny" });
+    expect(
+      other.webContents.mainFrame.executeJavaScript
+    ).not.toHaveBeenCalled();
+    execute.mockClear();
+    expect(win.popup(signal + "?other")).toEqual({ action: "deny" });
+    expect(execute).not.toHaveBeenCalled();
+    expect(win.popup(signal)).toEqual({ action: "deny" });
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish).toHaveBeenCalledWith(
+      main.webContents.id,
+      "comfyui:publish",
+      {
+        connectionId: local.connectionId,
+        editorUrl: "https://example.com/sub/ui/",
+        content: JSON.stringify(graphs),
+      }
+    );
+    expect(main.restore).toHaveBeenCalledOnce();
+    expect(main.focus).toHaveBeenCalledOnce();
+    win.popup(signal);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(publish).toHaveBeenCalledOnce();
+    win.webContents.emit(
+      "did-navigate-in-page",
+      {},
+      target.url + "#login",
+      true
+    );
+    win.webContents.emit("did-navigate-in-page", {}, target.url, true);
+    execute.mockClear();
+    win.popup(signal);
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    window.close();
+  }
+});
+
+it("rejects invalid snapshots and drops grants across page changes, including an in-flight reload", async () => {
+  const { editors, main, publish } = createHost();
+  await editors.open(local);
+  const [win] = windows;
+  const { window, execute, publishSignal } = editorPage(win, local.url);
+  try {
+    await editors.enablePublish(main.webContents, local);
+    const signal = await publishSignal();
+    for (const value of [null, "", {}, "图".repeat(1_400_000)]) {
+      execute.mockResolvedValueOnce(value);
+      win.popup(signal);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(publish).not.toHaveBeenCalled();
+    execute.mockClear();
+    win.webContents.getURL.mockReturnValue(local.url + "login");
+    win.popup(signal);
+    win.webContents.getURL.mockReturnValue(local.url);
+    expect(execute).not.toHaveBeenCalled();
+    execute.mockResolvedValueOnce("{}");
+    win.popup(signal);
+    expect(execute).toHaveBeenCalledOnce();
+    win.webContents.emit("did-navigate", {}, local.url);
+    win.popup(signal);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(execute).toHaveBeenCalledOnce();
+    expect(publish).not.toHaveBeenCalled();
+    expect(main.focus).not.toHaveBeenCalled();
+  } finally {
+    window.close();
+  }
+});
+
 it("releases an unreachable editor so the next click retries the load", async () => {
-  const editors = new ComfyEditorWindows();
+  const { editors } = createHost();
   load.mockRejectedValueOnce(Error("offline"));
   await expect(editors.open(local)).rejects.toThrow("offline");
   expect(windows[0].destroyed).toBe(true);
@@ -142,7 +321,7 @@ it("releases an unreachable editor so the next click retries the load", async ()
 });
 
 it("honors a page veto on manual close, then releases the window on confirmed leave", async () => {
-  const editors = new ComfyEditorWindows();
+  const { editors } = createHost();
   await editors.open(local);
   const win = windows[0];
   win.dirty = true;
@@ -158,7 +337,7 @@ it("honors a page veto on manual close, then releases the window on confirmed le
 });
 
 it("cancels a shared quit before draining services and waits for actual closure on retry", async () => {
-  const editors = new ComfyEditorWindows();
+  const { editors } = createHost();
   await editors.open(local);
   await editors.open({ ...local, connectionId: "second" });
   const [dirty, clean] = windows;

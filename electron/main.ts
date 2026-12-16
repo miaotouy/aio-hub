@@ -191,7 +191,7 @@ const rendererRoot = path.join(hostRoot, "renderer");
 const builtinRoot = devOrigin ? path.join(process.cwd(), "public") : path.join(runtimeRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
 const vcpAdminWindow = new VcpAdminWindow();
-const comfyEditorWindows = new ComfyEditorWindows();
+const comfyEditorWindows = new ComfyEditorWindows(() => windows.get("main"), publishOwned);
 const transparentWindows = new WeakSet<BrowserWindow>();
 const windowDecorations = new WeakMap<BrowserWindow, boolean>();
 const externalPlayer = new ExternalPlayer({
@@ -1267,6 +1267,12 @@ async function command(
         connectionId: str(args.connectionId),
         url: str(args.url),
         name: str(args.name),
+      });
+    case "enable_comfy_publish":
+      if (hostShutdown.started) throw new Error("正在关闭编辑器，请稍后再试");
+      return comfyEditorWindows.enablePublish(contents, {
+        connectionId: str(args.connectionId),
+        url: str(args.url),
       });
     case "open_vcp_admin_panel_window":
       return vcpAdminWindow.open(String(args.url));

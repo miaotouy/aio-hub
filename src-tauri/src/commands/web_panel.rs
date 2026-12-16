@@ -1,6 +1,8 @@
 //! External HTTP pages, constructed on the UI thread without application IPC.
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 use url::Url;
 
 pub(super) fn allowed(url: &Url) -> bool {
@@ -72,8 +74,7 @@ impl WebPanel {
             .title(title)
             .inner_size(1200.0, 850.0)
             .min_inner_size(640.0, 480.0)
-            .disable_drag_drop_handler()
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+            .disable_drag_drop_handler();
         #[cfg(windows)]
         let builder = builder.data_directory(directory);
         #[cfg(not(windows))]
@@ -82,10 +83,19 @@ impl WebPanel {
             Self::Navigate { .. } => builder,
         };
         let builder = match self {
-            Self::Navigate { .. } => builder.on_navigation(allowed),
-            Self::Editor => builder
-                .on_navigation(super::comfy_editor::allow_navigation)
-                .on_page_load(super::comfy_editor::on_page_load),
+            Self::Navigate { .. } => builder
+                .on_navigation(allowed)
+                .on_new_window(|_, _| NewWindowResponse::Deny),
+            Self::Editor => {
+                let app = app.clone();
+                builder
+                    .on_navigation(super::comfy_editor::allow_navigation)
+                    .on_page_load(super::comfy_editor::on_page_load)
+                    .on_new_window(move |url, _| {
+                        super::comfy_editor::on_publish_signal(&app, &label, &url);
+                        NewWindowResponse::Deny
+                    })
+            }
         };
         wry::with_unprivileged_webview(|| builder.build())?;
         Ok(())

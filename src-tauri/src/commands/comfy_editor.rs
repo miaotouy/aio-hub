@@ -1,9 +1,14 @@
 //! An editor keeps its configured identity across login redirects and connection renames.
 use super::web_panel::{self, WebPanel};
-use std::sync::LazyLock;
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
 use tauri::{
     webview::{PageLoadEvent, PageLoadPayload},
-    AppHandle, Manager, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewWindow, WindowEvent,
 };
 use url::Url;
 
@@ -56,6 +61,151 @@ pub async fn open_comfy_editor_window(
         .await
 }
 
+const INSTALL: &str = include_str!("../../../src/platform/browser/comfy-publish.js");
+const SIGNAL: &str = "https://aiohub.invalid/comfy-publish/";
+const MAX_CONTENT: usize = 4 * 1024 * 1024;
+
+#[derive(Clone)]
+struct PublishGrant {
+    connection_id: String,
+    entry: Url,
+    token: String,
+    enabled: bool,
+}
+
+// The label binds the original connection and full configured URL. A new
+// document or another enable request invalidates even an in-flight evaluation.
+static GRANTS: LazyLock<Mutex<HashMap<String, PublishGrant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn at_entry(editor: &WebviewWindow, entry: &Url) -> bool {
+    editor.url().is_ok_and(|url| {
+        web_panel::allowed(&url)
+            && url.origin() == entry.origin()
+            && url.path().trim_end_matches('/') == entry.path().trim_end_matches('/')
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+async fn evaluate(editor: &WebviewWindow, script: String) -> Option<String> {
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    editor
+        .eval_with_callback(script, move |value| {
+            let _ = send.try_send(value);
+        })
+        .ok()?;
+    // A navigation can discard the callback.
+    tokio::time::timeout(Duration::from_secs(8), receive.recv())
+        .await
+        .ok()?
+}
+
+#[tauri::command]
+pub async fn enable_comfy_publish(
+    window: WebviewWindow,
+    connection_id: String,
+    url: String,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从主窗口启用发布".into());
+    }
+    let connection_id = connection_id.trim();
+    let entry = editor_url(&url)?;
+    let label = editor_label(connection_id, &entry);
+    let editor = window
+        .get_webview_window(&label)
+        .ok_or("请先打开此连接的 ComfyUI 编辑器")?;
+    if !at_entry(&editor, &entry) {
+        return Err("请先回到此连接的 ComfyUI 编辑页".into());
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    let script = format!(
+        "(() => {{\n{}\nreturn installComfyPublish({}, {});\n}})()",
+        INSTALL.replacen("export default ", "", 1),
+        json!(entry.as_str()),
+        json!(token),
+    );
+    GRANTS.lock().unwrap().insert(
+        label.clone(),
+        PublishGrant {
+            connection_id: connection_id.to_owned(),
+            entry: entry.clone(),
+            token: token.clone(),
+            enabled: false,
+        },
+    );
+    let installed = evaluate(&editor, script).await.as_deref() == Some("true");
+    let current = at_entry(&editor, &entry);
+    {
+        let mut grants = GRANTS.lock().unwrap();
+        let grant = grants
+            .get_mut(&label)
+            .filter(|grant| grant.token == token)
+            .ok_or("编辑页已变更，请重新启用发布")?;
+        if !installed || !current {
+            grants.remove(&label);
+            return Err("请先打开兼容的 ComfyUI 编辑页，等画布加载完成后重试".into());
+        }
+        grant.enabled = true;
+    }
+    web_panel::activate(&editor).map_err(|_| "无法激活 ComfyUI 编辑器".into())
+}
+
+pub(super) fn on_publish_signal(app: &AppHandle, label: &str, url: &Url) {
+    let Some(token) = url.as_str().strip_prefix(SIGNAL) else {
+        return;
+    };
+    let Some(grant) = GRANTS
+        .lock()
+        .unwrap()
+        .get(label)
+        .filter(|grant| grant.enabled && token == grant.token)
+        .cloned()
+    else {
+        return;
+    };
+    let app = app.clone();
+    let label = label.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let Some(editor) = app.get_webview_window(&label) else {
+            return;
+        };
+        if !at_entry(&editor, &grant.entry) {
+            return;
+        }
+        let key = json!(format!("__aioPublish_{}", grant.token));
+        let script = format!("globalThis[{key}]?.() ?? null");
+        let Some(content) = evaluate(&editor, script)
+            .await
+            .and_then(|value| serde_json::from_str::<String>(&value).ok())
+        else {
+            return;
+        };
+        if content.is_empty()
+            || content.len() > MAX_CONTENT
+            || !at_entry(&editor, &grant.entry)
+            || GRANTS
+                .lock()
+                .unwrap()
+                .get(&label)
+                .is_none_or(|g| g.token != grant.token)
+        {
+            return;
+        }
+        if let Some(main) = app.get_webview_window("main") {
+            let payload = json!({
+                "connectionId": grant.connection_id,
+                "editorUrl": grant.entry.as_str(),
+                "content": content,
+            });
+            if app.emit_to("main", "comfyui:publish", payload).is_ok() {
+                let _ = web_panel::activate(&main);
+            }
+        }
+    });
+}
+
 // Tauri's default close destroys the WebView without asking the page. A native
 // navigation runs beforeunload; only a committed departure can close the window.
 fn exit_marker() -> Url {
@@ -71,6 +221,9 @@ pub(super) fn allow_navigation(url: &Url) -> bool {
 }
 
 pub(crate) fn handle_event(window: &tauri::Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        GRANTS.lock().unwrap().remove(window.label());
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
         if let Some(editor) = window.get_webview_window(window.label()) {
@@ -98,6 +251,7 @@ pub(crate) fn close_for_quit(app: &AppHandle) -> tauri::Result<bool> {
 
 pub(super) fn on_page_load(window: WebviewWindow, payload: PageLoadPayload<'_>) {
     if !matches!(payload.event(), PageLoadEvent::Finished) {
+        GRANTS.lock().unwrap().remove(window.label());
         return;
     }
     if payload.url() == &*QUIT {

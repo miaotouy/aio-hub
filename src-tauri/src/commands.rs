@@ -278,6 +278,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         // 窗口管理命令
         create_tool_window,
         comfy_editor::open_comfy_editor_window,
+        comfy_editor::enable_comfy_publish,
         vcp_admin_panel::open_vcp_admin_panel_window,
         focus_window,
         set_window_position,

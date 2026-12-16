@@ -1,13 +1,52 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
-import { BrowserWindow, dialog, session } from "electron";
+import { createHash, randomUUID } from "node:crypto";
+import { BrowserWindow, dialog, session, type WebContents } from "electron";
+import installComfyPublish from "../src/platform/browser/comfy-publish.js";
+import type { ComfyPublication } from "../src/shared/runtime/comfyui";
 import { externalUrl } from "./security";
 
+type Target = { connectionId: string; url: string };
+type Grant = { token: string; enabled: boolean };
+type Editor = {
+  win: BrowserWindow;
+  connectionId: string;
+  editorUrl: string;
+  grant?: Grant;
+};
+
 function webUrl(value: string) {
-  if (!/^https?:\/\//i.test(value.trim()))
+  if (!/^https?:\/\//i.test(value.trim()) || !URL.canParse(value))
     throw new Error("请填写完整的 ComfyUI 编辑器网址（HTTP 或 HTTPS）");
   return externalUrl(value.trim());
+}
+
+function editorTarget(target: Target) {
+  const id = target.connectionId.trim();
+  if (!id) throw new Error("请选择 ComfyUI 连接");
+  const url = webUrl(target.url);
+  if (/[?#]/.test(url)) throw new Error("编辑器网址请只填写服务地址和路径");
+  const key = createHash("sha256")
+    .update(JSON.stringify([id, url]))
+    .digest("hex");
+  return { id, url, key };
+}
+
+function matchesEntry(current: string, entry: string) {
+  try {
+    return webUrl(current).replace(/\/+$/, "") === entry.replace(/\/+$/, "");
+  } catch {
+    return false;
+  }
+}
+
+function atEntry({ win, editorUrl }: Editor) {
+  return (
+    !win.isDestroyed() &&
+    !win.webContents.isDestroyed() &&
+    !win.webContents.isLoadingMainFrame() &&
+    matchesEntry(win.webContents.getURL(), editorUrl)
+  );
 }
 
 function activate(win: BrowserWindow) {
@@ -18,20 +57,24 @@ function activate(win: BrowserWindow) {
 
 /** Editors are external sites, never application windows or conversion workers. */
 export class ComfyEditorWindows {
-  private windows = new Map<string, BrowserWindow>();
+  private windows = new Map<string, Editor>();
 
-  async open(target: { connectionId: string; url: string; name: string }) {
-    const id = target.connectionId.trim();
+  constructor(
+    private mainWindow: () => BrowserWindow | undefined,
+    private publishOwned: (
+      owner: number,
+      event: string,
+      payload: ComfyPublication
+    ) => void
+  ) {}
+
+  async open(target: Target & { name: string }) {
     const name = target.name.trim();
-    if (!id || !name) throw new Error("请选择 ComfyUI 连接");
-    const url = webUrl(target.url);
-    if (/[?#]/.test(url)) throw new Error("编辑器网址请只填写服务地址和路径");
+    if (!name) throw new Error("请选择 ComfyUI 连接");
+    const { id, url, key } = editorTarget(target);
     // A login redirect or a change of display name must not replace the canvas.
-    const key = createHash("sha256")
-      .update(JSON.stringify([id, url]))
-      .digest("hex");
     const title = `ComfyUI · ${name} · AIO Hub`;
-    const existing = this.windows.get(key);
+    const existing = this.windows.get(key)?.win;
     if (existing && !existing.isDestroyed()) {
       existing.setTitle(title);
       activate(existing);
@@ -59,13 +102,29 @@ export class ComfyEditorWindows {
       },
     });
     // Register before the first await so repeated clicks and quit see this window.
-    this.windows.set(key, win);
+    const editor: Editor = { win, connectionId: id, editorUrl: url };
+    this.windows.set(key, editor);
     win.once("closed", () => {
-      if (this.windows.get(key) === win) this.windows.delete(key);
+      if (this.windows.get(key) === editor) this.windows.delete(key);
     });
     win.setMenuBarVisibility(false);
     win.on("page-title-updated", (event) => event.preventDefault());
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // A committed reload replaces the document even when its URL stays the same.
+    win.webContents.on("did-navigate", () => {
+      editor.grant = undefined;
+    });
+    win.webContents.on("did-navigate-in-page", (_event, next, main) => {
+      if (main && !matchesEntry(next, url)) editor.grant = undefined;
+    });
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const grant = editor.grant;
+      if (
+        grant?.enabled &&
+        url === `https://aiohub.invalid/comfy-publish/${grant.token}`
+      )
+        void this.takePublish(editor, grant);
+      return { action: "deny" };
+    });
     const navigate = (event: Electron.Event<{ url: string }>) => {
       try {
         webUrl(event.url);
@@ -105,8 +164,54 @@ export class ComfyEditorWindows {
     }
   }
 
+  async enablePublish(sender: WebContents, target: Target) {
+    const main = this.mainWindow();
+    if (!main || main.isDestroyed() || sender !== main.webContents)
+      throw new Error("请在 AIO 主窗口启用发布");
+    const { key } = editorTarget(target);
+    const editor = this.windows.get(key);
+    if (!editor || editor.win.isDestroyed())
+      throw new Error("请先打开此连接的 ComfyUI 编辑器");
+    if (!atEntry(editor)) throw new Error("请先回到此连接的 ComfyUI 编辑页");
+
+    const grant = { token: randomUUID(), enabled: false };
+    editor.grant = grant;
+    const script = `(${installComfyPublish.toString()})(${JSON.stringify(editor.editorUrl)},${JSON.stringify(grant.token)})`;
+    const enabled = await editor.win.webContents.mainFrame
+      .executeJavaScript(script)
+      .catch(() => false);
+    if (editor.grant !== grant || !atEntry(editor) || enabled !== true)
+      throw new Error("请先打开兼容的 ComfyUI 编辑页，等画布加载完成后再试");
+    grant.enabled = true;
+    activate(editor.win);
+  }
+
+  private async takePublish(editor: Editor, grant: Grant) {
+    if (!atEntry(editor)) return;
+    const key = JSON.stringify("__aioPublish_" + grant.token);
+    const content = await editor.win.webContents.mainFrame
+      .executeJavaScript(`globalThis[${key}]?.() ?? null`)
+      .catch(() => null);
+    if (
+      editor.grant !== grant ||
+      !atEntry(editor) ||
+      typeof content !== "string" ||
+      !content ||
+      Buffer.byteLength(content) > 4 * 1024 * 1024
+    )
+      return;
+    const main = this.mainWindow();
+    if (!main || main.isDestroyed() || main.webContents.isDestroyed()) return;
+    this.publishOwned(main.webContents.id, "comfyui:publish", {
+      connectionId: editor.connectionId,
+      editorUrl: editor.editorUrl,
+      content,
+    });
+    activate(main);
+  }
+
   async closeAll(): Promise<boolean> {
-    for (const win of this.windows.values()) {
+    for (const { win } of this.windows.values()) {
       if (win.isDestroyed()) continue;
       const closed = await new Promise<boolean>((resolve) => {
         const onClosed = () => resolve(true);

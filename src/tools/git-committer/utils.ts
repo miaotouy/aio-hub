@@ -231,8 +231,8 @@ export function joinRepoPath(repoPath: string, relativePath: string): string {
   const rel = relativePath.replace(/^[/\\]+/, "").replace(/[/\\]+$/, "");
   if (!base) return rel;
   if (!rel) return base;
-  const sep = base.includes("\\") ? "\\" : "/";
-  return `${base}${sep}${rel}`;
+  const fullPath = `${base}/${rel}`;
+  return repoPath.includes("\\") ? fullPath.replace(/\//g, "\\") : fullPath;
 }
 
 /**

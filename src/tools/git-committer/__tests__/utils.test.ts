@@ -334,11 +334,12 @@ describe("git-committer tab keys", () => {
 describe("git-committer joinRepoPath", () => {
   it("joins windows-style repo paths with backslash separator", () => {
     expect(joinRepoPath("C:\\work\\demo", "src/a.ts")).toBe(
-      "C:\\work\\demo\\src/a.ts"
+      "C:\\work\\demo\\src\\a.ts"
     );
-    expect(joinRepoPath("C:\\work\\demo\\", "src/a.ts")).toBe(
-      "C:\\work\\demo\\src/a.ts"
+    expect(joinRepoPath("C:\\work\\demo\\", "docs/design/plan.md")).toBe(
+      "C:\\work\\demo\\docs\\design\\plan.md"
     );
+    expect(joinRepoPath("C:\\", "src/a.ts")).toBe("C:\\src\\a.ts");
   });
 
   it("joins posix-style repo paths with slash separator", () => {

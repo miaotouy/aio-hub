@@ -13,7 +13,15 @@
 
 大厅的「新建智能体」进入「模板库」，与聊天侧栏「添加智能体」共用 [AgentTemplateLibrary](./components/management/AgentTemplateLibrary.vue)。浏览只读随包模板，点击「使用此模板」后才准备技能和资料。两端用 `presetEditorData` 生成独立草稿，保存后导入私有资产。大厅的「从空白创建」直接使用编辑器默认值。
 
+[AgentManager](./AgentManager.vue) 常驻一套顶栏，分别保存「我的智能体」和「模板库」的搜索词与分类。两页共享筛选列宽和主操作位置，正文独立滚动。[大厅选项](./components/lobby/AgentLobbyOptions.vue) 在窄窗收进更多菜单。大厅通过 `externalToolbar` 接管模板库工具栏，读取模板分类和准备状态；聊天侧栏的 [CreateAgentDialog](./components/management/CreateAgentDialog.vue) 使用模板库自带的筛选和空白创建入口。
+
 大厅卡片和聊天列表共用智能体操作菜单。大厅顶部的「导入 / 导出」与聊天侧栏底部的「更多」提供相同的导入、批量导出和世界书库入口。
+
+「我的智能体」由 [AgentLobby](./components/lobby/AgentLobby.vue) 展示。[大厅投影](./utils/agentLobby.ts) 读取 `agentStore.sortedAgents` 的摘要，按固定顺序、个人组顺序、未分组依次排布。每个角色按 ID 展示一次，固定期间仍保留组归属。组内可选最近使用或名称排序。搜索名称、显示名、描述、版本，或按分类筛选时，结果跨组平铺；清空筛选恢复原折叠状态。开聊、编辑、模板对照与更多操作各有独立按钮。
+
+[本机大厅偏好](./composables/useAgentLobbyPreferences.ts) 通过 `createConfigManager` 写入应用数据目录下的 `agent-manager/lobby.json`，记录布局、排序、固定 ID、个人组和折叠状态。移动、固定和分组只修改这份偏好，聊天侧栏沿用自己的排序。共享管理菜单成功删除角色后清理其引用，加载或刷新时暂缺的 ID 继续保留。搜索词和分类保存在当前页面。
+
+「日常」和「列表」共用 [AgentLobbyItem](./components/lobby/AgentLobbyItem.vue)，通过 [大厅样式](./components/lobby/agentLobby.css) 的 `data-skin="hall|desk"` 和容器宽度切换排版。工具栏和固定展架用 `--container-bg`，普通组和横幅用 `--card-bg`，底色、壁纸取色和不透明度由[主题系统](../../../docs/architecture/theme-system-architecture.md)统一计算。
 
 | 要改什么                                 | 从哪里入手                                                                                                                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -31,6 +39,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 │   ├── services/*          导入预检、后台任务客户端、旧窗口管理方法
 │   └── composables/storage/useAgentStorage.ts   Bun 仓储命令客户端
 └── components/
+    ├── lobby/              我的智能体：筛选、分组、条目与整理界面
     ├── management/         生命周期对话框（创建/编辑/升级/迷你列表）
     ├── agent-editor/       核心编辑器：agentEditConfig.ts 工作区与分区表 + sections/
     ├── parameters/         模型参数与上下文参数编辑器

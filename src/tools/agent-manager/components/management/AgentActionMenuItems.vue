@@ -41,11 +41,12 @@ const items = [
 
 <template>
   <el-dropdown-menu>
+    <slot />
     <el-dropdown-item
       v-for="item in items"
       :key="item.command"
       :command="item.command"
-      :divided="item.divided"
+      :divided="item.divided || (item.command === 'edit' && !!$slots.default)"
       :disabled="item.command === 'refresh' && refreshing"
       :class="{ 'delete-action': item.command === 'delete' }"
     >

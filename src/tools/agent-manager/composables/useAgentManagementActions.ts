@@ -10,6 +10,7 @@ import type { ChatAgent } from "@/shared/agents/types";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStorage } from "./storage/useAgentStorage";
+import { forgetLobbyAgent } from "./useAgentLobbyPreferences";
 import { useAgentStore } from "../stores/agentStore";
 import type { AgentExportFile } from "../types/agentImportExport";
 
@@ -96,6 +97,7 @@ export function useAgentManagementActions(options: {
       return;
     }
     await agentStore.deleteAgent(agentId);
+    void forgetLobbyAgent(agentId);
     customMessage.success("智能体已删除");
   }
 

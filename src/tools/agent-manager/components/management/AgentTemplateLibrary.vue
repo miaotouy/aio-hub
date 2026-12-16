@@ -12,17 +12,19 @@ import AgentPresetPreview from "./AgentPresetPreview.vue";
 const AgentTemplateGreetings = defineAsyncComponent(
   () => import("./AgentTemplateGreetings.vue")
 );
+defineProps<{ externalToolbar?: boolean }>();
 const emit = defineEmits<{
   select: [preset: AgentPreset];
   blank: [];
 }>();
 const { presets, allCategories, isLoading, loadPresets } = useAgentPresets();
 const errorHandler = createModuleErrorHandler("agent-manager/presets");
-const query = ref("");
-const category = ref("");
+const query = defineModel<string>("query", { default: "" });
+const category = defineModel<string>("category", { default: "" });
 const selectedId = ref("");
 const section = ref("概览");
 const preparing = ref(false);
+defineExpose({ preparing, allCategories });
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase();
   return presets.value.filter((p) => {
@@ -80,7 +82,7 @@ async function useTemplate(preset: AgentPreset) {
     aria-label="模板库"
     data-testid="agent-template-library"
   >
-    <div class="library-tools">
+    <div v-if="!externalToolbar" class="library-tools">
       <el-input
         v-model="query"
         :prefix-icon="Search"

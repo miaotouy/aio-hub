@@ -15,34 +15,37 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent, watch } from "vue";
+import {
+  computed,
+  reactive,
+  ref,
+  onMounted,
+  defineAsyncComponent,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAgentStore } from "./stores/agentStore";
 import { useToolsStore } from "@/stores/tools";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { customMessage } from "@/utils/customMessage";
-import Avatar from "@/components/common/Avatar.vue";
-import AgentActionMenuItems from "./components/management/AgentActionMenuItems.vue";
+import AgentLobbyOptions from "./components/lobby/AgentLobbyOptions.vue";
+import AgentLobby from "./components/lobby/AgentLobby.vue";
 import AgentTransferMenu from "./components/management/AgentTransferMenu.vue";
 import AgentUpgradeDialog from "./components/management/AgentUpgradeDialog.vue";
 import EditAgentDialog from "./components/management/EditAgentDialog.vue";
-import {
-  useAgentManagementActions,
-  type AgentManagementAction,
-} from "./composables/useAgentManagementActions";
+import { useAgentManagementActions } from "./composables/useAgentManagementActions";
 import AgentTemplateLibrary from "./components/management/AgentTemplateLibrary.vue";
 import { presetEditorData } from "./services/presetUpdates";
 import { chatModels } from "@/composables/chatModels";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
-import type {
-  AgentEditData,
-  AgentPreset,
-  ChatAgent,
-} from "../../shared/agents/types";
-import { AgentCategoryLabels } from "../../shared/agents/types";
-import { Plus, Search, MessageSquare, Edit, Ellipsis } from "lucide-vue-next";
+import {
+  AgentCategoryLabels,
+  type AgentEditData,
+  type AgentPreset,
+  type ChatAgent,
+} from "@/shared/agents/types";
+import { FilePlus2, Plus, Search } from "lucide-vue-next";
 
 import { useAgentPresetUpdates } from "@/tools/agent-manager/composables/useAgentPresetUpdates";
 const AgentPresetUpdatesDialog = defineAsyncComponent(
@@ -54,46 +57,12 @@ const agentStore = useAgentStore();
 const toolsStore = useToolsStore();
 const router = useRouter();
 
-// 搜索与过滤状态
-const searchQuery = ref("");
-const selectedCategory = ref("");
+const lobby = ref<InstanceType<typeof AgentLobby>>();
 
 // 弹窗控制
 const editDialogVisible = ref(false);
 const editDialogMode = ref<"create" | "edit">("create");
 const selectedAgentForEdit = ref<ChatAgent | null>(null);
-
-// 过滤后的智能体列表
-const filteredAgents = computed(() => {
-  return agentStore.sortedAgents.filter((agent) => {
-    const matchesSearch =
-      agent.name.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      (agent.displayName &&
-        agent.displayName
-          .toLowerCase()
-          .includes(searchQuery.value.toLowerCase())) ||
-      (agent.description &&
-        agent.description
-          .toLowerCase()
-          .includes(searchQuery.value.toLowerCase()));
-
-    const matchesCategory =
-      !selectedCategory.value || agent.category === selectedCategory.value;
-
-    return matchesSearch && matchesCategory;
-  });
-});
-
-// 所有可用的分类
-const categories = computed(() => {
-  const set = new Set<string>();
-  agentStore.agents.forEach((agent) => {
-    if (agent.category) {
-      set.add(agent.category);
-    }
-  });
-  return Array.from(set);
-});
 
 // 发起对话
 const handleStartChat = async (agent: ChatAgent) => {
@@ -104,9 +73,30 @@ const handleStartChat = async (agent: ChatAgent) => {
   customMessage.success(`已切换到智能体: ${agent.displayName || agent.name}`);
 };
 
+// 顶栏筛选随页签切换，各页保留自己的条件。
+const page = ref<"我的智能体" | "模板库">("我的智能体");
+const isLobby = computed(() => page.value === "我的智能体");
+const library = ref<InstanceType<typeof AgentTemplateLibrary>>();
+const preparing = computed(() => !isLobby.value && library.value?.preparing);
+const agentFilters = reactive({ query: "", category: "" });
+const templateFilters = reactive({ query: "", category: "" });
+const filters = computed(() =>
+  isLobby.value ? agentFilters : templateFilters
+);
+const categories = computed(() => {
+  if (!isLobby.value) return library.value?.allCategories ?? [];
+  const values = agentStore.sortedAgents.flatMap((a) =>
+    a.category ? [a.category] : []
+  );
+  return [...new Set(values)];
+});
+function clearAgentFilters() {
+  agentFilters.query = "";
+  agentFilters.category = "";
+}
+
 // 新建智能体
 const initialData = ref<Partial<AgentEditData> | null>(null);
-const page = ref<"我的智能体" | "模板库">("我的智能体");
 const { enabledProfiles } = useLlmProfiles();
 const { settings } = useChatSettings();
 function createFromTemplate(preset: AgentPreset) {
@@ -158,8 +148,7 @@ const handleSaveAgent = async (
   );
   await agentStore.ensurePresetAssetsImported(agentId);
   if (page.value === "模板库") {
-    searchQuery.value = "";
-    selectedCategory.value = "";
+    clearAgentFilters();
     page.value = "我的智能体";
   }
   customMessage.success(`智能体 "${data.name}" 创建成功`);
@@ -202,175 +191,100 @@ watch(
 <template>
   <div class="agent-manager-wrapper" data-testid="agent-manager">
     <div class="agent-manager-container">
-      <!-- 头部操作区 -->
-      <div class="manager-header">
-        <div class="header-title">
-          <h2>智能体大厅</h2>
+      <header class="manager-header">
+        <div class="header-main">
           <el-segmented
             v-model="page"
-            :options="['我的智能体', '模板库']"
+            :options="[
+              {
+                label: `我的智能体 ${agentStore.agents.length}`,
+                value: '我的智能体',
+              },
+              { label: '模板库', value: '模板库' },
+            ]"
             aria-label="大厅视图"
           />
-        </div>
-        <div class="header-actions">
           <el-button
-            v-if="page === '我的智能体'"
-            type="primary"
-            :icon="Plus"
-            data-testid="agent-manager-create"
-            @click="page = '模板库'"
+            v-if="isLobby"
+            class="template-updates"
+            @click="templateTargetId = ''"
+            data-testid="agent-template-updates"
           >
-            新建智能体
+            模板更新{{ presetUpdates.size ? ` (${presetUpdates.size})` : "" }}
           </el-button>
-          <AgentTransferMenu
-            ref="transferMenu"
-            label="导入 / 导出"
-            show-arrow
-          />
-        </div>
-      </div>
-
-      <AgentTemplateLibrary
-        v-if="page === '模板库'"
-        class="template-page"
-        @select="createFromTemplate"
-        @blank="openPresetEditor(null)"
-      />
-      <!-- 搜索与过滤栏 -->
-      <div v-show="page === '我的智能体'" class="filter-bar">
-        <el-input
-          v-model="searchQuery"
-          placeholder="搜索智能体名称、描述..."
-          :prefix-icon="Search"
-          clearable
-          class="search-input"
-          data-testid="agent-manager-search"
-        />
-        <el-select
-          v-model="selectedCategory"
-          placeholder="全部分类"
-          clearable
-          class="category-select"
-        >
-          <el-option
-            v-for="cat in categories"
-            :key="cat"
-            :label="
-              AgentCategoryLabels[cat as keyof typeof AgentCategoryLabels] ||
-              cat
-            "
-            :value="cat"
-          />
-        </el-select>
-        <el-button
-          @click="templateTargetId = ''"
-          data-testid="agent-template-updates"
-        >
-          模板更新{{ presetUpdates.size ? ` (${presetUpdates.size})` : "" }}
-        </el-button>
-      </div>
-
-      <!-- 智能体网格列表 -->
-      <div v-show="page === '我的智能体'" class="agent-list">
-        <div v-if="filteredAgents.length > 0" class="agent-grid">
-          <div
-            v-for="agent in filteredAgents"
-            :key="agent.id"
-            class="agent-card"
-            data-testid="agent-manager-card"
-            :data-agent-id="agent.id"
-          >
-            <div class="card-body">
-              <div class="agent-avatar-wrapper">
-                <Avatar
-                  :src="resolveAgentAvatarPath(agent) || ''"
-                  :alt="agent.displayName || agent.name"
-                  :size="52"
-                />
-              </div>
-              <div class="agent-info">
-                <h3 class="agent-name" :title="agent.displayName || agent.name">
-                  {{ agent.displayName || agent.name }}
-                </h3>
-                <div class="agent-meta">
-                  <span
-                    v-if="agent.agentVersion?.trim()"
-                    class="agent-version"
-                    :title="`配置版本 ${agent.agentVersion.trim()}`"
-                  >
-                    版本 {{ agent.agentVersion.trim() }}
-                  </span>
-                  <el-button
-                    v-if="presetUpdates.has(agent.id)"
-                    text
-                    type="primary"
-                    size="small"
-                    @click="handleAgentAction('templates', agent)"
-                  >
-                    模板有更新
-                  </el-button>
-                  <span v-if="agent.category" class="agent-category-tag">
-                    {{ AgentCategoryLabels[agent.category] || agent.category }}
-                  </span>
-                </div>
-                <p v-if="agent.description?.trim()" class="agent-desc">
-                  {{ agent.description }}
-                </p>
-              </div>
-            </div>
-            <div class="card-footer">
-              <el-button
-                type="primary"
-                size="small"
-                :icon="MessageSquare"
-                @click="handleStartChat(agent)"
-              >
-                开聊
-              </el-button>
-              <div class="footer-right-actions">
-                <el-tooltip content="编辑" placement="top" :show-after="500">
-                  <el-button
-                    link
-                    :icon="Edit"
-                    data-testid="agent-manager-edit"
-                    aria-label="编辑"
-                    @click="handleAgentAction('edit', agent)"
-                  />
-                </el-tooltip>
-                <el-dropdown
-                  :persistent="false"
-                  trigger="click"
-                  @command="
-                    (action: AgentManagementAction) =>
-                      handleAgentAction(action, agent)
-                  "
-                >
-                  <el-button
-                    link
-                    :icon="Ellipsis"
-                    :aria-label="`${agent.displayName || agent.name}的更多操作`"
-                  />
-                  <template #dropdown>
-                    <AgentActionMenuItems
-                      :refreshing="refreshingAgentIds.has(agent.id)"
-                      :has-update="presetUpdates.has(agent.id)"
-                    />
-                  </template>
-                </el-dropdown>
-              </div>
-            </div>
+          <div class="header-actions">
+            <AgentTransferMenu
+              ref="transferMenu"
+              label="导入 / 导出"
+              show-arrow
+            />
+            <el-button
+              class="primary-action"
+              type="primary"
+              :icon="isLobby ? Plus : FilePlus2"
+              :data-testid="
+                isLobby ? 'agent-manager-create' : 'agent-create-blank'
+              "
+              :disabled="preparing"
+              @click="isLobby ? (page = '模板库') : openPresetEditor(null)"
+              >{{ isLobby ? "新建智能体" : "从空白创建" }}</el-button
+            >
           </div>
         </div>
-
-        <!-- 空状态 -->
-        <div v-else class="empty-state">
-          <el-empty description="没有找到匹配的智能体">
-            <el-button type="primary" @click="page = '模板库'">
-              立即创建一个
-            </el-button>
-          </el-empty>
+        <div :key="page" class="header-filters">
+          <el-input
+            v-model="filters.query"
+            :prefix-icon="Search"
+            :placeholder="
+              isLobby ? '搜索名称、描述或版本' : '搜索模板名称、描述或标签'
+            "
+            :aria-label="isLobby ? '搜索智能体' : '搜索模板'"
+            :data-testid="isLobby ? 'agent-manager-search' : undefined"
+            :disabled="preparing"
+            clearable
+          />
+          <el-select
+            v-model="filters.category"
+            placeholder="全部分类"
+            value-on-clear=""
+            :aria-label="isLobby ? '智能体分类' : '模板分类'"
+            :disabled="preparing"
+            clearable
+          >
+            <el-option
+              v-for="cat in categories"
+              :key="cat"
+              :value="cat"
+              :label="AgentCategoryLabels[cat] || cat"
+            />
+          </el-select>
+          <AgentLobbyOptions v-if="isLobby" @organize="lobby?.organize()" />
         </div>
-      </div>
+      </header>
+
+      <AgentTemplateLibrary
+        v-if="!isLobby"
+        ref="library"
+        v-model:query="templateFilters.query"
+        v-model:category="templateFilters.category"
+        external-toolbar
+        class="template-page"
+        @select="createFromTemplate"
+      />
+      <AgentLobby
+        v-show="isLobby"
+        ref="lobby"
+        :query="agentFilters.query"
+        :category="agentFilters.category"
+        @clear-filters="clearAgentFilters"
+        :agents="agentStore.sortedAgents"
+        :loaded="ready"
+        :updates="presetUpdates"
+        :refreshing="refreshingAgentIds"
+        @create="page = '模板库'"
+        @action="handleAgentAction"
+        @chat="handleStartChat"
+      />
 
       <!-- 编辑/新建弹窗 -->
       <EditAgentDialog
@@ -403,7 +317,8 @@ watch(
 }
 
 .agent-manager-container {
-  padding: 24px 24px 0;
+  container: manager / inline-size;
+  padding: 16px clamp(12px, 2vw, 24px) 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -411,173 +326,63 @@ watch(
 }
 
 .manager-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
+  flex: none;
+  display: grid;
   gap: 12px;
-  margin-bottom: 24px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--container-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 12px;
 }
-
-.header-title {
+.header-main {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.template-updates,
+.header-actions {
+  justify-self: end;
+}
+.header-actions {
+  grid-column: 3;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
+  gap: 8px;
 }
-
-.header-title h2 {
-  margin: 0;
-  font-size: 24px;
-  color: var(--el-text-color-primary);
+.primary-action {
+  width: 130px;
 }
-
+.header-filters {
+  display: grid;
+  align-items: center;
+  /* 两页为右侧操作预留相同列宽。 */
+  grid-template-columns: minmax(0, 420px) 132px minmax(368px, 1fr);
+  gap: 8px;
+}
+.header-filters :deep(input) {
+  text-overflow: ellipsis;
+}
 .template-page {
   flex: 1;
   padding-bottom: 18px;
 }
-
-.header-actions {
-  display: flex;
-  gap: 8px;
+@container manager (width < 760px) {
+  .header-filters {
+    grid-template-columns: minmax(0, 420px) 132px minmax(36px, 1fr);
+  }
 }
-
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.search-input {
-  max-width: 320px;
-}
-
-.category-select {
-  width: 160px;
-}
-
-.agent-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  scrollbar-color: var(--scrollbar-thumb-color) transparent;
-  padding: 2px 8px 18px 0;
-}
-
-.agent-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 12px;
-}
-
-.agent-card {
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 12px;
-  overflow: hidden;
-  transition:
-    border-color 0.2s ease,
-    background-color 0.2s ease,
-    color 0.2s ease,
-    opacity 0.2s ease;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.agent-card:hover {
-  border-color: var(--el-color-primary);
-}
-
-.card-body {
-  padding: 14px 14px 8px;
-  display: flex;
-  gap: 12px;
-}
-
-.agent-avatar-wrapper {
-  flex-shrink: 0;
-}
-
-.agent-info {
-  flex-grow: 1;
-  min-width: 0;
-}
-
-.agent-name {
-  margin: 0;
-  line-height: 22px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-  margin: 2px 0 4px;
-}
-
-.agent-version {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--el-text-color-secondary);
-}
-
-.agent-category-tag {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  font-size: 11px;
-  border-radius: 4px;
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.1)
-  );
-  color: var(--el-color-primary);
-}
-
-.agent-desc {
-  margin: 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
-  display: -webkit-box;
-  line-clamp: 2;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.card-footer {
-  padding: 6px 14px 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.footer-right-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.footer-right-actions :deep(.el-button) {
-  min-width: 24px;
-  min-height: 24px;
-}
-
-.empty-state {
-  padding: 60px 0;
+@container manager (width < 620px) {
+  .header-main {
+    grid-template-columns: auto 1fr;
+    row-gap: 12px;
+  }
+  .header-actions {
+    grid-column: 1 / -1;
+  }
+  .header-filters {
+    grid-template-columns: minmax(0, 420px) 110px minmax(36px, 1fr);
+  }
 }
 </style>

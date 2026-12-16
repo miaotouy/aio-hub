@@ -221,6 +221,26 @@ it("rejects forged file metadata, unavailable identities and bindings, and asset
     await call("chat.readAttachmentText", command({ assetIds: ["escape"] }))
   ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
 });
+it("handles a character count and its cancellation in the same worker input batch", async () => {
+  const request = command({
+    purpose: "characters",
+    modelId: "vision",
+    profileId: "profile",
+  });
+  // No await between frames: the caller can cancel before the read starts IO.
+  const pending = call("chat.readAttachmentText", request);
+  const cancel = call("chat.cancelAttachmentText", {
+    requestId: request.requestId,
+  });
+  expect(await cancel).toMatchObject({ ok: true, result: true });
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { code: "ATTACHMENT_READ_CANCELLED" },
+  });
+  // Let the worker surface any unhandled rejection before the next request.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect((await read(request)).characterCount).toBeGreaterThan(0);
+});
 it("bounds concurrent reads, cancels queued and running observers promptly, and drains physical work on shutdown", async () => {
   const releases: Array<() => void> = [];
   const entered = vi.fn();

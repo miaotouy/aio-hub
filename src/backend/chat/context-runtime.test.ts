@@ -652,6 +652,35 @@ it("previews the pending turn without older history or legacy worldbook depth wh
   expect(disabled.worldbookEntries).toBeUndefined();
 });
 
+it.each([
+  [
+    "chat.previewContext",
+    "chat.cancelContextPreview",
+    "CONTEXT_PREVIEW_CANCELED",
+  ],
+  [
+    "chat.measureInputTokens",
+    "chat.cancelTokenMeasurement",
+    "TOKEN_MEASUREMENT_CANCELLED",
+  ],
+])("handles same-batch cancellation of %s", async (method, cancel, code) => {
+  const request =
+    method === "chat.previewContext"
+      ? command()
+      : {
+          requestId: crypto.randomUUID(),
+          agent: { id: "agent" },
+          text: "Draft",
+          assetIds: [],
+        };
+  const pending = call(method, request);
+  expect(await call(cancel, { requestId: request.requestId })).toMatchObject({
+    ok: true,
+    result: true,
+  });
+  expect(await pending).toMatchObject({ ok: false, error: { code } });
+});
+
 it("cancels blocked asset metadata without waiting for the host, while retaining its request until host work drains", async () => {
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => {

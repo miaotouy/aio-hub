@@ -13,7 +13,7 @@ import { ChatContextError } from "./context-command";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createModuleLogger } from "../logging";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { waitForOwnerTask } from "../../utils/waitForOwnerOperation";
 import { textCharacterCount } from "../../shared/chat/virtual-attachments";
 const logger = createModuleLogger("backend/chat/attachment-text");
 function invalid(): never {
@@ -133,9 +133,7 @@ export class ChatAttachmentTextRuntime {
         this.active.delete(command.requestId);
       });
     this.active.set(command.requestId, { abort, owner });
-    return ownerSignal
-      ? owner
-      : waitForOwnerOperation(() => owner, abort.signal);
+    return ownerSignal ? owner : waitForOwnerTask(owner, abort.signal);
   }
   cancel(value: unknown): boolean {
     if (

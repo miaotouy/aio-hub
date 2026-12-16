@@ -22,7 +22,10 @@ import { resolveChatToolPlan } from "./execution/tool-plan";
 import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import {
+  waitForOwnerOperation,
+  waitForOwnerTask,
+} from "../../utils/waitForOwnerOperation";
 /** One execution owner for previews; transient input never becomes saved chat state. */
 export class ChatContextRuntime {
   private active = new Map<
@@ -86,9 +89,7 @@ export class ChatContextRuntime {
         this.active.delete(command.requestId);
       });
     this.active.set(command.requestId, { abort, result });
-    return ownerSignal
-      ? result
-      : waitForOwnerOperation(() => result, abort.signal);
+    return ownerSignal ? result : waitForOwnerTask(result, abort.signal);
   }
   cancel(value: unknown): boolean {
     if (

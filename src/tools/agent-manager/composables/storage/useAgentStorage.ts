@@ -45,7 +45,22 @@ export function useAgentStorage() {
       };
       pendingWrites.set(agent.id, pending);
     }
-    const receipt = await backendAgentsClient.save(pending.command);
+    // The worker can exit after committing but before replying. Replay only the
+    // original command so the repository can return its receipt or reject a stale draft.
+    const { command } = pending;
+    const receipt = await backendAgentsClient
+      .save(command)
+      .catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "RUNTIME_TRANSPORT_FAILED" &&
+          "retryable" in error &&
+          error.retryable === true
+        )
+          return backendAgentsClient.save(command);
+        throw error;
+      });
     if (pendingWrites.get(agent.id) === pending) pendingWrites.delete(agent.id);
     agent.repositoryRevision = receipt.revision;
     return receipt;

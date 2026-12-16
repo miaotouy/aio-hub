@@ -21,7 +21,7 @@ import { ChatContextError, contextRequestId } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { waitForOwnerTask } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/tokens");
 /** Measurements own snapshots/cancellation; explicit metadata commands persist accepted counts. */
 export class ChatTokenRuntime {
@@ -98,7 +98,7 @@ export class ChatTokenRuntime {
         this.active.delete(requestId);
       });
     this.active.set(requestId, { abort, result });
-    return waitForOwnerOperation(() => result, abort.signal);
+    return waitForOwnerTask(result, abort.signal);
   }
   cancel(value: unknown) {
     if (

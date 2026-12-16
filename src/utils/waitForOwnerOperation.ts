@@ -11,7 +11,14 @@ export function waitForOwnerOperation<T>(
     signal?.throwIfAborted();
     return operation();
   });
-  if (!signal) return task;
+  return signal ? waitForOwnerTask(task, signal) : task;
+}
+
+/** Already-started work needs rejection handlers even if cancellation arrives in this turn. */
+export function waitForOwnerTask<T>(
+  task: Promise<T>,
+  signal: AbortSignal
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const cleanup = () => signal.removeEventListener("abort", abort);
     const abort = () => {

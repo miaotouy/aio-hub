@@ -35,9 +35,10 @@ import {
   captureSummaryMaterial,
   markSummaryTail,
 } from "./execution/summary-material";
-import type {
-  SummaryAssemblyInput,
-  SummaryAssemblyResult,
+import {
+  requireSummaryTarget,
+  type SummaryAssemblyInput,
+  type SummaryAssemblyResult,
 } from "./execution/compression-summary";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import { chatMediaTokenOptions } from "./media-input";
@@ -277,16 +278,10 @@ export class ChatPipelineRuntime {
             parameters: SummaryAssemblyInput["parameters"],
             requestSignal: AbortSignal
           ) => {
-            const target = profiles.find(
-              (entry) => entry.id === binding.profileId
+            const { profile: target, model } = requireSummaryTarget(
+              profiles.find((entry) => entry.id === binding.profileId),
+              binding
             );
-            const model = target?.models.find(
-              (entry) => entry.id === binding.modelId
-            );
-            if (!model || target?.enabled === false)
-              throw new ContextDependencyError(
-                "摘要使用的渠道或模型已变化，请重新选择"
-              );
             const resources = await this.resources.createScope({
               models: [model],
               signal: requestSignal,
@@ -323,13 +318,10 @@ export class ChatPipelineRuntime {
               signal: input.signal,
             });
             try {
-              const model = summary.profile.models.find(
-                (model) => model.id === input.binding.modelId
+              const { model } = requireSummaryTarget(
+                summary.profile,
+                input.binding
               );
-              if (!model || summary.profile.enabled === false)
-                throw new ContextDependencyError(
-                  "摘要使用的渠道或模型已变化，请重新选择"
-                );
               const agentConfig = {
                 ...macros!.agent,
                 profileId: summary.profile.id,

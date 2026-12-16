@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import {
   buildCompressionSummaryRequest,
+  SummaryBindingError,
   type SummaryAssemblyResult,
 } from "./compression-summary";
 import { captureSummaryMaterial, markSummaryTail } from "./summary-material";
@@ -446,3 +447,25 @@ it("keeps historical retrieval evidence while removing retrieval directives from
     "Evidence [[Task日记本]]",
   ]);
 });
+
+it.each(["missing", "disabled"])(
+  "rejects a %s summary channel before replaying history, even if the chat model has the same ID",
+  async (reason) => {
+    const { input, rebuild, count } = fixture();
+    input.config.summaryModel = { profileId: "summary", modelId: "main" };
+    if (reason === "missing") input.pipeline.profiles = [];
+    else
+      Object.assign(input.pipeline.profiles[0], {
+        name: "Offline",
+        enabled: false,
+        models: [{ id: "main" }],
+      });
+    const request = buildCompressionSummaryRequest(input);
+    await expect(request).rejects.toBeInstanceOf(SummaryBindingError);
+    await expect(request).rejects.toThrow(
+      reason === "missing" ? "main" : "Offline"
+    );
+    expect(rebuild).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+  }
+);

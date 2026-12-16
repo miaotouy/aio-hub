@@ -34,13 +34,22 @@ const statusLabel = computed(() =>
         <span>上下文压缩</span>
         <span class="task-count">{{ task.messageCount }} 条消息</span>
       </button>
-      <span class="task-status" role="status">
+      <span
+        class="task-status"
+        :class="{ failed: task.status === 'failed' }"
+        role="status"
+      >
         <LoaderCircle
           v-if="task.status === 'running'"
           :size="12"
           class="spinner"
         />
         {{ statusLabel }}
+        <span
+          v-if="task.status === 'failed' && task.error && !expanded"
+          class="failure-preview"
+          >{{ task.error }}</span
+        >
       </span>
       <button
         v-if="task.status === 'running' && !readonly"
@@ -88,6 +97,22 @@ const statusLabel = computed(() =>
 .task-header {
   flex-wrap: wrap;
 }
+.task-status.failed {
+  min-width: 0;
+  flex: 1 1 16em;
+  color: var(--danger-color);
+  white-space: nowrap;
+}
+.failure-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.5;
+  color: var(--text-color);
+}
 .task-toggle,
 .task-cancel {
   border: 0;
@@ -116,6 +141,7 @@ const statusLabel = computed(() =>
   color: var(--danger-color);
 }
 .task-detail {
+  overflow-wrap: anywhere;
   margin: 8px 0 0;
   line-height: 1.6;
 }

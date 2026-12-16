@@ -77,7 +77,10 @@ function fixture(
       attachments: PipelineAttachment[] = []
     ) => ({ count: text.length + attachments.length * 8500 })
   );
+  const update = vi.fn();
+  const registerBackground = vi.fn(() => ({ update, release: vi.fn() }));
   const options = {
+    registerBackground,
     owner: {
       session,
       snapshot: { binding: { modelId: "model", profileId: "profile" } },
@@ -94,6 +97,9 @@ function fixture(
         },
       },
       profile: {
+        id: "profile",
+        name: "Local",
+        type: "openai",
         models: [
           {
             id: "model",
@@ -152,6 +158,8 @@ function fixture(
     logs: [],
   } as unknown as PipelineContext;
   return {
+    registerBackground,
+    update,
     runtime,
     params,
     context,
@@ -628,4 +636,48 @@ it("waits for enough input growth before retrying a count-triggered summary that
   await check(state.context, { tokens: 2000, limit: 10000 });
   await vi.waitFor(() => expect(state.sendSummary).toHaveBeenCalledTimes(2));
   state.runtime.cancel();
+});
+
+it("reports an invalid summary binding once across tool rounds and stops at capacity", async () => {
+  const state = fixture({
+    summaryModel: { profileId: "profile", modelId: "removed-model" },
+  });
+  const check = state.runtime.beforeLimit(state.params);
+  await check(state.context, { tokens: 8500, limit: 10000 });
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "failed",
+        error: expect.stringContaining("removed-model"),
+      })
+    )
+  );
+  const failure = state.update.mock.calls[0][0].error;
+  expect(failure).toContain("Local");
+  state.session.nodes.result.content = textMessageParts("Updated tool result");
+  await check(state.context, { tokens: 9000, limit: 10000 });
+  await expect(
+    check(state.context, { tokens: 10000, limit: 10000 })
+  ).rejects.toThrow(failure);
+  expect(state.registerBackground).toHaveBeenCalledOnce();
+  expect(state.sendSummary).not.toHaveBeenCalled();
+  expect(state.persist).not.toHaveBeenCalled();
+});
+
+it("can retry a transient summary failure when the next tool result changes history", async () => {
+  const state = fixture();
+  state.sendSummary.mockRejectedValueOnce(new Error("temporary timeout"));
+  const check = state.runtime.beforeLimit(state.params);
+  await check(state.context, { tokens: 8500, limit: 10000 });
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", error: "temporary timeout" })
+    )
+  );
+  state.session.nodes.result.content = textMessageParts("Updated tool result");
+  await check(state.context, { tokens: 9000, limit: 10000 });
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith({ phase: "ready" })
+  );
+  expect(state.sendSummary).toHaveBeenCalledTimes(2);
 });

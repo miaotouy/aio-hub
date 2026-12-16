@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { limitOutputTokens, projectMessageText } from "@aiohub/llm-core";
+import type { LlmProfile } from "../../../types/llm-profiles";
 import type { ChatPipelineScope } from "../pipeline-runtime";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
@@ -40,6 +41,31 @@ import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-ha
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 
 export type SummaryBinding = { profileId: string; modelId: string };
+
+/** A changed history cannot repair a missing model in the generation's channel snapshot. */
+export class SummaryBindingError extends ContextDependencyError {}
+
+export function requireSummaryTarget(
+  profile: LlmProfile | undefined,
+  binding: SummaryBinding
+) {
+  const action = "请在「上下文压缩 → 摘要模型」中重新选择。";
+  if (!profile || profile.id !== binding.profileId)
+    throw new SummaryBindingError(
+      `摘要模型「${binding.modelId}」所在的渠道已不存在。${action}`
+    );
+  if (profile.enabled === false)
+    throw new SummaryBindingError(
+      `摘要模型「${binding.modelId}」所在的渠道「${profile.name}」已停用。请启用该渠道，或在「上下文压缩 → 摘要模型」中重新选择。`
+    );
+  const model = profile.models.find((entry) => entry.id === binding.modelId);
+  if (!model)
+    throw new SummaryBindingError(
+      `摘要模型「${binding.modelId}」已不在渠道「${profile.name}」中。${action}`
+    );
+  return { profile, model };
+}
+
 export interface SummaryAssemblyInput {
   binding: SummaryBinding;
   selected: ChatMessageNode[];
@@ -128,14 +154,16 @@ export async function buildCompressionSummaryRequest(
   const { pipeline, signal } = input;
   const config = stripDefaultContextCompressionPrompts(input.config)!;
   const binding = config.summaryModel ?? input.binding;
-  const profile =
-    pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
-    pipeline.profile;
-  const model = profile.models.find((model) => model.id === binding.modelId);
+  const { profile, model } = requireSummaryTarget(
+    pipeline.profile.id === binding.profileId
+      ? pipeline.profile
+      : pipeline.profiles.find((entry) => entry.id === binding.profileId),
+    binding
+  );
   const summaryMaxTokens = limitOutputTokens(
     config.summaryMaxTokens ??
       DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens!,
-    model?.tokenLimits?.output
+    model.tokenLimits?.output
   )!;
   const key = input.previousSummary ? "continueSummaryPrompt" : "summaryPrompt";
   const template = config[key]?.trim()
@@ -253,14 +281,9 @@ export async function buildCompressionSummaryRequest(
       : preparedChatMessages({
           messages: assembled!.messages,
         } as PipelineContext);
-    const targetProfile =
-      pipeline.profiles?.find((profile) => profile.id === binding.profileId) ??
-      pipeline.profile;
     if (
       assembled?.isVcpTextChannel ||
-      (targetProfile.id &&
-        resolveChannelToolHandling(targetProfile, pipeline.vcpWsUrl)
-          .isVcpTextChannel)
+      resolveChannelToolHandling(profile, pipeline.vcpWsUrl).isVcpTextChannel
     ) {
       const marker = "[[VCPToolUse=Forbidden]]";
       const first = messages[0];
@@ -326,11 +349,11 @@ export async function buildCompressionSummaryRequest(
     assembled?: SummaryAssemblyResult
   ) => {
     const limit = resolveChatInputBudget(
-      model?.tokenLimits?.contextLength,
+      model.tokenLimits?.contextLength,
       input.parameters?.contextManagement?.maxContextTokens
     );
     const fitOutput = (inputTokens: number) => {
-      const contextLength = model?.tokenLimits?.contextLength;
+      const contextLength = model.tokenLimits?.contextLength;
       const remaining =
         contextLength && contextLength > 0
           ? contextLength - inputTokens
@@ -350,14 +373,7 @@ export async function buildCompressionSummaryRequest(
       return true;
     };
     const preparedMessages =
-      prepareResultContract(
-        request,
-        profile,
-        model ?? {
-          id: binding.modelId,
-          name: binding.modelId,
-        }
-      ).request.messages ?? [];
+      prepareResultContract(request, profile, model).request.messages ?? [];
     const submissionMessages = preparedMessages.slice(
       request.messages?.length ?? 0
     );

@@ -29,6 +29,7 @@ import { chatMediaTokenOptions } from "./media-input";
 import {
   buildCompressionSummaryRequest,
   completeSummary,
+  SummaryBindingError,
 } from "./execution/compression-summary";
 import { compressionSourceVersion } from "./execution/summary-material";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
@@ -79,6 +80,7 @@ export function createAgentCompactionRuntime({
     view?: ReturnType<NonNullable<typeof registerBackground>>;
   };
   let candidate: Candidate | undefined;
+  let bindingFailure: SummaryBindingError | undefined;
   let lastAttempt = "";
   let retryAtTokens = 0;
   let managed = false;
@@ -377,7 +379,7 @@ export function createAgentCompactionRuntime({
     context: PipelineContext,
     inputTokens: number
   ) => {
-    if (candidate) return;
+    if (candidate || bindingFailure) return;
     const selected = structuredClone(selectedHistory(params));
     const through = selected[selected.length - 1]?.id;
     if (!through) return;
@@ -421,7 +423,11 @@ export function createAgentCompactionRuntime({
         pending.summary = completeSummary(response);
         pending.view?.update({ phase: "ready" });
       } catch (error) {
-        if (candidate === pending) candidate = undefined;
+        if (candidate === pending) {
+          candidate = undefined;
+          if (!combined.aborted && error instanceof SummaryBindingError)
+            bindingFailure = error;
+        }
         pending.view?.update({
           status: combined.aborted ? "cancelled" : "failed",
           result: {
@@ -519,6 +525,7 @@ export function createAgentCompactionRuntime({
             latestBoundary === pending.through
           );
       }
+      if (bindingFailure) throw bindingFailure;
       if (params.automaticCompactionAttempted)
         throw new ContextDependencyError(
           "整理后上下文仍接近容量上限，请进一步压缩历史或缩小输入后继续。"

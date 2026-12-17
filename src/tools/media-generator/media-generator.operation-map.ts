@@ -116,9 +116,30 @@ const workflowApps = group(
       }
     ),
     action(
+      "workflows.editor-image",
+      "从资产库给编辑器选图",
+      "在 ComfyUI 连接列表打开编辑器并启用 AIO 工具栏。选中一个加载图像（LoadImage）节点，点「从资产库选图」，在主窗口选择一张图片。",
+      "图片上传到当前编辑器连接并填入原节点。需要生成时，在画布中手动运行。",
+      {
+        confirmation:
+          "局域网和远程连接需核对图片、编辑器及上传地址，再点「确认上传 1 张图片」。",
+        sources: ["src/tools/comfyui/ComfyEditorImageDialog.vue"],
+      }
+    ),
+    action(
+      "workflows.editor-outputs",
+      "收录编辑器生成的图片",
+      "先在 ComfyUI 连接列表启用 AIO 工具栏，再回到编辑器运行画布。点「收录输出」，在主窗口选择本页提交的任务。",
+      "收录后点「查看画廊」，可按 ComfyUI 来源筛选。任务还在运行时，等完成后点「刷新」。",
+      {
+        confirmation: "核对服务地址、图片数量和文件名，点「收录到画廊」。",
+        sources: ["src/tools/comfyui/ComfyEditorOutputsDialog.vue"],
+      }
+    ),
+    action(
       "workflows.publish",
       "从编辑器发布应用或给旧应用关联画布",
-      "在 ComfyUI 连接列表打开编辑器，画布就绪后点同一连接的「启用发布」。回到编辑器点「发布到 AIO」。",
+      "在 ComfyUI 连接列表打开编辑器，画布就绪后点同一连接的「启用 AIO 工具栏」。回到编辑器点「发布到 AIO」。",
       "新应用保存可编辑的画布和执行图。执行图与缺少画布的应用一致时，可改选「关联画布」。在「我的应用」中选中已保存画布的应用即可导出画布 JSON。",
       {
         confirmation:
@@ -157,8 +178,21 @@ const tasks = group(
     action(
       "tasks.find",
       "查找生成任务",
-      "按提示词或模型搜索，也可用任务类型、任务状态筛选。",
-      "查看工作台和 Agent 的任务记录，定位排队、生成中、已完成或失败的请求。"
+      "按提示词、模型、工作流名称、连接名称或地址搜索，也可按来源、类型和状态筛选。",
+      "查看工作台、Agent、工作流应用和编辑器收录记录。"
+    ),
+    action(
+      "tasks.workflow-results",
+      "停止等待或重取工作流结果",
+      "在工作流应用卡片点「停止等待」。已停止、回收失败或待核对时，点「重取结果」。",
+      "停止等待后，服务端可能仍在运行。重取沿用原任务号，从提交时的地址读取结果。",
+      {
+        condition: "重取需要原服务返回的任务号。",
+        sources: [
+          `${components}/MediaTaskCard.vue`,
+          `${composables}/useComfyTasks.ts`,
+        ],
+      }
     ),
     action(
       "tasks.error",
@@ -213,8 +247,8 @@ const tasks = group(
     action(
       "tasks.cleanup",
       "删除单条任务或清空已结束任务",
-      "在任务卡片点「删除」，或在列表工具栏点「清空已结束任务」。",
-      "清空操作移除全列表中已完成、失败和已取消的任务。工作台任务若对应当前会话的一条消息，该消息及其后续分支也会被移除。已入库的成品仍可在画廊中查看。",
+      "在卡片点「删除」或「从列表移除」，也可在工具栏点「清空已结束任务」。",
+      "清空操作移除全列表中已完成、失败和已取消的任务。Agent 和工作流的后台记录会保留。工作台任务若对应当前会话的一条消息，该消息及其后续分支也会被移除。已入库的成品仍可在画廊中查看。",
       {
         persistence: "点击后直接执行。",
         sources: [

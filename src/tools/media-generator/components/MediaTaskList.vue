@@ -31,6 +31,7 @@ import { save } from "@/platform/native/dialog";
 import { copyFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { Search, Trash2 as TrashIcon, Grid, List } from "lucide-vue-next";
+import type { ComfyRun } from "@/shared/runtime/comfyui";
 import type { MediaTask, MediaTaskStatus, MediaTaskType } from "../types";
 import type { Asset } from "@/types/asset-management";
 import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
@@ -39,18 +40,18 @@ import MediaTaskCard from "./MediaTaskCard.vue";
 
 const store = useMediaGenStore();
 const restoreInput = useMediaGenRestoreInput();
-const { agentTasks, allTasks } = useMediaTaskOverview(() => store.allTasks);
+const { agentTasks, workflows, allTasks } = useMediaTaskOverview(
+  () => store.allTasks
+);
 const { abortTask } = useMediaGenerationManager();
 const { addImage: addReferenceImage } = useMediaGenReferenceInput();
 const logger = createModuleLogger("media-generator/task-list");
 const errorHandler = createModuleErrorHandler("media-generator/task-list");
 const { getAssetBasePath, getAssetUrl } = useAssetManager();
 
-// 资产 URL 映射缓存 (供复制和打开使用)
-const assetUrls = ref<Record<string, string>>({});
-
 // 搜索和筛选状态
 const searchQuery = ref("");
+const source = ref<"all" | "workbench" | "agent" | "app" | "editor">("all");
 const filterType = ref<MediaTaskType | "all">("all");
 const filterStatus = ref<MediaTaskStatus | "all">("all");
 const viewMode = ref<"grid" | "list">("grid");
@@ -69,13 +70,33 @@ const stats = computed(() => ({
 const filteredTasks = computed(() => {
   let list = [...allTasks.value];
 
+  if (source.value !== "all") {
+    list = list.filter((task) => {
+      const run = task.comfy?.run;
+      const kind = task.comfy
+        ? run && "editorAssetIds" in run
+          ? "editor"
+          : "app"
+        : task.backendTaskId
+          ? "agent"
+          : "workbench";
+      return source.value === kind;
+    });
+  }
   // 搜索过滤
   if (searchQuery.value) {
     const q = searchQuery.value.toLowerCase();
     list = list.filter(
       (t) =>
         t.input.prompt.toLowerCase().includes(q) ||
-        t.input.modelId.toLowerCase().includes(q)
+        t.input.modelId.toLowerCase().includes(q) ||
+        (t.comfy &&
+          [
+            "ComfyUI",
+            t.comfy.run?.appName,
+            t.comfy.run?.target.name,
+            t.comfy.run?.target.apiBaseUrl,
+          ].some((value) => value?.toLowerCase().includes(q)))
     );
   }
 
@@ -199,8 +220,8 @@ onBeforeUnmount(() => {
 
 const handleRemoveTask = async (taskId: string) => {
   try {
-    if (allTasks.value.find((task) => task.id === taskId)?.backendTaskId)
-      await agentTasks.remove([taskId]);
+    const task = allTasks.value.find((task) => task.id === taskId);
+    if (task?.comfy || task?.backendTaskId) await agentTasks.remove([taskId]);
     else store.removeTask(taskId);
   } catch (cause) {
     errorHandler.handle(cause, { userMessage: "任务移除失败，请重试" });
@@ -209,13 +230,27 @@ const handleRemoveTask = async (taskId: string) => {
 
 const handleCancelTask = async (taskId: string) => {
   try {
-    if (allTasks.value.find((task) => task.id === taskId)?.backendTaskId)
-      await agentTasks.cancel(taskId);
+    const task = allTasks.value.find((task) => task.id === taskId);
+    if (task?.comfy) {
+      if (task.backendTaskId) await workflows.stop(task.backendTaskId);
+    } else if (task?.backendTaskId) await agentTasks.cancel(taskId);
     else abortTask(taskId);
   } catch (cause) {
     errorHandler.handle(cause, { userMessage: "任务取消失败，请重试" });
   }
 };
+
+async function refetch(run: ComfyRun) {
+  try {
+    await workflows.refetch(run);
+  } catch (cause) {
+    if ((cause as { code?: string })?.code === "TASK_CANCELLED") return;
+    errorHandler.handle(cause, {
+      userMessage:
+        cause instanceof Error ? cause.message : "重取失败，请检查原运行位置",
+    });
+  }
+}
 
 const handleAddResultAsReference = (asset: Asset) => {
   const result = addReferenceImage(asset);
@@ -235,12 +270,12 @@ const clearFinishedTasks = async () => {
     ["completed", "error", "cancelled"].includes(task.status)
   );
   try {
-    const agentIds = finished
-      .filter((task) => task.backendTaskId)
+    const receiptIds = finished
+      .filter((task) => task.comfy || task.backendTaskId)
       .map((task) => task.id);
-    if (agentIds.length) await agentTasks.remove(agentIds);
+    if (receiptIds.length) await agentTasks.remove(receiptIds);
     finished
-      .filter((task) => !task.backendTaskId)
+      .filter((task) => !task.comfy && !task.backendTaskId)
       .forEach((task) => store.removeTask(task.id));
   } catch (cause) {
     errorHandler.handle(cause, { userMessage: "任务清理失败，请重试" });
@@ -253,19 +288,7 @@ const handleRetryTask = (task: MediaTask) => {
   logger.info("已恢复任务参数，准备重试", { taskId: task.id });
 };
 
-const getOrUpdateAssetUrl = async (task: MediaTask) => {
-  if (assetUrls.value[task.id]) return assetUrls.value[task.id];
-  const asset = task.resultAssets?.[0] || task.resultAsset;
-  if (asset) {
-    const url = await getAssetUrl(asset);
-    assetUrls.value[task.id] = url;
-    return url;
-  }
-  return "";
-};
-
-const handleDownloadTask = async (task: MediaTask) => {
-  const asset = task.resultAssets?.[0] || task.resultAsset;
+const handleDownloadTask = async (task: MediaTask, asset?: Asset) => {
   if (!asset) return;
 
   try {
@@ -309,8 +332,7 @@ const handleCopyPrompt = async (prompt: string) => {
   }
 };
 
-const handleCopyResult = async (task: MediaTask) => {
-  const asset = task.resultAssets?.[0] || task.resultAsset;
+const handleCopyResult = async (task: MediaTask, asset?: Asset) => {
   if (!asset) return;
 
   try {
@@ -319,7 +341,7 @@ const handleCopyResult = async (task: MediaTask) => {
       await writeImage(await join(basePath, asset.path));
       customMessage.success("图片已复制到剪贴板");
     } else {
-      const url = await getOrUpdateAssetUrl(task);
+      const url = await getAssetUrl(asset);
       if (!url) return;
       await writeClipboardText(url);
       customMessage.success(
@@ -364,11 +386,18 @@ const handleCopyResult = async (task: MediaTask) => {
       <div class="toolbar-left">
         <el-input
           v-model="searchQuery"
-          placeholder="搜索提示词、模型..."
+          placeholder="搜索提示词、模型或工作流"
           clearable
           :prefix-icon="Search"
           class="search-input"
         />
+        <el-select v-model="source" aria-label="任务来源" class="filter-select">
+          <el-option label="全部来源" value="all" />
+          <el-option label="工作台" value="workbench" />
+          <el-option label="Agent" value="agent" />
+          <el-option label="工作流应用" value="app" />
+          <el-option label="编辑器收录" value="editor" />
+        </el-select>
         <el-select
           v-model="filterType"
           placeholder="任务类型"
@@ -390,6 +419,8 @@ const handleCopyResult = async (task: MediaTask) => {
           <el-option label="已完成" value="completed" />
           <el-option label="失败" value="error" />
           <el-option label="排队中" value="pending" />
+          <el-option label="已取消或停止" value="cancelled" />
+          <el-option label="待核对" value="unconfirmed" />
         </el-select>
       </div>
       <div class="toolbar-right">
@@ -423,6 +454,18 @@ const handleCopyResult = async (task: MediaTask) => {
       >
     </el-alert>
 
+    <el-alert
+      v-if="workflows.error.value"
+      type="error"
+      :closable="false"
+      show-icon
+    >
+      <template #title>工作流任务加载失败</template>
+      <el-button link type="primary" @click="workflows.refresh()"
+        >重试</el-button
+      >
+    </el-alert>
+
     <div v-if="allTasks.length === 0" class="empty-state">
       <el-empty description="暂无生成任务，开始你的创作吧" />
     </div>
@@ -445,10 +488,14 @@ const handleCopyResult = async (task: MediaTask) => {
         >
           <MediaTaskCard
             :task="item.data"
+            :retrying="
+              workflows.retrying.value.has(item.data.comfy?.run?.runId ?? '')
+            "
             layout="list"
             :list-layout="listLayout"
             @remove="handleRemoveTask"
             @cancel="handleCancelTask"
+            @refetch="refetch"
             @retry="handleRetryTask"
             @download="handleDownloadTask"
             @copy-prompt="handleCopyPrompt"
@@ -465,8 +512,12 @@ const handleCopyResult = async (task: MediaTask) => {
           <div v-for="task in row.data" :key="task.id" class="task-col">
             <MediaTaskCard
               :task="task"
+              :retrying="
+                workflows.retrying.value.has(task.comfy?.run?.runId ?? '')
+              "
               @remove="handleRemoveTask"
               @cancel="handleCancelTask"
+              @refetch="refetch"
               @retry="handleRetryTask"
               @download="handleDownloadTask"
               @copy-prompt="handleCopyPrompt"
@@ -573,7 +624,7 @@ const handleCopyResult = async (task: MediaTask) => {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: 1 1 420px;
+  flex: 1 1 570px;
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -663,7 +714,7 @@ const handleCopyResult = async (task: MediaTask) => {
 
   .toolbar-left {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
   }
 

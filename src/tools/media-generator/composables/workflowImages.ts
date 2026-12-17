@@ -6,7 +6,7 @@ import { usePageActivity } from "@/composables/usePageActivity";
 import type { Asset } from "@/types/asset-management";
 import definition from "../media-generator.definition";
 
-type TransferTab = "workflows" | "workbench";
+type TransferTab = "workflows" | "workbench" | "gallery";
 const requestedTab = shallowRef<TransferTab>();
 
 async function openMediaTab(router: Router, tab: TransferTab) {
@@ -18,6 +18,10 @@ async function openMediaTab(router: Router, tab: TransferTab) {
     }
   }
   requestedTab.value = tab;
+}
+
+export function openMediaGallery(router: Router): Promise<void> {
+  return openMediaTab(router, "gallery");
 }
 
 export function openWorkflowApps(router: Router): Promise<void> {

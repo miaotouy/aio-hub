@@ -1268,9 +1268,16 @@ async function command(
         url: str(args.url),
         name: str(args.name),
       });
+    case "comfy_editor_image":
+      return comfyEditorWindows.editorImage(contents, {
+        connectionId: str(args.connectionId),
+        editorUrl: str(args.editorUrl),
+        requestId: str(args.requestId),
+      }, args.filename == null ? null : str(args.filename));
     case "enable_comfy_publish":
       if (hostShutdown.started) throw new Error("正在关闭编辑器，请稍后再试");
       return comfyEditorWindows.enablePublish(contents, {
+        apiBaseUrl: str(args.apiBaseUrl),
         connectionId: str(args.connectionId),
         url: str(args.url),
       });

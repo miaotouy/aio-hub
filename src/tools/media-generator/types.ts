@@ -14,6 +14,7 @@
 
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { TranslationConfig } from "@/shared/chat/types/settings";
+import type { ComfyRun } from "@/shared/runtime/comfyui";
 import type { Asset } from "@/types/asset-management";
 import type { InputPanelRepeatClickAction } from "@/composables/useInputPanel";
 
@@ -58,7 +59,12 @@ export function mediaTaskTypeToAssetType(
  * 媒体生成任务状态
  */
 export type MediaTaskStatus =
-  "pending" | "processing" | "completed" | "error" | "cancelled";
+  | "pending"
+  | "processing"
+  | "completed"
+  | "error"
+  | "cancelled"
+  | "unconfirmed";
 /**
  * 媒体生成消息
  * 继承自聊天消息节点，增强媒体生成相关的元数据
@@ -89,7 +95,9 @@ export interface MediaMessage extends ChatMessageNode {
 export interface MediaTask {
   /** 任务唯一ID (通常与关联的 assistant 消息 ID 一致) */
   id: string;
-  /** Task observed from the backend Agent runtime. */
+  /** Only the overview projects workflow records; never stored in the workbench pool. */
+  comfy?: { run?: ComfyRun; resultCleared: boolean };
+  /** Backend task to observe or stop, distinct from a workflow run ID. */
   backendTaskId?: string;
   /** Complete generation metadata is available for restoring the composer. */
   inputComplete?: boolean;

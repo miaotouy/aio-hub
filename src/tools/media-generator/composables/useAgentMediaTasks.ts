@@ -15,6 +15,7 @@ import type {
   ToolTaskHistoryCursor,
   ToolTaskSnapshot,
 } from "@/shared/runtime/tools";
+import { useComfyTasks } from "./useComfyTasks";
 import type { MediaTask, MediaTaskType } from "../types";
 
 // Removing a row retains the backend receipt and the generated assets.
@@ -206,7 +207,7 @@ function createAgentMediaTasks() {
     disposed = true;
     clearTimeout(timer);
   }
-  return { tasks, error, refresh, remove, cancel, start, stop };
+  return { tasks, error, refresh, remove, cancel, start, stop, hidden };
 }
 
 // The workbench quick view and the task tab share one live projection.
@@ -230,13 +231,17 @@ export function useAgentMediaTasks() {
 /** 任务页和未打开任务页时的运行角标共用同一合并规则。 */
 export function useMediaTaskOverview(localTasks: () => MediaTask[]) {
   const agentTasks = useAgentMediaTasks();
+  const workflows = useComfyTasks();
   const allTasks = computed(() => [
     ...new Map(
-      [...localTasks(), ...agentTasks.tasks.value].map((task) => [
-        task.id,
-        task,
-      ])
+      [
+        ...localTasks(),
+        ...agentTasks.tasks.value,
+        ...workflows.tasks.value.filter(
+          (task) => !agentTasks.hidden.value.includes(task.id)
+        ),
+      ].map((task) => [task.id, task])
     ).values(),
   ]);
-  return { agentTasks, allTasks };
+  return { agentTasks, workflows, allTasks };
 }

@@ -9,7 +9,13 @@ import type { ToolTaskObserver } from "@/shared/runtime/tool-client";
 export const publishedApp = shallowRef<ComfyApp>();
 
 type Query =
-  "connections" | "library" | "recent" | "runs" | "previewPublish" | "workflow";
+  | "connections"
+  | "library"
+  | "recent"
+  | "runs"
+  | "previewEditorOutputs"
+  | "previewPublish"
+  | "workflow";
 
 export function query<M extends Query>(method: M, args: ComfyMethods[M][0]) {
   return tools.query<ComfyMethods[M][1]>("comfyui", method, args);

@@ -17,6 +17,7 @@ import {
   fail,
   resolveApp,
   type HistoryEntry,
+  type OutputImage,
   type Snapshot,
   type StoredRun,
 } from "./app";
@@ -180,7 +181,7 @@ export class ComfyClient {
       outputs,
     };
   }
-  private async upload(assetId: string, readImage: ComfyPorts["readImage"]) {
+  async upload(assetId: string, readImage: ComfyPorts["readImage"]) {
     const image = await readImage(assetId, this.signal);
     if (!image?.b64 || !image.mimeType) fail("输入图片无法读取，请重新选择");
     const form = new FormData();
@@ -210,22 +211,25 @@ export class ComfyClient {
     app: Snapshot,
     values: unknown,
     ports: ComfyPorts,
-    context: ToolCallContext
+    context: ToolCallContext,
+    runId?: string
   ) {
+    const receipt = runId ? { runId } : undefined;
+    context.reportProgress("检查工作流输入", undefined, receipt);
     const graph = bindValues(app, values);
     await preflight(app, graph, this.target, (type) =>
       this.json(`/object_info/${encodeURIComponent(type)}`)
     );
     for (const [i, field] of app.inputs.entries()) {
       if (field.kind !== "image") continue;
-      context.reportProgress("上传参考图");
+      context.reportProgress("上传参考图", undefined, receipt);
       const { id, key } = app.targets[i];
       graph[id].inputs[key] = await this.upload(
         String(graph[id].inputs[key]),
         ports.readImage
       );
     }
-    context.reportProgress("提交到 ComfyUI");
+    context.reportProgress("提交到 ComfyUI", undefined, receipt);
     const { prompt_id: id } = await this.json<{ prompt_id: string }>(
       "/prompt",
       JSON.stringify({ prompt: graph })
@@ -233,6 +237,37 @@ export class ComfyClient {
     if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id))
       fail(uncertainSubmission);
     return id;
+  }
+  async editorOutputs(promptId: string, clientId: string) {
+    const entry = await this.history(promptId);
+    if (!entry)
+      fail("还没有这次运行的记录，请在任务完成后刷新，或检查服务端历史");
+    if (
+      entry.prompt?.[1] !== promptId ||
+      !clientId ||
+      entry.prompt[3]?.client_id !== clientId
+    )
+      fail("无法确认任务来自当前编辑器，请核对编辑器与 API 是否指向同一服务");
+    if (entry.status?.status_str !== "success")
+      fail("这次运行未成功，请在编辑器中检查任务");
+    const images: OutputImage[] = [];
+    const outputs: string[] = [];
+    for (const [id, output] of Object.entries(entry.outputs ?? {})) {
+      if (!Array.isArray(output?.images)) continue;
+      const files = output.images.filter(
+        (image) =>
+          (image?.type === "output" || image?.type === "temp") &&
+          typeof image.filename === "string" &&
+          image.filename &&
+          (image.subfolder == null || typeof image.subfolder === "string")
+      );
+      if (!files.length) continue;
+      outputs.push(id);
+      images.push(...files);
+    }
+    if (!images.length)
+      fail("这次运行没有可收录的图片，请检查保存图像或预览图像节点");
+    return { outputs, images };
   }
   async collect(
     run: StoredRun,
@@ -253,43 +288,47 @@ export class ComfyClient {
     if (entry.status?.status_str !== "success")
       fail("执行中止，请在原连接的 ComfyUI 中检查任务记录");
     context.reportProgress("保存到资产库", undefined, { runId, promptId });
+    const images = run.outputs.flatMap(
+      (output) => entry.outputs?.[output]?.images ?? []
+    );
+    if (!images.length)
+      fail("所选输出没有生成图片，请检查 APP Builder 的输出节点");
+    return this.saveImages(images, run.appName, ports);
+  }
+  async saveImages(images: OutputImage[], source: string, ports: ComfyPorts) {
     const results: string[] = [];
-    for (const output of run.outputs) {
-      for (const image of entry.outputs?.[output]?.images ?? []) {
-        const params = new URLSearchParams({
-          filename: image.filename,
-          subfolder: image.subfolder || "",
-          type: image.type,
-        });
-        const response = await this.request(`/view?${params}`);
-        if (!response.headers.get("content-type")?.startsWith("image/"))
-          fail("该应用返回了非图片结果，请在 ComfyUI 查看");
-        const bytes = await response.arrayBuffer().catch(() => {
-          this.signal.throwIfAborted();
-          return fail("图片下载中断，请从原任务重取结果");
-        });
-        const bytesBase64 = Buffer.from(bytes).toString("base64");
+    for (const image of images) {
+      const params = new URLSearchParams({
+        filename: image.filename,
+        subfolder: image.subfolder || "",
+        type: image.type,
+      });
+      const response = await this.request(`/view?${params}`);
+      if (!response.headers.get("content-type")?.startsWith("image/"))
+        fail("服务返回了非图片结果，请在 ComfyUI 查看");
+      const bytes = await response.arrayBuffer().catch(() => {
         this.signal.throwIfAborted();
-        const asset = (await ports.assets({
-          command: "import_asset_from_bytes",
-          args: {
-            bytesBase64,
-            originalName: image.filename,
-            options: {
-              generateThumbnail: true,
-              origin: {
-                type: "generated",
-                source: run.appName,
-                sourceModule: "comfyui",
-              },
+        return fail("图片下载中断，请从原任务重取结果");
+      });
+      const bytesBase64 = Buffer.from(bytes).toString("base64");
+      this.signal.throwIfAborted();
+      const asset = (await ports.assets({
+        command: "import_asset_from_bytes",
+        args: {
+          bytesBase64,
+          originalName: image.filename,
+          options: {
+            generateThumbnail: true,
+            origin: {
+              type: "generated",
+              source,
+              sourceModule: "comfyui",
             },
           },
-        })) as Asset;
-        results.push(asset.id);
-      }
+        },
+      })) as Asset;
+      results.push(asset.id);
     }
-    if (!results.length)
-      fail("所选输出没有生成图片，请检查 APP Builder 的输出节点");
     return results;
   }
 }

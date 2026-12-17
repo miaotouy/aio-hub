@@ -127,6 +127,10 @@ async function perform(action: () => Promise<void>) {
   try {
     await action();
   } catch (e) {
+    if (runningAt.value && (e as { code?: string })?.code === "TASK_CANCELLED") {
+      problem.value = "已停止等待，服务端任务可能仍在运行";
+      return;
+    }
     problem.value = e instanceof Error ? e.message : "操作失败，请重试";
     errors.handle(e, { showToUser: false });
   } finally {

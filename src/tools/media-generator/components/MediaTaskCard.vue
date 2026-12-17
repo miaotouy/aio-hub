@@ -41,6 +41,8 @@ import {
   Maximize2,
   Wallpaper,
 } from "lucide-vue-next";
+import type { ComfyRun } from "@/shared/runtime/comfyui";
+import { useWorkflowResult } from "../composables/useComfyTasks";
 import type { MediaTask } from "../types";
 import { isAudioOutputTaskType } from "../types";
 import type { Asset } from "@/types/asset-management";
@@ -56,17 +58,19 @@ import MediaTaskMoreMenu from "./MediaTaskMoreMenu.vue";
 
 const props = defineProps<{
   task: MediaTask;
+  retrying?: boolean;
   layout?: "grid" | "list";
   listLayout?: "wide" | "wrapped" | "stacked";
 }>();
 
 const emit = defineEmits<{
   (e: "remove", id: string): void;
+  (e: "refetch", run: ComfyRun): void;
   (e: "cancel", id: string): void;
   (e: "retry", task: MediaTask): void;
-  (e: "download", task: MediaTask): void;
+  (e: "download", task: MediaTask, asset: Asset | undefined): void;
   (e: "copyPrompt", prompt: string): void;
-  (e: "copyResult", task: MediaTask): void;
+  (e: "copyResult", task: MediaTask, asset: Asset | undefined): void;
   (e: "add-reference", asset: Asset): void;
 }>();
 
@@ -77,6 +81,26 @@ const {
   ensureAudioWaveform,
   getAssetById,
 } = assetManagerEngine;
+const { task, loading: loadingResult } = useWorkflowResult(() => props.task);
+const run = computed(() => task.value.comfy?.run);
+const editor = computed(() => !!run.value && "editorAssetIds" in run.value);
+const resultSource = computed(() =>
+  task.value.comfy ? "comfyui" : "media-generator"
+);
+const taskTitle = computed(() =>
+  task.value.comfy
+    ? editor.value
+      ? "编辑器收录"
+      : (run.value?.appName ?? "工作流应用")
+    : task.value.input.modelId
+);
+const description = computed(() =>
+  run.value
+    ? `${run.value.target.name} · ${run.value.target.apiBaseUrl}`
+    : task.value.comfy
+      ? "工作流提交"
+      : task.value.input.prompt
+);
 const imageViewer = useImageViewer();
 const { showResults } = useGalleryPreview();
 const store = useMediaGenStore();
@@ -158,14 +182,18 @@ const showFullPrompt = () => {
 };
 
 const getResultAssets = () =>
-  props.task.resultAssets?.length
-    ? props.task.resultAssets
+  task.value.resultAssets?.length
+    ? task.value.resultAssets
     : props.task.resultAsset
       ? [props.task.resultAsset]
       : [];
 
 const activeResultAsset = computed(
   () => resultItems.value[activeResultIndex.value]?.asset
+);
+
+const selectedResult = computed(
+  () => activeResultAsset.value ?? getResultAssets()[0]
 );
 
 const loadResultUrls = async () => {
@@ -328,7 +356,7 @@ onMounted(() => {
 });
 
 watch(
-  () => [props.task.status, props.task.resultAsset, props.task.resultAssets],
+  () => [task.value.status, task.value.resultAsset, task.value.resultAssets],
   () => {
     loadResultUrls();
     loadAudioWaveform();
@@ -383,6 +411,12 @@ const getStatusType = (status: string) => {
 };
 
 const getStatusLabel = (status: string) => {
+  if (props.task.comfy) {
+    if (editor.value) return "已收录";
+    if (status === "cancelled") return "已停止等待";
+    if (status === "unconfirmed") return "待核对";
+    if (status === "processing") return "处理中";
+  }
   switch (status) {
     case "completed":
       return "已完成";
@@ -404,7 +438,7 @@ const getTaskResolution = (task: MediaTask) => {
   if (task.type === "speech" || task.type === "music") {
     return "";
   }
-  const asset = task.resultAssets?.[0] || task.resultAsset;
+  const asset = selectedResult.value;
   if (asset?.metadata?.width && asset?.metadata?.height) {
     return `${asset.metadata.width}x${asset.metadata.height}`;
   }
@@ -430,8 +464,7 @@ const handleVideoLeave = (e: Event) => {
 
 /** 打开文件所在位置 */
 const openFileDirectory = async () => {
-  const assets = getResultAssets();
-  const asset = assets[activeResultIndex.value] || assets[0];
+  const asset = selectedResult.value;
   if (!asset || !asset.path) return;
   try {
     const basePath = await getAssetBasePath();
@@ -456,8 +489,9 @@ const openFileDirectory = async () => {
     <div class="task-header">
       <div class="task-type">
         <el-icon><component :is="getTaskIcon(task.type)" /></el-icon>
-        <span class="model-name">{{ task.input.modelId }}</span>
-        <el-tag v-if="task.backendTaskId" size="small" type="info"
+        <span class="model-name" :title="taskTitle">{{ taskTitle }}</span>
+        <el-tag v-if="task.comfy" size="small">ComfyUI</el-tag>
+        <el-tag v-else-if="task.backendTaskId" size="small" type="info"
           >Agent</el-tag
         >
       </div>
@@ -472,11 +506,11 @@ const openFileDirectory = async () => {
       <div class="prompt-wrapper">
         <div
           class="prompt-preview"
-          :title="layout === 'list' ? undefined : task.input.prompt"
+          :title="task.comfy || layout !== 'list' ? description : undefined"
         >
-          {{ task.input.prompt }}
+          {{ description }}
         </div>
-        <div class="prompt-actions">
+        <div v-if="!task.comfy" class="prompt-actions">
           <el-tooltip
             v-if="layout === 'list'"
             :content="
@@ -580,16 +614,24 @@ const openFileDirectory = async () => {
           :class="{ 'is-audio-result': isAudioOutputTaskType(task.type) }"
         >
           <!-- 完成状态：显示缩略图/视频 -->
-          <template v-if="task.status === 'completed'">
+          <div
+            v-if="
+              task.comfy && task.status === 'completed' && !activeResultAsset
+            "
+            class="status-container pending"
+          >
+            {{ loadingResult ? "正在读取图片…" : "图片已移除或暂时无法读取" }}
+          </div>
+          <template v-else-if="task.status === 'completed'">
             <GalleryMarks
               v-if="activeResultAsset"
               class="result-marks"
               :asset-id="activeResultAsset.id"
-              source="media-generator"
+              :source="resultSource"
             />
             <div
               class="media-preview"
-              @click="showResults(resultItems, activeResultIndex)"
+              @click="showResults(resultItems, activeResultIndex, resultSource)"
             >
               <img
                 v-if="task.type === 'image'"
@@ -656,7 +698,9 @@ const openFileDirectory = async () => {
                     type="button"
                     class="preview-action-btn"
                     aria-label="预览当前结果"
-                    @click.stop="showResults(resultItems, activeResultIndex)"
+                    @click.stop="
+                      showResults(resultItems, activeResultIndex, resultSource)
+                    "
                   >
                     <ExternalLink :size="22" />
                   </button>
@@ -710,6 +754,7 @@ const openFileDirectory = async () => {
               <el-icon class="is-loading"><Loader2 /></el-icon>
               <div class="progress-info">
                 <el-progress
+                  v-if="!task.comfy"
                   :percentage="task.progress"
                   :stroke-width="4"
                   striped
@@ -751,7 +796,13 @@ const openFileDirectory = async () => {
             <div class="status-container pending">
               <el-icon><Clock /></el-icon>
               <span>{{
-                (task.backendTaskId && task.statusText) || "排队等待中..."
+                task.status === "unconfirmed"
+                  ? "暂无结果状态，可从原服务重取"
+                  : task.status === "cancelled"
+                    ? run
+                      ? "服务端可能仍在运行"
+                      : "已取消"
+                    : (task.backendTaskId && task.statusText) || "排队等待中..."
               }}</span>
             </div>
           </template>
@@ -771,7 +822,29 @@ const openFileDirectory = async () => {
 
       <div class="actions">
         <el-tooltip
-          v-if="task.status === 'processing' || task.status === 'pending'"
+          v-if="task.comfy && task.status === 'processing'"
+          content="只结束本地等待，服务端任务可能继续运行"
+          placement="top"
+        >
+          <el-button
+            size="small"
+            type="warning"
+            plain
+            @click="emit('cancel', task.id)"
+            >停止等待</el-button
+          >
+        </el-tooltip>
+        <el-button
+          v-else-if="run && !editor && !loadingResult && !activeResultAsset"
+          size="small"
+          type="primary"
+          plain
+          :loading="retrying"
+          @click="emit('refetch', run)"
+          >重取结果</el-button
+        >
+        <el-tooltip
+          v-else-if="task.status === 'processing' || task.status === 'pending'"
           content="取消任务"
           placement="top"
           :show-after="500"
@@ -796,7 +869,7 @@ const openFileDirectory = async () => {
           >重试入库</el-button
         >
         <el-tooltip
-          v-if="!task.backendTaskId || task.inputComplete"
+          v-if="!task.comfy && (!task.backendTaskId || task.inputComplete)"
           content="重新生成（填充提示词与参考图到输入框）"
           placement="top"
           :show-after="500"
@@ -810,7 +883,9 @@ const openFileDirectory = async () => {
           />
         </el-tooltip>
         <el-tooltip
-          v-if="task.status === 'completed'"
+          v-if="
+            task.status === 'completed' && (!task.comfy || activeResultAsset)
+          "
           content="复制结果"
           placement="top"
           :show-after="500"
@@ -819,16 +894,23 @@ const openFileDirectory = async () => {
             :icon="Copy"
             circle
             size="small"
-            @click="emit('copyResult', task)"
+            @click="emit('copyResult', task, selectedResult)"
           />
         </el-tooltip>
         <MediaTaskMoreMenu
-          v-if="task.status === 'completed'"
+          v-if="
+            task.status === 'completed' && (!task.comfy || activeResultAsset)
+          "
           :task="task"
-          @download="emit('download', task)"
+          @download="emit('download', task, selectedResult)"
           @open-directory="openFileDirectory"
         />
-        <el-tooltip content="删除" placement="top" :show-after="500">
+        <el-tooltip
+          v-if="!task.comfy || task.status !== 'processing'"
+          :content="task.comfy ? '从列表移除' : '删除'"
+          placement="top"
+          :show-after="500"
+        >
           <el-button
             :icon="TrashIcon"
             circle
@@ -1078,6 +1160,7 @@ const openFileDirectory = async () => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   color: var(--el-text-color-primary);
   font-size: 13px;
   font-weight: 500;
@@ -1093,6 +1176,7 @@ const openFileDirectory = async () => {
 }
 
 .task-time {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1119,6 +1203,7 @@ const openFileDirectory = async () => {
 }
 
 .prompt-preview {
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-regular);

@@ -14,6 +14,7 @@ const readImage = vi.fn(async () => ({
   b64: "AQ==",
   mimeType: "image/png",
 }));
+const reportProgress = vi.fn();
 const assets = vi.fn(async () => ({ id: "output-asset" }));
 const credentialCrypto = {
   encrypt: async (values: string[]) =>
@@ -37,7 +38,7 @@ async function call<M extends keyof ComfyMethods>(
     taskId: crypto.randomUUID(),
     settings: {},
     signal: new AbortController().signal,
-    reportProgress() {},
+    reportProgress,
     async requestApproval() {
       throw Error("Unexpected approval");
     },
@@ -164,6 +165,7 @@ it("pins an override before submission and recovers the accepted job after an ed
     if (url.endsWith("/history/job")) return Response.json({ job: entry });
     return new Response("image", { headers: { "content-type": "image/png" } });
   });
+  reportProgress.mockClear();
   await expect(
     call("run", { appId, connectionId: other.connectionId, values: [] })
   ).rejects.toThrow(/授权/);
@@ -181,6 +183,17 @@ it("pins an override before submission and recovers the accepted job after an ed
   service = start();
   const [run] = await call("runs", { appId });
   expect(run).toMatchObject({ appId, promptId: "job", target: other });
+  expect(reportProgress).toHaveBeenNthCalledWith(
+    1,
+    expect.any(String),
+    undefined,
+    { runId: run.runId }
+  );
+  expect(reportProgress).toHaveBeenLastCalledWith(
+    expect.any(String),
+    undefined,
+    { runId: run.runId, promptId: "job" }
+  );
   unavailable = false;
   urls.length = 0;
   expect(await call("refetch", { runId: run.runId })).toEqual(["output-asset"]);
@@ -513,6 +526,131 @@ it("requires both bridge graphs even locally, limits UTF-8 bytes and keeps ordin
   expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ prompt: graph });
 });
 
+it("collects only image outputs of the submitting editor, once per target and job, across restart", async () => {
+  const { connectionId, apiBaseUrl } = await call("saveConnection", remote);
+  const receipt = {
+    connectionId,
+    sourceApiBaseUrl: apiBaseUrl,
+    editorUrl: remote.editorUrl,
+    created: 123456,
+    clientId: "this-page",
+    promptId: "job",
+  };
+  let owner = "another-page";
+  const request = vi.fn(async (url: string) => {
+    if (url.endsWith("/history/job"))
+      return Response.json({
+        job: {
+          ...entry,
+          prompt: [1, "job", graph, { client_id: owner }],
+          outputs: {
+            1: {
+              images: [
+                { type: "output", filename: "result.png", subfolder: "x" },
+              ],
+            },
+            2: { images: [{ type: "input", filename: "private.png" }] },
+            3: { images: [{ type: "temp", filename: "preview.png" }] },
+          },
+        },
+      });
+    return new Response("picture", {
+      headers: { "Content-Type": "image/png" },
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await expect(call("previewEditorOutputs", receipt)).rejects.toThrow(
+    /当前编辑器/
+  );
+  owner = receipt.clientId;
+  expect(await call("previewEditorOutputs", receipt)).toEqual({
+    connectionName: "GPU",
+    files: ["x/result.png", "preview.png"],
+    collected: false,
+  });
+  owner = "another-page";
+  await expect(call("collectEditorOutputs", receipt)).rejects.toThrow(
+    /当前编辑器/
+  );
+  expect(
+    request.mock.calls.every(([url]) => url === apiBaseUrl + "/history/job")
+  ).toBe(true);
+  expect(assets).not.toHaveBeenCalled();
+  owner = receipt.clientId;
+  const results = await Promise.allSettled([
+    call("collectEditorOutputs", receipt),
+    call("collectEditorOutputs", receipt),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(assets).toHaveBeenCalledTimes(2);
+  expect(assets).toHaveBeenCalledWith(
+    expect.objectContaining({
+      args: expect.objectContaining({
+        originalName: "preview.png",
+        options: expect.objectContaining({
+          origin: {
+            type: "generated",
+            sourceModule: "comfyui",
+            source: "ComfyUI 编辑器 · GPU",
+          },
+        }),
+      }),
+    })
+  );
+  await service.dispose?.();
+  service = start();
+  request.mockClear();
+  expect((await call("previewEditorOutputs", receipt)).collected).toBe(true);
+  await expect(call("collectEditorOutputs", receipt)).rejects.toThrow(/已记录/);
+  const moved = await call("saveConnection", {
+    ...remote,
+    connectionId,
+    apiBaseUrl: "https://gpu.test/b",
+  });
+  await expect(call("collectEditorOutputs", receipt)).rejects.toThrow(/地址/);
+  expect(request).not.toHaveBeenCalled();
+  await call("collectEditorOutputs", {
+    ...receipt,
+    sourceApiBaseUrl: moved.apiBaseUrl,
+  });
+  const history = await call("runs", {});
+  expect(history.map((r) => r.target.apiBaseUrl).sort()).toEqual(
+    [apiBaseUrl, moved.apiBaseUrl].sort()
+  );
+  expect(history[0]).toMatchObject({ editorAssetIds: ["output-asset"] });
+});
+
+it("uploads one editor asset to the reviewed API only while both connection addresses still match", async () => {
+  const { connectionId, apiBaseUrl } = await call("saveConnection", remote);
+  const request = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ subfolder: "aiohub", name: "studio.png" })
+  );
+  vi.stubGlobal("fetch", request);
+  const input = {
+    connectionId,
+    editorUrl: remote.editorUrl,
+    confirmedApiBaseUrl: apiBaseUrl,
+    assetId: "chosen",
+  };
+  for (const change of [
+    { apiBaseUrl: "https://new.test/api" },
+    { editorUrl: "https://new.test/editor" },
+  ]) {
+    await call("saveConnection", { ...remote, connectionId, ...change });
+    await expect(call("uploadEditorImage", input)).rejects.toThrow(/地址/);
+  }
+  expect(readImage).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  await call("saveConnection", { ...remote, connectionId });
+  expect(await call("uploadEditorImage", input)).toBe("aiohub/studio.png");
+  expect(readImage).toHaveBeenCalledWith("chosen", expect.any(AbortSignal));
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    `${apiBaseUrl}/upload/image`,
+    expect.objectContaining({ method: "POST", body: expect.any(FormData) })
+  );
+  expect(await call("runs", {})).toEqual([]);
+});
+
 it("requires approval of the exact destination before any remote input or workflow transfer", async () => {
   const [local] = await call("connections", {});
   const { appId } = await importImageApp(local.connectionId);
@@ -608,6 +746,11 @@ it("keeps API authentication bound to the submitted service across edits, restar
   expect(request.mock.lastCall?.[0]).toContain(apiBaseUrl + "/view");
   await call("removeConnection", { connectionId });
   request.mockClear();
+  reportProgress.mockClear();
   await expect(call("refetch", { runId: run.runId })).rejects.toThrow(/认证/);
+  expect(reportProgress).toHaveBeenCalledWith(expect.any(String), undefined, {
+    runId: run.runId,
+    promptId: run.promptId,
+  });
   expect(request).not.toHaveBeenCalled();
 });

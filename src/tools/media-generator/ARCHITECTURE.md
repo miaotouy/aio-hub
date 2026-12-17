@@ -59,6 +59,10 @@ Root (system)
 
 Agent 任务以后台记录为准，列表挂载后分页加载历史并定时更新；工作台快速生成视图和独立任务页共用这份状态，最后一个列表关闭后停止更新。完成结果从资产库加载，完整生成元数据可用时支持恢复到工作台编辑。移除列表中的 Agent 任务只将 ID 保存到 `media-generator/agent-task-list.json`，聊天回执和资产继续保留。
 
+`useMediaTaskOverview` 合并工作台、Agent 和 `useComfyTasks` 的记录，供快速视图、任务页与运行角标共用。工作流按 `runId` 关联后台进度与运行快照，重取沿用原卡片。应用结果从后台回执按需读取，编辑器直接使用已收录的资产 ID。缺少后台状态的旧运行显示 `unconfirmed`，可按原任务重取。列表移除沿用上述隐藏配置，工作流 ID 带 `comfy:` 前缀。
+
+以下持久化与自动清理规则适用于工作台：
+
 - **持久化**: 任务列表自动保存到 `{appDataDir}/media-generator/tasks.json`，通过 `watch` 监听变化自动防抖保存。
 - **状态转换**: `pending → processing → completed | error | cancelled`
 - **生命周期**: 从提交生成开始，到生成完成/失败/取消结束。任务完成后保留在池中供 UI 展示，可通过 `autoCleanCompleted` 配置自动清理。

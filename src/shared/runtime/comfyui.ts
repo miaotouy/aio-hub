@@ -58,24 +58,46 @@ export type ComfyProbe = { ok: boolean; message: string };
 export type ComfyConnectionTest = { api: ComfyProbe; editor?: ComfyProbe };
 export type ComfyRun = {
   runId: string;
-  appId: string;
   appName: string;
   created: number; // 毫秒
   target: ComfyConnection;
   promptId: string;
+} & (
+  | { appId: string }
+  // 编辑器任务只在手动收录成功后记入历史。
+  | { editorAssetIds: string[] }
+);
+
+/** 仅用于主窗口和发起选图的编辑页之间。 */
+export type ComfyImageRequest = {
+  connectionId: string;
+  editorUrl: string;
+  requestId: string;
 };
 
-/** 编辑窗口交给主窗口的发布内容。content 为 JSON.stringify({ workflow, output })。 */
-export type ComfyPublication = {
+type EditorMessage = {
   connectionId: string;
   editorUrl: string;
   content: string;
 };
+/** content 为 JSON.stringify({ workflow, output })。 */
+export type ComfyPublication = EditorMessage;
+/** content 仅含本页提交回执；API 地址由宿主在启用工具栏时固定。 */
+export type ComfyEditorOutputs = EditorMessage & {
+  sourceApiBaseUrl: string;
+};
+export type EditorReceipt = {
+  promptId: string;
+  clientId: string;
+  created: number;
+};
+export type EditorOutputRequest = Omit<ComfyEditorOutputs, "content"> &
+  EditorReceipt;
 
-/** comfyui 工具调用。library/connections/runs/recent/previewPublish/workflow 用 query，其余用 execute。
+/** comfyui 工具调用。library/connections/runs/recent/previewPublish/previewEditorOutputs/workflow 用 query，其余用 execute。
  * 标准 ComfyUI API 支持远程执行；纯画布转换需要本机编辑器。
  * run 省略 connectionId 走应用默认；等待阶段进度 data 含 runId、promptId。
- * runs 返回已取得任务号的记录，最新在前。refetch 只取结果，沿用原目标。
+ * runs 返回已取得任务号的记录，最新在前。refetch 仅用于应用运行，沿用原目标。
  */
 export type ComfyMethods = {
   connections: [Record<string, never>, ComfyConnection[]];
@@ -84,6 +106,20 @@ export type ComfyMethods = {
   testConnection: [{ connectionId: string }, ComfyConnectionTest];
   library: [Record<string, never>, ComfyApp[]];
   workflow: [{ appId: string }, string];
+  uploadEditorImage: [
+    {
+      connectionId: string;
+      editorUrl: string;
+      confirmedApiBaseUrl: string;
+      assetId: string;
+    },
+    string,
+  ];
+  previewEditorOutputs: [
+    EditorOutputRequest,
+    { connectionName: string; files: string[]; collected: boolean },
+  ];
+  collectEditorOutputs: [EditorOutputRequest, string[]];
   previewPublish: [
     ComfyPublication,
     {

@@ -30,16 +30,20 @@ export function useGalleryPreview() {
     if (asset.type === "video") void videos.previewVideo(asset, options);
     if (asset.type === "audio") void audio.previewAudio(asset, options);
   }
-  function showResults(items: { asset: Asset; url: string }[], index: number) {
+  function showResults(
+    items: { asset: Asset; url: string }[],
+    index: number,
+    source: GalleryModule = "media-generator"
+  ) {
     const selected = items[index];
     if (!selected) return;
     if (selected.asset.type !== "image")
-      return showMedia(selected.asset, "media-generator");
+      return showMedia(selected.asset, source);
     showImages(
       items.map(({ asset, url }) => ({
         assetId: asset.id,
         url,
-        source: "media-generator",
+        source,
       })),
       index
     );

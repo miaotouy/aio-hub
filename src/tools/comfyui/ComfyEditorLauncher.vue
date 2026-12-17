@@ -68,6 +68,7 @@ async function enablePublish(c: ComfyConnection) {
     await invoke<void>("enable_comfy_publish", {
       connectionId: c.connectionId,
       url: c.editorUrl,
+      apiBaseUrl: c.apiBaseUrl,
     });
   } catch (error) {
     errors.handle(error, { showToUser: false });
@@ -126,9 +127,9 @@ function openBrowser(url: string) {
             />
             <el-button
               text
-              title="仅在已打开的当前编辑页添加「发布到 AIO」按钮，刷新后需重新启用"
+              title="在当前编辑页发布应用、选图和收录本页提交的图片输出，刷新后需重新启用"
               @click="enablePublish(c)"
-              >启用发布</el-button
+              >启用 AIO 工具栏</el-button
             >
             <el-button
               type="primary"

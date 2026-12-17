@@ -18,6 +18,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const props = defineProps<{
   modelValue: boolean;
+  title?: string;
   mode: "static" | "slideshow" | "pick";
 }>();
 const emit = defineEmits<{
@@ -157,7 +158,7 @@ async function submit() {
 <template>
   <BaseDialog
     :model-value="modelValue"
-    title="从资产库选择图片"
+    :title="title ?? '从资产库选择图片'"
     width="780px"
     max-width="95vw"
     :before-close="() => !saving"

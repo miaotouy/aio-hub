@@ -222,8 +222,122 @@ function editorPage(win: FakeWindow, url: string) {
     await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
     return open.mock.calls[0][0];
   }
-  return { window, graphs, publishSignal, execute };
+  return { window, graphs, publishSignal, execute, open };
 }
+
+it("delivers an image only to the original LoadImage widget and drops cancelled, changed or reloaded requests", async () => {
+  const { editors, main, publish } = createHost();
+  await editors.open(local);
+  const [win] = windows;
+  const { window, open } = editorPage(win, local.url);
+  const widget = {
+    name: "image",
+    value: "old.png",
+    options: { values: ["old.png"] },
+    callback: vi.fn(),
+  };
+  const node = { type: "LoadImage", id: 4, widgets: [widget] };
+  const canvas = { selected_nodes: {} };
+  Object.assign(Reflect.get(window, "app"), {
+    canvas,
+    graph: { getNodeById: () => node },
+  });
+  try {
+    await editors.enablePublish(main.webContents, local);
+    const pick = window.document
+      .getElementById("aio-comfy-publisher")!
+      .shadowRoot!.querySelectorAll("button")[1];
+    pick.click();
+    expect(open).not.toHaveBeenCalled();
+    const start = async () => {
+      canvas.selected_nodes = { 4: node };
+      pick.click();
+      win.popup(open.mock.calls.at(-1)![0]);
+      await new Promise((resolve) => setImmediate(resolve));
+      const [owner, event, request] = publish.mock.calls.at(-1)!;
+      expect([owner, event]).toEqual([42, "comfyui:pick-image"]);
+      return request;
+    };
+    const cancelled = await start();
+    expect(await editors.editorImage(main.webContents, cancelled, "")).toBe(
+      true
+    );
+    const request = await start();
+    expect(
+      await editors.editorImage(main.webContents, cancelled, "wrong.png")
+    ).toBe(false);
+    expect(await editors.editorImage(main.webContents, request, null)).toBe(
+      true
+    );
+    expect(widget.value).toBe("old.png");
+    canvas.selected_nodes = {};
+    const file = `aiohub/artist's "input".png`;
+    expect(await editors.editorImage(main.webContents, request, file)).toBe(
+      true
+    );
+    expect(widget.value).toBe(file);
+    expect(widget.options.values).toContain(file);
+    expect(widget.callback).toHaveBeenCalledWith(file);
+    const edited = await start();
+    widget.value = "manual.png";
+    expect(
+      await editors.editorImage(main.webContents, edited, "late.png")
+    ).toBe(false);
+    const stale = await start();
+    win.webContents.emit("did-navigate");
+    expect(await editors.editorImage(main.webContents, stale, "late.png")).toBe(
+      false
+    );
+    expect(widget.value).toBe("manual.png");
+  } finally {
+    window.close();
+  }
+});
+
+it("reports only successful queue receipts from the enabled document and restores the native queue on close", async () => {
+  const { editors, main, publish } = createHost();
+  await editors.open(local);
+  const [win] = windows;
+  const { window, open } = editorPage(win, local.url);
+  const reply = { prompt_id: "own-job" };
+  const original = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("invalid"))
+    .mockResolvedValue(reply);
+  const api = { clientId: "editor", queuePrompt: original };
+  Reflect.get(window, "app").api = api;
+  try {
+    await editors.enablePublish(main.webContents, {
+      ...local,
+      apiBaseUrl: "http://localhost:8188/api",
+    });
+    const bar = window.document.getElementById(
+      "aio-comfy-publisher"
+    )!.shadowRoot!;
+    const collect = bar.querySelectorAll("button")[2];
+    await expect(api.queuePrompt()).rejects.toThrow("invalid");
+    collect.click();
+    expect(open).not.toHaveBeenCalled();
+    expect(await api.queuePrompt(0, { output: {} })).toBe(reply);
+    api.clientId = "reconnected";
+    collect.click();
+    win.popup(open.mock.calls[0][0]);
+    await new Promise((resolve) => setImmediate(resolve));
+    const [owner, name, payload] = publish.mock.calls[0];
+    expect([owner, name, payload.sourceApiBaseUrl]).toEqual([
+      42,
+      "comfyui:outputs",
+      "http://localhost:8188/api",
+    ]);
+    expect(JSON.parse(payload.content)).toEqual([
+      { promptId: "own-job", clientId: "editor", created: expect.any(Number) },
+    ]);
+    bar.querySelectorAll("button")[3].click();
+    expect(api.queuePrompt).toBe(original);
+  } finally {
+    window.close();
+  }
+});
 
 it("denies popups and hands one snapshot from the authorized editor only to main", async () => {
   const { editors, main, publish } = createHost();

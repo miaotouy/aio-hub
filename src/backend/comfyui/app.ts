@@ -19,6 +19,7 @@ export type Workflow = {
   id?: string;
   extra?: { linearData?: { inputs?: unknown[]; outputs?: unknown[] } };
 };
+export type OutputImage = { filename: string; subfolder: string; type: string };
 export type HistoryEntry = {
   prompt: [
     number,
@@ -26,15 +27,13 @@ export type HistoryEntry = {
     Graph,
     {
       create_time?: number;
+      client_id?: string;
       extra_pnginfo?: {
         workflow?: Workflow;
       };
     },
   ];
-  outputs: Record<
-    string,
-    { images?: { filename: string; subfolder: string; type: string }[] }
-  >;
+  outputs: Record<string, { images?: OutputImage[] }>;
   status: {
     status_str: string;
     messages?: [string, { exception_message?: string }][];

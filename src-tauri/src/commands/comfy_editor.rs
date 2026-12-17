@@ -67,6 +67,7 @@ const MAX_CONTENT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 struct PublishGrant {
+    api_base_url: String,
     connection_id: String,
     entry: Url,
     token: String,
@@ -104,11 +105,12 @@ async fn evaluate(editor: &WebviewWindow, script: String) -> Option<String> {
 #[tauri::command]
 pub async fn enable_comfy_publish(
     window: WebviewWindow,
+    api_base_url: String,
     connection_id: String,
     url: String,
 ) -> Result<(), String> {
     if window.label() != "main" {
-        return Err("请从主窗口启用发布".into());
+        return Err("请从主窗口启用 AIO 工具栏".into());
     }
     let connection_id = connection_id.trim();
     let entry = editor_url(&url)?;
@@ -129,6 +131,7 @@ pub async fn enable_comfy_publish(
     GRANTS.lock().unwrap().insert(
         label.clone(),
         PublishGrant {
+            api_base_url,
             connection_id: connection_id.to_owned(),
             entry: entry.clone(),
             token: token.clone(),
@@ -142,7 +145,7 @@ pub async fn enable_comfy_publish(
         let grant = grants
             .get_mut(&label)
             .filter(|grant| grant.token == token)
-            .ok_or("编辑页已变更，请重新启用发布")?;
+            .ok_or("编辑页已变更，请重新启用 AIO 工具栏")?;
         if !installed || !current {
             grants.remove(&label);
             return Err("请先打开兼容的 ComfyUI 编辑页，等画布加载完成后重试".into());
@@ -194,16 +197,76 @@ pub(super) fn on_publish_signal(app: &AppHandle, label: &str, url: &Url) {
             return;
         }
         if let Some(main) = app.get_webview_window("main") {
-            let payload = json!({
+            let mut payload = json!({
                 "connectionId": grant.connection_id,
                 "editorUrl": grant.entry.as_str(),
-                "content": content,
             });
-            if app.emit_to("main", "comfyui:publish", payload).is_ok() {
+            let event = if let Some(receipts) = content.strip_prefix("outputs:") {
+                if content.len() > 16384 {
+                    return;
+                }
+                payload["sourceApiBaseUrl"] = json!(grant.api_base_url);
+                payload["content"] = json!(receipts);
+                "comfyui:outputs"
+            } else if content.len() < 80 && content.starts_with(&format!("pick:{}:", grant.token)) {
+                payload["requestId"] = json!(content);
+                "comfyui:pick-image"
+            } else {
+                payload["content"] = json!(content);
+                "comfyui:publish"
+            };
+            if app.emit_to("main", event, payload).is_ok() {
                 let _ = web_panel::activate(&main);
             }
         }
     });
+}
+
+#[tauri::command]
+pub async fn comfy_editor_image(
+    window: WebviewWindow,
+    connection_id: String,
+    editor_url: String,
+    request_id: String,
+    filename: Option<String>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Ok(false);
+    }
+    let entry = self::editor_url(&editor_url)?;
+    let label = editor_label(&connection_id, &entry);
+    let Some(grant) = GRANTS.lock().unwrap().get(&label).cloned() else {
+        return Ok(false);
+    };
+    let Some(editor) = window.get_webview_window(&label) else {
+        return Ok(false);
+    };
+    if !grant.enabled
+        || !request_id.starts_with(&format!("pick:{}:", grant.token))
+        || !at_entry(&editor, &entry)
+    {
+        return Ok(false);
+    }
+    let key = json!(format!("__aioPublish_{}", grant.token));
+    let script = format!(
+        "globalThis[{key}]?.image?.({}, {}) ?? false",
+        json!(request_id),
+        json!(filename)
+    );
+    if evaluate(&editor, script).await.as_deref() != Some("true")
+        || !at_entry(&editor, &entry)
+        || GRANTS
+            .lock()
+            .unwrap()
+            .get(&label)
+            .is_none_or(|g| g.token != grant.token)
+    {
+        return Ok(false);
+    }
+    if filename.is_some_and(|name| !name.is_empty()) {
+        let _ = web_panel::activate(&editor);
+    }
+    Ok(true)
 }
 
 // Tauri's default close destroys the WebView without asking the page. A native

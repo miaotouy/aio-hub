@@ -32,6 +32,8 @@ import { useToolsStore } from "@/stores/tools";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { useGuidedFlowStore } from "@/stores/guidedFlowStore";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
+import ComfyEditorImageDialog from "@/tools/comfyui/ComfyEditorImageDialog.vue";
+import ComfyEditorOutputsDialog from "@/tools/comfyui/ComfyEditorOutputsDialog.vue";
 import ComfyPublishDialog from "@/tools/comfyui/ComfyPublishDialog.vue";
 import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionHost.vue";
 
@@ -212,6 +214,8 @@ onUnmounted(() => {
     <LlmDeepLinkConfirmDialog />
 
     <ComfyPublishDialog />
+    <ComfyEditorImageDialog />
+    <ComfyEditorOutputsDialog />
     <CompanionSessionHost />
 
     <!-- 主布局容器 -->

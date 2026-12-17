@@ -3,11 +3,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BrowserWindow, dialog, session, type WebContents } from "electron";
 import installComfyPublish from "../src/platform/browser/comfy-publish.js";
-import type { ComfyPublication } from "../src/shared/runtime/comfyui";
+import type {
+  ComfyEditorOutputs,
+  ComfyImageRequest,
+  ComfyPublication,
+} from "../src/shared/runtime/comfyui";
 import { externalUrl } from "./security";
 
 type Target = { connectionId: string; url: string };
-type Grant = { token: string; enabled: boolean };
+type Grant = { token: string; enabled: boolean; apiBaseUrl?: string };
 type Editor = {
   win: BrowserWindow;
   connectionId: string;
@@ -64,7 +68,7 @@ export class ComfyEditorWindows {
     private publishOwned: (
       owner: number,
       event: string,
-      payload: ComfyPublication
+      payload: ComfyPublication | ComfyImageRequest | ComfyEditorOutputs
     ) => void
   ) {}
 
@@ -164,17 +168,24 @@ export class ComfyEditorWindows {
     }
   }
 
-  async enablePublish(sender: WebContents, target: Target) {
+  async enablePublish(
+    sender: WebContents,
+    target: Target & { apiBaseUrl?: string }
+  ) {
     const main = this.mainWindow();
     if (!main || main.isDestroyed() || sender !== main.webContents)
-      throw new Error("请在 AIO 主窗口启用发布");
+      throw new Error("请在 AIO 主窗口启用 AIO 工具栏");
     const { key } = editorTarget(target);
     const editor = this.windows.get(key);
     if (!editor || editor.win.isDestroyed())
       throw new Error("请先打开此连接的 ComfyUI 编辑器");
     if (!atEntry(editor)) throw new Error("请先回到此连接的 ComfyUI 编辑页");
 
-    const grant = { token: randomUUID(), enabled: false };
+    const grant = {
+      token: randomUUID(),
+      enabled: false,
+      apiBaseUrl: target.apiBaseUrl,
+    };
     editor.grant = grant;
     const script = `(${installComfyPublish.toString()})(${JSON.stringify(editor.editorUrl)},${JSON.stringify(grant.token)})`;
     const enabled = await editor.win.webContents.mainFrame
@@ -202,12 +213,61 @@ export class ComfyEditorWindows {
       return;
     const main = this.mainWindow();
     if (!main || main.isDestroyed() || main.webContents.isDestroyed()) return;
-    this.publishOwned(main.webContents.id, "comfyui:publish", {
+    const source = {
       connectionId: editor.connectionId,
       editorUrl: editor.editorUrl,
-      content,
-    });
+    };
+    if (content.startsWith("outputs:")) {
+      if (!grant.apiBaseUrl || content.length > 16384) return;
+      this.publishOwned(main.webContents.id, "comfyui:outputs", {
+        ...source,
+        sourceApiBaseUrl: grant.apiBaseUrl,
+        content: content.slice(8),
+      });
+    } else if (
+      content.startsWith(`pick:${grant.token}:`) &&
+      content.length < 80
+    )
+      this.publishOwned(main.webContents.id, "comfyui:pick-image", {
+        ...source,
+        requestId: content,
+      });
+    else
+      this.publishOwned(main.webContents.id, "comfyui:publish", {
+        ...source,
+        content,
+      });
     activate(main);
+  }
+
+  async editorImage(
+    sender: WebContents,
+    request: ComfyImageRequest,
+    filename: string | null
+  ) {
+    if (sender !== this.mainWindow()?.webContents) return false;
+    const { key } = editorTarget({
+      connectionId: request.connectionId,
+      url: request.editorUrl,
+    });
+    const editor = this.windows.get(key);
+    const grant = editor?.grant;
+    if (
+      !editor ||
+      !grant?.enabled ||
+      !request.requestId.startsWith(`pick:${grant.token}:`) ||
+      !atEntry(editor)
+    )
+      return false;
+    const handler = JSON.stringify("__aioPublish_" + grant.token);
+    const ok = await editor.win.webContents.mainFrame
+      .executeJavaScript(
+        `globalThis[${handler}]?.image?.(${JSON.stringify(request.requestId)},${JSON.stringify(filename)}) ?? false`
+      )
+      .catch(() => false);
+    if (ok !== true || editor.grant !== grant || !atEntry(editor)) return false;
+    if (filename) activate(editor.win);
+    return true;
   }
 
   async closeAll(): Promise<boolean> {

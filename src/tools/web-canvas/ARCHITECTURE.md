@@ -1,5 +1,7 @@
 # Web Canvas：架构与开发者指南
 
+> 规划中的[跨轮工作稿与整批审查](docs/Plan/batch-review.md)和[Agent 视觉预览](../../../docs/Plan/agent-visual-preview.md)另见设计草案。下文记录当前实现。
+
 ## 1. 当前所有权
 
 画布以物理项目目录为保存态，支持 VS Code 等外部编辑器。项目与模板、索引修复、Git 检查点、文件读写和审批候选由共享 Bun 后台持有，各窗口读取同一份投影。

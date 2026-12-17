@@ -94,7 +94,11 @@ export class BackendVcpTools {
         x.name === command.method ||
         x.protocolConfig?.vcpCommand?.trim() === command.method
     );
-    if (!method || !(method.agentCallable || method.distributedExposed))
+    if (
+      !method ||
+      method.requiresVisualPreview ||
+      !(method.agentCallable || method.distributedExposed)
+    )
       throw new ToolRuntimeError(
         "METHOD_NOT_ALLOWED",
         "工具方法未开放分布式调用"

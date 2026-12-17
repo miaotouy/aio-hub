@@ -38,9 +38,14 @@ import { createDirectory } from "./directory";
 import { searchFileContent } from "./search-content";
 import { searchFiles } from "./search-files";
 import { FileReplacementJournals } from "./transfer-journal";
+import {
+  createRenderPreviewMethod,
+  type RenderPreviewPorts,
+} from "./render-preview";
 import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
 export interface FileOperatorPorts {
+  renderPreview?: RenderPreviewPorts;
   replacementJournals?: FileReplacementJournals;
   summarizeRequest?(
     method: string,
@@ -132,7 +137,8 @@ export function createFileOperatorTool(
   let replacementJournals =
     ports.replacementJournals ?? new FileReplacementJournals(root);
   let legacyDocuments = new LegacyDocumentText(root);
-  const { authorize, readBytes } = createFileAccess(root, load);
+  const files = createFileAccess(root, load);
+  const { authorize, readBytes } = files;
   async function entries(
     directory: string,
     access: FileAccess,
@@ -557,7 +563,7 @@ export function createFileOperatorTool(
       mode
     );
   }
-  return {
+  const service: ToolService = {
     id: "aio-file-operator",
     name: "文件交互工具",
     description: "本地文件读写、目录管理、搜索、差异修改与聊天媒体资产查看",
@@ -637,4 +643,18 @@ export function createFileOperatorTool(
       }
     },
   };
+  if (ports.renderPreview) {
+    const preview = createRenderPreviewMethod(
+      root,
+      files,
+      lanes,
+      ports.renderPreview
+    );
+    const summarize = ports.summarizeRequest;
+    if (summarize)
+      preview.summarizeRequest = (args) =>
+        summarize(preview.metadata.name, args);
+    service.methods.push(preview);
+  }
+  return service;
 }

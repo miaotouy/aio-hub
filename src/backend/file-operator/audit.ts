@@ -23,6 +23,7 @@ const labels = new Map(
   ])
 );
 labels.set("external_file_transfer", "原始文件外传");
+labels.set("render_preview", "预览聊天作品");
 const clean = (value: string, limit = 1024) =>
   value.replace(/[\x00-\x1f]/g, " ").slice(0, limit);
 

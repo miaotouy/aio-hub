@@ -19,6 +19,7 @@ export function createVcpManifests(
     if (!tool.enabled || tool.id.startsWith("vcp:")) continue;
     const methods = tool.methods.filter(
       (method) =>
+        !method.requiresVisualPreview &&
         (method.agentCallable || method.distributedExposed) &&
         !config.disabledToolIds.includes(`${tool.id}:${method.name}`) &&
         (config.autoRegisterTools ||

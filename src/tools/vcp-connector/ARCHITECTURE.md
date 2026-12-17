@@ -72,7 +72,7 @@ VCP 服务器广播的消息分为六种类型，每种对应不同的 AI 运行
 
 分布式节点通过以下机制将 AIO 的工具暴露给 VCP 网络：
 
-1. **自动发现**: 从后台目录投影读取已启用服务的 `agentCallable` 或 `distributedExposed` 方法。
+1. **自动发现**: 从后台目录投影读取已启用服务的 `agentCallable` 或 `distributedExposed` 方法。标记 `requiresVisualPreview` 的方法只在桌面视觉模型本地续轮中提供。
 2. **手动指定**: 通过 `exposedToolIds` 选择后台目录中的可分布式调用方法；`disabledToolIds` 优先关闭对应方法。
 3. **黑名单排除**: 通过 `disabledToolIds` 列表禁用特定工具。
 4. **内置工具**: `internal_request_file` 按节点的原始文件外传开关暴露。

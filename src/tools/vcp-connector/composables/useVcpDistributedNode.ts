@@ -24,7 +24,9 @@ export function getExposableTools() {
       toolName: tool.name,
       toolDescription: tool.description,
       methods: tool.methods.filter(
-        (method) => method.agentCallable || method.distributedExposed
+        (method) =>
+          !method.requiresVisualPreview &&
+          (method.agentCallable || method.distributedExposed)
       ),
     }))
     .filter((tool) => tool.methods.length > 0);

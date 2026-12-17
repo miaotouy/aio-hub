@@ -24,6 +24,8 @@ export interface ToolMethodDescriptor {
   description?: string;
   agentCallable?: boolean;
   distributedExposed?: boolean;
+  /** Only an accepted local vision turn can deliver the ephemeral result. */
+  requiresVisualPreview?: boolean;
   /** A domain-owned permission request supersedes the routine tool confirmation. */
   approval?: "always";
   example?: string;

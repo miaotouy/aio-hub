@@ -77,6 +77,12 @@ export function createFileAccess(
     for (const filename of paths) {
       context.signal.throwIfAborted();
       const target = await canonicalPath(filename);
+      // A chat embed is scoped more narrowly than ordinary whitelisted reads.
+      if (
+        method === "render_preview" &&
+        (!scope.current || !withinPath(target, scope.current))
+      )
+        fail("INVALID_FILE_PATH", "请使用当前会话工作区内的文件");
       resolved.set(filename, target);
       approval = (await security.needsApproval(filename)) || approval;
     }

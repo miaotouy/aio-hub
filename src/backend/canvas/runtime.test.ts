@@ -270,3 +270,30 @@ it("exposes user-only collection through production tasks and an Agent-readable 
   ).toBe(false);
   expect(changed).toHaveBeenCalled();
 });
+
+it("isolates draft diagnostics by branch and keeps the rendered revision valid on handoff", async () => {
+  await files.editDraft(
+    { canvasId: id, path: "file.js", owner: "mine", runId: "one" },
+    () => "draft",
+    new AbortController().signal
+  );
+  const session = await begin();
+  await runtime.report(session.id, "failure", {
+    level: "error",
+    message: "draft detail",
+  });
+  const [draft] = await files.finishDrafts("mine", "one");
+  expect(
+    (await runtime.read(id, session.revision, "mine")).errors[0]
+  ).toMatchObject({ message: "draft detail", stale: false });
+  await expect(runtime.read(id, undefined, "other")).rejects.toMatchObject({
+    code: "CANVAS_DRAFT_BUSY",
+  });
+  await files.discardDraft({
+    canvasId: id,
+    draftId: draft.id,
+    expectedRevision: draft.revision,
+  });
+  expect((await runtime.read(id, undefined, "other")).errors).toEqual([]);
+  expect((await runtime.read(id)).errors[0].stale).toBe(true);
+});

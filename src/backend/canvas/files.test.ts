@@ -166,7 +166,7 @@ it("public task approval publishes once, restores retained candidates, and never
       enabled: true,
       mode: "manual",
       defaultToolEnabled: true,
-      toolSettings: { "web-canvas": { canvasId: id } },
+      toolSettings: { "web-canvas": { canvasId: id, reviewMode: "step" } },
     },
   });
   const command = {
@@ -360,4 +360,54 @@ it("edits a mounted canvas project and rejects a file routed outside that projec
   await expect(files.read(id, "escape/private.txt")).rejects.toThrow(
     "超出所属数据目录"
   );
+});
+
+it("rejects stale reads, removes reverted changes and discards an interrupted draft without overwriting external work", async () => {
+  const files = owner(),
+    path = "index.html";
+  const initial = await files.read(id, path);
+  const input = {
+    canvasId: id,
+    owner: "branch",
+    runId: "run",
+    path,
+    expectedRevision: initial.revision,
+  };
+  await fs.writeFile(target, "changed");
+  await expect(
+    files.editDraft(input, () => "first", signal())
+  ).rejects.toMatchObject({ code: "CANVAS_FILE_CONFLICT" });
+  const current = await files.read(id, path);
+  const change = await files.editDraft(
+    { ...input, expectedRevision: current.revision },
+    () => "first",
+    signal()
+  );
+  await files.editDraft(
+    { ...input, expectedRevision: change.file.revision },
+    () => "changed",
+    signal()
+  );
+  expect((await files.state(id)).draft).toBeUndefined();
+  await files.editDraft(
+    { ...input, expectedRevision: current.revision },
+    () => "second",
+    signal()
+  );
+  await files.close();
+  await fs.writeFile(target, "outside");
+  const next = owner(),
+    draft = (await next.state(id)).draft!;
+  expect(draft).toMatchObject({ status: "editing", conflicts: [path] });
+  const decision = {
+    canvasId: id,
+    draftId: draft.id,
+    expectedRevision: draft.revision,
+  };
+  await expect(
+    next.discardDraft({ ...decision, draftId: change.draftId! })
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_STALE" });
+  await next.discardDraft(decision);
+  expect((await next.state(id)).draft).toBeUndefined();
+  expect(await fs.readFile(target, "utf8")).toBe("outside");
 });

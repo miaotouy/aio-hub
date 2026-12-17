@@ -47,6 +47,8 @@ import type {
   CanvasFileSnapshot,
 } from "@/shared/canvas/files";
 import { CanvasFileDraft } from "../../state/fileDraft";
+import CanvasDraftReview from "../CanvasDraftReview.vue";
+import { canvasDraftClient } from "../../services/canvasDraftClient";
 import CanvasCandidateDiff from "../CanvasCandidateDiff.vue";
 import { customMessage } from "@/utils/customMessage";
 import { useCanvasWindowManager } from "../../composables/useCanvasWindowManager";
@@ -106,6 +108,8 @@ const activeDraft = computed(() =>
 );
 const state = ref<CanvasFileState>();
 const stateError = ref("");
+const reviewOpen = ref(false),
+  reviewId = ref("");
 let alive = true,
   stateGeneration = 0,
   fileGeneration = 0;
@@ -127,9 +131,10 @@ async function loadFileTree() {
     request = ++stateGeneration;
   try {
     const value = await backendCanvasFilesClient.state(id);
+    const project = value.draft ? await canvasDraftClient.project(id) : value;
     if (!alive || request !== stateGeneration || id !== props.canvasId) return;
     state.value = value;
-    fileTree.value = value.files;
+    fileTree.value = project.files;
     stateError.value = "";
   } catch (error) {
     if (alive && request === stateGeneration)
@@ -248,7 +253,7 @@ async function handleBack() {
 async function handleCommit() {
   if (!(await flushPendingWrite())) return;
   if ((await store.commitChanges(props.canvasId)) === null) return;
-  customMessage.success("更改已提交");
+  customMessage.success("已保存项目版本");
   await loadFileTree();
 }
 async function handleDiscard() {
@@ -292,6 +297,11 @@ async function restoreCandidate() {
   }
 }
 const windowManager = useCanvasWindowManager();
+function openReview() {
+  if (!state.value?.draft) return;
+  reviewId.value = state.value.draft.id;
+  reviewOpen.value = true;
+}
 async function handlePreview() {
   await windowManager.openPreviewWindow(
     props.canvasId,
@@ -325,6 +335,9 @@ watch(activeTab, (value) => {
 watch(
   () => props.canvasId,
   () => {
+    reviewOpen.value = false;
+    state.value = undefined;
+    fileTree.value = [];
     activeTab.value = null;
     openTabs.value = [];
     void loadFileTree();
@@ -379,7 +392,7 @@ onUnmounted(() => {
             :disabled="!store.hasPendingChanges"
             @click="handleCommit"
           >
-            Commit All
+            保存版本
           </el-button>
           <el-button :icon="ExternalLink" @click="handlePreview">
             独立预览
@@ -388,6 +401,25 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <div class="draft-bar" v-if="state?.draft">
+      <strong
+        >工作稿 ·
+        {{ state.draft.status === "ready" ? "待审查" : "编辑中" }}</strong
+      >
+      <span>{{ state.draft.paths.length }} 个文件</span>
+      <span v-if="state.draft.conflicts.length"
+        >{{ state.draft.conflicts.length }} 个冲突</span
+      >
+      <el-button link type="primary" @click="openReview()"
+        >预览与审查</el-button
+      >
+    </div>
+    <CanvasDraftReview
+      v-if="reviewOpen"
+      v-model="reviewOpen"
+      :canvas-id="canvasId"
+      :draft-id="reviewId"
+    />
     <div v-if="stateError" class="file-alert" role="alert">
       {{ stateError }} <el-button link @click="loadFileTree">重试</el-button>
     </div>
@@ -400,7 +432,7 @@ onUnmounted(() => {
       >
         <div class="sidebar-section explorer">
           <div class="section-header">
-            <span>资源管理器</span>
+            <span>已保存项目</span>
           </div>
           <div class="section-content">
             <CanvasFileTree
@@ -411,14 +443,15 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="sidebar-section candidate-list">
+        <div
+          v-if="state?.candidates.length"
+          class="sidebar-section candidate-list"
+        >
           <div class="section-header">
             <span>候选与恢复</span
             ><el-button link @click="loadFileTree">刷新</el-button>
           </div>
-          <p v-if="!state?.candidates.length" class="candidate-empty">
-            暂无待处理改动
-          </p>
+
           <button
             v-for="candidate in state?.candidates"
             :key="candidate.id"
@@ -568,10 +601,15 @@ onUnmounted(() => {
   border-top: 1px solid var(--border-color);
   font-size: 12px;
 }
-.candidate-empty {
-  padding: 0 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.draft-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--card-bg);
+  font-size: 13px;
+  color: var(--text-primary);
 }
 .candidate-row {
   display: flex;

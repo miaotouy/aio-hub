@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { CanvasDrafts, overlayDraft, type CanvasDraftEdit } from "./drafts";
+import { canvasTree } from "./project-files";
 import { FILES_SCHEMA, archivedCanvasDomain } from "./archive-database";
 import {
   repositoryDomain,
@@ -21,6 +23,8 @@ import {
   assertCanvasId,
 } from "../../shared/canvas/paths";
 import type {
+  CanvasDraftDecision,
+  CanvasDraftSummary,
   CanvasCandidate,
   CanvasCandidateStatus,
   CanvasFileSnapshot,
@@ -44,6 +48,7 @@ function fail(code: string, message: string): never {
 }
 export class CanvasFiles {
   private db?: SessionDatabase;
+  private drafts!: CanvasDrafts;
   private ready?: Promise<void>;
   private writes: Promise<unknown> = Promise.resolve();
   private closing = false;
@@ -72,6 +77,12 @@ export class CanvasFiles {
         applicationPath(this.root, "backend/canvas-files.sqlite")
       );
       this.db.exec(FILES_SCHEMA);
+      this.drafts = new CanvasDrafts(
+        this.db,
+        (id, relative) => this.readFile(id, relative),
+        async (id) => (await canvasTree(this.projectPath(id))).revision,
+        () => this.notify()
+      );
       await this.recoverPrepared();
       this.db
         .prepare(
@@ -306,6 +317,39 @@ export class CanvasFiles {
   read(id: string, relative: string) {
     return this.serial(() => this.readFile(id, relative));
   }
+  readForAgent(id: string, relative: string, owner: string, project = false) {
+    return this.serial(() => this.drafts.read(id, relative, owner, project));
+  }
+  readDraft(id: string, draftId: string) {
+    return this.serial(
+      async () => (await this.drafts.current(id, undefined, draftId))!
+    );
+  }
+  editDraft(
+    input: CanvasDraftEdit,
+    transform: (content: string | null) => string,
+    signal: AbortSignal
+  ) {
+    return this.serial(async () => {
+      await this.recoverPrepared();
+      if (this.candidates(input.canvasId).length)
+        fail("CANVAS_APPROVAL_PENDING", "请先处理正在审批的画布改动");
+      return this.drafts.edit(input, transform, signal);
+    });
+  }
+  finishDrafts(owner: string, runId: string): Promise<CanvasDraftSummary[]> {
+    return this.serial(() => this.drafts.finish(owner, runId));
+  }
+  discardDraft(input: CanvasDraftDecision) {
+    return this.serial(async () => this.drafts.discard(input));
+  }
+  /** CanvasProjects already holds exclusive() throughout preparation and publication. */
+  draftForPublication(input: CanvasDraftDecision) {
+    return this.drafts.publication(input);
+  }
+  confirmPublication(input: CanvasDraftDecision) {
+    this.drafts.close(input);
+  }
   private candidates(id: string): CanvasCandidate[] {
     return this.db!.prepare(
       "SELECT * FROM canvas_candidates WHERE canvas_id=? AND status='pending' ORDER BY created_at,id"
@@ -345,6 +389,7 @@ export class CanvasFiles {
       path: string;
       expectedRevision?: string;
       restoredFrom?: string;
+      stepApproval?: boolean;
       fingerprint: string;
     },
     transform: (content: string | null) => string
@@ -362,6 +407,7 @@ export class CanvasFiles {
           );
         return this.getCandidate(input.id);
       }
+      if (input.stepApproval) this.drafts.assertNoDraft(input.canvasId);
       const before = await this.readFile(input.canvasId, input.path);
       if (
         input.expectedRevision !== undefined &&
@@ -563,9 +609,18 @@ export class CanvasFiles {
       }
     }
   }
-  state(id: string): Promise<CanvasFileState> {
+  previewState(id: string, owner: string) {
+    return this.state(id, "draft", owner || "");
+  }
+  state(
+    id: string,
+    source: "draft" | "project" = "draft",
+    owner?: string
+  ): Promise<CanvasFileState> {
     return this.serial(async () => {
       await this.recoverPrepared();
+      const draft =
+        source === "draft" ? await this.drafts.current(id, owner) : undefined;
       const metadata = await this.metadata(id),
         base = await this.projectPath(id);
       let count = 0;
@@ -616,7 +671,7 @@ export class CanvasFiles {
         return result;
       };
       const files = await walk(base),
-        candidates = this.candidates(id);
+        candidates = source === "project" || draft ? [] : this.candidates(id);
       const summaries = this.db!.prepare(
         "SELECT id,task_id,canvas_id,path,created_at,status,error FROM canvas_candidates WHERE canvas_id=? AND status NOT IN ('applied','restored') ORDER BY created_at DESC,id DESC"
       )
@@ -640,9 +695,17 @@ export class CanvasFiles {
         )
           preview[candidate.path] = candidate.after;
       }
+      const summary = draft && overlayDraft(files, preview, draft);
       return {
+        ...(summary ? { draft: summary } : {}),
         revision: hash(
-          JSON.stringify([metadata, versions, preview, summaries])
+          JSON.stringify([
+            metadata,
+            versions,
+            preview,
+            summaries,
+            summary?.revision,
+          ])
         ),
         metadata,
         files,

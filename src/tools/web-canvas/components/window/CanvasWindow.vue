@@ -29,12 +29,25 @@
 
     <p v-if="runtimeReportError" role="alert">
       {{ runtimeReportError }}
-      <el-button link @click="forceRefresh">刷新预览</el-button>
+      <el-button link @click="refreshCanvas">刷新预览</el-button>
     </p>
     <p v-if="canvasLoadError" role="alert">
       {{ canvasLoadError }}
       <el-button link @click="refreshCanvas">重试</el-button>
     </p>
+    <div class="draft-actions" v-if="draft">
+      <span
+        >工作稿 · {{ draft.status === "ready" ? "待审查" : "编辑中" }} ·
+        {{ draft.paths.length }} 个文件</span
+      >
+      <el-button link type="primary" @click="openReview()">审查改动</el-button>
+    </div>
+    <CanvasDraftReview
+      v-if="reviewOpen"
+      v-model="reviewOpen"
+      :canvas-id="canvasId"
+      :draft-id="reviewId"
+    />
     <!-- 主预览区域 -->
     <div class="preview-container">
       <CanvasPreviewPane
@@ -43,6 +56,7 @@
         :session-id="previewSessionId"
         :preview-srcdoc="previewSrcdoc"
         :is-refreshing="isRefreshing"
+        @mixed="runtimeReportError = $event"
         @console-message="handleConsoleMessage"
       />
     </div>
@@ -72,19 +86,24 @@ import CanvasPreviewPane from "./CanvasPreviewPane.vue";
 import CanvasTitleBar from "./CanvasTitleBar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import { createModuleLogger } from "@/utils/logger";
-import { backendCanvasRuntimeClient } from "@/services/backend-canvas-runtime-client";
+import { useCanvasDiagnostics } from "../../composables/useCanvasDiagnostics";
+import CanvasDraftReview from "../CanvasDraftReview.vue";
 import type { CanvasPreviewMessage } from "./CanvasPreviewPane.vue";
 
 const logger = createModuleLogger("Canvas/Window");
 const props = defineProps<{ canvasId: string }>();
-const previewOwner = crypto.randomUUID();
-let reportSequence = 0,
-  reportsInFlight = 0;
-const runtimeReportError = ref("");
+const reviewId = ref("");
+const reviewOpen = ref(false);
+const {
+  beginPreview,
+  report,
+  error: runtimeReportError,
+} = useCanvasDiagnostics();
 
 // 1. 状态同步消费者
 const activeCanvasId = computed(() => props.canvasId);
 const {
+  draft,
   error: fileStateError,
   refresh: refreshFiles,
   previewOverrides,
@@ -92,6 +111,11 @@ const {
   previewEntryFile,
 } = useCanvasStateConsumer(() => activeCanvasId.value);
 
+function openReview() {
+  if (!draft.value) return;
+  reviewId.value = draft.value.id;
+  reviewOpen.value = true;
+}
 // 2. 存储访问
 const storage = useCanvasStorage();
 const canvasStore = useCanvasStore();
@@ -100,6 +124,8 @@ const canvasBasePath = ref<string | null>(null);
 
 // 3. 预览引擎
 const {
+  previewError,
+  resetPreview,
   previewSrc,
   previewSessionId,
   previewSrcdoc,
@@ -110,26 +136,11 @@ const {
 } = useCanvasPreview({
   canvasId: () => activeCanvasId.value,
   basePath: () => canvasBasePath.value,
-  readFile: async (id, path) =>
-    previewOverrides.value[path] ?? (await storage.readPhysicalFile(id, path)),
+  readFile: storage.readPhysicalFile,
   previewOverrides: () => previewOverrides.value,
   previewRevision: () => previewRevision.value,
   entryFile: () => previewEntryFile.value,
-  beginPreview: async (id, revision, generation) => {
-    const result = await backendCanvasRuntimeClient.begin(
-      id,
-      revision,
-      previewOwner,
-      generation,
-      crypto.randomUUID()
-    );
-    runtimeReportError.value = "";
-    return result.id;
-  },
-});
-
-watch(previewSessionId, () => {
-  runtimeReportError.value = "";
+  beginPreview,
 });
 
 // 4. UI 状态
@@ -150,7 +161,7 @@ watch(titleBarPinned, (val) => {
 
 const metadataError = ref("");
 const canvasLoadError = computed(
-  () => fileStateError.value || metadataError.value
+  () => fileStateError.value || metadataError.value || previewError.value
 );
 let contextLoadGeneration = 0;
 
@@ -180,13 +191,15 @@ async function loadCanvasContext(id: string | null) {
 
 async function refreshCanvas() {
   await Promise.all([loadCanvasContext(activeCanvasId.value), refreshFiles()]);
-  if (!canvasLoadError.value) forceRefresh();
+  if (!fileStateError.value && !metadataError.value) void forceRefresh();
 }
 
 // 元数据、路径和文件投影都参与首次加载后的恢复。
 watch(
   () => activeCanvasId.value,
   (id) => {
+    reviewOpen.value = false;
+    resetPreview();
     activeCanvas.value = null;
     canvasBasePath.value = null;
     metadataError.value = "";
@@ -202,29 +215,7 @@ watch(previewRevision, (revision) => {
 
 function handleConsoleMessage(payload: CanvasPreviewMessage) {
   if (payload.type === "canvas-runtime-error") {
-    if (reportsInFlight >= 20) {
-      runtimeReportError.value = "预览错误较多，部分记录已跳过，请修复后刷新";
-      return;
-    }
-    reportsInFlight++;
-    void backendCanvasRuntimeClient
-      .report(payload.sessionId, String(++reportSequence), {
-        level:
-          payload.level === "warn" || payload.level === "info"
-            ? payload.level
-            : "error",
-        message: payload.message || "预览运行错误",
-        filename: payload.filename,
-        lineno: payload.lineno,
-        colno: payload.colno,
-        stack: payload.stack,
-      })
-      .catch((error) => {
-        if (payload.sessionId !== previewSessionId.value) return;
-        if (!runtimeReportError.value) logger.warn("保存预览错误失败", error);
-        runtimeReportError.value = "预览错误保存失败，请刷新预览后重试";
-      })
-      .finally(() => reportsInFlight--);
+    report(payload);
     return;
   }
 
@@ -264,6 +255,15 @@ onMounted(() => {
   overflow: hidden;
   background-color: var(--container-bg);
 
+  .draft-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--text-primary);
+    background: var(--card-bg);
+  }
   .preview-container {
     flex: 1;
     position: relative;

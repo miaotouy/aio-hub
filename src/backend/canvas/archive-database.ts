@@ -48,6 +48,13 @@ export function archivedCanvasDomain(
 }
 export const FILES_SCHEMA = `CREATE TABLE IF NOT EXISTS canvas_candidates(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,canvas_id TEXT NOT NULL,path TEXT NOT NULL,fingerprint TEXT NOT NULL,status TEXT NOT NULL,before_json TEXT NOT NULL,after_text TEXT NOT NULL,created_at INTEGER NOT NULL,error TEXT,restored_from TEXT);
         CREATE TABLE IF NOT EXISTS canvas_file_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL,receipt_json TEXT);
+        CREATE TABLE IF NOT EXISTS canvas_drafts(
+          canvas_id TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, owner TEXT NOT NULL,
+          run_id TEXT NOT NULL, base_revision TEXT NOT NULL, revision TEXT NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS canvas_draft_changes(
+          draft_id TEXT NOT NULL REFERENCES canvas_drafts(id) ON DELETE CASCADE,
+          path TEXT NOT NULL, before_json TEXT NOT NULL, after_text TEXT NOT NULL,
+          PRIMARY KEY(draft_id,path));
         CREATE INDEX IF NOT EXISTS canvas_candidate_project ON canvas_candidates(canvas_id,created_at);`;
 export const PROJECTS_SCHEMA = `CREATE TABLE IF NOT EXISTS canvas_project_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL,canvas_id TEXT NOT NULL,name TEXT NOT NULL,plan_json TEXT,receipt_json TEXT,error TEXT);
         CREATE TABLE IF NOT EXISTS canvas_project_migration(id TEXT PRIMARY KEY);`;

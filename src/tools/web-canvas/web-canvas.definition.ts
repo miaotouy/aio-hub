@@ -18,6 +18,19 @@ export const settingsSchema: SettingItem[] = [
     },
   },
   {
+    id: "canvas-review-mode",
+    label: "画布改动审查",
+    component: "ElSelect",
+    modelPath: "reviewMode",
+    keywords: "画布 工作稿 审查 审批 review",
+    hint: "整批审查时，智能体可在同一份工作稿上持续修改，交付后一起确认。",
+    defaultValue: "batch",
+    options: [
+      { label: "整批审查", value: "batch" },
+      { label: "逐次审批", value: "step" },
+    ],
+  },
+  {
     id: "canvas-max-runtime-errors",
     label: "最大运行时错误数",
     component: "ElInputNumber",

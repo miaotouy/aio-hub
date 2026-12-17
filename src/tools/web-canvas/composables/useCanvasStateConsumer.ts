@@ -1,12 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ref, onMounted, onUnmounted, watch, type WatchStopHandle } from "vue";
+import type { CanvasDraftSummary } from "@/shared/canvas/files";
 import { listen } from "@/platform/native/events";
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
 export function useCanvasStateConsumer(id: () => string | null) {
   const previewOverrides = ref<Record<string, string>>({});
   const previewRevision = ref("");
   const previewEntryFile = ref("index.html");
+  const draft = ref<CanvasDraftSummary>();
   const error = ref("");
   let unlistenFiles: (() => void) | undefined;
   let stop: WatchStopHandle | undefined;
@@ -22,6 +24,7 @@ export function useCanvasStateConsumer(id: () => string | null) {
     try {
       const state = await backendCanvasFilesClient.state(current);
       if (!initialized || request !== generation || current !== id()) return;
+      draft.value = state.draft;
       previewOverrides.value = state.preview;
       previewRevision.value = state.revision;
       previewEntryFile.value = state.metadata?.entryFile || "index.html";
@@ -53,6 +56,7 @@ export function useCanvasStateConsumer(id: () => string | null) {
         id,
         () => {
           previewOverrides.value = {};
+          draft.value = undefined;
           previewRevision.value = "";
           void refresh();
         },
@@ -75,6 +79,7 @@ export function useCanvasStateConsumer(id: () => string | null) {
   onMounted(initialize);
   onUnmounted(cleanup);
   return {
+    draft,
     previewOverrides,
     previewRevision,
     previewEntryFile,

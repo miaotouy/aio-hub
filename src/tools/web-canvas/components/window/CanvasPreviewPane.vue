@@ -45,6 +45,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "console-message", payload: CanvasPreviewMessage): void;
   (e: "load"): void;
+  (e: "paintable"): void;
+  (e: "ready"): void;
+  (e: "mixed", message: string): void;
 }>();
 
 const iframeRef = ref<HTMLIFrameElement | null>(null);
@@ -135,7 +138,16 @@ const handleMessage = (event: MessageEvent) => {
     return;
   }
 
-  const payload = sanitizePreviewMessage(event.data);
+  const data = event.data;
+  if (!props.sessionId || data?.sessionId !== props.sessionId) return;
+  if (data.type === "canvas-paintable") return emit("paintable");
+  if (data.type === "canvas-ready") return emit("ready");
+  if (data.type === "canvas-mixed")
+    return emit(
+      "mixed",
+      boundedText(data.message, 500) || "画布资源已变化，请刷新预览"
+    );
+  const payload = sanitizePreviewMessage(data);
   if (payload) {
     emit("console-message", payload);
   }

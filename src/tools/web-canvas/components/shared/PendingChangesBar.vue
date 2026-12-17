@@ -49,12 +49,16 @@ const handleDiscard = () => emit("discard");
 <template>
   <div class="pending-changes-bar">
     <div class="bar-header">
-      <span class="title">未提交更改 ({{ fileList.length }})</span>
+      <span class="title">项目未提交更改 ({{ fileList.length }})</span>
       <div class="actions" v-if="hasChanges">
-        <el-tooltip content="丢弃所有更改" placement="top" :show-after="500">
+        <el-tooltip
+          content="将项目还原到上个版本"
+          placement="top"
+          :show-after="500"
+        >
           <el-button link type="danger" :icon="X" @click="handleDiscard" />
         </el-tooltip>
-        <el-tooltip content="提交所有更改" placement="top" :show-after="500">
+        <el-tooltip content="保存项目版本" placement="top" :show-after="500">
           <el-button
             link
             type="success"
@@ -89,7 +93,7 @@ const handleDiscard = () => emit("discard");
         size="small"
         @click="emit('commit')"
       >
-        提交所有更改 (Commit All)
+        保存项目版本
       </el-button>
     </div>
   </div>

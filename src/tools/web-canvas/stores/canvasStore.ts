@@ -14,7 +14,7 @@
 
 import { defineStore } from "pinia";
 import { listen } from "@/platform/native/events";
-import { ref, computed } from "vue";
+import { ref, computed, h } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import type {
   CanvasListItem,
@@ -442,6 +442,52 @@ export const useCanvasStore = defineStore("canvas", () => {
     message?: string
   ) {
     const snapshot = await backendCanvasProjectsClient.read(canvasId);
+    if (action === "commit" && !pendingCommands.has("checkpoint:" + canvasId)) {
+      const changes = await backendCanvasProjectsClient.gitStatus(canvasId);
+      if (!changes.length) {
+        customMessage.info("项目没有待提交的改动");
+        return null;
+      }
+      try {
+        const result = await ElMessageBox.prompt(
+          h("div", [
+            h(
+              "p",
+              `提交项目全部 ${changes.length} 个文件的改动。待审工作稿会继续保留。`
+            ),
+            h(
+              "ul",
+              {
+                style: {
+                  maxHeight: "32vh",
+                  overflow: "auto",
+                  overflowWrap: "anywhere",
+                },
+              },
+              changes.map(([path, head, workdir]) =>
+                h(
+                  "li",
+                  `${!workdir ? "删除" : !head ? "新增" : "修改"} · ${path}`
+                )
+              )
+            ),
+          ]),
+          "保存项目版本",
+          {
+            lockScroll: false,
+            confirmButtonText: "保存版本",
+            cancelButtonText: "取消",
+            inputPlaceholder: "版本说明",
+            inputValue: message || `更新 ${changes.length} 个文件`,
+            inputPattern: /\S/,
+            inputErrorMessage: "请填写版本说明",
+          }
+        );
+        message = result.value.trim();
+      } catch {
+        return null;
+      }
+    }
     if (action === "discard") {
       try {
         await ElMessageBox.confirm(

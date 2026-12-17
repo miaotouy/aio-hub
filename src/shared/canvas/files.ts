@@ -31,7 +31,29 @@ export interface CanvasFileReceipt {
   candidateId: string;
   file: Omit<CanvasFileSnapshot, "content">;
 }
+export interface CanvasDraftSummary {
+  id: string;
+  canvasId: string;
+  revision: string;
+  status: "editing" | "ready";
+  paths: string[];
+  conflicts: string[];
+}
+export interface CanvasDraftChange {
+  path: string;
+  before: CanvasFileSnapshot;
+  after: string;
+}
+export interface CanvasDraft extends CanvasDraftSummary {
+  changes: CanvasDraftChange[];
+}
+export type CanvasDraftDecision = {
+  canvasId: string;
+  draftId: string;
+  expectedRevision: string;
+};
 export interface CanvasFileState {
+  draft?: CanvasDraftSummary;
   revision: string;
   metadata: CanvasMetadata;
   files: CanvasFileNode[];

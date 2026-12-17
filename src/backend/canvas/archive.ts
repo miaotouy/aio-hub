@@ -12,6 +12,102 @@ import {
   receiptRows,
 } from "../repository-archive/records";
 import { ToolRuntimeError } from "../tools/types";
+function prepareDraftRestore(
+  db: SessionDatabase,
+  source: string,
+  target: string
+) {
+  // Backups created before batch review contain only single-file candidates.
+  if (
+    !db
+      .prepare(
+        `SELECT 1 FROM ${source}.sqlite_master WHERE type='table' AND name='canvas_drafts'`
+      )
+      .get()
+  )
+    return;
+  const drafts = db.prepare(`SELECT * FROM ${source}.canvas_drafts`).all();
+  const changes = db
+    .prepare(`SELECT * FROM ${source}.canvas_draft_changes`)
+    .all();
+  const missing = new Map<string, string>();
+  const revision = (value: unknown) =>
+    typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  for (const draft of drafts) {
+    assertCanvasId(draft.canvas_id);
+    if (
+      typeof draft.id !== "string" ||
+      !draft.id ||
+      typeof draft.owner !== "string" ||
+      !draft.owner.trim() ||
+      typeof draft.run_id !== "string" ||
+      !draft.run_id.trim() ||
+      !revision(draft.base_revision) ||
+      !revision(draft.revision) ||
+      !["editing", "ready"].includes(String(draft.status))
+    )
+      throw invalidDomainArchive();
+    const prior = db
+      .prepare(
+        `SELECT * FROM ${target}.canvas_drafts WHERE canvas_id=? OR id=?`
+      )
+      .get(draft.canvas_id, draft.id);
+    if (!prior) missing.set(draft.id, draft.canvas_id);
+    else if (
+      prior.id !== draft.id ||
+      prior.canvas_id !== draft.canvas_id ||
+      prior.owner !== draft.owner ||
+      prior.revision !== draft.revision
+    )
+      throw new ToolRuntimeError(
+        "REPOSITORY_OPERATION_CONFLICT",
+        "备份与当前画布的工作稿不同，请先处理当前工作稿"
+      );
+  }
+  const pending = new Set(missing.keys());
+  const additions = changes.filter((row) => {
+    const id = String(row.draft_id);
+    if (!missing.has(id)) return false;
+    const before = archiveJson(row.before_json);
+    if (
+      normalizeCanvasRelativePath(row.path) !== row.path ||
+      before.canvasId !== missing.get(id) ||
+      before.path !== row.path ||
+      !revision(before.revision) ||
+      !(before.content === null || typeof before.content === "string") ||
+      typeof row.after_text !== "string" ||
+      Buffer.byteLength(row.after_text) > 16 * 1024 * 1024
+    )
+      throw invalidDomainArchive();
+    pending.delete(id);
+    return true;
+  });
+  if (pending.size) throw invalidDomainArchive();
+  return () => {
+    insertRows(
+      db,
+      target,
+      "canvas_drafts",
+      [
+        "canvas_id",
+        "id",
+        "owner",
+        "run_id",
+        "base_revision",
+        "revision",
+        "status",
+      ],
+      drafts.filter((row) => missing.has(String(row.id)))
+    );
+    insertRows(
+      db,
+      target,
+      "canvas_draft_changes",
+      ["draft_id", "path", "before_json", "after_text"],
+      additions
+    );
+  };
+}
 export function prepareCanvasFileRestore(
   db: SessionDatabase,
   source: string,
@@ -80,7 +176,9 @@ export function prepareCanvasFileRestore(
       throw invalidDomainArchive();
     if (row.status === "prepared") row.status = "interrupted";
   }
+  const restoreDrafts = prepareDraftRestore(db, source, target);
   return () => {
+    restoreDrafts?.();
     insertRows(db, target, "canvas_candidates", columns, rows);
     insertRows(
       db,
@@ -154,6 +252,7 @@ function validateProjectPlan(plan: Record<string, unknown>, canvasId: string) {
       "reindex",
       "restore_metadata",
       "commit",
+      "draft",
       "discard",
       "restore",
       "rebuild",
@@ -163,6 +262,15 @@ function validateProjectPlan(plan: Record<string, unknown>, canvasId: string) {
     !object(plan.receipt) ||
     plan.receipt.canvasId !== canvasId ||
     typeof plan.receipt.deleted !== "boolean"
+  )
+    throw invalidDomainArchive();
+  if (
+    plan.kind === "draft" &&
+    (!object(plan.swap) ||
+      !object(plan.draft) ||
+      plan.draft.canvasId !== canvasId ||
+      typeof plan.draft.draftId !== "string" ||
+      typeof plan.draft.expectedRevision !== "string")
   )
     throw invalidDomainArchive();
   if (plan.indexAfter && !Array.isArray(archiveJson(plan.indexAfter).projects))

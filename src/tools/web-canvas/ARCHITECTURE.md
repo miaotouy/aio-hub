@@ -1,6 +1,6 @@
 # Web Canvas：架构与开发者指南
 
-> 规划中的[跨轮工作稿与整批审查](docs/Plan/batch-review.md)和[Agent 视觉预览](../../../docs/Plan/agent-visual-preview.md)另见设计草案。下文记录当前实现。
+> [跨轮工作稿与整批审查](docs/Plan/batch-review.md)和[Agent 视觉预览](../../../docs/Plan/agent-visual-preview.md)另见设计草案。下文记录当前实现。
 
 ## 1. 当前所有权
 
@@ -57,16 +57,24 @@
 | --------------------- | ----------- | -------------------------------------------------- |
 | `read_canvas_file`    | Agent       | 返回带行号的正文及文件版本                         |
 | `list_canvas_files`   | Agent       | 返回项目目录树                                     |
-| `write_canvas_file`   | Agent／用户 | 全文候选；用户保存提供 `expectedRevision`          |
+| `write_canvas_file`   | Agent／用户 | 写入工作稿或逐次候选；用户保存提供 `expectedRevision`          |
 | `apply_canvas_diff`   | Agent／用户 | Search/Replace 候选；支持 `start_line`             |
 | `inspect_canvas_file` | 窗口        | 原始正文及版本，供编辑器草稿使用                   |
-| `canvas_file_state`   | 窗口        | 项目元数据、目录树、待处理候选摘要及有效预览覆盖层 |
+| `canvas_file_state`   | 窗口        | 项目元数据、目录树、工作稿与候选摘要、有效预览覆盖层 |
 | `read_candidate`      | 窗口        | 按候选身份读取完整前后内容                         |
 | `restore_candidate`   | 用户        | 对照当前文件后，用固定版本恢复已结束的候选         |
 
 Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的显式画布绑定。缺少绑定时返回可行动错误，窗口当前选择仅用于阅读。上下文注入从同一后台读取项目名、入口与限量目录树。
 
-### 3.2. 持久候选
+### 3.2. 工作稿与整批审查
+
+`preview_canvas` 按绑定或显式指定的画布读取当前分支可见版本。后台通过 `CanvasFiles.previewState` 校验归属，`CanvasVisualPreview.vue` 使用相同版本启动独立沙箱，首屏就绪后复核并回传图片。缺省尺寸 1280 × 720 CSS 像素，两个维度可以分别指定。
+
+会话编辑默认使用 `reviewMode: "batch"`。`canvas_file_state` 返回合并后的目录和覆盖层 `preview`。工作台编辑器用 `source: "project"` 和 `inspect_canvas_file` 读取项目原件；编辑器草稿、Agent 工作稿与项目 Git 版本各自独立。
+
+工作台与独立窗口均挂载 `CanvasDraftReview.vue`，聊天交付入口可通过 `v-model`、`canvasId` 与 `draftId` 打开同一审查界面。打开时按 `canvasId` 和 `draftId` 订阅并核对批次；差异通过 `read_canvas_draft` 读取各文件首次修改前的原文和最终稿。仅已交付且无冲突的批次能接受。接受与放弃分别调用 `accept_canvas_draft` 和 `discard_canvas_draft`，都固定用户看到的 `draft.revision`。同批后续编辑继续更新，批次结束后聊天入口收起。保存 Git 版本时另行确认项目全部未提交文件和说明。
+
+### 3.3. 逐次审批与持久候选
 
 ```text
 提交任务 → 固定当前文件版本 → 保存候选 → 审批与隔离预览
@@ -78,7 +86,7 @@ Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的
 
 任务请求摘要为空，接受结果仅含候选引用、文件身份和版本。正文留在领域候选库；审批审计只携带有截断标记的短摘要，窗口按候选引用加载完整前后内容。
 
-### 3.3. 中断确认
+### 3.4. 中断确认
 
 写入前先保存 `prepared` 日志。重启或读取恢复状态时，后台按当前物理文件分类：
 
@@ -94,7 +102,9 @@ Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的
 
 每个预览窗口只订阅一次文件变更，并按窗口自己的画布 ID 查询后台。只有该项目的版本变化才自动重载预览；在另一个项目保存或审批时，当前页面的输入与试算数量保持原样。切换与迟到响应保持隔离；主工作台离开后，已受理候选及预览仍从后台获取状态。
 
-`useCanvasPreview` 读取入口文件，并将候选 HTML、CSS、JS 应用到隔离预览；`refreshPreview` 防抖 300ms。Tauri 沿用受限 asset／srcdoc 链路，Electron 使用独立 `aiohub://canvas-preview` 来源。iframe、CSP、来源检查和消息限额沿用 `CanvasPreviewPane` 与宿主 HTML preview 能力，预览代码按不可信内容处理。
+`CanvasVisualPreview.vue` 使用 `canvas_file_state` 的整份 `revision`，加载前与首屏就绪时核对版本；`begin_canvas_preview` 在依赖读取后校验同一版本并登记诊断。`previewSandbox.js` 在本次文档加载后发出 `paintable`，再等待首屏图片解码、字体、可识别的排版标记和绘制帧。`ready` 携带请求视口高度及简短诊断；资源混用或版本变化走 `failed`。宿主控制静音、截止时间和取图。已保存项目对照视图单独渲染，诊断仅采集到当前稿。
+
+`useCanvasPreview` 共用入口与资源解析。`previewResources.ts` 按引用所在目录解析本地样式导入、图片路径和 JS 模块依赖，优先读取工作稿。模块图在沙箱内通过 import map 与 Blob URL 加载。动态拼接的地址仍由浏览器请求，检测到实际加载覆盖层对应的旧文件时提示改用静态引用。`refreshPreview` 防抖 300ms。Tauri 沿用受限 asset／srcdoc 链路，Electron 使用独立 `aiohub://canvas-preview` 来源。iframe、CSP、来源检查和消息限额沿用 `CanvasPreviewPane` 与宿主 HTML preview 能力，预览代码按不可信内容处理。
 
 `CanvasMonacoEditor` 共用 `src/utils/monaco.ts` 的 ESM 加载器及 `MonacoModelManager`。外部 `modelValue` 同步保持静默，实际编辑才触发草稿保存。真实窗口需检查布局、加载与文件切换。
 
@@ -142,7 +152,7 @@ Git 状态查询由后台执行，关闭索引统计回写。提交与丢弃固�
 
 - `canvasStore.config` 当前通过 `useLocalStorage<CanvasConfig>("aio-canvas-config", DEFAULT_CANVAS_CONFIG)` 保存窗口偏好，包括预览行为、编辑器设置、VS Code 路径及默认模板。
 - 项目配置保存在 `.canvas.json`，列表索引保存在 `canvases/projects.json`。
-- `canvasId`、`maxRuntimeErrors`、`autoIncludeErrors` 使用既有版本化共享工具配置；Agent 可保存覆盖值。旧 Agent 的 `config` 内诊断字段迁为直接字段，扩展字段保留；画布设置面板复用共享工具表单。
+- `canvasId`、`reviewMode`、`maxRuntimeErrors`、`autoIncludeErrors` 使用既有版本化共享工具配置；Agent 可保存覆盖值。旧 Agent 的 `config` 内诊断字段迁为直接字段，扩展字段保留；画布设置面板复用共享工具表单。
 
 ## 9. 相关验证
 

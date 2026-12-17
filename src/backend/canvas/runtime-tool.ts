@@ -35,7 +35,17 @@ export function canvasRuntimeMethods(
         returnType: "CanvasRuntimeSnapshot",
       },
       invoke: async (args, ctx) =>
-        wire(await runtime.read(identity(args, ctx))),
+        wire(
+          await runtime.read(
+            identity(args, ctx),
+            undefined,
+            ctx.agent
+              ? typeof ctx.settings.canvasDraftOwner === "string"
+                ? ctx.settings.canvasDraftOwner
+                : ""
+              : undefined
+          )
+        ),
     },
     ...(
       [

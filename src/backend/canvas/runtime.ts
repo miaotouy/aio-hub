@@ -267,15 +267,19 @@ export class CanvasRuntime {
   }
   private async snapshot(
     canvasId: string,
-    expected?: string
+    expected?: string,
+    owner?: string
   ): Promise<CanvasRuntimeSnapshot> {
-    const revision = (await this.files.state(canvasId)).revision;
+    const revision = (await this.files.state(canvasId, "draft", owner))
+      .revision;
     if (expected && revision !== expected)
       fail("项目已变化，请重新读取画布上下文");
     const errors = this.db!.prepare(
       "SELECT e.*,s.canvas_id,s.revision,s.active FROM canvas_runtime_errors e JOIN canvas_preview_sessions s ON e.session_id=s.id WHERE s.canvas_id=? AND e.cleared=0 ORDER BY e.created_at DESC,e.rowid DESC LIMIT 100"
     )
       .all(canvasId)
+      // The user can inspect prior sessions. A branch only receives diagnostics for its visible version.
+      .filter((row) => owner === undefined || row.revision === revision)
       .map((row): CanvasRuntimeError => ({
         ...JSON.parse(String(row.payload)),
         id: String(row.id),
@@ -301,8 +305,8 @@ export class CanvasRuntime {
     });
     return { errors: unique, revision: hash(unique) };
   }
-  read(canvasId: string, expected?: string) {
-    return this.run(() => this.snapshot(canvasId, expected));
+  read(canvasId: string, expected?: string, owner?: string) {
+    return this.run(() => this.snapshot(canvasId, expected, owner));
   }
   clear(canvasId: string, expected: string) {
     return this.run(async () => {

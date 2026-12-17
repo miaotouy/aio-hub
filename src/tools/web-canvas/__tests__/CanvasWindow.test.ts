@@ -38,6 +38,10 @@ vi.mock("../composables/useCanvasPreview", () => ({
         previewSrcdoc.value = `<!-- preview ${++session} -->${options.previewOverrides()["index.html"]}`;
     };
     return {
+      previewError: ref(""),
+      resetPreview: () => {
+        previewSrcdoc.value = "";
+      },
       previewSrc: ref(""),
       previewSessionId: ref(""),
       previewSrcdoc,

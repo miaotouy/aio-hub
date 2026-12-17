@@ -698,3 +698,267 @@ it("recovers an accepted project receipt when task cancellation arrives after ph
   ).toEqual(receipt);
   expect((await client.list()).projects).toHaveLength(1);
 });
+
+it("keeps a branch draft through restart and publishes both rounds on the current dirty project without committing", async () => {
+  const first = owner(),
+    {
+      receipt: { canvasId },
+    } = await create(first.projects),
+    base = projectPath(canvasId);
+  const target = path.join(base, "main.html");
+  await fs.writeFile(target, "blue 32");
+  const original = await first.files.read(canvasId, "main.html");
+  const edit = {
+    canvasId,
+    owner: "branch",
+    runId: "first",
+    path: "main.html",
+    expectedRevision: original.revision,
+  };
+  await first.files.editDraft(edit, () => "blue 44", signal());
+  await first.files.editDraft(
+    { ...edit, path: "css/new.css", expectedRevision: undefined },
+    () => "body{}",
+    signal()
+  );
+  const [initial] = await first.files.finishDrafts("branch", "first");
+  expect(initial.paths).toEqual(["css/new.css", "main.html"]);
+  await first.files.close();
+  await first.projects.close();
+  owners.splice(owners.indexOf(first), 1);
+  const { files, projects } = owner();
+  const f = createToolFixture(createCanvasFileTool(files, projects));
+  fixtures.push(f);
+  await f.ready;
+  const step = {
+    canvasId,
+    canvasDraftOwner: "branch",
+    visualPreviewRunId: "second",
+  };
+  const agent = (name: string, args: Record<string, string>, settings = step) =>
+    f.registry.execute(
+      "web-canvas",
+      name,
+      args,
+      {
+        signal: signal(),
+        taskId: crypto.randomUUID(),
+        settings,
+        agent: {
+          id: "agent",
+          revision: 1,
+          knowledgeAccess: {
+            enabled: false,
+            allowedLibraryIds: [],
+            allowSearchAll: false,
+            allowDocumentRead: false,
+            allowResearch: false,
+          },
+        },
+        reportProgress() {},
+        async requestApproval() {
+          throw new Error("unexpected step approval");
+        },
+      },
+      "agent"
+    );
+  const current = (await agent("read_canvas_file", { path: "main.html" })) as {
+    content: string;
+    revision: string;
+  };
+  expect(current.content).toBe("1 | blue 44");
+  expect(
+    await agent("read_canvas_file", { path: "main.html", source: "project" })
+  ).toMatchObject({ content: "1 | blue 32" });
+  expect(await agent("list_canvas_files", {})).toContainEqual(
+    expect.objectContaining({
+      path: "css",
+      children: [expect.objectContaining({ path: "css/new.css" })],
+    })
+  );
+  expect(
+    await f.registry.getExtraPromptContext("web-canvas", step, signal())
+  ).toContain("css/new.css");
+  await expect(
+    agent(
+      "read_canvas_file",
+      { path: "main.html", canvasDraftOwner: "branch" },
+      { ...step, canvasDraftOwner: "other" }
+    )
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_BUSY" });
+  await expect(files.previewState(canvasId, "other")).rejects.toMatchObject({
+    code: "CANVAS_DRAFT_BUSY",
+  });
+  await expect(
+    files.editDraft({ ...edit, owner: "other" }, () => "other", signal())
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_BUSY" });
+  expect(await files.finishDrafts("branch", "second")).toEqual([]);
+  expect((await files.state(canvasId)).draft).toEqual(initial);
+  await agent("apply_canvas_diff", {
+    path: "main.html",
+    search: "blue 44",
+    replace: "blue 48",
+    expectedRevision: current.revision,
+  });
+  const state = await files.previewState(canvasId, "branch");
+  expect(state.preview).toEqual({
+    "main.html": "blue 48",
+    "css/new.css": "body{}",
+  });
+  expect((await files.state(canvasId, "project")).preview).toEqual({});
+  expect(state.draft).toMatchObject({ id: initial.id, status: "editing" });
+  const decision = {
+    canvasId,
+    draftId: initial.id,
+    expectedRevision: state.draft!.revision,
+  };
+  await expect(
+    projects.acceptDraft("early", decision, signal())
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_EDITING" });
+  expect(await files.finishDrafts("branch", "first")).toEqual([]);
+  await files.finishDrafts("branch", "second");
+  await expect(
+    projects.acceptDraft(
+      "old",
+      { ...decision, expectedRevision: initial.revision },
+      signal()
+    )
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_STALE" });
+  const review = await f.client.query("web-canvas", "read_canvas_draft", {
+    canvasId,
+    draftId: initial.id,
+  });
+  expect(review).toMatchObject({
+    status: "ready",
+    changes: [
+      { before: { content: null }, after: "body{}" },
+      { before: original, after: "blue 48" },
+    ],
+  });
+  expect(await fs.readFile(target, "utf8")).toBe("blue 32");
+  await fs.writeFile(path.join(base, "lyrics.txt"), "outside");
+  await f.client.execute("web-canvas", "accept_canvas_draft", decision);
+  expect((await files.state(canvasId)).draft).toBeUndefined();
+  expect(await fs.readFile(target, "utf8")).toBe("blue 48");
+  expect(await fs.readFile(path.join(base, "css/new.css"), "utf8")).toBe(
+    "body{}"
+  );
+  expect(await fs.readFile(path.join(base, "lyrics.txt"), "utf8")).toBe(
+    "outside"
+  );
+  expect(await git.log({ fs: nodeFs, dir: base })).toHaveLength(1);
+});
+
+it("holds the whole batch on occupied paths, rebases against the inspected original and restores the pre-swap project", async () => {
+  const { files, projects } = owner(),
+    {
+      receipt: { canvasId },
+    } = await create(projects),
+    base = projectPath(canvasId);
+  const input = { canvasId, owner: "a", runId: "run", path: "new.css" };
+  const first = await files.editDraft(input, () => "draft", signal());
+  await files.editDraft(
+    { ...input, path: "other.js" },
+    () => "script",
+    signal()
+  );
+  const [summary] = await files.finishDrafts("a", "run");
+  const decision = {
+    canvasId,
+    draftId: summary.id,
+    expectedRevision: summary.revision,
+  };
+  const css = path.join(base, input.path);
+  await fs.writeFile(css, "outside");
+  expect((await files.state(canvasId)).draft?.conflicts).toEqual([input.path]);
+  await expect(
+    projects.acceptDraft("conflict", decision, signal())
+  ).rejects.toMatchObject({ code: "CANVAS_DRAFT_CONFLICT" });
+  expect((await files.read(canvasId, "other.js")).content).toBeNull();
+  const rebase = {
+    ...input,
+    expectedRevision: first.file.revision,
+    rebaseRevision: (await files.read(canvasId, input.path)).revision,
+    runId: "merge",
+  };
+  await fs.writeFile(css, "latest");
+  await expect(
+    files.editDraft(rebase, () => "bad", signal())
+  ).rejects.toMatchObject({ code: "CANVAS_FILE_CONFLICT" });
+  const latest = await files.read(canvasId, input.path);
+  await files.editDraft(
+    { ...rebase, rebaseRevision: latest.revision },
+    (v) => v + " merged",
+    signal()
+  );
+  const [ready] = await files.finishDrafts("a", "merge");
+  expect(ready.conflicts).toEqual([]);
+  expect((await files.readDraft(canvasId, ready.id)).changes[0].before).toEqual(
+    latest
+  );
+  const accepted = { ...decision, expectedRevision: ready.revision };
+  const receipt = await projects.acceptDraft("publish", accepted, signal());
+  expect(await projects.acceptDraft("publish", accepted, signal())).toEqual(
+    receipt
+  );
+  expect(await fs.readFile(css, "utf8")).toBe("latest merged");
+  const recovery = (await projects.list()).recovery.find(
+    (item) => item.operationId === "publish"
+  )!;
+  await projects.restore(
+    "undo",
+    { operationId: "publish", expectedRevision: recovery.revision! },
+    signal()
+  );
+  expect(await fs.readFile(css, "utf8")).toBe("latest");
+  expect((await files.read(canvasId, "other.js")).content).toBeNull();
+});
+
+it("retains the review across an interrupted swap and permits retry after restoring the old project", async () => {
+  const o = owner(),
+    {
+      receipt: { canvasId },
+    } = await create(o.projects);
+  const base = projectPath(canvasId);
+  await o.files.editDraft(
+    { canvasId, owner: "branch", runId: "run", path: "app.js" },
+    () => "pending",
+    signal()
+  );
+  const [ready] = await o.files.finishDrafts("branch", "run");
+  const decision = {
+    canvasId,
+    draftId: ready.id,
+    expectedRevision: ready.revision,
+  };
+  const rename = fs.rename.bind(fs);
+  const fault = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(to) === base && String(from).includes("staging"))
+      throw new Error("swap interrupted");
+    return rename(from, to);
+  });
+  await expect(
+    o.projects.acceptDraft("partial", decision, signal())
+  ).rejects.toMatchObject({ code: "CANVAS_PROJECT_IO" });
+  fault.mockRestore();
+  await o.files.close();
+  await o.projects.close();
+  owners.splice(owners.indexOf(o), 1);
+  const { files, projects } = owner();
+  const recovery = (await projects.list()).recovery[0];
+  expect(await projects.receipt("partial")).toBeNull();
+  expect(recovery).toMatchObject({
+    operationId: "partial",
+    status: "interrupted",
+    canRestore: true,
+  });
+  await projects.restore(
+    "restore",
+    { operationId: "partial", expectedRevision: recovery.revision! },
+    signal()
+  );
+  expect((await files.read(canvasId, "app.js")).content).toBeNull();
+  expect((await files.state(canvasId)).draft).toEqual(ready);
+  await projects.acceptDraft("retry", decision, signal());
+  expect((await files.read(canvasId, "app.js")).content).toBe("pending");
+});

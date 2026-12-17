@@ -18,6 +18,7 @@ import {
   assertCanvasId,
   normalizeCanvasRelativePath,
 } from "../../shared/canvas/paths";
+import type { CanvasDraftDecision } from "../../shared/canvas/files";
 import type { CanvasMetadata } from "../../shared/canvas/metadata";
 import type { CanvasListItem } from "../../shared/canvas/types";
 import type {
@@ -73,6 +74,7 @@ interface Plan {
   metadata?: { path: string; before: string; after: string };
   receipt: CanvasProjectReceipt;
   restores?: string;
+  draft?: CanvasDraftDecision;
   swap?: {
     project: string;
     stage: string;
@@ -287,6 +289,7 @@ export class CanvasProjects {
       } catch (error) {
         logger.warn("画布项目监听启动失败，可手动扫描刷新", error);
       }
+      await this.files.initialize();
       for (const row of this.db
         .prepare(
           "SELECT * FROM canvas_project_operations WHERE status IN ('building','prepared')"
@@ -467,6 +470,10 @@ export class CanvasProjects {
     ).run(JSON.stringify(plan), id);
   }
   private finish(id: string, plan: Plan) {
+    // A verified swap is already on disk. Close just that revision before sealing
+    // its journal so a crash between databases leaves a recoverable prepared row.
+    if (plan.kind === "draft" && plan.draft)
+      this.files.confirmPublication(plan.draft);
     this.db!.exec("BEGIN IMMEDIATE");
     try {
       this.db!.prepare(
@@ -847,6 +854,9 @@ export class CanvasProjects {
   gitStatus(canvasId: string) {
     return this.run(async () => canvasGitStatus(await this.project(canvasId)));
   }
+  acceptDraft(id: string, input: CanvasDraftDecision, signal: AbortSignal) {
+    return this.publishWorkspace(id, { ...input, action: "draft" }, signal);
+  }
   checkpoint(
     id: string,
     input: {
@@ -855,6 +865,20 @@ export class CanvasProjects {
       action: "commit" | "discard";
       message?: string;
     },
+    signal: AbortSignal
+  ) {
+    return this.publishWorkspace(id, input, signal);
+  }
+  private publishWorkspace(
+    id: string,
+    input:
+      | (CanvasDraftDecision & { action: "draft" })
+      | {
+          canvasId: string;
+          expectedRevision: string;
+          action: "commit" | "discard";
+          message?: string;
+        },
     signal: AbortSignal
   ) {
     return this.run(async () => {
@@ -866,7 +890,10 @@ export class CanvasProjects {
       const snapshot = await this.snapshot(input.canvasId, index);
       if (snapshot.health !== "healthy" && snapshot.health !== "unindexed")
         fail("CANVAS_PROJECT_INVALID", "请先修复项目后再保存检查点");
-      if (snapshot.revision !== input.expectedRevision)
+      if (
+        input.action !== "draft" &&
+        snapshot.revision !== input.expectedRevision
+      )
         fail("CANVAS_PROJECT_CONFLICT", "项目已变化，请刷新后重新确认");
       const base = await this.project(input.canvasId),
         before = await canvasTree(base);
@@ -876,7 +903,11 @@ export class CanvasProjects {
         )
       )
         fail("CANVAS_GIT_LOCKED", "项目正在被其他 Git 操作使用，请稍后重试");
-      const rows = await canvasGitStatus(base);
+      const changes =
+        input.action === "draft"
+          ? await this.files.draftForPublication(input)
+          : undefined;
+      const rows = changes ?? (await canvasGitStatus(base));
       this.begin(id, fingerprint, input.canvasId, snapshot.metadata.name);
       if (!rows.length)
         return this.finish(id, {
@@ -899,16 +930,37 @@ export class CanvasProjects {
         await copyCanvasTree(base, stage, signal);
         if ((await canvasTree(base)).revision !== before.revision)
           fail("CANVAS_PROJECT_CONFLICT", "项目已变化，请刷新后重新确认");
-        const fileCount = await prepareCanvasCheckpoint(
-          stage,
-          input.action,
-          input.message ?? "",
-          signal
-        );
+        let fileCount: number;
+        if (input.action === "draft") {
+          for (const change of changes!) {
+            signal.throwIfAborted();
+            const target = applicationPath(
+              stage,
+              normalizeCanvasRelativePath(change.path)
+            );
+            const mode =
+              change.before.content === null
+                ? undefined
+                : (await fs.stat(target)).mode & 0o777;
+            await writeAtomic(target, change.after, mode);
+          }
+          fileCount =
+            before.files.filter(
+              (file) => file !== ".canvas.json" && !file.startsWith(".git/")
+            ).length +
+            changes!.filter((change) => change.before.content === null).length;
+        } else {
+          fileCount = await prepareCanvasCheckpoint(
+            stage,
+            input.action,
+            input.message ?? "",
+            signal
+          );
+        }
         const metadata = {
           ...snapshot.metadata,
           fileCount,
-          ...(input.action === "commit" ? { updatedAt: Date.now() } : {}),
+          ...(input.action !== "discard" ? { updatedAt: Date.now() } : {}),
         };
         await writeAtomic(
           applicationPath(stage, ".canvas.json"),
@@ -918,13 +970,22 @@ export class CanvasProjects {
         if (current.error) fail("CANVAS_INDEX_INVALID", current.error);
         if (
           (await this.snapshot(input.canvasId, current)).revision !==
-          input.expectedRevision
+          snapshot.revision
         )
           fail("CANVAS_PROJECT_CONFLICT", "项目已变化，请刷新后重新确认");
         const plan: Plan = {
           canvasId: input.canvasId,
           name: metadata.name,
           kind: input.action,
+          ...(input.action === "draft"
+            ? {
+                draft: {
+                  canvasId: input.canvasId,
+                  draftId: input.draftId,
+                  expectedRevision: input.expectedRevision,
+                },
+              }
+            : {}),
           indexBefore: current.revision,
           indexAfter: this.afterIndex(current, input.canvasId, metadata),
           swap: {
@@ -1025,6 +1086,7 @@ export class CanvasProjects {
           message =
             (
               {
+                draft: "接受工作稿前",
                 commit: "提交前",
                 discard: "丢弃前",
                 restore: "恢复前",

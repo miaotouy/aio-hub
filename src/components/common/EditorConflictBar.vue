@@ -45,7 +45,6 @@ const labels: Record<string, string> = {
   defaultGreetingId: "默认开局",
   assets: "角色素材",
   assetGroups: "素材分组",
-  assetImageAccess: "图片授权",
   toolCallConfig: "工具配置",
   subAgentConfig: "子智能体",
   knowledgeAccess: "知识库",

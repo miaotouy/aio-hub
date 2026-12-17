@@ -19,7 +19,6 @@ export const agentFields = {
   repositoryRevision: "local",
   presetOrigin: "local",
   assetCollection: "local",
-  assetImageAccess: "local",
   createdAt: "local",
   lastUsedAt: "local",
   recallMigrationIssues: "local",

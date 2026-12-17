@@ -83,7 +83,7 @@ export function createAgentImageInspector(ports: Ports) {
           "请选择支持看图的聊天模型，或配置图片转写模型"
         );
       const purpose = transcribe ? "transcription" : "vision";
-      const image = await ports.images.read(ref, context, { purpose });
+      const image = await ports.images.read(ref, context);
       const response = await scope.sendRequest(
         {
           profileId,

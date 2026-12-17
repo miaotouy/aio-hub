@@ -232,10 +232,11 @@ describe("Agent image references", () => {
       reference_images: [ref, { asset_id: "pose" }, ref, { asset_id: "pose" }],
       mask_asset_id: "pose",
     });
-    expect(agentImages).toHaveBeenCalledExactlyOnceWith(ref, context, {
-      purpose: "generation",
-      position: expect.stringContaining("reference_images[0]"),
-    });
+    expect(agentImages).toHaveBeenCalledExactlyOnceWith(
+      ref,
+      context,
+      expect.stringContaining("reference_images[0]")
+    );
     expect(readReferenceImage).toHaveBeenCalledExactlyOnceWith(
       "pose",
       context.signal
@@ -298,7 +299,7 @@ describe("Agent image references", () => {
     const { invoke, generate, agentImages, readReferenceImage } =
       await imageFixture();
     agentImages.mockRejectedValueOnce(
-      new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "请授权参考图生成")
+      new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "未找到当前角色的图片")
     );
     await expect(
       invoke("generate_image", {
@@ -307,7 +308,7 @@ describe("Agent image references", () => {
       })
     ).rejects.toMatchObject({
       code: "AGENT_IMAGE_ACCESS_DENIED",
-      message: expect.stringMatching(/reference_images\[1\].*请授权参考图生成/),
+      message: expect.stringMatching(/reference_images\[1\].*未找到当前角色的图片/),
     });
     readReferenceImage.mockResolvedValueOnce(null);
     await expect(

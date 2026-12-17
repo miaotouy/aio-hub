@@ -1,17 +1,12 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) — SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { inject, computed, ref } from "vue";
+import { inject, computed } from "vue";
 import { Folder, Collection } from "@element-plus/icons-vue";
-import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import type {
-  AgentEditData,
-  AgentImageAccess,
-  AssetGroup,
-} from "@/shared/agents/types";
+import type { AgentEditData } from "@/shared/agents/types";
 
 const editForm = inject<
   Required<Pick<AgentEditData, "assetGroups" | "assets">> &
-    Pick<AgentEditData, "assetCollection" | "assetImageAccess">
+    Pick<AgentEditData, "assetCollection">
 >("agent-edit-form")!;
 const mode = inject<any>("mode");
 const assetsDialogVisible = inject<any>("assets-dialog-visible");
@@ -37,54 +32,6 @@ const sortedAssetGroups = computed(() => {
     (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
   );
 });
-
-const { enabledProfiles } = useLlmProfiles();
-const channels = computed(
-  () =>
-    new Map(
-      enabledProfiles.value
-        .filter((profile) => profile.type !== "virtual")
-        .map((profile) => [profile.id, profile.name])
-    )
-);
-const purposes = [
-  { key: "vision", label: "查看原图（聊天视觉模型）" },
-  { key: "transcription", label: "转写" },
-  { key: "generation", label: "图片生成" },
-] as const;
-const accessGroups = computed<AssetGroup[]>(() => [
-  ...sortedAssetGroups.value.filter((group) => group.id !== "default"),
-  { id: "default", displayName: "未分组" },
-]);
-const selectedGroup = ref(accessGroups.value[0].id);
-const activeGroup = computed(
-  () =>
-    accessGroups.value.find((group) => group.id === selectedGroup.value) ??
-    accessGroups.value[0]
-);
-function ruleFor(group: string) {
-  return editForm.assetImageAccess?.find((rule) => rule.group === group);
-}
-function hasAccess(rule?: AgentImageAccess) {
-  return purposes.some(({ key }) => rule?.[key].length);
-}
-const activeRule = computed(() => ruleFor(activeGroup.value.id));
-function setChannels(key: (typeof purposes)[number]["key"], ids: string[]) {
-  const group = activeGroup.value.id;
-  const rules = editForm.assetImageAccess ?? [];
-  const rule: AgentImageAccess = activeRule.value ?? {
-    group,
-    vision: [],
-    transcription: [],
-    generation: [],
-  };
-  rule[key] = ids;
-  if (!hasAccess(rule)) {
-    editForm.assetImageAccess = rules.filter((entry) => entry.group !== group);
-  } else if (!activeRule.value) {
-    editForm.assetImageAccess = [...rules, rule];
-  }
-}
 
 const collection = computed(() => editForm.assetCollection);
 function selectGroup(group: string) {
@@ -112,7 +59,7 @@ function setLimit(
     <div class="section-group" data-setting-id="assets">
       <div class="section-group-title">资产管理</div>
       <div class="form-hint" style="margin-bottom: 12px">
-        上传图片、音频或创建分组。可通过宏或 ID 在对话中引用资产。
+        上传图片、音频或创建分组。角色调用看图、转写或生图工具时，所选模型会收到使用的图片。
       </div>
       <div style="display: flex; align-items: center; gap: 16px">
         <el-button
@@ -136,71 +83,41 @@ function setLimit(
           当前包含 {{ editForm.assets.length }} 个资产
         </span>
       </div>
-    </div>
 
-    <div class="section-group" data-setting-id="assetImageAccess">
-      <div class="section-group-title">图片授权</div>
-      <div class="form-hint">
-        按分组和用途选择能接收原图的渠道。留空时仅在本地展示。每次查看原图会单独调用一次模型。
-      </div>
-      <div class="asset-groups-preview" role="group" aria-label="图片授权分组">
-        <button
-          v-for="group in accessGroups"
-          :key="group.id"
-          type="button"
-          class="group-preview-item"
-          :value="group.id"
-          :aria-pressed="activeGroup.id === group.id"
-          @click="selectedGroup = group.id"
-        >
-          <span class="group-icon" aria-hidden="true">
-            <span v-if="group.icon">{{ group.icon }}</span>
-            <el-icon v-else-if="group.id === 'default'"><Collection /></el-icon>
-            <el-icon v-else><Folder /></el-icon>
-          </span>
-          <span class="group-info">
-            <span class="group-name" :title="group.displayName">
-              {{ group.displayName }}
-            </span>
-            <span class="group-count">
-              {{ assetGroupStats[group.id] }} 个资产 ·
-              {{ hasAccess(ruleFor(group.id)) ? "已授权" : "仅本地" }}
-            </span>
-          </span>
-        </button>
-      </div>
-      <div v-if="!channels.size" class="form-hint">
-        暂无可用渠道。请在设置中添加或启用模型渠道。
-      </div>
+      <!-- 资产分组预览 -->
       <div
-        v-if="channels.size || hasAccess(activeRule)"
-        :key="activeGroup.id"
-        class="access-controls"
+        class="asset-groups-preview"
+        v-if="editForm.assets.length > 0 || editForm.assetGroups.length > 0"
       >
-        <label v-for="{ key, label } in purposes" :key="key">
-          {{ label }}
-          <el-select
-            :model-value="activeRule?.[key] ?? []"
-            :aria-label="label"
-            multiple
-            filterable
-            clearable
-            collapse-tags
-            collapse-tags-tooltip
-            placeholder="未授权"
-            @update:model-value="setChannels(key, $event)"
-          >
-            <template #label="{ value }">
-              {{ channels.get(value) ?? "渠道不可用" }}
-            </template>
-            <el-option
-              v-for="[id, name] in channels"
-              :key="id"
-              :value="id"
-              :label="name"
-            />
-          </el-select>
-        </label>
+        <div
+          v-for="group in sortedAssetGroups"
+          :key="group.id"
+          class="group-preview-item"
+        >
+          <div class="group-icon">
+            <span v-if="group.icon">{{ group.icon }}</span>
+            <el-icon v-else><Folder /></el-icon>
+          </div>
+          <div class="group-info">
+            <div class="group-name" :title="group.displayName">
+              {{ group.displayName }}
+            </div>
+            <div class="group-count">
+              {{ assetGroupStats[group.id] }} 个资产
+            </div>
+          </div>
+        </div>
+        <div v-if="assetGroupStats['default'] > 0" class="group-preview-item">
+          <div class="group-icon">
+            <el-icon><Collection /></el-icon>
+          </div>
+          <div class="group-info">
+            <div class="group-name">未分组</div>
+            <div class="group-count">
+              {{ assetGroupStats["default"] }} 个资产
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -296,12 +213,6 @@ function setLimit(
 .collection-controls .el-select {
   width: min(240px, 100%);
 }
-.access-controls {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
-  gap: 12px;
-}
-.access-controls label,
 .collection-controls label {
   display: grid;
   min-width: 0;
@@ -319,21 +230,9 @@ function setLimit(
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
   background: var(--card-bg);
   border-radius: 8px;
-  border: 1px solid var(--el-border-color-lighter);
-}
-.group-preview-item:hover,
-.group-preview-item[aria-pressed="true"] {
-  border-color: var(--el-color-primary);
-}
-.group-preview-item[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
-  color: var(--el-color-primary);
+  border: 1px solid var(--border-color);
 }
 .group-icon {
   font-size: 20px;
@@ -344,7 +243,6 @@ function setLimit(
   overflow: hidden;
 }
 .group-name {
-  display: block;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;

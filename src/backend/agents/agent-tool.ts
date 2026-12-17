@@ -76,8 +76,6 @@ function merge(base: ToolArguments, patch: ToolArguments): ToolArguments {
 function config(value: JsonValue | undefined): ToolArguments {
   const result = value ?? {};
   assertArguments(result);
-  if ("assetImageAccess" in result)
-    invalid("请由用户在角色设置中配置图片发送权限");
   if ("assetCollection" in result)
     invalid("请由用户在角色设置中配置自主收藏权限");
   if (
@@ -425,11 +423,6 @@ export function createAgentManagementTool(ports: Ports): ToolService {
         async (args, context) => {
           const previous = await current(args);
           const patch = config(args.config);
-          if (
-            previous.assetImageAccess?.length &&
-            ("assets" in patch || "assetGroups" in patch)
-          )
-            invalid("已设置图片发送权限，请由用户在角色设置中调整素材和分组");
           const agent = compose(previous, patch, args);
           if (
             agent.profileId !== previous.profileId ||

@@ -48,6 +48,11 @@ export function migrateAgentSchema(agent: {
       changed = true;
     normalizeMessageNodeContent(message);
   }
+  // 旧版角色的图片渠道列表随下次正常保存清理。
+  if ("assetImageAccess" in agent) {
+    Reflect.deleteProperty(agent, "assetImageAccess");
+    changed = true;
+  }
   delete (agent as { version?: unknown }).version;
   agent.agentSchemaVersion = AGENT_SCHEMA_VERSION;
   return changed;

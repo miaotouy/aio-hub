@@ -202,22 +202,6 @@ it("merges nested role settings and replaces arrays while rejecting stale update
       toolCallConfig: { toolToggles: { process: true } },
     },
   });
-  await expect(
-    invoke("update_agent", {
-      agent_id: agent.id,
-      expected_revision: 1,
-      config: {
-        assetImageAccess: [
-          {
-            group: "default",
-            vision: ["profile"],
-            generation: [],
-            transcription: [],
-          },
-        ],
-      },
-    })
-  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const updated = await invoke("update_agent", {
     agent_id: agent.id,
     expected_revision: 1,
@@ -903,48 +887,24 @@ async function privatePortrait() {
     reportProgress() {},
     requestApproval: vi.fn(),
   };
-  const grant = async (
-    vision: string[],
-    transcription: string[],
-    generation: string[]
-  ) => {
-    const saved = (await agents.get(agent.id))!;
-    await agents.save({
-      operationId: crypto.randomUUID(),
-      expectedRevision: saved.repositoryRevision!,
-      agent: {
-        ...saved,
-        assetImageAccess: [
-          { group: "default", vision, transcription, generation },
-        ],
-      },
-    });
-  };
-  return { images, ref: ref!, context, grant };
+  return { images, ref: ref!, context, agent, agents };
 }
 
-it("checks a private reference again on physical fallback and after revocation", async () => {
-  const { images, ref, context, grant } = await privatePortrait();
-  const first = { id: "paint", name: "A" } as LlmProfile;
-  const next = { id: "other", name: "B" } as LlmProfile;
-  await grant(["other"], [], []);
-  await expect(
-    images.read(ref, context, { purpose: "generation" })
-  ).rejects.toMatchObject({ code: "AGENT_IMAGE_ACCESS_DENIED" });
-  await grant(["other"], [], ["paint"]);
-  expect(
-    (
-      await images.read(ref, context, {
-        purpose: "generation",
-        position: "reference_images[2]",
-      })
-    ).b64
-  ).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
+it("reads the current role's portrait across channels but rejects a replaced entry", async () => {
+  const { images, ref, context, agent, agents } = await privatePortrait();
+  await expect(images.read(ref.replace("/self/", "/other/"), context))
+    .rejects.toMatchObject({ code: "AGENT_IMAGE_ACCESS_DENIED" });
+  const image = await images.read(ref, context, "reference_images[2]");
+  expect(image.b64).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
   const check = images.guard(context);
-  await check(first, "model");
-  await expect(check(next, "model")).rejects.toThrow(/reference_images\[2\]/);
-  await grant([], [], []);
-  await expect(check(first, "model")).rejects.toMatchObject({
-    code: "AGENT_IMAGE_ACCESS_DENIED",
+  await check({ id: "paint" } as LlmProfile, "model");
+  await check({ id: "other" } as LlmProfile, "model");
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: { ...agent, assets: [] },
   });
+  await expect(check({ id: "paint" } as LlmProfile, "model")).rejects.toThrow(
+    /reference_images\[2\]/
+  );
 });

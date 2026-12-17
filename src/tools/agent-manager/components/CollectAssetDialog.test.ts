@@ -5,10 +5,8 @@ import {
   ElButton,
   ElInput,
   ElInputNumber,
-  ElOption,
   ElSelect,
   ElSwitch,
-  ElTag,
 } from "element-plus";
 import { nextTick, reactive, ref } from "vue";
 import { expect, it, vi } from "vitest";
@@ -20,14 +18,6 @@ const group = { id: "stickers", displayName: "表情" };
 const agents = [{ id: "a", name: "咕咕", assetGroups: [group] }];
 const loadAgents = vi.fn();
 const collect = vi.fn();
-const enabledProfiles = ref([
-  { id: "a", name: "渠道甲", type: "openai" },
-  { id: "route", name: "自动切换", type: "virtual" },
-  { id: "b", name: "渠道乙", type: "anthropic" },
-]);
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ enabledProfiles }),
-}));
 vi.mock("../stores/agentStore", () => ({
   useAgentStore: () => ({
     agents,
@@ -46,97 +36,23 @@ vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: vi.fn() }),
 }));
 
-function mountAssets(form: Partial<AgentEditData>) {
-  return mount(AgentAssetsSection, {
+it("requires explicit permission and stores optional limits independently in bytes and items", async () => {
+  const form = reactive<Partial<AgentEditData>>({
+    assetGroups: [group],
+    assets: [],
+  });
+  const wrapper = mount(AgentAssetsSection, {
     global: {
       provide: {
         "agent-edit-form": form,
         mode: "edit",
         "assets-dialog-visible": ref(false),
       },
-      components: { ElButton, ElSelect, ElOption, ElInputNumber, ElSwitch },
-      stubs: { ElIcon: true },
+      components: { ElButton, ElSelect, ElInputNumber, ElSwitch },
+      stubs: { ElIcon: true, ElOption: true },
     },
   });
-}
-
-it("grants actual channels independently by group and purpose and revokes the last grant", async () => {
-  const form = reactive<Partial<AgentEditData>>({
-    assetGroups: [group],
-    assets: [],
-  });
-  const wrapper = mountAssets(form);
-  const selectors = () =>
-    wrapper
-      .findAllComponents(ElSelect)
-      .filter((item) => item.props("multiple"));
-  const [vision, transcription] = selectors();
-  for (const select of selectors()) {
-    expect(select.props("modelValue")).toEqual([]);
-    expect(
-      select.findAllComponents(ElOption).map((option) => option.props("value"))
-    ).toEqual(["a", "b"]);
-  }
-  vision.vm.$emit("update:modelValue", ["a", "b"]);
-  transcription.vm.$emit("update:modelValue", ["b"]);
-  await wrapper.get('button[value="default"]').trigger("click");
-  expect(selectors().map((select) => select.props("modelValue"))).toEqual([
-    [],
-    [],
-    [],
-  ]);
-  selectors()[2].vm.$emit("update:modelValue", ["a"]);
-  const stickers = {
-    group: group.id,
-    vision: ["a", "b"],
-    transcription: ["b"],
-    generation: [],
-  };
-  expect(form.assetImageAccess).toEqual([
-    stickers,
-    { group: "default", vision: [], transcription: [], generation: ["a"] },
-  ]);
-  selectors()[2].vm.$emit("update:modelValue", []);
-  await wrapper.get(`button[value="${group.id}"]`).trigger("click");
-  expect(form.assetImageAccess).toEqual([stickers]);
-  expect(selectors()[0].props("modelValue")).toEqual(["a", "b"]);
-  wrapper.unmount();
-});
-
-it("can revoke an ungrouped grant even when its channel is no longer available", async () => {
-  const form = reactive<Partial<AgentEditData>>({
-    assetGroups: [],
-    assets: [],
-    assetImageAccess: [
-      { group: "default", vision: ["a"], transcription: [], generation: [] },
-    ],
-  });
-  const profiles = enabledProfiles.value;
-  const wrapper = mountAssets(form);
-  try {
-    enabledProfiles.value = profiles.filter(
-      (profile) => profile.type === "virtual"
-    );
-    await flushPromises();
-    wrapper.getComponent(ElTag).vm.$emit("close", new MouseEvent("click"));
-    await nextTick();
-    expect(form.assetImageAccess).toEqual([]);
-  } finally {
-    wrapper.unmount();
-    enabledProfiles.value = profiles;
-  }
-});
-
-it("requires explicit permission and stores optional limits independently in bytes and items", async () => {
-  const form = reactive<Partial<AgentEditData>>({
-    assetGroups: [group],
-    assets: [],
-  });
-  const wrapper = mountAssets(form);
-  wrapper
-    .findAllComponents(ElSelect)
-    .find((select) => !select.props("multiple"))!
-    .vm.$emit("change", group.id);
+  wrapper.getComponent(ElSelect).vm.$emit("change", group.id);
   await nextTick();
   expect(form.assetCollection?.enabled).toBe(false);
   await wrapper.getComponent(ElSwitch).trigger("click");

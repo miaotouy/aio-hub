@@ -202,8 +202,8 @@ export class AgentPrivateAssets {
       invalid("无法识别图片格式");
     return {
       mimeType: detected.mime,
-      size: bytes.length,
-      b64: `data:${detected.mime};base64,${bytes.toString("base64")}`,
+      extension: detected.ext,
+      bytes,
     };
   }
   /** 缺失文件没有可用引用。旧素材只在大小匹配时读取内容。 */

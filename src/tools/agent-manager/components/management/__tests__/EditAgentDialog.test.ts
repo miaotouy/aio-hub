@@ -265,14 +265,11 @@ describe("agent configuration draft persistence", () => {
     ).toBe("1.2");
     wrapper.unmount();
   });
-  it("refreshes successive collections without losing draft grants or quotas", async () => {
+  it("refreshes successive collections without losing local edits or quotas", async () => {
     const original: ChatAgent = {
       ...agent("agent-a", 0.4),
       assetGroups: [{ id: "made", displayName: "手作" }],
       assetCollection: { enabled: true, group: "made", maxCount: 6 },
-      assetImageAccess: [
-        { group: "made", vision: ["chat"], transcription: [], generation: [] },
-      ],
     };
     mocks.agents.set(original.id, original);
     const wrapper = openDialog();
@@ -282,8 +279,6 @@ describe("agent configuration draft persistence", () => {
       .props("modelValue") as AgentEditData;
     await wrapper.get("[data-field=name]").setValue("草稿");
     form.assetCollection!.maxBytes = 524288;
-    form.assetImageAccess![0].generation.push("paint");
-    expect(original.assetImageAccess![0].generation).toEqual([]);
     expect(original.assetCollection?.maxBytes).toBeUndefined();
     const assets: NonNullable<ChatAgent["assets"]> = [];
     for (const id of ["one", "two"]) {
@@ -302,14 +297,6 @@ describe("agent configuration draft persistence", () => {
       name: "草稿",
       repositoryRevision: 5,
       assets,
-      assetImageAccess: [
-        {
-          group: "made",
-          vision: ["chat"],
-          transcription: [],
-          generation: ["paint"],
-        },
-      ],
       assetCollection: {
         enabled: true,
         group: "made",
@@ -320,19 +307,12 @@ describe("agent configuration draft persistence", () => {
     wrapper.unmount();
   });
 
-  it("revokes only the removed group's grants even when its ID is reused", async () => {
+  it("revokes collection when a removed group is recreated with its old name", async () => {
     const group = { id: "made", displayName: "手作" };
-    const ungrouped = {
-      group: "default",
-      vision: [],
-      transcription: ["read"],
-      generation: [],
-    };
     mocks.agents.set("agent-a", {
       ...agent("agent-a", 0.4),
       assetGroups: [group],
       assetCollection: { enabled: true, group: group.id },
-      assetImageAccess: [ungrouped, { ...ungrouped, group: group.id }],
     });
     const wrapper = openDialog();
     await flushPromises();
@@ -345,68 +325,6 @@ describe("agent configuration draft persistence", () => {
     await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0].assetCollection?.enabled).toBeFalsy();
-    expect(mocks.save.mock.calls[0][0].assetImageAccess).toEqual([ungrouped]);
-    wrapper.unmount();
-  });
-
-  it("drops a draft grant if a concurrent save removed its target group", async () => {
-    const original = agent("agent-a", 0.4);
-    mocks.agents.set(original.id, {
-      ...original,
-      assetGroups: [{ id: "made", displayName: "手作" }],
-    });
-    const wrapper = openDialog();
-    await flushPromises();
-    const form = wrapper
-      .getComponent({ name: "AgentEditor" })
-      .props("modelValue") as AgentEditData;
-    form.assetImageAccess = [
-      { group: "made", vision: ["chat"], transcription: [], generation: [] },
-    ];
-    mocks.agents.set(original.id, {
-      ...original,
-      assetGroups: [],
-      repositoryRevision: 4,
-    });
-    await flushPromises();
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    await flushPromises();
-    expect(mocks.save.mock.calls[0][0]).toMatchObject({
-      repositoryRevision: 4,
-      assetGroups: [],
-      assetImageAccess: [],
-    });
-    wrapper.unmount();
-  });
-
-  it("keeps competing channel grants for explicit conflict resolution", async () => {
-    const wrapper = openDialog();
-    await flushPromises();
-    const form = wrapper
-      .getComponent({ name: "AgentEditor" })
-      .props("modelValue") as AgentEditData;
-    const local = {
-      group: "default",
-      vision: ["mine"],
-      transcription: [],
-      generation: [],
-    };
-    form.assetImageAccess = [local];
-    mocks.agents.set("agent-a", {
-      ...agent("agent-a", 0.4),
-      repositoryRevision: 4,
-      assetImageAccess: [{ ...local, vision: ["theirs"] }],
-    });
-    await flushPromises();
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    await flushPromises();
-    expect(mocks.save).not.toHaveBeenCalled();
-    expect(form.assetImageAccess).toEqual([local]);
-    expect(
-      wrapper.getComponent({ name: "EditorConflictBar" }).props("conflict")
-    ).toMatchObject({
-      differences: [{ key: "assetImageAccess", conflict: true }],
-    });
     wrapper.unmount();
   });
 

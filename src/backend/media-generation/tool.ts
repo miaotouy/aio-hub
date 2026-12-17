@@ -203,10 +203,7 @@ async function prepareReferenceImages(
             "REFERENCE_IMAGE_UNAVAILABLE",
             "当前环境无法读取角色素材"
           );
-        image = await ports.agentImages(id, context, {
-          purpose: "generation",
-          position,
-        });
+        image = await ports.agentImages(id, context, position);
       } else image = await ports.readReferenceImage(id, context.signal);
     } catch (error) {
       context.signal.throwIfAborted();

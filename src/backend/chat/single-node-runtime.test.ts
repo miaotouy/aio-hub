@@ -7741,7 +7741,7 @@ it("compresses the window-selected branch with its protected range while preserv
   });
 });
 
-it("sends a private portrait only to the authorized viewer, never as a replayable attachment", async () => {
+it("uses the configured vision and transcription models for a private portrait without replaying the image", async () => {
   const backend = runtime.backend!;
   const agent = (await backend.agents.get("agent"))!;
   const dir = path.join(root, "agent-manager/agents/agent/assets");
@@ -7756,14 +7756,6 @@ it("sends a private portrait only to the authorized viewer, never as a replayabl
       filename: "portrait.png",
     },
   ];
-  agent.assetImageAccess = [
-    {
-      group: "default",
-      vision: ["profile"],
-      generation: [],
-      transcription: [],
-    },
-  ];
   const toolId = "aio-file-operator",
     method = "inspect_media";
   agent.toolCallConfig = {
@@ -7775,15 +7767,11 @@ it("sends a private portrait only to the authorized viewer, never as a replayabl
     autoApproveTools: { [toolId]: true },
     methodToggles: { [`${toolId}_${method}`]: true },
   };
-  const save = async () => {
-    const saved = await backend.agents.save({
-      agent,
-      expectedRevision: agent.repositoryRevision!,
-      operationId: crypto.randomUUID(),
-    });
-    agent.repositoryRevision = saved.revision;
-  };
-  await save();
+  await backend.agents.save({
+    agent,
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
   const config = await runtime.configuration!.load();
   for (const model of config.profiles[0].models)
     model.capabilities = { vision: true };
@@ -7831,11 +7819,6 @@ it("sends a private portrait only to the authorized viewer, never as a replayabl
     expectedRevision: revision,
     settings,
   });
-  expect(await inspect()).toMatchObject({
-    error: { code: "AGENT_IMAGE_ACCESS_DENIED" },
-  });
-  agent.assetImageAccess[0].transcription = ["profile"];
-  await save();
   expect((await inspect())?.result).toEqual(receipt);
   expect(requests.map(({ body }) => body)).toEqual(
     ["model", "temporary"].map((model) =>

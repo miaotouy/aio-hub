@@ -128,7 +128,6 @@ const defaultFormState = {
   assets: [] as import("../../../../shared/agents/types").AgentAsset[],
   assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
   assetCollection: undefined as ChatAgent["assetCollection"],
-  assetImageAccess: [] as NonNullable<ChatAgent["assetImageAccess"]>,
   virtualTimeConfig: null as {
     virtualBaseTime: string;
     realBaseTime: string;
@@ -165,21 +164,10 @@ const currentEditingAgent = computed(() => {
 
 // 编辑表单
 const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
-function pruneImageAccess(
-  form: Pick<AgentEditData, "assetGroups" | "assetImageAccess">
-) {
-  if (!form.assetImageAccess?.length) return;
-  const groups = new Set(form.assetGroups?.map((group) => group.id));
-  form.assetImageAccess = form.assetImageAccess.filter(
-    (rule) => rule.group === "default" || groups.has(rule.group)
-  );
-}
-
 // 删除授权组时同时撤销授权，之后复用组名也需要用户重新开启。
 watch(
   () => editForm.assetGroups,
   (groups: ChatAgent["assetGroups"]) => {
-    pruneImageAccess(editForm);
     const config = editForm.assetCollection;
     if (config?.group && !groups?.some((group) => group.id === config.group)) {
       config.enabled = false;
@@ -358,7 +346,6 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     assets: editForm.assets,
     assetGroups: editForm.assetGroups,
     assetCollection: editForm.assetCollection,
-    assetImageAccess: editForm.assetImageAccess,
     toolCallConfig: editForm.toolCallConfig,
     subAgentConfig: editForm.subAgentConfig,
     recallConfig: editForm.recallConfig,
@@ -383,8 +370,6 @@ function openSession(id: string, request: number, initial = saveData(editForm)) 
     write: async (value) => {
       if (loadFormRequestId !== request)
         throw new Error("编辑对象已切换，请重新保存");
-      // 合并时另一窗口可能刚删除了本地草稿授权的分组。
-      pruneImageAccess(value);
       await props.saveAgent(value, {
         agentId: id,
         ...(silentSave ? { silent: true } : {}),

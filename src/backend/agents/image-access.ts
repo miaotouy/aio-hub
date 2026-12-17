@@ -1,24 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import {
-  effectiveAssetGroup,
-  resolveAgentAssetRef,
-} from "../../shared/agents/asset-refs";
-import type { ChatAgent, AgentAsset } from "../../shared/agents/types";
+import { resolveAgentAssetRef } from "../../shared/agents/asset-refs";
+import type { ChatAgent } from "../../shared/agents/types";
 import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 import type { AgentPrivateAssets } from "./private-assets";
 
-type Purpose = "vision" | "transcription" | "generation";
-const labels = {
-  vision: "视觉查看",
-  transcription: "图片转写",
-  generation: "参考图生成",
-};
 export type AgentImageReader = (
   ref: string,
   context: ToolCallContext,
-  target: { purpose: Purpose; position?: string }
+  position?: string
 ) => Promise<{
   type: "image";
   id: string;
@@ -31,15 +22,8 @@ export type AgentImageReader = (
 function denied(message: string): never {
   throw new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", message);
 }
-function permissions(agent: ChatAgent, asset: AgentAsset, purpose: Purpose) {
-  const group = effectiveAssetGroup(asset, agent);
-  const ids = agent.assetImageAccess?.find((rule) => rule.group === group)?.[
-    purpose
-  ];
-  return Array.isArray(ids) ? ids : [];
-}
 
-/** 只在本次工具调用中保留读取依据。渠道重试、切换时按当前授权复核。 */
+/** 模型发送前复核本次读取的角色图片仍指向同一条目。 */
 export function createAgentImageAccess(
   getAgent: (id: string) => Promise<ChatAgent | null>,
   files: Pick<AgentPrivateAssets, "readImage">
@@ -50,7 +34,6 @@ export function createAgentImageAccess(
       ref: string;
       entryId: string;
       path: string;
-      purpose: Purpose;
       position?: string;
     }[]
   >();
@@ -62,21 +45,13 @@ export function createAgentImageAccess(
       (await getAgent(context.agent.id)) ?? denied("角色已移除，请重新选择")
     );
   }
-  const read: AgentImageReader = async (
-    ref,
-    context,
-    { purpose, position }
-  ) => {
+  async function load(ref: string, context: ToolCallContext) {
     const agent = await current(context);
     const asset =
       /^agent-asset:\/\/self\/[^/]+\/[^/]+$/.test(ref) &&
       resolveAgentAssetRef(ref, agent);
     if (!asset || !asset.entryId || asset.type !== "image")
       denied("未找到当前角色的图片，请用 query_assets 重新查询地址");
-    if (!permissions(agent, asset, purpose).length)
-      denied(
-        `请在角色资产管理中为「${asset.id}」所在分组授权${labels[purpose]}`
-      );
     const data = await files
       .readImage(agent.id, asset, context.signal)
       .catch(() => {
@@ -86,20 +61,25 @@ export function createAgentImageAccess(
           "角色图片无法读取，请检查文件和图片格式"
         );
       });
+    return { agentId: agent.id, entryId: asset.entryId, asset, data };
+  }
+  const read: AgentImageReader = async (ref, context, position) => {
+    const { agentId, entryId, asset, data } = await load(ref, context);
     const items = reads.get(context) ?? [];
     items.push({
       ref,
-      entryId: asset.entryId,
+      entryId,
       path: asset.path,
-      purpose,
       position,
     });
     reads.set(context, items);
     return {
       type: "image",
-      id: `agent-asset-entry://${encodeURIComponent(agent.id)}/${encodeURIComponent(asset.entryId)}`,
+      id: `agent-asset-entry://${encodeURIComponent(agentId)}/${encodeURIComponent(entryId)}`,
       name: asset.id,
-      ...data,
+      mimeType: data.mimeType,
+      size: data.bytes.length,
+      b64: `data:${data.mimeType};base64,${data.bytes.toString("base64")}`,
     };
   };
   function guard(
@@ -121,15 +101,11 @@ export function createAgentImageAccess(
           asset.path !== item.path
         )
           denied(`${prefix}角色图片已变更，请重新选择：${item.ref}`);
-        if (
-          profile.type === "virtual" ||
-          !permissions(agent, asset, item.purpose).includes(profile.id)
-        )
-          denied(
-            `${prefix}「${asset.id}」所在分组未授权「${profile.name}」用于${labels[item.purpose]}`
-          );
       }
     };
   }
-  return { read, guard };
+  async function readPreview(ref: string, context: ToolCallContext) {
+    return (await load(ref, context)).data;
+  }
+  return { read, guard, readPreview };
 }

@@ -24,6 +24,7 @@ import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import { createBackgroundHttpClient } from "../src/services/background-http-client";
 import { expect, it, vi } from "vitest";
+import { createFrameReader } from "../src/background-runtime/frame-reader";
 import { spawnBackgroundBun } from "./background-bun-process";
 import { BackgroundRuntime } from "./background-runtime";
 import { createBackgroundHostServices } from "./background-host-services";
@@ -35,6 +36,21 @@ import type {
   ChannelTaskRead,
   ChannelTaskSubmit,
 } from "../src/background-runtime/channel-task-protocol";
+
+it("preserves split UTF-8 and applies the pipe byte limit per line", () => {
+  const lines: string[] = [];
+  const tooLarge = vi.fn();
+  const read = createFrameReader((line) => lines.push(line), tooLarge, 6);
+  const input = Buffer.from("你好\n\nabc\n世界\n");
+  read(input.subarray(0, 2));
+  read(input.subarray(2, 6));
+  read(input.subarray(6));
+  expect(lines).toEqual(["你好", "abc", "世界"]);
+  expect(tooLarge).not.toHaveBeenCalled();
+  read(Buffer.from("你好"));
+  read(Buffer.from("!"));
+  expect(tooLarge).toHaveBeenCalledOnce();
+});
 
 // Public lifecycle across an actual private pipe: ready, model events/cancel,
 // crash classification, restart with durable configuration and graceful exit.

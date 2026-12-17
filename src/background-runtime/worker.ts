@@ -17,6 +17,7 @@ import type {
   BackgroundModelHostCapabilities,
   BackgroundContextHostCapabilities,
 } from "./host/capabilities";
+import { createFrameReader } from "./frame-reader";
 import { BackgroundHostClient } from "./host/client";
 import { createNodeLlmTransport } from "./host/network/node-transport";
 import { BackgroundRuntimeServices } from "./services";
@@ -26,7 +27,6 @@ import {
 } from "./runtime-version";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
-  BACKGROUND_RUNTIME_MAX_FRAME_BYTES,
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
@@ -42,7 +42,6 @@ const recallArchive: NonNullable<
   host.call("context.recall.archive", request, undefined, {
     waitForCompletion: true,
   });
-const MAX_FRAME_BYTES = BACKGROUND_RUNTIME_MAX_FRAME_BYTES;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
 const electronHost = process.env.AIO_BACKGROUND_HOST === "electron";
@@ -357,33 +356,22 @@ function receive(message: unknown) {
     .dispatch(request, runtimeInfo)
     .then((response) => write({ type: "response", response }));
 }
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk: string) => {
-  input += chunk;
-  let newline = input.indexOf("\n");
-  while (newline >= 0) {
-    const frame = input.slice(0, newline);
-    input = input.slice(newline + 1);
-    if (Buffer.byteLength(frame, "utf8") > MAX_FRAME_BYTES) {
-      protocolError("FRAME_TOO_LARGE");
-      void shutdown(1);
-      return;
-    }
-    if (frame) {
+process.stdin.on(
+  "data",
+  createFrameReader(
+    (frame) => {
       try {
         receive(JSON.parse(frame));
       } catch {
         protocolError();
       }
+    },
+    () => {
+      protocolError("FRAME_TOO_LARGE");
+      void shutdown(1);
     }
-    newline = input.indexOf("\n");
-  }
-  if (Buffer.byteLength(input, "utf8") > MAX_FRAME_BYTES) {
-    protocolError("FRAME_TOO_LARGE");
-    void shutdown(1);
-  }
-});
+  )
+);
 process.stdin.on("end", () => {
   // Completion replies cannot arrive after the input pipe has closed.
   host.close();

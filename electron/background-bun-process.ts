@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import type { UtilityWorker as NativeWorker } from "./utility-worker";
 import type { BackgroundHostMessage } from "./background-runtime-protocol";
 
+import { createFrameReader } from "../src/background-runtime/frame-reader";
 import { BACKGROUND_RUNTIME_MAX_FRAME_BYTES } from "../src/background-runtime/protocol";
 
 const MAX_FRAME_BYTES = BACKGROUND_RUNTIME_MAX_FRAME_BYTES;
@@ -62,36 +63,19 @@ export function spawnBackgroundBun(runtimeDirectory: string): NativeWorker {
   child.stdout.on("error", () => fail());
   // Provider and storage errors can contain sensitive values. Runtime errors stay on the structured wire.
   child.stderr.resume();
-  let input = "";
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    if (failed) return;
-    input += chunk;
-    let newline = input.indexOf("\n");
-    while (newline >= 0) {
-      const frame = input.slice(0, newline);
-      input = input.slice(newline + 1);
-      if (Buffer.byteLength(frame) > MAX_FRAME_BYTES) {
+  child.stdout.on(
+    "data",
+    createFrameReader((frame) => {
+      if (failed) return;
+      try {
+        const message = JSON.parse(frame);
+        if (message?.type === "protocol-error") return fail();
+        worker.emit("message", message);
+      } catch {
         fail();
-        return;
       }
-      if (frame) {
-        try {
-          const message = JSON.parse(frame);
-          if (message?.type === "protocol-error") {
-            fail();
-            return;
-          }
-          worker.emit("message", message);
-        } catch {
-          fail();
-          return;
-        }
-      }
-      newline = input.indexOf("\n");
-    }
-    if (Buffer.byteLength(input) > MAX_FRAME_BYTES) fail();
-  });
+    }, fail)
+  );
   child.once("close", (code) => worker.emit("exit", code));
   return worker;
 }

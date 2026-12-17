@@ -5,6 +5,7 @@ import { effectScope, ref } from "vue";
 import { useToolResultDisplay } from "../useToolResultDisplay";
 import {
   formatToolResult,
+  nativeResultRows,
   previewToolResult,
 } from "../../../utils/toolResultContent";
 afterEach(() => vi.useRealTimers());
@@ -70,4 +71,30 @@ it("previews framed VCP results without protocol wrappers", () => {
     "- 工具名称: DailyNote\n- 执行状态: SUCCESS\n- 返回内容: done"
   );
   expect(formatToolResult(raw)).toBe(raw);
+});
+
+it("pairs native results by ID even with repeated names and keeps edited text authoritative", () => {
+  const calls = [
+    { requestId: "a", toolName: "查看", status: "success" },
+    { requestId: "b", toolName: "查看", status: "error" },
+  ];
+  const first = "回执\n\n查看\n正文里的同名标题";
+  const second = JSON.stringify({ status: "error", error: "图片丢失" });
+  const source = `查看\n${first}\n\n查看\n图片丢失`;
+  const exchange = {
+    target: { adapterId: "openai-responses" as const, profileId: "p", modelId: "m" },
+    display: { assistant: "", result: source },
+    messages: [
+      { role: "tool" as const, toolCallId: "b", content: second },
+      { role: "tool" as const, toolCallId: "a", content: first },
+    ],
+  };
+  expect(nativeResultRows(calls, exchange, source)).toEqual([first, "图片丢失"]);
+  expect(nativeResultRows(calls, exchange, "修改后的回执")).toBeUndefined();
+  expect(nativeResultRows(calls, {
+    ...exchange,
+    messages: [{ role: "tool", content: exchange.messages.map(m => ({
+      type: "tool_result", toolResultId: m.toolCallId, toolResultContent: m.content,
+    })) }],
+  }, source)).toEqual([first, "图片丢失"]);
 });

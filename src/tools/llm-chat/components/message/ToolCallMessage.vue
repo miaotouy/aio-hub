@@ -77,7 +77,7 @@ import type {
 } from "@/shared/rich-text/types";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 import { useToolResultDisplay } from "../../composables/ui/useToolResultDisplay";
-import { previewToolResult } from "../../utils/toolResultContent";
+import { nativeResultRows, previewToolResult } from "../../utils/toolResultContent";
 import { parseVcpToolMessageDisplay } from "@/tools/rich-text-renderer/utils/vcpToolBatchDisplay";
 import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/code-block/CodeMirrorSourceViewer.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
@@ -726,6 +726,15 @@ const detailsExpanded = computed(
   () =>
     !isCollapsed.value && (!foldImageDetails.value || imageDetailsOpen.value)
 );
+const nativeRows = computed(() => {
+  if (!detailsExpanded.value || isEditing.value || showTranslation.value ||
+      asyncTask.value || vcpDisplay.value || toolCalls.value.length < 2) return;
+  return nativeResultRows(
+    toolCalls.value,
+    props.message.metadata?.nativeToolExchange,
+    getMessageText(props.message)
+  );
+});
 const {
   content: displayContent,
   preview: rawResultPreview,
@@ -735,7 +744,7 @@ const {
     asyncTask.value?.status === "completed"
       ? (asyncTask.value.result ?? "")
       : getMessageText(props.message),
-  expanded: () => detailsExpanded.value && !isEditing.value,
+  expanded: () => detailsExpanded.value && !isEditing.value && !nativeRows.value,
   streaming: () => resultIsStreaming.value,
 });
 
@@ -1145,7 +1154,7 @@ defineExpose({
             class="tool-calls-list"
           >
             <div
-              v-for="tc in toolCalls"
+              v-for="(tc, index) in toolCalls"
               :key="tc.requestId"
               class="tool-call-item"
             >
@@ -1213,6 +1222,29 @@ defineExpose({
                     </div>
                   </div>
                 </div>
+              </div>
+              <div v-if="nativeRows" class="tool-result">
+                <div class="result-header">
+                  <div class="result-label">执行结果</div>
+                  <button
+                    v-if="!props.screenshotMode"
+                    class="preview-btn"
+                    @click="handlePreviewResult(nativeRows[index], tc.toolName)"
+                  >
+                    <Eye :size="14" />
+                    <span>预览渲染</span>
+                  </button>
+                </div>
+                <CodeMirrorSourceViewer
+                  v-if="nativeRows[index].length > 100000"
+                  class="tool-result-source"
+                  :content="nativeRows[index]"
+                  :is-expanded="false"
+                  :code-font-size="12"
+                  :word-wrap-enabled="true"
+                  :closed="true"
+                />
+                <pre v-else class="tool-result-text">{{ nativeRows[index] }}</pre>
               </div>
             </div>
           </div>
@@ -1345,7 +1377,7 @@ defineExpose({
             </div>
           </div>
 
-          <div class="content-display-grid">
+          <div v-if="!nativeRows" class="content-display-grid">
             <!-- 原文区域 -->
             <div v-if="showOriginal" class="original-column">
               <div

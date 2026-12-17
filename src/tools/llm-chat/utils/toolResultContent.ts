@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { NativeToolExchange } from "@/shared/chat/types/message";
 import { findVcpToolBatch } from "@/utils/vcpToolBatch";
 
 /** Cheap normalization shared by live output, summaries and completed formatting. */
@@ -56,4 +57,50 @@ export function formatToolResult(content: string): string {
   } catch {
     return text;
   }
+}
+
+/** Use the original request IDs, never tool names or delimiters inside a tool's output. */
+export function nativeResultRows(
+  calls: readonly { requestId: string; toolName: string; status: string }[],
+  exchange: NativeToolExchange | undefined,
+  source: string
+): string[] | undefined {
+  if (calls.length < 2 || !exchange || exchange.display.result !== source) return;
+  const byId = new Map<string, string>();
+  for (const message of exchange.messages) {
+    if (message.role !== "tool") continue;
+    if (typeof message.content === "string") {
+      if (message.toolCallId) byId.set(message.toolCallId, message.content);
+    } else {
+      for (const part of message.content) {
+        if (part.type === "tool_result" && part.toolResultId &&
+            typeof part.toolResultContent === "string")
+          byId.set(part.toolResultId, part.toolResultContent);
+      }
+    }
+  }
+  if (byId.size !== calls.length) return;
+  const rows: string[] = [];
+  let offset = 0;
+  for (const call of calls) {
+    let text = byId.get(call.requestId);
+    if (text === undefined) return;
+    if (call.status !== "success") {
+      try {
+        const result = JSON.parse(text);
+        if (result?.status !== call.status || typeof result.error !== "string") return;
+        text = result.error as string;
+      } catch {
+        return;
+      }
+    }
+    // Edited or incompatible receipts keep the existing single-body display.
+    const heading = (rows.length ? "\n\n" : "") + call.toolName + "\n";
+    if (!source.startsWith(heading, offset)) return;
+    offset += heading.length;
+    if (!source.startsWith(text, offset)) return;
+    offset += text.length;
+    rows.push(text);
+  }
+  if (offset === source.length) return rows.map(formatToolResult);
 }

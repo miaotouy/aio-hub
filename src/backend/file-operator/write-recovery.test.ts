@@ -110,6 +110,29 @@ it("rejects an edit whose accepted target changes after content staging", async 
   expect(await fs.readFile(target(), "utf8")).toBe("external edit");
   expect(await fs.readdir(files)).toEqual(["target.txt"]);
 });
+it.runIf(process.platform === "win32").each([false, true])(
+  "handles a transient sharing lock without overwriting concurrent edits (changed=%s)",
+  async (edited) => {
+    await fs.writeFile(target(), "original");
+    const rename = fs.rename.bind(fs);
+    let locked = true;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (locked && String(to) === target()) {
+        locked = false;
+        if (edited) await fs.writeFile(target(), "external edit");
+        throw Object.assign(Error("sharing violation"), { code: "EPERM" });
+      }
+      return rename(from, to);
+    });
+    if (edited)
+      await expect(invoke()).rejects.toMatchObject({ code: "FILE_CHANGED" });
+    else await invoke();
+    expect(await fs.readFile(target(), "utf8")).toBe(
+      edited ? "external edit" : "replacement"
+    );
+    expect(await fs.readdir(files)).toEqual(["target.txt"]);
+  }
+);
 it("keeps the original pathname and bytes when atomic publication fails", async () => {
   await fs.writeFile(target(), "original");
   const rename = fs.rename.bind(fs);

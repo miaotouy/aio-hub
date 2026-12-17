@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   assertFileReplacementSupported,
   captureFileMetadata,
@@ -1000,18 +1001,35 @@ export async function publishFile(
       context.signal,
       existing ? await captureFileMetadata(target) : undefined
     );
-    await access.guard([filename, target, stage]);
-    if (parents) await inspectTransferParents(parents, createdParents);
-    const current = await stat(target);
-    if ((current ? version(current) : null) !== expected)
-      changed("文件已被其他程序修改，请重新读取后重试");
-    if (existing) {
-      // Keep the old pathname intact until the one atomic replacement operation succeeds.
-      await fs.rename(stage, target);
-      staged.clear();
-    } else {
-      // Exclusive creation keeps a newly appeared user file intact, including on non-hardlink volumes.
-      await publishTree(stage, target, access, published, staged);
+    // A Windows reader can briefly deny replacement. Revalidate both files
+    // after waiting; never remove the destination to work around a sharing lock.
+    for (let attempt = 0; ; attempt++) {
+      if (attempt) await verify(staged, access);
+      await access.guard([filename, target, stage]);
+      if (parents) await inspectTransferParents(parents, createdParents);
+      const current = await stat(target);
+      if ((current ? version(current) : null) !== expected)
+        changed("文件已被其他程序修改，请重新读取后重试");
+      context.signal.throwIfAborted();
+      if (!existing) {
+        // Exclusive creation keeps a newly appeared user file intact.
+        await publishTree(stage, target, access, published, staged);
+        break;
+      }
+      try {
+        await fs.rename(stage, target);
+        staged.clear();
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          process.platform !== "win32" ||
+          attempt >= 2 ||
+          (code !== "EPERM" && code !== "EBUSY")
+        )
+          throw error;
+        await delay(attempt ? 120 : 40, undefined, { signal: context.signal });
+      }
     }
     committed = true;
   } catch (error) {

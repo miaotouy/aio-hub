@@ -331,6 +331,7 @@ it.each([
   ["worldbooks-changed", "onWorldbooksChanged"],
   ["recall-workspace-changed", "onRecallWorkspaceChanged"],
   ["canvas-files-changed", "onCanvasFilesChanged"],
+  ["visual-preview-changed", "onVisualPreviewChanged"],
   ["canvas-runtime-changed", "onCanvasRuntimeChanged"],
   ["distillery-settings-changed", "onDistillerySettingsChanged"],
   ["distillery-recipes-changed", "onDistilleryRecipesChanged"],

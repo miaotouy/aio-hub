@@ -182,6 +182,7 @@ enum WorkerFrame {
     WorldbooksChanged {},
     RecallWorkspaceChanged {},
     CanvasFilesChanged {},
+    VisualPreviewChanged {},
     CanvasRuntimeChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
@@ -403,6 +404,7 @@ async fn start_locked(
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
         "browserCaptureEnabled": browser::supported(),
+        "visualPreviewEnabled": cfg!(windows),
         "knowledgeArchiveEnabled": true, "recallArchiveEnabled": true,
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
         "appMode": if tauri::is_dev() { "development" } else { "release" },
@@ -606,6 +608,9 @@ async fn start_locked(
                 Ok(WorkerFrame::CanvasFilesChanged {}) => {
                     let _ = reader_app.emit("canvas-files://changed", ());
                 }
+                Ok(WorkerFrame::VisualPreviewChanged {}) => {
+                    let _ = reader_app.emit("visual-preview://changed", ());
+                }
                 Ok(WorkerFrame::RecallWorkspaceChanged {}) => {
                     let _ = reader_app.emit("recall-workspace://changed", ());
                 }
@@ -728,6 +733,7 @@ async fn start_locked(
                 | WorkerFrame::WorldbooksChanged {}
                 | WorkerFrame::RecallWorkspaceChanged {}
                 | WorkerFrame::CanvasFilesChanged {}
+                | WorkerFrame::VisualPreviewChanged {}
                 | WorkerFrame::CanvasRuntimeChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -951,6 +957,8 @@ pub async fn background_runtime_call(
             | "sessions.exportRepository"
             | "sessions.importRepository"
             | "tools.query"
+            | "tools.claimVisualPreview"
+            | "tools.finishVisualPreview"
             | "tools.list"
             | "tools.submit"
             | "tools.submitAgent"

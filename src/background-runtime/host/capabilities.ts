@@ -14,6 +14,7 @@ export interface BackgroundContextHostCapabilities {
   appMode?: "development" | "release";
   browserCapture?: import("./browser").BrowserCapturePort;
   canvasTemplateRoot?: string;
+  publishVisualPreviewChanged?(): void;
   agentPresetRoot?: string;
   pluginDevelopmentRoot?: string;
   recallBackup?: {

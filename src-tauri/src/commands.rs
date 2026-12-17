@@ -47,6 +47,7 @@ pub mod symlink_mover;
 pub mod system;
 pub mod system_pulse;
 pub mod vcp_admin_panel;
+pub(crate) mod visual_preview;
 mod web_panel;
 #[cfg(windows)]
 pub mod window_automator;
@@ -304,6 +305,9 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         close_canvas_window,
         close_all_canvas_windows,
         get_canvas_windows,
+        visual_preview::open_visual_preview,
+        visual_preview::capture_visual_preview,
+        visual_preview::close_visual_preview,
         // 窗口导航命令
         navigate_main_window_to_settings,
         // 配置管理命令
@@ -492,7 +496,10 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         color_picker_organize_images,
     ];
     builder.invoke_handler(move |invoke| {
-        if is_unprivileged_page(invoke.message.webview_ref().label()) {
+        let label = invoke.message.webview_ref().label();
+        if is_unprivileged_page(label)
+            || (visual_preview::is_page(label) && !visual_preview::allows(&invoke.message))
+        {
             invoke.resolver.reject("此页面无应用命令权限");
             return true;
         }

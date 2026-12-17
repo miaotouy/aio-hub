@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "visual-preview",
+  "description": "Read-only resources for the visual preview shell",
+  "windows": ["visual-preview-*"],
+  "permissions": ["core:path:default"]
+}

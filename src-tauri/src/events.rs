@@ -114,7 +114,10 @@ pub fn handle_global_window_event(window: &tauri::Window, event: &WindowEvent) {
         commands::comfy_editor::handle_event(window, event);
         return;
     }
-    if commands::is_unprivileged_page(window.label()) {
+    if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+        commands::visual_preview::close_all();
+    }
+    if commands::is_unprivileged_page(window.label()) || commands::visual_preview::is_page(window.label()) {
         return;
     }
     // 先处理文件拖放事件
@@ -161,7 +164,7 @@ pub fn handle_global_window_event(window: &tauri::Window, event: &WindowEvent) {
                     let windows = app_handle.webview_windows();
                     let relevant_window_count = windows
                         .keys()
-                        .filter(|label| !commands::background_runtime::browser::is_page(label))
+                        .filter(|label| !commands::background_runtime::browser::is_page(label) && !commands::visual_preview::is_page(label))
                         .count();
 
                     // 如果有超过一个窗口（即存在分离窗口），则不允许隐藏，而是聚焦主窗口

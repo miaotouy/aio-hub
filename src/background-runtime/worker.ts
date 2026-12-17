@@ -286,6 +286,10 @@ function receive(message: unknown) {
       {
         // Tauri resource_dir can use \\?\ paths on Windows; Bun require cannot resolve them.
         runtimeRoot: fileURLToPath(pathToFileURL(runtimeRoot!)),
+        publishVisualPreviewChanged:
+          frame.visualPreviewEnabled === true
+            ? () => write({ type: "visual-preview-changed" })
+            : undefined,
         browserCapture:
           frame.browserCaptureEnabled === true
             ? createBrowserCapturePort(host)
@@ -415,6 +419,8 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          publishVisualPreviewChanged: () =>
+            write({ type: "visual-preview-changed" }),
           browserCapture:
             environment.browserCaptureEnabled === true
               ? createBrowserCapturePort(host)

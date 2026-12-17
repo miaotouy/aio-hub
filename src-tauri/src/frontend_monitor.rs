@@ -937,7 +937,7 @@ fn check_windows_once(app: &AppHandle) {
     state.mark_missing_windows(&active_labels);
 
     for (label, window) in windows {
-        if crate::commands::is_unprivileged_page(&label) {
+        if crate::commands::is_unprivileged_page(&label) || crate::commands::visual_preview::is_page(&label) {
             continue;
         }
         let snapshot = collect_window_snapshot(&window);

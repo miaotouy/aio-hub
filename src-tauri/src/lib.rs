@@ -186,9 +186,15 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     backend_logging::install(log_dir, log_timezone)
         .expect("failed to initialize durable backend logger");
 
-    let mut builder = tauri::Builder::<tauri::Wry>::default();
+    let builder = tauri::Builder::<tauri::Wry>::default();
 
-    builder = builder
+    #[cfg(windows)]
+    let builder = builder.register_uri_scheme_protocol(
+        "preview-asset-check",
+        commands::visual_preview::check_asset,
+    );
+
+    let mut builder = builder
         // 插件初始化
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -251,7 +257,10 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(SidecarPluginManager::default())
         .manage(frontend_monitor::FrontendMonitorState::default())
         .on_page_load(|webview, payload| {
-            if commands::is_unprivileged_page(webview.label()) {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                commands::visual_preview::close_all();
+            }
+            if commands::is_unprivileged_page(webview.label()) || commands::visual_preview::is_page(webview.label()) {
                 return;
             }
             #[cfg(target_os = "linux")]

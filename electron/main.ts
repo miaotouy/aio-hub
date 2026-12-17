@@ -113,6 +113,7 @@ import { HostShutdown } from "./host-shutdown";
 import { WorkspaceWindows } from "./workspace-windows";
 import { toWindowMonitor } from "./window-monitor";
 import { CanvasPreviews } from "./canvas-preview";
+import { VisualPreviews } from "./visual-preview";
 import { inspectAssetMedia } from "./asset-media";
 import { ConfigArchive } from "./config-archive";
 import { parseNativeDragDrop } from "./drag-drop";
@@ -316,6 +317,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onWorldbooksChanged: () => publish('worldbooks://changed', null),
   onRecallWorkspaceChanged: () => publish('recall-workspace://changed', null),
   onCanvasFilesChanged: () => publish('canvas-files://changed', null),
+  onVisualPreviewChanged: () => publish('visual-preview://changed', null),
   onCanvasRuntimeChanged: () => publish('canvas-runtime://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
@@ -565,9 +567,30 @@ function disposeDocument(contentsId: number) {
   cancelWindowResize(contentsId);
   dragSessions.disposeOwner(contentsId);
   workspaceWindows.disposeOwner(contentsId);
+  visualPreviews.disposeOwner(contentsId);
   canvasPreviews.disposeOwner(contentsId);
   managedWebviews.disposeOwner(contentsId);
 }
+const childDocuments = {
+  register(document: ViewDocument, token: string) {
+    tokens.set(document.contents.id, token);
+    assets.set(token, new Map());
+  },
+  dispose: disposeDocument,
+  unregister(owner: number) {
+    const token = tokens.get(owner);
+    if (token) assets.delete(token);
+    tokens.delete(owner);
+    channelEpochs.delete(owner);
+  },
+};
+const visualPreviews = new VisualPreviews({
+  ...childDocuments,
+  root: hostRoot,
+  devOrigin,
+  metadata: label => ({ ...documentMetadata(label), devControl: false }),
+  create: options => new BrowserWindow(options),
+});
 const managedWebviews = new ManagedWebviews({
   windows, root: hostRoot, devOrigin,
   metadata: (label, parent) => documentMetadata(parent, label) as unknown as Record<string, unknown>,
@@ -578,26 +601,27 @@ const managedWebviews = new ManagedWebviews({
     return isolated;
   },
   scale: win => screen.getDisplayMatching(win.getBounds()).scaleFactor,
-  register: (document, token) => { tokens.set(document.contents.id, token); assets.set(token, new Map()); },
-  dispose: disposeDocument,
-  unregister: owner => { const token = tokens.get(owner); if (token) assets.delete(token); tokens.delete(owner); channelEpochs.delete(owner); },
+  ...childDocuments,
   publish: (event, payload, label) => publish(event, payload, { kind: "Webview", label }),
 });
 function documents(): ViewDocument[] {
   return [...[...windows].filter(([,win]) => !win.isDestroyed()).map(([label,win]) => ({ label, windowLabel: label, window: win, contents: win.webContents })), ...managedWebviews.documents()];
 }
-function trusted(event: IpcMainInvokeEvent | IpcMainEvent): BrowserWindow {
-  const document = documents().find(document => document.contents === event.sender);
-  const win = document?.window;
+function trusted(
+  event: IpcMainInvokeEvent | IpcMainEvent,
+  operation?: string,
+  args?: Record<string, unknown>
+): ViewDocument {
+  const document = documents().find(document => document.contents === event.sender) ??
+    visualPreviews.documentFor(event.sender, event.senderFrame?.url ?? "", operation, args);
   if (
-    !win ||
     !document ||
     event.senderFrame !== event.sender.mainFrame ||
     event.senderFrame?.origin !== (devOrigin ?? "aiohub://app") ||
     !isTrustedDocument(event.senderFrame?.url ?? "", devOrigin)
   )
     throw new Error("IPC 来源未获授权");
-  return win;
+  return document;
 }
 const targetLabel = (target?: EventTarget) =>
   typeof target === "string" ? target : target?.label;
@@ -1120,6 +1144,7 @@ const hostShutdown = new HostShutdown({
       () => colorPicker.shutdown(),
       () => llmInspector.shutdown(),
       () => appUpdates.shutdown(),
+      () => visualPreviews.shutdown(),
       () => managedWebviews.shutdown(),
       () => vcpAdminWindow.shutdown(),
       () => dragSessions.shutdown(),
@@ -1770,7 +1795,9 @@ async function operation(
   name: string,
   args: Record<string, unknown>
 ): Promise<unknown> {
-  const win = trusted(event);
+  const { window: win, label } = trusted(event, name, args);
+  if (name.startsWith("visual-preview.") && event.sender !== windows.get("main")?.webContents)
+    throw new Error("仅主窗口可以管理预览视口");
   switch (name) {
     case "llm.keys.call":
       return llmKeyState.run(args.command);
@@ -1790,6 +1817,13 @@ async function operation(
         args.pluginPath,
         args.resourcePath
       );
+    case "visual-preview.open":
+      if (quitting) throw new Error("应用正在退出");
+      return visualPreviews.open(event.sender.id, str(args.id), args.width, args.height);
+    case "visual-preview.capture":
+      return visualPreviews.capture(event.sender.id, str(args.id));
+    case "visual-preview.close":
+      return visualPreviews.close(event.sender.id, str(args.id));
     case "canvas-preview.create":
       return canvasPreviews.create(event.sender.id, args.canvasId);
     case "canvas-preview.update":
@@ -1822,7 +1856,7 @@ async function operation(
         return await command(
           str(args.command),
           args.args === undefined ? {} : record(args.args),
-          win, event.sender, documents().find(document => document.contents === event.sender)!.label
+          win, event.sender, label
         );
       } finally {
         if (
@@ -2003,8 +2037,7 @@ ipcMain.handle(
 );
 ipcMain.on(IPC_WEBVIEW_PARENT, event => {
   try {
-    trusted(event);
-    event.returnValue = documents().find(document => document.contents === event.sender)?.windowLabel ?? null;
+    event.returnValue = trusted(event).windowLabel;
   } catch { event.returnValue = null; }
 });
 ipcMain.on(IPC_FILE_DROP_FALLBACK, (event, paths: unknown) => {
@@ -2043,7 +2076,7 @@ ipcMain.on(IPC_DRAG_DROP, (event, value: unknown) => {
 });
 ipcMain.on(IPC_ASSET, (event, value: unknown) => {
   try {
-    trusted(event);
+    trusted(event, "asset");
     const file = filePath(value, undefined, basePaths());
     const grants = assets.get(tokens.get(event.sender.id)!);
     const resolved = fs.realpath(file);
@@ -2071,7 +2104,8 @@ void app
       allowLocalFonts(
         permission,
         !!contents &&
-          documents().some(document => document.contents === contents),
+          (documents().some(document => document.contents === contents) ||
+            !!visualPreviews.documentFor(contents, contents.getURL(), "local-fonts")),
         details.isMainFrame,
         details.requestingUrl,
         contents?.getURL() ?? "",
@@ -2090,6 +2124,7 @@ void app
       for (const name of [
         "index.html",
         "danmaku-overlay.html",
+        "visual-preview.html",
       ]) {
         const html = await fs.readFile(path.join(rendererRoot, name), "utf8");
         for (const match of html.matchAll(
@@ -2177,7 +2212,7 @@ void app
         try {
           if (!(await fs.stat(file)).isFile()) throw new Error("not file");
         } catch {
-          if (request.headers.get("sec-fetch-dest") === "document")
+          if (url.pathname !== "/visual-preview.html" && request.headers.get("sec-fetch-dest") === "document")
             file = path.join(rendererRoot, "index.html");
           else return new Response("Not found", { status: 404 });
         }

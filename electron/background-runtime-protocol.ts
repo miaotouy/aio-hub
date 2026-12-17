@@ -29,6 +29,7 @@ import type {
   BackgroundWorldbooksChangedEvent,
   BackgroundRecallWorkspaceChangedEvent,
   BackgroundCanvasFilesChangedEvent,
+  BackgroundVisualPreviewChangedEvent,
   BackgroundCanvasRuntimeChangedEvent,
   BackgroundDistillerySettingsChangedEvent,
   BackgroundTranscriptionSettingsChangedEvent,
@@ -71,6 +72,7 @@ export type BackgroundWorkerMessage =
   | BackgroundWorldbooksChangedEvent
   | BackgroundRecallWorkspaceChangedEvent
   | BackgroundCanvasFilesChangedEvent
+  | BackgroundVisualPreviewChangedEvent
   | BackgroundCanvasRuntimeChangedEvent
   | BackgroundTranscriptionSettingsChangedEvent
   | BackgroundAssetSettingsChangedEvent

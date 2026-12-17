@@ -198,6 +198,7 @@ const viteConfig = defineConfig({
     rolldownOptions: {
       input: {
         main: "index.html",
+        visualPreview: "visual-preview.html",
         danmakuOverlay: "danmaku-overlay.html",
       },
       // 外部化 macOS 专用依赖和插件构建脚本

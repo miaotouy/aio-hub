@@ -98,6 +98,7 @@ interface Host {
   onQuickActionsChanged?(): void;
   onRecallWorkspaceChanged?(): void;
   onCanvasFilesChanged?(): void;
+  onVisualPreviewChanged?(): void;
   onCanvasRuntimeChanged?(): void;
   onDistillerySettingsChanged?(): void;
   onTranscriptionSettingsChanged?(): void;
@@ -355,6 +356,7 @@ export class BackgroundRuntime {
         (message?.type === "chat-pipeline-settings-changed" ||
           message?.type === "recall-workspace-changed" ||
           message?.type === "canvas-files-changed" ||
+          message?.type === "visual-preview-changed" ||
           message?.type === "canvas-runtime-changed" ||
           message?.type === "transcription-settings-changed" ||
           message?.type === "asset-settings-changed" ||
@@ -388,6 +390,8 @@ export class BackgroundRuntime {
             this.host.onCanvasRuntimeChanged?.();
           else if (message.type === "canvas-files-changed")
             this.host.onCanvasFilesChanged?.();
+          else if (message.type === "visual-preview-changed")
+            this.host.onVisualPreviewChanged?.();
           else if (message.type === "recall-workspace-changed")
             this.host.onRecallWorkspaceChanged?.();
           else if (message.type === "worldbooks-changed")

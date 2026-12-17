@@ -15,6 +15,9 @@
 -->
 
 <script setup lang="ts">
+import { parsePreviewEmbeds } from "@/shared/chat/preview-artifacts";
+import { planMessageRegions } from "../../utils/planMessageRegions";
+import ChatPreviewArtifact from "./ChatPreviewArtifact.vue";
 import type { HostedVcpBatch } from "@/shared/chat/types/message";
 import { applyRegexRulesToMessageParts } from "../../utils/chatRegexUtils";
 import { useAttachmentCharacterCount } from "../../composables/features/useAttachmentCharacterCount";
@@ -30,7 +33,12 @@ import {
   replaceMessageText,
   type MessagePart,
 } from "@/shared/chat/content";
-import { isStreamingPartActive } from "../../composables/chat/useStreamingMessageSources";
+import {
+  getOrCreateStreamingMessageSource,
+  isStreamingPartActive,
+  ReplayableMessageStreamSource,
+  streamingArtifacts,
+} from "../../composables/chat/useStreamingMessageSources";
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import {
   cloneVirtualAttachments,
@@ -95,7 +103,6 @@ import {
   filterRulesByDepth,
   processRulesWithMacros,
 } from "../../utils/chatRegexUtils";
-import { getOrCreateStreamingMessageSource } from "../../composables/chat/useStreamingMessageSources";
 import { createMacroContext } from "../../../../shared/chat/macros/context";
 import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
@@ -133,6 +140,7 @@ const { settings } = useChatSettings();
 const rendererSettingsProps = computed(() =>
   buildRichTextRendererSettings(settings.value.uiPreferences, {
     streamEffect: currentAgent.value?.streamEffect,
+    defaultToolCallCollapsed: currentAgent.value?.defaultToolCallCollapsed,
     screenshotMode: props.screenshotMode,
   })
 );
@@ -406,8 +414,27 @@ const displayedContent = ref(getMessageText(props.message));
 const renderedParts = computed(() =>
   replaceMessageText(props.message.content, "text", displayedContent.value)
 );
+const embeds = computed(() => {
+  const { role, metadata } = props.message;
+  if (
+    role !== "assistant" ||
+    metadata?.isPresetDisplay ||
+    metadata?.isCompressionNode ||
+    metadata?.vcpResponse?.toolRequest ||
+    metadata?.toolCallsRequested?.length
+  )
+    return [];
+  return parsePreviewEmbeds(displayedContent.value);
+});
+const artifacts = computed(() => {
+  const works = new Map(streamingArtifacts(props.message.id));
+  for (const artifact of props.message.metadata?.previewArtifacts ?? [])
+    works.set(artifact.path, artifact);
+  return works;
+});
 const singleText = computed(
   () =>
+    !embeds.value.length &&
     !props.message.metadata?.hostedVcpBatches?.length &&
     renderedParts.value.filter((part) => part.type === "text").length === 1
 );
@@ -427,24 +454,12 @@ const displayRegions = computed(() => {
         isStreaming: isGenerating.value,
       }
     );
-  const batches = props.message.metadata?.hostedVcpBatches;
-  if (!batches?.length) return plan(renderedParts.value);
-  const regions: (
-    | ReturnType<typeof plan>[number]
-    | { type: "hosted"; id: string; batch: HostedVcpBatch }
-  )[] = [];
-  let from = 0;
-  for (const [i, batch] of batches.entries()) {
-    // Metadata can arrive just before its corresponding buffered part update.
-    const at = Math.min(batch.afterParts, renderedParts.value.length);
-    regions.push(...plan(renderedParts.value.slice(from, at)), {
-      type: "hosted",
-      id: `hosted-${i}`,
-      batch,
-    });
-    from = at;
-  }
-  return [...regions, ...plan(renderedParts.value.slice(from))];
+  return planMessageRegions(
+    renderedParts.value,
+    embeds.value,
+    props.message.metadata?.hostedVcpBatches,
+    plan
+  );
 });
 
 function hostedToolProps(call: HostedVcpBatch["calls"][number]) {
@@ -1047,12 +1062,15 @@ const showTranslation = computed(() => {
 });
 
 // 当前消息的同步占位符钩子；跨消息图片由 resources 按需解析。
+const inlineAssets = computed(() => [
+  ...(props.message.attachments ?? []),
+  ...(props.message.metadata?.previewAssets ?? []),
+]);
 const assetBasePath = ref("");
 const isRelativeAssetPath = (path: string) =>
   !!path && !path.startsWith("http") && !path.includes(":");
 watch(
-  () =>
-    props.message.attachments?.some((asset) => isRelativeAssetPath(asset.path)),
+  () => inlineAssets.value.some((asset) => isRelativeAssetPath(asset.path)),
   async (needsBasePath) => {
     if (!needsBasePath || assetBasePath.value) return;
     try {
@@ -1066,12 +1084,12 @@ watch(
 
 // 裸占位符复用附件卡片，保留各类附件的预览、播放与文档打开交互。
 const renderFilePlaceholder = (assetId: string) => {
-  const asset = props.message.attachments?.find((item) => item.id === assetId);
+  const asset = inlineAssets.value.find((item) => item.id === assetId);
   if (!asset) return null;
 
   return h(AttachmentCard, {
     asset,
-    allAssets: props.message.attachments,
+    allAssets: inlineAssets.value,
     removable: false,
     size: "large",
     willUseTranscription: getWillUseTranscription(asset),
@@ -1098,7 +1116,7 @@ const resolveAsset = (content: string) => {
       /(?:file:\/\/)?【file::([^】]+)】/g,
       (match, assetId) => {
         // 在当前消息的附件中查找
-        const asset = props.message.attachments?.find((a) => a.id === assetId);
+        const asset = inlineAssets.value.find((a) => a.id === assetId);
         if (!asset) return match;
         if (isRelativeAssetPath(asset.path)) {
           return assetBasePath.value
@@ -1184,6 +1202,46 @@ provide(
 const frozenLlmThinkRules = shallowRef(messageBoundLlmThinkRules.value);
 const frozenStyleOptions = shallowRef(messageBoundStyleOptions.value);
 
+// The whole-message source includes embed markers. Feed only the growing
+// fragment into the renderer's smoother; earlier text and cards stay mounted.
+const tailStream = shallowRef<{
+  id: string;
+  nodeId: string;
+  source: ReplayableMessageStreamSource;
+}>();
+// Keep a completed renderer's identity when its static snapshot takes over.
+const regionKeys = new Map<string, number>();
+watch(
+  () => {
+    if (!isGenerating.value || !embeds.value.length) return;
+    const regions = displayRegions.value;
+    const tail = regions[regions.length - 1];
+    if (
+      tail?.type === "text" &&
+      tail.partIds.some((id) => isStreamingPartActive(props.message.id, id))
+    )
+      return { id: tail.id, text: tail.text, nodeId: props.message.id };
+  },
+  (tail) => {
+    const previous = tailStream.value;
+    if (
+      tail &&
+      previous?.nodeId === tail.nodeId &&
+      previous.id === tail.id &&
+      previous.source.syncContent(tail.text)
+    )
+      return;
+    previous?.source.complete();
+    if (tail) regionKeys.set(tail.id, (regionKeys.get(tail.id) ?? 0) + 1);
+    tailStream.value = tail && {
+      id: tail.id,
+      nodeId: tail.nodeId,
+      source: new ReplayableMessageStreamSource(tail.text),
+    };
+  },
+  { immediate: true }
+);
+
 watch(
   [messageBoundLlmThinkRules, messageBoundStyleOptions, isInViewport],
   ([rules, options, visible]) => {
@@ -1267,7 +1325,9 @@ const emptyContentPlaceholder = computed(() => {
     errorMessage.value ||
     emptyResponseDiagnostic.value ||
     displayRegions.value.some((part) =>
-      part.type === "hosted" ? part.batch.calls.length > 0 : !!part.text.trim()
+      part.type === "hosted"
+        ? part.batch.calls.length > 0
+        : part.type === "embed" || !!part.text.trim()
     )
   )
     return "";
@@ -1289,6 +1349,7 @@ useMessageHeightSource(
       showOriginal.value &&
       !showTranslation.value &&
       !hasAttachments.value &&
+      !embeds.value.length &&
       !emptyContentPlaceholder.value &&
       processedRules.value.length === 0
         ? originalRendererContent.value
@@ -1639,21 +1700,41 @@ reportMessageCharacterCount(() => props.message, charCount);
                 :resources="resources"
                 :resolve-asset="resolveAsset"
                 :render-file-placeholder="renderFilePlaceholder"
-                :default-tool-call-collapsed="
-                  currentAgent?.defaultToolCallCollapsed ??
-                  settings.uiPreferences.defaultToolCallCollapsed
-                "
               />
             </template>
           </LlmThinkNode>
 
+          <template v-else-if="part.type === 'embed'">
+            <ChatPreviewArtifact
+              v-if="artifacts.has(part.path)"
+              :artifact="artifacts.get(part.path)!"
+              :renderer="rendererSettingsProps"
+              :style-options="frozenStyleOptions"
+              :llm-think-rules="frozenLlmThinkRules"
+              :resources="resources"
+              :resolve-asset="resolveAsset"
+              :render-file-placeholder="renderFilePlaceholder"
+              :should-freeze="shouldFreezeHtml"
+            />
+            <div v-else class="embed-status" role="status">
+              {{ showStreamingIndicator ? "正在等待作品" : "作品未能嵌入" }}：{{
+                part.path
+              }}
+            </div>
+          </template>
           <RichTextRenderer
             suspend-on-deactivate
-            v-else-if="part.type === 'text' && (part.text || isGenerating)"
-            :key="`${originalRendererKey}:${part.id}`"
+            v-else-if="
+              part.type === 'text' &&
+              (embeds.length ? part.text.trim() : part.text || isGenerating)
+            "
+            :key="`${originalRendererKey}:${part.id}:${regionKeys.get(part.id) ?? 0}`"
             v-bind="rendererSettingsProps"
             :content="singleText ? originalRendererContent : part.text"
-            :stream-source="streamingSource"
+            :stream-source="
+              streamingSource ??
+              (tailStream?.id === part.id ? tailStream.source : undefined)
+            "
             :regex-rules="singleText ? processedRules : undefined"
             :llm-think-rules="frozenLlmThinkRules"
             :style-options="frozenStyleOptions"
@@ -1664,10 +1745,6 @@ reportMessageCharacterCount(() => props.message, charCount);
                 part.partIds.some((id) =>
                   isStreamingPartActive(message.id, id)
                 ))
-            "
-            :default-tool-call-collapsed="
-              currentAgent?.defaultToolCallCollapsed ??
-              settings.uiPreferences.defaultToolCallCollapsed
             "
             :resources="resources"
             :resolve-asset="resolveAsset"
@@ -1742,10 +1819,6 @@ reportMessageCharacterCount(() => props.message, charCount);
             :regex-rules="processedRules"
             :llm-think-rules="frozenLlmThinkRules"
             :style-options="frozenStyleOptions"
-            :default-tool-call-collapsed="
-              currentAgent?.defaultToolCallCollapsed ??
-              settings.uiPreferences.defaultToolCallCollapsed
-            "
             :is-streaming="isTranslating"
             :resources="resources"
             :resolve-asset="resolveAsset"
@@ -1903,6 +1976,7 @@ reportMessageCharacterCount(() => props.message, charCount);
   letter-spacing: v-bind('settings.uiPreferences.letterSpacing + "px"');
 }
 
+.embed-status,
 .empty-content-placeholder {
   padding: 4px 0;
   color: var(--el-text-color-secondary);

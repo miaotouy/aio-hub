@@ -40,7 +40,9 @@ function findMessageAsset(
   let node: ChatMessageNode | undefined = message;
   while (node && !visited.has(node.id)) {
     visited.add(node.id);
-    const attachment = node.attachments?.find((item) => item.id === id);
+    const attachment =
+      node.attachments?.find((item) => item.id === id) ??
+      node.metadata?.previewAssets?.find((item) => item.id === id);
     if (attachment) return attachment.path;
     const media = node.localMedia?.find(
       (item) => item.id === id && item.assetPath

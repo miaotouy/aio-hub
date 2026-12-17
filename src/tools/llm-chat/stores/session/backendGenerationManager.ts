@@ -22,6 +22,7 @@ import {
 import {
   completeAndDisposeStreamingMessageSource,
   setStreamingActiveParts,
+  setStreamingArtifact,
   syncStreamingMessageContent,
 } from "../../composables/chat/useStreamingMessageSources";
 import type {
@@ -213,6 +214,7 @@ export function createBackendGenerationManager(state: {
         });
       }
     },
+    artifact: setStreamingArtifact,
     async project(run, output, signal) {
       signal.throwIfAborted();
       const index = state.sessionIndexMap.value.get(run.sessionId),

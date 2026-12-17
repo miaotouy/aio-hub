@@ -40,10 +40,15 @@ it("resolves only the reply's own branch, including a saved generation receipt",
       },
       tool: {
         id: "tool",
+        metadata: { previewAssets: [{ id: "map", path: "images/map.png" }] },
         parentId: "input",
         localMedia: [{ id: "drawing", assetPath: "images/drawing.png" }],
       },
-      reply: { id: "reply", parentId: "tool" },
+      reply: {
+        id: "reply",
+        parentId: "tool",
+        metadata: { previewAssets: [{ id: "card", path: "images/card.png" }] },
+      },
       other: {
         id: "other",
         parentId: "input",
@@ -61,6 +66,12 @@ it("resolves only the reply's own branch, including a saved generation receipt",
     );
     expect(await resources.mediaUrl("【file::drawing】")).toBe(
       "asset:/library/images/drawing.png"
+    );
+    expect(await resources.mediaUrl("【file::card】")).toBe(
+      "asset:/library/images/card.png"
+    );
+    expect(await resources.mediaUrl("【file::map】")).toBe(
+      "asset:/library/images/map.png"
     );
     await expect(resources.mediaUrl("【file::private】")).rejects.toThrow();
     await resources.open("【file::drawing】");

@@ -277,6 +277,9 @@ export interface ChatMessageNode {
    * 附加元数据
    */
   metadata?: {
+    previewArtifacts?: import("../preview-artifacts").PreviewArtifact[];
+    previewAssets?: Asset[];
+    canvasReviews?: Array<{canvasId:string;draftId:string}>;
     /** Numbers only, captured for the last request that produced this reply. */
     contextUsage?: import("../context-usage").RequestContextUsage;
     providerUsage?: import("@aiohub/llm-core").TokenUsage;

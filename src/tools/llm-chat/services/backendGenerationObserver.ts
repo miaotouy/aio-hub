@@ -5,6 +5,7 @@ import type {
   ChatGenerationRead,
   ChatGenerationSnapshot,
 } from "@/shared/runtime/chat-generation";
+import type { PreviewArtifact } from "@/shared/chat/preview-artifacts";
 import type { ChatSessionDetail } from "@/shared/chat/session";
 export type GenerationOutput = NonNullable<
   ChatGenerationRead["projection"]
@@ -51,6 +52,7 @@ interface Ports {
   ): void;
   preparation?(run: ChatGenerationSnapshot, message?: string): void;
   usage?(run: ChatGenerationSnapshot, usage: ChatGenerationRead["usage"]): void;
+  artifact?(nodeId: string, artifact: PreviewArtifact): void;
   project(
     run: ChatGenerationSnapshot,
     output: GenerationOutput[],
@@ -288,6 +290,8 @@ export class BackendGenerationObserver {
           this.ports.projectionCurrent?.(read.snapshot) === false
         ) {
           this.remember(read.snapshot);
+          for (const { nodeId, artifact } of read.streamingArtifacts ?? [])
+            this.ports.artifact?.(nodeId, artifact);
           const applied = await this.ports.project(
             read.snapshot,
             [...output.values()].map((item) => ({ ...item })),

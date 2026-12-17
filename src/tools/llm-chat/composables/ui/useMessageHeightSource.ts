@@ -40,6 +40,7 @@ export function getStaticMessageText(
     meta?.greetingLive ||
     meta?.isCompressionNode ||
     meta?.translation ||
+    meta?.previewArtifacts?.length ||
     meta?.partialImagePreviews?.length ||
     meta?.error ||
     meta?.emptyResponseDiagnostic

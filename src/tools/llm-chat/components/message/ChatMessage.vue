@@ -19,6 +19,9 @@ import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 
 import { ref, computed, inject, defineAsyncComponent } from "vue";
+const CanvasDelivery = defineAsyncComponent(
+  () => import("./CanvasDelivery.vue")
+);
 const NovaDiaryGuide = defineAsyncComponent(
   () => import("./NovaDiaryGuide.vue")
 );
@@ -361,6 +364,21 @@ defineExpose({
           @cancel-edit="cancelEdit"
           @save-to-branch="onSaveToBranch"
         />
+        <template
+          v-if="
+            message.role === 'assistant' &&
+            !isSessionReadOnly &&
+            !isEditing &&
+            !screenshotMode
+          "
+        >
+          <CanvasDelivery
+            v-for="review in message.metadata?.canvasReviews"
+            :key="review.draftId"
+            :canvas-id="review.canvasId"
+            :draft-id="review.draftId"
+          />
+        </template>
         <NovaDiaryGuide
           v-if="
             isLiveGreeting &&

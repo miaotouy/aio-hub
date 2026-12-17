@@ -142,6 +142,11 @@ export interface ChatGenerationRead {
     providerUsage: import("@aiohub/llm-core").TokenUsage;
     incomplete: boolean;
   }>;
+  /** Live work snapshots for newly completed markers. Never part of the journal. */
+  streamingArtifacts?: Array<{
+    nodeId: string;
+    artifact: import("../chat/preview-artifacts").PreviewArtifact;
+  }>;
   events: ChatGenerationEvent[];
   cursor: ChatGenerationCursor;
   reconcile: boolean;
@@ -155,7 +160,10 @@ export interface ChatGenerationRead {
 
 export interface ChatGenerationRpc {
   "chat.submitGeneration": {
-    params: ChatGenerationCommand & { themeVariables?: Record<string, string> };
+    params: ChatGenerationCommand & {
+      themeVariables?: Record<string, string>;
+      previewEnvironment?: import("../chat/preview-artifacts").PreviewEnvironment;
+    };
     result: ChatGenerationReceipt;
   };
   "chat.readGeneration": {

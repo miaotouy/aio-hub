@@ -6,6 +6,12 @@ import { nextTick, reactive, ref } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
 import { textMessageParts } from "@/shared/chat/content";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import {
+  disposeStreamingMessageSource,
+  setStreamingActiveParts,
+  setStreamingArtifact,
+} from "../../../composables/chat/useStreamingMessageSources";
 import MessageContent from "../MessageContent.vue";
 import MessageEditFileArea from "../MessageEditFileArea.vue";
 import ChatTextareaEditor from "../../message-input/ChatTextareaEditor.vue";
@@ -31,7 +37,7 @@ vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({ getAgentById: () => undefined }),
 }));
 vi.mock("../../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({ isNodeGenerating: () => false }),
+  useLlmChatStore: () => ({ isNodeGenerating: (id: string) => id === "works" }),
 }));
 vi.mock("../../../stores/userProfileStore", () => ({
   useUserProfileStore: () => ({ getEffectiveProfile: () => undefined }),
@@ -48,12 +54,15 @@ vi.mock("@/composables/useImageViewer", () => ({
 vi.mock("@/composables/useLlmProfiles", () => ({
   useLlmProfiles: () => ({}),
 }));
-vi.mock("@/composables/useAssetManager", () => ({ assetManagerEngine: {} }));
+vi.mock("@/composables/useAssetManager", () => ({
+  assetManagerEngine: { getAssetBasePath: async () => "/library" },
+}));
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { warning: vi.fn(), success: vi.fn() },
 }));
 vi.mock("../../../macro-engine", () => ({ MacroProcessor: class {} }));
 vi.mock("../../../utils/chatRegexUtils", () => ({
+  applyRegexRulesToMessageParts: (parts: ChatMessageNode["content"]) => parts,
   resolveRawRules: () => [],
   filterRulesByRole: () => [],
   filterRulesByDepth: () => [],
@@ -63,7 +72,12 @@ vi.mock("../MessageStatistics.vue", () => ({
 }));
 vi.mock("../../VirtualTextAttachments.vue", () => ({ default: {} }));
 vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
-  default: {},
+  default: {
+    inheritAttrs: false,
+    name: "TestProse",
+    props: ["content", "streamSource"],
+    template: '<div class="test-prose">{{ content }}</div>',
+  },
 }));
 vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
   tokenCalculatorService: {
@@ -253,4 +267,103 @@ it("keeps a failed upload in the editor and allows saving after removing it", as
     .get("textarea")
     .trigger("keydown", { key: "Enter", ctrlKey: true });
   expect(view.emitted("save-edit")![0][1]).toEqual([]);
+});
+
+it("binds only complete assistant markers to saved works and keeps surrounding prose in order", async () => {
+  fileInteraction.state = {
+    isDraggingOver: ref(false),
+    isPasting: ref(false),
+    isProcessing: ref(false),
+  };
+  const marker = "【embed::workspace:map.md】";
+  const message: ChatMessageNode = {
+    id: "works",
+    parentId: null,
+    childrenIds: [],
+    role: "assistant",
+    status: "generating",
+    content: [
+      { id: "a", type: "text", text: `before\n${marker.slice(0, -1)}` },
+    ],
+  };
+  const view = mount(MessageContent, {
+    props: { message, sessionIndex: null, sessionDetail: null },
+    global: { plugins: [ElementPlus] },
+  });
+  wrapper = view;
+  try {
+    expect(view.findAll(".chat-artifact, .embed-status")).toHaveLength(0);
+    const parts = [
+      ...message.content,
+      {
+        id: "b",
+        type: "text" as const,
+        text: `】\nmiddle\n${marker}\nafter\n【embed::workspace:missing.md】`,
+      },
+    ];
+    await view.setProps({ message: { ...message, content: parts } });
+    setStreamingArtifact(message.id, {
+      path: "map.md",
+      mode: "message",
+      source: "live",
+    });
+    await nextTick();
+    expect(view.findAll(".test-prose").map((part) => part.text())).toEqual([
+      "before",
+      "live",
+      "middle",
+      "live",
+      "after",
+    ]);
+    expect(view.findAll(".embed-status")).toHaveLength(1);
+    const withTail = (text: string) => ({
+      ...message,
+      content: [
+        ...parts,
+        { id: "c", type: "text" as const, text: `\n${text}` },
+      ],
+    });
+    setStreamingActiveParts(message.id, ["c"]);
+    await view.setProps({ message: withTail("tail") });
+    const tail = view.findAllComponents({ name: "TestProse" }).slice(-1)[0];
+    const source = tail.props("streamSource");
+    const chunks: string[] = [];
+    source.subscribe((chunk: string) => chunks.push(chunk));
+    await view.setProps({ message: withTail("tail grows") });
+    expect(chunks).toEqual(["\ntail", " grows"]);
+    expect(tail.props("streamSource")).toBe(source);
+    await view.setProps({ message: withTail("replaced") });
+    expect(
+      view
+        .findAllComponents({ name: "TestProse" })
+        .slice(-1)[0]
+        .props("streamSource")
+    ).not.toBe(source);
+    const delivered: ChatMessageNode = {
+      ...message,
+      status: "complete",
+      content: parts,
+      metadata: {
+        previewArtifacts: [
+          { path: "map.md", mode: "message", source: "old" },
+          { path: "map.md", mode: "message", source: `saved\n${marker}` },
+        ],
+        previewAssets: [{ ...pendingAsset(), path: "image.png" }],
+      },
+    };
+    await view.setProps({ message: delivered });
+    expect(view.findAll(".test-prose").map((part) => part.text())).toEqual([
+      "before",
+      `saved\n${marker}`,
+      "middle",
+      `saved\n${marker}`,
+      "after",
+    ]);
+    expect(view.findAll(".embed-status")).toHaveLength(1);
+    expect(view.findAllComponents(AttachmentCard)).toHaveLength(0);
+    await view.setProps({ message: { ...delivered, role: "user" } });
+    expect(view.get(".test-prose").text()).toContain(marker);
+  } finally {
+    disposeStreamingMessageSource(message.id);
+  }
 });

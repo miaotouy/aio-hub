@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { PreviewArtifact } from "@/shared/chat/preview-artifacts";
 import type { StreamSource } from "@/shared/rich-text/types";
 
 type StreamCallback = (chunk: string) => void;
 type CompleteCallback = () => void;
 
-class ReplayableMessageStreamSource implements StreamSource {
+export class ReplayableMessageStreamSource implements StreamSource {
   private buffer = "";
   private completed = false;
   private pendingReplays = 0;
@@ -125,6 +126,16 @@ class ReplayableMessageStreamSource implements StreamSource {
 
 import { shallowReactive } from "vue";
 
+// Keep temporary sources out of the editable session and its undo history.
+const works = shallowReactive(new Map<string, Map<string, PreviewArtifact>>());
+export function setStreamingArtifact(nodeId: string, artifact: PreviewArtifact) {
+  cancelScheduledDispose(nodeId);
+  works.set(nodeId, new Map(works.get(nodeId)).set(artifact.path, artifact));
+}
+export function streamingArtifacts(nodeId: string) {
+  return works.get(nodeId);
+}
+
 const activeParts = shallowReactive(new Map<string, ReadonlySet<string>>());
 export function setStreamingActiveParts(nodeId: string, ids: string[]): void {
   const previous = activeParts.get(nodeId);
@@ -182,6 +193,7 @@ export function appendStreamingMessageChunk(
 }
 
 export function completeStreamingMessageSource(nodeId: string): void {
+  works.delete(nodeId);
   activeParts.delete(nodeId);
   sources.get(nodeId)?.complete();
 }
@@ -201,6 +213,7 @@ export function completeAndDisposeStreamingMessageSource(
 }
 
 export function disposeStreamingMessageSource(nodeId: string): void {
+  works.delete(nodeId);
   cancelScheduledDispose(nodeId);
 
   const source = sources.get(nodeId);

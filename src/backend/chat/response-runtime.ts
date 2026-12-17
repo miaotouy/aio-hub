@@ -129,6 +129,7 @@ export class ChatResponseRuntime {
     this.scopes.add(dispose);
     return {
       ...handler,
+      importAssetFromBytes,
       handleStreamUpdate: (
         ...args: Parameters<typeof handler.handleStreamUpdate>
       ) => {

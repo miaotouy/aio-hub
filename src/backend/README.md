@@ -254,7 +254,13 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - 插件聊天处理器由 Worker 持有函数，后台缓存带注册身份的元数据并按保存顺序装入 `ChatPipelineRuntime`；预览与正式发送共用同一执行入口。`registry.runInServiceScope()` 使用现有资源租约等待实际收尾，旧进程代或旧注册身份的结果退出提交。
 - `host/plugin-chat-transfer.ts` 通过限量临时文件交换可变消息、日志及数据型黑板，保留后台专属服务条目与只读身份快照。调用结束清理临时目录，后台首轮启动回收崩溃遗留；两个宿主的配置归档均跳过交换内容。
 
+## Agent 视觉预览
+
+`visual-previews.ts` 按已接受的生成任务持有预览快照和截图。`tools.claimVisualPreview` 与 `tools.finishVisualPreview` 通过主窗口调度隔离视口；通知 `visual-preview://changed` 只表示队列有变化。`requiresVisualPreview` 方法仅供当前视觉模型本地续轮。工具日志与消息历史保存文字回执，`single-node-executor.ts` 在当轮请求组装时按任务 ID 取图。交付作品与画布审查入口分别保存在助手消息的 `previewArtifacts`、`previewAssets` 和 `canvasReviews` 元数据中。详见[视觉预览](../../docs/Plan/agent-visual-preview.md)。
+
 ## 画布项目、文件与候选
+
+- `canvas/drafts.ts` 管理分支工作稿，按文件保留原文和最新内容。会话正常交付后进入整批审查；`canvas/projects.ts` 用当前项目建立准备目录，复核版本并发布整批净变化。逐次模式继续沿用单文件候选。
 
 - `canvas/files.ts` 持有既有画布的物理文本快照、目录树、SQLite 候选、写盘日志与接受回执。版本覆盖原字节、文件身份和纳秒时间；审批、用户保存与恢复均复核固定版本，重启按现场分类并保留待确认候选。
 - `canvas/tool.ts` 注册 `web-canvas` 文件方法，复用持久任务和审批运行时；Agent 使用显式参数或保存的画布绑定。文件正文留在领域候选库，任务保存紧凑引用与版本，窗口按候选引用读取完整差异。

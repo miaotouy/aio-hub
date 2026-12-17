@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { deliverPreviewArtifacts } from "./preview-artifacts";
 import { getMessageText } from "../../shared/chat/content";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
@@ -761,6 +762,8 @@ export class ChatSingleNodeRuntime {
               }, 100);
             },
             getVcpMediaResults: () => [...vcpMedia.values()],
+            getPreviewImages: (node) =>
+              this.backend.visualPreviews.images(owner.receipt.id, node),
             reportContextUsage: owner.reportContextUsage,
             handleStreamUsage: response.handleStreamUsage,
             handleStreamUpdate: (session, id, chunk, reasoning) => {
@@ -933,6 +936,43 @@ export class ChatSingleNodeRuntime {
         await Promise.allSettled(background);
         await tools.flush();
         await flush();
+        const final = owner.session.nodes[result.nodeId];
+        const run = this.backend.visualPreviews.run(owner.receipt.id);
+        if (
+          run &&
+          result.status === "complete" &&
+          !result.stopReason &&
+          final?.role === "assistant"
+        ) {
+          const metadata = (final.metadata ??= {});
+          if (run.snapshots.size) {
+            try {
+              const { artifacts, assets } = await deliverPreviewArtifacts(
+                getMessageText(final),
+                run.snapshots,
+                response.importAssetFromBytes,
+                signal
+              );
+              if (artifacts.length) {
+                metadata.previewArtifacts = artifacts;
+                metadata.previewAssets = assets;
+              }
+            } catch (error) {
+              signal.throwIfAborted();
+              logger.warn("作品资源保存失败，保留其余回复", error);
+            }
+          }
+          const drafts = await this.backend.finishCanvasDrafts(
+            owner.receipt.id
+          );
+          if (drafts.length)
+            metadata.canvasReviews = drafts.map(({ canvasId, id }) => ({
+              canvasId,
+              draftId: id,
+            }));
+          if (drafts.length || metadata.previewArtifacts?.length)
+            await owner.persistSession(owner.session);
+        }
         if (result.status === "cancelled") await owner.cancel();
         else
           await owner.finish(

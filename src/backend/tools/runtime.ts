@@ -179,7 +179,10 @@ export class BackendToolRuntime {
     private agents?: ToolAgentRepository,
     private approvalPolicy?: ToolApprovalPolicy,
     private settingsChanged?: () => void,
-    private resultInUse: (task: ToolTaskSnapshot) => boolean = () => false
+    private resultInUse: (task: ToolTaskSnapshot) => boolean = () => false,
+    private chatRun?: (
+      generationId: string
+    ) => { owner: string; display?: unknown } | undefined
   ) {}
   private transaction<T>(action: () => Promise<T>): Promise<T> {
     const task = this.writes.catch(() => {}).then(action);
@@ -715,7 +718,8 @@ export class BackendToolRuntime {
       owner && mediaScope
         ? {
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
-            collectibleMediaAssetIds: mediaScope.collectibleMediaAssetIds?.slice(),
+            collectibleMediaAssetIds:
+              mediaScope.collectibleMediaAssetIds?.slice(),
           }
         : undefined;
     // Capture the caller's input before initialization or storage can yield.
@@ -818,6 +822,14 @@ export class BackendToolRuntime {
       )
         throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "工具方法未开放调用");
       if (policy) assertAgentBinding(policy, input.toolId, input.method);
+      if (
+        method.requiresVisualPreview &&
+        (!owner || !this.chatRun?.(owner.generationId)?.display)
+      )
+        throw new ToolRuntimeError(
+          "VISUAL_PREVIEW_UNAVAILABLE",
+          "请在支持图片输入和工具调用的桌面聊天中预览"
+        );
       executionSettings = structuredClone({
         ...this.state.settings.tools[input.toolId]?.settings,
         ...(input.toolId === "process"
@@ -1048,7 +1060,17 @@ export class BackendToolRuntime {
                   : {}),
               }
             : {}),
-          settings,
+          settings:
+            command.toolId === "web-canvas"
+              ? {
+                  ...settings,
+                  canvasDraftOwner:
+                    this.chatRun?.(this.current(id).owner?.generationId ?? "")
+                      ?.owner ?? "",
+                  visualPreviewRunId:
+                    this.current(id).owner?.generationId ?? "",
+                }
+              : settings,
           ...(policy ? { timeoutMs: policy.timeout } : {}),
           ...(policy || boundary
             ? {

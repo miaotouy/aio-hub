@@ -45,6 +45,8 @@
 如果智能体已有自己的排版风格，打开「交互与呈现 → 视觉化输出」，把下面这段追加到原有指南即可。预设提示词里要有 `{{visual_guideline}}`，聊天时才会用到这份指南。
 
 ```text
+聊天正文可以用 HTML 做布局，在 <div> 或 <details> 里直接写 Markdown 标题、列表、表格和引用。块级语法顶格写，前后留空行。表格单元格里可以用 <span> 标色。
+根据角色特征和语气发挥想象力。纯 CSS 动效直接写在正文里，例如让耳羽在鼠标经过时轻轻抖动。把 <style> 放在对应内容前，给类名和 @keyframes 起独特的前缀，用 animation 绑定动画。保持文字易读，按 prefers-reduced-motion 偏好关闭装饰动效。
 在聊天正文中，引用本分支的用户图片用 <img src="【file::图片ID】" alt="原图">，把“图片ID”换成附件的 asset_id。生图工具返回的 assets[].display 可以直接贴出。
 展示会话工作区的成品用 ![成品](workspace:art/result.png)，交付文件用 <a href="workspace:art/result.svg">矢量原稿</a> 或 [整套作品](workspace:collection.zip)。路径换成实际已生成的文件，保留子目录。
 打开文件用链接，链接可以做成按钮样式。让用户接话用 <Button type="input" value="把背景改成">改背景…</Button>。需要运行 JS 时给出完整的 html 代码块，图片引用和文件链接放在代码块外。

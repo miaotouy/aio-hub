@@ -415,13 +415,17 @@ afterEach(async () => {
   await cleanup(root);
 });
 
-function createRuntime(ownedAssets = false) {
+function createRuntime(
+  ownedAssets = false,
+  publishVisualPreviewChanged?: () => void
+) {
   return new BackgroundRuntimeServices(
     root,
     undefined,
     { createTransport: () => ({ send, dispose() {} }) },
     {
       runtimeRoot,
+      publishVisualPreviewChanged,
       ...(ownedAssets
         ? {
             ownedAssets: {
@@ -3789,6 +3793,313 @@ async function completed(id: string) {
     .toBe("completed");
   return (await generations.read(id)).snapshot;
 }
+async function visionFixture(
+  formatMode: "native" | "text",
+  toolId: string,
+  maxIterations = 6
+) {
+  const image = Buffer.from(
+    pngFixture(2, 2, () => [30, 100, 220, 255]).buffer
+  ).toString("base64");
+  await runtime.shutdown();
+  runtime = createRuntime(false, () => {
+    const previews = runtime.backend!.visualPreviews;
+    for (const job of previews.claim().jobs)
+      previews.finish({ id: job.id, image, warnings: [] });
+  });
+  const backend = runtime.backend!;
+  const config = await runtime.configuration!.load();
+  const profile = config.profiles[0];
+  profile.type = "openai-compatible";
+  profile.toolHandling = {
+    callConsumer: "aio",
+    upstreamProtocol: "transparent",
+  };
+  profile.models[0].capabilities = { toolUse: true, vision: true };
+  await runtime.configuration!.save([profile], config.revision);
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        formatMode,
+        maxIterations,
+        defaultToolEnabled: false,
+        toolToggles: { [toolId]: true },
+        defaultAutoApprove: true,
+        autoApproveTools: { [toolId]: true },
+      },
+    },
+  });
+  return { backend, image };
+}
+function nativeCardPreview(id: string) {
+  const body = requests[0].body as {
+    kind: "json";
+    value: { tools: Array<{ function: { name: string } }> };
+  };
+  const name = body.value.tools.find((tool) =>
+    tool.function.name.startsWith("aio-file-operator__render_preview")
+  )?.function.name;
+  return frame(
+    "preview-call",
+    {
+      tool_calls: [
+        {
+          index: 0,
+          id,
+          type: "function",
+          function: {
+            name,
+            arguments: JSON.stringify({ path: "card.md" }),
+          },
+        },
+      ],
+    },
+    "tool_calls"
+  );
+}
+
+it.each(["native", "text"] as const)(
+  "sends a preview image only on the %s tool follow-up and binds the viewed source",
+  async (formatMode) => {
+    const { openWorkspaceDirectory } =
+      await import("../../background-runtime/host/tool-work-directory");
+    const file = path.join(
+      await openWorkspaceDirectory(root, "session"),
+      "card.md"
+    );
+    await fs.writeFile(file, "first draft");
+    const { backend, image } = await visionFixture(
+      formatMode,
+      "aio-file-operator"
+    );
+    const closeMarker = deferred(),
+      finishAnswer = deferred();
+    let round = 0;
+    frames = async function* () {
+      if (++round === 1) {
+        if (formatMode === "native") {
+          yield nativeCardPreview("card");
+        } else
+          yield frame(
+            "preview-call",
+            {
+              content:
+                "<<<[TOOL_REQUEST]>>>\ntool_name:「始」aio-file-operator「末」,\ncommand:「始」render_preview「末」,\npath:「始」card.md「末」\n<<<[END_TOOL_REQUEST]>>>",
+            },
+            "stop"
+          );
+      } else {
+        await fs.writeFile(file, "changed after preview");
+        if (round === 2) {
+          yield frame("answer", { content: "【embed::workspace:card.md" });
+          await closeMarker.promise;
+          yield frame("answer", { content: "】\n" });
+          await finishAnswer.promise;
+        }
+        yield frame(
+          "answer",
+          { content: round === 2 ? "after" : "next" },
+          "stop"
+        );
+      }
+      yield "data: [DONE]\n\n";
+    };
+    const command = {
+      ...(await generationCommand()),
+      previewEnvironment: { width: 550 },
+    };
+    const receipt = await generations.submit(command);
+    try {
+      const partial = await vi.waitFor(
+        async () => {
+          const read = await generations.read(receipt.id);
+          expect(
+            read.projection?.some((item) =>
+              item.parts.some((part) =>
+                part.text.endsWith("【embed::workspace:card.md")
+              )
+            )
+          ).toBe(true);
+          return read;
+        },
+        { timeout: 5000 }
+      );
+      expect(partial.streamingArtifacts).toBeUndefined();
+      closeMarker.resolve();
+      const live = await vi.waitFor(
+        async () => {
+          const read = await generations.read(receipt.id, partial.cursor);
+          expect(read.snapshot.status).toBe("running");
+          expect(read.streamingArtifacts).toEqual([
+            {
+              nodeId: read.snapshot.nodeIds[read.snapshot.nodeIds.length - 1],
+              artifact: {
+                path: "card.md",
+                source: "first draft",
+                mode: "message",
+              },
+            },
+          ]);
+          return read;
+        },
+        { timeout: 5000 }
+      );
+      expect(
+        (await generations.read(receipt.id, live.cursor)).streamingArtifacts
+      ).toBeUndefined();
+      expect((await generations.read(receipt.id)).streamingArtifacts).toEqual(
+        live.streamingArtifacts
+      );
+    } finally {
+      closeMarker.resolve();
+      finishAnswer.resolve();
+    }
+    await completed(receipt.id);
+    const saved = (await backend.sessions.get("session"))!.detail;
+    expect(JSON.stringify(requests[1]?.body)).toContain(image);
+    expect(JSON.stringify(requests[1]?.body)).not.toContain("旧 embed 已失效");
+    expect(
+      JSON.stringify([
+        saved,
+        await backend.tools.list(),
+        await backend.sessions.readSnapshots("session"),
+      ])
+    ).not.toContain(image);
+    expect(saved.nodes[saved.activeLeafId].metadata?.previewArtifacts).toEqual([
+      { path: "card.md", source: "first draft", mode: "message" },
+    ]);
+    const next = await generations.submit(
+      await generationCommand({
+        targetNodeId: saved.activeLeafId,
+        mode: "send",
+        input: { text: "Next" },
+      })
+    );
+    await completed(next.id);
+    expect(JSON.stringify(requests[2].body)).not.toContain(image);
+  }
+);
+it("refreshes an expired preview on manual tool reply without replaying the old screenshot", async () => {
+  const { openWorkspaceDirectory } =
+    await import("../../background-runtime/host/tool-work-directory");
+  const file = path.join(
+    await openWorkspaceDirectory(root, "session"),
+    "card.md"
+  );
+  await fs.writeFile(file, "first");
+  const { backend, image } = await visionFixture(
+    "native",
+    "aio-file-operator",
+    1
+  );
+  const env = { previewEnvironment: { width: 550 } };
+  let round = 0;
+  frames = async function* () {
+    if (++round <= 2) yield nativeCardPreview(`card-${round}`);
+    else
+      yield frame(
+        "answer",
+        { content: "【embed::workspace:card.md】" },
+        "stop"
+      );
+    yield "data: [DONE]\n\n";
+  };
+  await completed(
+    (await generations.submit({ ...(await generationCommand()), ...env })).id
+  );
+  const previous = (await backend.sessions.get("session"))!.detail;
+  const stopped = previous.nodes[previous.activeLeafId];
+  expect(stopped.metadata?.toolReplyRecovery?.source).toBeDefined();
+  await fs.writeFile(file, "second");
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: { ...agent.toolCallConfig!, maxIterations: 4 },
+    },
+  });
+  const retry = await generationCommand({
+    targetNodeId: stopped.id,
+    retryToolReply: true,
+  });
+  await completed((await generations.submit({ ...retry, ...env })).id);
+  const wire = (
+    requests[1].body as {
+      kind: "json";
+      value: { messages: Array<{ role: string; content: unknown }> };
+    }
+  ).value.messages;
+  expect(wire[wire.length - 1]).toMatchObject({
+    role: "user",
+    content: expect.stringContaining("render_preview"),
+  });
+  expect(JSON.stringify(wire)).not.toContain(image);
+  expect(JSON.stringify(requests[2].body)).toContain(image);
+  const saved = (await backend.sessions.get("session"))!.detail;
+  expect(saved.nodes[saved.activeLeafId].metadata?.previewArtifacts).toEqual([
+    { path: "card.md", source: "second", mode: "message" },
+  ]);
+});
+it("links the same review to two completed turns and previews the batch without changing disk", async () => {
+  const { backend, image } = await visionFixture("text", "web-canvas");
+  const canvasId = "cp_20261217_abc123";
+  const project = path.join(root, "canvases/projects", canvasId);
+  await fs.mkdir(project, { recursive: true });
+  await fs.writeFile(
+    path.join(project, ".canvas.json"),
+    JSON.stringify({ id: canvasId, name: "Test", entryFile: "index.html" })
+  );
+  await fs.writeFile(path.join(project, "index.html"), "original");
+  let round = 0;
+  frames = async function* () {
+    const action = round++ % 3;
+    const method = action === 0 ? "write_canvas_file" : "preview_canvas";
+    const content =
+      action === 2
+        ? "Ready for review"
+        : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」web-canvas「末」,\ncommand:「始」${method}「末」,\ncanvasId:「始」${canvasId}「末」${action === 0 ? `,\npath:「始」app.js「末」,\ncontent:「始」version ${round}「末」` : ""}\n<<<[END_TOOL_REQUEST]>>>`;
+    yield frame(`r-${round}`, { content }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  let parent: string | undefined, previous: string | undefined;
+  for (const turn of [1, 2]) {
+    const command = {
+      ...(await generationCommand(
+        parent
+          ? { mode: "send", targetNodeId: parent, input: { text: "revise" } }
+          : {}
+      )),
+      previewEnvironment: { width: 550 },
+    };
+    await completed((await generations.submit(command)).id);
+    const saved = (await backend.sessions.get("session"))!.detail;
+    parent = saved.activeLeafId;
+    const state = (await backend.tools.query(
+      "web-canvas",
+      "canvas_file_state",
+      { canvasId }
+    )) as unknown as import("../../shared/canvas/files").CanvasFileState;
+    expect(state.draft?.status).toBe("ready");
+    expect(state.preview["app.js"]).toBe(`version ${3 * turn - 2}`);
+    expect(saved.nodes[parent].metadata?.canvasReviews).toEqual([
+      { canvasId, draftId: state.draft?.id },
+    ]);
+    if (previous) expect(state.draft?.id).toBe(previous);
+    previous = state.draft!.id;
+    expect(JSON.stringify(requests[turn * 3 - 1].body)).toContain(image);
+    await expect(fs.stat(path.join(project, "app.js"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
+});
 async function recoverySettings(
   split: boolean,
   extra: Record<string, unknown> = {}

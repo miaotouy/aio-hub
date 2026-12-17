@@ -372,6 +372,10 @@ const mountApp = async () => {
 
     // 3. 挂载 Vue 应用
     app.mount("#app");
+    if (hasNativeRuntimeMarker())
+      void import("./services/visual-preview-host")
+        .then(({ startVisualPreviewHost }) => startVisualPreviewHost())
+        .catch((error) => logger.warn("视觉预览宿主连接失败", error));
     logger.info("应用挂载完成");
     if (
       import.meta.env.VITE_AIO_DEV_CONTROL === "1" ||

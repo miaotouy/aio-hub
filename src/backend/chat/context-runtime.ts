@@ -1,3 +1,4 @@
+import { canDeliverPreviews, canvasBranchOwner } from "../visual-previews";
 import { budgetMessageText } from "./pipeline/processors/token-limiter";
 import { inputBreakdown } from "./context-utils/input-breakdown";
 import { sessionIndex } from "./document";
@@ -217,6 +218,11 @@ export class ChatContextRuntime {
           profile,
         }),
       };
+      macros.setVisualPreview(
+        this.backend.visualPreviews.available &&
+          canDeliverPreviews(scope, modelId),
+        canvasBranchOwner(session.detail, target.id)
+      );
       const toolPlan = resolveChatToolPlan({
         profile,
         profiles: scope.profiles,

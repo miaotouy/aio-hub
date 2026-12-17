@@ -415,6 +415,7 @@ export class BackgroundRuntimeServices {
         },
         pluginDevelopmentRoot: context?.pluginDevelopmentRoot,
         publishCanvasChanged: publishCanvasFilesChanged,
+        publishVisualPreviewChanged: context?.publishVisualPreviewChanged,
         canvasTemplateRoot: context?.canvasTemplateRoot,
         publishCanvasRuntimeChanged,
         nativeRuntimeRoot: context?.runtimeRoot,

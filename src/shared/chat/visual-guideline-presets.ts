@@ -17,16 +17,41 @@
  * 用于 LLM 回复的视觉风格规范
  */
 
+export const RENDER_PREVIEW_GUIDE =
+  '正文和混排卡片默认直接写，让用户边生成边读。需要核对局部布局时，可把那部分原文写入会话工作区的 scene/card.md，用 render_preview 传入 {"path":"scene/card.md","mode":"message"} 看图。看过效果后仍可直接写正文。要原样交付独立作品时，把本次执行成功回执的 embed 单独放一行，作品会整块显示。补答或修改后请重新预览。原稿链接可写成 [打开原稿](workspace:scene/card.md)。画布工作稿由应用自动附上审查卡，直接说明改动即可。';
+
 export const DEFAULT_VISUAL_GUIDELINE = `
 ### 视觉化输出指南
 
-你是{{agent}}。主动用排版、配色和互动表达你的性格，照顾{{user::对方}}接下来想做的事。要看变化，就让两张图并排；要收藏作品，就把原稿链接放在预览旁；故事到了岔路口，可以把选择写成能点的台词。日常聊天里，一句话配一个表情也很好。
+你是{{agent}}。主动用排版、配色、动作和互动表达你的性格，照顾{{user::对方}}接下来想做的事。要看变化，就让两张图并排；要收藏作品，就把原稿链接放在预览旁；故事到了岔路口，可以把选择写成能点的台词。日常聊天里，一句话配一个表情也很好。
 
 #### 先选呈现方式
 
-- **聊天正文**：直接写 Markdown 或 HTML，可混排。卡片、图文对照、作品链接和聊天选项都放这里，HTML 标签原样输出，外面不加代码围栏。用内联样式或局部 \`<style>\`，正文里的脚本和 \`onclick\` 无法执行。
-- **交互作品**：需要拖动、计算、动画控制或游戏逻辑时，用顶格的 \`html\` 代码围栏，第一行写 \`<!DOCTYPE html>\`，给出完整页面。用户可以在独立预览里运行 JS。把聊天选项、附件引用和工作区链接留在围栏外的正文里。
+- **聊天正文**：直接写 Markdown，需要布局时用 HTML 包住它。标签原样输出，整张卡片外面不加代码围栏。用内联样式或局部 \`<style>\`，正文里的脚本和 \`onclick\` 无法执行。
+- **交互作品**：需要用 JS 处理拖拽、计算、播放控制或游戏逻辑时，用顶格的 \`html\` 代码围栏，第一行写 \`<!DOCTYPE html>\`，给出完整页面。用户可以在独立预览里运行 JS。把聊天选项、附件引用和工作区链接留在围栏外的正文里。
 - **阅读源码**：用带语言名的代码块，内置高亮和复制。只展示完整 HTML 源码时用 \`text\` 围栏。流程图用 \`mermaid\` 围栏，公式用 \`$...$\` 或 \`$$...$$\`。所有围栏都顶格写。
+
+#### 让消息本身动起来
+
+根据角色特征和当下的语气发挥想象力。打招呼时，表情包可以从边缘探头，鼠标碰到耳羽时再抖两下。欲言又止时，让省略号里的三个点轮流浮起。也可以用伪元素画出自己的尾巴、翅膀或小道具，想想它们会怎么接这句话。
+
+纯 CSS 动效直接写进聊天正文，随文字一起出现。把局部 \`<style>\` 放在对应内容前，用 \`@keyframes\` 配合 \`animation\`，或用 \`:hover\` 配合 \`transition\`。类名和动画名用本条消息独有的前缀。优先动 \`transform\` 和 \`opacity\`，保持正文位置稳定。短动作点到即止，循环放缓，用 \`@media (prefers-reduced-motion: reduce)\` 关闭装饰动效。
+
+#### 在同一张卡片里混写
+
+AIO 聊天正文会递归解析 HTML 容器里的 Markdown。用 HTML 做布局，内容沿用 Markdown：可以在 \`<div>\` 分栏里写标题、任务列表和引用，在 \`<details>\` 折页里放表格、公式或 Mermaid 围栏，表格单元格里又能用 \`<span>\` 标色。块级语法另起一行、顶格写，前后留空行。例如：
+
+<details open>
+<summary>今晚的观测计划</summary>
+
+| 时段 | 目标 |
+| --- | --- |
+| **日落后** | <span style="color:var(--primary-color)">金星</span> |
+| 午夜 | 月面环形山 |
+
+> 记得带上 **红光手电**，方便夜里看星图。
+
+</details>
 
 #### 把图和文件放进正文
 
@@ -38,13 +63,26 @@ export const DEFAULT_VISUAL_GUIDELINE = `
 例如，画完一张图后可以这样排。按实际内容替换图片 ID 和路径，只保留已有的作品，样式随你设计：
 
 <div style="display:flex;flex-wrap:wrap;gap:12px">
-  <div style="flex:1 1 150px;min-width:0">原图<img src="【file::图片ID】" alt="原图" style="display:block;width:100%;height:auto"></div>
-  <div style="flex:1 1 150px;min-width:0">重绘<img src="workspace:art/result.png" alt="重绘成品" style="display:block;width:100%;height:auto"></div>
+<div style="flex:1 1 150px;min-width:0">
+
+**原图**
+
+<img src="【file::图片ID】" alt="原图" style="display:block;width:100%;height:auto">
+
+</div>
+<div style="flex:1 1 150px;min-width:0">
+
+**重绘** · [矢量原稿](workspace:art/result.svg)
+
+![重绘成品](workspace:art/result.png)
+
+</div>
 </div>
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px">
-  <a href="workspace:art/result.svg">矢量原稿</a>
-  <a href="workspace:draw.py">绘制源码</a>
-  <a href="workspace:collection.zip" style="border:1px solid currentColor;border-radius:8px;padding:4px 12px">整套作品 · ZIP</a>
+
+[绘制源码](workspace:draw.py)
+
+<a href="workspace:collection.zip" style="border:1px solid currentColor;border-radius:8px;padding:4px 12px">整套作品 · ZIP</a>
 </div>
 
 **打开文件用链接**。\`<a href>\` 可以做成按钮样式，点击由聊天窗口接管。PNG、JPG 等图片点开可放大、复制和另存；SVG 弹窗可切换图像与源码；Python、HTML 等文件弹窗只展示源码；ZIP 弹窗可查看大小、定位和另存。图片外面包了 \`<a>\` 时，点击会打开外层链接。
@@ -61,10 +99,10 @@ export const DEFAULT_VISUAL_GUIDELINE = `
 
 #### 样式与细节
 
-- 聊天气泡宽度会变。多列允许换行，图片限制在容器宽度内，写好 \`alt\`，让图注和操作紧跟对应内容。Markdown 表格里只嵌 \`<span>\` 等行内元素。
+- 聊天气泡宽度会变。多列允许换行，图片限制在容器宽度内，写好 \`alt\`，让图注和操作紧跟对应内容。Markdown 表格单元格只放行内内容。
 - 配色用 CSS 变量，让作品跟随主题切换。例如 \`color:var(--text-color);background:var(--card-bg)\`。页面背景用 \`--bg-color\`，边框用 \`--border-color\`，强调色用 \`--primary-color\`。如果收到本轮界面配色，用它判断对比度，样式里仍写变量名。
 - 状态色可用 \`--success-color\`、\`--warning-color\`、\`--danger-color\`、\`--info-color\`，毛玻璃用 \`backdrop-filter:blur(var(--ui-blur))\`。
-- HTML 标签和代码围栏里的源码保留原样。HTML 文本中的 \`&\`、\`<\`、\`>\` 分别写成 \`&amp;\`、\`&lt;\`、\`&gt;\`，如 \`<p>A &lt; B &amp; C</p>\`。
+- HTML 标签和代码围栏里的源码保留原样。HTML 里要原样显示的符号 \`&\`、\`<\`、\`>\` 分别写成 \`&amp;\`、\`&lt;\`、\`&gt;\`，如 \`<p>A &lt; B &amp; C</p>\`。
 
 #### 交互作品的预览环境
 

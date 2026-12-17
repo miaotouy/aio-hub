@@ -87,6 +87,7 @@ export interface SingleNodeExecutionPorts {
   loadWorldbooks(ids: string[]): Promise<unknown[] | undefined>;
   getAssetById(id: string): Promise<Asset | null>;
   getVcpMediaResults?(): LocalMediaReference[];
+  getPreviewImages?(node: ChatMessageNode): string[];
   ensureTranscriptions(
     assets: Asset[],
     modelId: string,
@@ -461,6 +462,37 @@ export async function executeSingleNode(
   }
   const messagesForRequest = messages.flatMap((msg, index): LlmMessage[] => {
     const sourceKeys = snapshotSources?.messageKeys[index];
+    const previewImages: string[] = [];
+    const collect = (part: typeof msg): void => {
+      if (part._mergedSources?.length)
+        return part._mergedSources.forEach(collect);
+      if (
+        part.sourceType === "session_history" &&
+        typeof part.sourceId === "string"
+      )
+        previewImages.push(
+          ...(ports.getPreviewImages?.(session.nodes[part.sourceId]) ?? [])
+        );
+    };
+    if (capabilities.vision && ports.getPreviewImages) collect(msg);
+    const media: LlmMessage[] = previewImages.length
+      ? [
+          {
+            role: "user",
+            sourceKeys,
+            content: [
+              {
+                type: "text",
+                text: "以下是刚才预览工具返回的实际截图，顺序与成功的预览回执一致。",
+              },
+              ...previewImages.map((imageBase64) => ({
+                type: "image" as const,
+                imageBase64,
+              })),
+            ],
+          },
+        ]
+      : [];
     if (msg.nativeToolExchange) {
       const exchangeMessages: LlmMessage[] =
         msg.nativeToolExchange.messages.map((message, i, exchange) => ({
@@ -476,7 +508,7 @@ export async function executeSingleNode(
           content: msg.content,
           sourceKeys,
         });
-      return exchangeMessages;
+      return exchangeMessages.concat(media);
     }
     return [
       {
@@ -489,8 +521,34 @@ export async function executeSingleNode(
           msg.role === "system" && { turnScopedSystem: true }),
         prefix: index === continuationIndex ? true : undefined,
       },
+      ...media,
     ];
   });
+
+  // A manual reply starts a new execution. Its historical receipts outlive
+  // the screenshots and source snapshots; in-flight tool follow-ups do not.
+  if (
+    params.toolReplySource &&
+    params.toolReplySource.nodeId ===
+      assistantNode.metadata?.toolReplySource?.nodeId
+  ) {
+    for (let i = currentPathToUserNode.length - 1; i >= 0; i--) {
+      const node = currentPathToUserNode[i];
+      if (node.role === "user") break;
+      if (
+        node.role === "tool" &&
+        node.isEnabled !== false &&
+        /"embed"\s*:\s*"【embed::workspace:/.test(getMessageText(node))
+      ) {
+        messagesForRequest.push({
+          role: "user",
+          content:
+            "本次补答只保留了历史预览的文字回执，旧 embed 已失效。要交付作品，请先重新调用 render_preview，再使用新回执的 embed。若工具不可用，请提供工作区原稿链接。",
+        });
+        break;
+      }
+    }
+  }
 
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };

@@ -79,7 +79,17 @@ export function createBackendMacroScope(
     wrapRegistryMap: (map) => map,
   });
   const registry = getMacroRegistry();
-  registerCoreMacros(registry);
+  registerCoreMacros(
+    registry,
+    () =>
+      discovery
+        ?.getToolDefinitions()
+        .some(
+          (tool) =>
+            tool.toolId === "aio-file-operator" &&
+            tool.methods.some((method) => method.name === "render_preview")
+        ) ?? false
+  );
   registerDateTimeMacros(registry);
   registerVariableMacros(registry);
   registerFunctionMacros(registry);

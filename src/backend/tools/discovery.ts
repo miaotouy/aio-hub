@@ -139,6 +139,8 @@ export class BackendToolDiscovery {
           );
       }
     };
+    let visualPreview = false;
+    let canvasDraftOwner = "";
     const getToolDefinitions = (
       options: Selection = {}
     ): ToolDefinitionInput[] => {
@@ -167,6 +169,7 @@ export class BackendToolDiscovery {
               .filter(
                 (method) =>
                   method.agentCallable === true &&
+                  (visualPreview || !method.requiresVisualPreview) &&
                   (tool.id !== SKILL_AGENT_TOOL_ID ||
                     skillMethodAvailable(method.name)) &&
                   isAgentMethodEnabled(policy, tool.id, method.name)
@@ -214,6 +217,10 @@ export class BackendToolDiscovery {
       },
       assertRequestedAvailable,
       getToolDefinitions,
+      setVisualPreview(enabled: boolean, owner = "") {
+        visualPreview = enabled;
+        canvasDraftOwner = owner;
+      },
       generatePrompt(options: Selection = {}): string {
         assertProtocol();
         return generateVcpToolDefinitions(getToolDefinitions(options));
@@ -255,7 +262,9 @@ export class BackendToolDiscovery {
             selected.map(async (tool) => {
               const value = await this.runtime.getContext(
                 tool.id,
-                policy.toolSettings?.[tool.id] ?? {},
+                tool.id === "web-canvas"
+                  ? { ...policy.toolSettings?.[tool.id], canvasDraftOwner }
+                  : (policy.toolSettings?.[tool.id] ?? {}),
                 activeSignal,
                 options.sessionId
               );

@@ -184,6 +184,14 @@ export interface ToolRuntimeSettings {
   tools: Record<string, { enabled: boolean; settings: ToolArguments }>;
 }
 export interface ToolRuntimeRpc {
+  "tools.claimVisualPreview": {
+    params: null;
+    result: import("./visual-preview").VisualPreviewQueue;
+  };
+  "tools.finishVisualPreview": {
+    params: import("./visual-preview").VisualPreviewResult;
+    result: boolean;
+  };
   "tools.query": {
     params: { toolId: string; method: string; args: ToolArguments };
     result: JsonValue;
@@ -264,6 +272,8 @@ export interface ToolRuntimeRpc {
   };
 }
 export const TOOL_RUNTIME_METHODS = [
+  "tools.claimVisualPreview",
+  "tools.finishVisualPreview",
   "tools.query",
   "tools.list",
   "tools.submit",

@@ -23,12 +23,18 @@ import {
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
 import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
-import { DEFAULT_VISUAL_GUIDELINE } from "../../../../shared/chat/visual-guideline-presets";
+import {
+  DEFAULT_VISUAL_GUIDELINE,
+  RENDER_PREVIEW_GUIDE,
+} from "../../../../shared/chat/visual-guideline-presets";
 
 /**
  * 注册核心宏
  */
-export function registerCoreMacros(registry: MacroRegistry): void {
+export function registerCoreMacros(
+  registry: MacroRegistry,
+  canPreview = () => false
+): void {
   const coreMacros: MacroDefinition[] = [
     // 用户名称
     {
@@ -306,7 +312,8 @@ export function registerCoreMacros(registry: MacroRegistry): void {
       execute: (context) => {
         // 优先使用 Agent 自定义的指南，否则使用默认值
         const agentGuideline = context.agent?.visualGuideline;
-        return agentGuideline || DEFAULT_VISUAL_GUIDELINE;
+        const guide = agentGuideline || DEFAULT_VISUAL_GUIDELINE;
+        return canPreview() ? guide + "\n\n" + RENDER_PREVIEW_GUIDE : guide;
       },
     },
   ];

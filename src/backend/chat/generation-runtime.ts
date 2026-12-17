@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { resolveToolReplySource } from "../../shared/chat/tool-reply-recovery";
+import { projectStreamingArtifacts } from "./preview-artifacts";
 import { getMessageText } from "../../shared/chat/content";
+import { canvasBranchOwner, canDeliverPreviews } from "../visual-previews";
+import type { PreviewEnvironment } from "../../shared/chat/preview-artifacts";
+import type { PreviewDisplay } from "../visual-previews";
 import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
 import type {
@@ -40,6 +44,7 @@ interface Job {
   owner: ChatGenerationSessionScope;
   pipeline: ChatPipelineScope;
   toolPlan: ChatToolPlan;
+  display?: PreviewDisplay;
   running?: Promise<void>;
 }
 /** Accepted generation owner. Request/observer lifetimes never own an accepted run. */
@@ -65,12 +70,15 @@ export class ChatGenerationRuntime {
   ): Promise<ChatGenerationReceipt> {
     if (this.closing) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
     const { command: input, themeVariables } = takeChatTheme(value);
-    const command = generationCommand(input);
+    assertArguments(input);
+    const { previewEnvironment, ...body } = input;
+    const command = generationCommand(body);
     const task = this.accept(
       command,
       subAgentOwner,
       themeVariables,
-      parentGenerationId
+      parentGenerationId,
+      previewEnvironment as unknown as PreviewEnvironment | undefined
     );
     this.accepting.add(task);
     void task.finally(() => this.accepting.delete(task)).catch(() => {});
@@ -80,8 +88,10 @@ export class ChatGenerationRuntime {
     command: ChatGenerationCommand,
     subAgentOwner?: ChatGenerationSeed["subAgentOwner"],
     themeVariables?: Record<string, string>,
-    parentGenerationId?: string
+    parentGenerationId?: string,
+    environment?: PreviewEnvironment
   ) {
+    let display: PreviewDisplay | undefined;
     let pipeline: ChatPipelineScope | undefined;
     let toolPlan: ChatToolPlan | undefined;
     const receipt = await this.backend.chatSessions.accept(
@@ -124,8 +134,7 @@ export class ChatGenerationRuntime {
         context.signal.throwIfAborted();
         const profile = pipeline.profile;
         const modelId =
-          command.modelOverride?.modelId ||
-          pipeline.agent.modelId;
+          command.modelOverride?.modelId || pipeline.agent.modelId;
         const model = profile.models.find((model) => model.id === modelId);
         if (!model || profile.enabled === false)
           fail(
@@ -146,6 +155,26 @@ export class ChatGenerationRuntime {
             profile,
           }),
         };
+        if (
+          environment &&
+          Number.isSafeInteger(environment.width) &&
+          environment.width > 0 &&
+          this.backend.visualPreviews.available &&
+          canDeliverPreviews(pipeline, modelId)
+        ) {
+          display = {
+            environment: {
+              ...environment,
+              width: Math.min(4096, environment.width),
+            },
+            themeVariables: themeVariables ?? {},
+            maxDimension: Math.min(
+              4096,
+              model.capabilities?.maxImageDimension || 2048
+            ),
+          };
+          pipeline.macros.setVisualPreview(true);
+        }
         toolPlan = resolveChatToolPlan({
           profile,
           profiles: pipeline.profiles,
@@ -309,7 +338,13 @@ export class ChatGenerationRuntime {
     ) {
       const owner = this.backend.chatSessions.getScope(receipt.id);
       if (owner && !terminal(owner.snapshot.status)) {
-        this.jobs.set(receipt.id, { owner, pipeline, command, toolPlan });
+        this.jobs.set(receipt.id, {
+          owner,
+          pipeline,
+          command,
+          toolPlan,
+          display,
+        });
         this.wake();
       }
     }
@@ -392,7 +427,7 @@ export class ChatGenerationRuntime {
       void job.running.catch((error) => logger.error("生成收尾失败", error));
     }
   }
-  private async execute({ owner, pipeline, command, toolPlan }: Job) {
+  private async execute({ owner, pipeline, command, toolPlan, display }: Job) {
     try {
       await owner.start();
       owner.signal.throwIfAborted();
@@ -416,6 +451,15 @@ export class ChatGenerationRuntime {
         const index = path.map((node) => node.role).lastIndexOf("user");
         if (index >= 0) path = path.slice(0, index + 1);
       }
+      const branchOwner = canvasBranchOwner(owner.session, assistant.id);
+      pipeline.macros.setVisualPreview(!!display, branchOwner);
+      owner.defer(
+        this.backend.visualPreviews.begin(
+          owner.receipt.id,
+          branchOwner,
+          display
+        )
+      );
       const execution = this.singleNodes.createScope(owner, { pipeline });
       await execution.orchestrate({
         session: owner.session,
@@ -512,10 +556,15 @@ export class ChatGenerationRuntime {
       this.wake();
       return this.backend.sessions.generations.get(value.id);
     }
-    return this.backend.chatSessions.read(
+    const read = await this.backend.chatSessions.read(
       value.id,
       value.cursor as unknown as ChatGenerationCursor | undefined
     );
+    const snapshots = this.backend.visualPreviews.run(value.id)?.snapshots;
+    const job = this.jobs.get(value.id);
+    if (snapshots?.size && job && !terminal(read.snapshot.status))
+      projectStreamingArtifacts(read, job.owner.session, snapshots);
+    return read;
   }
   shutdown(reason?: "restart"): Promise<void> {
     if (this.stopping) return this.stopping;

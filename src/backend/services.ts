@@ -53,6 +53,8 @@ import { BackendDistilleryExecution } from "./web-distillery/execution";
 import { createDistilleryTool } from "./web-distillery/tool";
 import { BackendDistilleryCloud } from "./web-distillery/cloud";
 import { BackendDistilleryLocal } from "./web-distillery/local";
+import { canvasVisualPreview } from "./canvas/visual-preview";
+import { VisualPreviews } from "./visual-previews";
 import { CanvasFiles } from "./canvas/files";
 import { CanvasProjects } from "./canvas/projects";
 import { CanvasRuntime } from "./canvas/runtime";
@@ -213,6 +215,7 @@ export interface BackendServicesOptions {
   publishPluginsChanged?: () => void;
   pluginDevelopmentRoot?: string;
   publishCanvasChanged?: () => void;
+  publishVisualPreviewChanged?: () => void;
   canvasTemplateRoot?: string;
   publishCanvasRuntimeChanged?: () => void;
   nativeRuntimeRoot?: string;
@@ -271,6 +274,8 @@ export class BackendServices {
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
+  readonly visualPreviews: VisualPreviews;
+  private canvasFiles?: CanvasFiles;
   readonly userProfiles: UserProfileRepository;
   readonly quickActions: QuickActionRepository;
   readonly agents: AgentRepository;
@@ -294,6 +299,9 @@ export class BackendServices {
   private subAgents?: () => SubAgentRuntime;
   constructor(options: BackendServicesOptions) {
     this.root = options.root;
+    const visualPreviews = (this.visualPreviews = new VisualPreviews(
+      options.publishVisualPreviewChanged
+    ));
     const {
       root,
       loadPolicy,
@@ -470,7 +478,8 @@ export class BackendServices {
       publishToolSettingsChanged,
       (task) =>
         !!task.owner &&
-        this.chatSessions.usesToolResults(task.owner.generationId)
+        this.chatSessions.usesToolResults(task.owner.generationId),
+      (id) => visualPreviews.run(id)
     ));
     const repositoryInputs = (this.repositoryInputs =
       new RepositoryImportStaging(root));
@@ -697,6 +706,12 @@ export class BackendServices {
         chatSettings: assetMedia?.chatSettings,
       });
       const fileTool = createFileOperatorTool(root, {
+        ...(visualPreviews.available && {
+          renderPreview: {
+            ...visualPreviews.chat(assetMedia),
+            readAgentImage: images.readPreview,
+          },
+        }),
         replacementJournals,
         loadPolicy,
         recycle: recycleFile,
@@ -736,6 +751,7 @@ export class BackendServices {
         }
       };
       const canvasFiles = new CanvasFiles(root, publishCanvasChanged);
+      this.canvasFiles = canvasFiles;
       const canvasProjects = new CanvasProjects(
         root,
         canvasFiles,
@@ -927,7 +943,18 @@ export class BackendServices {
             ]
           : []),
         fileTool,
-        createCanvasFileTool(canvasFiles, canvasProjects, canvasRuntime),
+        createCanvasFileTool(
+          canvasFiles,
+          canvasProjects,
+          canvasRuntime,
+          visualPreviews.available
+            ? [canvasVisualPreview(canvasFiles, visualPreviews)]
+            : [],
+          (id) => {
+            const run = visualPreviews.run(id);
+            if (run) run.editedCanvas = true;
+          }
+        ),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(recall
@@ -1084,11 +1111,18 @@ export class BackendServices {
       return {
         ...scope,
         getToolDefinitions: discovery.getToolDefinitions,
+        setVisualPreview: discovery.setVisualPreview,
         agent: structuredClone(discovery.agent),
         userProfile: userProfile ? structuredClone(userProfile) : undefined,
         dispose,
       };
     });
+  }
+  async finishCanvasDrafts(id: string) {
+    const run = this.visualPreviews.run(id);
+    return run?.editedCanvas && this.canvasFiles
+      ? this.canvasFiles.finishDrafts(run.owner, id)
+      : [];
   }
   private async afterSessionCommit<T>(
     operation: Promise<T>,
@@ -1834,6 +1868,10 @@ export class BackendServices {
       );
     await this.ready;
     switch (method as keyof ToolRuntimeRpc) {
+      case "tools.claimVisualPreview":
+        return this.visualPreviews.claim();
+      case "tools.finishVisualPreview":
+        return this.visualPreviews.finish(payload);
       case "tools.query": {
         assertArguments(payload);
         if (

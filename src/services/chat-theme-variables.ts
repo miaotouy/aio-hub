@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createModuleLogger } from "@/utils/logger";
+import { supportsVisualPreview } from "@/platform/modules/visual-preview";
 import { backgroundJsRuntimeBridge } from "./background-js-runtime-bridge";
 
+const logger = createModuleLogger("ChatDisplay");
 /** Capture only values representable by cssvar; a decorative asset URL must not block a command. */
 function captureChatThemeVariables(): Record<string, string> {
   const style = getComputedStyle(document.documentElement);
@@ -24,10 +27,28 @@ export function chatWindowTransport(
     "chat.previewContext" | "chat.submitGeneration" | "chat.measureInputTokens"
 ) {
   return {
-    call<T>(method: string, payload: object): Promise<T> {
+    async call<T>(method: string, payload: object): Promise<T> {
+      const capture =
+        method === "chat.submitGeneration" && supportsVisualPreview();
+      let previewEnvironment;
+      if (capture) {
+        try {
+          const { getChatVisualPreviewEnvironment } =
+            await import("@/tools/llm-chat/utils/chatVisualPreview");
+          previewEnvironment = getChatVisualPreviewEnvironment(
+            (payload as { agent?: { id: string } }).agent?.id
+          );
+        } catch (error) {
+          logger.warn("读取作品显示设置失败，本轮将跳过视觉预览", error);
+        }
+      }
       const input =
         method === themedMethod
-          ? { ...payload, themeVariables: captureChatThemeVariables() }
+          ? {
+              ...payload,
+              themeVariables: captureChatThemeVariables(),
+              previewEnvironment,
+            }
           : payload;
       return backgroundJsRuntimeBridge.call<T>(
         method,

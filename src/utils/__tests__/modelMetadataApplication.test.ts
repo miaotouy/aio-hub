@@ -115,6 +115,16 @@ describe("Leaderboard model coverage", () => {
     });
   });
 
+  it.each(["minimax-m4", "minimax/MiniMax-M4"])(
+    "enables image tool follow-ups when importing %s",
+    (id) => {
+      expect(resolve(id)).toMatchObject({
+        group: "MiniMax",
+        capabilities: { vision: true, toolUse: true },
+      });
+    }
+  );
+
   it("uses the requested Bedrock region and Solar billing variant", () => {
     for (const id of [
       "ergo-1.0",

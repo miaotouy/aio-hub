@@ -1331,6 +1331,20 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
 
     // === MiniMax 系列模型 ===
     {
+      id: "model-minimax-m4",
+      matchType: "model",
+      matchValue: "(?:^|/)MiniMax-M4$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/minimax-color.svg",
+        group: "MiniMax",
+        capabilities: { vision: true, toolUse: true },
+      },
+      priority: 37,
+      enabled: true,
+      description: "MiniMax M4 图片输入与工具调用",
+    },
+    {
       id: "model-minimax-m3",
       matchType: "model",
       matchValue: "(?:^|/)MiniMax-M3$",

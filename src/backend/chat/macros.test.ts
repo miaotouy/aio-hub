@@ -1,14 +1,31 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createBackendMacroScope } from "./macros";
 import { BackendServices } from "../services";
 import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../../shared/agents/types";
+
+it("preserves dollar signs in forwarded Markdown when expanding input macros", async () => {
+  const scope = createBackendMacroScope({
+    userProfile: null,
+    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    errorHandler: { handle: vi.fn() },
+  });
+  try {
+    const input = "公式用 `$x$` 或 `$$x$$`，原文含 $& 和 $'";
+    expect(
+      await scope.processText("<details>{{input}}</details>", { input })
+    ).toBe(`<details>${input}</details>`);
+  } finally {
+    await scope.dispose();
+  }
+});
 
 it("binds each assembly to its accepted Agent/profile and cancels it on backend shutdown", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-macro-owner-"));

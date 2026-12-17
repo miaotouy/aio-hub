@@ -408,7 +408,7 @@ export function createMacroProcessorClass({
         // 使用负向后瞻确保只替换未转义的宏
         // 注意：这会防止 \{{char}} 被替换，但也会导致 \\{{char}} 不被替换（已知限制，暂不处理复杂转义链）
         const regex = new RegExp(`(?<!\\\\)${escapedMacro}`, "g");
-        output = output.replace(regex, result);
+        output = output.replace(regex, () => result);
       }
 
       if (onExecution) {

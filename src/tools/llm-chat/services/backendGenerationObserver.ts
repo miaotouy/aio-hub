@@ -198,7 +198,11 @@ export class BackendGenerationObserver {
         this.hinted.delete(id);
         const startedAt = Date.now();
         const read = await this.client.read(id, cursor);
-        nextReadAt = read.hasMore ? 0 : startedAt + this.interval;
+        // Push already coalesces backend writes. Keep passive polling slower.
+        const cadence = this.unsubscribe
+          ? Math.min(this.interval, 48)
+          : this.interval;
+        nextReadAt = read.hasMore ? 0 : startedAt + cadence;
         this.lifetime.signal.throwIfAborted();
         if (read.reconcile) {
           output.clear();

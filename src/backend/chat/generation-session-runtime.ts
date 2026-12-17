@@ -117,6 +117,7 @@ export interface ChatGenerationSessionScope {
   replaceOutput(session: ChatSessionDetail, nodeIds: string[]): Promise<void>;
   append(delta: ChatStreamDelta): Promise<void>;
   publishDelta(delta: ChatStreamDelta): void;
+  compactStreams(): Promise<void>;
   flush(): Promise<void>;
   finish(status: "completed" | "error", error?: string): Promise<void>;
   cancel(): Promise<void>;
@@ -568,6 +569,33 @@ export class ChatGenerationSessionRuntime {
           this.admit(lane);
           if (lane.run.status !== "queued")
             fail("CHAT_GENERATION_BUSY", "生成任务已开始");
+          // A newly accepted send already published the user turn. Its reserved
+          // assistant stays private until beforeRequest, so only status changes.
+          const run = lane.run;
+          const reserved = lane.session.nodes[run.assistantNodeId];
+          if (
+            run.deferredAssistant &&
+            !run.pendingBranch &&
+            !run.blockedBy?.length &&
+            !run.nodeIds.length &&
+            reserved?.metadata?.waitingPhase === "preparing"
+          ) {
+            try {
+              lane.run = await this.repository.generations.checkpoint({
+                id: run.id,
+                expectedRevision: run.revision,
+                expectedSessionRevision: run.sessionRevision,
+                ownerId: run.ownerId,
+                status: "running",
+              });
+              reserved.status = "waiting";
+              delete reserved.metadata.isQueued;
+              return;
+            } catch (error) {
+              // Concurrent edits still need the normal branch merge below.
+              if (code(error) !== "SESSION_REVISION_CONFLICT") throw error;
+            }
+          }
           const saved = await this.repository.get(lane.run.sessionId);
           if (!saved) fail("SESSION_NOT_FOUND", "会话已删除");
           if (lane.run.pendingBranch) {
@@ -639,6 +667,13 @@ export class ChatGenerationSessionRuntime {
       replaceOutput: (input, nodeIds) =>
         persist(input, undefined, [...nodeIds]),
       append,
+      compactStreams: () => {
+        this.admit(lane);
+        return this.serial(lane.run.sessionId, async () => {
+          const { id, revision, ownerId } = lane.run;
+          await this.repository.generations.compactStreams(id, revision, ownerId);
+        });
+      },
       publishDelta: (delta) => {
         if (!lane.ending && !lane.controller.signal.aborted) {
           try {

@@ -1188,6 +1188,32 @@ export class ChatGenerationJournal {
       });
     });
   }
+  /** Fold durable deltas without publishing a new session or invalidating readers' cursors. */
+  compactStreams(id: string, revision: number, ownerId: string): Promise<void> {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      this.ports.atomic(() => {
+        const record = this.expected(id, revision, ownerId);
+        const streams = this.db
+          .prepare(
+            `SELECT node_id,parts_json FROM chat_generation_streams s
+             WHERE run_id=? AND EXISTS (
+               SELECT 1 FROM chat_generation_stream_chunks c
+               WHERE c.run_id=s.run_id AND c.node_id=s.node_id
+             )`
+          )
+          .all(id);
+        for (const row of streams) {
+          const nodeId = String(row.node_id);
+          this.setStream(
+            record,
+            nodeId,
+            this.materializeParts(id, nodeId, String(row.parts_json))
+          );
+        }
+      });
+    });
+  }
   append(input: {
     id: string;
     expectedRevision: number;

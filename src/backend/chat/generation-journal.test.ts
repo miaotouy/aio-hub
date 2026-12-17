@@ -310,6 +310,7 @@ it("retains surrogate pairs split across deltas through archive and terminal rec
   const owner = repository();
   const { journal, run: initial } = await start(owner);
   let run = await startPart(journal, initial, "\ud83d");
+  await journal.compactStreams(run.id, run.revision, run.ownerId);
   run = await append(journal, run, "\ude00好", 1);
   expect(run.streamBytes).toBe(7);
   expect((await journal.read(run.id)).projection?.[0].parts[0].text).toBe(

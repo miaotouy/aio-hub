@@ -1256,6 +1256,39 @@ it("executes the production saved pipeline and model stream, persisting offsets 
     "fixture-secret-never-return"
   );
 });
+it("streams beyond the first partial checkpoint without invalidating the session tree on each save", async () => {
+  const { owner, execute, executor } = await scope();
+  const next = deferred<void>();
+  const finish = deferred<void>();
+  frames = async function* () {
+    yield frame("checkpoint", { content: "partial " });
+    await next.promise;
+    yield frame("checkpoint", { content: "tail" });
+    await finish.promise;
+    yield frame("checkpoint", { content: "!" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const pending = execute();
+  try {
+    await waitForPartialCheckpoint("answer");
+    const read = () => runtime.backend!.chatSessions.read(owner.receipt.id);
+    const first = await read();
+    next.resolve();
+    await vi.waitFor(async () => {
+      expect((await read()).projection?.[0].parts[0].text).toBe("partial tail");
+    });
+    await owner.flush();
+    expect((await read()).snapshot.sessionRevision).toBe(first.snapshot.sessionRevision);
+  } finally {
+    next.resolve();
+    finish.resolve();
+    await pending;
+    await executor.drainMaintenance();
+    await owner.finish("completed");
+  }
+  const saved = await runtime.backend!.sessions.get("session");
+  expect(getMessageText(saved!.detail.nodes.answer)).toBe("partial tail!");
+});
 it("limits the saved Agent callback grant to the active chat transport", async () => {
   const dispose = vi.fn();
   const bind = vi

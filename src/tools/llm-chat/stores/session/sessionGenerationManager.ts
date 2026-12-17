@@ -13,7 +13,6 @@ import type { ChatGenerationCommand } from "@/shared/runtime/chat-generation";
 import type { createSessionAccessManager } from "./sessionAccessManager";
 import type { createBackendGenerationManager } from "./backendGenerationManager";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
-import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { createGenerationSubmissionStorage } from "../../composables/storage/generationSubmissionStorage";
 import { sessionViews } from "../../composables/storage/sessionViews";
@@ -58,7 +57,7 @@ interface Managers {
   access: ReturnType<typeof createSessionAccessManager>;
   observer: Pick<
     ReturnType<typeof createBackendGenerationManager>,
-    "attach" | "watch" | "followFrom"
+    "attach" | "watch" | "followFrom" | "syncSession"
   >;
   executeOrProxy: <T>(
     action: string,
@@ -70,7 +69,6 @@ interface Managers {
     typeof backendChatGenerationClient,
     "submit" | "list" | "start" | "cancel" | "read"
   >;
-  sessions?: Pick<typeof backendSessionsClient, "get">;
   storage?: ReturnType<typeof useChatStorageSeparated>;
   submissions?: ReturnType<typeof createGenerationSubmissionStorage>;
   getAgentId?: () => string | null;
@@ -98,19 +96,18 @@ export function createSessionGenerationManager(
       const detail = state.sessionDetailMap.value.get(receipt.sessionId);
       const index = state.sessionIndexMap.value.get(receipt.sessionId);
       if (detail && index) {
-        const saved = await (managers.sessions ?? backendSessionsClient).get(
-          receipt.sessionId
+        const applied = await managers.observer.syncSession(
+          index,
+          detail,
+          receipt.acceptedSessionRevision
         );
-        const applied =
-          saved && (await storage.applyRuntimeSession(index, detail, saved));
         const followNodeId = detail.nodes[receipt.assistantNodeId]
           ? receipt.assistantNodeId
           : receipt.userNodeId && detail.nodes[receipt.userNodeId]
             ? receipt.userNodeId
             : undefined;
         if (
-          saved &&
-          (applied || (followNodeId && detail.nodes[followNodeId])) &&
+          applied !== null &&
           followNodeId &&
           detail.nodes[followNodeId] &&
           detail.activeLeafId === entry.readingLeaf

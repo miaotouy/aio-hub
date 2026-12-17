@@ -44,7 +44,7 @@ export interface ChatStreamDelta {
 }
 export interface ChatResponsePorts {
   getRequestSettings(): ChatSettings["requestSettings"];
-  persistSession(session: ChatSessionDetail): void | Promise<void>;
+  persistSession(session: ChatSessionDetail, first: boolean): void | Promise<void>;
   calculateTokens(
     text: string,
     modelId: string
@@ -150,10 +150,12 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     if (!config.enableIncrementalSave) return;
 
     const now = Date.now();
-    const lastSave = lastPersistTimeMap.get(session.id) || 0;
+    const lastSave = lastPersistTimeMap.get(session.id);
 
-    if (now - lastSave >= config.incrementalSaveInterval) {
-      const save = Promise.resolve().then(() => ports.persistSession(session));
+    if (lastSave === undefined || now - lastSave >= config.incrementalSaveInterval) {
+      const save = Promise.resolve().then(() =>
+        ports.persistSession(session, lastSave === undefined)
+      );
       saves.add(save);
       void save.then(
         () => saves.delete(save),

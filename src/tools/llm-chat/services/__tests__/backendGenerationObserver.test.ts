@@ -385,7 +385,7 @@ it("coalesces burst hints at the read cadence and retains a hint received during
   hint(["run"]);
   await vi.advanceTimersByTimeAsync(0);
   hint(["run"]);
-  await vi.advanceTimersByTimeAsync(159);
+  await vi.advanceTimersByTimeAsync(47);
   expect(client.read).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1);
   expect(client.read).toHaveBeenCalledTimes(2);
@@ -393,7 +393,7 @@ it("coalesces burst hints at the read cadence and retains a hint received during
   pending.resolve(
     read("running", { reconcile: false, events: [], projection: undefined })
   );
-  await vi.advanceTimersByTimeAsync(160);
+  await vi.advanceTimersByTimeAsync(48);
   expect((await done).status).toBe("completed");
   expect(ports.project).toHaveBeenCalledTimes(2);
   observer.stop();

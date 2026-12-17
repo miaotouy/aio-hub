@@ -426,8 +426,9 @@ export class ChatContextRuntime {
           postProcessingCharCount:
             context.sharedData.get("postProcessingCharDelta") || 0,
         },
-        sessionIndex: context.index,
-        sessionDetail: context.detail,
+        // Only the explicit analyzer needs a full tree for macro inspection.
+        sessionIndex: statistics ? undefined : context.index,
+        sessionDetail: statistics ? undefined : context.detail,
         ...(pending ? { hasPendingInputPreview: true } : {}),
       };
     } finally {

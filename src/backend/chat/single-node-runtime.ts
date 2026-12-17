@@ -130,11 +130,13 @@ export class ChatSingleNodeRuntime {
           .getContextTokenCalculator()
           .calculateTokens(...args),
       publishDelta: (delta) => owner.publishDelta(delta),
-      persistSession: async (session) => {
+      persistSession: async (session, first) => {
         if (sealing) return;
-        // Publish buffered offsets before a checkpoint can advance their stream projection.
+        // Publish the transition to generating, including first-token metadata.
+        // Later text deltas are durable already; compact only their journal.
         completeBuffers();
-        await owner.persistSession(session);
+        if (first) await owner.persistSession(session);
+        else await owner.compactStreams();
       },
     });
     const closeBuffers = () => {
@@ -340,13 +342,16 @@ export class ChatSingleNodeRuntime {
       const task = (async () => {
         try {
           const upkeep = await waitForOwnerOperation(() => maintenance, signal);
-          registerNode(params.assistantNode.id);
+          // beforeRequest publishes a reserved assistant once it becomes visible.
+          if (params.assistantNode.metadata?.waitingPhase !== "preparing")
+            registerNode(params.assistantNode.id);
           const ports: SingleNodeExecutionPorts = {
             beforeRequest: async () => {
               await waitForOwnerOperation(getModels, signal);
               signal.throwIfAborted();
               params.assistantNode.metadata!.requestStartTime = Date.now();
               await owner.persistSession(owner.session);
+              known.add(params.assistantNode.id);
             },
             getSettings: () => pipeline.settings,
             getSessionIndex: (id) =>

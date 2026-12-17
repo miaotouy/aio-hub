@@ -530,6 +530,14 @@ it("recovers every unedited lane after a crash and archive restore while preserv
     streamPart(b.scope, "b", "partial B"),
     streamPart(c.scope, "c", "partial C"),
   ]);
+  const before = a.scope.snapshot;
+  await a.scope.compactStreams();
+  const compacted = await repository.generations.read(a.receipt.id);
+  expect(compacted.snapshot.sessionRevision).toBe(before.sessionRevision);
+  expect(compacted.projection?.[0]).toMatchObject({
+    parts: textMessageParts("partial A"),
+    activePartIds: ["text"],
+  });
   const edited = await saved();
   edited.name = "User title";
   edited.nodes.c.content = textMessageParts("User edited C");

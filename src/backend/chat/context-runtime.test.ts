@@ -2352,6 +2352,8 @@ it("counts native tool declarations in full and lightweight previews and preserv
   const full = await preview();
   const light = await preview({ purpose: "statistics" });
   expect(light.statistics).toEqual(full.statistics);
+  expect(full.sessionDetail?.nodes.user).toBeDefined();
+  expect(light.sessionDetail).toBeUndefined();
   expect(full.nativeToolDeclarations).toHaveLength(2);
   expect(light.nativeToolDetails).toBeUndefined();
   expect(full.nativeToolDetails).toEqual(

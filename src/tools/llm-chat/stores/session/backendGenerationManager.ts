@@ -70,6 +70,45 @@ export function createBackendGenerationManager(state: {
   );
   const storage = useChatStorageSeparated();
   const applied = new WeakMap<ChatSessionDetail, number>();
+  // The send receipt and the first stream read often race for the same tree.
+  const syncing = new WeakMap<ChatSessionDetail, Promise<boolean | null>>();
+  async function syncSession(
+    index: ChatSessionIndex,
+    detail: ChatSessionDetail,
+    minimum: number,
+    signal?: AbortSignal
+  ): Promise<boolean | null> {
+    while (true) {
+      signal?.throwIfAborted();
+      if (applied.has(detail) && (detail.repositoryRevision ?? 0) >= minimum)
+        return true;
+      const pending = syncing.get(detail);
+      if (pending) {
+        const result = await pending;
+        if (!result) return result;
+        // A later event may require a newer snapshot than the receipt did.
+        continue;
+      }
+      const task = (async () => {
+        const snapshot = await backendSessionsClient.get(index.id);
+        signal?.throwIfAborted();
+        if (!snapshot || snapshot.index.repositoryRevision! < minimum)
+          return null;
+        if (
+          !(await storage.applyRuntimeSession(index, detail, snapshot, signal))
+        )
+          return false;
+        applied.set(detail, snapshot.index.repositoryRevision!);
+        return true;
+      })();
+      syncing.set(detail, task);
+      try {
+        return await task;
+      } finally {
+        syncing.delete(detail);
+      }
+    }
+  }
   const follow = new Map<string, string>();
   const warned = new Set<string>();
   let lastError = 0;
@@ -197,16 +236,15 @@ export function createBackendGenerationManager(state: {
         !applied.has(detail) ||
         (detail.repositoryRevision ?? 0) < run.sessionRevision
       ) {
-        const snapshot = await backendSessionsClient.get(run.sessionId);
+        const result = await syncSession(
+          index,
+          detail,
+          run.sessionRevision,
+          signal
+        );
         signal.throwIfAborted();
-        if (
-          !snapshot ||
-          snapshot.index.repositoryRevision! < run.sessionRevision
-        )
-          throw new Error("生成消息正在同步，请稍后重试");
-        if (
-          !(await storage.applyRuntimeSession(index, detail, snapshot, signal))
-        ) {
+        if (result === null) throw new Error("生成消息正在同步，请稍后重试");
+        if (!result) {
           if (!warned.has(run.sessionId)) {
             warned.add(run.sessionId);
             errors.handle(new Error("当前会话有尚未确认的编辑"), {
@@ -217,7 +255,6 @@ export function createBackendGenerationManager(state: {
           }
           return false as const;
         }
-        applied.set(detail, snapshot.index.repositoryRevision!);
       }
       const tail =
         run.nodeIds[run.nodeIds.length - 1] ??
@@ -301,6 +338,7 @@ export function createBackendGenerationManager(state: {
     },
   });
   return Object.assign(observer, {
+    syncSession,
     snapshots,
     preparation,
     queued,

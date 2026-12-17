@@ -117,12 +117,7 @@ function fixture() {
     attach: vi.fn(async () => new Set<string>()),
     watch: vi.fn(async () => completed),
     followFrom: vi.fn(),
-  };
-  const sessions = {
-    get: vi.fn(async () => ({
-      index: { ...index, repositoryRevision: 3 },
-      detail: structuredClone(detail),
-    })),
+    syncSession: () => storage.applyRuntimeSession(),
   };
   const createManager = (
     projection: Parameters<typeof createSessionGenerationManager>[1]["observer"]
@@ -133,7 +128,6 @@ function fixture() {
       storage: storage as any,
       observer: projection,
       submissions,
-      sessions: sessions as any,
       getAgentId: () => "selected-agent",
       executeOrProxy: async (_action, _params, local) => local(),
     });
@@ -147,7 +141,6 @@ function fixture() {
     storage,
     receipt,
     submissions,
-    sessions,
     node,
   };
 }
@@ -292,14 +285,23 @@ it.each([
     vi.spyOn(backendChatGenerationClient, "read").mockReturnValue(
       published.promise
     );
-    vi.spyOn(backendSessionsClient, "get").mockResolvedValue({
-      index: {
-        ...f.state.sessionIndexMap.value.get("session")!,
-        repositoryRevision: 4,
-      },
-      detail: saved,
-      contentHash: "saved",
-    });
+    vi.spyOn(backendSessionsClient, "get")
+      .mockResolvedValueOnce({
+        index: {
+          ...f.state.sessionIndexMap.value.get("session")!,
+          repositoryRevision: 3,
+        },
+        detail: { ...structuredClone(toRaw(f.detail)), repositoryRevision: 3 },
+        contentHash: "accepted",
+      })
+      .mockResolvedValue({
+        index: {
+          ...f.state.sessionIndexMap.value.get("session")!,
+          repositoryRevision: 4,
+        },
+        detail: saved,
+        contentHash: "saved",
+      });
     vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
       ...chatStorage.useChatStorageSeparated(),
       async applyRuntimeSession(_index, detail, snapshot) {
@@ -420,6 +422,47 @@ it.each([false, true])(
     }
   }
 );
+it("shares the accepted session read with stream observation and catches up to a newer revision", async () => {
+  const f = fixture();
+  const index = f.state.sessionIndexMap.value.get("session")!;
+  const snapshot = (revision: number) => ({
+    index: { ...index, repositoryRevision: revision },
+    detail: {
+      ...structuredClone(toRaw(f.detail)),
+      repositoryRevision: revision,
+    },
+    contentHash: "saved",
+  });
+  const get = vi
+    .spyOn(backendSessionsClient, "get")
+    .mockResolvedValueOnce(snapshot(3))
+    .mockResolvedValueOnce(snapshot(4));
+  vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
+    ...chatStorage.useChatStorageSeparated(),
+    async applyRuntimeSession(targetIndex, detail, saved) {
+      Object.assign(targetIndex, saved.index);
+      applyRuntimeDetail(detail, saved.detail);
+      return true;
+    },
+  });
+  const observer = createBackendGenerationManager({
+    ...f.state,
+    generatingNodes: ref(new Set<string>()),
+    waitingGenerationSessions: ref(new Map<string, string>()),
+  });
+  try {
+    await Promise.all(
+      [3, 3, 4].map((revision) =>
+        observer.syncSession(index, f.detail, revision)
+      )
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(f.detail.repositoryRevision).toBe(4);
+  } finally {
+    observer.stop();
+    vi.restoreAllMocks();
+  }
+});
 it("sends an explicit non-current target with asset identities, reference and model without using another session's path", async () => {
   const f = fixture();
   f.state.currentSessionId.value = "another";

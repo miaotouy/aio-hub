@@ -25,21 +25,41 @@ const metadataOverlays = new WeakMap<
     }
   >
 >();
+// Session drafts are JSON data, but a single preview can contain megabytes of
+// immutable strings, repeated in undo history. Copy containers without encoding
+// those strings into a temporary JSON document on the window thread.
+export function copySessionData<T>(input: T): T {
+  const value = toRaw(input);
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "number" && !Number.isFinite(value)) return null as T;
+    return value;
+  }
+  if (Array.isArray(value))
+    return Array.from(value, (item) => copySessionData(item ?? null)) as T;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null)
+    return JSON.parse(JSON.stringify(value));
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item === undefined) continue;
+    if (key === "__proto__") return JSON.parse(JSON.stringify(value));
+    result[key] = copySessionData(item);
+  }
+  return result as T;
+}
+
 /** Streaming output is a read projection. Only explicit edits belong in content commands. */
 export function runtimeDraft(
   index: ChatSessionIndex,
   detail: ChatSessionDetail
 ): SessionDocument {
-  const value = JSON.parse(
-    JSON.stringify({
-      ...toRaw(index),
-      ...toRaw(detail),
-      // These have separate owners and sessionContent omits them. Avoid
-      // copying request capture history just to discard it after cloning.
-      contextTrajectory: undefined,
-      subAgent: undefined,
-    })
-  ) as SessionDocument;
+  const value = copySessionData({
+    ...toRaw(index),
+    ...toRaw(detail),
+    // These are stored independently and omitted from editing baselines.
+    contextTrajectory: undefined,
+    subAgent: undefined,
+  }) as SessionDocument;
   for (const [id, overlay] of overlays.get(toRaw(detail)) ?? []) {
     const node = value.nodes[id];
     if (!node) continue;
@@ -51,7 +71,7 @@ export function runtimeDraft(
     if (!node || !isEqual(toRaw(detail.nodes[id]?.metadata), overlay.shown))
       continue;
     if (overlay.original === undefined) delete node.metadata;
-    else node.metadata = JSON.parse(JSON.stringify(overlay.original));
+    else node.metadata = copySessionData(overlay.original);
   }
   return normalizeSessionContent(value);
 }

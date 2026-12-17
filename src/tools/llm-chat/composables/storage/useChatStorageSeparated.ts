@@ -3,7 +3,11 @@
 /** Renderer command/projection adapter. Bun owns session content and acceptance. */
 import { toRaw } from "vue";
 import { isEqual } from "lodash-es";
-import { runtimeDraft, applyRuntimeDetail } from "./runtimeSessionView";
+import {
+  runtimeDraft,
+  applyRuntimeDetail,
+  copySessionData,
+} from "./runtimeSessionView";
 import { useDebounceFn } from "@vueuse/core";
 import { backendSessionsClient as client } from "@/services/backend-sessions-client";
 import type {
@@ -17,7 +21,6 @@ import type {
 } from "@/shared/runtime/sessions";
 import { stableJson } from "@/shared/runtime/json";
 import { calculateHash } from "@/utils/hash";
-import { sessionContent } from "@/shared/chat/content";
 import type { JsonValue } from "@/shared/runtime/tools";
 import type { SessionTreeMutation } from "@/shared/chat/tree";
 import { BranchNavigator } from "../../utils/BranchNavigator";
@@ -270,7 +273,7 @@ async function mutateTree(
         Object.assign(index, next.index);
         sessionViews.remember(detail);
         const acceptedKey = await contentKey(
-          sessionContent(clone({ ...next.index, ...next.detail }))
+          runtimeDraft(next.index, next.detail)
         );
         rememberBaseline(index.id, result.receipt.revision, acceptedKey);
         lastRead.set(index.id, result.receipt.revision);
@@ -319,7 +322,7 @@ async function loadSession(id: string, reload = false) {
   rememberBaseline(
     id,
     value.index.repositoryRevision!,
-    await contentKey(sessionContent(clone({ ...value.index, ...value.detail })))
+    await contentKey(runtimeDraft(value.index, value.detail))
   );
   sessionViews.restore(value.detail);
   return { index: value.index, detail: value.detail };
@@ -355,7 +358,7 @@ async function applyRuntimeSession(
     signal?.throwIfAborted();
     if (!isEqual(before, runtimeDraft(index, detail))) return false;
     sessionViews.remember(detail);
-    applyRuntimeDetail(detail, clone(incoming.detail), true, true);
+    applyRuntimeDetail(detail, copySessionData(incoming.detail), true, true);
     sessionViews.remember(detail);
     Object.assign(index, clone(incoming.index));
     lastRead.set(index.id, nextRevision);

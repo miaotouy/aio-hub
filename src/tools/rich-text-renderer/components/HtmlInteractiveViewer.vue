@@ -17,6 +17,7 @@
 <template>
   <div
     class="html-interactive-viewer"
+    :data-artifact-frame="capture ? frameState : undefined"
     :class="{ 'no-border': !isBorderVisible }"
   >
     <!-- 工具栏 -->
@@ -137,13 +138,20 @@
         :key="iframeKey"
         class="preview-iframe"
         :srcdoc="srcDoc"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+        :sandbox="
+          artifactScope
+            ? 'allow-scripts'
+            : 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals'
+        "
         :scrolling="autoHeight ? 'no' : 'auto'"
         @load="onLoad"
       ></iframe>
 
       <!-- 错误提示浮窗 -->
-      <div v-if="iframeErrors.length > 0" class="error-floating-indicator">
+      <div
+        v-if="!capture && iframeErrors.length > 0"
+        class="error-floating-indicator"
+      >
         <el-popover
           placement="top-end"
           :width="400"
@@ -198,10 +206,15 @@
 </template>
 
 <script setup lang="ts">
-import { getLocalAssetCspSources, getAssetProtocolCspSource } from "@/platform/modules/assets";
+import {
+  getLocalAssetCspSources,
+  getAssetProtocolCspSource,
+} from "@/platform/modules/assets";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { useHtmlStreamStardust } from "../composables/useHtmlStreamStardust";
+import { artifactScopeKey } from "../composables/artifactScope";
+import artifactFrame from "../utils/artifact-frame.js?raw";
 import { observeIframeContentHeight } from "../utils/iframeAutoHeight";
 import { installExternalLinks } from "../utils/externalLinks";
 import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
@@ -220,7 +233,10 @@ import { localizeCdnLinks } from "../utils/cdnLocalizer";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../shared/rich-text/types";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type RichTextContext,
+} from "../../../shared/rich-text/types";
 import { useIframeTheme } from "@/composables/useIframeTheme";
 
 const errorHandler = createModuleErrorHandler("HtmlInteractiveViewer");
@@ -230,7 +246,13 @@ const iframeErrorHandler = createModuleErrorHandler(
 const logger = createModuleLogger("HtmlInteractiveViewer:Iframe");
 
 // 注入上下文以获取全局设置
-const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
+const artifactScope = inject(artifactScopeKey, undefined);
+const capture = artifactScope?.capture;
+const frameState = ref<"loading" | "paintable" | "ready">("loading");
+const context = inject<RichTextContext | undefined>(
+  RICH_TEXT_CONTEXT_KEY,
+  undefined
+);
 const enableCdnLocalizer = context?.enableCdnLocalizer;
 const contextAllowExternalScripts = context?.allowExternalScripts;
 
@@ -288,7 +310,7 @@ const contentHeight = ref(40);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 let removeExternalLinks: (() => void) | undefined;
 watch(iframeRef, (frame, _, onCleanup) => {
-  if (frame) onCleanup(installPreviewDownloads(frame));
+  if (frame && !capture) onCleanup(installPreviewDownloads(frame));
 });
 const htmlStreamEffects = useHtmlStreamStardust(
   iframeRef,
@@ -470,7 +492,7 @@ const logCaptureScript = `
     });
 
     if (__AUTO_HEIGHT__) {
-      (${observeIframeContentHeight.toString()})();
+      (${observeIframeContentHeight.toString()})(${!!capture});
     }
 
   })();
@@ -502,6 +524,21 @@ const previewDocument = computed(() => {
       ? "<style>html,body{height:auto!important;overflow:hidden!important;margin:0!important;padding:0!important;} body > * { margin-top: 0 !important; }</style>"
       : "";
     const injection = cspMeta + processedLogCaptureScript + autoHeightStyle;
+    if (artifactScope) {
+      // The work runs in an opaque origin. Apply policy and start diagnostics before
+      // any author script, including documents with an omitted head.
+      const probe = capture ? `<script>${artifactFrame}<\/script>` : "";
+      if (capture) {
+        content = content.replace(
+          /(<style id="injected-theme-style">[^<]*)color-scheme: (?:dark|light);/,
+          (_, css) => `${css}color-scheme: ${capture.dark ? "dark" : "light"};`
+        );
+      }
+      return content.replace(
+        /^(\s*(?:<!doctype[^>]*>\s*)?(?:<html\b[^>]*>\s*)?(?:<head\b[^>]*>)?)/i,
+        (prefix) => prefix + injection + probe
+      );
+    }
     if (/<\/head>/i.test(content)) {
       return content.replace(/<\/head>/i, `${injection}</head>`);
     } else if (/<head[^>]*>/i.test(content)) {
@@ -543,12 +580,35 @@ const previewDocument = computed(() => {
 });
 
 const srcDoc = computed(() =>
-  previewDocument.value ? withDownloadBridge(previewDocument.value) : ""
+  capture
+    ? previewDocument.value
+    : previewDocument.value
+      ? withDownloadBridge(previewDocument.value)
+      : ""
 );
 
 const handleIframeMessage = (event: MessageEvent) => {
   if (!event.data || !iframeRef.value) return;
-  if (event.source !== iframeRef.value.contentWindow) return;
+  if (!event.source || event.source !== iframeRef.value.contentWindow) return;
+  if (capture) {
+    const { type, message, level, args } = event.data;
+    if (type === "artifact-paintable" && frameState.value === "loading") {
+      loading.value = false;
+      frameState.value = "paintable";
+    } else if (type === "artifact-ready" && frameState.value === "paintable") {
+      frameState.value = "ready";
+    } else if (type === "artifact-warning" && typeof message === "string") {
+      capture.warn(message);
+    } else if (
+      type === "iframe-log" &&
+      (level === "warn" || level === "error")
+    ) {
+      capture.warn(
+        `页面${level === "error" ? "错误" : "警告"}：${typeof args?.[0] === "string" ? args[0] : "请检查脚本"}`
+      );
+    }
+    if (type !== "iframe-height") return;
+  }
 
   if (
     event.data.type === "iframe-mousemove" ||
@@ -635,9 +695,22 @@ onUnmounted(() => {
   iframeErrors.value = [];
 });
 
-watch(srcDoc, () => htmlStreamEffects.beforeNavigate(), { flush: "sync" });
+watch(
+  srcDoc,
+  () => {
+    htmlStreamEffects.beforeNavigate();
+    if (capture) {
+      // A fresh WindowProxy lets the source check discard the previous document's events.
+      iframeKey.value++;
+      frameState.value = "loading";
+      loading.value = true;
+    }
+  },
+  { flush: "sync" }
+);
 
 const onLoad = () => {
+  if (capture) return;
   loading.value = false;
   htmlStreamEffects.onLoad();
   removeExternalLinks?.();

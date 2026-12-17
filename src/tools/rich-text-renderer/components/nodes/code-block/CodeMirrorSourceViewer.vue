@@ -58,6 +58,7 @@ import {
   watch,
   shallowRef,
   computed,
+  inject,
 } from "vue";
 import { useRendererNodeState } from "../../../composables/useRendererViewState";
 import { storeToRefs } from "pinia";
@@ -77,6 +78,7 @@ import {
   foldEffect,
 } from "@codemirror/language";
 import { defaultKeymap } from "@codemirror/commands";
+import { artifactScopeKey } from "@/tools/rich-text-renderer/composables/artifactScope";
 import { useTheme } from "@composables/useTheme";
 import { getCodeMirrorLanguage } from "@/utils/codeLanguages";
 import PreCodeNode from "./PreCodeNode.vue";
@@ -218,7 +220,8 @@ const themeCompartment = new Compartment();
 const fontSizeCompartment = new Compartment();
 const wordWrapCompartment = new Compartment();
 
-const { isDark } = useTheme();
+const capture = inject(artifactScopeKey, undefined)?.capture;
+const isDark = capture ? ref(capture.dark) : useTheme().isDark;
 const cmTheme = computed(() =>
   isDark.value ? codeViewerDarkTheme : codeViewerLightTheme
 );

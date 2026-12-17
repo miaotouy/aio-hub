@@ -23,7 +23,10 @@ import type { AgentBaseConfig } from "@/shared/agents/types";
  */
 export function buildRichTextRendererSettings(
   uiPreferences: ChatSettings["uiPreferences"],
-  overrides: Pick<AgentBaseConfig, "streamEffect"> & {
+  overrides: Pick<
+    AgentBaseConfig,
+    "streamEffect" | "defaultToolCallCollapsed"
+  > & {
     screenshotMode?: boolean;
   } = {}
 ) {
@@ -32,7 +35,9 @@ export function buildRichTextRendererSettings(
     defaultRenderHtml: uiPreferences.defaultRenderHtml,
     seamlessMode: uiPreferences.seamlessMode,
     defaultCodeBlockExpanded: uiPreferences.defaultCodeBlockExpanded,
-    defaultToolCallCollapsed: uiPreferences.defaultToolCallCollapsed,
+    defaultToolCallCollapsed:
+      overrides.defaultToolCallCollapsed ??
+      uiPreferences.defaultToolCallCollapsed,
     enableCdnLocalizer: uiPreferences.enableCdnLocalizer,
     allowExternalScripts: uiPreferences.allowExternalScripts,
     allowDangerousHtml: uiPreferences.allowDangerousHtml,

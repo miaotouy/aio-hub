@@ -113,6 +113,7 @@ import {
   type RichTextContext,
 } from "../../../../shared/rich-text/types";
 import { Play, Pause, Square, Volume2 } from "lucide-vue-next";
+import { artifactScopeKey } from "../../composables/artifactScope";
 import {
   messageResourcesKey,
   isResourceMedia,
@@ -134,6 +135,7 @@ const props = defineProps<{
 
 // 注入上下文以获取资产解析钩子
 const resources = inject(messageResourcesKey, undefined);
+const artifactScope = inject(artifactScopeKey, undefined);
 const context = inject<RichTextContext | null>(RICH_TEXT_CONTEXT_KEY, null);
 
 // 注入聊天设置 (由 MessageContent 提供)
@@ -370,6 +372,11 @@ const safeTagName = computed(() => {
   const isDangerousAllowed =
     props.allowDangerousHtml ?? context?.allowDangerousHtml?.value ?? false;
 
+  if (
+    artifactScope &&
+    ["script", "iframe", "object", "embed", "frame"].includes(tag)
+  )
+    return "span";
   if (DANGEROUS_TAGS.has(tag) && !isDangerousAllowed) {
     console.warn(
       `[GenericHtmlNode] Dangerous tag blocked: "${props.tagName}", fallback to <span>. Set allowDangerousHtml to true to bypass.`

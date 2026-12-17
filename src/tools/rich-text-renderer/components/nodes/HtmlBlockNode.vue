@@ -26,6 +26,7 @@
 <script setup lang="ts">
 import { computed, inject, type ComputedRef } from "vue";
 import DOMPurify from "dompurify";
+import { artifactScopeKey } from "../../composables/artifactScope";
 import { processMessageAssetsSync } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
 import { processHtmlStyles, generateSimpleId } from "../../utils/cssUtils";
@@ -36,6 +37,7 @@ import {
 } from "../../utils/messageResources";
 
 const resources = inject(messageResourcesKey, undefined);
+const artifactScope = inject(artifactScopeKey, undefined);
 
 const props = defineProps<{
   nodeId: string;
@@ -288,6 +290,7 @@ const sanitizedContent = computed(() => {
     ],
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: [
+      ...(artifactScope ? ["iframe"] : []),
       "script",
       "object",
       "embed",

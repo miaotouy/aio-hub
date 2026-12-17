@@ -200,6 +200,7 @@ import {
   Loader2,
   Wrench,
 } from "lucide-vue-next";
+import { artifactScopeKey } from "@/tools/rich-text-renderer/composables/artifactScope";
 import { useTheme } from "@composables/useTheme";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
@@ -331,7 +332,8 @@ const nodeStatus = computed(() => {
   return status || "stable";
 });
 
-const { isDark } = useTheme();
+const capture = inject(artifactScopeKey, undefined)?.capture;
+const isDark = capture ? ref(capture.dark) : useTheme().isDark;
 const containerRef = ref<HTMLElement | null>(null);
 const mermaidRef = ref<HTMLElement | null>(null);
 const copied = ref(false);

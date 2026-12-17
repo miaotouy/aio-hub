@@ -78,6 +78,8 @@ import {
   rendererHostActiveKey,
 } from "./composables/useRendererViewState";
 import MarkdownIt from "markdown-it";
+import DOMPurify from "dompurify";
+import { artifactScopeKey } from "./composables/artifactScope";
 import { useMarkdownAst } from "./composables/useMarkdownAst";
 import { StreamProcessor } from "./core/StreamProcessor";
 import { StreamProcessorV2 } from "./core/StreamProcessorV2";
@@ -497,6 +499,7 @@ const htmlContent = ref("");
 const buffer = ref("");
 
 // 纯模式首次渲染时创建；默认 AST 模式仅持有自身处理器。
+const artifactScope = inject(artifactScopeKey, undefined);
 let pureMarkdown: MarkdownIt | null = null;
 const renderPureMarkdown = (text: string): string => {
   if (!pureMarkdown) {
@@ -508,7 +511,10 @@ const renderPureMarkdown = (text: string): string => {
     });
     if (props.resources) enableMessageFileLinks(pureMarkdown);
   }
-  return prepareResourceHtml(pureMarkdown.render(text), props.resources);
+  const html = prepareResourceHtml(pureMarkdown.render(text), props.resources);
+  // Pure markdown-it bypasses the HTML node filters. Keep executable content
+  // confined to the interactive viewer, including in this display mode.
+  return artifactScope ? DOMPurify.sanitize(html, { FORBID_TAGS: ["style"] }) : html;
 };
 
 /**

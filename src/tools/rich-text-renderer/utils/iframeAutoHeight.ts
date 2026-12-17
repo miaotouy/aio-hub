@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Runs inside the preview document; keep this function self-contained. */
-export function observeIframeContentHeight() {
+export function observeIframeContentHeight(measureOnMount = false) {
   let lastHeight = 0;
   let frame = 0;
   let disposed = false;
@@ -28,6 +28,17 @@ export function observeIframeContentHeight() {
     const root = document.documentElement;
     if (root.scrollHeight > window.innerHeight) {
       bottom = Math.max(bottom, root.scrollHeight);
+    }
+    // Once the viewport expands to an absolute child's bottom, root.scrollHeight
+    // equals innerHeight. Keep that edge without treating an empty viewport as content.
+    if (bottom < window.innerHeight) {
+      for (const child of body.children) {
+        if (getComputedStyle(child).position === "absolute")
+          bottom = Math.max(
+            bottom,
+            child.getBoundingClientRect().bottom + window.scrollY
+          );
+      }
     }
     // Fullscreen fixed content has no flow height. Preserve its existing
     // viewport rather than collapsing the preview to an invisible pixel.
@@ -68,6 +79,8 @@ export function observeIframeContentHeight() {
     document.addEventListener("load", schedule, true);
     document.fonts?.addEventListener("loadingdone", schedule);
     window.addEventListener("resize", schedule);
+    // The capture host needs the loaded document's height even if later frames stall.
+    if (measureOnMount) measure();
     schedule();
   };
   const dispose = () => {

@@ -71,6 +71,7 @@ function fixture() {
     sessionNodes: () => undefined,
     needsProjection: vi.fn(() => false),
     ownership: vi.fn(),
+    nativeToolPreview: vi.fn(),
     contextUsage: vi.fn(),
     preparation: vi.fn(),
     usage: vi.fn(),
@@ -88,6 +89,30 @@ afterEach(() => {
   for (const owner of owners.splice(0)) owner.stop();
   vi.useRealTimers();
 });
+it("delivers parameter progress without text events and clears it at completion", async () => {
+  const { client, ports, observer } = fixture();
+  const preview = (text: string) => ({
+    nodeId: "assistant",
+    calls: [{ index: 0, name: "write", text, length: text.length }],
+  });
+  client.read
+    .mockResolvedValueOnce(read("running", { nativeToolPreview: preview("{") }))
+    .mockResolvedValueOnce(
+      read("running", {
+        reconcile: false,
+        projection: undefined,
+        nativeToolPreview: preview('{"file":'),
+      })
+    )
+    .mockResolvedValueOnce(read("completed"));
+  await observer.watch("run");
+  expect(ports.nativeToolPreview.mock.calls.map((call) => call[1])).toEqual([
+    preview("{"),
+    preview('{"file":'),
+    undefined,
+  ]);
+});
+
 it("projects fresh usage when a stream reports counts without changing its text revision", async () => {
   const { client, ports, observer } = fixture();
   const usage = (completionTokens: number) => [

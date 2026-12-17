@@ -4,7 +4,10 @@ import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
 import { shallowReactive, watch, type Ref } from "vue";
 import type { RequestContextUsage } from "@/shared/chat/context-usage";
-import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import type {
+  ChatGenerationSnapshot,
+  NativeToolPreview,
+} from "@/shared/runtime/chat-generation";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
@@ -43,6 +46,10 @@ export function createBackendGenerationManager(state: {
 }) {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const snapshots = shallowReactive(new Map<string, ChatGenerationSnapshot>());
+  const nativeToolPreviews = shallowReactive(
+    new Map<string, NativeToolPreview>()
+  );
+  const previewOwners = new Map<string, string>();
   const preparation = shallowReactive(new Map<string, string>());
   const contextUsage = shallowReactive(
     new Map<string, { nodeId: string; usage: RequestContextUsage }>()
@@ -177,6 +184,21 @@ export function createBackendGenerationManager(state: {
       if (generationIsActive(run) && !run.awaitingStart)
         activeRuns.set(run.id, run);
       else activeRuns.delete(run.id);
+    },
+    nativeToolPreview: (run, preview) => {
+      const previous = previewOwners.get(run.id);
+      const current = generationIsActive(run) ? preview : undefined;
+      if (previous && previous !== current?.nodeId) {
+        nativeToolPreviews.delete(previous);
+        previewOwners.delete(run.id);
+      }
+      if (
+        current &&
+        !deepEqual(nativeToolPreviews.get(current.nodeId), current)
+      ) {
+        previewOwners.set(run.id, current.nodeId);
+        nativeToolPreviews.set(current.nodeId, current);
+      }
     },
     contextUsage: (run, usage) => {
       if (!generationIsActive(run)) {
@@ -342,6 +364,7 @@ export function createBackendGenerationManager(state: {
   return Object.assign(observer, {
     syncSession,
     snapshots,
+    nativeToolPreviews,
     preparation,
     queued,
     branchOf,

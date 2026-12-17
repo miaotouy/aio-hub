@@ -14,6 +14,7 @@ import type { ChatGenerationSeed } from "./generation-journal";
 import type { GenerationOwnedOutput } from "./generation-merge";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
+  NativeToolPreview,
   ChatGenerationCursor,
   ChatGenerationCommand,
   ChatGenerationReceipt,
@@ -85,6 +86,7 @@ export interface ChatSpeedPort {
 }
 type SpeedOrigin = NonNullable<CallContext["speedTask"]>;
 interface Lane {
+  nativeToolPreview?: NativeToolPreview;
   preparation?: string;
   speed?: { origin: SpeedOrigin; task?: SpeedTask };
   run: ChatGenerationSnapshot;
@@ -108,6 +110,7 @@ export interface ChatGenerationSessionScope {
   readonly signal: AbortSignal;
   readonly speedTask?: SpeedOrigin;
   recordSpeedTool(step: SpeedToolStep): void;
+  reportNativeToolPreview(preview?: NativeToolPreview): void;
   reportContextUsage(usage: RequestContextUsage): void;
   reportPreparation(message?: string): void;
   start(): Promise<void>;
@@ -557,6 +560,11 @@ export class ChatGenerationSessionRuntime {
       session: lane.session,
       abortController: lane.controller,
       signal: lane.controller.signal,
+      reportNativeToolPreview: (preview) => {
+        if (lane.ending || (!preview && !lane.nativeToolPreview)) return;
+        lane.nativeToolPreview = preview;
+        this.repository.generations.notifyChanged(lane.run.id);
+      },
       reportContextUsage: (usage) => {
         if (!lane.ending) lane.contextUsage = usage;
       },
@@ -726,6 +734,9 @@ export class ChatGenerationSessionRuntime {
     if (lane && !lane.ending && lane.contextUsage)
       read.contextUsage = structuredClone(lane.contextUsage);
     if (lane && !lane.ending) {
+      const preview = lane.nativeToolPreview;
+      if (preview && read.snapshot.nodeIds[read.snapshot.nodeIds.length - 1] === preview.nodeId)
+        read.nativeToolPreview = structuredClone(preview);
       read.usage = read.snapshot.nodeIds.flatMap((nodeId) => {
         const metadata = lane.session.nodes[nodeId]?.metadata;
         return metadata?.providerUsage && metadata.usageIncomplete === true

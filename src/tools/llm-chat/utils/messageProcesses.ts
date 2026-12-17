@@ -74,6 +74,10 @@ function processContent(node: ChatMessageNode) {
     body.push(text.slice(cursor));
     content.body = body.join("");
   }
+  // While a request opener is arriving (also between two requests), the
+  // remaining prefix is not yet evidence of a prose reply. Keep source intact.
+  const pending = streaming ? content.body.trimStart() : "";
+  if (pending && "<<<[TOOL_REQUEST]>>>".startsWith(pending)) content.body = "";
   processContentCache.set(node, content);
   return content;
 }
@@ -262,18 +266,32 @@ function runChains(runs: ChatGenerationSnapshot[], path: Set<string>) {
   return owners;
 }
 
+/** Native previews belong to the assistant until its tool receipt is published. */
+export function toolDetailId(node: ChatMessageNode) {
+  return node.role === "tool" &&
+    node.metadata?.toolCallFormat === "native" &&
+    node.parentId
+    ? node.parentId
+    : node.id;
+}
+
 /** Every returned slot is exactly one direct child of the message list/subgrid. */
 export function projectMessageProcesses(
   source: Presentation,
   runs: ChatGenerationSnapshot[],
   choices: Pick<ReadonlyMap<string, boolean>, "get">,
   enabled: boolean,
-  autoCollapseTurnProcess = true
+  autoCollapseTurnProcess = true,
+  openDetails?: ReadonlySet<string>
 ) {
   const slots: MessageProcessSlot[] = [];
   const rows = new Map<string, MessagePresentationRow>();
   const groups: MessagePresentationGroup[] = [];
   const path = new Set(source.rows.keys());
+  const lastGroup = source.groups[source.groups.length - 1];
+  const visibleTail = lastGroup?.members[lastGroup.members.length - 1];
+  const reading = (node: ChatMessageNode) =>
+    openDetails?.has(toolDetailId(node)) || openDetails?.has(`vcp:${node.id}`);
   const owners = enabled ? runChains(runs, path) : new Map<string, RunChain>();
   const messageSlot = (
     node: ChatMessageNode,
@@ -319,6 +337,7 @@ export function projectMessageProcesses(
         const expanded =
           choices.get(id) ??
           (live ||
+            members.some(reading) ||
             last === focus ||
             (!!activeTail && !autoCollapseTurnProcess));
         const activity = !expanded && live ? collapsedActivity(members) : null;
@@ -346,7 +365,16 @@ export function projectMessageProcesses(
     const live = nodes.some(liveNode);
     const tail = nodes[nodes.length - 1];
     // User interventions and actor changes can split one run into several fragments.
-    const atRunTail = latest.nodeIds[latest.nodeIds.length - 1] === tail.id;
+    const runTail = latest.nodeIds[latest.nodeIds.length - 1];
+    // The owner announces the next ID before the window loads its session
+    // revision. Only the visible path tip can bridge this gap, never a split
+    // fragment above a user intervention or another actor.
+    const atRunTail =
+      runTail === tail.id ||
+      (activeRun(latest) &&
+        tail === visibleTail &&
+        !path.has(runTail) &&
+        latest.nodeIds.includes(tail.id));
     const active = live || (atRunTail && activeRun(latest));
     const activeTail = active ? tail : undefined;
     const final =
@@ -398,7 +426,9 @@ export function projectMessageProcesses(
     const choice =
       choices.get(id) ??
       (active ? choices.get(`process:${process[0].id}`) : undefined);
-    const expanded = choice ?? (!autoCollapseTurnProcess || (active && !final));
+    const expanded =
+      choice ??
+      (process.some(reading) || !autoCollapseTurnProcess || (active && !final));
     const liveSteps = live && process.some(liveNode);
     const activity = !expanded && liveSteps ? collapsedActivity(process) : null;
     const entry: MessageProcessSlot = {

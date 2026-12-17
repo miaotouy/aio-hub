@@ -65,6 +65,7 @@ export interface SingleNodeExecuteParams {
   ) => void;
   toolDelivery?: import("../../../shared/chat/tool-delivery").ChatToolDelivery;
   nativeTools?: {
+    methodSources?: import("../../../shared/tool-calling/native-declarations").NativeToolMethodSource[];
     adapterId: NonNullable<
       import("@/llm-apis/types").LlmRequestOptions["managedNativeTools"]
     >;

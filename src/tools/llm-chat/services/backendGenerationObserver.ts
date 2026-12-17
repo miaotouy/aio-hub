@@ -46,6 +46,10 @@ interface Ports {
   sessionNodes(sessionId: string): ChatSessionDetail["nodes"] | undefined;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
   ownership(run: ChatGenerationSnapshot): void;
+  nativeToolPreview?(
+    run: ChatGenerationSnapshot,
+    preview: ChatGenerationRead["nativeToolPreview"]
+  ): void;
   contextUsage?(
     run: ChatGenerationSnapshot,
     usage: ChatGenerationRead["contextUsage"]
@@ -301,6 +305,8 @@ export class BackendGenerationObserver {
             applied === false ? undefined : read.snapshot.revision;
         }
         this.lifetime.signal.throwIfAborted();
+        // Preview updates are transient and can arrive without a journal revision.
+        this.ports.nativeToolPreview?.(read.snapshot, read.nativeToolPreview);
         this.ports.contextUsage?.(read.snapshot, read.contextUsage);
         this.ports.preparation?.(read.snapshot, read.preparation);
         if (appliedRevision !== undefined)

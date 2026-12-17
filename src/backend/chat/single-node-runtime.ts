@@ -764,6 +764,7 @@ export class ChatSingleNodeRuntime {
             getVcpMediaResults: () => [...vcpMedia.values()],
             getPreviewImages: (node) =>
               this.backend.visualPreviews.images(owner.receipt.id, node),
+            reportNativeToolPreview: owner.reportNativeToolPreview,
             reportContextUsage: owner.reportContextUsage,
             handleStreamUsage: response.handleStreamUsage,
             handleStreamUpdate: (session, id, chunk, reasoning) => {

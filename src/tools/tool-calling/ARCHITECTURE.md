@@ -355,6 +355,8 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 ### 工具投递与执行归属
 
+**生成参数时的展示**：Chat Completions、Responses、Anthropic Messages 将调用增量交给聊天后台；Gemini generateContent 的 `partialArgs` 按路径生成可读预览，最终参数仍由协议解码器拼接。支持参数分片的 Gemini 端点可在额外请求体中设置 `toolConfig.functionCallingConfig.streamFunctionCallArguments: true`，工具选择和声明沿用本轮投递计划。上游只发完整调用时，窗口直接展示解析后的调用。预览与执行的交接见 [LLM Chat 多会话架构](../llm-chat/ARCHITECTURE.md#121-多会话架构与子管理器-multi-session-sub-managers)。
+
 上下文预览和实际发送使用同一份工具投递计划。智能体可选「自动」「VCP 文本」「模型原生」。已有智能体未设置投递方式时沿用 VCP 文本。
 
 - 「自动」根据解析出的工具执行归属、聊天协议续轮支持和模型工具能力选择原生调用，其余情况走文本路径。渠道显式声明优先；官方直连和 New API 默认由 AIO 执行，New API 按透明代理处理；旧 VCP 类型及同主机规则继续兼容，其余缺省渠道沿用 AIO 执行。设置页展示当前归属和判断依据。经 VCP 投递 AIO 文本定义时，渠道需确认分布式工具注册齐全。

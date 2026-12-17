@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { useToolDisclosure } from "../../composables/ui/useMessageReadingState";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { projectMessageMedia } from "@/shared/chat/media-presentation";
 import { countToolNames, formatToolSummary } from "@/shared/chat/tool-summary";
@@ -233,7 +234,7 @@ const forcedCollapse = computed(() => {
   if (screenshotStrategy?.value === "override-expand") return false;
   if (screenshotStrategy?.value === "override-collapse") return true;
 });
-const manuallyCollapsed = ref(true);
+const manuallyCollapsed = useToolDisclosure(() => props.message);
 const isCollapsed = computed(
   () => forcedCollapse.value ?? manuallyCollapsed.value
 );
@@ -2369,24 +2370,12 @@ defineExpose({
 }
 
 .args-content-wrapper {
-  animation: slideDown 0.2s ease;
   max-height: 250px;
   overflow-y: auto;
 }
 
 .mini .args-content-wrapper {
   max-height: 150px;
-}
-
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .args-list {

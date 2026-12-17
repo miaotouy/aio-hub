@@ -56,6 +56,7 @@ import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import MessageRow from "./MessageRow.vue";
+import { provideMessageReadingState } from "../../composables/ui/useMessageReadingState";
 import MessageProcess from "./MessageProcess.vue";
 import MessageProcessRows from "./MessageProcessRows.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
@@ -161,6 +162,7 @@ const {
 });
 
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
+const { openDetails } = provideMessageReadingState(viewSessionId);
 const processChoices = reactive(new Map<string, boolean>());
 watch(viewSessionId, () => processChoices.clear());
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
@@ -173,6 +175,7 @@ const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
         (run) => run.sessionId === viewSessionId.value
       ),
     choices: processChoices,
+    openDetails,
     enabled: () => !props.screenshotMode,
     autoCollapseTurnProcess: () =>
       settings.value.uiPreferences.autoCollapseTurnProcess,
@@ -973,6 +976,9 @@ async function toggleProcess(slot: MessageProcessSlot, button: HTMLElement) {
   pauseFollowing();
   togglingProcess = true;
   processChoices.set(slot.id, !slot.expanded);
+  // A merged turn can become several groups when the next batch includes prose.
+  if (slot.kind === "process")
+    processChoices.set(`process:${slot.message.id}`, !slot.expanded);
   await nextTick();
   togglingProcess = false;
   if (sessionId !== viewSessionId.value || !button.isConnected) return;
@@ -1077,7 +1083,9 @@ defineExpose({
         >
           <MessageRow
             v-for="(slot, index) in presentation.slots"
-            :key="slot.id"
+            :key="
+              slot.kind === 'process' ? 'process:' + slot.message.id : slot.id
+            "
             v-message-size="{
               message:
                 slot.kind === 'message'

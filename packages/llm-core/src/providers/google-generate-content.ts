@@ -150,6 +150,18 @@ export function buildGoogleGenerateContentBody(
   if (tools) body.tools = tools;
   const toolConfig = buildGoogleToolConfig(request.toolChoice);
   if (toolConfig) body.toolConfig = toolConfig;
+  if (
+    request.stream &&
+    request.tools?.length &&
+    request.googleStreamFunctionCallArguments
+  ) {
+    body.toolConfig = {
+      functionCallingConfig: {
+        ...asObject(asObject(toolConfig)?.functionCallingConfig),
+        streamFunctionCallArguments: true,
+      },
+    };
+  }
 
   const customSafety = readArray(request.safetySettings);
   if (customSafety?.length) {
@@ -575,6 +587,9 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
   private readonly decoder = new SseDataLineDecoder();
   private readonly ordered = new ContinuousResponseParts();
   private readonly functionCalls = new GeminiFunctionCallStream();
+  private previewIndex = 0;
+  private previewPath?: string;
+  constructor(private readonly previewTools = false) {}
   private terminalReason: string | undefined;
   private usage: TokenUsage | undefined;
   private readonly toolCalls: LlmToolCall[] = [];
@@ -639,7 +654,40 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
         const part = asObject(value);
         const call = asObject(part?.functionCall);
         if (!part || !call) return [value];
+        const continuing = this.functionCalls.hasPending;
         const complete = this.functionCalls.consume(part, call);
+        if (this.previewTools) {
+          // Gemini sends typed values at JSON paths rather than JSON substrings.
+          let argumentPreview = "";
+          for (const value of readArray(call.partialArgs) ?? []) {
+            const arg = asObject(value);
+            const path = readString(arg?.jsonPath);
+            if (path !== this.previewPath)
+              argumentPreview += (this.previewPath ? "\n" : "") + path + ": ";
+            this.previewPath = path;
+            argumentPreview += String(
+              arg?.stringValue ??
+                arg?.numberValue ??
+                arg?.boolValue ??
+                (arg && "nullValue" in arg ? "null" : "")
+            );
+          }
+          events.push({
+            type: "tool-call-delta",
+            delta: {
+              index: this.previewIndex,
+              id: readString(call.id),
+              name: continuing ? undefined : readString(call.name),
+              argumentPreview:
+                argumentPreview ||
+                (!continuing && call.args ? JSON.stringify(call.args) : ""),
+            },
+          });
+          if (complete) {
+            this.previewIndex++;
+            this.previewPath = undefined;
+          }
+        }
         if (complete) return [complete];
         events.push({ type: "tool-output" });
         return [];
@@ -897,5 +945,6 @@ export const googleGenerateContentAdapter: ProviderAdapter = {
   id: "google-generate-content",
   buildRequest: buildGoogleGenerateContentRequest,
   parseResponse: parseGoogleGenerateContentResponse,
-  createStreamDecoder: () => new GoogleGenerateContentStreamDecoder(),
+  createStreamDecoder: ({ request }) =>
+    new GoogleGenerateContentStreamDecoder(request.googleToolJsonSchema),
 };

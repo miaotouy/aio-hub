@@ -24,6 +24,8 @@ import { useAttachmentCharacterCount } from "../../composables/features/useAttac
 import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
 import { getBrowserClipboard } from "@/platform/browser";
 
+import NativeToolProgress from "./NativeToolProgress.vue";
+import { useMessageReading } from "../../composables/ui/useMessageReadingState";
 import MessageStatistics from "./MessageStatistics.vue";
 import { reportMessageCharacterCount } from "../../composables/ui/useMessagePresentation";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
@@ -198,6 +200,11 @@ const isSessionReadOnly = computed(
 const { currentAgentId } = useLlmChatUiState();
 const agentStore = useAgentStore();
 const llmChatStore = useLlmChatStore();
+const firstDisplay = useMessageReading(props.message.id);
+const nativePreview = computed(() => {
+  if (props.screenshotMode || props.message.role !== "assistant" || props.message.metadata?.toolCallsRequested?.length) return;
+  return llmChatStore.nativeToolPreviews?.get(props.message.id);
+});
 const recoveryErrorHandler = createModuleErrorHandler("MessageContent");
 const { openModelReselectDialog, getTemporaryModelPayload } =
   useModelReselection();
@@ -590,7 +597,7 @@ const originalRendererContent = computed(() =>
 
 const originalRendererEnterAnimation = computed(() =>
   resolveMessageEnterAnimationEnabled(
-    settings.value.uiPreferences.enableEnterAnimation,
+    settings.value.uiPreferences.enableEnterAnimation && firstDisplay,
     props.screenshotMode
   )
 );
@@ -1753,11 +1760,12 @@ reportMessageCharacterCount(() => props.message, charCount);
             :enable-enter-animation="originalRendererEnterAnimation"
           />
         </template>
-        <div v-if="emptyContentPlaceholder" class="empty-content-placeholder">
+        <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" />
+        <div v-else-if="emptyContentPlaceholder" class="empty-content-placeholder">
           {{ emptyContentPlaceholder }}
         </div>
         <div
-          v-if="showStreamingIndicator && !props.screenshotMode"
+          v-if="showStreamingIndicator && !props.screenshotMode && !nativePreview"
           class="streaming-indicator"
         >
           <span class="dot"></span>

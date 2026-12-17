@@ -131,7 +131,19 @@ export interface ChatGenerationCursor {
   ownerId: string;
   sequence: number;
 }
+/** Display-only tail of each pending invocation; execution consumes the final provider response. */
+export interface NativeToolPreview {
+  nodeId: string;
+  calls: Array<{
+    index: number;
+    name: string;
+    text: string;
+    length: number;
+    pathBased?: boolean;
+  }>;
+}
 export interface ChatGenerationRead {
+  nativeToolPreview?: NativeToolPreview;
   snapshot: ChatGenerationSnapshot;
   preparation?: string;
   /** Current model call, including locally assembled input before the first byte. */

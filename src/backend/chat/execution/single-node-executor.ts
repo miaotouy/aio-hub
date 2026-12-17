@@ -51,6 +51,8 @@ import {
   VcpStreamSegmenter,
   type VcpResponseSegment,
 } from "../../../shared/chat/tool-calling/vcp-stream-segmenter";
+import { NativeToolPreviewBuffer } from "./native-tool-preview";
+import type { NativeToolPreview } from "../../../shared/runtime/chat-generation";
 import { HostedVcpObserver } from "../../../shared/chat/tool-calling/hosted-vcp-calls";
 import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
 import { trackRequestContext } from "./request-context-usage";
@@ -104,6 +106,7 @@ export interface SingleNodeExecutionPorts {
     mediaScope: ToolMediaScope
   ): Promise<LlmResponse>;
   publishStreamMetadata?(): void;
+  reportNativeToolPreview?(preview?: NativeToolPreview): void;
   reportContextUsage?(usage: RequestContextUsage): void;
   handleStreamUsage?(
     session: ChatSessionDetail,
@@ -585,6 +588,10 @@ export async function executeSingleNode(
     ports.getSettings().uiPreferences.isStreaming
       ? new HostedVcpObserver()
       : undefined;
+  const nativePreview =
+    params.nativeTools?.declarations.length && !hosted && isStreaming
+      ? new NativeToolPreviewBuffer(params.nativeTools.methodSources)
+      : undefined;
   const basePartCount = isContinuation ? assistantNode.content.length : 0;
   let observedParts = basePartCount;
   const segmentNodes = new Map<number, ChatMessageNode>();
@@ -678,12 +685,11 @@ export async function executeSingleNode(
     chunk
   ) => {
     const hostedCall = !!hosted && !!chunk.toolCallDeltas?.length;
-    const observed = replyObserver?.push(
-      chunk,
-      hostedCall,
+    const nativeCall = !!nativePreview && !!chunk.toolCallDeltas?.length;
+    const localHandoff =
       params.toolDelivery?.transport === "vcp_mixed" &&
-        chunk.finishReason === "tool_calls"
-    );
+      (nativeCall || chunk.finishReason === "tool_calls");
+    const observed = replyObserver?.push(chunk, hostedCall, localHandoff);
     if (observed) {
       meter?.upstream(
         observed.segment.index,
@@ -695,13 +701,18 @@ export async function executeSingleNode(
     } else if (observeVcp) meter?.report(chunk.usage);
     if (!chunk.usage?.completionTokens)
       for (const delta of chunk.toolCallDeltas ?? [])
-        meter?.append(delta.arguments);
+        meter?.append(delta.arguments ?? delta.argumentPreview);
     if (hostedCall) hasReceivedStreamData = true;
+
     if (!segmenter) {
       // Native tool arguments are model output even when the reply has no text.
       if (chunk.toolCallDeltas?.length) {
         hasReceivedStreamData = true;
         (activeStreamNode.metadata ??= {}).firstTokenTime ??= Date.now();
+        if (nativePreview)
+          ports.reportNativeToolPreview?.(
+            nativePreview.push(activeStreamNode.id, chunk.toolCallDeltas)
+          );
       }
       observedParts +=
         chunk.partEvents?.filter((e) => e.type === "part-start").length ?? 0;
@@ -716,9 +727,6 @@ export async function executeSingleNode(
     if (/^chatcmpl-(?:vcp-end-|VCP-separator-)/.test(chunk.responseId ?? "")) {
       nextAssistantStartTime = receivedAt;
     }
-    const localHandoff =
-      params.toolDelivery?.transport === "vcp_mixed" &&
-      chunk.finishReason === "tool_calls";
     const update = segmenter.push(chunk, hostedCall || localHandoff);
     if (!update) return;
     const { segment, contentDelta, reasoningDelta, partEvents } = update;
@@ -852,7 +860,11 @@ export async function executeSingleNode(
     // Receipts can finish long before the next model frame or periodic save.
     if (newSegment || toolCallsChanged || hostedCall)
       ports.publishStreamMetadata?.();
-    if (contentDelta || reasoningDelta || hostedCall) {
+    if (nativePreview && chunk.toolCallDeltas?.length)
+      ports.reportNativeToolPreview?.(
+        nativePreview.push(node.id, chunk.toolCallDeltas)
+      );
+    if (contentDelta || reasoningDelta || hostedCall || nativeCall) {
       hasReceivedStreamData = true;
       if (segment.kind === "tool") {
         nextAssistantStartTime = receivedAt;
@@ -951,6 +963,10 @@ export async function executeSingleNode(
             onRequest: () => {
               if (!canUpdate()) return;
               meter?.reset();
+              if (nativePreview) {
+                nativePreview.reset();
+                ports.reportNativeToolPreview?.();
+              }
               if (liveUsage) {
                 const metadata = assistantNode.metadata;
                 if (metadata) {
@@ -1291,6 +1307,8 @@ export async function executeSingleNode(
       mediaScope: extendMediaScope(mediaScope, vcpMedia, executionAgent.id),
     };
   } finally {
+    if (nativePreview && !response?.toolCalls?.length)
+      ports.reportNativeToolPreview?.();
     await Promise.allSettled(
       [...segmentUsageUpdates.values()].map((update) => update.promise)
     );

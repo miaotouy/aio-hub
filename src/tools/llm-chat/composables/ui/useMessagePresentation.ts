@@ -62,6 +62,7 @@ export function useMessagePresentation(
     runs: () => ChatGenerationSnapshot[];
     choices: Pick<ReadonlyMap<string, boolean>, "get">;
     enabled: () => boolean;
+    openDetails?: ReadonlySet<string>;
     autoCollapseTurnProcess?: () => boolean;
   }
 ) {
@@ -83,7 +84,8 @@ export function useMessagePresentation(
       processes?.runs() ?? [],
       processes?.choices ?? new Map(),
       layout.value.continuous && !!processes?.enabled(),
-      processes?.autoCollapseTurnProcess?.() ?? true
+      processes?.autoCollapseTurnProcess?.() ?? true,
+      processes?.openDetails
     );
     // A text delta can change folding without changing the other rows' identities.
     // Reuse those objects so historical components retain stable props.

@@ -2554,6 +2554,7 @@ it.each([
     let round = 0;
     let declaredName: string | undefined;
     const rawArgs = '{ "count": 3 }';
+    let duringCall: Awaited<ReturnType<typeof backend.chatSessions.read>> | undefined;
     let firstOutput: object[] = [];
     const sse = (payload: object) => `data: ${JSON.stringify(payload)}\n\n`;
     const geminiFrame = (parts: object[]) =>
@@ -2671,6 +2672,10 @@ it.each([
             },
           ],
         });
+        if (protocol === "Chat Completions" && decision === "approved") {
+          duringCall = await backend.chatSessions.read(owner.receipt.id);
+          expect(invoke).not.toHaveBeenCalled();
+        }
         yield frame(
           "native-first",
           {
@@ -2718,6 +2723,13 @@ it.each([
       expect(approve).not.toHaveBeenCalled();
       expect(invoke).not.toHaveBeenCalled();
       return;
+    }
+    if (protocol === "Chat Completions" && decision === "approved") {
+      expect(duringCall?.nativeToolPreview).toEqual({
+        nodeId: "answer",
+        calls: [{ index: 0, name: "read", text: rawArgs.slice(0, 6), length: 6 }],
+      });
+      expect((await backend.chatSessions.read(owner.receipt.id)).nativeToolPreview).toBeUndefined();
     }
     expect(declaredName).toMatch(/^native-fixture__read/);
     const checkReopened = async (key: string, expected: object[]) => {

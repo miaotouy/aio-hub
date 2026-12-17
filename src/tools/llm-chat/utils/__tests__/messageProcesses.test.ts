@@ -523,6 +523,77 @@ content:「始」${explanation.join("\n\n")}「末」
     expect(done.slots.map((s) => s.id)).toEqual(["u", id, reply.id]);
   });
 
+  it.each(["", "先查一下"])(
+    "keeps the last receipt mounted while the next session revision loads (%s)",
+    (intro) => {
+      const nodes = loop(intro).slice(0, 3);
+      const current = run(nodes, { status: "running" });
+      const before = project(nodes, [current]).slots;
+      const next = { ...current, nodeIds: [...current.nodeIds, "waiting"] };
+      const pending = project(nodes, [next]).slots;
+      expect(pending.map((s) => [s.id, s.expanded])).toEqual(
+        before.map((s) => [s.id, s.expanded])
+      );
+      expect(pending[pending.length - 1]).toMatchObject({
+        active: true,
+        expanded: true,
+      });
+    }
+  );
+
+  it("keeps incomplete request openers in the same batch until prose is confirmed", () => {
+    const nodes = loop();
+    const tail = nodes[3];
+    tail.status = "generating";
+    const runs = [run(nodes, { status: "running" })];
+    const request =
+      "<<<[TOOL_REQUEST]>>>\ntool_name:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>";
+    const id = project(nodes.slice(0, 3), runs).slots[1].id;
+    for (const prefix of [
+      "<",
+      "<<<[TOOL_",
+      request,
+      request + "\n<<<[TOOL_REQ",
+    ]) {
+      tail.content = textMessageParts(prefix);
+      expect(project(nodes, runs).slots[1]).toMatchObject({
+        id,
+        expanded: true,
+        members: nodes.slice(1),
+      });
+    }
+    tail.content = textMessageParts("<正文>");
+    expect(project(nodes, runs).slots[1].expanded).toBe(false);
+    tail.status = "complete";
+    tail.content = textMessageParts("<<<[TOOL_");
+    expect(project(nodes, [run(nodes)]).slots[2].message).toBe(tail);
+  });
+
+  it("keeps a native detail open across a prose split while respecting manual collapse", () => {
+    const nodes = loop();
+    nodes[2].metadata!.toolCallFormat = "native";
+    const declared = node("second", "tool", "f");
+    declared.metadata!.toolCalls = [
+      { requestId: "second", toolName: "list", status: "executing" },
+    ];
+    nodes[3].metadata!.toolCallsRequested = [
+      { requestId: "second", toolName: "list", args: {}, status: "executing" },
+    ];
+    nodes.push(declared);
+    const view = (choices = new Map<string, boolean>()) =>
+      projectMessageProcesses(
+        projectMessagePresentation(nodes, true),
+        [run(nodes, { status: "running" })],
+        choices,
+        true,
+        true,
+        new Set(["a"])
+      );
+    const first = view().slots[1];
+    expect(first).toMatchObject({ expanded: true, active: false });
+    expect(view(new Map([[first.id, false]])).slots[1].expanded).toBe(false);
+  });
+
   it("keeps a streaming VCP request inside until it closes, without hiding malformed history", () => {
     const nodes = loop();
     const tail = nodes[3];

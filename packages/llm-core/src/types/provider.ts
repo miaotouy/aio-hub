@@ -28,6 +28,8 @@ export interface LlmResponseChunk {
     id?: string;
     name?: string;
     arguments?: string;
+    /** Display-only fragments for path-based providers, never raw JSON input. */
+    argumentPreview?: string;
   }>;
   responseId?: string;
   content?: string;

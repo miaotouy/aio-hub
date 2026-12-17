@@ -111,6 +111,12 @@ const displayHoldKey: InjectionKey<DisplayHolds> = Symbol(
   "renderer-display-holds"
 );
 
+/** A host can keep manually opened tool requests visible across row regrouping. */
+export const rendererToolDisclosureKey: InjectionKey<{
+  isOpen(id: string): boolean;
+  setOpen(id: string, open: boolean): void;
+}> = Symbol("renderer-tool-disclosure");
+
 /** Open teleported viewers keep their renderer alive until they close. */
 export function provideRendererDisplayHolds() {
   const owners = new Set<object>();

@@ -120,6 +120,8 @@ export interface LlmRequest {
   tools?: LlmToolDefinition[];
   /** Managed tool schemas use Google's JSON Schema field rather than OpenAPI Schema. */
   googleToolJsonSchema?: boolean;
+  /** Opt in only on endpoints supporting path-based function argument streaming. */
+  googleStreamFunctionCallArguments?: boolean;
   toolChoice?: LlmToolChoice;
   parallelToolCalls?: boolean;
   responseFormat?: JsonValue;

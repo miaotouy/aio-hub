@@ -112,6 +112,10 @@ export function toGeminiCoreRequest(
   applyCustomParameters(extensions, options);
   cleanPayload(extensions);
   const extraBody = toJsonObject(options.extraBody);
+  // Keep managed declarations and selection authoritative; preserve only this
+  // explicit provider option on endpoints supporting streamed function parameters.
+  const toolConfig = toJsonObject(extensions.toolConfig ?? extraBody?.toolConfig);
+  const streamArgs = toJsonObject(toolConfig?.functionCallingConfig)?.streamFunctionCallArguments;
   if (options.managedNativeTools) {
     for (const key of ["contents", "tools", "toolConfig", "tool_config"]) {
       delete extensions[key];
@@ -148,6 +152,7 @@ export function toGeminiCoreRequest(
       },
     })),
     toolChoice: options.toolChoice,
+    googleStreamFunctionCallArguments: !!options.managedNativeTools && streamArgs === true,
     googleToolJsonSchema:
       options.managedNativeTools === "gemini-generate-content",
     responseFormat: toJsonValue(options.responseFormat),

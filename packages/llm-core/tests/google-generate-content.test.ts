@@ -539,8 +539,28 @@ describe("Google GenerateContent provider adapter", () => {
     );
   });
 
+  it("preserves managed tool selection when opting into argument streaming", () => {
+    const request = createRequest({
+      stream: true,
+      googleStreamFunctionCallArguments: true,
+      toolChoice: { type: "function", function: { name: "lookup" } },
+      tools: [
+        { type: "function", function: { name: "lookup", parameters: {} } },
+      ],
+    });
+    expect(
+      buildGoogleGenerateContentBody(developerProfile, request).toolConfig
+    ).toEqual({
+      functionCallingConfig: {
+        mode: "ANY",
+        allowedFunctionNames: ["lookup"],
+        streamFunctionCallArguments: true,
+      },
+    });
+  });
+
   it("joins partial function arguments before emitting a replayable call", () => {
-    const decoder = new GoogleGenerateContentStreamDecoder();
+    const decoder = new GoogleGenerateContentStreamDecoder(true);
     const send = (part: unknown, finishReason?: string) =>
       decoder.push(
         new TextEncoder().encode(
@@ -549,20 +569,30 @@ describe("Google GenerateContent provider adapter", () => {
           })}\n\n`
         )
       );
-    expect(
-      send({
-        thoughtSignature: "signed-call",
-        functionCall: {
-          id: "call-1",
-          name: "lookup",
-          partialArgs: [
-            { jsonPath: "$.items[0]['query.name']", stringValue: "ai" },
-          ],
-          willContinue: true,
-        },
-      })
-    ).not.toContainEqual(expect.objectContaining({ type: "tool-call" }));
-    send(
+    const first = send({
+      thoughtSignature: "signed-call",
+      functionCall: {
+        id: "call-1",
+        name: "lookup",
+        partialArgs: [
+          { jsonPath: "$.items[0]['query.name']", stringValue: "ai" },
+        ],
+        willContinue: true,
+      },
+    });
+    expect(first).not.toContainEqual(
+      expect.objectContaining({ type: "tool-call" })
+    );
+    expect(first).toContainEqual({
+      type: "tool-call-delta",
+      delta: {
+        id: "call-1",
+        index: 0,
+        name: "lookup",
+        argumentPreview: "$.items[0]['query.name']: ai",
+      },
+    });
+    const last = send(
       {
         functionCall: {
           id: "call-1",
@@ -575,6 +605,13 @@ describe("Google GenerateContent provider adapter", () => {
       },
       "STOP"
     );
+    expect(last).toContainEqual({
+      type: "tool-call-delta",
+      delta: expect.objectContaining({
+        index: 0,
+        argumentPreview: "ohub\n$.items[0].exact: false",
+      }),
+    });
     const args = { items: [{ "query.name": "aiohub", exact: false }] };
     expect(decoder.finish()).toEqual([
       {

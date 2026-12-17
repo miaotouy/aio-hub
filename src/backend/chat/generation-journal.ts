@@ -179,6 +179,9 @@ export class ChatGenerationJournal {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
+  notifyChanged(id: string) {
+    for (const listener of this.listeners) listener(id);
+  }
   private projection(id: string) {
     return this.db
       .prepare(
@@ -395,7 +398,7 @@ export class ChatGenerationJournal {
         terminal(record.status) ? record.sequence : record.sequence - 256
       );
     // Wakeups are hints; a reader always reconciles against its committed cursor.
-    for (const listener of this.listeners) listener(record.id);
+    this.notifyChanged(record.id);
   }
   /** One-time repository migration; snapshots, streams and replay receipts stay intact. */
   retireTerminalEventsNow() {

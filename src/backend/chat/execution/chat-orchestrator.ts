@@ -432,6 +432,7 @@ export async function runChatOrchestration(
               nativeTools: nativePlan && {
                 adapterId: nativePlan.adapterId,
                 declarations: nativePlan.declarations,
+                methodSources: nativePlan.methodSources,
               },
               onResponseNode: (node) => {
                 generatingNodes.delete(currentAssistantNode.id);

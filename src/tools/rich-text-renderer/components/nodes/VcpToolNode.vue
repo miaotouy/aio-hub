@@ -164,7 +164,10 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { useRendererNodeState } from "../../composables/useRendererViewState";
+import {
+  rendererToolDisclosureKey,
+  useRendererNodeState,
+} from "../../composables/useRendererViewState";
 import { ref, computed, inject, watch } from "vue";
 import { useThrottleFn } from "@vueuse/core";
 import {
@@ -210,6 +213,7 @@ const dailyNote = computed(() =>
   props.fenceError ? null : resolveDailyNoteDisplay(props)
 );
 
+const disclosure = inject(rendererToolDisclosureKey, null);
 const viewState = useRendererNodeState(() => props.nodeId, "vcp-tool");
 const isCollapsed = viewState.ref("isCollapsed", false);
 const copied = ref(false);
@@ -301,6 +305,7 @@ const formatJsonVal = (val: any) => {
 
 const toggleCollapse = () => {
   isCollapsed.value = !isCollapsed.value;
+  if (props.nodeId) disclosure?.setOpen(props.nodeId, !isCollapsed.value);
 };
 
 /**
@@ -365,7 +370,8 @@ watch(
     )
       return;
     previousCollapsedDefault.value = collapsed;
-    isCollapsed.value = collapsed;
+    isCollapsed.value =
+      collapsed && !(props.nodeId && disclosure?.isOpen(props.nodeId));
   },
   { immediate: true }
 );

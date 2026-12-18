@@ -60,6 +60,7 @@ const emit = defineEmits([
   "update:disableTauriDragDropHandler",
   "update:sidebarMode",
   "update:proxy",
+  "commit-proxy",
   "update:timezone",
   "update:download",
   "configImported",
@@ -550,7 +551,7 @@ const handleImportConfig = async () => {
         </el-tooltip>
       </div>
       <div class="setting-content-col">
-        <el-radio-group v-model="proxyMode">
+        <el-radio-group v-model="proxyMode" @change="emit('commit-proxy')">
           <el-radio-button value="system">跟随系统</el-radio-button>
           <el-radio-button value="none">不使用代理</el-radio-button>
           <el-radio-button value="custom">自定义</el-radio-button>
@@ -558,6 +559,7 @@ const handleImportConfig = async () => {
         <div v-if="proxyMode === 'custom'" class="proxy-input-wrapper">
           <el-input
             v-model="proxyUrl"
+            @change="emit('commit-proxy')"
             placeholder="例如 http://127.0.0.1:7890"
             clearable
             style="width: 100%"

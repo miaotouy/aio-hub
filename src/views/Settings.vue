@@ -139,6 +139,15 @@ const onConfigImported = async (resultMessage: string) => {
     errorHandler.error(error, "导入配置后刷新设置失败");
   }
 };
+
+const saveProxy = async () => {
+  try {
+    await appSettingsStore.saveNow();
+  } catch (error) {
+    errorHandler.error(error, "网络代理保存失败，请检查设置后重试");
+  }
+};
+
 const handleDisableTauriDragDropHandlerChange = async (newValue: boolean) => {
   const currentValue = settings.value.disableTauriDragDropHandler ?? false;
   if (newValue === currentValue) {
@@ -467,6 +476,7 @@ onUnmounted(() => {
                   @update:proxy="
                     (val: any) => appSettingsStore.update({ proxy: val })
                   "
+                  @commit-proxy="saveProxy"
                   @update:timezone="
                     (val: any) => appSettingsStore.update({ timezone: val })
                   "

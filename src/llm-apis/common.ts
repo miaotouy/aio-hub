@@ -339,7 +339,7 @@ export const fetchWithTimeout = async (
             mode: settings.proxy?.mode ?? "system",
             customUrl: settings.proxy?.customUrl,
           },
-          relaxIdCerts: options.relaxIdCerts ?? true,
+          relaxIdCerts: options.relaxIdCerts ?? false,
         }
       );
       triggerInspectorResponse(response);

@@ -33,10 +33,19 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
   const settings = ref<AppSettings>({ ...defaultAppSettings });
   const isLoaded = ref(false);
   let loading: Promise<AppSettings> | undefined;
+  let writes = Promise.resolve();
+
+  function enqueueSave(save: () => Promise<void>): Promise<void> {
+    const write = writes.then(save);
+    writes = write.catch(() => {});
+    return write;
+  }
 
   // 防抖保存（300ms），避免频繁写入磁盘
-  const _debouncedSave = debounce(async (s: AppSettings) => {
-    await appSettingsManager.save(s);
+  const _debouncedSave = debounce(() => {
+    void enqueueSave(() => appSettingsManager.save(settings.value)).catch(
+      () => {}
+    );
   }, 300);
 
   /**
@@ -63,7 +72,7 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
    */
   function update(updates: Partial<AppSettings>): void {
     settings.value = { ...settings.value, ...updates };
-    _debouncedSave(settings.value);
+    _debouncedSave();
   }
 
   /**
@@ -71,8 +80,10 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
    */
   async function saveNow(updates?: Partial<AppSettings>): Promise<void> {
     _debouncedSave.cancel();
-    await appSettingsManager.save({ ...settings.value, ...updates });
-    if (updates) settings.value = { ...settings.value, ...updates };
+    await enqueueSave(async () => {
+      await appSettingsManager.save({ ...settings.value, ...updates });
+      if (updates) settings.value = { ...settings.value, ...updates };
+    });
   }
 
   /** 仅主窗口在加载设置后迁移。写入失败时保留旧记录供下次启动重试。 */
@@ -98,8 +109,10 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
    */
   async function reset(): Promise<AppSettings> {
     _debouncedSave.cancel();
-    await appSettingsManager.save(defaultAppSettings);
-    settings.value = { ...defaultAppSettings };
+    await enqueueSave(async () => {
+      await appSettingsManager.save(defaultAppSettings);
+      settings.value = { ...defaultAppSettings };
+    });
     return defaultAppSettings;
   }
 

@@ -569,8 +569,7 @@ export interface LlmProfile {
    */
   relaxIdCerts?: boolean;
   /**
-   * 强制使用 HTTP/1.1 (可选)
-   * 提高与某些老旧或自建服务的兼容性
+   * 兼容旧渠道的 HTTP 版本偏好，桌面传输固定使用 HTTP/1.1。
    */
   http1Only?: boolean;
   /**
@@ -582,12 +581,7 @@ export interface LlmProfile {
    * key 为分组名称，value 为是否展开
    */
   modelGroupsExpandState?: Record<string, boolean>;
-  /**
-   * 网络请求策略 (可选)
-   * - 'auto': 自动选择 (默认)
-   * - 'proxy': 强制使用后端 Rust 代理 (支持底层网络配置, 绕过 CORS)
-   * - 'native': 强制使用前端原生请求 (由 Tauri 劫持, 性能较好)
-   */
+  /** 兼容旧渠道和附件传输策略。桌面请求统一使用应用代理。 */
   networkStrategy?: NetworkStrategy;
   /**
    * 渠道级工具调用处理声明（可选）。
@@ -661,7 +655,7 @@ export const DEFAULT_LLM_PROFILE: Partial<LlmProfile> = {
   apiKeys: [],
   models: [],
   networkStrategy: "auto",
-  relaxIdCerts: true,
+  relaxIdCerts: false,
   http1Only: false,
   customHeaders: {},
   modelGroupsExpandState: {},

@@ -67,7 +67,7 @@ export function createNodeLlmTransport(
             typeof options.body === "string" &&
             headers.get("content-type")?.includes("application/json") === true,
           proxy: dependencies.getProxy(),
-          relaxIdCerts: options.relaxIdCerts ?? true,
+          relaxIdCerts: options.relaxIdCerts ?? false,
         },
       });
       signal?.throwIfAborted();

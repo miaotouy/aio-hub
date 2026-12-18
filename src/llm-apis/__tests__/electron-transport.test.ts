@@ -54,7 +54,7 @@ describe("model request desktop routing", () => {
     expect(settings).toEqual({
       bodyKind: "raw",
       expandJson: true,
-      relaxIdCerts: true,
+      relaxIdCerts: false,
       proxy: { mode: "custom", customUrl: "http://localhost:8080" },
     });
     expect(host.invoke).not.toHaveBeenCalled();

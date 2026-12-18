@@ -279,8 +279,9 @@ export class BackgroundRuntimeServices {
         signal.throwIfAborted();
         return assetPath(await context!.getAssetRoot(signal), relative);
       };
+      const preferences = new NodeModelPreferences(root);
       const fetchResource = network?.resolveProxy
-        ? (url: string, init: RequestInit) =>
+        ? async (url: string, init: RequestInit) =>
             llmHttpFetch(
               url,
               init,
@@ -288,7 +289,7 @@ export class BackgroundRuntimeServices {
                 bodyKind: "raw",
                 expandJson: false,
                 relaxIdCerts: false,
-                proxy: { mode: "system" },
+                proxy: await preferences.loadProxy(init.signal ?? undefined),
               },
               network.resolveProxy!
             )
@@ -595,8 +596,7 @@ export class BackgroundRuntimeServices {
           inspector: this.internalInspector,
           callLogs: this.callLogs,
           loadConfiguration: () => this.configuration!.load(),
-          loadPreferences: (signal) =>
-            new NodeModelPreferences(root).load(signal),
+          loadPreferences: (signal) => preferences.load(signal),
           keys: createKeyExecutionPort((command) => this.keys!.run(command)),
           createTransport: network.createTransport,
           diagnostics: network.diagnostics ?? {

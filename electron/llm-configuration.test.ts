@@ -110,6 +110,23 @@ describe("application-owned LLM configuration", () => {
     expect(await new LlmConfiguration(root).load()).toEqual(snapshot);
   });
 
+  it("verifies certificates unless the channel explicitly opts out", async () => {
+    const { dir, owner } = await fixture();
+    await fs.writeFile(
+      path.join(dir, "profiles.json"),
+      JSON.stringify({
+        profiles: [
+          profile("legacy"),
+          { ...profile("self-signed"), relaxIdCerts: true },
+        ],
+      })
+    );
+    expect((await owner.load()).profiles).toMatchObject([
+      { id: "legacy", relaxIdCerts: false },
+      { id: "self-signed", relaxIdCerts: true },
+    ]);
+  });
+
   it("serializes two owners and rejects a stale full-list write without losing the winning credentials", async () => {
     const { root, owner } = await fixture();
     const initial = await owner.load();

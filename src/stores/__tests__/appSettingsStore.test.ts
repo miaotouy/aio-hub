@@ -58,6 +58,45 @@ it("allows retry after a failed startup load", async () => {
   }
 });
 
+it("persists the latest proxy when an earlier debounced save is still writing", async () => {
+  vi.useFakeTimers();
+  const store = useAppSettingsStore();
+  let finishEarlier!: () => void;
+  let persisted: AppSettings | undefined;
+  const save = vi
+    .spyOn(appSettingsManager, "save")
+    .mockImplementationOnce(
+      (snapshot) =>
+        new Promise<void>((resolve) => {
+          finishEarlier = () => {
+            persisted = snapshot;
+            resolve();
+          };
+        })
+    )
+    .mockImplementation(async (snapshot) => {
+      persisted = snapshot;
+    });
+  try {
+    store.update({ proxy: { mode: "system", customUrl: "" } });
+    await vi.advanceTimersByTimeAsync(300);
+    store.update({
+      proxy: { mode: "custom", customUrl: "http://127.0.0.1:7890" },
+    });
+    const custom = store.saveNow();
+    store.update({ proxy: { mode: "none", customUrl: "" } });
+    const direct = store.saveNow();
+    await vi.advanceTimersByTimeAsync(300);
+    finishEarlier();
+    await Promise.all([custom, direct]);
+    expect(persisted?.proxy).toEqual(store.settings.proxy);
+    expect(persisted?.proxy?.mode).toBe("none");
+  } finally {
+    save.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("imports ordered legacy shortcuts once, retaining the source on save failure and respecting an explicit empty selection", async () => {
   const key = "app-pinned-quick-access";
   const store = useAppSettingsStore();

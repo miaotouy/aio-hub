@@ -678,17 +678,15 @@ const operationMap: ManualOperationMap = {
             ),
             action(
               "llm.physical.network",
-              "设置网络方案",
-              "展开网络设置，选择方案与代理行为。",
-              "更新后续请求的网络配置。",
+              "查看代理与设置 HTTPS 证书校验",
+              "展开「网络设置」查看当前代理模式。修改代理请前往「设置 → 常用设置 → 网络代理」。",
+              "代理设置对所有渠道生效，证书校验按渠道保存。",
               {
                 inputs: [
-                  field("网络方案", undefined, {
-                    options: ["自动", "代理", "原生"],
-                  }),
-                  field("放宽证书校验 / 强制 HTTP/1.1", undefined, {
-                    condition: "网络方案为自动或代理。",
-                  }),
+                  field(
+                    "放宽证书校验",
+                    "开启后跳过证书验证，仅用于可信的自签名服务。"
+                  ),
                 ],
               }
             ),

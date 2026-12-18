@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { channelManagerPath } from "@/tools/channel-manager/navigation";
 import { chatModels } from "@/composables/chatModels";
 import {
@@ -626,20 +627,14 @@ const endpointHintText = computed(() =>
 // ─── 网络设置 ───
 const networkCollapseActive = ref<string[]>([]);
 
+const appSettings = useAppSettingsStore();
+const proxyLabel = computed(() => {
+  const mode = appSettings.settings.proxy?.mode ?? "system";
+  return { system: "跟随系统", none: "不使用代理", custom: "自定义代理" }[mode];
+});
 const networkSettingSummary = computed(() => {
-  const parts: string[] = [];
-  const strategy = editForm.value.networkStrategy || "auto";
-  const strategyMap: Record<string, string> = {
-    auto: "自动",
-    proxy: "后端代理",
-    native: "原生请求",
-  };
-  parts.push(strategyMap[strategy] || strategy);
-
-  if (strategy !== "native") {
-    if (editForm.value.relaxIdCerts) parts.push("放宽证书");
-    if (editForm.value.http1Only) parts.push("HTTP/1.1");
-  }
+  const parts = [proxyLabel.value];
+  if (editForm.value.relaxIdCerts) parts.push("放宽证书");
 
   const headersCount = editForm.value.customHeaders
     ? Object.keys(editForm.value.customHeaders).length
@@ -1013,44 +1008,21 @@ const networkSettingSummary = computed(() => {
                     </div>
                   </template>
 
-                  <el-form-item label="网络方案">
-                    <el-radio-group v-model="editForm.networkStrategy">
-                      <el-radio-button value="auto">自动选择</el-radio-button>
-                      <el-radio-button value="proxy">后端代理</el-radio-button>
-                      <el-radio-button value="native">原生请求</el-radio-button>
-                    </el-radio-group>
+                  <el-form-item label="网络代理">
+                    {{ proxyLabel }}
                     <div class="form-hint">
-                      <span v-if="editForm.networkStrategy === 'auto'">
-                        默认使用后端 Rust 代理。支持底层网络微调，可绕过
-                        CORS，并自动处理本地文件协议。
-                      </span>
-                      <span v-else-if="editForm.networkStrategy === 'proxy'">
-                        强制通过后端 Rust 代理。支持放宽证书校验、强制 HTTP/1.1
-                        等底层配置，可绕过 CORS。
-                      </span>
-                      <span v-else-if="editForm.networkStrategy === 'native'">
-                        强制使用前端原生请求。但不支持底层网络微调，且受限于浏览器安全策略。
-                      </span>
+                      在「设置 → 常用设置 →
+                      网络代理」中统一修改。本机回环地址始终直连。
                     </div>
                   </el-form-item>
 
-                  <el-form-item
-                    label="代理行为"
-                    v-if="editForm.networkStrategy !== 'native'"
-                  >
-                    <div style="display: flex; gap: 20px">
-                      <el-checkbox
-                        v-model="editForm.relaxIdCerts"
-                        label="放宽证书校验"
-                      />
-                      <el-checkbox
-                        v-model="editForm.http1Only"
-                        label="强制 HTTP/1.1"
-                      />
-                    </div>
+                  <el-form-item label="HTTPS 证书">
+                    <el-checkbox
+                      v-model="editForm.relaxIdCerts"
+                      label="放宽证书校验"
+                    />
                     <div class="form-hint">
-                      放宽证书校验允许自签名证书；强制 HTTP/1.1
-                      用于兼容特定服务，默认由客户端与服务器协商 HTTP 版本。
+                      仅在信任使用自签名证书的服务时开启。开启后将跳过证书验证。
                     </div>
                   </el-form-item>
 

@@ -207,6 +207,12 @@ watch(
   { immediate: true }
 );
 const editableCompartment = new Compartment();
+// 非编辑区仍需接收焦点，让 CodeMirror 维护选区并处理全选、复制。
+const editability = (readOnly: boolean) => [
+  EditorState.readOnly.of(readOnly),
+  EditorView.editable.of(!readOnly),
+  ...(readOnly ? [EditorView.contentAttributes.of({ tabindex: "0" })] : []),
+];
 
 let isComposing = false;
 let lastEmittedValue = props.modelValue;
@@ -511,7 +517,7 @@ const initCodeMirror = async () => {
         background: "var(--scrollbar-thumb-hover-color)",
       },
     }),
-    editableCompartment.of(EditorView.editable.of(!(props.readOnly ?? false))),
+    editableCompartment.of(editability(props.readOnly)),
     lineNumbersCompartment.of((props.lineNumbers ?? true) ? lineNumbers() : []),
     foldGutterCompartment.of(foldGutter()),
     highlightActiveLineGutter(),
@@ -677,9 +683,7 @@ watch(
     if (props.diff) return;
     if (props.editorType === "codemirror" && editorView.value) {
       editorView.value.dispatch({
-        effects: editableCompartment.reconfigure(
-          EditorView.editable.of(!(isReadOnly ?? false))
-        ),
+        effects: editableCompartment.reconfigure(editability(isReadOnly)),
       });
     }
     // Monaco 通过 computed options 自动响应
@@ -939,6 +943,7 @@ defineExpose({
 }
 
 :deep(.cm-content) {
+  user-select: text;
   padding: 12px;
   color: var(--text-color);
 }

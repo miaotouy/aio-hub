@@ -151,7 +151,7 @@ export function assembleSheet(text: string, plan: SheetPlan) {
       ? "只绘制逐格明确指定的画面文字，其余格无字。"
       : "所有格子均无字。",
     background === "transparent"
-      ? "背景完全透明。"
+      ? "输出带真实 Alpha 通道的透明图，贴纸外的空白区域完全透明，主体和描边保持不透明。不要画棋盘格、底板或投影。"
       : "统一平整的纯色背景 " + (color || "#72d6ae") + "，无渐变和投影。",
     "成品不画格线、编号、素材名或水印。",
   ]

@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  imageTransparency,
+  applyAlphaFormat,
+} from "@/shared/image-transparency";
 import type { SheetPlan } from "@/shared/sticker-sheet-plan";
 import { snapshot, assembleSheet } from "../utils/sheetPlan";
 import { getMessageText } from "../../../shared/chat/content";
@@ -950,6 +954,9 @@ export function useMediaGenerationManager() {
     const { sheetPlan, ...request } = options;
     const plan =
       type === "image" && sheetPlan ? snapshot(sheetPlan) : undefined;
+    const rules = plan ? getModelParamRules(model) : undefined;
+    const transparency = imageTransparency(rules);
+    if (plan && transparency === "native") plan.background = "transparent";
     const editablePrompt = options.prompt ?? "";
     const finalPrompt = plan
       ? assembleSheet(editablePrompt, plan)
@@ -959,17 +966,24 @@ export function useMediaGenerationManager() {
       ...options.params,
       prompt: finalPrompt,
     };
-    if (plan) {
-      const bg = getModelParamRules(model)?.background;
-      if (plan.background === "transparent") {
-        if (
-          !bg?.supported ||
-          !bg.options?.some((o) => o.value === "transparent")
-        )
-          throw Error("当前模型不支持透明背景，请改选纯色底");
-        params.background = "transparent";
-      } else if (params.background === "transparent") delete params.background;
-    }
+    if (plan?.background === "transparent") {
+      if (
+        !rules ||
+        transparency === "unknown" ||
+        transparency === "unsupported"
+      )
+        throw Error("当前模型不支持透明背景，请改选纯色底");
+      if (transparency === "parameter") params.background = "transparent";
+      else if (
+        transparency === "prompt" &&
+        rules.background?.supported &&
+        rules.background.options?.some((o) => o.value === "auto")
+      )
+        params.background = "auto";
+      else delete params.background;
+      applyAlphaFormat(params, rules);
+    } else if (plan && params.background === "transparent")
+      delete params.background;
 
     return {
       id: taskId,

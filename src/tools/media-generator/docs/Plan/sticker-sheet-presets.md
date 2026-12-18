@@ -125,8 +125,14 @@ interface SheetPlan {
 - 在隔离 Tauri 实例走查 1366×768 和 740×700。实测鼠标拖动、方向键换位、个人预设及重载恢复；本地样图写入资产库后，重载并从画廊打开仍有十六格。排除 2、5，交换 7、8，去底后直接新建「冬季限定」并导入 14 张，确认组内名称与顺序。窄窗改用临时浮动侧栏，避免遮住输入区。
 - 在 Electron 工作台用 `gpt-image-2.6-sunburst` 试作两张「日常万能」雪鸮。两次均请求 1024×1024，返回 1254×1254 PNG。16 个动作均按 4×4 顺序排列，可按实际像素等分。无字模式下仍出现问号和睡眠符号。
 - 纯色底：通过宫格预设提交，核对任务与资产中的正文、绘图提示词和逐格清单。按预设底色 `#72d6ae`、容差 24 去底，16 格主体完整，离切边最近 11 像素。
-- 透明底：当前渠道的模型规格可选「自动」和「不透明」。保留 `background=auto`，将同一清单组装成纯文本并要求输出带 Alpha 的透明 PNG。返回 RGBA，四角 Alpha 均为 0，约 31.2% 像素完全透明。直接等分后在深色背景检查，16 格白边完整。本次仅验证提示词路径，未调用 `background=transparent`。
+- 透明底：试作时该渠道的模型规格可选「自动」和「不透明」。保留 `background=auto`，将同一清单组装成纯文本并要求输出带 Alpha 的透明 PNG。返回 RGBA，四角 Alpha 均为 0，约 31.2% 像素完全透明。直接等分后在深色背景检查，16 格白边完整。本次仅验证提示词路径，未调用 `background=transparent`。
 - AI 规划与多图生成用模拟响应检查请求、合并和入库。真实 AI 规划和有字模式的文字质量待试作。
+
+#### 透明图能力依据
+
+- [OpenAI Images](https://developers.openai.com/api/reference/resources/images/methods/generate/) 与[图像生成参数参考](https://developers.openai.com/api/docs/guides/image-prompting/)：兼容旧版 GPT Image 1 的渠道、GPT Image 2（预览能力）、2.5 和 2.6 的 Sunburst / Flare 使用 `background=transparent`，格式选 PNG 或 WebP。兼容渠道可以在模型信息中单独选择「提示词请求透明 PNG」，沿用上面的雪鸮试作方式。
+- Ideogram 的 [3.0 透明生成](https://developer.ideogram.ai/v2/api-reference/images/generate/ideogram-3-transparent) 和 [4.0 透明生成](https://developer.ideogram.ai/v2/api-reference/images/generate/ideogram-4-transparent)走专用接口，仅对明确标为透明版的模型启用。 [4.5](https://developer.ideogram.ai/v2/api-reference/images/generate/ideogram-4-5) 和 [4.6](https://developer.ideogram.ai/v2/api-reference/images/generate/ideogram-4-6) 可以直接指定背景。
+- 透明输出与蒙版输入、抠图工具、PNG 文件格式分别判断。未核实的型号保留未知状态。程序读取方式见[媒体生成架构](../../ARCHITECTURE.md)。
 
 首轮范围止于上述 A–D。自动视觉识别、自动找切线、逐格重画、通用底版生成及新增 Agent 工具另行评估。角色多视角、服装、道具与技能图标可以复用清单，先不扩展分类。
 

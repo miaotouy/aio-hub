@@ -14,12 +14,13 @@ import {
   resizeSheet,
   snapshot,
 } from "../../utils/sheetPlan";
+import type { imageTransparency } from "@/shared/image-transparency";
 import type { SheetDraft } from "../../sheetPresets";
 import SheetPaste from "./SheetPaste.vue";
 const props = defineProps<{
   initial: SheetDraft;
   prompt: string;
-  transparent: boolean;
+  transparency: ReturnType<typeof imageTransparency>;
   size?: string;
   preview: boolean;
 }>();
@@ -29,6 +30,10 @@ const emit = defineEmits<{
 }>();
 const store = useMediaGenStore();
 const draft = ref<SheetDraft>(JSON.parse(JSON.stringify(props.initial)));
+if (props.transparency === "native") draft.value.background = "transparent";
+const transparent = computed(
+  () => props.transparency !== "unknown" && props.transparency !== "unsupported"
+);
 const current = ref(0),
   preview = ref(props.preview),
   saveTitle = ref(""),
@@ -164,8 +169,13 @@ function savePreset() {
             v-model="draft.background"
             active-value="transparent"
             inactive-value="solid"
-            active-text="透明底"
-            :disabled="!transparent && draft.background === 'solid'"
+            :active-text="
+              transparency === 'prompt' ? '透明底（提示词）' : '透明底'
+            "
+            :disabled="
+              transparency === 'native' ||
+              (!transparent && draft.background === 'solid')
+            "
           />
           <input
             v-if="draft.background === 'solid'"

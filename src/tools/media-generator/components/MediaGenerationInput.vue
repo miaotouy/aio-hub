@@ -28,6 +28,7 @@ import {
   nameIssues,
   snapshot,
 } from "../utils/sheetPlan";
+import { imageTransparency } from "@/shared/image-transparency";
 import { validAxis } from "@/shared/sticker-sheet-plan";
 import { ref, watch, computed, toRef, nextTick, unref } from "vue";
 import { provideInputPanel } from "@/composables/useInputPanel";
@@ -162,14 +163,13 @@ const editing = ref<SheetDraft>(),
   preview = ref(false),
   choice = ref(false);
 const imageMode = computed(() => store.currentConfig.activeType === "image");
-const sheet = computed(() => (imageMode.value ? store.sheetDraft : undefined));
-const transparent = computed(
-  () =>
-    !!paramRules.value?.background?.supported &&
-    !!paramRules.value.background.options?.some(
-      (o) => o.value === "transparent"
-    )
-);
+const transparency = computed(() => imageTransparency(paramRules.value));
+const sheet = computed(() => {
+  const draft = imageMode.value ? store.sheetDraft : undefined;
+  return draft && transparency.value === "native"
+    ? { ...draft, background: "transparent" as const }
+    : draft;
+});
 const conflict = computed(() =>
   gridConflict(prompt.value, sheet.value) ? readGrid(prompt.value) : undefined
 );
@@ -188,7 +188,10 @@ const issue = computed(() => {
   if (!d) return "";
   const issues = nameIssues(d.cells.map((c) => c.name));
   if (issues.size) return issues.size + " 格待填或名称异常";
-  if (d.background === "transparent" && !transparent.value)
+  if (
+    d.background === "transparent" &&
+    (transparency.value === "unknown" || transparency.value === "unsupported")
+  )
     return "当前模型请改用纯色底";
   return "";
 });
@@ -677,7 +680,7 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent, raw = false) => {
         :preview="preview"
         :prompt="prompt"
         :size="store.currentConfig.types.image.params.size"
-        :transparent="transparent"
+        :transparency="transparency"
         @close="editing = undefined"
         @apply="applySheet"
       />

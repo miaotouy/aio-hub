@@ -6,13 +6,14 @@ import { createPinia, setActivePinia } from "pinia";
 import { fetch as downloadMedia } from "@/platform/native/http";
 import { fetchDesktopLlm } from "@/platform/modules/llm-http";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
+import type { LlmProfile } from "@/types/llm-profiles";
 import type { MediaTask } from "../types";
 
 const { sendRequest, mockProfiles, importAssetFromBytes, desktop } = vi.hoisted(
   () => ({
     sendRequest: vi.fn(),
     importAssetFromBytes: vi.fn(),
-    mockProfiles: { value: [] },
+    mockProfiles: { value: [] as LlmProfile[] },
     desktop: { available: false },
   })
 );
@@ -32,14 +33,6 @@ vi.mock("@/composables/useAssetManager", () => ({
 }));
 vi.mock("@/composables/useLlmProfiles", () => ({
   useLlmProfiles: () => ({ profiles: mockProfiles }),
-}));
-vi.mock("../composables/useMediaGenParamRules", () => ({
-  useMediaGenParamRules: () => ({
-    getModelParamRules: vi.fn(() => ({})),
-    sanitizeParams: vi.fn((params: unknown) => params),
-    usesAspectRatioMode: vi.fn(() => false),
-    buildXaiSizeParams: vi.fn(() => ({})),
-  }),
 }));
 vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
   useUserProfileStore: () => ({ profile: ref(null) }),
@@ -364,6 +357,58 @@ describe("media generation queue", () => {
     }
   });
 
+  it("uses the selected channel's transparency mode without changing the saved format", () => {
+    const sheetPlan = draftOf(builtinSheets[0]);
+    sheetPlan.background = "transparent";
+    const options = {
+      prompt: "猫头鹰",
+      profileId: "profile",
+      modelId: "model",
+      background: "opaque",
+      outputFormat: "jpeg",
+      sheetPlan,
+    };
+    const manager = useMediaGenerationManager();
+    const build = (
+      transparency: "parameter" | "prompt" | "native" | "unsupported"
+    ) => {
+      mockProfiles.value = [
+        {
+          id: "profile",
+          models: [
+            {
+              id: "model",
+              mediaGenParams: {
+                transparency,
+                background: {
+                  supported: true,
+                  options: [{ label: "自动", value: "auto" }],
+                },
+                outputFormat: { supported: true },
+              },
+            },
+          ],
+        },
+      ] as typeof mockProfiles.value;
+      return manager.buildTask(options, "image").input;
+    };
+    try {
+      expect(build("parameter").params).toMatchObject({
+        background: "transparent",
+        outputFormat: "png",
+      });
+      expect(build("prompt").params).toMatchObject({
+        background: "auto",
+        outputFormat: "png",
+      });
+      expect(build("native").params.background).toBeUndefined();
+      expect(() => build("unsupported")).toThrow(/纯色底/);
+      expect(options.outputFormat).toBe("jpeg");
+    } finally {
+      mockProfiles.value = [];
+    }
+  });
+
   it("sends a single assembled prompt and keeps an independent sheet record with each image", async () => {
     const manager = useMediaGenerationManager(),
       sheetPlan = draftOf(builtinSheets[0]);
@@ -375,11 +420,9 @@ describe("media generation queue", () => {
     );
     sheetPlan.cells[0].name = "改名";
     useMediaTaskManager().addTask(task);
-    sendRequest
-      .mockReset()
-      .mockResolvedValue({
-        images: [{ b64_json: "AQID" }, { b64_json: "BAUG" }],
-      });
+    sendRequest.mockReset().mockResolvedValue({
+      images: [{ b64_json: "AQID" }, { b64_json: "BAUG" }],
+    });
     saveGeneration.mockClear();
     importAssetFromBytes
       .mockReset()

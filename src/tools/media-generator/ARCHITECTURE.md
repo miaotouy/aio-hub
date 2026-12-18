@@ -175,6 +175,18 @@ sequenceDiagram
 - 校验参数值是否在有效范围内（如 `n` 在 1~10 之间）
 - 对 xAI/Gemini 等特殊模型进行参数适配（如 `aspect_ratio` + `resolution` 替代 `size`）
 
+**透明图输出**：模型编辑和元数据规则共用「高级与输出参数 → 透明图输出」。创建、导入或显式应用预设时写入 `mediaGenParams.transparency`。已有渠道可以单独修改。工作台和 Agent 通过 `shared/image-transparency.ts` 读取模型快照；`list_models` 与 `get_model_parameters` 在图片模型上返回 `transparency`。
+
+| 值 | 使用方式 |
+| --- | --- |
+| `parameter` | 发送 `background=transparent`；可选输出格式时使用 PNG 或 WebP。 |
+| `prompt` | 在提示词中明确要求 Alpha 通道。宫格自动加入透明要求，并在支持时选 `background=auto`。 |
+| `native` | 透明专用模型。宫格固定透明，省略背景参数。 |
+| `unsupported` | 明确禁用透明输出，或仅能输出 JPEG 等缺少 Alpha 通道的格式。 |
+| `unknown` | 缺少能力信息，宫格使用纯色底。仅作为查询结果。 |
+
+旧快照若已启用 `background` 且选项含 `transparent`，按 `parameter` 处理。显式标注优先，兼容渠道可改用 `prompt`。模型选择和回退仍由渠道管理。型号依据和出图样例见[宫格试作记录](./docs/Plan/sticker-sheet-presets.md#透明图能力依据)。
+
 #### 2.2.3. 上下文规则 (Context Rules)
 
 `applyContextRules` 决定哪些历史消息作为多轮上下文的输入：

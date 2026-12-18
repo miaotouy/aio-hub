@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { imageBackgroundRule } from "@/shared/image-transparency";
 import { computed, watch } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
@@ -261,11 +262,11 @@ export function useMediaGenParameterState() {
       paramRules.value?.seed?.supported !== false
   );
 
-  const supportsTransparency = computed(
-    () => paramRules.value?.background?.supported !== false
-  );
   const backgroundOptions = computed(
-    () => paramRules.value?.background?.options || []
+    () => imageBackgroundRule(paramRules.value)?.options ?? []
+  );
+  const supportsTransparency = computed(
+    () => backgroundOptions.value.length > 0
   );
 
   const supportsInputFidelity = computed(

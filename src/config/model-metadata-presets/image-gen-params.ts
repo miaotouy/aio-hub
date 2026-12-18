@@ -59,6 +59,7 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
           seed: { supported: false },
           steps: { supported: false },
           guidanceScale: { supported: false },
+          transparency: "unsupported",
           background: { supported: false },
           inputFidelity: { supported: false },
           batchSize: { supported: false }, // DALL-E 3 不支持 n>1
@@ -98,6 +99,7 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
             ],
             default: "auto",
           },
+          transparency: "parameter",
           background: {
             supported: true,
             options: [
@@ -221,8 +223,31 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
       },
       priority: 16, // 高于 gpt-image-1，确保 gpt-image-2 优先匹配
       enabled: true,
-      description:
-        "GPT Image 2 生成参数规则（background 仅支持 opaque/auto，不含 transparent）",
+      description: "GPT Image 2 系列通用生成参数",
+    },
+    // https://developers.openai.com/api/reference/resources/images/methods/generate
+    {
+      id: "media-transparency-gpt-image-2",
+      matchType: "modelPrefix",
+      useRegex: true,
+      matchValue:
+        "(?:^|/)gpt-image-2(?:[.-][56]-(?:sunburst|flare))?(?:-\\d{4}-\\d{2}-\\d{2})?$",
+      properties: {
+        mediaGenParams: {
+          transparency: "parameter",
+          background: {
+            supported: true,
+            options: [
+              { label: "不透明", value: "opaque" },
+              { label: "自动", value: "auto" },
+              { label: "透明 (PNG/WebP)", value: "transparent" },
+            ],
+          },
+        },
+      },
+      priority: 17,
+      enabled: true,
+      description: "GPT Image 2 / 2.5 / 2.6 透明背景参数",
     },
 
     // === Agnes Image ===
@@ -373,19 +398,54 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
           guidanceScale: { supported: false },
           quality: { supported: false },
           style: { supported: false },
-          background: {
-            supported: true,
-            options: [
-              { label: "不透明", value: "opaque" },
-              { label: "透明", value: "transparent" },
-            ],
-          },
+          background: { supported: false },
           batchSize: { supported: true, min: 1, max: 8, default: 1 },
         },
       },
       priority: 15,
       enabled: true,
       description: "Ideogram 3/4 参数规则",
+    },
+    {
+      id: "media-transparency-ideogram",
+      matchType: "modelPrefix",
+      useRegex: true,
+      matchValue:
+        "(?:^|/)ideogram[-/]v?[34](?:\\.0)?[-/](?:generate-)?transparent$",
+      properties: {
+        capabilities: { imageGeneration: true },
+        mediaGenParams: {
+          transparency: "native",
+          background: { supported: false },
+        },
+      },
+      priority: 17,
+      enabled: true,
+      description: "Ideogram 3/4 透明专用模型",
+    },
+
+    {
+      id: "media-transparency-ideogram-background",
+      matchType: "modelPrefix",
+      useRegex: true,
+      matchValue: "(?:^|/)ideogram[-/]v?4[.-][56]$",
+      properties: {
+        capabilities: { imageGeneration: true },
+        mediaGenParams: {
+          transparency: "parameter",
+          background: {
+            supported: true,
+            options: [
+              { label: "不透明", value: "opaque" },
+              { label: "透明", value: "transparent" },
+              { label: "自动", value: "auto" },
+            ],
+          },
+        },
+      },
+      priority: 17,
+      enabled: true,
+      description: "Ideogram 4.5 / 4.6 透明背景参数",
     },
 
     // === Recraft V3 / V4 ===

@@ -410,6 +410,25 @@ describe("model-metadata presets", () => {
       "720p"
     );
   });
+  it.each([
+    ["gpt-image-1.5", "parameter"],
+    ["gpt-image-2-2026-04-21", "parameter"],
+    ["openai/gpt-image-2.5-flare-2026-09-08", "parameter"],
+    ["gpt-image-2.6-sunburst", "parameter"],
+    ["gpt-image-2-hq", undefined],
+    ["ideogram-4", undefined],
+    ["ideogram-3-transparent", "native"],
+    ["ideogram-4-6", "parameter"],
+    ["ideogram/v4.5", "parameter"],
+    ["dall-e-3", "unsupported"],
+  ] as const)("resolves transparent image output for %s", (id, expected) => {
+    const rules = getMatchedModelProperties(
+      DEFAULT_METADATA_RULES,
+      id
+    )?.mediaGenParams;
+    expect(rules?.transparency).toBe(expected);
+  });
+
   it("marks image generation parameter presets as image generation models", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "dall-e-3")

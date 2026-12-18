@@ -227,6 +227,40 @@ describe("Agent media model selection", () => {
     ).rejects.toThrow(/inputs.reference_images/);
     expect(generate).toHaveBeenCalledTimes(3);
   });
+  it("honors a channel's prompt-only override over older transparent parameter choices", async () => {
+    const { invoke } = await fixture("relay:image", [
+      {
+        id: "relay",
+        name: "Relay",
+        type: "openai",
+        enabled: true,
+        models: [
+          {
+            id: "image",
+            capabilities: { imageGeneration: true },
+            mediaGenParams: {
+              transparency: "prompt",
+              background: {
+                supported: true,
+                options: [
+                  { label: "自动", value: "auto" },
+                  { label: "透明", value: "transparent" },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    ] as LlmProfile[]);
+    expect(
+      await invoke("get_model_parameters", { kind: "image" })
+    ).toMatchObject({
+      transparency: "prompt",
+      parameters: expect.arrayContaining([
+        expect.objectContaining({ name: "background", choices: ["auto"] }),
+      ]),
+    });
+  });
   it("passes transparent output and a current-chat edit mask to the media request", async () => {
     const { invoke, generate, context } = await fixture("first:image:model");
     Object.assign(context, {
@@ -287,7 +321,11 @@ describe("Agent media model selection", () => {
     ]);
     expect(await invoke("list_models")).toMatchObject({
       models: [
-        { model: "first:image:model", isDefault: true },
+        {
+          model: "first:image:model",
+          isDefault: true,
+          transparency: "parameter",
+        },
         { model: "second:image:model", isDefault: false },
       ],
     });

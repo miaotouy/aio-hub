@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  imageBackgroundRule,
+  applyAlphaFormat,
+} from "../../../shared/image-transparency";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import type { MediaGenParamRules } from "@/types/model-metadata";
 
@@ -211,22 +215,15 @@ export function useMediaGenParamRules() {
       clean.cfgScale = rules.guidanceScale.default;
     }
 
-    // background
-    if (rules.background !== undefined) {
-      if (!rules.background.supported) {
-        delete clean.background;
-      } else if (rules.background.options) {
-        const validValues = rules.background.options.map((o) => o.value);
-        if (fillDefaults && rules.background.options[0]) {
-          clean.background = rules.background.options[0].value;
-        } else if (
-          clean.background &&
-          !validValues.includes(clean.background)
-        ) {
-          // 用户选了不支持的值（如 transparent），重置为第一个有效选项
-          clean.background = validValues[0];
-        }
-      }
+    const background = imageBackgroundRule(rules);
+    if (background?.supported === false) delete clean.background;
+    else if (background?.options?.length) {
+      const values = background.options.map((o) => o.value);
+      if (
+        fillDefaults ||
+        (clean.background && !values.includes(clean.background))
+      )
+        clean.background = values[0];
     }
 
     // inputFidelity
@@ -259,6 +256,9 @@ export function useMediaGenParamRules() {
       clean.output_compression = rules.outputCompression.default;
       clean.outputCompression = rules.outputCompression.default;
     }
+
+    if (clean.background === "transparent" || rules.transparency === "native")
+      applyAlphaFormat(clean, rules);
 
     // batchSize / n
     if (rules.batchSize?.supported === false) {

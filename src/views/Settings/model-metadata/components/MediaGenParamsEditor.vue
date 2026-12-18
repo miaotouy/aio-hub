@@ -269,6 +269,18 @@
             </div>
           </template>
 
+          <el-form-item v-if="group.key === 'advanced'" label="透明图输出">
+            <el-select
+              v-model="localParams.transparency"
+              clearable
+              placeholder="跟随背景选项"
+            >
+              <el-option label="背景参数" value="parameter" />
+              <el-option label="提示词请求透明 PNG" value="prompt" />
+              <el-option label="透明专用模型" value="native" />
+              <el-option label="不支持" value="unsupported" />
+            </el-select>
+          </el-form-item>
           <div class="param-support-grid">
             <div
               v-for="param in group.params"
@@ -695,6 +707,7 @@ function ensureEditorShape(params: MediaGenParamRules) {
 function cleanMediaGenParams(params: MediaGenParamRules): MediaGenParamRules {
   const cleaned = JSON.parse(JSON.stringify(params)) as MediaGenParamRules;
 
+  if (!cleaned.transparency) delete cleaned.transparency;
   if (cleaned.size) {
     if (!cleaned.size.presets?.length) delete cleaned.size.presets;
     if (cleaned.size.constraints) {

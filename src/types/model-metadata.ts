@@ -230,6 +230,9 @@ export interface MediaGenParamRules {
 
   // ========== 背景透明度 ==========
 
+  /** 透明图输出方式：背景参数、提示词、透明专用模型或明确不支持。旧配置按背景选项推断。 */
+  transparency?: "parameter" | "prompt" | "native" | "unsupported";
+
   background?: {
     supported: boolean;
     /** 支持 transparent 时才包含该选项 */

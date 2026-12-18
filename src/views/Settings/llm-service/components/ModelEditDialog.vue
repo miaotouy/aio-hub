@@ -896,7 +896,7 @@ const customParametersJsonString = computed({
                 <MediaGenParamsEditor v-model="modelEditForm.mediaGenParams" />
               </div>
               <div class="form-hint">
-                此规则只影响媒体生成工具的参数面板与请求清洁。留空时使用全局模型元数据规则。
+                媒体生成按此模型的规则显示参数和处理请求。可在高级与输出参数中设置透明图输出方式。
               </div>
             </el-form-item>
           </template>

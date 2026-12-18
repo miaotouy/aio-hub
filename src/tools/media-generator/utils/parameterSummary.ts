@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { imageBackgroundRule } from "@/shared/image-transparency";
 import type { MediaTaskType } from "../types";
 import type { MediaGenParamRules } from "@/types/model-metadata";
 
@@ -80,7 +81,7 @@ export function summarizeMediaParameters(input: ParameterSummaryInput) {
       changed(
         "background",
         "背景",
-        r?.background?.supported !== false,
+        imageBackgroundRule(r)?.supported !== false,
         "opaque"
       );
       changed(

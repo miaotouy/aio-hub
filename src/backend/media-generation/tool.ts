@@ -13,6 +13,10 @@ import {
 import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
 import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import {
+  imageBackgroundRule,
+  imageTransparency,
+} from "../../shared/image-transparency";
 import type { AgentImageReader } from "../agents/image-access";
 import {
   imageReferenceCapabilities,
@@ -483,6 +487,9 @@ function buildMethods(
         profileName: entry.profile.name,
         modelId: entry.model.id,
         modelName: entry.model.name || entry.model.id,
+        ...(kind === "image"
+          ? { transparency: imageTransparency(entry.model.mediaGenParams) }
+          : {}),
       },
     }));
   });
@@ -939,7 +946,7 @@ function generationParameters(
   if (kind === "image") {
     option("quality", "质量", rules?.quality);
     option("style", "风格", rules?.style);
-    option("background", "背景透明度", rules?.background);
+    option("background", "背景透明度", imageBackgroundRule(rules));
     option("input_fidelity", "输入保真度", rules?.inputFidelity);
     option("output_format", "输出格式", rules?.outputFormat);
     option("moderation", "内容审核强度", rules?.moderation);

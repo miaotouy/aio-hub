@@ -122,11 +122,11 @@ const handleSave = () => {
       <el-form-item label="ID" required>
         <el-input
           v-model="form.id"
-          placeholder="分组唯一标识 (英文)"
+          placeholder="分组唯一标识"
           :disabled="!!group"
         />
         <div class="form-tip" v-if="!group">
-          创建后 ID 不可修改，只能包含字母、数字、下划线和连字符
+          创建后 ID 固定，可用中英文、数字、下划线和短横线
         </div>
       </el-form-item>
       <el-form-item label="名称" required>

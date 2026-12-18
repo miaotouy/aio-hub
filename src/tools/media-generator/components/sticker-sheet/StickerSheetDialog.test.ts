@@ -1,4 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+import { builtinSheets } from "../../sheetPresets";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { computed, nextTick, reactive, ref } from "vue";
@@ -106,11 +107,14 @@ beforeEach(() => {
   );
 });
 
-function open(managedProfile?: (typeof users)[number]) {
+function open(
+  managedProfile?: (typeof users)[number],
+  sheetPlan?: (typeof builtinSheets)[number]
+) {
   const source = document.createElement("canvas");
-  source.width = source.height = 1;
+  source.width = source.height = sheetPlan ? 400 : 1;
   const wrapper = mount(StickerSheetDialog, {
-    props: { source, managedProfile },
+    props: { source, managedProfile, sheetPlan },
     global: {
       components: { ElButton, ElRadioGroup, ElRadio, ElSelect },
       stubs: {
@@ -198,7 +202,9 @@ it("handles late defaults without overriding manual selection, then blocks delet
     users.push(...initialUsers);
     return true;
   });
-  const { choose, switchTo, select, submit, save } = open();
+  const { choose, switchTo, select, submit, save, wrapper } = open();
+  expect(loadAgents).not.toHaveBeenCalled();
+  expect(loadProfiles).not.toHaveBeenCalled();
   await switchTo("profile");
   await choose("q");
   roles.push(...initialRoles);
@@ -214,10 +220,19 @@ it("handles late defaults without overriding manual selection, then blocks delet
   roles[0].assetGroups = [];
   await nextTick();
   expect(submit.element.disabled).toBe(true);
-  await choose("新分组", 1);
+  const create = async () =>
+    wrapper
+      .findAll("button")
+      .find((b) => b.text() === "新建分组")!
+      .trigger("click");
+  await create();
+  await wrapper.get(".new-group").setValue("新分组");
   await choose("b");
   expect(select(1).props("modelValue")).toBe("default");
-  await choose("开心", 1);
+  await create();
+  await wrapper.get(".new-group").setValue("all");
+  expect(submit.element.disabled).toBe(true);
+  await wrapper.get(".new-group").setValue("开心");
   await save();
   expect(roles[1].assetGroups).toContainEqual({
     id: "开心",
@@ -268,4 +283,50 @@ it("does not recreate a selected group removed while the image is being encoded"
   expect(restore).not.toHaveBeenCalled();
   expect(wrapper.emitted("close")).toBeUndefined();
   expect(submit.element.disabled).toBe(true);
+});
+
+it("keeps original positions after exclusions and swaps, and resumes a partially saved batch", async () => {
+  const { wrapper, switchTo, save } = open(undefined, builtinSheets[0]);
+  const zones = wrapper.findAll(".zone");
+  expect(zones).toHaveLength(16);
+  await zones[1].trigger("click");
+  await zones[4].trigger("click");
+  await zones[6].trigger("pointerenter");
+  await wrapper
+    .findAll("button")
+    .find((b) => b.text() === "交换名称")!
+    .trigger("click");
+  await zones[7].trigger("click");
+  await switchTo("public");
+  addMaterial
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(Error("full"));
+  await save();
+  expect(wrapper.emitted("close")).toBeUndefined();
+  await save();
+  expect(addMaterial.mock.calls.map((c) => c[1])).toEqual([
+    "探头.png",
+    "点赞.png",
+    "点赞.png",
+    "比心.png",
+    "疑问.png",
+    "嫌弃.png",
+    "无语.png",
+    ...builtinSheets[0].cells.slice(8).map((c) => c.name + ".png"),
+  ]);
+  expect(builtinSheets[0].cells[6].name).toBe("无语");
+  expect(wrapper.emitted("close")).toHaveLength(1);
+});
+it("skips excluded cells on Enter and leaves IME composition in place", async () => {
+  const { wrapper } = open(undefined, builtinSheets[0]);
+  const zones = wrapper.findAll(".zone");
+  await zones[1].trigger("click");
+  await zones[0].trigger("pointerenter");
+  const input = wrapper.get<HTMLInputElement>(".name");
+  await input.trigger("keydown", { key: "Enter", isComposing: true });
+  expect(input.element.value).toBe("探头");
+  await input.trigger("keydown", { key: "Enter" });
+  expect(input.element.value).toBe("点赞");
+  await input.trigger("keydown", { key: "Enter", shiftKey: true });
+  expect(input.element.value).toBe("探头");
 });

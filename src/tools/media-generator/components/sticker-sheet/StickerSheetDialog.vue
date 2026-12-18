@@ -1,12 +1,18 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { nextTick } from "vue";
+import type { SheetOptions } from "@/composables/useStickerSheet";
+import { isSheetPlan, type SheetPlan } from "@/shared/sticker-sheet-plan";
+import { nameIssues, coordinate } from "../../utils/sheetPlan";
+import { builtinSheets, type SheetPreset } from "../../sheetPresets";
+import SheetPaste from "./SheetPaste.vue";
 import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
 import { Pipette } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { showOpenDirectory } from "@/platform/modules/dialog";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
-import type { SheetProfile } from "@/composables/useStickerSheet";
+
 import Avatar from "@/components/common/Avatar.vue";
 import { locations, useSheetDestination } from "./useSheetDestination";
 import {
@@ -16,14 +22,15 @@ import {
 } from "@/shared/sticker-sheet";
 import {
   savePieces,
-  validName,
+  type SaveProgress,
   type SheetPiece,
   type SheetTarget,
 } from "./stickerSheet";
-const props = defineProps<{
-  source: HTMLCanvasElement;
-  managedProfile?: SheetProfile;
-}>();
+const props = defineProps<
+  SheetOptions & {
+    source: HTMLCanvasElement;
+  }
+>();
 const emit = defineEmits<{ close: [] }>();
 const errors = createModuleErrorHandler("StickerSheet");
 const {
@@ -37,15 +44,23 @@ const {
   group,
   groups,
   selectGroup,
+  createGroup,
+  newGroup,
   pending,
   loadFailed,
   load,
   problem,
   destination,
-} = useSheetDestination(props.managedProfile);
+} = useSheetDestination(props.managedProfile, props.origin);
 const { width, height } = props.source;
-const cols = ref(Math.min(3, width)),
-  rows = ref(Math.min(3, height));
+const plan =
+  isSheetPlan(props.sheetPlan) &&
+  props.sheetPlan.rows <= height &&
+  props.sheetPlan.cols <= width
+    ? props.sheetPlan
+    : undefined;
+const cols = ref(plan?.cols ?? Math.min(3, width)),
+  rows = ref(plan?.rows ?? Math.min(3, height));
 const xs = ref<number[]>([]),
   ys = ref<number[]>([]);
 const cells = computed(() => sheetRects(xs.value, ys.value));
@@ -57,7 +72,7 @@ const edits = ref<
 >({});
 const piecesByCell = computed(() =>
   cells.value.map((_, i) => {
-    const key = Math.floor(i / cols.value) + ":" + (i % cols.value);
+    const key = coordinate(i, cols.value);
     return {
       key,
       ...edits.value[key],
@@ -87,16 +102,99 @@ function toggleBackground(key: string) {
     };
 }
 const clear = ref(false),
-  color = ref("#ffffff"),
+  color = ref(plan?.color ?? "#ffffff"),
   tolerance = ref(24),
   busy = ref(false),
-  failure = ref("");
+  failure = ref(props.sheetPlan && !plan ? "原图尺寸不足，请手动选择行列" : "");
+const current = ref(0),
+  swapping = ref(false),
+  refining = ref(false),
+  nameInput = ref<HTMLInputElement>();
+const cell = computed(() => piecesByCell.value[current.value]);
+const issues = computed(() =>
+  nameIssues(piecesByCell.value.map((c) => (c.selected ? c.name : undefined)))
+);
+const presets = ref<SheetPreset[]>(builtinSheets);
+async function showPresets() {
+  const { useMediaStorage } = await import("../../composables/useMediaStorage");
+  const settings = await useMediaStorage().loadSettings();
+  presets.value = [...builtinSheets, ...(settings.sheetPresets ?? [])];
+}
+function applyNames(p: SheetPlan) {
+  if (!isSheetPlan(p) || p.rows > height || p.cols > width) return;
+  rows.value = p.rows;
+  cols.value = p.cols;
+  p.cells.forEach(
+    (c, i) => (edit(coordinate(i, p.cols)).name = c.name.trim() || undefined)
+  );
+  current.value = 0;
+}
+if (plan) applyNames(plan);
+function applyPreset(e: Event) {
+  const select = e.target as HTMLSelectElement;
+  const preset = presets.value.find((p) => p.id === select.value);
+  if (preset) applyNames(preset);
+  select.value = "";
+}
+function paste(entries: { index: number; name: string }[]) {
+  for (const { index, name } of entries)
+    edit(piecesByCell.value[index].key).name = name;
+}
+function refine(i: number) {
+  if (swapping.value) {
+    choose(i);
+    return;
+  }
+  current.value = i;
+  nameInput.value?.focus();
+  nameInput.value?.select();
+}
+function choose(i: number) {
+  const next = piecesByCell.value[i];
+  if (swapping.value) {
+    const old = cell.value;
+    edit(old.key).name = next.name;
+    edit(next.key).name = old.name;
+    swapping.value = false;
+  } else edit(next.key).selected = !next.selected;
+  current.value = i;
+  refining.value = false;
+}
+function step(direction: number) {
+  const pieces = piecesByCell.value;
+  for (let n = 1; n <= pieces.length; n++) {
+    const i = (current.value + direction * n + pieces.length) % pieces.length;
+    if (pieces[i].selected) {
+      current.value = i;
+      void nextTick(() => {
+        nameInput.value?.focus();
+        nameInput.value?.select();
+      });
+      return;
+    }
+  }
+}
+function enter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  step(e.shiftKey ? -1 : 1);
+}
+watch(
+  [rows, cols],
+  () => {
+    current.value = 0;
+    swapping.value = false;
+    refining.value = false;
+  },
+  { flush: "sync" }
+);
+const progressByTarget = new Map<string, SaveProgress>();
 watch([target, ownerId, group], () => {
   failure.value = "";
 });
 const image = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
-  gallery = ref<HTMLElement>();
+  preview = ref<HTMLCanvasElement>();
 const count = computed(
   () => piecesByCell.value.filter((cell) => cell.selected).length
 );
@@ -181,25 +279,17 @@ function crop(index: number) {
 }
 let timer: ReturnType<typeof setTimeout>;
 function render() {
-  const previews = gallery.value?.querySelectorAll("canvas");
-  previews?.forEach((canvas, index) => {
-    const result = crop(index);
-    const ratio = Math.min(1, 320 / Math.max(result.width, result.height));
-    canvas.width = Math.max(1, Math.round(result.width * ratio));
-    canvas.height = Math.max(1, Math.round(result.height * ratio));
-    canvas
-      .getContext("2d")!
-      .drawImage(result, 0, 0, canvas.width, canvas.height);
-  });
+  const canvas = preview.value;
+  if (!canvas || !cell.value) return;
+  const result = crop(current.value);
+  const ratio = Math.min(1, 720 / Math.max(result.width, result.height));
+  canvas.width = Math.max(1, Math.round(result.width * ratio));
+  canvas.height = Math.max(1, Math.round(result.height * ratio));
+  canvas.getContext("2d")!.drawImage(result, 0, 0, canvas.width, canvas.height);
 }
+watch(current, render, { flush: "post" });
 watch(
-  [
-    cells,
-    clear,
-    color,
-    tolerance,
-    () => Object.values(edits.value).map((cell) => cell.background),
-  ],
+  [cells, clear, color, tolerance, () => cell.value?.background],
   () => {
     clearTimeout(timer);
     timer = setTimeout(render, 130);
@@ -215,17 +305,21 @@ async function save() {
   const batch = destination.value;
   if (busy.value || !count.value || !batch) return;
   const picks = piecesByCell.value
-    .map(({ name, selected }, i) => ({ name: name.trim(), i, selected }))
+    .map(({ name, selected, key }, i) => ({
+      name: name.trim(),
+      i,
+      selected,
+      key,
+    }))
     .filter((p) => p.selected);
   failure.value = "";
-  if (
-    picks.some((p) => !validName(p.name)) ||
-    new Set(picks.map((p) => p.name.toLowerCase())).size !== picks.length
-  ) {
-    failure.value =
-      "请用文字、数字、下划线或短横线命名，名称需唯一且最多 80 字。";
+  const first = issues.value.keys().next().value;
+  if (first !== undefined) {
+    current.value = first;
+    nameInput.value?.focus();
     return;
   }
+  let progress: SaveProgress | undefined;
   stop();
   busy.value = true;
   try {
@@ -235,21 +329,36 @@ async function save() {
       if (!directory) return;
       output = { kind: "export", directory };
     } else output = batch;
+    const targetKey = JSON.stringify([output, rows.value, cols.value]);
+    progress = progressByTarget.get(targetKey) ?? {
+      completed: new Set<string>(),
+    };
+    progressByTarget.set(targetKey, progress);
     const pieces: SheetPiece[] = [];
-    for (const { name, i } of picks) {
+    for (const { name, i, key } of picks) {
+      if (progress.completed.has(key)) continue;
       const blob = await new Promise<Blob | null>((resolve) =>
         crop(i).toBlob(resolve, "image/png")
       );
       if (!blob) throw Error("无法编码图片：" + name);
-      pieces.push({ name, bytes: await blob.arrayBuffer() });
+      pieces.push({ key, name, bytes: await blob.arrayBuffer() });
     }
-    const message = await savePieces(pieces, output);
+    const message = await savePieces(pieces, output, progress);
     customMessage.success(message);
     busy.value = false;
     emit("close");
   } catch (error) {
     failure.value =
       error instanceof Error ? error.message : "保存失败，请检查目标位置";
+    if (progress) {
+      const done = picks.filter((p) => progress?.completed.has(p.key)).length;
+      failure.value +=
+        " · 已完成 " +
+        done +
+        " / " +
+        picks.length +
+        " 张，在同一位置重试将继续保存剩余图片";
+    }
     errors.handle(error, { showToUser: false });
   } finally {
     busy.value = false;
@@ -322,6 +431,34 @@ async function save() {
               @lostpointercapture="stop"
             >
               <canvas ref="image" :width="width" :height="height" />
+              <button
+                v-for="(box, i) in cells"
+                :key="piecesByCell[i].key"
+                class="zone"
+                :class="{
+                  current: i === current,
+                  excluded: !piecesByCell[i].selected,
+                  invalid: issues.has(i),
+                }"
+                :aria-label="'第' + (i + 1) + '格 ' + piecesByCell[i].name"
+                :aria-pressed="piecesByCell[i].selected"
+                :style="{
+                  left: (100 * box.x) / width + '%',
+                  top: (100 * box.y) / height + '%',
+                  width: (100 * box.width) / width + '%',
+                  height: (100 * box.height) / height + '%',
+                }"
+                @pointerenter="
+                  !dragging && !swapping && !refining && (current = i)
+                "
+                @focus="!swapping && (current = i)"
+                @click="choose(i)"
+              >
+                <span @click.stop="refine(i)" title="点击名称精修"
+                  >{{ piecesByCell[i].selected ? i + 1 : "×" }}
+                  {{ piecesByCell[i].name }}</span
+                >
+              </button>
               <div
                 v-for="(x, i) in xs.slice(1, -1)"
                 :key="'x' + i"
@@ -352,82 +489,133 @@ async function save() {
                 count === cells.length ? "清空选择" : "全选"
               }}</el-button>
             </div>
-            <div class="gallery" ref="gallery">
-              <div
-                v-for="(cell, i) in piecesByCell"
-                :key="cell.key"
-                class="piece"
-                :class="{ selected: cell.selected }"
+            <div class="piece-header">
+              <select
+                class="preset"
+                aria-label="套用预设命名"
+                @focus="showPresets"
+                @change="applyPreset"
               >
-                <label class="checker"
-                  ><canvas /><input
-                    :checked="cell.selected"
-                    @change="edit(cell.key).selected = !cell.selected"
-                    type="checkbox"
-                    :aria-label="'选取第' + (i + 1) + '格'"
-                /></label>
-                <el-popover
-                  trigger="click"
-                  placement="top"
-                  :width="212"
-                  :disabled="busy"
+                <option value="">套用预设命名</option>
+                <option
+                  v-for="p in presets"
+                  :key="p.id"
+                  :value="p.id"
+                  :disabled="p.rows > height || p.cols > width"
                 >
-                  <template #reference
-                    ><button
-                      type="button"
-                      class="adjust-bg"
-                      :class="{ custom: cell.background }"
-                      :aria-label="'第' + (i + 1) + '格去底'"
-                      title="单格去底"
-                    >
-                      <Pipette :size="14" /></button
-                  ></template>
-                  <div class="cell-background">
-                    <el-switch
-                      :model-value="!!cell.background"
-                      active-text="单独设置本格"
-                      @change="toggleBackground(cell.key)"
-                    />
-                    <template v-if="cell.background">
-                      <el-switch
-                        v-model="cell.background.clear"
-                        active-text="去除边缘底色"
-                      />
-                      <template v-if="cell.background.clear"
-                        ><label
-                          >底色
-                          <input type="color" v-model="cell.background.color"
-                        /></label>
-                        <label
-                          >容差
-                          <el-input-number
-                            v-model="cell.background.tolerance"
-                            :min="0"
-                            :max="255"
-                            :precision="0"
-                            size="small" /></label
-                      ></template>
-                    </template>
-                  </div>
-                </el-popover>
-                <input
-                  class="name"
-                  :value="cell.name"
-                  @input="
-                    edit(cell.key).name = (
-                      $event.target as HTMLInputElement
-                    ).value
-                  "
-                  @blur="!cell.name.trim() && (edit(cell.key).name = undefined)"
-                  :aria-label="'第' + (i + 1) + '格名称'"
-                  maxlength="80"
-                />
-              </div>
+                  {{ p.title }} {{ p.rows }}×{{ p.cols }}
+                </option>
+              </select>
+              <SheetPaste
+                :current="current"
+                :names="piecesByCell.map((c) => edits[c.key]?.name)"
+                :selected="piecesByCell.map((c) => c.selected)"
+                @paste="paste"
+              /><el-button
+                link
+                @click="
+                  piecesByCell.forEach((c) => (edit(c.key).name = undefined))
+                "
+                >自动编号</el-button
+              >
             </div>
+            <div class="piece-header">
+              <strong
+                >第 {{ Math.floor(current / cols) + 1 }} 行 · 第
+                {{ (current % cols) + 1 }} 列</strong
+              ><el-button link type="primary" @click="swapping = !swapping">{{
+                swapping ? "点击另一格交换 · 取消" : "交换名称"
+              }}</el-button>
+            </div>
+            <div class="piece" :class="{ selected: cell.selected }">
+              <label class="checker"
+                ><canvas ref="preview" /><input
+                  :checked="cell.selected"
+                  @change="edit(cell.key).selected = !cell.selected"
+                  type="checkbox"
+                  :aria-label="'选取第' + (current + 1) + '格'"
+              /></label>
+              <el-popover
+                trigger="click"
+                @show="refining = true"
+                @hide="refining = false"
+                placement="top"
+                :width="212"
+                :disabled="busy"
+              >
+                <template #reference
+                  ><button
+                    type="button"
+                    class="adjust-bg"
+                    :class="{ custom: cell.background }"
+                    :aria-label="'第' + (current + 1) + '格去底'"
+                    title="单格去底"
+                  >
+                    <Pipette :size="14" /></button
+                ></template>
+                <div class="cell-background">
+                  <el-switch
+                    :model-value="!!cell.background"
+                    active-text="单独设置本格"
+                    @change="toggleBackground(cell.key)"
+                  />
+                  <template v-if="cell.background">
+                    <el-switch
+                      v-model="cell.background.clear"
+                      active-text="去除边缘底色"
+                    />
+                    <template v-if="cell.background.clear"
+                      ><label
+                        >底色
+                        <input type="color" v-model="cell.background.color"
+                      /></label>
+                      <label
+                        >容差
+                        <el-input-number
+                          v-model="cell.background.tolerance"
+                          :min="0"
+                          :max="255"
+                          :precision="0"
+                          size="small" /></label
+                    ></template>
+                  </template>
+                </div>
+              </el-popover>
+            </div>
+            <div class="name-row">
+              <el-button link aria-label="上一格" @click="step(-1)"
+                >上一格</el-button
+              ><input
+                ref="nameInput"
+                @keydown.enter="enter"
+                @focus="refining = true"
+                :aria-invalid="issues.has(current)"
+                class="name"
+                :value="cell.name"
+                @input="
+                  edit(cell.key).name = (
+                    $event.target as HTMLInputElement
+                  ).value
+                "
+                @blur="
+                  refining = false;
+                  !cell.name.trim() && (edit(cell.key).name = undefined);
+                "
+                :aria-label="'第' + (current + 1) + '格名称'"
+                maxlength="80"
+              /><el-button link aria-label="下一格" @click="step(1)"
+                >下一格</el-button
+              >
+            </div>
+            <small v-if="issues.size" class="invalid-name">{{
+              issues.get(current) ||
+              "有 " + issues.size + " 格名称异常，请检查标红格子"
+            }}</small>
           </div>
         </div>
         <small
-          >拖动切线调整边界。前缀只更新自动名称，清空单格名称可恢复自动命名。</small
+          >点击图像选取或排除，点击名称精修。拖动切线调整边界。清空名称恢复编号，Enter
+          / Shift+Enter 切换已选格。</small
         >
       </div>
     </template>
@@ -491,35 +679,51 @@ async function save() {
               </el-select>
             </div>
             <div v-if="target === 'agent'" class="field">
-              <span>素材分组</span>
-              <el-select
-                :key="agentId"
-                :model-value="group"
-                aria-label="素材分组"
-                :title="
-                  groups.find((g) => g.id === group)?.displayName ||
-                  (group === 'default' ? '默认分组' : group)
-                "
-                allow-create
-                filterable
-                fit-input-width
-                default-first-option
-                placement="top-start"
-                :disabled="busy || !owner || pending || loadFailed"
-                @update:model-value="selectGroup"
-              >
-                <el-option label="默认分组" value="default" />
-                <el-option
-                  v-for="item in groups"
-                  :key="item.id"
-                  :label="item.displayName"
-                  :title="item.displayName"
-                  :value="item.id"
-                />
-                <template #footer
-                  ><small>可选择或输入新分组，回车确认</small></template
+              <template v-if="createGroup"
+                ><input
+                  v-model="group"
+                  class="new-group"
+                  aria-label="新分组名称"
+                  placeholder="新分组名称"
+                  maxlength="80"
+                  :disabled="busy"
+                /><el-button
+                  link
+                  :disabled="busy"
+                  @click="selectGroup('default')"
+                  >选择已有</el-button
+                ></template
+              ><template v-else
+                ><el-select
+                  :key="agentId"
+                  :model-value="group"
+                  aria-label="素材分组"
+                  :title="
+                    groups.find((g) => g.id === group)?.displayName ||
+                    (group === 'default' ? '默认分组' : group)
+                  "
+                  filterable
+                  fit-input-width
+                  placement="top-start"
+                  :disabled="busy || !owner || pending || loadFailed"
+                  @update:model-value="selectGroup"
                 >
-              </el-select>
+                  <el-option label="默认分组" value="default" />
+                  <el-option
+                    v-for="item in groups"
+                    :key="item.id"
+                    :label="item.displayName"
+                    :title="item.displayName"
+                    :value="item.id"
+                  /> </el-select
+                ><el-button
+                  link
+                  type="primary"
+                  :disabled="busy || !owner"
+                  @click="newGroup"
+                  >新建分组</el-button
+                ></template
+              >
             </div>
           </template>
           <div class="actions">
@@ -532,7 +736,10 @@ async function save() {
               :disabled="busy || !count || !destination"
               @click="save"
               >{{
-                target === "export" ? "选择文件夹…" : `导入 ${count} 张`
+                target === "export"
+                  ? "选择文件夹…"
+                  : (target === "agent" && createGroup ? "新建并" : "") +
+                    `导入 ${count} 张`
               }}</el-button
             >
           </div>
@@ -650,17 +857,77 @@ async function save() {
 .piece-header {
   justify-content: space-between;
 }
-.gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  grid-auto-rows: max-content;
-  overscroll-behavior: contain;
-  gap: 8px;
+.zone {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  color: var(--text-color);
+  border: 0;
+  cursor: pointer;
+}
+.zone.current,
+.zone:hover {
+  box-shadow: inset 0 0 0 3px var(--el-color-primary);
+}
+.zone.excluded {
+  background: color-mix(in srgb, var(--container-bg) 68%, transparent);
+}
+.zone:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -5px;
+}
+.zone.invalid {
+  box-shadow: inset 0 0 0 3px var(--el-color-danger);
+}
+.zone span {
+  cursor: text;
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: var(--floating-card-bg);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 95%;
+  margin-bottom: 3px;
+}
+.invalid-name {
+  color: var(--el-color-danger);
+}
+.name-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.name-row .name,
+.new-group,
+.preset {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 6px;
+  background: var(--input-bg);
+  color: var(--text-color);
+}
+.new-group {
+  flex: 1;
+}
+.preset {
+  max-width: 100%;
+}
+.preset option {
+  background: var(--floating-card-bg);
+}
+.pieces {
+  min-width: 0;
   overflow: auto;
-  align-content: start;
 }
 .prefix {
-  width: 85px;
+  width: 76px;
   background: var(--input-bg);
   color: var(--text-color);
   border: 1px solid var(--border-color);
@@ -695,6 +962,8 @@ async function save() {
   border-color: currentColor;
 }
 .piece {
+  flex: 1;
+  min-height: 80px;
   position: relative;
   border-radius: 6px;
   border: 1px solid var(--border-color);
@@ -706,7 +975,7 @@ async function save() {
 .piece label {
   display: grid;
   place-items: center;
-  aspect-ratio: 1.1;
+  height: 100%;
   position: relative;
   cursor: pointer;
 }
@@ -821,6 +1090,45 @@ small {
   overflow: auto;
 }
 @media (max-width: 890px) {
+  .piece-header {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .piece-header .el-button {
+    margin: 0;
+    font-size: 12px;
+  }
+  .prefix {
+    width: 55px;
+  }
+  .preset {
+    width: 110px;
+  }
+  .pieces {
+    gap: 5px;
+  }
+  .sheet-workspace {
+    gap: 8px;
+  }
+  .sheet-tools .el-input-number {
+    width: 96px;
+  }
+  .sheet-tools {
+    gap: 5px;
+  }
+  .sheet-footer {
+    gap: 6px;
+  }
+  .save-row {
+    gap: 7px;
+  }
+  .field {
+    flex-basis: 185px;
+  }
+  .name-row .name {
+    padding: 4px;
+  }
+
   .location-row {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -849,8 +1157,11 @@ small {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
   }
-  .gallery {
-    grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  .sheet-tools {
+    gap: 5px;
+  }
+  .piece-header {
+    gap: 4px;
   }
   .sheet-workspace {
     min-height: 344px;

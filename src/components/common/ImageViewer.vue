@@ -46,7 +46,7 @@ import Viewer from "viewerjs";
 import {
   openStickerSheet,
   loadGallerySheetImage,
-  type SheetProfile,
+  type SheetOptions,
 } from "@/composables/useStickerSheet";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
 import { useOverlayFocus } from "@/composables/useOverlayFocus";
@@ -59,7 +59,7 @@ export interface ImageViewerProps {
   initialIndex?: number;
   /** viewer.js 配置选项 */
   options?: Viewer.Options;
-  stickerSheet?: { managedProfile?: SheetProfile; assetId?: string };
+  stickerSheet?: SheetOptions & { assetId?: string };
 }
 
 const props = withDefaults(defineProps<ImageViewerProps>(), {
@@ -95,14 +95,18 @@ async function splitCurrent() {
   if (!sheet || !current?.complete || splitting.value) return;
   splitting.value = true;
   try {
-    const image = sheet.assetId
+    const loaded = sheet.assetId
       ? await loadGallerySheetImage(sheet.assetId)
-      : current;
+      : { image: current, sheetPlan: sheet.sheetPlan };
     if (
-      image &&
+      loaded &&
       current.isConnected &&
       props.stickerSheet?.assetId === sheet.assetId &&
-      openStickerSheet(image, sheet.managedProfile)
+      openStickerSheet(loaded.image, {
+        managedProfile: sheet.managedProfile,
+        origin: sheet.origin,
+        sheetPlan: loaded.sheetPlan,
+      })
     )
       hide();
   } finally {

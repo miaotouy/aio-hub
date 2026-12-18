@@ -115,6 +115,28 @@ describe("useAgentAssetsManager", () => {
     expect(assetGroups[1].sortOrder).toBe(50);
   });
 
+  it("edits an imported Chinese group and reserves the built-in filters for new groups", () => {
+    const emit = vi.fn();
+    const manager = useAgentAssetsManager(
+      {
+        modelValue: [],
+        agentId: "agent-1",
+        assetGroups: [{ id: "冬季限定", displayName: "冬季限定" }],
+      },
+      emit
+    );
+    expect(
+      manager.saveGroup({ id: "冬季限定", displayName: "雪天" }, true)
+    ).toBe(true);
+    expect(manager.sortedGroups.value[0]).toMatchObject({
+      id: "冬季限定",
+      displayName: "雪天",
+    });
+    for (const id of ["all", "default"])
+      expect(manager.saveGroup({ id, displayName: "保留项" }, false)).toBe(
+        false
+      );
+  });
   it("imports native picker results as local paths and leaves cancellation unchanged", async () => {
     const manager = useAgentAssetsManager(
       { modelValue: [], agentId: "agent-1" },

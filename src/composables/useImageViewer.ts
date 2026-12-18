@@ -15,7 +15,7 @@
 import { ref, type Ref } from "vue";
 import type Viewer from "viewerjs";
 import type { GalleryTarget } from "@/tools/media-generator/composables/useGalleryAsset";
-import type { SheetProfile } from "./useStickerSheet";
+import type { SheetOptions } from "./useStickerSheet";
 import { acquireBlobUrl, releaseBlobUrl } from "@/utils/avatarImageCache";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -24,7 +24,7 @@ const logger = createModuleLogger("useImageViewer");
 const errorHandler = createModuleErrorHandler("useImageViewer");
 
 type ImageViewerOptions = Viewer.Options & {
-  stickerSheet?: { managedProfile?: SheetProfile };
+  stickerSheet?: SheetOptions;
   galleryItems?: GalleryTarget[];
 };
 

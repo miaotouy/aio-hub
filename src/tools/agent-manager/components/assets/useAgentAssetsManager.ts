@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { assetGroupIdIssue } from "@/shared/agents/assetGroupId";
 import { ref, watch, computed } from "vue";
 import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
@@ -373,8 +374,9 @@ export function useAgentAssetsManager(props: Props, emit: any) {
       return false;
     }
 
-    if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
-      customMessage.warning("分组 ID 只能包含字母、数字、下划线和连字符");
+    const issue = !isEdit && assetGroupIdIssue(id);
+    if (issue) {
+      customMessage.warning(issue);
       return false;
     }
 

@@ -1,4 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+import { assetGroupIdIssue } from "@/shared/agents/assetGroupId";
 import { restoreAgentPrivateAssets } from "@/tools/agent-manager/services/agentPrivateAssetClient";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
@@ -10,6 +11,7 @@ import { addMaterial, type Library } from "@/services/imageLibrary";
 
 export interface SheetPiece {
   name: string;
+  key: string;
   bytes: ArrayBuffer;
 }
 export type SheetTarget =
@@ -17,32 +19,45 @@ export type SheetTarget =
   | { kind: "export"; directory: string }
   | { kind: "agent"; id: string; group: string; createGroup?: boolean };
 
-export const validName = (name: string) =>
-  /^[\p{L}\p{N}_-]{1,80}$/u.test(name) &&
-  !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name);
-
 export function groupProblem(
   groups: AssetGroup[] = [],
   group: string,
   create: boolean
 ) {
   if (group === "default" && !create) return "";
-  if (create && !validName(group))
-    return "新分组名限 80 字，请用文字、数字、下划线或短横线";
+  if (create) {
+    const issue = assetGroupIdIssue(group);
+    if (issue) return issue;
+  }
   const exists = groups.some((item) => item.id === group);
   if (create ? exists || group === "default" : !exists)
     return "素材分组已变更，请重新选择";
   return "";
 }
 
-export async function savePieces(pieces: SheetPiece[], target: SheetTarget) {
+export interface SaveProgress {
+  completed: Set<string>;
+  folder?: string;
+}
+export async function savePieces(
+  pieces: SheetPiece[],
+  target: SheetTarget,
+  progress: SaveProgress
+) {
   if (target.kind === "export") {
-    const dir = await join(target.directory, "表情拼图-" + Date.now());
-    await mkdir(dir);
-    for (const { name, bytes } of pieces)
+    const dir =
+      progress.folder ??
+      (await join(target.directory, "表情拼图-" + Date.now()));
+    if (!progress.folder) {
+      await mkdir(dir);
+      progress.folder = dir;
+    }
+    for (const { name, bytes, key } of pieces) {
       await writeFile(await join(dir, name + ".png"), new Uint8Array(bytes), {
         createNew: true,
       });
+      progress.completed.add(key);
+    }
     return "已导出到 " + dir;
   }
   if (target.kind !== "agent") {
@@ -52,8 +67,10 @@ export async function savePieces(pieces: SheetPiece[], target: SheetTarget) {
       if (!profile) throw Error("目标用户已删除，请重新选择");
       library = `${profile.displayName || profile.name} 的用户资产`;
     }
-    for (const { name, bytes } of pieces)
+    for (const { name, bytes, key } of pieces) {
       await addMaterial(target, name + ".png", new Uint8Array(bytes));
+      progress.completed.add(key);
+    }
     return "已保存到 " + library;
   }
   const store = useAgentStore();

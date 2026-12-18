@@ -40,6 +40,11 @@ const errors = createModuleErrorHandler("ChatMaterials");
 const tab = ref<"profile" | "public" | "agent">(
   profile.value ? "profile" : "public"
 );
+const sheetOrigin = computed(() =>
+  tab.value === "agent"
+    ? { kind: "agent" as const, id: agent.value?.id ?? "" }
+    : owner.value
+);
 const owner = computed<Library | undefined>(() =>
   tab.value === "profile" && profile.value
     ? { kind: "profile", id: profile.value.id }
@@ -306,7 +311,7 @@ async function manage(action: "add" | "remove" | "attach") {
             link
             :icon="Grid2X2"
             :disabled="busy"
-            @click="openLocalSheet(managedProfile)"
+            @click="openLocalSheet(managedProfile, sheetOrigin)"
             >切分本地拼图</el-button
           >
           <el-button
@@ -374,7 +379,9 @@ async function manage(action: "add" | "remove" | "attach") {
               :aria-label="'预览 ' + image.name"
               title="预览"
               @click="
-                viewer.show(image.path, 0, { stickerSheet: { managedProfile } })
+                viewer.show(image.path, 0, {
+                  stickerSheet: { managedProfile, origin: sheetOrigin },
+                })
               "
             >
               <ZoomIn :size="16" />

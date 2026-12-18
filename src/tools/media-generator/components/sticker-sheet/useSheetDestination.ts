@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { computed, ref, watch, watchEffect } from "vue";
-import type { SheetProfile } from "@/composables/useStickerSheet";
+import type { SheetProfile, SheetOrigin } from "@/composables/useStickerSheet";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useMaterialOwners } from "@/tools/llm-chat/components/materials/chatMaterials";
@@ -42,15 +42,20 @@ function ownerOptions(
   });
 }
 
-export function useSheetDestination(managedProfile?: SheetProfile) {
+export function useSheetDestination(
+  managedProfile?: SheetProfile,
+  origin?: SheetOrigin
+) {
   const agents = useAgentStore(),
     profiles = useUserProfileStore();
   const chat = useMaterialOwners();
   const target = ref<SheetTarget["kind"]>(
-    managedProfile ? "profile" : "export"
+    origin?.kind ?? (managedProfile ? "profile" : "export")
   );
-  const agentId = ref(""),
-    profileId = ref(managedProfile?.id ?? "");
+  const agentId = ref(origin?.kind === "agent" ? origin.id : ""),
+    profileId = ref(
+      origin?.kind === "profile" ? origin.id : (managedProfile?.id ?? "")
+    );
   const group = ref("default"),
     createGroup = ref(false);
   const loading = ref({ agent: false, profile: false });
@@ -65,13 +70,31 @@ export function useSheetDestination(managedProfile?: SheetProfile) {
     failed.value[kind] = !ok;
     loading.value[kind] = false;
   }
-  if (!agents.sortedAgents.length) void load("agent");
-  if (!profiles.sortedProfiles.length) void load("profile");
+  watch(
+    target,
+    (kind) => {
+      if (
+        kind === "agent" &&
+        !agents.sortedAgents.length &&
+        !loading.value.agent
+      )
+        void load("agent");
+      if (
+        kind === "profile" &&
+        !profiles.sortedProfiles.length &&
+        !loading.value.profile
+      )
+        void load("profile");
+    },
+    { immediate: true }
+  );
 
   // 只补空缺；保留已选 ID，即使对象被删除也让用户自己重新选择。
   watchEffect(() => {
-    if (!agentId.value && chat.agent.value) agentId.value = chat.agent.value.id;
+    if (target.value === "agent" && !agentId.value && chat.agent.value)
+      agentId.value = chat.agent.value.id;
     if (
+      target.value === "profile" &&
       !profileId.value &&
       !loading.value.agent &&
       !loading.value.profile &&
@@ -86,12 +109,12 @@ export function useSheetDestination(managedProfile?: SheetProfile) {
     )
   );
   function selectGroup(value: string) {
-    group.value = groups.value.some((g) => g.id === value)
-      ? value
-      : value.trim() || "default";
-    createGroup.value =
-      group.value !== "default" &&
-      !groups.value.some((g) => g.id === group.value);
+    group.value = value;
+    createGroup.value = false;
+  }
+  function newGroup() {
+    group.value = "";
+    createGroup.value = true;
   }
   watch(agentId, () => selectGroup("default"), { flush: "sync" });
 
@@ -131,7 +154,11 @@ export function useSheetDestination(managedProfile?: SheetProfile) {
       return `目标${ownerLabel.value}已删除，请重新选择`;
     if (!options.value.length) return `暂无可用${ownerLabel.value}`;
     if (target.value === "agent")
-      return groupProblem(groups.value, group.value, createGroup.value);
+      return groupProblem(
+        groups.value,
+        createGroup.value ? group.value.trim() : group.value,
+        createGroup.value
+      );
     return "";
   });
   const destination = computed<
@@ -143,7 +170,7 @@ export function useSheetDestination(managedProfile?: SheetProfile) {
       return {
         kind: "agent",
         id: agentId.value,
-        group: group.value,
+        group: createGroup.value ? group.value.trim() : group.value,
         createGroup: createGroup.value,
       };
     if (target.value === "profile")
@@ -161,6 +188,8 @@ export function useSheetDestination(managedProfile?: SheetProfile) {
     groups,
     group,
     selectGroup,
+    createGroup,
+    newGroup,
     pending,
     loadFailed,
     load,

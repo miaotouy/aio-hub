@@ -53,7 +53,9 @@ it("groups each input source once without changing local totals", () => {
     media: 5,
   };
   const simple = inputShares(breakdown, true);
-  expect(simple.rows.map((row) => row.percent)).toEqual([35, 20, 10, 30, 5]);
+  expect(simple.rows.map((row) => row.percent)).toEqual([
+    35, 20, 10, 10, 20, 5,
+  ]);
   const full = inputShares(breakdown, false);
   expect(full.total).toBe(simple.total);
   expect(full.rows).toHaveLength(12);

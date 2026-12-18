@@ -42,7 +42,8 @@ const groups = {
   conversation: "对话记录",
   knowledge: "记忆与知识",
   setup: "预设与环境",
-  tools: "工具",
+  tools: labels.tools,
+  exchange: labels.exchange,
   media: "媒体附件",
 };
 const groupOf: Record<InputCategory, keyof typeof groups> = {
@@ -56,7 +57,7 @@ const groupOf: Record<InputCategory, keyof typeof groups> = {
   environment: "setup",
   other: "setup",
   tools: "tools",
-  exchange: "tools",
+  exchange: "exchange",
   media: "media",
 };
 

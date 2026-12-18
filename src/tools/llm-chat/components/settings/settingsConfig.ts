@@ -531,7 +531,7 @@ export const settingsConfig: SettingsSection[] = [
         layout: "inline",
         component: "ElSwitch",
         modelPath: "uiPreferences.simplifyContextUsage",
-        hint: "悬停时按对话、记忆、预设、工具和附件合并显示。关闭后查看各项明细。",
+        hint: "合并显示对话、记忆和预设等用量。工具声明与调用回执单独列出。",
         keywords: "上下文 用量 简化 占比 悬浮 详情 记忆 VCP 召回 token",
       },
       {

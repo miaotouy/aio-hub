@@ -273,13 +273,7 @@ const openEditGroupDialog = (group: AssetGroup) => {
 
 // 保存分组
 const handleSaveGroup = (
-  form: {
-    id: string;
-    displayName: string;
-    description: string;
-    icon: string;
-    sortOrder: number;
-  },
+  form: Omit<AssetGroup, "sortOrder">,
   isEdit: boolean
 ) => {
   const success = manager.saveGroup(form, isEdit);
@@ -326,6 +320,7 @@ const dropZoneHint = computed(() => {
       :group-counts="manager.groupCounts.value"
       :has-ungrouped-assets="manager.hasUngroupedAssets.value"
       @update:selected-group="manager.selectedGroup.value = $event"
+      @reorder-groups="manager.reorderGroups"
       @create-group="openCreateGroupDialog"
       @edit-group="openEditGroupDialog"
       @delete-group="manager.deleteGroup"
@@ -520,7 +515,7 @@ const dropZoneHint = computed(() => {
     <AgentGroupEditDialog
       v-model="groupEditDialogVisible"
       :group="editingGroup"
-      :default-sort-order="manager.assetGroups.value.length"
+      :groups="manager.assetGroups.value"
       @save="handleSaveGroup"
     />
 

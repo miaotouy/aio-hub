@@ -1,8 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { restoreAgentPrivateAssets } from "@/tools/agent-manager/services/agentPrivateAssetClient";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
 import { applyAgentResourceChanges } from "@/shared/agents/resource-references";
-import type { AgentAsset } from "@/shared/agents/types";
+import type { AgentAsset, AssetGroup } from "@/shared/agents/types";
 import { writeFile, mkdir } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { addMaterial, type Library } from "@/services/imageLibrary";
@@ -11,13 +12,30 @@ export interface SheetPiece {
   name: string;
   bytes: ArrayBuffer;
 }
-export async function savePieces(
-  pieces: SheetPiece[],
-  target:
-    | Library
-    | { kind: "export"; directory: string }
-    | { kind: "agent"; id: string; group: string }
+export type SheetTarget =
+  | Library
+  | { kind: "export"; directory: string }
+  | { kind: "agent"; id: string; group: string; createGroup?: boolean };
+
+export const validName = (name: string) =>
+  /^[\p{L}\p{N}_-]{1,80}$/u.test(name) &&
+  !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name);
+
+export function groupProblem(
+  groups: AssetGroup[] = [],
+  group: string,
+  create: boolean
 ) {
+  if (group === "default" && !create) return "";
+  if (create && !validName(group))
+    return "新分组名限 80 字，请用文字、数字、下划线或短横线";
+  const exists = groups.some((item) => item.id === group);
+  if (create ? exists || group === "default" : !exists)
+    return "素材分组已变更，请重新选择";
+  return "";
+}
+
+export async function savePieces(pieces: SheetPiece[], target: SheetTarget) {
   if (target.kind === "export") {
     const dir = await join(target.directory, "表情拼图-" + Date.now());
     await mkdir(dir);
@@ -28,13 +46,26 @@ export async function savePieces(
     return "已导出到 " + dir;
   }
   if (target.kind !== "agent") {
+    let library = "Chat 公共图库";
+    if (target.kind === "profile") {
+      const profile = useUserProfileStore().getProfileById(target.id);
+      if (!profile) throw Error("目标用户已删除，请重新选择");
+      library = `${profile.displayName || profile.name} 的用户资产`;
+    }
     for (const { name, bytes } of pieces)
       await addMaterial(target, name + ".png", new Uint8Array(bytes));
-    return "已保存到" + (target.kind === "public" ? "公共图库" : "用户资产");
+    return "已保存到 " + library;
   }
   const store = useAgentStore();
   const agent = store.getAgentById(target.id);
-  if (!agent) throw Error("请先选择智能体");
+  if (!agent) throw Error("目标角色已删除，请重新选择");
+  const { group, createGroup = false } = target;
+  // 编码和写入私有文件期间，其他窗口也可能修改分组。
+  function checkGroup(groups?: AssetGroup[]) {
+    const problem = groupProblem(groups, group, createGroup);
+    if (problem) throw Error(problem);
+  }
+  checkGroup(agent.assetGroups);
   const names = new Set(agent.assets?.map((asset) => asset.id.toLowerCase()));
   const requested = new Set(pieces.map((piece) => piece.name.toLowerCase()));
   let renamed = 0;
@@ -83,17 +114,17 @@ export async function savePieces(
     if (current.assets?.some((asset) => incoming.has(asset.id.toLowerCase())))
       throw Error("角色素材已更新，请检查重复名称");
     const groups = current.assetGroups ?? [];
-    const group = target.group;
+    checkGroup(groups);
     return {
       assets: [...(current.assets ?? []), ...localized.assets],
-      ...(group !== "default" && !groups.some((g) => g.id === group)
+      ...(createGroup
         ? { assetGroups: [...groups, { id: group, displayName: group }] }
         : {}),
     };
   });
   return (
     "已导入 " +
-    agent.name +
+    (agent.displayName || agent.name) +
     " 的素材库" +
     (renamed ? `，${renamed} 张同名图片已追加序号` : "")
   );

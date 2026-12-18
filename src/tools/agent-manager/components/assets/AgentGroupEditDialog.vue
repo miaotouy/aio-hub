@@ -22,56 +22,78 @@ import type { AssetGroup } from "../../../../shared/agents/types";
 interface Props {
   modelValue: boolean;
   group: AssetGroup | null; // null = 创建模式
-  defaultSortOrder?: number;
+  groups: AssetGroup[];
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
-  (
-    e: "save",
-    form: {
-      id: string;
-      displayName: string;
-      description: string;
-      icon: string;
-      sortOrder: number;
-    },
-    isEdit: boolean
-  ): void;
+  (e: "save", form: Omit<AssetGroup, "sortOrder">, isEdit: boolean): void;
 }>();
 
-const form = ref({
-  id: "",
-  displayName: "",
-  description: "",
-  icon: "📁",
-  sortOrder: 0,
+const templates = [
+  {
+    id: "stickers",
+    displayName: "表情包",
+    icon: "🤣",
+    description: "聊天时用来表达情绪和反应的贴图。",
+  },
+  {
+    id: "portraits",
+    displayName: "角色立绘",
+    icon: "🧍",
+    description: "角色在不同服装、姿势和表情下的立绘。",
+  },
+  {
+    id: "scenes",
+    displayName: "场景图",
+    icon: "🏞️",
+    description: "展示故事地点、时间和环境的背景图。",
+  },
+  {
+    id: "bgm",
+    displayName: "背景音乐",
+    icon: "🎵",
+    description: "配合场景和情绪播放的背景音乐。",
+  },
+  {
+    id: "voices",
+    displayName: "角色语音",
+    icon: "🎙️",
+    description: "角色的问候、台词和语音回应。",
+  },
+  {
+    id: "sfx",
+    displayName: "音效",
+    icon: "🔊",
+    description: "脚步、敲门、风雨等动作和环境音效。",
+  },
+];
+
+const initialForm = () => ({
+  id: props.group?.id ?? "",
+  displayName: props.group?.displayName ?? "",
+  description: props.group?.description ?? "",
+  icon: props.group?.icon || "📁",
 });
 
-watch(
-  () => props.group,
-  (group) => {
-    if (group) {
-      form.value = {
-        id: group.id,
-        displayName: group.displayName,
-        description: group.description || "",
-        icon: group.icon || "📁",
-        sortOrder: group.sortOrder ?? 0,
-      };
-    } else {
-      form.value = {
-        id: "",
-        displayName: "",
-        description: "",
-        icon: "📁",
-        sortOrder: props.defaultSortOrder ?? 0,
-      };
-    }
-  },
-  { immediate: true }
-);
+const form = ref(initialForm());
+watch([() => props.modelValue, () => props.group], ([visible]) => {
+  if (visible) form.value = initialForm();
+});
+
+const applyTemplate = (template: (typeof templates)[number]) => {
+  let { id, displayName } = template;
+  let index = 1;
+  while (
+    props.groups.some((g) => g.id === id || g.displayName === displayName)
+  ) {
+    index++;
+    id = `${template.id}-${index}`;
+    displayName = `${template.displayName} ${index}`;
+  }
+  form.value = { ...template, id, displayName };
+};
 
 const handleSave = () => {
   emit("save", { ...form.value }, !!props.group);
@@ -83,9 +105,20 @@ const handleSave = () => {
     :model-value="modelValue"
     @update:model-value="emit('update:modelValue', $event)"
     :title="group ? '编辑分组' : '创建分组'"
-    width="400px"
+    :width="group ? '400px' : '460px'"
   >
     <el-form :model="form" label-width="80px" @submit.prevent="handleSave">
+      <el-form-item v-if="!group" label="模板">
+        <div class="group-templates">
+          <el-button
+            v-for="template in templates"
+            :key="template.id"
+            @click="applyTemplate(template)"
+          >
+            {{ template.icon }} {{ template.displayName }}
+          </el-button>
+        </div>
+      </el-form-item>
       <el-form-item label="ID" required>
         <el-input
           v-model="form.id"
@@ -106,22 +139,15 @@ const handleSave = () => {
           style="width: 100px"
         />
       </el-form-item>
-      <el-form-item label="排序">
-        <el-input-number
-          v-model="form.sortOrder"
-          :min="0"
-          :step="1"
-          controls-position="right"
-        />
-      </el-form-item>
       <el-form-item label="描述">
         <el-input
           v-model="form.description"
           type="textarea"
           :rows="2"
           placeholder="分组描述（可选）"
-        /> </el-form-item
-    ></el-form>
+        />
+      </el-form-item>
+    </el-form>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="primary" @click="handleSave">保存</el-button>
@@ -130,6 +156,18 @@ const handleSave = () => {
 </template>
 
 <style scoped>
+.group-templates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.group-templates .el-button {
+  margin: 0;
+  padding-inline: 4px;
+}
+
 .form-tip {
   font-size: 12px;
   color: var(--el-text-color-secondary);

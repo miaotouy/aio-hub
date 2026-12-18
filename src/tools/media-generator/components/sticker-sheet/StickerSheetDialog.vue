@@ -7,21 +7,42 @@ import { showOpenDirectory } from "@/platform/modules/dialog";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import type { SheetProfile } from "@/composables/useStickerSheet";
-import { useMaterialOwners } from "@/tools/llm-chat/components/materials/chatMaterials";
+import Avatar from "@/components/common/Avatar.vue";
+import { locations, useSheetDestination } from "./useSheetDestination";
 import {
   clearConnectedBackground,
   gridCuts,
   sheetRects,
 } from "@/shared/sticker-sheet";
-import { savePieces, type SheetPiece } from "./stickerSheet";
+import {
+  savePieces,
+  validName,
+  type SheetPiece,
+  type SheetTarget,
+} from "./stickerSheet";
 const props = defineProps<{
   source: HTMLCanvasElement;
   managedProfile?: SheetProfile;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const errors = createModuleErrorHandler("StickerSheet");
-const { agent, profile: chatProfile } = useMaterialOwners();
-const profile = computed(() => props.managedProfile ?? chatProfile.value);
+const {
+  target,
+  agentId,
+  ownerKind,
+  ownerLabel,
+  ownerId,
+  options,
+  owner,
+  group,
+  groups,
+  selectGroup,
+  pending,
+  loadFailed,
+  load,
+  problem,
+  destination,
+} = useSheetDestination(props.managedProfile);
 const { width, height } = props.source;
 const cols = ref(Math.min(3, width)),
   rows = ref(Math.min(3, height));
@@ -70,10 +91,9 @@ const clear = ref(false),
   tolerance = ref(24),
   busy = ref(false),
   failure = ref("");
-const group = ref("default");
-const target = ref<"export" | "profile" | "public" | "agent">(
-  props.managedProfile ? "profile" : "export"
-);
+watch([target, ownerId, group], () => {
+  failure.value = "";
+});
 const image = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
   gallery = ref<HTMLElement>();
@@ -191,11 +211,9 @@ onMounted(() => {
   image.value!.getContext("2d")!.drawImage(props.source, 0, 0);
   render();
 });
-const validName = (name: string) =>
-  /^[\p{L}\p{N}_-]{1,80}$/u.test(name) &&
-  !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name);
 async function save() {
-  if (busy.value || !count.value) return;
+  const batch = destination.value;
+  if (busy.value || !count.value || !batch) return;
   const picks = piecesByCell.value
     .map(({ name, selected }, i) => ({ name: name.trim(), i, selected }))
     .filter((p) => p.selected);
@@ -208,25 +226,15 @@ async function save() {
       "请用文字、数字、下划线或短横线命名，名称需唯一且最多 80 字。";
     return;
   }
-  const destination = target.value;
-  const role = agent.value,
-    person = profile.value;
-  const groupId = group.value.trim() || "default";
-  if (
-    destination === "agent" &&
-    !validName(groupId) &&
-    !role?.assetGroups?.some((g) => g.id === groupId)
-  ) {
-    failure.value = "请输入有效的分组名称";
-    return;
-  }
+  stop();
   busy.value = true;
   try {
-    const directory =
-      destination === "export"
-        ? await showOpenDirectory({ title: "选择导出位置" })
-        : null;
-    if (destination === "export" && !directory) return;
+    let output: SheetTarget;
+    if (batch.kind === "export") {
+      const directory = await showOpenDirectory({ title: "选择导出位置" });
+      if (!directory) return;
+      output = { kind: "export", directory };
+    } else output = batch;
     const pieces: SheetPiece[] = [];
     for (const { name, i } of picks) {
       const blob = await new Promise<Blob | null>((resolve) =>
@@ -235,16 +243,7 @@ async function save() {
       if (!blob) throw Error("无法编码图片：" + name);
       pieces.push({ name, bytes: await blob.arrayBuffer() });
     }
-    const message = await savePieces(
-      pieces,
-      destination === "export"
-        ? { kind: "export", directory: directory! }
-        : destination === "agent"
-          ? { kind: "agent", id: role!.id, group: groupId }
-          : destination === "profile"
-            ? { kind: "profile", id: person!.id }
-            : { kind: "public" }
-    );
+    const message = await savePieces(pieces, output);
     customMessage.success(message);
     busy.value = false;
     emit("close");
@@ -261,6 +260,7 @@ async function save() {
   <BaseDialog
     title="切分拼图"
     :model-value="true"
+    dialog-class="sticker-sheet-dialog"
     width="1100px"
     height="min(860px,90vh)"
     :close-on-backdrop-click="false"
@@ -432,49 +432,122 @@ async function save() {
       </div>
     </template>
     <template #footer>
-      <div class="sheet-footer">
-        <span role="alert" v-if="failure">{{ failure }}</span>
-        <el-select v-model="target" aria-label="保存位置" :disabled="busy">
-          <el-option label="导出 PNG 到文件夹" value="export" /><el-option
-            label="Chat 公共"
-            value="public"
-          />
-          <el-option
-            v-if="profile"
-            :label="'用户资产 · ' + profile.name"
-            value="profile"
-          /><el-option
-            v-if="agent"
-            :label="'当前角色 · ' + agent.name"
-            value="agent"
-          />
-        </el-select>
-        <el-select
-          v-if="target === 'agent'"
-          v-model="group"
-          aria-label="素材分组"
-          allow-create
-          filterable
-          default-first-option
-          :disabled="busy"
-          ><el-option label="默认分组" value="default" /><el-option
-            v-for="item in agent?.assetGroups"
-            :key="item.id"
-            :label="item.displayName"
-            :value="item.id"
-        /></el-select>
-        <el-button :disabled="busy" @click="emit('close')">取消</el-button
-        ><el-button
-          type="primary"
-          :loading="busy"
-          :disabled="
-            !count ||
-            (target === 'agent' && !agent) ||
-            (target === 'profile' && !profile)
-          "
-          @click="save"
-          >{{ target === "export" ? "导出" : "导入" }} {{ count }} 张</el-button
-        >
+      <div class="sheet-footer" :aria-busy="busy">
+        <div class="location-row">
+          <strong>保存到</strong>
+          <el-radio-group
+            v-model="target"
+            class="locations"
+            aria-label="保存位置"
+            :disabled="busy"
+          >
+            <el-radio
+              v-for="(label, kind) in locations"
+              :key="kind"
+              :value="kind"
+              >{{ label }}</el-radio
+            >
+          </el-radio-group>
+          <span class="summary">已选 {{ count }} 张 · PNG</span>
+        </div>
+        <div class="save-row">
+          <span v-if="target === 'export'"
+            >会在所选位置新建子文件夹存放切图</span
+          >
+          <span v-else-if="target === 'public'">Chat 公共图库</span>
+          <template v-else>
+            <div class="field">
+              <span>目标{{ ownerLabel }}</span>
+              <el-select
+                :key="target"
+                :model-value="owner?.id"
+                :aria-label="'目标' + ownerLabel"
+                :title="owner?.title"
+                :loading="pending"
+                :disabled="busy || pending || loadFailed || !options.length"
+                :placeholder="pending ? '加载中…' : '搜索并选择' + ownerLabel"
+                filterable
+                fit-input-width
+                placement="top-start"
+                @update:model-value="ownerId = $event"
+              >
+                <template v-if="owner" #prefix
+                  ><Avatar :src="owner.avatar" :alt="owner.label" :size="22"
+                /></template>
+                <el-option
+                  v-for="item in options"
+                  :key="item.id"
+                  :value="item.id"
+                  :label="
+                    item.detail ? `${item.label} · ${item.detail}` : item.label
+                  "
+                >
+                  <div class="owner-option" :title="item.title">
+                    <Avatar :src="item.avatar" :alt="item.label" :size="24" />
+                    <span>{{ item.label }}</span
+                    ><small v-if="item.detail">{{ item.detail }}</small>
+                  </div>
+                </el-option>
+              </el-select>
+            </div>
+            <div v-if="target === 'agent'" class="field">
+              <span>素材分组</span>
+              <el-select
+                :key="agentId"
+                :model-value="group"
+                aria-label="素材分组"
+                :title="
+                  groups.find((g) => g.id === group)?.displayName ||
+                  (group === 'default' ? '默认分组' : group)
+                "
+                allow-create
+                filterable
+                fit-input-width
+                default-first-option
+                placement="top-start"
+                :disabled="busy || !owner || pending || loadFailed"
+                @update:model-value="selectGroup"
+              >
+                <el-option label="默认分组" value="default" />
+                <el-option
+                  v-for="item in groups"
+                  :key="item.id"
+                  :label="item.displayName"
+                  :title="item.displayName"
+                  :value="item.id"
+                />
+                <template #footer
+                  ><small>可选择或输入新分组，回车确认</small></template
+                >
+              </el-select>
+            </div>
+          </template>
+          <div class="actions">
+            <el-button text :disabled="busy" @click="emit('close')"
+              >取消</el-button
+            >
+            <el-button
+              type="primary"
+              :loading="busy"
+              :disabled="busy || !count || !destination"
+              @click="save"
+              >{{
+                target === "export" ? "选择文件夹…" : `导入 ${count} 张`
+              }}</el-button
+            >
+          </div>
+        </div>
+        <div role="alert" v-if="problem || failure">
+          {{ problem || failure }}
+          <el-button
+            v-if="loadFailed && ownerKind"
+            link
+            type="primary"
+            :disabled="busy"
+            @click="load(ownerKind)"
+            >重试</el-button
+          >
+        </div>
       </div>
     </template>
   </BaseDialog>
@@ -484,12 +557,12 @@ async function save() {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 300px;
   gap: 12px;
   color: var(--text-color);
 }
 .sheet-tools,
 .piece-header,
-.sheet-footer,
 .sheet-tools label {
   display: flex;
   align-items: center;
@@ -661,27 +734,154 @@ async function save() {
   box-sizing: border-box;
 }
 .sheet-footer {
-  justify-content: flex-end;
   width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-color);
 }
-.sheet-footer .el-select {
-  width: 180px;
+.location-row,
+.save-row,
+.field,
+.owner-option,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
-.sheet-footer [role="alert"] {
-  color: var(--el-color-danger);
-  flex: 1;
+.location-row {
+  gap: 20px;
 }
+.locations.el-radio-group {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 6px;
+}
+.locations .el-radio {
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+.locations .el-radio:hover,
+.locations .el-radio.is-checked {
+  border-color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+}
+.locations .el-radio:has(:focus-visible) {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+.summary,
+.save-row > span,
 small {
   color: var(--text-color-secondary);
 }
+.summary,
+.actions {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.actions .el-button + .el-button {
+  margin-left: 0;
+}
+.actions .el-button--primary:not(.is-disabled) {
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-text-color: var(--el-color-white);
+  --el-button-hover-bg-color: var(--el-color-primary-dark-2);
+  --el-button-hover-border-color: var(--el-color-primary-dark-2);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-text-color: var(--el-color-white);
+}
+.save-row {
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+.field {
+  flex: 1 1 200px;
+  max-width: 370px;
+  white-space: nowrap;
+}
+.field .el-select {
+  min-width: 0;
+}
+.owner-option > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet-footer [role="alert"] {
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
+  max-height: 3.5em;
+  overflow: auto;
+}
+@media (max-width: 890px) {
+  .location-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .locations.el-radio-group {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .locations .el-radio {
+    justify-content: center;
+    padding: 0 4px;
+  }
+  .field {
+    max-width: none;
+  }
+}
 @media (max-width: 680px) {
+  .locations.el-radio-group {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .save-row {
+    gap: 8px;
+  }
   .sheet-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+  .gallery {
+    grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  }
+  .sheet-workspace {
+    min-height: 344px;
+  }
+}
+@media (max-width: 540px) {
+  .field {
+    flex-basis: 100%;
+  }
+  .sheet-body {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 1fr 1fr;
     gap: 6px;
   }
   .sheet-workspace {
-    min-height: 440px;
+    min-height: 540px;
+  }
+}
+@media (max-height: 620px), (max-width: 680px) {
+  :global(.sticker-sheet-dialog > .dialog-header),
+  :global(.sticker-sheet-dialog > .dialog-footer),
+  :global(.sticker-sheet-dialog > .dialog-content) {
+    padding: 8px 12px;
+  }
+  .sheet-footer {
+    max-height: 52vh;
+    overflow: auto;
+    gap: 6px;
+  }
+  .locations .el-radio {
+    height: 28px;
   }
 }
 </style>

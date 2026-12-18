@@ -25,6 +25,8 @@ import {
   Collection,
   MoreFilled,
 } from "@element-plus/icons-vue";
+import { GripVertical } from "lucide-vue-next";
+import { VueDraggableNext } from "vue-draggable-next";
 import Avatar from "@/components/common/Avatar.vue";
 import type { AssetGroup } from "../../../../shared/agents/types";
 
@@ -35,16 +37,25 @@ interface Props {
   hasUngroupedAssets: boolean;
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
 
 const emit = defineEmits<{
   (e: "update:selectedGroup", value: string): void;
+  (e: "reorder-groups", groups: AssetGroup[]): void;
   (e: "create-group"): void;
   (e: "edit-group", group: AssetGroup): void;
   (e: "delete-group", group: AssetGroup): void;
   (e: "copy-group-macro", groupId: string): void;
   (e: "drop-on-group", group: string): void;
 }>();
+
+const moveGroup = (index: number, offset: number) => {
+  const target = index + offset;
+  if (target < 0 || target >= props.sortedGroups.length) return;
+  const groups = [...props.sortedGroups];
+  groups.splice(target, 0, ...groups.splice(index, 1));
+  emit("reorder-groups", groups);
+};
 
 const selectGroup = (group: string) => {
   emit("update:selectedGroup", group);
@@ -93,64 +104,88 @@ const selectGroup = (group: string) => {
       <div class="divider" v-if="sortedGroups.length > 0"></div>
       <div class="group-label" v-if="sortedGroups.length > 0">自定义分组</div>
 
-      <div
-        v-for="group in sortedGroups"
-        :key="group.id"
-        class="group-item"
-        :class="{ active: selectedGroup === group.id }"
-        @click="selectGroup(group.id)"
-        @dragover.prevent
-        @drop="emit('drop-on-group', group.id)"
+      <VueDraggableNext
+        :model-value="sortedGroups"
+        handle=".group-grip"
+        :force-fallback="true"
+        :fallback-on-body="true"
+        :fallback-tolerance="4"
+        :animation="150"
+        ghost-class="group-ghost"
+        @update:model-value="emit('reorder-groups', $event)"
       >
-        <Avatar
-          v-if="group.icon"
-          :src="group.icon"
-          :alt="group.displayName"
-          :size="24"
-          :radius="3"
-          :border="false"
-          background-color="transparent"
-          class="group-icon"
-        />
-        <el-icon v-else><Folder /></el-icon>
-        <span class="name" :title="group.description">{{
-          group.displayName
-        }}</span>
-        <span class="count">{{ groupCounts[group.id] || 0 }}</span>
-        <el-dropdown
-          :persistent="false"
-          trigger="click"
-          @command="
-            (cmd: string) => {
-              if (cmd === 'edit') emit('edit-group', group);
-              else if (cmd === 'delete') emit('delete-group', group);
-              else if (cmd === 'copyMacro') emit('copy-group-macro', group.id);
-            }
-          "
-          @click.stop
+        <div
+          v-for="(group, index) in sortedGroups"
+          :key="group.id"
+          class="group-item custom-group"
+          :class="{ active: selectedGroup === group.id }"
+          @click="selectGroup(group.id)"
+          @dragover.prevent
+          @drop="emit('drop-on-group', group.id)"
         >
-          <el-button
-            :icon="MoreFilled"
-            circle
-            size="small"
-            class="group-menu-btn"
+          <button
+            v-if="sortedGroups.length > 1"
+            type="button"
+            class="group-grip"
+            title="拖动排序，或按 ↑ ↓ 移动"
+            :aria-label="`调整${group.displayName}的顺序`"
             @click.stop
+            @keydown.up.prevent.stop="moveGroup(index, -1)"
+            @keydown.down.prevent.stop="moveGroup(index, 1)"
+          >
+            <GripVertical :size="15" aria-hidden="true" />
+          </button>
+          <Avatar
+            v-if="group.icon"
+            :src="group.icon"
+            :alt="group.displayName"
+            :size="24"
+            :radius="3"
+            :border="false"
+            background-color="transparent"
+            class="group-icon"
           />
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="edit" :icon="Edit"
-                >编辑分组</el-dropdown-item
-              >
-              <el-dropdown-item command="copyMacro" :icon="CopyDocument"
-                >复制分组宏</el-dropdown-item
-              >
-              <el-dropdown-item command="delete" :icon="Delete" divided
-                >删除分组</el-dropdown-item
-              >
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-      </div>
+          <el-icon v-else><Folder /></el-icon>
+          <span class="name" :title="group.description">{{
+            group.displayName
+          }}</span>
+          <span class="count">{{ groupCounts[group.id] || 0 }}</span>
+          <el-dropdown
+            :persistent="false"
+            trigger="click"
+            @command="
+              (cmd: string) => {
+                if (cmd === 'edit') emit('edit-group', group);
+                else if (cmd === 'delete') emit('delete-group', group);
+                else if (cmd === 'copyMacro')
+                  emit('copy-group-macro', group.id);
+              }
+            "
+            @click.stop
+          >
+            <el-button
+              :icon="MoreFilled"
+              circle
+              size="small"
+              class="group-menu-btn"
+              @click.stop
+            />
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="edit" :icon="Edit"
+                  >编辑分组</el-dropdown-item
+                >
+                <el-dropdown-item command="copyMacro" :icon="CopyDocument"
+                  >复制分组宏</el-dropdown-item
+                >
+                <el-dropdown-item command="delete" :icon="Delete" divided
+                  >删除分组</el-dropdown-item
+                >
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </VueDraggableNext>
     </div>
   </div>
 </template>
@@ -192,8 +227,42 @@ const selectGroup = (group: string) => {
   cursor: pointer;
   color: var(--el-text-color-regular);
   font-size: 13px;
-  transition: all 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
   margin-bottom: 2px;
+}
+
+.custom-group {
+  padding-inline: 2px 4px;
+  gap: 4px;
+}
+
+.group-grip {
+  display: grid;
+  place-items: center;
+  flex: 0 0 18px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-placeholder);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.group-grip:hover,
+.group-grip:focus-visible {
+  color: var(--el-color-primary);
+}
+
+.group-grip:active {
+  cursor: grabbing;
+}
+
+.group-ghost {
+  opacity: 0.4;
 }
 
 .group-item:hover {
@@ -208,14 +277,13 @@ const selectGroup = (group: string) => {
   color: var(--el-color-primary);
 }
 
-.group-item .el-icon {
+.group-item:not(.custom-group) .el-icon {
   margin-right: 8px;
   font-size: 16px;
 }
 
 .group-icon {
   flex-shrink: 0;
-  margin-right: 8px;
 }
 
 .group-item .name {

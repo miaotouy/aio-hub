@@ -348,18 +348,20 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     isSelectionMode.value = false;
   };
 
+  const reorderGroups = (groups: AssetGroup[]) => {
+    assetGroups.value = groups.map((group, sortOrder) => ({
+      ...group,
+      sortOrder,
+    }));
+    notifyGroupsUpdate();
+  };
+
   // 保存分组（创建或更新）
   const saveGroup = (
-    groupForm: {
-      id: string;
-      displayName: string;
-      description?: string;
-      icon?: string;
-      sortOrder: number;
-    },
+    groupForm: Omit<AssetGroup, "sortOrder">,
     isEdit: boolean
   ) => {
-    const { id, displayName, description, icon, sortOrder } = groupForm;
+    const { id, displayName, description, icon } = groupForm;
 
     if (!id.trim()) {
       customMessage.warning("请输入分组 ID");
@@ -376,35 +378,27 @@ export function useAgentAssetsManager(props: Props, emit: any) {
       return false;
     }
 
+    const group = {
+      id,
+      displayName,
+      description: description || undefined,
+      icon: icon || undefined,
+    };
     if (isEdit) {
       const index = assetGroups.value.findIndex((g) => g.id === id);
-      if (index > -1) {
-        assetGroups.value[index] = {
-          id,
-          displayName,
-          description: description || undefined,
-          icon: icon || undefined,
-          sortOrder,
-        };
-      }
+      if (index < 0) return false;
+      assetGroups.value[index] = { ...assetGroups.value[index], ...group };
+      notifyGroupsUpdate();
       customMessage.success("分组已更新");
     } else {
-      if (assetGroups.value.some((g) => g.id === id)) {
+      if (groupIds.value.has(id)) {
         customMessage.warning("该分组 ID 已存在");
         return false;
       }
-
-      assetGroups.value.push({
-        id,
-        displayName,
-        description: description || undefined,
-        icon: icon || undefined,
-        sortOrder,
-      });
+      reorderGroups([...sortedGroups.value, group]);
       customMessage.success("分组已创建");
     }
 
-    notifyGroupsUpdate();
     return true;
   };
 
@@ -774,6 +768,7 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     handleDropOnGroup,
     handleBatchDelete,
     handleBatchMove,
+    reorderGroups,
     saveGroup,
     copyGroupMacro,
     deleteGroup,

@@ -16,7 +16,7 @@ import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 const errors = createModuleErrorHandler("user-profile-manager/store");
 interface Loading {
-  promise: Promise<void>;
+  promise: Promise<boolean>;
   again: boolean;
 }
 // Pinia devtools wraps action receivers; raw identity owns subscriptions and in-flight reads.
@@ -165,7 +165,7 @@ export const useUserProfileStore = defineStore("llmChatUserProfile", {
       await this.loadProfiles(true);
       return result.profile;
     },
-    async loadProfiles(invalidate = false): Promise<void> {
+    async loadProfiles(invalidate = false): Promise<boolean> {
       const owner = toRaw(this);
       this.observeChanges();
       const existing = loading.get(owner);
@@ -173,8 +173,12 @@ export const useUserProfileStore = defineStore("llmChatUserProfile", {
         if (invalidate) existing.again = true;
         return existing.promise;
       }
-      const operation: Loading = { promise: Promise.resolve(), again: false };
+      const operation: Loading = {
+        promise: Promise.resolve(false),
+        again: false,
+      };
       operation.promise = (async () => {
+        let loaded = false;
         do {
           operation.again = false;
           try {
@@ -187,13 +191,16 @@ export const useUserProfileStore = defineStore("llmChatUserProfile", {
               : null;
             this.settingsRevision = snapshot.settingsRevision;
             this.issues = snapshot.issues;
+            loaded = true;
           } catch (error) {
+            loaded = false;
             errors.handle(error, {
               userMessage: "加载用户档案失败，请重试",
               showToUser: true,
             });
           }
         } while (operation.again);
+        return loaded;
       })().finally(() => {
         if (loading.get(owner) === operation) loading.delete(owner);
       });

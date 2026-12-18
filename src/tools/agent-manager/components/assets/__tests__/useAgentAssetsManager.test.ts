@@ -85,6 +85,36 @@ describe("useAgentAssetsManager", () => {
     });
   });
 
+  it("appends after legacy weights and keeps the dragged order across edits and reopening", () => {
+    const assetGroups = [
+      { id: "music", displayName: "音乐" },
+      { id: "scenes", displayName: "场景", sortOrder: 50 },
+    ];
+    const emit = vi.fn();
+    const manager = useAgentAssetsManager(
+      { modelValue: [], agentId: "agent-1", assetGroups },
+      emit
+    );
+    manager.saveGroup({ id: "voice", displayName: "语音" }, false);
+    const groups = manager.sortedGroups.value;
+    expect(groups.map((g) => g.id)).toEqual(["scenes", "music", "voice"]);
+
+    manager.reorderGroups([groups[2], groups[0], groups[1]]);
+    manager.saveGroup({ id: "music", displayName: "配乐" }, true);
+    const [event, saved] = emit.mock.lastCall!;
+    expect(event).toBe("update:assetGroups");
+    const reopened = useAgentAssetsManager(
+      { modelValue: [], agentId: "agent-1", assetGroups: saved },
+      vi.fn()
+    );
+    expect(reopened.sortedGroups.value.map((g) => g.displayName)).toEqual([
+      "语音",
+      "场景",
+      "配乐",
+    ]);
+    expect(assetGroups[1].sortOrder).toBe(50);
+  });
+
   it("imports native picker results as local paths and leaves cancellation unchanged", async () => {
     const manager = useAgentAssetsManager(
       { modelValue: [], agentId: "agent-1" },

@@ -116,7 +116,7 @@ describe("userProfileStore", () => {
 
     const store = useUserProfileStore();
 
-    await store.loadProfiles();
+    expect(await store.loadProfiles()).toBe(true);
 
     expect(store.globalProfileId).toBeNull();
   });
@@ -130,7 +130,7 @@ describe("userProfileStore", () => {
     store.profiles = [existing];
     store.globalProfileId = existing.id;
 
-    await store.loadProfiles();
+    expect(await store.loadProfiles()).toBe(false);
 
     expect(store.profiles).toEqual([existing]);
     expect(store.globalProfileId).toBe(existing.id);

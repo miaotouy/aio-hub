@@ -236,3 +236,54 @@ describe("prompt optimization reference images", () => {
     ).toBe(false);
   });
 });
+
+it("plans from the image marker only on demand, validates before applying and respects the attachment switch", async () => {
+  mocks.supportsVision = true;
+  mocks.store.attachments = [{ id: "ref", type: "image", path: "a" }];
+  const panel = openPanel();
+  await panel.setProps({ promptText: "冬天 1×2【随便表情】" });
+  await panel.get('input[aria-label="参考附件图片"]').setValue(false);
+  expect(mocks.sendRequest).not.toHaveBeenCalled();
+  let finish!: (res: LlmResponse) => void;
+  mocks.sendRequest.mockImplementationOnce(
+    () => new Promise<LlmResponse>((r) => (finish = r))
+  );
+  await button("开始优化").trigger("click");
+  const request = mocks.sendRequest.mock.calls[0][0];
+  expect(request.textResult).toBeUndefined();
+  expect(request.messages[0].content).toContain("1 行 2 列");
+  expect(mocks.getAssetBase64).not.toHaveBeenCalled();
+  const content = JSON.stringify({
+    prompt: "雪天【随便表情】",
+    cells: [
+      { row: 1, col: 2, name: "捧茶" },
+      { row: 1, col: 1, name: "围巾" },
+    ],
+  });
+  request.onStream(content);
+  await flushPromises();
+  expect(button("确认并应用")).toBeUndefined();
+  finish({ content });
+  await flushPromises();
+  expect(panel.emitted("planned")).toBeUndefined();
+  await button("确认并应用").trigger("click");
+  expect(panel.emitted("planned")?.[0]).toMatchObject([
+    "雪天",
+    { rows: 1, cols: 2, cells: [{ name: "围巾" }, { name: "捧茶" }] },
+  ]);
+});
+it("uses normal text translation even with a sheet marker", async () => {
+  const panel = openPanel();
+  await panel.setProps({ promptText: "【随便表情】" });
+  await panel
+    .findComponent({ name: "ElSelect" })
+    .vm.$emit("update:modelValue", "translate");
+  mocks.sendRequest.mockResolvedValueOnce({ content: "translated" });
+  await button("开始优化").trigger("click");
+  await flushPromises();
+  expect(mocks.sendRequest.mock.calls[0][0].textResult.name).toBe(
+    "optimized_prompt"
+  );
+  await button("确认并应用").trigger("click");
+  expect(panel.emitted("apply")).toEqual([["translated"]]);
+});

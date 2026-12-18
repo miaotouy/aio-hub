@@ -15,6 +15,18 @@
 -->
 
 <script setup lang="ts">
+import {
+  plannerPrompt,
+  planningGrid,
+  parseProposal,
+} from "../utils/sheetPlanner";
+import {
+  sheetMarker,
+  readGrid,
+  fillSheet,
+  gridConflict,
+} from "../utils/sheetPlan";
+import type { SheetDraft } from "../sheetPresets";
 import { computed, ref, watch, onUnmounted } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import { MEDIA_GENERATOR_TARGET_LANG_OPTIONS } from "../config";
@@ -39,6 +51,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: "planned", text: string, draft: SheetDraft): void;
   (e: "apply", value: string): void;
   (e: "cancel"): void;
 }>();
@@ -70,6 +83,49 @@ const optimizeMode = ref<"optimize" | "translate" | "optimize_translate">(
   "optimize"
 );
 const optimizeTargetLang = ref("");
+const manual = ref(false),
+  useTextSize = ref(false);
+const canPlan = computed(
+  () =>
+    store.currentConfig.activeType === "image" &&
+    optimizeMode.value !== "translate"
+);
+const automatic = computed(
+  () => !!store.sheetDraft || props.promptText.includes(sheetMarker)
+);
+const planning = computed(
+  () => canPlan.value && (automatic.value || manual.value)
+);
+const size = computed(() => readGrid(props.promptText));
+const conflict = computed(() =>
+  gridConflict(props.promptText, store.sheetDraft)
+);
+const proposal = ref<ReturnType<typeof parseProposal>>();
+const source = ref("");
+const currentSource = computed(() =>
+  JSON.stringify([props.promptText, store.sheetDraft])
+);
+const changed = computed(
+  () => !!proposal.value && source.value !== currentSource.value
+);
+const reviewed = ref(false);
+watch(currentSource, () => {
+  reviewed.value = false;
+  useTextSize.value = false;
+});
+function useLocal() {
+  try {
+    const d = planningGrid(
+      props.promptText,
+      store.sheetDraft,
+      useTextSize.value
+    );
+    fillSheet(d);
+    emit("planned", props.promptText.split(sheetMarker).join("").trim(), d);
+  } catch (e) {
+    customMessage.warning((e as Error).message);
+  }
+}
 
 // 仅当模型在当前启用的渠道中真实存在时才视为有效，避免展示已失效的 combo 原文
 const resolveAvailableModelCombo = (combo?: string) => {
@@ -186,6 +242,9 @@ const resolveDefaultTargetLang = () => {
 };
 
 const resetOptimizeDraft = () => {
+  proposal.value = undefined;
+  manual.value = false;
+  useTextSize.value = false;
   optimizePrompt.value = "";
   optimizedResult.value = "";
   optimizeError.value = "";
@@ -253,7 +312,7 @@ const buildReferenceImageContents = async (): Promise<LlmMessageContent[]> => {
 
 const handleOptimizePrompt = async () => {
   if (props.disabled || isOptimizing.value) return;
-  if (!props.promptText.trim()) {
+  if (!props.promptText.trim() && !planning.value) {
     logger.warn("提示词优化被中断：输入框内容为空");
     customMessage.warning("请先输入需要处理的提示词");
     return;
@@ -280,13 +339,29 @@ const handleOptimizePrompt = async () => {
   const controller = new AbortController();
   requestController = controller;
   isOptimizing.value = true;
+  proposal.value = undefined;
+  reviewed.value = false;
+  source.value = currentSource.value;
   optimizedResult.value = "";
   optimizeError.value = "";
   try {
     let finalPrompt = "";
     const targetLang = optimizeTargetLang.value || resolveDefaultTargetLang();
 
-    if (optimizeMode.value === "translate") {
+    const grid = planning.value
+      ? planningGrid(
+          props.promptText,
+          store.sheetDraft,
+          conflict.value && useTextSize.value
+        )
+      : undefined;
+    if (grid) {
+      finalPrompt = plannerPrompt(
+        grid,
+        props.promptText,
+        optimizeMode.value === "optimize_translate" ? targetLang : undefined
+      );
+    } else if (optimizeMode.value === "translate") {
       // 仅翻译模式
       finalPrompt = (config.translationPrompt || "")
         .replace(/\{text\}/g, props.promptText)
@@ -360,19 +435,24 @@ const handleOptimizePrompt = async () => {
     }
 
     if (controller.signal.aborted) return;
+    let streamed = "";
     const response = await sendRequest({
-      textResult: {
-        name: "optimized_prompt",
-        field: "prompt",
-        description: "按任务要求优化或翻译后的完整提示词正文",
-      },
+      textResult: grid
+        ? undefined
+        : {
+            name: "optimized_prompt",
+            field: "prompt",
+            description: "按任务要求优化或翻译后的完整提示词正文",
+          },
       signal: controller.signal,
       profileId,
       modelId,
       messages,
       stream: true,
       onStream: (chunk) => {
-        if (!controller.signal.aborted) optimizedResult.value += chunk;
+        if (controller.signal.aborted) return;
+        if (grid) streamed += chunk;
+        else optimizedResult.value += chunk;
       },
       temperature: config.temperature,
       maxTokens: config.maxTokens,
@@ -383,7 +463,10 @@ const handleOptimizePrompt = async () => {
     });
 
     if (controller.signal.aborted) return;
-    if (response && response.content) {
+    if (grid && (response?.content || streamed)) {
+      proposal.value = parseProposal(response?.content || streamed, grid);
+      optimizedResult.value = proposal.value.prompt;
+    } else if (response && response.content) {
       optimizedResult.value = response.content;
       logger.info("提示词优化完成", {
         contentLength: response.content.length,
@@ -412,8 +495,15 @@ const handleOptimizePrompt = async () => {
   }
 };
 
-const applyOptimizedPrompt = () => {
+const applyOptimizedPrompt = (textOnly = false) => {
   if (props.disabled || isOptimizing.value) return;
+  if (proposal.value && !textOnly) {
+    if (proposal.value.problems.length || (changed.value && !reviewed.value))
+      return;
+    emit("planned", proposal.value.prompt, proposal.value.draft);
+    resetOptimizeDraft();
+    return;
+  }
   if (optimizedResult.value) {
     logger.info("应用优化结果", {
       contentLength: optimizedResult.value.length,
@@ -428,6 +518,7 @@ const applyOptimizedPrompt = () => {
 
 const regenerateOptimize = () => {
   logger.debug("重置优化结果以重新生成");
+  proposal.value = undefined;
   optimizedResult.value = "";
   optimizeError.value = "";
 };
@@ -448,7 +539,7 @@ defineExpose({
 <template>
   <InputPanelLayout
     class="optimize-panel"
-    :class="{ 'has-result': optimizedResult }"
+    :class="{ 'has-result': optimizedResult && !proposal }"
   >
     <template #controls>
       <div class="optimize-controls">
@@ -468,7 +559,7 @@ defineExpose({
           <el-select
             v-model="optimizeMode"
             aria-label="处理模式"
-            :disabled="isOptimizing"
+            :disabled="isOptimizing || !!proposal"
           >
             <el-option label="仅优化" value="optimize" />
             <el-option label="仅翻译" value="translate" />
@@ -498,8 +589,46 @@ defineExpose({
         </div>
       </div>
     </template>
-    <div class="optimize-form" :class="{ 'has-result': optimizedResult }">
-      <div class="form-item">
+    <div
+      class="optimize-form"
+      :class="{ 'has-result': optimizedResult && !proposal }"
+    >
+      <div class="plan-controls" v-if="canPlan && !proposal">
+        <label
+          ><input
+            type="checkbox"
+            :checked="planning"
+            :disabled="automatic || isOptimizing"
+            @change="manual = !manual"
+          />规划表情宫格</label
+        >
+        <template v-if="planning"
+          ><select
+            v-if="conflict && store.sheetDraft && size"
+            v-model="useTextSize"
+            aria-label="选择宫格尺寸"
+            :disabled="isOptimizing"
+          >
+            <option :value="false">
+              沿用草稿 {{ store.sheetDraft.rows }} × {{ store.sheetDraft.cols }}
+            </option>
+            <option :value="true">
+              采用正文 {{ size.rows }} × {{ size.cols }}，保留重叠格
+            </option>
+          </select>
+          <span v-else
+            >{{ store.sheetDraft?.rows ?? size?.rows ?? 3 }} ×
+            {{ store.sheetDraft?.cols ?? size?.cols ?? 3 }} · 保留锁定格</span
+          >
+          <el-button
+            link
+            :disabled="isOptimizing || props.disabled"
+            @click="useLocal"
+            >本地填空</el-button
+          ></template
+        >
+      </div>
+      <div v-if="!proposal" class="form-item">
         <label>附加要求 (可选)</label>
         <el-input
           v-model="optimizePrompt"
@@ -509,7 +638,38 @@ defineExpose({
         />
       </div>
 
-      <div v-if="optimizedResult" class="optimize-result">
+      <section v-if="proposal" class="proposal">
+        <div v-if="changed" class="warning">
+          正文或宫格已变更。当前：{{ props.promptText }} ·
+          {{ store.sheetDraft?.cells.map((c) => c.name || "空").join("、")
+          }}<label
+            ><input
+              type="checkbox"
+              v-model="reviewed"
+            />已核对，采用下方草案</label
+          >
+        </div>
+        <div v-if="proposal.problems.length" class="warning" role="alert">
+          {{ proposal.problems.join("；") }}
+        </div>
+        <div>{{ proposal.prompt }}</div>
+        <div
+          class="proposal-grid"
+          :style="{
+            gridTemplateColumns:
+              'repeat(' + proposal.draft.cols + ',minmax(94px,1fr))',
+          }"
+        >
+          <div v-for="(c, i) in proposal.draft.cells" :key="i">
+            <strong
+              >{{ i + 1 }} · {{ c.name || "待填" }}
+              {{ c.locked ? "（锁定）" : "" }}</strong
+            ><br />{{ c.description
+            }}<span v-if="c.caption">「{{ c.caption }}」</span>
+          </div>
+        </div>
+      </section>
+      <div v-else-if="optimizedResult" class="optimize-result">
         <label>优化结果</label>
         <div class="result-content">
           {{ optimizedResult }}
@@ -565,7 +725,7 @@ defineExpose({
           </el-tooltip>
         </div>
         <div class="form-actions">
-          <template v-if="!optimizedResult || isOptimizing">
+          <template v-if="(!optimizedResult && !proposal) || isOptimizing">
             <el-button size="small" @click="cancelOptimize">取消</el-button>
             <el-button
               size="small"
@@ -574,7 +734,7 @@ defineExpose({
               :disabled="
                 props.disabled ||
                 !optimizeModelCombo ||
-                !props.promptText.trim()
+                (!props.promptText.trim() && !planning)
               "
               @click="handleOptimizePrompt"
             >
@@ -585,14 +745,30 @@ defineExpose({
             <el-button
               size="small"
               :disabled="props.disabled"
-              @click="regenerateOptimize"
-              >重新生成</el-button
+              @click="proposal ? handleOptimizePrompt() : regenerateOptimize()"
+              >{{ proposal ? "换一批" : "重新生成" }}</el-button
+            >
+            <el-button
+              v-if="proposal?.problems.length"
+              size="small"
+              @click="useLocal"
+              >本地填空</el-button
+            >
+            <el-button
+              v-if="proposal && optimizedResult"
+              size="small"
+              @click="applyOptimizedPrompt(true)"
+              >仅采用正文</el-button
             >
             <el-button
               size="small"
               type="primary"
-              :disabled="props.disabled"
-              @click="applyOptimizedPrompt"
+              :disabled="
+                props.disabled ||
+                !!proposal?.problems.length ||
+                (changed && !reviewed)
+              "
+              @click="applyOptimizedPrompt()"
             >
               确认并应用
             </el-button>
@@ -604,6 +780,38 @@ defineExpose({
 </template>
 
 <style scoped>
+.plan-controls,
+.proposal {
+  font-size: 12px;
+  color: var(--text-color);
+}
+.plan-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.plan-controls select {
+  color: inherit;
+  background: var(--input-bg);
+  border: 1px solid var(--border-color);
+}
+.proposal-grid {
+  display: grid;
+  gap: 6px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.proposal-grid > div {
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.warning {
+  color: var(--el-color-warning);
+  margin-bottom: 6px;
+}
 .optimize-panel :deep(.panel-controls) {
   max-height: max(64px, calc(var(--input-panel-max-height, 260px) - 100px));
   overflow-y: auto;

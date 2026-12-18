@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createModuleLogger } from "../backend/logging";
 import type { Asset } from "../types/asset-management";
+import type { LlmProxySettings } from "../llm-apis/transports/capabilities";
 import type { LlmResponse } from "../llm-apis/types";
 import type { MediaAssetOutput } from "../shared/runtime/media-generation";
+import { downloadGeneratedMedia } from "../tools/media-generator/services/downloadGeneratedMedia";
 import { storeGeneratedMedia } from "../tools/media-generator/services/storeGeneratedMedia";
 import type { AssetManager } from "./assets/asset-manager";
 import type { ChannelTaskChatOptions } from "./channel-task-protocol";
@@ -20,7 +22,8 @@ export function createMediaAssetImporter(
     output: MediaAssetOutput,
     options: ChannelTaskChatOptions,
     response: LlmResponse,
-    signal: AbortSignal
+    signal: AbortSignal,
+    proxy: LlmProxySettings
   ) => {
     if (options.mediaOperation) {
       // Explicit generation methods return the requested media type only.
@@ -46,37 +49,14 @@ export function createMediaAssetImporter(
       },
       response,
       {
-        download: async (url, signal) => {
-          // Provider output can point to a CDN, but must never be interpreted as a host file path.
-          for (let redirects = 0; ; redirects++) {
-            const reply = await llmHttpFetch(
-              url,
-              { method: "GET", signal },
-              {
-                bodyKind: "raw",
-                expandJson: false,
-                relaxIdCerts: false,
-                proxy: { mode: "system" },
-              },
-              resolveProxy
-            );
-            const location = reply.headers.get("location");
-            if (
-              [301, 302, 303, 307, 308].includes(reply.status) &&
-              location &&
-              redirects < 5
-            ) {
-              await reply.body?.cancel();
-              url = new URL(location, url).href;
-              continue;
-            }
-            if (!reply.ok) {
-              await reply.body?.cancel();
-              throw new Error(`下载远程媒体失败（HTTP ${reply.status}）`);
-            }
-            return reply.arrayBuffer();
-          }
-        },
+        download: (url, signal) =>
+          downloadGeneratedMedia(
+            url,
+            signal,
+            proxy,
+            (address, init, settings) =>
+              llmHttpFetch(address, init, settings, resolveProxy)
+          ),
         importBytes: async (bytes, originalName, options) =>
           (await manager.run("import_asset_from_bytes", {
             bytes: new Uint8Array(bytes),

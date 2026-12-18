@@ -19,6 +19,7 @@ import { v4 as uuidv4 } from "uuid";
 import { findLastIndex } from "lodash-es";
 import { fetch as tauriFetch } from "@/platform/native/http";
 import { getHostCapability } from "@/platform/core/capabilities";
+import { fetchDesktopLlm } from "@/platform/modules/llm-http";
 import {
   getMediaTaskRuntimeSettings,
   setMediaTaskRuntimeSettingsListener,
@@ -27,6 +28,7 @@ import {
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { useMediaGenParamRules } from "./useMediaGenParamRules";
 import { convertArrayBufferToBase64 } from "@/utils/base64";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
@@ -57,6 +59,7 @@ import type {
 } from "@/llm-apis/common";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import type { Asset } from "@/types/asset-management";
+import { downloadGeneratedMedia } from "../services/downloadGeneratedMedia";
 import { storeGeneratedMedia } from "../services/storeGeneratedMedia";
 import {
   isRemoteMediaUrl,
@@ -179,19 +182,29 @@ export function useMediaGenerationManager() {
     output: MediaAssetOutput,
     response: LlmResponse,
     signal: AbortSignal
-  ) =>
-    storeGeneratedMedia(
+  ) => {
+    const proxy = getHostCapability("backgroundJsRuntime").available
+      ? {
+          ...(useAppSettingsStore().settings.proxy ?? {
+            mode: "system" as const,
+          }),
+        }
+      : undefined;
+    return storeGeneratedMedia(
       { ...task.input, output },
       response,
       {
         download: (url, signal) =>
-          fetchAsArrayBuffer(url, signal, output.downloadTimeout),
+          proxy
+            ? downloadGeneratedMedia(url, signal, proxy, fetchDesktopLlm)
+            : fetchAsArrayBuffer(url, signal, output.downloadTimeout),
         importBytes: importAssetFromBytes,
         writeDerived: persistDerivedData,
         logger,
       },
       signal
     );
+  };
 
   const completeTask = (taskId: string, result: MediaAssetResult) =>
     taskManager.updateTaskStatus(taskId, "completed", {
@@ -1102,7 +1115,6 @@ export function useMediaGenerationManager() {
             method: "GET",
             headers: { Accept: "*/*" },
             forceProxy: true,
-            relaxIdCerts: true,
             http1Only: true,
           },
           downloadTimeout,

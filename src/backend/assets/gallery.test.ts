@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import path from "node:path";
 import os from "node:os";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -212,6 +214,44 @@ it("keeps a star across restarts and module removal, and requires confirmation f
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("uses the generation task's custom proxy for media downloads and redirects", async () => {
+  const urls: string[] = [];
+  const proxy = createServer((req, res) => {
+    urls.push(req.url!);
+    if (urls.length === 1) {
+      res.writeHead(302, { location: "http://cdn.invalid/result.jpg" });
+      res.end();
+    } else {
+      res.end(Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==", "base64"));
+    }
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  try {
+    const { port } = proxy.address() as { port: number };
+    const result = await createMediaAssetImporter(
+      runtime.manager,
+      async () => "DIRECT"
+    )(
+      { type: "image", taskId: "proxy" },
+      { profileId: "profile", modelId: "m", prompt: "image" },
+      {
+        content: "",
+        images: [{ url: "http://model.invalid/image", mimeType: "image/jpeg" }],
+      },
+      new AbortController().signal,
+      { mode: "custom", customUrl: `http://127.0.0.1:${port}` }
+    );
+    expect(result.assets).toHaveLength(1);
+    expect(urls).toEqual([
+      "http://model.invalid/image",
+      "http://cdn.invalid/result.jpg",
+    ]);
+  } finally {
+    proxy.close();
+  }
+});
+
 it("keeps previous and revised prompts for identical output bytes, including legacy metadata and favorite-only results", async () => {
   const image = (prompt: string) =>
     createMediaAssetImporter(runtime.manager, async () => "")(
@@ -227,7 +267,8 @@ it("keeps previous and revised prompts for identical output bytes, including leg
         ],
         revisedPrompt: `修订${prompt}`,
       },
-      new AbortController().signal
+      new AbortController().signal,
+      { mode: "none" }
     );
   const { id: assetId } = (await image("初稿")).assets[0];
   await discard(assetId, media);

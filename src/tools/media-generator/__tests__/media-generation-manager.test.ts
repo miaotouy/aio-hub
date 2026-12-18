@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
+import { createPinia, setActivePinia } from "pinia";
 import { fetch as downloadMedia } from "@/platform/native/http";
+import { fetchDesktopLlm } from "@/platform/modules/llm-http";
+import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import type { MediaTask } from "../types";
 
 const { sendRequest, mockProfiles, importAssetFromBytes, desktop } = vi.hoisted(
@@ -56,6 +59,10 @@ vi.mock("@/services/backend-assets-client", () => ({
   galleryAssets: { saveGeneration },
 }));
 vi.mock("@/platform/native/http", () => ({ fetch: vi.fn() }));
+vi.mock("@/platform/modules/llm-http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/platform/modules/llm-http")>()),
+  fetchDesktopLlm: vi.fn(),
+}));
 
 import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
 import { useMediaTaskManager } from "../composables/useMediaTaskManager";
@@ -295,6 +302,64 @@ describe("media generation queue", () => {
     ).toEqual([url, url, url]);
     expect(sendRequest).toHaveBeenCalledOnce();
     expect(importAssetFromBytes).toHaveBeenCalledOnce();
+  });
+
+  it("retries desktop downloads through the current proxy with certificate verification", async () => {
+    setActivePinia(createPinia());
+    const appSettings = useAppSettingsStore();
+    const url = "https://model.example.test/result.png";
+    const cdn = "https://cdn.example.test/result.png";
+    const task = makeTask("desktop-retry-remote");
+    const taskManager = useMediaTaskManager();
+    taskManager.addTask({
+      ...task,
+      status: "error",
+      mediaAssetRetry: { images: [{ url }], videos: [], audios: [] },
+    });
+    vi.mocked(downloadMedia).mockClear();
+    sendRequest.mockClear();
+    vi.mocked(fetchDesktopLlm)
+      .mockRejectedValueOnce(new Error("certificate error"))
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: cdn } })
+      )
+      .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])));
+    importAssetFromBytes.mockReset().mockResolvedValue({ id: "retried" });
+
+    desktop.available = true;
+    try {
+      const manager = useMediaGenerationManager();
+      appSettings.settings.proxy = { mode: "none", customUrl: "" };
+      await manager.retryAssetImport(task.id);
+      expect(taskManager.getTask(task.id)?.status).toBe("error");
+
+      appSettings.settings.proxy = {
+        mode: "custom",
+        customUrl: "http://127.0.0.1:7890",
+      };
+      await manager.retryAssetImport(task.id);
+      expect(taskManager.getTask(task.id)).toMatchObject({
+        status: "completed",
+        resultAssetIds: ["retried"],
+      });
+      expect(
+        vi
+          .mocked(fetchDesktopLlm)
+          .mock.calls.map(([address, , settings]) => [
+            address,
+            settings.proxy,
+            settings.relaxIdCerts,
+          ])
+      ).toEqual([
+        [url, { mode: "none", customUrl: "" }, false],
+        [url, appSettings.settings.proxy, false],
+        [cdn, appSettings.settings.proxy, false],
+      ]);
+      expect(downloadMedia).not.toHaveBeenCalled();
+      expect(sendRequest).not.toHaveBeenCalled();
+    } finally {
+      desktop.available = false;
+    }
   });
 
   it("imports encoded image results with their returned MIME-derived extension", async () => {

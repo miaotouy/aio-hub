@@ -1051,7 +1051,8 @@ export class ChannelTaskRuntime {
             input.mediaOutput,
             input.request.options,
             result,
-            signal
+            signal,
+            scope.proxy
           );
           signal.throwIfAborted();
           result = {

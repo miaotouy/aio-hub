@@ -20,86 +20,117 @@
     @update:model-value="(val: any) => emit('update:visible', val)"
     title="聊天设置"
     :width="dialogWidth"
-    height="calc(100vh - 100px)"
+    height="calc(100vh - clamp(64px, 13vh, 100px))"
     :close-on-backdrop-click="false"
     :before-close="beforeClose"
     dialog-class="chat-settings-dialog"
     @close="handleClosed"
   >
-    <template #content>
-      <div class="settings-container" :inert="closing || isLoadingSettings">
-        <aside class="settings-sidebar">
-          <div
-            class="settings-search"
-            @focusout="onSearchBlur"
-            @keydown="onSearchKey"
+    <template #header>
+      <div class="settings-header" :inert="closing || isLoadingSettings">
+        <button
+          ref="navigationToggle"
+          type="button"
+          class="settings-navigation-toggle"
+          aria-label="设置分页"
+          aria-controls="chat-settings-navigation"
+          :aria-expanded="navigationOpen"
+          @click="toggleNavigation"
+        >
+          <Menu :size="20" />
+        </button>
+        <h3 class="settings-title">聊天设置</h3>
+        <div
+          class="settings-search"
+          @focusout="onSearchBlur"
+          @keydown="onSearchKey"
+        >
+          <el-icon><Search /></el-icon>
+          <input
+            v-model="searchQuery"
+            placeholder="搜索设置项"
+            aria-label="搜索设置项"
+            role="combobox"
+            aria-controls="chat-setting-results"
+            :aria-expanded="showResults"
+            :aria-activedescendant="
+              showResults && results.length
+                ? 'setting-hit-' + selected
+                : undefined
+            "
+            @focus="openSearch"
+            @input="
+              searchOpen = true;
+              selected = 0;
+            "
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            aria-label="清空搜索"
+            @click="searchQuery = ''"
           >
-            <el-icon><Search /></el-icon>
-            <input
-              v-model="searchQuery"
-              placeholder="搜索设置项"
-              aria-label="搜索设置项"
-              role="combobox"
-              aria-controls="chat-setting-results"
-              :aria-expanded="showResults"
-              :aria-activedescendant="
-                showResults && results.length
-                  ? 'setting-hit-' + selected
-                  : undefined
-              "
-              @focus="searchOpen = true"
-              @input="
-                searchOpen = true;
-                selected = 0;
-              "
-            />
+            ×
+          </button>
+          <div
+            v-if="showResults"
+            class="results"
+            role="listbox"
+            id="chat-setting-results"
+            ref="resultsRef"
+          >
+            <div v-if="!results.length" class="no-results">没有匹配的设置</div>
             <button
-              v-if="searchQuery"
-              type="button"
-              aria-label="清空搜索"
-              @click="searchQuery = ''"
+              v-for="(entry, i) in results"
+              :key="i"
+              :id="'setting-hit-' + i"
+              role="option"
+              :aria-selected="i === selected"
+              tabindex="-1"
+              @mousedown.prevent
+              @click="reveal(entry)"
             >
-              ×
+              <strong>{{ entry.label }}</strong
+              ><span>{{ entry.path }}</span
+              ><span v-if="entry.hint" class="condition">{{ entry.hint }}</span>
             </button>
-            <div
-              v-if="showResults"
-              class="results"
-              role="listbox"
-              id="chat-setting-results"
-              ref="resultsRef"
-            >
-              <div v-if="!results.length" class="no-results">
-                没有匹配的设置
-              </div>
-              <button
-                v-for="(entry, i) in results"
-                :key="i"
-                :id="'setting-hit-' + i"
-                role="option"
-                :aria-selected="i === selected"
-                tabindex="-1"
-                @mousedown.prevent
-                @click="reveal(entry)"
-              >
-                <strong>{{ entry.label }}</strong
-                ><span>{{ entry.path }}</span
-                ><span v-if="entry.hint" class="condition">{{
-                  entry.hint
-                }}</span>
-              </button>
-            </div>
           </div>
-          <nav ref="navigation" aria-label="聊天设置分页">
+        </div>
+      </div>
+    </template>
+
+    <template #content>
+      <div
+        class="settings-container"
+        :class="{ 'navigation-open': navigationOpen }"
+        :inert="closing || isLoadingSettings"
+      >
+        <div
+          v-if="navigationOpen"
+          class="settings-navigation-backdrop"
+          aria-hidden="true"
+          @click="closeNavigation(true)"
+        />
+        <aside class="settings-sidebar">
+          <nav
+            id="chat-settings-navigation"
+            ref="navigation"
+            aria-label="聊天设置分页"
+            @keydown.esc="onNavigationEscape"
+          >
             <section v-for="group in groups" :key="group.title">
               <h3>{{ group.title }}</h3>
               <button
                 v-for="page in group.pages"
                 :key="pageId(page)"
                 type="button"
+                :aria-label="page.title"
+                :title="page.title"
                 :aria-current="pageId(page) === activeTab ? 'page' : undefined"
-                @click="goTo(pageId(page))"
+                @click="selectPage(pageId(page))"
               >
-                <el-icon><component :is="page.icon" /></el-icon>{{ page.title }}
+                <el-icon><component :is="page.icon" /></el-icon>
+                <span>{{ page.title }}</span>
               </button>
             </section>
           </nav>
@@ -176,6 +207,7 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, computed, onUnmounted } from "vue";
 import { ElMessageBox, ElForm, ElButton, ElIcon } from "element-plus";
+import { Menu } from "lucide-vue-next";
 import { set, debounce } from "lodash-es";
 import {
   RefreshLeft,
@@ -444,7 +476,9 @@ const activeTab = ref("消息外观");
 const activePage = computed(() =>
   pages.value.find((section) => pageId(section) === activeTab.value)
 );
+const navigationOpen = ref(false);
 const navigation = ref<HTMLElement>();
+const navigationToggle = ref<HTMLButtonElement>();
 const scrollContainerRef = ref<HTMLElement>();
 const renderer = ref<InstanceType<typeof SettingListRenderer>>();
 const searchQuery = ref("");
@@ -470,6 +504,37 @@ function goTo(id: string) {
   clearHighlight();
   searchOpen.value = false;
   if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0;
+}
+function closeNavigation(restoreFocus = false) {
+  if (!navigationOpen.value) return;
+  navigationOpen.value = false;
+  if (restoreFocus && navigationToggle.value?.getClientRects().length)
+    navigationToggle.value.focus();
+}
+async function toggleNavigation() {
+  if (navigationOpen.value) {
+    closeNavigation(true);
+    return;
+  }
+  searchOpen.value = false;
+  navigationOpen.value = true;
+  await nextTick();
+  navigation.value
+    ?.querySelector<HTMLButtonElement>('[aria-current="page"]')
+    ?.focus();
+}
+function onNavigationEscape(event: KeyboardEvent) {
+  if (!navigationOpen.value) return;
+  event.stopPropagation();
+  closeNavigation(true);
+}
+function selectPage(id: string) {
+  goTo(id);
+  closeNavigation(true);
+}
+function openSearch() {
+  closeNavigation();
+  searchOpen.value = true;
 }
 async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
   const term = searchQuery.value.replace(/\s/g, "");
@@ -574,6 +639,7 @@ watch(
       isLoadingSettings.value = true;
       saveStatus.value = "idle";
       searchQuery.value = "";
+      closeNavigation();
       goTo("消息外观");
       await editorWrites.catch(() => {});
       await loadLocalSettings();
@@ -583,18 +649,51 @@ watch(
 );
 </script>
 <style scoped>
+:global(.chat-settings-dialog) {
+  container: chat-settings / inline-size;
+}
+:global(.chat-settings-dialog > .dialog-header) {
+  gap: 12px;
+  position: relative;
+  z-index: 7;
+}
+:global(.chat-settings-dialog > .dialog-header > .dialog-close-btn) {
+  flex-shrink: 0;
+}
+:global(.chat-settings-dialog > .dialog-content) {
+  overflow: hidden;
+}
 .settings-container {
   display: grid;
   grid-template-columns: clamp(172px, 22%, 240px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  position: relative;
   height: 100%;
   min-height: 0;
   color: var(--text-color);
+}
+.settings-header {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 16px;
+}
+.settings-title {
+  margin: 0;
+  color: var(--text-color);
+  font-size: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.settings-navigation-toggle,
+.settings-navigation-backdrop {
+  display: none;
 }
 .settings-sidebar {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   border-right: 1px solid var(--border-color);
   padding-right: 14px;
 }
@@ -603,6 +702,8 @@ watch(
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: 1;
+  min-width: 0;
   padding: 0 10px;
   background: var(--input-bg);
   border: 1px solid var(--border-color);
@@ -614,6 +715,8 @@ watch(
   border-color: var(--el-color-primary);
 }
 .settings-search input,
+.settings-search button,
+.settings-navigation-toggle,
 .settings-sidebar button {
   color: inherit;
   background: transparent;
@@ -632,7 +735,9 @@ watch(
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
-.settings-sidebar button {
+.settings-sidebar button,
+.settings-search button,
+.settings-navigation-toggle {
   cursor: pointer;
   padding: 0;
 }
@@ -654,7 +759,8 @@ watch(
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
-.settings-sidebar button:hover {
+.settings-sidebar button:hover,
+.settings-navigation-toggle:hover {
   background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
 }
 .settings-sidebar button[aria-current],
@@ -672,7 +778,8 @@ watch(
   backdrop-filter: blur(var(--ui-blur));
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  width: min(420px, 75vw);
+  width: 100%;
+  box-sizing: border-box;
   max-height: 48vh;
   box-shadow: var(--el-box-shadow-light);
 }
@@ -712,28 +819,79 @@ watch(
     background: var(--floating-card-bg);
   }
 }
-@media (max-width: 680px) {
-  .settings-container {
-    grid-template-columns: 128px minmax(0, 1fr);
+@container chat-settings (max-width: 780px) {
+  :global(.chat-settings-dialog > .dialog-header),
+  :global(.chat-settings-dialog > .dialog-content),
+  :global(.chat-settings-dialog > .dialog-footer) {
+    padding: 12px;
   }
-  .settings-sidebar {
-    padding-right: 6px;
-  }
-  .settings-sidebar nav button {
-    font-size: 13px;
-    padding: 8px;
-    gap: 6px;
+  .settings-header {
+    gap: 8px;
   }
   .settings-content {
     padding-inline: 8px;
+  }
+}
+@container chat-settings (580px < width <= 780px) {
+  .settings-container {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    padding-right: 4px;
+  }
+  .settings-sidebar h3,
+  .settings-sidebar nav button span {
+    display: none;
+  }
+  .settings-sidebar section + section {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+  }
+  .settings-sidebar nav button {
+    justify-content: center;
+    height: 36px;
+    padding: 0;
+    font-size: 17px;
+  }
+}
+@container chat-settings (max-width: 580px) {
+  .settings-container {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-navigation-toggle {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    border-radius: 4px;
+  }
+  .settings-sidebar {
+    display: none;
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(252px, 85%);
+    box-sizing: border-box;
+    padding: 6px 8px;
+    background: var(--floating-container-bg);
+    backdrop-filter: blur(var(--ui-blur));
+    z-index: 6;
+  }
+  .navigation-open .settings-sidebar {
+    display: flex;
+  }
+  .settings-navigation-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: rgba(var(--backdrop-bg-rgb), 0.22);
   }
   .settings-footer-content,
   .footer-actions {
     flex-wrap: wrap;
     gap: 4px;
-  }
-  .settings-sidebar nav .el-icon {
-    display: none;
   }
 }
 .settings-footer-content {

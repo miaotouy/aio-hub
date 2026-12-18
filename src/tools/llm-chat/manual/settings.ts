@@ -9,7 +9,7 @@ const settings = `${components}/settings`;
 export const chatSettings = group(
   "chat-settings",
   "全局聊天设置",
-  "点击对话顶栏的「聊天设置」，用左栏分页或「搜索设置项」定位选项。暂时收起的选项会先引导你调整相应开关。",
+  "点击对话顶栏的「聊天设置」，用侧栏分页或标题栏的「搜索设置项」定位选项。窗口很窄时，点击标题栏左侧的分页按钮。",
   [
     action(
       "settings.save",
@@ -106,7 +106,7 @@ export const chatSettings = group(
     action(
       "settings.styling",
       "调整全局消息样式",
-      "在「样式设置」展开「全局消息样式」进行编辑。",
+      "打开「样式设置」，直接编辑「全局消息样式」。在编辑器顶部切换基础格式、块级元素、链接或标题。",
       "为消息提供基础 Markdown 样式；智能体自己的样式优先。"
     ),
     action(

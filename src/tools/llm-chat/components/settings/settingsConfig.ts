@@ -17,6 +17,8 @@ import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import { defineAsyncComponent } from "vue";
 import {
   Settings2,
+  Paintbrush,
+  TextCursorInput,
   Paperclip,
   PanelRight,
   Bot,
@@ -1041,7 +1043,7 @@ export const settingsConfig: SettingsSection[] = [
   },
   {
     title: "渲染设置",
-    icon: Zap,
+    icon: Paintbrush,
     items: [
       {
         id: "rendererVersion",
@@ -2721,18 +2723,12 @@ export const settingsConfig: SettingsSection[] = [
         label: "全局消息样式",
         component: MarkdownStyleEditor,
         props: {
-          "editor-height": "400px",
+          followPageScroll: true,
         },
         modelPath: "uiPreferences.markdownStyle",
+        defaultValue: {},
         hint: "为所有消息设置一个基础 Markdown 样式，优先级低于智能体自身的样式设置。",
         keywords: "ui markdown style css 样式",
-        collapsible: {
-          title: "点击展开编辑样式",
-          name: "styleOptions",
-          style: { minHeight: "500px", height: "60vh" },
-          defaultValue: {},
-          useLoading: true,
-        },
       },
     ],
   },
@@ -2758,7 +2754,7 @@ export const settingsConfig: SettingsSection[] = [
   },
   {
     title: "续写设置",
-    icon: PenTool,
+    icon: TextCursorInput,
     items: [
       {
         id: "continuationMode",

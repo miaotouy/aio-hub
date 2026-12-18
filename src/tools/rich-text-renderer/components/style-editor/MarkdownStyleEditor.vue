@@ -15,7 +15,11 @@
 -->
 
 <template>
-  <div class="markdown-style-editor">
+  <div
+    ref="editor"
+    class="markdown-style-editor"
+    :class="{ 'follow-page-scroll': followPageScroll }"
+  >
     <!-- 骨架屏加载状态 -->
     <template v-if="loading">
       <div class="editor-nav">
@@ -80,17 +84,19 @@
     <!-- 实际内容 -->
     <template v-else>
       <!-- 顶部导航栏 -->
-      <div class="editor-nav">
-        <div class="nav-tabs">
-          <div
+      <div ref="editorNav" class="editor-nav">
+        <div class="nav-tabs" role="group" aria-label="Markdown 样式分类">
+          <button
             v-for="tab in tabs"
             :key="tab.name"
+            type="button"
             class="nav-tab-item"
             :class="{ active: activeTab === tab.name }"
-            @click="activeTab = tab.name"
+            :aria-pressed="activeTab === tab.name"
+            @click="selectTab(tab.name)"
           >
             {{ tab.label }}
-          </div>
+          </button>
         </div>
         <div class="nav-actions">
           <el-tooltip
@@ -299,6 +305,7 @@ import StyleItemEditor from "./StyleItemEditor.vue";
 const props = defineProps<{
   modelValue: RichTextRendererStyleOptions;
   loading?: boolean;
+  followPageScroll?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -306,6 +313,22 @@ const emit = defineEmits<{
 }>();
 
 const activeTab = ref("basic");
+const editor = ref<HTMLElement>();
+const editorNav = ref<HTMLElement>();
+
+function selectTab(name: string) {
+  if (activeTab.value === name) return;
+  if (
+    props.followPageScroll &&
+    editor.value &&
+    editorNav.value &&
+    editorNav.value.getBoundingClientRect().top -
+      editor.value.getBoundingClientRect().top >
+      2
+  )
+    editor.value.scrollIntoView({ block: "start" });
+  activeTab.value = name;
+}
 
 const tabs = [
   { label: "基础格式", name: "basic" },
@@ -450,6 +473,7 @@ const localValue = {
 
 <style scoped>
 .markdown-style-editor {
+  container: style-editor / inline-size;
   position: relative;
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
@@ -459,6 +483,23 @@ const localValue = {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+}
+.follow-page-scroll {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+}
+.follow-page-scroll .editor-nav {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--floating-card-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  border-radius: 8px 8px 0 0;
+}
+.follow-page-scroll .editor-content {
+  overflow: visible;
 }
 
 /* 顶部导航栏 */
@@ -475,16 +516,22 @@ const localValue = {
 
 .nav-tabs {
   display: flex;
+  min-width: 0;
+  overflow-x: auto;
   gap: 4px;
   height: 100%;
 }
 
 .nav-tab-item {
+  white-space: nowrap;
   padding: 0 16px;
   height: 100%;
   display: flex;
   align-items: center;
   font-size: 14px;
+  font-family: inherit;
+  border: 0;
+  background: transparent;
   color: var(--text-color-secondary);
   cursor: pointer;
   position: relative;
@@ -514,6 +561,29 @@ const localValue = {
 .nav-actions {
   display: flex;
   align-items: center;
+}
+
+@container style-editor (max-width: 580px) {
+  .editor-nav {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    height: auto;
+    padding: 6px 8px 0;
+  }
+  .nav-actions {
+    justify-content: flex-end;
+  }
+  .nav-tabs {
+    height: 40px;
+  }
+  .nav-tab-item {
+    justify-content: center;
+    flex: 1;
+    padding: 0 6px;
+  }
+  .editor-content .tab-content {
+    padding: 12px;
+  }
 }
 
 /* 内容区域 */

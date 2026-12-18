@@ -122,7 +122,7 @@ function messageLabel(message: ChatMessageNode, limit: number) {
       .filter(Boolean)
       .join("、") ||
     {
-      user: "用户提问",
+      user: "用户消息",
       assistant: message.metadata?.toolCallsRequested?.length
         ? "工具调用"
         : "助手回复",

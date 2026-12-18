@@ -278,7 +278,7 @@ watch(
         :content="
           canScrollUp
             ? compact
-              ? '上一个提问 (↑)'
+              ? '上一条用户消息 (↑)'
               : '上一条消息 (↑)'
             : '已在顶部'
         "
@@ -288,7 +288,7 @@ watch(
         <button
           type="button"
           class="nav-button"
-          :aria-label="compact ? '上一个提问' : '上一条消息'"
+          :aria-label="compact ? '上一条用户消息' : '上一条消息'"
           :disabled="!canScrollUp"
           :class="{ disabled: !canScrollUp }"
           @click="handleScrollToPrev"
@@ -302,7 +302,7 @@ watch(
       <nav
         ref="track"
         class="navigation-points"
-        :aria-label="compact ? '提问与压缩历史导航' : '消息与压缩历史导航'"
+        :aria-label="compact ? '用户消息与压缩历史导航' : '消息与压缩历史导航'"
         @scroll="scrollTrack"
       >
         <button
@@ -361,7 +361,7 @@ watch(
         :content="
           canScrollDown
             ? compact
-              ? '下一个提问 (↓)'
+              ? '下一条用户消息 (↓)'
               : '下一条消息 (↓)'
             : '已在底部'
         "
@@ -371,7 +371,7 @@ watch(
         <button
           type="button"
           class="nav-button"
-          :aria-label="compact ? '下一个提问' : '下一条消息'"
+          :aria-label="compact ? '下一条用户消息' : '下一条消息'"
           :disabled="!canScrollDown"
           :class="{
             disabled: !canScrollDown,

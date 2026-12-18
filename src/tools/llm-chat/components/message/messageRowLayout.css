@@ -191,6 +191,12 @@
   margin-left: 0;
   margin-right: auto;
 }
+.chat-message-rows.mode-bubble
+  .message-slot[data-align="right"]
+  .message-header
+  .name-row-with-status {
+  flex-direction: row-reverse;
+}
 /* 名称行 / 副标题在镜像后改为右对齐，避免悬空 */
 .chat-message-rows.mode-bubble
   .message-slot[data-align="right"]

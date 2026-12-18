@@ -36,9 +36,30 @@ const choices = computed(() => {
     ];
   });
 });
-const favoriteLabel = computed(() =>
-  asset.value?.favoritedAt ? "取消收藏" : "收藏"
-);
+const actions = computed(() => {
+  const item = asset.value;
+  if (!item) return [];
+  const favorite = {
+    id: "favorite",
+    icon: Star,
+    label: item.favoritedAt ? "取消收藏" : "收藏",
+    pressed: !!item.favoritedAt,
+    run: () =>
+      toggleFavorite(item, choices.value.length ? props.source : undefined),
+  };
+  if (choices.value.length !== 1) return [favorite];
+  const choice = choices.value[0];
+  return [
+    favorite,
+    {
+      id: "discard",
+      icon: choice.discard ? X : Undo2,
+      label: choice.label,
+      pressed: undefined,
+      run: () => pick(choice),
+    },
+  ];
+});
 function pick(choice: (typeof choices.value)[number]) {
   if (asset.value)
     void setDiscarded(asset.value, choice.source, choice.discard);
@@ -50,29 +71,26 @@ function pick(choice: (typeof choices.value)[number]) {
     class="gallery-marks"
     @click.stop
   >
-    <button
-      type="button"
-      :title="favoriteLabel"
-      :aria-label="favoriteLabel"
-      :aria-pressed="!!asset.favoritedAt"
-      :disabled="busy"
-      @click="toggleFavorite(asset, choices.length ? source : undefined)"
-    >
-      <Star :size="16" :fill="asset.favoritedAt ? 'currentColor' : 'none'" />
-    </button>
-    <button
-      v-if="choices.length === 1"
-      type="button"
-      :title="choices[0].label"
-      :aria-label="choices[0].label"
-      :disabled="busy"
-      @click="pick(choices[0])"
-    >
-      <X v-if="choices[0].discard" :size="16" />
-      <Undo2 v-else :size="16" />
-    </button>
+    <template v-for="action in actions" :key="action.id">
+      <slot :action="action" :busy="busy">
+        <button
+          type="button"
+          :title="action.label"
+          :aria-label="action.label"
+          :aria-pressed="action.pressed"
+          :disabled="busy"
+          @click="action.run"
+        >
+          <component
+            :is="action.icon"
+            :size="16"
+            :fill="action.pressed ? 'currentColor' : 'none'"
+          />
+        </button>
+      </slot>
+    </template>
     <el-dropdown
-      v-else-if="choices.length > 1"
+      v-if="choices.length > 1"
       trigger="click"
       :disabled="busy"
       :persistent="false"

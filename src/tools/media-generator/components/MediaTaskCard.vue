@@ -116,13 +116,32 @@ const { src: videoPlaybackSrc } = useMediaSource(() =>
     ? resultAssetUrls.value[activeResultIndex.value]
     : undefined
 );
-const referenceAssetUrls = ref<string[]>([]);
+const referenceBasePath = ref("");
+const references = computed(() => {
+  if (!referenceBasePath.value) return [];
+  const input = props.task.input;
+  const attachments: Asset[] = Array.isArray(input.params?.inputAttachments)
+    ? input.params.inputAttachments
+    : [];
+  // 任务保存的是相对路径；跳过失效缩略图时仍按原路径匹配附件。
+  return (input.referenceAssetIds ?? []).flatMap((path) => {
+    const url = convertToAssetProtocol(path, referenceBasePath.value);
+    if (!url) return [];
+    const asset = attachments.find(
+      (item) => item?.id && item.type === "image" && item.path === path
+    );
+    return [{ url, asset }];
+  });
+});
 const videoPosterUrl = ref<string>("");
 
-const hasReferenceImages = computed(() => referenceAssetUrls.value.length > 0);
+const hasReferenceImages = computed(() => references.value.length > 0);
 const hasMultipleResults = computed(() => resultAssetUrls.value.length > 1);
-const listReferencePreviewUrls = computed(() =>
-  referenceAssetUrls.value.slice(0, 3)
+const visibleReferences = computed(() =>
+  props.layout === "list" ? references.value.slice(0, 3) : references.value
+);
+const extraReferences = computed(() =>
+  Math.max(0, references.value.length - visibleReferences.value.length)
 );
 
 const showFullError = () => {
@@ -232,27 +251,23 @@ const loadResultUrls = async () => {
   }
 };
 
-const loadReferenceUrls = async () => {
-  const paths = props.task.input.referenceAssetIds;
-  if (!paths || paths.length === 0) {
-    referenceAssetUrls.value = [];
-    return;
-  }
-  const basePath = await getAssetBasePath();
-  const urls: string[] = [];
-  for (const path of paths) {
-    if (!path) continue;
-    // referenceAssetIds 实际存储的是资产相对路径，直接转换为协议 URL
-    const url = convertToAssetProtocol(path, basePath);
-    if (url) urls.push(url);
-  }
-  referenceAssetUrls.value = urls;
-};
+watch(
+  () => props.task.input.referenceAssetIds?.length,
+  async (count) => {
+    if (count && !referenceBasePath.value) {
+      referenceBasePath.value = await getAssetBasePath();
+    }
+  },
+  { immediate: true }
+);
 
 /** 点击参考图 → 打开预览，支持切换 */
 const openReferencePreview = (index: number) => {
-  if (referenceAssetUrls.value.length > 0) {
-    imageViewer.show(referenceAssetUrls.value, index);
+  if (references.value.length > 0) {
+    imageViewer.show(
+      references.value.map((item) => item.url),
+      index
+    );
   }
 };
 
@@ -351,7 +366,6 @@ const loadAudioWaveform = async () => {
 
 onMounted(() => {
   loadResultUrls();
-  loadReferenceUrls();
   loadAudioWaveform();
 });
 
@@ -367,14 +381,6 @@ watch(
 watch(activeResultIndex, () => {
   loadAudioWaveform();
 });
-
-watch(
-  () => props.task.input.referenceAssetIds,
-  () => {
-    loadReferenceUrls();
-  },
-  { deep: true }
-);
 
 onUnmounted(() => {
   isUnmounted = true;
@@ -540,7 +546,7 @@ const openFileDirectory = async () => {
           </el-tooltip>
           <el-tooltip
             v-if="layout === 'list' && hasReferenceImages"
-            :content="`查看 ${referenceAssetUrls.length} 张参考图`"
+            :content="`查看 ${references.length} 张参考图`"
             placement="top"
             :show-after="500"
           >
@@ -548,10 +554,10 @@ const openFileDirectory = async () => {
               :icon="ImageIcon"
               link
               class="reference-count-trigger"
-              :aria-label="`查看 ${referenceAssetUrls.length} 张参考图`"
+              :aria-label="`查看 ${references.length} 张参考图`"
               @click="openReferencePreview(0)"
             >
-              {{ referenceAssetUrls.length }}
+              {{ references.length }}
             </el-button>
           </el-tooltip>
         </div>
@@ -560,49 +566,45 @@ const openFileDirectory = async () => {
       <!-- 结果展示区域 -->
       <div class="result-row" :class="{ 'has-reference': hasReferenceImages }">
         <!-- 列表模式压缩显示参考图；网格模式保留完整参考图列表。 -->
-        <div
-          v-if="layout === 'list' && hasReferenceImages"
-          class="reference-panel"
-        >
-          <div class="reference-label">
-            参考图 ({{ referenceAssetUrls.length }})
-          </div>
+        <div v-if="hasReferenceImages" class="reference-panel">
+          <div class="reference-label">参考图 ({{ references.length }})</div>
           <div class="reference-list">
-            <button
-              v-for="(url, idx) in listReferencePreviewUrls"
+            <div
+              v-for="({ url, asset }, idx) in visibleReferences"
               :key="idx"
-              type="button"
               class="reference-thumb"
-              :aria-label="`查看第 ${idx + 1} 张参考图${idx === 2 && referenceAssetUrls.length > 3 ? `，还有 ${referenceAssetUrls.length - 3} 张` : ''}`"
               @click="openReferencePreview(idx)"
             >
               <img :src="url" alt="参考图" loading="lazy" />
-              <span
-                v-if="idx === 2 && referenceAssetUrls.length > 3"
-                class="reference-more"
-              >
-                +{{ referenceAssetUrls.length - 3 }}
+              <span v-if="idx === 2 && extraReferences" class="reference-more">
+                +{{ extraReferences }}
               </span>
-              <span v-else class="reference-overlay">
-                <el-icon><ExternalLink /></el-icon>
-              </span>
-            </button>
-          </div>
-        </div>
-        <div v-else-if="hasReferenceImages" class="reference-panel">
-          <div class="reference-label">
-            参考图 ({{ referenceAssetUrls.length }})
-          </div>
-          <div class="reference-list">
-            <div
-              v-for="(url, idx) in referenceAssetUrls"
-              :key="idx"
-              class="reference-thumb"
-              @click="openReferencePreview(idx)"
-            >
-              <img :src="url" alt="reference" loading="lazy" />
               <div class="reference-overlay">
-                <el-icon><ExternalLink /></el-icon>
+                <el-tooltip content="预览" placement="top" :show-after="500">
+                  <button
+                    type="button"
+                    class="preview-action-btn"
+                    :aria-label="`查看第 ${idx + 1} 张参考图${idx === 2 && extraReferences ? `，还有 ${extraReferences} 张` : ''}`"
+                    @click.stop="openReferencePreview(idx)"
+                  >
+                    <ExternalLink :size="16" />
+                  </button>
+                </el-tooltip>
+                <el-tooltip
+                  v-if="asset"
+                  content="添加到参考图"
+                  placement="top"
+                  :show-after="500"
+                >
+                  <button
+                    type="button"
+                    class="preview-action-btn add-reference-btn"
+                    :aria-label="`添加第 ${idx + 1} 张参考图到输入`"
+                    @click.stop="emit('add-reference', asset)"
+                  >
+                    <ImagePlus :size="16" />
+                  </button>
+                </el-tooltip>
               </div>
             </div>
           </div>
@@ -623,12 +625,6 @@ const openFileDirectory = async () => {
             {{ loadingResult ? "正在读取图片…" : "图片已移除或暂时无法读取" }}
           </div>
           <template v-else-if="task.status === 'completed'">
-            <GalleryMarks
-              v-if="activeResultAsset"
-              class="result-marks"
-              :asset-id="activeResultAsset.id"
-              :source="resultSource"
-            />
             <div
               class="media-preview"
               @click="showResults(resultItems, activeResultIndex, resultSource)"
@@ -720,6 +716,34 @@ const openFileDirectory = async () => {
                     <ImagePlus :size="22" />
                   </button>
                 </el-tooltip>
+                <GalleryMarks
+                  v-if="activeResultAsset"
+                  v-slot="{ action, busy }"
+                  class="result-marks"
+                  :asset-id="activeResultAsset.id"
+                  :source="resultSource"
+                >
+                  <el-tooltip
+                    :content="action.label"
+                    placement="top"
+                    :show-after="500"
+                  >
+                    <button
+                      type="button"
+                      class="preview-action-btn"
+                      :aria-label="action.label"
+                      :aria-pressed="action.pressed"
+                      :disabled="busy"
+                      @click.stop="action.run"
+                    >
+                      <component
+                        :is="action.icon"
+                        :size="22"
+                        :fill="action.pressed ? 'currentColor' : 'none'"
+                      />
+                    </button>
+                  </el-tooltip>
+                </GalleryMarks>
               </div>
               <div v-if="getTaskResolution(task)" class="media-info-tag">
                 {{ getTaskResolution(task) }}
@@ -1053,6 +1077,7 @@ const openFileDirectory = async () => {
 }
 
 .task-card-list .reference-list {
+  height: 44px;
   display: flex;
   flex: none;
   flex-direction: row;
@@ -1066,8 +1091,20 @@ const openFileDirectory = async () => {
   width: 28px;
   height: 28px;
   box-sizing: border-box;
-  padding: 0;
+  overflow: visible;
   border-radius: 4px;
+}
+
+.task-card-list .reference-thumb img,
+.task-card-list .reference-more {
+  border-radius: inherit;
+}
+
+.task-card-list .reference-overlay {
+  --action-size: 20px;
+  inset: -9px 0;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .task-card-list .reference-more {
@@ -1314,20 +1351,27 @@ const openFileDirectory = async () => {
 }
 
 .reference-overlay {
+  --action-size: 26px;
   position: absolute;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
+  border-radius: inherit;
+  background: var(--el-overlay-color-lighter);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.2s;
-  color: white;
-  font-size: 14px;
 }
 
-.reference-thumb:hover .reference-overlay {
+.reference-thumb:is(:hover, :focus-within) .reference-overlay {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.reference-thumb:is(:hover, :focus-within) .reference-more {
+  opacity: 0;
 }
 
 .result-area {
@@ -1340,13 +1384,8 @@ const openFileDirectory = async () => {
   border: var(--border-width) solid var(--border-color);
 }
 
-.result-marks {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 3;
-}
 .media-preview {
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   cursor: pointer;
@@ -1431,6 +1470,7 @@ const openFileDirectory = async () => {
 }
 
 .media-preview .overlay {
+  --action-size: 36px;
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -1450,12 +1490,16 @@ const openFileDirectory = async () => {
   pointer-events: auto;
 }
 
+.overlay .result-marks {
+  display: contents;
+}
+
 .preview-action-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--action-size);
+  height: var(--action-size);
   padding: 0;
   border: var(--border-width) solid var(--border-color);
   border-radius: 6px;
@@ -1465,6 +1509,10 @@ const openFileDirectory = async () => {
   transition:
     background-color 0.2s,
     color 0.2s;
+}
+
+.preview-action-btn[aria-pressed="true"]:enabled {
+  color: var(--el-color-warning);
 }
 
 .preview-action-btn:hover:not(:disabled) {
@@ -1482,7 +1530,37 @@ const openFileDirectory = async () => {
   cursor: wait;
 }
 
+@container (width < 240px) {
+  .media-preview .overlay {
+    --action-size: 28px;
+    gap: 4px;
+  }
+
+  .preview-action-btn :deep(svg) {
+    width: min(18px, 80%);
+    height: min(18px, 80%);
+  }
+}
+
+@container (width < 164px) {
+  .media-preview .overlay {
+    --action-size: 22px;
+    gap: 2px;
+  }
+}
+
+/* 带参考图的窄预览分两排，给底部翻页留出空间。 */
+@container (width < 118px) {
+  .media-preview .overlay {
+    --action-size: 20px;
+    flex-wrap: wrap;
+    align-content: center;
+    padding-inline: max(0px, (100% - 72px) / 2);
+  }
+}
+
 @media (hover: none) {
+  .reference-overlay,
   .media-preview .overlay {
     opacity: 1;
     pointer-events: auto;
@@ -1503,6 +1581,16 @@ const openFileDirectory = async () => {
   border-radius: 12px;
   padding: 2px 8px;
   z-index: 2;
+}
+
+.task-card-list .media-preview:has(+ .result-nav) .overlay {
+  padding-bottom: 22px;
+}
+
+.task-card-list .result-nav {
+  bottom: 1px;
+  padding: 0 4px;
+  gap: 2px;
 }
 
 .nav-btn {
@@ -1538,8 +1626,8 @@ const openFileDirectory = async () => {
 
 .media-info-tag {
   position: absolute;
-  bottom: 6px;
-  right: 6px;
+  top: 6px;
+  left: 6px;
   background-color: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(4px);
   color: white;

@@ -37,7 +37,7 @@ import {
   MessagesSquare,
 } from "lucide-vue-next";
 import SessionManager from "./SessionManager.vue";
-import { useLocalStorage } from "@vueuse/core";
+import { useLocalStorage, useElementSize } from "@vueuse/core";
 import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
 import { useMediaTaskManager } from "../composables/useMediaTaskManager";
 import { customMessage } from "@/utils/customMessage";
@@ -175,6 +175,31 @@ const handleBatchDownload = async () => {
 const leftCollapsed = useLocalStorage("media-gen-left-collapsed", false);
 const rightCollapsed = useLocalStorage("media-gen-right-collapsed", false);
 
+// 窄窗临时浮出侧栏，保留正常宽度下的展开偏好。
+const workbench = ref<HTMLElement>();
+const { width } = useElementSize(workbench);
+const compact = computed(() => width.value > 0 && width.value < 980);
+const floating = ref<"left" | "right">();
+watch(compact, () => {
+  floating.value = undefined;
+});
+const hideLeft = computed(() =>
+  compact.value ? floating.value !== "left" : leftCollapsed.value
+);
+const hideRight = computed(() =>
+  compact.value ? floating.value !== "right" : rightCollapsed.value
+);
+function toggleSide(side: "left" | "right") {
+  if (compact.value) {
+    floating.value = floating.value === side ? undefined : side;
+    return;
+  }
+  if (side === "left")
+    store.settings.leftCollapsed = leftCollapsed.value = !leftCollapsed.value;
+  else
+    store.settings.rightCollapsed = rightCollapsed.value =
+      !rightCollapsed.value;
+}
 // 同步到 store (当 store 初始化完成后)
 watch(
   () => store.isInitialized,
@@ -203,9 +228,21 @@ watch(
 </script>
 
 <template>
-  <div class="media-workbench">
+  <div
+    ref="workbench"
+    class="media-workbench"
+    :class="{ compact }"
+    @keydown.esc="floating = undefined"
+  >
+    <button
+      type="button"
+      class="side-mask"
+      v-if="floating"
+      aria-label="收起侧栏"
+      @click="floating = undefined"
+    />
     <!-- 左侧：参数配置面板 -->
-    <div class="side-panel left" :class="{ collapsed: leftCollapsed }">
+    <div class="side-panel left" :class="{ collapsed: hideLeft }">
       <div class="panel-container">
         <ParameterPanel />
       </div>
@@ -223,15 +260,12 @@ watch(
           type="button"
           class="sidebar-toggle sidebar-toggle-left"
           aria-label="参数面板"
-          :title="leftCollapsed ? '展开参数面板' : '收起参数面板'"
-          :aria-expanded="!leftCollapsed"
-          @click="
-            leftCollapsed = !leftCollapsed;
-            store.settings.leftCollapsed = leftCollapsed;
-          "
+          :title="hideLeft ? '展开参数面板' : '收起参数面板'"
+          :aria-expanded="!hideLeft"
+          @click="toggleSide('left')"
         >
           <component
-            :is="leftCollapsed ? ChevronRight : ChevronLeft"
+            :is="hideLeft ? ChevronRight : ChevronLeft"
             :size="14"
             aria-hidden="true"
           />
@@ -449,12 +483,9 @@ watch(
             type="button"
             class="sidebar-toggle sidebar-toggle-right"
             aria-label="生成历史"
-            :title="rightCollapsed ? '展开生成历史' : '收起生成历史'"
-            :aria-expanded="!rightCollapsed"
-            @click="
-              rightCollapsed = !rightCollapsed;
-              store.settings.rightCollapsed = rightCollapsed;
-            "
+            :title="hideRight ? '展开生成历史' : '收起生成历史'"
+            :aria-expanded="!hideRight"
+            @click="toggleSide('right')"
           >
             <History :size="14" aria-hidden="true" />
           </button>
@@ -476,7 +507,7 @@ watch(
     </div>
 
     <!-- 右侧：资产画廊 -->
-    <div class="side-panel right" :class="{ collapsed: rightCollapsed }">
+    <div class="side-panel right" :class="{ collapsed: hideRight }">
       <div class="panel-container">
         <AssetGallery />
       </div>
@@ -486,12 +517,39 @@ watch(
 
 <style scoped>
 .media-workbench {
+  position: relative;
   box-sizing: border-box;
   height: 100%;
   display: flex;
   overflow: hidden;
 }
 
+.compact .side-panel {
+  position: absolute;
+  inset-block: 0;
+  max-width: 90%;
+  z-index: 22;
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  transition: none;
+}
+.compact .left {
+  left: 0;
+}
+.compact .right {
+  right: 0;
+}
+.side-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  border: none;
+  background: color-mix(in srgb, var(--text-color) 10%, transparent);
+  cursor: pointer;
+}
+.compact .workbench-footer {
+  padding: 0 10px 10px;
+}
 .media-workbench * {
   box-sizing: border-box;
 }

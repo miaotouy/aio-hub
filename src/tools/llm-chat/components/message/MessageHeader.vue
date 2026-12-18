@@ -31,6 +31,7 @@ import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useModelMetadata } from "@/composables/useModelMetadata";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { useChatClock } from "../../composables/ui/useChatClock";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";
@@ -65,6 +66,7 @@ const userProfileStore = useUserProfileStore();
 const { getProfileById } = useLlmProfiles();
 const { getModelIcon, getIconPath, getDisplayIconPath } = useModelMetadata();
 const { settings } = useChatSettings();
+const now = useChatClock();
 
 const messageStatusPresentation = computed(() =>
   props.statusMessage === null
@@ -274,11 +276,16 @@ const shouldShowSubtitle = computed(() => {
   );
 });
 
-const shouldShowTimestamp = computed(
-  () =>
-    (props.screenshotMode || settings.value.uiPreferences.showTimestamp) &&
-    !!props.message.timestamp
-);
+const timestampText = computed(() => {
+  const timestamp = props.message.timestamp;
+  if (
+    !timestamp ||
+    !(props.screenshotMode || settings.value.uiPreferences.showTimestamp)
+  ) {
+    return "";
+  }
+  return formatRelativeTime(timestamp, now.value);
+});
 
 const greetingLabel = computed(() => {
   if (!props.message.metadata?.isGreeting) return "";
@@ -375,9 +382,7 @@ const formatLatency = (ms: number) => {
           }}</span>
         </div>
         <div
-          v-if="
-            shouldShowSubtitle || (props.inlineStatus && shouldShowTimestamp)
-          "
+          v-if="shouldShowSubtitle || (props.inlineStatus && timestampText)"
           class="message-details"
         >
           <div
@@ -410,11 +415,9 @@ const formatLatency = (ms: number) => {
             </div>
           </div>
           <span
-            v-if="
-              props.inlineStatus && shouldShowTimestamp && message.timestamp
-            "
+            v-if="props.inlineStatus && timestampText"
             class="message-time"
-            >{{ formatRelativeTime(message.timestamp) }}</span
+            >{{ timestampText }}</span
           >
         </div>
       </div>
@@ -476,11 +479,9 @@ const formatLatency = (ms: number) => {
         </div>
       </div>
 
-      <span
-        v-if="!props.inlineStatus && shouldShowTimestamp && message.timestamp"
-        class="message-time"
-        >{{ formatRelativeTime(message.timestamp) }}</span
-      >
+      <span v-if="!props.inlineStatus && timestampText" class="message-time">{{
+        timestampText
+      }}</span>
     </div>
   </div>
 </template>

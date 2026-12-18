@@ -16,13 +16,9 @@
 
 <script lang="ts">
 import type { DropdownInstance } from "element-plus";
-import { createSharedComposable, useNow } from "@vueuse/core";
 
 // Shared by all session rows, including the sidebar and the input panel.
 let activeSessionMenu: DropdownInstance | undefined;
-const useSessionClock = createSharedComposable(() =>
-  useNow({ interval: 30_000 })
-);
 </script>
 
 <script setup lang="ts">
@@ -42,6 +38,7 @@ import {
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import type { MatchDetail } from "../../composables/chat/useLlmSearch";
 import { formatMatchContext } from "../../composables/chat/searchPresentation";
+import { useChatClock } from "../../composables/ui/useChatClock";
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { formatRelativeTime } from "@/utils/time";
@@ -70,7 +67,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-const now = useSessionClock();
+const now = useChatClock();
 const emit = defineEmits<{
   (e: "click", session: ChatSessionIndex): void;
   (e: "command", command: string, session: ChatSessionIndex): void;

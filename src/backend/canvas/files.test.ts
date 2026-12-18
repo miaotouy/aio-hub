@@ -411,3 +411,26 @@ it("rejects stale reads, removes reverted changes and discards an interrupted dr
   expect((await next.state(id)).draft).toBeUndefined();
   expect(await fs.readFile(target, "utf8")).toBe("outside");
 });
+it("keeps the saved preview revision across draft edits and updates it on disk changes", async () => {
+  const files = owner(),
+    path = "index.html";
+  const input = { canvasId: id, owner: "branch", runId: "run", path };
+  const first = await files.editDraft(
+    { ...input, expectedRevision: (await files.read(id, path)).revision },
+    () => "one",
+    signal()
+  );
+  const original = await files.state(id);
+  await files.editDraft(
+    { ...input, expectedRevision: first.file.revision },
+    () => "two",
+    signal()
+  );
+  const next = await files.state(id);
+  expect(next.revision).not.toBe(original.revision);
+  expect(next.projectRevision).toBe(original.projectRevision);
+  await fs.writeFile(target, "external edit");
+  expect((await files.state(id)).projectRevision).not.toBe(
+    next.projectRevision
+  );
+});

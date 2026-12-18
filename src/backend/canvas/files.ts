@@ -697,7 +697,12 @@ export class CanvasFiles {
       }
       const summary = draft && overlayDraft(files, preview, draft);
       return {
-        ...(summary ? { draft: summary } : {}),
+        ...(summary
+          ? {
+              draft: summary,
+              projectRevision: hash(JSON.stringify([metadata, versions])),
+            }
+          : {}),
         revision: hash(
           JSON.stringify([
             metadata,

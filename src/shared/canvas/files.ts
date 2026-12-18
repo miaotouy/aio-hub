@@ -54,6 +54,8 @@ export type CanvasDraftDecision = {
 };
 export interface CanvasFileState {
   draft?: CanvasDraftSummary;
+  /** Physical files only; a draft edit keeps the comparison frame alive. */
+  projectRevision?: string;
   revision: string;
   metadata: CanvasMetadata;
   files: CanvasFileNode[];

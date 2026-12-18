@@ -19,13 +19,25 @@
     <!-- 顶部标题栏 -->
     <CanvasTitleBar
       v-model:pinned="titleBarPinned"
-      :title="activeCanvas?.metadata.name || 'Canvas Stage'"
+      :title="windowTitle"
       :show-status-bar="showStatusBar"
       @refresh="refreshCanvas"
       @toggle-status-bar="showStatusBar = !showStatusBar"
       @open-vscode="openInVSCode"
       @close="closeWindow"
-    />
+    >
+      <span v-if="project" class="saved-label">已保存</span>
+      <el-button
+        v-else-if="draft"
+        class="review-action"
+        link
+        type="primary"
+        size="small"
+        @click="openReview"
+      >
+        {{ draft.status === "ready" ? "预览改动" : "查看进度" }}
+      </el-button>
+    </CanvasTitleBar>
 
     <p v-if="runtimeReportError" role="alert">
       {{ runtimeReportError }}
@@ -35,13 +47,6 @@
       {{ canvasLoadError }}
       <el-button link @click="refreshCanvas">重试</el-button>
     </p>
-    <div class="draft-actions" v-if="draft">
-      <span
-        >工作稿 · {{ draft.status === "ready" ? "待审查" : "编辑中" }} ·
-        {{ draft.paths.length }} 个文件</span
-      >
-      <el-button link type="primary" @click="openReview()">审查改动</el-button>
-    </div>
     <CanvasDraftReview
       v-if="reviewOpen"
       v-model="reviewOpen"
@@ -64,7 +69,8 @@
     <!-- 底部状态栏 -->
     <CanvasStatusBar
       v-if="showStatusBar"
-      :canvas-id="activeCanvasId || ''"
+      :canvas-id="canvasId"
+      :project="project"
       :current-file="canvasStore.activeFile || previewEntryFile || 'index.html'"
       :file-count="activeCanvas?.metadata.fileCount || 0"
       :pending-count="dirtyFilesCount"
@@ -91,7 +97,7 @@ import CanvasDraftReview from "../CanvasDraftReview.vue";
 import type { CanvasPreviewMessage } from "./CanvasPreviewPane.vue";
 
 const logger = createModuleLogger("Canvas/Window");
-const props = defineProps<{ canvasId: string }>();
+const props = defineProps<{ canvasId: string; project?: boolean }>();
 const reviewId = ref("");
 const reviewOpen = ref(false);
 const {
@@ -109,7 +115,7 @@ const {
   previewOverrides,
   previewRevision,
   previewEntryFile,
-} = useCanvasStateConsumer(() => activeCanvasId.value);
+} = useCanvasStateConsumer(() => activeCanvasId.value, props.project);
 
 function openReview() {
   if (!draft.value) return;
@@ -140,7 +146,7 @@ const {
   previewOverrides: () => previewOverrides.value,
   previewRevision: () => previewRevision.value,
   entryFile: () => previewEntryFile.value,
-  beginPreview,
+  beginPreview: props.project ? undefined : beginPreview,
 });
 
 // 4. UI 状态
@@ -149,6 +155,12 @@ const titleBarPinned = ref(
   localStorage.getItem("canvas-titlebar-pinned") !== "false"
 );
 const activeCanvas = ref<any>(null);
+const windowTitle = computed(() => {
+  const name = activeCanvas.value?.metadata.name || "Canvas Stage";
+  if (props.project) return `${name} · 已保存项目`;
+  if (!draft.value) return name;
+  return `${name} · 工作稿${draft.value.status === "editing" ? "（编辑中）" : ""}`;
+});
 const dirtyFilesCount = computed(() =>
   activeCanvasId.value
     ? canvasStore.getDirtyFiles(activeCanvasId.value).size
@@ -179,7 +191,7 @@ async function loadCanvasContext(id: string | null) {
     activeCanvas.value = { metadata };
     canvasBasePath.value = basePath;
     metadataError.value = "";
-    refreshPreview();
+    if (previewRevision.value) refreshPreview();
   } catch (error) {
     if (activeCanvasId.value !== id || generation !== contextLoadGeneration)
       return;
@@ -215,7 +227,7 @@ watch(previewRevision, (revision) => {
 
 function handleConsoleMessage(payload: CanvasPreviewMessage) {
   if (payload.type === "canvas-runtime-error") {
-    report(payload);
+    if (!props.project) report(payload);
     return;
   }
 
@@ -255,14 +267,16 @@ onMounted(() => {
   overflow: hidden;
   background-color: var(--container-bg);
 
-  .draft-actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 4px 12px;
+  .review-action {
+    -webkit-app-region: no-drag;
+  }
+  .saved-label {
+    display: none;
     font-size: 12px;
-    color: var(--text-primary);
-    background: var(--card-bg);
+    color: var(--text-secondary);
+    @media (max-width: 600px) {
+      display: inline;
+    }
   }
   .preview-container {
     flex: 1;

@@ -186,7 +186,7 @@ class WindowSyncBus {
     let componentId: string | undefined;
     if (this.windowType === "detached-component") {
       if (this.windowLabel.startsWith("canvas-win-")) {
-        componentId = this.windowLabel.replace("canvas-win-", "");
+        componentId = this.windowLabel.replace(/^canvas-win-(?:saved-)?/, "");
       } else {
         componentId = this.windowLabel.replace("component-", "");
       }

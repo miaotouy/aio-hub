@@ -4,7 +4,12 @@ import { ref, onMounted, onUnmounted, watch, type WatchStopHandle } from "vue";
 import type { CanvasDraftSummary } from "@/shared/canvas/files";
 import { listen } from "@/platform/native/events";
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
-export function useCanvasStateConsumer(id: () => string | null) {
+import { canvasDraftClient } from "../services/canvasDraftClient";
+
+export function useCanvasStateConsumer(
+  id: () => string | null,
+  project = false
+) {
   const previewOverrides = ref<Record<string, string>>({});
   const previewRevision = ref("");
   const previewEntryFile = ref("index.html");
@@ -22,7 +27,9 @@ export function useCanvasStateConsumer(id: () => string | null) {
       return;
     }
     try {
-      const state = await backendCanvasFilesClient.state(current);
+      const state = await (project
+        ? canvasDraftClient.project(current)
+        : backendCanvasFilesClient.state(current));
       if (!initialized || request !== generation || current !== id()) return;
       draft.value = state.draft;
       previewOverrides.value = state.preview;

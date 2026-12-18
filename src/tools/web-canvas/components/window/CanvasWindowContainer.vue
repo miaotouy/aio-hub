@@ -36,6 +36,8 @@ defineOptions({
 useRootInit({ isDetachedComponent: true });
 
 const canvasId = ref<string>("");
+const project =
+  new URLSearchParams(window.location.search).get("source") === "project";
 
 onMounted(async () => {
   // 从 URL 路径直接获取 canvasId（因为作为根组件挂载时 route.params 为空）
@@ -54,7 +56,11 @@ onMounted(async () => {
     <GlobalProviders>
       <template v-if="appInitStore.isReady">
         <div class="component-wrapper">
-          <CanvasWindow v-if="canvasId" :canvas-id="canvasId" />
+          <CanvasWindow
+            v-if="canvasId"
+            :canvas-id="canvasId"
+            :project="project"
+          />
           <div v-else class="error-message">
             <h2>参数缺失</h2>
             <p>未指定要加载的画布 ID。</p>

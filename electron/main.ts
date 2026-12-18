@@ -1587,7 +1587,7 @@ async function command(
     case "get_canvas_windows":
       return [...workspaceWindows.canvases.values()];
     case "close_canvas_window":
-      return workspaceWindows.closeCanvas(args.canvasId);
+      return workspaceWindows.closeCanvas(args.canvasId, args.project === true);
     case "close_all_canvas_windows":
       return workspaceWindows.closeAllCanvases();
     case "execute_sidecar":

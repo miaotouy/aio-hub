@@ -411,7 +411,7 @@ onUnmounted(() => {
         >{{ state.draft.conflicts.length }} 个冲突</span
       >
       <el-button link type="primary" @click="openReview()"
-        >预览与审查</el-button
+        >预览改动</el-button
       >
     </div>
     <CanvasDraftReview

@@ -29,7 +29,7 @@ const current = computed(() =>
         ></span
       >
       <el-button type="primary" plain size="small" @click="open = true">{{
-        current.status === "ready" ? "审查改动" : "查看进度"
+        current.status === "ready" ? "预览改动" : "查看进度"
       }}</el-button>
       <Review
         v-if="open"

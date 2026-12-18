@@ -40,6 +40,11 @@ pub fn is_canvas_window(label: &str) -> bool {
     label.starts_with(CANVAS_WINDOW_PREFIX)
 }
 
+fn canvas_window_label(canvas_id: &str, project: bool) -> String {
+    let source = if project { "saved-" } else { "" };
+    format!("{CANVAS_WINDOW_PREFIX}{source}{canvas_id}")
+}
+
 /// 创建画布预览窗口
 #[tauri::command]
 pub async fn create_canvas_window(
@@ -48,8 +53,10 @@ pub async fn create_canvas_window(
     title: String,
     width: Option<f64>,
     height: Option<f64>,
+    project: Option<bool>,
 ) -> Result<String, String> {
-    let label = format!("{}{}", CANVAS_WINDOW_PREFIX, canvas_id);
+    let project = project.unwrap_or(false);
+    let label = canvas_window_label(&canvas_id, project);
     let width = width.unwrap_or(1200.0);
     let height = height.unwrap_or(800.0);
 
@@ -62,7 +69,8 @@ pub async fn create_canvas_window(
     }
 
     // 创建窗口路由
-    let url = format!("/canvas-window/{}", canvas_id);
+    let query = if project { "?source=project" } else { "" };
+    let url = format!("/canvas-window/{canvas_id}{query}");
     #[allow(unused_mut)]
     let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title(&title)
@@ -121,8 +129,12 @@ pub async fn create_canvas_window(
 
 /// 关闭指定画布窗口
 #[tauri::command]
-pub async fn close_canvas_window(app: AppHandle, canvas_id: String) -> Result<(), String> {
-    let label = format!("{}{}", CANVAS_WINDOW_PREFIX, canvas_id);
+pub async fn close_canvas_window(
+    app: AppHandle,
+    canvas_id: String,
+    project: Option<bool>,
+) -> Result<(), String> {
+    let label = canvas_window_label(&canvas_id, project.unwrap_or(false));
 
     // 注意：真正的清理逻辑在 handle_canvas_window_close 中，由 lib.rs 触发
     if let Some(window) = app.get_webview_window(&label) {

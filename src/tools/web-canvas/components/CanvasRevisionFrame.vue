@@ -58,7 +58,9 @@ function fail(reason: unknown) {
 function verify(snapshot: CanvasFileState) {
   if (
     !props.revision ||
-    snapshot.revision !== props.revision ||
+    (props.project
+      ? (snapshot.projectRevision ?? snapshot.revision)
+      : snapshot.revision) !== props.revision ||
     snapshot.metadata.id !== props.canvasId
   )
     throw new Error("画布内容已变化，请重新预览");

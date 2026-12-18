@@ -14,6 +14,12 @@
 
 import { invoke } from "@/platform/native/core";
 import { listen } from "@/platform/native/events";
+import {
+  currentMonitor,
+  PhysicalPosition,
+  PhysicalSize,
+  Window,
+} from "@/platform/native/window";
 import { ref, readonly } from "vue";
 
 export interface CanvasWindowInfo {
@@ -29,12 +35,46 @@ let isInitialized = false;
 /** Open or focus the canvas from any workspace, including chat. */
 export function openCanvasPreviewWindow(
   canvasId: string,
-  title?: string
+  title?: string,
+  project = false
 ): Promise<string> {
   return invoke<string>("create_canvas_window", {
     canvasId,
+    project,
     title: title ?? `画布预览 - ${canvasId}`,
   });
+}
+
+/** One live preview and one saved-project preview per canvas. */
+export async function compareCanvasWindows(canvasId: string, name: string) {
+  const monitor = await currentMonitor();
+  const labels = await Promise.all([
+    openCanvasPreviewWindow(canvasId, `${name} · 已保存项目`, true),
+    openCanvasPreviewWindow(canvasId, name),
+  ]);
+  if (!monitor?.workArea) return;
+  const { position, size } = monitor.workArea;
+  const stacked = size.width < 800 * monitor.scaleFactor;
+  const width = Math.floor(size.width / (stacked ? 1 : 2));
+  const height = Math.floor(size.height / (stacked ? 2 : 1));
+  await Promise.all(
+    labels.map(async (label, index) => {
+      const win = await Window.getByLabel(label);
+      if (!win) return;
+      if (await win.isMaximized()) await win.unmaximize();
+      await win.setPosition(
+        new PhysicalPosition(
+          Math.round(position.x) + (stacked ? 0 : index * width),
+          Math.round(position.y) + (stacked ? index * height : 0)
+        )
+      );
+      await win.setSize(new PhysicalSize(width, height));
+    })
+  );
+}
+
+function labelFor(canvasId: string, project: boolean) {
+  return `canvas-win-${project ? "saved-" : ""}${canvasId}`;
 }
 
 export function useCanvasWindowManager() {
@@ -49,7 +89,7 @@ export function useCanvasWindowManager() {
     try {
       const windows = await invoke<CanvasWindowInfo[]>("get_canvas_windows");
       windows.forEach((win) => {
-        openWindows.value.set(win.canvasId, win);
+        openWindows.value.set(win.label, win);
       });
     } catch (error) {
       console.error("[CanvasWindowManager] 获取初始窗口列表失败:", error);
@@ -57,20 +97,23 @@ export function useCanvasWindowManager() {
 
     // 监听打开事件
     listen<CanvasWindowInfo>("canvas-window-opened", (event) => {
-      openWindows.value.set(event.payload.canvasId, event.payload);
+      openWindows.value.set(event.payload.label, event.payload);
     });
 
     // 监听关闭事件
     listen<CanvasWindowInfo>("canvas-window-closed", (event) => {
-      openWindows.value.delete(event.payload.canvasId);
+      openWindows.value.delete(event.payload.label);
     });
   };
 
   /**
    * 关闭指定画布窗口
    */
-  async function closePreviewWindow(canvasId: string): Promise<void> {
-    return invoke("close_canvas_window", { canvasId });
+  async function closePreviewWindow(
+    canvasId: string,
+    project = false
+  ): Promise<void> {
+    return invoke("close_canvas_window", { canvasId, project });
   }
 
   /**
@@ -83,15 +126,18 @@ export function useCanvasWindowManager() {
   /**
    * 判断窗口是否打开
    */
-  function isWindowOpen(canvasId: string): boolean {
-    return openWindows.value.has(canvasId);
+  function isWindowOpen(canvasId: string, project = false): boolean {
+    return openWindows.value.has(labelFor(canvasId, project));
   }
 
   /**
    * 获取窗口 Label
    */
-  function getWindowLabel(canvasId: string): string | undefined {
-    return openWindows.value.get(canvasId)?.label;
+  function getWindowLabel(
+    canvasId: string,
+    project = false
+  ): string | undefined {
+    return openWindows.value.get(labelFor(canvasId, project))?.label;
   }
 
   // 自动初始化

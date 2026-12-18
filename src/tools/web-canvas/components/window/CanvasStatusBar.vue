@@ -21,12 +21,12 @@
       <span class="status-text">{{ currentFile || "No file" }}</span>
     </div>
     <div class="status-center">
-      <span class="status-text">Files: {{ fileCount }}</span>
+      <span class="status-text">{{ fileCount }} 个文件</span>
     </div>
     <div class="status-right">
       <div v-if="pendingCount > 0" class="pending-badge">
         <div class="pulse-dot"></div>
-        <span>{{ pendingCount }} uncommitted changes</span>
+        <span>{{ pendingCount }} 个未提交改动</span>
       </div>
 
       <!-- 运行时错误计数器 -->
@@ -84,12 +84,13 @@ import { useCanvasErrors } from "../../composables/useCanvasErrors";
 
 const props = defineProps<{
   canvasId: string;
+  project?: boolean;
   currentFile: string;
   fileCount: number;
   pendingCount: number;
 }>();
 
-const runtime = useCanvasErrors(() => props.canvasId);
+const runtime = useCanvasErrors(() => (props.project ? "" : props.canvasId));
 const errors = computed(() =>
   runtime.snapshot.value.errors.filter((error) => !error.stale)
 );

@@ -255,6 +255,26 @@ describe("业务窗口生命周期", () => {
     expect(manager.closeAllCanvases()).toBe(2);
     expect(manager.canvases.size).toBe(0);
   });
+  it("keeps saved and live canvas previews independent when focusing and closing", async () => {
+    const { manager, create, windows } = fixture();
+    const canvasId = "cp_20261104_abc123";
+    const live = await manager.createCanvas({ canvasId, title: "Live" });
+    const saved = { canvasId, title: "Saved", project: true };
+    const other = await manager.createCanvas(saved);
+    expect(other).not.toBe(live);
+    expect(create).toHaveBeenCalledWith(
+      other,
+      expect.objectContaining({
+        url: `/canvas-window/${canvasId}?source=project`,
+      })
+    );
+    expect(await manager.createCanvas(saved)).toBe(other);
+    expect(create).toHaveBeenCalledTimes(2);
+    manager.closeCanvas(canvasId, true);
+    expect(windows.has(other)).toBe(false);
+    expect(windows.has(live)).toBe(true);
+    expect(manager.closeAllCanvases()).toBe(1);
+  });
   it("rejects unsafe IDs before creating windows and retries Canvas after a synchronous native creation failure", async () => {
     const { manager, create } = fixture();
     expect(() => manager.begin(10, { ...config, id: "../other" })).toThrow();

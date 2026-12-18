@@ -26,7 +26,11 @@ vi.mock("@/platform/native/events", () => ({
   },
 }));
 vi.mock("../components/CanvasRevisionFrame.vue", () => ({
-  default: { name: "CanvasRevisionFrame", template: "<div />" },
+  default: {
+    name: "CanvasRevisionFrame",
+    props: { project: Boolean },
+    template: "<input />",
+  },
 }));
 const draft = {
   id: "batch",
@@ -126,6 +130,50 @@ it("never redirects a pending discard or an old review card to the next batch", 
       wrapper.findComponent({ name: "CanvasRevisionFrame" }).exists()
     ).toBe(false);
     expect(wrapper.find("footer .primary").exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+it("keeps interactions while switching views and only authorizes the current working preview", async () => {
+  mocks.state.mockResolvedValue({ ...snapshot, projectRevision: "disk" });
+  const wrapper = await open();
+  const frames = () =>
+    wrapper.findAllComponents({ name: "CanvasRevisionFrame" });
+  const frameFor = (project: boolean) =>
+    frames().find((frame) => frame.props("project") === project)!;
+  const input = (project: boolean) =>
+    frameFor(project).element as HTMLInputElement;
+  const enabled = () =>
+    !wrapper.get<HTMLButtonElement>("footer .primary").element.disabled;
+  try {
+    const [live] = frames();
+    input(false).value = "in progress";
+    const [project, working, both] = wrapper.findAll("nav button");
+    await both.trigger("click");
+    const saved = frameFor(true);
+    input(true).value = "original";
+    saved.vm.$emit("paintable");
+    await flushPromises();
+    expect(enabled()).toBe(false);
+    live.vm.$emit("paintable");
+    await flushPromises();
+    expect(enabled()).toBe(true);
+    await project.trigger("click");
+    expect(enabled()).toBe(false);
+    await working.trigger("click");
+    expect(input(false).value).toBe("in progress");
+    mocks.state.mockResolvedValue({
+      ...snapshot,
+      projectRevision: "disk",
+      revision: "new-preview",
+      draft: { ...draft, revision: "new-draft" },
+    });
+    mocks.changed();
+    await flushPromises();
+    await both.trigger("click");
+    expect(enabled()).toBe(false);
+    expect(input(true).value).toBe("original");
+    expect(mocks.read).not.toHaveBeenCalled();
   } finally {
     wrapper.unmount();
   }

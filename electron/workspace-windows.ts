@@ -275,7 +275,8 @@ export class WorkspaceWindows {
   }
   createCanvas(args: Record<string, unknown>): Promise<string> {
     const id = canvasId(args.canvasId),
-      label = "canvas-win-" + id;
+      project = args.project === true,
+      label = (project ? "canvas-win-saved-" : "canvas-win-") + id;
     const pending = this.canvasCreating.get(label);
     if (pending) return pending;
     if (this.canvases.has(label)) {
@@ -289,7 +290,7 @@ export class WorkspaceWindows {
     const task = Promise.resolve().then(async () => {
       try {
         await this.host.create(label, {
-          url: "/canvas-window/" + id,
+          url: "/canvas-window/" + id + (project ? "?source=project" : ""),
           title,
           width,
           height,
@@ -314,8 +315,9 @@ export class WorkspaceWindows {
     this.canvasCreating.set(label, task);
     return task;
   }
-  closeCanvas(value: unknown) {
-    this.host.windows.get("canvas-win-" + canvasId(value))?.close();
+  closeCanvas(value: unknown, project = false) {
+    const prefix = project ? "canvas-win-saved-" : "canvas-win-";
+    this.host.windows.get(prefix + canvasId(value))?.close();
   }
   closeAllCanvases(): number {
     const labels = [...this.canvases.keys()];

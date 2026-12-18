@@ -30,6 +30,7 @@
 
     <!-- 中间：操作按钮（no-drag，按钮可点击） -->
     <div class="bar-center">
+      <slot />
       <el-tooltip content="刷新预览" placement="bottom" :show-after="500">
         <button class="icon-btn" @click="$emit('refresh')">
           <RefreshCw :size="14" />
@@ -344,6 +345,16 @@ const toggleMaximize = () => appWindow.toggleMaximize();
 @media (max-width: 600px) {
   .title-text {
     display: none;
+  }
+  .bar-left {
+    padding: 0 6px;
+  }
+  .bar-center {
+    padding: 0 4px;
+    gap: 2px;
+  }
+  .win-btn {
+    width: 36px;
   }
 }
 </style>

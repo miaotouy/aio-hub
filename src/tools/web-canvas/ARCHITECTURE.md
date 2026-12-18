@@ -1,6 +1,6 @@
 # Web Canvas：架构与开发者指南
 
-> [跨轮工作稿与整批审查](docs/Plan/batch-review.md)和[Agent 视觉预览](../../../docs/Plan/agent-visual-preview.md)另见设计草案。下文记录当前实现。
+> [作品与工作区的分工](../../../docs/design/content-workspace-boundaries.md)、[跨轮工作稿与整批审查](docs/Plan/batch-review.md)和[Agent 视觉预览](../../../docs/Plan/agent-visual-preview.md)另见设计草案。下文记录当前实现。
 
 ## 1. 当前所有权
 
@@ -72,7 +72,11 @@ Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的
 
 会话编辑默认使用 `reviewMode: "batch"`。`canvas_file_state` 返回合并后的目录和覆盖层 `preview`。工作台编辑器用 `source: "project"` 和 `inspect_canvas_file` 读取项目原件；编辑器草稿、Agent 工作稿与项目 Git 版本各自独立。
 
-工作台与独立窗口均挂载 `CanvasDraftReview.vue`，聊天交付入口可通过 `v-model`、`canvasId` 与 `draftId` 打开同一审查界面。打开时按 `canvasId` 和 `draftId` 订阅并核对批次；差异通过 `read_canvas_draft` 读取各文件首次修改前的原文和最终稿。仅已交付且无冲突的批次能接受。接受与放弃分别调用 `accept_canvas_draft` 和 `discard_canvas_draft`，都固定用户看到的 `draft.revision`。同批后续编辑继续更新，批次结束后聊天入口收起。保存 Git 版本时另行确认项目全部未提交文件和说明。
+聊天交付卡、工作台与独立窗口共用 `CanvasDraftReview.vue`。打开时按 `canvasId` 和 `draftId` 核对批次。默认预览工作稿；展开“文件改动”后才通过 `read_canvas_draft` 读取各文件首次修改前的原文和最终稿。`CanvasReviewStage.vue` 按需挂载已保存项目，切换视图时保留两个沙箱。并排时按相同的目标宽度缩放，窄窗口上下排列。工作稿使用完整 `revision`，已保存项目使用从元数据和磁盘文件版本计算的 `projectRevision`，因此工作稿更新只重载右侧。
+
+“双窗口”复用 Electron 和 Tauri 的 `create_canvas_window`。当前预览沿用 `canvas-win-{canvasId}`；已保存项目用 `canvas-win-saved-{canvasId}`，路由附加 `?source=project`，仅读取项目文件。窗口按标签分别复用、聚焦和关闭。两边各自订阅文件变化，项目对照侧跳过工作稿诊断。两个窗口都可继续独立使用。
+
+仅已交付且无冲突的批次能接受。接受与放弃分别调用 `accept_canvas_draft` 和 `discard_canvas_draft`，都固定用户看到的 `draft.revision`。同批后续编辑继续更新，批次结束后聊天入口收起。保存 Git 版本时另行确认项目全部未提交文件和说明。
 
 ### 3.3. 逐次审批与持久候选
 

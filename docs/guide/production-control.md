@@ -105,6 +105,14 @@ bun run control -- click --css 'button[aria-label="复制完整哈希"]' --scope
 
 CSS 在 `--scope` 范围内要求唯一匹配；找不到目标返回 `TARGET_NOT_FOUND`，多个匹配返回 `TARGET_AMBIGUOUS`。
 
+聊天中的交互作品会在 `observe` 结果中给出 `frameScope`。把该值传给 `observe --scope`，即可单独查看这件作品中的按钮、复选框、单选框和原生滑杆。坐标相对作品视口，滑杆列出 `min`、`max` 和 `step`。用新快照中的引用执行 `inspect`、`click` 或 `fill`（滑杆数值）。作品刷新后重新观察。作品脚本仍在独立沙箱中运行，操作前请核对按钮的实际用途。
+
+```powershell
+bun run control -- observe --scope 'iframe[data-control-artifact=work-1]' --pid 12345
+bun run control -- fill --snapshot <snapshotId> --ref a1 --text 50 --pid 12345
+bun run control -- click --snapshot <snapshotId> --ref a2 --pid 12345
+```
+
 `press` 发送页面键盘事件，支持 Enter、Escape、方向键、Home、End 和空格。需要系统原生输入的操作可使用项目已有的原生输入通道。
 
 ## 工具动作

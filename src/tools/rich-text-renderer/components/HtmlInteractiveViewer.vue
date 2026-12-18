@@ -214,6 +214,8 @@ import { getBrowserClipboard } from "@/platform/browser";
 
 import { useHtmlStreamStardust } from "../composables/useHtmlStreamStardust";
 import { artifactScopeKey } from "../composables/artifactScope";
+import { registerControlArtifact } from "@/services/agent-control/artifact";
+import artifactControls from "@/services/agent-control/artifact-frame.js?raw";
 import artifactFrame from "../utils/artifact-frame.js?raw";
 import { observeIframeContentHeight } from "../utils/iframeAutoHeight";
 import { installExternalLinks } from "../utils/externalLinks";
@@ -310,7 +312,10 @@ const contentHeight = ref(40);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 let removeExternalLinks: (() => void) | undefined;
 watch(iframeRef, (frame, _, onCleanup) => {
-  if (frame && !capture) onCleanup(installPreviewDownloads(frame));
+  if (frame && !capture) {
+    onCleanup(installPreviewDownloads(frame));
+    if (artifactScope) onCleanup(registerControlArtifact(frame));
+  }
 });
 const htmlStreamEffects = useHtmlStreamStardust(
   iframeRef,
@@ -503,10 +508,11 @@ const previewDocument = computed(() => {
   let content = themedContent.value;
   if (!content) return "";
 
-  const processedLogCaptureScript = logCaptureScript.replace(
-    "__AUTO_HEIGHT__",
-    String(props.autoHeight)
-  );
+  const controls =
+    artifactScope && !capture ? `<script>${artifactControls}<\/script>` : "";
+  const processedLogCaptureScript =
+    controls +
+    logCaptureScript.replace("__AUTO_HEIGHT__", String(props.autoHeight));
 
   if (cdnLocalizerEnabled.value) {
     const { html: localizedContent } = localizeCdnLinks(content);

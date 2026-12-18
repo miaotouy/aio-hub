@@ -46,7 +46,7 @@ async function execute(
     return {
       route: router.currentRoute.value.path,
       ready: appInit.isReady,
-      ...dom.observe(c.limit, c.offset, c.scope),
+      ...(await dom.observeWindow(c, expiresAt, signal)),
     };
   if (c.op === "navigate") {
     if (!appInit.isReady)
@@ -251,7 +251,7 @@ function cSafeMessage(code: string) {
     UNSUPPORTED_TARGET:
       "该控件请使用 click 或 fill；Element Plus 下拉框先 click 打开，再 observe 点击选项。",
   };
-  return messages[code];
+  return typeof messages[code] === "string" ? messages[code] : undefined;
 }
 function applyStatus(status: ControlStatus) {
   enabled = status.enabled;

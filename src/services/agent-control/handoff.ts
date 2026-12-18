@@ -28,6 +28,7 @@ ${cli} observe ${target}
 ${cli} --help
 
 界面操作：根据 observe 返回的 snapshotId 和 ref，使用 click / fill / scroll 等命令；操作时沿用上述 --pid 和 --window。
+聊天作品：对 observe 返回的 frameScope 执行 observe --scope <frameScope>，用新快照 click 按钮或 fill 数值滑杆。
 布局或滚动异常：保持异常页面打开，执行以下命令保存现场，--out 请选择可写目录中的新文件：
 ${cli} export ${target} --out aiohub-layout-${status.pid}.json
 

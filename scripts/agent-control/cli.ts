@@ -115,6 +115,7 @@ aiohubctl <instances|windows|observe|inspect|wait|hover|contextmenu|click|fill|s
   --ref e12 --snapshot <id>  使用 observe 返回的短期引用
   --css <唯一选择器>         按 CSS 定位，用于滚动/布局排查
   --scope <唯一选择器>       observe 枚举该区域；其他操作在该区域内定位
+  作品控件：observe --scope <frameScope>，用新快照 click 按钮、fill 数值滑杆
   --limit <1–500> --offset <起点>  observe 分页，按 nextOffset 继续读取
   hover / contextmenu       派发页面悬停 / 右键事件
   wait --css <选择器>        等待目标可见；--timeout <毫秒> 默认 3000，上限 14000

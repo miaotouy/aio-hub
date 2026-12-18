@@ -1,3 +1,4 @@
+import { ArtifactControls, artifactScope } from "./artifact";
 import type { ControlCommand } from "./protocol";
 import { safeText, sensitiveSelector, redactText } from "./redact";
 
@@ -90,12 +91,39 @@ export class ControlDom {
   >();
   private observedAt = 0;
   private hovered?: Element;
+  private artifact?: ArtifactControls;
   reset() {
+    this.artifact?.close();
+    this.artifact = undefined;
     this.refs.clear();
     this.snapshotId = "";
     this.hovered = undefined;
   }
+  async observeWindow(
+    { limit = 100, offset = 0, scope }: ControlCommand,
+    expiresAt: number,
+    signal?: AbortSignal
+  ) {
+    if (!scope) return this.observe(limit, offset);
+    const root = this.startObservation(limit, offset, scope);
+    if (root instanceof HTMLIFrameElement && artifactScope(root)) {
+      if (!visible(root)) fail("TARGET_HIDDEN", "作品当前不可见。");
+      this.artifact = new ArtifactControls(root);
+      return {
+        snapshotId: this.snapshotId,
+        ...(await this.artifact.observe(limit, offset, expiresAt, signal)),
+      };
+    }
+    return this.list(root, limit, offset);
+  }
   observe(limit = 100, offset = 0, scope?: string) {
+    return this.list(
+      this.startObservation(limit, offset, scope),
+      limit,
+      offset
+    );
+  }
+  private startObservation(limit: number, offset: number, scope?: string) {
     if (
       !Number.isInteger(limit) ||
       limit < 1 ||
@@ -107,11 +135,16 @@ export class ControlDom {
     const root = scope ? unique(scope) : document;
     if (root instanceof Element && root.closest("[data-control-ignore]"))
       return fail("TARGET_PROTECTED", "该区域已排除界面控制。");
+    this.artifact?.close();
+    this.artifact = undefined;
     this.snapshotId = crypto.randomUUID();
     this.observedAt = Date.now();
     this.refs.clear();
+    return root;
+  }
+  private list(root: Document | Element, limit: number, offset: number) {
     const selector =
-      'button,a[href],input:not([type="hidden"]),textarea,select,[role],[data-testid],[tabindex],[contenteditable="true"],.el-switch,.el-checkbox,.el-radio,.el-select';
+      'iframe[data-control-artifact],button,a[href],input:not([type="hidden"]),textarea,select,[role],[data-testid],[tabindex],[contenteditable="true"],.el-switch,.el-checkbox,.el-radio,.el-select';
     const candidates = Array.from(root.querySelectorAll(selector));
     if (root instanceof Element && root.matches(selector))
       candidates.unshift(root);
@@ -131,6 +164,7 @@ export class ControlDom {
       const r = el.getBoundingClientRect();
       return {
         ref,
+        frameScope: artifactScope(el),
         role: role(el),
         name: name(el),
         tag: el.tagName.toLowerCase(),
@@ -170,14 +204,17 @@ export class ControlDom {
         .map((el) => ({ name: name(el) })),
     };
   }
+  private checkSnapshot(command: ControlCommand) {
+    if (
+      command.snapshotId !== this.snapshotId ||
+      Date.now() - this.observedAt > 60000
+    )
+      fail("STALE_SNAPSHOT", "界面引用已过期，请重新 observe。");
+  }
   resolve(command: ControlCommand): HTMLElement {
     let el: Element | undefined;
     if (command.ref) {
-      if (
-        command.snapshotId !== this.snapshotId ||
-        Date.now() - this.observedAt > 60000
-      )
-        fail("STALE_SNAPSHOT", "界面引用已过期，请重新 observe。");
+      this.checkSnapshot(command);
       const stored = this.refs.get(command.ref);
       el = stored?.element;
       if (
@@ -202,6 +239,10 @@ export class ControlDom {
     signal?: AbortSignal
   ) {
     if (signal?.aborted) fail("CONTROL_DISABLED", "调试接管已关闭。");
+    if (command.ref && this.artifact) {
+      this.checkSnapshot(command);
+      return this.artifact.operate(command, expiresAt, signal);
+    }
     if (command.op === "wait") {
       const timeoutMs = command.timeoutMs ?? 3000;
       if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 14000)
@@ -228,6 +269,7 @@ export class ControlDom {
       const r = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       return {
+        frameScope: artifactScope(el),
         role: role(el),
         name: name(el),
         checked: checked(el),

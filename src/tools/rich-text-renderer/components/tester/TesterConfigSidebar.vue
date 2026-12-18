@@ -673,8 +673,7 @@ const loadPreset = () => {
   flex-direction: column;
   border: none;
   border-radius: 0;
-  background-color: transparent;
-  backdrop-filter: none;
+  background-color: var(--sidebar-bg);
 }
 
 .config-card :deep(.el-card__body) {
@@ -691,8 +690,6 @@ const loadPreset = () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .control-label {
@@ -814,8 +811,7 @@ const loadPreset = () => {
   padding: 8px 12px;
 }
 .config-card :deep(.el-card__header) {
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  background: transparent;
   flex-shrink: 0;
 }
 </style>

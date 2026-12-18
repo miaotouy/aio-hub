@@ -21,6 +21,7 @@
  * - 支持跨窗口同步
  */
 
+import type { SheetDraft } from "../sheetPresets";
 import { watch } from "vue";
 import { useMediaGenStore } from "../stores/mediaGenStore";
 import type { Asset } from "@/types/asset-management";
@@ -53,6 +54,7 @@ class MediaGenInputManager {
 
   // 上次同步的值（用于计算增量）
   private lastSyncedValue: {
+    sheetDraft?: SheetDraft;
     prompt: string;
     attachments: Asset[];
   } = { prompt: "", attachments: [] };
@@ -70,12 +72,13 @@ class MediaGenInputManager {
     // 初始化上次同步的值
     this.lastSyncedValue = {
       prompt: this.store.inputPrompt,
+      sheetDraft: this.store.sheetDraft,
       attachments: [...this.store.attachments],
     };
 
     // 监听 store 中的变化并同步到其他窗口
     watch(
-      () => this.store.inputPrompt,
+      () => [this.store.inputPrompt, this.store.sheetDraft],
       () => {
         if (!this.isApplyingSyncState) {
           this.debouncedPushState();
@@ -112,6 +115,7 @@ class MediaGenInputManager {
             newState = applyPatches(
               {
                 prompt: this.store.inputPrompt,
+                sheetDraft: this.store.sheetDraft,
                 attachments: [...this.store.attachments],
               },
               payload.patches as JsonPatchOperation[]
@@ -119,6 +123,7 @@ class MediaGenInputManager {
           }
 
           // 更新 store
+          this.store.sheetDraft = newState.sheetDraft;
           if (newState.prompt !== undefined) {
             this.store.inputPrompt = newState.prompt;
           }
@@ -156,6 +161,7 @@ class MediaGenInputManager {
         getStatePayload: async (_isFullSync) => {
           const newValue = {
             prompt: this.store.inputPrompt,
+            sheetDraft: this.store.sheetDraft,
             attachments: [...this.store.attachments],
           };
           const newVersion = VersionGenerator.next();
@@ -197,6 +203,7 @@ class MediaGenInputManager {
 
     const newValue = {
       prompt: this.store.inputPrompt,
+      sheetDraft: this.store.sheetDraft,
       attachments: [...this.store.attachments],
     };
 
@@ -301,6 +308,7 @@ export function useMediaGenInputManager() {
    */
   const clear = () => {
     store.inputPrompt = "";
+    store.sheetDraft = undefined;
     store.clearAttachments();
     logger.info("清空输入框和附件");
   };

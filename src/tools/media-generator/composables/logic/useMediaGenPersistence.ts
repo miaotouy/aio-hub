@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { SheetDraft } from "../../sheetPresets";
 import { ref, watch } from "vue";
 import { debounce } from "lodash-es";
 import type { Asset } from "@/types/asset-management";
@@ -45,6 +46,7 @@ export function useMediaGenPersistence(options: {
   rootNodeId: { value: string };
   activeLeafId: { value: string };
   currentSessionId: { value: string | null };
+  sheetDraft: { value: SheetDraft | undefined };
   inputPrompt: { value: string };
   inputAttachments: { value: Asset[] };
   currentConfig: {
@@ -60,6 +62,7 @@ export function useMediaGenPersistence(options: {
     rootNodeId,
     activeLeafId,
     currentSessionId,
+    sheetDraft,
     inputPrompt,
     inputAttachments,
     currentConfig,
@@ -175,6 +178,8 @@ export function useMediaGenPersistence(options: {
         activeLeafId: session.activeLeafId,
         updatedAt: session.updatedAt,
         inputPrompt: session.inputPrompt,
+        sheetDraft: session.sheetDraft,
+        inputAttachments: session.inputAttachments,
         history: session.history,
         historyIndex: session.historyIndex,
       });
@@ -240,6 +245,7 @@ export function useMediaGenPersistence(options: {
         activeLeafId.value = rootNode.id;
       }
 
+      sheetDraft.value = session.sheetDraft;
       inputPrompt.value = session.inputPrompt || "";
 
       // 还原输入框附件快照
@@ -280,6 +286,7 @@ export function useMediaGenPersistence(options: {
       detail.updatedAt = now;
     }
     detail.inputPrompt = inputPrompt.value;
+    detail.sheetDraft = sheetDraft.value;
     detail.inputAttachments = inputAttachments.value.length
       ? JSON.parse(JSON.stringify(inputAttachments.value))
       : undefined;
@@ -312,7 +319,7 @@ export function useMediaGenPersistence(options: {
 
   // 仅监听输入和配置的防抖保存（不更新 updatedAt）
   watch(
-    [inputPrompt, inputAttachments, currentConfig],
+    [inputPrompt, sheetDraft, inputAttachments, currentConfig],
     () => {
       if (!isInitialized.value || !currentSessionId.value) return;
 
@@ -321,6 +328,7 @@ export function useMediaGenPersistence(options: {
 
       // 仅同步配置类状态
       detail.inputPrompt = inputPrompt.value;
+      detail.sheetDraft = sheetDraft.value;
       detail.inputAttachments = inputAttachments.value.length
         ? JSON.parse(JSON.stringify(inputAttachments.value))
         : undefined;

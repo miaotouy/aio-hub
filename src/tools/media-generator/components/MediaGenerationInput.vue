@@ -15,6 +15,20 @@
 -->
 
 <script setup lang="ts">
+import { defineAsyncComponent } from "vue";
+import type { SheetDraft } from "../sheetPresets";
+import {
+  emptySheet,
+  fillSheet,
+  readGrid,
+  gridConflict,
+  gridText,
+  resizeSheet,
+  sheetMarker,
+  nameIssues,
+  snapshot,
+} from "../utils/sheetPlan";
+import { validAxis } from "@/shared/sticker-sheet-plan";
 import { ref, watch, computed, toRef, nextTick, unref } from "vue";
 import { provideInputPanel } from "@/composables/useInputPanel";
 import InputPanelHost from "@/components/common/input-panel/InputPanelHost.vue";
@@ -63,11 +77,14 @@ const {
   showContextToggle,
   contextToggleUi,
   selectedModelInfo,
+  paramRules,
 } = useMediaGenParameterState();
 
 const containerRef = ref<HTMLElement>();
 const textareaRef = ref<HTMLTextAreaElement>();
 const attachmentsContainerRef = ref<HTMLDivElement>();
+const sheetBar = ref<HTMLDivElement>();
+const { height: sheetHeight } = useElementSize(sheetBar);
 const { height: attachmentsHeight } = useElementSize(attachmentsContainerRef);
 const panel = provideInputPanel(() => store.settings.panelRepeatClickAction);
 const { activePanel, collapsed: panelCollapsed } = panel;
@@ -89,13 +106,18 @@ const panelMaxHeight = computed(() =>
     0,
     Math.min(
       activePanel.value?.maxHeight ?? 260,
-      viewportHeight.value * 0.6 - attachmentsHeight.value - 180
+      viewportHeight.value * 0.6 -
+        attachmentsHeight.value -
+        sheetHeight.value -
+        180
     )
   )
 );
 const extraHeight = computed(
   () =>
-    attachmentsHeight.value + (activePanel.value ? panelHeight.value + 8 : 0)
+    attachmentsHeight.value +
+    sheetHeight.value +
+    (activePanel.value ? panelHeight.value + 8 : 0)
 );
 const panelProps = computed(() =>
   Object.fromEntries(
@@ -132,6 +154,87 @@ watch(
 
 // 使用 store 中的状态，确保刷新保持
 const prompt = toRef(store, "inputPrompt");
+const SheetEditor = defineAsyncComponent(
+  () => import("./sticker-sheet/SheetEditor.vue")
+);
+const toolbar = ref<InstanceType<typeof MediaGenerationInputToolbar>>();
+const editing = ref<SheetDraft>(),
+  preview = ref(false),
+  choice = ref(false);
+const imageMode = computed(() => store.currentConfig.activeType === "image");
+const sheet = computed(() => (imageMode.value ? store.sheetDraft : undefined));
+const transparent = computed(
+  () =>
+    !!paramRules.value?.background?.supported &&
+    !!paramRules.value.background.options?.some(
+      (o) => o.value === "transparent"
+    )
+);
+const conflict = computed(() =>
+  gridConflict(prompt.value, sheet.value) ? readGrid(prompt.value) : undefined
+);
+function usePromptSize() {
+  const d = sheet.value;
+  const size = conflict.value;
+  if (!d || !size) return;
+  if (!validAxis(size.rows) || !validAxis(size.cols)) {
+    customMessage.warning("行列数须为 1 到 12");
+    return;
+  }
+  editSheet(resizeSheet(d, size.rows, size.cols));
+}
+const issue = computed(() => {
+  const d = sheet.value;
+  if (!d) return "";
+  const issues = nameIssues(d.cells.map((c) => c.name));
+  if (issues.size) return issues.size + " 格待填或名称异常";
+  if (d.background === "transparent" && !transparent.value)
+    return "当前模型请改用纯色底";
+  return "";
+});
+watch(
+  () => [store.currentSessionId, imageMode.value],
+  () => {
+    editing.value = undefined;
+    choice.value = false;
+  }
+);
+watch(prompt, () => {
+  choice.value = false;
+});
+function editSheet(d: SheetDraft, show = false) {
+  editing.value = d;
+  preview.value = show;
+}
+function selectSheet(d: SheetDraft, custom = false) {
+  panel.close();
+  choice.value = false;
+  if (custom) editSheet(d);
+  else {
+    store.sheetDraft = d;
+    void nextTick(() => textareaRef.value?.focus());
+  }
+}
+function planSheet() {
+  choice.value = false;
+  toolbar.value?.openPlanner();
+}
+function applySheet(d: SheetDraft, plan: boolean) {
+  editing.value = undefined;
+  selectSheet(d);
+  if (plan) planSheet();
+}
+function localFill() {
+  const { rows, cols } = readGrid(prompt.value) ?? { rows: 3, cols: 3 };
+  if (!validAxis(rows) || !validAxis(cols)) {
+    customMessage.warning("行列数须为 1 到 12");
+    return;
+  }
+  const d = emptySheet(rows, cols);
+  d.title = "随机组合";
+  fillSheet(d);
+  selectSheet(d);
+}
 
 watch(prompt, () => {
   nextTick(adjustHeight);
@@ -390,13 +493,30 @@ const handleAbort = () => {
   customMessage.info("已尝试中止生成任务");
 };
 
-const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
+const handleSend = async (e?: KeyboardEvent | MouseEvent, raw = false) => {
   if (e instanceof KeyboardEvent) {
     // 强制使用 Ctrl + Enter 发送，单 Enter 换行
     if (!e.ctrlKey) return;
   }
 
-  if (!prompt.value.trim() && !store.hasAttachments) return;
+  if (!prompt.value.trim() && !store.hasAttachments && !sheet.value) return;
+  if (
+    !raw &&
+    imageMode.value &&
+    !sheet.value &&
+    prompt.value.includes(sheetMarker)
+  ) {
+    choice.value = true;
+    return;
+  }
+  if (sheet.value && conflict.value) {
+    customMessage.warning("请在宫格栏选择使用正文尺寸或当前宫格");
+    return;
+  }
+  if (sheet.value && issue.value) {
+    editSheet(sheet.value);
+    return;
+  }
   if (props.mode === "session" && isGenerating.value) {
     customMessage.warning("正在生成中，请稍候...");
     return;
@@ -423,11 +543,14 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
   const currentPrompt = prompt.value;
   const currentAttachments = [...store.attachments];
 
+  const plan = sheet.value ? snapshot(sheet.value) : undefined;
   prompt.value = "";
+  if (plan) store.sheetDraft = undefined;
 
   const options = {
     ...params,
     prompt: currentPrompt,
+    ...(plan ? { sheetPlan: plan } : {}),
     modelId,
     profileId,
     inputAttachments: currentAttachments,
@@ -479,6 +602,13 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
           :is="activePanel.component"
           :key="activePanel.id"
           v-bind="panelProps"
+          @sheet="selectSheet"
+          @planned="
+            (text: string, d: SheetDraft) => {
+              store.sheetDraft = d;
+              handleApplyOptimized(text);
+            }
+          "
           @insert="handleInsertQuickPrompt"
           @apply="handleApplyOptimized"
           @cancel="panel.close(true)"
@@ -505,6 +635,52 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
         </div>
       </div>
 
+      <div v-if="sheet" ref="sheetBar" class="sheet-bar">
+        <strong
+          >{{ sheet.title }} · {{ sheet.rows }} × {{ sheet.cols }} ·
+          {{ sheet.cells.length }} 格</strong
+        ><span
+          >{{ sheet.lettering === "none" ? "无字" : "有字" }} ·
+          {{ sheet.background === "solid" ? "纯色底" : "透明底" }}</span
+        ><template v-if="conflict"
+          ><el-button
+            link
+            type="primary"
+            @click="prompt = gridText(prompt, sheet)"
+            >沿用宫格</el-button
+          ><el-button link type="primary" @click="usePromptSize"
+            >采用正文 {{ conflict.rows }} × {{ conflict.cols }}</el-button
+          ></template
+        ><span v-if="issue" class="problem">{{ issue }}</span
+        ><el-button link type="primary" @click="editSheet(sheet)"
+          >编辑</el-button
+        ><el-button link @click="editSheet(sheet, true)"
+          >查看最终提示词</el-button
+        ><el-button
+          link
+          aria-label="移除宫格"
+          @click="store.sheetDraft = undefined"
+          >×</el-button
+        >
+      </div>
+      <div v-else-if="choice && imageMode" class="sheet-bar">
+        如何处理「随便表情」？<el-button link type="primary" @click="planSheet"
+          >去规划</el-button
+        ><el-button link @click="localFill">本地随机</el-button
+        ><el-button link @click="handleSend($event, true)"
+          >按原文生成</el-button
+        >
+      </div>
+      <SheetEditor
+        v-if="editing"
+        :initial="editing"
+        :preview="preview"
+        :prompt="prompt"
+        :size="store.currentConfig.types.image.params.size"
+        :transparent="transparent"
+        @close="editing = undefined"
+        @apply="applySheet"
+      />
       <div class="input-main">
         <textarea
           ref="textareaRef"
@@ -530,6 +706,7 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
 
       <div class="input-bottom-row">
         <MediaGenerationInputToolbar
+          ref="toolbar"
           :disabled="isDisabled"
           :prompt-text="prompt"
           :is-expanded="isExpanded"
@@ -548,7 +725,8 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
           type="button"
           class="input-action-btn btn-send"
           :disabled="
-            props.disabled || (!prompt.trim() && !store.hasAttachments)
+            props.disabled ||
+            (!prompt.trim() && !store.hasAttachments && !sheet)
           "
           @click="handleSend"
           aria-label="发送"
@@ -597,6 +775,26 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent) => {
 </template>
 
 <style scoped>
+.sheet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+.sheet-bar strong {
+  color: var(--text-color);
+}
+.sheet-bar .el-button {
+  margin: 0;
+  font-size: 12px;
+}
+.sheet-bar .problem {
+  color: var(--el-color-warning);
+}
 .input-container {
   position: relative;
   container-type: inline-size;

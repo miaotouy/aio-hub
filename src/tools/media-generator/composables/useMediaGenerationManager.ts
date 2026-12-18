@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { SheetPlan } from "@/shared/sticker-sheet-plan";
+import { snapshot, assembleSheet } from "../utils/sheetPlan";
 import { getMessageText } from "../../../shared/chat/content";
 import { galleryAssets } from "@/services/backend-assets-client";
 import { computed, ref } from "vue";
@@ -162,6 +164,12 @@ export function useMediaGenerationManager() {
     return {
       taskId: task.id,
       type: task.type,
+      ...(task.input.sheetPlan
+        ? {
+            sheetPlan: task.input.sheetPlan,
+            editablePrompt: task.input.editablePrompt,
+          }
+        : {}),
       downloadTimeout,
       ...(writeTags?.enabled
         ? {
@@ -923,6 +931,7 @@ export function useMediaGenerationManager() {
    */
   const buildTask = (
     options: MediaGenerationOptions & {
+      sheetPlan?: SheetPlan;
       contextMessageIds?: string[];
       includeContext?: boolean;
     },
@@ -938,22 +947,41 @@ export function useMediaGenerationManager() {
       model?.capabilities?.iterativeRefinement ??
       supportsConversationalGeneration(profile, model);
 
-    const finalPrompt = options.prompt || "";
+    const { sheetPlan, ...request } = options;
+    const plan =
+      type === "image" && sheetPlan ? snapshot(sheetPlan) : undefined;
+    const editablePrompt = options.prompt ?? "";
+    const finalPrompt = plan
+      ? assembleSheet(editablePrompt, plan)
+      : editablePrompt;
+    const params: Record<string, any> = {
+      ...request,
+      ...options.params,
+      prompt: finalPrompt,
+    };
+    if (plan) {
+      const bg = getModelParamRules(model)?.background;
+      if (plan.background === "transparent") {
+        if (
+          !bg?.supported ||
+          !bg.options?.some((o) => o.value === "transparent")
+        )
+          throw Error("当前模型不支持透明背景，请改选纯色底");
+        params.background = "transparent";
+      } else if (params.background === "transparent") delete params.background;
+    }
 
     return {
       id: taskId,
       type,
       status: "pending",
       input: {
-        prompt: options.prompt || "",
+        prompt: finalPrompt,
+        ...(plan ? { sheetPlan: plan, editablePrompt } : {}),
         negativePrompt: options.negativePrompt,
         modelId: options.modelId,
         profileId: options.profileId,
-        params: {
-          ...options,
-          ...options.params,
-          prompt: finalPrompt,
-        },
+        params,
         referenceAssetIds: (options.inputAttachments as any[])
           ?.map((a) => a.path || a.url)
           .filter(Boolean) as string[],

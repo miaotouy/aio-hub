@@ -1,10 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy) SPDX-License-Identifier: Apache-2.0
+import { builtinSheets, type SheetDraft } from "../sheetPresets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useMediaGenRestoreInput } from "./useMediaGenRestoreInput";
 
 const { store } = vi.hoisted(() => ({
   store: {
     inputPrompt: "",
+    sheetDraft: undefined as SheetDraft | undefined,
     currentConfig: { activeType: "image", types: {} as Record<string, any> },
     clearAttachments: vi.fn(),
     addAsset: vi.fn(),
@@ -68,4 +70,25 @@ describe("restoring media input", () => {
     });
     expect(store.addAsset).not.toHaveBeenCalled();
   });
+});
+
+it("restores a short editable prompt without carrying the sheet into a legacy task", () => {
+  const restore = useMediaGenRestoreInput();
+  const input = {
+    prompt: "展开后的长文",
+    modelId: "m",
+    profileId: "p",
+    params: { prompt: "展开后的长文" },
+  };
+  restore(
+    { ...input, sheetPlan: builtinSheets[0], editablePrompt: "冬天" },
+    "image"
+  );
+  expect(store.inputPrompt).toBe("冬天");
+  expect(store.sheetDraft?.cells[0].name).toBe("探头");
+  store.sheetDraft!.cells[0].name = "修改";
+  expect(builtinSheets[0].cells[0].name).toBe("探头");
+  restore(input, "image");
+  expect(store.sheetDraft).toBeUndefined();
+  expect(store.inputPrompt).toBe(input.prompt);
 });

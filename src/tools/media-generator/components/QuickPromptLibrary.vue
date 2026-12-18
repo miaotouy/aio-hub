@@ -15,6 +15,12 @@
 -->
 
 <script setup lang="ts">
+import {
+  builtinSheets,
+  type SheetDraft,
+  type SheetPreset,
+} from "../sheetPresets";
+import { draftOf, emptySheet, fillSheet } from "../utils/sheetPlan";
 import { computed, ref, watch } from "vue";
 import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.vue";
 import { Plus } from "lucide-vue-next";
@@ -26,10 +32,12 @@ import type { MediaTaskType } from "../types";
 
 const props = defineProps<{
   activeType: MediaTaskType;
+  presets?: SheetPreset[];
   disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
+  (e: "sheet", draft: SheetDraft, edit?: boolean): void;
   (e: "insert", prompt: string): void;
 }>();
 
@@ -56,6 +64,12 @@ const handleInsert = (prompt: string) => {
   if (props.disabled) return;
   emit("insert", prompt);
 };
+function randomSheet() {
+  const draft = emptySheet(4, 4);
+  draft.title = "随机组合";
+  fillSheet(draft);
+  emit("sheet", draft);
+}
 </script>
 
 <template>
@@ -69,11 +83,57 @@ const handleInsert = (prompt: string) => {
           v-for="category in categories"
           :key="category.id"
           :label="category.label"
-          :name="category.id"
-        />
-      </el-tabs>
+          :name="category.id" />
+        <el-tab-pane
+          v-if="activeType === 'image'"
+          label="宫格预设"
+          name="sheets"
+      /></el-tabs>
     </template>
-    <div v-if="activeCategory" class="quick-prompt-content">
+    <div
+      v-if="activeCategoryId === 'sheets' && activeType === 'image'"
+      class="quick-prompt-content"
+    >
+      <div class="quick-prompt-grid">
+        <button
+          v-for="p in builtinSheets"
+          :key="p.id"
+          class="quick-prompt-item"
+          :disabled="disabled"
+          @click="emit('sheet', draftOf(p, p.title))"
+        >
+          {{ p.title }} <span>{{ p.rows }} × {{ p.cols }}</span>
+        </button>
+        <button
+          class="quick-prompt-item"
+          :disabled="disabled"
+          @click="randomSheet"
+        >
+          随机组合</button
+        ><button
+          class="quick-prompt-item"
+          :disabled="disabled"
+          @click="emit('sheet', emptySheet(), true)"
+        >
+          自定义
+        </button>
+      </div>
+      <template v-if="presets?.length"
+        ><h4>我的预设</h4>
+        <div class="quick-prompt-grid">
+          <button
+            v-for="p in presets"
+            :key="p.id"
+            class="quick-prompt-item"
+            :disabled="disabled"
+            @click="emit('sheet', draftOf(p, p.title))"
+          >
+            {{ p.title }} <span>{{ p.rows }} × {{ p.cols }}</span>
+          </button>
+        </div></template
+      >
+    </div>
+    <div v-else-if="activeCategory" class="quick-prompt-content">
       <div class="quick-prompt-grid">
         <button
           v-for="prompt in activeCategory.prompts"

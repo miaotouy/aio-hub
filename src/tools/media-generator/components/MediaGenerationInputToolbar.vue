@@ -98,6 +98,7 @@ const quickPromptButton = computed<InputPanelDefinition>(() => ({
   scroll: "layout",
   props: {
     activeType: computed(() => store.currentConfig.activeType),
+    presets: computed(() => store.settings.sheetPresets),
     disabled: computed(() => props.disabled),
   },
 }));
@@ -114,6 +115,7 @@ const optimizeButton = computed<InputPanelDefinition>(() => ({
   },
 }));
 
+defineExpose({ openPlanner: () => panel.open(optimizeButton.value) });
 function togglePanel(definition: InputPanelDefinition, event: MouseEvent) {
   const trigger = event.currentTarget as HTMLButtonElement;
   panel.toggle(definition, () => trigger);

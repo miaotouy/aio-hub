@@ -223,6 +223,7 @@ export function useMediaStorage() {
       activeLeafId: fullSession.activeLeafId,
       updatedAt: fullSession.updatedAt,
       inputPrompt: fullSession.inputPrompt,
+      sheetDraft: fullSession.sheetDraft,
       inputAttachments: fullSession.inputAttachments,
       history: fullSession.history,
       historyIndex: fullSession.historyIndex,

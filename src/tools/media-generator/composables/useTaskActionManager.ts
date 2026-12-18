@@ -214,7 +214,8 @@ export function useTaskActionManager(context: {
         options: {
           ...currentParams,
           seed: -1,
-          prompt: task.input.prompt,
+          prompt: task.input.editablePrompt ?? task.input.prompt,
+          sheetPlan: task.input.sheetPlan,
           modelId,
           profileId,
           inputAttachments:

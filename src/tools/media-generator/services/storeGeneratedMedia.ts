@@ -161,7 +161,11 @@ export async function storeGeneratedMedia(
           );
           stage.throwIfAborted();
           assets.push(asset);
-          await ports.writeDerived(asset, metadata);
+          const { sheetPlan, editablePrompt } = input.output;
+          await ports.writeDerived(
+            asset,
+            sheetPlan ? { ...metadata, sheetPlan, editablePrompt } : metadata
+          );
         } catch (error) {
           stage.throwIfAborted();
           ports.logger.warn(`处理第 ${itemIndex + 1} 个生成资产失败`, error);

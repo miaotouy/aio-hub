@@ -256,6 +256,8 @@ const handleRegenerate = (asset: Asset) => {
   restoreInput(
     {
       prompt: info.prompt || info.revisedPrompt || "",
+      sheetPlan: info.sheetPlan,
+      editablePrompt: info.editablePrompt,
       modelId: info.modelId || info.params?.modelId || "",
       profileId: info.profileId || info.params?.profileId || "",
       negativePrompt: info.negativePrompt,

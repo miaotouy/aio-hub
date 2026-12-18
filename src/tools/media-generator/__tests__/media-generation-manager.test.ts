@@ -1,3 +1,5 @@
+import { builtinSheets } from "../sheetPresets";
+import { draftOf, assembleSheet } from "../utils/sheetPlan";
 import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { createPinia, setActivePinia } from "pinia";
@@ -362,6 +364,45 @@ describe("media generation queue", () => {
     }
   });
 
+  it("sends a single assembled prompt and keeps an independent sheet record with each image", async () => {
+    const manager = useMediaGenerationManager(),
+      sheetPlan = draftOf(builtinSheets[0]);
+    const prompt = "冬天";
+    const preview = assembleSheet(prompt, sheetPlan);
+    const task = manager.buildTask(
+      { prompt, profileId: "profile", modelId: "model", n: 2, sheetPlan },
+      "image"
+    );
+    sheetPlan.cells[0].name = "改名";
+    useMediaTaskManager().addTask(task);
+    sendRequest
+      .mockReset()
+      .mockResolvedValue({
+        images: [{ b64_json: "AQID" }, { b64_json: "BAUG" }],
+      });
+    saveGeneration.mockClear();
+    importAssetFromBytes
+      .mockReset()
+      .mockResolvedValueOnce({ id: "one", type: "image" })
+      .mockResolvedValueOnce({ id: "two", type: "image" });
+    await manager.executeGeneration(task);
+    expect(sendRequest).toHaveBeenCalledOnce();
+    const [request, output] = sendRequest.mock.calls[0];
+    expect(request).toMatchObject({ prompt: preview, n: 2 });
+    expect(request.sheetPlan).toBeUndefined();
+    expect(request.editablePrompt).toBeUndefined();
+    expect(task.input.params.sheetPlan).toBeUndefined();
+    expect(output.sheetPlan.cells[0].name).toBe("探头");
+    for (const id of ["one", "two"])
+      expect(saveGeneration).toHaveBeenCalledWith(
+        id,
+        expect.objectContaining({
+          prompt: preview,
+          editablePrompt: prompt,
+          sheetPlan: task.input.sheetPlan,
+        })
+      );
+  });
   it("imports encoded image results with their returned MIME-derived extension", async () => {
     const task = makeTask("webp-result");
     const taskManager = useMediaTaskManager();

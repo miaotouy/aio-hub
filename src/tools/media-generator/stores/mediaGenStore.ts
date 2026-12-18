@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { customMessage } from "@/utils/customMessage";
+import type { SheetDraft } from "../sheetPresets";
 import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
 import type {
@@ -64,6 +66,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   const activeTaskId = ref<string | null>(null);
   const currentSessionId = ref<string | null>(null);
   const inputPrompt = ref("");
+  const sheetDraft = ref<SheetDraft>();
   const settings = ref<MediaGeneratorSettings>({
     ...DEFAULT_MEDIA_GENERATOR_SETTINGS,
   });
@@ -145,6 +148,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     activeLeafId,
     currentSessionId,
     inputPrompt,
+    sheetDraft,
     inputAttachments: attachmentManager.attachments,
     currentConfig,
     settings,
@@ -406,6 +410,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
       nodes.value = detail.nodes || {};
       rootNodeId.value = detail.rootNodeId || "";
       activeLeafId.value = detail.activeLeafId || "";
+      sheetDraft.value = detail.sheetDraft;
       inputPrompt.value = detail.inputPrompt || "";
       attachmentManager.attachments.value = detail.inputAttachments
         ? [...detail.inputAttachments]
@@ -433,6 +438,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     nodes.value = detail.nodes;
     rootNodeId.value = detail.rootNodeId || "";
     activeLeafId.value = detail.activeLeafId || "";
+    sheetDraft.value = undefined;
     inputPrompt.value = "";
     attachmentManager.clearAttachments();
     await sessionManager.persistSession({ ...index, ...detail });
@@ -532,16 +538,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         return;
       }
 
-      // 2. 调用 nodeManager 创建兄弟分支
-      const branch = nodeManager.createRegenerateBranch(fullSession, messageId);
-      if (!branch) {
-        logger.warn("创建重试分支失败");
-        return;
-      }
-
-      const { assistantNode } = branch;
-
-      // 3. 构造新 Task
+      // 先验证模型与清单的兼容性，再创建生成分支。
       const generationOptions = { ...params.options } as any;
       if (temporaryModel) {
         generationOptions.profileId = temporaryModel.profileId;
@@ -550,7 +547,6 @@ export const useMediaGenStore = defineStore("media-generator", () => {
 
       logger.info("准备重生成媒体任务", {
         sourceMessageId: messageId,
-        newAssistantNodeId: assistantNode.id,
         requestedType: params.type,
         temporaryModel,
         generationProfileId: generationOptions.profileId,
@@ -559,9 +555,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
       });
 
       const type = normalizeMediaTaskType(
-        params.type ||
-          assistantNode.metadata?.taskSnapshot?.type ||
-          currentConfig.value.activeType,
+        params.type || currentConfig.value.activeType,
         currentConfig.value.activeType
       );
 
@@ -569,8 +563,21 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         await import("../composables/useMediaGenerationManager");
       const mediaGenManager = useMediaGenerationManager();
 
-      // 复用 buildTask，但强制使用 assistantNode.id 作为 taskId
-      const task = mediaGenManager.buildTask(generationOptions, type);
+      let task: MediaTask;
+      try {
+        task = mediaGenManager.buildTask(generationOptions, type);
+      } catch (error) {
+        customMessage.warning(
+          error instanceof Error ? error.message : "请检查模型和生成参数"
+        );
+        return;
+      }
+      const branch = nodeManager.createRegenerateBranch(fullSession, messageId);
+      if (!branch) {
+        logger.warn("创建重试分支失败");
+        return;
+      }
+      const { assistantNode } = branch;
       task.id = assistantNode.id; // 强制关联到节点 ID
 
       // 4. 写入节点元数据
@@ -620,6 +627,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     currentSessionId,
     isInitialized: persistence.isInitialized,
     inputPrompt,
+    sheetDraft,
 
     // 附件状态委托
     attachments: attachmentManager.attachments,

@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { SheetRecord } from "@/shared/sticker-sheet-plan";
+import type { SheetPreset, SheetDraft } from "./sheetPresets";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { TranslationConfig } from "@/shared/chat/types/settings";
 import type { ComfyRun } from "@/shared/runtime/comfyui";
@@ -109,7 +111,7 @@ export interface MediaTask {
   status: MediaTaskStatus;
 
   /** 输入参数 */
-  input: {
+  input: SheetRecord & {
     /** 提示词 */
     prompt: string;
     /** 负向提示词 */
@@ -287,6 +289,7 @@ export interface MediaMetadataWriteSettings {
  * 媒体生成器全局设置
  */
 export interface MediaGeneratorSettings {
+  sheetPresets?: SheetPreset[];
   /** 话题生成配置 */
   topicNaming: TopicNamingConfig;
   /** 是否启用自动命名 */
@@ -353,6 +356,7 @@ export interface GenerationSessionDetail {
   /** 更新时间 */
   updatedAt: string;
   /** 输入框内容草稿 */
+  sheetDraft?: SheetDraft;
   inputPrompt?: string;
   /** 输入框附件快照（已入库资产的元数据，重启/切会话时还原） */
   inputAttachments?: Asset[];
@@ -384,7 +388,7 @@ export interface MediaSessionsIndex {
  * 资产衍生数据中的生成信息
  * 存储于 AssetMetadata.derived["generation"]
  */
-export interface AssetGenerationInfo {
+export interface AssetGenerationInfo extends SheetRecord {
   /** 任务ID */
   taskId: string;
   /** 提示词 */

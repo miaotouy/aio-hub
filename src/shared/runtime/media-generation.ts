@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { SheetRecord } from "../sticker-sheet-plan";
 import type { Asset } from "../../types/asset-management";
 
 export const MEDIA_AGENT_IMAGE_RETURN_SETTING = "autoReturnImages";
@@ -64,7 +65,7 @@ export function requiresExplicitMediaMethod(toolId: string, method: string) {
   return isChatMediaMethod(toolId, method) || isMediaGeneration(toolId, method);
 }
 
-export interface MediaAssetOutput {
+export interface MediaAssetOutput extends SheetRecord {
   taskId: string;
   type: MediaAgentKind;
   downloadTimeout?: number;

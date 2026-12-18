@@ -66,6 +66,89 @@ describe("sync media adapters", () => {
     expect(parsed.metadata?.seed).toBe(42);
   });
 
+  it("uses the explicit image format without copying internal extensions and reports actual inline bytes", async () => {
+    const request: SyncMediaRequest = {
+      kind: "image",
+      model: "gpt-image-1",
+      prompt: "draw",
+      responseFormat: "url",
+      extensions: { output_format: "webp", internal: true },
+    };
+    expect(openAiImageAdapter.buildRequest(profile, request).body).toEqual({
+      kind: "json",
+      value: {
+        model: request.model,
+        prompt: "draw",
+        n: 1,
+        size: "1024x1024",
+        output_format: "webp",
+      },
+    });
+    const result = await openAiImageAdapter.parseResponse(
+      jsonResponse({ data: [{ b64_json: "/9j/4AAQ" }] }),
+      request
+    );
+    expect(result.assets[0]).toMatchObject({ contentType: "image/jpeg" });
+  });
+
+  it("encodes edit scalars once alongside file parts and rejects nested values", () => {
+    const request: SyncMediaRequest = {
+      kind: "image",
+      model: "gpt-image-1",
+      prompt: "edit",
+      quality: "low",
+      extensions: { output_format: "webp" },
+      inputs: [
+        {
+          type: "image",
+          source: {
+            kind: "inline-base64",
+            data: "YQ==",
+            contentType: "image/png",
+          },
+        },
+      ],
+      mask: {
+        type: "mask",
+        source: {
+          kind: "inline-base64",
+          data: "Yg==",
+          contentType: "image/png",
+        },
+      },
+      providerParams: {
+        quality: "future",
+        complexity: "high",
+        output_compression: 0,
+        flag: false,
+      },
+    };
+    const { body } = openAiImageAdapter.buildRequest(profile, request);
+    if (body?.kind !== "multipart") throw new Error("expected multipart");
+    const text = body.parts.flatMap(({ name, body }) =>
+      body.kind === "text" ? [[name, body.value]] : []
+    );
+    expect(Object.fromEntries(text)).toMatchObject({
+      quality: "future",
+      output_format: "webp",
+      output_compression: "0",
+      complexity: "high",
+      flag: "false",
+    });
+    expect(new Set(text.map(([key]) => key)).size).toBe(text.length);
+    expect(
+      body.parts
+        .filter((part) => part.body.kind !== "text")
+        .map((part) => part.name)
+    ).toEqual(["image[]", "mask"]);
+    expect(() =>
+      openAiImageAdapter.buildRequest(profile, {
+        ...request,
+        providerParams: { nested: [1] },
+      })
+    ).toThrow(/params.nested/);
+  });
+
   it("keeps local edit images as native multipart file refs", () => {
     const wire = openAiImageAdapter.buildRequest(profile, {
       kind: "image",

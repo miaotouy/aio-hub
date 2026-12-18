@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { supportsImageProviderParams } from "../adapters/openai/image-params";
 import { omitNativeToolParameters } from "../tool-parameters";
 import { isVcpRequestChannel } from "../../shared/chat/channel-tool-handling";
 import { prepareResultContract } from "../text-result";
@@ -609,6 +610,18 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         throw error;
       }
 
+      if (
+        media.providerParams &&
+        (operation !== "image" ||
+          !supportsImageProviderParams(
+            execution.adapterId,
+            effectiveProfile,
+            model.id
+          ))
+      )
+        throw new ModelRequestCheckError(
+          `${effectiveProfile.name} / ${model.id} 无法发送 OpenAI Images 的 params，请改用该模型的常规参数`
+        );
       if (ports.beforeModelRequest)
         await checkModelRequest(
           ports.beforeModelRequest,

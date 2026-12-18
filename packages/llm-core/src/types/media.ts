@@ -40,6 +40,8 @@ export interface SyncMediaRequest {
     speed?: number;
     pitch?: number;
   };
+  /** Explicit protocol fields, separate from internal adapter extensions. */
+  providerParams?: Record<string, JsonValue>;
   extensions?: Record<string, JsonValue>;
 }
 

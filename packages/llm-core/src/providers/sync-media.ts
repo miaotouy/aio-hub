@@ -1,3 +1,4 @@
+import { containsNativeFileRef } from "../utils/local-file-ref";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
   MediaInput,
@@ -18,12 +19,90 @@ import {
   parseGoogleGenerateContentResponseValue,
 } from "./google-generate-content";
 
+// File parts and execution controls are owned by the caller. Batch count is
+// resolved before export preflight and travels separately as request.count.
+export const imageReservedParams = [
+  "model",
+  "model_id",
+  "profile",
+  "profile_id",
+  "kind",
+  "prompt",
+  "inputs",
+  "input",
+  "image",
+  "images",
+  "image[]",
+  "mask",
+  "image_url",
+  "input_images",
+  "input_references",
+  "reference_images",
+  "reference_asset_ids",
+  "mask_asset_id",
+  "export_path",
+  "allow_overwrite",
+  "user",
+  "api_key",
+  "authorization",
+  "headers",
+  "base_url",
+  "endpoint",
+  "url",
+  "stream",
+  "apiKey",
+  "profileId",
+  "modelId",
+  "baseUrl",
+  "inputAttachments",
+  "mediaOperation",
+  "requestId",
+  "maxRetries",
+  "extraBody",
+  "stream_options",
+  "timeout",
+  "max_retries",
+  "extra_body",
+  "extensions",
+  "providerParams",
+  "params",
+  "batch_size",
+  "count",
+  "__proto__",
+  "constructor",
+  "prototype",
+];
+
+export function imageParamError(
+  params: Record<string, JsonValue>,
+  edit: boolean
+) {
+  for (const [key, value] of Object.entries(params)) {
+    if (
+      key === "n" ||
+      imageReservedParams.includes(key) ||
+      !/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key)
+    )
+      return `params.${key}：字段名无效或由 AIO 管理`;
+    if (edit && (value === null || typeof value === "object"))
+      return `params.${key}：图片编辑只接受字符串、数值或布尔值`;
+    if (containsNativeFileRef(value))
+      return `params.${key}：请通过参考图或遮罩参数传入附件`;
+  }
+}
+
 export const openAiImageAdapter: SyncMediaProviderAdapter = {
   id: "openai-image",
   buildRequest(profile, request) {
     const isAgnes = request.model.toLowerCase().includes("agnes-image-");
     const hasReferences = (request.inputs?.length ?? 0) > 0;
     const editMode = !isAgnes && (hasReferences || request.mask !== undefined);
+    const params = request.providerParams ?? {};
+    if (isAgnes && Object.keys(params).length)
+      throw new Error("Agnes 图片协议暂不支持 params");
+    const error = imageParamError(params, editMode);
+    if (error) throw new Error(error);
+    const outputFormat = readString(request.extensions?.output_format);
     const endpoint = editMode ? "images/edits" : "images/generations";
     const headers = buildBearerHeaders(profile);
     const url = buildEndpointUrl(
@@ -34,33 +113,23 @@ export const openAiImageAdapter: SyncMediaProviderAdapter = {
 
     if (editMode) {
       deleteHeader(headers, "content-type");
-      const parts: MultipartPart[] = [
-        textPart("model", request.model),
-        textPart("prompt", request.prompt),
-        textPart("n", String(request.count ?? 1)),
-        textPart("size", request.size ?? "1024x1024"),
-      ];
-      addOptionalText(parts, "quality", request.quality);
-      addOptionalText(
-        parts,
-        "moderation",
-        readString(request.extensions?.moderation)
-      );
-      addOptionalText(
-        parts,
-        "background",
-        readString(request.extensions?.background)
-      );
-      addOptionalText(
-        parts,
-        "partial_images",
-        readScalar(request.extensions?.partialImages)
-      );
-      addOptionalText(
-        parts,
-        "output_compression",
-        readScalar(request.extensions?.outputCompression)
-      );
+      const fields = {
+        model: request.model,
+        prompt: request.prompt,
+        n: request.count ?? 1,
+        size: request.size ?? "1024x1024",
+        quality: request.quality,
+        moderation: readString(request.extensions?.moderation),
+        background: readString(request.extensions?.background),
+        input_fidelity: readString(request.extensions?.inputFidelity),
+        partial_images: readScalar(request.extensions?.partialImages),
+        output_format: outputFormat,
+        output_compression: readScalar(request.extensions?.outputCompression),
+        ...params,
+      };
+      const parts: MultipartPart[] = [];
+      for (const [name, value] of Object.entries(fields))
+        if (value !== undefined) parts.push(textPart(name, String(value)));
       for (const input of request.inputs ?? []) {
         const part = mediaInputPart("image[]", input, "reference.png");
         if (part) parts.push(part);
@@ -83,7 +152,9 @@ export const openAiImageAdapter: SyncMediaProviderAdapter = {
           size: request.size ?? "1024x1024",
           quality: request.quality,
           style: request.style,
-          output_format: responseFormat === "url" ? undefined : responseFormat,
+          output_format:
+            outputFormat ??
+            (responseFormat === "url" ? undefined : responseFormat),
           seed: request.seed,
           guidance_scale: request.guidanceScale,
           num_inference_steps: request.inferenceSteps,
@@ -95,6 +166,7 @@ export const openAiImageAdapter: SyncMediaProviderAdapter = {
           moderation: request.extensions?.moderation,
           aspect_ratio: request.aspectRatio ?? request.extensions?.aspect_ratio,
           resolution: request.extensions?.resolution,
+          ...params,
         });
     return post(url, headers, { kind: "json", value: body });
   },
@@ -418,7 +490,13 @@ function parseOpenAiImageResponse(value: unknown): SyncMediaResponse {
       assets.push({
         kind: "inline-base64",
         data: base64,
-        contentType: "image/png",
+        contentType: base64.startsWith("UklGR")
+          ? "image/webp"
+          : base64.startsWith("/9j/")
+            ? "image/jpeg"
+            : base64.startsWith("iVBOR")
+              ? "image/png"
+              : (readString(item.media_type) ?? "image/png"),
         revisedPrompt,
       });
     }
@@ -443,14 +521,6 @@ function parseOpenAiImageResponse(value: unknown): SyncMediaResponse {
 
 function textPart(name: string, value: string): MultipartPart {
   return { name, body: { kind: "text", value } };
-}
-
-function addOptionalText(
-  parts: MultipartPart[],
-  name: string,
-  value: string | undefined
-) {
-  if (value !== undefined) parts.push(textPart(name, value));
 }
 
 function compact(

@@ -1,6 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  imageParamError,
+  imageReservedParams,
+  resolveModelExecution,
+} from "@aiohub/llm-core";
+import { supportsImageProviderParams } from "../../llm-apis/adapters/openai/image-params";
+import {
   DEFAULT_MEDIA_TIMEOUT,
   type MediaGenerationOptions,
 } from "../../llm-apis/types";
@@ -225,6 +231,89 @@ async function prepareReferenceImages(
 const { sanitizeParams, usesAspectRatioMode, buildXaiSizeParams } =
   useMediaGenParamRules();
 
+function imageBatchRange(model: LlmModelInfo) {
+  const batch = model.mediaGenParams?.batchSize;
+  return batch && batch.supported !== false
+    ? { min: Math.max(1, batch.min ?? 1), max: batch.max ?? 10 }
+    : { min: 1, max: 1 };
+}
+
+function imageProtocolParameter(
+  profile: LlmProfile,
+  model: LlmModelInfo
+): GenerationParameter[] {
+  if (model.capabilities?.preferChat) return [];
+  if (profile.type !== "virtual") {
+    try {
+      const route = resolveModelExecution({
+        profile,
+        model,
+        operation: "image",
+      });
+      if (
+        !supportsImageProviderParams(
+          route.adapterId,
+          route.effectiveProfile,
+          model.id
+        )
+      )
+        return [];
+    } catch {
+      // An unresolved binding must not block discovery of the other models.
+      return [];
+    }
+  }
+  return [
+    {
+      name: "params",
+      type: "object",
+      required: false,
+      description:
+        "OpenAI Images 协议参数，按原字段名填写，优先于同名常规参数。请用 get_model_parameters 确认模型支持。",
+      details: {
+        protocol: "openai-images",
+        ...(profile.type === "virtual"
+          ? { requiresCompatibleMember: true }
+          : {}),
+        generation: "JSON 请求体，保留字段类型",
+        edit: "multipart 文本字段，限字符串、数字和布尔值",
+        reserved: imageReservedParams,
+        n: imageBatchRange(model),
+        example: { size: "1024x1024", quality: "high", output_format: "webp" },
+      },
+    },
+  ];
+}
+
+function applyImageParams(
+  options: ChannelTaskChatOptions,
+  value: JsonValue,
+  model: LlmModelInfo,
+  parameters: GenerationParameter[]
+) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", "params 必须是 JSON 对象");
+  if (!Object.keys(value).length) return;
+  if (!parameters.some(({ name }) => name === "params"))
+    throw new ToolRuntimeError(
+      "INVALID_ARGUMENTS",
+      "当前模型暂不支持 params，请用 get_model_parameters 查询常规参数"
+    );
+  const { n, ...fields } = value;
+  const error = imageParamError(fields, !!options.inputAttachments?.length);
+  if (error) throw new ToolRuntimeError("INVALID_ARGUMENTS", error);
+  if (n !== undefined) {
+    const { min, max } = imageBatchRange(model);
+    if (typeof n !== "number" || !Number.isInteger(n) || n < min || n > max)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `params.n：请输入 ${min} 到 ${max} 之间的整数`
+      );
+    options.n = n;
+  }
+  options.providerParams = fields;
+}
+
 export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
   return {
     id: MEDIA_AGENT_TOOL_ID,
@@ -284,11 +373,16 @@ function buildMethods(
               {
                 ...selected,
                 binding,
-                parameters: generationParameters(
-                  kind,
-                  selected.model,
-                  selected.profile.type
-                ),
+                parameters: [
+                  ...generationParameters(
+                    kind,
+                    selected.model,
+                    selected.profile.type
+                  ),
+                  ...(kind === "image"
+                    ? imageProtocolParameter(selected.profile, selected.model)
+                    : []),
+                ],
               },
             ]
           : [];
@@ -406,6 +500,8 @@ function buildMethods(
           kind === "image"
             ? await prepareReferenceImages(args, context, ports, options)
             : undefined;
+        if (args.params !== undefined)
+          applyImageParams(options, args.params, model, parameters);
         if (args.export_path !== undefined && !ports.exports)
           throw new ToolRuntimeError(
             "MEDIA_EXPORT_UNAVAILABLE",
@@ -609,6 +705,7 @@ function buildOptions(
   for (const { name } of parameters) {
     if (
       name === "prompt" ||
+      name === "params" ||
       name === referenceImagesField ||
       name === referenceIdsField ||
       name === maskIdField ||

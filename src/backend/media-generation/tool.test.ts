@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
+import { openAiImageAdapter } from "@aiohub/llm-core";
+import { toCoreImageRequest } from "../../llm-apis/adapters/media-input";
+import { filterParametersByCapabilities } from "../../llm-apis/request-builder";
+import type { MediaGenerationOptions } from "../../llm-apis/types";
 import { createMediaAgentTool, type MediaAgentPorts } from "./tool";
 import type { LlmProfile } from "../../types/llm-profiles";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
@@ -79,6 +83,67 @@ async function fixture(image: ToolArguments[string]) {
     profiles,
   };
 }
+
+describe("Agent Images protocol fields", () => {
+  it("preserves explicit JSON types and count through compatible-channel filtering and wire encoding", async () => {
+    const { invoke, generate, profiles } = await fixture("second:image:model");
+    const params = {
+      n: 3,
+      size: "2560x1440",
+      quality: "future",
+      complexity: "high",
+      output_format: "webp",
+      custom: { enabled: false, values: [0, null] },
+    };
+    expect(
+      await invoke("get_model_parameters", { kind: "image" })
+    ).toMatchObject({
+      parameters: expect.arrayContaining([
+        expect.objectContaining({
+          name: "params",
+          protocol: "openai-images",
+          n: { min: 1, max: 4 },
+        }),
+      ]),
+    });
+    await invoke("generate_image", { prompt: "draw", params });
+    const options = generate.mock.calls[0][0];
+    const filtered = filterParametersByCapabilities(
+      options,
+      { ...profiles[1], type: "openai-compatible" },
+      profiles[1].models[0]
+    );
+    const request = await toCoreImageRequest(
+      filtered as MediaGenerationOptions
+    );
+    const wire = openAiImageAdapter.buildRequest(
+      { provider: "openai", baseUrl: "https://example.test/v1" },
+      request
+    );
+    expect(wire.body).toEqual({
+      kind: "json",
+      value: { model: "image:model", prompt: "draw", ...params },
+    });
+  });
+
+  it("rejects conflicts, invalid batch sizes and native file references before generation", async () => {
+    const { invoke, generate } = await fixture("second:image:model");
+    for (const [key, value] of Object.entries({
+      prompt: "override",
+      image: "other",
+      n: 5,
+      custom: [{ kind: "managed-asset-ref", assetId: "unbound" }],
+    })) {
+      await expect(
+        invoke("generate_image", { prompt: "draw", params: { [key]: value } })
+      ).rejects.toMatchObject({
+        code: "INVALID_ARGUMENTS",
+        message: expect.stringContaining(`params.${key}`),
+      });
+    }
+    expect(generate).not.toHaveBeenCalled();
+  });
+});
 
 describe("Agent media model selection", () => {
   it("passes transparent output and a current-chat edit mask to the media request", async () => {
@@ -308,7 +373,9 @@ describe("Agent image references", () => {
       })
     ).rejects.toMatchObject({
       code: "AGENT_IMAGE_ACCESS_DENIED",
-      message: expect.stringMatching(/reference_images\[1\].*未找到当前角色的图片/),
+      message: expect.stringMatching(
+        /reference_images\[1\].*未找到当前角色的图片/
+      ),
     });
     readReferenceImage.mockResolvedValueOnce(null);
     await expect(

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type {
+  JsonValue,
   LlmResponseChunk,
   MessagePart,
   MessagePartEvent,
@@ -497,6 +498,9 @@ export interface MediaGenerationOptions extends Omit<
   seed?: number;
   /** 重复惩罚 */
   repetitionPenalty?: number;
+  /** Images 协议显式参数，独立于工作台参数与内部扩展。 */
+  providerParams?: Record<string, JsonValue>;
+  outputFormat?: string;
   /** 生成数量 (OpenAI n) */
   n?: number;
   /** 分辨率 (e.g., "1024x1024", "1K", "2K", "720p", "1080p") */

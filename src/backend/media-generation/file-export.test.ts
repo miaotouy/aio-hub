@@ -269,7 +269,7 @@ it.each([
 it("exports a batch to a new directory and preserves completed files when a later target conflicts", async () => {
   const { invoke, assets } = await fixture(2);
   await expect(
-    invoke({ n: 2, export_path: path.join(external, "hero.png") })
+    invoke({ params: { n: 2 }, export_path: path.join(external, "hero.png") })
   ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const directory = path.join(external, "batch");
   expect(

@@ -25,6 +25,7 @@ export async function toCoreImageRequest(
     inputs,
     mask,
     count: options.n,
+    providerParams: options.providerParams,
     size: options.size,
     quality: options.quality,
     style: options.style,
@@ -46,7 +47,7 @@ export async function toCoreImageRequest(
         moderation: ext.moderation,
         aspect_ratio: ext.aspect_ratio,
         resolution: ext.resolution,
-        output_format: ext.outputFormat,
+        output_format: options.outputFormat,
       }),
     },
   };

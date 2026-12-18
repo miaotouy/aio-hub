@@ -631,6 +631,13 @@ export function filterParametersByCapabilities(
 
   // 媒体生成参数透传
   const mediaOptions = options as MediaGenerationOptions;
+  if (mediaOptions.mediaOperation === "image" || mediaOptions.providerParams) {
+    // 兼容渠道也要使用导出预检时的图片数量。
+    if (mediaOptions.n !== undefined) filtered.n = mediaOptions.n;
+    if (mediaOptions.providerParams)
+      (filtered as MediaGenerationOptions).providerParams =
+        mediaOptions.providerParams;
+  }
   if (mediaOptions.prompt)
     (filtered as MediaGenerationOptions).prompt = mediaOptions.prompt;
   if (mediaOptions.negativePrompt)
@@ -1075,6 +1082,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "contextCompression", // 内部控制
   "enabled", // 内部控制
   "params", // 内部控制
+  "providerParams", // 由媒体协议适配器写入
 
   // 多模态与特定功能
   "modalities",

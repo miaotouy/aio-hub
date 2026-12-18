@@ -12,7 +12,11 @@ import type {
 } from "@/shared/runtime/call-logs";
 import { number, ratio, toolLabel } from "./labels";
 
-const props = defineProps<{ ranking?: CallLogRanking; loading: boolean }>();
+export interface DisplayedRanking extends CallLogRanking {
+  dimension: CallLogRankingDimension;
+  metric: CallLogRankingMetric;
+}
+const props = defineProps<{ ranking?: DisplayedRanking; loading: boolean }>();
 const { modelIcon, profileIcon } = useCallLogIcons();
 const icon = (id: string) =>
   dimension.value === "modelId"
@@ -20,10 +24,17 @@ const icon = (id: string) =>
     : dimension.value === "profileId"
       ? profileIcon(id)
       : "";
-const dimension = defineModel<CallLogRankingDimension>("dimension", {
+const selectedDimension = defineModel<CallLogRankingDimension>("dimension", {
   required: true,
 });
-const metric = defineModel<CallLogRankingMetric>("metric", { required: true });
+const selectedMetric = defineModel<CallLogRankingMetric>("metric", {
+  required: true,
+});
+// 切换时保留上一张表，列名、图标和数值随同一次查询结果更新。
+const dimension = computed(
+  () => props.ranking?.dimension ?? selectedDimension.value
+);
+const metric = computed(() => props.ranking?.metric ?? selectedMetric.value);
 const emit = defineEmits<{
   group: [key: CallLogRankingDimension, id: string];
 }>();
@@ -50,11 +61,20 @@ function label(row: CallLogRanking["rows"][number]) {
   <section class="ranking-panel" aria-label="用量排行榜" :aria-busy="loading">
     <header class="ranking-head">
       <div>
-        <h2>用量排行</h2>
+        <h2>
+          用量排行
+          <span v-if="loading" class="loading-status" role="status"
+            >正在读取排行…</span
+          >
+        </h2>
         <p>点击名称查看对应日志</p>
       </div>
       <div class="ranking-controls">
-        <el-radio-group v-model="dimension" size="small" aria-label="排行维度">
+        <el-radio-group
+          v-model="selectedDimension"
+          size="small"
+          aria-label="排行维度"
+        >
           <el-radio-button
             v-for="(name, key) in dimensionLabels"
             :key="key"
@@ -63,10 +83,14 @@ function label(row: CallLogRanking["rows"][number]) {
             {{ name }}
           </el-radio-button>
         </el-radio-group>
-        <el-radio-group v-model="metric" size="small" aria-label="排行指标">
+        <el-radio-group
+          v-model="selectedMetric"
+          size="small"
+          aria-label="排行指标"
+        >
           <el-radio-button value="tokens">已知 Token</el-radio-button>
           <el-radio-button value="count">{{
-            dimension === "profileId" ? "尝试次数" : "调用次数"
+            selectedDimension === "profileId" ? "尝试次数" : "调用次数"
           }}</el-radio-button>
         </el-radio-group>
       </div>
@@ -90,6 +114,7 @@ function label(row: CallLogRanking["rows"][number]) {
               v-if="row.id"
               type="button"
               class="ranking-link"
+              :disabled="loading"
               :title="label(row)"
               @click="emit('group', dimension, row.id)"
             >
@@ -134,15 +159,9 @@ function label(row: CallLogRanking["rows"][number]) {
         </tr>
       </tfoot>
     </table>
-    <p v-else class="empty" role="status">
+    <p v-else-if="ranking" class="empty" role="status">
       {{
-        loading
-          ? "正在读取排行…"
-          : ranking
-            ? metric === "tokens"
-              ? "此范围暂无已知 Token 用量"
-              : "此范围暂无排行记录"
-            : ""
+        metric === "tokens" ? "此范围暂无已知 Token 用量" : "此范围暂无排行记录"
       }}
     </p>
   </section>
@@ -171,6 +190,19 @@ function label(row: CallLogRanking["rows"][number]) {
   margin: 0;
   font-size: 14px;
   font-weight: 650;
+}
+.loading-status {
+  position: absolute;
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+  animation: show-loading 0s 200ms backwards;
+}
+@keyframes show-loading {
+  from {
+    visibility: hidden;
+  }
 }
 .ranking-head p {
   margin: 4px 0 0;
@@ -294,9 +326,12 @@ tbody th {
   flex-shrink: 0;
   color: var(--el-text-color-secondary);
 }
-.ranking-link:hover,
+.ranking-link:disabled {
+  cursor: progress;
+}
+.ranking-link:enabled:hover,
 .ranking-link:focus-visible,
-.ranking-link:hover svg {
+.ranking-link:enabled:hover svg {
   color: var(--el-color-primary);
 }
 .untagged {

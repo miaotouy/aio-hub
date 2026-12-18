@@ -50,7 +50,7 @@ import {
 import CallLogDashboard from "./CallLogDashboard.vue";
 import CallLogDetails from "./CallLogDetails.vue";
 import CallLogSpeed from "./CallLogSpeed.vue";
-import CallLogRankings from "./CallLogRankings.vue";
+import CallLogRankings, { type DisplayedRanking } from "./CallLogRankings.vue";
 import {
   cacheUsage,
   duration,
@@ -103,7 +103,7 @@ const facets = shallowRef<CallLogFacets>();
 const stats = shallowRef<CallLogStats>();
 const rankingDimension = ref<CallLogRankingDimension>("modelId");
 const rankingMetric = ref<CallLogRankingMetric>("tokens");
-const ranking = shallowRef<CallLogRanking>();
+const ranking = shallowRef<DisplayedRanking>();
 const rankingLoading = ref(false);
 const rankingError = ref("");
 const pageStack = ref<Array<CallLogCursor | undefined>>([undefined]);
@@ -215,22 +215,25 @@ async function loadRankings() {
       "callLogs.rankings",
       query
     );
-    if (version === rankingVersion) ranking.value = result;
-  } catch (failure) {
     if (version === rankingVersion)
+      ranking.value = {
+        ...result,
+        dimension: query.dimension,
+        metric: query.metric,
+      };
+  } catch (failure) {
+    if (version === rankingVersion) {
+      ranking.value = undefined;
       rankingError.value = safeMessage(failure, "暂时无法读取排行榜，请重试");
+    }
   } finally {
     if (version === rankingVersion) rankingLoading.value = false;
   }
 }
 watch(
   [tab, () => snapshot.value?.filter, rankingDimension, rankingMetric],
-  (
-    [view, filter, dimension, metric],
-    [, , previousDimension, previousMetric]
-  ) => {
-    if (!filter || dimension !== previousDimension || metric !== previousMetric)
-      ranking.value = undefined;
+  ([view, filter]) => {
+    if (!filter) ranking.value = undefined;
     if (view === "rankings" && filter) void loadRankings();
     else {
       ++rankingVersion;

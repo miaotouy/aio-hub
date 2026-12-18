@@ -8,7 +8,7 @@
 
 ## 当前收口入口
 
-- [宫格预设：从逐格构思到切图命名](./sticker-sheet-presets.md)：已实施七套表情包、本地随机与 `【随便表情】` 规划。已在 Tauri 走通画廊恢复、切图和角色分组导入，真实模型效果待试作。
+- [宫格预设：从逐格构思到切图命名](./sticker-sheet-presets.md)：已实施七套表情包、本地随机与 `【随便表情】` 规划。已在 Tauri 走通画廊恢复、切图和角色分组导入，在 Electron 实测雪鸮 4×4 宫格的纯色去底与透明 PNG 输出。
 - [Agent 媒体生成：协议参数与统一入口](./agent-media-generation.md)：四类媒体已合并为 `generate`，支持 Images 和 Responses 图片扩展参数，兼容历史回执。待用真实渠道对比请求尺寸与成品像素。
 - [输入区重构：模型气泡与规格配置面板](./input-composer-redesign-plan.md)：已实施，类型检查、生产构建与桌面交互验证通过。底栏拆分为「模型胶囊 → 轻量气泡」与「规格胶囊 → InputPanelHost 面板」，复用 `ModelParameterFields` 紧凑布局并收口上下文开关与侧栏监听。
 - [MiniMax Music 适配计划](./minimax-music-adapter-plan.md)：歌词生成、音乐生成、一步翻唱、参数 UI、音频入库与适配器定向测试已实施；补 provider/模型能力测试和真实 API、入库、中止验收。

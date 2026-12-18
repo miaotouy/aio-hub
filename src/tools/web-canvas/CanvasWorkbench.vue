@@ -15,8 +15,16 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from "vue";
+import { computed, ref, onMounted, onUnmounted, watch } from "vue";
 import {
+  Library,
+  AppWindow,
+  CodeXml,
+  Eye,
+  X,
+  ExternalLink,
+  RotateCw,
+  Columns2,
   Trash2,
   Plus,
   Search,
@@ -26,6 +34,7 @@ import {
   Settings,
   ChevronLeft,
 } from "lucide-vue-next";
+import { useCanvasTabStrip } from "./composables/useCanvasTabStrip";
 import { useCanvasStore } from "./stores/canvasStore";
 import { listen } from "@/platform/native/events";
 import type { CanvasProjectRecovery } from "@/shared/canvas/projects";
@@ -58,6 +67,7 @@ onUnmounted(() => {
 onMounted(async () => {
   try {
     const stop = await listen("canvas-files://changed", () => {
+      fileChange.value++;
       void store
         .loadCanvasList()
         .catch((error) => reportCanvasError(error, "刷新画布项目失败"));
@@ -78,16 +88,90 @@ onMounted(async () => {
 });
 
 // --- 操作 ---
-const handleOpenCanvas = async (id: string) => {
+interface CanvasTab {
+  id: string;
+  code: boolean;
+  draft?: string;
+}
+const tabs = ref<CanvasTab[]>([]);
+const panels = ref<InstanceType<typeof CanvasEditorPanel>[]>([]);
+const { strip, scrollTabs } = useCanvasTabStrip(() => store.activeCanvasId);
+const fileChange = ref(0);
+const active = computed(() =>
+  tabs.value.find((t) => t.id === store.activeCanvasId)
+);
+const panel = (id: string) => panels.value.find((p) => p.canvasId === id);
+const names = computed(
+  () =>
+    new Map(
+      store.canvasList.map((item) => [item.metadata.id, item.metadata.name])
+    )
+);
+let openInCode: string | undefined;
+
+// 也接收新建画布及其他窗口发来的打开请求。
+watch(
+  () => store.activeCanvasId,
+  (id) => {
+    if (!id) return;
+    if (!active.value) tabs.value.push({ id, code: openInCode === id });
+  },
+  { immediate: true, flush: "sync" }
+);
+watch(
+  () => store.projectCatalog,
+  (catalog) => {
+    if (!catalog) return;
+    const available = new Set(
+      catalog.projects
+        .filter((item) => item.health !== "missing")
+        .map((item) => item.metadata.id)
+    );
+    tabs.value = tabs.value.filter((t) => available.has(t.id));
+  }
+);
+
+let navigation = 0;
+async function selectTab(id: string | null, code?: boolean) {
+  const ticket = ++navigation;
+  const current = active.value;
+  if (
+    current &&
+    current.id === id &&
+    (code === undefined || current.code === code)
+  )
+    return;
+  if (current && (await panel(current.id)?.flushPendingWrite()) === false)
+    return;
+  if (ticket !== navigation || current !== active.value) return;
+  const tab = tabs.value.find((t) => t.id === id);
+  openInCode = code && id ? id : undefined;
   try {
-    await store.openCanvas(id);
+    if (tab && code !== undefined) tab.code = code;
+    if (id && !tab) await store.openCanvas(id);
+    else if (id !== store.activeCanvasId || !id) await store.activateCanvas(id);
   } catch (error) {
     reportCanvasError(error, "打开画布失败");
+  } finally {
+    if (ticket === navigation) openInCode = undefined;
   }
-};
-
+}
+async function closeTab(tab: CanvasTab) {
+  if ((await panel(tab.id)?.flushPendingWrite()) === false) return;
+  const index = tabs.value.indexOf(tab);
+  if (index < 0) return;
+  if (tab === active.value) {
+    ++navigation;
+    const next = tabs.value[index + 1] ?? tabs.value[index - 1];
+    void store
+      .activateCanvas(next?.id ?? null)
+      .catch((error) => reportCanvasError(error, "更新画布状态失败"));
+  }
+  tabs.value = tabs.value.filter((t) => t !== tab);
+}
 const handleDeleteCanvas = async (id: string) => {
   try {
+    if ((await panel(id)?.flushPendingWrite()) === false) return;
     if (await store.deleteCanvas(id)) customMessage.success("画布已移到回收站");
   } catch (error) {
     reportCanvasError(error, "删除画布失败");
@@ -101,15 +185,12 @@ const handleOpenVSCode = async (id: string) => {
 const handlePreviewCanvas = async (id: string) => {
   const canvas = store.canvasList.find((c) => c.metadata.id === id);
   if (canvas) {
+    if ((await panel(id)?.flushPendingWrite()) === false) return;
     await windowManager.openPreviewWindow(
       id,
       `画布预览 - ${canvas.metadata.name}`
     );
   }
-};
-
-const handleCanvasCreated = (_metadata: any) => {
-  // 创建成功后自动打开（Store 中已处理）
 };
 
 const handleRepairProject = async (
@@ -184,21 +265,111 @@ const handleRebuildIndex = async () => {
 
 <template>
   <div class="canvas-workbench">
-    <!-- 编辑视图 -->
-    <template v-if="store.activeCanvasId">
-      <CanvasEditorPanel
-        :canvas-id="store.activeCanvasId"
-        @back="store.activeCanvasId = null"
-      />
-    </template>
-
-    <!-- 项目大厅 -->
-    <template v-else>
+    <nav class="canvas-navigation" aria-label="画布标签页">
+      <button
+        class="library-tab"
+        :aria-pressed="!active"
+        @click="selectTab(null)"
+      >
+        <Library :size="16" />画布库
+      </button>
+      <div class="tab-strip" ref="strip" @wheel="scrollTabs">
+        <div
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="project-tab"
+          :class="{ selected: tab === active }"
+          @mousedown.middle.prevent
+          @auxclick.middle="closeTab(tab)"
+        >
+          <button
+            class="tab-name"
+            :title="names.get(tab.id)"
+            :aria-pressed="tab === active"
+            @click="selectTab(tab.id)"
+          >
+            <CodeXml v-if="tab.code" :size="15" /><AppWindow
+              v-else
+              :size="15"
+            />
+            <span>{{ names.get(tab.id) || "画布" }}</span>
+          </button>
+          <button
+            class="tab-close"
+            :aria-label="`关闭 ${names.get(tab.id)}`"
+            title="关闭标签页"
+            @click="closeTab(tab)"
+          >
+            <X :size="14" />
+          </button>
+        </div>
+      </div>
+      <div class="canvas-actions" v-if="active">
+        <button
+          v-if="active.draft"
+          class="review"
+          @click="panel(active.id)?.openReview()"
+          :title="
+            active.draft === 'ready' ? '预览改动' : '工作稿编辑中，预览改动'
+          "
+          aria-label="预览改动"
+        >
+          <Columns2 :size="15" /><span>{{
+            active.draft === "ready" ? "预览改动" : "工作稿编辑中"
+          }}</span>
+        </button>
+        <button
+          v-if="!active.code"
+          title="刷新预览"
+          aria-label="刷新预览"
+          @click="panel(active.id)?.reloadPreview()"
+        >
+          <RotateCw :size="15" />
+        </button>
+        <div class="mode-switch">
+          <button
+            :aria-pressed="!active.code"
+            aria-label="预览"
+            title="预览"
+            @click="selectTab(active.id, false)"
+          >
+            <Eye :size="15" /><span>预览</span>
+          </button>
+          <button
+            :aria-pressed="active.code"
+            aria-label="代码"
+            title="代码"
+            @click="selectTab(active.id, true)"
+          >
+            <CodeXml :size="16" /><span>代码</span>
+          </button>
+        </div>
+        <button
+          title="在独立窗口打开"
+          aria-label="在独立窗口打开"
+          @click="handlePreviewCanvas(active.id)"
+        >
+          <ExternalLink :size="15" />
+        </button>
+      </div>
+    </nav>
+    <CanvasEditorPanel
+      v-for="tab in tabs"
+      :key="tab.id"
+      ref="panels"
+      v-show="tab === active"
+      :canvas-id="tab.id"
+      :active="tab === active"
+      :code="tab.code"
+      :file-change="fileChange"
+      @draft="tab.draft = $event"
+    />
+    <div v-show="!active" class="canvas-library">
       <header class="workbench-header">
         <div class="header-left">
           <template v-if="isSettingsVisible">
             <el-button :icon="ChevronLeft" @click="isSettingsVisible = false">
-              返回项目
+              返回画布库
             </el-button>
           </template>
           <template v-else>
@@ -214,7 +385,12 @@ const handleRebuildIndex = async () => {
               placement="top"
               :show-after="500"
             >
-              <el-button :icon="RefreshCw" circle @click="handleDeepScan" />
+              <el-button
+                :icon="RefreshCw"
+                aria-label="扫描画布"
+                circle
+                @click="handleDeepScan"
+              />
             </el-tooltip>
           </template>
         </div>
@@ -222,7 +398,7 @@ const handleRebuildIndex = async () => {
         <div class="header-center">
           <el-input
             v-model="searchQuery"
-            placeholder="搜索画布项目..."
+            placeholder="搜索画布"
             clearable
             class="search-input"
           >
@@ -234,10 +410,10 @@ const handleRebuildIndex = async () => {
 
         <div class="header-right">
           <el-radio-group v-model="viewMode" size="small">
-            <el-radio-button value="grid">
+            <el-radio-button value="grid" aria-label="网格视图">
               <el-icon><LayoutGrid :size="14" /></el-icon>
             </el-radio-button>
-            <el-radio-button value="list">
+            <el-radio-button value="list" aria-label="列表视图">
               <el-icon><List :size="14" /></el-icon>
             </el-radio-button>
           </el-radio-group>
@@ -305,6 +481,7 @@ const handleRebuildIndex = async () => {
           <el-tooltip content="画布设置" placement="top" :show-after="500">
             <el-button
               :icon="Settings"
+              aria-label="画布设置"
               circle
               @click="isSettingsVisible = !isSettingsVisible"
               :type="isSettingsVisible ? 'primary' : ''"
@@ -335,20 +512,18 @@ const handleRebuildIndex = async () => {
           :canvases="store.canvasList"
           :view-mode="viewMode"
           :search-query="searchQuery"
-          @open="handleOpenCanvas"
+          :open-ids="tabs.map((t) => t.id)"
+          @open="selectTab"
           @delete="handleDeleteCanvas"
           @open-vscode="handleOpenVSCode"
           @preview="handlePreviewCanvas"
           @repair="handleRepairProject"
         />
       </main>
-    </template>
+    </div>
 
     <!-- 弹窗 -->
-    <CreateCanvasDialog
-      v-model="isCreateDialogVisible"
-      @created="handleCanvasCreated"
-    />
+    <CreateCanvasDialog v-model="isCreateDialogVisible" />
   </div>
 </template>
 
@@ -396,6 +571,7 @@ const handleRebuildIndex = async () => {
   justify-content: flex-end;
 }
 .canvas-workbench {
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   display: flex;
@@ -404,8 +580,8 @@ const handleRebuildIndex = async () => {
 
   .workbench-header {
     backdrop-filter: blur(var(--ui-blur));
-    height: 64px;
-    padding: 0 24px;
+    height: 58px;
+    padding: 0 18px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -442,23 +618,159 @@ const handleRebuildIndex = async () => {
     display: flex;
     flex-direction: column;
   }
-
-  .canvas-editor-placeholder {
-    flex: 1;
-    display: flex;
+}
+.canvas-library {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.canvas-navigation,
+.tab-strip,
+.project-tab,
+.canvas-actions,
+.mode-switch {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.canvas-navigation {
+  flex: none;
+  height: 42px;
+  padding: 0 8px;
+  gap: 6px;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border-color);
+  button {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    text-align: center;
-
-    .placeholder-content {
-      h2 {
-        margin-bottom: 12px;
-        color: var(--el-text-color-primary);
+    gap: 6px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    padding: 0 8px;
+    height: 28px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+    &:hover {
+      background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+      color: var(--text-primary);
+    }
+    &[aria-pressed="true"] {
+      color: var(--el-color-primary);
+    }
+  }
+  .library-tab {
+    flex: none;
+    font-weight: 500;
+    &[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+    }
+  }
+  .tab-strip {
+    flex: 1;
+    overflow-x: auto;
+    &::-webkit-scrollbar {
+      height: 3px;
+    }
+    &::-webkit-scrollbar-thumb {
+      background: var(--border-color);
+      border-radius: 2px;
+    }
+    height: 100%;
+    gap: 3px;
+  }
+  .project-tab {
+    flex: 0 1 172px;
+    min-width: min(124px, 100%);
+    height: 32px;
+    padding-right: 4px;
+    border-radius: 6px;
+    box-sizing: border-box;
+    &:hover {
+      background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    }
+    &.selected {
+      background: var(--card-bg);
+      box-shadow: inset 0 0 0 1px var(--border-color);
+      .tab-name {
+        color: var(--text-primary);
       }
-      p {
-        margin-bottom: 24px;
-        color: var(--el-text-color-secondary);
+      .tab-name svg {
+        color: var(--el-color-primary);
       }
+    }
+    .tab-name {
+      flex: 1;
+      min-width: 0;
+      justify-content: flex-start;
+      background: transparent;
+      svg {
+        flex: none;
+      }
+      span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+    .tab-close {
+      padding: 0;
+      width: 22px;
+      height: 22px;
+      flex: none;
+    }
+  }
+  .canvas-actions {
+    flex: none;
+    gap: 4px;
+    .review {
+      color: var(--el-color-primary);
+    }
+  }
+  .mode-switch {
+    padding: 2px;
+    background: var(--input-bg);
+    border-radius: 6px;
+    button {
+      height: 26px;
+      &[aria-pressed="true"] {
+        background: color-mix(
+          in srgb,
+          var(--el-color-primary) 13%,
+          transparent
+        );
+      }
+    }
+  }
+}
+@container (max-width: 660px) {
+  .canvas-navigation .project-tab {
+    min-width: min(112px, 100%);
+    .tab-name svg {
+      display: none;
+    }
+  }
+  .canvas-navigation .canvas-actions button span {
+    display: none;
+  }
+  .canvas-workbench .workbench-header {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 10px;
+    gap: 8px;
+    .header-left,
+    .header-right {
+      gap: 4px;
+    }
+    .header-center {
+      order: 3;
+      flex-basis: 100%;
+      margin: 0;
+      max-width: none;
     }
   }
 }

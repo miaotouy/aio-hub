@@ -38,6 +38,7 @@ const monacoTheme = computed(() => (isDark.value ? "vs-dark" : "vs"));
 
 // --- 初始化与销毁 ---
 
+let markerListener: { dispose(): void } | undefined;
 const initEditor = () => {
   if (!containerRef.value) return;
 
@@ -82,9 +83,12 @@ const initEditor = () => {
   });
 
   // 监听 Markers (错误/警告)
-  const modelUri = model.uri;
-  monaco.editor.onDidChangeMarkers(([uri]) => {
-    if (uri.toString() === modelUri.toString()) {
+  markerListener = monaco.editor.onDidChangeMarkers((uris) => {
+    const modelUri = editorInstance.value?.getModel()?.uri;
+    if (
+      modelUri &&
+      uris.some((uri) => uri.toString() === modelUri.toString())
+    ) {
       const markers = monaco.editor.getModelMarkers({ resource: modelUri });
       emit("markersChange", markers);
     }
@@ -94,6 +98,7 @@ const initEditor = () => {
 };
 
 const destroyEditor = () => {
+  markerListener?.dispose();
   if (editorInstance.value) {
     editorInstance.value.dispose();
     editorInstance.value = null;

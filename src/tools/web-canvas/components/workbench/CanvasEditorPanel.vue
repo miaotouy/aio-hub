@@ -19,28 +19,21 @@ import {
   ref,
   shallowReactive,
   computed,
-  onMounted,
+  defineAsyncComponent,
+  shallowRef,
   onUnmounted,
   watch,
 } from "vue";
-import {
-  ArrowLeft,
-  Save,
-  X,
-  ExternalLink,
-  ChevronLeft,
-  ChevronRight,
-  FileCode,
-  History,
-} from "lucide-vue-next";
+import { PanelLeft, Save, X, FileCode } from "lucide-vue-next";
+import { useCanvasTabStrip } from "../../composables/useCanvasTabStrip";
 import { useCanvasStore } from "../../stores/canvasStore";
 import type { CanvasFileNode } from "../../../../shared/canvas/types";
 import CanvasFileTree from "../sidebar/CanvasFileTree.vue";
 import PendingChangesBar from "../shared/PendingChangesBar.vue";
-import CanvasMonacoEditor from "../editor/CanvasMonacoEditor.vue";
+import CanvasRevisionFrame from "../CanvasRevisionFrame.vue";
 import { debounce } from "lodash-es";
 import { ElMessageBox } from "element-plus";
-import { listen } from "@/platform/native/events";
+
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
 import type {
   CanvasFileState,
@@ -51,28 +44,35 @@ import CanvasDraftReview from "../CanvasDraftReview.vue";
 import { canvasDraftClient } from "../../services/canvasDraftClient";
 import CanvasCandidateDiff from "../CanvasCandidateDiff.vue";
 import { customMessage } from "@/utils/customMessage";
-import { useCanvasWindowManager } from "../../composables/useCanvasWindowManager";
 
+let releaseModels: (() => void) | undefined;
+const CanvasMonacoEditor = defineAsyncComponent(async () => {
+  const [editor, { monacoModelManager }] = await Promise.all([
+    import("../editor/CanvasMonacoEditor.vue"),
+    import("../editor/MonacoModelManager"),
+  ]);
+  releaseModels = () => monacoModelManager.disposeCanvasModels(props.canvasId);
+  return editor.default;
+});
 const props = defineProps<{
   canvasId: string;
+  active: boolean;
+  code: boolean;
+  fileChange: number;
 }>();
-
-const emit = defineEmits<{
-  (e: "back"): void;
-}>();
+const emit = defineEmits<{ draft: [status?: string] }>();
 
 const store = useCanvasStore();
 
 // --- 状态 ---
 const fileTree = ref<CanvasFileNode[]>([]);
-const sidebarWidth = ref(240);
+
 const isSidebarVisible = ref(true);
 const openTabs = ref<string[]>([]); // 存储文件路径
 const activeTab = ref<string | null>(null);
 const isFileLoading = ref(false);
 
 // --- 计算属性 ---
-const activeCanvas = computed(() => store.activeCanvas);
 
 const EXT_LANGUAGE_MAP: Record<string, string> = {
   ".html": "html",
@@ -106,7 +106,7 @@ const draftKey = (path: string) => props.canvasId + "/" + path;
 const activeDraft = computed(() =>
   activeTab.value ? drafts.get(draftKey(activeTab.value)) : undefined
 );
-const state = ref<CanvasFileState>();
+const state = shallowRef<CanvasFileState>();
 const stateError = ref("");
 const reviewOpen = ref(false),
   reviewId = ref("");
@@ -131,11 +131,19 @@ async function loadFileTree() {
     request = ++stateGeneration;
   try {
     const value = await backendCanvasFilesClient.state(id);
-    const project = value.draft ? await canvasDraftClient.project(id) : value;
+    const project =
+      value.draft && props.code ? await canvasDraftClient.project(id) : value;
     if (!alive || request !== stateGeneration || id !== props.canvasId) return;
     state.value = value;
-    fileTree.value = project.files;
+    emit("draft", value.draft?.status);
+    if (props.active && !props.code) preview.value = value;
+    if (props.code) fileTree.value = project.files;
     stateError.value = "";
+    if (props.active && props.code && !openedCode.value) {
+      openedCode.value = true;
+      if (value.metadata.entryFile)
+        void handleSelectFile(value.metadata.entryFile);
+    }
   } catch (error) {
     if (alive && request === stateGeneration)
       stateError.value =
@@ -215,8 +223,7 @@ async function handleSelectFile(path: string) {
   activeTab.value = path;
 }
 async function closeTab(path: string) {
-  const draft = drafts.get(draftKey(path));
-  if (draft && !(await saveDraft(draft))) return;
+  if (!(await flushPendingWrite())) return;
   openTabs.value = openTabs.value.filter((value) => value !== path);
   if (activeTab.value === path)
     activeTab.value = openTabs.value[openTabs.value.length - 1] ?? null;
@@ -246,9 +253,6 @@ async function reloadDraft() {
   }
   if (activeTab.value) drafts.delete(draftKey(activeTab.value));
   await loadActiveFileContent();
-}
-async function handleBack() {
-  if (await flushPendingWrite()) emit("back");
 }
 async function handleCommit() {
   if (!(await flushPendingWrite())) return;
@@ -296,58 +300,52 @@ async function restoreCandidate() {
     restoring.value = false;
   }
 }
-const windowManager = useCanvasWindowManager();
+// 隐藏的预览保留运行进度。只在回到预览时应用新的文件版本。
+const preview = shallowRef<CanvasFileState>();
+const openedCode = ref(false);
+const reload = ref(0);
+async function reloadPreview() {
+  await loadFileTree();
+  if (!stateError.value) reload.value++;
+}
 function openReview() {
   if (!state.value?.draft) return;
   reviewId.value = state.value.draft.id;
   reviewOpen.value = true;
 }
-async function handlePreview() {
-  await windowManager.openPreviewWindow(
-    props.canvasId,
-    "Canvas: " + (activeCanvas.value?.metadata.name || "Preview")
-  );
-}
-let stopBackend: (() => void) | undefined;
-onMounted(async () => {
-  try {
-    const unlisten = await listen("canvas-files://changed", () => {
-      void loadFileTree();
-      void loadActiveFileContent();
-    });
-    if (!alive) {
-      unlisten();
-      return;
-    }
-    stopBackend = unlisten;
-  } catch (error) {
-    stateError.value =
-      error instanceof Error ? error.message : "文件通知连接失败，请刷新重试";
-  }
-  await loadFileTree();
-  const entry = state.value?.metadata.entryFile;
-  if (entry && !activeTab.value) await handleSelectFile(entry);
+defineExpose({
+  canvasId: props.canvasId,
+  flushPendingWrite,
+  openReview,
+  reloadPreview,
 });
-watch(activeTab, (value) => {
+const { strip: fileStrip, scrollTabs } = useCanvasTabStrip(
+  () => activeTab.value
+);
+watch(activeTab, () => {
   void loadActiveFileContent();
-  store.activeFile = value;
 });
 watch(
-  () => props.canvasId,
+  [() => props.active, () => props.code, activeTab],
   () => {
-    reviewOpen.value = false;
-    state.value = undefined;
-    fileTree.value = [];
-    activeTab.value = null;
-    openTabs.value = [];
+    if (props.active) store.activeFile = props.code ? activeTab.value : null;
+  },
+  { immediate: true }
+);
+watch(
+  [() => props.active, () => props.code, () => props.fileChange],
+  () => {
+    if (!props.active) return;
     void loadFileTree();
-  }
+    if (props.code && activeTab.value) void loadActiveFileContent();
+  },
+  { immediate: true }
 );
 onUnmounted(() => {
   alive = false;
   ++stateGeneration;
   ++fileGeneration;
-  stopBackend?.();
+  releaseModels?.();
   debouncedWriteFile.cancel();
   void flushPendingWrite();
 });
@@ -355,65 +353,60 @@ onUnmounted(() => {
 
 <template>
   <div class="canvas-editor-panel">
-    <!-- 顶部工具栏 -->
-    <header class="editor-header">
-      <div class="header-left">
-        <el-button link :icon="ArrowLeft" @click="handleBack">返回</el-button>
-        <div class="divider"></div>
-        <div class="canvas-info">
-          <FileCode :size="18" class="canvas-icon" />
-          <span class="canvas-name">{{ activeCanvas?.metadata.name }}</span>
-        </div>
+    <div class="canvas-view" v-show="!code">
+      <CanvasRevisionFrame
+        v-if="preview"
+        :key="preview.revision + ':' + reload"
+        :canvas-id="canvasId"
+        :state="preview"
+        :revision="preview.revision"
+      />
+      <div v-else-if="!stateError" class="empty-editor" role="status">
+        正在加载画布…
       </div>
-
-      <div class="header-center">
-        <!-- Tab 栏 -->
-        <div class="tabs-container">
-          <div
-            v-for="path in openTabs"
-            :key="path"
-            class="tab-item"
-            :class="{ 'is-active': activeTab === path }"
+    </div>
+    <header v-if="code" class="editor-header">
+      <el-button
+        link
+        :icon="PanelLeft"
+        :aria-pressed="isSidebarVisible"
+        title="切换文件栏"
+        aria-label="切换文件栏"
+        @click="isSidebarVisible = !isSidebarVisible"
+      />
+      <div class="tabs-container" ref="fileStrip" @wheel="scrollTabs">
+        <div
+          v-for="path in openTabs"
+          :key="path"
+          class="tab-item"
+          :class="{ 'is-active': activeTab === path }"
+          @mousedown.middle.prevent
+          @auxclick.middle="closeTab(path)"
+        >
+          <button
+            :title="path"
+            :aria-pressed="path === activeTab"
             @click="handleSelectFile(path)"
           >
-            <span class="tab-name">{{ path.split("/").pop() }}</span>
-            <el-icon class="close-icon" @click.stop="closeTab(path)"
-              ><X :size="12"
-            /></el-icon>
-          </div>
+            {{ path.split("/").pop() }}
+          </button>
+          <button
+            :aria-label="`关闭 ${path}`"
+            class="close-icon"
+            @click="closeTab(path)"
+          >
+            <X :size="13" />
+          </button>
         </div>
       </div>
-
-      <div class="header-right">
-        <el-button-group>
-          <el-button
-            type="primary"
-            :icon="Save"
-            :disabled="!store.hasPendingChanges"
-            @click="handleCommit"
-          >
-            保存版本
-          </el-button>
-          <el-button :icon="ExternalLink" @click="handlePreview">
-            独立预览
-          </el-button>
-        </el-button-group>
-      </div>
+      <el-button
+        link
+        :icon="Save"
+        :disabled="!store.getDirtyFiles(canvasId).size"
+        @click="handleCommit"
+        >保存版本</el-button
+      >
     </header>
-
-    <div class="draft-bar" v-if="state?.draft">
-      <strong
-        >工作稿 ·
-        {{ state.draft.status === "ready" ? "待审查" : "编辑中" }}</strong
-      >
-      <span>{{ state.draft.paths.length }} 个文件</span>
-      <span v-if="state.draft.conflicts.length"
-        >{{ state.draft.conflicts.length }} 个冲突</span
-      >
-      <el-button link type="primary" @click="openReview()"
-        >预览改动</el-button
-      >
-    </div>
     <CanvasDraftReview
       v-if="reviewOpen"
       v-model="reviewOpen"
@@ -423,13 +416,9 @@ onUnmounted(() => {
     <div v-if="stateError" class="file-alert" role="alert">
       {{ stateError }} <el-button link @click="loadFileTree">重试</el-button>
     </div>
-    <div class="editor-body">
+    <div v-if="openedCode" v-show="code" class="editor-body">
       <!-- 左侧边栏 -->
-      <aside
-        v-if="isSidebarVisible"
-        class="editor-sidebar"
-        :style="{ width: sidebarWidth + 'px' }"
-      >
+      <aside v-if="isSidebarVisible" class="editor-sidebar">
         <div class="sidebar-section explorer">
           <div class="section-header">
             <span>已保存项目</span>
@@ -462,38 +451,38 @@ onUnmounted(() => {
             ><small>{{ labels[candidate.status] }}</small>
           </button>
         </div>
-        <div class="sidebar-section changes">
+        <div
+          v-if="store.getDirtyFiles(canvasId).size"
+          class="sidebar-section changes"
+        >
           <PendingChangesBar
-            :canvas-id="canvasId"
             :dirty-files="store.getDirtyFiles(canvasId)"
-            @commit="handleCommit"
             @discard="handleDiscard"
           />
         </div>
       </aside>
 
-      <!-- 侧边栏折叠按钮 -->
-      <div class="sidebar-toggle" @click="isSidebarVisible = !isSidebarVisible">
-        <ChevronLeft v-if="isSidebarVisible" :size="14" />
-        <ChevronRight v-else :size="14" />
-      </div>
-
       <!-- 编辑器区域 -->
       <main class="editor-main">
         <template v-if="activeTab">
           <div class="file-save-bar">
+            <span class="file-path" :title="activeTab">{{ activeTab }}</span>
             <span>{{
               isFileLoading
                 ? "正在读取…"
-                : activeDraft?.saving
-                  ? "正在保存…"
-                  : activeDraft?.dirty
-                    ? "草稿待保存"
-                    : "已保存"
+                : !activeDraft
+                  ? "未载入"
+                  : activeDraft?.saving
+                    ? "正在保存…"
+                    : activeDraft?.dirty
+                      ? "草稿待保存"
+                      : "已保存"
             }}</span>
             <el-button
               link
-              :disabled="!activeDraft || activeDraft.saving"
+              v-if="
+                activeDraft?.dirty && !activeDraft.error && !activeDraft.saving
+              "
               @click="activeDraft && saveDraft(activeDraft)"
               >保存</el-button
             >
@@ -503,7 +492,9 @@ onUnmounted(() => {
           </div>
           <div v-if="activeDraft?.error" class="file-alert" role="alert">
             {{ activeDraft.error
-            }}<el-button link @click="activeDraft?.save()">重试</el-button>
+            }}<el-button link @click="activeDraft && saveDraft(activeDraft)"
+              >重试</el-button
+            >
           </div>
           <CanvasMonacoEditor
             v-if="activeDraft"
@@ -556,24 +547,22 @@ onUnmounted(() => {
         ></template
       >
     </el-dialog>
-    <!-- 底部状态栏 -->
-    <footer class="editor-footer">
-      <div class="footer-left">
-        <span v-if="activeTab" class="status-item">
-          <FileCode :size="12" /> {{ activeTab }}
-        </span>
-      </div>
-      <div class="footer-right">
-        <span class="status-item">
-          <History :size="12" />
-          {{ store.getDirtyFiles(canvasId).size }} 个未提交更改
-        </span>
-      </div>
-    </footer>
   </div>
 </template>
 
 <style scoped lang="scss">
+.canvas-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.file-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  color: var(--text-secondary);
+}
 .file-alert {
   padding: 8px 12px;
   color: var(--error-color);
@@ -601,16 +590,6 @@ onUnmounted(() => {
   border-top: 1px solid var(--border-color);
   font-size: 12px;
 }
-.draft-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--card-bg);
-  font-size: 13px;
-  color: var(--text-primary);
-}
 .candidate-row {
   display: flex;
   width: 100%;
@@ -634,110 +613,63 @@ onUnmounted(() => {
 
 .canvas-editor-panel {
   width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--card-bg);
   overflow: hidden;
-
+  .editor-header,
+  .tabs-container,
+  .tab-item,
+  .tab-item button {
+    display: flex;
+    align-items: center;
+  }
   .editor-header {
-    height: 48px;
-    padding: 0 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    border-bottom: var(--border-width) solid var(--border-color);
-    background-color: rgba(var(--card-bg-rgb), calc(var(--card-opacity) * 0.8));
-    backdrop-filter: blur(var(--ui-blur));
-    flex-shrink: 0;
-  }
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 200px;
-  }
-
-  .header-left .divider {
-    width: 1px;
-    height: 20px;
-    background-color: var(--border-color);
-  }
-
-  .canvas-info {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--el-text-color-primary);
-    font-weight: 500;
-  }
-
-  .canvas-icon {
-    color: var(--el-color-primary);
-  }
-
-  .header-center {
-    flex: 1;
-    height: 100%;
-    overflow: hidden;
-    margin: 0 16px;
-  }
-
-  .tabs-container {
-    display: flex;
-    height: 100%;
-    align-items: flex-end;
-    overflow-x: auto;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
-  }
-
-  .tab-item {
-    height: 36px;
+    height: 38px;
+    flex: none;
     padding: 0 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background-color: rgba(
-      var(--el-fill-color-light-rgb),
-      calc(var(--card-opacity) * 0.3)
-    );
-    border: var(--border-width) solid var(--border-color);
-    border-bottom: none;
-    border-radius: 6px 6px 0 0;
-    margin-right: 4px;
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.2s;
-
-    &:hover {
-      background-color: rgba(
-        var(--el-fill-color-light-rgb),
-        calc(var(--card-opacity) * 0.5)
-      );
-
-      .close-icon {
-        opacity: 1;
-      }
+    gap: 12px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--card-bg);
+  }
+  .tabs-container {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow-x: auto;
+    &::-webkit-scrollbar {
+      height: 3px;
     }
-
+    &::-webkit-scrollbar-thumb {
+      background: var(--border-color);
+      border-radius: 2px;
+    }
+  }
+  .tab-item {
+    height: 100%;
+    padding: 0 8px;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-color);
+    button {
+      background: transparent;
+      border: none;
+      padding: 4px;
+      white-space: nowrap;
+      cursor: pointer;
+      color: inherit;
+      font-size: 12px;
+    }
+    &:hover,
     &.is-active {
-      background-color: var(--card-bg);
-      color: var(--el-color-primary);
-      border-top: 2px solid var(--el-color-primary);
+      background: var(--input-bg);
+      color: var(--text-primary);
     }
-
-    .close-icon {
-      opacity: 0.5;
-      transition: opacity 0.2s;
-      &:hover {
-        color: var(--el-color-danger);
-      }
+    &.is-active {
+      box-shadow: inset 0 2px var(--el-color-primary);
+    }
+    .close-icon:hover {
+      color: var(--el-color-danger);
     }
   }
 
@@ -749,6 +681,7 @@ onUnmounted(() => {
   }
 
   .editor-sidebar {
+    width: min(240px, 36%);
     display: flex;
     flex-direction: column;
     border-right: var(--border-width) solid var(--border-color);
@@ -767,6 +700,8 @@ onUnmounted(() => {
     }
 
     &.changes {
+      max-height: 45%;
+      overflow: auto;
       flex-shrink: 0;
     }
   }
@@ -791,32 +726,6 @@ onUnmounted(() => {
     overflow: hidden;
   }
 
-  .sidebar-toggle {
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 12px;
-    height: 48px;
-    background-color: var(--border-color);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    z-index: 10;
-    border-radius: 0 4px 4px 0;
-    opacity: 0;
-    transition: opacity 0.2s;
-
-    &:hover {
-      opacity: 1;
-    }
-  }
-
-  .editor-body:hover .sidebar-toggle {
-    opacity: 0.5;
-  }
-
   .editor-main {
     flex: 1;
     overflow: hidden;
@@ -837,30 +746,6 @@ onUnmounted(() => {
     p {
       margin-top: 16px;
     }
-  }
-
-  .editor-footer {
-    height: 24px;
-    padding: 0 12px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background-color: var(--el-color-primary);
-    color: #fff;
-    font-size: 11px;
-    flex-shrink: 0;
-  }
-
-  .status-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .footer-left,
-  .footer-right {
-    display: flex;
-    gap: 16px;
   }
 }
 </style>

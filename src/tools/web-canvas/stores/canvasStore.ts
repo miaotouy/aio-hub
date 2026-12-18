@@ -359,14 +359,19 @@ export const useCanvasStore = defineStore("canvas", () => {
         new Error("项目目录或元数据异常，请先在项目列表中修复"),
         { code: "CANVAS_PROJECT_INVALID" }
       );
-    activeCanvasId.value = canvasId;
-    if (metadata) {
-      const item = canvasList.value.find((c) => c.metadata.id === canvasId);
-      if (item) {
-        item.metadata = metadata;
-      }
-    }
+    const item = canvasList.value.find((c) => c.metadata.id === canvasId);
+    if (item) item.metadata = metadata;
 
+    await activateCanvas(canvasId);
+  }
+
+  // 已打开的标签可以立即切换，后台再更新当前作品的版本状态。
+  async function activateCanvas(canvasId: string | null) {
+    const generation = ++openGeneration;
+    activeCanvasId.value = canvasId;
+    activeFile.value = null;
+    stopWatchingCanvasFiles();
+    if (!canvasId) return;
     await refreshGitStatus(canvasId);
     if (generation !== openGeneration || activeCanvasId.value !== canvasId)
       return;
@@ -701,6 +706,7 @@ export const useCanvasStore = defineStore("canvas", () => {
     rebuildIndex,
     createCanvas,
     openCanvas,
+    activateCanvas,
     openPreviewWindow,
     deleteCanvas,
     commitChanges,

@@ -16,16 +16,14 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { Check, X, Plus, FileEdit, AlertCircle, Trash2 } from "lucide-vue-next";
+import { ChevronRight, Plus, FileEdit, Trash2 } from "lucide-vue-next";
 import FileIcon from "@/components/common/FileIcon.vue";
 
 const props = defineProps<{
-  canvasId: string;
   dirtyFiles: Map<string, string>; // filepath -> status ('new'|'modified'|'deleted')
 }>();
 
 const emit = defineEmits<{
-  (e: "commit"): void;
   (e: "discard"): void;
 }>();
 
@@ -40,36 +38,14 @@ const fileList = computed(() => {
   });
   return list.sort((a, b) => a.path.localeCompare(b.path));
 });
-
-const hasChanges = computed(() => fileList.value.length > 0);
-
-const handleDiscard = () => emit("discard");
 </script>
 
 <template>
-  <div class="pending-changes-bar">
-    <div class="bar-header">
-      <span class="title">项目未提交更改 ({{ fileList.length }})</span>
-      <div class="actions" v-if="hasChanges">
-        <el-tooltip
-          content="将项目还原到上个版本"
-          placement="top"
-          :show-after="500"
-        >
-          <el-button link type="danger" :icon="X" @click="handleDiscard" />
-        </el-tooltip>
-        <el-tooltip content="保存项目版本" placement="top" :show-after="500">
-          <el-button
-            link
-            type="success"
-            :icon="Check"
-            @click="emit('commit')"
-          />
-        </el-tooltip>
-      </div>
-    </div>
-
-    <div class="changes-list" v-if="hasChanges">
+  <details class="pending-changes-bar">
+    <summary>
+      <ChevronRight :size="14" />未提交更改 · {{ fileList.length }}
+    </summary>
+    <div class="changes-list">
       <div v-for="file in fileList" :key="file.path" class="change-item">
         <FileIcon :file-name="file.name" :size="14" class="file-icon" />
         <span class="file-path" :title="file.path">{{ file.name }}</span>
@@ -81,62 +57,34 @@ const handleDiscard = () => emit("discard");
       </div>
     </div>
 
-    <div v-else class="no-changes">
-      <el-icon class="info-icon"><AlertCircle :size="14" /></el-icon>
-      <span>没有未提交的更改</span>
-    </div>
-
-    <div class="bottom-actions" v-if="hasChanges">
-      <el-button
-        type="primary"
-        class="commit-btn"
-        size="small"
-        @click="emit('commit')"
-      >
-        保存项目版本
-      </el-button>
-    </div>
-  </div>
+    <el-button link size="small" type="danger" @click="emit('discard')"
+      >还原到上个版本</el-button
+    >
+  </details>
 </template>
 
 <style scoped lang="scss">
 .pending-changes-bar {
-  display: flex;
-  flex-direction: column;
-  background-color: rgba(var(--card-bg-rgb), calc(var(--card-opacity) * 0.5));
-  border-top: var(--border-width) solid var(--border-color);
-  max-height: 300px;
-  overflow: hidden;
-}
-
-.bar-header {
-  height: 32px;
+  border-top: 1px solid var(--border-color);
   padding: 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background-color: rgba(
-    var(--el-fill-color-light-rgb),
-    calc(var(--card-opacity) * 0.3)
-  );
-  flex-shrink: 0;
-
-  .title {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: var(--el-text-color-secondary);
-  }
-
-  .actions {
+  summary {
     display: flex;
-    gap: 4px;
+    gap: 5px;
+    height: 34px;
+    align-items: center;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  &[open] summary svg {
+    transform: rotate(90deg);
+  }
+  .el-button {
+    margin: 6px 0 10px;
   }
 }
-
 .changes-list {
-  flex: 1;
+  max-height: 150px;
   overflow-y: auto;
   padding: 4px 0;
 
@@ -179,30 +127,6 @@ const handleDiscard = () => emit("discard");
     &.deleted {
       color: var(--el-color-danger);
     }
-  }
-}
-
-.no-changes {
-  height: 60px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: var(--el-text-color-placeholder);
-  font-size: 12px;
-
-  .info-icon {
-    opacity: 0.5;
-  }
-}
-
-.bottom-actions {
-  padding: 8px 12px;
-  flex-shrink: 0;
-
-  .commit-btn {
-    width: 100%;
   }
 }
 </style>

@@ -180,3 +180,18 @@ it("keeps the newer project selected when an earlier metadata read finishes late
   expect(store.activeCanvasId).toBe(second.id);
   expect(store.canvasList.map((item) => item.status)).toEqual(["idle", "open"]);
 });
+
+it("stays in the library when a pending open resolves after returning there", async () => {
+  const store = useCanvasStore();
+  let resolve!: (value: typeof metadata) => void;
+  mocks.metadata.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  const opening = store.openCanvas(id);
+  await store.activateCanvas(null);
+  resolve(metadata);
+  await opening;
+  expect(store.activeCanvasId).toBeNull();
+});

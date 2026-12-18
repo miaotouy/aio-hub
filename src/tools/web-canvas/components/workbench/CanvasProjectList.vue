@@ -23,10 +23,11 @@ const props = defineProps<{
   canvases: CanvasListItem[];
   viewMode: "grid" | "list";
   searchQuery: string;
+  openIds: string[];
 }>();
 
 const emit = defineEmits<{
-  (e: "open", canvasId: string): void;
+  (e: "open", canvasId: string, code: boolean): void;
   (e: "delete", canvasId: string): void;
   (e: "open-vscode", canvasId: string): void;
   (e: "preview", canvasId: string): void;
@@ -55,7 +56,8 @@ const filteredCanvases = computed(() => {
           :key="canvas.metadata.id"
           :canvas="canvas"
           :view-mode="viewMode"
-          @open="emit('open', canvas.metadata.id)"
+          :opened="openIds.includes(canvas.metadata.id)"
+          @open="emit('open', canvas.metadata.id, $event)"
           @delete="emit('delete', canvas.metadata.id)"
           @open-vscode="emit('open-vscode', canvas.metadata.id)"
           @preview="emit('preview', canvas.metadata.id)"
@@ -74,7 +76,8 @@ const filteredCanvases = computed(() => {
 .canvas-project-list {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 18px;
+  container-type: inline-size;
 
   /* 隐藏滚动条但保留功能 */
   &::-webkit-scrollbar {
@@ -88,16 +91,15 @@ const filteredCanvases = computed(() => {
 
 .grid-container {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
   align-content: start;
 }
 
 .list-container {
   display: flex;
   flex-direction: column;
-  max-width: 1200px;
-  margin: 0 auto;
+  gap: 6px;
 }
 
 .empty-state {

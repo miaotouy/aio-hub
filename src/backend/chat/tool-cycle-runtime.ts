@@ -3,7 +3,7 @@
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
-import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
+import { isMediaGeneration } from "../../shared/runtime/media-generation";
 import type { LocalMediaReference } from "../../types/local-media";
 import { extendMediaScope } from "./image-references";
 import { executionNodes } from "./execution-nodes";
@@ -181,15 +181,22 @@ export class ChatToolCycleRuntime {
             // Serial calls in this batch can use a finished receipt before history is rebuilt.
             if (
               task.status === "completed" &&
-              task.toolId === MEDIA_AGENT_TOOL_ID &&
-              task.method === "generate_image" &&
+              isMediaGeneration(task.toolId, task.method) &&
               task.agent?.id === binding.agentId &&
               task.owner?.generationId === owner.receipt.id
             ) {
               const result = task.result as
-                | { success?: boolean; localMedia?: LocalMediaReference[] }
+                | {
+                    success?: boolean;
+                    type?: string;
+                    localMedia?: LocalMediaReference[];
+                  }
                 | undefined;
-              if (result?.success === true && result.localMedia)
+              if (
+                result?.success === true &&
+                (result.type === "image" || task.method === "generate_image") &&
+                result.localMedia
+              )
                 mediaScope = extendMediaScope(
                   mediaScope ?? {},
                   result.localMedia,

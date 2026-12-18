@@ -9,6 +9,7 @@ import { readTextFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import {
   isMediaGeneration,
+  mediaTaskKind,
   MEDIA_AGENT_TOOL_ID,
 } from "@/shared/runtime/media-generation";
 import type {
@@ -16,7 +17,7 @@ import type {
   ToolTaskSnapshot,
 } from "@/shared/runtime/tools";
 import { useComfyTasks } from "./useComfyTasks";
-import type { MediaTask, MediaTaskType } from "../types";
+import type { MediaTask } from "../types";
 
 // Removing a row retains the backend receipt and the generated assets.
 const preferences = createConfigManager<{ hiddenTaskIds: string[] }>({
@@ -60,7 +61,7 @@ function createAgentMediaTasks() {
     const task: MediaTask = {
       id: snapshot.id,
       backendTaskId: snapshot.id,
-      type: snapshot.method.slice("generate_".length) as MediaTaskType,
+      type: mediaTaskKind(snapshot.method, snapshot.requestSummary) ?? "image",
       status,
       input: {
         prompt: String(snapshot.requestSummary?.提示词 ?? ""),

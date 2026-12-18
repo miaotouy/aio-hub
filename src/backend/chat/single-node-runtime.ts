@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { MEDIA_GENERATION_METHODS } from "../../shared/runtime/media-generation";
 import { deliverPreviewArtifacts } from "./preview-artifacts";
 import { getMessageText } from "../../shared/chat/content";
 import { recentUserIntent } from "../../shared/chat/user-intent";
@@ -500,7 +501,7 @@ export class ChatSingleNodeRuntime {
                 const assetIds = media.map((item) => item.id);
                 // A generation owns its gallery. Inspection reuses the existing asset.
                 const generated =
-                  method.startsWith("generate_") &&
+                  MEDIA_GENERATION_METHODS.includes(method) &&
                   result?.task_id &&
                   result.success === true;
                 if (generated)
@@ -572,7 +573,7 @@ export class ChatSingleNodeRuntime {
                 return {
                   assetIds,
                   collectibleMediaAssetIds:
-                    generated && method === "generate_image"
+                    generated
                       ? generatedImageIds(images, binding.agentId)
                       : [],
                   value: notes.length

@@ -23,6 +23,7 @@ import {
 // resolved before export preflight and travels separately as request.count.
 export const imageReservedParams = [
   "model",
+  "type",
   "model_id",
   "profile",
   "profile_id",

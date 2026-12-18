@@ -16,13 +16,30 @@ export function isChatMediaMethod(toolId: string, method: string) {
 }
 export function isMediaGeneration(toolId: string, method: string) {
   return (
-    toolId === MEDIA_AGENT_TOOL_ID &&
-    MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`)
+    toolId === MEDIA_AGENT_TOOL_ID && MEDIA_GENERATION_METHODS.includes(method)
   );
 }
 export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
 export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
 export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
+export const MEDIA_GENERATE = "generate";
+export const LEGACY_GENERATION_METHODS = MEDIA_AGENT_KINDS.map(
+  (kind) => `generate_${kind}`
+);
+export const MEDIA_GENERATION_METHODS = [
+  MEDIA_GENERATE,
+  ...LEGACY_GENERATION_METHODS,
+];
+export function mediaTaskKind(
+  method: string,
+  summary?: Record<string, unknown> | null
+) {
+  return MEDIA_AGENT_KINDS.find((kind) =>
+    method === MEDIA_GENERATE
+      ? summary?.媒体类型 === MEDIA_AGENT_MODELS[kind].label
+      : method === `generate_${kind}`
+  );
+}
 export type MediaAgentKind = (typeof MEDIA_AGENT_KINDS)[number];
 /** Older installations stored one binding as a string. */
 export function mediaAgentModelBindings(value: unknown): string[] {
@@ -61,6 +78,8 @@ export interface MediaAssetOutput {
 export interface MediaAssetResult {
   assets: Asset[];
   assetIds: string[];
+  /** FIFO wait, then channel dispatch through asset import. */
+  timing?: { queueMs: number; executionMs: number };
 }
 
 /** URL-backed results that can be downloaded again without calling the model. */

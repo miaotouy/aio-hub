@@ -21,6 +21,7 @@ import { dispatchMessageContentEvent } from "../../execution/messageContentEvent
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   executeProviderRequest,
+  imageParamError,
   type ExecuteProviderRequestOptions,
   OPENAI_RESPONSES_ID_METADATA_KEY,
   OPENAI_RESPONSES_OUTPUT_METADATA_KEY,
@@ -103,6 +104,7 @@ function buildCoreRequest(
 ): CoreLlmRequest {
   const mediaOptions = options as LlmRequestOptions & {
     prompt?: string;
+    providerParams?: Record<string, JsonValue>;
     inputAttachments?: Array<{ type: string; b64?: string; url?: string }>;
     quality?: JsonValue;
     size?: JsonValue;
@@ -156,6 +158,15 @@ function buildCoreRequest(
     !options.tools &&
     (options.modelId.includes("image") || mediaOptions.prompt)
   ) {
+    // Known image options may also have been collected as generic custom fields.
+    for (const key of [
+      "size",
+      "style",
+      "quality",
+      "outputFormat",
+      "mediaOperation",
+    ])
+      delete extensions[key];
     extensions.tools = [buildImageGenerationTool(options, mediaOptions)];
   }
 
@@ -314,6 +325,7 @@ function buildImageGenerationTool(
     moderation?: unknown;
     outputFormat?: unknown;
     outputCompression?: unknown;
+    providerParams?: Record<string, JsonValue>;
   }
 ): JsonValue {
   const tool: Record<string, JsonValue> = { type: "image_generation" };
@@ -330,6 +342,11 @@ function buildImageGenerationTool(
   assignJson(tool, "output_compression", mediaOptions.outputCompression);
   assignJson(tool, "partial_images", options.partialImages);
   assignJson(tool, "input_fidelity", options.inputFidelity);
+  if (mediaOptions.providerParams) {
+    const error = imageParamError(mediaOptions.providerParams, false);
+    if (error) throw new Error(error);
+    Object.assign(tool, mediaOptions.providerParams);
+  }
   return tool;
 }
 

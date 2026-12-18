@@ -36,7 +36,7 @@ import MiniToolCallingSettings from "./MiniToolCallingSettings.vue";
 it.each([
   {
     toolId: MEDIA_AGENT_TOOL_ID,
-    method: "generate_image",
+    method: "generate",
     query: "list_models",
   },
   { toolId: "process", method: "run_js", query: "list_processes" },

@@ -10,7 +10,11 @@ import type { LlmProfile } from "../../types/llm-profiles";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 
-async function fixture(image: ToolArguments[string]) {
+async function fixture(
+  image: ToolArguments[string],
+  extra: LlmProfile[] = [],
+  settings: ToolArguments = {}
+) {
   const profiles = ["first", "second", "disabled"].map((id) => ({
     id,
     name: id,
@@ -57,8 +61,8 @@ async function fixture(image: ToolArguments[string]) {
     })
   );
   const tool = createMediaAgentTool({
-    settings: async () => ({ image }),
-    profiles: async () => profiles,
+    settings: async () => ({ image, ...settings }),
+    profiles: async () => [...profiles, ...extra],
     generate,
     queryTask: vi.fn(),
     agentImages,
@@ -106,7 +110,7 @@ describe("Agent Images protocol fields", () => {
         }),
       ]),
     });
-    await invoke("generate_image", { prompt: "draw", params });
+    await invoke("generate", { kind: "image", prompt: "draw", params });
     const options = generate.mock.calls[0][0];
     const filtered = filterParametersByCapabilities(
       options,
@@ -135,7 +139,11 @@ describe("Agent Images protocol fields", () => {
       custom: [{ kind: "managed-asset-ref", assetId: "unbound" }],
     })) {
       await expect(
-        invoke("generate_image", { prompt: "draw", params: { [key]: value } })
+        invoke("generate", {
+          kind: "image",
+          prompt: "draw",
+          params: { [key]: value },
+        })
       ).rejects.toMatchObject({
         code: "INVALID_ARGUMENTS",
         message: expect.stringContaining(`params.${key}`),
@@ -146,6 +154,79 @@ describe("Agent Images protocol fields", () => {
 });
 
 describe("Agent media model selection", () => {
+  it("dispatches each kind with its own options and rejects misplaced inputs before generation", async () => {
+    const profile = {
+      id: "media",
+      name: "Media",
+      enabled: true,
+      type: "minimax-music",
+      models: [
+        {
+          id: "clip",
+          capabilities: { videoGeneration: true },
+          mediaGenParams: {
+            duration: { supported: true, default: 4 },
+            generateAudio: { supported: true, default: true },
+          },
+        },
+        { id: "voice", capabilities: { audioGeneration: true } },
+        { id: "song", capabilities: { musicGeneration: true } },
+      ],
+    } as LlmProfile;
+    const { invoke, generate } = await fixture("first:image:model", [profile], {
+      video: "media:clip",
+      speech: "media:voice",
+      music: "media:song",
+    });
+    await invoke("generate", {
+      kind: "video",
+      prompt: "turn",
+      params: { generate_audio: false },
+    });
+    await invoke("generate", {
+      kind: "speech",
+      prompt: "hello",
+      params: { voice: "v", audio_format: "wav", speed: 1.2 },
+    });
+    await invoke("generate", {
+      kind: "music",
+      prompt: "sunrise",
+      params: { lyrics: "hello", is_instrumental: false },
+    });
+    expect(generate.mock.calls.map(([options]) => options)).toMatchObject([
+      {
+        modelId: "clip",
+        mediaOperation: "video",
+        durationSeconds: 4,
+        generateAudio: false,
+      },
+      {
+        modelId: "voice",
+        mediaOperation: "audio",
+        audioConfig: { voice: "v", responseFormat: "wav", speed: 1.2 },
+      },
+      {
+        modelId: "song",
+        mediaOperation: "music",
+        params: { lyrics: "hello", is_instrumental: false },
+      },
+    ]);
+    await expect(
+      invoke("generate", {
+        kind: "speech",
+        prompt: "hello",
+        params: { duration: 2 },
+      })
+    ).rejects.toThrow(/params.duration/);
+    await expect(
+      invoke("generate", {
+        kind: "image",
+        prompt: "edit",
+        reference_images: ["ref"],
+      })
+    ).rejects.toThrow(/inputs.reference_images/);
+    expect(generate).toHaveBeenCalledTimes(3);
+  });
   it("passes transparent output and a current-chat edit mask to the media request", async () => {
     const { invoke, generate, context } = await fixture("first:image:model");
     Object.assign(context, {
@@ -162,11 +243,11 @@ describe("Agent media model selection", () => {
         }),
       ]),
     });
-    await invoke("generate_image", {
+    await invoke("generate", {
+      kind: "image",
       prompt: "edit wings",
-      background: "transparent",
-      reference_asset_ids: ["original"],
-      mask_asset_id: "mask",
+      params: { background: "transparent" },
+      inputs: { reference_asset_ids: ["original"], mask_asset_id: "mask" },
     });
     expect(generate).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -179,19 +260,26 @@ describe("Agent media model selection", () => {
       expect.any(Function)
     );
     await expect(
-      invoke("generate_image", { prompt: "edit", mask_asset_id: "mask" })
+      invoke("generate", {
+        kind: "image",
+        prompt: "edit",
+        inputs: { mask_asset_id: "mask" },
+      })
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
     await expect(
-      invoke("generate_image", {
+      invoke("generate", {
+        kind: "image",
         prompt: "edit",
-        reference_asset_ids: ["original"],
-        mask_asset_id: "unshared",
+        inputs: {
+          reference_asset_ids: ["original"],
+          mask_asset_id: "unshared",
+        },
       })
     ).rejects.toMatchObject({ code: "REFERENCE_NOT_IN_CONTEXT" });
     expect(generate).toHaveBeenCalledOnce();
   });
   it("lists all usable bindings and uses the selected model's parameters and defaults", async () => {
-    const { invoke, generate, methods } = await fixture([
+    const { invoke, generate } = await fixture([
       "first:image:model",
       "second:image:model",
       "disabled:image:model",
@@ -215,12 +303,8 @@ describe("Agent media model selection", () => {
         expect.objectContaining({ name: "quality", defaultValue: "high" }),
       ]),
     });
-    expect(
-      methods
-        .find((m) => m.metadata.name === "generate_image")!
-        .metadata.parameters.find((p) => p.name === "quality")?.defaultValue
-    ).toBeUndefined();
-    await invoke("generate_image", {
+    await invoke("generate", {
+      kind: "image",
       prompt: "draw",
       model: "second:image:model",
     });
@@ -234,7 +318,7 @@ describe("Agent media model selection", () => {
       "image",
       expect.anything()
     );
-    await invoke("generate_image", { prompt: "draw" });
+    await invoke("generate", { kind: "image", prompt: "draw" });
     expect(generate).toHaveBeenLastCalledWith(
       expect.objectContaining({ profileId: "first", quality: "low" }),
       "image",
@@ -246,10 +330,14 @@ describe("Agent media model selection", () => {
     expect(
       await invoke("get_model_parameters", { kind: "image" })
     ).toMatchObject({ profileId: "first" });
-    await invoke("generate_image", { prompt: "draw" });
+    await invoke("generate", { kind: "image", prompt: "draw" });
     expect(generate).toHaveBeenCalledOnce();
     await expect(
-      invoke("generate_image", { prompt: "draw", model: "second:image:model" })
+      invoke("generate", {
+        kind: "image",
+        prompt: "draw",
+        model: "second:image:model",
+      })
     ).rejects.toMatchObject({ code: "MEDIA_MODEL_UNAVAILABLE" });
     await expect(
       invoke("get_model_parameters", {
@@ -291,11 +379,19 @@ describe("Agent image references", () => {
       readReferenceImage,
       profiles,
     } = await imageFixture();
-    const result = await invoke("generate_image", {
+    const result = await invoke("generate", {
+      kind: "image",
       model: "second:image:model",
       prompt: "edit",
-      reference_images: [ref, { asset_id: "pose" }, ref, { asset_id: "pose" }],
-      mask_asset_id: "pose",
+      inputs: {
+        reference_images: [
+          ref,
+          { asset_id: "pose" },
+          ref,
+          { asset_id: "pose" },
+        ],
+        mask_asset_id: "pose",
+      },
     });
     expect(agentImages).toHaveBeenCalledExactlyOnceWith(
       ref,
@@ -327,7 +423,7 @@ describe("Agent image references", () => {
     const { invoke, generate, agentImages, readReferenceImage } =
       await imageFixture();
     const send = (args: ToolArguments) =>
-      invoke("generate_image", { prompt: "edit", ...args });
+      invoke("generate", { kind: "image", prompt: "edit", inputs: args });
     await expect(
       send({ reference_images: [ref], reference_asset_ids: [] })
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
@@ -367,9 +463,10 @@ describe("Agent image references", () => {
       new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "未找到当前角色的图片")
     );
     await expect(
-      invoke("generate_image", {
+      invoke("generate", {
+        kind: "image",
         prompt: "edit",
-        reference_images: [{ asset_id: "pose" }, ref],
+        inputs: { reference_images: [{ asset_id: "pose" }, ref] },
       })
     ).rejects.toMatchObject({
       code: "AGENT_IMAGE_ACCESS_DENIED",
@@ -379,9 +476,10 @@ describe("Agent image references", () => {
     });
     readReferenceImage.mockResolvedValueOnce(null);
     await expect(
-      invoke("generate_image", {
+      invoke("generate", {
+        kind: "image",
         prompt: "edit",
-        reference_images: [ref, ref, { asset_id: "pose" }],
+        inputs: { reference_images: [ref, ref, { asset_id: "pose" }] },
       })
     ).rejects.toMatchObject({
       code: "REFERENCE_IMAGE_UNAVAILABLE",
@@ -392,9 +490,10 @@ describe("Agent image references", () => {
 
   it("checks every physical route, counting repeated positions and respecting adapter changes", async () => {
     const { invoke, generate, profiles } = await imageFixture();
-    await invoke("generate_image", {
+    await invoke("generate", {
+      kind: "image",
       prompt: "compose",
-      reference_asset_ids: Array(4).fill("pose"),
+      inputs: { reference_asset_ids: Array(4).fill("pose") },
     });
     const check = generate.mock.calls[0][3]!;
     const physical: LlmProfile = {

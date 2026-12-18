@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { supportsImageProviderParams } from "../adapters/openai/image-params";
+import { imageParamProtocol } from "../adapters/openai/image-params";
 import { omitNativeToolParameters } from "../tool-parameters";
 import { isVcpRequestChannel } from "../../shared/chat/channel-tool-handling";
 import { prepareResultContract } from "../text-result";
@@ -610,18 +610,19 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         throw error;
       }
 
-      if (
-        media.providerParams &&
-        (operation !== "image" ||
-          !supportsImageProviderParams(
-            execution.adapterId,
-            effectiveProfile,
-            model.id
-          ))
-      )
-        throw new ModelRequestCheckError(
-          `${effectiveProfile.name} / ${model.id} 无法发送 OpenAI Images 的 params，请改用该模型的常规参数`
-        );
+      if (media.providerParams) {
+        const protocol =
+          operation === "image" &&
+          imageParamProtocol(execution.adapterId, effectiveProfile, model.id);
+        if (!protocol)
+          throw new ModelRequestCheckError(
+            `${effectiveProfile.name} / ${model.id} 无法发送图片扩展参数，请改用该模型的常规参数`
+          );
+        if (protocol === "openai-responses" && (media.n ?? 1) !== 1)
+          throw new ModelRequestCheckError(
+            "params.n：Responses 图片工具每次只接受一张图片"
+          );
+      }
       if (ports.beforeModelRequest)
         await checkModelRequest(
           ports.beforeModelRequest,

@@ -4,6 +4,8 @@
 import type { ChatAgent } from "../agents/types";
 import {
   LEGACY_MEDIA_AGENT_TOOL_ID,
+  LEGACY_GENERATION_METHODS,
+  MEDIA_GENERATE,
   MEDIA_AGENT_TOOL_ID,
 } from "./media-generation";
 
@@ -37,6 +39,30 @@ export function retiredAgentToolName(id: string): string | undefined {
 export function pruneRetiredAgentBindings(agent: ChatAgent): string[] {
   const config = agent.toolCallConfig;
   const removed: string[] = [];
+  if (config) {
+    const key = `${MEDIA_AGENT_TOOL_ID}_${MEDIA_GENERATE}`;
+    const oldKeys = LEGACY_GENERATION_METHODS.map(
+      (method) => `${MEDIA_AGENT_TOOL_ID}_${method}`
+    );
+    // Each former method required explicit opt-in. A partial grant cannot cover all media.
+    let migrated = false;
+    let review = false;
+    for (const flags of [config.methodToggles, config.autoApproveMethods]) {
+      if (!flags || !oldKeys.some((old) => old in flags)) continue;
+      if (flags[key] === undefined) {
+        flags[key] = oldKeys.every((old) => flags[old] === true);
+        review ||= !flags[key] && oldKeys.some((old) => flags[old] === true);
+      }
+      for (const old of oldKeys) delete flags[old];
+      migrated = true;
+    }
+    if (migrated)
+      removed.push(
+        review
+          ? "媒体生成已合并，请在工具调用中确认「生成媒体」的启用和免审批设置"
+          : "已合并媒体生成方法设置"
+      );
+  }
   for (const [id, name] of retired) {
     let changed = false;
     const remove = (

@@ -1356,7 +1356,7 @@ it("shares new hosted image receipts with mixed local calls and preserves the au
         receipt,
         signal,
         vi.fn(),
-        "generate_image"
+        "generate"
       );
       expect(projected.collectibleMediaAssetIds).toEqual([image.id]);
       const inspection = await project!(
@@ -3180,7 +3180,7 @@ it.each([
     runtime = createRuntime(true);
     const backend = runtime.backend!;
     const agent = (await backend.agents.get("agent"))!;
-    const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
+    const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate`;
     const inspectKey = "aio-file-operator_inspect_media";
     const toolCalls = vi.spyOn(backend.registry, "execute");
     const inspectsGeneratedImage = ["inspect", "inspect-text"].includes(delivery);
@@ -3209,7 +3209,7 @@ it.each([
       ).rejects.toMatchObject({ code: "MEDIA_MODEL_UNAVAILABLE" });
       const [media] = (await backend.tools.registry.describe(MEDIA_AGENT_TOOL_ID)).filter((tool) => tool.id === MEDIA_AGENT_TOOL_ID);
       expect(media.methods.map((method) => method.name)).toEqual([
-        "generate_image", "generate_video", "generate_speech", "generate_music", "list_models", "get_model_parameters", "get_task_status"
+        "list_models", "get_model_parameters", "generate", "get_task_status"
       ]);
     }
     const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
@@ -3297,15 +3297,15 @@ it.each([
     if (delivery === "status") {
       expect(await backend.tools.query(MEDIA_AGENT_TOOL_ID, "list_models", {})).toMatchObject({
         models: [
-          { kind: "image", profileId: profile.id, modelId: "picture", method: "generate_image" },
-          { kind: "video", profileId: profile.id, modelId: "picture", method: "generate_video" },
+          { kind: "image", profileId: profile.id, modelId: "picture", method: "generate" },
+          { kind: "video", profileId: profile.id, modelId: "picture", method: "generate" },
         ],
       });
       const parametersFor = (kind: string) =>
         backend.tools.query(MEDIA_AGENT_TOOL_ID, "get_model_parameters", { kind });
       expect(await parametersFor("image")).toMatchObject({
         modelId: "picture",
-        method: "generate_image",
+        method: "generate",
         parameters: expect.arrayContaining([
           expect.objectContaining({ name: "prompt", required: true }),
           expect.objectContaining({ name: "n", type: "number", required: false, max: 2 }),
@@ -3313,7 +3313,7 @@ it.each([
         ]),
       });
       expect(await parametersFor("video")).toMatchObject({
-        method: "generate_video",
+        method: "generate",
         parameters: expect.arrayContaining([
           expect.objectContaining({ name: "duration", choices: [4, 8], defaultValue: 4 }),
         ]),
@@ -3321,9 +3321,8 @@ it.each([
       await expect(parametersFor("picture")).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
     }
     const hidden = await backend.createAgentMacroScope({ id: agent.id });
-    expect(await hidden.processText("{{tools}}")).not.toContain(
-      "generate_image"
-    );
+    const definition = `tool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」\ncommand:「始」generate「末」`;
+    expect(await hidden.processText("{{tools}}")).not.toContain(definition);
     await hidden.dispose();
     agent.toolCallConfig.methodToggles = {
       [methodKey]: true,
@@ -3332,8 +3331,7 @@ it.each([
     await saveAgent();
     const visible = await backend.createAgentMacroScope({ id: agent.id });
     const definitions = await visible.processText("{{tools}}");
-    expect(definitions).toContain("generate_image");
-    expect(definitions).not.toContain("generate_video");
+    expect(definitions).toContain(definition);
     await visible.dispose();
 
     const png = Buffer.from(
@@ -3342,7 +3340,7 @@ it.each([
     imageReply = async (request) => {
       if (delivery === "status") {
         const active = await queryMediaTask(backend.tools, undefined, {chatSessionId: "session", agent});
-        expect(active).toMatchObject({tasks: [{method: "generate_image", status: "running"}]});
+        expect(active).toMatchObject({tasks: [{ method: "generate", kind: "image", status: "running" }]});
       }
       return JSON.stringify(
         request.url.endsWith("/responses")
@@ -3371,8 +3369,13 @@ it.each([
         }
       )
     );
+    const generationParams = delivery === "status"
+      ? { n: 1, complexity: "high", output_format: "webp", size: "2560x1440" }
+      : input === "responses"
+        ? { quality: "high", output_format: "webp", complexity: "high" }
+        : { n: 1 };
     const referenceArgument = refs.length
-      ? `,\nreference_asset_ids:「始」${JSON.stringify(refs.map(({ asset }) => asset.id).reverse())}「末」`
+      ? `,\ninputs:「始」${JSON.stringify({reference_asset_ids: refs.map(({ asset }) => asset.id).reverse()})}「末」`
       : "";
     const question = "Does the picture show a black pixel?";
     const exportPath = path.join(root, "workspace", "images", "hero.png");
@@ -3389,13 +3392,13 @@ it.each([
       if (round === 1) {
         content = inspectBlocked
           ? inspect(refs[1].asset.id)
-          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」${referenceArgument}${exportArgument}\n<<<[END_TOOL_REQUEST]>>>`;
+          : `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate「末」,\nkind:「始」image「末」,\nprompt:「始」Draw a pixel「末」,\nparams:「始」${JSON.stringify(generationParams)}「末」${referenceArgument}${exportArgument}\n<<<[END_TOOL_REQUEST]>>>`;
       } else if (
         round === 2 &&
         (inspectsGeneratedImage || delivery === "status")
       ) {
         const task = (await backend.tools.list()).find(
-          (item) => item.method === "generate_image"
+          (item) => item.method === "generate"
         );
         const receipt = task?.result as { task_id: string; assetIds: string[] };
         content = inspectsGeneratedImage
@@ -3467,7 +3470,7 @@ it.each([
     );
     const tasks = await backend.tools.list();
     const inspectionTask = tasks.find((task) => task.method === "inspect_media");
-    const task = tasks.find((task) => task.method === "generate_image");
+    const task = tasks.find((task) => task.method === "generate");
     if (delivery === "blocked" || inspectBlocked) {
       expect(imageRequest).toBeUndefined();
       expect((inspectBlocked ? inspectionTask : task)?.error?.code).toBe("REFERENCE_NOT_IN_CONTEXT");
@@ -3494,9 +3497,12 @@ it.each([
       ] }] } });
     } else if (input === "responses") {
       expect(imageRequest?.url).toMatch(/\/responses$/);
+      if (imageRequest?.body?.kind === "json")
+        expect(imageRequest.body.value).not.toHaveProperty("complexity");
       expect(imageRequest?.body).toMatchObject({
         kind: "json",
         value: {
+          tools: [{ type: "image_generation", ...generationParams }],
           input: [
             {
               role: "user",
@@ -3517,13 +3523,19 @@ it.each([
       expect(imageRequest?.url).toMatch(/\/images\/generations$/);
       expect(imageRequest?.body).toMatchObject({
         kind: "json",
-        value: { model: "picture", prompt: "Draw a pixel", n: 1 },
+        value: { model: "picture", prompt: "Draw a pixel", ...generationParams },
       });
     }
     expect(task).toMatchObject({
       status: "completed",
       owner: { sessionId: "session", generationId: owner.receipt.id },
     });
+    if (delivery === "status")
+      expect(task.result).toMatchObject({
+        requested_size: "2560x1440",
+        queue_ms: expect.any(Number),
+        execution_ms: expect.any(Number),
+      });
     const output = task.result as { assetIds: string[] };
     const [assetId] = output.assetIds;
     if (inspectsGeneratedImage || delivery === "status") {

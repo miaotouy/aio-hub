@@ -89,6 +89,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("identifies a unified video job alongside older image receipts", async () => {
+  snapshots.push({
+    ...snapshot("video"),
+    method: "generate",
+    requestSummary: { 媒体类型: "视频" },
+  });
+  await open();
+  expect(tasks.tasks.value.map((task) => task.type).sort()).toEqual([
+    "image",
+    "video",
+  ]);
+});
+
 it("follows backend progress and resolves completed assets with full editable generation metadata", async () => {
   await open();
   expect(tasks.tasks.value[0]).toMatchObject({

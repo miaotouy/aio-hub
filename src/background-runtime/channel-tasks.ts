@@ -808,6 +808,7 @@ export class ChannelTaskRuntime {
     let timer = task.media ? undefined : startTimer();
     let streamedRequestId: string | undefined;
     let releaseMediaSlot: (() => void) | undefined;
+    let mediaTiming: { queueMs: number; startedAt: number } | undefined;
     let scope: Scope | undefined;
     let requestSecrets: string[] = [];
     let executionError: unknown;
@@ -821,7 +822,10 @@ export class ChannelTaskRuntime {
           type: "media-progress",
           value: { status: "queued", progress: 0, statusText: "等待生成…" },
         });
+        const queuedAt = this.now();
         releaseMediaSlot = await this.mediaQueue.acquire(signal);
+        const startedAt = this.now();
+        mediaTiming = { queueMs: Math.max(0, startedAt - queuedAt), startedAt };
         signal.throwIfAborted();
         timer = startTimer();
         this.event(task, {
@@ -1058,7 +1062,18 @@ export class ChannelTaskRuntime {
           result = {
             content: result.content,
             channelExecution: result.channelExecution,
-            generatedAssets,
+            generatedAssets: mediaTiming
+              ? {
+                  ...generatedAssets,
+                  timing: {
+                    queueMs: mediaTiming.queueMs,
+                    executionMs: Math.max(
+                      0,
+                      this.now() - mediaTiming.startedAt
+                    ),
+                  },
+                }
+              : generatedAssets,
           };
         } catch (error) {
           signal.throwIfAborted();

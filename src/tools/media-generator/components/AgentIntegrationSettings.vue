@@ -107,7 +107,7 @@ onMounted(state.initialize);
         <h2 id="media-agent-heading">Agent 模型</h2>
         <p>
           每类媒体可添加多个模型，Agent
-          可查询列表后选择；排在首位的模型为默认模型。在角色的「工具调用」中开启对应的生成方法。
+          可查询列表后选择；排在首位的模型为默认模型。在角色的「工具调用」中开启「生成媒体」，即可使用这些模型。
         </p>
       </header>
       <div v-if="error" class="media-agent-error" role="alert">
@@ -200,7 +200,7 @@ onMounted(state.initialize);
           </el-form-item>
         </div>
         <p v-if="hasLegacySelection" class="legacy-hint">
-          确认新绑定后，可到对应角色核对生成方法和审批设置。
+          确认新绑定后，可到对应角色核对「生成媒体」和审批设置。
         </p>
         <div class="image-return">
           <el-switch

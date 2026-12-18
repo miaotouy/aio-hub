@@ -63,6 +63,7 @@ async function fixture(count = 1) {
       type: "image",
       mimeType: "image/png",
       size: pixel.length,
+      metadata: { width: 1, height: 1 },
     } as Asset);
   }
   const resolveAssetPath = async (relative: string) =>
@@ -116,8 +117,8 @@ async function fixture(count = 1) {
   const methods = await tool.getMethods!(context.signal);
   const invoke = (args: ToolArguments) =>
     methods
-      .find((method) => method.metadata.name === "generate_image")!
-      .invoke({ prompt: "draw", ...args }, context);
+      .find((method) => method.metadata.name === "generate")!
+      .invoke({ kind: "image", prompt: "draw", ...args }, context);
   const getAsset = vi.fn(
     async (id: string) => assets.find((asset) => asset.id === id) ?? null
   );
@@ -132,7 +133,10 @@ async function fixture(count = 1) {
 it("exports original bytes, returns usable paths with auto image delivery off, and exposes paths in task status", async () => {
   const { invoke, generate, assets } = await fixture();
   const target = path.join(external, "images", "hero.png");
-  const result = await invoke({ export_path: target });
+  const result = await invoke({
+    params: { size: "1024x1024" },
+    export_path: target,
+  });
   expect(result).toMatchObject({
     success: true,
     assetIds: ["asset-0"],
@@ -172,8 +176,13 @@ it("exports original bytes, returns usable paths with auto image delivery off, a
     { chatSessionId: "chat", agent: { id: "agent" } }
   );
   expect(status).toMatchObject({
+    requested_size: "1024x1024",
     assets: [
-      { localPath: path.join(storage, "image-0.png"), exportPath: target },
+      {
+        actual_size: "1x1",
+        localPath: path.join(storage, "image-0.png"),
+        exportPath: target,
+      },
     ],
     export: { success: true },
   });
@@ -273,7 +282,7 @@ it("exports a batch to a new directory and preserves completed files when a late
   ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const directory = path.join(external, "batch");
   expect(
-    await invoke({ n: 2, export_path: directory + path.sep })
+    await invoke({ params: { n: 2 }, export_path: directory + path.sep })
   ).toMatchObject({
     export: {
       success: true,
@@ -285,7 +294,9 @@ it("exports a batch to a new directory and preserves completed files when a late
   });
   await fs.unlink(path.join(directory, assets[0].path));
   await fs.writeFile(path.join(directory, assets[1].path), "keep");
-  expect(await invoke({ n: 2, export_path: directory })).toMatchObject({
+  expect(
+    await invoke({ params: { n: 2 }, export_path: directory })
+  ).toMatchObject({
     success: true,
     assetIds: ["asset-0", "asset-1"],
     export: {

@@ -139,6 +139,29 @@ describe("Agent authoritative repository", () => {
     });
     expect(await fs.readFile(filename, "utf8")).toBe(original);
   });
+  it("combines media grants without extending partial access or approval", async () => {
+    const repository = new AgentRepository(root);
+    const key = "media-generator:agent_generate";
+    const all = Object.fromEntries(
+      ["image", "video", "music", "speech"].map((kind) => [
+        `${key}_${kind}`,
+        true,
+      ])
+    );
+    const agent = fixture();
+    agent.toolCallConfig.methodToggles = all;
+    agent.toolCallConfig.autoApproveMethods = { [`${key}_image`]: true };
+    await save(repository, agent);
+    const saved = await repository.get(agent.id);
+    expect(saved?.toolCallConfig?.methodToggles).toEqual({ [key]: true });
+    expect(saved?.toolCallConfig?.autoApproveMethods).toEqual({ [key]: false });
+    const partial = fixture("partial");
+    partial.toolCallConfig.methodToggles = { [`${key}_image`]: true };
+    await save(repository, partial);
+    expect(
+      (await repository.get(partial.id))?.toolCallConfig?.methodToggles
+    ).toEqual({ [key]: false });
+  });
   it("cleans accepted and legacy bindings once and reports one startup summary", async () => {
     const existing = fixture();
     const legacy = fixture("legacy-agent");

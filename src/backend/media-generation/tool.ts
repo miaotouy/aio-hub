@@ -5,7 +5,7 @@ import {
   imageReservedParams,
   resolveModelExecution,
 } from "@aiohub/llm-core";
-import { supportsImageProviderParams } from "../../llm-apis/adapters/openai/image-params";
+import { imageParamProtocol } from "../../llm-apis/adapters/openai/image-params";
 import {
   DEFAULT_MEDIA_TIMEOUT,
   type MediaGenerationOptions,
@@ -23,6 +23,7 @@ import { assertChatMedia } from "../file-operator/inspect-media";
 import type { LocalMediaReference } from "../../types/local-media";
 import {
   MEDIA_AGENT_KINDS,
+  MEDIA_GENERATE,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
@@ -231,79 +232,73 @@ async function prepareReferenceImages(
 const { sanitizeParams, usesAspectRatioMode, buildXaiSizeParams } =
   useMediaGenParamRules();
 
-function imageBatchRange(model: LlmModelInfo) {
+type ImageProtocol = "virtual" | ReturnType<typeof imageParamProtocol>;
+
+function imageBatchRange(model: LlmModelInfo, protocol: ImageProtocol) {
+  if (protocol === "openai-responses") return { min: 1, max: 1 };
   const batch = model.mediaGenParams?.batchSize;
   return batch && batch.supported !== false
     ? { min: Math.max(1, batch.min ?? 1), max: batch.max ?? 10 }
     : { min: 1, max: 1 };
 }
 
-function imageProtocolParameter(
+function imageProtocol(
   profile: LlmProfile,
   model: LlmModelInfo
-): GenerationParameter[] {
-  if (model.capabilities?.preferChat) return [];
-  if (profile.type !== "virtual") {
-    try {
-      const route = resolveModelExecution({
-        profile,
-        model,
-        operation: "image",
-      });
-      if (
-        !supportsImageProviderParams(
-          route.adapterId,
-          route.effectiveProfile,
-          model.id
-        )
-      )
-        return [];
-    } catch {
-      // An unresolved binding must not block discovery of the other models.
-      return [];
-    }
+): ImageProtocol {
+  if (model.capabilities?.preferChat) return;
+  if (profile.type === "virtual") return "virtual";
+  try {
+    const route = resolveModelExecution({ profile, model, operation: "image" });
+    return imageParamProtocol(
+      route.adapterId,
+      route.effectiveProfile,
+      model.id
+    );
+  } catch {
+    // An unresolved binding must not block discovery of the other models.
+    return;
   }
-  return [
-    {
-      name: "params",
-      type: "object",
-      required: false,
-      description:
-        "OpenAI Images 协议参数，按原字段名填写，优先于同名常规参数。请用 get_model_parameters 确认模型支持。",
-      details: {
-        protocol: "openai-images",
-        ...(profile.type === "virtual"
-          ? { requiresCompatibleMember: true }
-          : {}),
-        generation: "JSON 请求体，保留字段类型",
-        edit: "multipart 文本字段，限字符串、数字和布尔值",
-        reserved: imageReservedParams,
-        n: imageBatchRange(model),
-        example: { size: "1024x1024", quality: "high", output_format: "webp" },
-      },
-    },
-  ];
+}
+
+function protocolDetails(protocol: ImageProtocol, model: LlmModelInfo) {
+  if (!protocol)
+    return { generation: "按下方 params 字段填写，使用所选模型的参数规则" };
+  return {
+    protocol,
+    reserved: imageReservedParams,
+    n: imageBatchRange(model, protocol),
+    example: { size: "1024x1024", quality: "high", output_format: "webp" },
+    ...(protocol === "openai-images"
+      ? {
+          generation: "JSON 请求体，保留字段类型",
+          edit: "multipart 文本字段，限字符串、数字和布尔值",
+        }
+      : protocol === "openai-responses"
+        ? {
+            generation: "tools 中的 image_generation 对象，保留 JSON 类型",
+          }
+        : {
+            generation:
+              "常规参数按模型配置处理，扩展字段需要实际成员使用 Images 或 Responses 协议",
+          }),
+  };
 }
 
 function applyImageParams(
   options: ChannelTaskChatOptions,
-  value: JsonValue,
+  value: ToolArguments,
   model: LlmModelInfo,
-  parameters: GenerationParameter[]
+  protocol: ImageProtocol
 ) {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new ToolRuntimeError("INVALID_ARGUMENTS", "params 必须是 JSON 对象");
-  if (!Object.keys(value).length) return;
-  if (!parameters.some(({ name }) => name === "params"))
-    throw new ToolRuntimeError(
-      "INVALID_ARGUMENTS",
-      "当前模型暂不支持 params，请用 get_model_parameters 查询常规参数"
-    );
   const { n, ...fields } = value;
-  const error = imageParamError(fields, !!options.inputAttachments?.length);
+  const error = imageParamError(
+    fields,
+    protocol === "openai-images" && !!options.inputAttachments?.length
+  );
   if (error) throw new ToolRuntimeError("INVALID_ARGUMENTS", error);
   if (n !== undefined) {
-    const { min, max } = imageBatchRange(model);
+    const { min, max } = imageBatchRange(model, protocol);
     if (typeof n !== "number" || !Number.isInteger(n) || n < min || n > max)
       throw new ToolRuntimeError(
         "INVALID_ARGUMENTS",
@@ -311,7 +306,7 @@ function applyImageParams(
       );
     options.n = n;
   }
-  options.providerParams = fields;
+  if (Object.keys(fields).length) options.providerParams = fields;
 }
 
 export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
@@ -344,6 +339,109 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
   };
 }
 
+const selectionFields: ToolParameter[] = [
+  {
+    name: "kind",
+    type: "string",
+    required: true,
+    description: `媒体类型：${MEDIA_AGENT_KINDS.join("、")}`,
+  },
+  {
+    name: "model",
+    type: "string",
+    required: false,
+    description: "list_models 返回的完整模型标识，省略时使用该类型的默认模型。",
+  },
+];
+const generationFields: ToolParameter[] = [
+  ...selectionFields,
+  {
+    name: "prompt",
+    type: "string",
+    required: true,
+    description: "生成提示词，语音生成时填写待朗读的文字",
+  },
+  {
+    name: "inputs",
+    type: "object",
+    required: false,
+    description:
+      '图片输入，例如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://self/setting/标准立绘"],"mask_asset_id":"遮罩ID"}，详见 get_model_parameters。',
+  },
+  {
+    name: "params",
+    type: "object",
+    required: false,
+    description:
+      '所选模型的生成参数，例如 {"size":"1024x1024","quality":"high"}。用 get_model_parameters 查询。',
+  },
+  {
+    name: "export_path",
+    type: "string",
+    required: false,
+    description:
+      "生成后复制原文件到本机绝对路径。单份成品可指定带正确扩展名的文件名；多份成品使用目录（已有目录或以 /、\\ 结尾）。调用模型前检查文件权限，沿用文件工具的大小与覆盖策略。省略时仅入库；导出失败保留资产，可查询路径后补存。",
+  },
+  {
+    name: "allow_overwrite",
+    type: "boolean",
+    required: false,
+    description:
+      "导出是否允许覆盖已有文件，默认 false；文件工具保存的“总是覆盖”或“从不覆盖”策略优先。",
+  },
+];
+const imageInputs: ToolParameter[] = [
+  {
+    name: referenceImagesField,
+    type: "array",
+    required: false,
+    description:
+      '按顺序混用角色素材地址与聊天图片，重复项保留。例如 ["agent-asset://self/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
+  },
+  {
+    name: referenceIdsField,
+    type: "array",
+    required: false,
+    description:
+      "本轮聊天图片的 asset_id 字符串数组，按顺序使用。与 reference_images 二选一。",
+  },
+  {
+    name: maskIdField,
+    type: "string",
+    required: false,
+    description:
+      "局部编辑的遮罩图片 asset_id，来自当前聊天；原图由 reference_images 或 reference_asset_ids 提供。透明区域表示待编辑部分。",
+  },
+];
+
+function objectField(args: ToolArguments, key: string): ToolArguments {
+  const value = args[key];
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", `${key} 必须是 JSON 对象`);
+  return value;
+}
+
+function validateFields(
+  values: ToolArguments,
+  fields: ToolParameter[],
+  prefix: string
+) {
+  for (const [key, value] of Object.entries(values)) {
+    const field = fields.find((item) => item.name === key);
+    if (!field)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `${prefix}.${key}：当前模型未声明该参数，请用 get_model_parameters 查询`
+      );
+    if ((Array.isArray(value) ? "array" : typeof value) !== field.type)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `${prefix}.${key} 应为 ${field.type}`
+      );
+  }
+}
+
 function buildMethods(
   ports: MediaAgentPorts,
   settings: Readonly<ToolArguments>,
@@ -352,123 +450,150 @@ function buildMethods(
   const candidates = profiles
     .filter((profile) => profile.enabled)
     .flatMap((profile) => profile.models.map((model) => ({ profile, model })));
-  const catalog = new Map<
-    MediaAgentKind,
-    {
-      model: ToolArguments;
-      parameters: GenerationParameter[];
-    }[]
-  >();
-  const generators = MEDIA_AGENT_KINDS.map((kind): ToolMethod => {
-    const spec = MEDIA_AGENT_MODELS[kind];
-    const selectedModels = mediaAgentModelBindings(settings[kind]).flatMap(
+  const catalog = MEDIA_AGENT_KINDS.flatMap((kind) => {
+    const capability = MEDIA_AGENT_MODELS[kind].capability;
+    const entries = mediaAgentModelBindings(settings[kind]).flatMap(
       (binding) => {
         const selected = candidates.find(
           ({ profile, model }) =>
             `${profile.id}:${model.id}` === binding &&
-            model.capabilities?.[spec.capability] === true
+            model.capabilities?.[capability] === true
         );
-        return selected
-          ? [
-              {
-                ...selected,
-                binding,
-                parameters: [
-                  ...generationParameters(
-                    kind,
-                    selected.model,
-                    selected.profile.type
-                  ),
-                  ...(kind === "image"
-                    ? imageProtocolParameter(selected.profile, selected.model)
-                    : []),
-                ],
-              },
-            ]
-          : [];
+        if (!selected) return [];
+        const { profile, model } = selected;
+        return [
+          {
+            kind,
+            binding,
+            profile,
+            model,
+            parameters: generationParameters(kind, model, profile.type),
+          },
+        ];
       }
     );
-    const selected = selectedModels[0];
-    const modelParameter: GenerationParameter = {
-      name: "model",
-      type: "string",
-      required: false,
-      description:
-        "模型标识，使用 list_models 返回的 model；省略时使用默认模型。",
-    };
-    const parameters =
-      selectedModels.length > 1
-        ? [
-            ...new Map(
-              selectedModels.flatMap(({ parameters }) =>
-                parameters.map(
-                  ({ defaultValue, ...parameter }) =>
-                    [parameter.name, parameter] as const
-                )
-              )
-            ).values(),
-          ]
-        : (selected?.parameters ??
-          generationParameters(kind, undefined, undefined));
-    const choose = (value: JsonValue | undefined) => {
-      const entry =
-        value === undefined
-          ? selected
-          : selectedModels.find((entry) => entry.binding === value);
-      if (!entry)
-        throw new ToolRuntimeError(
-          "MEDIA_MODEL_UNAVAILABLE",
-          value === undefined
-            ? bindingHint(kind)
-            : "所选模型未绑定或已不可用，请用 list_models 查询可用模型。"
-        );
-      return entry;
-    };
-    const setup = bindingHint(kind);
-    const playbackTag = kind === "video" ? "video" : "audio";
-    const playback =
-      kind === "image"
-        ? " 在聊天正文展示图片时，直接使用回执中的 display，也可用 ![图片说明](【file::图片ID】)，图片ID 填该项的 id。"
-        : ` 在 AIO Hub 聊天中展示成品时，用 <${playbackTag} controls src="资产的 path"></${playbackTag}>，将 src 替换为回执中的完整 path。`;
-    catalog.set(
-      kind,
-      selectedModels.map((selected, index) => ({
-        model: {
-          model: selected.binding,
-          isDefault: index === 0,
-          kind,
-          method: `generate_${kind}`,
-          profileId: selected.profile.id,
-          profileName: selected.profile.name,
-          modelId: selected.model.id,
-          modelName: selected.model.name || selected.model.id,
-        },
-        parameters: selected.parameters,
-      }))
+    return entries.map((entry, index) => ({
+      ...entry,
+      info: {
+        kind,
+        method: MEDIA_GENERATE,
+        model: entry.binding,
+        isDefault: index === 0,
+        profileId: entry.profile.id,
+        profileName: entry.profile.name,
+        modelId: entry.model.id,
+        modelName: entry.model.name || entry.model.id,
+      },
+    }));
+  });
+  const findModel = (args: ToolArguments) =>
+    catalog.find(
+      (entry) =>
+        entry.kind === args.kind &&
+        (args.model === undefined || entry.binding === args.model)
     );
-    return {
-      timeoutPolicy: "domain" as const,
+  function choose(
+    args: ToolArguments
+  ): (typeof catalog)[number] & { protocol: ImageProtocol } {
+    const kind = MEDIA_AGENT_KINDS.find((value) => value === args.kind);
+    if (!kind)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        `kind 可选 ${MEDIA_AGENT_KINDS.join("、")}`
+      );
+    const entry = findModel(args);
+    if (!entry)
+      throw new ToolRuntimeError(
+        "MEDIA_MODEL_UNAVAILABLE",
+        args.model === undefined
+          ? bindingHint(kind)
+          : "所选模型未绑定或已不可用，请用 list_models 查询可用模型。"
+      );
+    const protocol =
+      kind === "image" ? imageProtocol(entry.profile, entry.model) : undefined;
+    return { ...entry, protocol };
+  }
+  return [
+    {
+      kind: "query",
+      metadata: {
+        name: "list_models",
+        displayName: "查询可用模型",
+        description: "列出已绑定的可用媒体模型、所属渠道和各类型默认模型。",
+        agentCallable: true,
+        parameters: [],
+        returnType: "object",
+      },
+      invoke: () => ({ models: catalog.map((entry) => entry.info) }),
+    },
+    {
+      kind: "query",
+      metadata: {
+        name: "get_model_parameters",
+        displayName: "查询模型参数",
+        description:
+          "按媒体类型和模型查询 generate 的输入、参数、默认值与限制。",
+        agentCallable: true,
+        parameters: selectionFields,
+        returnType: "object",
+      },
+      invoke(args) {
+        const { info, kind, model, parameters, protocol } = choose(args);
+        return {
+          ...info,
+          parameters: [
+            ...generationFields
+              .filter((field) => kind === "image" || field.name !== "inputs")
+              .map((field) => ({
+                ...field,
+                ...(field.name === "params"
+                  ? protocolDetails(protocol, model)
+                  : {}),
+              })),
+            ...(kind === "image"
+              ? imageInputs.map((field) => ({
+                  ...field,
+                  path: `inputs.${field.name}`,
+                }))
+              : []),
+            ...parameters
+              .filter(
+                (field) => field.name !== "n" || protocol !== "openai-responses"
+              )
+              .map(({ details, ...field }) => ({
+                ...field,
+                ...details,
+                path: `params.${field.name}`,
+              })),
+          ],
+          example: {
+            kind,
+            model: info.model,
+            prompt: kind === "speech" ? "你好，欢迎回来。" : "描述想生成的内容",
+          },
+        } as unknown as JsonValue;
+      },
+    },
+    {
+      timeoutPolicy: "domain",
       completionBound: true,
       metadata: {
-        name: `generate_${kind}`,
-        displayName: `生成${spec.label}`,
-        description: selected
-          ? `生成${spec.label}，已绑定 ${selectedModels.length} 个模型，默认 ${selected.profile.name} / ${selected.model.name || selected.model.id}。可用 list_models 查询并用 model 选择模型；参数取值用 get_model_parameters 查询（kind=${kind}，可传 model）。${playback}`
-          : `生成${spec.label}。当前没有可用绑定。${setup}`,
+        name: MEDIA_GENERATE,
+        displayName: "生成媒体",
+        description:
+          "生成图片、视频、语音或音乐，完成后返回资产。可用 list_models 选择模型。展示图片用回执中的 display，音视频用带 controls 的 audio 或 video 标签，src 填资产的 path。",
         agentCallable: true,
         executionMode: "sync",
-        parameters: [modelParameter, ...parameters].map(
-          ({ details, ...parameter }) => parameter
-        ),
+        parameters: generationFields,
         returnType: "object",
       },
       summarizeRequest(args) {
+        const entry = findModel(args);
         return {
-          模型:
-            selectedModels.find((entry) => entry.binding === args.model)?.model
-              .name ||
-            selected?.model.name ||
-            "未绑定",
+          媒体类型: entry
+            ? MEDIA_AGENT_MODELS[entry.kind].label
+            : String(args.kind ?? ""),
+          模型: entry?.info.modelName ?? "未绑定",
           提示词: String(args.prompt ?? "").slice(0, 500),
           ...(typeof args.export_path === "string"
             ? { 导出路径: args.export_path.slice(0, 4096) }
@@ -476,32 +601,50 @@ function buildMethods(
         };
       },
       async invoke(args, context) {
-        const { profile, model, parameters } = choose(args.model);
+        const { kind, model, profile, parameters, protocol } = choose(args);
         const prompt =
           typeof args.prompt === "string" ? args.prompt.trim() : "";
         if (!prompt)
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入生成提示词");
+        const inputs = objectField(args, "inputs");
+        const params = objectField(args, "params");
+        validateFields(inputs, kind === "image" ? imageInputs : [], "inputs");
+        for (const field of [...imageInputs, ...parameters]) {
+          if (args[field.name] !== undefined) {
+            const group = imageInputs.includes(field) ? "inputs" : "params";
+            throw new ToolRuntimeError(
+              "INVALID_ARGUMENTS",
+              `请把 ${field.name} 放入 ${group}.${field.name}`
+            );
+          }
+        }
+        const useProtocolFields =
+          protocol &&
+          (protocol !== "virtual" ||
+            Object.keys(params).some(
+              (key) => !parameters.some((field) => field.name === key)
+            ));
+        if (!useProtocolFields) validateFields(params, parameters, "params");
+        const defaults = Object.fromEntries(
+          parameters
+            .filter((p) => p.defaultValue !== undefined)
+            .map((p) => [p.name, p.defaultValue!])
+        );
         const options = buildOptions(
-          {
-            ...Object.fromEntries(
-              parameters
-                .filter((parameter) => parameter.defaultValue !== undefined)
-                .map((parameter) => [parameter.name, parameter.defaultValue!])
-            ),
-            ...args,
-          },
+          { ...defaults, ...params },
           parameters,
           kind,
           profile,
           model,
           prompt
         );
+        if (protocol === "openai-responses") options.n = 1;
         const beforeModelRequest =
           kind === "image"
-            ? await prepareReferenceImages(args, context, ports, options)
+            ? await prepareReferenceImages(inputs, context, ports, options)
             : undefined;
-        if (args.params !== undefined)
-          applyImageParams(options, args.params, model, parameters);
+        if (useProtocolFields && Object.keys(params).length)
+          applyImageParams(options, params, model, protocol);
         if (args.export_path !== undefined && !ports.exports)
           throw new ToolRuntimeError(
             "MEDIA_EXPORT_UNAVAILABLE",
@@ -509,10 +652,10 @@ function buildMethods(
           );
         const exportPlan = await ports.exports?.prepare(
           args,
-          Number((options as MediaGenerationOptions).n ?? 1),
+          options.n ?? 1,
           context
         );
-        const { assets, assetIds } = beforeModelRequest
+        const { assets, assetIds, timing } = beforeModelRequest
           ? await ports.generate(options, kind, context, beforeModelRequest)
           : await ports.generate(options, kind, context);
         const returnImages =
@@ -551,8 +694,15 @@ function buildMethods(
         const exportPaths = new Map(
           exported?.files.map((file) => [file.assetId, file.path])
         );
+        const requestedSize = options.providerParams?.size ?? options.size;
         return {
           success: true,
+          ...(kind === "image" && typeof requestedSize === "string"
+            ? { requested_size: requestedSize }
+            : {}),
+          ...(timing
+            ? { queue_ms: timing.queueMs, execution_ms: timing.executionMs }
+            : {}),
           type: kind,
           task_id: context.taskId,
           count: assetIds.length,
@@ -564,6 +714,11 @@ function buildMethods(
             path: `appdata://${asset.path}`,
             ...(asset.type === "image"
               ? {
+                  ...(asset.metadata?.width && asset.metadata.height
+                    ? {
+                        actual_size: `${asset.metadata.width}x${asset.metadata.height}`,
+                      }
+                    : {}),
                   display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
                 }
               : {}),
@@ -576,76 +731,6 @@ function buildMethods(
           assetIds,
           localMedia,
         } as unknown as JsonValue;
-      },
-    };
-  });
-  return [
-    ...generators,
-    {
-      kind: "query",
-      metadata: {
-        name: "list_models",
-        displayName: "查询可用模型",
-        description:
-          "列出已为 Agent 绑定且可用的媒体模型、所属渠道及对应的生成方法。",
-        agentCallable: true,
-        parameters: [],
-        returnType: "object",
-      },
-      invoke: () => ({
-        models: Array.from(catalog.values()).flatMap((entries) =>
-          entries.map(({ model }) => model)
-        ),
-      }),
-    },
-    {
-      kind: "query",
-      metadata: {
-        name: "get_model_parameters",
-        displayName: "查询模型参数",
-        description:
-          "查询指定媒体类型和模型的生成参数、默认值和取值限制；省略 model 时使用默认模型。",
-        agentCallable: true,
-        parameters: [
-          {
-            name: "kind",
-            type: "string",
-            required: true,
-            description: `媒体类型，可选 ${MEDIA_AGENT_KINDS.join("、")}`,
-          },
-          {
-            name: "model",
-            type: "string",
-            required: false,
-            description: "list_models 返回的 model，省略时使用默认模型",
-          },
-        ],
-        returnType: "object",
-      },
-      invoke(args) {
-        const kind = MEDIA_AGENT_KINDS.find((value) => value === args.kind);
-        if (!kind)
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            `kind 可选 ${MEDIA_AGENT_KINDS.join("、")}`
-          );
-        const entries = catalog.get(kind) ?? [];
-        const entry =
-          args.model === undefined
-            ? entries[0]
-            : entries.find((entry) => entry.model.model === args.model);
-        if (!entry)
-          throw new ToolRuntimeError(
-            "MEDIA_MODEL_UNAVAILABLE",
-            bindingHint(kind)
-          );
-        return {
-          ...entry.model,
-          parameters: entry.parameters.map(({ details, ...parameter }) => ({
-            ...parameter,
-            ...details,
-          })),
-        };
       },
     },
     {
@@ -703,17 +788,7 @@ function buildOptions(
 ): ChannelTaskChatOptions {
   const params: ToolArguments = {};
   for (const { name } of parameters) {
-    if (
-      name === "prompt" ||
-      name === "params" ||
-      name === referenceImagesField ||
-      name === referenceIdsField ||
-      name === maskIdField ||
-      name === "export_path" ||
-      name === "allow_overwrite" ||
-      args[name] === undefined
-    )
-      continue;
+    if (args[name] === undefined) continue;
     params[requestFields[name as keyof typeof requestFields] ?? name] =
       args[name];
   }
@@ -762,56 +837,11 @@ type GenerationParameter = ToolParameter & { details?: ToolArguments };
 
 function generationParameters(
   kind: MediaAgentKind,
-  model: LlmModelInfo | undefined,
-  provider: LlmProfile["type"] | undefined
+  model: LlmModelInfo,
+  provider: LlmProfile["type"]
 ): GenerationParameter[] {
-  const rules = model?.mediaGenParams;
-  const result: GenerationParameter[] = [
-    {
-      name: "prompt",
-      type: "string",
-      required: true,
-      description: kind === "speech" ? "待朗读的文字" : "生成提示词",
-    },
-    {
-      name: "export_path",
-      type: "string",
-      required: false,
-      description:
-        "生成后复制原文件到本机绝对路径。单份成品可指定带正确扩展名的文件名；多份成品使用目录（已有目录或以 /、\\ 结尾）。调用模型前检查文件权限，沿用文件工具的大小与覆盖策略。省略时仅入库；导出失败保留资产，可查询路径后补存。",
-    },
-    {
-      name: "allow_overwrite",
-      type: "boolean",
-      required: false,
-      description:
-        "导出是否允许覆盖已有文件，默认 false；文件工具保存的“总是覆盖”或“从不覆盖”策略优先。",
-    },
-  ];
-  if (kind === "image")
-    result.push(
-      {
-        name: referenceImagesField,
-        type: "array",
-        required: false,
-        description:
-          '按顺序混用角色素材地址与聊天图片，重复项保留。例如 ["agent-asset://self/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
-      },
-      {
-        name: referenceIdsField,
-        type: "array",
-        required: false,
-        description:
-          "本轮聊天图片的 asset_id 字符串数组，按顺序使用。与 reference_images 二选一。",
-      },
-      {
-        name: maskIdField,
-        type: "string",
-        required: false,
-        description:
-          "局部编辑的遮罩图片 asset_id，来自当前聊天；原图由 reference_images 或 reference_asset_ids 提供。透明区域表示待编辑部分。",
-      }
-    );
+  const rules = model.mediaGenParams;
+  const result: GenerationParameter[] = [];
   const add = (
     name: string,
     type: string,

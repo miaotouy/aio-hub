@@ -1,7 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
-  MEDIA_AGENT_KINDS,
+  MEDIA_GENERATION_METHODS,
+  mediaTaskKind,
   MEDIA_AGENT_TOOL_ID,
   isMediaGeneration,
 } from "../../shared/runtime/media-generation";
@@ -14,6 +15,7 @@ function summary(task: ToolTaskSnapshot, includeFiles = false) {
   return {
     task_id: task.id,
     method: task.method,
+    kind: mediaTaskKind(task.method, task.requestSummary) ?? null,
     status: task.status,
     ...(task.progress && {
       progress: {
@@ -29,6 +31,13 @@ function summary(task: ToolTaskSnapshot, includeFiles = false) {
       !Array.isArray(result) &&
       Array.isArray(result.assetIds) && {
         assetIds: result.assetIds,
+        ...(typeof result.queue_ms === "number" &&
+        typeof result.execution_ms === "number"
+          ? { queue_ms: result.queue_ms, execution_ms: result.execution_ms }
+          : {}),
+        ...(typeof result.requested_size === "string"
+          ? { requested_size: result.requested_size }
+          : {}),
         ...(includeFiles && Array.isArray(result.assets)
           ? { assets: result.assets }
           : {}),
@@ -53,7 +62,7 @@ export async function queryMediaTask(
       {
         sessionId: session,
         agentId: agent,
-        methods: MEDIA_AGENT_KINDS.map((kind) => `generate_${kind}`),
+        methods: MEDIA_GENERATION_METHODS,
       }
     );
     return { tasks: tasks.map((task) => summary(task)) };

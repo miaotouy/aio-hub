@@ -24,7 +24,7 @@ const logger = createModuleLogger("useImageViewer");
 const errorHandler = createModuleErrorHandler("useImageViewer");
 
 type ImageViewerOptions = Viewer.Options & {
-  sheetProfile?: SheetProfile;
+  stickerSheet?: { managedProfile?: SheetProfile };
   galleryItems?: GalleryTarget[];
 };
 
@@ -39,7 +39,7 @@ export interface ImageViewerState {
   visible: boolean;
   /** 自定义配置 */
   options?: Viewer.Options;
-  sheetProfile?: SheetProfile;
+  stickerSheet?: ImageViewerOptions["stickerSheet"];
   galleryItems?: GalleryTarget[];
 }
 
@@ -138,7 +138,7 @@ export function useImageViewer(): UseImageViewerReturn {
     index = 0,
     options?: ImageViewerOptions
   ) => {
-    const { sheetProfile, galleryItems, ...viewerOptions } = options ?? {};
+    const { stickerSheet, galleryItems, ...viewerOptions } = options ?? {};
     const originalImageArray = Array.isArray(images) ? images : [images];
     // 关键: 不要把完整的 data URL 打进 logger — 它可能 MB 级,
     // 完整序列化会让 logger 内部的 sanitize 触发 V8 栈溢出。
@@ -185,7 +185,7 @@ export function useImageViewer(): UseImageViewerReturn {
       currentIndex: index,
       visible: true,
       options: options ? viewerOptions : undefined,
-      sheetProfile,
+      stickerSheet,
       galleryItems,
     };
   };
@@ -213,7 +213,7 @@ export function useImageViewer(): UseImageViewerReturn {
         globalState.value.originalImages = [];
         globalState.value.currentIndex = 0;
         globalState.value.options = undefined;
-        globalState.value.sheetProfile = undefined;
+        globalState.value.stickerSheet = undefined;
         globalState.value.galleryItems = undefined;
       }
     }, 300);
@@ -243,6 +243,7 @@ export function useImageViewer(): UseImageViewerReturn {
    */
   const updateImages = (images: string[]) => {
     globalState.value.images = images;
+    globalState.value.stickerSheet = undefined;
     globalState.value.galleryItems = undefined;
     // 确保当前索引在有效范围内
     if (globalState.value.currentIndex >= images.length) {

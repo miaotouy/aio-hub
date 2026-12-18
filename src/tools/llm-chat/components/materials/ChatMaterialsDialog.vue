@@ -374,7 +374,7 @@ async function manage(action: "add" | "remove" | "attach") {
               :aria-label="'预览 ' + image.name"
               title="预览"
               @click="
-                viewer.show(image.path, 0, { sheetProfile: managedProfile })
+                viewer.show(image.path, 0, { stickerSheet: { managedProfile } })
               "
             >
               <ZoomIn :size="16" />

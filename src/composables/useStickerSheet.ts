@@ -3,6 +3,7 @@ import { shallowRef } from "vue";
 import type { UserProfile } from "@/shared/user-profiles/types";
 import { checkSheetSize } from "@/shared/sticker-sheet";
 import { showOpenFile } from "@/platform/modules/dialog";
+import { join } from "@/platform/native/path";
 import { readFile } from "@/platform/native/fs";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 const errors = createModuleErrorHandler("StickerSheet");
@@ -37,6 +38,34 @@ export function openStickerSheet(
     return false;
   }
 }
+async function loadSheetImage(path: string) {
+  const url = URL.createObjectURL(
+    new Blob([new Uint8Array(await readFile(path))])
+  );
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** 画廊用跨域的资产协议预览。仅在切分时从原文件解码可读像素。 */
+export async function loadGallerySheetImage(assetId: string) {
+  try {
+    const { assetManagerEngine } = await import("./useAssetManager");
+    const asset = await assetManagerEngine.getAssetById(assetId);
+    if (!asset || asset.type !== "image") throw new Error("找不到图片资产");
+    return await loadSheetImage(
+      await join(await assetManagerEngine.getAssetBasePath(), asset.path)
+    );
+  } catch (error) {
+    errors.error(error, "无法读取画廊原图，请检查图片文件");
+  }
+}
+
 export async function openLocalSheet(managedProfile?: SheetProfile) {
   try {
     const path = await showOpenFile({
@@ -46,17 +75,7 @@ export async function openLocalSheet(managedProfile?: SheetProfile) {
       ],
     });
     if (!path) return;
-    const url = URL.createObjectURL(
-      new Blob([new Uint8Array(await readFile(path))])
-    );
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      openStickerSheet(image, managedProfile);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    openStickerSheet(await loadSheetImage(path), managedProfile);
   } catch (error) {
     errors.error(error, "无法打开拼图，请检查图片文件");
   }

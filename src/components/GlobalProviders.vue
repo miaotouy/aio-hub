@@ -105,7 +105,11 @@ onMounted(() => {
     :images="imageViewer.state.value.images"
     :initial-index="imageViewer.state.value.currentIndex"
     :options="imageViewer.state.value.options"
-    :sheet-profile="imageViewer.state.value.sheetProfile"
+    :sticker-sheet="
+      viewedImage
+        ? { assetId: viewedImage.assetId }
+        : imageViewer.state.value.stickerSheet
+    "
     @close="imageViewer.hide()"
     @change="(index) => (imageViewer.state.value.currentIndex = index)"
   >

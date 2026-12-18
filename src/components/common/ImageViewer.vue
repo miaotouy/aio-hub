@@ -18,7 +18,13 @@
   <Teleport v-if="overlayVisible && overlayRef" :to="overlayRef">
     <div class="viewer-actions" @click.stop>
       <slot name="actions" />
-      <button type="button" class="split-sheet" @click.stop="splitCurrent">
+      <button
+        v-if="stickerSheet"
+        type="button"
+        class="split-sheet"
+        :disabled="splitting"
+        @click.stop="splitCurrent"
+      >
         切分拼图
       </button>
     </div>
@@ -39,6 +45,7 @@ import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import Viewer from "viewerjs";
 import {
   openStickerSheet,
+  loadGallerySheetImage,
   type SheetProfile,
 } from "@/composables/useStickerSheet";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
@@ -52,7 +59,7 @@ export interface ImageViewerProps {
   initialIndex?: number;
   /** viewer.js 配置选项 */
   options?: Viewer.Options;
-  sheetProfile?: SheetProfile;
+  stickerSheet?: { managedProfile?: SheetProfile; assetId?: string };
 }
 
 const props = withDefaults(defineProps<ImageViewerProps>(), {
@@ -80,10 +87,27 @@ const { zIndex, bringToFront } = useOverlayZIndex(
 );
 useOverlayFocus(overlayRef, () => overlayVisible.value);
 
-function splitCurrent() {
-  const image =
+const splitting = ref(false);
+async function splitCurrent() {
+  const sheet = props.stickerSheet;
+  const current =
     overlayRef.value?.querySelector<HTMLImageElement>(".viewer-canvas img");
-  if (image?.complete && openStickerSheet(image, props.sheetProfile)) hide();
+  if (!sheet || !current?.complete || splitting.value) return;
+  splitting.value = true;
+  try {
+    const image = sheet.assetId
+      ? await loadGallerySheetImage(sheet.assetId)
+      : current;
+    if (
+      image &&
+      current.isConnected &&
+      props.stickerSheet?.assetId === sheet.assetId &&
+      openStickerSheet(image, sheet.managedProfile)
+    )
+      hide();
+  } finally {
+    splitting.value = false;
+  }
 }
 // Viewer.js 默认配置
 const defaultOptions: Viewer.Options = {

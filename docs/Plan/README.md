@@ -30,7 +30,7 @@
 ## 4. 候选与按需复查
 
 - **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。先补 VCP 结构化参数、清理原生声明里的旧模板，再改进工具选择、回执和按需发现，试用文件方法合并与语义调用。
-- **VCP 记忆**：[AIO 提供查询向量，VCP 执行召回](./vcp-query-embeddings.md)。先跑通上下文桥按需索取向量，再接本机自动识别、远端手动对齐和思绪集缓存复用。
+- **VCP 记忆**：[AIO 构造查询，VCP 执行记忆召回](./vcp-query-embeddings.md)。优先验证会话线索与多模态查询融合，按需回调保留给 VCP 动态产生的输入。
 - **渠道和模型**：[聚合渠道高级路由](./llm-aggregate-channel-routing-investigation.md)、[Embedding 空间兼容探针](./model-identity-and-embedding-space-design.md)、[决策模型与 Decisions API](./decision-model-and-decisions-api-coverage.md)。
 - **内容工具**：[小说工坊](../design/novel-studio-design.md)等待 Knowledge／Recall 主链稳定后做垂直切片。[Web Canvas 演示稿](./canvas-presentation-generation-plan.md)、[天气](../../src/tools/weather/docs/Plan/weather-feature-plan.md)待排期。
 - **网页身份**：[身份卡计划](../../src/tools/web-distillery/docs/Plan/identity-card-feature-plan.md)的域名匹配已有后台能力，按需补工作台主动推荐。文件级整体加密仍为可选设计。

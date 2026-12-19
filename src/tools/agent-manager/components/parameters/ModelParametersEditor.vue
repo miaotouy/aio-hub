@@ -27,6 +27,7 @@ import type {
 } from "@/types/llm-profiles";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
+import type { ToolbarUsage } from "@/shared/chat/context-usage-display";
 import type { ContextPreviewData } from "@/shared/chat/context";
 import ConfigSection from "@/tools/llm-chat/components/common/ConfigSection.vue";
 import ParameterItem from "./ParameterItem.vue";
@@ -81,6 +82,8 @@ interface Props {
   /** 模型的上下文窗口限制（如果为 undefined 则使用默认最大值） */
   contextLengthLimit?: number;
   /** 由聊天入口传入的上下文统计数据 */
+  requestUsage?: ToolbarUsage;
+  usageDisplay?: { window?: number; simple: boolean };
   externalStats?: ContextPreviewData["statistics"] | null;
   externalStatsError?: string | null;
   externalStatsLoading?: boolean;
@@ -502,10 +505,20 @@ const hasActivePostProcessingRules = computed(() => {
       <!-- 当前上下文统计 -->
       <ContextStatsCard
         :stats="contextStats"
+        :request-usage="requestUsage"
         :error="props.externalStatsError"
         :loading="props.externalStatsLoading"
         @retry="emit('retry-context-stats')"
-        :max-context-tokens="inputBudget"
+        :max-context-tokens="
+          usageDisplay
+            ? resolveChatInputBudget(
+                usageDisplay.window,
+                localParams.contextManagement?.maxContextTokens
+              )
+            : inputBudget
+        "
+        :window-limit="usageDisplay ? usageDisplay.window : modelContextLimit"
+        :simple="usageDisplay?.simple"
         :enabled="true"
         :has-active-post-processing-rules="hasActivePostProcessingRules"
         :compression="localParams.contextCompression"

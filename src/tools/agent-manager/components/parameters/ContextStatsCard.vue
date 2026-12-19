@@ -28,7 +28,17 @@ import { computed } from "vue";
 import type { ContextCompressionConfig } from "@/shared/chat/llm";
 import { activeCompressionThreshold } from "@/shared/chat/context-compression-threshold";
 
+import {
+  describeContext,
+  inputShares,
+  formatShare,
+  type ToolbarUsage,
+} from "@/shared/chat/context-usage-display";
+
 interface Props {
+  requestUsage?: ToolbarUsage;
+  windowLimit?: number;
+  simple?: boolean;
   stats: ContextPreviewData["statistics"] | null;
   error?: string | null;
   loading?: boolean;
@@ -40,65 +50,61 @@ interface Props {
 
 const props = defineProps<Props>();
 defineEmits<{ retry: [] }>();
+const summary = computed(() =>
+  describeContext(props.requestUsage, props.stats)
+);
+const compressionInput = computed(
+  () => props.requestUsage?.input ?? summary.value.total ?? 0
+);
+const shares = computed(() =>
+  inputShares(props.requestUsage?.breakdown, props.simple)
+);
+const capacity = computed(() => props.windowLimit ?? props.maxContextTokens);
+const occupancy = computed(
+  () => ((summary.value.total ?? 0) / capacity.value) * 100
+);
 const compressionThreshold = computed(() =>
   activeCompressionThreshold(props.compression, props.maxContextTokens)
 );
 const compressionPercent = computed(() =>
-  Math.min(
-    100,
-    ((compressionThreshold.value ?? 0) / props.maxContextTokens) * 100
-  )
+  Math.min(100, ((compressionThreshold.value ?? 0) / capacity.value) * 100)
 );
 </script>
 
 <template>
-  <div v-if="stats" class="context-stats-card">
+  <div v-if="requestUsage || stats" class="context-stats-card">
     <!-- 核心指标卡片 -->
     <div class="summary-card">
       <!-- 总数 -->
       <div class="total-section">
-        <div class="stat-label">Total Tokens</div>
+        <div class="stat-label">{{ summary.label }} · Token</div>
         <div class="total-value">
           <span class="number">{{
-            stats.totalTokenCount === undefined
+            summary.total === undefined
               ? "---"
-              : formatTokenCount(stats.totalTokenCount, stats.isEstimated)
+              : formatTokenCount(summary.total, summary.estimated)
           }}</span>
         </div>
 
         <!-- 使用率展示 -->
         <div
-          v-if="
-            enabled &&
-            maxContextTokens > 0 &&
-            stats.totalTokenCount !== undefined
-          "
+          v-if="enabled && maxContextTokens > 0 && summary.total !== undefined"
           class="usage-info"
         >
           <div class="usage-text">
             <span>
-              使用率
-              {{ stats.isEstimated ? "~" : ""
-              }}{{
-                Math.round((stats.totalTokenCount / maxContextTokens) * 100)
-              }}%
+              {{ windowLimit ? "窗口占用" : "参考占用" }}
+              {{ summary.estimated ? "~" : "" }}{{ formatShare(occupancy) }}
             </span>
-            <span class="limit-text"
-              >/ {{ maxContextTokens.toLocaleString() }}</span
-            >
+            <span class="limit-text">/ {{ capacity.toLocaleString() }}</span>
           </div>
           <div class="usage-track">
             <el-progress
-              :percentage="
-                Math.min(
-                  100,
-                  Math.round((stats.totalTokenCount / maxContextTokens) * 100)
-                )
-              "
+              :percentage="Math.min(100, occupancy)"
               :color="
-                stats.totalTokenCount > maxContextTokens
+                summary.total > capacity
                   ? '#F56C6C'
-                  : stats.totalTokenCount > maxContextTokens * 0.8
+                  : summary.total > capacity * 0.8
                     ? '#E6A23C'
                     : '#67C23A'
               "
@@ -107,9 +113,7 @@ const compressionPercent = computed(() =>
               class="mini-progress"
             />
             <span
-              v-if="
-                compressionThreshold && compressionThreshold <= maxContextTokens
-              "
+              v-if="compressionThreshold && compressionThreshold <= capacity"
               class="compression-marker"
               :style="{ left: `${compressionPercent}%` }"
               :title="`自动压缩：${compressionThreshold.toLocaleString()} Token`"
@@ -121,28 +125,58 @@ const compressionPercent = computed(() =>
             <span v-if="compressionThreshold > maxContextTokens">
               · 高于当前输入上限</span
             >
-            <span v-else-if="stats.totalTokenCount >= compressionThreshold">
+            <span v-else-if="compressionInput >= compressionThreshold">
               · 已达到</span
             >
             <span v-else>
               · 还差
               {{
-                (compressionThreshold - stats.totalTokenCount).toLocaleString()
+                (compressionThreshold - compressionInput).toLocaleString()
               }}</span
             >
           </div>
         </div>
 
         <div
-          v-if="!stats.isEstimated && stats.tokenizerName"
+          v-if="!requestUsage && !summary.estimated && stats?.tokenizerName"
           class="tokenizer-badge"
         >
           <span>{{ stats.tokenizerName }}</span>
         </div>
       </div>
 
+      <div v-if="requestUsage" class="breakdown-section">
+        <div class="item-header">
+          <span
+            >输入
+            {{
+              formatTokenCount(requestUsage.input, !requestUsage.inputReported)
+            }}</span
+          >
+          <span
+            >输出
+            {{
+              formatTokenCount(
+                requestUsage.output,
+                !requestUsage.outputReported
+              )
+            }}</span
+          >
+        </div>
+        <div v-if="shares.total" class="item-header item-label">
+          <span>输入构成 · 本地估算</span
+          ><span>{{ formatTokenCount(shares.total, true) }}</span>
+        </div>
+        <div v-for="row in shares.rows" :key="row.key" class="item-header">
+          <span class="item-label">{{ row.label }}</span>
+          <span class="item-value"
+            >{{ formatTokenCount(row.count) }} ·
+            {{ formatShare(row.percent) }}</span
+          >
+        </div>
+      </div>
       <!-- 分布详情 -->
-      <div class="breakdown-section">
+      <div v-else-if="stats" class="breakdown-section">
         <!-- 预设消息 -->
         <div class="breakdown-item">
           <div class="item-icon preset-icon">
@@ -290,6 +324,8 @@ const compressionPercent = computed(() =>
       <div
         class="breakdown-item"
         v-if="
+          !requestUsage &&
+          stats &&
           hasActivePostProcessingRules &&
           stats.postProcessingTokenCount !== undefined
         "
@@ -326,7 +362,7 @@ const compressionPercent = computed(() =>
       </div>
 
       <!-- 底部辅助信息 -->
-      <div class="stats-footer">
+      <div v-if="!requestUsage && stats" class="stats-footer">
         <div class="footer-item">
           <span class="label">总字符数:</span>
           <span class="value">
@@ -358,7 +394,7 @@ const compressionPercent = computed(() =>
     </div>
   </div>
   <div
-    v-if="error || (loading && !stats)"
+    v-if="!requestUsage && (error || (loading && !stats))"
     class="stats-feedback"
     :class="{ failed: error }"
     role="status"

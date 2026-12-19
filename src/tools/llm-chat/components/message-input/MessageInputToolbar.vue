@@ -34,7 +34,10 @@ import QuickActionsBar from "./toolbar/QuickActionsBar.vue";
 import ToolbarMoreMenu from "./toolbar/ToolbarMoreMenu.vue";
 import InputSettingsPanel from "./toolbar/InputSettingsPanel.vue";
 import { useInputPanel } from "@/composables/useInputPanel";
-import { describeContext, type ToolbarUsage } from "./toolbar/contextUsage";
+import {
+  describeContext,
+  type ToolbarUsage,
+} from "@/shared/chat/context-usage-display";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import ToolbarThinkingControl from "./toolbar/ToolbarThinkingControl.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { it, expect } from "vitest";
 import { normalizeChatSettings } from "@/shared/chat/settings";
-import { describeContext, formatShare, inputShares } from "./contextUsage";
+import {
+  describeContext,
+  formatShare,
+  inputShares,
+} from "@/shared/chat/context-usage-display";
 it("uses only the latest input and output, keeping local shares separate from calibration", () => {
   const request = {
     input: 1200,

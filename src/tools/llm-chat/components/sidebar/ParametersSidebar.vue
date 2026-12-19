@@ -22,6 +22,8 @@ import { useChatParameterActions } from "../../composables/ui/useChatParameterAc
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
+import { useChatInputManager } from "../../composables/input/useChatInputManager";
+import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useAgentModelContext } from "@/tools/agent-manager/composables/useAgentModelContext";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
@@ -78,6 +80,11 @@ const currentAgent = computed(() => {
   return agentStore.getAgentById(currentAgentId.value);
 });
 
+const { temporaryModel } = useChatInputManager();
+const { settings } = useChatSettings();
+const { contextLengthLimit: usageWindow } = useAgentModelContext(
+  () => temporaryModel.value ?? currentAgent.value
+);
 const agentAvatarSrc = useResolvedAgentAvatar(currentAgent);
 
 const {
@@ -374,6 +381,11 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
           :supported-features="currentModel?.supportedFeatures"
           :context-length-limit="contextLengthLimit"
           :external-stats="chatStore.contextStats"
+          :request-usage="chatStore.requestUsage"
+          :usage-display="{
+            window: usageWindow,
+            simple: settings.uiPreferences.simplifyContextUsage !== false,
+          }"
           :external-stats-error="chatStore.contextStatsError"
           :external-stats-loading="chatStore.isLoadingContextStats"
           @retry-context-stats="chatStore.refreshContextStats('retry')"

@@ -35,7 +35,7 @@ import {
   formatShare,
   inputShares,
   type ToolbarUsage,
-} from "./contextUsage";
+} from "@/shared/chat/context-usage-display";
 import ToolbarThinkingControl from "./ToolbarThinkingControl.vue";
 
 const props = defineProps<{

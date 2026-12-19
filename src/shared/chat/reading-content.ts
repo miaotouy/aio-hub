@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   getReadableMessageContent,
+  getMessageText,
   legacyMessageParts,
   getMessageReasoning,
 } from "./content";
@@ -27,7 +28,20 @@ export function readingMessageContent(
   resolveAssets?: SessionReadingPorts["resolveAssets"]
 ): string {
   const content = formatReadingContent(message, options);
-  return resolveAssets?.(content, message.metadata) ?? content;
+  const body = resolveAssets?.(content, message.metadata) ?? content;
+  const calls = message.metadata?.toolCallsRequested;
+  // Text protocol requests already appear in the body. Native requests live in metadata.
+  if (
+    !calls?.length ||
+    (message.metadata?.toolCallFormat !== "native" &&
+      getMessageText(message).trim())
+  )
+    return body;
+  const blocks = calls.map((call) => {
+    const args = JSON.stringify(call.args, null, 2);
+    return `工具调用：${call.toolName}\n${options.readingFormat === "text" ? args : formatFencedText(args)}`;
+  });
+  return [body, ...blocks].filter(Boolean).join("\n\n");
 }
 
 function formatReadingContent(

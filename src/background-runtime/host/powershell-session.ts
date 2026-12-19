@@ -15,7 +15,6 @@ import type { ShellKind } from "../../shared/runtime/process-settings";
 const bootstrap = String.raw`
 ${powerShellUtf8}
 $ProgressPreference = 'SilentlyContinue'
-if ($PSVersionTable.PSVersion.Major -ge 7 -and $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 while ($null -ne ($__aioShellLine = [Console]::ReadLine())) {
   $__aioShellCall = Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $__aioShellLine
   $global:LASTEXITCODE = 0

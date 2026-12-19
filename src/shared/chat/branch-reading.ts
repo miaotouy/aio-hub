@@ -714,6 +714,17 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : node.content,
         timestamp: node.timestamp,
         isEnabled: node.isEnabled,
+        ...(node.metadata?.toolCallsRequested?.length
+          ? {
+              toolCallsRequested: node.metadata.toolCallsRequested.map(
+                ({ requestId, toolName, args }) => ({
+                  requestId,
+                  toolName,
+                  args,
+                })
+              ),
+            }
+          : {}),
         ...(node.metadata?.assetBindings
           ? { assetBindings: node.metadata.assetBindings }
           : {}),

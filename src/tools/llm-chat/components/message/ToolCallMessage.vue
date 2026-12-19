@@ -78,7 +78,7 @@ import type {
 } from "@/shared/rich-text/types";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 import { useToolResultDisplay } from "../../composables/ui/useToolResultDisplay";
-import { nativeResultRows, previewToolResult } from "../../utils/toolResultContent";
+import { formatToolResult, nativeResultRows, previewToolResult } from "../../utils/toolResultContent";
 import { parseVcpToolMessageDisplay } from "@/tools/rich-text-renderer/utils/vcpToolBatchDisplay";
 import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/code-block/CodeMirrorSourceViewer.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
@@ -736,17 +736,21 @@ const nativeRows = computed(() => {
     toolCalls.value,
     props.message.metadata?.nativeToolExchange,
     getMessageText(props.message)
-  );
+  )?.map(formatToolResult);
 });
 const {
   content: displayContent,
   preview: rawResultPreview,
   current: getDisplayContent,
 } = useToolResultDisplay({
-  source: () =>
-    asyncTask.value?.status === "completed"
-      ? (asyncTask.value.result ?? "")
-      : getMessageText(props.message),
+  source: () => {
+    if (asyncTask.value?.status === "completed") return asyncTask.value.result ?? "";
+    const body = getMessageText(props.message);
+    const name = toolCalls.value.length === 1 && toolCalls.value[0].toolName;
+    if (name && props.message.metadata?.nativeToolExchange?.display.result === body && body.startsWith(name + "\n"))
+      return body.slice(name.length + 1);
+    return body;
+  },
   expanded: () => detailsExpanded.value && !isEditing.value && !nativeRows.value,
   streaming: () => resultIsStreaming.value,
 });
@@ -1044,7 +1048,7 @@ defineExpose({
         </button>
       </div>
       <div
-        v-if="!continuous || detailsExpanded"
+        v-if="!continuous || (detailsExpanded && (auditBadge || vcpDisplay))"
         class="tool-header"
         @click="toggleCollapse"
       >

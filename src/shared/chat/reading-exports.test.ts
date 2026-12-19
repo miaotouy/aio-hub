@@ -123,6 +123,53 @@ const roleDetail: ChatSessionDetail = {
   },
 };
 
+it("仅导出助手时仍保留空正文中的原生调用和参数，工具结果按角色筛选", async () => {
+  const session = structuredClone(roleDetail);
+  const node = session.nodes["message-2"];
+  node.content = [];
+  const request = {
+    requestId: "one",
+    toolName: "文件 / 搜索",
+    args: { query: "<tag>```" },
+  };
+  node.metadata = {
+    toolCallFormat: "native",
+    toolCallsRequested: [{ ...request, status: "completed" }],
+  };
+  const options = {
+    roles: ["assistant"] as MessageRole[],
+    convertHtmlToMarkdown: true,
+  };
+  const reader = branchReader();
+  const branch = await reader.exportBranchAsMarkdown(
+    index,
+    session,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  const tree = await renderSessionMarkdownTree(index, session, options, {
+    formatDateTime,
+    getProfileById: () => undefined,
+    now: () => new Date(),
+  });
+  for (const result of [branch, tree]) {
+    expect(result).toContain(request.toolName);
+    expect(result).toContain(request.args.query);
+    expect(result).not.toContain("content-3");
+  }
+  const json = await reader.exportBranchAsJson(
+    index,
+    session,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  expect(json.messages[0]).toMatchObject({ toolCallsRequested: [request] });
+});
+
 describe("导出消息角色筛选", () => {
   it.each(["markdown", "json", "raw"] as const)(
     "%s 在原消息范围内筛选角色",

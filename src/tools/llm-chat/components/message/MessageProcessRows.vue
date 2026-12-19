@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { MessageProcessSlot } from "../../utils/messageProcesses";
 import type {
@@ -8,7 +9,7 @@ import type {
 import MessageRow from "./MessageRow.vue";
 import MessageProcessStep from "./MessageProcessStep.vue";
 
-defineProps<{
+const props = defineProps<{
   process: MessageProcessSlot;
   rows: Map<string, MessagePresentationRow>;
   group: MessagePresentationGroup;
@@ -23,12 +24,36 @@ defineProps<{
     last: boolean
   ) => InstanceType<typeof MessageRow>["$props"];
 }>();
+// The receipt already shows each request and its parameters. Keep any unpaired or substantive turn.
+const visibleMembers = computed(() =>
+  props.process.members.filter((node, i, members) => {
+    const requests = node.metadata?.toolCallsRequested;
+    const next = members[i + 1];
+    if (
+      node.role !== "assistant" ||
+      node.status !== "complete" ||
+      !requests?.length ||
+      node.content.some((part) => part.text.trim()) ||
+      node.metadata?.hostedVcpBatches?.length ||
+      node.metadata?.translation ||
+      next?.role !== "tool" ||
+      next.parentId !== node.id
+    )
+      return true;
+    const calls = next.metadata?.toolCalls;
+    return !requests.every((request) =>
+      calls?.some(
+        (call) => call.requestId === request.requestId && call.rawArgs
+      )
+    );
+  })
+);
 defineEmits<{ "select-segment": [id: string] }>();
 </script>
 
 <template>
   <MessageProcessStep
-    v-for="member in process.members"
+    v-for="member in visibleMembers"
     :key="member.id"
     :data-message-id="member.id"
     :eager="

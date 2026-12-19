@@ -29,6 +29,19 @@ export function previewToolResult(content: string): string {
     (prefix.length > 120 || content.length > 512 ? "..." : "")
   );
 }
+/** Keep the stored command receipt intact; only project known process fields for reading. */
+function processOutput(value: Record<string, unknown>): string | undefined {
+  const { stdout, stderr, exitCode, truncated, durationMs, sessionState, message, ...extra } = value;
+  if (typeof stdout !== "string" || typeof stderr !== "string" || typeof exitCode !== "number" ||
+      typeof truncated !== "boolean" || typeof durationMs !== "number" || Object.keys(extra).length ||
+      (message !== undefined && typeof message !== "string") ||
+      (sessionState !== undefined && typeof sessionState !== "string")) return;
+  const clean = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r\n?/g, "\n").trimEnd();
+  const output = clean(stdout), error = clean(stderr);
+  const status = [`退出码 ${exitCode}`, truncated && "输出已截断"].filter(Boolean).join(" · ");
+  return [status, output, error && (output ? "标准错误\n" + error : error), message].filter(Boolean).join("\n\n");
+}
+
 /** Format only complete, requested results. Arbitrary partial JSON stays readable as text. */
 export function formatToolResult(content: string): string {
   const text = normalizeToolResult(content);
@@ -49,9 +62,10 @@ export function formatToolResult(content: string): string {
       if (!entries.length) return "{}";
       return `{\n${entries.map(([key, v]) => `${next}${JSON.stringify(key)}: ${format(v, depth + 1)}`).join(",\n")}\n${indent}}`;
     };
+    const parsed = JSON.parse(text.slice(start, end + 1));
     return (
       text.slice(0, start) +
-      format(JSON.parse(text.slice(start, end + 1))) +
+      (processOutput(parsed) ?? format(parsed)) +
       text.slice(end + 1)
     );
   } catch {

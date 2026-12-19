@@ -41,6 +41,7 @@ const psFlags = ["-NoLogo", "-NoProfile", "-NonInteractive"];
 export const powerShellUtf8 = `[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
+if ($PSVersionTable.PSVersion.Major -ge 7 -and $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 `;
 
 export function executionEnvironment(settings: Readonly<ToolArguments>) {

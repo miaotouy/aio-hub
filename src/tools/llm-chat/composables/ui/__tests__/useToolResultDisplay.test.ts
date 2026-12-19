@@ -63,6 +63,17 @@ it("keeps nested JSON values, escaped keys and surrounding tool text intact", ()
   expect(formatToolResult('{"partial":')).toBe('{"partial":');
 });
 
+it("renders command streams as lines with exit status while keeping unrelated JSON intact", () => {
+  const receipt = {exitCode: 1, stdout: "one\r\ntwo", stderr: "\x1b[31merror\x1b[0m", truncated: true, durationMs: 5};
+  const text = formatToolResult(JSON.stringify(receipt));
+  expect(text).toContain("one\ntwo");
+  expect(text).toContain("退出码 1");
+  expect(text).toContain("已截断");
+  expect(text).toMatch(/标准错误\nerror$/);
+  const other = {...receipt, custom: 1};
+  expect(JSON.parse(formatToolResult(JSON.stringify(other)))).toEqual(other);
+});
+
 // Collapsed VCP results show useful result text, while the saved batch remains intact.
 it("previews framed VCP results without protocol wrappers", () => {
   const stamp = "2026-10-30T11:16:59.391+08:00";

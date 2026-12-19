@@ -6,7 +6,10 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "opener:allow-open-url",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "codex://threads/*" }]
+    },
     {
       "identifier": "opener:allow-open-path",
       "allow": [

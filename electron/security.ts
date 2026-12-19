@@ -48,6 +48,8 @@ export function rendererFile(root: string, pathname: string): string {
 export { scopedPath } from "../src/background-runtime/host/asset-path";
 export function externalUrl(value: string): string {
   const url = new URL(value);
+  if (/^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value))
+    return url.href;
   if (!["https:", "http:", "mailto:"].includes(url.protocol))
     throw new Error("仅支持 HTTP、HTTPS 与邮件链接");
   if (url.username || url.password) throw new Error("外部链接不能包含登录凭证");

@@ -127,7 +127,11 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
     ["error", "abnormal", "waiting"].includes(
       resolveMessageDisplayStatus(node) ?? ""
     ) ||
-    toolCalls(node).some((call) => call.status === "awaiting_approval") ||
+    toolCalls(node).some(
+      (call) =>
+        call.status === "awaiting_approval" ||
+        !!call.resultMetadata?.externalAgentTask
+    ) ||
     m?.toolCallsRequested?.some(
       (call) => call.status === "awaiting_approval"
     ) ||

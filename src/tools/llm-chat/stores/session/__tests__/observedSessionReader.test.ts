@@ -121,3 +121,30 @@ it("keeps unsaved content and surfaces a recovery action when adoption is refuse
   ]);
   expect(detail.repositoryRevision).toBe(1);
 });
+
+it("keeps reading the selected sibling when an external result arrives on the dispatch branch", async () => {
+  const { ports, read } = fixture();
+  const before = snapshot();
+  const { nodes } = before.detail;
+  nodes.root.childrenIds.push("b");
+  nodes.b = { ...nodes.a, id: "b", content: textMessageParts("分支 B") };
+  before.detail.activeLeafId = "b";
+  ports.load.mockResolvedValueOnce(structuredClone(before));
+  await read("child");
+
+  const accepted = structuredClone(before);
+  accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+  accepted.detail.nodes.a.childrenIds = ["external-result"];
+  accepted.detail.nodes["external-result"] = {
+    ...nodes.a,
+    id: "external-result",
+    parentId: "a",
+    content: textMessageParts("外部任务结果"),
+    status: "complete",
+  };
+  accepted.detail.activeLeafId = "external-result";
+  ports.get.mockResolvedValueOnce(accepted);
+  const detail = await read("child");
+  expect(detail?.activeLeafId).toBe("b");
+  expect(detail?.nodes["external-result"].parentId).toBe("a");
+});

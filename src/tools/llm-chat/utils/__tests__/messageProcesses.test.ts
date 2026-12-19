@@ -102,6 +102,18 @@ const explanation = [
 ];
 
 describe("message process projection", () => {
+  it("keeps an external dispatch receipt visible in a collapsed turn", () => {
+    const nodes = loop();
+    nodes[2].metadata!.toolCall!.resultMetadata = {
+      externalAgentTask: { taskId: "task", linkId: "link", executor: "Codex" },
+    };
+    const presentation = project(nodes, [run(nodes)]);
+    expect(presentation.slots.find((slot) => slot.id === "t")).toMatchObject({
+      kind: "message",
+      message: nodes[2],
+    });
+  });
+
   it("uses text VCP calls as process steps and keeps a terminal request inside the process", () => {
     const nodes = loop();
     const requestText = `<<<[TOOL_REQUEST]>>>

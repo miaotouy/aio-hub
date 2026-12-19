@@ -92,6 +92,7 @@ import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { describeArbitration } from "@/services/decision-arbiter";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
+import ExternalAgentDispatchLink from "@/tools/external-agent-workbench/ExternalAgentDispatchLink.vue";
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
 import type { AsyncTaskMetadata } from "@/shared/runtime/async-task";
 import type { CollapseStrategy } from "../screenshot/screenshotTypes";
@@ -1103,6 +1104,12 @@ defineExpose({
         v-if="!continuous || !isCollapsed"
         :message="message"
         :screenshot-mode="props.screenshotMode"
+      />
+      <ExternalAgentDispatchLink
+        v-if="!props.screenshotMode"
+        :receipts="
+          toolCalls.map((call) => call.resultMetadata?.externalAgentTask)
+        "
       />
 
       <!-- 编辑模式 -->

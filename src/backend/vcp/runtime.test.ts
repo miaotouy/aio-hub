@@ -12,8 +12,10 @@ import { createSkillTools } from "../skills/management";
 import { BackendServices } from "../services";
 import { until } from "../tools/__tests__/fixture";
 import { vcpEndpointUrl } from "./runtime";
-import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
+import type { ToolDescriptor, ToolTaskSnapshot } from "../../shared/runtime/tools";
 import { AssetRuntime } from "../../background-runtime/assets/runtime";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
+import { generateVcpToolDefinitions } from "../../shared/tool-calling/vcp-definitions";
 class FixtureSocket {
   static sockets: FixtureSocket[] = [];
   static autoOpen = true;
@@ -1038,7 +1040,7 @@ it("preserves method bindings and applies the declared command only on the wire"
   ).toEqual(["SearchRAG"]);
 });
 
-it("imports repeated parameter descriptions and dispatches distinct methods sharing one remote command", async () => {
+it("keeps legacy text methods and bindings while delivering only declared native methods", async () => {
   await connect();
   const refreshing = services.call("vcpRuntime.refreshBridge", {});
   const request = await until<any>(
@@ -1071,11 +1073,27 @@ it("imports repeated parameter descriptions and dispatches distinct methods shar
                 commandIdentifier: "FindRanked",
                 command: "search",
                 description: "Ranked search",
+                shortDescription: "Search by relevance.",
+                example:
+                  "<<<[TOOL_REQUEST]>>>\nquery:「始」memory「末」\n<<<[END_TOOL_REQUEST]>>>",
+                parameters: {
+                  type: "object",
+                  required: ["query"],
+                  properties: {
+                    query: { type: "string", minLength: 1 },
+                    mode: { type: "string", enum: ["bm25", "semantic"] },
+                    filters: {
+                      type: "array",
+                      items: { type: "string", minLength: 1 },
+                    },
+                  },
+                },
               },
               {
                 commandIdentifier: "UniqueIdentifier",
                 command: "Unique",
                 description: "Existing method",
+                parameters: [],
               },
             ],
           },
@@ -1085,28 +1103,37 @@ it("imports repeated parameter descriptions and dispatches distinct methods shar
   });
   await refreshing;
   expect((await state()).distributed.bridgeStatus).toBe("ready");
-  const tools = (await services.call("tools.list", null)) as any[];
-  const methods = tools.find((tool) => tool.id === "vcp:Search").methods;
-  expect(methods.map((method: any) => method.name)).toEqual([
+  const tools = (await services.call("tools.list", null)) as ToolDescriptor[];
+  const methods = tools.find((tool) => tool.id === "vcp:Search")!.methods;
+  expect(methods.map((method) => method.name)).toEqual([
     "Find",
     "FindRanked",
     "Unique",
   ]);
-  const method = methods[0];
-  expect(method.parameters).toEqual([
-    {
-      name: "query",
-      type: "string",
-      required: true,
-      description: "Text query",
-    },
-    {
-      name: "limit",
-      type: "number",
-      required: false,
-      description: "Maximum results",
-    },
+  const definitions = [{ toolId: "vcp:Search", toolName: "Search", methods }];
+  const text = generateVcpToolDefinitions(definitions);
+  expect(text).toContain("Ranked query");
+  expect(text).toContain("<<<[TOOL_REQUEST]>>>");
+  const native = createNativeToolPlan("openai-chat-completions", definitions);
+  expect(native.methodSources?.map((source) => source.methodName)).toEqual([
+    "FindRanked",
+    "Unique",
   ]);
+  const [ranked, noArgs] = native.declarations.map((entry) => entry.function);
+  expect(ranked.description).toBe("Search by relevance.");
+  expect(ranked.parameters).toMatchObject({
+    required: ["query"],
+    properties: {
+      query: { minLength: 1 },
+      mode: { enum: ["bm25", "semantic"] },
+      filters: { items: { type: "string", minLength: 1 } },
+    },
+  });
+  expect(noArgs.parameters).toEqual({
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  });
   const task = (await services.call("tools.submit", {
     operationId: crypto.randomUUID(),
     toolId: "vcp:Search",

@@ -317,7 +317,7 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
   return {
     id: MEDIA_AGENT_TOOL_ID,
     name: "媒体生成",
-    description: "使用已为 Agent 绑定的渠道和模型生成媒体，完成后返回资产。",
+    description: "使用角色已绑定的渠道和模型。",
     settingsFields: [
       ...MEDIA_AGENT_KINDS.map((kind) => ({
         name: kind,
@@ -346,15 +346,14 @@ export function createMediaAgentTool(ports: MediaAgentPorts): ToolService {
 const selectionFields: ToolParameter[] = [
   {
     name: "kind",
-    type: "string",
+    type: MEDIA_AGENT_KINDS.map((kind) => `'${kind}'`).join(" | "),
     required: true,
-    description: `媒体类型：${MEDIA_AGENT_KINDS.join("、")}`,
   },
   {
     name: "model",
     type: "string",
     required: false,
-    description: "list_models 返回的完整模型标识，省略时使用该类型的默认模型。",
+    description: "填 list_models 的完整标识，省略用该类型默认模型",
   },
 ];
 const generationFields: ToolParameter[] = [
@@ -363,35 +362,33 @@ const generationFields: ToolParameter[] = [
     name: "prompt",
     type: "string",
     required: true,
-    description: "生成提示词，语音生成时填写待朗读的文字",
+    description: "语音填朗读原文",
   },
   {
     name: "inputs",
     type: "object",
     required: false,
     description:
-      '图片输入，例如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://self/setting/标准立绘"],"mask_asset_id":"遮罩ID"}，详见 get_model_parameters。',
+      '仅图片，如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://self/setting/标准立绘"],"mask_asset_id":"遮罩ID"}',
   },
   {
     name: "params",
     type: "object",
     required: false,
-    description:
-      '所选模型的生成参数，例如 {"size":"1024x1024","quality":"high"}。用 get_model_parameters 查询。',
+    description: '按 get_model_parameters 填，如 {"size":"1024x1024"}',
   },
   {
     name: "export_path",
     type: "string",
     required: false,
     description:
-      "生成后复制原文件到本机绝对路径。单份成品可指定带正确扩展名的文件名；多份成品使用目录（已有目录或以 /、\\ 结尾）。调用模型前检查文件权限，沿用文件工具的大小与覆盖策略。省略时仅入库；导出失败保留资产，可查询路径后补存。",
+      "默认仅入库。另存用本机绝对路径，多份用已有目录或以 /、\\ 结尾，单份也可指定扩展名匹配的文件。生成前检查权限，导出失败仍保留资产。",
   },
   {
     name: "allow_overwrite",
     type: "boolean",
     required: false,
-    description:
-      "导出是否允许覆盖已有文件，默认 false；文件工具保存的“总是覆盖”或“从不覆盖”策略优先。",
+    description: "仅导出，默认 false，文件覆盖策略优先",
   },
 ];
 const imageInputs: ToolParameter[] = [
@@ -526,7 +523,7 @@ function buildMethods(
       metadata: {
         name: "list_models",
         displayName: "查询可用模型",
-        description: "列出已绑定的可用媒体模型、所属渠道和各类型默认模型。",
+        description: "列出各类型的模型、渠道和默认项。",
         agentCallable: true,
         parameters: [],
         returnType: "object",
@@ -538,8 +535,7 @@ function buildMethods(
       metadata: {
         name: "get_model_parameters",
         displayName: "查询模型参数",
-        description:
-          "按媒体类型和模型查询 generate 的输入、参数、默认值与限制。",
+        description: "查询 generate 的输入、参数、默认值与限制。",
         agentCallable: true,
         parameters: selectionFields,
         returnType: "object",
@@ -588,7 +584,7 @@ function buildMethods(
         name: MEDIA_GENERATE,
         displayName: "生成媒体",
         description:
-          "生成图片、视频、语音或音乐，完成后返回资产。可用 list_models 选择模型。展示图片用回执中的 display，音视频用带 controls 的 audio 或 video 标签，src 填资产的 path。",
+          "返回媒体资产。展示图片用回执的 display；音视频用带 controls 的 audio/video 标签，src 填资产 path。",
         agentCallable: true,
         executionMode: "sync",
         parameters: generationFields,
@@ -745,7 +741,7 @@ function buildMethods(
         name: "get_task_status",
         displayName: "查询生成任务",
         description:
-          "按任务 ID 查询本角色在当前会话中发起的生成任务，返回状态、进度、成品资产 ID、文件路径和导出结果。省略 ID 可列出最近 20 个生成任务。",
+          "查当前会话本角色的进度、资产 ID、路径和导出结果。省略 ID 列最近 20 项。",
         agentCallable: true,
         parameters: [
           {

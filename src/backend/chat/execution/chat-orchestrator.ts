@@ -429,6 +429,7 @@ export async function runChatOrchestration(
               splitVcpResponses:
                 toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
               toolDelivery: delivery,
+              toolMethods: toolPlan?.methods,
               nativeTools: nativePlan && {
                 adapterId: nativePlan.adapterId,
                 declarations: nativePlan.declarations,

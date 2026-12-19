@@ -16,14 +16,35 @@ export interface FileTaskAuditPosition {
 }
 const settled = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
-const labels = new Map(
+export const fileAuditLabels = new Map(
   backendFileOperatorMethods.map((method) => [
     method.name,
     method.displayName ?? method.name,
   ])
 );
-labels.set("external_file_transfer", "原始文件外传");
-labels.set("render_preview", "预览聊天作品");
+fileAuditLabels.set("external_file_transfer", "原始文件外传");
+fileAuditLabels.set("render_preview", "预览聊天作品");
+// Pre-merge task snapshots and imported logs carry the original action names.
+const actionLabels = {
+  write_file: "安全写入文件",
+  append_file: "追加内容到文件",
+  copy_file: "复制文件/目录",
+  move_file: "移动/重命名文件/目录",
+  list_directory: "列出目录内容",
+  get_file_info: "获取文件元数据",
+  path_exists: "检查路径是否存在",
+};
+for (const [method, label] of Object.entries(actionLabels))
+  fileAuditLabels.set(method, label);
+const modeLabels = new Map([
+  ["copy", "复制"],
+  ["move", "移动或重命名"],
+  ["write", "写入"],
+  ["append", "追加"],
+  ["stat", "属性"],
+  ["list", "列目录"],
+  ["exists", "存在性"],
+]);
 const clean = (value: string, limit = 1024) =>
   value.replace(/[\x00-\x1f]/g, " ").slice(0, limit);
 
@@ -32,6 +53,8 @@ export function summarizeFileRequest(
   args: Readonly<ToolArguments>
 ): ToolArguments {
   const summary: ToolArguments = {};
+  if (typeof args.mode === "string" && modeLabels.has(args.mode))
+    summary["操作"] = modeLabels.get(args.mode)!;
   for (const [field, label] of [
     ["path", "路径"],
     ["sourcePath", "源路径"],
@@ -172,7 +195,7 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
   const success = task.status === "completed";
   return {
     timestamp: task.updatedAt,
-    method: labels.get(task.method) ?? "文件操作",
+    method: fileAuditLabels.get(task.method) ?? "文件操作",
     params: safeParams,
     result: {
       success,

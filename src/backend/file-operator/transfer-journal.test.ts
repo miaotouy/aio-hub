@@ -59,7 +59,7 @@ function store() {
 }
 async function paused(
   phase: string,
-  method = "move_file",
+  method = "move",
   noLinks = false,
   nested = false
 ) {
@@ -111,7 +111,9 @@ async function paused(
       return handle;
     };
     const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
-    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:destination,...(!["copy_file","move_file"].includes(${JSON.stringify(method)})?{path:destination}:{}),content:"replacement".repeat(stop==="partial-write"?60001:1),search:"original",replace:"replacement",allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
+    const action = ${JSON.stringify(method)};
+    const args = action === "create_directory" ? {path:destination} : action === "write" ? {mode:action,path:destination,content:"replacement".repeat(stop==="partial-write"?60001:1),allowOverwrite:true} : {mode:action,sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:destination,allowOverwrite:true};
+    await service.methods.find(m=>m.metadata.name===(args.sourcePath ? "transfer" : action)).invoke(args,{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
     throw Error("Missed crash point");
   `,
     "utf8"
@@ -186,14 +188,14 @@ it.each(["staging", "displacing", "publishing", "restoring", "restored"])(
     await next.close();
   }
 );
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "settles a committed %s without deleting its source on restart",
   async (method) => {
     const owner = await paused("committed", method);
     await owner.crash();
     const reports = await store().recover();
     expect(reports[0].error.code).toBe(
-      method === "move_file"
+      method === "move"
         ? "FILE_MOVE_SOURCE_RETAINED"
         : "FILE_TRANSFER_RECOVERED"
     );
@@ -420,13 +422,12 @@ it.each([
       await fs.rm(path.join(files, "source"), { recursive: true });
       await write(path.join(files, "source"), "new file");
     }
-    const method =
-      kind === "file" && phase === "committed" ? "copy_file" : "move_file";
+    const method = kind === "file" && phase === "committed" ? "copy" : "move";
     const owner = await paused(phase, method);
     await owner.crash();
     const report = (await store().recover())[0];
     expect(report.error.code).toBe(
-      phase === "committed" && method === "move_file"
+      phase === "committed" && method === "move"
         ? "FILE_MOVE_SOURCE_RETAINED"
         : "FILE_TRANSFER_RECOVERED"
     );
@@ -512,9 +513,10 @@ it("keeps a single-file target untouched when initial journal capture fails and 
   });
   const invoke = () =>
     tool.methods
-      .find((method) => method.metadata.name === "copy_file")!
+      .find((method) => method.metadata.name === "transfer")!
       .invoke(
         {
+          mode: "copy",
           sourcePath: path.join(files, "source"),
           targetPath: target(),
           allowOverwrite: true,
@@ -588,9 +590,10 @@ it("keeps a previous single file when a concurrent target occupies the publicati
   try {
     const failure = await Promise.resolve(
       tool.methods
-        .find((method) => method.metadata.name === "move_file")!
+        .find((method) => method.metadata.name === "transfer")!
         .invoke(
           {
+            mode: "move",
             sourcePath: path.join(files, "source"),
             targetPath: target(),
             allowOverwrite: true,
@@ -629,7 +632,7 @@ it.each(["publishing", "copied", "committed", "restoring"])(
   "recovers a linkless-volume transfer after Bun dies during %s",
   async (phase) => {
     // A restoring interruption needs a failed later publication, while recovery itself uses exclusive copies.
-    const owner = await paused(phase, "move_file", true);
+    const owner = await paused(phase, "move", true);
     await owner.crash();
     const noLinks = vi
       .spyOn(fs, "link")
@@ -657,7 +660,7 @@ it.each(["publishing", "copied", "committed", "restoring"])(
 );
 it("retains an unverified partial exclusive copy after a real owner dies while writing", async () => {
   await fs.writeFile(path.join(files, "source/a.txt"), Buffer.alloc(600001, 7));
-  const owner = await paused("copying", "move_file", true);
+  const owner = await paused("copying", "move", true);
   await owner.crash();
   vi.spyOn(fs, "link").mockRejectedValue(
     Object.assign(Error("Hardlinks unavailable"), { code: "EPERM" })
@@ -717,7 +720,7 @@ it("acknowledges a task's settled reports while leaving active journals and reta
 it.each(["accepted", "parents", "parents-ready", "staging", "publishing"])(
   "recovers newly created parents after a real Bun owner dies at %s",
   async (phase) => {
-    const owner = await paused(phase, "move_file", false, true);
+    const owner = await paused(phase, "move", false, true);
     await owner.crash();
     const recovery = store(),
       reports = await recovery.recover();
@@ -741,7 +744,7 @@ it.each(["accepted", "parents", "parents-ready", "staging", "publishing"])(
   }
 );
 it("preserves committed target parents and remaining source files after a real Bun crash", async () => {
-  const owner = await paused("committed", "move_file", false, true);
+  const owner = await paused("committed", "move", false, true);
   await owner.crash();
   const reports = await store().recover();
   expect(reports[0].error.code).toBe("FILE_MOVE_SOURCE_RETAINED");
@@ -753,7 +756,7 @@ it("preserves committed target parents and remaining source files after a real B
   );
 });
 it("preserves a parent created immediately before its missing checkpoint and reports its exact paths", async () => {
-  const owner = await paused("unrecorded-parent", "move_file", false, true);
+  const owner = await paused("unrecorded-parent", "move", false, true);
   await owner.crash();
   const reports = await store().recover();
   expect(reports[0].error).toMatchObject({
@@ -768,7 +771,7 @@ it("preserves a parent created immediately before its missing checkpoint and rep
   );
 });
 it("preserves external additions in a created parent while withdrawing its incomplete target", async () => {
-  const owner = await paused("publishing", "move_file", false, true);
+  const owner = await paused("publishing", "move", false, true);
   await owner.crash();
   await write(path.join(files, "new/external.txt"), "external contents");
   const reports = await store().recover();
@@ -782,7 +785,7 @@ it("preserves external additions in a created parent while withdrawing its incom
   );
 });
 it("leaves a replaced provisional parent and its displaced original tree untouched during startup", async () => {
-  const owner = await paused("parents-ready", "move_file", false, true);
+  const owner = await paused("parents-ready", "move", false, true);
   await owner.crash();
   await fs.rename(path.join(files, "new"), path.join(files, "displaced"));
   await write(path.join(files, "new/deep/external.txt"), "external contents");
@@ -795,7 +798,7 @@ it("leaves a replaced provisional parent and its displaced original tree untouch
 });
 
 // A second crash while pruning parents must resume from the surviving prefix without requiring the removed deepest parent.
-it.each(["move_file", "create_directory"])(
+it.each(["move", "create_directory"])(
   "resumes %s after a recovery process dies just after removing the deepest created parent",
   async (method) => {
     const owner = await paused(
@@ -840,7 +843,7 @@ it.each(["move_file", "create_directory"])(
 
 // A corrupted creation plan must never authorize deletion of an existing ancestor outside its planned chain.
 it("rejects a corrupted parent creation chain before touching any existing directory", async () => {
-  const owner = await paused("parents-ready", "move_file", false, true);
+  const owner = await paused("parents-ready", "move", false, true);
   await owner.crash();
   const db = new DatabaseSync(
     path.join(data, FILE_REPLACEMENT_ROOT, "journal.sqlite")
@@ -869,7 +872,7 @@ it.each(["partial-write", "published-edit"])(
   async (phase) => {
     await fs.rm(target(), { recursive: true });
     await fs.writeFile(target(), "original");
-    const owner = await paused(phase, "write_file");
+    const owner = await paused(phase, "write");
     await owner.crash();
     expect(await fs.readFile(target(), "utf8")).toBe(
       phase === "published-edit" ? "replacement" : "original"

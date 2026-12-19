@@ -93,7 +93,7 @@ VCP 服务器广播的消息分为六种类型，每种对应不同的 AI 运行
 
 #### 2.3.2. 桥接工具 (VCP -> AIO)
 
-Bun 的 `VcpBridge` 从已连接的分布式端点读取 `get_vcp_manifests` 清单，将每个插件注册成后台 `ToolService`，标识保持 `vcp:<plugin>`。方法参数支持显式 AIO 数组、JSON Schema 与描述文本解析；后台校验插件、命令与参数，并在执行前复检保存态桥接开关和禁用列表。桥接方法进入统一工具目录，可由普通工具入口和已授权 Agent 调用。
+Bun 的 `VcpBridge` 从已连接的分布式端点读取 `get_vcp_manifests` 清单，将每个插件注册成后台 `ToolService`，标识保持 `vcp:<plugin>`。原生方法参数读取显式 AIO 数组或对象 JSON Schema，旧版教程和示例用于文本投递；后台校验插件、命令与参数，并在执行前复检保存态桥接开关和禁用列表。桥接方法进入统一工具目录，可由普通工具入口和已授权 Agent 调用。
 
 桥接工具媒体优先引用已绑定本机连接的产物，其余内联媒体导入资产库。工具结果保留正文及附件引用，聊天预览、模型续答和历史回放复用附件管道。原生工具回填保留调用与回执配对，随后发送媒体。插件回包和文件归属见 [VCP 桥接工具附件存储](../../../docs/design/vcp-bridge-tool-attachments.md)。
 
@@ -323,7 +323,9 @@ VCP 记忆默认使用 User 通知。编辑时切换角色，或请求组装时�
 
 ### 桥接清单兼容与验证
 
-桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。`invocation.command` 只覆盖发送给插件的命令值，`invocation.injectCommand: false` 省略 `command`。例如 LightMemo 的 `MemoryAB` 绑定保持原名，实际发送 `memory_ab`。禁用检查同时覆盖方法名、原命令和映射后的命令。参数优先读取 `parameters` 数组或 JSON Schema；空数组明确表示无参，缺省时从说明提取并按名称保留首次定义。
+桥接方法沿用 `command`（缺省时使用 `commandIdentifier`）作为名称；同一远端命令有多种调用方式时，以各自的 `commandIdentifier` 区分。`invocation.command` 只覆盖发送给插件的命令值，`invocation.injectCommand: false` 省略 `command`。例如 LightMemo 的 `MemoryAB` 绑定保持原名，实际发送 `memory_ab`。禁用检查同时覆盖方法名、原命令和映射后的命令。
+
+模型原生声明读取 `parameters` 数组或带 `properties` 的对象 Schema。空数组和空 `properties` 均表示无参。对象 Schema 保留枚举、范围和嵌套约束，顶层参数须在 `properties` 中声明。缺少结构化声明的方法在管理页提示更新插件，仍可通过原绑定走 VCP 文本路径。原生用途说明依次取用户覆盖、`shortDescription`、显示名及方法标识。原 `description` 与 `example` 继续用于 VCP 文本投递和管理页。
 
 `VCPToolBridge` 的清单响应在 `data.features` 声明 `functionCall` 时，AIO 通过同一条分布式连接发送 `execute_vcp_tool`，请求数据为 `{ requestId, call: { name: 插件名, arguments: 业务参数和命令映射 } }`。VCP 复用 HumanTool 的单次 JSON 解析器，工具审批、异步进度和结果沿用原桥。旧桥或参数本身包含 `tool_name` 时使用 `{ requestId, toolName, toolArgs }`，避免将业务字段解析为路由。两种格式都在发送前确定，每次调用只发送一次。日记召回继续通过 `VCPContextBridge.ResolveContext`。
 

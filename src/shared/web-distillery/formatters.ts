@@ -25,55 +25,14 @@ export function formatFetchResult(
   }: { findText?: string; startOffset?: number } = {}
 ): string {
   if (!result) return "错误: 无效的提取结果。";
-  const lines: string[] = [];
-
-  lines.push("## 网页提取结果");
-  lines.push("");
-  lines.push(`- **URL**: ${result.url || "未知"}`);
-  lines.push(`- **标题**: ${result.title || "无标题"}`);
-  lines.push(`- **提取模式**: ${result.mode}`);
-  lines.push(`- **内容长度**: ${result.contentLength ?? 0} 字符`);
-  if (result.quality !== null)
-    lines.push(`- **质量评分**: ${Number(result.quality.toFixed(2))}`);
-  lines.push(`- **获取时间**: ${result.fetchedAt || new Date().toISOString()}`);
-
-  if (result.metadata) {
-    if (result.metadata.author)
-      lines.push(`- **作者**: ${result.metadata.author}`);
-    if (result.metadata.publishDate)
-      lines.push(`- **发布日期**: ${result.metadata.publishDate}`);
-    if (result.metadata.language)
-      lines.push(`- **语言**: ${result.metadata.language}`);
-  }
-
-  if (result.warnings && result.warnings.length > 0) {
-    lines.push("");
-    lines.push("### ⚠️ 警告");
-    result.warnings.forEach((w) => lines.push(`- ${w}`));
-  }
-
-  // 检查是否是 ExtractResult (Smart Mode)
-  const extractResult = result as ExtractResult;
-  if (extractResult.discoveredApis && extractResult.discoveredApis.length > 0) {
-    lines.push("");
-    lines.push("### 🔌 发现的 API");
-    lines.push("| 方法 | URL | 内容类型 | 时间 |");
-    lines.push("|------|-----|----------|------|");
-    extractResult.discoveredApis.slice(0, 10).forEach((api) => {
-      lines.push(
-        `| ${api.method} | ${api.url} | ${api.contentType} | ${api.timestamp} |`
-      );
-    });
-    if (extractResult.discoveredApis.length > 10) {
-      lines.push(
-        `*... 还有 ${extractResult.discoveredApis.length - 10} 个 API 未列出*`
-      );
-    }
-  }
-
-  lines.push("");
-  lines.push("---");
-  lines.push("");
+  const lines = [
+    [result.title, result.metadata?.author, result.metadata?.publishDate]
+      .filter(Boolean)
+      .join(" · "),
+    result.url,
+    ...(result.warnings ?? []).map((warning) => `注意：${warning}`),
+    "",
+  ];
 
   if (result.content.trim()) {
     const text = result.content;
@@ -85,14 +44,14 @@ export function formatFetchResult(
     else if (match >= text.length) lines.push("已到正文末尾。");
     else {
       const start = findText ? Math.max(startOffset, match - 300) : startOffset;
-      const end = Math.min(text.length, start + 12000);
+      let end = Math.min(text.length, start + 12000);
+      // Keep the next offset on a character boundary for pages containing emoji.
+      if (end < text.length && /[\udc00-\udfff]/.test(text[end])) end--;
       if (start || end < text.length)
         lines.push(`正文范围 [${start}, ${end}) / ${text.length} 字符。`);
       lines.push(text.slice(start, end));
       if (end < text.length)
-        lines.push(
-          `继续阅读可设置 startOffset=${end}，或用 findText 定位原文。`
-        );
+        lines.push(`续读 startOffset=${end}，或用 findText 定位。`);
     }
   } else {
     lines.push("*未提取到正文内容。*");
@@ -103,17 +62,23 @@ export function formatFetchResult(
 
 /** 搜索来源与给模型阅读的摘要保持对应。 */
 export function formatSearchResults(
-  results: import("../../llm-apis/adapters/deepseek/tool-protocol").WebSearchItem[]
+  results: import("../../llm-apis/adapters/deepseek/tool-protocol").WebSearchItem[],
+  needContent = false
 ): string {
   if (!results.length) return "搜索完成，未找到匹配网页。";
-  return results
-    .map((item, index) =>
-      [
-        `## ${index + 1}. ${item.title || item.url}`,
-        `来源：${item.url}`,
-        ...(item.date ? [`发布日期：${item.date}`] : []),
-        item.content || item.summary || item.snippet,
-      ].join("\n\n")
-    )
-    .join("\n\n---\n\n");
+  const entries = results.map((item, index) => {
+    const source = [item.title, item.siteName, item.date]
+      .filter(Boolean)
+      .join(" · ");
+    const summary = item.summary.trim() || item.snippet.trim() || item.content;
+    const body = needContent && item.content.trim() ? item.content : summary;
+    return [
+      `[${index + 1}] ${source}`,
+      item.url,
+      !needContent && body.length > 600
+        ? body.slice(0, 600).replace(/[\ud800-\udbff]$/, "") + "…"
+        : body,
+    ].join("\n");
+  });
+  return entries.join("\n\n");
 }

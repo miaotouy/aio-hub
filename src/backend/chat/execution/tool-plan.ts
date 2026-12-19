@@ -19,6 +19,7 @@ import {
 export interface ChatToolPlan {
   delivery: ChatToolDelivery;
   isVcpTextChannel: boolean;
+  methods: ToolDefinitionInput[];
   native?: NativeToolPlan;
   compaction?: boolean;
 }
@@ -50,6 +51,7 @@ export function resolveChatToolPlan({
   ): ChatToolPlan => ({
     delivery: { transport, reason, ...detail },
     isVcpTextChannel,
+    methods: [],
   });
   const blocked = (conflict: string) => plan("disabled", { conflict });
   const observeHostedCalls = (result: ChatToolPlan): ChatToolPlan => {
@@ -129,9 +131,10 @@ export function resolveChatToolPlan({
     warning?: string
   ): ChatToolPlan => {
     const result = plan(transport, warning ? { warning } : undefined);
+    result.methods = definitions ?? discover();
     result.compaction =
       transport === "local_text" && compression?.enabled === true;
-    result.delivery.textToolCount = (definitions ?? discover()).reduce(
+    result.delivery.textToolCount = result.methods.reduce(
       (count, tool) => count + tool.methods.length,
       0
     );
@@ -185,8 +188,9 @@ export function resolveChatToolPlan({
     );
 
   const compaction = compression?.enabled === true;
+  const methods = definitions ?? discover();
   const native = createNativeToolPlan(adapterId, [
-    ...(definitions ?? discover()),
+    ...methods,
     ...(compaction ? [COMPACTION_TOOL] : []),
   ]);
   if (isVcpTextChannel && !native.declarations.length)
@@ -195,6 +199,7 @@ export function resolveChatToolPlan({
     );
   return {
     isVcpTextChannel,
+    methods,
     delivery: {
       transport: isVcpTextChannel ? "vcp_mixed" : "local_native",
       reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,

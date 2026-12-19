@@ -20,7 +20,7 @@ import { isToolId } from "../../shared/runtime/tool-id";
 import {
   bridgeMethodName,
   isBridgeCommandDisabled,
-  parseVcpParameters,
+  readBridgeParameters,
   vcpSettingsFields,
   normalizeVcpResult,
 } from "../../shared/vcp/bridge";
@@ -232,12 +232,15 @@ export class VcpBridge {
           ["__proto__", "constructor", "prototype", "then"].includes(name) ||
           (cmd.displayName !== undefined &&
             typeof cmd.displayName !== "string") ||
+          (cmd.shortDescription !== undefined &&
+            (typeof cmd.shortDescription !== "string" ||
+              cmd.shortDescription.length > 131072)) ||
           (cmd.example !== undefined && typeof cmd.example !== "string") ||
           typeof cmd.description !== "string" ||
           cmd.description.length > 131072
         )
           throw failed("VCP 命令清单格式无效");
-        const parameters = parseVcpParameters(cmd);
+        const parameters = readBridgeParameters(cmd)?.parameters ?? [];
         const names = new Set<string>();
         if (parameters.length > 256) throw failed("VCP 命令参数过多");
         for (const parameter of parameters) {
@@ -358,7 +361,8 @@ export class VcpBridge {
                   command
                 );
               if (disabled(config)) return [];
-              const parameters = parseVcpParameters(c);
+              const declared = readBridgeParameters(c);
+              const parameters = declared?.parameters ?? [];
               return {
                 timeoutPolicy: "domain" as const,
                 metadata: {
@@ -366,6 +370,14 @@ export class VcpBridge {
                   displayName: c.displayName || command,
                   description: c.description,
                   parameters,
+                  bridgeNative: declared
+                    ? {
+                        ...(c.shortDescription
+                          ? { description: c.shortDescription }
+                          : {}),
+                        ...(declared.schema ? { schema: declared.schema } : {}),
+                      }
+                    : null,
                   returnType: "Promise<any>",
                   // 旧版上下文桥的清单缺少 agentCallable，仍按内部服务处理。
                   agentCallable:

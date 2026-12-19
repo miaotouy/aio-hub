@@ -8,6 +8,7 @@ import {
 import { migrateDistilleryAgentConfig } from "../../shared/web-distillery/agent-migration";
 import { BackendDistilleryExecution } from "./execution";
 import { createDistilleryTool } from "./tool";
+import type { WebSearchItem } from "../../llm-apis/adapters/deepseek/tool-protocol";
 import { createDefaultWebDistilleryConfig } from "../../shared/web-distillery/settings";
 import { DistilleryError } from "../../shared/web-distillery/errors";
 import { BackendToolRegistry } from "../tools/registry";
@@ -128,7 +129,7 @@ function fixture() {
     ),
     searchDeepSeek: vi.fn(
       async (_request: unknown, _signal: AbortSignal, _config?: unknown) => ({
-        results: [],
+        results: [] as WebSearchItem[],
       })
     ),
   };
@@ -152,6 +153,48 @@ function fixture() {
     readConfig,
   };
 }
+it("pairs search summaries with their sources and includes page content only on request", async () => {
+  const f = fixture();
+  const item = {
+    title: "Example",
+    siteName: "Source",
+    date: "2026-12-01",
+    url: result.url,
+    summary: "Key facts",
+    snippet: "Short snippet",
+    content: "Entire article",
+    siteIcon: null,
+    rerankScore: null,
+    authority: 1,
+  };
+  f.cloud.searchDeepSeek.mockResolvedValue({
+    results: [
+      item,
+      { ...item, url: "https://second.test/", summary: "", content: "" },
+    ],
+  });
+  const r = await runtime(f);
+  const search = async (needContent: boolean) => {
+    const receipt = await r.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "web-distillery",
+      method: "searchWeb",
+      args: { query: "example", needContent },
+    });
+    return (await r.client.waitForTask(receipt.id)).result;
+  };
+  try {
+    const summary = await search(false);
+    expect(summary).toMatch(
+      /Source.*2026-12-01[\s\S]*example.test[\s\S]*Key facts[\s\S]*second.test[\s\S]*Short snippet/
+    );
+    expect(summary).not.toContain(item.content);
+    expect(await search(true)).toContain(item.content);
+  } finally {
+    await r.close();
+  }
+});
+
 it("uses one saved preference, recipe catalog and bound identity through HTTP sniffing and browser fallback", async () => {
   const f = fixture();
   f.config.network.maxAutoScrolls = 4;

@@ -297,6 +297,7 @@ export async function executeSingleNode(
     isVcpTextChannel: params.splitVcpResponses,
     toolFollowup: params.toolFollowup,
     toolDelivery: params.toolDelivery,
+    toolMethods: params.toolMethods,
     nativeToolTurn: params.nativeTools && {
       target: {
         adapterId: params.nativeTools.adapterId,
@@ -908,6 +909,8 @@ export async function executeSingleNode(
           presetConditionSkips: pipelineContext.sharedData.get(
             "presetConditionSkips"
           ),
+          presetToolWarnings:
+            pipelineContext.sharedData.get("presetToolWarnings"),
           epoch: snapshotEpoch,
           assistantNodeIds: () => [
             ...new Set([

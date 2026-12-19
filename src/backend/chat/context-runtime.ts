@@ -273,6 +273,7 @@ export class ChatContextRuntime {
         capabilities: model.capabilities ?? {},
         isVcpTextChannel: toolPlan.isVcpTextChannel,
         toolDelivery: toolPlan.delivery,
+        toolMethods: toolPlan.methods,
         nativeToolTurn: toolPlan.native && {
           target: { profileId, modelId, adapterId: toolPlan.native.adapterId },
         },

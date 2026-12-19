@@ -7,54 +7,53 @@ export const distilleryToolMethods = [
     displayName: "提取网页正文",
     agentCallable: true,
     description:
-      "统一网页提取入口。可选本地 HTTP、浏览器、Jina 或 DeepSeek；未指定时继承偏好设置。DeepSeek 仅输出 Markdown，云端引擎按服务商规则计费。",
+      "引擎、格式和清理默认沿用偏好。云端按服务商计费，DeepSeek 仅输出 Markdown。",
     parameters: [
       {
         name: "url",
         type: "string",
-        description: "完整的 HTTP/HTTPS 网页地址",
+        description: "完整 HTTP(S) 地址",
         required: true,
       },
       {
         name: "engine",
         type: "'fast' | 'smart' | 'jina' | 'deepseek'",
-        description: "从智能体授权的引擎中选择，默认使用偏好设置",
+        description: "限授权引擎，fast 为本地 HTTP，smart 为浏览器",
         required: false,
       },
       {
         name: "findText",
         type: "string",
-        description: "从正文中定位章节名或原文短语，返回附近的原文。长文建议指定。",
+        description: "定位标题或原文短语，返回附近正文",
         required: false,
       },
       {
         name: "startOffset",
         type: "number",
-        description: "从该字符位置开始阅读或查找。用于继续上一段或跳过目录中的同名标题。",
+        description: "续读或查找的字符偏移，从 0 开始",
         required: false,
       },
       {
         name: "waitFor",
         type: "string",
-        description: "浏览器引擎等待该 CSS 选择器出现后再提取",
+        description: "浏览器等待的 CSS 选择器",
         required: false,
       },
       {
         name: "format",
         type: "'markdown' | 'text' | 'html' | 'json'",
-        description: "输出格式，默认使用引擎兼容的偏好格式",
         required: false,
       },
       {
         name: "cleanMode",
         type: "boolean",
-        description: "去除 Markdown 链接，未提供时继承偏好设置",
+        description: "去除 Markdown 链接",
         required: false,
       },
       {
         name: "allowBrowserFallback",
         type: "boolean",
-        description: "快速模式遇到动态页面时允许本地浏览器回退，默认开启",
+        description: "fast 遇动态页回退到本地浏览器，默认开",
         required: false,
       },
     ],
@@ -65,18 +64,18 @@ export const distilleryToolMethods = [
     displayName: "搜索网页",
     agentCallable: true,
     description:
-      "使用 DeepSeek 搜索网页，返回带来源的摘要。支持 site:、-site:、lang:、after:、before: 和精确短语。搜索按调用次数计费。",
+      "DeepSeek 按次计费，返回带来源的摘要。支持 site:、-site:、lang:、after:、before: 和精确短语。",
     parameters: [
       {
         name: "query",
         type: "string",
-        description: "搜索词，1～128 个 Unicode 字符",
+        description: "1–128 个 Unicode 字符",
         required: true,
       },
       {
         name: "count",
         type: "number",
-        description: "结果条数，1～50，默认 10",
+        description: "1–50，默认 10",
         required: false,
       },
       {
@@ -88,13 +87,13 @@ export const distilleryToolMethods = [
       {
         name: "originalQuestion",
         type: "string",
-        description: "触发搜索的原始问题，最多 128 个字符",
+        description: "最多 128 字符",
         required: false,
       },
       {
         name: "localization",
         type: "string",
-        description: "用于结果本地化的 IP 地址，可选",
+        description: "本地化用的 IP 地址",
         required: false,
       },
     ],

@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   createNativeToolDeclaration,
+  isNativeToolMethod,
   nativeFunctionName,
   type NativeToolMethodSource,
 } from "../../../shared/tool-calling/native-declarations";
@@ -55,6 +56,7 @@ export function createNativeToolPlan(
   const methodSources: NativeToolMethodSource[] = [];
   for (const tool of definitions) {
     for (const method of tool.methods) {
+      if (!isNativeToolMethod(method)) continue;
       const name = functionName(tool.toolId, method.name);
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
       targets.set(name, { toolId: tool.toolId, label, method });

@@ -51,7 +51,11 @@ export class AioFileOperatorRegistry implements ToolRegistry {
     const { getConfig } = await import("./actions");
     const { checkSecurityPolicy } = await import("./utils/security");
     const config = await getConfig();
-    return await checkSecurityPolicy(methodName, args, config);
+    return await checkSecurityPolicy(
+      methodName === "transfer" ? `${args.mode}_file` : methodName,
+      args,
+      config
+    );
   }
 
   // ==================== Agent Callable Methods ====================
@@ -78,34 +82,32 @@ export class AioFileOperatorRegistry implements ToolRegistry {
     );
   }
 
-  public async write_file(
+  public async write(
     args: {
+      mode: "write" | "append";
       path: string;
       content: string;
       allowOverwrite?: unknown;
     },
     context?: ToolContext
   ) {
+    if (args.mode === "append" && args.allowOverwrite === undefined)
+      return presentFileOperationResult(
+        await actions.appendFile(
+          args.path,
+          args.content,
+          context?.signal,
+          context?.securityApprovalGranted
+        )
+      );
+    if (args.mode !== "write")
+      throw new Error("请选择 write 或 append，追加时省略 allowOverwrite");
     const allowOverwrite = parseAgentBoolean(args.allowOverwrite);
     return presentFileOperationResult(
       await actions.writeFile(
         args.path,
         args.content,
         allowOverwrite,
-        context?.signal,
-        context?.securityApprovalGranted
-      )
-    );
-  }
-
-  public async append_file(
-    args: { path: string; content: string },
-    context?: ToolContext
-  ) {
-    return presentFileOperationResult(
-      await actions.appendFile(
-        args.path,
-        args.content,
         context?.signal,
         context?.securityApprovalGranted
       )
@@ -122,8 +124,18 @@ export class AioFileOperatorRegistry implements ToolRegistry {
     );
   }
 
-  public async list_directory(args: { path: string }) {
-    return presentFileOperationResult(await actions.listDirectory(args.path));
+  public async inspect(args: {
+    path: string;
+    mode?: "exists" | "stat" | "list";
+  }) {
+    const view = args.mode ?? "stat";
+    if (view === "exists")
+      return presentFileOperationResult(await actions.pathExists(args.path));
+    if (view === "list")
+      return presentFileOperationResult(await actions.listDirectory(args.path));
+    if (view === "stat")
+      return presentFileOperationResult(await actions.getFileInfo(args.path));
+    throw new Error("请选择 stat、exists 或 list");
   }
 
   public async apply_diff(
@@ -157,21 +169,21 @@ export class AioFileOperatorRegistry implements ToolRegistry {
     );
   }
 
-  public async path_exists(args: { path: string }) {
-    return presentFileOperationResult(await actions.pathExists(args.path));
-  }
-
-  public async copy_file(
+  public async transfer(
     args: {
+      mode: "copy" | "move";
       sourcePath: string;
       targetPath: string;
       allowOverwrite?: unknown;
     },
     context?: ToolContext
   ) {
+    if (args.mode !== "copy" && args.mode !== "move")
+      throw new Error("请选择 copy 或 move");
+    const transfer = args.mode === "copy" ? actions.copyFile : actions.moveFile;
     const allowOverwrite = parseAgentBoolean(args.allowOverwrite);
     return presentFileOperationResult(
-      await actions.copyFile(
+      await transfer(
         args.sourcePath,
         args.targetPath,
         allowOverwrite,
@@ -179,30 +191,6 @@ export class AioFileOperatorRegistry implements ToolRegistry {
         context?.securityApprovalGranted
       )
     );
-  }
-
-  public async move_file(
-    args: {
-      sourcePath: string;
-      targetPath: string;
-      allowOverwrite?: unknown;
-    },
-    context?: ToolContext
-  ) {
-    const allowOverwrite = parseAgentBoolean(args.allowOverwrite);
-    return presentFileOperationResult(
-      await actions.moveFile(
-        args.sourcePath,
-        args.targetPath,
-        allowOverwrite,
-        context?.signal,
-        context?.securityApprovalGranted
-      )
-    );
-  }
-
-  public async get_file_info(args: { path: string }) {
-    return presentFileOperationResult(await actions.getFileInfo(args.path));
   }
 
   public async search_files(args: {

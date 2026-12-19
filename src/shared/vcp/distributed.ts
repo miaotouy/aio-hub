@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ToolArguments, ToolParameter } from "../runtime/tools";
+
 export type { VcpDistributedConfig } from "./settings";
 
 export interface VcpNodeMetadata {
@@ -114,7 +116,8 @@ export interface VcpBridgeCommand {
   commandIdentifier?: string; // 清单中的唯一方法标识；多个方法可共用一个 command
   displayName?: string; // 显示名称
   description: string; // 命令描述
-  parameters?: any; // 参数数组或 JSON Schema
+  shortDescription?: string; // 结构化调用的用途与关键限制
+  parameters?: ToolParameter[] | ToolArguments;
   /** 仅影响实际分发，保留原方法名和已保存的绑定。 */
   invocation?:
     | { command: string; injectCommand?: true }

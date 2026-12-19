@@ -64,6 +64,7 @@ export interface SingleNodeExecuteParams {
     attempt: import("./tool-reply-recovery").ReplyAttempt
   ) => void;
   toolDelivery?: import("../../../shared/chat/tool-delivery").ChatToolDelivery;
+  toolMethods?: import("./tool-plan").ChatToolPlan["methods"];
   nativeTools?: {
     methodSources?: import("../../../shared/tool-calling/native-declarations").NativeToolMethodSource[];
     adapterId: NonNullable<

@@ -22,6 +22,7 @@ import {
 } from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
+import { createToolRequestExecutor } from "../tool-calling/request-executor";
 import { PowerShellSession } from "../../background-runtime/host/powershell-session";
 
 let root: string;
@@ -88,6 +89,43 @@ const command = (executable: string, args: string[], cwd = root) => ({
   toolId: "process",
   method: "run",
   args: { executable, args, cwd },
+});
+
+it("keeps both ends of failed command output in chat and the entire capture in history", async () => {
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    approveAll: true,
+    toolToggles: { process: true },
+  };
+  const agent = fixture.saveAgent({ toolCallConfig: config });
+  const stderr = "first error\n" + "detail ".repeat(3000) + "\nfinal cause";
+  run.mockResolvedValueOnce({
+    exitCode: 2,
+    stdout: Buffer.from("working"),
+    stderr: Buffer.from(stderr),
+  });
+  const [reply] = await createToolRequestExecutor(fixture.client)(
+    [
+      {
+        toolId: "process",
+        toolName: "process",
+        methodName: "run",
+        requestId: crypto.randomUUID(),
+        rawBlock: "",
+        args: { executable: await fs.realpath(process.execPath), cwd: root },
+      },
+    ],
+    { agent: { id: agent.id }, config, signal: AbortSignal.timeout(5000) }
+  );
+  const output = JSON.parse(reply.result);
+  expect(output).toMatchObject({ exitCode: 2, stdout: "working" });
+  expect(output.stderr).toMatch(/^first error[\s\S]*final cause$/);
+  expect(output.stderr.length).toBeLessThan(stderr.length);
+  const { snapshot } = await fixture.client.read(
+    String(reply.metadata?.taskId)
+  );
+  expect(snapshot.result).toMatchObject({ exitCode: 2, stderr });
 });
 
 it.each(["confirm", "rules"] as const)(

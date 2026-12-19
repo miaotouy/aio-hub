@@ -18,7 +18,7 @@ async function read(name: string) {
   return fs.readFile(file(name), "utf8");
 }
 async function invoke(
-  method = "move_file",
+  method = "move",
   allowOverwrite = true,
   signal = new AbortController().signal
 ) {
@@ -27,9 +27,10 @@ async function invoke(
   });
   try {
     return await tool.methods
-      .find((item) => item.metadata.name === method)!
+      .find((item) => item.metadata.name === "transfer")!
       .invoke(
         {
+          mode: method,
           sourcePath: file("source"),
           targetPath: file("target"),
           allowOverwrite,
@@ -68,7 +69,7 @@ afterEach(async () => {
 
 // Public contracts: replace the complete target, preserve the move source until commit,
 // and leave both old and concurrent data recoverable after a failed publication.
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "%s replaces an existing directory rather than merging obsolete descendants",
   async (method) => {
     await write("source/nested/new.txt", "new contents");
@@ -79,11 +80,11 @@ it.each(["copy_file", "move_file"])(
     expect(await fs.readdir(file("target"))).toEqual(["nested"]);
     expect(await fs.readdir(file("target/nested"))).toEqual(["new.txt"]);
     expect((await fs.readdir(root)).sort()).toEqual(
-      method === "move_file" ? ["target"] : ["source", "target"]
+      method === "move" ? ["target"] : ["source", "target"]
     );
   }
 );
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "%s rejects hardlink aliases before replacing either entry",
   async (method) => {
     await write("source", "keep original body");
@@ -135,20 +136,20 @@ it("checks a planned directory descendant rule before replacing an existing file
 it("applies saved overwrite policy and every old descendant's access rule before displacing a target", async () => {
   await write("source/new.txt", "new");
   await write("target/private/old.txt", "old");
-  await expect(invoke("copy_file", false)).rejects.toMatchObject({
+  await expect(invoke("copy", false)).rejects.toMatchObject({
     code: "FILE_EXISTS",
   });
   policy.overwritePolicy = "never";
-  await expect(invoke("move_file", true)).rejects.toMatchObject({
+  await expect(invoke("move", true)).rejects.toMatchObject({
     code: "FILE_EXISTS",
   });
   policy.overwritePolicy = "always";
   policy.blackListRules = [{ path: file("target/private"), type: "block" }];
-  await expect(invoke("move_file", false)).rejects.toThrow("死区");
+  await expect(invoke("move", false)).rejects.toThrow("死区");
   expect(await read("target/private/old.txt")).toBe("old");
   expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
   policy.blackListRules = [];
-  await invoke("copy_file", false);
+  await invoke("copy", false);
   expect(await read("target/new.txt")).toBe("new");
 });
 it("detects edits to old descendants after preflight and leaves the complete original target in place", async () => {
@@ -189,9 +190,9 @@ it("finishes compensating a cancelled replacement independently of the cancelled
     await rename(from, to);
     if (String(from) === file("target")) controller.abort();
   });
-  await expect(
-    invoke("move_file", true, controller.signal)
-  ).rejects.toMatchObject({ name: "AbortError" });
+  await expect(invoke("move", true, controller.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
   expect(await read("target/old.txt")).toBe("old");
   expect(await read("source/new.txt")).toBe("new");
   expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
@@ -287,7 +288,7 @@ it("restores edits made to the old tree during displacement, including directory
   expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
 });
 
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "%s replaces an ordinary file and releases its temporary protection",
   async (method) => {
     await write("source", "new file");
@@ -295,7 +296,7 @@ it.each(["copy_file", "move_file"])(
     await invoke(method);
     expect(await read("target")).toBe("new file");
     expect((await fs.readdir(root)).sort()).toEqual(
-      method === "copy_file" ? ["source", "target"] : ["target"]
+      method === "copy" ? ["source", "target"] : ["target"]
     );
   }
 );

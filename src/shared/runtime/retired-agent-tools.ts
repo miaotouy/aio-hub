@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChatAgent } from "../agents/types";
+import { mergedFileMethods } from "../file-operator/migration";
 import {
   LEGACY_MEDIA_AGENT_TOOL_ID,
   LEGACY_GENERATION_METHODS,
@@ -40,6 +41,57 @@ export function pruneRetiredAgentBindings(agent: ChatAgent): string[] {
   const config = agent.toolCallConfig;
   const removed: string[] = [];
   if (config) {
+    for (const [name, previous] of Object.entries(mergedFileMethods)) {
+      const key = `aio-file-operator_${name}`;
+      const oldKeys = previous.map((method) => `aio-file-operator_${method}`);
+      let changed = false;
+      let review = false;
+      // File methods default to enabled; per-method automatic approval defaults to off.
+      for (const [flags, fallback] of [
+        [config.methodToggles, true],
+        [config.autoApproveMethods, false],
+      ] as const) {
+        if (!flags || !oldKeys.some((old) => old in flags)) continue;
+        const values = oldKeys.map((old) => flags[old] ?? fallback);
+        flags[key] ??= values.every(Boolean);
+        review ||= values.some(Boolean) && !values.every(Boolean);
+        for (const old of oldKeys) delete flags[old];
+        changed = true;
+      }
+      const overrides = config.overrides;
+      if (overrides) {
+        const notes: string[] = [];
+        for (const method of previous) {
+          const old = `aio-file-operator:${method}`;
+          const override = overrides[old];
+          if (!override) continue;
+          const text = [
+            override.displayName,
+            override.description,
+            override.example,
+          ]
+            .filter(Boolean)
+            .join("\n");
+          if (text) notes.push(`${method}：${text}`);
+          delete overrides[old];
+          changed = true;
+        }
+        // Old examples have a different signature; keep them available for editing only.
+        if (notes.length) {
+          overrides[`aio-file-operator:${name}`] ??= {
+            enabled: false,
+            description: notes.join("\n"),
+          };
+          review = true;
+        }
+      }
+      if (changed)
+        removed.push(
+          review
+            ? `文件方法已合并，请检查 ${name} 的权限与自定义说明`
+            : `已合并文件方法 ${name} 的设置`
+        );
+    }
     const key = `${MEDIA_AGENT_TOOL_ID}_${MEDIA_GENERATE}`;
     const oldKeys = LEGACY_GENERATION_METHODS.map(
       (method) => `${MEDIA_AGENT_TOOL_ID}_${method}`

@@ -38,6 +38,7 @@ export interface SnapshotRecorderContext {
   transformations?: Promise<SnapshotTransformation[]>;
   toolDelivery?: ChatRequestAttemptSnapshot["toolDelivery"];
   presetConditionSkips?: ChatRequestAttemptSnapshot["presetConditionSkips"];
+  presetToolWarnings?: ChatRequestAttemptSnapshot["presetToolWarnings"];
   assistantNodeIds: () => string[];
   epoch: SnapshotEpoch;
 }
@@ -174,6 +175,14 @@ export function createPortableSnapshotRecorder(
                 typeof skip.name === "string"
                   ? limitUtf8(redactSnapshotText(skip.name), 160)
                   : undefined,
+            })),
+            presetToolWarnings: context.presetToolWarnings?.map((warning) => ({
+              ...warning,
+              id: limitUtf8(redactSnapshotText(warning.id), 200),
+              name: warning.name
+                ? limitUtf8(redactSnapshotText(warning.name), 160)
+                : undefined,
+              reference: limitUtf8(redactSnapshotText(warning.reference), 256),
             })),
           }));
           // Install a rejection handler immediately; networking may stay pending for a long time.

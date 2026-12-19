@@ -51,7 +51,7 @@ function service(journal?: FileReplacementJournals) {
   return tool;
 }
 async function invoke(
-  method = "copy_file",
+  method = "copy",
   signal = new AbortController().signal,
   journal?: FileReplacementJournals,
   destination = target(),
@@ -59,8 +59,8 @@ async function invoke(
 ) {
   const tool = service(journal);
   return tool.methods
-    .find((entry) => entry.metadata.name === method)!
-    .invoke({ sourcePath: input, targetPath: destination }, {
+    .find((entry) => entry.metadata.name === "transfer")!
+    .invoke({ mode: method, sourcePath: input, targetPath: destination }, {
       taskId: crypto.randomUUID(),
       signal,
       settings: {},
@@ -71,17 +71,17 @@ async function invoke(
     } satisfies ToolCallContext);
 }
 // Copy/move keep newly created target parents only after publishing the accepted target.
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "keeps required new parent directories after successful %s",
   async (method) => {
     await invoke(method);
     expect(await fs.readFile(target(), "utf8")).toBe("source contents");
     expect(await fs.readdir(workspace)).toEqual(
-      method === "copy_file" ? ["new", "source"] : ["new"]
+      method === "copy" ? ["new", "source"] : ["new"]
     );
   }
 );
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "removes newly created empty parents after failed %s without touching preexisting directories",
   async (method) => {
     const mkdir = fs.mkdir.bind(fs);
@@ -137,7 +137,7 @@ it("cleans recorded parents after cancellation while preserving the source", asy
         controller.abort(Error("Cancelled during mkdir"));
     }
   );
-  await expect(invoke("move_file", controller.signal)).rejects.toThrow(
+  await expect(invoke("move", controller.signal)).rejects.toThrow(
     "Cancelled during mkdir"
   );
   expect(await fs.readdir(workspace)).toEqual(["source"]);
@@ -208,12 +208,12 @@ it("reserves a provisional parent tree against competing sibling transfers", asy
   });
   const otherSource = path.join(workspace, "other-source");
   await fs.writeFile(otherSource, "independent source");
-  const first = invoke("copy_file", undefined, journal);
+  const first = invoke("copy", undefined, journal);
   try {
     await entered;
     await expect(
       invoke(
-        "copy_file",
+        "copy",
         undefined,
         journal,
         path.join(parentRoot(), "sibling"),
@@ -237,7 +237,7 @@ it("creates no parent directory when accepting its journal fails", async () => {
 });
 
 // A future whitelist root authorizes its descendants; its existing ancestor only supplies volume capabilities.
-it.each(["write_file", "copy_file", "move_file"])(
+it.each(["write", "copy", "move"])(
   "publishes through a not-yet-created whitelist root during %s",
   async (method) => {
     const granted = path.join(root, "new-grant");
@@ -252,11 +252,14 @@ it.each(["write_file", "copy_file", "move_file"])(
     });
     tools.push(tool);
     await tool.methods
-      .find((entry) => entry.metadata.name === method)!
+      .find(
+        (entry) =>
+          entry.metadata.name === (method === "write" ? "write" : "transfer")
+      )!
       .invoke(
-        method === "write_file"
-          ? { path: destination, content: "source contents" }
-          : { sourcePath: source(), targetPath: destination },
+        method === "write"
+          ? { mode: method, path: destination, content: "source contents" }
+          : { mode: method, sourcePath: source(), targetPath: destination },
         {
           taskId: crypto.randomUUID(),
           signal: new AbortController().signal,
@@ -270,7 +273,7 @@ it.each(["write_file", "copy_file", "move_file"])(
     expect(await fs.readFile(destination, "utf8")).toBe("source contents");
     expect(await fs.readdir(granted)).toEqual(["deep"]);
     expect(await fs.readdir(workspace)).toEqual(
-      method === "move_file" ? [] : ["source"]
+      method === "move" ? [] : ["source"]
     );
   }
 );

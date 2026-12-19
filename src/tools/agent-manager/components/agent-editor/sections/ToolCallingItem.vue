@@ -28,7 +28,9 @@ import {
 import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import {
+  applyToolMethodOverride,
   createNativeToolDeclaration,
+  isNativeToolMethod,
   nativeFunctionName,
   type NativeToolDeclaration,
 } from "@/shared/tool-calling/native-declarations";
@@ -294,6 +296,10 @@ const previewDefinition = computed<ToolDefinitionInput>(() => {
   const toolDescription = toolOverride?.enabled
     ? toolOverride.description || props.tool.toolDescription
     : props.tool.toolDescription;
+  const descriptionOverride =
+    toolDescription !== props.tool.toolDescription
+      ? toolDescription
+      : undefined;
 
   const methodsWithOverrides = props.tool.methods
     .filter(
@@ -304,17 +310,11 @@ const previewDefinition = computed<ToolDefinitionInput>(() => {
     )
     .map((method: any) => {
       const methodKey = `${props.tool.toolId}:${method.name}`;
-      const methodOverride = getOverride(methodKey);
-
-      if (methodOverride?.enabled) {
-        return {
-          ...method,
-          displayName: methodOverride.displayName || method.displayName,
-          description: methodOverride.description || method.description,
-          example: methodOverride.example || method.example,
-        };
-      }
-      return method;
+      return applyToolMethodOverride(
+        method,
+        getOverride(methodKey),
+        descriptionOverride
+      );
     });
 
   return {
@@ -356,7 +356,7 @@ watch(
     if (!expanded || mode === "text") return;
     try {
       const declarations = await Promise.all(
-        definition.methods.map(async (method) => {
+        definition.methods.filter(isNativeToolMethod).map(async (method) => {
           const bytes = await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(

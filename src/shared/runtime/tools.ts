@@ -18,6 +18,10 @@ export interface ToolParameter {
   required?: boolean;
   defaultValue?: JsonValue;
 }
+export interface VcpBridgeNativeDefinition {
+  description?: string;
+  schema?: ToolArguments;
+}
 export interface ToolMethodDescriptor {
   name: string;
   displayName?: string;
@@ -29,6 +33,8 @@ export interface ToolMethodDescriptor {
   /** A domain-owned permission request supersedes the routine tool confirmation. */
   approval?: "always";
   example?: string;
+  /** Null marks a bridge method whose parameters are only documented as text. */
+  bridgeNative?: VcpBridgeNativeDefinition | null;
   protocolConfig?: { vcpCommand?: string };
   executionMode?: "sync" | "async";
   asyncConfig?: {

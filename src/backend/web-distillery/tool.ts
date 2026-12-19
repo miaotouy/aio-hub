@@ -98,7 +98,8 @@ export function createDistilleryTool(
         delete request.allowedEngines;
         if (metadata.name === "searchWeb")
           return formatSearchResults(
-            (await execution.searchWeb(request, context(ctx))).results
+            (await execution.searchWeb(request, context(ctx))).results,
+            request.needContent === true
           );
         const { findText, startOffset = 0, ...fetchOptions } = request;
         if (

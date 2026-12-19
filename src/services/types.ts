@@ -42,6 +42,8 @@ export interface MethodMetadata {
   returnType: string; // 例如: 'Promise<string>', 'void'
   /** 方法调用示例 */
   example?: string;
+  bridgeNative?:
+    import("../shared/runtime/tools").VcpBridgeNativeDefinition | null;
   /** 是否允许 Agent/LLM 调用此方法，默认 false */
   agentCallable?: boolean;
   /** 是否允许通过 VCP 分布式节点暴露此方法，默认 false */

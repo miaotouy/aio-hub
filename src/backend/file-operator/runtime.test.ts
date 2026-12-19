@@ -97,15 +97,28 @@ it("reads a file while a directory search is awaiting authorization", async () =
   }
 });
 it("writes, appends in one owner lane, reads literal ranges and protects an existing filename without overwrite", async () => {
-  await invoke("write_file", {
+  await invoke("write", {
+    mode: "write",
     path: file("notes.txt"),
     content: "first\r\nsecond\r\n",
   });
-  await invoke("write_file", { path: file("notes.txt"), content: "renamed" });
+  await invoke("write", {
+    mode: "write",
+    path: file("notes.txt"),
+    content: "renamed",
+  });
   expect(await fs.readFile(file("notes(1).txt"), "utf8")).toBe("renamed");
   await Promise.all([
-    invoke("append_file", { path: file("notes.txt"), content: "third\r\n" }),
-    invoke("append_file", { path: file("notes.txt"), content: "fourth\r\n" }),
+    invoke("write", {
+      mode: "append",
+      path: file("notes.txt"),
+      content: "third\r\n",
+    }),
+    invoke("write", {
+      mode: "append",
+      path: file("notes.txt"),
+      content: "fourth\r\n",
+    }),
   ]);
   const read = await invoke("read_file", {
     path: file("notes.txt"),
@@ -165,7 +178,8 @@ it("uses persisted path policy for block and approval rules, ignoring argument-s
   policy.blackListRules = [{ path: target, type: "approve" }];
   approval.mockRejectedValueOnce(Error("denied"));
   await expect(
-    invoke("write_file", {
+    invoke("write", {
+      mode: "write",
       path: target,
       content: "changed",
       allowOverwrite: true,
@@ -174,12 +188,13 @@ it("uses persisted path policy for block and approval rules, ignoring argument-s
     })
   ).rejects.toThrow("denied");
   expect(await fs.readFile(target, "utf8")).toBe("kept");
-  await invoke("append_file", { path: target, content: " accepted" });
+  await invoke("write", { mode: "append", path: target, content: " accepted" });
   expect(await fs.readFile(target, "utf8")).toBe("kept accepted");
   policy.blackListRules = [{ path: target, type: "block" }];
   await expect(invoke("read_file", { path: target })).rejects.toThrow("禁止");
   await expect(
-    invoke("write_file", {
+    invoke("write", {
+      mode: "write",
       path: path.join(root, "outside.txt"),
       content: "blocked",
     })
@@ -196,12 +211,16 @@ it("rechecks changed policy after approval before side effects and cancels an op
         release = resolve;
       })
   );
-  const first = invoke("append_file", { path: target, content: " first" });
+  const first = invoke("write", {
+    mode: "append",
+    path: target,
+    content: " first",
+  });
   await vi.waitFor(() => expect(approval).toHaveBeenCalledTimes(1));
   const controller = new AbortController();
   const queued = invoke(
-    "append_file",
-    { path: target, content: " queued" },
+    "write",
+    { mode: "append", path: target, content: " queued" },
     context(controller.signal)
   );
   controller.abort(Error("cancelled"));
@@ -221,7 +240,7 @@ it("filters blocked or unapproved descendants in directory reads and bounded rec
     { path: file("hidden.txt"), type: "block" },
     { path: file("approval.txt"), type: "approve" },
   ];
-  const listing = await invoke("list_directory", { path: allowed });
+  const listing = await invoke("inspect", { mode: "list", path: allowed });
   expect(listing.data.entries.map((entry: any) => entry.name)).toEqual([
     "sub",
     "visible.txt",
@@ -451,9 +470,13 @@ it("reports partial content results and caps reads even for a search with no mat
 });
 it("reports whether the path exists in the Agent-facing result", async () => {
   const target = file("presence-check.txt");
-  const absent = await invoke("path_exists", { path: target });
+  const absent = await invoke("inspect", { mode: "exists", path: target });
   await fs.writeFile(target, "fixture");
-  const present = await invoke("path_exists", { path: target });
+  const present = await invoke("inspect", { mode: "exists", path: target });
+  expect((await invoke("inspect", { path: target })).data).toMatchObject({
+    exists: true,
+    metadata: { isFile: true, size: 7 },
+  });
   expect(absent).toMatchObject({
     data: { exists: false },
     content: [{ text: expect.stringContaining("不存在") }],
@@ -463,10 +486,29 @@ it("reports whether the path exists in the Agent-facing result", async () => {
     content: [{ text: expect.stringContaining("路径存在") }],
   });
 });
+it("requires a concrete write or transfer action before changing a file", async () => {
+  const sourcePath = file("keep.txt"),
+    targetPath = file("other.txt");
+  await fs.writeFile(sourcePath, "before");
+  await expect(
+    invoke("transfer", { sourcePath, targetPath })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  await expect(
+    invoke("write", {
+      path: sourcePath,
+      content: "after",
+      mode: "append",
+      allowOverwrite: true,
+    })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  expect(await fs.readFile(sourcePath, "utf8")).toBe("before");
+  expect(await fs.readdir(allowed)).toEqual(["keep.txt"]);
+});
 it("copies directories, moves files and rejects blocked nested paths before publishing a destination", async () => {
   await fs.mkdir(file("source"));
   await fs.writeFile(file("source/note.txt"), "original");
-  const copy = await invoke("copy_file", {
+  const copy = await invoke("transfer", {
+    mode: "copy",
     sourcePath: file("source"),
     targetPath: file("copy"),
   });
@@ -474,7 +516,8 @@ it("copies directories, moves files and rejects blocked nested paths before publ
     `源路径：${file("source")}\n目标路径：${file("copy")}`
   );
   expect(await fs.readFile(file("copy/note.txt"), "utf8")).toBe("original");
-  const move = await invoke("move_file", {
+  const move = await invoke("transfer", {
+    mode: "move",
     sourcePath: file("copy/note.txt"),
     targetPath: file("moved.txt"),
   });
@@ -483,27 +526,34 @@ it("copies directories, moves files and rejects blocked nested paths before publ
   );
   expect(await fs.readFile(file("moved.txt"), "utf8")).toBe("original");
   await expect(
-    invoke("copy_file", {
+    invoke("transfer", {
+      mode: "copy",
       sourcePath: file("source/note.txt"),
       targetPath: file("moved.txt"),
     })
   ).rejects.toMatchObject({ code: "FILE_EXISTS" });
   policy.blackListRules = [{ path: file("source/note.txt"), type: "block" }];
   await expect(
-    invoke("copy_file", {
+    invoke("transfer", {
+      mode: "copy",
       sourcePath: file("source"),
       targetPath: file("blocked-copy"),
     })
   ).rejects.toThrow("禁止");
   expect(
-    (await invoke("path_exists", { path: file("blocked-copy") })).data.exists
+    (await invoke("inspect", { mode: "exists", path: file("blocked-copy") }))
+      .data.exists
   ).toBe(false);
 });
 it("rejects an oversized edit without changing the original and hands approved deletion to the private native recycler", async () => {
   await fs.writeFile(file("small.txt"), "small");
   policy.maxFileSize = 5;
   await expect(
-    invoke("append_file", { path: file("small.txt"), content: "too big" })
+    invoke("write", {
+      mode: "append",
+      path: file("small.txt"),
+      content: "too big",
+    })
   ).rejects.toThrow("大小");
   expect(await fs.readFile(file("small.txt"), "utf8")).toBe("small");
   policy.blackListRules = [{ path: file("small.txt"), type: "approve" }];
@@ -524,7 +574,8 @@ it("rejects an oversized edit without changing the original and hands approved d
 it("keeps an original content precondition separate from an auto-renamed destination", async () => {
   await fs.writeFile(file("version.txt"), "original");
   const read = await invoke("read_file", { path: file("version.txt") });
-  const renamed = await invoke("write_file", {
+  const renamed = await invoke("write", {
+    mode: "write",
     path: file("version.txt"),
     content: "new document",
     expectedContentHash: read.data.contentHash,
@@ -536,7 +587,8 @@ it("keeps an original content precondition separate from an auto-renamed destina
   );
   await fs.writeFile(file("version.txt"), "changed externally");
   await expect(
-    invoke("write_file", {
+    invoke("write", {
+      mode: "write",
       path: file("version.txt"),
       content: "stale",
       expectedContentHash: read.data.contentHash,
@@ -544,7 +596,7 @@ it("keeps an original content precondition separate from an auto-renamed destina
   ).rejects.toMatchObject({ code: "FILE_CHANGED" });
   expect(await fs.readdir(allowed)).toEqual(["version(1).txt", "version.txt"]);
 });
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "%s preserves a newly occupied destination and keeps the source",
   async (method) => {
     await fs.mkdir(file("source"));
@@ -556,7 +608,11 @@ it.each(["copy_file", "move_file"])(
       await fs.writeFile(file("target/foreign.txt"), "external");
     });
     await expect(
-      invoke(method, { sourcePath: file("source"), targetPath: file("target") })
+      invoke("transfer", {
+        mode: method,
+        sourcePath: file("source"),
+        targetPath: file("target"),
+      })
     ).rejects.toMatchObject({ code: "FILE_CHANGED" });
     expect(await fs.readFile(file("source/note.txt"), "utf8")).toBe("original");
     expect(await fs.readFile(file("target/foreign.txt"), "utf8")).toBe(
@@ -576,7 +632,8 @@ it("rechecks already copied descendants before publishing a directory", async ()
       await fs.writeFile(file("source/a.txt"), "changed after its copy");
   });
   await expect(
-    invoke("move_file", {
+    invoke("transfer", {
+      mode: "move",
       sourcePath: file("source"),
       targetPath: file("target"),
     })
@@ -596,7 +653,8 @@ it("retains source additions after destination publication and reports both path
       await fs.writeFile(file("source/new.txt"), "external new content");
   });
   await expect(
-    invoke("move_file", {
+    invoke("transfer", {
+      mode: "move",
       sourcePath: file("source"),
       targetPath: file("target"),
     })
@@ -620,7 +678,8 @@ it("never overwrites a file that appears between destination validation and excl
     await link(from, to);
   });
   await expect(
-    invoke("move_file", {
+    invoke("transfer", {
+      mode: "move",
       sourcePath: file("source.txt"),
       targetPath: file("target.txt"),
     })
@@ -690,7 +749,8 @@ it("preserves a concurrently replaced published destination and keeps the move s
     }
   });
   await expect(
-    invoke("move_file", {
+    invoke("transfer", {
+      mode: "move",
       sourcePath: file("source.txt"),
       targetPath: file("target.txt"),
     })

@@ -688,6 +688,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
     return {
       presetMessages,
       presetConditionSkips: context.sharedData.get("presetConditionSkips"),
+      presetToolWarnings: context.sharedData.get("presetToolWarnings"),
       chatHistory,
       // 原生调用与回执共用一个历史位置；协议级展开由 nativeRequestMessages 提供。
       finalMessages: messages.map((msg) => {

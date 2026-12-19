@@ -83,9 +83,9 @@ try {
     assert.match(expected, /O:S-1-5-21-12345-23456-34567-4242/);
     const before = await fs.stat(source, { bigint: true });
     await tool.methods
-      .find((entry) => entry.metadata.name === "copy_file")!
+      .find((entry) => entry.metadata.name === "transfer")!
       .invoke(
-        { sourcePath: source, targetPath: target },
+        { mode: "copy", sourcePath: source, targetPath: target },
         {
           taskId: crypto.randomUUID(),
           settings: {},

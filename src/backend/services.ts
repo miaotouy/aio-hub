@@ -1111,6 +1111,7 @@ export class BackendServices {
       return {
         ...scope,
         getToolDefinitions: discovery.getToolDefinitions,
+        getKnownToolMethods: discovery.getKnownToolMethods,
         setVisualPreview: discovery.setVisualPreview,
         agent: structuredClone(discovery.agent),
         userProfile: userProfile ? structuredClone(userProfile) : undefined,

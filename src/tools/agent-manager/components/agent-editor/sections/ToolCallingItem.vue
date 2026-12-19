@@ -44,7 +44,6 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
-import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
 import { computed, ref, markRaw, inject, watch } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
@@ -928,7 +927,6 @@ const pasteToolSettings = async () => {
           </el-tabs>
         </div>
         <div v-if="tool.toolId === 'process'" class="process-actions">
-          <ProcessEnvironmentButton />
           <ProcessPermissionsButton
             v-if="savedAgent?.id"
             :agent-id="savedAgent.id"
@@ -970,15 +968,6 @@ const pasteToolSettings = async () => {
 </template>
 
 <style scoped>
-.process-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.process-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
 .process-actions span {
   color: var(--text-color-secondary);
 }

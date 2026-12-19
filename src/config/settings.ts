@@ -71,8 +71,16 @@ export const settingsModules: SettingsModule[] = [
     ),
   },
   {
+    id: "process-environment",
+    title: "进程与脚本",
+    component: defineAsyncComponent(
+      () =>
+        import("../views/Settings/environment/ProcessEnvironmentSettings.vue")
+    ),
+  },
+  {
     id: "environment",
-    title: "运行环境",
+    title: "外部依赖",
     component: defineAsyncComponent(
       () => import("../views/Settings/environment/EnvironmentSettings.vue")
     ),

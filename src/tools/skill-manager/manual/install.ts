@@ -96,12 +96,12 @@ export const scan = group(
     action(
       "scan.engine",
       "配置脚本引擎",
-      "点击「配置脚本引擎」。",
-      "打开「进程与脚本」的引擎配置入口。",
+      "点击「配置脚本引擎」，前往「设置 → 运行环境」。",
+      "在「进程与脚本」设置各类脚本使用的解释器。",
       {
-        persistence: "脚本引擎按对应配置界面的保存方式生效。",
+        persistence: "点击「保存」后，所有技能共用这套引擎配置。",
         sources: [
-          "src/tools/tool-calling/components/process/ProcessEnvironmentButton.vue",
+          "src/views/Settings/environment/ProcessEnvironmentSettings.vue",
         ],
       }
     ),

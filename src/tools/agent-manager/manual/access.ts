@@ -143,6 +143,17 @@ export const tools = group(
       }
     ),
     action(
+      "tool-access.environment",
+      "为 Shell 添加 rg 等命令",
+      "打开全局「设置 → 运行环境」，在「追加 PATH 目录」添加 rg 所在文件夹，点击「保存并测试环境」。",
+      "查看 ripgrep (rg) 一栏确认解析到的程序路径。已运行的会话 Shell 需要重新启动才能使用新环境。",
+      {
+        sources: [
+          "src/views/Settings/environment/ProcessEnvironmentSettings.vue",
+        ],
+      }
+    ),
+    action(
       "tool-access.refresh",
       "刷新工具目录",
       "点击工具列表的刷新按钮。",

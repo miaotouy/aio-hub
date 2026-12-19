@@ -22,10 +22,6 @@ vi.mock(
   "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue",
   () => ({ default: { template: "<div />" } })
 );
-vi.mock(
-  "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue",
-  () => ({ default: { template: "<div />" } })
-);
 import ToolCallingItem from "./ToolCallingItem.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 

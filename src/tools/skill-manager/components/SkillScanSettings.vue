@@ -26,9 +26,11 @@
     <div class="section">
       <div class="section-header">
         <h3>脚本执行环境</h3>
-        <p class="section-desc">技能脚本使用「进程与脚本」中的引擎配置。</p>
+        <p class="section-desc">技能脚本共用全局运行环境中的脚本引擎。</p>
       </div>
-      <ProcessEnvironmentButton>配置脚本引擎</ProcessEnvironmentButton>
+      <el-button size="small" @click="navigateToSettings('environment')"
+        >配置脚本引擎</el-button
+      >
     </div>
 
     <!-- 外部扫描总开关 -->
@@ -131,13 +133,14 @@
 import { ref, computed, onMounted } from "vue";
 import { Plus, Trash2, LoaderCircle } from "lucide-vue-next";
 import { useSkillManagerStore } from "../stores/skillManagerStore";
-import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
+import { useSettingsNavigator } from "@/composables/useSettingsNavigator";
 import { skillLoader } from "../services/SkillLoader";
 import type {
   ExternalScanPath,
   WellKnownPath,
 } from "../../../shared/skills/types";
 
+const { navigateToSettings } = useSettingsNavigator();
 const store = useSkillManagerStore();
 const loading = ref(false);
 const knownPaths = ref<WellKnownPath[]>([]);

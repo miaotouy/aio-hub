@@ -79,9 +79,10 @@ export const settingsPages: SettingsPage[] = [
   {
     id: "environment",
     title: "运行环境",
-    description: "配置外部依赖和工具使用的默认执行路径。",
+    description:
+      "在这里设置智能体共用的 Shell、工作目录和 PATH，以及技能脚本引擎和外部依赖。",
     groupId: "tools-environment",
-    moduleIds: ["environment"],
+    moduleIds: ["process-environment", "environment"],
   },
   {
     id: "log-settings",

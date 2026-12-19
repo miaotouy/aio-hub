@@ -176,13 +176,7 @@ const openDownload = (url: string) => {
 
 <template>
   <div class="environment-settings">
-    <div class="intro-row">
-      <div>
-        <h3>运行环境与外部依赖</h3>
-        <p>这里配置全局默认路径。工具自身路径留空时会自动跟随这些全局设置。</p>
-      </div>
-    </div>
-
+    <p class="dependency-hint">工具的执行路径留空时，使用这里的全局默认路径。</p>
     <div class="dependency-grid">
       <article
         v-for="card in dependencyCards"
@@ -288,21 +282,8 @@ const openDownload = (url: string) => {
   gap: 20px;
 }
 
-.intro-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.intro-row h3 {
+.dependency-hint {
   margin: 0;
-  color: var(--text-color);
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.intro-row p {
-  margin: 6px 0 0;
   color: var(--text-color-secondary);
   font-size: 13px;
   line-height: 1.6;

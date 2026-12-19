@@ -641,10 +641,21 @@ export function createProcessTool(
               "SHELL_TEST_FAILED",
               "Shell 环境测试失败，请检查解释器路径"
             );
+          const ripgrep = await execution
+            .executable("rg", env)
+            .catch((error) => {
+              if (
+                error instanceof ToolRuntimeError &&
+                error.code === "PROGRAM_NOT_FOUND"
+              )
+                return null;
+              throw error;
+            });
           return {
             executable,
             shell,
             cwd,
+            ripgrep,
             version:
               result.stdout.trim().split(/\r?\n/, 1)[0] ||
               "该 Shell 未报告版本",

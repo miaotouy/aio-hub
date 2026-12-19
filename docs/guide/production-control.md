@@ -27,6 +27,12 @@ bun run control -- windows --pid 12345
 bun run control -- observe --pid 12345 --window main
 ```
 
+需要操作依赖前台焦点的控件时，可显式激活目标窗口。系统确认窗口取得焦点后返回 `focused: true`。
+
+```powershell
+bun run control -- focus --pid 12345 --window main
+```
+
 需要从仓库外调用时，运行 `bun run control:build` 生成 `.tmp/agent-control/aiohubctl.mjs`。该单文件可复制到常用工具目录，由 Bun 或 Node.js 24+ 执行：
 
 ```powershell

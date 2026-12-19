@@ -108,9 +108,10 @@ Tauri debug 与 Electron dev 始终开启接管；安装版在设置 → 高级�
 安装版：沿用「复制 AI 接管说明」中的运行时与 CLI 绝对路径，后接操作和参数。
 开发者仓库：bun run control -- <操作> [参数]
 
-aiohubctl <instances|windows|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
+aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
   --pid <进程号>             多实例时选择目标，默认仅在唯一实例时连接
   --window <窗口标签>        默认 main；windows 查看可用窗口
+  focus                     将目标窗口切到前台并核对焦点
   --data-dir <应用数据目录>  直接读取该目录的 control.json
   --ref e12 --snapshot <id>  使用 observe 返回的短期引用
   --css <唯一选择器>         按 CSS 定位，用于滚动/布局排查
@@ -141,6 +142,7 @@ export async function main(argv: string[]) {
   const allowed = new Set([
     "instances",
     "windows",
+    "focus",
     "observe",
     "inspect",
     "wait",

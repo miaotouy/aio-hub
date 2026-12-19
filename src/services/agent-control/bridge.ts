@@ -1,6 +1,7 @@
 import { nextTick } from "vue";
 import { invoke } from "@/platform/native/core";
 import { listen } from "@/platform/native/events";
+import { getCurrentWindow } from "@/platform/native/window";
 import router from "@/router";
 import { useAppInitStore } from "@/stores/appInitStore";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -32,6 +33,15 @@ async function execute(
     throw Object.assign(new Error("指令已超时，请重新操作。"), {
       code: "COMMAND_TIMEOUT",
     });
+  if (c.op === "focus") {
+    const target = getCurrentWindow();
+    await invoke("focus_window", { label: target.label });
+    if (!(await target.isFocused()))
+      throw Object.assign(new Error("窗口未取得焦点。"), {
+        code: "WINDOW_NOT_FOCUSED",
+      });
+    return { focused: true };
+  }
   const appInit = useAppInitStore();
   if (c.op === "state")
     return {
@@ -218,6 +228,8 @@ export async function startAgentControlBridge(): Promise<void> {
 }
 function cSafeMessage(code: string) {
   const messages: Record<string, string> = {
+    WINDOW_NOT_FOCUSED:
+      "窗口未取得焦点，请检查是否有原生对话框，或手动激活目标窗口。",
     INVALID_SELECTOR: "CSS 选择器格式无效，请检查后重试。",
     TARGET_PROTECTED: "该区域已排除界面控制。",
     TARGET_READONLY: "输入框为只读。",

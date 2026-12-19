@@ -815,9 +815,9 @@ pub async fn close_detached_window(app: AppHandle, label: String) -> Result<(), 
 #[tauri::command]
 pub async fn focus_window(app: AppHandle, label: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(&label) {
-        window.set_focus().map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
         Ok(())
     } else {
         Err(format!("Window '{}' not found", label))

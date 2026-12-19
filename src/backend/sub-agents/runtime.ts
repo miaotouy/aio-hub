@@ -29,6 +29,7 @@ import { subAgentOutcome } from "./outcome";
 import { SubAgentBaseline } from "./baseline";
 import { subAgentTerminal, type SubAgentRecord } from "./journal";
 import { createModuleLogger } from "../logging";
+import { ExternalAgentRuntime } from "./external-runtime";
 const logger = createModuleLogger("backend/sub-agents");
 const generationTerminal = (state: string) =>
   ["completed", "cancelled", "error", "interrupted"].includes(state);
@@ -65,12 +66,15 @@ export class SubAgentRuntime {
   private archiveFailed = false;
   private asking = new Map<string, number>();
   private baseline: SubAgentBaseline;
+  readonly external?: ExternalAgentRuntime;
   constructor(
     private backend: BackendServices,
     private generations: ChatGenerationRuntime,
-    private configuration: LlmConfiguration
+    private configuration: LlmConfiguration,
+    root?: string
   ) {
     this.baseline = new SubAgentBaseline(backend.agents);
+    if (root) this.external = new ExternalAgentRuntime(root, backend);
   }
   private get journal() {
     return this.backend.sessions.subAgents;
@@ -84,6 +88,7 @@ export class SubAgentRuntime {
           this.watch(record.snapshot.taskId);
         else this.deliver(record);
       }
+      this.external?.start();
     })());
   }
   private serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -156,17 +161,20 @@ export class SubAgentRuntime {
       "只能查看或操作自己派发的子任务"
     );
   }
-  async listAgents() {
+  async listAgents(context?: ToolCallContext) {
     await this.ready();
     await this.baseline.ensure();
     return {
-      agents: (await this.backend.agents.list()).agents
-        .filter((agent) => agent.subAgentConfig?.enabled)
-        .map((agent) => ({
-          id: agent.id,
-          name: agent.displayName || agent.name,
-          description: agent.description || "",
-        })),
+      agents: [
+        ...(await this.backend.agents.list()).agents
+          .filter((agent) => agent.subAgentConfig?.enabled)
+          .map((agent) => ({
+            id: agent.id,
+            name: agent.displayName || agent.name,
+            description: agent.description || "",
+          })),
+        ...(context ? ((await this.external?.available(context)) ?? []) : []),
+      ],
     };
   }
   async ask(args: unknown, context: ToolCallContext) {
@@ -987,6 +995,7 @@ export class SubAgentRuntime {
   async shutdown() {
     this.lifetime.abort();
     await this.initialized?.catch(() => {});
+    await this.external?.shutdown();
     await Promise.allSettled([
       ...this.admissions,
       ...this.lanes.values(),

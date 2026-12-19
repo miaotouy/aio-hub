@@ -10,7 +10,11 @@ import {
   createDecisionArbiterState,
   setArbitrationConcurrency,
 } from "../../services/decision-arbiter/core";
-import type { ArbiterDecision } from "../../services/decision-arbiter/types";
+import type {
+  ArbiterDecision,
+  ArbitrationContext,
+  DecisionArbitrationConfig,
+} from "../../services/decision-arbiter/types";
 import type {
   ToolApprovalPrompt,
   ToolTaskSnapshot,
@@ -52,8 +56,47 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
       ? configuredApprovalTimeoutMs(ui.toolApprovalTimeoutSeconds)
       : null;
   }
-  async review(
+  review(
     { task, prompt, admission }: ToolApprovalReview,
+    signal: AbortSignal
+  ): Promise<ArbiterDecision> {
+    const details = prompt.details;
+    return this.reviewContext(
+      {
+        request: {
+          requestId: task.approval!.id,
+          toolId: task.toolId,
+          methodName: task.method,
+          toolName: task.toolId,
+          rawBlock: "",
+          args: {},
+        },
+        source: "background",
+        forceApproval: prompt.kind !== "tool",
+        effectiveArgs:
+          prompt.kind === "tool"
+            ? (details.args as Record<string, unknown>)
+            : details,
+        toolDescription:
+          typeof details.description === "string"
+            ? details.description
+            : prompt.title,
+        sessionId: task.owner?.sessionId,
+        agentId: admission.agent.id,
+        recentUserMessage: admission.recentUserMessage,
+        conversation: admission.conversation,
+        requestedAt: task.approval!.requestedAt,
+      },
+      admission.policy.decisionArbitration!,
+      task.id,
+      signal
+    );
+  }
+
+  async reviewContext(
+    context: ArbitrationContext,
+    policy: DecisionArbitrationConfig,
+    taskId: string,
     signal: AbortSignal
   ): Promise<ArbiterDecision> {
     let scope:
@@ -80,11 +123,11 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
       const profiles = scope.getProfiles();
       const modelScope = scope;
       const callContext = {
-        toolId: task.toolId,
+        toolId: context.request.toolId,
         purpose: "decision",
-        sessionId: task.owner?.sessionId,
-        agentId: admission.agent.id,
-        taskId: task.id,
+        sessionId: context.sessionId,
+        agentId: context.agentId,
+        taskId,
       };
       const arbiter = createDecisionArbiter({
         state: this.state,
@@ -97,7 +140,7 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
           ...settings,
           maxConcurrency: this.state.maxConcurrency,
         }),
-        getArbitrationConfig: () => admission.policy.decisionArbitration!,
+        getArbitrationConfig: () => policy,
         getProfileById: (id) => profiles.find((profile) => profile.id === id),
         callLlm: (options) => modelScope.sendRequest(options, callContext),
         callSystemOne: async (profile, options) => {
@@ -125,35 +168,7 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
           };
         },
       });
-      const details = prompt.details;
-      return await arbiter.arbitrate(
-        {
-          request: {
-            requestId: task.approval!.id,
-            toolId: task.toolId,
-            methodName: task.method,
-            toolName: task.toolId,
-            rawBlock: "",
-            args: {},
-          },
-          source: "background",
-          forceApproval: prompt.kind !== "tool",
-          effectiveArgs:
-            prompt.kind === "tool"
-              ? (details.args as Record<string, unknown>)
-              : details,
-          toolDescription:
-            typeof details.description === "string"
-              ? details.description
-              : prompt.title,
-          sessionId: task.owner?.sessionId,
-          agentId: admission.agent.id,
-          recentUserMessage: admission.recentUserMessage,
-          conversation: admission.conversation,
-          requestedAt: task.approval!.requestedAt,
-        },
-        signal
-      );
+      return await arbiter.arbitrate(context, signal);
     } catch (error) {
       signal.throwIfAborted();
       logger.warn("后台审批模型不可用，转人工", error);

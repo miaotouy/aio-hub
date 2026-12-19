@@ -552,6 +552,58 @@ export class SubAgentJournal {
       return settled;
     });
   }
+  deliverExternal(input: {
+    taskId: string;
+    sessionId: string;
+    dispatchNodeId: string;
+    executor: string;
+    text: string;
+  }) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      let appended = false;
+      const delivered = this.ports.atomic(() => {
+        let session: SessionDocument;
+        try {
+          session = this.ports.latest(input.sessionId).document;
+        } catch (error) {
+          if ((error as { code?: string }).code === "SESSION_NOT_FOUND")
+            return false;
+          throw error;
+        }
+        const nodeId = `external-result-${input.taskId}`;
+        const existing = session.nodes[nodeId];
+        if (existing) return existing.metadata?.origin?.taskId === input.taskId;
+        const parent = receiptParent(session, input.dispatchNodeId);
+        if (!parent || parent.childrenIds.length) return false;
+        this.ports.appendMessageNow({
+          operationId: nodeId,
+          sessionId: input.sessionId,
+          node: {
+            id: nodeId,
+            parentId: parent.id,
+            childrenIds: [],
+            role: "assistant",
+            content: textMessageParts(input.text),
+            status: "complete",
+            isEnabled: true,
+            metadata: {
+              origin: {
+                kind: "agent",
+                channel: "sub_agent",
+                actorDisplayName: input.executor,
+                taskId: input.taskId,
+              },
+            },
+          },
+        });
+        appended = true;
+        return true;
+      });
+      if (appended) this.navigationChanged?.();
+      return delivered;
+    });
+  }
   importLegacy(
     conversations: SubAgentConversation[],
     snapshots: SubAgentTaskSnapshot[]

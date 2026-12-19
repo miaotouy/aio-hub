@@ -356,6 +356,11 @@ async fn start_locked(
     for key in [
         "HOME",
         "USERPROFILE",
+        "APPDATA",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "GEMINI_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL",
         "XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS",
         "TEMP",
@@ -919,6 +924,19 @@ pub async fn background_runtime_call(
             | "subAgents.cancelTask"
             | "subAgents.clearTaskResult"
             | "subAgents.sendMessage"
+            | "externalAgents.list"
+            | "externalAgents.discover"
+            | "externalAgents.link"
+            | "externalAgents.permission"
+            | "externalAgents.read"
+            | "externalAgents.send"
+            | "externalAgents.editQueued"
+            | "externalAgents.statuses"
+            | "externalAgents.stop"
+            | "externalAgents.controlCodexTurn"
+            | "externalAgents.approvalPolicy"
+            | "externalAgents.decide"
+            | "externalAgents.answer"
             | "sessions.list"
             | "sessions.readSnapshots"
             | "sessions.readSnapshotHistory"

@@ -20,6 +20,8 @@ import type { Writable } from "node:stream";
 export interface ProcessOptions {
   timeoutMs: number;
   input?: string | Uint8Array;
+  /** Keep stdin open for a structured request/response protocol. */
+  onStdin?: (stream: Writable) => void;
   /** Observe captured stdout bytes synchronously. Throwing terminates and drains the process tree. */
   onStdoutChunk?: (chunk: Buffer) => void;
   maxOutputBytes?: number;
@@ -134,7 +136,7 @@ export const runCapturedProcessBytes: CapturedBinaryProcess = (
       shell: false,
       detached: process.platform !== "win32",
       stdio: [
-        options.input === undefined ? "ignore" : "pipe",
+        options.input === undefined && !options.onStdin ? "ignore" : "pipe",
         "pipe",
         "pipe",
         ...(ownedPosix ? ["pipe" as const] : []),
@@ -191,6 +193,13 @@ export const runCapturedProcessBytes: CapturedBinaryProcess = (
         fail(new Error("写入程序输入失败: " + error.message));
     });
     if (options.input !== undefined) child.stdin?.end(options.input);
+    else if (child.stdin && options.onStdin) {
+      try {
+        options.onStdin(child.stdin);
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
     const captureStdout = collect(stdout);
     child.stdout!.on("data", (chunk: Buffer) => {
       const accepted = captureStdout(chunk);

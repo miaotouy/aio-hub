@@ -56,6 +56,10 @@ import {
   type SubAgentRpc,
 } from "../shared/runtime/sub-agents";
 import {
+  EXTERNAL_AGENT_METHODS,
+  type ExternalAgentRpc,
+} from "../shared/runtime/external-agents";
+import {
   ChatInputCompletionRuntime,
   ChatInputCompletionError,
 } from "../backend/chat/input-completion-runtime";
@@ -661,7 +665,8 @@ export class BackgroundRuntimeServices {
             this.subAgents = new SubAgentRuntime(
               this.backend,
               this.chatGenerations,
-              this.configuration
+              this.configuration,
+              root
             );
             void this.subAgents
               .ready()
@@ -1144,7 +1149,9 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
-      (SUB_AGENT_METHODS as readonly string[]).includes(request.method)
+      [...SUB_AGENT_METHODS, ...EXTERNAL_AGENT_METHODS].some(
+        (method) => method === request.method
+      )
     ) {
       if (!this.subAgents)
         return this.failure(
@@ -1153,10 +1160,18 @@ export class BackgroundRuntimeServices {
           "子任务服务尚未连接，请重启应用"
         );
       try {
-        const result = await this.subAgents.call(
-          request.method as keyof SubAgentRpc,
-          request.payload
-        );
+        const external = request.method.startsWith("externalAgents.");
+        const result = external
+          ? await this.backend!.withRepositoryAccess(() =>
+              this.subAgents!.external!.call(
+                request.method as keyof ExternalAgentRpc,
+                request.payload
+              )
+            )
+          : await this.subAgents.call(
+              request.method as keyof SubAgentRpc,
+              request.payload
+            );
         return {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,

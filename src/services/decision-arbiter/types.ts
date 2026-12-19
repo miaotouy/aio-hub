@@ -29,6 +29,7 @@ export type ArbitrationSource =
   | "vcp-node"
   | "vcp-file-transfer"
   | "sync"
+  | "external-agent"
   | "background";
 
 /** 审批引擎；旧配置默认使用 JEV。 */

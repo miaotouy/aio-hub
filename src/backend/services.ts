@@ -257,7 +257,7 @@ export class BackendServices {
   readonly assetDescriptions: AgentAssetDescriptions;
   readonly assetSettings: AssetManagerSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
-  private readonly toolApprovalPolicy: BackendToolApprovalPolicy;
+  readonly toolApprovalPolicy: BackendToolApprovalPolicy;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;

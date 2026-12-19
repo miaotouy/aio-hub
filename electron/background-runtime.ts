@@ -2,6 +2,7 @@ import { isNativeArchiveControl } from "../src/shared/runtime/native-database-ar
 import { COOKIE_REPOSITORY_METHODS } from "../src/shared/web-distillery/cookie-profiles";
 import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
+import { EXTERNAL_AGENT_METHODS } from "../src/shared/runtime/external-agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -794,6 +795,7 @@ export class BackgroundRuntime {
         CHAT_TOPIC_METHOD,
         ...CHAT_GENERATION_METHODS,
         ...SUB_AGENT_METHODS,
+        ...EXTERNAL_AGENT_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",

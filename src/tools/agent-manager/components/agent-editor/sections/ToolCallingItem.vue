@@ -32,7 +32,9 @@ import {
   createNativeToolDeclaration,
   isNativeToolMethod,
   nativeFunctionName,
+  nativeMethodSource,
   type NativeToolDeclaration,
+  type NativeToolMethodSource,
 } from "@/shared/tool-calling/native-declarations";
 import {
   projectSearch,
@@ -384,6 +386,7 @@ const nativePreview = computed(() => {
   };
 });
 const nativeDeclarations = ref<NativeToolDeclaration[]>([]);
+const nativeSources = ref<NativeToolMethodSource[]>([]);
 const nativePreviewError = ref("");
 watch(
   () =>
@@ -399,11 +402,13 @@ watch(
       stale = true;
     });
     nativeDeclarations.value = [];
+    nativeSources.value = [];
     nativePreviewError.value = "";
     if (!expanded || mode === "text") return;
     try {
+      const methods = definition.methods.filter(isNativeToolMethod);
       const declarations = await Promise.all(
-        definition.methods.filter(isNativeToolMethod).map(async (method) => {
+        methods.map(async (method) => {
           const bytes = await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(
@@ -421,8 +426,16 @@ watch(
           );
         })
       );
-      if (search) declarations.unshift(search.declaration);
-      if (!stale) nativeDeclarations.value = declarations;
+      if (stale) return;
+      const sources = methods.map((method, i) =>
+        nativeMethodSource(definition, method, declarations[i].function.name)
+      );
+      if (search) {
+        declarations.unshift(search.declaration);
+        sources.unshift(search.source);
+      }
+      nativeDeclarations.value = declarations;
+      nativeSources.value = sources;
     } catch {
       if (!stale)
         nativePreviewError.value = "工具声明预览失败，请折叠后重新展开。";
@@ -909,11 +922,7 @@ const pasteToolSettings = async () => {
               <NativeToolDeclarations
                 v-else
                 :declarations="nativeDeclarations"
-                :sources="
-                  nativePreview.search
-                    ? [nativePreview.search.source]
-                    : undefined
-                "
+                :sources="nativeSources"
               />
             </el-tab-pane>
             <el-tab-pane v-if="deliveryMode === 'auto'" label="VCP 文本">

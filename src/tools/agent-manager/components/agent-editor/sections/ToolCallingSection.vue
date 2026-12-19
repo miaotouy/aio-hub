@@ -153,6 +153,31 @@ onMounted(refreshCatalog);
 
 const searchQuery = ref("");
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
+const sourceFilter = ref("全部");
+function toolSource(tool: { factoryId?: string }) {
+  if (tool.factoryId === "vcp-bridge") return "VCP";
+  if (tool.factoryId?.startsWith("plugin:")) return "插件";
+  return tool.factoryId ? "扩展" : "内置";
+}
+const sources = computed(() => {
+  const counts = new Map([["全部", filteredTools.value.length]]);
+  for (const tool of discoveredTools.value) counts.set(toolSource(tool), 0);
+  for (const tool of filteredTools.value) {
+    const name = toolSource(tool);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return counts;
+});
+const selectedSource = computed(() =>
+  sources.value.has(sourceFilter.value) ? sourceFilter.value : "全部"
+);
+const visibleTools = computed(() =>
+  selectedSource.value === "全部"
+    ? filteredTools.value
+    : filteredTools.value.filter(
+        (tool) => toolSource(tool) === selectedSource.value
+      )
+);
 
 // 展开配置的工具ID
 const expandedToolId = ref<string | null>(null);
@@ -433,22 +458,6 @@ const pasteAllToolSettings = async () => {
               </el-tooltip>
             </div>
           </div>
-          <div class="box-actions">
-            <div class="action-item">
-              <span class="form-hint">默认启用:</span>
-              <el-switch
-                v-model="editForm.toolCallConfig.defaultToolEnabled"
-                size="small"
-              />
-            </div>
-            <div class="action-item">
-              <span class="form-hint">默认自动批准:</span>
-              <el-switch
-                v-model="editForm.toolCallConfig.defaultAutoApprove"
-                size="small"
-              />
-            </div>
-          </div>
         </div>
 
         <!-- 搜索栏独立出来 -->
@@ -467,6 +476,40 @@ const pasteAllToolSettings = async () => {
           >
             {{ advancedTools ? "收起高级选项" : "高级选项" }}
           </el-button>
+        </div>
+
+        <div class="tool-sources">
+          <div role="group" aria-label="按来源筛选工具" class="source-options">
+            <el-button
+              v-for="[name, count] in sources"
+              :key="name"
+              size="small"
+              text
+              :type="selectedSource === name ? 'primary' : 'default'"
+              :bg="selectedSource === name"
+              :aria-pressed="selectedSource === name"
+              @click="sourceFilter = name"
+              >{{ name }} {{ count }}</el-button
+            >
+          </div>
+          <details class="tool-defaults">
+            <summary>新增工具默认设置</summary>
+            <div class="box-actions">
+              <el-switch
+                v-model="editForm.toolCallConfig.defaultToolEnabled"
+                size="small"
+                active-text="默认启用"
+              />
+              <el-switch
+                v-model="editForm.toolCallConfig.defaultAutoApprove"
+                size="small"
+                active-text="默认自动批准"
+              />
+            </div>
+            <span class="form-hint"
+              >适用于全部来源。已有工具中尚未单独设置的开关也会跟随这里的设置。</span
+            >
+          </details>
         </div>
 
         <div v-if="catalogError" class="catalog-notice" role="alert">
@@ -495,7 +538,7 @@ const pasteAllToolSettings = async () => {
           </div>
         </div>
 
-        <div v-if="filteredTools.length === 0" class="empty-tools">
+        <div v-if="visibleTools.length === 0" class="empty-tools">
           <el-empty
             :image-size="40"
             :description="
@@ -506,7 +549,7 @@ const pasteAllToolSettings = async () => {
 
         <div v-else class="tools-list">
           <ToolCallingItem
-            v-for="tool in filteredTools"
+            v-for="tool in visibleTools"
             :key="tool.toolId"
             :tool="tool"
             :catalog="discoveredTools"
@@ -680,21 +723,34 @@ const pasteAllToolSettings = async () => {
   gap: 4px;
 }
 
+.tool-sources {
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.source-options,
 .box-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
-}
-
-.action-item {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
-
-.box-actions :deep(.form-hint) {
+.source-options .el-button {
   margin: 0;
-  line-height: 1;
+}
+.tool-defaults {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.tool-defaults summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.tool-defaults summary:hover {
+  color: var(--el-color-primary);
+}
+.box-actions {
+  gap: 16px;
+  margin: 6px 0;
 }
 
 .tools-list {

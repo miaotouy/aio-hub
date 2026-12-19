@@ -15,6 +15,7 @@ import {
   createNativeToolDeclaration,
   isNativeToolMethod,
   nativeFunctionName,
+  nativeMethodSource,
   type NativeToolMethodSource,
 } from "../../../shared/tool-calling/native-declarations";
 import type {
@@ -82,12 +83,7 @@ export function createNativeToolPlan(
       const name = functionName(tool.toolId, method.name);
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
       targets.set(name, { toolId: tool.toolId, label, method });
-      methodSources.push({
-        name,
-        toolId: tool.toolId,
-        toolName: tool.toolName,
-        methodName: method.displayName || method.name,
-      });
+      methodSources.push(nativeMethodSource(tool, method, name));
       declarations.push(
         createNativeToolDeclaration(tool, method, name, adapterId)
       );

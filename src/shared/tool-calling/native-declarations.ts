@@ -17,6 +17,19 @@ export interface NativeToolMethodSource {
   methodName: string;
 }
 
+export function nativeMethodSource(
+  tool: ToolDefinitionInput,
+  method: MethodMetadata,
+  name: string
+): NativeToolMethodSource {
+  return {
+    name,
+    toolId: tool.toolId,
+    toolName: tool.toolName,
+    methodName: method.displayName || method.name,
+  };
+}
+
 export function nativeFunctionName(
   toolId: string,
   method: string,

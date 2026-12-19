@@ -130,7 +130,7 @@ export const tools = group(
     action(
       "tool-access.methods",
       "选择工具与方法",
-      "在工具列表切换开关并展开工具；高级选项中调整方法开关、审批与工具配置。",
+      "按来源筛选或搜索工具，展开工具调整方法开关与审批。「新增工具默认设置」适用于全部来源，也会影响已有工具中尚未单独设置的开关。",
       "控制该智能体可调用的工具、方法及覆盖配置。",
       {
         sources: [section("ToolCallingItem"), section("ToolCallingSection")],

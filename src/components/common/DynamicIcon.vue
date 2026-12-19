@@ -52,6 +52,7 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  size: [Number, String],
   lazy: {
     type: Boolean,
     default: false,
@@ -143,9 +144,14 @@ watch(
   { immediate: true }
 );
 
-const wrapperStyle = computed(() => ({
-  borderRadius: "inherit", // 继承父容器的圆角
-}));
+const wrapperStyle = computed(() => {
+  const size = props.size;
+  if (size == null || size === "") return;
+  const length = typeof size === "number" || /^\d+(?:\.\d+)?$/.test(size)
+    ? `${size}px`
+    : size;
+  return { width: length, height: length, flexShrink: 0 };
+});
 </script>
 
 <style scoped>
@@ -155,6 +161,7 @@ const wrapperStyle = computed(() => ({
   justify-content: center;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
   vertical-align: middle;
   overflow: hidden; /* 确保子元素不会溢出圆角 */
   /* 修复在部分弹窗中导致背景/壁纸不可见的渲染 Bug */

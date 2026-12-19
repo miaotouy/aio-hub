@@ -315,7 +315,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
             tokenizerName = tokenResult.tokenizerName;
 
           chatHistory.push({
-            role: msg.role as "user" | "assistant",
+            role: msg.role,
             content: contentText,
             charCount: charCount,
             tokenCount: tokenCount,
@@ -500,7 +500,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
           tokenizerName = textTokenizerName;
 
         chatHistory.push({
-          role: msg.role as "user" | "assistant",
+          role: msg.role,
           content: combinedText,
           charCount: combinedText.length,
           tokenCount: totalNodeTokenCount,
@@ -689,10 +689,26 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
       presetMessages,
       presetConditionSkips: context.sharedData.get("presetConditionSkips"),
       chatHistory,
-      finalMessages: messages.filter(
-        (msg): msg is typeof msg & { role: "system" | "user" | "assistant" } =>
-          msg.role !== "tool"
-      ),
+      // 原生调用与回执共用一个历史位置；协议级展开由 nativeRequestMessages 提供。
+      finalMessages: messages.map((msg) => {
+        if (!msg.nativeToolExchange) return msg;
+        const { nativeToolExchange, ...entry } = msg;
+        if (nativeToolExchange.appendAttachments && msg.sourceId) {
+          const display =
+            sessionDetail.nodes[msg.sourceId]?.metadata?.nativeToolExchange
+              ?.display;
+          if (display) {
+            const text = [display.assistant, display.result]
+              .filter(Boolean)
+              .join("\n\n");
+            entry.content =
+              typeof msg.content === "string"
+                ? [text, msg.content].filter(Boolean).join("\n\n")
+                : [...msg.content, { type: "text", text }];
+          }
+        }
+        return entry;
+      }),
       worldbookEntries:
         worldbookEntries.length > 0 ? worldbookEntries : undefined,
       statistics: {

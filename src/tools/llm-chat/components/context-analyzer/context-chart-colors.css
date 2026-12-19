@@ -1,0 +1,16 @@
+/* Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 */
+.category-preset {
+  --category-color: var(--el-color-primary);
+}
+.category-worldbook {
+  --category-color: var(--el-color-warning);
+}
+.category-history {
+  --category-color: var(--el-color-success);
+}
+.category-tools {
+  --category-color: var(--el-color-info);
+}
+.category-processing {
+  --category-color: var(--el-color-danger);
+}

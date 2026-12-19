@@ -47,7 +47,12 @@
           :class="{ 'show-status': showStatus }"
         >
           <el-tab-pane label="结构化视图" name="structured">
-            <StructuredView v-if="contextData" :context-data="contextData" />
+            <StructuredView
+              v-if="contextData"
+              :context-data="contextData"
+              @show-request="activeTab = 'raw'"
+              @show-analysis="activeTab = 'analysis'"
+            />
           </el-tab-pane>
 
           <el-tab-pane lazy label="请求预览" name="raw">
@@ -88,10 +93,6 @@
           <p>{{ loading ? step : error }}</p>
         </div>
       </div>
-    </template>
-
-    <template #footer>
-      <el-button @click="localVisible = false">关闭</el-button>
     </template>
   </BaseDialog>
 </template>

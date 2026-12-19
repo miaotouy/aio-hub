@@ -273,7 +273,7 @@ export interface ContextPreviewData {
   }>;
   /** 会话历史部分 */
   chatHistory: Array<{
-    role: "user" | "assistant";
+    role: ProcessableMessage["role"];
     content: string;
     charCount: number;
     tokenCount?: number;
@@ -316,7 +316,9 @@ export interface ContextPreviewData {
   }>;
   /** 最终构建的消息列表（用于原始请求展示） */
   finalMessages: Array<{
-    role: "system" | "user" | "assistant";
+    role: ProcessableMessage["role"];
+    /** 工具回执按用户消息发送时，保留原始来源。 */
+    _historyRole?: ProcessableMessage["_historyRole"];
     content: string | LlmMessageContent[];
     /** Display/search/export reasoning text. */
     reasoningContent?: string;

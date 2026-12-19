@@ -30,45 +30,60 @@ export interface ContextChartGroup extends ContextChartItem {
   estimated?: boolean;
 }
 
+export function contextChartTotal(groups: ContextChartItem[]) {
+  return groups.reduce((sum, group) => sum + Math.max(0, group.value), 0);
+}
+
 /** Keep preview totals authoritative; subdivide only when item counts reconcile. */
 export function buildContextChartGroups(
   data: ContextPreviewData,
-  mode: ChartMode
+  mode: ChartMode,
+  { includeDetails = true } = {}
 ): ContextChartGroup[] {
   const stats = data.statistics;
+  const roleNames = {
+    system: "系统",
+    user: "用户",
+    assistant: "助手",
+    tool: "工具",
+  };
   const definitions: Array<{
     category: ContextChartCategory;
     name: string;
     tokens?: number;
     chars?: number;
     estimated?: boolean;
-    items?: Array<{
-      name: string;
-      tokenCount?: number;
-      charCount: number;
-      content?: string;
-      attachments?: ContextChartItem["attachments"];
-    }>;
+    items?: () =>
+      | Array<{
+          name: string;
+          tokenCount?: number;
+          charCount: number;
+          content?: string;
+          attachments?: ContextChartItem["attachments"];
+        }>
+      | undefined;
   }> = [
     {
       category: "preset",
       name: "预设消息",
       tokens: stats.presetMessagesTokenCount,
       chars: stats.presetMessagesCharCount,
-      items: data.presetMessages.map((message, index) => ({
-        ...message,
-        name: message.name || `预设消息 ${index + 1}`,
-      })),
+      items: () =>
+        data.presetMessages.map((message, index) => ({
+          ...message,
+          name: message.name || `预设消息 ${index + 1}`,
+        })),
     },
     {
       category: "worldbook",
       name: "世界书",
       tokens: stats.worldbookTokenCount,
       chars: stats.worldbookCharCount,
-      items: data.worldbookEntries?.map((entry) => ({
-        ...entry,
-        name: entry.comment || entry.worldbookName,
-      })),
+      items: () =>
+        data.worldbookEntries?.map((entry) => ({
+          ...entry,
+          name: entry.comment || entry.worldbookName,
+        })),
     },
     {
       category: "tools",
@@ -76,30 +91,33 @@ export function buildContextChartGroups(
       tokens: stats.nativeToolTokenCount,
       chars: stats.nativeToolCharCount,
       estimated: stats.nativeToolTokenIsEstimated,
-      items: data.nativeToolDetails?.map((item) => {
-        const declaration = data.nativeToolDeclarations?.find(
-          (entry) => entry.function.name === item.name
-        );
-        return {
-          ...item,
-          name: declaration?.function.description?.split("\n")[0] || item.name,
-          content: declaration
-            ? `${item.name}\n\n${declaration.function.description || ""}\n\n参数定义\n${JSON.stringify(declaration.function.parameters ?? {}, null, 2)}`
-            : item.name,
-        };
-      }),
+      items: () =>
+        data.nativeToolDetails?.map((item) => {
+          const declaration = data.nativeToolDeclarations?.find(
+            (entry) => entry.function.name === item.name
+          );
+          return {
+            ...item,
+            name:
+              declaration?.function.description?.split("\n")[0] || item.name,
+            content: declaration
+              ? `${item.name}\n\n${declaration.function.description || ""}\n\n参数定义\n${JSON.stringify(declaration.function.parameters ?? {}, null, 2)}`
+              : item.name,
+          };
+        }),
     },
     {
       category: "history",
       name: "会话历史",
       tokens: stats.chatHistoryTokenCount,
       chars: stats.chatHistoryCharCount,
-      items: data.chatHistory.map((message, index) => ({
-        ...message,
-        name: `第 ${index + 1} 条 · ${message.role === "user" ? "用户" : "助手"}${
-          message.isCompressionNode ? " · 压缩摘要" : ""
-        }`,
-      })),
+      items: () =>
+        data.chatHistory.map((message, index) => ({
+          ...message,
+          name: `第 ${index + 1} 条 · ${roleNames[message.role]}${
+            message.isCompressionNode ? " · 压缩摘要" : ""
+          }`,
+        })),
     },
     {
       category: "processing",
@@ -109,7 +127,8 @@ export function buildContextChartGroups(
     },
   ];
   return definitions
-    .map(({ items, ...group }) => {
+    .map(({ items: getItems, ...group }) => {
+      const items = includeDetails ? getItems?.() : undefined;
       const value = (mode === "token" ? group.tokens : group.chars) ?? 0;
       const details = items?.map((item, index) => ({
         id: `${group.category}-${index}`,

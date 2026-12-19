@@ -15,63 +15,89 @@
 -->
 
 <template>
-  <div class="structured-view">
-    <!-- Agent 信息 -->
-    <InfoCard title="智能体信息" class="agent-info-card">
-      <div class="agent-info">
+  <div ref="reader" class="structured-view" @scroll.passive="followReader">
+    <header class="context-header">
+      <div class="participant">
         <Avatar
-          v-if="contextData.agentInfo.icon"
-          :src="
-            resolveAgentAvatarPath({
-              id: contextData.agentInfo.id,
-              icon: contextData.agentInfo.icon,
-            }) || ''
-          "
+          :src="resolveAgentAvatarPath(contextData.agentInfo) || ''"
           :alt="agentDisplayName"
-          :size="96"
+          :size="48"
           shape="square"
-          :radius="8"
+          :radius="6"
         />
-        <div class="agent-details">
-          <div class="info-item">
-            <span class="label">名称:</span>
-            <span class="value">
-              {{ agentDisplayName }}
-            </span>
-          </div>
-          <div class="info-item">
-            <span class="label">模型:</span>
-            <span class="value">
-              <DynamicIcon
-                v-if="modelIcon"
-                :src="modelIcon"
-                :size="16"
-                class="value-icon"
-                alt="model icon"
-              />
-              {{ modelDisplayName }}
-            </span>
-          </div>
-          <div class="info-item">
-            <span class="label">配置文件:</span>
-            <span class="value">
-              <DynamicIcon
-                v-if="providerIcon"
-                :src="providerIcon"
-                :size="16"
-                class="value-icon"
-                alt="provider icon"
-              />
-              {{
-                contextData.agentInfo.profileName ||
-                agentProfile?.name ||
-                "未知配置"
-              }}
-            </span>
-          </div>
+        <div>
+          <small>智能体</small
+          ><strong :title="agentDisplayName">{{ agentDisplayName }}</strong>
+          <span
+            v-if="
+              contextData.agentInfo.name &&
+              contextData.agentInfo.name !== agentDisplayName
+            "
+            :title="contextData.agentInfo.name"
+            >{{ contextData.agentInfo.name }}</span
+          >
         </div>
       </div>
-    </InfoCard>
+      <div class="participant">
+        <Avatar
+          :src="userAvatar"
+          :alt="userDisplayName || '用户'"
+          :size="48"
+          shape="square"
+          :radius="6"
+        />
+        <div>
+          <small
+            >用户档案<template v-if="userInfo?.id">
+              ·
+              {{
+                userInfo.id === contextData.agentInfo.userProfileId
+                  ? "智能体绑定"
+                  : "全局选择"
+              }}</template
+            ></small
+          >
+          <strong :title="userDisplayName">{{
+            userDisplayName || "未设置"
+          }}</strong>
+          <span
+            v-if="userInfo?.name && userInfo.name !== userDisplayName"
+            :title="userInfo.name"
+            >{{ userInfo.name }}</span
+          >
+        </div>
+      </div>
+      <div class="model-info">
+        <small>模型</small
+        ><span :title="modelDisplayName"
+          ><DynamicIcon
+            v-if="modelIcon"
+            :src="modelIcon"
+            :size="16"
+            alt=""
+          /><b>{{ modelDisplayName }}</b></span
+        >
+        <small>配置文件</small
+        ><span :title="profileName"
+          ><DynamicIcon
+            v-if="providerIcon"
+            :src="providerIcon"
+            :size="16"
+            alt=""
+          /><b>{{ profileName }}</b></span
+        >
+      </div>
+    </header>
+    <ContextUsageOverview
+      :context-data="contextData"
+      @show-analysis="emit('showAnalysis')"
+    />
+    <div v-if="stats.truncatedMessageCount" class="truncation">
+      已截断 {{ stats.truncatedMessageCount }} 条历史消息<template
+        v-if="stats.savedTokenCount != null"
+        >，节省 {{ stats.savedTokenCount.toLocaleString() }} tokens</template
+      >
+    </div>
 
     <InfoCard v-if="compositionSources.length">
       <template #header>合并消息来源</template>
@@ -102,14 +128,18 @@
         :token-count="contextData.statistics.nativeToolTokenCount"
         :details="contextData.nativeToolDetails"
         :default-expanded="
-          !!(contextData.toolDelivery?.conflict || contextData.toolDelivery?.warning)
+          !!(
+            contextData.toolDelivery?.conflict ||
+            contextData.toolDelivery?.warning
+          )
         "
-        title="本轮原生工具投递"
+        title="原生工具声明"
       >
         <template #intro>
           <ToolDeliverySummary
             v-if="
-              contextData.toolDelivery || contextData.presetConditionSkips?.length
+              contextData.toolDelivery ||
+              contextData.presetConditionSkips?.length
             "
             class="tool-delivery-overview"
             :delivery="contextData.toolDelivery"
@@ -129,7 +159,7 @@
       v-else-if="
         contextData.toolDelivery || contextData.presetConditionSkips?.length
       "
-      title="本轮工具投递"
+      class="delivery-card"
     >
       <ToolDeliverySummary
         class="tool-delivery-overview"
@@ -137,244 +167,6 @@
         :preset-condition-skips="contextData.presetConditionSkips"
       />
     </InfoCard>
-    <!-- 统计信息 -->
-    <InfoCard class="stats-card">
-      <template #header>
-        <div class="card-header">
-          <span>上下文统计</span>
-          <el-tag
-            v-if="contextData.statistics.tokenizerName"
-            size="small"
-            type="info"
-          >
-            {{ contextData.statistics.isEstimated ? "含估算" : "Token 计算" }}
-            -
-            {{ contextData.statistics.tokenizerName }}
-          </el-tag>
-        </div>
-      </template>
-      <div class="stats-grid">
-        <div class="stat-item">
-          <div class="stat-label">总消息数</div>
-          <div class="stat-value">
-            {{ contextData.statistics.messageCount }}
-          </div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-label">角色分布</div>
-          <div class="stat-value role-breakdown">
-            <el-tag
-              size="small"
-              effect="plain"
-              class="role-tag role-tag-system"
-              v-if="roleBreakdown.system > 0"
-            >
-              SYS {{ roleBreakdown.system }}
-            </el-tag>
-            <el-tag
-              size="small"
-              effect="plain"
-              class="role-tag role-tag-user"
-              v-if="roleBreakdown.user > 0"
-            >
-              USER {{ roleBreakdown.user }}
-            </el-tag>
-            <el-tag
-              size="small"
-              effect="plain"
-              class="role-tag role-tag-assistant"
-              v-if="roleBreakdown.assistant > 0"
-            >
-              AI {{ roleBreakdown.assistant }}
-            </el-tag>
-          </div>
-        </div>
-        <div
-          v-if="contextData.statistics.totalTokenCount !== undefined"
-          class="stat-item primary"
-        >
-          <div class="stat-label">总 Token 数</div>
-          <div class="stat-value">
-            {{ contextData.statistics.totalTokenCount.toLocaleString() }}
-            <span class="char-count">
-              {{ contextData.statistics.totalCharCount.toLocaleString() }} 字符
-            </span>
-          </div>
-        </div>
-        <div v-else class="stat-item">
-          <div class="stat-label">总字符数</div>
-          <div class="stat-value">
-            {{ contextData.statistics.totalCharCount.toLocaleString() }}
-          </div>
-        </div>
-        <div
-          v-if="contextData.statistics.textTokenCount !== undefined"
-          class="stat-item"
-        >
-          <div class="stat-label">文本 Token</div>
-          <div class="stat-value">
-            {{ contextData.statistics.textTokenCount.toLocaleString() }}
-          </div>
-        </div>
-        <div
-          v-if="
-            contextData.statistics.attachmentTokenCount !== undefined &&
-            contextData.statistics.attachmentTokenCount > 0
-          "
-          class="stat-item attachment"
-        >
-          <div class="stat-label">附件估算 Token</div>
-          <div class="stat-value">
-            {{ contextData.statistics.attachmentTokenCount.toLocaleString() }}
-          </div>
-        </div>
-        <div
-          v-if="contextData.statistics.nativeToolTokenCount !== undefined"
-          class="stat-item"
-        >
-          <div class="stat-label">原生工具估算 Token</div>
-          <div class="stat-value">
-            {{ contextData.statistics.nativeToolTokenCount.toLocaleString() }}
-          </div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-label">预设消息</div>
-          <div class="stat-value">
-            <template
-              v-if="
-                contextData.statistics.presetMessagesTokenCount !== undefined
-              "
-            >
-              {{
-                contextData.statistics.presetMessagesTokenCount.toLocaleString()
-              }}
-              tokens
-              <span class="char-count">
-                {{
-                  contextData.statistics.presetMessagesCharCount.toLocaleString()
-                }}
-                字符
-              </span>
-            </template>
-            <template v-else>
-              {{
-                contextData.statistics.presetMessagesCharCount.toLocaleString()
-              }}
-              字符
-            </template>
-          </div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-label">会话历史</div>
-          <div class="stat-value">
-            <template
-              v-if="contextData.statistics.chatHistoryTokenCount !== undefined"
-            >
-              {{
-                contextData.statistics.chatHistoryTokenCount.toLocaleString()
-              }}
-              tokens
-              <span class="char-count">
-                {{
-                  contextData.statistics.chatHistoryCharCount.toLocaleString()
-                }}
-                字符
-              </span>
-            </template>
-            <template v-else>
-              {{ contextData.statistics.chatHistoryCharCount.toLocaleString() }}
-              字符
-            </template>
-          </div>
-        </div>
-        <div
-          v-if="contextData.statistics.postProcessingTokenCount !== undefined"
-          class="stat-item"
-        >
-          <div class="stat-label">后处理消耗</div>
-          <div class="stat-value">
-            {{
-              contextData.statistics.postProcessingTokenCount.toLocaleString()
-            }}
-            tokens
-            <span
-              class="char-count"
-              v-if="
-                contextData.statistics.postProcessingCharCount !== undefined
-              "
-            >
-              {{
-                contextData.statistics.postProcessingCharCount.toLocaleString()
-              }}
-              字符
-            </span>
-          </div>
-        </div>
-        <div
-          v-if="
-            contextData.statistics.worldbookEntryCount ||
-            contextData.statistics.worldbookTokenCount ||
-            contextData.statistics.worldbookCharCount
-          "
-          class="stat-item worldbook"
-        >
-          <div class="stat-label">世界书条目</div>
-          <div class="stat-value">
-            {{ contextData.statistics.worldbookEntryCount || 0 }} 条
-            <span class="char-count">
-              <template
-                v-if="contextData.statistics.worldbookTokenCount !== undefined"
-              >
-                {{
-                  contextData.statistics.worldbookTokenCount.toLocaleString()
-                }}
-                tokens
-              </template>
-              <template
-                v-if="contextData.statistics.worldbookCharCount !== undefined"
-              >
-                {{
-                  contextData.statistics.worldbookTokenCount !== undefined
-                    ? " / "
-                    : ""
-                }}
-                {{ contextData.statistics.worldbookCharCount.toLocaleString() }}
-                字符
-              </template>
-              <template
-                v-if="
-                  contextData.statistics.worldbookTokenCount === undefined &&
-                  contextData.statistics.worldbookCharCount === undefined
-                "
-              >
-                0 消耗
-              </template>
-            </span>
-          </div>
-        </div>
-        <div
-          v-if="
-            contextData.statistics.truncatedMessageCount &&
-            contextData.statistics.truncatedMessageCount > 0
-          "
-          class="stat-item warning"
-        >
-          <div class="stat-label">截断统计</div>
-          <div class="stat-value">
-            {{ contextData.statistics.truncatedMessageCount }} 条消息
-            <span
-              class="saved-count"
-              v-if="contextData.statistics.savedTokenCount !== undefined"
-            >
-              节省
-              {{ contextData.statistics.savedTokenCount.toLocaleString() }}
-              tokens
-            </span>
-          </div>
-        </div>
-      </div>
-    </InfoCard>
-
     <!-- 世界书条目 -->
     <InfoCard
       v-if="
@@ -388,15 +180,12 @@
           @click="worldbookExpanded = !worldbookExpanded"
         >
           <div class="header-left">
-            <el-icon
+            <ChevronRight
               class="expand-icon"
               :class="{ expanded: worldbookExpanded }"
-            >
-              <ArrowRight />
-            </el-icon>
-            <el-icon class="section-icon worldbook-color"
-              ><MagicStick
-            /></el-icon>
+              :size="16"
+            />
+            <WandSparkles class="worldbook-color" :size="17" />
             <span>激活的世界书条目</span>
           </div>
           <div class="header-tags">
@@ -538,323 +327,329 @@
       </el-collapse-transition>
     </InfoCard>
 
-    <!-- 统一消息列表（按实际上下文顺序） -->
-    <div v-if="unifiedMessages.length > 0" class="section">
-      <div class="section-title">
-        <span>上下文消息</span>
-        <div class="header-tags">
-          <el-tag size="small" type="primary">
-            {{ unifiedMessages.length }} 条消息
-          </el-tag>
-          <el-tag
-            v-if="contextData.statistics.totalTokenCount !== undefined"
-            size="small"
-            type="success"
+    <div ref="toolbar" class="messages-toolbar">
+      <div class="browser-toolbar">
+        <div
+          class="role-filters"
+          role="group"
+          title="可多选，点击全部重置"
+          aria-label="按角色筛选，可多选"
+        >
+          <button
+            type="button"
+            :aria-pressed="!selectedRoles.size"
+            @click="selectedRoles.clear()"
           >
-            {{
-              (
-                contextData.statistics.totalTokenCount -
-                (contextData.statistics.nativeToolTokenCount ?? 0)
-              ).toLocaleString()
-            }}
-            tokens
-          </el-tag>
+            全部 {{ unifiedMessages.length }}
+          </button>
+          <button
+            v-for="(label, role) in roleLabels"
+            :key="role"
+            type="button"
+            :class="`role-${role}`"
+            :aria-pressed="selectedRoles.has(role)"
+            :title="role === 'tool' ? '包含转为用户消息的工具结果' : undefined"
+            :disabled="!roleCounts[role]"
+            @click="toggleRole(role)"
+          >
+            {{ label }} {{ roleCounts[role] }}
+          </button>
         </div>
-      </div>
-
-      <!-- 工具栏：搜索 + 锚点条 (sticky 常驻) -->
-      <div class="messages-toolbar">
         <div class="search-row">
           <el-input
             v-model="searchQuery"
-            placeholder="搜索消息内容..."
+            placeholder="搜索消息内容"
+            aria-label="搜索消息内容"
             clearable
-            class="search-input"
-          >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-          <div v-if="searchQuery.trim()" class="search-controls">
-            <span class="match-count">
-              <template v-if="matchedKeys.length > 0">
-                {{ currentMatchIndex + 1 }} / {{ matchedKeys.length }}
-              </template>
-              <template v-else>0 / 0</template>
-              <span class="match-total"
-                >· 共 {{ unifiedMessages.length }} 块</span
-              >
-            </span>
+            :prefix-icon="Search"
+            @keydown.enter.prevent="stepMatch($event.shiftKey ? -1 : 1)"
+          />
+          <template v-if="query">
+            <span class="match-count" role="status"
+              >{{ currentMatch + 1 }} / {{ hits.length }}</span
+            >
             <el-button-group>
               <el-button
                 size="small"
-                :disabled="matchedKeys.length === 0"
-                @click="gotoPrev"
-              >
-                <el-icon><ArrowUp /></el-icon>
-              </el-button>
+                aria-label="上一条匹配消息"
+                :disabled="!hits.length"
+                :icon="ArrowUp"
+                @click="stepMatch(-1)"
+              />
               <el-button
                 size="small"
-                :disabled="matchedKeys.length === 0"
-                @click="gotoNext"
-              >
-                <el-icon><ArrowDown /></el-icon>
-              </el-button>
+                aria-label="下一条匹配消息"
+                :disabled="!hits.length"
+                :icon="ArrowDown"
+                @click="stepMatch(1)"
+              />
             </el-button-group>
-          </div>
-        </div>
-        <div class="anchors-row">
-          <button
-            v-for="(msg, index) in unifiedMessages"
-            :key="msg.key"
-            type="button"
-            class="anchor-chip"
-            :class="[
-              `role-${msg.role}`,
-              {
-                'has-match': matchedKeySet.has(msg.key),
-                'is-current':
-                  matchedKeys[currentMatchIndex] === msg.key &&
-                  matchedKeys.length > 0,
-              },
-            ]"
-            :title="`#${index} ${getRoleShortLabel(msg.role)}`"
-            @click="scrollToMessage(msg.key)"
-          >
-            <span class="anchor-index">#{{ index }}</span>
-            <span class="anchor-role">{{ getRoleShortLabel(msg.role) }}</span>
-            <span
-              v-if="matchedKeySet.has(msg.key)"
-              class="anchor-match-dot"
-            ></span>
-          </button>
-        </div>
-      </div>
-
-      <div class="messages-list">
-        <InfoCard
-          v-for="(msg, index) in unifiedMessages"
-          :key="msg.key"
-          :ref="(el) => registerMessageRef(msg.key, el)"
-          :class="[
-            'message-card',
-            `role-${msg.role}`,
-            {
-              'pending-message-card': msg.isPendingInput,
-              'search-highlight':
-                matchedKeySet.has(msg.key) && !!searchQuery.trim(),
-              'search-current':
-                matchedKeys[currentMatchIndex] === msg.key &&
-                matchedKeys.length > 0,
-            },
-          ]"
-        >
-          <template #header>
-            <div class="message-card-header">
-              <div class="message-title">
-                <!-- 根据角色显示不同头像 -->
-                <Avatar
-                  v-if="msg.role === 'user'"
-                  :src="msg.userIcon || ''"
-                  :alt="msg.userName || 'User'"
-                  :size="24"
-                  shape="square"
-                  :radius="4"
-                />
-                <Avatar
-                  v-else-if="msg.role === 'assistant'"
-                  :src="getAssistantAvatarSrc(msg)"
-                  :alt="
-                    msg.agentName ||
-                    contextData.agentInfo.displayName ||
-                    contextData.agentInfo.name ||
-                    '助手'
-                  "
-                  :size="24"
-                  shape="square"
-                  :radius="4"
-                />
-                <el-icon v-else class="system-icon">
-                  <Setting />
-                </el-icon>
-                <span class="message-role-name">
-                  {{ getRoleName(msg) }}
-                  #{{ index + 1 }}
-                </span>
-                <!-- 内容类型标签 (text / multimodal) -->
-                <el-tag
-                  size="small"
-                  :type="
-                    getContentType(msg.content) === 'multimodal'
-                      ? 'warning'
-                      : 'info'
-                  "
-                  effect="plain"
-                  class="content-type-tag"
-                >
-                  {{ getContentType(msg.content) }}
-                </el-tag>
-                <!-- 摘要节点标识 -->
-                <el-tag
-                  v-if="msg.isCompressionNode"
-                  size="small"
-                  type="info"
-                  effect="dark"
-                  class="compression-tag"
-                >
-                  上下文摘要
-                </el-tag>
-                <!-- 待发送节点标识 -->
-                <el-tag
-                  v-if="msg.isPendingInput"
-                  size="small"
-                  type="warning"
-                  effect="dark"
-                  class="pending-tag"
-                >
-                  待发送
-                </el-tag>
-                <!-- 来源标签 -->
-                <el-tag
-                  :type="getSourceTagType(msg.source)"
-                  size="small"
-                  effect="plain"
-                  class="source-tag"
-                >
-                  {{ getSourceLabel(msg) }}
-                </el-tag>
-                <el-tooltip
-                  v-if="msg.dynamicMacros.length"
-                  :content="
-                    msg.dynamicMacros.map((name) => `{{${name}}}`).join('、')
-                  "
-                  placement="top"
-                  :show-after="300"
-                >
-                  <el-tag size="small" type="warning" effect="plain">
-                    动态宏 · {{ msg.dynamicMacros.slice(0, 2).join("、") }}
-                    <span v-if="msg.dynamicMacros.length > 2">
-                      +{{ msg.dynamicMacros.length - 2 }}
-                    </span>
-                  </el-tag>
-                </el-tooltip>
-              </div>
-              <div class="header-tags">
-                <el-tag
-                  v-if="msg.nonTextCount > 0"
-                  size="small"
-                  type="warning"
-                  effect="plain"
-                >
-                  +{{ msg.nonTextCount }} 非文本
-                </el-tag>
-                <el-tag
-                  v-if="msg.tokenCount !== undefined"
-                  size="small"
-                  type="success"
-                >
-                  {{ msg.tokenCount }} tokens
-                </el-tag>
-                <el-tag size="small" type="info">
-                  {{ msg.charCount }} 字符
-                </el-tag>
-              </div>
-            </div>
-            <!-- 摘要详情 -->
-            <div v-if="msg.isCompressionNode" class="compression-details">
-              <span class="detail-item">
-                <el-icon><ChatLineRound /></el-icon>
-                压缩历史: {{ msg.originalMessageCount }} 条
-              </span>
-            </div>
           </template>
-          <!-- 宏展开对比（待发送消息） -->
-          <div
-            v-if="msg.isPendingInput && msg.pendingInputOriginal"
-            class="macro-diff-section"
-          >
-            <el-collapse>
-              <el-collapse-item title="查看宏展开对比" name="macro">
-                <div class="macro-diff-content">
-                  <div class="diff-block">
-                    <div class="diff-label">原始输入：</div>
-                    <div class="diff-text">{{ msg.pendingInputOriginal }}</div>
-                  </div>
-                  <div class="diff-block">
-                    <div class="diff-label">处理后：</div>
-                    <div class="diff-text">
-                      {{ getDisplayContent(msg.content) }}
-                    </div>
-                  </div>
-                </div>
-              </el-collapse-item>
-            </el-collapse>
-          </div>
-          <div
-            v-else
-            class="message-content"
-            :class="{ 'is-summary': msg.isCompressionNode }"
-          >
-            {{ getDisplayContent(msg.content) }}
-          </div>
-          <!-- 附件分析 -->
-          <div
-            v-if="remainingAttachments(msg).length"
-            class="attachments-section"
-          >
-            <div class="attachments-title">附件</div>
-            <div class="attachments-grid">
-              <div
-                v-for="(att, attIndex) in remainingAttachments(msg)"
-                :key="attIndex"
-                class="attachment-analysis"
+        </div>
+      </div>
+      <nav ref="directory" class="anchors-row" aria-label="消息快速跳转">
+        <button
+          v-for="({ msg, index, match, excerpt }, position) in rows"
+          :key="msg.key"
+          type="button"
+          class="anchor-chip"
+          :class="[
+            `role-${msg.asUser ? 'tool' : msg.role}`,
+            { 'has-match': match >= 0 },
+          ]"
+          :aria-current="position === activeIndex"
+          :title="excerpt"
+          @click="goTo(position)"
+        >
+          <span>#{{ index + 1 }}</span>
+          {{
+            msg.asUser
+              ? msg._mergedSources?.length
+                ? "USER+TOOL"
+                : "TOOL→USER"
+              : roleCodes[msg.role]
+          }}<template v-if="msg.isPendingInput"> · 待发送</template
+          ><template v-else-if="msg.isCompressionNode"> · 摘要</template>
+          <i v-if="match >= 0" aria-label="匹配" />
+        </button>
+      </nav>
+    </div>
+    <div ref="cards" class="messages-list">
+      <div v-if="!rows.length" class="empty-messages">暂无上下文消息</div>
+      <InfoCard
+        v-for="({ msg, index, text, match }, position) in rows"
+        :key="msg.key"
+        :class="[
+          'message-card',
+          `role-${msg.role}`,
+          {
+            'pending-message-card': msg.isPendingInput,
+            'current-match': match >= 0 && position === activeIndex,
+          },
+        ]"
+      >
+        <template #header>
+          <div class="message-card-header">
+            <div class="message-title">
+              <!-- 根据角色显示不同头像 -->
+              <Avatar
+                v-if="msg.role === 'user' && !msg.asUser"
+                :src="
+                  msg.userIcon && msg.userIcon !== userInfo?.icon
+                    ? msg.userIcon
+                    : userAvatar
+                "
+                :alt="getRoleName(msg)"
+                :size="24"
+                shape="square"
+                :radius="4"
+              />
+              <Avatar
+                v-else-if="msg.role === 'assistant'"
+                :src="getAssistantAvatarSrc(msg)"
+                :alt="
+                  msg.agentName ||
+                  contextData.agentInfo.displayName ||
+                  contextData.agentInfo.name ||
+                  '助手'
+                "
+                :size="24"
+                shape="square"
+                :radius="4"
+              />
+              <el-icon
+                v-else-if="msg.role === 'tool' || msg.asUser"
+                class="tool-icon"
+                ><Tools
+              /></el-icon>
+              <el-icon v-else class="system-icon">
+                <Setting />
+              </el-icon>
+              <span class="message-role-name">
+                {{ getRoleName(msg) }}
+                #{{ index + 1 }}
+              </span>
+              <el-tag
+                v-if="msg.asUser"
+                size="small"
+                type="warning"
+                effect="plain"
+                >{{
+                  msg._mergedSources?.length ? "含工具结果" : "工具转用户"
+                }}</el-tag
               >
-                <AttachmentCard
-                  :asset="castToAsset(att)"
-                  :all-assets="castToAssetArray(msg.attachments)"
-                  :token-count="att.tokenCount"
-                  :token-estimated="att.isEstimated"
-                  :token-error="att.error"
-                  :removable="false"
-                  size="small"
-                  :will-use-transcription="
-                    getWillUseTranscription(att, msg.messageDepth)
-                  "
-                />
-              </div>
+              <el-button
+                v-if="
+                  msg.role === 'tool' &&
+                  contextData.nativeRequestMessages?.length
+                "
+                link
+                type="primary"
+                size="small"
+                @click="emit('showRequest')"
+                >请求预览<el-icon><ArrowRight /></el-icon
+              ></el-button>
+              <!-- 摘要节点标识 -->
+              <el-tag
+                v-if="msg.isCompressionNode"
+                size="small"
+                type="info"
+                effect="dark"
+                class="compression-tag"
+              >
+                上下文摘要
+              </el-tag>
+              <!-- 待发送节点标识 -->
+              <el-tag
+                v-if="msg.isPendingInput"
+                size="small"
+                type="warning"
+                effect="dark"
+                class="pending-tag"
+              >
+                待发送
+              </el-tag>
+              <!-- 来源标签 -->
+              <el-tag
+                :type="getSourceTagType(msg.source)"
+                size="small"
+                effect="plain"
+                class="source-tag"
+              >
+                {{ getSourceLabel(msg) }}
+              </el-tag>
+              <el-tooltip
+                v-if="msg.dynamicMacros.length"
+                :content="
+                  msg.dynamicMacros.map((name) => `{{${name}}}`).join('、')
+                "
+                placement="top"
+                :show-after="300"
+              >
+                <el-tag size="small" type="warning" effect="plain">
+                  动态宏 · {{ msg.dynamicMacros.slice(0, 2).join("、") }}
+                  <span v-if="msg.dynamicMacros.length > 2">
+                    +{{ msg.dynamicMacros.length - 2 }}
+                  </span>
+                </el-tag>
+              </el-tooltip>
+            </div>
+            <div class="header-tags">
+              <el-tag
+                v-if="msg.nonTextCount > 0"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                多模态 · {{ msg.nonTextCount }} 项非文本
+              </el-tag>
+              <span v-else class="content-type">文本</span>
+              <el-tag
+                v-if="msg.tokenCount !== undefined"
+                size="small"
+                type="success"
+              >
+                {{ msg.tokenCount.toLocaleString() }} tokens
+              </el-tag>
+              <el-tag size="small" type="info">
+                {{ msg.charCount.toLocaleString() }} 字符
+              </el-tag>
             </div>
           </div>
-          <RequestMediaPreview
-            :content="msg.content"
-            :sources="msg.attachmentPreviews"
+          <!-- 摘要详情 -->
+          <div v-if="msg.isCompressionNode" class="compression-details">
+            <span class="detail-item">
+              <el-icon><ChatLineRound /></el-icon>
+              压缩历史: {{ msg.originalMessageCount }} 条
+            </span>
+          </div>
+        </template>
+        <!-- 宏展开对比（待发送消息） -->
+        <div
+          v-if="msg.isPendingInput && msg.pendingInputOriginal"
+          class="macro-diff-section"
+        >
+          <el-collapse>
+            <el-collapse-item title="查看宏展开前的输入" name="macro">
+              <div class="diff-text">{{ msg.pendingInputOriginal }}</div>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+        <div
+          v-if="msg.isPendingInput && msg.pendingInputOriginal && text"
+          class="content-type"
+        >
+          宏展开后
+        </div>
+        <div
+          v-if="text"
+          class="message-content"
+          :class="{ 'is-summary': msg.isCompressionNode }"
+        >
+          <template v-if="match >= 0"
+            >{{ text.slice(0, match)
+            }}<mark>{{ text.slice(match, match + query.length) }}</mark
+            >{{ text.slice(match + query.length) }}</template
           >
-            <template #original="{ sourceId }">
-              <el-popover
-                v-for="att in sourceAttachments(msg, sourceId)"
-                :persistent="false"
-                :key="att.id"
-                trigger="click"
-                width="auto"
-              >
-                <template #reference>
-                  <el-button text size="small">查看原附件</el-button>
-                </template>
-                <AttachmentCard
-                  :asset="castToAsset(att)"
-                  :all-assets="castToAssetArray(msg.attachments)"
-                  :removable="false"
-                  :show-transcription="false"
-                  size="large"
-                />
-                <div v-if="att.imageAnalysis" class="attachment-dimensions">
-                  {{ formatImageDimensions(att.imageAnalysis.original) }}
-                  · {{ formatBytes(att.imageAnalysis.original.size) }}
-                </div>
-              </el-popover>
-            </template>
-          </RequestMediaPreview>
-        </InfoCard>
-      </div>
+          <template v-else>{{ text }}</template>
+        </div>
+        <!-- 附件分析 -->
+        <div
+          v-if="remainingAttachments(msg).length"
+          class="attachments-section"
+        >
+          <div class="attachments-title">附件</div>
+          <div class="attachments-grid">
+            <div
+              v-for="(att, attIndex) in remainingAttachments(msg)"
+              :key="attIndex"
+              class="attachment-analysis"
+            >
+              <AttachmentCard
+                :asset="castToAsset(att)"
+                :all-assets="castToAssetArray(msg.attachments)"
+                :token-count="att.tokenCount"
+                :token-estimated="att.isEstimated"
+                :token-error="att.error"
+                :removable="false"
+                size="small"
+                :will-use-transcription="
+                  getWillUseTranscription(att, msg.messageDepth)
+                "
+              />
+            </div>
+          </div>
+        </div>
+        <RequestMediaPreview
+          :content="msg.content"
+          :sources="msg.attachmentPreviews"
+        >
+          <template #original="{ sourceId }">
+            <el-popover
+              v-for="att in sourceAttachments(msg, sourceId)"
+              :persistent="false"
+              :key="att.id"
+              trigger="click"
+              width="auto"
+            >
+              <template #reference>
+                <el-button text size="small">查看原附件</el-button>
+              </template>
+              <AttachmentCard
+                :asset="castToAsset(att)"
+                :all-assets="castToAssetArray(msg.attachments)"
+                :removable="false"
+                :show-transcription="false"
+                size="large"
+              />
+              <div v-if="att.imageAnalysis" class="attachment-dimensions">
+                {{ formatImageDimensions(att.imageAnalysis.original) }}
+                · {{ formatBytes(att.imageAnalysis.original.size) }}
+              </div>
+            </el-popover>
+          </template>
+        </RequestMediaPreview>
+      </InfoCard>
     </div>
   </div>
 </template>
@@ -867,19 +662,22 @@ import {
 } from "../../utils/contextMessageSource";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import PresetCompositionSourceEditor from "@/tools/agent-manager/components/editors/PresetCompositionSourceEditor.vue";
-import { computed, ref, watch, nextTick } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Setting,
+  Tools,
   ChatLineRound,
-  MagicStick,
   Key,
   ArrowRight,
   ArrowUp,
   ArrowDown,
   Search,
 } from "@element-plus/icons-vue";
+import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 import InfoCard from "@/components/common/InfoCard.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+import { ChevronRight, WandSparkles } from "lucide-vue-next";
+import ContextUsageOverview from "./ContextUsageOverview.vue";
 import ToolDeliverySummary from "./ToolDeliverySummary.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import AttachmentCard from "../AttachmentCard.vue";
@@ -900,6 +698,7 @@ import { assetManagerEngine } from "@/composables/useAssetManager";
 import { formatBytes } from "@/utils/fileUtils";
 import { STWorldbookPosition } from "@/shared/worldbook/types";
 
+const emit = defineEmits<{ showRequest: []; showAnalysis: [] }>();
 const props = defineProps<{
   contextData: ContextPreviewData;
 }>();
@@ -914,6 +713,25 @@ function formatImageDimensions(dimensions?: {
 }
 
 const userProfileStore = useUserProfileStore();
+const stats = computed(() => props.contextData.statistics);
+const userInfo = computed(
+  () =>
+    props.contextData.userInfo ??
+    userProfileStore.getEffectiveProfile(
+      props.contextData.agentInfo.userProfileId
+    )
+);
+const userDisplayName = computed(
+  () => userInfo.value?.displayName || userInfo.value?.name || ""
+);
+const userAvatar = computed(() => {
+  const user = userInfo.value;
+  return (
+    (user?.id
+      ? resolveProfileAvatarPath({ id: user.id, icon: user.icon })
+      : user?.icon) || ""
+  );
+});
 const { getProfileById } = useLlmProfiles();
 
 // 世界书折叠状态
@@ -947,8 +765,7 @@ function toggleAllEntries() {
   }
 }
 
-const { getModelIcon, getModelProperty, getIconPath, getDisplayIconPath } =
-  useModelMetadata();
+const { getModelIcon, getIconPath, getDisplayIconPath } = useModelMetadata();
 const { computeWillUseTranscription } = useTranscriptionManager();
 
 const editingSourceId = ref<string | null>(null);
@@ -968,6 +785,12 @@ const agentProfile = computed(() => {
   return getProfileById(props.contextData.agentInfo.profileId);
 });
 
+const profileName = computed(
+  () =>
+    props.contextData.agentInfo.profileName ||
+    agentProfile.value?.name ||
+    "未知配置"
+);
 const agentModel = computed(() => {
   if (!agentProfile.value || !props.contextData.agentInfo.modelId)
     return undefined;
@@ -983,11 +806,7 @@ const modelDisplayName = computed(() => {
   }
   // 2. 如果快照没有，再尝试从当前配置获取（用于兼容旧数据）
   if (agentModel.value) {
-    return (
-      getModelProperty(agentModel.value, "name") ||
-      agentModel.value.name ||
-      agentModel.value.id
-    );
+    return agentModel.value.name || agentModel.value.id;
   }
   // 3. 最终回退到使用 modelId
   return props.contextData.agentInfo.modelId;
@@ -1034,20 +853,15 @@ const providerIcon = computed(() => {
 });
 
 const agentDisplayName = computed(() => {
-  // 优先使用 agentInfo 中的 displayName
-  if (props.contextData.agentInfo.displayName) {
-    return props.contextData.agentInfo.displayName;
-  }
-  // 其次，尝试从历史记录中寻找最后一个 assistant 消息（兼容数据可能不一致的情况）
-  // 因为打开分析器时，最后一条消息通常是当前 agent 发出的
-  const historyWithAgentName = [...props.contextData.chatHistory]
-    .reverse()
-    .find((h) => h.role === "assistant" && h.agentName);
-  if (historyWithAgentName) {
-    return historyWithAgentName.agentName;
-  }
-  // 最后回退到 name
-  return props.contextData.agentInfo.name || "未命名";
+  const { agentInfo, chatHistory } = props.contextData;
+  return (
+    agentInfo.displayName ||
+    agentInfo.name ||
+    [...chatHistory]
+      .reverse()
+      .find((h) => h.role === "assistant" && h.agentName)?.agentName ||
+    "未命名"
+  );
 });
 
 /**
@@ -1066,20 +880,9 @@ const fallbackUserInfo = computed(() => {
     };
   }
 
-  // 2. 尝试获取当前生效的用户配置（优先使用智能体绑定的档案）
-  const effectiveProfile = userProfileStore.getEffectiveProfile(
-    props.contextData.agentInfo.userProfileId
-  );
-  if (effectiveProfile) {
-    // 适配：UserProfile 的 name 是内部ID，displayName 才是显示名
-    return {
-      name: effectiveProfile.displayName || effectiveProfile.name,
-      icon: effectiveProfile.icon,
-    };
-  }
-
-  // 3. 最终回退
-  return null;
+  return userInfo.value
+    ? { name: userDisplayName.value, icon: userAvatar.value }
+    : null;
 });
 
 /**
@@ -1087,8 +890,10 @@ const fallbackUserInfo = computed(() => {
  */
 interface UnifiedMessage {
   key: string;
-  role: "system" | "user" | "assistant";
+  role: ContextPreviewData["finalMessages"][number]["role"];
+  asUser: boolean;
   content: string | LlmMessageContent[];
+  text: string;
   charCount: number;
   nonTextCount: number;
   tokenCount?: number;
@@ -1158,34 +963,28 @@ const unifiedMessages = computed<UnifiedMessage[]>(() => {
   });
 
   return finalMessages.map((finalMsg, i: number) => {
-    // 基础信息
+    const text = getDisplayContent(finalMsg.content);
     const baseMsg: UnifiedMessage = {
       key: `msg-${i}`,
       role: finalMsg.role,
+      asUser:
+        finalMsg.role === "user" &&
+        (finalMsg._historyRole === "tool" ||
+          !!finalMsg._mergedSources?.some(
+            (source) => source._historyRole === "tool"
+          )),
       content: finalMsg.content,
-      charCount: 0, // 稍后计算
-      nonTextCount: 0,
+      text,
+      charCount: text.length,
+      nonTextCount: Array.isArray(finalMsg.content)
+        ? finalMsg.content.filter((part) => part.type !== "text").length
+        : 0,
       ...describeContextMessageSource(finalMsg),
       dynamicMacros: getContextDynamicMacros(finalMsg),
       // 真实反映管道处理后的附件状态
       attachments: finalMsg._attachments as any,
       attachmentPreviews: finalMsg._attachmentPreviews,
     };
-
-    // 计算字符数和非文本内容数
-    let contentStr = "";
-    if (typeof finalMsg.content === "string") {
-      contentStr = finalMsg.content;
-    } else if (Array.isArray(finalMsg.content)) {
-      // 只提取文本部分，避免 Base64 导致字符数虚高
-      const textParts = finalMsg.content.filter(
-        (p): p is { type: "text"; text: string } =>
-          p.type === "text" && !!p.text
-      );
-      contentStr = textParts.map((p) => p.text).join("\n");
-      baseMsg.nonTextCount = finalMsg.content.length - textParts.length;
-    }
-    baseMsg.charCount = contentStr.length;
 
     // 根据来源元数据进行匹配
     // 新增：处理合并后的消息
@@ -1333,126 +1132,137 @@ const unifiedMessages = computed<UnifiedMessage[]>(() => {
   });
 });
 
-/**
- * 角色分布统计（用于顶部角色块计数聚合）
- */
-const roleBreakdown = computed(() => {
-  const counts = { system: 0, user: 0, assistant: 0 };
-  unifiedMessages.value.forEach((msg) => {
-    if (msg.role in counts) {
-      counts[msg.role]++;
-    }
-  });
+type MessageRole = UnifiedMessage["role"];
+const roleLabels = {
+  system: "系统",
+  user: "用户",
+  assistant: "助手",
+  tool: "工具",
+};
+const roleCodes = {
+  system: "SYS",
+  user: "USER",
+  assistant: "AI",
+  tool: "TOOL",
+};
+const selectedRoles = ref(new Set<MessageRole>());
+const roleCounts = computed(() => {
+  const counts = { system: 0, user: 0, assistant: 0, tool: 0 };
+  for (const msg of unifiedMessages.value) {
+    counts[msg.role]++;
+    if (msg.asUser) counts.tool++;
+  }
   return counts;
 });
-
-/**
- * 角色短标签 (用于锚点 chip)
- */
-function getRoleShortLabel(role: string): string {
-  const labelMap: Record<string, string> = {
-    system: "SYS",
-    user: "USER",
-    assistant: "AI",
-  };
-  return labelMap[role] || role.toUpperCase();
+function toggleRole(role: MessageRole) {
+  const selected = selectedRoles.value;
+  if (selected.has(role)) selected.delete(role);
+  else selected.add(role);
 }
-
-/**
- * 内容类型识别 (text / multimodal)
- */
-function getContentType(
-  content: string | LlmMessageContent[]
-): "text" | "multimodal" {
-  if (typeof content === "string") return "text";
-  if (Array.isArray(content) && content.some((p) => p.type !== "text")) {
-    return "multimodal";
-  }
-  return "text";
-}
-
-// ============ 消息引用注册 & 锚点跳转 ============
-const messageRefs = ref(new Map<string, HTMLElement>());
-
-function registerMessageRef(key: string, instance: any) {
-  if (!instance) {
-    messageRefs.value.delete(key);
-    return;
-  }
-  // InfoCard 是 Vue 组件，需要取 $el；如果已经是 DOM 节点则直接用
-  const el: HTMLElement | undefined = instance.$el ?? instance;
-  if (el && el.nodeType === 1) {
-    messageRefs.value.set(key, el);
-  }
-}
-
-function scrollToMessage(key: string) {
-  const el = messageRefs.value.get(key);
-  if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-}
-
-// ============ 搜索（高亮跳转模式） ============
 const searchQuery = ref("");
-const currentMatchIndex = ref(0);
-
-const matchedKeys = computed<string[]>(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return [];
-  return unifiedMessages.value
-    .filter((msg) => {
-      const text = getDisplayContent(msg.content).toLowerCase();
-      return text.includes(q);
-    })
-    .map((msg) => msg.key);
-});
-
-const matchedKeySet = computed(() => new Set(matchedKeys.value));
-
-// 搜索词变化时重置游标
-watch(searchQuery, () => {
-  currentMatchIndex.value = 0;
-});
-
-// 当 matchedKeys 第一次有匹配时自动滚到第一项
-watch(matchedKeys, (newKeys, oldKeys) => {
-  if (newKeys.length > 0 && oldKeys.length === 0) {
-    nextTick(() => {
-      scrollToMessage(newKeys[0]);
-    });
-  }
-  // 边界保护：游标越界则归零
-  if (currentMatchIndex.value >= newKeys.length) {
-    currentMatchIndex.value = 0;
-  }
-});
-
-// 消息列表重算时清理失效的引用
-watch(
-  () => unifiedMessages.value.map((m) => m.key),
-  (newKeys) => {
-    const validKeys = new Set(newKeys);
-    for (const k of messageRefs.value.keys()) {
-      if (!validKeys.has(k)) messageRefs.value.delete(k);
-    }
-  }
+const query = computed(() => searchQuery.value.trim().toLowerCase());
+// 角色决定可见范围；搜索只标记命中位置，保留前后文与原序号。
+const rows = computed(() =>
+  unifiedMessages.value.flatMap((msg, index) => {
+    if (
+      selectedRoles.value.size &&
+      !selectedRoles.value.has(msg.role) &&
+      !(msg.asUser && selectedRoles.value.has("tool"))
+    )
+      return [];
+    const { text } = msg;
+    const match = query.value ? text.toLowerCase().indexOf(query.value) : -1;
+    const start = Math.max(0, match - 12);
+    const snippet = (start ? "…" : "") + text.slice(start, start + 100).trim();
+    const excerpt =
+      [
+        getRoleName(msg),
+        getSourceLabel(msg),
+        msg.tokenCount != null
+          ? `${msg.tokenCount.toLocaleString()} tokens`
+          : `${msg.charCount.toLocaleString()} 字符`,
+      ].join(" · ") + (snippet ? `\n${snippet}` : "");
+    return [{ msg, index, text, match, excerpt }];
+  })
 );
-
-function gotoNext() {
-  if (matchedKeys.value.length === 0) return;
-  currentMatchIndex.value =
-    (currentMatchIndex.value + 1) % matchedKeys.value.length;
-  scrollToMessage(matchedKeys.value[currentMatchIndex.value]);
+const hits = computed(() =>
+  rows.value.flatMap((row, i) => (row.match >= 0 ? [i] : []))
+);
+const activeIndex = ref(0);
+const currentMatch = computed(() => hits.value.indexOf(activeIndex.value));
+const reader = ref<HTMLElement>();
+const toolbar = ref<HTMLElement>();
+const cards = ref<HTMLElement>();
+const directory = ref<HTMLElement>();
+function goTo(position: number) {
+  const pane = reader.value;
+  const card = cards.value?.children[position] as HTMLElement | undefined;
+  if (!pane || !card || !toolbar.value) return;
+  activeIndex.value = position;
+  const hit = card.querySelector("mark");
+  const offset = hit
+    ? hit.getBoundingClientRect().top - card.getBoundingClientRect().top
+    : 0;
+  const header = toolbar.value.offsetHeight;
+  pane.scrollTop =
+    card.offsetTop -
+    header -
+    8 +
+    Math.max(0, offset - (pane.clientHeight - header) / 3);
 }
-
-function gotoPrev() {
-  if (matchedKeys.value.length === 0) return;
-  currentMatchIndex.value =
-    (currentMatchIndex.value - 1 + matchedKeys.value.length) %
-    matchedKeys.value.length;
-  scrollToMessage(matchedKeys.value[currentMatchIndex.value]);
+function stepMatch(step: number) {
+  const matches = hits.value;
+  if (!matches.length) return;
+  const next =
+    step > 0
+      ? (matches.find((i) => i > activeIndex.value) ?? matches[0])
+      : ([...matches].reverse().find((i) => i < activeIndex.value) ??
+        matches[matches.length - 1]);
+  goTo(next);
 }
+function followReader() {
+  const pane = reader.value;
+  const items = cards.value?.children as
+    HTMLCollectionOf<HTMLElement> | undefined;
+  if (!pane || !toolbar.value || !items?.length || !rows.value.length) return;
+  const top = pane.scrollTop + toolbar.value.offsetHeight + 12;
+  let i = Math.min(activeIndex.value, items.length - 1);
+  if (
+    pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 &&
+    items[i]?.offsetTop >= top - 12
+  )
+    return;
+  while (i > 0 && items[i].offsetTop > top) i--;
+  while (i + 1 < items.length && items[i + 1].offsetTop <= top) i++;
+  activeIndex.value = i;
+}
+watch(
+  [query, selectedRoles],
+  ([value], [oldValue]) => {
+    if (hits.value.length) goTo(hits.value[0]);
+    else if (value === oldValue) {
+      activeIndex.value = 0;
+      if (reader.value && toolbar.value && reader.value.scrollTop > 0) goTo(0);
+      directory.value?.scrollTo(0, 0);
+    }
+  },
+  { deep: true, flush: "post" }
+);
+watch(
+  activeIndex,
+  (index) => {
+    const list = directory.value;
+    const item = list?.children[index] as HTMLElement | undefined;
+    if (!list || !item) return;
+    if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+    else if (
+      item.offsetTop + item.offsetHeight >
+      list.scrollTop + list.clientHeight
+    )
+      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+  },
+  { flush: "post" }
+);
 
 /**
  * 获取 assistant 消息的头像路径
@@ -1488,7 +1298,9 @@ function getRoleName(msg: UnifiedMessage): string {
     return "系统";
   }
   if (msg.role === "user") {
-    return msg.userName || "用户";
+    return msg.asUser
+      ? "用户"
+      : msg.userName || userDisplayName.value || "用户";
   }
   if (msg.role === "assistant") {
     return (
@@ -1498,7 +1310,7 @@ function getRoleName(msg: UnifiedMessage): string {
       "助手"
     );
   }
-  return msg.role;
+  return "工具";
 }
 
 /**
@@ -1679,10 +1491,88 @@ function getPositionLabel(
   font-size: 13px;
 }
 .structured-view {
-  padding: 20px;
+  container-type: inline-size;
+  height: 100%;
+  position: relative;
+  overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
+  color: var(--el-text-color-primary);
+}
+.structured-view > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.structured-view > .native-tools-card :deep(.el-card__body),
+.structured-view > .delivery-card :deep(.el-card__body) {
+  padding: 4px 14px;
+}
+.structured-view > .worldbook-section-card :deep(.el-card__header) {
+  padding: 8px 14px;
+}
+.worldbook-section-card .card-header {
+  min-height: 24px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.structured-view > .worldbook-section-card :deep(.el-card__body) {
+  padding: 0 16px;
+}
+.worldbook-list {
+  margin-bottom: 12px;
+}
+.context-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center;
+  gap: 12px 20px;
+  padding: 4px 14px 2px;
+  font-size: 14px;
+}
+.participant,
+.model-info > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.participant > div:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.participant > :first-child {
+  flex-shrink: 0;
+}
+.context-header small,
+.participant span {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.context-header strong,
+.model-info b,
+.participant span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.model-info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+}
+.model-info b {
+  font-weight: 500;
+}
+.truncation {
+  color: var(--el-color-warning);
+  font-size: 13px;
+}
+.tool-icon {
+  color: var(--el-color-warning);
+  font-size: 18px;
 }
 
 .card-header {
@@ -1700,361 +1590,191 @@ function getPositionLabel(
   align-items: center;
 }
 
-.agent-info {
-  display: flex;
-  flex-direction: row;
-  gap: 16px;
-  align-items: stretch;
-}
-
-.agent-details {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  justify-content: center;
-}
-
-.info-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.label {
-  font-weight: 500;
-  color: var(--el-text-color-secondary);
-  min-width: 80px;
-}
-
-.value {
-  color: var(--el-text-color-primary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.value-icon {
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-  flex-shrink: 0;
-  border-radius: 3px;
-}
-
-.agent-icon {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  overflow: hidden;
-  border-radius: 4px;
-}
-
-.icon-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.icon-emoji {
-  font-size: 18px;
-  line-height: 1;
-}
-
-.stats-card {
-  margin-bottom: 8px;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 16px;
-}
-
-.stat-item {
-  text-align: center;
-  padding: 12px;
-  background-color: var(--el-fill-color-light);
-  border-radius: 4px;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-bottom: 4px;
-}
-
-.stat-value {
-  font-size: 20px;
-  font-weight: bold;
-  color: var(--el-color-primary);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.stat-item.primary .stat-value {
-  color: var(--el-color-success);
-}
-
-.stat-item.warning .stat-value {
-  color: var(--el-color-warning);
-}
-
-.stat-item.attachment .stat-value {
-  color: var(--el-color-warning);
-}
-
-.char-count {
-  font-size: 12px;
-  font-weight: normal;
-  color: var(--el-text-color-secondary);
-  margin-top: 2px;
-}
-
-.saved-count {
-  font-size: 12px;
-  font-weight: normal;
-  color: var(--el-color-success);
-  margin-top: 2px;
-}
-
-/* 角色分布 stat */
-.role-breakdown {
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: normal;
-}
-
-.role-tag {
-  letter-spacing: 0.5px;
-}
-
-.role-tag-system {
-  color: var(--el-color-info);
-  border-color: rgba(
-    var(--el-color-info-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
-  background-color: rgba(
-    var(--el-color-info-rgb),
-    calc(var(--card-opacity, 1) * 0.1)
-  );
-}
-
-.role-tag-user {
-  color: var(--el-color-success);
-  border-color: rgba(
-    var(--el-color-success-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
-  background-color: rgba(
-    var(--el-color-success-rgb),
-    calc(var(--card-opacity, 1) * 0.1)
-  );
-}
-
-.role-tag-assistant {
-  color: var(--el-color-primary);
-  border-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity, 1) * 0.1)
-  );
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--el-text-color-primary);
-  padding-bottom: 8px;
-  border-bottom: 2px solid var(--el-border-color);
-}
-
-/* ============ 工具栏：搜索 + 锚点 ============ */
 .messages-toolbar {
   position: sticky;
   top: 0;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 0;
-  background-color: var(--card-bg, var(--el-fill-color-blank));
-  backdrop-filter: blur(var(--ui-blur, 0));
-  border-bottom: 1px solid var(--border-color, var(--el-border-color-lighter));
+  z-index: 3;
+  background: var(--floating-container-bg, var(--container-bg));
+  backdrop-filter: blur(var(--ui-blur));
+  padding: 8px 14px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 8px;
 }
-
-.search-row {
+.browser-toolbar,
+.role-filters,
+.search-row,
+.anchors-row,
+.anchor-chip {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+}
+.browser-toolbar,
+.role-filters,
+.anchors-row {
   flex-wrap: wrap;
 }
-
-.search-input {
+.browser-toolbar {
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.search-row {
   flex: 1;
-  min-width: 240px;
+  min-width: min(100%, 260px);
+  max-width: 360px;
 }
-
-.search-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.search-row .el-input {
+  flex: 1;
+  min-width: 0;
 }
-
 .match-count {
   font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--el-text-color-secondary);
-  white-space: nowrap;
 }
-
-.match-total {
-  margin-left: 6px;
-  color: var(--el-text-color-placeholder);
-}
-
-.anchors-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-height: 96px;
-  overflow-y: auto;
-}
-
+.role-filters button,
 .anchor-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
-  line-height: 1.4;
-  font-family: var(--el-font-family-monospace);
-  border-radius: 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  background-color: rgba(
-    var(--el-color-info-rgb),
-    calc(var(--card-opacity, 1) * 0.08)
-  );
-  color: var(--el-text-color-primary);
   cursor: pointer;
-  transition: all 0.15s ease;
-  user-select: none;
+  font: inherit;
+  color: var(--el-text-color-regular);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  padding: 4px 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  border-radius: 5px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-
-.anchor-chip:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.05);
+.role-system {
+  --role-color: var(--el-text-color-regular);
 }
-
-.anchor-index {
+.role-user {
+  --role-color: var(--el-color-success);
+}
+.role-assistant {
+  --role-color: var(--el-color-primary);
+}
+.role-tool {
+  --role-color: var(--el-color-warning);
+}
+.role-filters button:disabled {
+  cursor: default;
   color: var(--el-text-color-placeholder);
-  font-size: 11px;
 }
-
-.anchor-role {
+.role-filters button[aria-pressed="true"],
+.role-filters button:enabled:hover {
+  color: var(--role-color, var(--el-color-primary));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.role-filters button[aria-pressed="true"] {
   font-weight: 600;
-  letter-spacing: 0.4px;
+  box-shadow: inset 0 -2px currentColor;
 }
-
-.anchor-chip.role-system {
-  background-color: rgba(
-    var(--el-color-info-rgb),
-    calc(var(--card-opacity, 1) * 0.12)
-  );
-  color: var(--el-color-info);
-  border-color: rgba(
-    var(--el-color-info-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
+.anchors-row {
+  --chip-height: 24px;
+  --chip-gap: 4px;
+  max-height: calc(4 * var(--chip-height) + 3 * var(--chip-gap));
+  overflow: auto;
+  position: relative;
+  margin-top: 6px;
+  gap: var(--chip-gap);
 }
-
-.anchor-chip.role-user {
-  background-color: rgba(
-    var(--el-color-success-rgb),
-    calc(var(--card-opacity, 1) * 0.12)
-  );
-  color: var(--el-color-success);
-  border-color: rgba(
-    var(--el-color-success-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
+.anchor-chip {
+  height: var(--chip-height);
+  gap: 4px;
+  color: var(--role-color);
+  border-color: color-mix(in srgb, currentColor 26%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 2px 7px;
+  font-weight: 600;
 }
-
-.anchor-chip.role-assistant {
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity, 1) * 0.12)
-  );
-  color: var(--el-color-primary);
-  border-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity, 1) * 0.4)
-  );
+.anchor-chip span {
+  color: var(--el-text-color-secondary);
+  font-weight: 400;
 }
-
+.anchor-chip[aria-current="true"],
+.anchor-chip:hover {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.anchor-chip[aria-current="true"] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
 .anchor-chip.has-match {
-  box-shadow: 0 0 0 1px var(--el-color-warning) inset;
+  border-color: var(--el-color-warning);
 }
-
-.anchor-chip.is-current {
-  outline: 2px solid var(--el-color-warning);
-  outline-offset: 1px;
-  transform: translateY(-1px);
-}
-
-.anchor-match-dot {
+.anchor-chip i {
+  background: var(--el-color-warning);
+  border-radius: 50%;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background-color: var(--el-color-warning);
-  margin-left: 2px;
 }
-
-/* ============ 消息卡片 ============ */
+.anchor-chip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
 .messages-list {
+  min-width: 0;
+}
+.message-card + .message-card {
+  margin-top: 8px;
+}
+.message-card :deep(.el-card__header) {
+  padding: 7px 14px;
+}
+.messages-list .message-card :deep(.el-card__body) {
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.current-match {
+  box-shadow: inset 0 0 0 1px var(--el-color-warning);
+}
+.message-content mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--el-color-warning) 40%, transparent);
+}
+.empty-messages {
+  height: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--el-text-color-secondary);
+}
+@container (max-width: 800px) {
+  .context-header {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .model-info {
+    grid-column: 1 / -1;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 6px 8px;
+    font-size: 13px;
+  }
+  .search-row {
+    max-width: none;
+  }
+  .card-header,
+  .header-tags,
+  .entry-header {
+    flex-wrap: wrap;
+  }
 }
 
-.message-card {
-  /* 角色色条作用在 InfoCard 的根元素上，需要使用 deep 或直接利用 class 透传 */
-  transition:
-    box-shadow 0.2s ease,
-    border-color 0.2s ease;
+@container (max-width: 550px) {
+  .model-info {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
 }
-
-.message-card.search-highlight {
-  box-shadow: 0 0 0 2px
-    rgba(var(--el-color-warning-rgb), calc(var(--card-opacity, 1) * 0.6));
+.content-type {
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--el-text-color-secondary);
 }
-
-.message-card.search-current {
-  box-shadow: 0 0 0 3px var(--el-color-warning);
-}
-
 .message-card-header {
   display: flex;
   justify-content: space-between;
@@ -2076,25 +1796,6 @@ function getPositionLabel(
 
 .macro-diff-section {
   margin-bottom: 12px;
-}
-
-.macro-diff-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 8px;
-}
-
-.diff-block {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.diff-label {
-  font-size: 12px;
-  font-weight: bold;
-  color: var(--el-text-color-secondary);
 }
 
 .diff-text {
@@ -2135,19 +1836,11 @@ function getPositionLabel(
   margin-left: 4px;
 }
 
-.content-type-tag {
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  font-size: 10px;
-}
-
 .message-content {
   white-space: pre-wrap;
-  word-wrap: break-word;
   color: var(--el-text-color-primary);
-  max-height: 400px;
-  overflow-y: auto;
-  line-height: 1.6;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
 }
 
 .message-content.is-summary {
@@ -2235,14 +1928,6 @@ function getPositionLabel(
 }
 
 /* 世界书样式 */
-.stat-item.worldbook .stat-value {
-  color: var(--el-color-warning);
-}
-
-.worldbook-section-card {
-  margin-bottom: 8px;
-}
-
 .card-header.clickable {
   cursor: pointer;
   user-select: none;
@@ -2254,7 +1939,7 @@ function getPositionLabel(
 .header-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .expand-icon {
@@ -2271,11 +1956,7 @@ function getPositionLabel(
   font-size: 12px;
 }
 
-.section-icon {
-  font-size: 16px;
-}
-
-.section-icon.worldbook-color {
+.worldbook-color {
   color: var(--el-color-warning);
 }
 

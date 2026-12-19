@@ -139,6 +139,7 @@ const share = (value: number) =>
     : `${props.chartTotal > 0 ? ((value / props.chartTotal) * 100).toFixed(1) : "0.0"}%`;
 </script>
 
+<style scoped src="./context-chart-colors.css"></style>
 <style scoped>
 .stats-table-wrap {
   padding: 0 18px 12px;
@@ -271,20 +272,5 @@ pre {
   text-align: left;
   color: var(--el-text-color-secondary);
   font-size: 11px;
-}
-.category-preset {
-  --category-color: var(--el-color-primary);
-}
-.category-worldbook {
-  --category-color: var(--el-color-warning);
-}
-.category-history {
-  --category-color: var(--el-color-success);
-}
-.category-tools {
-  --category-color: var(--el-color-info);
-}
-.category-processing {
-  --category-color: var(--el-color-danger);
 }
 </style>

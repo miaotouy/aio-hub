@@ -3,7 +3,7 @@
   <details class="native-tool-declarations" :open="defaultExpanded">
     <summary class="declarations-header">
       <ChevronRight class="section-chevron" :size="16" />
-      <span class="section-symbol"><Wrench :size="17" /></span>
+      <Wrench class="section-symbol" :size="17" />
       <strong>{{ title }}</strong>
       <span class="method-count"
         >{{ toolGroups.length }} 个工具 · {{ declarations.length }} 个方法</span
@@ -196,11 +196,8 @@ watch(query, (value) => {
   font-weight: 600;
 }
 .section-symbol {
-  display: inline-flex;
-  padding: 7px;
-  border-radius: 7px;
+  flex-shrink: 0;
   color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
 }
 .method-count {
   border: 1px solid var(--el-border-color-light);

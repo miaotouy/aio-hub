@@ -417,13 +417,10 @@ export class ChatContextRuntime {
             ),
           }),
         }),
-        finalMessages: context.messages.filter(
-          (
-            message
-          ): message is typeof message & {
-            role: "system" | "user" | "assistant";
-          } => message.role !== "tool"
-        ),
+        // 结构化预览保留全部角色；分支导出和输入框沿用原来的消息范围。
+        finalMessages: owned || statistics
+          ? preview.finalMessages.filter((message) => message.role !== "tool")
+          : preview.finalMessages,
         statistics: {
           ...preview.statistics,
           isEstimated:

@@ -261,6 +261,7 @@ Electron 的真实文件拖放按物理落点定向，区域消费后保持当�
 - **Props**:
   - `src` (string): 图标源。
   - `alt` (string): 替代文本。
+  - `size` (number | string，可选): 图标边长。数字按像素计算，也可传入 `1.2em` 等 CSS 长度。省略时由容器或样式类控制尺寸。
   - `lazy` (boolean): 懒加载。
 
 - **使用示例** (来自 [`MessageHeader.vue`](../../tools/llm-chat/components/message/MessageHeader.vue)):

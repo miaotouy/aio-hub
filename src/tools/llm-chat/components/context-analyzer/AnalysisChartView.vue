@@ -27,6 +27,25 @@
               字符</template
             >
           </span>
+          <span
+            v-if="
+              effectiveMode === 'token' &&
+              contextData.statistics.textTokenCount != null
+            "
+            class="summary-caption"
+          >
+            消息文本
+            {{
+              contextData.statistics.textTokenCount.toLocaleString()
+            }}
+            tokens<template v-if="contextData.statistics.attachmentTokenCount">
+              · 附件估算
+              {{
+                contextData.statistics.attachmentTokenCount.toLocaleString()
+              }}
+              tokens</template
+            >
+          </span>
         </div>
         <div class="model-summary">
           <span class="model-name">{{
@@ -205,6 +224,7 @@ const numberFormatter = new Intl.NumberFormat("en", {
 const compactNumber = (value: number) => numberFormatter.format(value);
 </script>
 
+<style scoped src="./context-chart-colors.css"></style>
 <style scoped>
 .analysis-chart-view {
   min-height: 100%;
@@ -286,21 +306,6 @@ const compactNumber = (value: number) => numberFormatter.format(value);
   flex: 1;
   min-height: 220px;
   overflow: hidden;
-}
-.category-preset {
-  --category-color: var(--el-color-primary);
-}
-.category-worldbook {
-  --category-color: var(--el-color-warning);
-}
-.category-history {
-  --category-color: var(--el-color-success);
-}
-.category-tools {
-  --category-color: var(--el-color-info);
-}
-.category-processing {
-  --category-color: var(--el-color-danger);
 }
 .context-tile {
   position: absolute;

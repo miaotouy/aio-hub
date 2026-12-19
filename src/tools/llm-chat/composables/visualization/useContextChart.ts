@@ -6,6 +6,7 @@ import { hierarchy, treemap, treemapSquarify } from "d3-hierarchy";
 import type { ContextPreviewData } from "@/shared/chat/context";
 import {
   buildContextChartGroups,
+  contextChartTotal,
   type ChartMode,
   type ContextChartItem,
 } from "./contextChartData";
@@ -20,10 +21,7 @@ export function layoutContextChart(
   width: number,
   height: number
 ) {
-  const total = groups.reduce(
-    (sum, group) => sum + Math.max(0, group.value),
-    0
-  );
+  const total = contextChartTotal(groups);
   if (width <= 0 || height <= 0 || total === 0)
     return { tiles: [], enlarged: false };
   const minimumValue =
@@ -134,9 +132,7 @@ export function useContextChart(
   const groups = computed(() =>
     buildContextChartGroups(contextData.value, mode.value)
   );
-  const chartTotal = computed(() =>
-    groups.value.reduce((sum, group) => sum + Math.max(0, group.value), 0)
-  );
+  const chartTotal = computed(() => contextChartTotal(groups.value));
   const chartLayout = computed(() => {
     const { width, height } = size.value;
     if (!isActive.value || width <= 0 || height <= 0 || chartTotal.value === 0)

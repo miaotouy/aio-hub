@@ -526,6 +526,50 @@ it("rejects stale saved identities and renderer-prepared authority before assemb
   }
 });
 
+it("keeps tool results in their original position in the analyzer and its history breakdown", async () => {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const { nodes } = saved.detail;
+  nodes.user.childrenIds = ["result"];
+  nodes.result = {
+    id: "result",
+    parentId: "user",
+    childrenIds: ["answer"],
+    role: "tool",
+    content: textMessageParts("Search result"),
+    status: "complete",
+  };
+  nodes.answer = {
+    id: "answer",
+    parentId: "result",
+    childrenIds: [],
+    role: "assistant",
+    content: textMessageParts("After search"),
+    status: "complete",
+  };
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: { ...saved.index, ...saved.detail, activeLeafId: "answer" },
+  });
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: { ...DEFAULT_TOOL_CALL_CONFIG, convertToolRoleToUser: false },
+    },
+  });
+  const data = await preview({ targetNodeId: "answer" });
+  expect(data.finalMessages).toHaveLength(data.statistics.messageCount);
+  expect(data.finalMessages.slice(-3)).toMatchObject([
+    { role: "user" },
+    { role: "tool", content: "Search result" },
+    { role: "assistant" },
+  ]);
+  expect(data.chatHistory.find((message) => message.nodeId === "result")?.role).toBe("tool");
+});
+
 it("uses historical models until a temporary input model is selected", async () => {
   const saved = (await runtime.backend!.sessions.get("session"))!;
   saved.detail.nodes.user.metadata = {

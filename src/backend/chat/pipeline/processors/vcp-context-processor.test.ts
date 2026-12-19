@@ -7,8 +7,17 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import {
   createVcpContextProcessor,
+  type LoopExpansion,
   type VcpContextRequest,
 } from "./vcp-context-processor";
+import { MemoryTurnCache } from "../../context-utils/memory-turn-cache";
+import {
+  longImageFixture,
+  pngFixture,
+} from "../../../../../electron/fixtures/raster-image";
+import { NodeContextAttachments } from "../../../../background-runtime/context/attachments";
+import { NodeContextImages } from "../../../../background-runtime/context/images";
+import { createAssetResolver } from "./asset-resolver";
 import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
 const raw = "《《AIO开发日记本::RiverMemo::Time》》";
 const context = (messages: PipelineContext["messages"]): PipelineContext =>
@@ -516,6 +525,152 @@ describe("VCP request-time memory", () => {
     ]);
     expect(ctx.messages[0].reasoningArtifactsDropped).toBe(true);
     expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
+  });
+
+  it("shares an in-flight image recall with the reply analyzer across scopes", async () => {
+    const contextCache = new MemoryTurnCache<LoopExpansion>();
+    const resolveContext = vi.fn(async ({ messages }: VcpContextRequest) => {
+      messages[1].content = "晴";
+      messages[2].content = "日记";
+      return { messages, environmentResolved: true };
+    });
+    const run = async (preview: boolean, signal?: AbortSignal) => {
+      const ctx = environmentTurn(false, weather, raw);
+      ctx.detail.id = "session";
+      const user = { id: "u", role: "user" };
+      const reply = { id: "a", role: "assistant" };
+      ctx.sharedData.set("pathToUserNode", preview ? [user, reply] : [user]);
+      if (preview) ctx.sharedData.set("isPreviewMode", true);
+      else ctx.sharedData.set("requestAssistantNodeId", reply.id);
+      ctx.messages.unshift({
+        role: "user",
+        sourceId: user.id,
+        sourceType: "session_history",
+        content: [{ type: "image", imageBase64: "data:image/png;base64,AQID" }],
+      });
+      if (preview)
+        ctx.messages.push({
+          role: "assistant",
+          sourceType: "session_history",
+          content: "回答",
+        });
+      const input = { ...ctx, signal };
+      await createVcpContextProcessor({ contextCache, resolveContext }).execute(
+        input
+      );
+      return input.messages.slice(1).map((m) => m.content);
+    };
+    const sending = run(false);
+    const close = new AbortController();
+    const closed = run(true, close.signal);
+    const inspecting = run(true);
+    close.abort();
+    await expect(closed).rejects.toMatchObject({ name: "AbortError" });
+    expect(await sending).toEqual(["晴", "日记"]);
+    expect(await inspecting).toEqual(["晴", "日记", "回答"]);
+    expect(resolveContext).toHaveBeenCalledOnce();
+  });
+
+  it("sends identical user slices for merged history and preview, excluding preset media", async () => {
+    const image = (id: string, buffer: ArrayBuffer) => ({
+      id,
+      name: `${id}.png`,
+      type: "image" as const,
+      mimeType: "image/png",
+      source: {
+        kind: "inline" as const,
+        base64: Buffer.from(buffer).toString("base64"),
+        mimeType: "image/png",
+      },
+    });
+    const preset = image(
+      "preset",
+      pngFixture(2, 2, () => [0, 0, 0, 255]).buffer
+    );
+    const user = image("user", longImageFixture().buffer);
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const root = process.env.AIO_FILE_METADATA_RUNTIME_ROOT!;
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    for (const preview of [false, true]) {
+      const ctx = context([
+        {
+          role: "user",
+          sourceType: "merged",
+          content: "设定\n问题",
+          _attachments: [preset, user],
+          _mergedSources: [
+            {
+              role: "user",
+              sourceType: "agent_preset",
+              content: "设定",
+              _attachments: [preset],
+            },
+            {
+              role: "user",
+              sourceType: "session_history",
+              content: "问题",
+              _attachments: [user],
+            },
+          ],
+        },
+        { role: "system", content: raw },
+      ]);
+      ctx.sharedData.set("isPreviewMode", preview);
+      Object.assign(ctx.settings, { requestSettings: {} });
+      ctx.agentConfig.parameters = {
+        imageCompression: {
+          enabled: true,
+          maxDimension: 128,
+          format: "jpeg",
+          quality: 0.8,
+        },
+      };
+      const images = new NodeContextImages(root);
+      const scope = images.createScope(
+        new NodeContextAttachments({
+          root,
+          getAssetRoot: vi.fn(),
+          getLocalSecurity: vi.fn(),
+        }),
+        {
+          logger,
+          slicing: {
+            enabled: true,
+            aspectRatioThreshold: 3,
+            minCutHeight: 100,
+          },
+        }
+      );
+      try {
+        await createAssetResolver({
+          ...scope,
+          logger,
+          errorHandler: { handle: vi.fn() },
+          convertPdfToImages: vi.fn(),
+        }).execute(ctx);
+        await createVcpContextProcessor({ resolveContext }).execute(ctx);
+      } finally {
+        await scope.dispose();
+        await images.shutdown();
+      }
+    }
+    const [sent, inspected] = resolveContext.mock.calls.map(
+      ([request]) => request.messages[0].content
+    );
+    if (!Array.isArray(sent)) throw Error("Missing user slices");
+    expect(sent[0]).toEqual({ type: "text", text: "问题" });
+    expect(sent.slice(1)).toEqual(
+      Array(4).fill({
+        type: "image_url",
+        image_url: { url: expect.stringMatching(/^data:image\/jpeg;base64,/) },
+      })
+    );
+    expect(inspected).toEqual(sent);
   });
 
   it("sends a pure image for recall and keeps the original reference before Base64Memo additions", async () => {

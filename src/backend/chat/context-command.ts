@@ -65,6 +65,7 @@ export function validateContextPreview(
     "sessionId",
     "expectedSessionRevision",
     "targetNodeId",
+    "replyNodeId",
     "agent",
     "parameterOverrides",
     "pendingInput",
@@ -101,6 +102,13 @@ export function validateContextPreview(
       invalid();
   }
   if (data.purpose !== undefined && data.purpose !== "statistics") invalid();
+  if (
+    data.replyNodeId !== undefined &&
+    (!isEntityId(data.replyNodeId) ||
+      data.pendingInput !== undefined ||
+      data.purpose !== undefined)
+  )
+    invalid();
   if (data.parameterOverrides !== undefined && !object(data.parameterOverrides))
     invalid();
   if (data.pendingInput !== undefined) {

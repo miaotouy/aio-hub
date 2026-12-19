@@ -43,7 +43,8 @@ const processorSteps: Record<string, string> = {
   "primary:token-limiter": "正在核对上下文长度…",
   "message-formatter": "正在格式化消息…",
   "asset-resolver": "正在解析媒体附件…",
-  "primary:vcp-context-processor": "正在处理 VCP 记忆与环境…",
+  // Remote loading and waiting are reported by the bridge only when needed.
+  "primary:vcp-context-processor": "正在整理上下文…",
 };
 
 /** One execution owner for previews; transient input never becomes saved chat state. */
@@ -175,16 +176,28 @@ export class ChatContextRuntime {
         "SESSION_NODE_NOT_FOUND",
         "预览目标已变化，请重新选择消息"
       );
+    const reply = command.replyNodeId
+      ? session.detail.nodes[command.replyNodeId]
+      : undefined;
+    if (
+      command.replyNodeId &&
+      (target.role !== "user" ||
+        reply?.role !== "assistant" ||
+        reply.parentId !== target.id)
+    )
+      throw new ChatContextError(
+        "SESSION_NODE_NOT_FOUND",
+        "所选回复已变化，请重新打开预览"
+      );
+    const historical = reply?.metadata ?? target.metadata;
     const agentId =
-      command.agent?.id ??
-      target.metadata?.agentId ??
-      session.index.displayAgentId;
+      command.agent?.id ?? historical?.agentId ?? session.index.displayAgentId;
     if (!agentId) return null;
     // Toolbar counts follow the next send; the analyzer inspects the saved node.
     const statistics = command.purpose === "statistics";
     const pending = command.pendingInput;
     const binding =
-      pending?.temporaryModel ?? (statistics ? undefined : target.metadata);
+      pending?.temporaryModel ?? (statistics ? undefined : historical);
     report?.("正在加载智能体和模型配置…");
     const scope = await this.pipelines.createScope({
       agent: command.agent ?? { id: agentId },

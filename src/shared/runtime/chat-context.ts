@@ -16,6 +16,8 @@ export interface ChatContextPreviewCommand {
   /** Explicit unsaved new conversation; preview never publishes it. */
   draft?: SessionDocument;
   targetNodeId: string;
+  /** Selected assistant supplies the model binding; history still ends at the user. */
+  replyNodeId?: string;
   agent?: ToolAgentReference;
   parameterOverrides?: LlmParameters;
   pendingInput?: PendingInputData;

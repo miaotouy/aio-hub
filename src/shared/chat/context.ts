@@ -125,7 +125,7 @@ export interface ProcessableMessage {
    * 在 asset-resolver 阶段会被处理并合并入 content
    */
   _attachments?: PipelineAttachment[];
-  /** 本次完整预览中，原附件对应的最终 content 位置；媒体字节只保留在 content 中。 */
+  /** 完整预览和合并消息检索使用的附件位置；媒体字节只保留在 content 中。 */
   _attachmentPreviews?: Array<{
     id: string;
     name: string;

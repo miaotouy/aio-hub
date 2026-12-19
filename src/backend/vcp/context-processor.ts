@@ -1,6 +1,7 @@
 import { vcpMemoryDirective } from "../../shared/vcp/memory";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { abortable } from "../../shared/runtime/abort";
 import { MemoryTurnCache } from "../chat/context-utils/memory-turn-cache";
 import {
   isMemoryInput,
@@ -517,6 +518,7 @@ export function createVcpContextProcessor({
         return;
       }
       if (context.purpose === "compression") return;
+      let finishTurn: (() => void) | undefined;
       let environmentFallback: ProcessableMessage[] | undefined;
       try {
         const model = context.agentConfig.modelId ?? "";
@@ -561,7 +563,15 @@ export function createVcpContextProcessor({
           });
           return full;
         };
-        const recall = cache.previous;
+        let recall = cache.previous;
+        if (cache.pending) {
+          context.reportPreparation?.("正在等待本轮 VCP 上下文…");
+          try {
+            recall = (await abortable(cache.pending, context.signal)) ?? recall;
+          } finally {
+            context.reportPreparation?.("正在准备上下文…");
+          }
+        }
         const cached =
           recall &&
           replayEnvironment(recall.environment, environment, original, sent);
@@ -582,6 +592,7 @@ export function createVcpContextProcessor({
           // A fresh recall still needs the literal template (e.g. TransBase64+).
           if (hasEnvironment) environmentFallback = restore(cached);
         }
+        finishTurn = cache.beginTurn();
         context.reportPreparation?.(
           hasEnvironment ? "正在加载 VCP 上下文…" : "正在召回 VCP 记忆…"
         );
@@ -659,6 +670,8 @@ export function createVcpContextProcessor({
             error: error instanceof Error ? error.message : String(error),
           },
         });
+      } finally {
+        finishTurn?.();
       }
     },
   };

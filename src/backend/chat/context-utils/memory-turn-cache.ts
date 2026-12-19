@@ -72,6 +72,7 @@ function memoryTurnIdentity(context: PipelineContext) {
 export class MemoryTurnCache<T> {
   private previews = new Map<string, T>();
   private turns = new Map<string, T>();
+  private pendingTurns = new Map<string, Promise<T | undefined>>();
 
   private rememberIn(cache: Map<string, T>, key: string, value: T) {
     cache.delete(key);
@@ -92,15 +93,34 @@ export class MemoryTurnCache<T> {
       const exact = identity?.preview
         ? this.previews.get(identity.prefix + identity.targetId)
         : undefined;
+      let published: T | undefined;
       return {
         turnUserId: identity?.turnUserId,
         previous:
           active ?? exact ?? (turnKey ? this.turns.get(turnKey) : undefined),
+        pending: turnKey ? this.pendingTurns.get(turnKey) : undefined,
+        // Only a formal request owns the work. Observers receive its validated
+        // expansion, never the owner's mutable messages or cancellation signal.
+        beginTurn: () => {
+          if (!turnKey || identity?.preview || this.pendingTurns.has(turnKey))
+            return;
+          let finish!: (value: T | undefined) => void;
+          const pending = new Promise<T | undefined>((resolve) => {
+            finish = resolve;
+          });
+          this.pendingTurns.set(turnKey, pending);
+          return () => {
+            this.pendingTurns.delete(turnKey);
+            finish(published);
+          };
+        },
         remember: (value: T) => {
           active = value;
           if (!identity) return;
-          if (!identity.preview && turnKey)
+          if (!identity.preview && turnKey) {
+            published = value;
             this.rememberIn(this.turns, turnKey, value);
+          }
           for (const id of [identity.targetId, identity.reply])
             if (typeof id === "string")
               this.rememberIn(this.previews, identity.prefix + id, value);

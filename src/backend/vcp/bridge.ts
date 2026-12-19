@@ -50,13 +50,18 @@ const failed = (message: string) =>
   new ToolRuntimeError("VCP_REMOTE_FAILED", message);
 
 function initialResponseTimeoutMs(manifest: VcpBridgeManifest): number {
-  if (manifest.pluginType !== "synchronous") return 30_000;
-  // Match VCP's synchronous plugin default and allow time for the reply to arrive.
+  // ResolveContext is a hybrid service but its first reply already contains
+  // the finished image transcription and retrieval, not an asynchronous ACK.
+  const contextBridge = manifest.name === VCP_CONTEXT_BRIDGE;
+  if (!contextBridge && manifest.pluginType !== "synchronous") return 30_000;
+  // Allow five seconds for the final reply after the plugin's execution budget.
   const timeout = manifest.communication?.timeout;
   const executionMs =
     typeof timeout === "number" && Number.isSafeInteger(timeout) && timeout > 0
       ? timeout
-      : 60_000;
+      : contextBridge
+        ? 115_000
+        : 60_000;
   return Math.min(executionMs + 5_000, 2_147_483_647);
 }
 

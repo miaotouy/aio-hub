@@ -5,6 +5,7 @@ import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { createChatContextPreview } from "../contextPreview";
 const mocks = vi.hoisted(() => ({
   info: vi.fn(),
+  path: vi.fn((): ChatSessionDetail["nodes"][string][] => []),
   listen: vi.fn(),
   draft: null as {
     index: { id: string; name: string };
@@ -23,7 +24,10 @@ vi.mock("@/utils/logger", () => ({
   }),
 }));
 vi.mock("../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({ newSessionDraft: mocks.draft }),
+  useLlmChatStore: () => ({
+    newSessionDraft: mocks.draft,
+    getActivePathBySessionId: mocks.path,
+  }),
 }));
 vi.mock("../../composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
@@ -78,6 +82,27 @@ describe("context preview command boundary", () => {
       parameterOverrides: { temperature: 0.6 },
       pendingInput,
     });
+  });
+  it("keeps the history cutoff on the user while selecting the branch's original reply", async () => {
+    mocks.path.mockReturnValueOnce([
+      session.nodes.user,
+      {
+        id: "first",
+        role: "assistant",
+        parentId: "user",
+        metadata: { agentId: "original" },
+      },
+      { id: "receipt", role: "tool", parentId: "first" },
+      { id: "followup", role: "assistant", parentId: "receipt" },
+    ] as ChatSessionDetail["nodes"][string][]);
+    await createChatContextPreview()(session, "user");
+    expect(mocks.preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetNodeId: "user",
+        replyNodeId: "first",
+        agent: { id: "original", expectedRevision: 7 },
+      })
+    );
   });
   it("uses the latest saved revisions for automatic statistics while keeping the selected branch and agent", async () => {
     mocks.preview.mockImplementation(async (command) => {

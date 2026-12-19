@@ -71,11 +71,13 @@ async function connect() {
   await until(state, (s) => s.endpoints.distributed === "connected");
 }
 async function manifests({
+  name = "Fixture",
   secret = false,
   agentCallable,
   pluginType,
   timeout,
 }: {
+  name?: string;
   secret?: boolean;
   agentCallable?: boolean;
   pluginType?: string;
@@ -93,7 +95,7 @@ async function manifests({
       requestId: request.data.requestId,
       plugins: [
         {
-          name: "Fixture",
+          name,
           displayName: "Fixture",
           description: "fixture",
           agentCallable,
@@ -294,17 +296,21 @@ it.each([
   ["synchronous", 60_000, 66_000, "failed"],
   ["synchronous", undefined, 55_000, "completed"],
   ["asynchronous", 90_000, 31_000, "failed"],
+  ["hybridservice", 115_000, 31_000, "failed"],
+  ["hybridservice", 115_000, 117_000, "completed", "VCPContextBridge"],
+  ["hybridservice", 45_000, 51_000, "failed", "VCPContextBridge"],
+  [undefined, undefined, 70_000, "completed", "AIOContextBridge"],
   [undefined, undefined, 31_000, "failed"],
 ] as const)(
   "settles a %s plugin (timeout %s) receiving its first reply after %i ms as %s",
-  async (pluginType, timeout, delay, expected) => {
+  async (pluginType, timeout, delay, expected, name?: string) => {
     await connect();
-    await manifests({ pluginType, timeout });
+    await manifests({ pluginType, timeout, name });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const task = await services.tools.submitUser({
+      const task = await services.tools.submit({
         operationId: crypto.randomUUID(),
-        toolId: "vcp:Fixture",
+        toolId: name ? "vcp:VCPContextBridge" : "vcp:Fixture",
         method: "Run",
         args: { text: "hello" },
       });

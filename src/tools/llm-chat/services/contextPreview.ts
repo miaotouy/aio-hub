@@ -37,6 +37,18 @@ export function createChatContextPreview() {
     const started = performance.now();
     const node = session.nodes[targetNodeId];
     const statistics = options?.purpose === "statistics";
+    // Reading position belongs to the window. A user can have several replies
+    // sent to different models, including a tool loop on the selected branch.
+    const reply =
+      !statistics && !options?.pendingInput && node?.role === "user"
+        ? useLlmChatStore()
+            .getActivePathBySessionId(session.id)
+            .find(
+              (child) =>
+                child.parentId === targetNodeId && child.role === "assistant"
+            )
+        : undefined;
+    const historical = reply?.metadata ?? node?.metadata;
     const trace = {
       requestId,
       sessionId: session.id,
@@ -46,7 +58,7 @@ export function createChatContextPreview() {
       purpose: statistics ? "statistics" : "analysis",
       agentId:
         agentId ||
-        node?.metadata?.agentId ||
+        historical?.agentId ||
         useLlmChatUiState().currentAgentId.value,
     };
     const agent = trace.agentId
@@ -54,7 +66,7 @@ export function createChatContextPreview() {
       : undefined;
     const binding =
       options?.pendingInput?.temporaryModel ??
-      (statistics ? undefined : node?.metadata);
+      (statistics ? undefined : historical);
     const target = {
       ...trace,
       profileId: binding?.profileId || agent?.profileId,
@@ -103,6 +115,7 @@ export function createChatContextPreview() {
         requestId,
         sessionId: session.id,
         targetNodeId,
+        ...(reply && { replyNodeId: reply.id }),
         expectedSessionRevision:
           draftDocument || statistics ? undefined : session.repositoryRevision,
         ...(draftDocument ? { draft: draftDocument } : {}),

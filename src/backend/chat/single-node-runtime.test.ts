@@ -46,6 +46,7 @@ import { localVcpConnection } from "../vcp/local-tool-media";
 import { executionNodes } from "./execution-nodes";
 import { effectiveChatHistory } from "../../shared/chat/effective-history";
 import { vcpToolMediaPath } from "../../shared/vcp/tool-media";
+import { createVcpEnvironmentAnchor, createVcpMemoryAnchor } from "../../shared/vcp/memory";
 import { VcpToolCallingProtocol } from "../../shared/tool-calling/vcp-protocol-core";
 import { projectMessagePresentation } from "../../tools/llm-chat/utils/messagePresentation";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
@@ -6483,6 +6484,102 @@ it("keeps the next assistant private during tool-loop rate limiting and cancels 
   expect(requests).toHaveLength(1);
 });
 
+it("reuses the first VCP recall when inspecting a sent image during a tool follow-up", async () => {
+  const backend = runtime.backend!;
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[1].capabilities = { vision: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const agent = (await backend.agents.get("agent"))!;
+  const memory = createVcpMemoryAnchor();
+  const environment = createVcpEnvironmentAnchor();
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      moduleConfig: {
+        "vcp-connector": {
+          memory: { enabled: true, directiveText: "《《测试日记本》》" },
+          environment: { enabled: true, template: "{{TransBase64+}}" },
+        },
+      },
+      presetSources: ["vcp-connector:memory", "vcp-connector:environment"],
+      presetMessages: [...agent.presetMessages!, environment, memory],
+    },
+  });
+  const bytes = Buffer.from(pngFixture(2, 2, () => [30, 100, 220, 255]).buffer);
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets/test.png"), bytes);
+  lookup = async (id) => ({
+    id,
+    type: "image",
+    name: "test.png",
+    path: "test.png",
+    mimeType: "image/png",
+    size: bytes.length,
+    metadata: { width: 2, height: 2 },
+    createdAt: "2026-11-14",
+    origins: [],
+    sourceModule: "llm-chat",
+    importStatus: "complete",
+  });
+  let calls = 0;
+  let result: unknown;
+  const original = backend.call.bind(backend);
+  vi.spyOn(backend, "call").mockImplementation(async (method, payload) => {
+    if (
+      method === "tools.submit" &&
+      (payload as { method: string }).method === "ResolveContext"
+    ) {
+      const { messages, environment } = (
+        payload as {
+          args: import("../vcp/context-processor").VcpContextRequest;
+        }
+      ).args;
+      messages[environment![0]].content = "环境";
+      messages.find((m) =>
+        String(m.content).includes("《《测试日记本》》")
+      )!.content = `日记 ${++calls}`;
+      result = { messages, environmentResolved: true };
+      return { id: "bridge" };
+    }
+    if ((payload as { taskId?: string })?.taskId === "bridge")
+      return { snapshot: { status: "completed", result } };
+    return original(method, payload);
+  });
+  const followUp = heldFrames();
+  const held = await heldToolLoop(frames);
+  try {
+    const receipt = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        input: { text: "看看这个", attachmentIds: ["image"] },
+        modelOverride: { profileId: "profile", modelId: "temporary" },
+      })
+    );
+    held.release.resolve();
+    await followUp.entered.promise;
+    expect(calls).toBe(1);
+    const preview = await runtime.chatContexts!.preview({
+      requestId: crypto.randomUUID(),
+      sessionId: "session",
+      targetNodeId: receipt.userNodeId,
+      replyNodeId: receipt.assistantNodeId,
+      agent: { id: "agent" },
+    });
+    expect(calls).toBe(1);
+    expect(preview?.agentInfo?.modelId).toBe("temporary");
+    expect(
+      preview?.finalMessages.find((m) => m.sourceId === memory.id)?.content
+    ).toBe("日记 1");
+    expect(preview?.chatHistory.slice(-1)[0]?.nodeId).toBe(receipt.userNodeId);
+    followUp.release.resolve();
+    await completed(receipt.id);
+  } finally {
+    held.release.resolve();
+    followUp.release.resolve();
+  }
+});
 it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   const followUp = heldFrames();
   const held = await heldToolLoop(frames);

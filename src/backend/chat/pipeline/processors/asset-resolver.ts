@@ -396,7 +396,9 @@ export function createAssetResolver({
           };
           const appendMedia = (parts: LlmMessageContent[]) => {
             newContentParts.push(...parts);
-            if (capturePreview) {
+            // VCP also needs the resolved positions to separate history media
+            // from preset attachments in a merged message during generation.
+            if (capturePreview || msg._mergedSources?.length) {
               const entries = previewParts.get(msg) ?? [];
               entries.push({ asset, parts });
               previewParts.set(msg, entries);

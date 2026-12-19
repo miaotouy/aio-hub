@@ -100,6 +100,15 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   const contextAnalyzerPendingInput = ref<PendingInputData | undefined>(
     undefined
   );
+  // The input snapshot belongs to one opening of the analyzer, not the next
+  // message selected from the conversation or the branch tree.
+  watch(
+    contextAnalyzerVisible,
+    (visible) => {
+      if (!visible) contextAnalyzerPendingInput.value = undefined;
+    },
+    { flush: "sync" }
+  );
   const abortControllers = ref(new Map<string, AbortController>());
   const generatingNodes = ref(new Set<string>());
   const isSending = computed(() => generatingNodes.value.size > 0);
